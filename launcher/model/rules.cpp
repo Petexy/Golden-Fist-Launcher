@@ -9,8 +9,13 @@ std::string unknown_build() {
                                      "from yet");
 }
 
-const char* game_name(std::string_view game) { return game == kTekken8 ? "Tekken 8" : "Tekken 7"; }
-const char* other_game(std::string_view game) { return game == kTekken8 ? kTekken7 : kTekken8; }
+const char* game_name(std::string_view game) {
+    return game == kTekken8 ? "Tekken 8" : game == kTekken3 ? "Tekken 3" : "Tekken 7";
+}
+
+std::string tekken3_choose() {
+    return tr("rules.tekken3_choose", "Choose your Tekken 3 disc image first: Tekken 3's characters are made from it.");
+}
 
 std::string sentence(std::string text) {
     if (!text.empty() && text[0] >= 'a' && text[0] <= 'z') text[0] = static_cast<char>(text[0] - 'a' + 'A');
@@ -146,10 +151,11 @@ std::string shared_needs(std::string_view other) {
 
 std::string shared_blocker(const Facts& facts, const std::string& game) {
     if (!facts.status) return {};
-    const std::string other = other_game(game);
-    if (facts.status->readable(other)) return {};
-    for (const Fighter& f : facts.status->fighters) {
-        if (f.of(other) && f.added() && f.needs_game) return other;
+    for (const char* other : {kTekken7, kTekken8, kTekken3}) {
+        if (other == game || facts.status->readable(other)) continue;
+        for (const Fighter& f : facts.status->fighters) {
+            if (f.of(other) && f.added() && f.needs_game) return other;
+        }
     }
     return {};
 }
@@ -165,6 +171,9 @@ bool game_usable(const Facts& facts, const std::string& game, std::string* why) 
         if (!s.tekken8_usable())
             return no(s.tekken8_error.empty() ? tr("rules.tekken8_missing", "Tekken 8 is not installed.")
                                               : s.tekken8_error);
+    } else if (game == kTekken3) {
+        if (!s.tekken3.found)
+            return no(!s.tekken3.chosen() || s.tekken3.error.empty() ? tekken3_choose() : s.tekken3.error);
     } else if (!s.tekken7_usable()) {
         return no(s.tekken7_error.empty() ? tr("rules.tekken7_missing", "Tekken 7 is not installed.")
                                           : s.tekken7_error);
@@ -182,6 +191,7 @@ bool addable(const Facts& facts, const Fighter& f) {
         return false;
     }
     const ImporterStatus& s = *facts.status;
+    if (f.of(kTekken3)) return true; // (read from the disc image chosen: nothing runs, Steam is never asked)
     if (f.dlc != 0 && !f.of(kTekken8)) return s.steam_running;
     if (f.of(kTekken8)) {
         // Their moves not saved yet are saved first, with Tekken 8 running
@@ -279,7 +289,7 @@ UpdatePlan update_plan(const Facts& facts) {
         std::string why;
         if (!owned) why = unknown_owned_why(facts, f);
         else if (!addable(facts, f)) why = not_addable_why(facts, f);
-        else game_usable(after, f.of(kTekken8) ? kTekken8 : kTekken7, &why); // (why stays empty when it is)
+        else game_usable(after, f.game, &why); // (why stays empty when it is)
         if (why.empty()) p.fighters.push_back(f.name);
         else p.later.emplace_back(f.display.empty() ? f.name : f.display, why);
     }
@@ -298,7 +308,7 @@ std::vector<std::string> owned_to_add(const Facts& facts, const std::string& gam
 
 std::vector<std::string> all_owned_to_add(const Facts& facts) {
     std::vector<std::string> names;
-    for (const char* game : {kTekken7, kTekken8}) {
+    for (const char* game : {kTekken7, kTekken8, kTekken3}) {
         if (!game_usable(facts, game)) continue;
         for (const std::vector<std::string>& some : {base_to_add(facts, game), owned_to_add(facts, game)})
             names.insert(names.end(), some.begin(), some.end());

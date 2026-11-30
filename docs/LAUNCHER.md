@@ -77,7 +77,9 @@ Tekken 8 fighter whose moves could not be saved from Tekken 8 (a game update its
 nothing to run it hidden) is added with Heihachi's moves, says so and why, and is offered as an update once
 their own can be saved. What all added fighters share is made from each one's own game, so while one game is
 uninstalled its fighters stay in the game but no other can be added: the launcher says so, and offers to
-remove that game's fighters all at once. What adding a fighter does and needs: [Adding fighters](ADDING_FIGHTERS.md).
+remove that game's fighters all at once. Tekken 3's group (Gon) appears below them: its header chooses the
+Tekken 3 disc image he is made from and, optionally, his 3DS game's image for his look (the launcher checks each file
+once it is chosen and remembers both). What adding a fighter does and needs: [Adding fighters](ADDING_FIGHTERS.md).
 
 ### What it needs
 

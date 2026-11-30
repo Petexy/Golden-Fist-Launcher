@@ -65,6 +65,35 @@ std::string folder_title(const std::string& key) {
     return tr("picker.folder_other", "{key} folder", {{"key", key}});
 }
 
+// A file the browser's purpose takes: the game's .wua ("game"), Tekken 3's disc image ("tekken3": .cue, .bin,
+// .iso) or the 3DS game's image ("3ds": .3ds, .cci, .cxi).
+bool wanted(const std::string& purpose, const Entry& e) {
+    if (e.kind != Entry::Kind::kFile) return false;
+    if (purpose == "tekken3") return e.ext == ".cue" || e.ext == ".bin" || e.ext == ".iso";
+    if (purpose == "3ds") return e.ext == ".3ds" || e.ext == ".cci" || e.ext == ".cxi";
+    return e.wua;
+}
+
+// What the browser says of a file it does not take, by its purpose: the title, then what it needs.
+std::pair<std::string, std::string> not_wanted(const std::string& purpose) {
+    if (purpose == "tekken3")
+        return {tr("picker.not_disc", "Not a disc image"),
+                tr("picker.needs_disc", "Gon needs your Tekken 3 (Europe) disc image: a .cue with its .bin, a .bin "
+                                        "or an .iso.")};
+    if (purpose == "3ds")
+        return {tr("picker.not_3ds", "Not a 3DS game image"),
+                tr("picker.needs_3ds", "Gon's 3DS look needs a decrypted image of his 3DS game: a .3ds, .cci or "
+                                       ".cxi.")};
+    return {tr("picker.not_archive", "Not a Wii U game archive"),
+            tr("picker.needs_wua", "The launcher needs a .wua archive of the European game with update 16.")};
+}
+
+} // namespace
+
+bool App::picker_wanted(const Entry& e) const { return picker_ && wanted(picker_->purpose, e); }
+
+namespace {
+
 // The entry an id names ("pe:<index>"), none for another id.
 const Entry* entry_of(const std::vector<Entry>& entries, const std::string& id) {
     if (!id.starts_with("pe:")) return nullptr;
@@ -94,6 +123,12 @@ void App::open_picker(bool folder, const std::string& purpose) {
     p.session = ++picker_serial_;
     const m::Facts& f = model_->facts();
     fs::path from = folder ? slot_folder_ : f.chosen_game.empty() ? home / "Downloads" : f.chosen_game.parent_path();
+    if (purpose == "tekken3" || purpose == "3ds") {
+        // (The folder of the one chosen before, else the 3DS image's beside the disc's, else Downloads.)
+        const fs::path& was = purpose == "tekken3" ? f.tekken3_copy : f.look3ds_copy;
+        const fs::path& other = purpose == "tekken3" ? f.look3ds_copy : f.tekken3_copy;
+        from = !was.empty() ? was.parent_path() : !other.empty() ? other.parent_path().parent_path() : home / "Downloads";
+    }
     if (purpose.starts_with("folder:") || purpose == "setup-folder") {
         const auto it = f.windows.folders.find(purpose == "setup-folder" ? "install" : purpose.substr(7));
         // (The folders are UTF-8: as a wide path, so that a José in one is kept.)
@@ -200,12 +235,14 @@ void App::picker_listed(uint64_t generation, Listing listing) {
         }
         return;
     }
-    // A new folder whose row still has the focus: the first .wua, else the first entry after "up" (a folder's
-    // browser: this folder's row, as it chooses it).
+    // A new folder whose row still has the focus: the first .wua (a disc image's: its .cue, which names every
+    // track, before a .bin), else the first entry after "up" (a folder's browser: this folder's row, as it chooses it).
     if (was != "pk/here" || p.folder) return;
     std::string first;
     for (size_t i = 0; i < p.entries.size() && first.empty(); ++i)
-        if (p.entries[i].wua) first = "pe:" + std::to_string(i);
+        if (p.purpose == "tekken3" && p.entries[i].ext == ".cue") first = "pe:" + std::to_string(i);
+    for (size_t i = 0; i < p.entries.size() && first.empty(); ++i)
+        if (wanted(p.purpose, p.entries[i])) first = "pe:" + std::to_string(i);
     if (first.empty() && p.entries.size() > 1) first = "pe:1";
     else if (first.empty() && !p.entries.empty()) first = "pe:0";
     if (!first.empty()) ui_->focus(first, true);
@@ -263,6 +300,8 @@ void App::picker_chosen(fs::path path) {
         }
         // (Windows' Set Up Game opens the folder's browser next: it keeps the focus.)
         if (!picker_) ui_->focus("slot:game", true);
+    } else if (p.purpose == "tekken3" || p.purpose == "3ds") {
+        handle(model_->chosen_copy(p.purpose, path, now()));
     } else if (p.purpose == "setup-folder") {
         handle(model_->chosen_folder(path, now()));
     } else if (p.purpose.starts_with("folder:")) {
@@ -290,10 +329,11 @@ bool App::picker_activate(const std::string& id) {
     }
     if (const Entry* e = entry(id)) {
         if (e->kind != Entry::Kind::kFile) picker_dir(e->path);
-        else if (e->wua && !p.folder) picker_chosen(e->path);
-        else
-            toast(tr("picker.not_archive", "Not a Wii U game archive"),
-                  tr("picker.needs_wua", "The launcher needs a .wua archive of the European game with update 16."));
+        else if (wanted(p.purpose, *e) && !p.folder) picker_chosen(e->path);
+        else {
+            const auto [title, needs] = not_wanted(p.purpose);
+            toast(title, needs);
+        }
         return true;
     }
     if (id == "pk/here") {
@@ -325,7 +365,7 @@ bool App::picker_activate(const std::string& id) {
     if (id == "pk/choose") {
         if (const Entry* e = entry(picker_key_)) {
             if (e->kind == Entry::Kind::kFolder && p.folder) picker_chosen(e->path);
-            else if (e->kind == Entry::Kind::kFile && e->wua && !p.folder) picker_chosen(e->path);
+            else if (e->kind == Entry::Kind::kFile && wanted(p.purpose, *e) && !p.folder) picker_chosen(e->path);
         } else if (p.folder) {
             picker_chosen(p.dir);
         }
@@ -346,6 +386,8 @@ bool App::picker_activate(const std::string& id) {
             if (!chosen.empty() && picker_ && picker_->folder == folder) picker_chosen(chosen);
         };
         if (folder) system_pick_folder(window_.sdl(), start, [this](std::function<void()> w) { post(std::move(w)); }, done);
+        else if (p.purpose == "tekken3" || p.purpose == "3ds")
+            system_pick_copy(window_.sdl(), p.purpose, start, [this](std::function<void()> w) { post(std::move(w)); }, done);
         else system_pick_game(window_.sdl(), start, [this](std::function<void()> w) { post(std::move(w)); }, done);
         return true;
     }
@@ -417,9 +459,10 @@ void App::picker_rows() {
                 r.icon = "stroke:folder";
                 r.meta = e.items < 0 ? "" : trn("picker.items", e.items, "{n} item", "{n} items");
             } else {
-                r.icon = e.wua ? "stroke:disc" : "stroke:file";
+                const bool take = wanted(p.purpose, e);
+                r.icon = take ? "stroke:disc" : "stroke:file";
                 r.meta = size_text(e.size);
-                r.tone = e.wua ? Tone::Ok : Tone::Dim;
+                r.tone = take ? Tone::Ok : Tone::Dim;
             }
             file_row(ui, "pe:" + std::to_string(i), r, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
             ++p.declared;
@@ -432,7 +475,9 @@ void App::picker_rows() {
 void App::picker_screen(const Box& crimson, const Box& blue) {
     Ui& ui = *ui_;
     Picker& p = *picker_;
-    const std::string title = !p.folder ? tr("picker.choose_wua_title", "Choose the game's .wua")
+    const std::string title = p.purpose == "tekken3" ? tr("picker.choose_disc_title", "Choose your Tekken 3 disc image")
+                              : p.purpose == "3ds"   ? tr("picker.choose_3ds_title", "Choose the 3DS game's image")
+                              : !p.folder ? tr("picker.choose_wua_title", "Choose the game's .wua")
                               : p.purpose.starts_with("folder:")
                                   ? tr("picker.choose_the", "Choose the {folder}", {{"folder", folder_title(p.purpose.substr(7))}})
                                   : tr("picker.choose_where", "Choose where to install");
@@ -588,20 +633,32 @@ void App::picker_screen(const Box& crimson, const Box& blue) {
                 }
                 section_label(ui, "pk/b-label", tr("picker.file", "File"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
                 big("pk/b-name", e.name);
-                pill(ui, "pk/b-pill", e.wua ? tr("picker.archive", "A Wii U game archive") : tr("picker.not_archive", "Not a Wii U game archive"),
-                     e.wua ? Tone::Ok : Tone::Dim, false, fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+                const bool take = wanted(p.purpose, e);
+                const std::string kind = p.purpose == "tekken3" ? tr("picker.disc", "A disc image")
+                                         : p.purpose == "3ds"   ? tr("picker.image_3ds", "A 3DS game image")
+                                                                : tr("picker.archive", "A Wii U game archive");
+                pill(ui, "pk/b-pill", take ? kind : not_wanted(p.purpose).first, take ? Tone::Ok : Tone::Dim, false,
+                     fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
                 const Fact list[] = {{tr("picker.size", "Size"), {{size_text(e.size), kValue}}, false},
                                      {tr("picker.where", "Where"), {{m::shown_path(p.dir), kValue}}}};
                 facts(ui, "pk/b-facts", list, fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
                 const std::string why =
-                    e.wua ? tr("picker.wua_about", "The launcher needs the European game with update 16 as a .wua: the "
-                                                   "install checks it fully before it builds anything.")
-                          : tr("picker.needs_wua", "The launcher needs a .wua archive of the European game with update 16.");
+                    !take ? not_wanted(p.purpose).second
+                    : p.purpose == "tekken3"
+                        ? tr("picker.disc_about", "Gon is made from your Tekken 3 (Europe, SCES-01237) disc image: the "
+                                                  "launcher checks it once it is chosen. With a .cue, its .bin files "
+                                                  "stay beside it.")
+                    : p.purpose == "3ds"
+                        ? tr("picker.3ds_about", "Gon's 3DS look is read from your own decrypted image of his 3DS game: "
+                                                 "the launcher checks it once it is chosen. Encrypted images cannot "
+                                                 "be read.")
+                        : tr("picker.wua_about", "The launcher needs the European game with update 16 as a .wua: the "
+                                                 "install checks it fully before it builds anything.");
                 text(ui, "pk/b-para", TextSpec{.text = why, .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
                      fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
                 auto row =
                     ui.open("pk/b-btns", fit(Box{.layout = Layout::Row, .gap = 12, .wrap = true}, SeamFit::BlueRect));
-                if (e.wua) {
+                if (take) {
                     ButtonSpec ch;
                     ch.label = tr("hint.choose", "Choose");
                     ch.kind = ButtonKind::Blue;
@@ -628,7 +685,14 @@ void App::picker_screen(const Box& crimson, const Box& blue) {
         facts(ui, "pk/b-facts", list, fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
         std::string para = tr("picker.choose_wua_para", "Choose a .wua in the list on the left: the launcher marks the "
                                                         "ones that can be the game.");
-        if (p.purpose.starts_with("folder:")) {
+        if (p.purpose == "tekken3") {
+            para = tr("picker.choose_disc_para", "Choose your Tekken 3 (Europe) disc image in the list on the left: a "
+                                                 ".cue, .bin or .iso. The launcher marks the files that can be one.");
+        } else if (p.purpose == "3ds") {
+            para = tr("picker.choose_3ds_para", "Choose your decrypted image of Gon's 3DS game in the list on the "
+                                                "left: a .3ds, .cci or .cxi. The launcher marks the files that can be "
+                                                "one.");
+        } else if (p.purpose.starts_with("folder:")) {
             para = tr("picker.folder_choose_para", "Choose This Folder takes it as the {folder}; New Folder makes an "
                                                    "empty one in it.",
                       {{"folder", folder_title(p.purpose.substr(7))}});

@@ -128,6 +128,9 @@ struct Effect {
         kSaveOwned,    // Steam's answer kept (text: the JSON) in Places::owned_cache
         kSaveFolders,  // Windows: Settings > Folders saved (main.py --query save-settings)
         kOpenUpdated,  // Windows: the updated launcher opened (then opened_updated()); go_on: Home's UPDATE goes on there
+        kChooseCopy,   // a copy for Tekken 3's characters (text: "tekken3", the disc image; "3ds", the 3DS game's
+                       // image): then chosen_copy()
+        kSaveLauncher, // launcher_settings() changed by the model (a copy chosen or forgotten): saved in launcher.ini
         kQuit,
     };
     Kind kind;
@@ -208,6 +211,8 @@ public:
     // Answers to effects.
     std::vector<Effect> chosen_game(const fs::path& game, double now);
     std::vector<Effect> chosen_folder(const fs::path& folder, double now);
+    // kChooseCopy's answer ("tekken3" / "3ds"): kept in the launcher's settings, then the status asked again.
+    std::vector<Effect> chosen_copy(const std::string& what, const fs::path& copy, double now);
     // The checks' answer to kRunPreflight `generation`: an answer to an earlier request (another folder, or checked
     // again since) is dropped; the install starts only when they pass and no task runs.
     std::vector<Effect> preflight_done(const std::vector<Check>& checks, double now, uint64_t generation);
@@ -223,7 +228,7 @@ public:
     // name:right, name:home, name:end, name:shift, name:clear, name:cancel, name:done): the keyboard's text.
     void type_name(std::string_view text, double now);
     void set_monitors(std::vector<Monitor> monitors) { monitors_ = std::move(monitors); }
-    void set_launcher_settings(LauncherSettings s) { launcher_ = s; }
+    void set_launcher_settings(LauncherSettings s); // (its copies into the facts too)
     // Windows: what --query state answered (after each task too).
     void set_windows_state(WindowsState state);
     // Home's UPDATE after its launcher part (kContinueVariable: the launcher that updated this one opened it so):

@@ -16,6 +16,8 @@ The copy and its files:
                   sequences, reaction records, voice table, hit shapes)
     bns.py        TEKKEN3.BNS entries by number (the program's table of contents) and the containers inside them
     lz.py         the LZ scheme of the 2D items (the select-screen portraits)
+    image3ds.py   the 3DS game's image for a fighter's other look (look3ds.py): where its model lies, and check():
+                  what a launcher says about a path, quickly and without numpy
 
 Written for this project from the files themselves (no third-party code). Uses the standard library only.
 """

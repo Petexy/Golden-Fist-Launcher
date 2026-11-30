@@ -17,8 +17,9 @@ namespace launcher::model {
 // A build of Tekken 8 its helper does not know (a game update).
 std::string unknown_build();
 
-const char* game_name(std::string_view game);  // "Tekken 7", "Tekken 8"
-const char* other_game(std::string_view game); // kTekken8 for kTekken7 ...
+const char* game_name(std::string_view game); // "Tekken 7", "Tekken 8", "Tekken 3"
+// What adding a Tekken 3 character needs first: the disc image chosen.
+std::string tekken3_choose();
 // A text as a sentence: its first letter in capitals.
 std::string sentence(std::string text);
 // "A", "A and B", "A, B and C".

@@ -172,6 +172,9 @@ struct LauncherSettings {
     int prompts = 0;            // the button prompts shown: an index into kPrompts (0: from the last device used)
     std::string language = "system"; // the launcher's texts: "system" (the system's, i18n::resolve) or a code of
                                      // i18n::kLanguages
+    // The copies chosen for Tekken 3's characters (Fighters): the Tekken 3 disc image and the 3DS game's image for
+    // Gon's other look (optional). UTF-8 paths, empty: none chosen.
+    std::string tekken3_copy, look3ds_copy;
     bool operator==(const LauncherSettings&) const = default;
 };
 
@@ -193,6 +196,9 @@ struct Facts {
     std::string game_built; // what built the installed program (built_version / installed_by), empty: unknown
     bool icon = false;      // <folder>/icon.png is there (the banner's)
     fs::path chosen_game;   // a .wua chosen or given (Linux: shown in the card)
+    // The copies chosen for Tekken 3's characters (launcher.ini, LauncherSettings): the status asks about them, an
+    // import reads them. Empty: none chosen.
+    fs::path tekken3_copy, look3ds_copy;
     std::optional<Preflight> preflight;
     fs::path installing;       // the folder the install that runs goes to
     bool game_running = false; // the installed program runs (started here or elsewhere)

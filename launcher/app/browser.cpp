@@ -186,7 +186,8 @@ std::vector<Entry> list_folder(const fs::path& folder, bool folders_only, std::s
             f.path = p;
             f.size = it->file_size(e2);
             if (e2) f.size = 0;
-            f.wua = lower(path_utf8(p.extension())) == ".wua";
+            f.ext = lower(path_utf8(p.extension()));
+            f.wua = f.ext == ".wua";
             files.push_back(f);
         }
     }

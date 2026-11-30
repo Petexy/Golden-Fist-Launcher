@@ -37,6 +37,7 @@ struct Entry {
     uint64_t size = 0; // files
     int items = -1;    // folders: how many entries they hold (-1: not readable, kNotCounted: not counted yet)
     bool wua = false;  // a .wua (any case)
+    std::string ext;   // files: the extension in small letters (".cue")
 };
 inline constexpr int kNotCounted = -2;
 // A folder's entries: up (unless at /), folders, then files (only folders when `folders_only`), each by name

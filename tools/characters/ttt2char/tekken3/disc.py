@@ -54,25 +54,33 @@ COMPRESSED = ((b'MComprHD', 'a CHD image'), (b'\x00PBP', 'a PBP package'), (b'EC
               (b'PK\x03\x04', 'a ZIP archive'), (b'7z\xbc\xaf\x27\x1c', 'a 7-Zip archive'), (b'Rar!', 'a RAR archive'),
               (b'\x1f\x8b', 'a gzip archive'), (b'\xfd7zXZ\x00', 'an xz archive'))
 
-# what the player is told (check()'s 'error', NotTekken3's message)
+# what the player is told (check()'s 'error', NotTekken3's message), by its kind ({path}, {why}: the detail); the
+# launchers tell it in the player's language by the kind (launcher.py tekken3)
 ASK = 'choose the Tekken 3 (Europe) disc image (SCES-01237)'
-NO_PATH = 'there is no file %s: ' + ASK
-FOLDER = '%s is a folder, not its .cue, .bin or .iso file: ' + ASK
-PACKED = '%s is %s, which is not read (a .cue/.bin or .iso file is): ' + ASK
-NOT_CD = '%s is not a CD image (.cue, .bin or .iso): ' + ASK
-CUE = '%s cannot be used (%s): ' + ASK
-OTHER_GAME = '%s is not Tekken 3 (%s): ' + ASK
-OTHER_RELEASE = '%s is another release of Tekken 3 (it starts %s): ' + ASK
-MODIFIED = '%s is not the original Tekken 3 (Europe) disc (%s): ' + ASK
-PARTIAL = '%s is incomplete (%s): ' + ASK
-UNREADABLE = '%s cannot be read (%s): ' + ASK
+MESSAGES = {
+    'missing': 'there is no file {path}',
+    'folder': '{path} is a folder, not its .cue, .bin or .iso file',
+    'packed': '{path} is {why}, which is not read (a .cue/.bin or .iso file is)',
+    'not_cd': '{path} is not a CD image (.cue, .bin or .iso)',
+    'cue': '{path} cannot be used ({why})',
+    'other_game': '{path} is not Tekken 3 ({why})',
+    'other_release': '{path} is another release of Tekken 3 (it starts {why})',
+    'modified': '{path} is not the original Tekken 3 (Europe) disc ({why})',
+    'partial': '{path} is incomplete ({why})',
+    'unreadable': '{path} cannot be read ({why})',
+}
 
 
 class NotTekken3(InputError):
-    """The path is not the Tekken 3 (Europe) disc image; the message says what to choose."""
+    """The path is not the Tekken 3 (Europe) disc image; the message says what to choose. kind: MESSAGES' key, path,
+    why: the detail (English, or None)."""
+
+    def __init__(self, kind, path, why=None):
+        self.kind, self.path, self.why = kind, path, why
+        super().__init__(MESSAGES[kind].format(path=path, why=why) + ': ' + ASK)
 
 
-class _Refused(Exception):
+class _Refused(NotTekken3):
     """(inside this module) why a path is refused: the player's message."""
 
 
@@ -93,7 +101,7 @@ class Image:
         if raw:
             if head[:12] != SYNC:
                 self.close()
-                raise _Refused(NOT_CD % path)
+                raise _Refused('not_cd', path)
             self.user = 16 if head[15] == 1 else 24
             self.step = RAW
         else:
@@ -116,7 +124,7 @@ class Image:
             k = min(CHUNK, end - lba)
             data = self._at(self.start + lba * self.step, k * self.step)
             if len(data) < k * self.step:
-                raise _Refused(PARTIAL % (self.path, 'it ends at sector %d' % (lba + len(data) // self.step)))
+                raise _Refused('partial', self.path, 'it ends at sector %d' % (lba + len(data) // self.step))
             if not self.raw:
                 yield data
             else:
@@ -148,7 +156,7 @@ def _cue_track(path):
             if track is not None:
                 break                       # only the first track is wanted
             if current is None:
-                raise _Refused(CUE % (path, 'a TRACK before any FILE'))
+                raise _Refused('cue', path, 'a TRACK before any FILE')
             track = [current, m.group(2).upper(), 0]
             continue
         m = re.match(r'INDEX\s+0*1\s+(\d+):(\d+):(\d+)', words, re.I)
@@ -156,19 +164,19 @@ def _cue_track(path):
             mm, ss, ff = (int(x) for x in m.groups())
             track[2] = (mm * 60 + ss) * 75 + ff
     if track is None:
-        raise _Refused(CUE % (path, 'it names no track'))
+        raise _Refused('cue', path, 'it names no track')
     name, mode, first = track
     if mode == 'AUDIO':
-        raise _Refused(CUE % (path, 'its first track is audio, not data'))
+        raise _Refused('cue', path, 'its first track is audio, not data')
     if mode not in ('MODE2/2352', 'MODE1/2352', 'MODE1/2048', 'MODE2/2048'):
-        raise _Refused(CUE % (path, 'its first track is %s, a layout that is not read' % mode))
+        raise _Refused('cue', path, 'its first track is %s, a layout that is not read' % mode)
     folder = os.path.dirname(os.path.abspath(path))
     full = os.path.join(folder, name.replace('\\', os.sep))
     if not os.path.isfile(full):
         base = os.path.basename(name.replace('\\', '/')).lower()
         found = [n for n in os.listdir(folder) if n.lower() == base]
         if not found:
-            raise _Refused(CUE % (path, 'its track file %s is missing' % name))
+            raise _Refused('cue', path, 'its track file %s is missing' % name)
         full = os.path.join(folder, found[0])
     raw = mode.endswith('/2352')
     return full, first * (RAW if raw else SECTOR), raw
@@ -184,14 +192,14 @@ def _is_cue(path, head):
 def open_image(path):
     """The data track of the image at `path` (Image), or _Refused with the player's message."""
     if not path or not os.path.exists(path):
-        raise _Refused(NO_PATH % (path or '(none given)'))
+        raise _Refused('missing', path or '(none given)')
     if os.path.isdir(path):
-        raise _Refused(FOLDER % path)
+        raise _Refused('folder', path)
     with open(path, 'rb') as f:
         head = f.read(64)
     for magic, what in COMPRESSED:
         if head.startswith(magic):
-            raise _Refused(PACKED % (path, what))
+            raise _Refused('packed', path, what)
     if _is_cue(path, head):
         track, start, raw = _cue_track(path)
         image = Image(track, start, raw)
@@ -199,7 +207,7 @@ def open_image(path):
         image = Image(path)
     if image.sectors <= PVD:
         image.close()
-        raise _Refused(NOT_CD % path)
+        raise _Refused('not_cd', path)
     return image
 
 
@@ -212,7 +220,7 @@ class Volume:
         self.image, self.path = image, path
         pvd = image.read(PVD, SECTOR)
         if pvd[1:6] != b'CD001' or pvd[0] != 1:
-            raise _Refused(NOT_CD % path)
+            raise _Refused('not_cd', path)
         self.name = pvd[40:72].decode('latin1').strip(' \0')
         self.root = struct.unpack_from('<I', pvd, 158)[0], struct.unpack_from('<I', pvd, 166)[0]
         self._folders = {}
@@ -222,7 +230,7 @@ class Volume:
         key = (lba, size)
         if key not in self._folders:
             if size > 1 << 20 or lba + (size + SECTOR - 1) // SECTOR > self.image.sectors:
-                raise _Refused(PARTIAL % (self.path, 'a folder lies past its end'))
+                raise _Refused('partial', self.path, 'a folder lies past its end')
             data = self.image.read(lba, size)
             out, o = {}, 0
             while o < len(data):
@@ -258,7 +266,7 @@ class Volume:
         lba, size = self.find(path)
         count = (size + SECTOR - 1) // SECTOR
         if lba + count > self.image.sectors:
-            raise _Refused(PARTIAL % (self.path, '%s runs past its end' % path))
+            raise _Refused('partial', self.path, '%s runs past its end' % path)
         left = size
         for c in self.image.chunks(lba, count):
             if left <= 0:
@@ -288,23 +296,23 @@ def _identify(volume, path, pinned=None):
     """None when the volume is the pinned Tekken 3 (Europe) disc, else _Refused with the player's message."""
     pinned = PINNED if pinned is None else pinned
     if volume.name.upper() != VOLUME:
-        raise _Refused(OTHER_GAME % (path, 'its volume is %r' % volume.name if volume.name
-                                     else 'its volume has no name'))
+        raise _Refused('other_game', path, 'its volume is %r' % volume.name if volume.name
+                       else 'its volume has no name')
     cnf = volume.find('/SYSTEM.CNF')
     if cnf is None or cnf[1] > 1 << 16:
-        raise _Refused(OTHER_GAME % (path, 'it has no SYSTEM.CNF'))
+        raise _Refused('other_game', path, 'it has no SYSTEM.CNF')
     boot = _boot(volume.read('/SYSTEM.CNF').decode('latin1'))
     if boot != BOOT:
-        raise _Refused(OTHER_RELEASE % (path, boot or 'no program'))
+        raise _Refused('other_release', path, boot or 'no program')
     for name in (EXE_PATH, BNS_PATH):
         size, digest = pinned[name]
         found = volume.find(name)
         if found is None:
-            raise _Refused(OTHER_GAME % (path, 'it has no %s' % name))
+            raise _Refused('other_game', path, 'it has no %s' % name)
         if found[1] != size:
-            raise _Refused(MODIFIED % (path, '%s holds %d bytes, not %d' % (name, found[1], size)))
+            raise _Refused('modified', path, '%s holds %d bytes, not %d' % (name, found[1], size))
         if volume.sha1(name) != digest:
-            raise _Refused(MODIFIED % (path, '%s differs' % name))
+            raise _Refused('modified', path, '%s differs' % name)
 
 
 # ---------------------------------------------------------------------------------------------------------- the copy
@@ -318,9 +326,9 @@ class Tekken3:
         try:
             self.image = open_image(path)
         except _Refused as e:
-            raise NotTekken3(str(e)) from None
+            raise NotTekken3(e.kind, e.path, e.why) from None
         except (OSError, ValueError, struct.error) as e:
-            raise NotTekken3(UNREADABLE % (path, getattr(e, 'strerror', None) or e)) from None
+            raise NotTekken3('unreadable', path, str(getattr(e, 'strerror', None) or e)) from None
         try:
             self.volume = Volume(self.image, path)
             _identify(self.volume, path, pinned)
@@ -330,10 +338,10 @@ class Tekken3:
             self.archive = bns_.Archive(self._bns_read, size, bns_.toc(self.exe))
         except _Refused as e:
             self.close()
-            raise NotTekken3(str(e)) from None
+            raise NotTekken3(e.kind, e.path, e.why) from None
         except (OSError, ValueError, struct.error) as e:
             self.close()
-            raise NotTekken3(UNREADABLE % (path, getattr(e, 'strerror', None) or e)) from None
+            raise NotTekken3('unreadable', path, str(getattr(e, 'strerror', None) or e)) from None
 
     def __enter__(self):
         return self
@@ -361,7 +369,7 @@ class Tekken3:
         try:
             return self.volume.read(path)
         except _Refused as e:
-            raise NotTekken3(str(e)) from None
+            raise NotTekken3(e.kind, e.path, e.why) from None
 
     def title(self):
         """'Tekken 3 (Europe, SCES-01237), .bin (raw sectors)' for the log."""
@@ -371,12 +379,13 @@ class Tekken3:
 
 def check(path):
     """What a launcher says about `path` as the player's Tekken 3: {'found': bool, 'path', 'error': the player's
-    message or None, 'title': the copy's description for the log, or None}."""
+    message or None, 'kind': its MESSAGES key or None, 'why': its detail or None, 'title': the copy's description for
+    the log, or None}."""
     try:
         with Tekken3(path) as copy:
-            return {'found': True, 'path': path, 'error': None, 'title': copy.title()}
+            return {'found': True, 'path': path, 'error': None, 'kind': None, 'why': None, 'title': copy.title()}
     except NotTekken3 as e:
-        return {'found': False, 'path': path, 'error': str(e), 'title': None}
+        return {'found': False, 'path': path, 'error': str(e), 'kind': e.kind, 'why': e.why, 'title': None}
 
 
 def open_copy(path):

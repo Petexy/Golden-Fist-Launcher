@@ -13,7 +13,10 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
                                made before has none: the launcher offers to update a pack missing one), and
                                without_subtitles = 1 when a Tekken 7 fighter's subtitles were not saved when it was
                                imported (Steam was not running): its intro and win poses show none, and the launcher
-                               offers to update it
+                               offers to update it, and look = 3ds | tekken3 for a fighter of an older game that can
+                               wear another game's look (Gon: his 3DS game's, tekken3/look3ds.py): the one it was
+                               made with (the launcher offers to update a pack made without the look the player's
+                               copies give now; the port ignores this too)
     <code>.xml                 item database (BXML)
     <code>.nud .nut .bon       body model, textures, skeleton
     <code>.mop                 spring entries of its extra bones (Kazumi's tiger)
@@ -286,7 +289,7 @@ def revision(d):
 
 
 def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(), gauge_sound=None,
-                  without_subtitles=False, subtitle_languages=()):
+                  without_subtitles=False, subtitle_languages=(), look=None):
     """voice_extra: the se_Chr tones of the shouts past the donor's (the port appends them to the voice list);
     sound_extra: the se_Chr tones of its sound effects (the port appends them to its item sounds: convert/sounds.py);
     gauge_sound: the item sound its gauge plays as it fills up (convert/gauge.py);
@@ -314,6 +317,7 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
             + ('stand_in = %s\n' % d.DONOR if getattr(d, 'WITHOUT_OWN_MOVESET', False) else '')
             + ('subtitle_languages = %s\n' % ' '.join(subtitle_languages) if subtitle_languages else '')
             + ('without_subtitles = 1\n' if without_subtitles else '')
+            + ('look = %s\n' % look if look else '')
             + ('voice_extra = %s\n' % ' '.join(map(str, voice_extra)) if voice_extra else '')
             + ('sound_extra = %s\n' % ' '.join(map(str, sound_extra)) if sound_extra else '')
             + ('weapons = %s\n' % ' '.join(item(*w) for w in weapons) if weapons else '')
@@ -350,7 +354,8 @@ def installed(folder):
     an older importer's; see above), 'revision' (0 without one), 'stand_in' (the code of the fighter whose moveset
     it fights with because its own could not be had, '' for none), 'without_subtitles' (made without its Tekken 7
     subtitles: not saved then), 'subtitle_languages' (the languages its subtitles were read in, a tuple; None: a pack
-    made before packs said), 'outfits' (how many preset outfits it has),
+    made before packs said), 'look' (the look it was made with: '3ds', 'tekken3', or None: a fighter with one look,
+    or a pack made before packs said), 'outfits' (how many preset outfits it has),
     'valid' (the port takes it: a three-letter code and a donor), 'current' (valid and of PACK_FORMAT: the port loads
     it), 'newer' (valid and of a later format)}], by folder name. A folder whose name starts with a dot is none
     (write()'s pack being made, or the one it replaces; the port skips them too)."""
@@ -372,7 +377,7 @@ def installed(folder):
                         format=form, revision=number(v.get('revision', '')) or 0, stand_in=v.get('stand_in', ''),
                         without_subtitles=v.get('without_subtitles', '') == '1',
                         subtitle_languages=tuple(v['subtitle_languages'].split()) if 'subtitle_languages' in v
-                        else None, outfits=len(v.get('outfits', '').split()), valid=valid,
+                        else None, look=v.get('look') or None, outfits=len(v.get('outfits', '').split()), valid=valid,
                         current=valid and form == PACK_FORMAT, newer=valid and form > PACK_FORMAT))
     return out
 
@@ -470,7 +475,7 @@ def target_of(folder, d):
 
 
 def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(),
-          gauge_sound=None, without_subtitles=False, subtitle_languages=()):
+          gauge_sound=None, without_subtitles=False, subtitle_languages=(), look=None):
     """Writes the pack <folder>/<code>/ from files {suffix or file name: bytes} (a suffix starts with '.': the file
     is <code><suffix>); returns its path. The pack is made whole in a hidden folder beside its place first
     (.<code>.part, character.ini last), which then takes the place of the fighter's earlier pack: that one goes
@@ -485,7 +490,7 @@ def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfi
     out.pop('character.ini', None)
     out['character.ini'] = character_ini(d, slot, chr_tones, voice_extra, weapons, outfits,
                                          sound_extra, gauge_sound, without_subtitles,
-                                         subtitle_languages).encode('utf-8')
+                                         subtitle_languages, look).encode('utf-8')
     os.makedirs(os.path.dirname(real), exist_ok=True)
     for path in (part, old):                        # (a killed write's, or one that could not be deleted)
         try:

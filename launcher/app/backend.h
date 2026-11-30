@@ -34,6 +34,9 @@ std::string file_url(const fs::path& path);
 // `done` gets the path, or "" when none was chosen, and is called on the UI thread by the app's queue (`post`).
 using Post = std::function<void(std::function<void()>)>;
 void system_pick_game(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done);
+// A copy for Tekken 3's characters: "tekken3" (the disc image) or "3ds" (the 3DS game's image).
+void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post,
+                      std::function<void(fs::path)> done);
 void system_pick_folder(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done);
 
 } // namespace launcher::app

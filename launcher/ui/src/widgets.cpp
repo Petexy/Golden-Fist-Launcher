@@ -1088,6 +1088,8 @@ void fighter_tile(Ui& ui, const std::string& id, const TileSpec& spec, Focus foc
                     top = rgba(255, 176, 46, .40f), mid = rgba(74, 40, 6, .84f), low = rgba(13, 8, 5, .92f);
                 if (spec.tone == TileTone::Pink)
                     top = rgba(255, 42, 140, .36f), mid = rgba(70, 8, 46, .82f), low = rgba(10, 6, 14, .92f);
+                if (spec.tone == TileTone::Violet)
+                    top = rgba(168, 92, 255, .40f), mid = rgba(42, 12, 74, .84f), low = rgba(8, 6, 14, .92f);
                 const float lift = 1 + .4f * f;
                 cv.fill(q,
                         Gradient::css(
@@ -1119,6 +1121,8 @@ void fighter_tile(Ui& ui, const std::string& id, const TileSpec& spec, Focus foc
                     cv.fill(top, Gradient::linear({r.x, 0}, {r.right(), 0}, c::kRed, rgb(0xff4fc0)));
                 else if (spec.tone == TileTone::Gold && !none)
                     cv.fill(top, Gradient::linear({r.x, 0}, {r.right(), 0}, rgb(0xff7a3c), rgb(0xffc93c)));
+                else if (spec.tone == TileTone::Violet && !none)
+                    cv.fill(top, Gradient::linear({r.x, 0}, {r.right(), 0}, rgb(0x8a4dff), rgb(0xd17cff)));
                 else cv.fill(top, (spec.tone == TileTone::Orange || spec.tone == TileTone::Gold ? rgb(0xff7a3c) : c::kRed).faded(none ? .5f : 1));
             }
             // Border.

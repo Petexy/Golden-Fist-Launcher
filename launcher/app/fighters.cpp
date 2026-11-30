@@ -89,6 +89,11 @@ std::pair<std::string, std::string> split_name(const std::string& display) {
 // [Tekken 8?][DLC?]
 const char* kGroupTitles[2][2] = {{"Tekken 7", "Tekken 7 DLC"}, {"Tekken 8", "Tekken 8 DLC"}};
 
+// A choice of a copy for Tekken 3's characters (the disc image, the 3DS game's image) or Forget.
+bool copy_action(const std::string& id) {
+    return id == "choose-tekken3" || id == "choose-3ds" || id == "forget-3ds";
+}
+
 namespace art = launcher::game_art;
 
 // The part of a portrait (its texture's 0..1) a w x h box shows: `tall` pixels of the picture from a little above
@@ -142,8 +147,8 @@ std::vector<App::FighterGroup> App::fighter_groups() const {
     for (const m::GameGroup& g : cv.games) {
         const bool t8 = g.game == kTekken8;
         FighterGroup base;
-        base.key = t8 ? "t8" : "t7";
-        base.title = kGroupTitles[t8][0];
+        base.key = t8 ? "t8" : g.game == kTekken3 ? "t3" : "t7";
+        base.title = g.game == kTekken3 ? "Tekken 3" : kGroupTitles[t8][0];
         base.game = g.game;
         base.group = &g;
         for (const m::FighterRow& r : g.rows) base.rows.push_back(&r);
@@ -187,8 +192,10 @@ std::vector<m::Action> App::fighter_actions(const m::FighterRow& r) const {
     std::vector<m::Action> out;
     const m::Action* main = nullptr;
     const m::Action* remove = nullptr;
+    std::vector<const m::Action*> copies; // (a Tekken 3 character's: the disc image to choose, beside Add)
     for (const m::Action& a : r.buttons) {
         if (a.id.starts_with("remove:")) remove = &a;
+        else if (copy_action(a.id)) copies.push_back(&a);
         else main = &a;
     }
     // (The model's words, in the same language: the row's main button removes them.)
@@ -206,6 +213,7 @@ std::vector<m::Action> App::fighter_actions(const m::FighterRow& r) const {
         add.describe.why = add.why;
         out.push_back(add);
     }
+    for (const m::Action* a : copies) out.push_back(*a);
     if (r.outfits) out.push_back(*r.outfits);
     if (main_is_remove) out.push_back(*main);
     if (remove) out.push_back(*remove);
@@ -360,6 +368,7 @@ void App::fighters(const Box& crimson, const Box& blue) {
                 t.code = tile_code(r->display);
                 t.name = short_name(r->display);
                 t.tone = fg.game == kTekken8 ? (fg.dlc ? TileTone::Gold : TileTone::Orange)
+                         : fg.game == kTekken3 ? TileTone::Violet
                          : fg.dlc            ? TileTone::Pink
                                              : TileTone::Red;
                 const std::optional<bool> o = f ? m::owns(model_->facts(), *f) : std::nullopt;
@@ -412,6 +421,15 @@ std::vector<m::Action> App::group_actions(const FighterGroup& fg) const {
     const m::GameGroup& g = *fg.group;
     if (fg.dlc) {
         out.push_back(g.dlc->add_owned);
+        return out;
+    }
+    if (fg.game == kTekken3) {
+        // (Its one character's tile adds and updates him: the header chooses the copies he is read from.)
+        for (const m::Fact& f : view_.characters.facts)
+            if (f.id == kTekken3 || f.id == "look3ds")
+                for (const m::Line& l : f.lines)
+                    for (const m::Action& a : l.actions) out.push_back(a);
+        for (const m::Action& a : g.head) out.push_back(a);
         return out;
     }
     const m::Action* update = nullptr;
@@ -552,19 +570,28 @@ void App::fighter_view(const std::string& name) {
         if (s.fighters[static_cast<size_t>(i)].name == name) index = i + 1;
     section_label(ui, "fv/label", tr("fighters.fighter", "Fighter"), Half::Blue, std::to_string(index) + "/" + std::to_string(total),
                   fit({}, SeamFit::BlueRect));
-    const bool t8 = f->of(kTekken8);
+    const bool t8 = f->of(kTekken8), t3 = f->of(kTekken3);
     const std::optional<bool> owned = m::owns(facts, *f);
     {
         auto row = ui.open("fv/game", fit(Box{.layout = Layout::Row, .h = Size::fixed(26), .margin = {0, 0, 0, 10},
                                               .gap = 12, .align = Align::Center},
                                           SeamFit::BlueRect));
-        pill(ui, "fv/game-pill", (t8 ? "Tekken 8" : "Tekken 7") + std::string(f->dlc ? " · DLC" : ""), t8 ? Tone::Blue : Tone::Red);
+        pill(ui, "fv/game-pill", m::game_name(f->game) + std::string(f->dlc ? " · DLC" : ""), t8 ? Tone::Blue : Tone::Red);
         std::string found;
         if (f->dlc) {
             found = owned == true    ? tr("fighters.steam_owned", "Steam: owned")
                     : owned == false ? tr("fighters.steam_not_owned", "Steam: not owned")
                     : facts.owned.state == m::OwnedState::kChecking ? tr("fighters.steam_asking", "Steam: asking…")
                                                                      : tr("fighters.steam_unknown", "Steam: not known");
+        } else if (t3) {
+            // (One short line, as it fits beside the pill: while the disc image cannot be read, that; once it can,
+            // his look: the one his pack has once added, else the one he would get.)
+            const bool look3ds = f->added() && !f->look.empty() ? f->look == kLook3ds : s.look3ds.found;
+            found = s.tekken3.found && f->looks ? (look3ds ? tr("fighters.look_3ds", "3DS look")
+                                                           : tr("fighters.look_tekken3", "Tekken 3 look"))
+                    : s.tekken3.found  ? tr("fighters.disc_found", "Disc image found")
+                    : s.tekken3.chosen() ? tr("fighters.disc_unusable", "Disc image cannot be used")
+                                         : tr("fighters.disc_not_chosen", "Disc image not chosen");
         } else {
             const bool usable = t8 ? s.tekken8_usable() : s.tekken7_usable();
             const bool present = t8 ? s.tekken8_found : s.tekken7_found;
@@ -637,7 +664,7 @@ void App::fighter_view(const std::string& name) {
         else
             sentence = tr("fighters.not_in_game", "Not in the game yet: Add makes their pack from your {game}. It "
                                                   "takes a few minutes.",
-                          {{"game", t8 ? "Tekken 8" : "Tekken 7"}});
+                          {{"game", m::game_name(f->game)}});
     }
     {
         auto row = ui.open("fv/state", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
@@ -711,9 +738,11 @@ void App::group_view(const std::string& group, const std::string& action_id,
     // The games and Steam as the importer found them.
     std::vector<Fact> list;
     for (const m::Fact& f : cv.facts) {
-        const bool game_fact = f.id == kTekken7 || f.id == kTekken8;
+        const bool game_fact = f.id == kTekken7 || f.id == kTekken8 || f.id == kTekken3;
         if (game_fact && f.id != fg->game) continue;
         if (f.id == "missing") continue;
+        // (Tekken 3's: its disc image and the 3DS look; nothing of Steam.)
+        if ((f.id == "look3ds") != (fg->game == kTekken3) && !game_fact && f.id != "game") continue;
         std::vector<Run> runs;
         for (const m::Line& l : f.lines) {
             if (!l.actions.empty()) continue;
@@ -759,6 +788,8 @@ void App::group_view(const std::string& group, const std::string& action_id,
     std::string body;
     if (!a.enabled) {
         body = a.why;
+    } else if (copy_action(action_id)) {
+        body = a.describe.explain;
     } else if (!names.empty()) {
         std::vector<std::string> shown;
         for (const std::string& nm : names) shown.push_back(m::display_name(fa, nm));

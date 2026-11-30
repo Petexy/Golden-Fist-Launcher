@@ -6,6 +6,7 @@
 #include "builders.h"
 #include "rules.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace launcher::model {
@@ -50,6 +51,56 @@ std::string wait_add() { return tr("chars.wait_add", "Wait for it to end, then a
 std::string wait_remove() { return tr("chars.wait_remove", "Wait for it to end, then remove characters."); }
 std::string wait_update() { return tr("chars.wait_update", "Wait for it to end, then update characters."); }
 std::string wait_outfits() { return tr("chars.wait_outfits", "Wait for it to end, then change outfits."); }
+
+// Tekken 3's disc image chosen, or another (the in-app browser, then chosen_copy).
+Action choose_tekken3(const Facts& facts) {
+    const ChosenCopy& c = facts.status->tekken3;
+    Action a = button("choose-tekken3", c.chosen() ? tr("chars.change_disc", "Change Disc Image…")
+                                                   : tr("chars.choose_disc", "Choose Disc Image…"),
+                      true);
+    a.describe.title = tr("chars.tekken3_disc", "Tekken 3 disc image");
+    a.describe.explain = tr("chars.tekken3_disc_explain",
+                            "Your own Tekken 3 (Europe, SCES-01237) disc image: a .cue with its .bin, a .bin or an "
+                            ".iso. Its characters' moves, model and voice are read from it when they are added.");
+    a.describe.path = c.found ? c.path : std::string();
+    return a;
+}
+
+// The 3DS game's image for a Tekken 3 character's other look: chosen, or another; Forget when one is chosen.
+// Why a Tekken 3 fighter is to update for his look (the 3DS image chosen, or no longer).
+std::string look_update_text(const Fighter& f) {
+    return f.look == kLook3ds ? tr("chars.update_look_tekken3", "Made with their look from the 3DS game, whose image "
+                                                                "is no longer chosen: updating them gives them back "
+                                                                "their Tekken 3 look.")
+                              : tr("chars.update_look3ds", "Made with their Tekken 3 look: updating them gives them "
+                                                           "their look from the 3DS game image chosen.");
+}
+
+std::vector<Action> look3ds_actions(const Facts& facts) {
+    const ChosenCopy& c = facts.status->look3ds;
+    std::vector<Action> out;
+    Action a = button("choose-3ds", c.chosen() ? tr("chars.change_3ds", "Change 3DS Image…")
+                                               : tr("chars.choose_3ds", "Choose 3DS Image…"),
+                      true);
+    a.describe.title = tr("chars.look3ds", "3DS look");
+    a.describe.explain = tr("chars.look3ds_explain",
+                            "Optional: your own decrypted image of {game} (a .3ds, .cci or .cxi). Gon is then added "
+                            "with his model, pictures and voice from it, keeping his Tekken 3 moves. Encrypted images "
+                            "cannot be read: no keys are ever used.",
+                            {{"game", c.title.empty() ? std::string("Gon: Baku Baku Baku Baku Adventure") : c.title}});
+    a.describe.path = c.found ? c.path : std::string();
+    out.push_back(a);
+    if (c.chosen()) {
+        // (Named in full: in Tekken 3's group header it stands beside the two Choose buttons.)
+        Action forget = button("forget-3ds", tr("chars.forget_3ds", "Forget 3DS Image"), true);
+        forget.flat = true;
+        forget.describe.title = forget.label;
+        forget.describe.explain = tr("chars.forget_3ds_explain", "Gon is made with his Tekken 3 look again the next "
+                                                                 "time he is added or updated.");
+        out.push_back(forget);
+    }
+    return out;
+}
 
 // Why an import button of a game is disabled, when nothing else says: the
 // task, the game, what the button's own rule says.
@@ -104,6 +155,7 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         r.pill = Pill{tr("chars.pill_update", "Update ready"), PillKind::kWarn,
                       f.stand_in ? tr("chars.update_stand_in",
                                       "They fight with Heihachi's moves: updating them gives them their own.")
+                      : f.look_update ? look_update_text(f)
                       : f.without_subtitles
                           ? tr("chars.update_subtitles", "Their intro and win subtitles could not be saved from Tekken "
                                                          "7 when they were added (Steam was not running): updating "
@@ -178,6 +230,8 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
     } else if (owned != false) {
         add_button(tr("chars.add", "Add"), tr("chars.add_title", "Add {name}", {{"name", f.display}}));
     }
+    // (A Tekken 3 character: what to do when the disc image cannot be read, beside Add.)
+    if (f.of(kTekken3) && facts.status && !facts.status->tekken3.found) r.buttons.push_back(choose_tekken3(facts));
     r.describe.title = f.display;
     r.describe.state = r.pill                  ? r.pill->text
                        : !r.state_text.empty() ? r.state_text
@@ -300,16 +354,19 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
     GameGroup g;
     g.game = game;
     g.heading = tr("chars.heading", "{game}'s characters", {{"game", game_name(game)}});
-    g.about = tr("chars.about", "They join the roster beside the game's own fighters. Each takes a few minutes; the "
-                                "first time, {game} runs hidden in the background to save their moves.",
-                 {{"game", game_name(game)}});
+    g.about = game == kTekken3
+                  ? tr("chars.about3", "They join the roster beside the game's own fighters, made from your own Tekken 3 "
+                                       "disc image in a minute or two; nothing runs in the background.")
+                  : tr("chars.about", "They join the roster beside the game's own fighters. Each takes a few minutes; "
+                                      "the first time, {game} runs hidden in the background to save their moves.",
+                       {{"game", game_name(game)}});
     int base_count = 0;
     for (const Fighter& f : s.fighters) base_count += f.of(game) && f.dlc == 0;
-    if (!tekken8 || base_count > 1) {
+    if (game == kTekken7 || base_count > 1) {
         const auto base = base_to_add(facts, game);
         std::string why = task ? task_why(wait_add()) : game_why(facts, game);
         if (why.empty() && base.empty()) why = tr("chars.all_added", "Every character that can be added now is added.");
-        Action add_all = button(tekken8 ? "add-all:tekken8" : "add-all", tr("chars.add_all", "Add All"),
+        Action add_all = button(game == kTekken7 ? std::string("add-all") : "add-all:" + game, tr("chars.add_all", "Add All"),
                                 usable && !task && !base.empty(), why);
         add_all.describe.title = tr("chars.add_all_title", "Add All: {what}", {{"what", g.heading}});
         g.head.push_back(add_all);
@@ -456,8 +513,10 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
         if (f.of(game) && f.update && !f.stand_in && owns(facts, f) != false) updates.push_back(&f);
     }
     if (!updates.empty()) {
+        // (One to update for his look alone: that, not a newer version.)
         Line line = note_line(Icon::kUpdate,
-                              updates.size() == 1
+                              updates.size() == 1 && updates[0]->look_update ? look_update_text(*updates[0])
+                              : updates.size() == 1
                                   ? tr("chars.updates_one", "{name} was made by an older version: update them to get "
                                                             "what this one adds.",
                                        {{"name", updates[0]->display}})
@@ -469,13 +528,13 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
                               true);
         const auto names = to_update(facts, game);
         std::string tip;
-        if (usable && names.empty()) {
+        if (usable && names.empty() && game != kTekken3) {
             tip = !tekken8                                ? tr("chars.steam_tekken7", "Start Steam: Tekken 7 needs it")
                   : !owns(facts, *updates[0]).has_value() ? unknown_owned_why(facts, *updates[0])
                                                           : not_addable_why(facts, *updates[0]);
         }
         std::string why = !tip.empty() ? tip : task ? task_why(wait_update()) : game_why(facts, game);
-        line.actions.push_back(button(tekken8 ? "update-all:tekken8" : "update-all",
+        line.actions.push_back(button(game == kTekken7 ? std::string("update-all") : "update-all:" + game,
                                       updates.size() == 1 ? tr("chars.update", "Update")
                                                           : tr("chars.update_all", "Update All"),
                                       usable && !task && !names.empty(), why, tip));
@@ -555,7 +614,7 @@ void add_all_owned(const Facts& facts, CharactersView& v) {
         why = task_why(wait_add());
     } else if (!can_import(facts, &why)) {
     } else if (names.empty()) {
-        why = game_usable(facts, kTekken7) || game_usable(facts, kTekken8)
+        why = game_usable(facts, kTekken7) || game_usable(facts, kTekken8) || game_usable(facts, kTekken3)
                   ? tr("chars.all_owned_added", "Every character you own that can be added now is added.")
                   : tr("chars.no_game_usable", "Neither Tekken 7 nor Tekken 8 can be used to add characters now.");
     }
@@ -638,6 +697,48 @@ CharactersView characters_view(const Facts& facts) {
     // (launcher.py's words for it, in the same language)
     game_fact(kTekken8, "Tekken 8", s.tekken8_usable(), s.tekken8_found, s.tekken8_path, s.tekken8_error,
               tr("worker.tekken8_absent", "Tekken 8 is not installed in any Steam library"), s.tekken7_usable());
+
+    // Tekken 3's disc image and the 3DS game's image for a look, as chosen (nothing looks for them): only with a
+    // character of Tekken 3 in the importer.
+    const bool tekken3 = std::any_of(s.fighters.begin(), s.fighters.end(), [](const Fighter& f) { return f.of(kTekken3); });
+    std::vector<std::string> looks;
+    for (const Fighter& f : s.fighters)
+        if (f.looks) looks.push_back(f.display);
+    const auto copy_fact = [&](const char* id, std::string name, const ChosenCopy& c, std::string none, Tone none_tone,
+                               std::vector<Action> actions) {
+        Fact fact;
+        fact.id = id;
+        fact.name = name;
+        fact.describe.title = name;
+        if (c.found) {
+            // (One line, as the games' facts: the path, wrapped where it is long.)
+            fact.lines.push_back(text_line(c.path, Tone::kPath));
+            fact.describe.path = c.path;
+            fact.describe.state = tr("chars.found", "Found");
+        } else if (!c.chosen()) {
+            fact.lines.push_back(text_line(none, none_tone));
+            fact.describe.state = none;
+        } else {
+            const std::string text = tr("chars.fact_error", "{state}: {error}",
+                                        {{"state", tr("chars.cannot_use", "Cannot be used")}, {"error", c.error}});
+            fact.lines.push_back(text_line(text, Tone::kError));
+            fact.describe.state = text;
+        }
+        Line buttons;
+        buttons.actions = std::move(actions);
+        fact.lines.push_back(buttons);
+        v.facts.push_back(fact);
+    };
+    if (tekken3) {
+        copy_fact(kTekken3, "Tekken 3", s.tekken3, tr("chars.not_chosen", "Not chosen"), Tone::kWarning,
+                  {choose_tekken3(facts)});
+    }
+    if (tekken3 && !looks.empty()) {
+        copy_fact("look3ds", tr("chars.look3ds", "3DS look"), s.look3ds,
+                  tr("chars.look3ds_none", "Not chosen (optional): {names} keeps the Tekken 3 look",
+                     {{"names", joined(looks)}}),
+                  Tone::kDim, look3ds_actions(facts));
+    }
 
     bool unsaved8 = false;
     for (const Fighter& f : s.fighters) unsaved8 = unsaved8 || (f.of(kTekken8) && !f.moveset_saved);
@@ -781,6 +882,7 @@ CharactersView characters_view(const Facts& facts) {
         v.games.push_back(game_group(facts, kTekken7));
         v.games.push_back(game_group(facts, kTekken8));
     }
+    if (tekken3) v.games.push_back(game_group(facts, kTekken3));
     return v;
 }
 

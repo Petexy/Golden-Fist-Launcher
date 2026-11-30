@@ -2056,6 +2056,166 @@ void add_all_everything(const fs::path& golden, const fs::path& scratch) {
     }});
 }
 
+// Tekken 3's character (Gon): read from the disc image the player chooses (nothing looks for one), with an optional
+// 3DS game image for his other look; both kept in the launcher's settings and passed to the importer.
+void tekken3_copies(const fs::path& golden, const fs::path& scratch) {
+    current = "Tekken 3's copies";
+    const auto with_gon = [&](const std::string& copies, const std::string& gon) {
+        std::string text = read(golden / "installed" / "case.json");
+        const auto insert = [&](const std::string& after, const std::string& what) {
+            const size_t at = text.find(after);
+            CHECK(at != std::string::npos);
+            if (at != std::string::npos) text.insert(at + after.size(), what);
+        };
+        insert("\"status\": {", copies + ",");
+        insert("\"fighters\": [", gon + ",");
+        const auto parsed = json::parse(text);
+        CHECK(parsed.has_value());
+        return parsed.value_or(json::Value());
+    };
+    const std::string none = R"("tekken3": {"found": false, "path": null, "error": "No Tekken 3 disc image chosen",
+                                            "kind": "none", "title": null},
+                                "look3ds": {"found": false, "path": null, "error": "No 3DS game image chosen",
+                                            "kind": "none", "title": "Gon: Baku Baku Baku Baku Adventure"})";
+    const std::string gon = R"({"name": "gon", "display": "Gon", "code": "gon", "game": "tekken3", "dlc": null,
+                                "installed": false, "outdated": false, "newer": false, "update": false,
+                                "moveset_saved": true, "outfits": 0, "outfits_added": false, "needs_game": false,
+                                "look": null, "look_update": false})";
+    // None chosen: his group asks for the disc image; he cannot be added yet, and is in no Add All.
+    replay(with_gon(none, gon), Caps::linux_caps(), scratch / "none", {0, [](Harness& h) {
+        h.settle();
+        const Facts& f = h.model.facts();
+        CHECK(f.status && f.status->tekken3.kind == "none" && !f.status->tekken3.chosen() && !f.status->look3ds.found);
+        const Fighter* g = fighter(f, "gon");
+        CHECK(g && g->of(kTekken3) && g->looks && g->look.empty());
+        if (!g) return;
+        CHECK(!game_usable(f, kTekken3));
+        CHECK_EQ(game_name(kTekken3), std::string("Tekken 3"));
+        const auto all = all_owned_to_add(f);
+        CHECK(std::find(all.begin(), all.end(), "gon") == all.end());
+        const CharactersView v = characters_view(f);
+        const Fact *disc = nullptr, *look = nullptr;
+        for (const Fact& x : v.facts) {
+            if (x.id == kTekken3) disc = &x;
+            if (x.id == "look3ds") look = &x;
+        }
+        CHECK(disc && look);
+        if (!disc || !look) return;
+        CHECK_EQ(disc->lines[0].text, std::string("Not chosen"));
+        CHECK(disc->lines.back().actions.size() == 1 && disc->lines.back().actions[0].id == "choose-tekken3" &&
+              disc->lines.back().actions[0].label == "Choose Disc Image…");
+        CHECK(look->lines[0].text.starts_with("Not chosen (optional): Gon keeps"));
+        CHECK(look->lines.back().actions.size() == 1 && look->lines.back().actions[0].id == "choose-3ds");
+        const GameGroup* group = nullptr;
+        for (const GameGroup& x : v.games)
+            if (x.game == kTekken3) group = &x;
+        CHECK(group != nullptr && v.games.back().game == kTekken3);
+        if (!group) return;
+        CHECK_EQ(group->heading, std::string("Tekken 3's characters"));
+        CHECK(group->head.empty()); // (one character: his tile adds him)
+        CHECK(group->rows.size() == 1 && group->rows[0].name == "gon");
+        if (group->rows.size() != 1) return;
+        bool add = false, choose = false;
+        for (const Action& a : group->rows[0].buttons) {
+            if (a.id == "fighter:gon") add = !a.enabled && a.why == tekken3_choose();
+            if (a.id == "choose-tekken3") choose = a.enabled;
+        }
+        CHECK(add && choose);
+        // Choose: the browser for the disc image; chosen: kept, saved and asked about.
+        h.model.activate("choose-tekken3", h.now);
+        const std::vector<Effect> fx = h.model.activate("choose-tekken3", h.now);
+        CHECK(fx.size() == 1 && fx[0].kind == Effect::Kind::kChooseCopy && fx[0].text == kTekken3);
+        const size_t before = h.starter.started.size();
+        const std::vector<Effect> saved = h.model.chosen_copy(kTekken3, "/games/ps1/Tekken 3 (Europe).cue", h.now);
+        CHECK(saved.size() == 1 && saved[0].kind == Effect::Kind::kSaveLauncher);
+        CHECK_EQ(h.model.launcher_settings().tekken3_copy, std::string("/games/ps1/Tekken 3 (Europe).cue"));
+        CHECK(h.starter.started.size() == before + 1);
+        if (h.starter.started.size() == before + 1) {
+            const std::vector<std::string>& argv = h.starter.started[before].argv;
+            const auto at = std::find(argv.begin(), argv.end(), "--tekken3");
+            CHECK(std::find(argv.begin(), argv.end(), "status") != argv.end());
+            CHECK(at != argv.end() && at + 1 != argv.end() && *(at + 1) == "/games/ps1/Tekken 3 (Europe).cue");
+            CHECK(std::find(argv.begin(), argv.end(), "--3ds") == argv.end());
+        }
+        // (The same again: nothing to save.)
+        CHECK(h.model.chosen_copy(kTekken3, "/games/ps1/Tekken 3 (Europe).cue", h.now).empty());
+        h.settle();
+    }});
+    // Both found, his pack made with the Tekken 3 look: an update for his 3DS look; Add passes both copies on.
+    const std::string found = R"J("tekken3": {"found": true, "path": "/games/ps1/t3.cue", "error": null, "kind": null,
+                                             "title": "Tekken 3 (Europe, SCES-01237), t3.bin (raw sectors)"},
+                                 "look3ds": {"found": true, "path": "/games/3ds/gon.3ds", "error": null,
+                                             "kind": null, "title": "Gon: Baku Baku Baku Baku Adventure"})J";
+    std::string added = gon;
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"\"installed\": false", "\"installed\": true"},
+                                   {"\"update\": false", "\"update\": true"},
+                                   {"\"look\": null", "\"look\": \"tekken3\""},
+                                   {"\"look_update\": false", "\"look_update\": true"}})
+        added.replace(added.find(from), from.size(), to);
+    replay(with_gon(found, added), Caps::linux_caps(), scratch / "found", {0, [](Harness& h) {
+        h.settle();
+        LauncherSettings s = h.model.launcher_settings();
+        s.tekken3_copy = "/games/ps1/t3.cue";
+        s.look3ds_copy = "/games/3ds/gon.3ds";
+        h.model.set_launcher_settings(s);
+        const Facts& f = h.model.facts();
+        const Fighter* g = fighter(f, "gon");
+        CHECK(g && g->added() && g->update && g->look == "tekken3" && g->look_update);
+        if (!g) return;
+        CHECK(game_usable(f, kTekken3) && addable(f, *g));
+        const CharactersView v = characters_view(f);
+        bool said = false, choose = false, forget = false;
+        for (const GameGroup& x : v.games)
+            for (const FighterRow& r : x.rows)
+                if (r.name == "gon" && r.pill) {
+                    said = r.pill->text == "Update ready" && r.pill->explain.starts_with("Made with their Tekken 3 look");
+                    for (const Action& a : r.buttons) choose = choose || a.id == "choose-tekken3";
+                }
+        for (const Fact& x : v.facts)
+            if (x.id == "look3ds")
+                for (const Action& a : x.lines.back().actions) forget = forget || a.id == "forget-3ds";
+        CHECK(said && !choose && forget);
+        // (His group says why too: his look, not an older version.)
+        bool noted = false;
+        for (const GameGroup& x : v.games)
+            if (x.game == kTekken3)
+                for (const Line& l : x.notes) noted = noted || l.text.starts_with("Made with their Tekken 3 look");
+        CHECK(noted);
+        const UpdatePlan p = update_plan(f);
+        CHECK(std::find(p.fighters.begin(), p.fighters.end(), "gon") != p.fighters.end());
+        const size_t before = h.starter.started.size();
+        h.model.activate("fighter:gon", h.now);
+        CHECK(h.model.task().running() && h.model.task().spec().hidden.empty()); // (nothing runs hidden for him)
+        CHECK(h.starter.started.size() == before + 1);
+        if (h.starter.started.size() == before + 1) {
+            const Command& c = h.starter.started[before];
+            CHECK(is_import(c) && has_arg(c, "gon") && has_arg(c, "--tekken3") && has_arg(c, "/games/ps1/t3.cue") &&
+                  has_arg(c, "--3ds") && has_arg(c, "/games/3ds/gon.3ds"));
+        }
+        h.settle();
+        // Forget: kept no more, the status asked without it.
+        const size_t asked = h.starter.started.size();
+        const std::vector<Effect> fx = h.model.activate("forget-3ds", h.now);
+        CHECK(fx.size() == 1 && fx[0].kind == Effect::Kind::kSaveLauncher);
+        CHECK(h.model.launcher_settings().look3ds_copy.empty() && h.model.facts().look3ds_copy.empty());
+        CHECK(h.starter.started.size() == asked + 1);
+        if (h.starter.started.size() == asked + 1) {
+            CHECK(!has_arg(h.starter.started[asked], "--3ds") && has_arg(h.starter.started[asked], "--tekken3"));
+        }
+        h.settle();
+    }});
+    // Windows: main.py gets them for the status and an import (it passes them on), never for a removal.
+    Facts w;
+    w.python = "python.exe";
+    w.windows.root = "C:/ttt2";
+    w.tekken3_copy = "D:/ps1/t3.cue";
+    WindowsCommands commands;
+    const std::optional<Command> status = commands.status(w);
+    CHECK(status && has_arg(*status, "--tekken3") && has_arg(*status, "D:/ps1/t3.cue") && !has_arg(*status, "--3ds"));
+    CHECK(has_arg(commands.import(w, {"gon"}, ""), "--tekken3"));
+    CHECK(!has_arg(commands.remove(w, {"gon"}), "--tekken3"));
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
@@ -2073,6 +2233,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     subtitles_later(golden, scratch / "subtitles-later");
     add_all_everything(golden, scratch / "add-all-everything");
     windows_release(golden, scratch / "windows-release");
+    tekken3_copies(golden, scratch / "tekken3-copies");
     std::printf("units: %d checks, %d ids activated, %d failed\n", checks - made, activated, failures - before);
 }
 

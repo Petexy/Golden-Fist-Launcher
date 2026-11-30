@@ -95,6 +95,7 @@ PRESETS = ()
 # image leaves him with Tekken 3's look
 LOOK_3DS = {
     'game': 'Gon: Baku Baku Baku Baku Adventure (Japan, CTR-P-AG7J)',
+    'product': 'CTR-P-AG7J',            # its product code (the launchers' check: look3ds.check)
     # his model with its textures: a part of the game's packed archive (its size, its SHA-1)
     'model': (609664, '3d0ad8ab6e5b2e644f61672a669e6f4613864287'),
     # his 3DS look wears the boxing gloves of this TTT2 fighter, read from the player's TTT2, at the size of his

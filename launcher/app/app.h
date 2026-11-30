@@ -277,6 +277,7 @@ private:
     void picker_screen(const ui::Box& crimson, const ui::Box& blue);
     void picker_rows();
     bool picker_activate(const std::string& id);
+    bool picker_wanted(const Entry& e) const; // a file the open browser's purpose takes
     // (By value: the callers pass the picker's own entry or folder, and choosing closes the picker.)
     void picker_chosen(fs::path path);
     void close_picker();
