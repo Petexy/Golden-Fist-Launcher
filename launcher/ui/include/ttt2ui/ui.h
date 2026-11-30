@@ -246,8 +246,13 @@ public:
     Rect rect(const std::string& id) const;  // screen points; empty when absent
     NodeState* state(const std::string& id);
     std::size_t duplicate_ids() const { return duplicates_; }
+    // The ids declared twice this frame (the second copy is renamed id~N, so what it would do is never done).
+    const std::vector<std::string>& duplicate_names() const { return duplicate_names_; }
     // Debug builds stop at an id declared twice in a frame (assert); tests that make one on purpose turn it off.
     void set_strict_ids(bool on) { strict_ids_ = on; }
+    // Pointer presses in the next `seconds` are dropped: the screen changed under the pointer (a double-click's
+    // second click on a browser's file, which the first click chose, closing it, was meant for that file).
+    void hold_pointer(double seconds) { pointer_held_until_ = frame_.now + seconds; }
     std::size_t node_count() const { return nodes_.size(); }
     std::size_t state_count() const { return states_.size(); }
     std::vector<std::string> focusable_ids() const;
@@ -341,6 +346,7 @@ private:
     std::unordered_map<std::string, int> index_;
     std::unordered_map<std::string, NodeState> states_;
     std::size_t duplicates_ = 0;
+    std::vector<std::string> duplicate_names_;
     std::vector<Event> events_;
 
     // focus
@@ -353,6 +359,7 @@ private:
     std::vector<int> locked_;       // locked boxes (Box::locked), outermost first
     std::vector<int> locked_items_; // items inside them (what an unlocking click names)
     int press_locked_ = -1;         // the locked box a press began on
+    std::string press_locked_item_; // the locked item it began on ("" for none)
     std::string hovered_;
     int item_of_node(int node) const;
     Vec2 drawn_shift(int node, float* opacity = nullptr) const;  // the drawing shift of a node and its ancestors
@@ -362,6 +369,7 @@ private:
     int highlight_side_ = 0;    // the half it is on (-1 crimson, 1 blue, 0 no seam): it jumps between halves
     int modal_ = -1;
     double modal_opened_ = -1;
+    double pointer_held_until_ = -1;
     Rect last_focus_rect_{};
     bool focus_by_mouse_ = false;
     bool snap_next_ = true;

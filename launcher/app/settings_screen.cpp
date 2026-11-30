@@ -314,9 +314,12 @@ void App::settings(const Box& crimson, const Box& blue) {
 // Keyboard: the 19 inputs in three columns (D-pad and Left stick, Face buttons and System, L / R / ZL / ZR).
 void App::settings_keys_crimson(const m::SettingsView& sv, const std::string& up) {
     Ui& ui = *ui_;
-    for (const m::Line& l : sv.keys_notes)
-        note(ui, "st/knote", l.tone == m::Tone::kError ? Tone::Bad : Tone::Warn, l.text,
+    // (Each its own id: a key file that cannot be saved and gives a key to two inputs has both.)
+    for (size_t i = 0; i < sv.keys_notes.size(); ++i) {
+        const m::Line& l = sv.keys_notes[i];
+        note(ui, "st/knote:" + std::to_string(i), l.tone == m::Tone::kError ? Tone::Bad : Tone::Warn, l.text,
              fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::CrimsonRect), "stroke:warn");
+    }
     const char* columns[3][2] = {{"D-pad", "Left stick"}, {"Face buttons", "System"}, {"Shoulders", nullptr}};
     // (The columns by keymap.h's groups; their headings in the launcher's language.)
     auto heading = [&sv](const char* g) {
@@ -878,11 +881,15 @@ bool App::name_edit_event(const Event& e) {
     case EventKind::TabNext: name_press("name:right", false); return true;
     case EventKind::SectionPrev:
     case EventKind::SectionNext: return true;
-    case EventKind::Unlock:
+    case EventKind::Unlock: {
+        // (The click also does what it does when no name is typed: a section opens, a switch turns.)
         handle(model_->activate("name:cancel", now()));
-        drill_out(e.delta ? e.id : std::string());
+        const bool acts = unlock_acts(e);
+        drill_out(e.delta ? e.id : std::string(), acts);
         name_edit_sync(now());
+        if (acts) unlock_act(e);
         return true;
+    }
     default: return false;
     }
 }

@@ -134,6 +134,7 @@ struct MenuRowSpec {
     bool ok = false;
     int check = -1;  // >= 0: a check box instead of the icon: 0 off, 1 on, 2 some (.oall)
     bool compact = false;  // a lower row with smaller letters
+    bool chevron = true;   // the "›" that says Accept opens something (none: a row that only tells)
 };
 void menu_row(Ui& ui, const std::string& id, const MenuRowSpec& spec, Focus focus = {}, const Box& box = {});
 // A fighter tile with its corner badge.

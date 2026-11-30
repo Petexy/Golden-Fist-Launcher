@@ -144,10 +144,19 @@ private:
     fs::path sound_folder() const;
     // The drill-in lock: `opener` (a crimson item) gave the focus to `target` on the blue side; the
     // crimson half is locked (ui::Box::locked, the stage's veil) until Back or a click on it. drill_out: the focus
-    // goes to `to` (a crimson item clicked), else back to the opener.
+    // goes to `to` (a crimson item clicked), else back to the opener; `quiet`: without its sound (the click goes on
+    // to act: unlock_act, with that item's own sound).
     void drill_in(const std::string& opener, const std::string& target);
-    void drill_out(const std::string& to = {});
+    void drill_out(const std::string& to = {}, bool quiet = false);
     bool drilled() const;
+    // An Unlock (a click on the locked half) that names an item which does not open the blue side: it also acts,
+    // as any click on it (unlock_act: Activate, or Refused when it is disabled).
+    bool unlock_acts(const ui::Event& e) const;
+    void unlock_act(const ui::Event& e);
+    // Accept on the details' log opens its file (Windows: open-log), by Enter or the pad only.
+    bool log_opens(ttt2::ui::Device device) const {
+        return device != ttt2::ui::Device::Mouse && view_.task.open_log && view_.task.open_log->enabled;
+    }
     void toast(const std::string& title, const std::string& text, bool bad = true);
     void run_preflight(const fs::path& game, const fs::path& folder, uint64_t generation);
     void run_uninstall(const fs::path& folder, UninstallOptions options);
@@ -159,6 +168,9 @@ private:
     // after the window has gone is dropped (Mailbox).
     using Poster = std::function<void(std::function<void()>)>;
     void run_detached(std::function<void(const Poster& post)> work);
+    // Posts onto this app's queue from any thread, and never once its window has gone (the system's file picker
+    // answers from its own thread, perhaps after the app).
+    Poster mailbox_poster() const;
     void answer_game(const fs::path& game);
     void sync_log();
     std::string focused_label() const;
@@ -237,6 +249,7 @@ private:
     void add_all_view();
     void needs_view();
     bool fighters_activate(const std::string& id);
+    bool fx_has_options(const std::string& id) const;
 
     // ---- Settings (settings_screen.cpp)
     static constexpr double kCaptureSeconds = 10; // choosing a key stops after this long without one
@@ -375,6 +388,7 @@ private:
 
     // what is shown
     Screen screen_ = Screen::kHome;
+    uint64_t preflight_seen_ = 0; // the install's checks whose end Home's preflight has shown (their generation)
     std::map<int, std::string> saved_focus_;
     bool quit_ = false;
     bool first_ = true;
@@ -397,6 +411,7 @@ private:
     m::TaskKind task_kind_ = m::TaskKind::kInstall;
     std::string task_title_;
     bool task_was_running_ = false;
+    int task_serial_ = 0; // the task runner's serial() at the last frame
     int updates_done_ = 0; // the model's updates_done() last heard (its chime)
     std::string home_primary_; // Home's slab's id last drawn (Play, Update, Install, ...)
     double update_scroll_since_ = -1; // when UPDATE's parts came on the blue side (scrolled to for a moment)

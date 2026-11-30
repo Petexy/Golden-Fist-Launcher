@@ -31,12 +31,15 @@ bool open_with_desktop(const std::string& url, std::string* error);
 std::string file_url(const fs::path& path);
 
 // The system's picker (Linux: the desktop portal, zenity or kdialog; Windows: the common dialog), for mouse users:
-// `done` gets the path, or "" when none was chosen, and is called on the UI thread by the app's queue (`post`).
+// `done` gets the path, or "" when none was chosen, with the reason when no dialog could be shown at all (no portal,
+// zenity or kdialog: SDL's words), and is called on the UI thread by the app's queue (`post`).
 using Post = std::function<void(std::function<void()>)>;
-void system_pick_game(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done);
+using Picked = std::function<void(fs::path chosen, std::string error)>;
+void system_pick_game(SDL_Window* window, const fs::path& start, Post post, Picked done);
 // A copy for Tekken 3's characters: "tekken3" (the disc image) or "3ds" (the 3DS game's image).
-void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post,
-                      std::function<void(fs::path)> done);
-void system_pick_folder(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done);
+void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post, Picked done);
+// A folder: `title` and `accept` say which one (where to install, a Settings > Folders folder ...).
+void system_pick_folder(SDL_Window* window, const fs::path& start, const std::string& title,
+                        const std::string& accept, Post post, Picked done);
 
 } // namespace launcher::app

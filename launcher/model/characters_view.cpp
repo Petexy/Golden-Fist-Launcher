@@ -334,7 +334,17 @@ void dlc_block(const Facts& facts, GameGroup& g, bool usable) {
     d.expander.describe.explain = note.text;
     const auto owned = owned_to_add(facts, g.game);
     std::string why = facts.task ? task_why(wait_add()) : game_why(facts, g.game);
-    if (why.empty() && owned.empty()) why = tr("chars.no_owned_addable", "No owned DLC character can be added now.");
+    // (None to add: the first one not added says why, when it is not that it is not owned, as a tile does:
+    // "Start Steam: it tells which DLC you own".)
+    if (why.empty() && owned.empty()) {
+        for (const Fighter& f : s.fighters) {
+            if (!why.empty() || !f.of(g.game) || f.dlc == 0 || f.added() || f.newer) continue;
+            const std::optional<bool> o = owns(facts, f);
+            if (!o) why = unknown_owned_why(facts, f);
+            else if (*o) why = not_addable_why(facts, f);
+        }
+        if (why.empty()) why = tr("chars.no_owned_addable", "No owned DLC character can be added now.");
+    }
     d.add_owned = button(tekken8 ? "add-all-owned:tekken8" : "add-all-owned", tr("chars.add_all_owned", "Add All Owned"),
                          usable && !facts.task && !owned.empty(), why);
     d.add_owned.describe.title = tr("chars.add_all_owned_title", "Add All Owned: {what}",
@@ -365,6 +375,11 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
     if (game == kTekken7 || base_count > 1) {
         const auto base = base_to_add(facts, game);
         std::string why = task ? task_why(wait_add()) : game_why(facts, game);
+        // (None to add now: while some are not added yet, the first one's reason, as their own Add says it: Start
+        // Steam ...; else all are.)
+        for (const Fighter& f : s.fighters)
+            if (why.empty() && base.empty() && game != kTekken3 && f.of(game) && f.dlc == 0 && !f.added() && !f.newer)
+                why = not_addable_why(facts, f);
         if (why.empty() && base.empty()) why = tr("chars.all_added", "Every character that can be added now is added.");
         Action add_all = button(game == kTekken7 ? std::string("add-all") : "add-all:" + game, tr("chars.add_all", "Add All"),
                                 usable && !task && !base.empty(), why);
@@ -620,9 +635,9 @@ void add_all_owned(const Facts& facts, CharactersView& v) {
     }
     Action a = button("add-all-owned:all", tr("chars.add_all_owned", "Add All Owned"), why.empty(), why);
     a.describe.title = tr("chars.add_all_owned_every", "Add All Owned: every game's characters");
-    a.describe.explain = tr("chars.add_all_owned_explain",
-                            "Adds every character that can be added now from the games on this PC: Tekken 7's and "
-                            "Tekken 8's own, and the DLC characters your Steam account owns.");
+    a.describe.explain = tr("chars.add_all_owned_explain3",
+                            "Adds every character that can be added now: Tekken 7's and Tekken 8's own, the DLC "
+                            "characters your Steam account owns, and Tekken 3's once its disc image is chosen.");
     v.add_all_owned = a;
 }
 

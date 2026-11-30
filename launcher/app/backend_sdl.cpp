@@ -85,18 +85,24 @@ namespace {
 
 struct Pick {
     Post post;
-    std::function<void(fs::path)> done;
+    Picked done;
 };
 
+// (SDL: files is null when the dialog failed, SDL_GetError says why; an empty list when it was closed.)
 void SDLCALL picked(void* data, const char* const* files, int) {
     std::unique_ptr<Pick> pick(static_cast<Pick*>(data));
     const fs::path chosen = files && files[0] ? utf8_path(files[0]) : fs::path();
+    std::string error;
+    if (!files) {
+        const char* why = SDL_GetError();
+        error = why && *why ? why : "no file dialog";
+    }
     auto done = std::move(pick->done);
-    pick->post([done, chosen] { done(chosen); });
+    pick->post([done, chosen, error] { done(chosen, error); });
 }
 
 void show(SDL_FileDialogType type, SDL_Window* window, const fs::path& start, const char* title, const char* accept,
-          bool filters, Post post, std::function<void(fs::path)> done, const std::string& kind = "game") {
+          bool filters, Post post, Picked done, const std::string& kind = "game") {
     // (SDL keeps the filters' pointers until the dialog ends: these stay, set again for each dialog.)
     static std::string archive, all;
     archive = kind == "tekken3" ? launcher::i18n::tr("picker.filter_disc", "Disc image (.cue, .bin, .iso)")
@@ -116,29 +122,27 @@ void show(SDL_FileDialogType type, SDL_Window* window, const fs::path& start, co
     if (!location.empty()) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, location.c_str());
     SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, title);
     if (accept) SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_ACCEPT_STRING, accept);
+    SDL_ClearError(); // (an older error is not this dialog's reason)
     SDL_ShowFileDialogWithProperties(type, picked, new Pick{std::move(post), std::move(done)}, props);
     SDL_DestroyProperties(props);
 }
 
 } // namespace
 
-void system_pick_game(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done) {
+void system_pick_game(SDL_Window* window, const fs::path& start, Post post, Picked done) {
     const std::string title = launcher::i18n::tr("picker.choose_wua_title", "Choose the game's .wua");
     show(SDL_FILEDIALOG_OPENFILE, window, start, title.c_str(), nullptr, true, std::move(post), std::move(done));
 }
 
-void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post,
-                      std::function<void(fs::path)> done) {
+void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post, Picked done) {
     const std::string title = what == "tekken3"
                                   ? launcher::i18n::tr("picker.choose_disc_title", "Choose your Tekken 3 disc image")
                                   : launcher::i18n::tr("picker.choose_3ds_title", "Choose the 3DS game's image");
     show(SDL_FILEDIALOG_OPENFILE, window, start, title.c_str(), nullptr, true, std::move(post), std::move(done), what);
 }
 
-void system_pick_folder(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done) {
-    const std::string title = launcher::i18n::tr("picker.where_title", "Choose where to install {game}",
-                                                 {{"game", "Tekken Tag Tournament 2"}});
-    const std::string accept = launcher::i18n::tr("picker.install_here", "Install Here");
+void system_pick_folder(SDL_Window* window, const fs::path& start, const std::string& title,
+                        const std::string& accept, Post post, Picked done) {
     show(SDL_FILEDIALOG_OPENFOLDER, window, start, title.c_str(), accept.c_str(), false, std::move(post),
          std::move(done));
 }

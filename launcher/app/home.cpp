@@ -661,6 +661,14 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
         int first_bad = -1;
         for (size_t i = 0; i < checks.size(); ++i)
             if (first_bad < 0 && checks[i]->icon_tone == m::Tone::kError) first_bad = static_cast<int>(i);
+        // (When the checks end, the focus goes from "Checking this PC…" to the first one that failed; also from
+        // the button that started them when they ended before a frame showed them running.)
+        const uint64_t generation = f.preflight ? f.preflight->generation : 0;
+        if (!running && generation != preflight_seen_) {
+            preflight_seen_ = generation;
+            if (first_bad >= 0 && (ui.focused() == "check:0" || !ui.focused().starts_with("check:")))
+                ui.focus("check:" + std::to_string(first_bad));
+        }
         for (size_t i = 0; i < checks.size(); ++i) {
             const m::Line& l = *checks[i];
             const bool ok = l.icon_tone != m::Tone::kError;

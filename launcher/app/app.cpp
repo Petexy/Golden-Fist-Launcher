@@ -77,6 +77,12 @@ Cue sound_of(ttt2::app::Cue c) {
     return Cue::Move;
 }
 
+// An item whose Accept opens the other half's actions (a drill-in): a fighter's tile, Fighters' needs and early
+// lines, Home's checks and More, Settings' player name and folders.
+bool opens_blue_side(const std::string& id) {
+    return id.starts_with("tile:") || id.starts_with("fx:") || id.starts_with("check:") || id.starts_with("fold:") ||
+           id == "more" || id == "player-name";
+}
 
 } // namespace
 
@@ -137,6 +143,13 @@ void App::run_detached(std::function<void(const Poster& post)> work) {
         };
         work(poster);
     }).detach();
+}
+
+App::Poster App::mailbox_poster() const {
+    return [box = mailbox_](std::function<void()> w) {
+        std::lock_guard<std::mutex> lock(box->mutex);
+        if (box->app) box->app->post(std::move(w));
+    };
 }
 
 double App::now() const { return clock_.now(); }
@@ -569,7 +582,13 @@ void App::frame(double t) {
     // there until it is closed.
     const m::TaskRunner& runner = model_->task();
     const bool running = runner.running();
-    if (running && !task_was_running_ && (full_kind(runner.spec().kind) || model_->in_update())) {
+    // (A task that began and ended between two frames, as an uninstall of a few files, ran all the same.)
+    const bool flashed = !running && !task_was_running_ && runner.serial() - task_serial_ >= 2 &&
+                         runner.spec().kind != m::TaskKind::kRefusal;
+    const bool began = (running && !task_was_running_) || flashed;
+    const bool ended = (task_was_running_ && !running) || flashed;
+    task_serial_ = runner.serial();
+    if (began && (full_kind(runner.spec().kind) || model_->in_update())) {
         task_kind_ = runner.spec().kind;
         task_title_ = runner.spec().title;
         if (!task_screen_) {
@@ -580,7 +599,7 @@ void App::frame(double t) {
             ui_->focus("task", true);
         }
     }
-    if (task_was_running_ && !running && !runner.last().cancelled) {
+    if (ended && !runner.last().cancelled) {
         // (The shaders prepared before the game are Play's own: the game starts, no chime over Play's sound. A part
         // of Home's UPDATE: one chime for the whole update, at its end, below.)
         if (!runner.last().ok) cue(ttt2::app::Cue::TaskFailed);
@@ -590,10 +609,10 @@ void App::frame(double t) {
         updates_done_ = model_->updates_done();
         cue(ttt2::app::Cue::TaskDone);
     }
-    if (task_was_running_ && !running) ++portraits_generation_;
+    if (ended) ++portraits_generation_;
 #ifdef _WIN32
     // (What a task changed: the install, the build, the logs. Asked again after each one.)
-    if (task_was_running_ && !running) windows_state_again();
+    if (ended) windows_state_again();
 #endif
     task_was_running_ = running;
     sync_log();
@@ -893,6 +912,7 @@ std::vector<Hint> App::hints() const {
         }
         const std::string details = view_.task.details.checked ? tr("task.hide_details", "Hide Details") : tr("task.details", "Details");
         if (f == "details") accept(details);
+        if (f == "task/log" && view_.task.open_log && view_.task.open_log->enabled) accept(view_.task.open_log->label);
         if (!back.empty()) h.push_back({Prompt::Back, back});
         if (f != "details") h.push_back({Prompt::Context2, details});
         h.push_back({Prompt::Tabs, tr("hint.tabs", "Tabs")});
@@ -951,7 +971,7 @@ std::vector<Hint> App::hints() const {
             if (const m::Action* o = action("outfits:" + f.substr(5)); o && o->enabled)
                 h.push_back({Prompt::Context1, tr("fighters.outfits", "Outfits")});
         } else if (f == "fx:needs" || f == "fx:early") {
-            accept(tr("hint.options", "Options"));
+            if (fx_has_options(f)) accept(tr("hint.options", "Options"));
         } else if (const m::Action* a = action(f); a && a->enabled) {
             accept(a->kind == m::ActionKind::kCheck ? (a->checked ? tr("hint.untick", "Untick") : tr("hint.tick", "Tick")) : a->label);
         }
@@ -962,7 +982,10 @@ std::vector<Hint> App::hints() const {
     if (!disabled) {
         if (f == "fighters" || f == "settings") accept(tr("hint.open", "Open"));
         else if (f == "slot:game" || f == "slot:folder") accept(tr("hint.choose", "Choose"));
-        else if (f.starts_with("check:")) accept(check_has_copy(f) ? tr("hint.commands", "Commands") : "");
+        else if (f.starts_with("check:"))
+            accept(check_has_copy(f)            ? tr("hint.commands", "Commands")
+                   : ui_->has("check-again") ? tr("pre.check_again", "Check Again")
+                                             : "");
         else accept(focused_label());
     }
     if (screen_ != Screen::kHome) h.push_back({Prompt::Back, tr("hint.home", "Home")});
@@ -1311,13 +1334,20 @@ void App::drill_in(const std::string& opener, const std::string& target) {
     cue(ttt2::app::Cue::DrillIn);
 }
 
-void App::drill_out(const std::string& to) {
+void App::drill_out(const std::string& to, bool quiet) {
     if (!drill_) return;
     const std::string opener = drill_->opener;
     drill_.reset();
     ui_->focus(to.empty() ? opener : to);
     stage_->note_input(now());
-    cue(ttt2::app::Cue::DrillOut);
+    if (!quiet) cue(ttt2::app::Cue::DrillOut);
+}
+
+bool App::unlock_acts(const Event& e) const { return e.delta && !opens_blue_side(e.id); }
+
+void App::unlock_act(const Event& e) {
+    const m::Action* a = action(e.id);
+    on_events({Event{a && !a->enabled ? EventKind::Refused : EventKind::Activate, e.id, 0, e.device}});
 }
 
 void App::toast(const std::string& title, const std::string& text, bool bad) {
@@ -1404,8 +1434,14 @@ void App::on_events(const std::vector<Event>& events) {
             }
             break;
         case EventKind::Unlock:
-            // (A click on the locked crimson half: back, onto the item clicked if there was one.)
-            if (drilled()) drill_out(e.delta ? e.id : std::string());
+            // (A click on the locked crimson half: back, onto the item clicked if there was one. An item that opens
+            // the blue side, as a tile, only takes the focus; a button also does what it says, as any click: the
+            // first click on Choose Disc Image... after a fighter's tile opens the browser. Its sound only.)
+            if (drilled()) {
+                const bool acts = unlock_acts(e);
+                drill_out(e.delta ? e.id : std::string(), acts);
+                if (acts) unlock_act(e);
+            }
             break;
         case EventKind::Fullscreen: window_.toggle_fullscreen(); break;
         case EventKind::FocusMoved: cue(ttt2::app::Cue::Move); break;
@@ -1429,7 +1465,8 @@ void App::on_events(const std::vector<Event>& events) {
             if (e.id == "play" || e.id == "task/play") cue(Cue::Play);
             else if (e.id == "sound" || (a && a->kind == m::ActionKind::kCheck)) {
                 // (Sound: its cue after the switch, so turning it on is heard.)
-            } else if (!tab && !(e.id.starts_with("check:") && check_has_copy(e.id)) &&
+            } else if (!tab && !(e.id.starts_with("check:") && (check_has_copy(e.id) || e.device == ttt2::ui::Device::Mouse)) &&
+                       !e.id.starts_with("fx:") && !(e.id == "task/log" && !log_opens(e.device)) &&
                        !(a && (a->kind == m::ActionKind::kSwitch || a->kind == m::ActionKind::kChoice)) &&
                        !e.id.starts_with("sec:") && !e.id.starts_with("tile:") && !e.id.starts_with("fold:") &&
                        e.id != "more" && e.id != "player-name" && // (they drill in: their own sound, as a tile's)
@@ -1480,10 +1517,19 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
     if (id == "slot:game") return open_picker(false, "game");
     if (id == "slot:folder") return open_picker(true, "folder");
     if (id == "strip/task") return handle(model_->activate("task", t));
+    if (id == "task/log") {
+        // (The details' log takes the focus to be scrolled; Enter or the pad opens its file where there is one:
+        // Windows. A click on it does not: it is how its lines are reached.)
+        if (log_opens(device)) handle(model_->activate("open-log", t));
+        return;
+    }
     if (screen_ == Screen::kFighters && fighters_activate(id)) return;
     if (id.starts_with("check:")) {
-        // A check with commands to copy: they are on the blue side (drilled in: the crimson side is locked).
+        // A check with commands to copy: they are on the blue side (drilled in: the crimson side is locked). One
+        // without: Enter or the pad is Check Again's, as its button's badge says, once the checks have ended; a click
+        // only picks the row (its details are on the blue side).
         if (const std::string copy = check_copy(id); !copy.empty()) drill_in(id, copy);
+        else if (device != ttt2::ui::Device::Mouse && ui_->has("check-again")) activate("check-again", device);
         return;
     }
     if (id == "task/close") {
@@ -1512,7 +1558,14 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         if (k == m::TaskKind::kLauncherUpdate) return activate("notice-update");
         return;
     }
-    handle(model_->activate(id, t));
+    std::vector<m::Effect> fx = model_->activate(id, t);
+    // (In tests: an item that nothing takes is a button that does nothing when pressed.)
+    if (o_.testing && model_->said() == "no " + id + " to activate") {
+        ++audit_failures_;
+        std::fprintf(stderr, "@audit failed %s: %s does nothing when activated (no part of the launcher takes it)\n",
+                     audit_where_.empty() ? "start" : audit_where_.c_str(), id.c_str());
+    }
+    handle(std::move(fx));
 }
 
 void App::answer_game(const fs::path& game) {
@@ -1535,6 +1588,12 @@ void App::handle(std::vector<m::Effect> effects) {
             } else {
                 open_picker(false, "game");
                 if (picker_) picker_->then_answer = true;
+                // (Resume: the archive the install began from is not where it was.)
+                if (e.text == "resume" && !model_->facts().install.game.empty())
+                    toast(tr("game.archive_gone", "The game's archive is not there any more"),
+                          tr("game.archive_gone_about", "{path} has moved or gone: choose it to go on with the install.",
+                             {{"path", m::shown_path(model_->facts().install.game)}}),
+                          false);
             }
             break;
         }
