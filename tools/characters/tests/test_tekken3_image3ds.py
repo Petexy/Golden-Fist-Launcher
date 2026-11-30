@@ -105,8 +105,9 @@ class Status(unittest.TestCase):
     def test_refusals_say_what_to_choose(self):
         missing = launcher.tekken3('/nowhere/t3.cue')
         self.assertEqual(missing['kind'], 'missing')
-        self.assertEqual(missing['error'], 'There is no file /nowhere/t3.cue. Choose the Tekken 3 (Europe) disc '
-                                           'image (SCES-01237).')
+        # (the path made absolute as this system writes it: D:/nowhere/t3.cue on Windows)
+        self.assertEqual(missing['error'], 'There is no file %s. Choose the Tekken 3 (Europe) disc image (SCES-01237).'
+                         % os.path.abspath('/nowhere/t3.cue'))
         said = launcher.refusal({'kind': 'encrypted', 'path': '/g.3ds', 'why': None, 'error': 'x'}, 'Choose one.')
         self.assertEqual(said, '/g.3ds is encrypted: only a decrypted image can be read, and no key is ever used. '
                                'Choose one.')
