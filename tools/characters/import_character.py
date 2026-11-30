@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Adds a fighter from your own copy of Tekken 7 or Tekken 8 (PC) to Tekken Tag Tournament 2 (this repository's port).
+"""Adds a fighter from your own copy of Tekken 7 or Tekken 8 (PC), or of Tekken 3 (PlayStation), to Tekken Tag
+Tournament 2 (this repository's port).
 
 Everything the fighter is made of is read from your files when you run this: your Tekken 7 installation (found
 through Steam), its movesets, or your Tekken 8 installation (found through Steam, or --tekken8), and your installed
@@ -10,6 +11,7 @@ yourself, never upload or share it.
     python3 tools/characters/import_character.py kazumi --game ~/Games/TekkenTag2
     python3 tools/characters/import_character.py reina --tekken8 ~/.steam/steam/steamapps/common/'TEKKEN 8' \\
         --game ~/Games/TekkenTag2
+    python3 tools/characters/import_character.py gon --tekken3 ~/Games/ps1/'Tekken 3.cue' --game ~/Games/TekkenTag2
     python3 tools/characters/import_character.py --all --game ~/Games/TekkenTag2
     python3 tools/characters/import_character.py --remove kazumi --game ~/Games/TekkenTag2
 
@@ -24,7 +26,13 @@ again (Tekken 7 for Tekken 7 fighters when a Tekken 8 one is added, ...), or, th
 keep what the shared/ there has of them; when it has none either, nothing is changed and the error says which
 fighters need their game (removing all of them at once needs only the other game).
 --all adds every Tekken 7 fighter, and the Tekken 8 ones when Tekken 8 is there (with Tekken 8 alone there, its
-fighters: the Tekken 7 ones are skipped, as the Tekken 8 ones are without it).
+fighters: the Tekken 7 ones are skipped, as the Tekken 8 ones are without it), and the Tekken 3 one when --tekken3 is
+given (without it, it is left out, which a line says).
+
+A Tekken 3 fighter (Gon) is read from your own PlayStation copy of Tekken 3 (Europe), the one you give with --tekken3:
+its disc image (.cue, raw .bin or .iso; nothing looks for one). Its files are read in place, and a copy that is not
+that one pressing (another region or version, another game, a damaged image) is refused with what to choose
+instead.
 
 A moveset Tekken 7 only has while it runs: the ones not saved yet are saved first (dump_tekken7.py: Tekken 7 runs in
 the background, no window, no sound; Steam must be running), and so are the files Tekken 7 keeps encrypted (Geese's
@@ -110,18 +118,27 @@ def main():
     from ttt2char.characters import CHARACTERS, definition, game_of
     signals.stop_on_signals()
     parser = argparse.ArgumentParser(
-        description='Add a fighter from your own Tekken 7 or Tekken 8 (PC) to Tekken Tag Tournament 2.',
+        description='Add a fighter from your own Tekken 7 or Tekken 8 (PC), or Tekken 3 (PlayStation), to Tekken Tag '
+                    'Tournament 2.',
         epilog='The pack holds Namco\'s assets: it is for your own use; never upload or share it.')
-    parser.add_argument('fighter', nargs='*', help='who to add (one or more): %s (Tekken 8: %s)' % (
+    parser.add_argument('fighter', nargs='*', help='who to add (one or more): %s (Tekken 8: %s; Tekken 3: %s)' % (
         ', '.join(f for f in CHARACTERS if game_of(definition(f)) == 'tekken7'),
-        ', '.join(f for f in CHARACTERS if game_of(definition(f)) == 'tekken8')))
+        ', '.join(f for f in CHARACTERS if game_of(definition(f)) == 'tekken8'),
+        ', '.join(f for f in CHARACTERS if game_of(definition(f)) == 'tekken3')))
     parser.add_argument('--all', action='store_true', help='every fighter above that your Tekken 7 has (and your '
-                        'Tekken 8, when it is there)')
+                        'Tekken 8, when it is there; your Tekken 3\'s, when --tekken3 is given)')
     parser.add_argument('--tekken7', metavar='FOLDER',
                         help='your Tekken 7 PC installation (the folder holding TekkenGame/; default: found through Steam)')
     parser.add_argument('--tekken8', metavar='FOLDER',
                         help='your Tekken 8 PC installation (the \'TEKKEN 8\' folder holding Polaris/; default: found '
                              'through Steam)')
+    parser.add_argument('--tekken3', metavar='PATH',
+                        help='your Tekken 3 (Europe) copy for the PlayStation, for a Tekken 3 fighter: its disc image '
+                             '(.cue, .bin or .iso)')
+    parser.add_argument('--3ds', metavar='PATH', dest='look3ds',
+                        help='optional, for Gon: your own image of the Nintendo 3DS game Gon: Baku Baku Baku Baku '
+                             'Adventure (Japan), whose model, textures and voice he then has (his Tekken 3 moves stay); '
+                             'any other file leaves him with his Tekken 3 look')
     parser.add_argument('--movesets', metavar='FOLDER',
                         help='the folder with the .tkmvst movesets saved from your own Tekken 7 (default: %s, filled as '
                              'needed)' % '~/.local/share/ttt2/tekken7/movesets')
@@ -185,8 +202,21 @@ def outfits_of(who, fighters, progress):
     return set(names) & set(fighters)
 
 
+def tekken3_arg(args):
+    """--tekken3 (the path, user folder expanded), or None."""
+    path = getattr(args, 'tekken3', None)
+    return os.path.expanduser(path) if isinstance(path, str) and path else None
+
+
+def look3ds_arg(args):
+    """--3ds (the path, user folder expanded), or None."""
+    path = getattr(args, 'look3ds', None)
+    return os.path.expanduser(path) if isinstance(path, str) and path else None
+
+
 def everyone(args):
-    """--all: every fighter (to add: the Tekken 8 ones only when Tekken 8 is there, given or found through Steam)."""
+    """--all: every fighter (to add: the Tekken 8 ones only when Tekken 8 is there, given or found through Steam; the
+    Tekken 3 ones are left out by add() without --tekken3)."""
     from ttt2char import source
     from ttt2char.characters import CHARACTERS, definition, game_of
     if args.remove or args.tekken8 or source.find_tekken8():
@@ -201,14 +231,24 @@ def add(args, fighters, progress):
     from ttt2char.tekken7 import autodump
     from ttt2char.tekken7.pak import Paks
     tekken8_fighters = [f for f in fighters if game_of(importer.definition(f)) == 'tekken8']
-    fighters = [f for f in fighters if f not in tekken8_fighters]          # (Tekken 7's first; Tekken 8's below)
+    tekken3_fighters = [f for f in fighters if game_of(importer.definition(f)) == 'tekken3']
+    tekken3 = tekken3_arg(args)
+    if tekken3_fighters and tekken3 is None and args.all and len(tekken3_fighters) < len(fighters):
+        # (--all: every fighter of the games there; a Tekken 3 copy is never looked for, so without one its fighters
+        # are not asked for, as Tekken 8's are not without Tekken 8)
+        for fighter in tekken3_fighters:
+            print('Left out %s: no Tekken 3 copy given (--tekken3)' % fighter)
+        fighters = [f for f in fighters if f not in tekken3_fighters]
+        tekken3_fighters = []
+    # (Tekken 7's first; Tekken 8's and Tekken 3's below)
+    fighters = [f for f in fighters if f not in tekken8_fighters and f not in tekken3_fighters]
     tekken7 = os.path.expanduser(args.tekken7) if args.tekken7 else None
     if fighters and tekken7 is None:
         try:
             # (its files are all the import reads; the dump finds Proton and the prefix itself, if it is needed)
             tekken7 = autodump.tekken7_library()[2]
         except autodump.DumpError as error:
-            if not tekken8_fighters:                    # (only Tekken 7 fighters asked for)
+            if not tekken8_fighters and not tekken3_fighters:   # (only Tekken 7 fighters asked for)
                 progress.fail('%s (or give --tekken7)' % error)
             # with Tekken 8 fighters asked for too (--all with only Tekken 8 there), those are added all the same
             for fighter in fighters:
@@ -220,13 +260,25 @@ def add(args, fighters, progress):
         try:
             tekken8 = importer.tekken8_folder(tekken8)
         except InputError as error:
-            if tekken8 or not fighters:                 # (a folder given, or only Tekken 8 fighters asked for)
+            if tekken8 or not fighters and not tekken3_fighters:  # (a folder given, or only Tekken 8 fighters)
                 progress.fail(str(error))
             # with Tekken 7 fighters asked for too (the launcher's "add all"), those are added all the same
             for fighter in tekken8_fighters:
                 print('Skipped %s: %s' % (fighter, error))
                 progress('skipped', fighter, 'Tekken 8 is not installed')
             tekken8_fighters = []
+    if tekken3_fighters:
+        from ttt2char import source
+        try:
+            tekken3 = source.tekken3_copy(tekken3)
+        except InputError as error:
+            if tekken3 or not fighters and not tekken8_fighters:    # (a copy given, or only Tekken 3 fighters)
+                progress.fail(str(error))
+            # with other fighters asked for too, those are added all the same
+            for fighter in tekken3_fighters:
+                print('Skipped %s: %s' % (fighter, error))
+                progress('skipped', fighter, 'no Tekken 3 copy chosen')
+            tekken3_fighters = []
     movesets = os.path.expanduser(args.movesets or autodump.MOVESETS)
     files_folder = os.path.expanduser(args.files) if args.files else autodump.FILES
     game = os.path.expanduser(args.game)
@@ -238,11 +290,12 @@ def add(args, fighters, progress):
     # the fighters shared/ has no pictures of (it holds the packs the game loads): a new one, or an outdated pack's
     pack.recover(folder)
     shown = {p['code'] for _, p in pack.loaded(pack.installed(folder))}
-    if not args.no_shared or any(importer.definition(f).CODE not in shown for f in fighters + tekken8_fighters):
+    if not args.no_shared or any(importer.definition(f).CODE not in shown
+                                 for f in fighters + tekken8_fighters + tekken3_fighters):
         # what the packs share is made again after the fighters, from the game of every pack there: one that is gone
         # (Tekken 7 uninstalled since its fighters were added) fails now, before anything is saved or written, so
         # that the packs are never left with what they shared before, without the fighters added now
-        tekken7, tekken8 = shared_games(folder, tekken7, tekken8, progress)
+        tekken7, tekken8 = shared_games(folder, tekken7, tekken8, progress, tekken3=tekken3)
     if fighters:
         fighters = tekken7_ready(fighters, tekken7, movesets, files_folder, progress, alone=not tekken8_fighters)
     movesets8 = None
@@ -256,16 +309,20 @@ def add(args, fighters, progress):
             print('Skipped %s: %s.' % (importer.definition(fighter).NAME, dump8.NOT_OWNED))
             progress('skipped', fighter, dump8.NOT_OWNED)
             tekken8_fighters.remove(fighter)
-        if not fighters and not tekken8_fighters:
+        if not fighters and not tekken8_fighters and not tekken3_fighters:
             progress.fail('none of the fighters asked for is owned')
-    fighters += tekken8_fighters
+    fighters += tekken8_fighters + tekken3_fighters
     unshared = [f for f in fighters if importer.definition(f).CODE not in shown]
     for n, fighter in enumerate(fighters):
         progress('step', 'fighter', fighter, n + 1, len(fighters))
         try:
             # what the packs share is made once, after the last fighter
             outfits = fighter in args.outfits
-            if fighter in tekken8_fighters:
+            if fighter in tekken3_fighters:
+                look = look3ds_arg(args)
+                target = importer.run(fighter, None, None, game, out, make_shared=False, tekken3=tekken3,
+                                      **({'look3ds': look} if look else {}))
+            elif fighter in tekken8_fighters:
                 target = importer.run(fighter, None, movesets8, game, out, make_shared=False, tekken8=tekken8,
                                       outfits=outfits)
             else:
@@ -293,20 +350,22 @@ def add(args, fighters, progress):
               % ', '.join(importer.definition(f).NAME for f in unshared))
     if not args.no_shared or unshared:
         progress('step', 'shared')
-        tekken7, tekken8 = shared_games(folder, tekken7, tekken8, progress)
+        tekken7, tekken8 = shared_games(folder, tekken7, tekken8, progress, tekken3=tekken3)
         try:
-            importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8)
+            importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8,
+                                 **({'tekken3': tekken3} if tekken3 else {}))
         except InputError as error:
             progress.fail(str(error))
     print('Start the game. The packs (in %s) hold Namco\'s assets: keep them for yourself.' % os.path.dirname(target))
 
 
-def shared_games(folder, tekken7, tekken8, progress, leaving=()):
+def shared_games(folder, tekken7, tekken8, progress, leaving=(), tekken3=None):
     """(tekken7, tekken8): the installations what the packs in `folder` share is made from, for the games of the
     fighters whose packs it is made for (the ones the game loads, but those of codes `leaving`) that need their game
     for it: packs made before packs kept a copy of what it takes from their game (source/); the ones given, else
     found through Steam (None: not needed, or not there). A game that is not there (or its files are not) fails,
-    naming the fighters that need it, unless the shared/ there has their pictures, which they keep then."""
+    naming the fighters that need it, unless the shared/ there has their pictures, which they keep then. (A Tekken 3
+    fighter's pack always keeps its copy; without it, the Tekken 3 copy given, tekken3, is read.)"""
     from ttt2char import InputError, importer, pack, source
     from ttt2char.characters import CHARACTERS, GAMES, definition, game_of
     from ttt2char.tekken7 import autodump
@@ -332,10 +391,15 @@ def shared_games(folder, tekken7, tekken8, progress, leaving=()):
         except InputError as error:
             why['tekken8'] = 'Tekken 8 is not installed in any Steam library' if tekken8 is None and \
                 source.find_tekken8() is None else str(error)
+    if 'tekken3' in needing:
+        try:
+            source.tekken3_copy(tekken3)
+        except InputError as error:
+            why['tekken3'] = str(error)
     for game, reason in sorted(why.items()):
         if game == 'tekken7':
             tekken7 = None
-        else:
+        elif game == 'tekken8':
             tekken8 = None
         held = pack.holds(folder, [code for code, _ in needing[game]])
         names = [name for code, name in needing[game] if code not in held]
@@ -531,8 +595,10 @@ def remove(args, fighters, progress):
         # the shared/ there has it: they must be there, and what converts them, before a pack goes
         needs_packages(progress)
         from ttt2char import importer
+        tekken3 = tekken3_arg(args)
         tekken7, tekken8 = shared_games(out, args.tekken7 and os.path.expanduser(args.tekken7),
-                                        args.tekken8 and os.path.expanduser(args.tekken8), progress, leaving=gone)
+                                        args.tekken8 and os.path.expanduser(args.tekken8), progress, leaving=gone,
+                                        tekken3=tekken3)
         try:
             importer.ttt2_folder(game)
         except InputError as error:
@@ -541,7 +607,8 @@ def remove(args, fighters, progress):
         # were (the shared/ there may be all a fighter whose game is gone has of its pictures)
         progress('step', 'shared')
         try:
-            importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8, leaving=gone)
+            importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8, leaving=gone,
+                                 **({'tekken3': tekken3} if tekken3 else {}))
         except (InputError, OSError) as error:
             progress.fail('%s; nothing was removed' % error)
     changed = False

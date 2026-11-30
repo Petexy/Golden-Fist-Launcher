@@ -2,6 +2,7 @@
 """What the launcher (launcher/app) asks about adding fighters, answered as one JSON object on stdout:
 
     python3 tools/characters/launcher.py status [--game FOLDER] [--movesets FOLDER] [--tekken8-movesets FOLDER]
+                                                [--tekken3 PATH]
     python3 tools/characters/launcher.py owned
     python3 tools/characters/launcher.py main --commit SHA
 
@@ -28,8 +29,13 @@ read from Tekken 8), its "moveset_saved" is whether its own Tekken 8 moveset is 
 --tekken8-movesets: the import uses it without Tekken 8 running; true for a fighter that converts none), and
 "stand_in" whether the pack the game loads fights with its stand-in's moveset because its own could not be had when
 it was imported (character.ini stand_in): "update" is true then once its own can be had (saved, or Tekken 8 is a
-build the helper knows, so Steam running saves it); a Tekken 7 fighter's entry is as it always was. With --game:
-whether that folder is an installed game the importer can read.
+build the helper knows, so Steam running saves it); a Tekken 7 fighter's entry is as it always was. A Tekken 3 fighter
+(Gon) has "game": "tekken3", "dlc" null and "moveset_saved" true (its moveset is read from the Tekken 3 copy as it
+is imported); "tekken3" says whether the Tekken 3 copy the player chose (--tekken3: the PlayStation disc image the
+launchers asked for and saved) can be read ({found, path, error, title}; nothing looks for one: without --tekken3,
+found false and error "no Tekken 3 copy chosen"; error: what to choose instead, as the player is told; title: a
+description of the copy for the log, or null). With --game: whether that folder is an installed game the importer can
+read.
 
 owned: which DLC fighters the player's Steam account owns, as Steam tells the game ({"owned": {name: true|false}}):
 each game's helper runs hidden in that game's Proton prefix while Proton starts it and it asks (not the game): Tekken
@@ -125,6 +131,20 @@ def tekken8():
     return {'found': True, 'path': path, 'error': None, 'run_error': run_error}
 
 
+def tekken3(path=None):
+    """{found, path, error, title}: the Tekken 3 copy the player chose, `path` (the PlayStation disc image: .cue, .bin
+    or .iso; nothing looks for one), or why it cannot be read (tekken3/disc.py's check: only Tekken 3 (Europe), the
+    pressing the importer reads); title: the copy's description for the log, or None. Needs no numpy."""
+    if not path:
+        return {'found': False, 'path': None, 'title': None, 'error': 'no Tekken 3 copy chosen'}
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.exists(path):
+        return {'found': False, 'path': path, 'title': None, 'error': '%s is not there' % path}
+    from ttt2char.tekken3 import disc
+    found = disc.check(path)
+    return {key: found.get(key) for key in ('found', 'path', 'error', 'title')}
+
+
 def steam():
     """{installed, running, path, sandbox}: the Steam Tekken 7 is installed through (else the first one installed);
     sandbox 'flatpak' or 'snap' for a Steam from Flathub or the Snap Store (Tekken 7 is not run through it yet:
@@ -133,7 +153,7 @@ def steam():
     return {'installed': path is not None, 'running': autodump.steam_running(), 'path': path, 'sandbox': sandbox}
 
 
-def status(game=None, movesets=None, movesets8=None):
+def status(game=None, movesets=None, movesets8=None, tekken3_path=None):
     folder = os.path.abspath(pack.default_folder())
     packs = {}                      # {code: its packs' state: 'current' (one is loaded), else 'newer' or 'outdated'}
     rank = ('outdated', 'newer', 'current')
@@ -151,7 +171,8 @@ def status(game=None, movesets=None, movesets8=None):
     cc = native.compiler() or ('prebuilt' if all(map(native.prebuilt, ('decimate', 'oodle'))) else None)
     found8 = tekken8()
     found7 = tekken7()
-    readable = {'tekken7': found7['readable'], 'tekken8': found8['found']}
+    found3 = tekken3(tekken3_path)
+    readable = {'tekken7': found7['readable'], 'tekken8': found8['found'], 'tekken3': found3['found']}
     copyless = {d.CODE: d for d in map(definition, CHARACTERS)
                 if d.CODE in loaded and not pack.carries_source(loaded[d.CODE]['path'], d)}
     # (of those, the ones whose game cannot be read keep what the shared/ there has of them, if it has them)
@@ -161,12 +182,14 @@ def status(game=None, movesets=None, movesets8=None):
     for name in CHARACTERS:
         d = definition(name)
         tekken8_fighter = game_of(d) == 'tekken8'
+        tekken3_fighter = game_of(d) == 'tekken3'
         fighter = {'name': name, 'display': d.NAME.split(' (')[0],
-                   'dlc': dump8.DLC.get(d.TEKKEN8_ID) if tekken8_fighter else autodump.DLC.get(d.TEKKEN7_ID),
+                   'dlc': dump8.DLC.get(d.TEKKEN8_ID) if tekken8_fighter else None if tekken3_fighter else
+                   autodump.DLC.get(d.TEKKEN7_ID),
                    'installed': d.CODE in packs, 'outdated': packs.get(d.CODE) == 'outdated',
                    'newer': packs.get(d.CODE) == 'newer',
                    'update': d.CODE in loaded and loaded[d.CODE]['revision'] < pack.revision(d),
-                   'moveset_saved': tekken8_fighter or d.TEKKEN7_ID in saved,
+                   'moveset_saved': tekken8_fighter or tekken3_fighter or d.TEKKEN7_ID in saved,
                    'outfits': len(getattr(d, 'PRESETS', ())),
                    'outfits_added': d.CODE in loaded and loaded[d.CODE]['outfits'] > 0,
                    'needs_game': d.CODE in copyless and d.CODE not in held}
@@ -179,6 +202,8 @@ def status(game=None, movesets=None, movesets8=None):
             if fighter['stand_in'] and own and not fighter['update']:
                 fighter['update'] = fighter['moveset_saved'] or build_known
             fighter['game'] = 'tekken8'
+        if tekken3_fighter:                 # (its moveset is read from the Tekken 3 copy at its import)
+            fighter['game'] = 'tekken3'
         fighters.append(fighter)
     found8['build_known'] = build_known if found8['found'] else None       # (None: no fighter needs a moveset saved)
     out = {'python': {'version': platform.python_version(), 'numpy': importable('numpy'),
@@ -188,6 +213,7 @@ def status(game=None, movesets=None, movesets8=None):
            'steam': steam(),
            'tekken7': found7,
            'tekken8': found8,
+           'tekken3': found3,
            'packs_folder': folder,
            'movesets': {'folder': movesets, 'heihachi': autodump.HEIHACHI in saved},     # (Tekken 7's imports need his)
            'fighters': fighters}
@@ -300,6 +326,9 @@ def main():
     asked.add_argument('--tekken8-movesets', metavar='FOLDER',
                        help='the saved Tekken 8 movesets\' folder (default: %s)'
                             % '~/.local/share/ttt2/tekken8/movesets')
+    asked.add_argument('--tekken3', metavar='PATH',
+                       help='the Tekken 3 copy the player chose: its PlayStation disc image (.cue, .bin or .iso); '
+                            'nothing looks for one')
     commands.add_parser('owned', help='which DLC fighters the Steam account owns (Steam must be running)')
     asked = commands.add_parser('main', help='what the main branch has that the build of a commit lacks (GitHub)')
     asked.add_argument('--commit', required=True, help='the launcher\'s build commit')
@@ -309,7 +338,8 @@ def main():
     # (What runs meanwhile prints to stderr: the launchers read stdout whole as the answer, and the hidden helpers'
     # sessions print where their logs are.)
     with contextlib.redirect_stdout(sys.stderr):
-        answer = (status(args.game, args.movesets, args.tekken8_movesets) if args.command == 'status' else
+        answer = (status(args.game, args.movesets, args.tekken8_movesets, args.tekken3)
+                  if args.command == 'status' else
                   main_news(args.commit, args.branch) if args.command == 'main' else owned())
     print(json.dumps(answer), flush=True)
 

@@ -4351,7 +4351,7 @@ class Converter:
         item an added fighter cannot wear). A fighter with jumps of its own (Clive's Okm_sJUMP_00F, which his u/f+1 and the
         others follow) answers the donor's plain jump rows, in front of them, the same way. Otherwise (or for another game)
         always False."""
-        if not OWN_INPUT[self.game]:
+        if not OWN_INPUT.get(self.game, False):
             return lambda y: False
         dirs, specials, jumps = collections.defaultdict(int), set(), 0
         own_jump = '%s_sJUMP' % self.prefix
