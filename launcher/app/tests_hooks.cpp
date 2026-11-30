@@ -662,6 +662,14 @@ void App::test_tick(double t) {
     } else if (n == "wait") {
         test_until_ = t + std::atof(arg.c_str());
         test_wait_ = TestWait::kTime;
+    } else if (n == "ids") {
+        // What can take the focus now, in order (a sweep presses each one): "@ids a b c"; with the browser open,
+        // what it chooses first ("@picker tekken3").
+        if (picker_) std::fprintf(stderr, "@picker %s\n", picker_->purpose.c_str());
+        std::string all;
+        for (const std::string& id : ui_->focusable_ids()) all += " " + id;
+        std::fprintf(stderr, "@ids%s\n", all.c_str());
+        test_said(true, {});
     } else if (is_task_action(n)) {
         test_said(false, "not done by this launcher");
     } else {

@@ -94,6 +94,9 @@ bool copy_action(const std::string& id) {
     return id == "choose-tekken3" || id == "choose-3ds" || id == "forget-3ds";
 }
 
+// A fighter panel's copy of one of those (fv/choose-tekken3).
+const std::string kPanelCopy = "fv/";
+
 namespace art = launcher::game_art;
 
 // The part of a portrait (its texture's 0..1) a w x h box shows: `tall` pixels of the picture from a little above
@@ -213,7 +216,13 @@ std::vector<m::Action> App::fighter_actions(const m::FighterRow& r) const {
         add.describe.why = add.why;
         out.push_back(add);
     }
-    for (const m::Action* a : copies) out.push_back(*a);
+    // (Under ids of the panel's own: Tekken 3's group header shows the same choices on the same screen, and an id
+    // declared twice in a frame does nothing the second time; fighters_activate takes fv/ off.)
+    for (const m::Action* a : copies) {
+        m::Action c = *a;
+        c.id = kPanelCopy + c.id;
+        out.push_back(c);
+    }
     if (r.outfits) out.push_back(*r.outfits);
     if (main_is_remove) out.push_back(*main);
     if (remove) out.push_back(*remove);
@@ -305,6 +314,7 @@ void App::fighters(const Box& crimson, const Box& blue) {
             s.compact = true;
             s.value = missing->lines.empty() ? "" : tr("fighters.see_why", "See why");
             s.value_tone = Tone::Warn;
+            s.chevron = fx_has_options("fx:needs");
             menu_row(ui, "fx:needs", s, crimson_focus(), fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonSkewed));
         }
         // One button for every game's characters, above the games.
@@ -482,6 +492,7 @@ void App::fighters_early(const Box& crimson, const Box& blue) {
                       looking ? tr("fighters.looking_games", "Looking for your games…")
                               : tr("fighters.cannot_yet", "Fighters cannot be added yet")};
         s.compact = true;
+        s.chevron = fx_has_options("fx:early");
         menu_row(ui, "fx:early", s, crimson_focus(true), fit({}, SeamFit::CrimsonSkewed));
     }
     auto g = ui.open("fi/blue", blue);
@@ -758,8 +769,10 @@ void App::group_view(const std::string& group, const std::string& action_id,
     }
     if (fg->dlc && fg->group->dlc) {
         std::vector<Run> runs;
-        for (const m::Line& l : fg->group->dlc->notes)
+        for (const m::Line& l : fg->group->dlc->notes) {
+            if (!runs.empty()) runs.push_back({"\n", kValue}); // (each note its own line)
             runs.push_back({l.text, l.tone == m::Tone::kError ? c::kBad : kValue});
+        }
         if (!runs.empty()) list.push_back({"DLC", runs, false});
     }
     facts(ui, "gv/facts", list, fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
@@ -838,11 +851,24 @@ void App::add_all_view() {
          fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
     std::string body = a.why;
     if (a.enabled) {
-        std::vector<std::string> shown;
-        for (const std::string& nm : names) shown.push_back(m::display_name(fa, nm));
-        body = tr("fighters.adds_all_about", "Adds {names}: a few minutes each; the first time, their game runs hidden "
-                                             "in the background to save their moves.",
-                  {{"names", m::joined_most(shown, 8)}});
+        // (Tekken 3's are made from the disc image: no game runs for them.)
+        std::vector<std::string> shown, shown3;
+        for (const std::string& nm : names) {
+            const Fighter* f = m::fighter(fa, nm);
+            (f && f->of(kTekken3) ? shown3 : shown).push_back(m::display_name(fa, nm));
+        }
+        if (shown.empty())
+            body = tr("fighters.adds_all_about3", "Adds {names}: a minute or two each, made from your Tekken 3 disc "
+                                                  "image; nothing runs in the background.",
+                      {{"names", m::joined_most(shown3, 8)}});
+        else {
+            body = tr("fighters.adds_all_about", "Adds {names}: a few minutes each; the first time, their game runs "
+                                                 "hidden in the background to save their moves.",
+                      {{"names", m::joined_most(shown, 8)}});
+            if (!shown3.empty())
+                body += " " + tr("fighters.adds_all_also3", "Also {names}, made from your Tekken 3 disc image.",
+                                 {{"names", m::joined_most(shown3, 8)}});
+        }
     }
     describe_panel(ui, "av/what", a.label, body, fit(Box{.margin = {0, 6, 0, 0}}, SeamFit::BlueSkewed));
 }
@@ -929,8 +955,27 @@ void App::needs_view() {
     }
 }
 
+// Whether Fighters' needs / early line has actions on the blue side to drill into (else Accept does nothing).
+bool App::fx_has_options(const std::string& id) const {
+    if (id == "fx:needs") {
+        for (const m::Fact& f : view_.characters.facts)
+            if (f.id == "missing")
+                for (const m::Line& l : f.lines)
+                    if (!l.actions.empty()) return true;
+        return false;
+    }
+    for (const m::Line& l : view_.characters.lines)
+        for (const m::Action& a : l.actions)
+            if (a.id.starts_with("copy:")) return true;
+    return false;
+}
+
 // Accept on a crimson item of Fighters whose actions are on the blue side.
 bool App::fighters_activate(const std::string& id) {
+    if (id.starts_with(kPanelCopy) && copy_action(id.substr(kPanelCopy.size()))) {
+        handle(model_->activate(id.substr(kPanelCopy.size()), now()));
+        return true;
+    }
     if (id.starts_with("tile:")) {
         const m::FighterRow* r = fighter_row(id.substr(5));
         if (!r) return true;

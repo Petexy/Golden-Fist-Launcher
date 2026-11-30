@@ -5,7 +5,8 @@
 #   screens.sh LAUNCHER STUB WORK PYTHON
 #
 # Every frame of every run is checked by the launcher itself ("@audit failed ...": everything painted keeps the
-# gutter from its half's seam, inside its plate; once settled the focus frame is on the focused item). On top:
+# gutter from its half's seam, inside its plate; once settled the focus frame is on the focused item; no id is
+# declared twice in a frame and nothing pressed goes unhandled: either would be a button that does nothing). On top:
 # - frame sequences with no input after a tab or section change, at several sizes and scales;
 # - Settings' sections and Fighters at 1280x800, 1920x1080, 2560x1440, each at scale 1, 1.25, 1.5 and 2 where
 #   that leaves the window's minimum of 960x600 points;
@@ -23,11 +24,16 @@
 #   a key (one press: never Done), a tab change while typing (the name as it was), game.ini as written;
 # - the Language row below it: Left and Right change it on the row, the pad's A takes the next one, language:
 #   sets one, each written in game.ini;
+# - Tekken 3's fighter: each button that chooses his disc image or 3DS image (group header, his panel) opens the
+#   browser for it, by pointer, Enter and the pad;
+# - a click on the locked crimson side (a fighter's tile drilled in) on a button: it does what it says at once;
+# - Settings > Keyboard with both its notes; Enter on the task's details log (things that once did nothing);
 # - adding and removing a character with the stub importer, and Cancel while it runs.
 set -u
 LAUNCHER=$1 STUB=$2 WORK=$3 PYTHON=$4
 rm -rf "$WORK" && mkdir -p "$WORK"
 failures=0
+as_user=() # (a run that needs a folder's mode to count: see Settings > Keyboard's notes)
 fail() {
     echo "FAILED: $*" >&2
     failures=$((failures + 1))
@@ -63,7 +69,7 @@ run() {
         TTT2_KIT="$STUB/kit" TTT2_IMPORTER="$STUB/importer" TTT2_PYTHON="$PYTHON" \
         TTT2_STUB_CASE="$STUB/../../../model/tests/golden/$case/case.json" \
         TTT2_LAUNCHER_RELEASES="file://$h/no-release.json" TTT2_LAUNCHER_TEST_CUES=1 \
-        "${vars[@]}" timeout 240 "$LAUNCHER" "$@" > "$h/out.txt" 2>&1
+        "${vars[@]}" "${as_user[@]}" timeout 240 "$LAUNCHER" "$@" > "$h/out.txt" 2>&1
     echo $? > "$h/code.txt"
 }
 has() { grep -q -- "$2" "$1/out.txt" || fail "$1: no '$2' in its output: $(tail -n 5 "$1/out.txt")"; }
@@ -268,6 +274,65 @@ clean "$h"
 has "$h" '@test language:IT ok'
 grep -q '^language = it$' "$h/.config/ttt2/game.ini" ||
     fail "language: game.ini has $(grep language "$h/.config/ttt2/game.ini" 2>/dev/null || echo 'no language')"
+
+# Tekken 3's fighter, no disc image chosen yet: every button that chooses one of his copies opens the browser for it,
+# the TEKKEN 3 group header's and his own panel's, by pointer, Enter and the pad. (The panel's button once had the
+# header's id: an id declared twice in a frame does nothing the second time, and the panel's did nothing.)
+t3=$WORK/tekken3-case.json
+"$PYTHON" -I - "$STUB/../../../model/tests/golden/installed/case.json" "$t3" <<'PY'
+import json, sys
+case = json.load(open(sys.argv[1]))
+case['status']['fighters'].append({
+    'name': 'gon', 'display': 'Gon', 'code': 'gon', 'game': 'tekken3', 'dlc': None, 'installed': False,
+    'outdated': False, 'newer': False, 'update': False, 'moveset_saved': True, 'outfits': 0, 'outfits_added': False,
+    'needs_game': False, 'look': None, 'look_update': False})
+case['status']['tekken3'] = {'found': False, 'path': None, 'error': 'No disc image chosen', 'kind': 'none',
+                             'title': None}
+case['status']['look3ds'] = {'found': False, 'path': None, 'error': 'No 3DS game image chosen', 'kind': 'none',
+                             'title': 'A 3DS game'}
+json.dump(case, open(sys.argv[2], 'w'))
+PY
+i=0
+for way in "tekken3 click:choose-tekken3" "tekken3 focus:choose-tekken3;press:Return" "3ds click:choose-3ds" \
+    "3ds focus:choose-3ds;pad:south" "tekken3 focus:tile:gon;click:tile:gon;click:fv/choose-tekken3" \
+    "tekken3 focus:tile:gon;press:Return;press:Return" "tekken3 focus:tile:gon;pad:south;pad:south" \
+    "tekken3 focus:tile:gon;click:tile:gon;click:choose-tekken3" "3ds focus:tile:gon;press:Return;click:choose-3ds"; do
+    set -- $way
+    i=$((i + 1))
+    h=$(home "tekken3-$i")
+    run "$h" installed "TTT2_STUB_CASE=$t3" "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$2;ids;quit" -- --size 1280x800
+    clean "$h"
+    has "$h" "@picker $1"
+done
+
+# Things pressed that once did nothing: Settings > Keyboard's two notes (a key given to two inputs, a folder that
+# cannot be written: both once had one id, the second did nothing), Enter on the task's details log (its own: it opens
+# the log's file where there is one).
+# (Root, as in CI's container, writes in a folder whatever its mode: the launcher runs without that right.)
+h=$(home knotes)
+printf 'dpad_up = 7\ndpad_right = 7\n' > "$h/.config/ttt2/keyboard.ini"
+chmod 555 "$h/.config/ttt2"
+drop=-dac_override,-dac_read_search
+if [ "$(id -u)" = 0 ] && setpriv --inh-caps=$drop --bounding-set=$drop true 2> /dev/null; then
+    as_user=(setpriv --inh-caps=$drop --bounding-set=$drop --)
+fi
+if [ "$(id -u)" = 0 ] && [ ${#as_user[@]} = 0 ]; then
+    echo "SKIPPED: Settings > Keyboard's two notes (root, and setpriv cannot drop its right to write anywhere)" >&2
+else
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:c;click:key:face_top;press:p;quit"
+    clean "$h"
+    # (The key chosen was not saved: the note that says so was there, beside the one about the key given twice.)
+    grep -q 'face_top' "$h/.config/ttt2/keyboard.ini" && fail "$h: keyboard.ini was written: its note was not tested"
+    grep -q 'dpad_right = 7' "$h/.config/ttt2/keyboard.ini" || fail "$h: keyboard.ini lost its key given twice"
+fi
+as_user=()
+chmod 755 "$h/.config/ttt2"
+h=$(home details-log)
+echo "kit $(head -n1 "$STUB/kit/VERSION" | sed 's/-.*//')-111111111111" > "$h/Games/Tekken Tag Tournament 2/.ttt2-build"
+run "$h" installed \
+    "TTT2_LAUNCHER_TEST_ACTIONS=update-everything;focus:details;press:Return;focus:task/log;press:Return;pad:south;quit"
+clean "$h"
+has "$h" '@test update-everything ok'
 
 # Adding and removing with the stub importer: the fighter's own progress, the task strip; Cancel.
 h=$(home add)

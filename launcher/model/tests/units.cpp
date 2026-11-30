@@ -966,7 +966,19 @@ void model_rules(const fs::path& golden, const fs::path& scratch) {
                                                           }});
     current = "ownership not asked without Steam";
     replay(fixture(golden, "steam-closed"), Caps::linux_caps(), scratch / "a",
-           {0, [](Harness& h) { CHECK_EQ(count_started(h.starter, "owned"), 0); }});
+           {0, [](Harness& h) {
+                CHECK_EQ(count_started(h.starter, "owned"), 0);
+                // Add All with none addable now while some are not added: their reason, never "all are added".
+                int seen = 0;
+                for (const GameGroup& g : h.model.view().characters.games)
+                    for (const Action& a : g.head)
+                        if (a.id == "add-all:tekken8") {
+                            ++seen;
+                            CHECK(!a.enabled);
+                            CHECK_EQ(a.why, std::string("Start Steam: Tekken 8 needs it to save their moves"));
+                        }
+                CHECK_EQ(seen, 1);
+            }});
     current = "ownership asked again after it failed";
     replay(fixture(golden, "owned-failed"), Caps::linux_caps(), scratch / "a",
            {0, [](Harness& h) {

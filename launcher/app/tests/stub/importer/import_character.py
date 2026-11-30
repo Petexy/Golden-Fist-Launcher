@@ -8,7 +8,10 @@ import time
 def main():
     args = sys.argv[1:]
     remove = bool(args) and args[0] == "--remove"
-    names = [a for a in (args[1:] if remove else args) if not a.startswith("--")]
+    # (The names: neither an option nor an option's value, as --outfits none or --tekken3 <path>.)
+    valued = ("--outfits", "--game", "--tekken3", "--3ds", "--build-dir", "--config", "--cancel-file")
+    rest = args[1:] if remove else args
+    names = [a for i, a in enumerate(rest) if not a.startswith("--") and (i == 0 or rest[i - 1] not in valued)]
     names = names[: next((i for i, a in enumerate(names) if "/" in a), len(names))]
     for i, name in enumerate(names):
         print("@step fighter %s %d %d" % (name, i + 1, len(names)), flush=True)

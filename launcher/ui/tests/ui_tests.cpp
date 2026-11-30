@@ -1,6 +1,7 @@
 // Unit tests of the interface toolkit (no window, no renderer): layout, focus navigation, input arbitration timings,
 // springs, text measuring / ellipsis / wrapping, per-id state. A tiny runner: each TEST registers itself; the program
 // runs all (or those whose name contains argv[1]) and exits non-zero when any check failed.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -508,6 +509,20 @@ TEST(focus_drill_in_lock) {
     CHECK(has_event(ev, EventKind::Unlock, "crimson"));
     for (const Event& e : ev)
         if (e.kind == EventKind::Unlock) CHECK(e.delta == 0);
+    // Pressed on the empty part, released on "b" (a swipe on a touch screen): only unlocks, as a click on an item
+    // needs its press and its release on it; pressed on "a", released on "b": the same.
+    for (const char* from : {"", "a"}) {
+        m.released = false;
+        m.pos = *from ? h.ui.rect(from).center() : Vec2{h.ui.rect("crimson").x + 10, h.ui.rect("crimson").bottom() - 10};
+        m.pressed = m.down = true;
+        h.run(declare, {}, m);
+        m.pressed = m.down = false;
+        m.released = true;
+        m.pos = h.ui.rect("b").center();
+        ev = h.run(declare, {}, m);
+        CHECK(has_event(ev, EventKind::Unlock, "crimson"));
+        CHECK(!has_event(ev, EventKind::Unlock, "b"));
+    }
     // Unlocked: the app focuses the item; it fades back in.
     lock = false;
     h.ui.focus("b", true);
@@ -873,6 +888,13 @@ TEST(state_swept_when_not_declared) {
         ui.leaf("same", fixed(10, 10), {}, {});
     });
     CHECK(h.ui.duplicate_ids() == 1);
+    CHECK(h.ui.duplicate_names() == std::vector<std::string>{"same"});
+    {
+        const std::vector<std::string> said = h.ui.audit();
+        CHECK(std::any_of(said.begin(), said.end(), [](const std::string& p) {
+            return p.find("the id same is declared twice") != std::string::npos;
+        }));
+    }
     // Prefixes keep repeated content apart.
     h.run([](Ui& ui) {
         ui.leaf("x", fixed(10, 10), {}, {});

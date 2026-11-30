@@ -15,6 +15,7 @@
 #include <SDL3/SDL_scancode.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 
@@ -32,6 +33,7 @@ Box fit(Box b, SeamFit f) {
 }
 
 const Color kValue = rgb(0xdbe3f1);
+constexpr double kDoubleClickSeconds = 0.4; // (the desktops' double-click time is 400-500 ms)
 constexpr float kPlacesWidth = 176, kPlacesMaxWidth = 224; // (wider for a language's longer place names)
 constexpr float kRowGap = 6; // between the rows of a list
 
@@ -121,6 +123,9 @@ void App::open_picker(bool folder, const std::string& purpose) {
     p.purpose = purpose;
     p.back_focus = ui_->focused();
     p.session = ++picker_serial_;
+    // (A double-click's second click lands on the browser that its first opened, or on what the first one's choice
+    // closed it onto: neither is meant.)
+    ui_->hold_pointer(kDoubleClickSeconds);
     const m::Facts& f = model_->facts();
     fs::path from = folder ? slot_folder_ : f.chosen_game.empty() ? home / "Downloads" : f.chosen_game.parent_path();
     if (purpose == "tekken3" || purpose == "3ds") {
@@ -170,6 +175,9 @@ void App::picker_dir(fs::path dir, const std::vector<fs::path>& fallbacks, fs::p
         p.target.reset();
         p.target_why.clear();
         ui_->focus("pk/here", true);
+        // (A double-click on a folder's row: the first click opens it, the second would act on the row of the new
+        // listing under the pointer.)
+        ui_->hold_pointer(kDoubleClickSeconds);
     }
     const bool folders = p.folder, hidden = picker_hidden_;
 #ifdef _WIN32
@@ -281,6 +289,7 @@ void App::close_picker() {
     if (!picker_) return;
     const std::string back = picker_->back_focus;
     picker_.reset();
+    ui_->hold_pointer(kDoubleClickSeconds);
     wipe_->start(now(), -1, model_->launcher_settings().reduce_motion);
     ui_->focus(back, true);
 }
@@ -337,7 +346,9 @@ bool App::picker_activate(const std::string& id) {
         return true;
     }
     if (id == "pk/here") {
+        // (A folder's browser takes it; a file's opens it again, read anew: a file just put there shows.)
         if (p.folder) picker_chosen(p.dir);
+        else picker_dir(p.dir);
         return true;
     }
     if (id == "pk/choose-here") {
@@ -380,15 +391,50 @@ bool App::picker_activate(const std::string& id) {
             toast("Not in tests", "The system's picker is not opened while the launcher is tested."); // (tests only)
             return true;
         }
-        const bool folder = p.folder;
-        const fs::path start = p.dir;
-        auto done = [this, folder](fs::path chosen) {
-            if (!chosen.empty() && picker_ && picker_->folder == folder) picker_chosen(chosen);
+        const std::string purpose = p.purpose;
+        // (Its answer goes to the browser that asked, if it is still open: never to one opened since for another
+        // purpose. A file is taken as the browser takes it; a dialog that could not be shown says why.)
+        Picked done = [this, purpose, session = p.session](fs::path chosen, std::string error) {
+            if (!picker_ || picker_->session != session) return;
+            if (!error.empty()) {
+                toast(tr("picker.system_failed", "The system's file picker did not open"),
+                      tr("picker.system_failed_about", "{error}. Choose in the launcher's own list instead.",
+                         {{"error", error}}),
+                      true);
+                return;
+            }
+            if (chosen.empty()) return; // (closed without a choice)
+            if (!picker_->folder) {
+                std::error_code e;
+                Entry f;
+                f.kind = fs::is_directory(chosen, e) ? Entry::Kind::kFolder : Entry::Kind::kFile;
+                f.path = chosen;
+                f.ext = path_utf8(chosen.extension());
+                std::transform(f.ext.begin(), f.ext.end(), f.ext.begin(),
+                               [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                f.wua = f.ext == ".wua";
+                if (!wanted(purpose, f)) {
+                    const auto [title, needs] = not_wanted(purpose);
+                    toast(title, needs, true);
+                    return;
+                }
+            }
+            picker_chosen(chosen);
         };
-        if (folder) system_pick_folder(window_.sdl(), start, [this](std::function<void()> w) { post(std::move(w)); }, done);
-        else if (p.purpose == "tekken3" || p.purpose == "3ds")
-            system_pick_copy(window_.sdl(), p.purpose, start, [this](std::function<void()> w) { post(std::move(w)); }, done);
-        else system_pick_game(window_.sdl(), start, [this](std::function<void()> w) { post(std::move(w)); }, done);
+        const fs::path start = p.dir;
+        if (p.folder) {
+            const bool install = purpose == "folder" || purpose == "setup-folder";
+            const std::string title =
+                install ? tr("picker.where_title", "Choose where to install {game}", {{"game", "Tekken Tag Tournament 2"}})
+                        : tr("picker.choose_the", "Choose the {folder}", {{"folder", folder_title(purpose.substr(7))}});
+            const std::string accept =
+                install ? tr("picker.install_here", "Install Here") : tr("picker.choose_this", "Choose This Folder");
+            system_pick_folder(window_.sdl(), start, title, accept, mailbox_poster(), done);
+        } else if (purpose == "tekken3" || purpose == "3ds") {
+            system_pick_copy(window_.sdl(), purpose, start, mailbox_poster(), done);
+        } else {
+            system_pick_game(window_.sdl(), start, mailbox_poster(), done);
+        }
         return true;
     }
     return false;

@@ -539,6 +539,30 @@ void section_label(Ui& ui, const std::string& id, const std::string& label, Half
         });
 }
 
+namespace {
+
+// A fact's value as its lines: a run "\n" breaks it. A line of one run wraps; one of several runs stays one line.
+std::vector<std::vector<Run>> value_lines(const Fact& f) {
+    std::vector<std::vector<Run>> out(1);
+    for (const Run& r : f.value) {
+        if (r.text == "\n") out.emplace_back();
+        else out.back().push_back(r);
+    }
+    return out;
+}
+
+float line_width(TextEngine& te, const TextStyle& vs, const std::vector<Run>& line) {
+    float w = 0;
+    for (const Run& r : line) w += te.width(vs, r.text);
+    return w;
+}
+
+float line_height(TextEngine& te, const TextStyle& vs, const std::vector<Run>& line, float vw) {
+    return line.size() == 1 ? te.wrapped_height(vs, line[0].text, std::max(1.f, vw)) : te.line_height(vs);
+}
+
+} // namespace
+
 void facts(Ui& ui, const std::string& id, std::span<const Fact> fs, const Box& box) {
     std::vector<Fact> list(fs.begin(), fs.end());
     TextEngine& te = ui.text();
@@ -551,8 +575,8 @@ void facts(Ui& ui, const std::string& id, std::span<const Fact> fs, const Box& b
     auto value_style = [](const Fact& f) { return f.mono ? tx::kFactValue : tx::kFactValueUi; };
     auto row_h = [&te, value_style](const Fact& f, float vw) {
         const TextStyle vs = value_style(f);
-        float h = te.line_height(vs);
-        if (f.value.size() == 1) h = te.wrapped_height(vs, f.value[0].text, std::max(1.f, vw));
+        float h = 0;
+        for (const std::vector<Run>& line : value_lines(f)) h += line_height(te, vs, line, vw);
         return std::max(te.line_height(tx::kFactKey), h);
     };
     ui.leaf(
@@ -560,11 +584,8 @@ void facts(Ui& ui, const std::string& id, std::span<const Fact> fs, const Box& b
         [&te, list, key_w, value_style, row_h](float max_w) {
             const float kw = key_w();
             float vw = 0;
-            for (const Fact& f : list) {
-                float w = 0;
-                for (const Run& r : f.value) w += te.width(value_style(f), r.text);
-                vw = std::max(vw, w);
-            }
+            for (const Fact& f : list)
+                for (const std::vector<Run>& line : value_lines(f)) vw = std::max(vw, line_width(te, value_style(f), line));
             const float w = std::min(max_w, kw + kGapX + vw);
             float h = 0;
             for (const Fact& f : list) h += row_h(f, w - kw - kGapX);
@@ -576,11 +597,9 @@ void facts(Ui& ui, const std::string& id, std::span<const Fact> fs, const Box& b
                 // The mirrored table: values right-aligned at the right edge, keys right-aligned before the widest
                 // value (both columns' straight edges face right).
                 float vmax = 0;
-                for (const Fact& f : list) {
-                    float w = 0;
-                    for (const Run& r : f.value) w += ctx.text.width(value_style(f), r.text);
-                    vmax = std::max(vmax, w);
-                }
+                for (const Fact& f : list)
+                    for (const std::vector<Run>& line : value_lines(f))
+                        vmax = std::max(vmax, line_width(ctx.text, value_style(f), line));
                 const float kw = key_w(), vw = std::min(vmax, ctx.rect.w - kw - kGapX);
                 const float kx1 = ctx.rect.right() - vw - kGapX;
                 float y = ctx.rect.y;
@@ -590,14 +609,17 @@ void facts(Ui& ui, const std::string& id, std::span<const Fact> fs, const Box& b
                                   c::kBlueFaint);
                     const TextStyle vs = value_style(f);
                     const float dy = (ctx.text.line_height(tx::kFactKey) - ctx.text.line_height(vs)) / 2;
-                    if (f.value.size() == 1) {
-                        ctx.text.draw_wrapped(ctx.canvas, vs, f.value[0].text,
-                                              {ctx.rect.right() - vw, y + dy, vw, h}, TextPaint{f.value[0].color}, 1);
-                    } else {
-                        float w = 0;
-                        for (const Run& r : f.value) w += ctx.text.width(vs, r.text);
-                        float x = ctx.rect.right() - w;
-                        for (const Run& r : f.value) x += ctx.text.draw(ctx.canvas, vs, r.text, {x, y + dy}, r.color);
+                    float ly = y + dy;
+                    for (const std::vector<Run>& line : value_lines(f)) {
+                        const float lh = line_height(ctx.text, vs, line, vw);
+                        if (line.size() == 1) {
+                            ctx.text.draw_wrapped(ctx.canvas, vs, line[0].text, {ctx.rect.right() - vw, ly, vw, lh},
+                                                  TextPaint{line[0].color}, 1);
+                        } else {
+                            float x = ctx.rect.right() - line_width(ctx.text, vs, line);
+                            for (const Run& r : line) x += ctx.text.draw(ctx.canvas, vs, r.text, {x, ly}, r.color);
+                        }
+                        ly += lh;
                     }
                     y += h + kGapY;
                 }
@@ -611,12 +633,16 @@ void facts(Ui& ui, const std::string& id, std::span<const Fact> fs, const Box& b
                 const TextStyle vs = value_style(f);
                 // (Keys and values share a line height of 18: their first lines sit on the same line box.)
                 const float dy = (ctx.text.line_height(tx::kFactKey) - ctx.text.line_height(vs)) / 2;
-                if (f.value.size() == 1)
-                    ctx.text.draw_wrapped(ctx.canvas, vs, f.value[0].text, {vx, y + dy, vw, h},
-                                          TextPaint{f.value[0].color});
-                else {
-                    float x = vx;
-                    for (const Run& r : f.value) x += ctx.text.draw(ctx.canvas, vs, r.text, {x, y + dy}, r.color);
+                float ly = y + dy;
+                for (const std::vector<Run>& line : value_lines(f)) {
+                    const float lh = line_height(ctx.text, vs, line, vw);
+                    if (line.size() == 1) {
+                        ctx.text.draw_wrapped(ctx.canvas, vs, line[0].text, {vx, ly, vw, lh}, TextPaint{line[0].color});
+                    } else {
+                        float x = vx;
+                        for (const Run& r : line) x += ctx.text.draw(ctx.canvas, vs, r.text, {x, ly}, r.color);
+                    }
+                    ly += lh;
                 }
                 y += h + kGapY;
             }
@@ -1011,8 +1037,9 @@ void menu_row(Ui& ui, const std::string& id, const MenuRowSpec& spec, Focus focu
             constexpr TextStyle kChev = tx::kChevron;
             const float chev_w = ctx.text.width(kChev, "›");
             const float chev_x = r.right() - 22 - chev_w + 4 * f;
-            ctx.text.draw(cv, kChev, "›", {chev_x, centred_y(ctx.text, kChev, r)},
-                          mix(rgba(255, 255, 255, .3f), rgb(0xffffff), f));
+            if (spec.chevron)
+                ctx.text.draw(cv, kChev, "›", {chev_x, centred_y(ctx.text, kChev, r)},
+                              mix(rgba(255, 255, 255, .3f), rgb(0xffffff), f));
             float right = r.right() - 22 - chev_w - 16;
             if (!spec.value.empty()) {
                 const Color vc = spec.value_tone == Tone::Neutral ? mix(c::kRedDim, rgb(0xffe3e9), f)

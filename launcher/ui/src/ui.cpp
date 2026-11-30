@@ -36,6 +36,7 @@ void Ui::begin(FrameInput frame) {
     stack_.clear();
     index_.clear();
     duplicates_ = 0;
+    duplicate_names_.clear();
     prefix_.clear();
     prefixes_.clear();
     text_.set_scale(frame_.scale);
@@ -64,6 +65,7 @@ int Ui::add(std::string id, const Box& box) {
     }
     if (index_.count(id)) {
         ++duplicates_;
+        duplicate_names_.push_back(id);
         assert(!strict_ids_ || !"ttt2::ui: an id was declared twice in one frame");
         id += "~" + std::to_string(duplicates_);
     }
@@ -715,6 +717,16 @@ void Ui::handle_mouse() {
             const Node& n = nodes_[static_cast<std::size_t>(l)];
             if (Rect{n.x, n.y, n.w, n.h}.intersect(n.clip).contains(m.pos)) over_locked = l;
         }
+    // (The locked item under the pointer, "" for none: the one an unlocking click names.)
+    std::string over_locked_item;
+    if (over_locked >= 0)
+        for (int i = static_cast<int>(locked_items_.size()) - 1; i >= 0; --i) {
+            const Node& n = nodes_[static_cast<std::size_t>(locked_items_[static_cast<std::size_t>(i)])];
+            if (Rect{n.x, n.y, n.w, n.h}.intersect(n.clip).contains(m.pos)) {
+                over_locked_item = n.id;
+                break;
+            }
+        }
     // What is under the pointer: the topmost clickable (last declared) in reach, and the innermost scroller.
     int hover = -1, scroller = -1;
     if (m.inside && over_locked < 0) {
@@ -741,6 +753,12 @@ void Ui::handle_mouse() {
         if (frame_.reduced_motion) st.scroll.snap();
         user_scrolled_ = true;
     }
+    if (m.pressed && frame_.now < pointer_held_until_) {
+        press_node_ = -1;
+        press_locked_ = -1;
+        press_locked_item_.clear();
+        return;
+    }
     if (m.pressed) {
         press_node_ = -1;
         if (scroller >= 0) {
@@ -762,24 +780,20 @@ void Ui::handle_mouse() {
             }
         }
         press_locked_ = over_locked;
+        press_locked_item_ = over_locked_item;
         if (hover >= 0) press_node_ = hover;
     }
     if (m.released && press_locked_ >= 0) {
-        // (Released on the box it was pressed on: Unlock, naming the item under the pointer if there is one.)
+        // (Released on the box it was pressed on: Unlock, naming the item under the pointer when the press began on
+        // it too, as any click; a press elsewhere that ends on an item only unlocks.)
         if (over_locked == press_locked_ && press_locked_ < static_cast<int>(nodes_.size())) {
-            std::string id = nodes_[static_cast<std::size_t>(press_locked_)].id;
-            int item = 0;
-            for (int i = static_cast<int>(locked_items_.size()) - 1; i >= 0; --i) {
-                const Node& n = nodes_[static_cast<std::size_t>(locked_items_[static_cast<std::size_t>(i)])];
-                if (Rect{n.x, n.y, n.w, n.h}.intersect(n.clip).contains(m.pos)) {
-                    id = n.id;
-                    item = 1;
-                    break;
-                }
-            }
-            events_.push_back({EventKind::Unlock, id, item, Device::Mouse});
+            const bool on_item = !over_locked_item.empty() && over_locked_item == press_locked_item_;
+            events_.push_back({EventKind::Unlock,
+                               on_item ? over_locked_item : nodes_[static_cast<std::size_t>(press_locked_)].id,
+                               on_item ? 1 : 0, Device::Mouse});
         }
         press_locked_ = -1;
+        press_locked_item_.clear();
     }
     if (press_node_ >= 0 && m.down)
         states_[nodes_[static_cast<std::size_t>(press_node_)].id].pressed = hover == press_node_;
@@ -1205,6 +1219,10 @@ void Ui::paint(Canvas& canvas) {
 
 std::vector<std::string> Ui::audit(float min_gap) const {
     std::vector<std::string> out;
+    // An id declared twice: its second copy is renamed (id~N), so activating it does nothing (release builds have no
+    // assert to stop there).
+    for (const std::string& id : duplicate_names_)
+        out.push_back("the id " + id + " is declared twice in one frame (its second copy does nothing)");
     auto fmt = [](float v) {
         char b[32];
         std::snprintf(b, sizeof b, "%.1f", static_cast<double>(v));
