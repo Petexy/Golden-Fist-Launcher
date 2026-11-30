@@ -260,6 +260,40 @@ class Walked(unittest.TestCase):
         self.assertEqual(walked[0], [(0x20, ONE, 0), (0x20, TWO, 6)])
         self.assertEqual(sum(x[2] for x in demos[1][1][1:]), R.LONG_TAIL)
 
+    def test_bound_icons_on_the_way_through_a_dash_a_sequence_a_state(self):
+        """Every move the definition makes a bound gets its mark: an entry whose presses alone do not walk it (a
+        dash, an input sequence, a state on the way) is marked by its walked path, its n-th press (a press or an
+        input sequence) whose row goes to a bound move (bounds.moves(), bounds.reaches)."""
+        dash_claw, after = self.ms.move([]), self.ms.move([])
+        dash_punch = self.ms.move([self.ms.row(0, ONLY | ONE, after, window=(1, 20))])
+        dash = self.ms.move([self.ms.row(0x40, ONLY | ONE, dash_claw, window=(1, 20)),
+                             self.ms.row(0x20, ONLY | TWO, dash_punch, window=(1, 20))])
+        throw = self.ms.move([])
+        seq = self.ms.sequence([(0x20, 0x80000000), (0x10, 0x80000000), (0x20, 0x80000000), (0x40, ONLY | 3)])
+        rise = self.ms.move([])
+        self.ms.aliases.append(self.ms.move([self.ms.row(0, ONLY | THREE, rise)]))       # the crouch (alias 2)
+        jab = self.ms.move([])
+        self.stance_rows([self.ms.row(R.DASH_FORWARD, 0, dash), self.ms.row(seq, 0, throw),
+                          self.ms.row(0, ONLY | ONE, jab)])
+        marked = {dash_claw: True, after: True, throw: True, rise: True, jab: True}
+        walked = []
+
+        def bounds(presses):
+            walked.append(presses)
+            return {1: True}
+        bounds.moves, bounds.reaches = (lambda: marked), (lambda move, named: named.get(move))
+        header, entries, demos = self.walk([(dash_claw, 'Dash Claw'), (after, 'Dash Combo'), (throw, 'Throw'),
+                                            (rise, 'Rise', {'state': 'crouch'}), (jab, 'Jab')], bounds=bounds)
+        self.assertEqual([x['icons'] for x in entries], [(0, 1 << 8), (0, 2 << 8), (0, 1 << 8), (0, 1 << 8),
+                                                         (0, 1 << 8)])
+        self.assertEqual(walked, [[(0x20, ONE, 0)]])                       # the plain press alone, as before
+        marked[after] = marked[throw] = False
+        header, entries, demos = self.walk([(after, 'Dash Combo'), (throw, 'Throw')], bounds=bounds)
+        self.assertEqual([x['icons'] for x in entries], [(0, 0), (0, 0)])
+        del bounds.moves, bounds.reaches                                    # (a bounds without its moves: none)
+        header, entries, demos = self.walk([(dash_claw, 'Dash Claw')], bounds=bounds)
+        self.assertEqual(entries[0]['icons'], (0, 0))
+
     def test_the_demo_waits_for_the_moves_after_the_last_press(self):
         held = self.ms.move([], anim_len=0, end=300)           # (converted moves: no length, the list's end row's)
         throw = self.ms.move([self.ms.row(0, 0, held, reqs=((3, 2500),), window=(14, 17), start=14)],

@@ -273,7 +273,7 @@ class BoundIcons(unittest.TestCase):
         entries = [dict(keys=['N_D2', 'C_D2', ''], demo=0),
                    dict(keys=['N_UF4', 'C_UF4', ''], demo=1, icons=0x100),          # a tornado made no bound
                    dict(keys=['N_SEN', 'C_SEN', ''], demo=2),                       # the stance's way in first
-                   dict(keys=['N_DASH', 'C_DASH', ''], demo=3),                     # a dash: not walked
+                   dict(keys=['N_DASH', 'C_DASH', ''], demo=3),                     # a dash: its taps too
                    dict(keys=['N_STR', 'C_STR', ''], demo=4, icons=0x300)]          # tornado 3rd, 1st a bound
         demos = [dict(setup=[0, 1800, 0, 0, 0, 0, 0], first=f, inputs=n) for f, n in
                  ((0, 2), (2, 2), (4, 4), (8, 4), (12, 4))]
@@ -285,7 +285,8 @@ class BoundIcons(unittest.TestCase):
         marks = {((0x4, 2, 0),): {1: True},
                  ((0x200, 8, 0),): {1: False},
                  ((0x40, 4, 0), (0x20, 2, 11)): {2: True},
-                 ((0x8, 8, 0), (0x20, 2, 1), (0x20, 1, 2)): {1: True}}
+                 ((0x8, 8, 0), (0x20, 2, 1), (0x20, 1, 2)): {1: True},
+                 ((0x40, 0, 0), (0x20, 0, 1), (0x40, 8, 2)): {1: True}}
         walked = []
 
         def bounds(presses):
@@ -293,16 +294,21 @@ class BoundIcons(unittest.TestCase):
             return marks[tuple(presses)]
         out = movelist.convert(mvlt(entries, demos, inputs), None, log=lambda line: None, texts_by_language=texts,
                                bounds=bounds)
-        self.assertEqual([x['icons'] for x in read_ttt2(out)[0]], [(0, 0x100), (0, 0), (0, 0x100), (0, 0),
+        self.assertEqual([x['icons'] for x in read_ttt2(out)[0]], [(0, 0x100), (0, 0), (0, 0x100), (0, 0x100),
                                                                     (0, 0x100)])
-        self.assertEqual(len(walked), 4)                                            # (not the dash)
+        self.assertEqual(len(walked), 5)                                            # (the dash too)
         plain = movelist.convert(mvlt(entries, demos, inputs), None, log=lambda line: None, texts_by_language=texts)
         self.assertEqual([x['icons'] for x in read_ttt2(plain)[0]], [(0, 0)] * 5)
 
     def test_presses(self):
         self.assertEqual(movelist.demo_presses([(0x40, 0x10, 1, 1), (0, 0x90, 3, 1), (0, 0, 1, 0)]),
                          [(0x4, 2, 0), (0x20, 1, 1)])                              # 1 joins 2 held: a press of 1
-        self.assertIsNone(movelist.demo_presses([(0x60, 0, 1, 0), (0x60, 0x10, 1, 1)]))
+        # the stick alone (buttons 0) as it changes: a stick pushed before its press, a dash's taps (back to
+        # neutral between them, not after a press)
+        self.assertEqual(movelist.demo_presses([(0x60, 0, 1, 0), (0x60, 0x10, 1, 1)]), [(0x8, 0, 0), (0x8, 2, 1)])
+        self.assertEqual(movelist.demo_presses([(0x20, 0, 2, 1), (0, 0, 1, 0), (0x20, 0, 1, 1), (0x20, 0x10, 1, 1),
+                                                (0, 0, 9, 0), (0x80, 0, 3, 1), (0, 0, 1, 0)]),
+                         [(0x40, 0, 0), (0x20, 0, 2), (0x40, 0, 3), (0x40, 2, 4), (0x10, 0, 14), (0x20, 0, 17)])
         self.assertEqual(movelist.command_presses('During Sentai (%s%s, etc.) %s' % (img(7), img(23), img(21))), 1)
         self.assertEqual(movelist.command_presses(img(20) + img(22) + img(7)), 2)
 
