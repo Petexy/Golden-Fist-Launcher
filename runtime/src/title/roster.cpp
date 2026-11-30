@@ -441,6 +441,9 @@ struct Pack {
     std::vector<std::string> unblurred; // character.ini unblurred: meshes the motion blur leaves out (title/unblurred.h)
     float camera = 0;                  // character.ini camera: mm from its feet up the fight camera frames (title/fight_camera.h)
     float body = 1;                    // character.ini body: its body this many times a man's in the fight (title/giant_body.h)
+    float body_height = 0;             // character.ini body's second number: its body this many times as tall (0: body)
+    bool small = false;                // character.ini small = 1: Tekken 3's small fighter (title/giant_body.h)
+    std::vector<float> hurt;           // character.ini hurt: its 14 hurt cylinders' own scales (title/giant_body.h)
 };
 
 fs::path packs_directory() {
@@ -510,9 +513,19 @@ std::optional<Pack> read_pack(const fs::path& directory) {
         } else if (key == "camera") { // mm, e.g. 3950 (a giant: Azazel)
             const float height = std::strtof(value.c_str(), nullptr);
             if (std::isfinite(height) && height > 0 && height < 20000) pack.camera = height;
-        } else if (key == "body") { // a scale, e.g. 1.8 (a giant: Azazel)
-            const float scale = std::strtof(value.c_str(), nullptr);
-            if (std::isfinite(scale) && scale >= 1 && scale <= 4) pack.body = scale;
+        } else if (key == "body") { // a scale, e.g. 1.8 (a giant: Azazel), and its height's if other, e.g. 1 0.6 (Gon)
+            char* end = nullptr;
+            const float scale = std::strtof(value.c_str(), &end);
+            const float height = std::strtof(end, nullptr);
+            const bool fits = std::isfinite(scale) && scale >= 0.25f && scale <= 4;
+            if (fits) pack.body = scale;
+            if (fits && std::isfinite(height) && height >= 0.25f && height <= 4) pack.body_height = height;
+        } else if (key == "small") { // 1: Tekken 3's small fighter (Gon)
+            pack.small = std::strtol(value.c_str(), nullptr, 10) == 1;
+        } else if (key == "hurt") { // 14 scales, one per hurt cylinder (Gon: Tekken 3's)
+            std::istringstream scales(value);
+            pack.hurt.clear();
+            for (float k; scales >> k;) pack.hurt.push_back(k);
         } else if (key == "rest_summons") { // summon numbers, e.g. 2 3 4 8 9
             std::istringstream numbers(value);
             for (uint32_t n; numbers >> n;) {
@@ -1702,7 +1715,17 @@ void prepare_roster() {
         }
         if (pack.gauge) gauge::configure(static_cast<int>(k), *pack.gauge, pack.directory);
         if (pack.camera > 0) fight_camera::configure(static_cast<int>(k), pack.camera);
-        if (pack.body > 1) giant_body::configure(static_cast<int>(k), pack.body);
+        if (pack.body != 1 || (pack.body_height > 0 && pack.body_height != 1))
+            giant_body::configure(static_cast<int>(k), pack.body, pack.body_height);
+        if (pack.small) giant_body::configure_small(static_cast<int>(k));
+        if (pack.hurt.size() == 14) {
+            float scales[14];
+            std::copy(pack.hurt.begin(), pack.hurt.end(), scales);
+            giant_body::configure_hurt(static_cast<int>(k), scales);
+        } else if (!pack.hurt.empty()) {
+            std::fprintf(stderr, "ttt2: warning: %s: hurt takes 14 numbers, not %zu: its cylinders stay the title's\n",
+                         pack.directory.string().c_str(), pack.hurt.size());
+        }
         if (const auto place = cell_of(k)) {
             added.cell = kFirstAddedCell + static_cast<uint32_t>(k);
             added.column = place->column;
