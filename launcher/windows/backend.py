@@ -142,7 +142,13 @@ class Settings:
         if not names: raise ValueError(tr('backend.select_fighters', 'Select one or more fighters.'))
         return [sys.executable, '-u', str(self.root / 'tools/characters/import_character.py'), *names,
                 '--game', str(self.title()), '--out', self.values['packs'], '--progress',
-                *(['--remove'] if remove else ['--outfits', outfits])]
+                *(['--remove'] if remove else ['--outfits', outfits, *self.copy_args()])]
+
+    def copy_args(self):
+        """The copies the player chose for a Tekken 3 fighter (main.py --tekken3 / --3ds, from the launcher's
+        settings) as the importer takes them."""
+        copies = getattr(self, 'copies', None) or {}
+        return [arg for key in ('tekken3', '3ds') if copies.get(key) for arg in ('--' + key, copies[key])]
 
 
 def failure(lines):
@@ -224,6 +230,7 @@ def importer(settings, *args, timeout=None):
     Linux launcher: status (what is there) or owned (which DLC Steam says is owned)."""
     command = [sys.executable, '-u', str(settings.root / 'tools/characters/launcher.py'), *args]
     if args[0] == 'status' and settings.installed(): command += ['--game', str(settings.installed())]
+    if args[0] == 'status': command += settings.copy_args()
     result = subprocess.run(command, cwd=settings.root, env=settings.environment(), capture_output=True, text=True,
                             encoding='utf-8', errors='replace', timeout=timeout,
                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

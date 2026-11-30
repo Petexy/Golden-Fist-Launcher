@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest import mock
+import backend
 from backend import Settings, write_json
 # T8Extraction patches ttt2char before worker() puts tools/characters on the path.
 sys.path.append(str(Path(__file__).resolve().parents[2] / 'tools/characters'))
@@ -64,6 +65,24 @@ class LauncherBackend(unittest.TestCase):
         cmd=self.settings.import_command(['akuma','reina'],outfits='akuma')
         self.assertEqual(cmd[cmd.index('--outfits')+1],'akuma')
         self.assertNotIn('--outfits',self.settings.import_command(['geese'],True))
+    def test_the_copies_chosen_for_tekken3_reach_the_importer(self):
+        # (main.py --tekken3 / --3ds: the launcher's settings) an import and the status get them, a removal not
+        title=self.root/'title';self.make_title(title);self.settings.values['title']=str(title)
+        self.assertNotIn('--tekken3',self.settings.import_command(['gon']))
+        self.settings.copies={'tekken3':'D:/ps1/Tekken 3.cue','3ds':''}
+        cmd=self.settings.import_command(['gon'])
+        self.assertEqual(cmd[cmd.index('--tekken3')+1],'D:/ps1/Tekken 3.cue')
+        self.assertNotIn('--3ds',cmd)
+        self.settings.copies['3ds']='D:/3ds/gon.3ds'
+        cmd=self.settings.import_command(['gon'])
+        self.assertEqual(cmd[cmd.index('--3ds')+1],'D:/3ds/gon.3ds')
+        self.assertNotIn('--tekken3',self.settings.import_command(['gon'],True))
+        with mock.patch.object(backend.subprocess,'run',return_value=mock.Mock(stdout='{}',stderr='',returncode=0)) as run:
+            backend.importer(self.settings,'status')
+            backend.importer(self.settings,'owned')
+        status,owned=(c.args[0] for c in run.call_args_list)
+        self.assertEqual(status[status.index('--3ds')+1],'D:/3ds/gon.3ds')
+        self.assertNotIn('--tekken3',owned)
     def test_incomplete_title_and_empty_selection_are_rejected(self):
         with self.assertRaises(ValueError):self.settings.import_command(['reina'])
         with self.assertRaises(ValueError):self.settings.import_command([])

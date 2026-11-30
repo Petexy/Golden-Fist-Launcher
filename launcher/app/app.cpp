@@ -862,7 +862,7 @@ std::vector<Hint> App::hints() const {
             const size_t i = std::strtoul(f.c_str() + 3, nullptr, 10);
             if (i < picker_->entries.size()) {
                 const Entry& e = picker_->entries[i];
-                accept(e.kind != Entry::Kind::kFile ? tr("hint.open", "Open") : e.wua ? tr("hint.choose", "Choose") : "");
+                accept(e.kind != Entry::Kind::kFile ? tr("hint.open", "Open") : picker_wanted(e) ? tr("hint.choose", "Choose") : "");
             }
         } else if (f == "pk/choose" || f == "pk/choose-here") accept(tr("hint.choose", "Choose"));
         else if (f == "pk/system") accept(tr("hint.open", "Open"));
@@ -1451,7 +1451,11 @@ void App::refused(const std::string& id) {
         toast(a->describe.title.empty() ? a->label : a->describe.title, a->why);
         return;
     }
-    if (id == "pk/choose") toast(tr("picker.not_wua", "Not a .wua"), tr("picker.choose_wua", "Choose the game's .wua archive."));
+    if (id == "pk/choose" && picker_ && (picker_->purpose == "tekken3" || picker_->purpose == "3ds"))
+        toast(picker_->purpose == "tekken3" ? tr("picker.not_disc", "Not a disc image") : tr("picker.not_3ds", "Not a 3DS game image"),
+              picker_->purpose == "tekken3" ? tr("picker.choose_disc", "Choose your Tekken 3 disc image: a .cue, .bin or .iso.")
+                                            : tr("picker.choose_3ds", "Choose the 3DS game's image: a .3ds, .cci or .cxi."));
+    else if (id == "pk/choose") toast(tr("picker.not_wua", "Not a .wua"), tr("picker.choose_wua", "Choose the game's .wua archive."));
 }
 
 void App::activate(const std::string& id, ttt2::ui::Device device) {
@@ -1545,6 +1549,8 @@ void App::handle(std::vector<m::Effect> effects) {
             handle(model_->chosen_folder(folder, now()));
             break;
         }
+        case m::Effect::Kind::kChooseCopy: open_picker(false, e.text); break;
+        case m::Effect::Kind::kSaveLauncher: apply_launcher_settings(); break;
         case m::Effect::Kind::kRunPreflight: run_preflight(e.path, e.path2, e.generation); break;
         case m::Effect::Kind::kUninstall: run_uninstall(e.path, e.uninstall); break;
         case m::Effect::Kind::kOpenUrl:

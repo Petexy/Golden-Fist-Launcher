@@ -96,13 +96,15 @@ void SDLCALL picked(void* data, const char* const* files, int) {
 }
 
 void show(SDL_FileDialogType type, SDL_Window* window, const fs::path& start, const char* title, const char* accept,
-          bool filters, Post post, std::function<void(fs::path)> done) {
+          bool filters, Post post, std::function<void(fs::path)> done, const std::string& kind = "game") {
     // (SDL keeps the filters' pointers until the dialog ends: these stay, set again for each dialog.)
     static std::string archive, all;
-    archive = launcher::i18n::tr("picker.filter_wua", "Wii U game archive (.wua)");
+    archive = kind == "tekken3" ? launcher::i18n::tr("picker.filter_disc", "Disc image (.cue, .bin, .iso)")
+              : kind == "3ds"   ? launcher::i18n::tr("picker.filter_3ds", "3DS game image (.3ds, .cci, .cxi)")
+                                : launcher::i18n::tr("picker.filter_wua", "Wii U game archive (.wua)");
     all = launcher::i18n::tr("picker.filter_all", "All files");
     static SDL_DialogFileFilter kFilters[2];
-    kFilters[0] = {archive.c_str(), "wua"};
+    kFilters[0] = {archive.c_str(), kind == "tekken3" ? "cue;bin;iso" : kind == "3ds" ? "3ds;cci;cxi" : "wua"};
     kFilters[1] = {all.c_str(), "*"};
     const SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window);
@@ -123,6 +125,14 @@ void show(SDL_FileDialogType type, SDL_Window* window, const fs::path& start, co
 void system_pick_game(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done) {
     const std::string title = launcher::i18n::tr("picker.choose_wua_title", "Choose the game's .wua");
     show(SDL_FILEDIALOG_OPENFILE, window, start, title.c_str(), nullptr, true, std::move(post), std::move(done));
+}
+
+void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post,
+                      std::function<void(fs::path)> done) {
+    const std::string title = what == "tekken3"
+                                  ? launcher::i18n::tr("picker.choose_disc_title", "Choose your Tekken 3 disc image")
+                                  : launcher::i18n::tr("picker.choose_3ds_title", "Choose the 3DS game's image");
+    show(SDL_FILEDIALOG_OPENFILE, window, start, title.c_str(), nullptr, true, std::move(post), std::move(done), what);
 }
 
 void system_pick_folder(SDL_Window* window, const fs::path& start, Post post, std::function<void(fs::path)> done) {

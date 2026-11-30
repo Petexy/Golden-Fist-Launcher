@@ -43,6 +43,14 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         s.tekken8_build_known = known.boolean();
     }
     s.tekken8_run_error = d["tekken8"]["run_error"].string();
+    for (auto [copy, key] : {std::pair{&s.tekken3, "tekken3"}, std::pair{&s.look3ds, "look3ds"}}) {
+        const json::Value& c = d[key];
+        copy->found = c["found"].boolean();
+        copy->path = c["path"].string();
+        copy->error = copy->found ? std::string() : c["error"].string();
+        copy->kind = copy->found ? std::string() : c["kind"].string(copy->path.empty() ? "none" : "");
+        copy->title = c["title"].string();
+    }
     s.packs_folder = d["packs_folder"].string();
     s.heihachi_saved = d["movesets"]["heihachi"].boolean(true);
     s.game_error = d["game"]["error"].string();
@@ -67,6 +75,10 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         fighter.outfits_added = fighter.added() && f["outfits_added"].boolean();
         // (An importer without "needs_game": every pack needs its game.)
         fighter.needs_game = fighter.added() && f["needs_game"].boolean(true);
+        // ("look": null when there is none to tell, missing for a character with one look)
+        fighter.looks = f.is_object() && f["look_update"].type() == json::Value::Type::kBool;
+        fighter.look = fighter.added() ? f["look"].string() : std::string();
+        fighter.look_update = fighter.added() && f["look_update"].boolean();
         s.fighters.push_back(std::move(fighter));
     }
     return s;

@@ -36,6 +36,10 @@ model::LauncherSettings read_launcher_ini(const std::filesystem::path& file) {
         } else if (key == "language") {
             if (value == launcher::i18n::kSystem || launcher::i18n::find_language(value) || value == launcher::i18n::kPseudo)
                 s.language = value;
+        } else if (key == "tekken3_copy") {
+            s.tekken3_copy = value;
+        } else if (key == "look3ds_copy") {
+            s.look3ds_copy = value;
         } else if (key == "prompts") {
             for (size_t i = 0; i < std::size(model::kPrompts); ++i) {
                 std::string name = model::kPrompts[i];
@@ -57,6 +61,9 @@ bool write_launcher_ini(const std::filesystem::path& file, const model::Launcher
       << "prompts=" << prompts << "\n"
       << "text_size=" << s.text_size << "\n"
       << "language=" << s.language << "\n";
+    // (Fighters: the copies chosen for Tekken 3's characters; only once one is.)
+    if (!s.tekken3_copy.empty()) o << "tekken3_copy=" << s.tekken3_copy << "\n";
+    if (!s.look3ds_copy.empty()) o << "look3ds_copy=" << s.look3ds_copy << "\n";
     std::error_code ec;
     if (!file.parent_path().empty()) std::filesystem::create_directories(file.parent_path(), ec);
     std::filesystem::path tmp = file;

@@ -16,6 +16,11 @@ namespace launcher {
 // The games characters come from, as the importer names them.
 inline constexpr const char* kTekken7 = "tekken7";
 inline constexpr const char* kTekken8 = "tekken8";
+// Its characters are read from the player's own PlayStation disc image, which the player chooses (nothing looks for
+// one): Gon. He can wear his look from a 3DS game instead, from its image, chosen too (optional).
+inline constexpr const char* kTekken3 = "tekken3";
+// The looks a Tekken 3 character's pack can be made with.
+inline constexpr const char* kLook3ds = "3ds";
 
 struct Fighter {
     std::string name;            // the importer's name: "kazumi"
@@ -63,10 +68,27 @@ struct Fighter {
     // gone, the shared pictures there have none of theirs. (Only with
     // `added()`.)
     bool needs_game = false;
+    // (Tekken 3) They can wear another game's look (Gon: his 3DS game's), the
+    // look their pack was made with ("3ds", "tekken3", empty: none there, or
+    // a pack made before packs said) and whether adding them again changes
+    // it to the one the chosen copies give now (`update` is true then too).
+    bool looks = false;
+    std::string look;
+    bool look_update = false;
 
     // In the game: a pack it loads.
     bool added() const { return installed && !outdated && !newer; }
     bool of(std::string_view g) const { return game == g; }
+};
+
+// A copy the player chose (launcher.py's "tekken3" and "look3ds").
+struct ChosenCopy {
+    bool found = false;
+    std::string path;  // empty: none chosen
+    std::string error; // why it cannot be used, in the player's language (with what to choose instead)
+    std::string kind;  // the reason's key ("none": none chosen), empty when found
+    std::string title; // what it is ("Tekken 3 (Europe, SCES-01237), ..."; the 3DS game the look is read from)
+    bool chosen() const { return !path.empty(); }
 };
 
 struct ImporterStatus {
@@ -96,6 +118,8 @@ struct ImporterStatus {
     // yet can be saved; none when no character needs one.
     std::optional<bool> tekken8_build_known;
     std::string tekken8_run_error; // why it cannot run hidden to save movesets, empty when it can
+    ChosenCopy tekken3; // the Tekken 3 disc image chosen: its characters are read from it
+    ChosenCopy look3ds; // the 3DS game image chosen for a Tekken 3 character's other look (optional)
     std::string packs_folder;
     bool heihachi_saved = true; // his Tekken 7 moveset, which Tekken 7's imports need (unknown: taken as saved)
     std::string game_error;     // with --game: why the importer cannot read that install
@@ -106,8 +130,12 @@ struct ImporterStatus {
     // Whether Tekken 8's files can be read (its characters added from them).
     bool tekken8_usable() const { return tekken8_found && tekken8_error.empty(); }
     // Whether that game's files can be read, as what the packs share needs.
-    bool readable(std::string_view game) const { return game == kTekken8 ? tekken8_usable() : tekken7_readable; }
-    bool found(std::string_view game) const { return game == kTekken8 ? tekken8_found : tekken7_found; }
+    bool readable(std::string_view game) const {
+        return game == kTekken8 ? tekken8_usable() : game == kTekken3 ? tekken3.found : tekken7_readable;
+    }
+    bool found(std::string_view game) const {
+        return game == kTekken8 ? tekken8_found : game == kTekken3 ? tekken3.found : tekken7_found;
+    }
 };
 
 std::optional<ImporterStatus> parse_status(std::string_view json, std::string* error = nullptr);

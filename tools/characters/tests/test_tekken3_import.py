@@ -126,22 +126,24 @@ class Copy(unittest.TestCase):
                 source.tekken3_copy(other)
 
     def test_launcher_status_part(self):
-        self.assertEqual(launcher.tekken3(None), {'found': False, 'path': None, 'title': None,
-                                                  'error': 'no Tekken 3 copy chosen'})
+        # (the launcher's words, in its language: none chosen yet)
+        self.assertEqual(launcher.tekken3(None), {'found': False, 'path': None, 'title': None, 'kind': 'none',
+                                                  'error': 'No Tekken 3 disc image chosen'})
         with tempfile.TemporaryDirectory() as d:
             other = os.path.join(d, 'other.bin')
             write(other, 'x' * 5000)
             found = launcher.tekken3(other)
-            self.assertEqual(set(found), {'found', 'path', 'error', 'title'})
+            self.assertEqual(set(found), {'found', 'path', 'error', 'kind', 'title'})
+            self.assertEqual(found['kind'], 'not_cd')            # (5000 bytes of 'x': no CD's sectors)
             self.assertFalse(found['found'])
             self.assertTrue(found['error'])
             self.assertIsNone(found['title'])
-            self.assertIn('is not there', launcher.tekken3(os.path.join(d, 'gone.bin'))['error'])
+            self.assertIn('There is no file', launcher.tekken3(os.path.join(d, 'gone.bin'))['error'])
         with mock.patch('ttt2char.tekken3.disc.check',
                         return_value={'found': True, 'path': '/x.cue', 'error': None, 'title': 'T', 'more': 1}), \
                 mock.patch.object(os.path, 'exists', return_value=True):
             self.assertEqual(launcher.tekken3('/x.cue'), {'found': True, 'path': '/x.cue', 'error': None,
-                                                          'title': 'T'})
+                                                          'kind': None, 'title': 'T'})
 
     def test_status_names_the_game_of_the_fighter(self):
         with tempfile.TemporaryDirectory() as home, \
@@ -154,7 +156,7 @@ class Copy(unittest.TestCase):
                 mock.patch.object(launcher, 'steam', return_value={}):
             os.environ.pop('TTT2_CHARACTERS', None)
             s = launcher.status()
-        self.assertEqual(s['tekken3']['error'], 'no Tekken 3 copy chosen')
+        self.assertEqual(s['tekken3']['error'], 'No Tekken 3 disc image chosen')
         gon = next(f for f in s['fighters'] if f['name'] == 'gon')
         self.assertEqual((gon['game'], gon['dlc'], gon['moveset_saved'], gon['outfits']), ('tekken3', None, True, 0))
 

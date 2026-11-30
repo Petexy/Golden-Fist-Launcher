@@ -20,7 +20,7 @@ the roster beside its own (no fighter is replaced): Kazumi Mishima, Lucky
 Chloe, Eliza, Claudio Serafino, Akuma, Gigas, Josie Rizal, Katarina Alves,
 Master Raven, Shaheen, Fahkumram, Leroy Smith, Lidia Sobieska, Kunimitsu II,
 Negan, Geese Howard and Noctis. From Tekken 8: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield and
-Azazel. Each gets a cell of its own on the select
+Azazel. From Tekken 3: Gon. Each gets a cell of its own on the select
 screen: the free ends of the top row first, then new columns beyond the rows'
 ends (19 cells), then a new top row, which appears once the 20th fighter is
 added (the grid moves down a row into the space under it; 45 cells in all;
@@ -58,6 +58,22 @@ copies of both games** and writes character packs on your computer. You need:
 For Tekken 8's fighters, Tekken 8 for PC (Steam) takes Tekken 7's place, started from Steam once in the same way;
 they need neither Tekken 7 nor any of its fighters.
 
+### Gon from Tekken 3
+
+Gon needs neither Steam nor Tekken 7 or 8: he is made from **your own disc image of Tekken 3** for the PlayStation,
+the European release (SCES-01237), as a `.cue` with its `.bin`, a `.bin` alone or an `.iso`. Nothing looks for it:
+on **Fighters**, Tekken 3's group has **Choose Disc Image…**, and the launcher checks the file at once and says
+what is wrong with any other (another game, another release, a changed or partial copy, a packed archive).
+Optionally, **Choose 3DS Image…** takes a decrypted image of his 3DS game (`.3ds`, `.cci` or `.cxi`): he is then
+added with his model, pictures and voice from it, keeping his Tekken 3 moves. Encrypted images cannot be read, and no
+keys are ever used. Choosing or forgetting the 3DS image later offers an **Update** that changes his look. Both
+paths are kept in the launcher's own settings (`launcher.ini`: `tekken3_copy`, `look3ds_copy`); from a terminal they
+are `--tekken3 PATH` and `--3ds PATH`:
+
+```bash
+python3 tools/characters/import_character.py gon --tekken3 "/path/to/Tekken 3 (Europe).cue" --game /path/to/your/install
+```
+
 ## Adding them from a terminal
 
 ```bash
@@ -94,7 +110,7 @@ movesets go to `~/.local/share/ttt2/tekken7/movesets/`); movesets saved with
 The fighters' names for the importer: `kazumi`, `chloe`, `eliza`, `claudio`,
 `akuma`, `gigas`, `josie`, `katarina`, `master_raven`, `shaheen`,
 `fahkumram`, `leroy`, `lidia`, `kunimitsu2`, `negan`, `geese`, `noctis`, and from Tekken 8 `reina`, `azucena`,
-`miary_zo`, `victor`, `clive`, `azazel` (one or several; each
+`miary_zo`, `victor`, `clive`, `azazel`, and from Tekken 3 `gon` (one or several; each
 takes about a minute, and what they share is made once at the end).
 `--remove NAME...` removes fighters again; the others keep their cells.
 

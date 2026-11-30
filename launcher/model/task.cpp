@@ -393,9 +393,9 @@ TaskView TaskRunner::view() const {
                                 {{"percent", static_cast<int>(progress_.fraction() * 100)}})
                            : tr("task.shaders_then_play", "The game starts once they are ready.");
         if (cancelled_) {
-            v.detail = spec_.kind == TaskKind::kImport
+            v.detail = spec_.kind == TaskKind::kImport && !spec_.hidden.empty()
                            ? tr("task.stopping_hidden", "Stopping… {game} is closed first when it runs hidden: a few seconds.",
-                                {{"game", spec_.hidden.empty() ? std::string("Tekken 7") : spec_.hidden}})
+                                {{"game", spec_.hidden}})
                            : tr("task.stopping", "Stopping…");
         }
         v.button.label = cancelled_ ? tr("task.stopping", "Stopping…") : replacing_ ? "" : tr("common.cancel", "Cancel");

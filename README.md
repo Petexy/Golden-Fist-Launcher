@@ -77,12 +77,13 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 - **No forced input delay**: the two frames the Wii U game waits after each button press are gone (a setting puts
   them back).
 
-### 23 new fighters
+### 24 new fighters
 
 - **17 from Tekken 7**: Kazumi, Lucky Chloe, Eliza, Claudio, Akuma, Gigas, Josie, Katarina, Master Raven, Shaheen,
   Fahkumram, Leroy, Lidia, Kunimitsu II, Negan, Geese Howard and Noctis.
 - **6 from Tekken 8**: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield and Azazel (at his full giant
   size).
+- **1 from Tekken 3**: Gon, made from your Tekken 3 disc image, optionally with his look from his 3DS game.
 - Their own models, moves, voices, effects, command lists and subtitles, and a cell of their own on the select
   screen, which grows a new row when it fills up. No fighter is replaced.
 - **Made for tag**: tag-outs, tag throws, Tag Assaults and Tag Crashes, and bound moves (Tekken 7's fighters bound as
@@ -147,7 +148,8 @@ The `.exe` is not code-signed, so Windows Defender may flag a new release by gue
   - **Windows**: nothing to install; the first setup downloads the tools it needs.
 - **For the added fighters (optional)**: Tekken 7 and/or Tekken 8 for PC on Steam, started once from Steam, with
   Steam running. Only fighters your Steam account owns are added. On Linux, also gamescope and Python 3
-  ([details](docs/ADDING_FIGHTERS.md#what-you-need)).
+  ([details](docs/ADDING_FIGHTERS.md#what-you-need)). For Gon: your Tekken 3 (Europe) disc image, and optionally a
+  decrypted image of his 3DS game ([details](docs/ADDING_FIGHTERS.md#gon-from-tekken-3)).
 
 ## Quick start
 

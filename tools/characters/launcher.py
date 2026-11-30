@@ -2,7 +2,7 @@
 """What the launcher (launcher/app) asks about adding fighters, answered as one JSON object on stdout:
 
     python3 tools/characters/launcher.py status [--game FOLDER] [--movesets FOLDER] [--tekken8-movesets FOLDER]
-                                                [--tekken3 PATH]
+                                                [--tekken3 PATH] [--3ds PATH]
     python3 tools/characters/launcher.py owned
     python3 tools/characters/launcher.py main --commit SHA
 
@@ -40,8 +40,15 @@ Steam). A Tekken 3 fighter (Gon) has "game": "tekken3", "dlc" null and "moveset_
 the Tekken 3 copy as it is imported); "tekken3" says whether the Tekken 3 copy the player chose (--tekken3: the
 PlayStation disc image the launchers asked for and saved) can be read ({found, path, error, title}; nothing looks for
 one: without --tekken3, found false and error "no Tekken 3 copy chosen"; error: what to choose instead, as the player
-is told; title: a description of the copy for the log, or null); his pack has every language's subtitles (Tekken 3
-has none to read). With --game: whether that folder is an installed game the importer can read.
+is told; kind: the reason's key (tekken3/disc.py MESSAGES), null when found; title: a description of the copy for
+the log, or null); his pack has every language's subtitles (Tekken 3 has none to read). He can wear his look from the
+3DS game Gon: Baku Baku Baku Baku Adventure instead (his definition's LOOK_3DS): "look3ds" says whether the decrypted
+image of it the player chose (--3ds; optional: nothing looks for one) holds his model ({found, path, error, kind,
+title} as "tekken3"; without --3ds, found false, path null and kind "none"); his "look" is the look his pack was made
+with ("3ds", "tekken3", or null: none there, or a pack made before packs said) and "look_update" whether adding him
+again changes it: to the 3DS look once that image is found, back to Tekken 3's once none is chosen (an image chosen
+but not found changes nothing); "update" is true then too. With --game: whether that folder is an installed game the
+importer can read.
 
 owned: which DLC fighters the player's Steam account owns, as Steam tells the game ({"owned": {name: true|false}}):
 each game's helper runs hidden in that game's Proton prefix while Proton starts it and it asks (not the game): Tekken
@@ -144,17 +151,63 @@ def tekken8():
 
 
 def tekken3(path=None):
-    """{found, path, error, title}: the Tekken 3 copy the player chose, `path` (the PlayStation disc image: .cue, .bin
-    or .iso; nothing looks for one), or why it cannot be read (tekken3/disc.py's check: only Tekken 3 (Europe), the
-    pressing the importer reads); title: the copy's description for the log, or None. Needs no numpy."""
+    """{found, path, error, kind, title}: the Tekken 3 copy the player chose, `path` (the PlayStation disc image:
+    .cue, .bin or .iso; nothing looks for one), or why it cannot be read (tekken3/disc.py's check: only Tekken 3
+    (Europe), the pressing the importer reads), in the player's language (kind: its key, 'none' when none is chosen);
+    title: the copy's description for the log, or None. Needs no numpy."""
     if not path:
-        return {'found': False, 'path': None, 'title': None, 'error': 'no Tekken 3 copy chosen'}
-    path = os.path.abspath(os.path.expanduser(path))
-    if not os.path.exists(path):
-        return {'found': False, 'path': path, 'title': None, 'error': '%s is not there' % path}
+        return {'found': False, 'path': None, 'title': None, 'kind': 'none',
+                'error': tr('worker.tekken3_none', 'No Tekken 3 disc image chosen')}
     from ttt2char.tekken3 import disc
-    found = disc.check(path)
-    return {key: found.get(key) for key in ('found', 'path', 'error', 'title')}
+    found = disc.check(os.path.abspath(os.path.expanduser(path)))
+    out = {key: found.get(key) for key in ('found', 'path', 'error', 'kind', 'title')}
+    if not found['found']:
+        out['error'] = refusal(found, tr('worker.tekken3_ask', 'Choose the Tekken 3 (Europe) disc image (SCES-01237).'))
+    return out
+
+
+def look3ds(path=None):
+    """{found, path, error, kind, title}: the image of a Tekken 3 fighter's 3DS game the player chose (`path`: a
+    decrypted .3ds, .cci or .cxi; nothing looks for one), or why its look cannot be read from it, in the player's
+    language (kind: its key, tekken3/image3ds.py MESSAGES, 'none' when none is chosen); title: the game the definition
+    pins. Needs no numpy."""
+    d = next((definition(name) for name in CHARACTERS if getattr(definition(name), 'LOOK_3DS', None)), None)
+    title = d.LOOK_3DS.get('game') if d else None
+    if not path or d is None:
+        return {'found': False, 'path': None, 'title': title, 'kind': 'none',
+                'error': tr('worker.look3ds_none', 'No 3DS game image chosen')}
+    from ttt2char.tekken3 import image3ds
+    found = image3ds.check(path, d)
+    out = {key: found.get(key) for key in ('found', 'path', 'error', 'kind', 'title')}
+    if not found['found']:
+        out['error'] = refusal(found, tr('worker.look3ds_ask', 'Choose a decrypted image of {game}.', game=title))
+    return out
+
+
+def refusal(found, ask):
+    """A chosen copy's refusal (disc.check's or image3ds.check's: its kind, path and detail) in the player's
+    language, with what to choose instead; the English one when its kind has no words here."""
+    kind, path, why = found['kind'], found['path'], found.get('why') or ''
+    said = {
+        'missing': tr('worker.copy_missing', 'There is no file {path}.', path=path),
+        'folder': tr('worker.copy_folder', '{path} is a folder, not a file.', path=path),
+        'packed': tr('worker.copy_packed', '{path} is {why}, which is not read: a .cue, .bin or .iso file is.',
+                     path=path, why=why),
+        'not_cd': tr('worker.copy_not_cd', '{path} is not a CD image (.cue, .bin or .iso).', path=path),
+        'cue': tr('worker.copy_cue', '{path} cannot be used ({why}).', path=path, why=why),
+        'other_game': tr('worker.copy_other_game', '{path} is another game ({why}).', path=path, why=why),
+        'other_release': tr('worker.copy_other_release', '{path} is another release of Tekken 3 (it starts {why}).',
+                            path=path, why=why),
+        'modified': tr('worker.copy_modified', '{path} is not the original disc ({why}).', path=path, why=why),
+        'partial': tr('worker.copy_partial', '{path} is incomplete ({why}).', path=path, why=why),
+        'unreadable': tr('worker.copy_unreadable', '{path} cannot be read ({why}).', path=path, why=why),
+        'not_3ds': tr('worker.copy_not_3ds', '{path} is not a 3DS game image (.3ds, .cci or .cxi).', path=path),
+        'encrypted': tr('worker.copy_encrypted', '{path} is encrypted: only a decrypted image can be read, and no '
+                                                 'key is ever used.', path=path),
+        'no_model': tr('worker.copy_no_model', '{path} does not hold the model this importer knows (another '
+                                               'version of the game?).', path=path),
+    }.get(kind)
+    return '%s %s' % (said, ask) if said else found['error']
 
 
 def steam():
@@ -186,7 +239,7 @@ def subtitles_made(p, tekken8_fighter):
     return without, partial
 
 
-def status(game=None, movesets=None, movesets8=None, tekken3_path=None):
+def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_path=None):
     folder = os.path.abspath(pack.default_folder())
     packs = {}                      # {code: its packs' state: 'current' (one is loaded), else 'newer' or 'outdated'}
     rank = ('outdated', 'newer', 'current')
@@ -205,6 +258,9 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None):
     found8 = tekken8()
     found7 = tekken7()
     found3 = tekken3(tekken3_path)
+    found3ds = look3ds(look3ds_path)
+    # (a fighter with a 3DS look: the look adding him gives now; None: an image chosen but not found changes nothing)
+    wanted_look = '3ds' if found3ds['found'] else 'tekken3' if found3ds['kind'] == 'none' else None
     readable = {'tekken7': found7['readable'], 'tekken8': found8['found'], 'tekken3': found3['found']}
     copyless = {d.CODE: d for d in map(definition, CHARACTERS)
                 if d.CODE in loaded and not pack.carries_source(loaded[d.CODE]['path'], d)}
@@ -241,6 +297,11 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None):
             fighter['game'] = 'tekken8'
         elif tekken3_fighter:               # (its moveset is read from the Tekken 3 copy at its import)
             fighter['game'] = 'tekken3'
+            if getattr(d, 'LOOK_3DS', None):
+                fighter['look'] = loaded[d.CODE]['look'] if d.CODE in loaded else None
+                fighter['look_update'] = (fighter['look'] is not None and wanted_look is not None
+                                          and fighter['look'] != wanted_look)
+                fighter['update'] = fighter['update'] or fighter['look_update']
         else:
             fighter['subtitles_saved'] = subtitles7.all_saved(d.TEKKEN7_CODE)
         fighters.append(fighter)
@@ -253,6 +314,7 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None):
            'tekken7': found7,
            'tekken8': found8,
            'tekken3': found3,
+           'look3ds': found3ds,
            'packs_folder': folder,
            'movesets': {'folder': movesets, 'heihachi': autodump.HEIHACHI in saved},     # (Tekken 7's imports need his)
            'fighters': fighters}
@@ -370,6 +432,9 @@ def main():
     asked.add_argument('--tekken3', metavar='PATH',
                        help='the Tekken 3 copy the player chose: its PlayStation disc image (.cue, .bin or .iso); '
                             'nothing looks for one')
+    asked.add_argument('--3ds', metavar='PATH', dest='look3ds',
+                       help='the decrypted 3DS game image the player chose for a Tekken 3 fighter\'s other look '
+                            '(.3ds, .cci or .cxi; optional); nothing looks for one')
     commands.add_parser('owned', help='which DLC fighters the Steam account owns (Steam must be running)')
     asked = commands.add_parser('main', help='what the main branch has that the build of a commit lacks (GitHub)')
     asked.add_argument('--commit', required=True, help='the launcher\'s build commit')
@@ -379,7 +444,7 @@ def main():
     # (What runs meanwhile prints to stderr: the launchers read stdout whole as the answer, and the hidden helpers'
     # sessions print where their logs are.)
     with contextlib.redirect_stdout(sys.stderr):
-        answer = (status(args.game, args.movesets, args.tekken8_movesets, args.tekken3)
+        answer = (status(args.game, args.movesets, args.tekken8_movesets, args.tekken3, args.look3ds)
                   if args.command == 'status' else
                   main_news(args.commit, args.branch) if args.command == 'main' else owned())
     print(json.dumps(answer), flush=True)

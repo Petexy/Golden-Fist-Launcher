@@ -44,6 +44,15 @@ Command script(const Facts& facts, const std::map<std::string, std::string>& env
     return Command{{path_utf8(facts.python), path_utf8(facts.importer / name)}, env, {}, {}, {}};
 }
 
+// The copies chosen for Tekken 3's characters, as the importer takes them (launcher.py status, import_character.py;
+// on Windows main.py passes them on).
+std::vector<std::string> copy_args(const Facts& facts) {
+    std::vector<std::string> out;
+    if (!facts.tekken3_copy.empty()) out.insert(out.end(), {"--tekken3", path_utf8(facts.tekken3_copy)});
+    if (!facts.look3ds_copy.empty()) out.insert(out.end(), {"--3ds", path_utf8(facts.look3ds_copy)});
+    return out;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------- Windows' commands
@@ -101,6 +110,10 @@ Command WindowsCommands::worker_command(const Facts& facts, const std::string& a
               path_utf8(c.cancel_file),
               "--outfits",
               outfits.empty() ? "none" : outfits};
+    if (action == "import") {
+        const auto copies = copy_args(facts);
+        c.argv.insert(c.argv.end(), copies.begin(), copies.end());
+    }
     c.argv.insert(c.argv.end(), names.begin(), names.end());
     c.cwd = w.root;
     // (The launcher's own update replaces the .exe or its files: never ended half-way.)
@@ -134,7 +147,10 @@ Command WindowsCommands::save_settings(const Facts& facts, const std::map<std::s
 
 std::optional<Command> WindowsCommands::status(const Facts& facts) {
     if (facts.python.empty() || facts.windows.root.empty()) return std::nullopt;
-    return query(facts, "status");
+    Command c = query(facts, "status");
+    const auto copies = copy_args(facts);
+    c.argv.insert(c.argv.end(), copies.begin(), copies.end());
+    return c;
 }
 
 std::optional<Command> WindowsCommands::owned(const Facts& facts) {
@@ -187,6 +203,8 @@ std::optional<Command> LinuxCommands::status(const Facts& facts) {
     c.argv.push_back("status");
     if (facts.install.state == InstallState::kInstalled)
         c.argv.insert(c.argv.end(), {"--game", path_utf8(facts.install.folder)});
+    const auto copies = copy_args(facts);
+    c.argv.insert(c.argv.end(), copies.begin(), copies.end());
     return c;
 }
 
@@ -209,6 +227,8 @@ Command LinuxCommands::import(const Facts& facts, const std::vector<std::string>
     c.argv.insert(c.argv.end(), names.begin(), names.end());
     c.argv.insert(c.argv.end(), {"--outfits", outfits.empty() ? "none" : outfits, "--game",
                                  path_utf8(facts.install.folder), "--progress"});
+    const auto copies = copy_args(facts);
+    c.argv.insert(c.argv.end(), copies.begin(), copies.end());
     return c;
 }
 
@@ -729,12 +749,13 @@ void LauncherModel::start_import(const std::vector<std::string>& names, double n
     if (runner_.running()) return refuse(tr("common.task_running", "Another task is running"), tr("chars.wait_add", "Wait for it to end, then add characters."), now);
     if (!can_import(facts_, &why)) return refuse(tr("model.cannot_add", "Cannot add characters"), why, now);
     // (Each from its own game: only the games of the characters asked for.)
-    bool tekken7 = false, tekken8 = false;
+    bool tekken7 = false, tekken8 = false, tekken3 = false;
     for (const Fighter& f : facts_.status->fighters) {
         if (std::find(names.begin(), names.end(), f.name) == names.end()) continue;
-        (f.of(kTekken8) ? tekken8 : tekken7) = true;
+        (f.of(kTekken8) ? tekken8 : f.of(kTekken3) ? tekken3 : tekken7) = true;
     }
-    if ((tekken7 && !game_usable(facts_, kTekken7, &why)) || (tekken8 && !game_usable(facts_, kTekken8, &why))) {
+    if ((tekken7 && !game_usable(facts_, kTekken7, &why)) || (tekken8 && !game_usable(facts_, kTekken8, &why)) ||
+        (tekken3 && !game_usable(facts_, kTekken3, &why))) {
         return refuse(tr("model.cannot_add", "Cannot add characters"), why, now);
     }
     // (Their outfits as their boxes say.)
@@ -757,7 +778,11 @@ void LauncherModel::start_import(const std::vector<std::string>& names, double n
     spec.command = parts_.commands.import(facts_, names, outfits);
     spec.update = update;
     spec.names = names;
-    spec.hidden = tekken7 && tekken8 ? tr("model.either_game", "Tekken 7 or Tekken 8") : tekken8 ? "Tekken 8" : "Tekken 7";
+    // (Tekken 3's are read from the disc image: nothing runs hidden for them.)
+    spec.hidden = tekken7 && tekken8 ? tr("model.either_game", "Tekken 7 or Tekken 8")
+                  : tekken8          ? "Tekken 8"
+                  : tekken7          ? "Tekken 7"
+                                     : "";
     start_task(std::move(spec), now);
 }
 
@@ -972,6 +997,22 @@ void LauncherModel::opened_updated(const std::string& error, double now) {
 }
 
 void LauncherModel::set_windows_state(WindowsState state) { facts_.windows = std::move(state); }
+
+void LauncherModel::set_launcher_settings(LauncherSettings s) {
+    launcher_ = std::move(s);
+    facts_.tekken3_copy = utf8_path(launcher_.tekken3_copy);
+    facts_.look3ds_copy = utf8_path(launcher_.look3ds_copy);
+}
+
+std::vector<Effect> LauncherModel::chosen_copy(const std::string& what, const fs::path& copy, double now) {
+    if (what != kTekken3 && what != kLook3ds) return {};
+    LauncherSettings s = launcher_;
+    (what == kTekken3 ? s.tekken3_copy : s.look3ds_copy) = copy.empty() ? std::string() : path_utf8(copy);
+    if (s == launcher_) return {};
+    set_launcher_settings(std::move(s));
+    load_status(now); // (what the importer says of it: found, or why not)
+    return {Effect{Effect::Kind::kSaveLauncher, {}, {}, {}, {}}};
+}
 
 // ---------------------------------------------------------------- actions
 
@@ -1303,6 +1344,14 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         start_import(all_owned_to_add(facts_), now);
     else if (const auto game = rest("add-all-owned:"))
         start_import(owned_to_add(facts_, *game), now);
+    else if (id == "choose-tekken3")
+        effects.push_back({Effect::Kind::kChooseCopy, kTekken3, facts_.tekken3_copy, {}, {}});
+    else if (id == "choose-3ds")
+        effects.push_back({Effect::Kind::kChooseCopy, kLook3ds, facts_.look3ds_copy, {}, {}});
+    else if (id == "forget-3ds") {
+        auto saved = chosen_copy(kLook3ds, {}, now);
+        effects.insert(effects.end(), saved.begin(), saved.end());
+    }
     else if (id == "dlc" || id == "dlc:tekken8") // (both games' open together)
         facts_.dlc_expanded = !facts_.dlc_expanded;
     else if (id == "task") {

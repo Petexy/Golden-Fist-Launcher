@@ -55,7 +55,8 @@ import hashlib
 import numpy as np
 
 from .. import InputError
-from ..ctr import cgfx, container, irarc, sound, sound_level
+from ..ctr import cgfx, container, sound, sound_level
+from .image3ds import find_model
 from . import body3, model3, skeleton3
 
 AXES = model3.AXES
@@ -95,20 +96,6 @@ class Look:
                 archive = sounds.wave_archive(a)
                 for n in range(archive.count):
                     self.waves.setdefault(sound.digest(archive.wave(n)), (a, n))
-
-
-def find_model(romfs, size, sha1):
-    """The bytes of the archive part of `size` bytes and SHA-1 `sha1` in any packed archive of the RomFS
-    (irarc.find_in), or None."""
-    for index, data in irarc.find_in(romfs):
-        try:
-            archive = irarc.Archive(romfs.read(index), romfs.window(data))
-        except irarc.ArchiveError:
-            continue
-        parts = archive.find(size, sha1)
-        if parts:
-            return archive.read(parts[0])
-    return None
 
 
 def find_sounds(romfs, pin):

@@ -764,7 +764,8 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
                 'one voice channel: moveset3 one_voice)' % (len(c.voice_cuts), said.shouts_listed))
         else:
             said = clips
-        banks, lines, wins, voice_extra, sound_extra = voice.build(said, donor_banks, d.CODE, vlist, slot)
+        # (the clips the donor's poses stream: no subtitles of his own to show for them, Tekken 3 has no text)
+        banks, lines, wins, voice_extra, sound_extra, _streams = voice.build(said, donor_banks, d.CODE, vlist, slot)
         merged, chr_tones = voice.merge(banks.pop('se_Chr_%s.nus3bank' % d.CODE),
                                         banks.pop('se_Dwi_%s.nus3bank' % d.CODE))
         banks['se_Chr_%s.nus3bank' % d.CODE] = merged
@@ -813,7 +814,8 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
             outfit_codes = list(d.OUTFITS)
         target = pack.write(out, d, contents, slot, chr_tones=chr_tones, voice_extra=voice_extra,
                             sound_extra=sound_extra, weapons=weapons.of_skeleton(skel), outfits=outfit_codes,
-                            subtitle_languages=sources.SUBTITLE_LANGUAGES)   # (Tekken 3 has no subtitles: none missing)
+                            subtitle_languages=sources.SUBTITLE_LANGUAGES,   # (Tekken 3 has no subtitles: none missing)
+                            look='3ds' if look is not None else 'tekken3')
         with_body(pack.target_of(out, d), d, t3.exe)
         step('wrote %s' % target)
 

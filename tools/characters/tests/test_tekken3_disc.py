@@ -196,12 +196,14 @@ class Images(unittest.TestCase):
         info = disc.check(path)
         self.assertFalse(info['found'])
         self.assertTrue(info['error'].endswith(disc.ASK), info['error'])
+        self.assertIn(info['kind'], disc.MESSAGES)       # (the launchers say it in the player's language by it)
         for w in words:
             self.assertIn(w, info['error'])
         with self.assertRaises(disc.NotTekken3) as e:
             disc.open_copy(path)
         self.assertIsInstance(e.exception, InputError)
         self.assertEqual(str(e.exception), info['error'])
+        self.assertEqual((e.exception.kind, e.exception.path), (info['kind'], path))
         return info['error']
 
     # ---- the formats
