@@ -1,4 +1,4 @@
-"""Where an added fighter comes from: the player's own Tekken 7 or Tekken 8, behind one interface.
+"""Where an added fighter comes from: the player's own Tekken 7 or Tekken 8 (or Tekken 3), behind one interface.
 
 The TTT2 side of the importer (skeleton fitting, strips, NUD/NUT/BON, the sound banks, the 2D pictures, shared/)
 never asks which game a fighter came from: it asks the fighter's source for what it needs, in the vocabulary
@@ -27,8 +27,9 @@ game for shared/, which reads an installed fighter's pictures and name call agai
 (shared.py: packs made before they kept one).
 
 Tekken 8 is found like Tekken 7, through Steam's files (its app id's manifest in a library), when no folder is
-given. This module imports no numpy itself (the launcher asks where the games are): each source loads its readers
-when it is made.
+given. A Tekken 3 fighter (tekken3/importer3.py) comes from the player's PlayStation copy of Tekken 3 (Europe): the
+disc image (.cue, .bin or .iso) the player gives (--tekken3; nothing looks for one). This module imports no numpy
+itself (the launcher asks where the games are): each source loads its readers when it is made.
 
 Written for this project (no third-party code).
 """
@@ -303,6 +304,33 @@ def tekken8_folder(folder):
     return store.game_folder(folder)
 
 
+# ------------------------------------------------------------------------------------------------ Tekken 3
+TEKKEN3_ASK = 'your own copy of Tekken 3 (Europe) for the PlayStation: its disc image (.cue, .bin or .iso)'
+
+
+def tekken3_reason(path):
+    """None when `path` (the PlayStation disc image: .cue, raw .bin or .iso) is the copy of Tekken 3 the importer
+    reads (tekken3/disc.py's check: that one pressing), else why not, as the player is told."""
+    if not path:
+        return 'no Tekken 3 copy chosen'
+    if not os.path.exists(path):
+        return '%s is not there' % path
+    from .tekken3 import disc
+    return disc.check(path)['error']
+
+
+def tekken3_copy(path):
+    """The Tekken 3 copy to read: `path`, the one the player gave (checked; nothing looks for one). InputError when
+    none was given or it cannot be read."""
+    if not path:
+        raise InputError('give --tekken3 with %s' % TEKKEN3_ASK)
+    path = os.path.expanduser(path)
+    why = tekken3_reason(path)
+    if why is not None:
+        raise InputError('--tekken3 %s: %s' % (path, why))
+    return path
+
+
 def open_tekken8(folder):
     """A Tekken8Source of the installation in `folder` (tekken8_folder)."""
     from .tekken8 import store
@@ -328,8 +356,17 @@ def open_tekken7(folder, files=None):
         raise InputError('cannot read the pak files in %s (%s): let Steam verify Tekken 7\'s files' % (paks, error))
 
 
-def source_of(d, tekken7_dir=None, tekken8_dir=None, files=None):
+def open_tekken3(path):
+    """The pictures and voice of a Tekken 3 fighter as shared/ asks a source for them (tekken3/importer3.py's
+    source), from the Tekken 3 copy `path` the player gave (tekken3_copy)."""
+    from .tekken3 import importer3
+    return importer3.open_source(tekken3_copy(path))
+
+
+def source_of(d, tekken7_dir=None, tekken8_dir=None, files=None, tekken3_path=None):
     """The source fighter d is read from (its game's: characters.game_of), opened from that game's folder."""
+    if game_of(d) == 'tekken3':
+        return open_tekken3(tekken3_path)
     if game_of(d) == 'tekken8':
         return open_tekken8(tekken8_dir)
     if not tekken7_dir:
@@ -342,8 +379,8 @@ class Sources:
     fighter's pictures and name call again when its pack has no copy of them). opened: sources already open (the
     import's own). InputError when that game is not there (shared/ then keeps what it has of the fighter)."""
 
-    def __init__(self, tekken7=None, tekken8=None, files=None, opened=()):
-        self.folders = {'tekken7': tekken7, 'tekken8': tekken8}
+    def __init__(self, tekken7=None, tekken8=None, files=None, opened=(), tekken3=None):
+        self.folders = {'tekken7': tekken7, 'tekken8': tekken8, 'tekken3': tekken3}
         self.files = files
         self.opened = {s.game: s for s in opened}
 
@@ -354,7 +391,10 @@ class Sources:
                 raise InputError('%s\'s pack is installed: what the packs share is made again from every added '
                                  'fighter\'s own game, and %s comes from Tekken 7: give --tekken7 (or remove that '
                                  'pack)' % (d.NAME, d.NAME))
-            self.opened[game] = source_of(d, self.folders['tekken7'], self.folders['tekken8'], self.files)
+            if game == 'tekken3':
+                self.opened[game] = open_tekken3(self.folders['tekken3'])
+            else:
+                self.opened[game] = source_of(d, self.folders['tekken7'], self.folders['tekken8'], self.files)
         return self.opened[game]
 
     def games(self):

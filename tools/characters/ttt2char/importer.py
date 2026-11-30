@@ -6,7 +6,9 @@ voice from that game, and everything after it is the same for both. Its moveset 
 the files the running game's own reader saved, tekken8/autodump.py, through id maps from TTT2's movesets and the
 other Tekken 8 fighters saved with it), or, with MOVESET_SOURCE 'donor', the donor's TTT2 moveset stands in for it
 (stand_in_moveset). A Tekken 8 fighter whose moveset cannot be had (none saved, and the game could not be run to
-save it) is imported with its STAND_IN as the donor, fighting with that donor's moveset (with_stand_in).
+save it) is imported with its STAND_IN as the donor, fighting with that donor's moveset (with_stand_in). A Tekken 3
+fighter (Gon, from the player's PlayStation disc image) is imported by tekken3/importer3.py: its game's formats are
+its own, so its steps rebuild the model, clips and moveset there (tekken3/) and share the TTT2 side's writers.
 """
 import collections
 import json
@@ -127,14 +129,21 @@ def tekken8_moveset(d, folder):
     return (k, files, references), None
 
 
-def run(name, tekken7, movesets, game, out=None, log=print, make_shared=True, files=FILES, tekken8=None, outfits=True):
+def run(name, tekken7, movesets, game, out=None, log=print, make_shared=True, files=FILES, tekken8=None, outfits=True,
+        tekken3=None, look3ds=None):
     """Imports fighter `name`; returns the pack's folder. movesets: the folder of the fighter's saved movesets
     (Tekken 7: the .tkmvst files; Tekken 8: tekken8/autodump.py's, None: its MOVESETS). make_shared: also remake what
     the packs share (shared/; an import of several fighters makes it once, after the last). files: the folder of the
     files Tekken 7 keeps encrypted, as the game reads them (tekken7/autodump.py saves them). tekken8: the Tekken 8
     installation (a Tekken 8 fighter's, else for shared/ when a Tekken 8 fighter's pack is installed; None: found
     through Steam). outfits: also build the definition's preset outfits (PRESETS: a complete body each, most of an
-    import's time); without them the pack has the default costume only."""
+    import's time); without them the pack has the default costume only. tekken3: the player's Tekken 3 copy (a
+    Tekken 3 fighter's: the disc image the player gave, source.tekken3_copy). look3ds: the player's Nintendo 3DS game
+    image giving a Tekken 3 fighter its other look (the definition's LOOK_3DS: tekken3/look3ds.py), or None."""
+    if game_of(definition(name)) == 'tekken3':
+        from .tekken3 import importer3
+        return importer3.run(name, tekken3, game, out=out, log=log, make_shared=make_shared, tekken7=tekken7,
+                             tekken8=tekken8, files=files, look3ds=look3ds)
     try:
         return _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, outfits)
     except EncryptedError as error:
@@ -153,13 +162,13 @@ def _not_saved(path, name=None):
                       % (path, name or 'for that fighter'))
 
 
-def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, leaving=()):
+def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, leaving=(), tekken3=None):
     """Remakes what the packs in `out` share (shared/) for the packs there now (but those of codes `leaving`, about
     to be removed), from their copies of what it takes from their games (source/), else from the games' files (each
     fighter's own game, and TTT2): after imports with make_shared=False, or before packs are removed. tekken7 /
     tekken8: the installations (a fighter of that game without its copy is read from it; tekken7 None: no Tekken 7,
-    tekken8 None: the one Steam has, if any; a fighter whose game is not there keeps what shared/ has of it). ->
-    shared.build's [(slot, definition, pack folder)]."""
+    tekken8 None: the one Steam has, if any; tekken3: the Tekken 3 copy given, if any; a fighter whose game is not
+    there keeps what shared/ has of it). -> shared.build's [(slot, definition, pack folder)]."""
     game = ttt2_folder(game)
     out = pack.output_folder(out)
     step = _steps(log)
@@ -168,10 +177,11 @@ def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, l
         tekken7_paks(tekken7)                   # (said before anything is read)
     step('reading %s and Tekken Tag Tournament 2 (%s)' % (
         ' and '.join('%s (%s)' % (GAMES[g], tekken7 or 'not there' if g == 'tekken7' else
+                                  tekken3 or 'none chosen' if g == 'tekken3' else
                                   tekken8 or 'found through Steam') for g in needed) or 'the packs\' copies', game))
     try:
-        return _shared(sources.Sources(tekken7, tekken8, files), _archives(game), _rpx(game), out, log, step,
-                       leaving)
+        return _shared(sources.Sources(tekken7, tekken8, files, tekken3=tekken3), _archives(game), _rpx(game), out,
+                       log, step, leaving)
     except EncryptedError as error:
         raise _not_saved(error.args[0])
 

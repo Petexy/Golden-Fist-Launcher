@@ -31,6 +31,7 @@ from .ttt2.archive import key_of
 from .ttt2.nus3bank import wave as wave_file
 
 NAME_CALL = 'name_call.wav'     # a pack's copy of its name call, in source/
+OWN_BUST = 'own_bust.png'       # a pack's copy of its own picture for the small faces (art.OWN_BUST), in source/
 
 
 def fighters_of(folder, definitions, leaving=()):
@@ -48,13 +49,18 @@ def fighters_of(folder, definitions, leaving=()):
 
 def source_files(source, d, clips):
     """What fighter d's pack keeps of its game for shared/ (its source/): the pictures shared/ is made from
-    (pack.source_pictures: PNG) and its name call (16-bit WAVE, if its game has one), as its source (source.py)
-    and its clips give them -> {file name in the pack: bytes}."""
+    (pack.source_pictures: PNG; and its own picture for the small faces, OWN_BUST, when its source gives one: art.py
+    OWN_BUST) and its name call (16-bit WAVE, if its game has one), as its source (source.py) and its clips give
+    them -> {file name in the pack: bytes}."""
+    pictures = [(pack.source_name(path), source.picture(path)) for path in pack.source_pictures(d)]
+    pictures.append((OWN_BUST, art.own_bust(source)))
     files = {}
-    for path in pack.source_pictures(d):
+    for name, picture in pictures:
+        if picture is None:             # (no own picture for the small faces: art.own_bust)
+            continue
         out = io.BytesIO()
-        Image.fromarray(np.ascontiguousarray(source.picture(path), np.uint8), 'RGBA').save(out, 'PNG')
-        files['%s/%s' % (pack.SOURCE, pack.source_name(path))] = out.getvalue()
+        Image.fromarray(np.ascontiguousarray(picture, np.uint8), 'RGBA').save(out, 'PNG')
+        files['%s/%s' % (pack.SOURCE, name)] = out.getvalue()
     clip = clips.kinds.get(('name', None))
     if clip:
         _, rate, a = clip[0]
@@ -71,6 +77,14 @@ class PackSource:
 
     def picture(self, path):
         with Image.open(os.path.join(self.folder, pack.source_name(path))) as img:
+            return np.asarray(img.convert('RGBA'), np.uint8)
+
+    def own_bust(self):
+        """Its own picture for the small faces (art.OWN_BUST) if its import kept one (OWN_BUST), else None."""
+        path = os.path.join(self.folder, OWN_BUST)
+        if not os.path.isfile(path):
+            return None
+        with Image.open(path) as img:
             return np.asarray(img.convert('RGBA'), np.uint8)
 
     def clips(self, d):

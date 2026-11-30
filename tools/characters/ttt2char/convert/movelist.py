@@ -35,6 +35,7 @@ OPPONENT_ACTION = {9: 10}                                # Tekken 7's "opponent 
 # a demo input's stick (0x10 u, 0x20 f, 0x40 d, 0x80 b) and buttons as a cancel row's direction and press bits (the
 # bound icons: bound_hit; Tekken 7's and Tekken 8's demo inputs alike); the button glyphs of a command (U+E014 + mask)
 DEMO_STICK = {0: 0x20, 0x20: 0x40, 0x80: 0x10, 0x40: 0x4, 0x10: 0x100, 0x60: 0x8, 0xC0: 0x2, 0x30: 0x200, 0x90: 0x80}
+NEUTRAL_STICK = DEMO_STICK[0]
 DEMO_BUTTONS = {0x80: 1, 0x10: 2, 0x40: 4, 0x20: 8}
 BUTTON_CHARS = range(0xE015, 0xE024)
 
@@ -100,16 +101,21 @@ def convert(m, log=print, bounds=None):
 
 
 def demo_presses(records):
-    """[(stick, buttons, frame)] of a demo's presses (a cancel row's direction and press bits, the frame from 0);
-    None when the stick moves without a press (a dash or a motion input: not walked)."""
-    out, held, frame = [], 0, 0
+    """[(stick, buttons, frame)] of a demo's inputs (a cancel row's direction and press bits, the frame from 0): its
+    presses, and where the stick moves without one (a dash's taps, a motion's, a stick held into a stance) the stick
+    alone (buttons 0) as it changes (back to neutral only between such moves: not after a press): the presses alone
+    when it never moves alone. move_overrides.command_bounds walks both."""
+    out, held, frame, stick, alone = [], 0, 0, NEUTRAL_STICK, False
     for direction, buttons, frames, _ in records:
         new = buttons & ~held
+        now = DEMO_STICK.get(direction & 0xF0, 0)
         if new:
-            out.append((DEMO_STICK.get(direction & 0xF0, 0),
-                        sum(bit for demo, bit in DEMO_BUTTONS.items() if new & demo), frame))
-        elif direction:
-            return None
+            out.append((now, sum(bit for demo, bit in DEMO_BUTTONS.items() if new & demo), frame))
+            alone = False
+        elif now != stick and (alone or now != NEUTRAL_STICK):
+            out.append((now, 0, frame))
+            alone = True
+        stick = now
         held = buttons
         frame += max(1, frames)
     return out
@@ -124,11 +130,13 @@ def command_presses(command):
 def bound_hit(bounds, presses, shown):
     """The hit TTT2's bound icon names (0: none): the first press of a command that reaches a move the definition
     makes a bound. bounds(presses) -> {press number: bound} for the presses that reach a move the definition names
-    (move_overrides.command_bounds); presses: the entry's first demo's (demo_presses; None: not walked); shown: how
-    many the command's text shows: the demo's presses before them (a stance's way in) are not counted."""
-    if not presses or len(presses) < shown:
+    (move_overrides.command_bounds); presses: the entry's first demo's inputs (demo_presses: its presses, numbered
+    from 1, and the stick's moves alone, buttons 0; None: not walked); shown: how many presses the command's text
+    shows: the demo's presses before them (a stance's way in) are not counted."""
+    count = sum(1 for p in presses or () if p[1])
+    if not count or count < shown:
         return 0
-    before = len(presses) - shown
+    before = count - shown
     return min((n - before for n, bound in bounds(presses).items() if bound and n > before), default=0)
 
 

@@ -198,9 +198,16 @@ class Sources:
         grades = GRADES.get(getattr(source, 'game', None), {})
         zoom, drop = BUST_FRAME.get(getattr(source, 'game', None), (1.0, 0.0))
         self.pictures, self.faces = {}, {}
-        for kind in ('bust', 'body'):
-            path, face = d.ART[kind]
-            img = _float(source.picture(path))
+        self.backdrop = BACKDROPS.get(getattr(source, 'game', None))
+        own = own_bust(source)
+        for kind in ('bust', 'body') + (('select',) if getattr(source, 'game', None) in OWN_SELECT
+                                        and 'select' in d.ART else ()):
+            if kind == 'bust' and own is not None:
+                img = _float(own)
+                face = (OWN_BUST[0] * img.shape[1], OWN_BUST[1] * img.shape[0], OWN_BUST[2] * img.shape[0])
+            else:
+                path, face = d.ART[kind]
+                img = _float(source.picture(path))
             if kind in glows:
                 img = glows[kind](img)
             if kind in grades:
@@ -424,6 +431,32 @@ GRADES = {'tekken8': {'bust': warmed}}
 # 1.25 times the face's (all five, 2026-11-10): framed 1.25 times bigger, the face is as big as TTT2's and the
 # shoulders show as in theirs (1.5 showed only the head, user 2026-11-10; 1.0 a small head, user 2026-10-26)
 BUST_FRAME = {'tekken8': (1.25, 0.1)}
+# Games whose pictures are laid over the backdrop the title's pictures show where their fighters are not (compose's
+# `backdrop`), by game: 'clear' = no ghost of the title's fighters where some of their pictures are transparent (the
+# darkest-quarter background shows their dark hair round a fighter whose picture is narrower or shaped otherwise:
+# Tekken 3's portrait); fully clear where at least CLEAR_FROM of them are transparent, and everywhere in pictures
+# that are cut-outs (fighters on a transparent background: at least CUT_OUT_SHARE of the pixels transparent in a
+# tenth to nine tenths of them; a panel's or frame's own transparent corners are the same in all)
+BACKDROPS = {'tekken3': 'clear'}
+CLEAR_FROM = 3
+CUT_OUT_SHARE = 0.05
+# Games whose definitions may frame the select screen's big portrait apart from the VS and loading screens' (ART
+# 'select': (picture, face) like 'body', a picture shared/ keeps a copy of: pack.source_pictures)
+OWN_SELECT = ('tekken3',)
+# A fighter's own picture for the bust framings (the small faces: grid cells, team bars, rank plates, the fights' HUD
+# faces), when its picture source, of a game of OWN_BUSTS, gives one (own_bust() -> (H, W, 4) uint8, or None; shared/
+# keeps a copy: shared.OWN_BUST): for a look whose one picture the definition's ART cannot frame both whole and close
+# (a Tekken 3 fighter's 3DS look). Its face is at these fractions of it, whatever ART says: eyes' centre x of its
+# width, y of its height, eyes-to-chin of its height
+OWN_BUST = (0.5, 0.35, 0.175)
+OWN_BUSTS = ('tekken3',)
+
+
+def own_bust(source):
+    """The picture source's own picture for the bust framings (OWN_BUST), or None (the definition's ART frames them)."""
+    if getattr(source, 'game', None) not in OWN_BUSTS or not callable(getattr(source, 'own_bust', None)):
+        return None
+    return source.own_bust()
 
 
 def greyed(picture):
@@ -434,11 +467,12 @@ def greyed(picture):
     return out
 
 
-def compose(others, picture, fade=None):
+def compose(others, picture, fade=None, backdrop=None):
     """A picture like `others` (N, h, w, 4 floats: every fighter's picture for the place) with `picture` (h, w, 4)
     in it: where all of them agree (a frame, a background they share) theirs, elsewhere `picture` cut to the area
     theirs cover, over their darkest and most transparent pixels; `fade` (h, w, see edge_fade): how much of
-    `picture` shows at each pixel."""
+    `picture` shows at each pixel; backdrop (BACKDROPS): 'clear' = that background transparent where some of them
+    are."""
     n = len(others)
     spread = others.std(0).max(-1)
     shared = spread < 0.04
@@ -447,6 +481,12 @@ def compose(others, picture, fade=None):
     weight = others[..., 3] * (0.25 + others[..., :3].mean(-1))
     order = np.argsort(weight, axis=0)[:max(1, n // 4)]
     background = np.take_along_axis(others, order[..., None], 0).mean(0)
+    if backdrop == 'clear':
+        clear = others[..., 3] < 0.05
+        some = clear.mean(0)
+        if ((some > 0.1) & (some < 0.9)).mean() >= CUT_OUT_SHARE:     # cut-outs: nothing of theirs behind him
+            background[...] = 0.0
+        background[..., 3] *= 1.0 - np.minimum(clear.sum(0) / CLEAR_FROM, 1.0)
     cover = np.percentile(others[..., 3], 85, axis=0)
     p = picture.copy()
     p[..., 3] *= cover
@@ -783,7 +823,8 @@ class Layout:
                         ref = self.fighters_pictures(sprite, labels, one, suffix, c.depth, size, last)
                         mirror = ref is not None and mirrored(ref[0], pic)
                 mine_pic = self.sources.framed(face_place(*size), size[0], size[1], mirror)
-                picture = compose(stack, mine_pic) if stack is not None and len(stack) >= 3 else mine_pic
+                picture = (compose(stack, mine_pic, backdrop=getattr(self.sources, 'backdrop', None))
+                           if stack is not None and len(stack) >= 3 else mine_pic)
                 char_map[shape.id] = self.new_shape(shape, picture)
         return char_map
 
@@ -831,7 +872,8 @@ class Layout:
                 if self.grey:
                     mine = greyed(mine)
                 ok = stack is not None and stack.shape[1:3] == (size[1], size[0])
-                char_map[shape.id] = self.new_shape(shape, compose(stack, mine) if ok else mine)
+                char_map[shape.id] = self.new_shape(shape, compose(
+                    stack, mine, backdrop=getattr(self.sources, 'backdrop', None)) if ok else mine)
         xs = [_place_xy(lm, p[0][2])[0] for p in pitch]
         top = _place_xy(lm, beside[0][2])[1]
         ys = [_place_xy(lm, r[0][2])[1] for r in rows]
@@ -1078,8 +1120,9 @@ def _card_offset(lm, panel, other):
 def portrait(sources, others, player2, fade):
     """A big portrait (356x612) like `others` (every fighter's of that kind; fade: edge_fade(others))."""
     w, h = PORTRAIT_SIZE
-    mine = sources.framed(FACE_PORTRAIT, w, h, mirror=player2)
-    return compose(others, mine, fade)
+    place = FACE_PORTRAIT[:3] + ('select',) if 'select' in getattr(sources, 'pictures', ()) else FACE_PORTRAIT
+    mine = sources.framed(place, w, h, mirror=player2)
+    return compose(others, mine, fade, backdrop=getattr(sources, 'backdrop', None))
 
 
 def container_frames(d):
@@ -1132,7 +1175,8 @@ def portrait_files(sources, archives, rpx):
             if (t['w'], t['h']) == (paul['w'], paul['h']):
                 pics.append(_float(nut.decode(t)))
         pics = np.stack(pics)
-        mine = compose(pics, sources.framed(FACE_PORTRAIT, paul['w'], paul['h'], mirror=player2), edge_fade(pics))
+        mine = compose(pics, sources.framed(FACE_PORTRAIT, paul['w'], paul['h'], mirror=player2), edge_fade(pics),
+                       backdrop=getattr(sources, 'backdrop', None))
         files[name] = nut.write([like_texture(paul, mine)])
     return files
 
@@ -1251,7 +1295,8 @@ def hud_textures(sources, archives):
         for player, first in enumerate(HUD_PAUL[1:]):
             others = np.stack([_float(nut.decode(textures[first + ui])) for ui in range(UI_ROWS)])
             h, w = others.shape[1:3]
-            pictures.append(compose(others, sources[slot].framed(FACE_HUD, w, h, mirror=player == 1)))
+            pictures.append(compose(others, sources[slot].framed(FACE_HUD, w, h, mirror=player == 1),
+                                    backdrop=getattr(sources[slot], 'backdrop', None)))
     return nut.write([nut.make_texture(_uint8(p), len(textures) + 1 + i, fmt=2, mips=1)
                       for i, p in enumerate(pictures)])
 
