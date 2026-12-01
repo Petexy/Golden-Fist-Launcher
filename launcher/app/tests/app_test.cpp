@@ -1,7 +1,8 @@
-// The launcher program's parts without a window: the in-app browser's folders and the install's steps.
+// The launcher program's parts without a window: the in-app browser's folders, the install's steps, launcher.ini.
 
 #include <algorithm>
 #include "browser.h"
+#include "launcher_ini.h"
 #include "steps.h"
 
 #include <cstdio>
@@ -136,8 +137,43 @@ void test_bootstrap() {
     check(r.step == "unpack" && r.fraction > .85 && r.fraction < .9, "bootstrap: unpacking");
 }
 
+// launcher.ini: the copies chosen for Tekken 3's fighter and his look switch (look3ds_use: the 3DS look by default,
+// written once it is off or a 3DS image is chosen), read back as written.
+void test_launcher_ini(const std::filesystem::path& scratch) {
+    using launcher::app::read_launcher_ini;
+    using launcher::app::write_launcher_ini;
+    std::filesystem::create_directories(scratch);
+    const std::filesystem::path file = scratch / "launcher.ini";
+    const auto text = [&] {
+        std::ifstream in(file);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    launcher::model::LauncherSettings s;
+    check(s.look3ds_use, "launcher.ini: the 3DS look by default");
+    check(write_launcher_ini(file, s), "launcher.ini: written");
+    check(text().find("look3ds_use") == std::string::npos, "launcher.ini: no look switch without a 3DS image");
+    check(read_launcher_ini(file) == s, "launcher.ini: read back (defaults)");
+    s.tekken3_copy = "/games/t3.cue";
+    s.look3ds_copy = "/games/gon.3ds";
+    check(write_launcher_ini(file, s) && text().find("look3ds_use=yes\n") != std::string::npos,
+          "launcher.ini: the switch written with the 3DS image");
+    check(read_launcher_ini(file) == s, "launcher.ini: read back (both images)");
+    s.look3ds_use = false;
+    check(write_launcher_ini(file, s) && text().find("look3ds_use=no\n") != std::string::npos,
+          "launcher.ini: the Tekken 3 look written");
+    check(!read_launcher_ini(file).look3ds_use && read_launcher_ini(file) == s, "launcher.ini: read back (Tekken 3 look)");
+    s.look3ds_copy.clear();
+    check(write_launcher_ini(file, s) && read_launcher_ini(file) == s, "launcher.ini: the switch kept without an image");
+    {
+        std::ofstream out(file);
+        out << "look3ds_use = maybe\nlook3ds_copy=/g.3ds\n";
+    }
+    check(read_launcher_ini(file).look3ds_use, "launcher.ini: an unreadable switch is the default");
+}
+
 int main(int argc, char** argv) {
     const std::filesystem::path scratch = argc > 1 ? argv[1] : "app-test";
+    test_launcher_ini(scratch / "ini");
     test_bootstrap();
     test_browser(scratch);
     test_steps();

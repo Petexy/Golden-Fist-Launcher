@@ -800,6 +800,11 @@ void App::declare() {
     else if (screen_ == Screen::kHome) home(crimson, blue);
     else if (screen_ == Screen::kFighters) fighters(crimson, blue);
     else settings(crimson, blue);
+    // (The list a browser opened over comes back where it was: see Picker::back_scroller.)
+    if (!picker_ && !scroll_back_id_.empty()) {
+        if (NodeState* s = ui.state(scroll_back_id_)) s->scroll.snap_to(scroll_back_);
+        scroll_back_id_.clear();
+    }
     task_strip();
     if (view_.dialog) dialog_band();
     bottom_band();

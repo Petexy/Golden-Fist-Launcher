@@ -127,9 +127,9 @@ class Status(unittest.TestCase):
             said = launcher.refusal({'kind': kind, 'path': '/p', 'why': 'w', 'error': 'english'}, 'Ask.')
             self.assertTrue(said.startswith(('/p', 'There is no file /p')) and said.endswith(' Ask.'), (kind, said))
 
-    def gon(self, d, look, chosen):
+    def gon(self, d, look, chosen, wanted=None):
         """Gon's status entry with his pack made with `look` (None: no look line), the 3DS image `chosen` as found
-        (True), chosen but not found (False) or not chosen (None)."""
+        (True), chosen but not found (False) or not chosen (None), the look `wanted` (--look; None: not given)."""
         packs = os.path.join(d, 'packs')
         g = importer.definition('gon')
         os.makedirs(os.path.join(packs, 'gon'), exist_ok=True)
@@ -139,7 +139,8 @@ class Status(unittest.TestCase):
         found = {'found': bool(chosen), 'path': None if chosen is None else '/g.3ds', 'error': None if chosen else 'no',
                  'kind': None if chosen else 'none' if chosen is None else 'missing', 'title': 't', 'why': None}
         with mock.patch.object(image3ds, 'check', return_value=found):
-            s = launcher.status(None, os.path.join(d, 'movesets'), None, None, None if chosen is None else '/g.3ds')
+            s = launcher.status(None, os.path.join(d, 'movesets'), None, None, None if chosen is None else '/g.3ds',
+                                wanted)
         return next(f for f in s['fighters'] if f['name'] == 'gon')
 
     def test_his_look_and_its_update(self):
@@ -153,6 +154,38 @@ class Status(unittest.TestCase):
                                  (look, chosen))
             self.assertNotIn('look', next(f for f in launcher.status(None, os.path.join(d, 'm'))['fighters']
                                           if f['name'] == 'kazumi'))
+
+    def test_the_look_wanted(self):
+        """--look (the launcher's look switch): look_update compares his pack's look with the one wanted, not with
+        the one the 3DS image chosen would give; the image is still checked (the launcher shows its path)."""
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=os.path.join(d, 'packs')):
+            for look, chosen, wanted, update in (('3ds', True, 'tekken3', True), ('tekken3', True, 'tekken3', False),
+                                                 ('tekken3', True, '3ds', True), ('3ds', True, '3ds', False),
+                                                 ('3ds', None, 'tekken3', True), ('tekken3', None, '3ds', False),
+                                                 ('3ds', False, 'tekken3', True), ('3ds', False, '3ds', False),
+                                                 ('tekken3', False, '3ds', False)):
+                f = self.gon(d, look, chosen, wanted)
+                self.assertEqual((f['look'], f['look_update'], f['update']), (look, update, update),
+                                 (look, chosen, wanted))
+        self.assertEqual(launcher.wanted('tekken3', {'found': True, 'kind': None}), 'tekken3')
+        self.assertEqual(launcher.wanted(None, {'found': True, 'kind': None}), '3ds')
+        self.assertEqual(launcher.wanted('3ds', {'found': False, 'kind': 'none'}), 'tekken3')
+        self.assertIsNone(launcher.wanted('3ds', {'found': False, 'kind': 'missing'}))
+
+    def test_look_argument(self):
+        """The status takes --look (the launchers pass it with --3ds) and still says where the image is."""
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in os.environ.items() if not k.startswith(('TTT2_', 'XDG_'))}
+            env.update(HOME=home, XDG_DATA_HOME=os.path.join(home, 'data'))
+            r = subprocess.run([sys.executable, os.path.join(HERE, 'launcher.py'), 'status', '--3ds',
+                                os.path.join(home, 'gon.3ds'), '--look', 'tekken3'], env=env, capture_output=True,
+                               text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout)['look3ds']['path'], os.path.join(home, 'gon.3ds'))
+            r = subprocess.run([sys.executable, os.path.join(HERE, 'launcher.py'), 'status', '--look', 'other'],
+                               env=env, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(r.returncode, 0)
 
 
 class Pack(unittest.TestCase):

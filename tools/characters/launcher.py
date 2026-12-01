@@ -2,7 +2,7 @@
 """What the launcher (launcher/app) asks about adding fighters, answered as one JSON object on stdout:
 
     python3 tools/characters/launcher.py status [--game FOLDER] [--movesets FOLDER] [--tekken8-movesets FOLDER]
-                                                [--tekken3 PATH] [--3ds PATH]
+                                                [--tekken3 PATH] [--3ds PATH] [--look 3ds|tekken3]
     python3 tools/characters/launcher.py owned
     python3 tools/characters/launcher.py main --commit SHA
 
@@ -50,9 +50,10 @@ the log, or null); his pack has every language's subtitles (Tekken 3 has none to
 image of it the player chose (--3ds; optional: nothing looks for one) holds his model ({found, path, error, kind,
 title} as "tekken3"; without --3ds, found false, path null and kind "none"); his "look" is the look his pack was made
 with ("3ds", "tekken3", or null: none there, or a pack made before packs said) and "look_update" whether adding him
-again changes it: to the 3DS look once that image is found, back to Tekken 3's once none is chosen (an image chosen
-but not found changes nothing); "update" is true then too. With --game: whether that folder is an installed game the
-importer can read.
+again changes it to the look wanted (--look: the launcher's look switch; without it, the 3DS look whenever --3ds is
+given): to the 3DS look once that image is found, to Tekken 3's once none is chosen or --look tekken3 is given (a 3DS
+look wanted from an image chosen but not found changes nothing); "update" is true then too. With --game: whether that
+folder is an installed game the importer can read.
 
 owned: which DLC fighters the player's Steam account owns, as Steam tells the game ({"owned": {name: true|false}}):
 each game's helper runs hidden in that game's Proton prefix while Proton starts it and it asks (not the game): Tekken
@@ -243,7 +244,17 @@ def subtitles_made(p, tekken8_fighter):
     return without, partial
 
 
-def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_path=None):
+def wanted(look, found3ds):
+    """The look a fighter with a 3DS look is made with now, as an import would make him: 'tekken3' when that one is
+    asked for (--look tekken3) or no 3DS image is chosen, '3ds' when the image chosen is found; None (nothing to
+    change) when the 3DS look is wanted from an image chosen that is not found (moved, unplugged: never a reason to
+    go back)."""
+    if look == 'tekken3':
+        return 'tekken3'
+    return '3ds' if found3ds['found'] else 'tekken3' if found3ds['kind'] == 'none' else None
+
+
+def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_path=None, look=None):
     folder = os.path.abspath(pack.default_folder())
     packs = {}                      # {code: its packs' state: 'current' (one is loaded), else 'newer' or 'outdated'}
     rank = ('outdated', 'newer', 'current')
@@ -264,7 +275,7 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
     found3 = tekken3(tekken3_path)
     found3ds = look3ds(look3ds_path)
     # (a fighter with a 3DS look: the look adding him gives now; None: an image chosen but not found changes nothing)
-    wanted_look = '3ds' if found3ds['found'] else 'tekken3' if found3ds['kind'] == 'none' else None
+    wanted_look = wanted(look, found3ds)
     readable = {'tekken7': found7['readable'], 'tekken8': found8['found'], 'tekken3': found3['found']}
     copyless = {d.CODE: d for d in map(definition, CHARACTERS)
                 if d.CODE in loaded and not pack.carries_source(loaded[d.CODE]['path'], d)}
@@ -443,6 +454,9 @@ def main():
     asked.add_argument('--3ds', metavar='PATH', dest='look3ds',
                        help='the decrypted 3DS game image the player chose for a Tekken 3 fighter\'s other look '
                             '(.3ds, .cci or .cxi; optional); nothing looks for one')
+    asked.add_argument('--look', choices=('3ds', 'tekken3'),
+                       help='the look the player wants for that fighter: 3ds (the default with --3ds) or tekken3 '
+                            '(the image is still checked, to be shown)')
     commands.add_parser('owned', help='which DLC fighters the Steam account owns (Steam must be running)')
     asked = commands.add_parser('main', help='what the main branch has that the build of a commit lacks (GitHub)')
     asked.add_argument('--commit', required=True, help='the launcher\'s build commit')
@@ -452,7 +466,7 @@ def main():
     # (What runs meanwhile prints to stderr: the launchers read stdout whole as the answer, and the hidden helpers'
     # sessions print where their logs are.)
     with contextlib.redirect_stdout(sys.stderr):
-        answer = (status(args.game, args.movesets, args.tekken8_movesets, args.tekken3, args.look3ds)
+        answer = (status(args.game, args.movesets, args.tekken8_movesets, args.tekken3, args.look3ds, args.look)
                   if args.command == 'status' else
                   main_news(args.commit, args.branch) if args.command == 'main' else owned())
     print(json.dumps(answer), flush=True)

@@ -2250,6 +2250,197 @@ void tekken3_copies(const fs::path& golden, const fs::path& scratch) {
         }
         h.settle();
     }});
+    // His look switch (his panel): Tekken 3 | 3DS, the look an import gives him now checked; choosing one keeps it
+    // (launcher.ini look3ds_use) and passes it on (--look); added with the other look, he is updated to it at once.
+    const auto row_of = [](const CharactersView& v) -> const FighterRow* {
+        for (const GameGroup& x : v.games)
+            for (const FighterRow& r : x.rows)
+                if (r.name == "gon") return &r;
+        return nullptr;
+    };
+    const auto look_of = [](const FighterRow& r, const std::string& look) -> const Action* {
+        for (const Action& a : r.looks)
+            if (a.id == "look:" + look) return &a;
+        return nullptr;
+    };
+    const auto both = [](Harness& h, bool use3ds = true) {
+        LauncherSettings s = h.model.launcher_settings();
+        s.tekken3_copy = "/games/ps1/t3.cue";
+        s.look3ds_copy = "/games/3ds/gon.3ds";
+        s.look3ds_use = use3ds;
+        h.model.set_launcher_settings(s);
+    };
+    const auto arg_after = [](const Command& c, const std::string& a) {
+        const auto at = std::find(c.argv.begin(), c.argv.end(), a);
+        return at != c.argv.end() && at + 1 != c.argv.end() ? *(at + 1) : std::string();
+    };
+    current = "Tekken 3's look switch: not added";
+    replay(with_gon(found, gon), Caps::linux_caps(), scratch / "look-not-added", {0, [&](Harness& h) {
+        h.settle();
+        both(h);
+        CHECK_EQ(wanted_look(h.model.facts()), std::string(kLook3ds));
+        const CharactersView v1 = characters_view(h.model.facts());
+        const FighterRow* r = row_of(v1);
+        CHECK(r != nullptr);
+        if (!r) return;
+        const Action *t3 = look_of(*r, kTekken3), *l3 = look_of(*r, kLook3ds);
+        CHECK(r->looks.size() == 2 && t3 && l3);
+        if (!t3 || !l3) return;
+        CHECK(t3->kind == ActionKind::kSwitch && t3->label == "Tekken 3" && !t3->checked && t3->enabled);
+        CHECK(l3->kind == ActionKind::kSwitch && l3->label == "3DS" && l3->checked && l3->enabled);
+        CHECK(r->look_copies.size() == 2 && r->look_copies[0].id == "choose-3ds" &&
+              r->look_copies[0].label == "Change 3DS Image…" && r->look_copies[1].id == "forget-3ds");
+        // Tekken 3: kept and saved, the status asked with it; he is not added: nothing else runs.
+        const size_t before = h.starter.started.size();
+        const std::vector<Effect> fx = h.model.activate("look:tekken3", h.now);
+        CHECK(fx.size() == 1 && fx[0].kind == Effect::Kind::kSaveLauncher);
+        CHECK(!h.model.launcher_settings().look3ds_use && !h.model.facts().look3ds_use);
+        CHECK(!h.model.task().running());
+        CHECK(h.starter.started.size() == before + 1);
+        if (h.starter.started.size() == before + 1) {
+            const Command& c = h.starter.started[before];
+            CHECK(!is_import(c) && has_arg(c, "status") && arg_after(c, "--look") == "tekken3" &&
+                  arg_after(c, "--3ds") == "/games/3ds/gon.3ds");
+        }
+        h.settle();
+        CHECK_EQ(wanted_look(h.model.facts()), std::string(kTekken3));
+        const CharactersView v7 = characters_view(h.model.facts());
+        r = row_of(v7);
+        CHECK(r && look_of(*r, kTekken3) && look_of(*r, kTekken3)->checked && !look_of(*r, kLook3ds)->checked);
+        // (The same again: nothing to save, nothing runs.)
+        const size_t again = h.starter.started.size();
+        CHECK(h.model.activate("look:tekken3", h.now).empty());
+        CHECK(h.starter.started.size() == again && h.model.said() == "the look is tekken3 already");
+        // Add: with that look (the 3DS image still named, for the log; --look tekken3 leaves it unread).
+        h.model.activate("fighter:gon", h.now);
+        CHECK(h.model.task().running() && !h.model.task().spec().update);
+        CHECK(h.starter.started.size() == again + 1);
+        if (h.starter.started.size() == again + 1) {
+            const Command& c = h.starter.started[again];
+            CHECK(is_import(c) && arg_after(c, "--look") == "tekken3" && arg_after(c, "--tekken3") == "/games/ps1/t3.cue");
+        }
+        // While a task runs: neither look can be chosen, and says why.
+        const CharactersView v8 = characters_view(h.model.facts());
+        r = row_of(v8);
+        CHECK(r && !r->looks.empty());
+        if (r)
+            for (const Action& a : r->looks)
+                CHECK(!a.enabled && a.why == "Another task is running: wait for it to end, then change their look.");
+        const size_t running = h.starter.started.size();
+        CHECK(h.model.activate("look:3ds", h.now).empty());
+        CHECK(h.starter.started.size() == running && h.model.launcher_settings().look3ds_use == false);
+        h.settle();
+    }});
+    // Added with the 3DS look: choosing Tekken 3 updates him at once (one task, an update).
+    std::string added3ds = gon;
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"\"installed\": false", "\"installed\": true"},
+                                   {"\"look\": null", "\"look\": \"3ds\""}})
+        added3ds.replace(added3ds.find(from), from.size(), to);
+    current = "Tekken 3's look switch: added with the 3DS look";
+    replay(with_gon(found, added3ds), Caps::linux_caps(), scratch / "look-added", {0, [&](Harness& h) {
+        h.settle();
+        both(h);
+        const Fighter* g = fighter(h.model.facts(), "gon");
+        CHECK(g && g->added() && g->look == kLook3ds && !g->update);
+        const CharactersView v2 = characters_view(h.model.facts());
+        const FighterRow* r = row_of(v2);
+        CHECK(r && r->pill && r->pill->text == "Added" && look_of(*r, kLook3ds) && look_of(*r, kLook3ds)->checked);
+        // (His own look again: nothing runs.)
+        const size_t before = h.starter.started.size();
+        CHECK(h.model.activate("look:3ds", h.now).empty());
+        CHECK(h.starter.started.size() == before && !h.model.task().running());
+        const std::vector<Effect> fx = h.model.activate("look:tekken3", h.now);
+        CHECK(fx.size() == 1 && fx[0].kind == Effect::Kind::kSaveLauncher);
+        CHECK(h.model.task().running() && h.model.task().spec().update &&
+              h.model.task().spec().names == std::vector<std::string>{"gon"});
+        CHECK_EQ(count_runs(h.starter, is_import), 1);
+        CHECK(h.starter.started.size() == before + 1);
+        if (h.starter.started.size() == before + 1) {
+            const Command& c = h.starter.started[before];
+            CHECK(is_import(c) && has_arg(c, "gon") && arg_after(c, "--look") == "tekken3");
+        }
+        // (A second press while it runs: refused, no second task.)
+        h.model.activate("look:3ds", h.now);
+        h.model.activate("look:tekken3", h.now);
+        CHECK_EQ(count_runs(h.starter, is_import), 1);
+        CHECK(!h.model.launcher_settings().look3ds_use);
+        h.settle();
+        CHECK(!h.model.task().running());
+    }});
+    // No 3DS image chosen: the 3DS look says to choose one first (Choose 3DS Image... beside it).
+    std::string disc_only = found;
+    {
+        const size_t at = disc_only.find("\"look3ds\"");
+        disc_only = disc_only.substr(0, at) + R"("look3ds": {"found": false, "path": null, "error": "No 3DS game image chosen",
+                                                  "kind": "none", "title": "Gon: Baku Baku Baku Baku Adventure"})";
+    }
+    current = "Tekken 3's look switch: no 3DS image";
+    replay(with_gon(disc_only, gon), Caps::linux_caps(), scratch / "look-no-image", {0, [&](Harness& h) {
+        h.settle();
+        LauncherSettings s = h.model.launcher_settings();
+        s.tekken3_copy = "/games/ps1/t3.cue";
+        h.model.set_launcher_settings(s);
+        CHECK_EQ(wanted_look(h.model.facts()), std::string(kTekken3));
+        const CharactersView v3 = characters_view(h.model.facts());
+        const FighterRow* r = row_of(v3);
+        CHECK(r && look_of(*r, kTekken3) && look_of(*r, kLook3ds));
+        if (!r || !look_of(*r, kLook3ds)) return;
+        CHECK(look_of(*r, kTekken3)->checked && look_of(*r, kTekken3)->enabled);
+        CHECK(!look_of(*r, kLook3ds)->checked && !look_of(*r, kLook3ds)->enabled &&
+              look_of(*r, kLook3ds)->why == "Choose your 3DS image first.");
+        CHECK(r->look_copies.size() == 1 && r->look_copies[0].id == "choose-3ds" &&
+              r->look_copies[0].label == "Choose 3DS Image…");
+        const size_t before = h.starter.started.size();
+        CHECK(h.model.activate("look:3ds", h.now).empty());
+        CHECK(h.model.said() == "Choose your 3DS image first." && h.starter.started.size() == before);
+        CHECK(h.model.launcher_settings().look3ds_use); // (not changed by a refusal)
+        // (A panel's choose: the same browser as the header's.)
+        const std::vector<Effect> fx = h.model.activate("choose-3ds", h.now);
+        CHECK(fx.size() == 1 && fx[0].kind == Effect::Kind::kChooseCopy && fx[0].text == kLook3ds);
+    }});
+    // Added with the 3DS look, its image forgotten: Update ready (not updated by the Forget); Tekken 3, checked, updates.
+    std::string forgotten = added3ds;
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"\"update\": false", "\"update\": true"},
+                                   {"\"look_update\": false", "\"look_update\": true"}})
+        forgotten.replace(forgotten.find(from), from.size(), to);
+    current = "Tekken 3's look switch: 3DS look, image forgotten";
+    replay(with_gon(disc_only, forgotten), Caps::linux_caps(), scratch / "look-forgotten", {0, [&](Harness& h) {
+        h.settle();
+        LauncherSettings s = h.model.launcher_settings();
+        s.tekken3_copy = "/games/ps1/t3.cue";
+        h.model.set_launcher_settings(s);
+        const CharactersView v4 = characters_view(h.model.facts());
+        const FighterRow* r = row_of(v4);
+        CHECK(r && r->pill && r->pill->text == "Update ready" &&
+              r->pill->explain.starts_with("Made with their look from the 3DS game, whose image is no longer chosen"));
+        CHECK(!h.model.task().running());
+        CHECK(r && look_of(*r, kTekken3) && look_of(*r, kTekken3)->checked && look_of(*r, kTekken3)->enabled);
+        // (Pressing the look chosen while his pack has the other one: his update, which gives it.)
+        h.model.activate("look:tekken3", h.now);
+        CHECK(h.model.task().running() && h.model.task().spec().update);
+        CHECK(!h.model.launcher_settings().look3ds_use);
+        h.settle();
+    }});
+    // Added with the 3DS look while Tekken 3's is chosen (an update cancelled): why it is to update says so.
+    current = "Tekken 3's look switch: the Tekken 3 look chosen";
+    replay(with_gon(found, forgotten), Caps::linux_caps(), scratch / "look-switched", {0, [&](Harness& h) {
+        h.settle();
+        both(h, false);
+        const CharactersView v5 = characters_view(h.model.facts());
+        const FighterRow* r = row_of(v5);
+        CHECK(r && r->pill && r->pill->text == "Update ready" &&
+              r->pill->explain.starts_with("Made with their look from the 3DS game, and their Tekken 3 look is chosen"));
+        CHECK(r && look_of(*r, kTekken3) && look_of(*r, kTekken3)->checked && look_of(*r, kLook3ds) &&
+              !look_of(*r, kLook3ds)->checked && look_of(*r, kLook3ds)->enabled);
+    }});
+    // The disc image cannot be read: no look switch (the panel asks for the disc image).
+    current = "Tekken 3's look switch: no disc image";
+    replay(with_gon(none, gon), Caps::linux_caps(), scratch / "look-no-disc", {0, [&](Harness& h) {
+        h.settle();
+        const CharactersView v6 = characters_view(h.model.facts());
+        const FighterRow* r = row_of(v6);
+        CHECK(r && r->looks.empty() && r->look_copies.empty());
+    }});
     // Windows: main.py gets them for the status and an import (it passes them on), never for a removal.
     Facts w;
     w.python = "python.exe";
@@ -2260,6 +2451,16 @@ void tekken3_copies(const fs::path& golden, const fs::path& scratch) {
     CHECK(status && has_arg(*status, "--tekken3") && has_arg(*status, "D:/ps1/t3.cue") && !has_arg(*status, "--3ds"));
     CHECK(has_arg(commands.import(w, {"gon"}, ""), "--tekken3"));
     CHECK(!has_arg(commands.remove(w, {"gon"}), "--tekken3"));
+    CHECK(!has_arg(*status, "--look")); // (no 3DS image: no look to pass on)
+    // (... and the look switch with the 3DS image, as on Linux.)
+    w.look3ds_copy = "D:/3ds/gon.3ds";
+    w.look3ds_use = false;
+    const std::optional<Command> status2 = commands.status(w);
+    CHECK(status2 && arg_after(*status2, "--look") == "tekken3" && arg_after(*status2, "--3ds") == "D:/3ds/gon.3ds");
+    CHECK(arg_after(commands.import(w, {"gon"}, ""), "--look") == "tekken3");
+    CHECK(!has_arg(commands.remove(w, {"gon"}), "--look"));
+    w.look3ds_use = true;
+    CHECK(arg_after(commands.import(w, {"gon"}, ""), "--look") == "3ds");
 }
 
 // A character whose add or update was stopped before what all added characters share was made again: their pack is

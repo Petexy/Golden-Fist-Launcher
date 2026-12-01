@@ -32,7 +32,8 @@ given (without it, it is left out, which a line says).
 A Tekken 3 fighter (Gon) is read from your own PlayStation copy of Tekken 3 (Europe), the one you give with --tekken3:
 its disc image (.cue, raw .bin or .iso; nothing looks for one). Its files are read in place, and a copy that is not
 that one pressing (another region or version, another game, a damaged image) is refused with what to choose
-instead.
+instead. He has his look from the 3DS game Gon: Baku Baku Baku Baku Adventure when you give your image of it with
+--3ds, unless --look tekken3 says to keep his Tekken 3 look (the launcher's look switch).
 
 A moveset Tekken 7 only has while it runs: the ones not saved yet are saved first (dump_tekken7.py: Tekken 7 runs in
 the background, no window, no sound; Steam must be running), and so are the files Tekken 7 keeps encrypted (Geese's
@@ -150,6 +151,10 @@ def main():
                         help='optional, for Gon: your own image of the Nintendo 3DS game Gon: Baku Baku Baku Baku '
                              'Adventure (Japan), whose model, textures and voice he then has (his Tekken 3 moves stay); '
                              'any other file leaves him with his Tekken 3 look')
+    parser.add_argument('--look', choices=('3ds', 'tekken3'),
+                        help='for Gon: the look he is made with, 3ds (the default with --3ds: the 3DS game\'s, read '
+                             'from that image) or tekken3 (his Tekken 3 look; the image given is not read). The '
+                             'launcher passes the look its switch is set to')
     parser.add_argument('--movesets', metavar='FOLDER',
                         help='the folder with the .tkmvst movesets saved from your own Tekken 7 (default: %s, filled as '
                              'needed)' % '~/.local/share/ttt2/tekken7/movesets')
@@ -225,7 +230,9 @@ def tekken3_arg(args):
 
 
 def look3ds_arg(args):
-    """--3ds (the path, user folder expanded), or None."""
+    """--3ds (the path, user folder expanded), or None: none given, or --look tekken3 (his Tekken 3 look wanted)."""
+    if getattr(args, 'look', None) == 'tekken3':
+        return None
     path = getattr(args, 'look3ds', None)
     return os.path.expanduser(path) if isinstance(path, str) and path else None
 

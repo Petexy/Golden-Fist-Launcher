@@ -197,6 +197,10 @@ bool game_usable(const Facts& facts, const std::string& game, std::string* why) 
     return true;
 }
 
+std::string wanted_look(const Facts& facts) {
+    return facts.look3ds_use && facts.status && facts.status->look3ds.found ? kLook3ds : kTekken3;
+}
+
 bool addable(const Facts& facts, const Fighter& f) {
     // (A moveset not saved yet is saved from its game, which needs Steam; a
     // Tekken 7 DLC fighter's import asks Steam whether the DLC is owned, every
