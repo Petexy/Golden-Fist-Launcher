@@ -422,6 +422,14 @@ void Wipe::end_frame(Canvas& canvas, double now) {
         return out;
     };
     pts = clip(clip(pts, true, 0, true), true, W, false);
+    // The old frame fades (alpha 1 -> .5) with straight-alpha blending: it is a whole screen, opaque, so the
+    // picture is the same, and the fade is a fade on every renderer. (Premultiplied blending, the targets' own,
+    // keeps the old colours whole under a see-through tint: old + (1 - alpha) * new, too bright. And SDL's
+    // software renderer copied such triangles without blending before SDL 3.4.22, so the tests' pictures
+    // depended on SDL's version.)
+    SDL_Texture* old_texture = textures_.get(old);
+    canvas.flush();
+    SDL_SetTextureBlendMode(old_texture, SDL_BLENDMODE_BLEND);
     const float strip = 24 / std::max(.25f, canvas.scale());
     for (float a = y0; a < y1 && pts.size() >= 3; a += strip) {
         const std::vector<Vec2> part = clip(clip(pts, false, a, true), false, std::min(y1, a + strip), false);
@@ -430,6 +438,8 @@ void Wipe::end_frame(Canvas& canvas, double now) {
         for (const Vec2& p : part) uvs.push_back(uv({std::clamp(p.x - shift, 0.f, W - .5f), p.y}));
         canvas.textured(old, part, uvs, rgba(255, 255, 255, 1 - e * .5f));
     }
+    canvas.flush();
+    SDL_SetTextureBlendMode(old_texture, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
     // The band: red fading in, a white core, blue fading out (150 points wide), over the whole height.
     const float H = size_.y;
     auto band = [&](float a, float b, const Gradient& g) {
