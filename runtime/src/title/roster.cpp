@@ -1037,10 +1037,13 @@ PPC_FUNC(sub_06322428) {
 // The title entries the added fighters share (`shared/keys/`, made by the
 // importer for every installed pack: layouts with each one's labels, the
 // big portraits' container with their frames, the pages and HUD pictures to
-// add, the 2P colour palettes, the select screen's name calls).
-void add_shared(const fs::path& directory) {
+// add, the 2P colour palettes, the select screen's name calls). -> the names
+// of the files it took (none when its entries could not be added; a changed
+// sound bank's archive may still refuse it: serve_raw).
+std::set<std::string> add_shared(const fs::path& directory) {
+    std::set<std::string> taken;
     std::error_code ec;
-    if (!fs::is_directory(directory / "keys", ec)) return;
+    if (!fs::is_directory(directory / "keys", ec)) return taken;
     const auto located = locate_entries();
     std::map<uint32_t, vfs::ArchiveEntry> entries;
     std::map<std::string, std::map<uint32_t, vfs::ArchiveEntry>> raw;
@@ -1056,11 +1059,13 @@ void add_shared(const fs::path& directory) {
         if (!add_title_copy(located, name, *key, item.path(), entries, raw)) {
             std::fprintf(stderr, "ttt2: warning: %s: %s does not fit the title's entry; left out\n",
                          directory.string().c_str(), name.c_str());
+            continue;
         }
+        taken.insert(name);
     }
     if (!vfs::set_archive_entries(kUpdateArchive, std::move(entries))) {
         std::fprintf(stderr, "ttt2: warning: %s could not be added\n", directory.string().c_str());
-        return;
+        return {};
     }
     const auto failed = serve_raw(raw, directory);
     // The select screen's name calls: each added fighter's tone in the shared copy of the bank.
@@ -1070,11 +1075,12 @@ void add_shared(const fs::path& directory) {
     const auto where = located.find(key_of(kSelectBank));
     if (!bank || where == located.end() ||
         std::find(failed.begin(), failed.end(), where->second.archive) != failed.end()) {
-        return;
+        return taken;
     }
     for (size_t k = 0; k < g_added.size(); ++k) {
         if (g_added[k].active) g_voice[k].name_tone = tone_index(*bank, "sel_syvo_name_" + g_added[k].code);
     }
+    return taken;
 }
 
 } // namespace
@@ -1367,6 +1373,7 @@ struct Art {
     bool swaps_made = false;
     uint32_t portrait_frames[2] = {}; // its big portraits' frames (player 1, 2), as last listed
     std::vector<uint8_t> profile;     // its row of the select strip's labels (kProfiles)
+    int32_t team_items[2] = {-1, -1}; // its faces in the team bars' atlas (side 0, 1: find_team_items), or -1
 };
 std::vector<Art> g_art;
 int g_shown = -1;                  // the slot whose entries Paul's rows hold, or -1
@@ -1468,6 +1475,64 @@ void prepare_art(const Pack& pack, size_t slot, const fs::path& shared) {
     const uint32_t label = __builtin_bswap32(guest_string("face_" + pack.code));
     std::memcpy(art.profile.data(), &label, 4);
     art.hud = fs::is_regular_file(shared / "keys" / "7c476bde.add", ec);
+}
+
+// Team Battle's team bars (a small face per member of both teams, on GET
+// READY FOR THE NEXT BATTLE and VS: sub_06F23528) draw from an atlas of
+// their own, whose items an XML file (kTeamItems) lists, taken in the file's
+// order into the VS panel's list (sub_06F2743C), on the textures of a
+// container (kTeamFaces: a texid is the texture's number in it). A member's
+// face is the item of a table by UI position (0x107D13BC: {side 0's, side
+// 1's}), which for UI position 59 (an added fighter's records: kUiPosition,
+// or a hidden member) is the '?' (kTeamUnknown). The shared files list each
+// added fighter's two faces after the title's items, named as the title
+// names its (face_<code>_85_p1, _p2), on pages added after the container's
+// own textures (tools/characters art.py team_bar_files): their numbers in
+// the list, when both files were taken and the texid is one of those pages.
+// An earlier shared/ has neither: the '?' stays.
+constexpr uint32_t kTeamItems = 0x115169A5, kTeamFaces = 0x988DB668, kTeamFaceTextures = 3;
+void find_team_items(const fs::path& directory, const std::set<std::string>& taken) {
+    char items_name[24], faces_name[24];
+    std::snprintf(items_name, sizeof items_name, "keys/%08x.bin", kTeamItems);
+    std::snprintf(faces_name, sizeof faces_name, "keys/%08x.add", kTeamFaces);
+    if (!taken.count(items_name) || !taken.count(faces_name)) return;
+    const auto text = read_file(directory / items_name);
+    const auto faces = read_file(directory / faces_name);
+    if (!text || !faces || faces->size() < 16 || std::memcmp(faces->data(), "NTP3", 4) != 0) return;
+    const uint32_t pages = uint32_t((*faces)[6]) << 8 | (*faces)[7];
+    const std::string xml(text->begin(), text->end());
+    auto attribute = [](const std::string& item, const char* name) -> std::string {
+        const std::string key = std::string(" ") + name + "=\"";
+        const size_t at = item.find(key);
+        const size_t end = at == std::string::npos ? at : item.find('"', at + key.size());
+        return end == std::string::npos ? std::string() : item.substr(at + key.size(), end - at - key.size());
+    };
+    int32_t index = 0;
+    for (size_t at = xml.find("<Item"); at != std::string::npos; at = xml.find("<Item", at + 5)) {
+        const size_t end = xml.find('>', at);
+        if (end == std::string::npos) break;
+        if (at + 5 >= xml.size() || std::string_view(" \t\r\n/>").find(xml[at + 5]) == std::string_view::npos) continue;
+        const std::string item = xml.substr(at, end - at);
+        const std::string name = attribute(item, "name"), texid = attribute(item, "texid");
+        uint32_t number = 0;
+        const auto read = std::from_chars(texid.data(), texid.data() + texid.size(), number);
+        const bool page = !texid.empty() && read.ec == std::errc() && read.ptr == texid.data() + texid.size() &&
+                          number >= kTeamFaceTextures && number - kTeamFaceTextures < pages;
+        for (size_t k = 0; page && k < g_added.size(); ++k) {
+            if (!g_added[k].active) continue;
+            for (int side = 0; side < 2; ++side) {
+                if (name == "face_" + g_added[k].code + (side ? "_85_p2" : "_85_p1")) g_art[k].team_items[side] = index;
+            }
+        }
+        ++index;
+    }
+    if (traces().roster) {
+        for (size_t k = 0; k < g_added.size(); ++k) {
+            if (g_added[k].active)
+                std::fprintf(stderr, "ttt2: team bars: %s's faces are items %d, %d (of %d)\n", g_added[k].code.c_str(),
+                             g_art[k].team_items[0], g_art[k].team_items[1], index);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ costume chooser
@@ -1776,7 +1841,7 @@ void prepare_roster() {
         add_shared(armor);
     }
     if (!g_active) return;
-    add_shared(directory / "shared");
+    find_team_items(directory / "shared", add_shared(directory / "shared"));
     patch_sounds();
     place_cells();
     install_unblurred();
@@ -2509,6 +2574,32 @@ PPC_FUNC(sub_0292C084) {
                      at ? load8(at + kSideIds + kSideMember) : 0, g_picks[side][0], g_picks[side][1],
                      g_outfit_picks[side][0], g_outfit_picks[side][1]);
     }
+}
+// An item of the VS panel's atlas drawn (panel r3, item r4: the team bars'
+// faces and frames, see find_team_items). sub_06F23528 draws a member's face
+// at kTeamFaceDraws[side] with the member in r28, the side in r29 and the
+// battle in r30 (sub_06ECB1B0's, kept there for the question that gives the
+// member's UI position, sub_0292BDB8: 59 for a hidden member, whose bytes
+// are at +49 of its team, or an added fighter). An added fighter that is not
+// hidden gets its own face for the '?', when the shared files have it and
+// the panel's list holds it (the panel takes an item past its list's end
+// through address 0).
+constexpr uint32_t kTeamFaceDraws[2] = {0x06F23668, 0x06F236F0};
+constexpr uint32_t kTeamCount = 32, kTeamHidden = 49, kTeamUnknown = 118, kPanelItems = 540;
+PPC_FUNC(sub_06F22CD8_orig);
+PPC_FUNC(sub_06F22CD8) {
+    const uint32_t side = ctx.lr == kTeamFaceDraws[0] ? 0 : ctx.lr == kTeamFaceDraws[1] ? 1 : 2;
+    if (side < 2 && ctx.r[4] == kTeamUnknown && ctx.r[29] == side) {
+        const uint32_t team = ctx.r[30] + kTeams + kTeamSize * side, m = ctx.r[28];
+        if (m < kTeamMembers && m < load(team + kTeamCount) && !load8(team + kTeamHidden + m)) {
+            const int k = slot_of_record(load(team + 4 * m));
+            const uint32_t begin = load(ctx.r[3] + kPanelItems), end = load(ctx.r[3] + kPanelItems + 4);
+            const int32_t item = k >= 0 ? g_art[k].team_items[side] : -1;
+            if (item >= 0 && begin && end > begin && static_cast<uint32_t>(item) < (end - begin) / 4)
+                ctx.r[4] = static_cast<uint32_t>(item);
+        }
+    }
+    sub_06F22CD8_orig(ctx, base);
 }
 
 // ------------------------------------------------------------------ the added fighters as CPU opponents
