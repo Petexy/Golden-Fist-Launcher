@@ -648,11 +648,23 @@ def outfit_files(source, archives, rpx, d, slot, bodies, bon, mop, xml, log=prin
     return files
 
 
-def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, tekken8=None, files=None, look3ds=None):
+def phases_of(look3ds, progress):
+    """The importer.Phases of his import (about the seconds each part takes: his clips most, then his model, his voice
+    banks, his moveset; the 3DS look's image read when given)."""
+    from .. import importer
+    return importer.Phases(progress, [('reading', 'reading', 1)] + ([('look', 'reading', 1)] if look3ds else []) + [
+        ('model', 'model', 8), ('pictures', 'pictures', 6), ('voice', 'voice', 1), ('moveset', 'moves', 6),
+        ('banks', 'voice', 7), ('clips', 'moves', 22), ('effects', 'moves', 1), ('outfits', 'outfits', 1),
+        ('writing', 'writing', 1)])
+
+
+def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, tekken8=None, files=None, look3ds=None,
+        progress=None):
     """Imports Tekken 3 fighter `name` from the copy at `path` (the disc image the player gave) -> the pack's folder.
     make_shared: also remake what the packs share (shared/; tekken7 / tekken8 / files: the other games, for packs
     that keep no copy of their pictures, as importer.make_shared takes them). look3ds: the player's 3DS game image
-    for his other look (tekken3/look3ds.py; None, or a file that is not the one known: his Tekken 3 look)."""
+    for his other look (tekken3/look3ds.py; None, or a file that is not the one known: his Tekken 3 look).
+    progress(done, total, part[, at, of]): how far it is, as it goes (importer.Phases), or None."""
     from .. import importer
     from . import body3, disc, motion3, moveset3, names3, skeleton3
     d = definition(name)
@@ -660,10 +672,12 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
     game = importer.ttt2_folder(game)
     out = pack.output_folder(out)
     step = _steps(log)
+    phases = phases_of(look3ds, progress)
 
     def sub(s):
         log('         ' + s.strip())
 
+    phases('reading')
     step('reading Tekken 3 (%s) and Tekken Tag Tournament 2 (%s)' % (path, game))
     t3 = disc.open_copy(path)
     try:
@@ -685,12 +699,14 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         look = None
         if look3ds:
             from . import look3ds as looks
+            phases('look')
             step('3DS look: %s\'s model, textures and voice from %s' % (d.NAME, look3ds))
             look = source.look = looks.open_look(look3ds, d, log=sub)
             if look is not None:
                 from . import art3ds
                 source.art = art3ds.open_art(look3ds, d, log=sub)
 
+        phases('model')
         step('model: %s (place %d), both Tekken 3 costumes' % (d.NAME, slot))
         fighter = Fighter(t3, d)
         donor_bon = bone.read(archives.read_name(d.DONOR + '.bon'))
@@ -722,6 +738,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         donor_xml = archives.read_name(d.DONOR + '.xml')
         effect_files, _, _ = fx.copy_files(archives, d.DONOR, itemdb.effect_names(donor_xml), {}, log=sub)
 
+        phases('pictures')
         step('pictures: %s\'s %s for the loading and VS screens, renders of his model for the costume chooser'
              % (d.NAME, 'Tekken 3 portrait and name' if source.art is None else '3DS portrait and Tekken 3 name'))
         if made is not None:
@@ -730,6 +747,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
             source.renders.update(costume_renders(fighter, log=sub, room=chooser_size(archives, rpx)))
         pictures = art.pack_files(source, archives, rpx, d, slot, log=sub)
 
+        phases('voice')
         step('voice: %s\'s Tekken 3 voice (his sound banks are made after his moveset: its cut voices)' % d.NAME)
         try:
             clips = source.clips(d, sub)
@@ -739,6 +757,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         except KeyError as error:
             raise InputError('%s has no %s voice files (%s): is it the Wii U game\'s folder?' % (game, d.DONOR, error))
 
+        phases('moveset')
         step('moveset: %s\'s Tekken 3 moveset grafted onto %s\'s (motion row %d; rules learnt from the fighters both '
              'games have)' % (d.NAME, d.DONOR, place['row']))
         rows = set(moveset3.PAIRS.values()) | {d.DONOR_ROW, 13, d.TEKKEN3['breath_look'][1]}
@@ -756,6 +775,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
                                  length=lambda ref: fighter.animations[c.f.anim_ref(ref)].frames)
         c.run()
         beams, named = breath(c, archives, ttt2, d, frames_of=clip_frames(c, fighter), log=sub)
+        phases('banks')
         step('voice banks: %s\'s voice in %s\'s sound banks' % (d.NAME, d.DONOR))
         if c.voice_cuts:
             from . import voice3
@@ -774,10 +794,12 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         for line in lines:
             sub(line)
         keys = sorted({k[1] if isinstance(k, tuple) else k for k in c.anim_keys})
+        phases('clips')
         step('clips: %d Tekken 3 animations on his pack skeleton' % len(keys))
         conv = motion3.Converter(fighter.models[0], fighter.animations, fighter.ac, skel, tp)
         travel, mixed = motion3.velocities(c.f, c.moves())
-        made = motion3.convert(conv, keys, velocities=travel, victims=motion3.anim_keys(c.f, c.victims))
+        made = motion3.convert(conv, keys, velocities=travel, victims=motion3.anim_keys(c.f, c.victims),
+                               progress=lambda i, n: phases('clips', i, n, counted=False))
         sub('travel Tekken 3 gives moves in code: in %d clips of their own (key@travel) and %d plain clips'
             % (len([k for k in keys if motion3.split_key(k)[1] is not None]), len([k for k in keys if k in travel])))
         moves, motions = c.write(lambda key: made[key])
@@ -785,6 +807,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
             sub(line)
         moves, motions = face3.rebuild(moves, motions, face_rig, skel, rpx, c.face, log=sub)
 
+        phases('effects')
         step('effects: %s\'s generic moves\' (%s\'s) and his breath\'s look' % (d.NAME, d.DONOR))
         xml = itemdb.body_only(donor_xml, named or None)
         effect_files = fx.still_named(effect_files, itemdb.effect_files_named(xml))
@@ -799,6 +822,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         if mvl is None:
             sub('no command list of %s\'s own: Practice shows %s\'s' % (d.NAME, d.DONOR))
 
+        phases('outfits')
         step('outfits: his two Tekken 3 costumes for the costume chooser')
         outfit_codes = []
         contents = {'.xml': xml, '.nud': nud_bytes, '.nut': nut_bytes, '.bon': bon, '.mop': mop, '.moveset': moves,
@@ -812,6 +836,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         if getattr(d, 'OUTFITS', ()):
             contents.update(outfit_files(source, archives, rpx, d, slot, bodies, bon, mop, xml, log=sub))
             outfit_codes = list(d.OUTFITS)
+        phases('writing')
         target = pack.write(out, d, contents, slot, chr_tones=chr_tones, voice_extra=voice_extra,
                             sound_extra=sound_extra, weapons=weapons.of_skeleton(skel), outfits=outfit_codes,
                             subtitle_languages=sources.SUBTITLE_LANGUAGES,   # (Tekken 3 has no subtitles: none missing)

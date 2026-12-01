@@ -43,7 +43,7 @@ const char* const kUsage =
     "                     [--files DIR] [--build-dir DIR] [--config FILE] [--ui-smoke-test FILE]\n"
     "       ttt2-launcher --version\n"
     "  Installs Tekken Tag Tournament 2 from your own .wua (the game program is built on this PC),\n"
-    "  starts it, and adds Tekken 7's and Tekken 8's characters from your own copies of them.\n"
+    "  starts it, and adds Tekken 3's, Tekken 7's and Tekken 8's characters from your own copies of them.\n"
     "  --screenshot FILE  saves the window as a PNG once it has loaded (after the test actions of\n"
     "                     TTT2_LAUNCHER_TEST_ACTIONS), then quits (for tests; drawn offscreen)\n"
     "  --size WxH         the window's size for --screenshot (default 1280x800)\n"

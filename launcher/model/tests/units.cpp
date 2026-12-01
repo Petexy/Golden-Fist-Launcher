@@ -334,6 +334,116 @@ void task_runner() {
     t.tick(now);
     CHECK(!t.running());
 
+    // A character's part as their panel says it (fighter_task). A remove: never removed, done or green before their
+    // "@removed" line, though what the others share is made first (nearly all of it).
+    now = 375;
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step shared", false}, {"@progress 6 24", false}};
+        r.held = true;
+    });
+    CHECK(t.start(remove, now));
+    starter.pump();
+    {
+        const FighterTaskView v = fighter_task(t, "kazumi");
+        CHECK(v.in && v.removing && v.state == 1 && !v.finished);
+        CHECK_EQ(v.verb, std::string("Removing"));
+        CHECK(std::fabs(v.fraction - 0.25) < 1e-9);
+        CHECK_EQ(v.line, std::string("6 of 24 · Updating what the added characters share"));
+        CHECK(v.sentence.find("then their pack goes") != std::string::npos);
+        CHECK(!fighter_task(t, "chloe").in);
+    }
+    // (Cancelled there: nothing was removed, and it says so.)
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    CHECK(ended.last.cancelled);
+    CHECK_EQ(ended.last.title, std::string("Removing cancelled"));
+    CHECK_EQ(ended.last.detail, std::string("Nothing was removed: every character is as it was."));
+    // (Once their pack is gone: done, and a stop after it says who went.)
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step shared", false}, {"@progress 24 24", false}, {"@removed kazumi", false}};
+        r.held = true;
+    });
+    TaskSpec two = remove;
+    two.names = {"kazumi", "chloe"};
+    two.subject = "2 characters";
+    CHECK(t.start(two, now));
+    starter.pump();
+    {
+        const FighterTaskView v = fighter_task(t, "kazumi");
+        CHECK(v.state == 2 && v.finished && v.fraction == 1);
+        CHECK_EQ(v.line, std::string("Done · 1 of 2"));
+        const FighterTaskView c = fighter_task(t, "chloe");
+        CHECK(c.state == 1 && !c.finished);
+    }
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    CHECK_EQ(ended.last.detail, std::string("Removed before it stopped: Kazumi Mishima. The others are kept."));
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step shared", false}, {"@removed kazumi", false}};
+        r.held = true;
+    });
+    CHECK(t.start(remove, now));
+    starter.pump();
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    CHECK_EQ(ended.last.detail, std::string("Removed before it stopped: Kazumi Mishima."));
+
+    // An add of three: the second's own step moves with its parts; the first, made, follows the whole task (never a
+    // still "Done · 1 of 3"); the third waits. An update's fighters say Updating.
+    now = 380;
+    t.set_names({{"kazumi", "Kazumi Mishima"}, {"chloe", "Lucky Chloe"}, {"gon", "Gon"}});
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step fighter kazumi 1 3", false}, {"@progress 820 820 writing", false}, {"@added kazumi", false},
+                   {"@step fighter chloe 2 3", false}, {"@progress 410 820 voice", false}};
+        r.held = true;
+    });
+    TaskSpec three = import("Adding 3 characters");
+    three.names = {"kazumi", "chloe", "gon"};
+    three.updating = {"chloe"};
+    CHECK(t.start(three, now));
+    starter.pump();
+    {
+        const double share = 3 / 3.6;
+        const double whole = share / 3 + share / 3 * 0.5;
+        CHECK(std::fabs(t.view().fraction - whole) < 1e-9);
+        CHECK_EQ(t.view().detail, std::string("Updating Lucky Chloe · 2 of 3 · Voice · 41%"));
+        const FighterTaskView first = fighter_task(t, "kazumi");
+        CHECK(first.state == 2 && !first.finished && std::fabs(first.fraction - whole) < 1e-9);
+        CHECK_EQ(first.line, std::string("Pack made · now 2 of 3"));
+        CHECK(first.sentence.find("Once the others' are too") != std::string::npos);
+        CHECK_EQ(first.verb, std::string("Adding"));
+        const FighterTaskView second = fighter_task(t, "chloe");
+        CHECK(second.state == 1 && std::fabs(second.fraction - 0.5) < 1e-9);
+        CHECK_EQ(second.line, std::string("Now · 2 of 3 · Voice"));
+        CHECK_EQ(second.verb, std::string("Updating"));
+        const FighterTaskView third = fighter_task(t, "gon");
+        CHECK(third.state == 0 && third.fraction == 0);
+        CHECK_EQ(third.line, std::string("Waiting · 3 of 3"));
+    }
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    // (Their own step before its first part: at its start, not a bar that moves on its own.)
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step fighter kazumi 1 1", false}};
+        r.held = true;
+    });
+    CHECK(t.start(import("Adding Kazumi Mishima"), now));
+    starter.pump();
+    {
+        const FighterTaskView v = fighter_task(t, "kazumi");
+        CHECK(v.state == 1 && v.fraction == 0);
+        CHECK_EQ(v.line, std::string("Now · 1 of 1"));
+        CHECK_EQ(v.sentence, std::string("Their pack is being made now."));
+    }
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    t.set_names({{"kazumi", "Kazumi Mishima"}});
+
     // A program that cannot start: said in the panel.
     starter.fail = "No such file or directory";
     CHECK(!t.start(import("Adding Kazumi Mishima"), 400));
@@ -2099,6 +2209,13 @@ void add_all_everything(const fs::path& golden, const fs::path& scratch) {
         const CharactersView v = characters_view(f);
         CHECK(v.add_all_owned && !v.add_all_owned->enabled);
         CHECK_EQ(v.add_all_owned->why, std::string("Neither Tekken 7 nor Tekken 8 can be used to add characters now."));
+        // (Nothing can be added at all: Fighters says "See why" there, never "None to add".)
+        CHECK(adding_blocked(f));
+        f.status->tekken7_found = true;
+        f.status->tekken7_error.clear();
+        CHECK(!adding_blocked(f));
+        f.status->numpy = false;
+        CHECK(adding_blocked(f) && !can_import(f));
     }});
 }
 
@@ -2229,6 +2346,24 @@ void tekken3_copies(const fs::path& golden, const fs::path& scratch) {
         CHECK(noted);
         const UpdatePlan p = update_plan(f);
         CHECK(std::find(p.fighters.begin(), p.fighters.end(), "gon") != p.fighters.end());
+        // (Home's UPDATE names his game: Tekken 3, not Tekken 7.)
+        const auto fighters_part = [](const std::vector<UpdatePart>& parts) {
+            for (const UpdatePart& x : parts)
+                if (x.kind == "fighters") return x.text;
+            return std::string();
+        };
+        const std::string with_josie = fighters_part(update_parts(f, p));
+        CHECK(with_josie.find("Gon") != std::string::npos &&
+              with_josie.ends_with(" get the newest pack, made from your own Tekken 3 and Tekken 7."));
+        {
+            Facts alone = f;
+            for (Fighter& x : alone.status->fighters)
+                if (x.name != "gon") x.update = false;
+            const UpdatePlan q = update_plan(alone);
+            CHECK(q.fighters == std::vector<std::string>{"gon"});
+            CHECK_EQ(fighters_part(update_parts(alone, q)),
+                     std::string("Gon gets the newest pack, made from your own Tekken 3."));
+        }
         const size_t before = h.starter.started.size();
         h.model.activate("fighter:gon", h.now);
         CHECK(h.model.task().running() && h.model.task().spec().hidden.empty()); // (nothing runs hidden for him)
@@ -2482,7 +2617,8 @@ void finish_shared(const fs::path& golden, const fs::path& scratch) {
                                 "update_pack": false, "unshared": true,
                                 "moveset_saved": true, "outfits": 0, "outfits_added": false, "needs_game": false,
                                 "look": "tekken3", "look_update": false})";
-    replay(with_gon(gon), Caps::linux_caps(), scratch / "finish", {0, [](Harness& h) {
+    const json::Value finish_case = with_gon(gon);
+    replay(finish_case, Caps::linux_caps(), scratch / "finish", {0, [&finish_case](Harness& h) {
         h.settle();
         const Facts& f = h.model.facts();
         const Fighter* g = fighter(f, "gon");
@@ -2506,14 +2642,42 @@ void finish_shared(const fs::path& golden, const fs::path& scratch) {
         CHECK(said && update && noted);
         const UpdatePlan p = update_plan(f);
         CHECK(std::find(p.fighters.begin(), p.fighters.end(), "gon") != p.fighters.end() && p.later.empty());
+        // (Home's UPDATE: his game is not read, what they all share is made again with him in.)
+        for (const UpdatePart& x : update_parts(f, p))
+            if (x.kind == "fighters")
+                CHECK(x.text.ends_with(" made from your own Tekken 7. Gon was stopped in the last step of being added or "
+                                       "updated: the select screen and the pictures all added characters share are made "
+                                       "again with them in."));
+        // (It fails the first time: the task screen's Try Again starts the same again.)
+        h.starter.set_script([&finish_case](Run& r) {
+            if (!is_import(r.command)) return fixture_answer(finish_case, r);
+            r.lines = {{"@step shared", false}, {"@error The installed game's folder cannot be read", false}};
+            r.code = 1;
+        });
         const size_t before = h.starter.started.size();
         h.model.activate("fighter:gon", h.now);
         CHECK(h.model.task().running() && h.model.task().spec().update && h.model.task().spec().hidden.empty());
+        CHECK(h.model.task().spec().updating == std::vector<std::string>{"gon"}); // ("Updating Gon")
         CHECK(h.starter.started.size() == before + 1);
         if (h.starter.started.size() == before + 1) {
             const Command& c = h.starter.started[before];
             CHECK(is_import(c) && has_arg(c, "gon") && has_arg(c, "--only-shared") && !has_arg(c, "--outfits"));
         }
+        // Try Again: refused while it runs (it says why), then the same again.
+        h.model.activate("task-again", h.now);
+        CHECK(h.starter.started.size() == before + 1);
+        CHECK(h.model.view().dialog && h.model.view().dialog->title == "Another task is running");
+        h.model.activate("message-ok", h.now);
+        h.settle();
+        CHECK(!h.model.task().running() && !h.model.task().last().ok);
+        h.starter.set_script([&finish_case](Run& r) { fixture_answer(finish_case, r); });
+        const size_t failed = h.starter.started.size();
+        h.model.activate("task-again", h.now);
+        CHECK(h.model.task().running() && h.model.task().spec().kind == TaskKind::kImport &&
+              h.model.task().spec().names == std::vector<std::string>{"gon"});
+        CHECK(h.starter.started.size() == failed + 1);
+        if (h.starter.started.size() == failed + 1)
+            CHECK(is_import(h.starter.started.back()) && has_arg(h.starter.started.back(), "--only-shared"));
         h.settle();
     }});
     // Their pack to update too: a whole update, which needs their game (not usable here).

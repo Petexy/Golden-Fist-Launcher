@@ -794,6 +794,10 @@ void LauncherModel::start_import(const std::vector<std::string>& asked, double n
     spec.command = parts_.commands.import(facts_, names, outfits, only_shared);
     spec.update = update;
     spec.names = names;
+    for (const std::string& name : names) {
+        const Fighter* f = fighter(facts_, name);
+        if (f && (f->update || outfits_changed(facts_, *f))) spec.updating.push_back(name);
+    }
     // (Tekken 3's are read from the disc image: nothing runs hidden for them.)
     spec.hidden = tekken7 && tekken8 ? tr("model.either_game", "Tekken 7 or Tekken 8")
                   : tekken8          ? "Tekken 8"
@@ -1434,6 +1438,19 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             chain_->stopped = true;
         } else
             runner_.close();
+    } else if (id == "task-again") {
+        // (The task screen's Try Again after an add, update or remove that failed or was stopped, or the download of
+        // numpy and Pillow: the same again, for the same characters.)
+        const TaskSpec spec = runner_.spec();
+        if (task)
+            refuse(tr("common.task_running", "Another task is running"), tr("common.wait", "Wait for it to end."), now);
+        else if (spec.kind == TaskKind::kPackages)
+            return activate("get-packages", now);
+        else if ((spec.kind == TaskKind::kImport || spec.kind == TaskKind::kRemove) && !spec.names.empty()) {
+            runner_.close();
+            if (spec.kind == TaskKind::kRemove) start_remove(spec.names, now);
+            else start_import(spec.names, now);
+        }
     } else if (id == "details")
         runner_.set_details(!runner_.view().details.checked);
     else if (const auto command = rest("copy:"))

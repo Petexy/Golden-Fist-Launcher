@@ -536,7 +536,8 @@ class ImportTekken8(unittest.TestCase):
                          files=os.path.join(folder, '.f'), game='g', out=folder, no_shared=False,
                          tekken8_movesets=None, outfits=set())
 
-        def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True):
+        def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True,
+                progress=None):
             runs.append((name, t7, tekken8, make_shared))
             return pack.write(folder, definition(name), {'.nud': b'nud'}, 0)
 

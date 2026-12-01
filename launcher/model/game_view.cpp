@@ -6,6 +6,8 @@
 #include "utf8_path.h"
 #include "rules.h"
 
+#include <map>
+
 #include <cstdlib>
 
 namespace launcher::model {
@@ -103,21 +105,41 @@ std::vector<UpdatePart> update_parts(const Facts& facts, const UpdatePlan& plan)
         parts.push_back({"game", tr("update.game_title", "The game program"), text});
     }
     if (!plan.fighters.empty()) {
-        bool tekken7 = false, tekken8 = false;
-        std::vector<std::string> names;
+        // (Each from their own game: Tekken 3's from its disc image. One whose add or update was stopped in its last
+        // step only has what all added characters share made again: nothing is read from their game.)
+        std::map<std::string, bool> of_game;
+        std::vector<std::string> names, finishing;
         for (const std::string& name : plan.fighters) {
             const Fighter* f = fighter(facts, name);
-            if (f) (f->of(kTekken8) ? tekken8 : tekken7) = true;
+            if (f && finishes_shared(facts, *f)) {
+                finishing.push_back(display_name(facts, name));
+                continue;
+            }
+            if (f) of_game[f->game] = true;
             names.push_back(display_name(facts, name));
         }
-        const std::string games = tekken7 && tekken8 ? tr("common.both_games", "Tekken 7 and Tekken 8")
-                                  : tekken8          ? "Tekken 8"
-                                                     : "Tekken 7";
-        parts.push_back({"fighters", tr("update.fighters_title", "Fighters"),
-                         trn("update.fighters_text", static_cast<long long>(names.size()),
-                             "{names} gets the newest pack, made from your own {games}.",
-                             "{names} get the newest pack, made from your own {games}.",
-                             {{"names", names.size() <= 4 ? joined(names) : joined_most(names, 3)}, {"games", games}})});
+        std::vector<std::string> games;
+        for (const char* g : {kTekken3, kTekken7, kTekken8})
+            if (of_game.count(g)) games.push_back(game_name(g));
+        if (games.empty()) games.push_back(game_name(kTekken7));
+        const auto listed = [](const std::vector<std::string>& n) { return n.size() <= 4 ? joined(n) : joined_most(n, 3); };
+        std::string text;
+        if (!names.empty())
+            text = trn("update.fighters_text", static_cast<long long>(names.size()),
+                       "{names} gets the newest pack, made from your own {games}.",
+                       "{names} get the newest pack, made from your own {games}.",
+                       {{"names", listed(names)}, {"games", joined(games)}});
+        if (!finishing.empty()) {
+            const std::string finish =
+                trn("update.fighters_finish", static_cast<long long>(finishing.size()),
+                    "{names} was stopped in the last step of being added or updated: the select screen and the "
+                    "pictures all added characters share are made again with them in.",
+                    "{names} were stopped in the last step of being added or updated: the select screen and the "
+                    "pictures all added characters share are made again with them in.",
+                    {{"names", listed(finishing)}});
+            text = text.empty() ? finish : tr("common.two_sentences", "{first} {second}", {{"first", text}, {"second", finish}});
+        }
+        parts.push_back({"fighters", tr("update.fighters_title", "Fighters"), text});
     }
     if (!plan.later.empty()) {
         std::string text;
