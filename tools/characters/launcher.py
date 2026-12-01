@@ -24,7 +24,11 @@ adding them again replaces it), whether its moveset is saved, how many preset ou
 ("outfits", 0 for none: import_character.py --outfits), whether the pack the game loads has them
 ("outfits_added") and whether what the packs share needs its game when it is made again, at every fighter added or
 removed ("needs_game": its pack, an older version's, keeps no copy of its pictures and name call, and, when its game
-cannot be read, the shared/ there has none of its pictures either). A Tekken 8 fighter has "game": "tekken8" too (it is
+cannot be read, the shared/ there has none of its pictures either), whether what the packs share was made for the
+pack the game loads as it is now ("unshared" true when not: adding or updating them was stopped before it was made
+again, so the game shows them without their pictures or with their earlier pack's; "update" is true then too, and
+import_character.py --only-shared finishes it) and whether the pack itself is to be made again for any other reason
+("update_pack": "update" without "unshared"). A Tekken 8 fighter has "game": "tekken8" too (it is
 read from Tekken 8), its "moveset_saved" is whether its own Tekken 8 moveset is saved whole (any version's, in
 --tekken8-movesets: the import uses it without Tekken 8 running; true for a fighter that converts none), and
 "stand_in" whether the pack the game loads fights with its stand-in's moveset because its own could not be had when
@@ -266,6 +270,7 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
                 if d.CODE in loaded and not pack.carries_source(loaded[d.CODE]['path'], d)}
     # (of those, the ones whose game cannot be read keep what the shared/ there has of them, if it has them)
     held = pack.holds(folder, [code for code, d in copyless.items() if not readable[game_of(d)]])
+    unshared = pack.unshared(folder, installed)     # (the packs the game loads that shared/ was not made for)
     build_known = None              # (whether the helper knows Tekken 8's build: its exe read once, when a pack asks)
     fighters = []
     for name in CHARACTERS:
@@ -304,6 +309,9 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
                 fighter['update'] = fighter['update'] or fighter['look_update']
         else:
             fighter['subtitles_saved'] = subtitles7.all_saved(d.TEKKEN7_CODE)
+        fighter['update_pack'] = bool(fighter['update'])
+        fighter['unshared'] = d.CODE in loaded and d.CODE in unshared
+        fighter['update'] = fighter['update_pack'] or fighter['unshared']
         fighters.append(fighter)
     found8['build_known'] = build_known if found8['found'] else None       # (None: no fighter needs a moveset saved)
     out = {'python': {'version': platform.python_version(), 'numpy': importable('numpy'),

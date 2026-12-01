@@ -29,6 +29,14 @@ GAME = types.SimpleNamespace(NAME='Gon (a test)', LOOK_3DS={
     'model': (len(MODEL), hashlib.sha1(MODEL).hexdigest())})
 
 
+def shared_made(folder):
+    """shared/ said made for the packs the game loads in characters folder `folder` as they are now (its MADE_FOR, as
+    an add writes it): none of them is unshared (pack.unshared), as after an add or update that ended."""
+    os.makedirs(os.path.join(folder, pack.SHARED), exist_ok=True)
+    with open(os.path.join(folder, pack.SHARED, pack.MADE_FOR), 'wb') as f:
+        f.write(pack.made_for([(k, p['code'], p['path']) for k, p in pack.loaded(pack.installed(folder))]))
+
+
 def files(model=MODEL):
     index, data = archive([packed([(9, 0, b'another part'), (9, 1, model)])])
     return {'/a/look.idx': index, '/a/look.dat': data, '/b/other.bin': b'x' * 40}
@@ -127,6 +135,7 @@ class Status(unittest.TestCase):
         os.makedirs(os.path.join(packs, 'gon'), exist_ok=True)
         with open(os.path.join(packs, 'gon', 'character.ini'), 'w') as f:
             f.write(pack.character_ini(g, 0, subtitle_languages=launcher.source.SUBTITLE_LANGUAGES, look=look))
+        shared_made(packs)                              # (an add's end: shared/ made for his pack as it is)
         found = {'found': bool(chosen), 'path': None if chosen is None else '/g.3ds', 'error': None if chosen else 'no',
                  'kind': None if chosen else 'none' if chosen is None else 'missing', 'title': 't', 'why': None}
         with mock.patch.object(image3ds, 'check', return_value=found):

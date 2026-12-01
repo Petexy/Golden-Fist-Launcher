@@ -244,15 +244,19 @@ App::FighterTask App::fighter_task(const std::string& name) const {
     t.verb = t.removing ? tr("fighters.removing", "Removing")
              : s.update ? tr("fighters.updating", "Updating")
                         : tr("fighters.adding", "Adding");
-    // The importer's "@step fighter <name> <i> <n>" lines say whose turn it is; "@step shared" comes after them.
+    // The importer's "@step fighter <name> <i> <n>" lines say whose turn it is; "@step shared" comes after them (a
+    // remove's first: "@removed <name>" after it says their pack is gone).
     std::string current;
-    bool shared = false;
+    bool shared = false, removed = false;
     for (const std::string& l : r.log()) {
         if (l.starts_with("@step fighter ")) {
             const size_t a = 14, b = l.find(' ', a);
             current = l.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            shared = false;
         } else if (l.starts_with("@step shared")) {
             shared = true;
+        } else if (l == "@removed " + name) {
+            removed = true;
         }
     }
     int at = 0;
@@ -260,13 +264,26 @@ App::FighterTask App::fighter_task(const std::string& name) const {
         const auto ci = std::find(s.names.begin(), s.names.end(), current);
         if (ci != s.names.end()) at = static_cast<int>(ci - s.names.begin()) + 1;
     }
-    t.state = shared || at > t.index ? 2 : at == t.index ? 1 : 0;
-    const double whole = r.progress_state().fraction();
+    const Progress& p = r.progress_state();
+    // What all added characters share, made again (an add's or update's last step, a remove's first): the panel
+    // shows that step moving, not a finished part standing still.
+    t.shared = shared && p.step_id() == "shared";
+    if (t.removing) {
+        t.state = removed ? 2 : 1;
+    } else {
+        t.state = shared || at > t.index ? 2 : at == t.index ? 1 : 0;
+    }
+    const double whole = p.fraction();
     t.fraction = t.state == 2 ? 1.0
+                 : t.removing   ? -1.0
                  : t.state == 0 ? 0.0
                  : whole < 0    ? -1.0
                                 : std::clamp(whole * t.count - (t.index - 1), 0.0, 1.0);
-    t.detail = r.progress_state().detail();
+    t.detail = p.detail();
+    if (t.shared && t.state == (t.removing ? 1 : 2)) {
+        t.fraction = p.step_fraction() < 0 ? -1.0 : p.step_fraction();
+        t.step = p.step();
+    }
     return t;
 }
 
@@ -646,13 +663,19 @@ void App::fighter_view(const std::string& name) {
         state = task.verb + "…";
         tone = Tone::Blue;
         live = true;
-        sentence = task.state == 2 ? tr("fighters.part_done", "Their part is done: the rest of the task finishes it.")
+        sentence = !task.step.empty()
+                       ? tr("fighters.sharing", "Their pack is made. Now the select screen and the other pictures all "
+                                                "added characters share are made again, with them in.")
+                   : task.state == 2 ? tr("fighters.part_done", "Their part is done: the rest of the task finishes it.")
                    : task.state == 1 ? tr("fighters.being_made", "Their pack is being made now.")
                                      : tr("fighters.waiting_turn", "Waiting for their turn: {i} of {n}.",
                                           {{"i", task.index}, {"n", task.count}});
         if (task.removing)
             sentence = task.state == 2 ? tr("fighters.removed_rest", "Removed: the rest of the task finishes it.")
-                                       : tr("fighters.being_removed", "Their pack is being removed.");
+                       : !task.step.empty()
+                           ? tr("fighters.unsharing", "First the select screen and the other pictures the characters "
+                                                      "left share are made again without them; then their pack goes.")
+                           : tr("fighters.being_removed", "Their pack is being removed.");
     } else if (r->pill) {
         state = r->pill->text;
         tone = pill_tone(r->pill->kind);
@@ -695,13 +718,17 @@ void App::fighter_view(const std::string& name) {
         }
     }
     if (task.in) {
-        progress_bar(ui, "fv/bar", static_cast<float>(task.fraction), task.state == 2 ? Tone::Ok : Tone::Blue,
+        const bool moving = !task.step.empty(); // (the shared step: its own bar and words)
+        progress_bar(ui, "fv/bar", static_cast<float>(task.fraction),
+                     task.state == 2 && !moving ? Tone::Ok : Tone::Blue,
                      fit(Box{.margin = {0, 8, 0, 6}}, SeamFit::BlueRect));
         const i18n::Args args = {{"i", task.index}, {"n", task.count}};
-        std::string line = task.state == 2   ? tr("fighters.done_of", "Done · {i} of {n}", args)
+        // (The shared step's: how far it is first, the words after it: beside a portrait the line is cut short.)
+        std::string line = moving            ? (task.detail.empty() ? "" : task.detail + " · ") + task.step
+                           : task.state == 2 ? tr("fighters.done_of", "Done · {i} of {n}", args)
                            : task.state == 1 ? tr("fighters.now_of", "Now · {i} of {n}", args)
                                              : tr("fighters.waiting_of", "Waiting · {i} of {n}", args);
-        if (task.state == 1 && !task.detail.empty()) line += " · " + task.detail;
+        if (task.state == 1 && !moving && !task.detail.empty()) line += " · " + task.detail;
         text(ui, "fv/progress", TextSpec{line, tx::kKick, c::kBlueDim}, fit({}, SeamFit::BlueRect));
     }
     // Its actions: right-aligned in the blue half; disabled ones dimmed, their why is the sentence

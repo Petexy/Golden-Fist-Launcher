@@ -110,7 +110,7 @@ Command WindowsCommands::worker_command(const Facts& facts, const std::string& a
               path_utf8(c.cancel_file),
               "--outfits",
               outfits.empty() ? "none" : outfits};
-    if (action == "import") {
+    if (action == "import" || action == "shared") {
         const auto copies = copy_args(facts);
         c.argv.insert(c.argv.end(), copies.begin(), copies.end());
     }
@@ -163,8 +163,10 @@ std::optional<Command> WindowsCommands::main_news(const Facts& facts) {
     return query(facts, "main");
 }
 
-Command WindowsCommands::import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits) {
-    return worker_command(facts, "import", names, outfits);
+Command WindowsCommands::import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
+                                bool only_shared) {
+    // (Its own worker action: an import's saves Tekken 8's movesets first, which making what they share never needs.)
+    return worker_command(facts, only_shared ? "shared" : "import", names, only_shared ? std::string() : outfits);
 }
 
 Command WindowsCommands::remove(const Facts& facts, const std::vector<std::string>& names) {
@@ -222,11 +224,13 @@ std::optional<Command> LinuxCommands::main_news(const Facts& facts) {
     return c;
 }
 
-Command LinuxCommands::import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits) {
+Command LinuxCommands::import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
+                              bool only_shared) {
     Command c = script(facts, importer_env, "import_character.py");
     c.argv.insert(c.argv.end(), names.begin(), names.end());
-    c.argv.insert(c.argv.end(), {"--outfits", outfits.empty() ? "none" : outfits, "--game",
-                                 path_utf8(facts.install.folder), "--progress"});
+    if (only_shared) c.argv.push_back("--only-shared");
+    else c.argv.insert(c.argv.end(), {"--outfits", outfits.empty() ? "none" : outfits});
+    c.argv.insert(c.argv.end(), {"--game", path_utf8(facts.install.folder), "--progress"});
     const auto copies = copy_args(facts);
     c.argv.insert(c.argv.end(), copies.begin(), copies.end());
     return c;
@@ -744,14 +748,24 @@ void LauncherModel::before_answered(double now) {
     before_next(now);
 }
 
-void LauncherModel::start_import(const std::vector<std::string>& names, double now) {
+void LauncherModel::start_import(const std::vector<std::string>& asked, double now) {
     std::string why;
     if (runner_.running()) return refuse(tr("common.task_running", "Another task is running"), tr("chars.wait_add", "Wait for it to end, then add characters."), now);
     if (!can_import(facts_, &why)) return refuse(tr("model.cannot_add", "Cannot add characters"), why, now);
+    // (Only what they all share to make again: their add or update was stopped in its last step. No game is read.
+    // With others to add or update, those alone: what all share is made again after them, with every pack in.)
+    const bool only_shared = finishes_shared(facts_, asked);
+    std::vector<std::string> names = asked;
+    if (!only_shared) {
+        std::erase_if(names, [&](const std::string& name) {
+            const Fighter* f = fighter(facts_, name);
+            return f && finishes_shared(facts_, *f);
+        });
+    }
     // (Each from its own game: only the games of the characters asked for.)
     bool tekken7 = false, tekken8 = false, tekken3 = false;
     for (const Fighter& f : facts_.status->fighters) {
-        if (std::find(names.begin(), names.end(), f.name) == names.end()) continue;
+        if (only_shared || std::find(names.begin(), names.end(), f.name) == names.end()) continue;
         (f.of(kTekken8) ? tekken8 : f.of(kTekken3) ? tekken3 : tekken7) = true;
     }
     if ((tekken7 && !game_usable(facts_, kTekken7, &why)) || (tekken8 && !game_usable(facts_, kTekken8, &why)) ||
@@ -775,7 +789,7 @@ void LauncherModel::start_import(const std::vector<std::string>& names, double n
     spec.subject = names_text(facts_, names);
     spec.title = update ? tr("model.updating", "Updating {what}", {{"what", spec.subject}})
                         : tr("model.adding", "Adding {what}", {{"what", spec.subject}});
-    spec.command = parts_.commands.import(facts_, names, outfits);
+    spec.command = parts_.commands.import(facts_, names, outfits, only_shared);
     spec.update = update;
     spec.names = names;
     // (Tekken 3's are read from the disc image: nothing runs hidden for them.)

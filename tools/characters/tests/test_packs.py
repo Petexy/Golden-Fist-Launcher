@@ -34,6 +34,14 @@ CHLOE = mock.Mock(CODE='dnc', NAME='Lucky Chloe', DONOR='jun', SEX='female',    
                   REVISION=vars(definition('chloe')).get('REVISION', 0))
 
 
+def shared_made(folder):
+    """shared/ said made for the packs the game loads in characters folder `folder` as they are now (its MADE_FOR, as
+    an add writes it): none of them is unshared (pack.unshared), as after an add or update that ended."""
+    os.makedirs(os.path.join(folder, pack.SHARED), exist_ok=True)
+    with open(os.path.join(folder, pack.SHARED, pack.MADE_FOR), 'wb') as f:
+        f.write(pack.made_for([(k, p['code'], p['path']) for k, p in pack.loaded(pack.installed(folder))]))
+
+
 def write(path, text=''):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
@@ -490,6 +498,7 @@ class Status(unittest.TestCase):
             write(os.path.join(packs, 'ita', 'character.ini'), 'code = ita\ndonor = lar\nslot = 3\n')  # (no format)
             write(os.path.join(packs, 'mut', 'character.ini'), 'format = \u00b9\ncode = mut\ndonor = jun\n'
                   'slot = \u00b2\n')                                  # (no number: no crash)
+            shared_made(packs)                          # (an add's end: shared/ made for the packs as they are)
             fighters = {f['name']: f for f in launcher.status(None, os.path.join(d, 'movesets'))['fighters']}
             state = {name: (f['installed'], f['outdated'], f['newer']) for name, f in fighters.items()}
             self.assertEqual(state['kazumi'], (True, True, False))

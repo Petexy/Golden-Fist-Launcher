@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I9 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I10 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -66,6 +66,13 @@ they differ in just that.
   switch and words, still in display.ini). display.ini's notes are said there
   too. No case has a game.ini, so the entry is empty and the language
   English.
+- **I10 What the added characters share says how far it is**: while it is
+  made again (an add's or update's last step, a remove's first) the task's
+  line has its "x of y" before the percent ("Updating what the added
+  characters share · 2 of 2 · 95%"), and a remove's bar moves through it
+  (most of the bar) instead of jumping to 95 % and waiting there. An add's
+  or update's bar gives it the share of the time it takes (about as long as
+  0.6 of a fighter's pack): with one fighter it starts at 62 %, not 95 %.
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being

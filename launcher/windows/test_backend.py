@@ -65,6 +65,17 @@ class LauncherBackend(unittest.TestCase):
         cmd=self.settings.import_command(['akuma','reina'],outfits='akuma')
         self.assertEqual(cmd[cmd.index('--outfits')+1],'akuma')
         self.assertNotIn('--outfits',self.settings.import_command(['geese'],True))
+    def test_finishing_only_makes_what_they_share_again(self):
+        # (an add or update stopped in its last step: --only-shared, the copies as an import's, no outfits)
+        title=self.root/'title';self.make_title(title);self.settings.values['title']=str(title)
+        self.settings.copies={'tekken3':'D:/ps1/Tekken 3.cue','3ds':''}
+        cmd=self.settings.import_command(['gon','reina'],only_shared=True)
+        self.assertEqual(cmd[3:5],['gon','reina'])
+        self.assertIn('--only-shared',cmd);self.assertIn('--progress',cmd)
+        self.assertNotIn('--outfits',cmd);self.assertNotIn('--remove',cmd)
+        self.assertEqual(cmd[cmd.index('--tekken3')+1],'D:/ps1/Tekken 3.cue')
+        self.assertNotIn('--only-shared',self.settings.import_command(['gon']))
+        with self.assertRaises(ValueError):self.settings.import_command([],only_shared=True)
     def test_the_copies_chosen_for_tekken3_reach_the_importer(self):
         # (main.py --tekken3 / --3ds: the launcher's settings) an import and the status get them, a removal not
         title=self.root/'title';self.make_title(title);self.settings.values['title']=str(title)
@@ -261,6 +272,22 @@ class T8Extraction(unittest.TestCase):
         self.assertNotIn(29, call.kwargs['references'])
         self.assertNotIn(28, call.kwargs['references'])
         self.assertEqual([c.args[0] for c in saved], ['cat', 'zbr'])
+
+    def test_finishing_a_tekken8_fighter_saves_nothing(self):
+        # (the 'shared' worker: their pack is made, so Tekken 8 is never run for it)
+        from backend import worker
+        from ttt2char.tekken8 import autodump as t8
+        settings = mock.Mock()
+        settings.root = Path(__file__).resolve().parents[2]
+        settings.values = {'tools': str(settings.root / 'local/windows-tools')}
+        settings.environment.return_value = {}
+        settings.import_command.return_value = ['python', '-u', 'import_character.py', 'reina', '--only-shared']
+        with mock.patch.object(t8, 'dump') as dump, mock.patch.object(t8, 'find_tekken8') as find, \
+             mock.patch('runpy.run_path') as run, mock.patch('setup_game.ensure_importer'), \
+             mock.patch.object(sys, 'argv', sys.argv[:]), mock.patch.object(sys, 'path', sys.path[:]):
+            worker(settings, 'shared', ['reina'])
+        dump.assert_not_called(); find.assert_not_called(); run.assert_called_once()
+        self.assertEqual(settings.import_command.call_args.kwargs.get('only_shared'), True)
 
     def test_incomplete_azucena_does_not_start_import(self):
         self.extract(['azucena'], complete=False)

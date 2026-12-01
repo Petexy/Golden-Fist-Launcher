@@ -140,6 +140,21 @@ bool can_import(const Facts& facts, std::string* why) {
     return true;
 }
 
+bool finishes_shared(const Facts& facts, const Fighter& f) {
+    return f.added() && f.only_unshared() && (f.outfits == 0 || wants_outfits(facts, f) == f.outfits_added);
+}
+
+bool finishes_shared(const Facts& facts, const std::vector<std::string>& names) {
+    if (!facts.status || names.empty()) return false;
+    for (const std::string& name : names) {
+        const Fighter* f = nullptr;
+        for (const Fighter& o : facts.status->fighters)
+            if (o.name == name) f = &o;
+        if (!f || !finishes_shared(facts, *f)) return false;
+    }
+    return true;
+}
+
 std::string shared_needs(std::string_view other) {
     const std::string name = game_name(other);
     return tr("rules.shared_needs",
@@ -187,9 +202,10 @@ bool addable(const Facts& facts, const Fighter& f) {
     // Tekken 7 DLC fighter's import asks Steam whether the DLC is owned, every
     // time, a Tekken 8 one's as its moves are saved. An older importer's pack
     // is replaced, also one to update, a newer one's never.)
-    if ((f.added() && !f.update && !outfits_changed(facts, f)) || f.newer || owns(facts, f) != true || !facts.status) {
-        return false;
-    }
+    if ((f.added() && !f.update && !outfits_changed(facts, f)) || f.newer || !facts.status) return false;
+    // (Their pack is there: only what all share is made again, which needs neither Steam nor their game.)
+    if (finishes_shared(facts, f)) return true;
+    if (owns(facts, f) != true) return false;
     const ImporterStatus& s = *facts.status;
     if (f.of(kTekken3)) return true; // (read from the disc image chosen: nothing runs, Steam is never asked)
     if (f.dlc != 0 && !f.of(kTekken8)) return s.steam_running;
@@ -287,7 +303,8 @@ UpdatePlan update_plan(const Facts& facts) {
         const std::optional<bool> owned = owns(facts, f);
         if (owned == false) continue; // (as on their page: nothing to do about it)
         std::string why;
-        if (!owned) why = unknown_owned_why(facts, f);
+        if (finishes_shared(facts, f)) can_import(after, &why); // (no game read: why stays empty when it can run)
+        else if (!owned) why = unknown_owned_why(facts, f);
         else if (!addable(facts, f)) why = not_addable_why(facts, f);
         else game_usable(after, f.game, &why); // (why stays empty when it is)
         if (why.empty()) p.fighters.push_back(f.name);
