@@ -38,7 +38,9 @@ class FirstRun(unittest.TestCase):
             unzip(archive,self.root/'tools')
         self.assertFalse((self.root/'escape.exe').exists())
     def test_no_name_leaves_the_folder(self):
-        for name in ('/abs.exe','tools/../../up.exe','C:/drive.exe','win\\path.exe'):
+        # (zipfile reads a backslash as a folder on Windows and as a name's character elsewhere: a backslash name
+        # that climbs out is refused on both)
+        for name in ('/abs.exe','tools/../../up.exe','C:/drive.exe','win\\..\\..\\up.exe'):
             archive=self.root/'test.zip'
             with zipfile.ZipFile(archive,'w') as z:z.writestr('fine.txt',b'ok');z.writestr(name,b'bad')
             with self.assertRaisesRegex(ValueError,'Unsafe'):unzip(archive,self.root/'tools')
