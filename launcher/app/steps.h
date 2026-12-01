@@ -30,9 +30,9 @@ int current_step(const std::vector<StepLine>& steps);
 // show one row with the task's own bar: an add, a remove, and the Windows worker's tasks (Set Up Game, the game's
 // Update, More's), whose steps are not the builder's.
 bool lists_builder_steps(model::TaskKind kind, bool windows);
-// The whole task's part done as Home's task screen shows it: of the builder's steps (`builder`), each one share, from
-// the task's log; else the task's own bar (`fraction`, as the task strip shows it). All of it once it succeeded.
-double home_fraction(const std::vector<std::string>& log, bool builder, bool running, bool ok, double fraction);
+// The whole task's part done, one number wherever it is shown (Home's big number, the quit question, the task strip):
+// the task's own bar (`fraction`, its steps weighted by how long each takes); all of it once it succeeded.
+double home_fraction(bool running, bool ok, double fraction);
 
 } // namespace launcher::app
 

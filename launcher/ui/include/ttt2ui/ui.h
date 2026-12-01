@@ -221,7 +221,9 @@ public:
     // Focus.
     const std::string& focused() const { return focused_; }
     void focus(const std::string& id, bool snap = false);
-    // Asked when the focused id is gone: an id to focus instead ("" = none; then the nearest item, then the default).
+    // Asked when the focused id is gone (during end(): focusable_ids() is this frame's): an id to focus instead ("" =
+    // none; then the nearest item, then the default). An item of a locked box is focused as it is (out of reach until
+    // the app unlocks it).
     void set_fallback(std::function<std::string(const std::string& lost)> f) { fallback_ = std::move(f); }
     void set_highlight(HighlightFn f) { highlight_paint_ = std::move(f); }
     void set_wrap(WrapRule w) { wrap_ = w; }

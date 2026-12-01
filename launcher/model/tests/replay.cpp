@@ -323,6 +323,8 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
         } else if (a.name == "remove") {
             task_step = true;
             model.activate("remove:" + a.args[0], now);
+            // (Remove asks first; the test action answers it, as the launcher's does.)
+            if (const auto d = model.view().dialog; d && d->id == "remove") model.activate("remove-confirm", now);
         } else if (a.name == "bind") {
             const int input = input_index(a.args[0]);
             if (model.keys().picking() != input) model.activate("key:" + a.args[0], now);

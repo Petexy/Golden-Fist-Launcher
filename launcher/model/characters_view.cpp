@@ -236,14 +236,15 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         r.state_text = *owned ? tr("chars.owned", "Owned") : tr("chars.not_owned", "Not owned");
     }
 
-    const bool installed_game = facts.install.state == InstallState::kInstalled;
     const auto remove_button = [&](const std::string& id) {
         const std::string why = removable(facts, f);
-        Action b = button(id, tr("chars.remove", "Remove"), !task && installed_game && why.empty(),
+        // (What refuses Update refuses Remove too: the importer, Python 3 or the installed game missing, or a game it
+        // cannot read, from which what the others share is made again.)
+        const std::string blocked = remove_blocked(facts);
+        Action b = button(id, tr("chars.remove", "Remove"), !task && why.empty() && blocked.empty(),
                           !why.empty() ? why
                           : task       ? task_why(wait_remove())
-                                       : tr("chars.remove_missing", "The importer, Python 3 or the installed game is "
-                                                                    "missing."),
+                                       : blocked,
                           why);
         b.flat = true;
         b.describe.title = tr("chars.remove_title", "Remove {name}", {{"name", f.display}});
@@ -440,8 +441,9 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
         g.head.push_back(add_all);
     }
     if (const auto all = to_remove_all(facts, game); !all.empty()) {
-        Action remove_all = button("remove-all:" + game, tr("dialog.remove_all", "Remove All"), !task && installed_game,
-                                   task_why(wait_remove()));
+        const std::string blocked = remove_blocked(facts);
+        Action remove_all = button("remove-all:" + game, tr("dialog.remove_all", "Remove All"), !task && blocked.empty(),
+                                   task ? task_why(wait_remove()) : blocked);
         remove_all.flat = true;
         remove_all.describe.title = tr("chars.remove_all_title", "Remove All: {what}", {{"what", g.heading}});
         remove_all.describe.explain =
@@ -693,12 +695,15 @@ void add_all_owned(const Facts& facts, CharactersView& v) {
     const auto names = all_owned_to_add(facts);
     std::string why;
     if (facts.task) {
-        why = task_why(wait_add());
+        // (The task that runs by its name: often this button's own add, "Adding Gon: wait for it to end.")
+        why = facts.task->title.empty() ? task_why(wait_add())
+                                        : refusal_sentence(facts.task->title, tr("common.wait", "Wait for it to end."));
     } else if (!can_import(facts, &why)) {
     } else if (names.empty()) {
         why = game_usable(facts, kTekken7) || game_usable(facts, kTekken8) || game_usable(facts, kTekken3)
                   ? tr("chars.all_owned_added", "Every character you own that can be added now is added.")
-                  : tr("chars.no_game_usable", "Neither Tekken 7 nor Tekken 8 can be used to add characters now.");
+                  : tr("chars.no_game_usable3", "Neither Tekken 7, Tekken 8 nor a Tekken 3 disc image can be used to "
+                                                "add characters now.");
     }
     Action a = button("add-all-owned:all", tr("chars.add_all_owned", "Add All Owned"), why.empty(), why);
     a.describe.title = tr("chars.add_all_owned_every", "Add All Owned: every game's characters");
@@ -732,7 +737,7 @@ CharactersView characters_view(const Facts& facts) {
         if (facts.status_loading) {
             Line l;
             l.kind = Line::Kind::kSpinner;
-            l.text = tr("chars.looking", "Looking for Tekken 7 and Tekken 8…");
+            l.text = tr("chars.looking3", "Looking for Tekken 7, Tekken 8 and your Tekken 3 disc image…");
             l.tone = Tone::kDim;
             v.lines.push_back(l);
         } else {

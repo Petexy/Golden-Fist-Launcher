@@ -759,12 +759,10 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
 }
 
 // The task that fills Home: its steps (crimson), its progress and end (blue).
-// (The task's own kind, the one that runs or ran last: adding a character after an install is no build. The task strip,
-// the quit question and the tests' pictures show the same number.)
+// (The task strip's number: Home's, the quit question's and the tests' pictures' too.)
 double App::task_fraction() const {
     const m::TaskRunner& r = model_->task();
-    return home_fraction(r.log(), lists_builder_steps(r.spec().kind, model_->facts().caps.windows), r.running(),
-                         r.last().ok, r.progress_state().fraction());
+    return home_fraction(r.running(), r.last().ok, r.progress_state().fraction());
 }
 
 void App::home_task(const Box& crimson, const Box& blue) {
@@ -817,7 +815,8 @@ void App::home_task(const Box& crimson, const Box& blue) {
                 s.name = steps[i].name;
                 s.name_width = name_width;
                 s.count = steps[i].state == StepLine::State::kDone     ? tr("task.done", "Done")
-                          : steps[i].state == StepLine::State::kFailed ? tr("task.stopped", "Stopped")
+                          : steps[i].state == StepLine::State::kFailed ? (stopped ? tr("task.stopped", "Stopped")
+                                                                                   : tr("task.failed_pill", "Failed"))
                           : !steps[i].slash.empty()                    ? steps[i].slash
                                                                        : steps[i].count;
                 s.fraction = static_cast<float>(steps[i].fraction);

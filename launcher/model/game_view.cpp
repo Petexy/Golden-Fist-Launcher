@@ -701,6 +701,32 @@ Dialog remove_all_view(const Facts& facts, const std::string& game) {
     return d;
 }
 
+Dialog remove_view(const Facts& facts, const Fighter& f) {
+    Dialog d;
+    d.id = "remove";
+    const std::string name = f.display.empty() ? f.name : f.display;
+    d.title = tr("dialog.remove_title", "Remove {name}?", {{"name", name}});
+    const std::string back = add_back_why(facts, f);
+    d.text = back.empty()
+                 ? tr("dialog.remove_text", "Their pack is deleted: they leave the select screen. You can add them "
+                                            "again later.")
+                 : tr("dialog.remove_text_gone", "Their pack is deleted: they leave the select screen. They cannot be "
+                                                 "added again now. {why}",
+                      {{"why", sentence(back)}});
+    // (The safe one first and focused: Escape and B keep them too.)
+    d.buttons.push_back(button("remove-keep", tr("hint.keep", "Keep")));
+    Action r = button("remove-confirm", tr("chars.remove", "Remove"));
+    r.destructive = true;
+    d.buttons.push_back(r);
+    d.cancel = d.default_id = "remove-keep";
+    // (What happens, line by line: the blue side's.)
+    d.lines.push_back(text_line(tr("dialog.removed_packs", "{names}: their packs, from the game.", {{"names", name}})));
+    d.lines.push_back(text_line(back.empty() ? tr("dialog.remove_later", "Add makes their pack again whenever you want.")
+                                             : sentence(back),
+                                back.empty() ? Tone::kNormal : Tone::kWarning));
+    return d;
+}
+
 Dialog stop_and_quit_view(const std::string& task_title) {
     Dialog d;
     d.id = "stop-and-quit";

@@ -207,6 +207,7 @@ private:
     void home_task(const ui::Box& crimson, const ui::Box& blue);
     // How far the task is as its screen shows it (a build: its steps, each one share), -1 when unknown.
     double task_fraction() const;
+    bool test_layout(const std::string& name, const std::vector<std::string>& args, std::string* why) const;
     void game_head(const std::string& kick);
     void home_readout(const std::string& key);
     void notice_card();
@@ -232,6 +233,11 @@ private:
     const m::FighterRow* fighter_row(const std::string& name) const;
     std::vector<m::Action> fighter_actions(const m::FighterRow& row) const;
     std::vector<m::Action> look_actions(const m::FighterRow& row) const;
+    // Where the focus goes in a fighter's panel (drilled into from their tile, or its focused item gone): never onto
+    // what removes them while anything else is there. `present`: only these ids (this frame's focusable ones).
+    std::string panel_target(const m::FighterRow& row, const std::vector<std::string>* present = nullptr) const;
+    // The Ui's fallback when the focused item is gone (see Ui::set_fallback).
+    std::string focus_fallback(const std::string& lost) const;
     FighterTask fighter_task(const std::string& name) const;
     std::vector<m::Action> group_actions(const FighterGroup& group) const;
     void fighters(const ui::Box& crimson, const ui::Box& blue);

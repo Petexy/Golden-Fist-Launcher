@@ -66,6 +66,12 @@ std::string not_addable_why(const Facts& facts, const Fighter& fighter);
 std::string unknown_owned_why(const Facts& facts, const Fighter& fighter);
 // Why removing that character cannot work now, empty when it can.
 std::string removable(const Facts& facts, const Fighter& fighter);
+// Why no character can be removed now, as Update would refuse it too (the importer, Python 3 or the installed game
+// missing; the installed game unreadable: removing makes what the others share again from it), empty when they can.
+std::string remove_blocked(const Facts& facts);
+// Why that character could not be added again now once removed (their game gone or unusable, their DLC not owned,
+// ...), empty when Add could make their pack again now. (Remove's question says it.)
+std::string add_back_why(const Facts& facts, const Fighter& fighter);
 std::vector<std::string> base_to_add(const Facts& facts, const std::string& game);
 std::vector<std::string> owned_to_add(const Facts& facts, const std::string& game);
 // Every character that can be added now from every game that can be used: each game's own and the DLC ones the

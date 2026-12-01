@@ -419,6 +419,40 @@ TEST(layout_audit_finds_seam_crossings) {
     CHECK(good.ui.audit(theme::kSeamGap - 1).empty());
 }
 
+TEST(layout_audit_measures_a_cut_skewed_card_along_its_edge) {
+    // A tall skewed card fitted to the blue half's seam (a fighter's portrait), its half scrolled so that its top is
+    // cut off: drawn, its slanted edge keeps the fit's distance from the seam all along, so the audit says nothing
+    // (it once measured the box's corner, never drawn, against the seam at the top of the part in view). The same card
+    // pushed toward the seam is still reported, cut or not.
+    const Seam seam{640, 414, theme::kSeamTan};
+    for (const bool near : {false, true}) {
+        Harness h;
+        auto declare = [&](Ui& ui) {
+            Box half;
+            half.seam = seam;
+            half.scroll = true;
+            half.margin = {620, 102, 0, 0};
+            half.w = Size::fixed(640);
+            half.h = Size::fixed(500);
+            auto g = ui.open("blue", half);
+            Box card = fixed(230, 437);
+            card.fit = SeamFit::BlueSkewed;
+            if (near) card.fit_gap = 10;
+            ui.leaf("card", card, {}, [](PaintContext&) {});
+            ui.leaf("below", fixed(200, 100), {}, {});  // (cut by less than half the card: its corner would be near)
+        };
+        h.run(declare);
+        h.ui.scroll_to_end("blue", true);
+        for (int i = 0; i < 3; ++i) h.run(declare);
+        const Rect card = h.ui.rect("card"), blue = h.ui.rect("blue");
+        CHECK(card.y < blue.y && card.bottom() > blue.y); // (its top cut off by the scroll)
+        const std::vector<std::string> said = h.ui.audit();
+        if (near) CHECK(said.size() == 1 && said[0].find("card (blue)") == 0);
+        else CHECK(said.empty());
+        for (const std::string& s : said) std::printf("     (audit: %s)\n", s.c_str());
+    }
+}
+
 TEST(focus_highlight_follows_moving_item) {
     // Once the highlight reached its item it is drawn exactly on it while the layout moves (a
     // springing seam narrows the rows), and a new focus is on its item from the first frame (snap).
@@ -715,6 +749,36 @@ TEST(focus_disappearing_item_goes_to_nearest_or_fallback) {
     with_b = false;
     h.run(declare);
     CHECK(h.ui.focused() == "a");
+}
+
+TEST(focus_fallback_may_name_a_locked_item) {
+    // A drilled-in panel whose focused item goes: the app's fallback names the locked side's opener; the focus is
+    // put there as it is (no nearest item of the panel taken instead: one that removes something, maybe), out of
+    // reach until the app unlocks it, and Accept does nothing meanwhile.
+    Harness h;
+    bool with_b = true;
+    auto declare = [&](Ui& ui) {
+        auto row = ui.open("row", Box{.layout = Layout::Row, .gap = 20});
+        {
+            auto left = ui.open("left", Box{.locked = true});
+            Focus t;
+            ui.leaf("tile", fixed(100, 30), {}, {}, &t);
+        }
+        auto right = ui.open("right", Box{.gap = 10});
+        for (const char* id : {"b", "remove"}) {
+            if (std::string(id) == "b" && !with_b) continue;
+            Focus f;
+            ui.leaf(id, fixed(100, 30), {}, {}, &f);
+        }
+    };
+    h.ui.focus("b");
+    h.run(declare);
+    CHECK(h.ui.focused() == "b");
+    h.ui.set_fallback([](const std::string& lost) { return lost == "b" ? std::string("tile") : std::string(); });
+    with_b = false;
+    const auto ev = h.run(declare, {act(Action::Accept, h.now)});
+    CHECK(h.ui.focused() == "tile");
+    CHECK(!has_event(ev, EventKind::Activate));
 }
 
 TEST(focus_disabled_items_stay_focusable) {

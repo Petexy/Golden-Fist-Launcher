@@ -299,7 +299,33 @@ void task_runner() {
     CHECK(!t.running());
     CHECK(ended.last.cancelled);
     CHECK_EQ(ended.last.title, std::string("Adding cancelled"));
-    CHECK_EQ(ended.last.detail, std::string("The characters added before stay."));
+    CHECK_EQ(ended.last.detail, std::string("Nothing was added: every character is as it was."));
+    // (Two to add, the first made before the stop: which, and that the other was not added; an update stopped once all
+    // were made again: all of them.)
+    t.set_names({{"kazumi", "Kazumi Mishima"}, {"josie", "Josie Rizal"}});
+    for (const bool update : {false, true}) {
+        now = update ? 330 : 320;
+        starter.set_script([update](Run& r) {
+            r.lines = {{"@step fighter kazumi 1 2", false}, {"@added kazumi", false}};
+            if (update) r.lines.push_back({"@step shared", false});
+            else r.lines.push_back({"@step fighter josie 2 2", false});
+            r.held = true;
+        });
+        TaskSpec two = import(update ? "Updating Kazumi Mishima" : "Adding 2 characters");
+        two.update = update;
+        if (!update) two.names = {"kazumi", "josie"};
+        CHECK(t.start(two, now));
+        starter.pump();
+        t.cancel();
+        starter.pump();
+        t.tick(now);
+        CHECK(!t.running() && ended.last.cancelled);
+        CHECK_EQ(ended.last.title, std::string(update ? "Updating cancelled" : "Adding cancelled"));
+        CHECK_EQ(ended.last.detail, std::string(update ? "Made again before it stopped: Kazumi Mishima."
+                                                       : "Made before it stopped: Kazumi Mishima. The others were not "
+                                                         "added."));
+    }
+    t.set_names({{"kazumi", "Kazumi Mishima"}});
 
     // What all added characters share, made again after them: the step, how far it is and the bar moving; never a
     // finished part standing still.
@@ -2208,7 +2234,8 @@ void add_all_everything(const fs::path& golden, const fs::path& scratch) {
         CHECK(all_owned_to_add(f).empty());
         const CharactersView v = characters_view(f);
         CHECK(v.add_all_owned && !v.add_all_owned->enabled);
-        CHECK_EQ(v.add_all_owned->why, std::string("Neither Tekken 7 nor Tekken 8 can be used to add characters now."));
+        CHECK_EQ(v.add_all_owned->why, std::string("Neither Tekken 7, Tekken 8 nor a Tekken 3 disc image can be used to "
+                                                    "add characters now."));
         // (Nothing can be added at all: Fighters says "See why" there, never "None to add".)
         CHECK(adding_blocked(f));
         f.status->tekken7_found = true;
@@ -2798,6 +2825,111 @@ void windows_worker_bar() {
         CHECK(std::fabs(add[2].fraction - 0.1) < 1e-9);
         CHECK_EQ(add[3].detail, std::string("Adding Kazumi Mishima · Voice · 38%"));
     }
+    // The C compiler got AND unpacked first (an add, a remove): its bytes in MB, the bar rising through both (run()
+    // checks it never goes back) and on into the fighter's or the shared step.
+    const std::vector<std::string> tools = {"@step tools Getting the C compiler", "@progress 64800000 162000000",
+                                            "@progress 162000000 162000000", "@step tools Unpacking the C compiler",
+                                            "@progress 207000000 690000000", "@progress 690000000 690000000"};
+    std::vector<std::string> lines = tools;
+    for (const char* l : {"@step fighter kazumi 1 1", "@progress 410 820 voice", "@added kazumi", "@step shared",
+                          "@progress 12 24", "@done"})
+        lines.push_back(l);
+    const std::vector<Seen> add2 = run(TaskKind::kImport, "Adding Kazumi Mishima", lines);
+    CHECK_EQ(add2.size(), lines.size());
+    if (add2.size() == lines.size()) {
+        CHECK_EQ(add2[1].detail.substr(0, 46), std::string("Getting the C compiler · 64.8 of 162.0 MB · "));
+        CHECK_EQ(add2[4].detail.substr(0, 49), std::string("Unpacking the C compiler · 207.0 of 690.0 MB · "));
+        CHECK(add2[5].fraction <= 0.1 + 1e-9 && add2[6].fraction >= add2[5].fraction);
+    }
+    lines = tools;
+    for (const char* l : {"@step shared", "@progress 12 24", "@progress 24 24", "@removed kazumi", "@done"})
+        lines.push_back(l);
+    const std::vector<Seen> remove = run(TaskKind::kRemove, "Removing Kazumi Mishima", lines);
+    CHECK_EQ(remove.size(), lines.size());
+    if (remove.size() == lines.size()) {
+        CHECK_EQ(remove[1].detail.substr(0, 46), std::string("Getting the C compiler · 64.8 of 162.0 MB · "));
+        CHECK_EQ(remove[4].detail.substr(0, 49), std::string("Unpacking the C compiler · 207.0 of 690.0 MB · "));
+        CHECK(remove[5].fraction <= 0.1 + 1e-9 && remove[7].fraction > remove[5].fraction);
+    }
+}
+
+// Remove asks first ("Remove Josie Rizal?": Keep focused and Escape's, Remove destructive), whichever button removes
+// (their Remove, their row's main button while it removes them); Keep starts nothing; Remove removes them, once. It
+// says whether Add can make them again now, and why not. What refuses Update refuses Remove before any question: a task
+// running, a game the importer cannot read (its Remove and Remove All dimmed with that why).
+void remove_asks(const fs::path& golden, const fs::path& scratch) {
+    current = "remove asks";
+    const auto c = json::parse(read(golden / "installed" / "case.json"));
+    CHECK(c.has_value());
+    if (!c) return;
+    replay(*c, Caps::linux_caps(), scratch / "installed", {0, [](Harness& h) {
+        h.settle();
+        const size_t before = h.starter.started.size();
+        const auto removes = [&h] {
+            return std::count_if(h.starter.started.begin(), h.starter.started.end(),
+                                 [](const Command& c) { return has_arg(c, "--remove"); });
+        };
+        for (const char* id : {"remove:josie", "fighter:lucky_chloe"}) {
+            h.model.activate(id, h.now);
+            const std::optional<Dialog> d = h.model.view().dialog;
+            CHECK(d && d->id == "remove" && d->default_id == "remove-keep" && d->cancel == "remove-keep");
+            if (!d) continue;
+            CHECK_EQ(d->title, std::string(std::string(id) == "remove:josie" ? "Remove Josie Rizal?" : "Remove Lucky Chloe?"));
+            CHECK_EQ(d->text, std::string("Their pack is deleted: they leave the select screen. You can add them again "
+                                          "later."));
+            CHECK(d->buttons.size() == 2 && d->buttons[0].id == "remove-keep" && !d->buttons[0].destructive &&
+                  d->buttons[1].id == "remove-confirm" && d->buttons[1].destructive);
+            CHECK(!h.model.task().running() && h.starter.started.size() == before);
+            h.model.activate(d->cancel, h.now); // (Escape, B, Keep)
+            CHECK(!h.model.view().dialog && !h.model.task().running() && h.starter.started.size() == before);
+        }
+        h.model.activate("remove:josie", h.now);
+        h.model.activate("remove-confirm", h.now);
+        CHECK(!h.model.view().dialog && h.model.task().running() &&
+              h.model.task().spec().kind == TaskKind::kRemove &&
+              h.model.task().spec().names == std::vector<std::string>{"josie"});
+        CHECK(h.starter.started.size() == before + 1);
+        // (While it runs: refused at once, no question.)
+        h.model.activate("remove:lucky_chloe", h.now);
+        CHECK(h.model.view().dialog && h.model.view().dialog->id != "remove");
+        h.model.activate("message-ok", h.now);
+        h.settle();
+        CHECK_EQ(removes(), 1L);
+        // Their game gone: removed, they cannot be added again now (the question says it, and why).
+        Facts gone = h.model.facts();
+        gone.status->tekken7_found = false;
+        const Fighter* chloe = fighter(gone, "lucky_chloe");
+        CHECK(chloe != nullptr);
+        if (!chloe) return;
+        const Dialog d = remove_view(gone, *chloe);
+        CHECK(d.text.starts_with("Their pack is deleted: they leave the select screen. They cannot be added again now. "));
+        CHECK(d.lines.size() == 2 && d.lines[1].tone == Tone::kWarning && !add_back_why(gone, *chloe).empty());
+        CHECK(add_back_why(h.model.facts(), *fighter(h.model.facts(), "lucky_chloe")).empty());
+        // The importer cannot read the installed game: Remove refused as Update is, its buttons dimmed with the why.
+        Facts unreadable = h.model.facts();
+        unreadable.status->game_error = "the game's folder is empty";
+        CHECK_EQ(remove_blocked(unreadable),
+                 std::string("The importer cannot read the installed game: the game's folder is empty"));
+        bool dimmed = false;
+        for (const GameGroup& g : characters_view(unreadable).games)
+            for (const FighterRow& r : g.rows)
+                for (const Action& a : r.buttons)
+                    if (a.id == "remove:josie")
+                        dimmed = !a.enabled && a.why == "The importer cannot read the installed game: the game's "
+                                                        "folder is empty";
+        CHECK(dimmed);
+    }});
+    // The case where the importer cannot read the game: no question, the refusal, nothing started.
+    const auto u = json::parse(read(golden / "game-unreadable" / "case.json"));
+    CHECK(u.has_value());
+    if (!u) return;
+    replay(*u, Caps::linux_caps(), scratch / "unreadable", {0, [](Harness& h) {
+        h.settle();
+        const size_t before = h.starter.started.size();
+        h.model.activate("fighter:lucky_chloe", h.now);
+        CHECK(!h.model.view().dialog && h.starter.started.size() == before && !h.model.task().running());
+        CHECK_EQ(h.model.task().view().title, std::string("Cannot remove characters"));
+    }});
 }
 
 void units(const fs::path& golden, const fs::path& scratch) {
@@ -2820,6 +2952,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     windows_release(golden, scratch / "windows-release");
     tekken3_copies(golden, scratch / "tekken3-copies");
     finish_shared(golden, scratch / "finish-shared");
+    remove_asks(golden, scratch / "remove-asks");
     std::printf("units: %d checks, %d ids activated, %d failed\n", checks - made, activated, failures - before);
 }
 
