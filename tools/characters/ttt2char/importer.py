@@ -162,13 +162,15 @@ def _not_saved(path, name=None):
                       % (path, name or 'for that fighter'))
 
 
-def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, leaving=(), tekken3=None):
+def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, leaving=(), tekken3=None,
+                progress=None):
     """Remakes what the packs in `out` share (shared/) for the packs there now (but those of codes `leaving`, about
     to be removed), from their copies of what it takes from their games (source/), else from the games' files (each
     fighter's own game, and TTT2): after imports with make_shared=False, or before packs are removed. tekken7 /
     tekken8: the installations (a fighter of that game without its copy is read from it; tekken7 None: no Tekken 7,
     tekken8 None: the one Steam has, if any; tekken3: the Tekken 3 copy given, if any; a fighter whose game is not
-    there keeps what shared/ has of it). -> shared.build's [(slot, definition, pack folder)]."""
+    there keeps what shared/ has of it). progress(done, total): called as it goes (shared.build).
+    -> shared.build's [(slot, definition, pack folder)]."""
     game = ttt2_folder(game)
     out = pack.output_folder(out)
     step = _steps(log)
@@ -181,7 +183,7 @@ def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, l
                                   tekken8 or 'found through Steam') for g in needed) or 'the packs\' copies', game))
     try:
         return _shared(sources.Sources(tekken7, tekken8, files, tekken3=tekken3), _archives(game), _rpx(game), out,
-                       log, step, leaving)
+                       log, step, leaving, progress)
     except EncryptedError as error:
         raise _not_saved(error.args[0])
 
@@ -227,11 +229,11 @@ def _rpx(game):
                          % (game, error))
 
 
-def _shared(source_of, archives, rpx, out, log, step, leaving=()):
+def _shared(source_of, archives, rpx, out, log, step, leaving=(), progress=None):
     """source_of(d): fighter d's source (source.Sources)."""
     step('what the added fighters share: their pictures in the title\'s screens, colours and name calls')
     together = shared.build(source_of, archives, rpx, out, _known(), log=lambda s: log('         ' + s),
-                            leaving=leaving)
+                            leaving=leaving, progress=progress)
     if together:
         step('wrote %s for %s' % (os.path.join(out, pack.SHARED), ', '.join('%s (place %d)' % (f[1].NAME, f[0])
                                                                            for f in together)))

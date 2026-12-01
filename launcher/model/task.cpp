@@ -39,8 +39,8 @@ const char* signal_name(int signal) {
 
 Progress::Kind progress_kind(TaskKind kind) {
     switch (kind) {
-    case TaskKind::kImport:
-    case TaskKind::kRemove: return Progress::Kind::kImport;
+    case TaskKind::kImport: return Progress::Kind::kImport;
+    case TaskKind::kRemove: return Progress::Kind::kRemove;
     case TaskKind::kLauncherUpdate:
     case TaskKind::kLauncherFiles:
     case TaskKind::kPackages: return Progress::Kind::kDownload;

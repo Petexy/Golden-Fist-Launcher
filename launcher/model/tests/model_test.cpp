@@ -81,6 +81,26 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         for (Element& e : task) {
             if (e.text.count("t") && e.text.at("t").empty()) e.text.erase("t");
         }
+        // I10 What the added characters share, made again, says how far it is ("· 2 of 2 ·"), a remove's first; an
+        // add's starts where its share of the bar does (one fighter's: 62 %, not 95 %).
+        const std::string shared = "Updating what the added characters share · ";
+        const auto add_percent = [&](const std::string& t) {
+            const std::string p = t.substr(shared.size());
+            return p.size() >= 2 && p.size() <= 3 && p.back() == '%' &&
+                   std::all_of(p.begin(), p.end() - 1, [](char c) { return c >= '0' && c <= '9'; });
+        };
+        if (const auto m = model.find("task"); m != model.end()) {
+            for (Element& e : task) {
+                if (!e.text.count("t") || !e.text.at("t").starts_with(shared)) continue;
+                const std::string percent = e.text.at("t").substr(shared.size());
+                for (const Element& me : m->second) {
+                    const auto t = me.text.find("t");
+                    if (t != me.text.end() && t->second.starts_with(shared) &&
+                        (t->second.ends_with(" of 2 · " + percent) || (percent == "95%" && add_percent(t->second))))
+                        e.text["t"] = t->second;
+                }
+            }
+        }
     }
     // I3 Play reads display.ini's "Prepare shaders before playing" when it is pressed (the old app used what
     // Settings last read, nothing before Settings opened): the shaders task's result where the old app had none.

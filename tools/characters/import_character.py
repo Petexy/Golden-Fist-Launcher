@@ -45,9 +45,15 @@ Steam account owns them.
 from Tekken 7's costume sets): all (the default), none, or the fighters' names separated by commas. They take most
 of an import's time; a fighter without them has its default costume only. The launcher asks for them by name.
 
+--only-shared makes only what the packs share again (shared/), for the packs there: what an add or update that was
+stopped in its last step left undone (launcher.py status "unshared": the game shows those fighters without their
+pictures, or with their earlier pack's); the fighters named are said @added after it (nothing is read from their
+games but what packs made by an older version lack). Without names, it is made again all the same.
+
 --remove deletes fighters' packs again. The packs left keep their places (their files are made for them) and what
 they share is made again for them first, as when a fighter is added (not when only packs the game does not load go,
-which it never held): a failure or Cancel removes nothing. The next fighter imported takes the first free place. A
+which it never held): a failure or Cancel then removes nothing; once it is made, every pack named goes (a Cancel then
+waits for that: the packs left would otherwise be without what they share). The next fighter imported takes the first free place. A
 pack an older importer made (launcher.py status "outdated") is not loaded by the game: adding its fighter again
 replaces it whole, in its place. A newer importer's pack is not replaced.
 
@@ -55,6 +61,7 @@ replaces it whole, in its place. A newer importer's pack is not replaced.
     @step dump <text>              saving what only the running Tekken 7 has (hidden in the background)
     @step fighter <name> <i> <n>   importing fighter i of n
     @step shared                   making what the packs share
+    @progress <done> <total>       (in the step shared) how far it is
     @added <name>                  that fighter's pack is complete
     @stand-in <name> <reason>      (a Tekken 8 fighter, after @added) it fights with its stand-in's moveset: why its
                                    own could not be saved
@@ -92,6 +99,10 @@ class Progress:
     def fail(self, text):
         self('error', text)
         sys.exit('import_character: %s' % text)
+
+    def of_step(self, done, total):
+        """How far the step is: @progress <done> <total>."""
+        self('progress', done, total)
 
 
 def missing_packages():
@@ -160,6 +171,9 @@ def main():
                         help='leave what the packs share (shared/) as it is: for a fighter whose pictures, 2P colours '
                              'and name call have not changed (it is made all the same for a fighter that was not in '
                              'it: new, or its pack an older importer\'s)')
+    parser.add_argument('--only-shared', action='store_true',
+                        help='only make what the packs share again (shared/), as an add or update stopped in its last '
+                             'step left it; the fighters named (none: any) are said added after it')
     parser.add_argument('--remove', action='store_true',
                         help='remove the fighters\' packs instead (with --all: every added fighter); the packs left '
                              'keep their places and what they share is made again for them')
@@ -169,8 +183,10 @@ def main():
     args = parser.parse_args()
     progress = Progress(args.progress)
     fighters = everyone(args) if args.all else list(dict.fromkeys(f.lower() for f in args.fighter))
-    if not fighters:
+    if not fighters and not args.only_shared:
         parser.error('name the fighters to %s, or --all' % ('remove' if args.remove else 'add'))
+    if args.only_shared and args.remove:
+        parser.error('--only-shared makes what the packs share; it removes nothing')
     for fighter in fighters:
         try:
             definition(fighter)
@@ -180,7 +196,7 @@ def main():
     if not args.remove:
         needs_packages(progress)
     try:
-        (remove if args.remove else add)(args, fighters, progress)
+        (remove if args.remove else only_shared if args.only_shared else add)(args, fighters, progress)
     except Exception as error:              # (a bug: the launcher shows what it was; the traceback follows)
         progress('error', 'the importer failed: %s: %s' % (type(error).__name__, error))
         raise
@@ -352,10 +368,13 @@ def add(args, fighters, progress):
         progress('step', 'shared')
         tekken7, tekken8 = shared_games(folder, tekken7, tekken8, progress, tekken3=tekken3)
         try:
-            importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8,
+            importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8, progress=progress.of_step,
                                  **({'tekken3': tekken3} if tekken3 else {}))
         except InputError as error:
             progress.fail(str(error))
+    else:
+        # (shared/ left as it is, as asked: what it takes from these packs did not change, so it holds them still)
+        pack.restamp(folder, {importer.definition(f).CODE for f in fighters})
     print('Start the game. The packs (in %s) hold Namco\'s assets: keep them for yourself.' % os.path.dirname(target))
 
 
@@ -571,8 +590,39 @@ def tekken8_ready(fighters, movesets, progress):
     return unsaved
 
 
+def only_shared(args, fighters, progress):
+    """--only-shared: what the packs there share made again (shared/), as an add or update would make it at its end;
+    the fighters named whose packs the game loads are said added after it."""
+    from ttt2char import InputError, importer, pack
+    from ttt2char.characters import definition
+    from ttt2char.tekken7 import autodump
+    try:
+        out = pack.output_folder(args.out and os.path.expanduser(args.out))
+    except InputError as error:
+        progress.fail(str(error))
+    game = os.path.expanduser(args.game)
+    files_folder = os.path.expanduser(args.files) if args.files else autodump.FILES
+    pack.recover(out)
+    tekken3 = tekken3_arg(args)
+    tekken7, tekken8 = shared_games(out, args.tekken7 and os.path.expanduser(args.tekken7),
+                                    args.tekken8 and os.path.expanduser(args.tekken8), progress, tekken3=tekken3)
+    progress('step', 'shared')
+    try:
+        importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8, progress=progress.of_step,
+                             **({'tekken3': tekken3} if tekken3 else {}))
+    except InputError as error:
+        progress.fail(str(error))
+    shown = {p['code'] for _, p in pack.loaded(pack.installed(out))}
+    for fighter in fighters:
+        if definition(fighter).CODE in shown:
+            progress('added', fighter)
+        else:
+            print('Skipped %s: it is not added.' % definition(fighter).NAME)
+            progress('skipped', fighter, 'it is not added')
+
+
 def remove(args, fighters, progress):
-    from ttt2char import InputError, pack              # (no numpy until what the packs left share is made again)
+    from ttt2char import InputError, pack, signals     # (no numpy until what the packs left share is made again)
     from ttt2char.characters import CHARACTERS, definition
     from ttt2char.tekken7 import autodump
     try:
@@ -622,28 +672,31 @@ def remove(args, fighters, progress):
         progress('step', 'shared')
         try:
             importer.make_shared(tekken7, game, out, files=files_folder, tekken8=tekken8, leaving=gone,
-                                 **({'tekken3': tekken3} if tekken3 else {}))
+                                 progress=progress.of_step, **({'tekken3': tekken3} if tekken3 else {}))
         except (InputError, OSError) as error:
             progress.fail('%s; nothing was removed' % error)
     changed = False
     try:
-        for fighter in going:
-            for path in packs[definition(fighter).CODE]:
-                changed = True
-                try:
-                    pack.remove(path)
-                except OSError as error:
-                    progress.fail('cannot remove %s: %s' % (path, error))
-                print('Removed %s (%s).' % (definition(fighter).NAME, path))
-            progress('removed', fighter)
-        if args.no_shared or left:
-            return
-        progress('step', 'shared')
-        try:
-            pack.remove_shared(out)
-        except OSError as error:
-            progress.fail('cannot remove %s: %s' % (os.path.join(out, pack.SHARED), error))
-        print('No added fighter is left: removed %s.' % os.path.join(out, pack.SHARED))
+        # (from here on a Cancel waits for every pack named to go: shared/ is made without them now, and the game would
+        # show one left behind without its pictures, its place in the select screen another's)
+        with signals.deferred():
+            for fighter in going:
+                for path in packs[definition(fighter).CODE]:
+                    changed = True
+                    try:
+                        pack.remove(path)
+                    except OSError as error:
+                        progress.fail('cannot remove %s: %s' % (path, error))
+                    print('Removed %s (%s).' % (definition(fighter).NAME, path))
+                progress('removed', fighter)
+            if args.no_shared or left:
+                return
+            progress('step', 'shared')
+            try:
+                pack.remove_shared(out)
+            except OSError as error:
+                progress.fail('cannot remove %s: %s' % (os.path.join(out, pack.SHARED), error))
+            print('No added fighter is left: removed %s.' % os.path.join(out, pack.SHARED))
     except BaseException:
         # stopped (a failure, the launcher's Cancel) with no fighter left, before shared/ went: it would show the
         # removed fighters

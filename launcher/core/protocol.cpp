@@ -43,8 +43,12 @@ std::string of_text(const std::string& done, const std::string& total) {
     return i18n::tr("progress.of", "{done} of {total}", {{"done", done}, {"total", total}});
 }
 
-// The share of the bar the fighters take; what they share comes last.
-constexpr double kFighters = 0.95;
+// What the fighters share, made again after them, takes about as long as this many fighters' packs (the pictures of
+// 24 packs: ~35 s; one fighter's pack: ~50 s, Tekken 7's with outfits longer): n fighters take n / (n + this) of the
+// bar, what they share the rest.
+constexpr double kSharedAsFighters = 0.6;
+// A remove's share of the bar for what the packs left share (made first: nearly all of its time); the packs go after.
+constexpr double kRemoveShared = 0.95;
 
 // The word at the start of `s`, and `s` after it and the spaces that follow.
 std::string_view word(std::string_view& s) {
@@ -141,8 +145,9 @@ std::string Progress::name(const std::string& fighter) const {
 bool Progress::feed(const Line& line) {
     switch (line.kind) {
     case Line::Kind::kStep:
+        step_part_ = -1;
         if (kind_ == Kind::kBuild) build_step(line);
-        else if (kind_ == Kind::kImport) import_step(line);
+        else if (kind_ == Kind::kImport || kind_ == Kind::kRemove) import_step(line);
         else {
             step_ = line.word == "shaders" && (line.text.empty() || !i18n::english())
                         ? i18n::tr("model.preparing_shaders", "Preparing shaders")
@@ -154,7 +159,12 @@ bool Progress::feed(const Line& line) {
         return true;
     case Line::Kind::kProgress:
         if (line.total == 0) return false;
-        if (kind_ == Kind::kBuild) {
+        step_part_ = static_cast<double>(std::min(line.done, line.total)) / static_cast<double>(line.total);
+        if ((kind_ == Kind::kImport || kind_ == Kind::kRemove) && step_weight_ > 0) {
+            // (within the step's share: what the packs share, a fighter's)
+            fraction_ = step_start_ + step_weight_ * step_part_;
+            detail_ = of_text(thousands(line.done), thousands(line.total));
+        } else if (kind_ == Kind::kBuild) {
             const double part = static_cast<double>(std::min(line.done, line.total)) / static_cast<double>(line.total);
             if (step_weight_ > 0) fraction_ = step_start_ + step_weight_ * part;
             if (step_id_ == "copy") {
@@ -179,11 +189,12 @@ bool Progress::feed(const Line& line) {
         }
         return true;
     case Line::Kind::kAdded:
-        if (kind_ == Kind::kImport && step_weight_ > 0) {
+        if (kind_ == Kind::kImport && step_weight_ > 0 && step_id_ == "fighter") {
             fraction_ = step_start_ + step_weight_;
             return true;
         }
         return false;
+    case Line::Kind::kRemoved: removed_ = true; return false;
     case Line::Kind::kDone:
         fraction_ = 1;
         detail_.clear();
@@ -221,19 +232,31 @@ void Progress::import_step(const Line& line) {
         step_ = line.text.empty() ? i18n::tr("step.dump", "Saving the characters' moves from Tekken 7") : line.text;
         fraction_ = -1;
     } else if (line.word == "fighter") {
+        fighters_ = true;
         std::string_view rest = line.text;
         const std::string fighter(word(rest));
         uint64_t i = 0, n = 0;
         step_ = i18n::tr("model.adding", "Adding {what}", {{"what", name(fighter)}});
         if (number(word(rest), i) && number(word(rest), n) && n > 0 && i >= 1 && i <= n) {
-            step_start_ = kFighters * static_cast<double>(i - 1) / static_cast<double>(n);
-            step_weight_ = kFighters / static_cast<double>(n);
+            fighters_share_ = static_cast<double>(n) / (static_cast<double>(n) + kSharedAsFighters);
+            step_start_ = fighters_share_ * static_cast<double>(i - 1) / static_cast<double>(n);
+            step_weight_ = fighters_share_ / static_cast<double>(n);
             fraction_ = step_start_;
             if (n > 1) detail_ = of_text(std::to_string(i), std::to_string(n));
         }
     } else if (line.word == "shared") {
         step_ = line.text.empty() ? i18n::tr("step.shared", "Updating what the added characters share") : line.text;
-        fraction_ = kFighters;
+        if (kind_ == Kind::kRemove) {
+            // Made first, without the ones going (the packs go after it); or, once they are gone and none is left,
+            // deleted at once.
+            step_start_ = removed_ ? std::max(fraction_, kRemoveShared) : 0;
+            step_weight_ = removed_ ? 0 : kRemoveShared;
+        } else {
+            // After the fighters (the rest of the bar); alone (import_character.py --only-shared), the whole bar.
+            step_start_ = fighters_ ? fighters_share_ : 0;
+            step_weight_ = 1 - step_start_;
+        }
+        fraction_ = step_start_;
     } else {
         step_ = line.text.empty() ? line.word : line.text;
     }

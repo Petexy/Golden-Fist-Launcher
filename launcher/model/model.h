@@ -35,7 +35,10 @@ struct Commands {
     // Whether a newer release is out, asked by the launcher's files (Windows' release .exe). None: the AppImage
     // asks GitHub itself (SelfUpdate), the rest never update themselves.
     virtual std::optional<Command> release(const Facts&) { return std::nullopt; }
-    virtual Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits) = 0;
+    // only_shared: only what all added characters share made again (import_character.py --only-shared), which
+    // finishes characters whose add or update was stopped in its last step (Fighter::only_unshared).
+    virtual Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
+                           bool only_shared = false) = 0;
     virtual Command remove(const Facts& facts, const std::vector<std::string>& names) = 0;
     virtual Command packages(const Facts& facts) = 0;
     virtual Command install(const Facts& facts, const fs::path& game, const fs::path& folder) = 0;
@@ -61,7 +64,8 @@ struct LinuxCommands : Commands {
     std::optional<Command> status(const Facts& facts) override;
     std::optional<Command> owned(const Facts& facts) override;
     std::optional<Command> main_news(const Facts& facts) override;
-    Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits) override;
+    Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
+                   bool only_shared = false) override;
     Command remove(const Facts& facts, const std::vector<std::string>& names) override;
     Command packages(const Facts& facts) override;
     Command install(const Facts& facts, const fs::path& game, const fs::path& folder) override;
@@ -92,7 +96,8 @@ struct WindowsCommands : Commands {
     std::optional<Command> status(const Facts& facts) override;
     std::optional<Command> owned(const Facts& facts) override;
     std::optional<Command> main_news(const Facts& facts) override;
-    Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits) override;
+    Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
+                   bool only_shared = false) override;
     Command remove(const Facts& facts, const std::vector<std::string>& names) override;
     Command packages(const Facts&) override { return {}; }                                  // (Linux only)
     Command install(const Facts&, const fs::path&, const fs::path&) override { return {}; } // (Linux only)

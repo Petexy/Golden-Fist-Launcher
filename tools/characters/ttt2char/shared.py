@@ -188,14 +188,24 @@ def own_sources(fighters, source_of):
     return sources, kept
 
 
-def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
+def build(source_of, archives, rpx, folder, definitions, log=None, leaving=(), progress=None):
     """Writes <folder>/shared/ for the installed packs (but those of codes `leaving`); definitions: {code:
     definition}; source_of(d): fighter d's source (source.Sources: a Tekken 7 and a Tekken 8 fighter are read from
     their own games) for a pack without its copy (source/). A fighter whose game cannot be read (InputError) keeps
     what the shared/ there has of it; InputError when that has none. The select grid gets its new top row only while
     a fighter's place is past the title's grid's room (pack.needs_new_row; grid.ini `grid = rows` tells the port).
+    shared/ says what it was made for (pack.MADE_FOR: each fighter's place and its pack's stamp, pack.shared_stamp),
+    which launcher.py status compares with the packs (pack.unshared). progress(done, total): called as it goes.
     -> the fighters it has."""
     fighters = fighters_of(folder, definitions, leaving)
+    made_for = pack.made_for(fighters)              # (the packs as they are when it is made from them)
+    steps = [0, 0]                                  # (shared_files' total, then its own two: the rest, writing)
+
+    def went(done, total=None):
+        if total is not None:
+            steps[0] = total
+        if progress:
+            progress(done, steps[0] + 2)
     target = os.path.join(folder, pack.SHARED)
     part, old = target + '.part', target + '.old'
     if not os.path.lexists(target) and os.path.isdir(old):
@@ -212,7 +222,7 @@ def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
         closed = {d.CODE for _, d, path in fighters if d is not None and (
             path is None or not os.path.isfile(os.path.join(path, wardrobe.SHOP_FILE)))}
         files.update(art.shared_files(own, archives, rpx, [(slot, d) for slot, d, _ in fighters], log=log,
-                                      new_row=new_row, closed=closed))
+                                      new_row=new_row, closed=closed, progress=went))
         try:
             art.keep(files, earlier, kept, archives)
         except art.Lost as lost:
@@ -228,6 +238,8 @@ def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
         files.update(palettes(archives, fighters))
         files.update(name_calls(own, archives, fighters, log=log, earlier=earlier, kept={d.CODE for _, d in kept}))
         files.update(subtitle_file(archives, fighters, log=log))
+        files[pack.MADE_FOR] = made_for
+        went(steps[0] + 1)
     # (A link put there goes, not what it leads to: shared/ is made anew each time, here.)
     for path in (part, old):
         pack.delete_path(path)
@@ -252,6 +264,8 @@ def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
             pack.delete_path(old)
         except OSError:
             pass                            # (deleted at the next build)
+    if fighters:
+        went(steps[0] + 2)
     return fighters
 
 

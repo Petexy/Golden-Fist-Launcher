@@ -79,6 +79,9 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         fighter.looks = f.is_object() && f["look_update"].type() == json::Value::Type::kBool;
         fighter.look = fighter.added() ? f["look"].string() : std::string();
         fighter.look_update = fighter.added() && f["look_update"].boolean();
+        // (An importer before "unshared": its "update" is the pack's.)
+        fighter.unshared = fighter.added() && f["unshared"].boolean();
+        fighter.update_pack = fighter.added() && f["update_pack"].boolean(fighter.update);
         s.fighters.push_back(std::move(fighter));
     }
     return s;

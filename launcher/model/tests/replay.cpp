@@ -115,12 +115,15 @@ void fixture_answer(const json::Value& c, Run& run) {
         for (const std::string& n : sorted) key += (key.empty() ? "" : ",") + n;
         const json::Value& scripts = c["import_script"];
         const json::Value& plan = !scripts[key].is_null() ? scripts[key] : scripts["*"];
-        for (size_t i = 0; i < names.size(); ++i) {
+        // (As import_character.py says it: an add's fighters, then what they share; a remove's shared step first,
+        // with how far it is, then the packs going.)
+        for (size_t i = 0; !remove && i < names.size(); ++i) {
             run.lines.push_back(
                 {"@step fighter " + names[i] + " " + std::to_string(i + 1) + " " + std::to_string(names.size()),
                  false});
         }
         run.lines.push_back({"@step shared", false});
+        if (remove) run.lines.insert(run.lines.end(), {{"@progress 1 2", false}, {"@progress 2 2", false}});
         for (const json::Value& l : plan["lines"].items()) run.lines.push_back({l.string(), false});
         run.code = static_cast<int>(plan["exit"].number(0));
         if (run.code == 0) {

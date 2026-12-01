@@ -17,6 +17,7 @@
 #include "host/game_settings.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <set>
@@ -299,6 +300,39 @@ void task_runner() {
     CHECK(ended.last.cancelled);
     CHECK_EQ(ended.last.title, std::string("Adding cancelled"));
     CHECK_EQ(ended.last.detail, std::string("The characters added before stay."));
+
+    // What all added characters share, made again after them: the step, how far it is and the bar moving; never a
+    // finished part standing still.
+    now = 350;
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step fighter kazumi 1 1", false}, {"@added kazumi", false}, {"@step shared", false},
+                   {"@progress 12 24", false}};
+        r.held = true;
+    });
+    CHECK(t.start(import("Adding Kazumi Mishima"), now));
+    starter.pump();
+    // (One fighter: 1 / 1.6 of the bar, what they share the rest: about 0.6 of a fighter's time.)
+    CHECK_EQ(t.view().detail, std::string("Updating what the added characters share · 12 of 24 · 81%"));
+    CHECK(std::fabs(t.view().fraction - (0.625 + 0.375 / 2)) < 1e-9);
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    CHECK(!t.running());
+    // (A remove's: first, most of the bar.)
+    now = 370;
+    starter.set_script([](Run& r) {
+        r.lines = {{"@step shared", false}, {"@progress 6 24", false}};
+        r.held = true;
+    });
+    TaskSpec remove = import("Removing Kazumi Mishima");
+    remove.kind = TaskKind::kRemove;
+    CHECK(t.start(remove, now));
+    starter.pump();
+    CHECK_EQ(t.view().detail, std::string("Updating what the added characters share · 6 of 24 · 23%"));
+    t.cancel();
+    starter.pump();
+    t.tick(now);
+    CHECK(!t.running());
 
     // A program that cannot start: said in the panel.
     starter.fail = "No such file or directory";
@@ -2228,6 +2262,102 @@ void tekken3_copies(const fs::path& golden, const fs::path& scratch) {
     CHECK(!has_arg(commands.remove(w, {"gon"}), "--tekken3"));
 }
 
+// A character whose add or update was stopped before what all added characters share was made again: their pack is
+// made, the select screen is not. "Update ready", saying so; Update only makes what they share (no game is read).
+void finish_shared(const fs::path& golden, const fs::path& scratch) {
+    current = "an add stopped before what they share";
+    const auto with_gon = [&](const std::string& gon) {
+        std::string text = read(golden / "installed" / "case.json");
+        const size_t at = text.find("\"fighters\": [");
+        CHECK(at != std::string::npos);
+        if (at != std::string::npos) text.insert(at + 14, gon + ",");
+        const auto parsed = json::parse(text);
+        CHECK(parsed.has_value());
+        return parsed.value_or(json::Value());
+    };
+    // (No Tekken 3 disc image chosen: his game cannot be read now; finishing does not need it.)
+    const std::string gon = R"({"name": "gon", "display": "Gon", "code": "gon", "game": "tekken3", "dlc": null,
+                                "installed": true, "outdated": false, "newer": false, "update": true,
+                                "update_pack": false, "unshared": true,
+                                "moveset_saved": true, "outfits": 0, "outfits_added": false, "needs_game": false,
+                                "look": "tekken3", "look_update": false})";
+    replay(with_gon(gon), Caps::linux_caps(), scratch / "finish", {0, [](Harness& h) {
+        h.settle();
+        const Facts& f = h.model.facts();
+        const Fighter* g = fighter(f, "gon");
+        CHECK(g && g->added() && g->update && g->unshared && !g->update_pack && g->only_unshared());
+        if (!g) return;
+        CHECK(!game_usable(f, kTekken3) && finishes_shared(f, *g) && addable(f, *g));
+        const CharactersView v = characters_view(f);
+        bool said = false, update = false, noted = false;
+        for (const GameGroup& x : v.games) {
+            for (const FighterRow& r : x.rows) {
+                if (r.name != "gon") continue;
+                said = r.pill && r.pill->text == "Update ready" &&
+                       r.pill->explain.starts_with("Adding or updating them was stopped before the select screen");
+                for (const Action& a : r.buttons) update = update || (a.id == "fighter:gon" && a.enabled);
+            }
+            for (const Line& l : x.notes) {
+                if (!l.text.starts_with("Adding or updating Gon was stopped")) continue;
+                for (const Action& a : l.actions) noted = noted || a.enabled;
+            }
+        }
+        CHECK(said && update && noted);
+        const UpdatePlan p = update_plan(f);
+        CHECK(std::find(p.fighters.begin(), p.fighters.end(), "gon") != p.fighters.end() && p.later.empty());
+        const size_t before = h.starter.started.size();
+        h.model.activate("fighter:gon", h.now);
+        CHECK(h.model.task().running() && h.model.task().spec().update && h.model.task().spec().hidden.empty());
+        CHECK(h.starter.started.size() == before + 1);
+        if (h.starter.started.size() == before + 1) {
+            const Command& c = h.starter.started[before];
+            CHECK(is_import(c) && has_arg(c, "gon") && has_arg(c, "--only-shared") && !has_arg(c, "--outfits"));
+        }
+        h.settle();
+    }});
+    // Their pack to update too: a whole update, which needs their game (not usable here).
+    std::string both = gon;
+    both.replace(both.find("\"update_pack\": false"), 20, "\"update_pack\": true");
+    replay(with_gon(both), Caps::linux_caps(), scratch / "both", {0, [](Harness& h) {
+        h.settle();
+        const Facts& f = h.model.facts();
+        const Fighter* g = fighter(f, "gon");
+        CHECK(g && g->unshared && g->update_pack && !g->only_unshared() && !finishes_shared(f, *g));
+        const CharactersView v = characters_view(f);
+        for (const GameGroup& x : v.games)
+            for (const FighterRow& r : x.rows)
+                if (r.name == "gon")
+                    for (const Action& a : r.buttons)
+                        if (a.id == "fighter:gon") CHECK(!a.enabled);
+    }});
+    // (An older importer's status, without "update_pack": "update" is the pack's.)
+    std::string older = gon;
+    older.replace(older.find("\"update_pack\": false, \"unshared\": true,"), 39, "");
+    replay(with_gon(older), Caps::linux_caps(), scratch / "older", {0, [](Harness& h) {
+        h.settle();
+        const Fighter* g = fighter(h.model.facts(), "gon");
+        CHECK(g && g->update && g->update_pack && !g->unshared && !g->only_unshared());
+    }});
+    // Windows: the worker's own action (no moves are saved for it), with the copies an import gets, no outfits.
+    Facts w;
+    w.python = "python.exe";
+    w.windows.root = "C:/ttt2";
+    w.tekken3_copy = "D:/ps1/t3.cue";
+    WindowsCommands commands;
+    const Command c = commands.import(w, {"gon"}, "gon", true);
+    const auto worker = std::find(c.argv.begin(), c.argv.end(), "--worker");
+    CHECK(worker != c.argv.end() && worker + 1 != c.argv.end() && *(worker + 1) == "shared");
+    CHECK(has_arg(c, "--tekken3") && has_arg(c, "gon"));
+    const auto outfits = std::find(c.argv.begin(), c.argv.end(), "--outfits");
+    CHECK(outfits != c.argv.end() && outfits + 1 != c.argv.end() && *(outfits + 1) == "none");
+    LinuxCommands linux_commands;
+    Facts l;
+    l.python = "/usr/bin/python3";
+    l.importer = "/opt/importer";
+    const Command lc = linux_commands.import(l, {"gon"}, "gon", true);
+    CHECK(has_arg(lc, "--only-shared") && !has_arg(lc, "--outfits") && has_arg(lc, "--progress"));
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
@@ -2246,6 +2376,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     add_all_everything(golden, scratch / "add-all-everything");
     windows_release(golden, scratch / "windows-release");
     tekken3_copies(golden, scratch / "tekken3-copies");
+    finish_shared(golden, scratch / "finish-shared");
     std::printf("units: %d checks, %d ids activated, %d failed\n", checks - made, activated, failures - before);
 }
 

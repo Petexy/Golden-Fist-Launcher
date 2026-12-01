@@ -137,12 +137,15 @@ class Settings:
             raise ValueError(tr('backend.choose_paths', 'Choose the Wii U source and destination in Paths first.'))
         return [str(exe), '--install', source, self.values['install']]
 
-    def import_command(self, names, remove=False, outfits='none'):
-        """outfits: whose outfits an import makes, as import_character.py --outfits takes it."""
+    def import_command(self, names, remove=False, outfits='none', only_shared=False):
+        """outfits: whose outfits an import makes, as import_character.py --outfits takes it. only_shared: only what
+        the added characters share made again (--only-shared), which finishes an add or update stopped in its last
+        step."""
         if not names: raise ValueError(tr('backend.select_fighters', 'Select one or more fighters.'))
         return [sys.executable, '-u', str(self.root / 'tools/characters/import_character.py'), *names,
                 '--game', str(self.title()), '--out', self.values['packs'], '--progress',
-                *(['--remove'] if remove else ['--outfits', outfits, *self.copy_args()])]
+                *(['--remove'] if remove else ['--only-shared', *self.copy_args()] if only_shared
+                  else ['--outfits', outfits, *self.copy_args()])]
 
     def copy_args(self):
         """The copies the player chose for a Tekken 3 fighter (main.py --tekken3 / --3ds, from the launcher's
@@ -286,10 +289,11 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
     elif action == 'shaders':
         # (Settings' "Prepare shaders before playing": the game program makes the shaders it has used on this PC.)
         run_command([settings.game_command()[0], '--precompile'], settings)
-    elif action in ('import', 'remove'):
+    elif action in ('import', 'shared', 'remove'):
         from setup_game import ensure_importer
         ensure_importer(settings, run_command)
-        command = settings.import_command(names, action == 'remove', outfits)
+        # ('shared': their packs are made, only what all share is made again: no game is read, no moves are saved.)
+        command = settings.import_command(names, action == 'remove', outfits, only_shared=action == 'shared')
         if action == 'import':
             from ttt2char.characters import definition, game_of
             selected = [definition(name) for name in names]

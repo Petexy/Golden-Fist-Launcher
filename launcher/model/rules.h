@@ -52,6 +52,10 @@ MovesBlock moves_block(const Facts& facts);
 std::optional<bool> owns(const Facts& facts, const Fighter& fighter);
 // What every import needs (the importer, Python's packages, the game).
 bool can_import(const Facts& facts, std::string* why = nullptr);
+// Whether updating character f only makes what all added characters share again (their add or update was stopped in
+// its last step; their outfits as their box says): no game is read for it. Of several, whether all are.
+bool finishes_shared(const Facts& facts, const Fighter& f);
+bool finishes_shared(const Facts& facts, const std::vector<std::string>& names);
 // The other game, when it is gone and characters of it that need it are in
 // the game; empty when nothing stops `game`'s.
 std::string shared_blocker(const Facts& facts, const std::string& game);

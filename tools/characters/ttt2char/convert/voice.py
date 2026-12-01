@@ -427,10 +427,14 @@ def name_call(clips, data, donor, code):
     clip = clips.kinds.get(('name', None))
     if not clip:
         return None
+    made = {}                       # (its tones of the same format and container have the same audio: made once)
 
     def audio(bank, offset, k):
         rate, channels, _ = bank.format(k)
-        return _audio(bank.audio[k], clip[0], channels, rate)
+        key = (rate, channels, bank.audio[k][:4] == b'IDSP')
+        if key not in made:
+            made[key] = _audio(bank.audio[k], clip[0], channels, rate)
+        return made[key]
     return _with_name_call(data, donor, code, audio)
 
 

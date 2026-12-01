@@ -75,9 +75,21 @@ struct Fighter {
     bool looks = false;
     std::string look;
     bool look_update = false;
+    // What all added characters share was not made for their pack as it is
+    // now: adding or updating them was stopped before it was made again (the
+    // game shows them without their pictures, or with their earlier pack's).
+    // `update` is true then too; updating them only makes that again
+    // (`update_pack` false) unless their pack is to be made again too.
+    // (Only with `added()`.)
+    bool unshared = false;
+    // Their pack itself is to be made again (an older version's, their
+    // subtitles, a stand-in, their look): `update` without `unshared`.
+    bool update_pack = false;
 
     // In the game: a pack it loads.
     bool added() const { return installed && !outdated && !newer; }
+    // To update only for what all added characters share: making that again finishes it.
+    bool only_unshared() const { return unshared && !update_pack; }
     bool of(std::string_view g) const { return game == g; }
 };
 

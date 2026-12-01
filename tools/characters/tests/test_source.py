@@ -556,8 +556,8 @@ class ImportTekken8(unittest.TestCase):
                                   side_effect=lambda fighters, *rest, **kw: fighters), \
                 mock.patch.object(import_character, 'tekken8_ready'), \
                 mock.patch.object(importer, 'run', side_effect=run), \
-                mock.patch.object(importer, 'make_shared', side_effect=lambda t7, game, out, files=None, tekken8=None:
-                                  shared.append((t7, tekken8))), \
+                mock.patch.object(importer, 'make_shared', side_effect=lambda t7, game, out, files=None, tekken8=None,
+                                  progress=None: shared.append((t7, tekken8))), \
                 contextlib.redirect_stdout(io.StringIO()):
             import_character.add(args, list(fighters), import_character.Progress(False))
         return runs, shared
@@ -617,7 +617,8 @@ class Launcher(unittest.TestCase):
                                              'outdated': False, 'newer': False, 'update': False,
                                              'without_subtitles': False, 'partial_subtitles': False,
                                              'moveset_saved': False, 'outfits': 0, 'outfits_added': False,
-                                             'needs_game': False, 'stand_in': False, 'game': 'tekken8'})
+                                             'needs_game': False, 'stand_in': False, 'game': 'tekken8',
+                                         'update_pack': False, 'unshared': False})
         self.assertNotIn('game', fighters['kazumi'])
         self.assertEqual(s['tekken8'], {'found': False, 'path': None,
                                         'error': 'Tekken 8 is not installed in any Steam library',

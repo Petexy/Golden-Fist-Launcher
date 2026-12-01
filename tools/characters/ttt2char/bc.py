@@ -1,4 +1,5 @@
-"""Block-compressed textures (Microsoft's "Texture Block Compression in Direct3D 11" formats) in numpy.
+"""Block-compressed textures (Microsoft's "Texture Block Compression in Direct3D 11" formats) in numpy (BC3 and BC7
+decoded by Pillow's block decoder).
 
 Decoding returns an (H, W, 4) uint8 RGBA array; blocks are 4x4 texels stored row-major over the image (the image is
 padded up to a multiple of 4 and cropped afterwards).
@@ -85,6 +86,18 @@ def decode_bc2(data, w, h):
 
 
 def decode_bc3(data, w, h):
+    """BC3 through Pillow's block decoder (its 'bcn' decoder, format 3: the same palettes, integer for integer, as
+    _decode_bc3), else _decode_bc3."""
+    bw, bh = (w + 3) // 4, (h + 3) // 4
+    try:
+        from PIL import Image
+        im = Image.frombytes('RGBA', (bw * 4, bh * 4), bytes(data[:bw * bh * 16]), 'bcn', 3)
+    except (ImportError, OSError, ValueError):
+        return _decode_bc3(data, w, h)
+    return np.asarray(im)[:h, :w].copy()
+
+
+def _decode_bc3(data, w, h):
     blk, bw, bh = _blocks(data, w, h, 16)
     t = _bc1_texels(blk[:, 8:], True)
     t[..., 3] = _bc4_values(blk[:, :8])
@@ -233,15 +246,25 @@ def _alpha_block(al):
     return out
 
 
-def encode(img, fmt=0):
-    """img: (H, W, 3 or 4) uint8 -> bytes. fmt 0 = BC1 (DXT1), 2 = BC3 (DXT5): the NUT format numbers."""
+def encode(img, fmt=0, distinct=False):
+    """img: (H, W, 3 or 4) uint8 -> bytes. fmt 0 = BC1 (DXT1), 2 = BC3 (DXT5): the NUT format numbers. distinct:
+    each different 4x4 block fitted once, its encoding copied to the blocks like it (the same bytes: a block's fit
+    depends on its own texels only), for pictures with many empty or flat blocks."""
     img = np.asarray(img)
     if img.shape[2] == 3:
         img = np.concatenate([img, np.full(img.shape[:2] + (1,), 255, np.uint8)], 2)
-    blk = _blockify(img).astype(np.float32)
-    colour = _pack_colour(*_fit_colour(blk[:, :, :3]))
-    if fmt == 0:
-        return colour.tobytes()
+    if fmt not in (0, 2):
+        raise ValueError('cannot encode texture format %d' % fmt)
+    blk = np.ascontiguousarray(_blockify(img))
+    if distinct:
+        rows = blk.reshape(len(blk), -1)
+        _, first, inverse = np.unique(rows.view(np.dtype((np.void, rows.shape[1]))).reshape(-1), return_index=True,
+                                      return_inverse=True)
+        blk = blk[first]
+    blk = blk.astype(np.float32)
+    out = _pack_colour(*_fit_colour(blk[:, :, :3]))
     if fmt == 2:
-        return np.concatenate([_alpha_block(blk[:, :, 3]), colour], 1).tobytes()
-    raise ValueError('cannot encode texture format %d' % fmt)
+        out = np.concatenate([_alpha_block(blk[:, :, 3]), out], 1)
+    if distinct:
+        out = out[inverse.reshape(-1)]
+    return out.tobytes()

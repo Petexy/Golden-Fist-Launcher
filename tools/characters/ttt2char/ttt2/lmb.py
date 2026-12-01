@@ -32,6 +32,7 @@ the fighter it shows.
 Written for this project from the files themselves (no third-party code).
 """
 import copy
+import operator
 import struct
 
 T_SYMBOLS, T_COLORS, T_MATRICES, T_POSITIONS, T_BOUNDS = 0xF001, 0xF002, 0xF003, 0xF103, 0xF004
@@ -186,13 +187,20 @@ class Place:
 
     @classmethod
     def decode(cls, payload):
-        return cls(*struct.unpack(cls.FMT, payload))
+        # (every field from the file: what __init__ would make of them, without its defaults; a layout has thousands)
+        place = cls.__new__(cls)
+        place.__dict__.update(zip(cls.FIELDS, _PLACE.unpack(payload)))
+        return place
 
     def encode(self):
-        return _tag(T_PLACE, struct.pack(self.FMT, *(getattr(self, f) for f in self.FIELDS)))
+        return _tag(T_PLACE, _PLACE.pack(*_PLACE_FIELDS(self)))
 
     def copy(self, **kw):
         return Place(*(getattr(self, f) for f in self.FIELDS), **kw)
+
+
+_PLACE = struct.Struct(Place.FMT)
+_PLACE_FIELDS = operator.attrgetter(*Place.FIELDS)
 
 
 class Remove:
@@ -377,18 +385,75 @@ class Lmb:
         return [x for x in self.items if isinstance(x, Sprite)]
 
     def char(self, cid):
-        for x in self.items:
-            if isinstance(x, (Shape, Sprite)) and x.id == cid:
-                return x
-        return None
+        return self._item_index()[1].get(cid)
+
+    # Indexes of what the access functions look up (characters by id, symbols by name, the named placements, the next
+    # placement id), so that they need not scan the whole file at each call: the edits below keep them; anything
+    # else that adds or removes items is seen by the item count (they are made again), and an edit of frames,
+    # children or placements other than the ones below must call edited().
+    def _item_index(self):
+        """(item count, {character id: its shape or sprite (the first item of that id)}, the ids of the other
+        characters (0x0007))."""
+        index = self.__dict__.get('_char_index')
+        if index is None or index[0] != len(self.items):
+            chars, other = {}, set()
+            for x in self.items:
+                if isinstance(x, (Shape, Sprite)):
+                    chars.setdefault(x.id, x)
+                elif isinstance(x, Raw) and x.type == 0x0007:
+                    other.add(struct.unpack_from('>I', x.payload)[0])
+            index = self._char_index = (len(self.items), chars, other)
+        return index
+
+    def _symbol_index(self):
+        """{symbol: its first index} of the symbols table (which only grows: symbol())."""
+        s = self.symbols
+        index = self.__dict__.get('_symbols_index')
+        if index is None or index[0] is not s or index[1] > len(s):
+            index = self._symbols_index = [s, 0, {}]
+        if index[1] < len(s):
+            names = index[2]
+            for k in range(index[1], len(s)):
+                names.setdefault(s[k], k)
+            index[1] = len(s)
+        return index[2]
+
+    def _named_index(self):
+        """{'count': item count, 'sprites': the sprites in order, 'of': {id(sprite): {name symbol: [(sprite, frame,
+        place)] of its places (mode 1)}}, 'hits': {name symbol: find_named's list}} (the lists made as asked)."""
+        index = self.__dict__.get('_named')
+        if index is None or index['count'] != len(self.items):
+            sprites = self.sprites()
+            index = self._named = {'count': len(self.items), 'sprites': sprites,
+                                   'of': {id(sp): _named_places(sp) for sp in sprites}, 'hits': {}}
+        return index
+
+    def _sprite_changed(self, sprite):
+        """After an edit of `sprite`'s frames or children: its named places found again, and the lists of the names
+        whose places changed."""
+        index = self.__dict__.get('_named')
+        if index is None or index['count'] != len(self.items):
+            return
+        old = index['of'].get(id(sprite), {})
+        new = index['of'][id(sprite)] = _named_places(sprite)
+        for k in set(old) | set(new):
+            if old.get(k) != new.get(k):
+                index['hits'].pop(k, None)
+
+    def edited(self):
+        """Says that frames, children or placements changed otherwise than by the edits below: the named places and
+        the next placement id are found again."""
+        self.__dict__.pop('_named', None)
+        self.__dict__.pop('_pid_index', None)
 
     def symbol(self, name, add=True):
         """The index of symbol `name` (added when missing and `add`)."""
-        s = self.symbols
-        if name in s:
-            return s.index(name)
+        found = self._symbol_index().get(name)
+        if found is not None:
+            return found
         if not add:
             raise KeyError(name)
+        s = self.symbols
         s.append(name)
         return len(s) - 1
 
@@ -398,11 +463,8 @@ class Lmb:
         return {s[l.name]: l.frame for l in sprite.labels}
 
     def used_ids(self):
-        ids = {x.id for x in self.items if isinstance(x, (Shape, Sprite))}
-        for x in self.items:
-            if isinstance(x, Raw) and x.type == 0x0007:
-                ids.add(struct.unpack_from('>I', x.payload)[0])
-        return ids
+        _, chars, other = self._item_index()
+        return set(chars) | other
 
     def free_ids(self):
         """Character ids below the root no character has (new shapes and sprites can take them)."""
@@ -410,20 +472,33 @@ class Lmb:
         return [i for i in range(1, self.props[3]) if i not in used]
 
     def next_placement_id(self):
-        m = -1
-        for sp in self.sprites():
-            for _, c in sp.all_children():
-                if isinstance(c, Place) and c.pid != NO_ID:
-                    m = max(m, c.pid)
-        return m + 1
+        index = self.__dict__.get('_pid_index')
+        if index is None or index[0] != len(self.items):
+            m = -1
+            for sp in self.sprites():
+                for _, c in sp.all_children():
+                    if isinstance(c, Place) and c.pid != NO_ID:
+                        m = max(m, c.pid)
+            index = self._pid_index = (len(self.items), m + 1)
+        return index[1]
+
+    def _placed(self, next_pid):
+        """After an edit that gave its new placements the ids up to next_pid - 1 (every other placement it added keeps
+        an id there was): the next placement id."""
+        index = self.__dict__.get('_pid_index')
+        if index is not None and index[0] == len(self.items):
+            self._pid_index = (len(self.items), max(index[1], next_pid))
 
     def find_named(self, name):
         """Every (sprite, frame, place) that puts an object called `name`."""
-        if name not in self.symbols:
+        k = self._symbol_index().get(name)
+        if k is None:
             return []
-        k = self.symbols.index(name)
-        return [(sp, f, c) for sp in self.sprites() for f, c in sp.all_children()
-                if isinstance(c, Place) and c.name == k and c.mode == MODE_PLACE]
+        index = self._named_index()
+        hits = index['hits'].get(k)
+        if hits is None:
+            hits = index['hits'][k] = [hit for sp in index['sprites'] for hit in index['of'][id(sp)].get(k, ())]
+        return list(hits)
 
     # ------------------------------------------------------------------ edits
     def add_record(self, t, rec):
@@ -444,7 +519,27 @@ class Lmb:
             raise ValueError('LMB character id %#x is taken' % obj.id)
         same = [k for k, x in enumerate(self.items) if isinstance(x, cls)]
         pos = next((k for k in same if self.items[k].id > obj.id), same[-1] + 1)
+        before = len(self.items)
         self.items.insert(pos, obj)
+        # (the indexes as they were, with it)
+        chars = self.__dict__.get('_char_index')
+        if chars is not None and chars[0] == before:
+            chars[1].setdefault(obj.id, obj)
+            self._char_index = (len(self.items), chars[1], chars[2])
+        named = self.__dict__.get('_named')
+        if named is not None and named['count'] == before:
+            named['count'] = len(self.items)
+            if isinstance(obj, Sprite):
+                named['sprites'] = self.sprites()
+                mine = named['of'][id(obj)] = _named_places(obj)
+                for k in mine:
+                    named['hits'].pop(k, None)
+        pid = self.__dict__.get('_pid_index')
+        if pid is not None and pid[0] == before:
+            self._pid_index = (len(self.items), pid[1])
+            if isinstance(obj, Sprite):
+                self._placed(max([c.pid + 1 for _, c in obj.all_children() if isinstance(c, Place) and
+                                  c.pid != NO_ID] + [0]))
         self.counts[0 if cls is Shape else 2] += 1
         return obj
 
@@ -511,7 +606,9 @@ class Lmb:
             frames.append(Frame(f.index, ch, f.key))
         sp = Sprite(new_id, src.depths, [Label(l.name, l.frame, l.unk) for l in src.labels],
                     [f for f in frames if not f.key], [f for f in frames if f.key], src.unk1, src.unk2, src.unk6)
-        return self.add_sprite(sp)
+        self.add_sprite(sp)
+        self._placed(self._next_pid)
+        return sp
 
     def clone_depth(self, sprite, src_depth, dst_depth, char=None, name=None, matrix_fn=None, position_fn=None):
         """Copy everything `sprite` does at src_depth (places, changes, removes, in frames and keyframes) to
@@ -539,6 +636,8 @@ class Lmb:
                     new.append(d)
             f.children.extend(new)
             added += len(new)
+        self._placed(self._next_pid)
+        self._sprite_changed(sprite)
         sprite.depths = max(sprite.depths, dst_depth + 1)
         self.fix_depths()
         return added
@@ -577,8 +676,34 @@ class Lmb:
                             next_pid += 1
                         c.pid = pid_map[c.pid]
             (sprite.keyframes if is_key else sprite.frames).append(Frame(index + ref.index - start, ch, is_key))
+        self._placed(next_pid)
+        self._sprite_changed(sprite)
         sprite.labels.append(Label(self.symbol(new_label), index))
         return index
+
+
+def symbols_of(d):
+    """Lmb.read(d).symbols, from the symbol table alone (the tables come first): what a look at a layout's names
+    needs, without reading its characters."""
+    if d[:4] != b'LMB\0':
+        raise ValueError('not an LMB layout')
+    p = 0x40
+    while True:
+        t, n = struct.unpack_from('>II', d, p)
+        if t == T_SYMBOLS:
+            return Symbols(d[p + 8:p + 8 + 4 * n]).items
+        if t == T_END:
+            raise KeyError('LMB has no table %#x' % T_SYMBOLS)
+        p += 8 + 4 * n
+
+
+def _named_places(sprite):
+    """{name symbol: [(sprite, frame, place)]} of a sprite's places (mode 1), in its frames' and children's order."""
+    out = {}
+    for f, c in sprite.all_children():
+        if isinstance(c, Place) and c.mode == MODE_PLACE:
+            out.setdefault(c.name, []).append((sprite, f, c))
+    return out
 
 
 def copy_lmb(lm):
