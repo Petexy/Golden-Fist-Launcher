@@ -428,7 +428,8 @@ class ImportTekken8(unittest.TestCase):
         with tempfile.TemporaryDirectory() as out_dir:
             args.out = out_dir
 
-            def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True):
+            def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True,
+                    progress=None):
                 runs.append((name, movesets, tekken8))
                 return importer.pack.write(out_dir, definition(name), {'.nud': b'nud'}, 0)
             with mock.patch.object(import_character, 'needs_packages'), \

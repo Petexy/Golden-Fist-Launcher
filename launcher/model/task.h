@@ -48,6 +48,7 @@ struct TaskSpec {
     std::string subject; // import, remove: "Kazumi Mishima" / "3 characters"
     std::string hidden;  // import: the game run hidden ("Tekken 7", "Tekken 8", "Tekken 7 and Tekken 8"), or ""
     std::vector<std::string> names; // import, remove: the characters (Windows' result names them)
+    std::vector<std::string> updating; // import: those of them that are updated (their pack made again)
     bool started_record = false;    // install: whether the folder's started record is there at the end (Resume)
 };
 
@@ -76,6 +77,25 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
                        const std::function<std::string(const std::string&)>& display);
 // "It was stopped: Killed (code 137, see Details)" / "It stopped with code 2 (see Details)".
 std::string stopped_why(const Caps& caps, int code);
+
+class TaskRunner;
+
+// A character's part of the import or remove that runs, as Fighters' blue panel says it: whose turn it is, what is
+// done to them now, the bar and the line under it. Never "done" for a remove before its "@removed <name>", never a
+// bar that stands still for long: their own step moves with its parts, what all added characters share (an add's last
+// step, a remove's first) with its own @progress, and while the others' steps run after theirs, the whole task's.
+struct FighterTaskView {
+    bool in = false; // they are in the task that runs
+    int index = 0, count = 0;
+    int state = 0; // 0: waiting for their turn; 1: their part runs; 2: their part is done, the rest of the task runs
+    bool removing = false;
+    bool finished = false;  // the bar in the colour of done (a remove's last moments: their pack is gone)
+    double fraction = 0;    // the bar (below 0: moving, how far not known)
+    std::string verb;       // "Adding", "Updating", "Removing"
+    std::string sentence;   // "Their pack is being made now."
+    std::string line;       // under the bar: "Now · 1 of 2 · Voice"
+};
+FighterTaskView fighter_task(const TaskRunner& runner, const std::string& name);
 
 class TaskRunner {
 public:

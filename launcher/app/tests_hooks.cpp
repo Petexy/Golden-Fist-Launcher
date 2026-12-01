@@ -154,6 +154,10 @@ void App::test_watch_task() {
             test_quit_ = 2;
             shot(test_label_ + "-quit");
             std::fprintf(stderr, "@test quit-while-running %s\n", view_.dialog ? "asks" : "does not ask");
+            // (The question's percent and the task strip's: the same number, the running task's own.)
+            if (view_.dialog)
+                std::fprintf(stderr, "@quit-percent dialog=%d strip=%d\n", launcher::percent(task_fraction()),
+                             launcher::percent(view_.task.fraction));
             if (view_.dialog) handle(model_->activate("keep-running", now()));
         }
         if (test_quit_ == 1) return;
@@ -679,6 +683,9 @@ void App::test_tick(double t) {
     } else if (n == "wait") {
         test_until_ = t + std::atof(arg.c_str());
         test_wait_ = TestWait::kTime;
+    } else if (n == "focused") {
+        // What has the focus now ("@test focused ok focus tile:kazumi").
+        test_said(true, "focus " + (ui_->focused().empty() ? std::string("none") : ui_->focused()));
     } else if (n == "ids") {
         // What can take the focus now, in order (a sweep presses each one): "@ids a b c"; with the browser open,
         // what it chooses first ("@picker tekken3").

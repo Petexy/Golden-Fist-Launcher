@@ -610,6 +610,18 @@ void App::frame(double t) {
         cue(ttt2::app::Cue::TaskDone);
     }
     if (ended) ++portraits_generation_;
+    // An add, update or remove that ended: the focus leaves their panel's main button and its Remove, which the
+    // button under it may be now (Add becomes Remove): one more Enter would remove them. Their tile has it instead.
+    if (ended && (runner.spec().kind == m::TaskKind::kImport || runner.spec().kind == m::TaskKind::kRemove)) {
+        const std::string f = ui_->focused();
+        std::string& kept = saved_focus_[static_cast<int>(Screen::kFighters)]; // (Fighters left while it ran)
+        for (const std::string& name : runner.spec().names) {
+            if (kept == "fighter:" + name || kept == "remove:" + name) kept = "tile:" + name;
+            if (f != "fighter:" + name && f != "remove:" + name) continue;
+            if (drilled()) drill_out("tile:" + name, true);
+            else ui_->focus("tile:" + name);
+        }
+    }
 #ifdef _WIN32
     // (What a task changed: the install, the build, the logs. Asked again after each one.)
     if (ended) windows_state_again();
@@ -872,9 +884,10 @@ std::vector<Hint> App::hints() const {
             if (b.id == view_.dialog->cancel && b.id != f) h.push_back({Prompt::Back, b.label});
         return h;
     }
-    if (f == "strip/task") {
-        // (The task strip's button: Cancel, or what the task's end offers.)
-        if (view_.task.button.enabled) accept(view_.task.button.label);
+    if (f == "strip/task" || f == "strip/details") {
+        // (The task strip's buttons: Cancel, or what the task's end offers; Details of a failure.)
+        if (f == "strip/details") accept(tr("task.details", "Details"));
+        else if (view_.task.button.enabled) accept(view_.task.button.label);
         if (picker_) h.push_back({Prompt::Back, tr("hint.back", "Back")});
         else if (screen_ != Screen::kHome) h.push_back({Prompt::Back, tr("hint.home", "Home")});
         h.push_back({Prompt::Tabs, tr("hint.tabs", "Tabs")});
@@ -1028,8 +1041,12 @@ void App::task_strip() {
     // the focus goes back there too.
     const std::string& fo = ui.focused();
     const bool has_button = !toast && task && !tv.button.label.empty();
-    if (fo != "strip/task" && !fo.empty()) strip_from_ = fo;
-    else if (fo == "strip/task" && !has_button && !strip_from_.empty()) ui.focus(strip_from_);
+    // (A task that failed, or a refusal: its whole reason and its log on Home's task screen, which Details opens.)
+    const bool has_details = !toast && task && !tv.running && tv.failed;
+    const bool on_strip = fo == "strip/task" || fo == "strip/details";
+    if (!on_strip && !fo.empty()) strip_from_ = fo;
+    else if (((fo == "strip/task" && !has_button) || (fo == "strip/details" && !has_details)) && !strip_from_.empty())
+        ui.focus(strip_from_);
     if (!toast && !task) return;
     const float h = 62;
     Box band;
@@ -1058,9 +1075,20 @@ void App::task_strip() {
                      Box{.w = Size::fixed(std::max(120.f, size.x * .36f))});
         if (tv.fraction >= 0) {
             text(ui, "strip/pct",
-                 TextSpec{std::to_string(static_cast<int>(std::lround(tv.fraction * 100))) + "%",
+                 TextSpec{std::to_string(launcher::percent(tv.fraction)) + "%",
                           TextStyle{theme::Font::DisplayBlackItalic, 28, 0, false, 1}, c::kText});
         }
+    }
+    if (has_details) {
+        ButtonSpec d;
+        d.label = tr("task.details", "Details");
+        d.size = ButtonSize::Tiny;
+        d.kind = ButtonKind::Ghost;
+        Focus f;
+        f.up = strip_from_;
+        f.left = f.down = "-";
+        f.right = has_button ? "strip/task" : "-";
+        button(ui, "strip/details", d, f);
     }
     if (!toast && !tv.button.label.empty()) {
         ButtonSpec b;
@@ -1070,8 +1098,49 @@ void App::task_strip() {
         b.disabled = !tv.button.enabled;
         Focus f;
         f.up = strip_from_;
-        f.left = f.right = f.down = "-";
+        f.right = f.down = "-";
+        f.left = has_details ? "strip/details" : "-";
         button(ui, "strip/task", b, f);
+    }
+}
+
+// The task strip's Details (a task that failed, or a refusal): Home's task screen for it, as an install's, with its
+// whole reason and its log; its Close goes back to the screen it was opened from.
+void App::open_task_details() {
+    const m::TaskRunner& r = model_->task();
+    if (r.running() || !view_.task.shown) return;
+    task_kind_ = r.spec().kind;
+    task_title_ = r.spec().title;
+    task_back_ = screen_;
+    task_screen_ = true;
+    if (picker_) picker_.reset();
+    if (!view_.task.details.checked && !r.log().empty()) {
+        handle(model_->activate("details", now()));
+        task_details_opened_ = true;
+    }
+    // (Close comes back to what had the focus before the strip's button: the strip goes with the task.)
+    const std::string from = strip_from_;
+    if (screen_ != Screen::kHome) {
+        go(Screen::kHome);
+        std::string& kept = saved_focus_[static_cast<int>(*task_back_)];
+        if (kept.starts_with("strip/") && !from.empty()) kept = from;
+    } else
+        wipe_->start(now(), 1, model_->launcher_settings().reduce_motion);
+    ui_->focus("task/close", true);
+}
+
+// Whether the task screen's Try Again starts what ended again (else it is not shown: a button that only closed).
+bool App::can_try_again() const {
+    if (view_.task.chain.count > 0) return true;
+    switch (task_kind_) {
+    case m::TaskKind::kInstall:
+    case m::TaskKind::kUpdate:
+    case m::TaskKind::kLauncherUpdate:
+    case m::TaskKind::kUninstall: return true;
+    case m::TaskKind::kImport:
+    case m::TaskKind::kRemove: return !model_->task().spec().names.empty();
+    case m::TaskKind::kPackages: return true;
+    default: return false;
     }
 }
 
@@ -1170,7 +1239,7 @@ void App::dialog_band() {
         what.push_back({tr("dialog.task", "Task"),
                         WhatTone::Neutral,
                         {{done >= 0 ? tr("dialog.task_done", "{task}: {percent}% done.",
-                                         {{"task", title}, {"percent", static_cast<int>(done * 100)}})
+                                         {{"task", title}, {"percent", launcher::percent(done)}})
                                     : tr("dialog.task_not_finished", "{task} is not finished.", {{"task", title}})}}});
         what.push_back({tr("dialog.stop", "Stop"), WhatTone::Removed,
                         {{tr("dialog.stop_about", "Stop and Quit stops it, then the launcher closes.")}}});
@@ -1522,6 +1591,7 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
     if (id == "slot:game") return open_picker(false, "game");
     if (id == "slot:folder") return open_picker(true, "folder");
     if (id == "strip/task") return handle(model_->activate("task", t));
+    if (id == "strip/details") return open_task_details();
     if (id == "task/log") {
         // (The details' log takes the focus to be scrolled; Enter or the pad opens its file where there is one:
         // Windows. A click on it does not: it is how its lines are reached.)
@@ -1539,7 +1609,14 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
     }
     if (id == "task/close") {
         task_screen_ = false;
+        if (task_details_opened_ && view_.task.details.checked) handle(model_->activate("details", t));
+        task_details_opened_ = false;
         if (!model_->task().running() && view_.task.shown) handle(model_->activate("task", t));
+        // (Opened from the task strip: back to where it was.)
+        if (const std::optional<Screen> back = std::exchange(task_back_, std::nullopt); back && *back != screen_) {
+            go(*back);
+            return;
+        }
         wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
         ui_->focus("", true);
         return;
@@ -1552,6 +1629,17 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         const m::TaskKind k = task_kind_;
         const bool update = view_.task.chain.count > 0;
         task_screen_ = false;
+        if (task_details_opened_ && view_.task.details.checked) handle(model_->activate("details", t));
+        task_details_opened_ = false;
+        const std::optional<Screen> back = std::exchange(task_back_, std::nullopt);
+        // (An add or remove: the same characters again, as the model kept them; then back to where Details was
+        // pressed, where its strip shows it.)
+        if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages) {
+            handle(model_->activate("task-again", t));
+            if (back && *back != screen_) go(*back);
+            else wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
+            return;
+        }
         if (!model_->task().running() && view_.task.shown) handle(model_->activate("task", t));
         // (Home's UPDATE: from the part that stopped, the parts done stay done.)
         if (update) return handle(model_->activate("update-resume", t));
@@ -1561,6 +1649,7 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         }
         if (k == m::TaskKind::kUpdate) return activate("update");
         if (k == m::TaskKind::kLauncherUpdate) return activate("notice-update");
+        if (k == m::TaskKind::kUninstall) return activate("uninstall");
         return;
     }
     std::vector<m::Effect> fx = model_->activate(id, t);

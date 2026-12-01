@@ -48,10 +48,10 @@ const std::vector<std::string> kNewIds = {
 
 // What the model shows that the old app did not, or differently, on purpose: applied to the golden before
 // comparing, each with its reason (INTENDED.md lists them).
-// I4 A remove that was cancelled says calmly what is left (the old app gave the signal: "It was stopped:
-// Terminated (code 143, see Details)").
+// I4 A remove that was cancelled says calmly what really happened (the old app gave the signal: "It was stopped:
+// Terminated (code 143, see Details)"): the goldens' cancels came before any "@removed" line.
 const char* const kOldRemoveCancelled = "It was stopped: Terminated (code 143, see Details)";
-const char* const kRemoveCancelled = "The characters removed before stay removed, the others are kept.";
+const char* const kRemoveCancelled = "Nothing was removed: every character is as it was.";
 
 std::string intended_said(std::string line) {
     const std::string old = std::string("Removing cancelled: ") + kOldRemoveCancelled;

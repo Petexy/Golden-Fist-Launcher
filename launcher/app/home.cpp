@@ -160,21 +160,22 @@ void App::home_readout(const std::string& key) {
                     update += x.added() && x.update;
                 }
                 const i18n::Args args = {{"added", added}, {"total", f.status->fighters.size()}, {"update", update}};
-                body = update ? trn("home.fighters_about_update", update,
-                                    "Tekken 7's and Tekken 8's characters, made from your own games: {added} of "
-                                    "{total} added, {update} to update.",
-                                    "Tekken 7's and Tekken 8's characters, made from your own games: {added} of "
-                                    "{total} added, {update} to update.",
+                body = update ? trn("home.fighters_about_update3", update,
+                                    "Tekken 3's, Tekken 7's and Tekken 8's characters, made from your own games: "
+                                    "{added} of {total} added, {update} to update.",
+                                    "Tekken 3's, Tekken 7's and Tekken 8's characters, made from your own games: "
+                                    "{added} of {total} added, {update} to update.",
                                     args)
-                              : tr("home.fighters_about_added",
-                                   "Tekken 7's and Tekken 8's characters, made from your own games: {added} of {total} "
-                                   "added.",
+                              : tr("home.fighters_about_added3",
+                                   "Tekken 3's, Tekken 7's and Tekken 8's characters, made from your own games: "
+                                   "{added} of {total} added.",
                                    args);
             } else if (f.install.state == InstallState::kInstalled) {
-                body = tr("home.fighters_about", "Tekken 7's and Tekken 8's characters, made from your own games.");
+                body = tr("home.fighters_about3", "Tekken 3's, Tekken 7's and Tekken 8's characters, made from your "
+                                                  "own games.");
             } else {
-                body = tr("home.fighters_about_later", "See which characters can be added: they are made from your "
-                                                       "Tekken 7 and Tekken 8 once the game is installed.");
+                body = tr("home.fighters_about_later3", "See which characters can be added: they are made from your "
+                                                        "Tekken 3, Tekken 7 and Tekken 8 once the game is installed.");
             }
         } else if (k == "slot:game") {
             title = tr("home.game_file", "Game file");
@@ -758,11 +759,14 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
 }
 
 // The task that fills Home: its steps (crimson), its progress and end (blue).
+// (The task's own kind, the one that runs or ran last: adding a character after an install is no build. The task strip,
+// the quit question and the tests' pictures show the same number.)
 double App::task_fraction() const {
     const m::TaskRunner& r = model_->task();
     const bool running = r.running();
     if (!running && r.last().ok) return 1.0;
-    if (task_kind_ != m::TaskKind::kInstall && task_kind_ != m::TaskKind::kUpdate) return r.progress_state().fraction();
+    const m::TaskKind kind = r.spec().kind;
+    if (kind != m::TaskKind::kInstall && kind != m::TaskKind::kUpdate) return r.progress_state().fraction();
     // (A build's whole: its steps, each one share.)
     const std::vector<StepLine> steps = build_steps(r.log(), !running, false);
     if (steps.empty()) return r.progress_state().fraction();
@@ -860,7 +864,7 @@ void App::home_task(const Box& crimson, const Box& blue) {
                 play.half = Half::Crimson;
                 button(ui, "task/play", play, crimson_focus(true));
             }
-            if (failed || stopped) {
+            if ((failed || stopped) && can_try_again()) {
                 ButtonSpec again;
                 again.label = tr("task.try_again", "Try Again");
                 again.kind = ButtonKind::Primary;
@@ -872,7 +876,7 @@ void App::home_task(const Box& crimson, const Box& blue) {
             close.label = tr("common.close", "Close");
             close.prompt = Prompt::Back;
             close.half = Half::Crimson;
-            button(ui, "task/close", close, crimson_focus(!can_play && !failed && !stopped));
+            button(ui, "task/close", close, crimson_focus(!can_play && !((failed || stopped) && can_try_again())));
         }
         ButtonSpec details;
         details.label = view_.task.details.checked ? tr("task.hide_details", "Hide Details") : tr("task.details", "Details");
@@ -881,11 +885,16 @@ void App::home_task(const Box& crimson, const Box& blue) {
         button(ui, "details", details, crimson_focus());
     }
     auto g = ui.open("home/blue", blue);
+    // (An add or remove: where the packs are.)
+    const bool packs = (task_kind_ == m::TaskKind::kImport || task_kind_ == m::TaskKind::kRemove) && f.status &&
+                       !f.status->packs_folder.empty() && !update;
 #ifdef _WIN32
-    const fs::path folder = task_kind_ == m::TaskKind::kLauncherUpdate && !exe_.empty() ? exe_.parent_path()
+    const fs::path folder = packs ? fs::path(utf8_path(f.status->packs_folder))
+                            : task_kind_ == m::TaskKind::kLauncherUpdate && !exe_.empty() ? exe_.parent_path()
                                                                                         : f.install.folder;
 #else
-    const fs::path folder = task_kind_ == m::TaskKind::kInstall && !f.installing.empty() ? f.installing
+    const fs::path folder = packs ? fs::path(utf8_path(f.status->packs_folder))
+                            : task_kind_ == m::TaskKind::kInstall && !f.installing.empty() ? f.installing
                             : task_kind_ == m::TaskKind::kLauncherUpdate && appimage_    ? appimage_->parent_path()
                                                                                          : f.install.folder;
 #endif
@@ -927,7 +936,7 @@ void App::home_task(const Box& crimson, const Box& blue) {
                                                                      : "Tekken Tag Tournament 2",
                   .style = tx::kLastName, .color = rgb(0xe9edf5), .autofit_min = 20},
          fit(Box{.margin = {0, 0, 0, 4}}, SeamFit::BlueRect));
-    const std::string pct = fraction >= 0 ? std::to_string(static_cast<int>(std::floor(fraction * 100 + 1e-6))) + "%"
+    const std::string pct = fraction >= 0 ? std::to_string(launcher::percent(fraction)) + "%"
                                           : std::string("…");
     // The big number with where it is beside it ("Step 4 of 7 / Compiling"), the bar, then what the step does.
     std::string where, step_name;
@@ -1023,13 +1032,14 @@ void App::home_task(const Box& crimson, const Box& blue) {
                        fit({}, SeamFit::BlueSkewed));
     } else if (ok && (task_kind_ == m::TaskKind::kInstall || task_kind_ == m::TaskKind::kUpdate)) {
         describe_panel(ui, "task/xpl", tr("task.next", "Next"),
-                       tr("task.next_install_about", "Fighters adds Tekken 7's and Tekken 8's characters from your own "
-                                                     "games; Settings has the display and the keys."),
+                       tr("task.next_install_about3", "Fighters adds Tekken 3's, Tekken 7's and Tekken 8's characters "
+                                                      "from your own games; Settings has the display and the keys."),
                        fit({}, SeamFit::BlueSkewed));
     } else if (failed) {
         describe_panel(ui, "task/xpl", tr("task.what_now", "What now"),
-                       tr("task.what_now_about", "Details has the task's own words. Try Again starts it again; Close "
-                                                 "goes back."),
+                       can_try_again() ? tr("task.what_now_about", "Details has the task's own words. Try Again starts "
+                                                                   "it again; Close goes back.")
+                                       : tr("task.what_now_close", "Details has the task's own words; Close goes back."),
                        fit({}, SeamFit::BlueSkewed));
     }
 }

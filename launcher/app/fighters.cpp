@@ -241,63 +241,7 @@ std::vector<m::Action> App::look_actions(const m::FighterRow& r) const {
     return out;
 }
 
-App::FighterTask App::fighter_task(const std::string& name) const {
-    FighterTask t;
-    const m::TaskRunner& r = model_->task();
-    if (!r.running()) return t;
-    const m::TaskSpec& s = r.spec();
-    if (s.kind != m::TaskKind::kImport && s.kind != m::TaskKind::kRemove) return t;
-    const auto it = std::find(s.names.begin(), s.names.end(), name);
-    if (it == s.names.end()) return t;
-    t.in = true;
-    t.count = static_cast<int>(s.names.size());
-    t.index = static_cast<int>(it - s.names.begin()) + 1;
-    t.removing = s.kind == m::TaskKind::kRemove;
-    t.verb = t.removing ? tr("fighters.removing", "Removing")
-             : s.update ? tr("fighters.updating", "Updating")
-                        : tr("fighters.adding", "Adding");
-    // The importer's "@step fighter <name> <i> <n>" lines say whose turn it is; "@step shared" comes after them (a
-    // remove's first: "@removed <name>" after it says their pack is gone).
-    std::string current;
-    bool shared = false, removed = false;
-    for (const std::string& l : r.log()) {
-        if (l.starts_with("@step fighter ")) {
-            const size_t a = 14, b = l.find(' ', a);
-            current = l.substr(a, b == std::string::npos ? std::string::npos : b - a);
-            shared = false;
-        } else if (l.starts_with("@step shared")) {
-            shared = true;
-        } else if (l == "@removed " + name) {
-            removed = true;
-        }
-    }
-    int at = 0;
-    if (!current.empty()) {
-        const auto ci = std::find(s.names.begin(), s.names.end(), current);
-        if (ci != s.names.end()) at = static_cast<int>(ci - s.names.begin()) + 1;
-    }
-    const Progress& p = r.progress_state();
-    // What all added characters share, made again (an add's or update's last step, a remove's first): the panel
-    // shows that step moving, not a finished part standing still.
-    t.shared = shared && p.step_id() == "shared";
-    if (t.removing) {
-        t.state = removed ? 2 : 1;
-    } else {
-        t.state = shared || at > t.index ? 2 : at == t.index ? 1 : 0;
-    }
-    const double whole = p.fraction();
-    t.fraction = t.state == 2 ? 1.0
-                 : t.removing   ? -1.0
-                 : t.state == 0 ? 0.0
-                 : whole < 0    ? -1.0
-                                : std::clamp(whole * t.count - (t.index - 1), 0.0, 1.0);
-    t.detail = p.detail();
-    if (t.shared && t.state == (t.removing ? 1 : 2)) {
-        t.fraction = p.step_fraction() < 0 ? -1.0 : p.step_fraction();
-        t.step = p.step();
-    }
-    return t;
-}
+App::FighterTask App::fighter_task(const std::string& name) const { return m::fighter_task(model_->task(), name); }
 
 // ---------------------------------------------------------------- crimson
 
@@ -352,10 +296,12 @@ void App::fighters(const Box& crimson, const Box& blue) {
         if (cv.add_all_owned) {
             const m::Action& a = *cv.add_all_owned;
             const size_t count = m::all_owned_to_add(model_->facts()).size();
+            const bool blocked = add_all_blocked(count);
             MenuRowSpec s{"stroke:users", a.label};
             s.value = count > 0 ? trn("fighters.to_add", static_cast<long long>(count), "{n} to add", "{n} to add")
+                      : blocked ? tr("fighters.see_why", "See why")
                                 : tr("fighters.none_to_add", "None to add");
-            s.value_tone = count > 0 ? Tone::Ok : Tone::Neutral;
+            s.value_tone = count > 0 ? Tone::Ok : blocked ? Tone::Warn : Tone::Neutral;
             s.compact = true;
             s.disabled = !a.enabled;
             menu_row(ui, a.id, s, crimson_focus(false, !a.enabled),
@@ -678,19 +624,7 @@ void App::fighter_view(const std::string& name) {
         state = task.verb + "…";
         tone = Tone::Blue;
         live = true;
-        sentence = !task.step.empty()
-                       ? tr("fighters.sharing", "Their pack is made. Now the select screen and the other pictures all "
-                                                "added characters share are made again, with them in.")
-                   : task.state == 2 ? tr("fighters.part_done", "Their part is done: the rest of the task finishes it.")
-                   : task.state == 1 ? tr("fighters.being_made", "Their pack is being made now.")
-                                     : tr("fighters.waiting_turn", "Waiting for their turn: {i} of {n}.",
-                                          {{"i", task.index}, {"n", task.count}});
-        if (task.removing)
-            sentence = task.state == 2 ? tr("fighters.removed_rest", "Removed: the rest of the task finishes it.")
-                       : !task.step.empty()
-                           ? tr("fighters.unsharing", "First the select screen and the other pictures the characters "
-                                                      "left share are made again without them; then their pack goes.")
-                           : tr("fighters.being_removed", "Their pack is being removed.");
+        sentence = task.sentence;
     } else if (r->pill) {
         state = r->pill->text;
         tone = pill_tone(r->pill->kind);
@@ -733,18 +667,9 @@ void App::fighter_view(const std::string& name) {
         }
     }
     if (task.in) {
-        const bool moving = !task.step.empty(); // (the shared step: its own bar and words)
-        progress_bar(ui, "fv/bar", static_cast<float>(task.fraction),
-                     task.state == 2 && !moving ? Tone::Ok : Tone::Blue,
+        progress_bar(ui, "fv/bar", static_cast<float>(task.fraction), task.finished ? Tone::Ok : Tone::Blue,
                      fit(Box{.margin = {0, 8, 0, 6}}, SeamFit::BlueRect));
-        const i18n::Args args = {{"i", task.index}, {"n", task.count}};
-        // (The shared step's: how far it is first, the words after it: beside a portrait the line is cut short.)
-        std::string line = moving            ? (task.detail.empty() ? "" : task.detail + " · ") + task.step
-                           : task.state == 2 ? tr("fighters.done_of", "Done · {i} of {n}", args)
-                           : task.state == 1 ? tr("fighters.now_of", "Now · {i} of {n}", args)
-                                             : tr("fighters.waiting_of", "Waiting · {i} of {n}", args);
-        if (task.state == 1 && !moving && !task.detail.empty()) line += " · " + task.detail;
-        text(ui, "fv/progress", TextSpec{line, tx::kKick, c::kBlueDim}, fit({}, SeamFit::BlueRect));
+        text(ui, "fv/progress", TextSpec{task.line, tx::kKick, c::kBlueDim}, fit({}, SeamFit::BlueRect));
     }
     bool first_button = true;
     // A Tekken 3 character with another look (his disc image readable): which look he is to have, a switch (each
@@ -909,6 +834,10 @@ void App::group_view(const std::string& group, const std::string& action_id,
         describe_panel(ui, "gv/what", a.label, body, fit(Box{.margin = {0, 6, 0, 0}}, SeamFit::BlueSkewed));
 }
 
+// Whether Add All Owned has none to add only because nothing can be added now (numpy and Pillow missing, no game
+// that can be used): not "None to add" then, its why says what.
+bool App::add_all_blocked(size_t count) const { return count == 0 && m::adding_blocked(model_->facts()); }
+
 // Add All Owned for every game: who it adds, or why it cannot now.
 void App::add_all_view() {
     Ui& ui = *ui_;
@@ -917,13 +846,15 @@ void App::add_all_view() {
     const m::Action& a = *cv.add_all_owned;
     const m::Facts& fa = model_->facts();
     const auto names = m::all_owned_to_add(fa);
+    const bool blocked = add_all_blocked(names.size());
     section_label(ui, "av/label", tr("fighters.every_game", "Every game"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
     {
         auto row = ui.open("av/count", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 8}}, SeamFit::BlueRect));
         pill(ui, "av/pill",
-             names.empty() ? tr("fighters.none_to_add", "None to add")
-                           : trn("fighters.to_add", static_cast<long long>(names.size()), "{n} to add", "{n} to add"),
-             names.empty() ? Tone::Neutral : Tone::Ok);
+             !names.empty() ? trn("fighters.to_add", static_cast<long long>(names.size()), "{n} to add", "{n} to add")
+             : blocked      ? tr("fighters.see_why", "See why")
+                            : tr("fighters.none_to_add", "None to add"),
+             !names.empty() ? Tone::Ok : blocked ? Tone::Warn : Tone::Neutral);
     }
     text(ui, "av/title", TextSpec{.text = a.label, .style = tx::kBig, .chroma = 3, .autofit_min = 28},
          fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));

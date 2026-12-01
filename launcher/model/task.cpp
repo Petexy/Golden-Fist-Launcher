@@ -3,6 +3,8 @@
 
 #include "rules.h"
 
+#include <algorithm>
+
 namespace launcher::model {
 
 std::string command_text(const std::vector<std::string>& argv) {
@@ -138,10 +140,22 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
         title = ok          ? tr("task.removed", "Removed {what}", {{"what", spec.subject}})
                 : cancelled ? tr("task.removing_cancelled", "Removing cancelled")
                             : tr("task.removing_failed", "Removing {what} failed", {{"what", spec.subject}});
-        detail = ok          ? tr("task.removed_about", "They are gone from the select screen next time the game starts.")
-                 : cancelled ? tr("task.removing_cancelled_about",
-                                  "The characters removed before stay removed, the others are kept.")
-                             : why;
+        // (Stopped: what really went, from its @removed lines. A remove makes what the others share first, nearly all
+        // of its time: stopped then, nothing went.)
+        if (ok) {
+            detail = tr("task.removed_about", "They are gone from the select screen next time the game starts.");
+        } else if (cancelled) {
+            const bool all = !added.empty() && std::all_of(spec.names.begin(), spec.names.end(), [&](const std::string& n) {
+                return std::find(end.added.begin(), end.added.end(), n) != end.added.end();
+            });
+            detail = added.empty() ? tr("task.removing_cancelled_none", "Nothing was removed: every character is as it was.")
+                     : all ? tr("task.removing_cancelled_all", "Removed before it stopped: {names}.",
+                                {{"names", joined(added)}})
+                           : tr("task.removing_cancelled_some", "Removed before it stopped: {names}. The others are kept.",
+                                {{"names", joined(added)}});
+        } else {
+            detail = why;
+        }
         break;
     case TaskKind::kPackages:
         title = ok          ? tr("task.downloaded", "Downloaded numpy and Pillow")
@@ -211,6 +225,90 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
     return r;
 }
 
+FighterTaskView fighter_task(const TaskRunner& runner, const std::string& name) {
+    FighterTaskView t;
+    if (!runner.running()) return t;
+    const TaskSpec& s = runner.spec();
+    if (s.kind != TaskKind::kImport && s.kind != TaskKind::kRemove) return t;
+    const auto it = std::find(s.names.begin(), s.names.end(), name);
+    if (it == s.names.end()) return t;
+    t.in = true;
+    t.count = static_cast<int>(s.names.size());
+    t.index = static_cast<int>(it - s.names.begin()) + 1;
+    t.removing = s.kind == TaskKind::kRemove;
+    const bool updating = std::find(s.updating.begin(), s.updating.end(), name) != s.updating.end();
+    t.verb = t.removing ? tr("fighters.removing", "Removing")
+             : updating ? tr("fighters.updating", "Updating")
+                        : tr("fighters.adding", "Adding");
+    // The importer's "@step fighter <name> <i> <n>" lines say whose turn it is; "@step shared" comes after them (a
+    // remove's first: "@removed <name>" after it says their pack is gone).
+    std::string current;
+    bool shared = false, removed = false;
+    for (const std::string& l : runner.log()) {
+        if (l.starts_with("@step fighter ")) {
+            const size_t a = 14, b = l.find(' ', a);
+            current = l.substr(a, b == std::string::npos ? std::string::npos : b - a);
+            shared = false;
+        } else if (l.starts_with("@step shared")) {
+            shared = true;
+        } else if (l == "@removed " + name) {
+            removed = true;
+        }
+    }
+    int at = 0;
+    if (!current.empty()) {
+        const auto ci = std::find(s.names.begin(), s.names.end(), current);
+        if (ci != s.names.end()) at = static_cast<int>(ci - s.names.begin()) + 1;
+    }
+    const Progress& p = runner.progress_state();
+    const bool sharing = shared && p.step_id() == "shared";
+    // (The shared step's line: how far it is first, the words after it: beside a portrait the line is cut short.)
+    const std::string shared_line = (p.detail().empty() ? "" : p.detail() + " · ") + p.step();
+    const i18n::Args args = {{"i", t.index}, {"n", t.count}};
+    if (t.removing) {
+        if (removed) {
+            t.state = 2;
+            t.finished = true;
+            t.fraction = 1;
+            t.sentence = tr("fighters.removed_rest", "Removed: the rest of the task finishes it.");
+            t.line = tr("fighters.done_of", "Done · {i} of {n}", args);
+        } else {
+            // (What the others share is made first, without them; their pack goes after it.)
+            t.state = 1;
+            t.fraction = sharing ? std::max(0.0, p.step_fraction()) : -1;
+            t.sentence = tr("fighters.unsharing", "First the select screen and the other pictures the characters left "
+                                                  "share are made again without them; then their pack goes.");
+            t.line = sharing ? shared_line : tr("fighters.now_of", "Now · {i} of {n}", args);
+        }
+    } else if (sharing) {
+        // (An add's or update's last step: their pack is made, what all share is made again with them in.)
+        t.state = 2;
+        t.fraction = p.step_fraction() < 0 ? -1 : p.step_fraction();
+        t.sentence = tr("fighters.sharing", "Their pack is made. Now the select screen and the other pictures all "
+                                            "added characters share are made again, with them in.");
+        t.line = shared_line;
+    } else if (shared || at > t.index) {
+        // (Their pack is made; the others' are being made: the whole task moves on, they are not in the game yet.)
+        t.state = 2;
+        t.fraction = std::max(0.0, p.fraction());
+        t.sentence = tr("fighters.made_wait", "Their pack is made. Once the others' are too, the select screen and the "
+                                              "other pictures all added characters share are made again, with them in.");
+        t.line = tr("fighters.made_now", "Pack made · now {i} of {n}", {{"i", std::max(at, t.index)}, {"n", t.count}});
+    } else if (at == t.index) {
+        // (Their own step: it moves with its parts, "Voice", "Outfits · 3 of 8".)
+        t.state = 1;
+        t.fraction = std::max(0.0, p.step_fraction());
+        t.sentence = tr("fighters.being_made", "Their pack is being made now.");
+        t.line = tr("fighters.now_of", "Now · {i} of {n}", args) + (p.phase().empty() ? "" : " · " + p.phase());
+    } else {
+        t.state = 0;
+        t.fraction = 0;
+        t.sentence = tr("fighters.waiting_turn", "Waiting for their turn: {i} of {n}.", args);
+        t.line = tr("fighters.waiting_of", "Waiting · {i} of {n}", args);
+    }
+    return t;
+}
+
 // ---------------------------------------------------------------- the runner
 
 void TaskRunner::clear_for(TaskSpec spec, double now) {
@@ -219,6 +317,7 @@ void TaskRunner::clear_for(TaskSpec spec, double now) {
     spec_ = std::move(spec);
     progress_ = Progress(progress_kind(spec_.kind));
     progress_.set_names(names_);
+    progress_.set_updating(spec_.updating);
     end_ = {};
     log_.clear();
     running_ = shown_ = true;
@@ -382,7 +481,7 @@ TaskView TaskRunner::view() const {
         if (!progress_.detail().empty()) detail += (detail.empty() ? "" : " · ") + progress_.detail();
         if (progress_.fraction() >= 0) {
             detail +=
-                (detail.empty() ? "" : " · ") + std::to_string(static_cast<int>(progress_.fraction() * 100)) + "%";
+                (detail.empty() ? "" : " · ") + std::to_string(percent(progress_.fraction())) + "%";
             v.fraction = progress_.fraction();
         }
         v.detail = !started_ ? detail_ : detail;
@@ -390,7 +489,7 @@ TaskView TaskRunner::view() const {
         if (spec_.kind == TaskKind::kShaders && (v.detail.empty() || v.detail.starts_with(spec_.title)))
             v.detail = progress_.fraction() >= 0
                            ? tr("task.shaders_then_play_percent", "The game starts once they are ready · {percent}%.",
-                                {{"percent", static_cast<int>(progress_.fraction() * 100)}})
+                                {{"percent", percent(progress_.fraction())}})
                            : tr("task.shaders_then_play", "The game starts once they are ready.");
         if (cancelled_) {
             v.detail = spec_.kind == TaskKind::kImport && !spec_.hidden.empty()

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 
 namespace launcher {
@@ -50,6 +51,20 @@ constexpr double kSharedAsFighters = 0.6;
 // A remove's share of the bar for what the packs left share (made first: nearly all of its time); the packs go after.
 constexpr double kRemoveShared = 0.95;
 
+// A fighter's step's part as the importer names it ("@progress 412 1203 voice"), in the launcher's language; "" for
+// one this launcher does not know.
+std::string phase_text(std::string_view id) {
+    using i18n::tr;
+    if (id == "reading") return tr("phase.reading", "Reading the games");
+    if (id == "model") return tr("phase.model", "Model");
+    if (id == "pictures") return tr("phase.pictures", "Pictures");
+    if (id == "voice") return tr("phase.voice", "Voice");
+    if (id == "moves") return tr("phase.moves", "Moves");
+    if (id == "outfits") return tr("phase.outfits", "Outfits");
+    if (id == "writing") return tr("phase.writing", "Writing the pack");
+    return {};
+}
+
 // The word at the start of `s`, and `s` after it and the spaces that follow.
 std::string_view word(std::string_view& s) {
     const size_t space = std::min(s.find(' '), s.size());
@@ -90,6 +105,10 @@ Line parse_line(std::string_view text) {
     } else if (w == "progress") {
         out.kind = Line::Kind::kProgress;
         if (!number(word(rest), out.done) || !number(word(rest), out.total)) return line;
+        // (A fighter's step's part, and how far that part is: "voice", "outfits 3 8". An older launcher stops at the
+        // numbers.)
+        out.word = std::string(word(rest));
+        out.text = std::string(rest);
     } else if (w == "folder" && !rest.empty()) {
         out.kind = Line::Kind::kFolder;
         out.text = std::string(rest);
@@ -121,6 +140,10 @@ Line parse_line(std::string_view text) {
     return out;
 }
 
+int percent(double fraction) {
+    return static_cast<int>(std::clamp(std::floor(fraction * 100 + 1e-6), 0.0, 100.0));
+}
+
 std::string thousands(uint64_t n) {
     // (The group separator as the launcher's language writes it: a comma in English, a space in the others, a
     // no-break one so that a number stays on one line.)
@@ -146,6 +169,7 @@ bool Progress::feed(const Line& line) {
     switch (line.kind) {
     case Line::Kind::kStep:
         step_part_ = -1;
+        phase_.clear();
         if (kind_ == Kind::kBuild) build_step(line);
         else if (kind_ == Kind::kImport || kind_ == Kind::kRemove) import_step(line);
         else {
@@ -157,11 +181,23 @@ bool Progress::feed(const Line& line) {
             fraction_ = -1;
         }
         return true;
-    case Line::Kind::kProgress:
+    case Line::Kind::kProgress: {
         if (line.total == 0) return false;
-        step_part_ = static_cast<double>(std::min(line.done, line.total)) / static_cast<double>(line.total);
-        if ((kind_ == Kind::kImport || kind_ == Kind::kRemove) && step_weight_ > 0) {
-            // (within the step's share: what the packs share, a fighter's)
+        const double part = static_cast<double>(std::min(line.done, line.total)) / static_cast<double>(line.total);
+        const bool fighter = (kind_ == Kind::kImport || kind_ == Kind::kRemove) && step_id_ == "fighter";
+        // (A fighter's own parts: within its step the bar never goes back.)
+        step_part_ = fighter ? std::max(step_part_, part) : part;
+        if (fighter && step_weight_ > 0) {
+            fraction_ = std::max(fraction_, step_start_ + step_weight_ * step_part_);
+            // ("2 of 3 · Outfits · 3 of 8": whose turn, then the part and how far that is, not the part's numbers)
+            phase_ = phase_text(line.word);
+            std::string_view rest = line.text;
+            uint64_t i = 0, n = 0;
+            if (!phase_.empty() && number(word(rest), i) && number(word(rest), n) && n > 0 && i <= n)
+                phase_ += " · " + of_text(thousands(i), thousands(n));
+            detail_ = fighters_of_ + (fighters_of_.empty() || phase_.empty() ? "" : " · ") + phase_;
+        } else if ((kind_ == Kind::kImport || kind_ == Kind::kRemove) && step_weight_ > 0) {
+            // (within the step's share: what the packs share)
             fraction_ = step_start_ + step_weight_ * step_part_;
             detail_ = of_text(thousands(line.done), thousands(line.total));
         } else if (kind_ == Kind::kBuild) {
@@ -188,6 +224,7 @@ bool Progress::feed(const Line& line) {
             detail_ = of_text(thousands(line.done), thousands(line.total));
         }
         return true;
+    }
     case Line::Kind::kAdded:
         if (kind_ == Kind::kImport && step_weight_ > 0 && step_id_ == "fighter") {
             fraction_ = step_start_ + step_weight_;
@@ -226,6 +263,7 @@ void Progress::build_step(const Line& line) {
 void Progress::import_step(const Line& line) {
     step_id_ = line.word;
     detail_.clear();
+    fighters_of_.clear();
     step_weight_ = 0;
     if (line.word == "dump") {
         // Tekken 7 takes as long as it takes: no fraction.
@@ -236,13 +274,16 @@ void Progress::import_step(const Line& line) {
         std::string_view rest = line.text;
         const std::string fighter(word(rest));
         uint64_t i = 0, n = 0;
-        step_ = i18n::tr("model.adding", "Adding {what}", {{"what", name(fighter)}});
+        // (One added already is updated: its pack made again.)
+        step_ = std::find(updating_.begin(), updating_.end(), fighter) != updating_.end()
+                    ? i18n::tr("model.updating", "Updating {what}", {{"what", name(fighter)}})
+                    : i18n::tr("model.adding", "Adding {what}", {{"what", name(fighter)}});
         if (number(word(rest), i) && number(word(rest), n) && n > 0 && i >= 1 && i <= n) {
             fighters_share_ = static_cast<double>(n) / (static_cast<double>(n) + kSharedAsFighters);
             step_start_ = fighters_share_ * static_cast<double>(i - 1) / static_cast<double>(n);
             step_weight_ = fighters_share_ / static_cast<double>(n);
             fraction_ = step_start_;
-            if (n > 1) detail_ = of_text(std::to_string(i), std::to_string(n));
+            if (n > 1) fighters_of_ = detail_ = of_text(std::to_string(i), std::to_string(n));
         }
     } else if (line.word == "shared") {
         step_ = line.text.empty() ? i18n::tr("step.shared", "Updating what the added characters share") : line.text;

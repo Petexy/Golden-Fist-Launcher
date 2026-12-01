@@ -147,19 +147,23 @@ def relocate(model_bytes, texture_bytes, first):
     return nud.write(mesh), nut.write(textures)
 
 
-def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, log=print, reference_bon=None, cached=None):
+def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, log=print, reference_bon=None, cached=None,
+          progress=None):
     """Build complete preset bodies and previews, sharing the base fighter's gameplay.
 
     springs(bon, cloth springs) -> a body's spring entries (.mop) or None (importer.spring_file); body: the base
     fighter's (nud, nut, bon, mop), the preset of its own costume (its 2P colours' palette entries are the base
     fighter's: the presets made here have none); standing: the pose the cloth rests in (cloth.standing).
     A preset needing an encrypted file Tekken 7 did not hand over is left out with a warning (no files of its code).
-    No installed pack is changed here. Caller writes the returned files atomically.
+    No installed pack is changed here. Caller writes the returned files atomically. progress(i, n): told as each
+    preset starts (i of the n made before it).
     """
     files, previews = {}, []
     preview_suffixes = {'DefaultCos1P': '01', 'DefaultCos2P': '02'}
     for i, ((preset, label), code) in enumerate(zip(base.PRESETS, codes(base))):
         log('preset %d/%d: %s' % (i + 1, len(base.PRESETS), label))
+        if progress is not None:
+            progress(i, len(base.PRESETS))
         source_code = base.TEKKEN7_CODE.upper()
         costume = '/Game/Character/Item/Sets/%s/CS_%s_%s' % (source_code, source_code, preset)
         try:

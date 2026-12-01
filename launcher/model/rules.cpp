@@ -337,6 +337,11 @@ std::vector<std::string> all_owned_to_add(const Facts& facts) {
     return names;
 }
 
+bool adding_blocked(const Facts& facts) {
+    return !can_import(facts) ||
+           !(game_usable(facts, kTekken7) || game_usable(facts, kTekken8) || game_usable(facts, kTekken3));
+}
+
 std::vector<std::string> to_update(const Facts& facts, const std::string& game, bool stand_ins) {
     std::vector<std::string> names;
     if (facts.status) {

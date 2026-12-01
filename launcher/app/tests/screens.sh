@@ -28,7 +28,9 @@
 #   browser for it, by pointer, Enter and the pad;
 # - a click on the locked crimson side (a fighter's tile drilled in) on a button: it does what it says at once;
 # - Settings > Keyboard with both its notes; Enter on the task's details log (things that once did nothing);
-# - adding and removing a character with the stub importer, and Cancel while it runs.
+# - adding and removing a character with the stub importer, and Cancel while it runs;
+# - "Stop and quit?" while an add runs (its percent the strip's), the focus after an add or remove ends (never on
+#   Remove), a failed remove's Details (its whole reason and log) by every route.
 set -u
 LAUNCHER=$1 STUB=$2 WORK=$3 PYTHON=$4
 rm -rf "$WORK" && mkdir -p "$WORK"
@@ -385,6 +387,72 @@ run "$h" installed TTT2_STUB_STEP_SECONDS=1 TTT2_LAUNCHER_TEST_CANCEL=0 \
     "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;add-all:tekken7;quit"
 has "$h" '@test add-all:tekken7 failed'
 grep -q '@audit failed' "$h/out.txt" && fail "add-cancel: $(grep -m 3 '@audit failed' "$h/out.txt")"
+
+# "Stop and quit?" while an add runs: its percent is the running task's, the task strip's number (it once counted the
+# game builder's steps over the import's log: 87 % at the start).
+h=$(home quit-percent)
+run "$h" installed TTT2_STUB_STEP_SECONDS=3 TTT2_LAUNCHER_TEST_QUIT_AT=0.15 \
+    "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;add:kazumi;quit"
+clean "$h"
+has "$h" '@test quit-while-running asks'
+read -r dialog strip <<< "$(sed -n 's/^@quit-percent dialog=\([0-9]*\) strip=\([0-9]*\)$/\1 \2/p' "$h/out.txt")"
+[ -n "${dialog:-}" ] && [ "$dialog" = "$strip" ] && [ "$dialog" -lt 60 ] ||
+    fail "$h: the question's percent is not the strip's: $(grep -m 1 '@quit-percent' "$h/out.txt")"
+
+# An add or remove that ended: the focus is never left on Remove (the panel's main button becomes it), by pointer,
+# Enter and the pad, drilled in or not: their tile has it.
+i=0
+for way in "kazumi focus:tile:kazumi;click:fighter:kazumi" "kazumi focus:tile:kazumi;press:Return;press:Return" \
+    "kazumi focus:tile:kazumi;pad:south;pad:south" "lucky_chloe focus:tile:lucky_chloe;click:fighter:lucky_chloe" \
+    "lucky_chloe focus:tile:lucky_chloe;pad:south;focus:fighter:lucky_chloe;pad:south" \
+    "josie focus:tile:josie;press:Return;focus:remove:josie;press:Return"; do
+    set -- $way
+    i=$((i + 1))
+    h=$(home "ended-focus-$i")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$2;focused;quit" -- --size 1280x800
+    clean "$h"
+    has "$h" "@test focused ok focus tile:$1"
+done
+
+# A remove that failed: its whole reason and its log, from the task strip's Details (pointer, Enter, the pad, and after
+# one started from the drilled-in panel), on Home's task screen; Close goes back to Fighters.
+long="Cannot remove the characters: the folder /games/example/Tekken Tag Tournament 2/game is not an installed game"
+long+=" built by this launcher (no game program and no content in it). Choose the game's folder again on Home, or"
+long+=" install it again, then try once more: nothing was changed."
+i=0
+for way in "click:strip/details" "focus:strip/details;press:Return" "focus:strip/details;pad:south" \
+    "focus:tile:lucky_chloe;press:Return;focus:fighter:lucky_chloe;press:Return;focus:strip/details;pad:south"; do
+    i=$((i + 1))
+    h=$(home "failed-details-$i")
+    start="focus:tile:lucky_chloe;remove:lucky_chloe;"
+    case $way in focus:tile:*) start= ;; esac
+    run "$h" installed "TTT2_STUB_IMPORT_FAIL=$long" \
+        "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;${start}$way;focused;ids;press:Return;focused;quit" -- --size 1280x800
+    [ "$(cat "$h/code.txt")" = 0 ] || fail "$h: exit code $(cat "$h/code.txt")"
+    grep -q '@audit failed' "$h/out.txt" && fail "$h: $(grep -m 3 '@audit failed' "$h/out.txt")"
+    grep -q '@test focused ok focus task/close' "$h/out.txt" || fail "$h: Details did not open the task screen"
+    grep '^@ids' "$h/out.txt" | grep -q ' task/log' || fail "$h: no log on the task screen"
+    grep '^@ids' "$h/out.txt" | grep -q ' task/again' || fail "$h: no Try Again for the remove"
+    [ "$(grep -c '@test focused ok' "$h/out.txt")" = 2 ] || fail "$h: the walk stopped early"
+    # (Close: Fighters again, the strip gone with the task, the focus back where it was before the strip.)
+    grep '@test focused ok' "$h/out.txt" | tail -n 1 | grep -q 'focus tile:lucky_chloe$' ||
+        fail "$h: Close left the focus on $(grep '@test focused ok' "$h/out.txt" | tail -n 1)"
+done
+# Its Try Again (pointer, Enter, the pad): the same remove once more, back on Fighters; Close by pointer goes back too.
+i=0
+for way in "click:task/again" "focus:task/again;press:Return" "focus:task/again;pad:south" "click:task/close"; do
+    i=$((i + 1))
+    h=$(home "failed-again-$i")
+    run "$h" installed "TTT2_STUB_IMPORT_FAIL=$long" "TTT2_STUB_STATE=$h/stub-state.json" \
+        "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;focus:tile:lucky_chloe;remove:lucky_chloe;click:strip/details;$way;focused;quit" \
+        -- --size 1280x800
+    [ "$(cat "$h/code.txt")" = 0 ] || fail "$h: exit code $(cat "$h/code.txt")"
+    grep -q '@audit failed' "$h/out.txt" && fail "$h: $(grep -m 3 '@audit failed' "$h/out.txt")"
+    runs=$(grep -c -- '--remove' "$h/stub-state.json.log" 2> /dev/null)
+    case $way in *again*) want=2 ;; *) want=1 ;; esac
+    [ "$runs" = "$want" ] || fail "$h: $runs removes, not $want"
+    has "$h" '@test focused ok focus tile:lucky_chloe'
+done
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures failed (outputs in $WORK/*/out.txt)" >&2
