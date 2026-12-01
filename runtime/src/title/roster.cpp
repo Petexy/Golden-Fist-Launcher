@@ -1947,8 +1947,24 @@ PPC_FUNC(sub_033D504C) { // first record of id
 // ghost fighting alone it is the partner's block's own fighter (r31 the
 // block), or the ghost fought with ZAKO B as its partner.
 constexpr uint32_t kGhostPartnerRecord = 0x06EF0500, kPartnerBlockFighter = 20, kCappedId = 62;
+// Team Battle's round (sub_0292C084, below) gives each member that comes in a
+// fighter byte in its side of the match (its id, capped at 62), and then takes
+// the member's record again from that byte (record 0 of the id) into the
+// team's list (battle + 784 + side * 0x8084, a record a member) and the mode
+// manager's records: from the second battle on, every added fighter that came
+// in became ZAKO B (record 121, a Tekken Force soldier, Paul's pictures) for
+// the rest of the Team Battle, and the end's result screen crashed on its id.
+// There r16 still holds the member's own record (loaded once, at 0x0292C1F4,
+// from the round's copy of the place's member): it is the answer, so the list
+// keeps the added fighter, and its byte is put back after the round
+// (fix_side_ids) as in the other modes.
+constexpr uint32_t kTeamRecordAgain[] = {0x0292C4BC, 0x0292C908}; // the member's own look / the usual set-up
 PPC_FUNC(sub_033D5064_orig);
 PPC_FUNC(sub_033D5064) { // record i of id
+    if ((ctx.lr == kTeamRecordAgain[0] || ctx.lr == kTeamRecordAgain[1]) && slot_of_record(ctx.r[16]) >= 0) {
+        ctx.r[3] = ctx.r[16];
+        return;
+    }
     if (ctx.lr == kGhostPartnerRecord && ctx.r[3] == kCappedId && slot_of_id(load(ctx.r[31] + kPartnerBlockFighter)) >= 0) {
         ctx.r[3] = load(ctx.r[31] + kPartnerBlockFighter);
     }
@@ -2258,6 +2274,10 @@ std::set<uint32_t> team_added(uint32_t cursor) {
 }
 int g_lent = -1;                // the added fighter whose bit is lent (sub_033E265C), or -1
 bool g_lent_bit = false;        // and TTT2 fighter k's own bit meanwhile
+// The outfit each pick chose (player, pick): Team Battle's members (up to 8)
+// come into the match's two places as the battles go, so g_outfit_picks (by
+// place) is set from the member in each place after every round (below).
+uint32_t g_pick_outfits[2][kCursorTeamMax] = {};
 // Select screen: a pick (player r3, record r4).
 PPC_FUNC(sub_033E2530_orig);
 PPC_FUNC(sub_033E2530) {
@@ -2271,10 +2291,14 @@ PPC_FUNC(sub_033E2530) {
     } else if (g_lent >= 0 && guest_call(ctx, base, sub_033D50A8, {record}) == static_cast<uint32_t>(g_lent)) {
         g_lent_bit = false; // TTT2 fighter k picked while the bit was lent
     }
-    if (number < 2 && member < 2) {
-        g_picks[number][member] = k >= 0 ? g_added[k].id : 0;
-        const uint32_t outfit = g_outfit_cursor == player ? g_outfit_choice : 0;
-        g_outfit_picks[number][member] = k >= 0 && outfit < g_added[k].outfits.size() ? outfit : 0;
+    if (number < 2 && member < kCursorTeamMax) {
+        const uint32_t chosen = g_outfit_cursor == player ? g_outfit_choice : 0;
+        const uint32_t outfit = k >= 0 && chosen < g_added[k].outfits.size() ? chosen : 0;
+        g_pick_outfits[number][member] = outfit;
+        if (member < 2) {
+            g_picks[number][member] = k >= 0 ? g_added[k].id : 0;
+            g_outfit_picks[number][member] = outfit;
+        }
     }
     fix_side_ids();
 }
@@ -2393,12 +2417,48 @@ PPC_FUNC(sub_076D6CB0) {
     fix_side_ids();
 }
 // Team Battle's round (battle r3, side r4): the side's next two members to
-// the mode manager's records, and their bytes.
+// the mode manager's records, and their bytes (see kTeamRecordAgain). The
+// battle is the mode manager; a side's team is at +784 + side * 0x8084: the
+// members' records (8, 139 = none), and at +41 a byte each, set while the
+// member has not been beaten.
+constexpr uint32_t kTeams = 784, kTeamSize = 0x8084, kTeamAlive = 41, kTeamMembers = 8;
+uint32_t g_team_outfit[2][kTeamMembers] = {}; // each member's outfit (side, member), from the select's picks
 PPC_FUNC(sub_0292C084_orig);
 PPC_FUNC(sub_0292C084) {
+    const uint32_t battle = ctx.r[3], side = ctx.r[4] & 1;
     sub_0292C084_orig(ctx, base);
     sync_picks();
-    if (g_active) fix_side_ids();
+    if (!g_active) return;
+    fix_side_ids();
+    // each place's outfit: its member's (the member whose record is the place's)
+    const uint32_t team = battle + kTeams + kTeamSize * side;
+    for (uint32_t m = 0; m < 2; ++m) {
+        const uint32_t record = load(battle + kModeRecords + 4 * (side + 2 * m));
+        for (uint32_t j = 0; j < kTeamMembers; ++j) {
+            if (load(team + 4 * j) != record || !load8(team + kTeamAlive + j)) continue;
+            g_outfit_picks[side][m] = g_team_outfit[side][j];
+            break;
+        }
+    }
+    if (traces().roster) {
+        std::string members;
+        for (uint32_t j = 0; j < kTeamMembers; ++j) {
+            const uint32_t record = load(team + 4 * j);
+            const int k = slot_of_record(record);
+            char text[48];
+            std::snprintf(text, sizeof text, " %u%s%s%s", record, k >= 0 ? "=" : "", k >= 0 ? g_added[k].code.c_str() : "",
+                          load8(team + kTeamAlive + j) ? "" : "(out)");
+            members += text;
+        }
+        const uint32_t at = match_side(side);
+        std::fprintf(stderr,
+                     "ttt2: roster: team battle round, side %u: team%s; places: records %u %u, ids %u %u, picks %u %u, "
+                     "outfits %u %u\n",
+                     side, members.c_str(), load(battle + kModeRecords + 4 * side),
+                     load(battle + kModeRecords + 4 * (side + 2)), at ? load8(at + kSideIds) : 0,
+                     at ? load8(at + kSideIds + kSideMember) : 0, g_picks[side][0], g_picks[side][1],
+                     g_outfit_picks[side][0], g_outfit_picks[side][1]);
+    }
 }
 
 // ------------------------------------------------------------------ the added fighters as CPU opponents
@@ -2711,11 +2771,18 @@ PPC_FUNC(sub_02929460) {
 // cleared and sub_0292BC10(battle, side, member, record, 1) adds it, called
 // at kTeamDraw (cursor r25, side r24, member r31, the CPU's r21, id r22).
 // There an added fighter not in the team takes the place with probability
-// (added left) / (all left), the TTT2 fighter's bit set again.
-constexpr uint32_t kTeamDraw = 0x033E967C;
+// (added left) / (all left), the TTT2 fighter's bit set again. The picks
+// before them are added at kTeamPick (cursor r25); a member's outfit is its
+// pick's (none for a drawn one).
+constexpr uint32_t kTeamDraw = 0x033E967C, kTeamPick = 0x033E94F4, kCursorNumber = 340;
 std::set<uint32_t> g_team_drawn[2]; // the added fighters drawn into a side's team
 PPC_FUNC(sub_0292BC10_orig);
 PPC_FUNC(sub_0292BC10) {
+    if (g_active && (ctx.lr == kTeamPick || ctx.lr == kTeamDraw)) {
+        const uint32_t side = ctx.r[4] & 1, member = ctx.r[5] & 0xFF, number = load(ctx.r[25] + kCursorNumber);
+        const bool picked = ctx.lr == kTeamPick && ctx.r[7] == 0 && number < 2 && member < kTeamMembers;
+        if (member < kTeamMembers) g_team_outfit[side][member] = picked ? g_pick_outfits[number][member] : 0;
+    }
     const uint32_t mode = mode_manager();
     if (g_active && ctx.lr == kTeamDraw && ctx.r[7] == 1 && mode && load(mode + kModeKind) == kTeamBattle) {
         const uint32_t cursor = ctx.r[25], side = ctx.r[24] & 1, member = ctx.r[31], id = ctx.r[22];
@@ -2735,6 +2802,54 @@ PPC_FUNC(sub_0292BC10) {
         }
     }
     sub_0292BC10_orig(ctx, base);
+}
+
+// Team Battle's result screen at its end (tkLumen::LumenOfflineResult, kind
+// 2 at +48) has a row a battle: the four fighters' select ids at +52 + 20 *
+// row (r30 in sub_02985D94, which draws a row). It labels each fighter from
+// tables of the 59 fighters, by id and with no bound: 0x107B1C70 (face_<code>
+// and face_<code>_lose, 8 bytes a fighter) and 0x107B1E48 (chara_name_s_
+// <code>), making a string of the label (sub_0298B5F0, from a char*) at the
+// calls below. An added fighter's id read past them: other data, or 0, and
+// the title crashed on it. Its own labels are in the screen's layout (the
+// shared set's 50b38fcf, as the launcher makes it), so they are the answers;
+// any other id past the tables gets Paul's.
+constexpr uint32_t kResultKind = 48, kTeamBattleResult = 2, kResultFaces = 0x107B1C70, kResultNames = 0x107B1E48;
+constexpr uint32_t kResultFighters = 59;
+constexpr uint32_t kResultFace = 0x02986D94;       // face (r25: the fighter's offset in the row)
+constexpr uint32_t kResultName = 0x02986DF0;       // name (r25 the same)
+constexpr uint32_t kResultFaceOrLost = 0x02986FD0; // face, or the beaten one's (r25: the fighter's place; r6: beaten)
+PPC_FUNC(sub_0298B5F0_orig);
+PPC_FUNC(sub_0298B5F0) {
+    const uint32_t lr = ctx.lr;
+    if (g_active && (lr == kResultFace || lr == kResultName || lr == kResultFaceOrLost) &&
+        load(ctx.r[28] + kResultKind) == kTeamBattleResult) {
+        const uint32_t id = load(ctx.r[30] + (lr == kResultFaceOrLost ? 4 * ctx.r[25] : ctx.r[25]));
+        const bool lost = lr == kResultFaceOrLost && (ctx.r[6] & 1) != 0;
+        if (id >= kResultFighters) {
+            if (const int k = slot_of_id(id); k >= 0) {
+                static std::map<std::string, uint32_t> labels; // made once each
+                const std::string& code = g_added[k].code;
+                const std::string label = lr == kResultName ? "chara_name_s_" + code : "face_" + code + (lost ? "_lose" : "");
+                uint32_t& text = labels[label];
+                if (!text) text = guest_string(label);
+                ctx.r[4] = text;
+            } else {
+                ctx.r[4] = lr == kResultName ? load(kResultNames) : load(kResultFaces + 4 * (lost ? 1 : 0));
+            }
+            if (traces().roster) {
+                static std::map<std::array<uint32_t, 3>, uint32_t> traced; // (row, call, fighter): its label, as last told
+                uint32_t& told = traced[{ctx.r[30], lr, ctx.r[25]}];
+                if (told != ctx.r[4]) {
+                    told = ctx.r[4];
+                    std::fprintf(stderr, "ttt2: roster: team battle result: row %08X, id %u %s -> %s\n", ctx.r[30], id,
+                                 lr == kResultName ? "name" : lost ? "beaten face" : "face",
+                                 reinterpret_cast<const char*>(guest_pointer(ctx.r[4])));
+                }
+            }
+        }
+    }
+    sub_0298B5F0_orig(ctx, base);
 }
 
 // The attract demo's set-up (sub_06ED6740) draws four fighters, sides' members
@@ -3299,7 +3414,11 @@ PPC_FUNC(sub_06F0A484) {
 // position for one fighter alone (sub_06F248CC, and inline in sub_06F24960):
 // two added fighters (both Paul's) would show as the first alone. At those
 // questions, whose answers are only compared, an added fighter has a
-// position of its own, beyond the tables.
+// position of its own, beyond the tables. Paul's rows stay as they are there
+// for any fighter: the VS screen asks them about both members of player 1's
+// team between its question about the second member and that member's
+// name (sub_06F24960, 0x06F251D4 and 0x06F251E4), and a TTT2 fighter first
+// put Paul's own entries back: an added second member's name read "PAUL".
 constexpr uint32_t kTeamQuestions[] = {0x06F24904, 0x06F24920, 0x06F251D8, 0x06F251E8};
 constexpr uint32_t kOwnPositions = 0x1000;
 
@@ -3310,8 +3429,9 @@ PPC_FUNC(sub_06F0A4A4) {
     const uint32_t lr = ctx.lr;
     const int k = slot_of_record(ctx.r[3]);
     const int slot = k >= 0 && g_art[k].on ? k : -1;
-    if (k >= 0 && std::find(std::begin(kTeamQuestions), std::end(kTeamQuestions), lr) != std::end(kTeamQuestions)) {
-        ctx.r[3] = kOwnPositions + static_cast<uint32_t>(k);
+    if (std::find(std::begin(kTeamQuestions), std::end(kTeamQuestions), lr) != std::end(kTeamQuestions)) {
+        if (k >= 0) ctx.r[3] = kOwnPositions + static_cast<uint32_t>(k);
+        else sub_06F0A4A4_orig(ctx, base);
         return;
     }
     if (slot >= 0) {
