@@ -93,7 +93,9 @@ REVISION = 10                   # what packs made before lack, for every fighter
                                 # the game's wardrobe fitted to the human-sized fighters, their shop list for
                                 # CUSTOMIZE mode: convert/wardrobe.py; Tekken 7's skin as dark as its materials say;
                                 # 10: the donor's intro and win poses show the fighter's own subtitles, not the
-                                # donor's text: convert/subtitles.py)
+                                # donor's text: convert/subtitles.py; its faces on Team Battle's team bars:
+                                # convert/art.py team_bar_files, and player 2's faces on Team Battle's select
+                                # screen mirrored, as the title's are)
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row
