@@ -241,6 +241,58 @@ std::vector<m::Action> App::look_actions(const m::FighterRow& r) const {
     return out;
 }
 
+namespace {
+// What removes them: their Remove, or their row's main button while it does (up to date).
+bool removes(const m::Action& a) { return a.id.starts_with("remove:") || a.label == tr("chars.remove", "Remove"); }
+} // namespace
+
+std::string App::panel_target(const m::FighterRow& r, const std::vector<std::string>* present) const {
+    const std::vector<m::Action> acts = fighter_actions(r), looks = look_actions(r);
+    const auto here = [&](const m::Action& a) {
+        return !present || std::find(present->begin(), present->end(), a.id) != present->end();
+    };
+    // Their main action (Add, Update), the look switch on the look they have, its other look, the rest of the
+    // panel; enabled ones before dimmed ones; what removes them only when nothing else is there.
+    std::vector<const m::Action*> order;
+    if (!acts.empty() && !removes(acts.front())) order.push_back(&acts.front());
+    for (const m::Action& a : looks)
+        if (a.kind == m::ActionKind::kSwitch && a.checked) order.push_back(&a);
+    for (const m::Action& a : looks)
+        if (a.kind == m::ActionKind::kSwitch && !a.checked) order.push_back(&a);
+    for (const m::Action& a : looks)
+        if (a.kind != m::ActionKind::kSwitch) order.push_back(&a);
+    for (size_t i = 1; i < acts.size(); ++i)
+        if (!removes(acts[i])) order.push_back(&acts[i]);
+    for (const bool enabled : {true, false})
+        for (const m::Action* a : order)
+            if (a->enabled == enabled && here(*a)) return a->id;
+    for (const bool enabled : {true, false})
+        for (const m::Action& a : acts)
+            if (removes(a) && a.enabled == enabled && here(a)) return a.id;
+    return {};
+}
+
+std::string App::focus_fallback(const std::string& lost) const {
+    const std::vector<std::string> ids = ui_->focusable_ids();
+    const auto there = [&](const std::string& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
+    // Forget 3DS Image pressed (it goes with the image): Choose 3DS Image... takes its place.
+    for (const std::string& pre : {kPanelCopy, std::string()})
+        if (lost == pre + "forget-3ds" && there(pre + "choose-3ds")) return pre + "choose-3ds";
+    // An item of a fighter's panel gone: another of the panel, never what removes them; else their tile (drilled in:
+    // the app then goes back to it).
+    if (screen_ != Screen::kFighters || picker_ || view_.dialog) return {};
+    const bool panel = lost.starts_with(kPanelCopy) || lost.starts_with("look:") || lost.starts_with("fighter:") ||
+                       lost.starts_with("remove:") || lost.starts_with("outfits:");
+    if (!panel) return {};
+    std::string name;
+    if (drill_ && drill_->opener.starts_with("tile:")) name = drill_->opener.substr(5);
+    else if (fighters_key_.starts_with("f:")) name = fighters_key_.substr(2);
+    if (name.empty()) return {};
+    if (const m::FighterRow* r = fighter_row(name))
+        if (std::string to = panel_target(*r, &ids); !to.empty()) return to;
+    return "tile:" + name;
+}
+
 App::FighterTask App::fighter_task(const std::string& name) const { return m::fighter_task(model_->task(), name); }
 
 // ---------------------------------------------------------------- crimson
@@ -515,6 +567,9 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
     else if (fo == "outfits-all") key = "outfits";
     else if (fo == "add-all-owned:all") key = "all";
     else if (fo == "fx:needs") key = "needs";
+    // (The focus on the crimson side: what blue shows was not scrolled to by the focus.)
+    const bool crimson_focus = !drilled() && (fo.starts_with("tile:") || group_of_button_.count(fo) ||
+                                              fo == "outfits-all" || fo == "add-all-owned:all" || fo == "fx:needs");
     // (Nothing focused yet, or a key from another state: the first fighter.)
     const auto known = [&](const std::string& k) {
         if (k.starts_with("f:")) return fighter_row(k.substr(2)) != nullptr;
@@ -533,6 +588,10 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
         for (const FighterGroup& fg : groups)
             if (!fg.rows.empty() && key.empty()) key = "f:" + fg.rows[0]->name;
     }
+    // Back on the crimson side (B, a drill-out, the pointer), or another item's panel: blue from its top, its title in
+    // view (a small window had it scrolled down to the button the focus was on, and kept it so).
+    if ((crimson_focus && !fighters_crimson_focus_) || key != fighters_key_) ui.scroll_to_top("fi/blue");
+    fighters_crimson_focus_ = crimson_focus;
     fighters_key_ = key;
     fighters_ro_.show(key, last_dy_, ui.now());
     fighters_ro_.build(ui, "fi/ro", Box{}, [&](const std::string& k) {
@@ -669,13 +728,24 @@ void App::fighter_view(const std::string& name) {
     if (task.in) {
         progress_bar(ui, "fv/bar", static_cast<float>(task.fraction), task.finished ? Tone::Ok : Tone::Blue,
                      fit(Box{.margin = {0, 8, 0, 6}}, SeamFit::BlueRect));
-        text(ui, "fv/progress", TextSpec{task.line, tx::kKick, c::kBlueDim}, fit({}, SeamFit::BlueRect));
+        // (Its whole line, wrapped beside the portrait: "108 of 262 · Updating what the added characters share".)
+        text(ui, "fv/progress", TextSpec{.text = task.line, .style = tx::kKick, .color = c::kBlueDim, .wrap = true},
+             fit({}, SeamFit::BlueRect));
     }
     bool first_button = true;
     // A Tekken 3 character with another look (his disc image readable): which look he is to have, a switch (each
     // look its own item; a disabled one says why when pressed), with the 3DS game's image it is read from beside it:
     // Choose 3DS Image... while there is none, then Change and Forget.
-    if (const std::vector<m::Action> looks = look_actions(*r); !looks.empty()) {
+    const std::vector<m::Action> looks = look_actions(*r);
+    if (card && !looks.empty()) {
+        // (The switch's choices always side by side, one control, and his panel whole in the window, a task's lines
+        // too: beside the portrait the words are too narrow for them, so the switch and what follows it go below the
+        // card, the whole width of the half. Always: the seam leaning toward the focused half would else move them
+        // there and back.)
+        info.reset();
+        card.reset();
+    }
+    if (!looks.empty()) {
         auto row = ui.open("fv/look", fit(Box{.layout = Layout::Row, .margin = {0, 12, 0, 0}, .gap = 8, .line_gap = 10,
                                               .align = Align::Center, .wrap = true},
                                           SeamFit::BlueRect));
@@ -693,8 +763,7 @@ void App::fighter_view(const std::string& name) {
             if (a.kind == m::ActionKind::kSwitch) {
                 // (The switch's choices close together: one control, its looks side by side.)
                 if (!chips)
-                    chips.emplace(ui.open("fv/look-chips", Box{.layout = Layout::Row, .gap = 8, .line_gap = 10,
-                                                               .align = Align::Center, .wrap = true}));
+                    chips.emplace(ui.open("fv/look-chips", Box{.layout = Layout::Row, .gap = 8, .align = Align::Center}));
                 choice_chip(ui, a.id, ChoiceChipSpec{a.label, a.checked, !a.enabled}, fo,
                             Box{.margin = {chip ? -5.f : 0.f, 0, 0, 0}});
                 chip = true;
@@ -990,11 +1059,8 @@ bool App::fighters_activate(const std::string& id) {
     if (id.starts_with("tile:")) {
         const m::FighterRow* r = fighter_row(id.substr(5));
         if (!r) return true;
-        const std::vector<m::Action> acts = fighter_actions(*r);
-        std::string target;
-        for (const m::Action& a : acts)
-            if (target.empty() && a.enabled) target = a.id;
-        if (target.empty() && !acts.empty()) target = acts.front().id;
+        // (Never onto Remove while anything else is there: Accept, Accept must not remove them.)
+        const std::string target = panel_target(*r);
         if (!target.empty()) drill_in(id, target);
         return true;
     }

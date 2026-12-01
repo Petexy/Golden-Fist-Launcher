@@ -97,16 +97,10 @@ bool lists_builder_steps(model::TaskKind kind, bool windows) {
     return !windows && (kind == model::TaskKind::kInstall || kind == model::TaskKind::kUpdate);
 }
 
-double home_fraction(const std::vector<std::string>& log, bool builder, bool running, bool ok, double fraction) {
-    if (!running && ok) return 1.0;
-    if (!builder) return fraction;
-    // (A build's whole: its steps, each one share.)
-    const std::vector<StepLine> steps = build_steps(log, !running, false);
-    if (steps.empty()) return fraction;
-    double sum = 0;
-    for (const StepLine& l : steps)
-        sum += l.state == StepLine::State::kDone ? 1 : l.state == StepLine::State::kPending ? 0 : l.fraction;
-    return sum / static_cast<double>(steps.size());
+double home_fraction(bool running, bool ok, double fraction) {
+    // (A build's steps are weighted by how long each one takes (protocol.cpp): the compile is most of it. Home's
+    // step list shows each step's own part; the whole is this one number everywhere.)
+    return !running && ok ? 1.0 : fraction;
 }
 
 } // namespace launcher::app

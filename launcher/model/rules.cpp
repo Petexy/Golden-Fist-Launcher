@@ -86,11 +86,11 @@ std::string shown_build(const std::string& build) {
 
 std::string set_up_first(const Facts& facts, bool long_form) {
     if (facts.caps.setup_game)
-        return long_form ? tr("rules.setup_first_long", "Set up the game first: the characters are made from it and "
-                                                        "from your Tekken 7 or Tekken 8.")
+        return long_form ? tr("rules.setup_first_long3", "Set up the game first: the characters are made from it and "
+                                                         "from your Tekken 7, Tekken 8 or Tekken 3 disc image.")
                          : tr("rules.setup_first", "Set up the game first: characters are made from it.");
-    return long_form ? tr("rules.install_first_long", "Install the game first: the characters are made from it and "
-                                                      "from your Tekken 7 or Tekken 8.")
+    return long_form ? tr("rules.install_first_long3", "Install the game first: the characters are made from it and "
+                                                       "from your Tekken 7, Tekken 8 or Tekken 3 disc image.")
                      : tr("rules.install_first", "Install the game first: characters are made from it.");
 }
 
@@ -272,6 +272,30 @@ std::string removable(const Facts& facts, const Fighter& f) {
                                      {{"game", name}});
         }
     }
+    return {};
+}
+
+std::string remove_blocked(const Facts& facts) {
+    if (facts.importer.empty() || facts.python.empty() || facts.install.state != InstallState::kInstalled)
+        return tr("chars.remove_missing", "The importer, Python 3 or the installed game is missing.");
+    if (facts.status && !facts.status->game_error.empty())
+        return tr("rules.game_unreadable", "The importer cannot read the installed game: {error}",
+                  {{"error", facts.status->game_error}});
+    return {};
+}
+
+std::string add_back_why(const Facts& facts, const Fighter& f) {
+    // (As they would be once removed: not added, their game's and their DLC's rules as Add's.)
+    Fighter gone = f;
+    gone.installed = gone.outdated = gone.newer = gone.update = gone.outfits_added = false;
+    gone.unshared = false;
+    const std::optional<bool> owned = owns(facts, gone);
+    if (owned == false)
+        return tr("chars.not_owned_why", "Your Steam account does not own their DLC: only owned ones can be added.");
+    if (!owned) return unknown_owned_why(facts, gone);
+    std::string why;
+    if (!game_usable(facts, gone.game, &why)) return why;
+    if (!addable(facts, gone)) return not_addable_why(facts, gone);
     return {};
 }
 

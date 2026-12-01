@@ -26,6 +26,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 using namespace launcher;
 using namespace launcher::model;
@@ -52,11 +53,15 @@ const std::vector<std::string> kNewIds = {
 // Terminated (code 143, see Details)"): the goldens' cancels came before any "@removed" line.
 const char* const kOldRemoveCancelled = "It was stopped: Terminated (code 143, see Details)";
 const char* const kRemoveCancelled = "Nothing was removed: every character is as it was.";
+// I11 A cancelled add or update says what really happened too (the goldens' cancels came before any "@added").
+const char* const kOldAddCancelled = "The characters added before stay.";
+const char* const kAddCancelled = "Nothing was added: every character is as it was.";
 
 std::string intended_said(std::string line) {
-    const std::string old = std::string("Removing cancelled: ") + kOldRemoveCancelled;
-    if (const size_t at = line.find(old); at != std::string::npos) {
-        line.replace(at, old.size(), std::string("Removing cancelled: ") + kRemoveCancelled);
+    for (const auto& [title, from, to] : {std::tuple{"Removing cancelled: ", kOldRemoveCancelled, kRemoveCancelled},
+                                          std::tuple{"Adding cancelled: ", kOldAddCancelled, kAddCancelled}}) {
+        const std::string old = std::string(title) + from;
+        if (const size_t at = line.find(old); at != std::string::npos) line.replace(at, old.size(), std::string(title) + to);
     }
     return line;
 }
@@ -77,6 +82,8 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             if (task[i].text["t"] == "Removing cancelled" && task[i + 1].text["t"] == kOldRemoveCancelled) {
                 task[i + 1].text["t"] = kRemoveCancelled;
             }
+            if (task[i].text["t"] == "Adding cancelled" && task[i + 1].text["t"] == kOldAddCancelled)
+                task[i + 1].text["t"] = kAddCancelled;
         }
         for (Element& e : task) {
             if (e.text.count("t") && e.text.at("t").empty()) e.text.erase("t");
@@ -157,6 +164,29 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             c.insert(c.begin() + static_cast<long>(std::min(i, c.size())), m->second[i]);
             break;
         }
+    }
+    // I12 Remove is refused, as Update is, while the importer cannot read the installed game (removing makes what the
+    // others share again from it): the model's Remove and Remove All dimmed where it says so.
+    if (const auto m = model.find("characters"); m != model.end()) {
+        const bool unreadable = std::any_of(m->second.begin(), m->second.end(), [](const Element& e) {
+            return e.text.count("t") && e.text.at("t").starts_with("The importer cannot read");
+        });
+        for (Element& e : golden["characters"]) {
+            if (!unreadable || e.kind != "button" || !e.text.count("t") || !e.text.count("id")) continue;
+            if (e.text.at("t") != "Remove" && e.text.at("t") != "Remove All") continue;
+            for (const Element& me : m->second)
+                if (me.text.count("id") && me.text.at("id") == e.text.at("id") && me.flags.count("s"))
+                    e.flags["s"] = me.flags.at("s");
+        }
+    }
+    // I13 What the characters are made from names Tekken 3's disc image too (Gon is made from it).
+    for (Element& e : golden["characters"]) {
+        if (!e.text.count("t")) continue;
+        std::string& t = e.text.at("t");
+        const std::string old = "the characters are made from it and from your Tekken 7 or Tekken 8.";
+        if (t.ends_with(old))
+            t = t.substr(0, t.size() - old.size()) +
+                "the characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3 disc image.";
     }
     // I1 Settings is always reachable: a gear beside Install/Resume when the game is not installed.
     Section& game = golden["game"];
@@ -489,8 +519,8 @@ const TkDifference kTkDifferences[] = {
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},
     {false, "characters",
-     "Set up the game first: the characters are made from it and from your Tekken 7 or Tekken "
-     "8\\.",
+     "Set up the game first: the characters are made from it and from your Tekken 7, Tekken 8 or "
+     "Tekken 3 disc image\\.",
      "W8"},
 };
 

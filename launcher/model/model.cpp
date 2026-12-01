@@ -806,12 +806,32 @@ void LauncherModel::start_import(const std::vector<std::string>& asked, double n
     start_task(std::move(spec), now);
 }
 
-void LauncherModel::start_remove(const std::vector<std::string>& names, double now) {
-    if (runner_.running()) return refuse(tr("common.task_running", "Another task is running"), tr("chars.wait_remove", "Wait for it to end, then remove characters."), now);
-    if (facts_.importer.empty() || facts_.python.empty() || facts_.install.state != InstallState::kInstalled) {
-        return refuse(tr("model.cannot_remove", "Cannot remove characters"),
-                      tr("chars.remove_missing", "The importer, Python 3 or the installed game is missing."), now);
+bool LauncherModel::remove_refused(double now) {
+    if (runner_.running()) {
+        refuse(tr("common.task_running", "Another task is running"), tr("chars.wait_remove", "Wait for it to end, then remove characters."), now);
+        return true;
     }
+    // (As Update refuses: removing makes what the others share again from the installed game.)
+    if (const std::string why = remove_blocked(facts_); !why.empty()) {
+        refuse(tr("model.cannot_remove", "Cannot remove characters"), why, now);
+        return true;
+    }
+    return false;
+}
+
+void LauncherModel::ask_remove(const std::string& name, double now) {
+    const Fighter* f = fighter(facts_, name);
+    if (!f) {
+        said_ = name + " is not known";
+        return;
+    }
+    if (remove_refused(now)) return;
+    remove_name_ = name;
+    dialog_ = remove_view(facts_, *f);
+}
+
+void LauncherModel::start_remove(const std::vector<std::string>& names, double now) {
+    if (remove_refused(now)) return;
     TaskSpec spec;
     spec.kind = TaskKind::kRemove;
     spec.subject = names_text(facts_, names);
@@ -920,6 +940,10 @@ void LauncherModel::task_ended(const TaskResult& r) {
     sync();
     if (chain_ && chain_->running) part_ended(r);
     if (r.kind == TaskKind::kRefusal) return;
+    // (A question about the task that ended is not true any more: "Stop and quit?" ("... is not finished") goes, and
+    // so does "a task is running"; the window closes at the next Quit, nothing left to stop.)
+    if (dialog_ && (dialog_->id == "stop-and-quit" || dialog_->id == "task-running") && !runner_.running())
+        dialog_.reset();
     said_ = r.ok ? r.title : r.title + (r.detail.empty() ? "" : ": " + r.detail);
     if (r.kind == TaskKind::kInstall) {
         // Done, or stopped before ttt2 --install began (while the program was built): there is nothing to resume.
@@ -1074,10 +1098,12 @@ std::vector<Effect> LauncherModel::chosen_look(const std::string& look, double n
         effects.push_back({Effect::Kind::kSaveLauncher, {}, {}, {}, {}});
     }
     if (!names.empty()) {
-        // (What the status says of them with the look wanted now, as it will at the update's end: an update, for
-        // their look.)
+        // (What the status says of them with the look wanted now, as it will at the update's end: an update of their
+        // pack, for their look. Their pack too even when only what all share was left to make: an add or update of
+        // them stopped in its last step, or start_import would make only that and leave the old look.)
         for (Fighter& f : facts_.status->fighters)
-            if (std::find(names.begin(), names.end(), f.name) != names.end()) f.update = f.look_update = true;
+            if (std::find(names.begin(), names.end(), f.name) != names.end())
+                f.update = f.look_update = f.update_pack = true;
         start_import(names, now); // (the status is asked again at its end)
     } else if (changed)
         load_status(now);
@@ -1254,6 +1280,9 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         else if (id == "remove-all-confirm") {
             dialog_.reset();
             start_remove(to_remove_all(facts_, remove_all_game_), now);
+        } else if (id == "remove-confirm") {
+            dialog_.reset();
+            start_remove({remove_name_}, now);
         } else if (id == "stop-and-quit") {
             dialog_.reset();
             if (runner_.running()) {
@@ -1264,7 +1293,7 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             dialog_.reset();
             start_worker(TaskKind::kSetup, tr("model.setting_up", "Setting up the game"), now);
         } else if (id == dialog_->cancel || id == "message-ok" || id == "keep-running" || id == "remove-all-cancel" ||
-                   id == "uninstall-cancel" || id == "setup-cancel") {
+                   id == "remove-keep" || id == "uninstall-cancel" || id == "setup-cancel") {
             dialog_.reset();
         }
         sync();
@@ -1390,11 +1419,11 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         if (!f)
             said_ = *name + " is not known";
         else if (f->installed && !f->outdated && !f->update && !outfits_changed(facts_, *f))
-            start_remove({f->name}, now);
+            ask_remove(f->name, now); // (their row's main button removes them: it asks first)
         else
             start_import({f->name}, now);
     } else if (const auto name = rest("remove:")) {
-        start_remove({*name}, now);
+        ask_remove(*name, now);
     } else if (id == "add-all")
         start_import(base_to_add(facts_, kTekken7), now);
     else if (const auto game = rest("add-all:"))

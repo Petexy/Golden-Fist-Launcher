@@ -14,6 +14,8 @@
 // show-uninstall (the uninstall dialog, closed again after its picture),
 // wait:<seconds>, rows:<id prefix>:<points> (the SDL launcher: the rows of a list
 // whose ids start so, those in view each at least that wide: "rows:pe::300"),
+// same-line:<id>,<id> (two items with their tops level, both in view) and in-view:<id> (an item wholly in the
+// view of its half: not scrolled away, not cut),
 // ids (the SDL launcher: "@ids a b c", what can take the focus now, and with its
 // browser open "@picker <what it chooses>": game, folder, tekken3, 3ds),
 // focus:<id> (the keyboard focus on a button: "play",

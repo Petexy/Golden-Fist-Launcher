@@ -30,7 +30,11 @@
 # - Settings > Keyboard with both its notes; Enter on the task's details log (things that once did nothing);
 # - adding and removing a character with the stub importer, and Cancel while it runs;
 # - "Stop and quit?" while an add runs (its percent the strip's), the focus after an add or remove ends (never on
-#   Remove), a failed remove's Details (its whole reason and log) by every route.
+#   Remove), a failed remove's Details (its whole reason and log) by every route;
+# - Remove asks first (Keep focused; Escape, B and Keep keep them; Remove removes them once), by pointer, Enter and
+#   the pad, drilled in or not; a drill-in from a tile never lands on Remove; the quit question during a task keeps
+#   the drill-in; Forget 3DS Image leaves the focus on Choose 3DS Image..., never on Remove; Gon's look switch on one
+#   line with his whole panel in view at 1280x800, during a task too.
 set -u
 LAUNCHER=$1 STUB=$2 WORK=$3 PYTHON=$4
 rm -rf "$WORK" && mkdir -p "$WORK"
@@ -322,15 +326,17 @@ case['status']['look3ds'] = {'found': True, 'path': '/games/gon.3ds', 'error': N
 json.dump(case, open(sys.argv[2], 'w'))
 PY
 i=0
+# (Forget 3DS Image goes with the image: the focus then on Choose 3DS Image..., where it was; once it fell on Remove.)
 for way in "flip focus:tile:gon;click:look:tekken3" "flip focus:tile:gon;pad:south;focus:look:tekken3;pad:south" \
-    "forget focus:tile:gon;press:Return;focus:fv/forget-3ds;press:Return" "choose focus:tile:gon;click:fv/choose-3ds" \
+    "forget focus:tile:gon;press:Return;focus:fv/forget-3ds;press:Return" "forget focus:tile:gon;click:fv/forget-3ds" \
+    "forget focus:tile:gon;focus:fv/forget-3ds;pad:south" "choose focus:tile:gon;click:fv/choose-3ds" \
     "back focus:tile:gon;click:fv/choose-3ds;press:Escape;rows:tile:gon:0"; do
     set -- $way
     i=$((i + 1))
     h=$(home "tekken3-look-$i")
     printf 'tekken3_copy=/games/t3.cue\nlook3ds_copy=/games/gon.3ds\n' > "$h/.config/ttt2/launcher.ini"
     run "$h" installed "TTT2_STUB_CASE=$t3look" "TTT2_STUB_STATE=$h/stub-state.json" \
-        "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$2;ids;quit" -- --size 1280x800
+        "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$2;focused;ids;quit" -- --size 1280x800
     clean "$h"
     imports=$(cat "$h/stub-state.json.log" 2> /dev/null | wc -l)
     case $1 in
@@ -340,7 +346,8 @@ for way in "flip focus:tile:gon;click:look:tekken3" "flip focus:tile:gon;pad:sou
         grep -qx 'look3ds_use=no' "$h/.config/ttt2/launcher.ini" || fail "$h: launcher.ini kept no look3ds_use=no" ;;
     forget)
         [ "$imports" = 0 ] || fail "$h: forgetting the 3DS image imported"
-        grep -q 'look3ds_copy' "$h/.config/ttt2/launcher.ini" && fail "$h: launcher.ini still names the 3DS image" ;;
+        grep -q 'look3ds_copy' "$h/.config/ttt2/launcher.ini" && fail "$h: launcher.ini still names the 3DS image"
+        has "$h" "@test focused ok focus fv/choose-3ds" ;;
     choose) has "$h" "@picker 3ds" ;;
     back) has "$h" "@test rows:tile:gon:0 ok 1 in view" ;;
     esac
@@ -402,10 +409,12 @@ read -r dialog strip <<< "$(sed -n 's/^@quit-percent dialog=\([0-9]*\) strip=\([
 # An add or remove that ended: the focus is never left on Remove (the panel's main button becomes it), by pointer,
 # Enter and the pad, drilled in or not: their tile has it.
 i=0
+# (A remove asks first: its Remove pressed by the same route.)
 for way in "kazumi focus:tile:kazumi;click:fighter:kazumi" "kazumi focus:tile:kazumi;press:Return;press:Return" \
-    "kazumi focus:tile:kazumi;pad:south;pad:south" "lucky_chloe focus:tile:lucky_chloe;click:fighter:lucky_chloe" \
-    "lucky_chloe focus:tile:lucky_chloe;pad:south;focus:fighter:lucky_chloe;pad:south" \
-    "josie focus:tile:josie;press:Return;focus:remove:josie;press:Return"; do
+    "kazumi focus:tile:kazumi;pad:south;pad:south" \
+    "lucky_chloe focus:tile:lucky_chloe;click:fighter:lucky_chloe;click:remove-confirm" \
+    "lucky_chloe focus:tile:lucky_chloe;pad:south;focus:fighter:lucky_chloe;pad:south;pad:right;pad:south" \
+    "josie focus:tile:josie;press:Return;focus:remove:josie;press:Return;press:Right;press:Return"; do
     set -- $way
     i=$((i + 1))
     h=$(home "ended-focus-$i")
@@ -421,7 +430,7 @@ long+=" built by this launcher (no game program and no content in it). Choose th
 long+=" install it again, then try once more: nothing was changed."
 i=0
 for way in "click:strip/details" "focus:strip/details;press:Return" "focus:strip/details;pad:south" \
-    "focus:tile:lucky_chloe;press:Return;focus:fighter:lucky_chloe;press:Return;focus:strip/details;pad:south"; do
+    "focus:tile:lucky_chloe;press:Return;focus:fighter:lucky_chloe;press:Return;press:Right;press:Return;focus:strip/details;pad:south"; do
     i=$((i + 1))
     h=$(home "failed-details-$i")
     start="focus:tile:lucky_chloe;remove:lucky_chloe;"
@@ -453,6 +462,122 @@ for way in "click:task/again" "focus:task/again;press:Return" "focus:task/again;
     [ "$runs" = "$want" ] || fail "$h: $runs removes, not $want"
     has "$h" '@test focused ok focus tile:lucky_chloe'
 done
+
+# "Stop and quit?" during Home's UPDATE of an older install (the builder's steps): the same number as the task strip
+# and Home's (Home once gave each of the builder's steps an equal share: 47 % against the strip's 25 %).
+h=$(home quit-percent-update)
+echo "kit $(head -n1 "$STUB/kit/VERSION" | sed 's/-.*//')-111111111111" > "$h/Games/Tekken Tag Tournament 2/.ttt2-build"
+run "$h" installed TTT2_STUB_STEP_SECONDS=0.3 TTT2_LAUNCHER_TEST_QUIT_AT=0.3 \
+    "TTT2_LAUNCHER_TEST_ACTIONS=update-everything;quit"
+clean "$h"
+read -r dialog strip <<< "$(sed -n 's/^@quit-percent dialog=\([0-9]*\) strip=\([0-9]*\)$/\1 \2/p' "$h/out.txt")"
+[ -n "${dialog:-}" ] && [ "$dialog" = "$strip" ] ||
+    fail "$h: the question's percent is not the strip's: $(grep -m 1 '@quit-percent' "$h/out.txt" || echo none)"
+
+# Remove asks first: "Remove Josie Rizal?" with Keep focused; Keep (pointer), Escape and B keep them, the focus back on
+# Remove (drilled in: still drilled in, B then goes back to the tile); its Remove removes them once. By pointer, Enter
+# and the pad, drilled in or not.
+i=0
+for way in "1 focus:tile:josie;click:remove:josie;focused;click:remove-keep;focused;click:remove:josie;click:remove-confirm" \
+    "1 focus:tile:josie;focus:remove:josie;press:Return;focused;press:Escape;focused;press:Return;press:Right;press:Return" \
+    "1 focus:tile:josie;focus:remove:josie;pad:south;focused;pad:east;focused;pad:south;pad:right;pad:south" \
+    "1 focus:tile:josie;press:Return;focus:remove:josie;press:Return;focused;press:Escape;focused;press:Return;press:Right;press:Return" \
+    "0 focus:tile:josie;pad:south;focus:remove:josie;pad:south;focused;pad:east;focused;pad:east"; do
+    set -- $way
+    i=$((i + 1))
+    h=$(home "remove-asks-$i")
+    run "$h" installed "TTT2_STUB_STATE=$h/stub-state.json" "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$2;focused;quit" \
+        -- --size 1280x800
+    clean "$h"
+    runs=$(grep -c -- '--remove' "$h/stub-state.json.log" 2> /dev/null)
+    [ "${runs:-0}" = "$1" ] || fail "$h: ${runs:-0} removes, not $1"
+    seen=$(grep '@test focused ok' "$h/out.txt" | sed 's/.*focus //' | tr '\n' ' ')
+    [ "$seen" = "remove-keep remove:josie tile:josie " ] || fail "$h: the focus went $seen"
+done
+# A drill-in from a tile never lands on Remove while anything else is there: Lucky Chloe (up to date: her row's main
+# button removes her) gets her Outfits, Gon (up to date, both images) his look switch on the look he has.
+installed=$STUB/../../../model/tests/golden/installed/case.json
+i=0
+for way in "outfits:lucky_chloe $installed focus:tile:lucky_chloe;press:Return" \
+    "outfits:lucky_chloe $installed focus:tile:lucky_chloe;pad:south" "look:3ds $t3look focus:tile:gon;pad:south" \
+    "look:3ds $t3look focus:tile:gon;press:Return"; do
+    set -- $way
+    i=$((i + 1))
+    h=$(home "drill-target-$i")
+    printf 'tekken3_copy=/games/t3.cue\nlook3ds_copy=/games/gon.3ds\n' > "$h/.config/ttt2/launcher.ini"
+    run "$h" installed "TTT2_STUB_CASE=$2" "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$3;focused;quit" -- --size 1280x800
+    clean "$h"
+    has "$h" "@test focused ok focus $1"
+done
+# The quit question while a task runs keeps a drill-in: Keep Running, then B goes back to the tile (it once went
+# Home). (Steps of 3 s: the update still runs when the question has been shown and answered.)
+h=$(home quit-keeps-drill)
+printf 'tekken3_copy=/games/t3.cue\nlook3ds_copy=/games/gon.3ds\n' > "$h/.config/ttt2/launcher.ini"
+run "$h" installed "TTT2_STUB_CASE=$t3look" "TTT2_STUB_STATE=$h/stub-state.json" TTT2_STUB_STEP_SECONDS=3 \
+    TTT2_LAUNCHER_TEST_QUIT_AT=0.3 \
+    "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;focus:tile:gon;pad:south;focus:look:tekken3;pad:south;pad:east;focused;quit" \
+    -- --size 1280x800
+clean "$h"
+has "$h" '@test quit-while-running asks'
+has "$h" '@test focused ok focus tile:gon'
+
+# A task that ends while the quit question is open: the question goes (it would say a finished task is not finished),
+# nothing quits, and the focus is on the tile, not on the panel's main button (Remove once he is added).
+h=$(home quit-task-ends)
+run "$h" installed TTT2_STUB_STEP_SECONDS=0.05 TTT2_LAUNCHER_TEST_QUIT_AT=0.3 \
+    "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;focus:tile:kazumi;click:fighter:kazumi;wait:1;focused;ids;quit" \
+    -- --size 1280x800
+clean "$h"
+has "$h" '@test quit-asked yes'
+has "$h" '@test focused ok focus tile:kazumi'
+hasnt "$h" 'keep-running'
+
+# Gon's panel with his portrait (a made-up one: a plain card of the select portrait's size) at the default 1280x800,
+# as the player starts (added with his 3DS look, only the disc image chosen: UPDATE READY): his look switch on one
+# line (it once broke in two, 3DS under Tekken 3), his whole panel in view without scrolling, his name to his Remove,
+# the focus on his tile and drilled in (the seam leans: another width). And while an update runs with both images
+# chosen (Change and Forget 3DS Image too): nothing comes near the seam (every frame audited) and it all stays in view.
+packs=$WORK/packs
+mkdir -p "$packs/gon/art"
+printf '# Gon, from a test\ncode = gon\n' > "$packs/gon/character.ini"
+"$PYTHON" -I - "$packs/gon/art/portrait_1p.nut" <<'PY'
+import struct, sys
+w, h = 356, 612
+blocks = ((w + 3) // 4) * ((h + 3) // 4)
+data = struct.pack('<HHI', 0x7bef, 0x2945, 0x55555555) * blocks
+tex = struct.pack('>IIIH', 0x50 + len(data), 0, len(data), 0x50) + b'\0' * 5 + bytes([0]) + struct.pack('>HH', w, h)
+tex += b'\0' * (0x50 - len(tex))
+open(sys.argv[1], 'wb').write(b'NTP3' + struct.pack('>HH', 2, 1) + b'\0' * 8 + tex + data)
+PY
+t3ready=$WORK/tekken3-ready-case.json
+t3both=$WORK/tekken3-both-case.json
+"$PYTHON" -I - "$t3look" "$t3ready" "$t3both" "$packs" <<'PY'
+import json, sys
+case = json.load(open(sys.argv[1]))
+case['status']['packs_folder'] = sys.argv[4]
+gon = next(f for f in case['status']['fighters'] if f['name'] == 'gon')
+gon.update(update=True, look_update=True)
+json.dump(case, open(sys.argv[3], 'w'))
+case['status']['look3ds'] = {'found': False, 'path': None, 'error': 'No 3DS game image chosen', 'kind': 'none',
+                             'title': 'A 3DS game'}
+json.dump(case, open(sys.argv[2], 'w'))
+PY
+whole="same-line:look:tekken3,look:3ds;in-view:fv/label;in-view:fv/first;in-view:fv/portrait;in-view:remove:gon"
+h=$(home gon-panel)
+printf 'tekken3_copy=/games/t3.cue\n' > "$h/.config/ttt2/launcher.ini"
+run "$h" installed "TTT2_STUB_CASE=$t3ready" \
+    "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;focus:tile:gon;$whole;press:Return;focused;$whole;quit" -- --size 1280x800
+clean "$h"
+has "$h" '@test focused ok focus fighter:gon'
+[ "$(grep -c '@test same-line:look:tekken3,look:3ds ok' "$h/out.txt")" = 2 ] || fail "$h: the look switch is not on one line"
+h=$(home gon-panel-task)
+printf 'tekken3_copy=/games/t3.cue\nlook3ds_copy=/games/gon.3ds\n' > "$h/.config/ttt2/launcher.ini"
+run "$h" installed "TTT2_STUB_CASE=$t3both" "TTT2_STUB_STATE=$h/stub-state.json" TTT2_STUB_STEP_SECONDS=0.3 \
+    TTT2_LAUNCHER_TEST_RUNNING_CHECKS="$whole;in-view:fv/progress;in-view:fv/forget-3ds" \
+    "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;focus:tile:gon;press:Return;press:Return;quit" -- --size 1280x800
+clean "$h"
+hasnt "$h" '@while-running .* failed'
+[ "$(grep -c '@while-running .* ok' "$h/out.txt")" = 7 ] || fail "$h: $(grep '@while-running' "$h/out.txt" | tr '\n' '|')"
 
 if [ "$failures" -gt 0 ]; then
     echo "$failures failed (outputs in $WORK/*/out.txt)" >&2

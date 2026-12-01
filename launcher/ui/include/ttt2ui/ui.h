@@ -221,7 +221,15 @@ public:
     // Focus.
     const std::string& focused() const { return focused_; }
     void focus(const std::string& id, bool snap = false);
-    // Asked when the focused id is gone: an id to focus instead ("" = none; then the nearest item, then the default).
+    // Where the focus returns when the open modal goes ("" with none open), and changing it (what it was on may not
+    // be the same item any more when the modal goes).
+    std::string focus_after_modal() const { return modal_id_.empty() ? std::string() : focus_before_modal_; }
+    void set_focus_after_modal(std::string id) {
+        if (!modal_id_.empty()) focus_before_modal_ = std::move(id);
+    }
+    // Asked when the focused id is gone (during end(): focusable_ids() is this frame's): an id to focus instead ("" =
+    // none; then the nearest item, then the default). An item of a locked box is focused as it is (out of reach until
+    // the app unlocks it).
     void set_fallback(std::function<std::string(const std::string& lost)> f) { fallback_ = std::move(f); }
     void set_highlight(HighlightFn f) { highlight_paint_ = std::move(f); }
     void set_wrap(WrapRule w) { wrap_ = w; }
@@ -279,6 +287,7 @@ public:
     // is declared in the frame (a log following its end); `snap`: no animation.
     void scroll_by(const std::string& container, float dy);
     void scroll_to_end(const std::string& container, bool snap = false);
+    void scroll_to_top(const std::string& container, bool snap = false);
 
 private:
     struct Node {

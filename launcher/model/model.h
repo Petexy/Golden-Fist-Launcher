@@ -287,6 +287,12 @@ private:
     void start_task(TaskSpec spec, double now);
     void start_import(const std::vector<std::string>& names, double now);
     void start_remove(const std::vector<std::string>& names, double now);
+    // Remove of one character asks first (dialog "remove": Keep focused, or Remove); what refuses a remove refuses
+    // before the question.
+    void ask_remove(const std::string& name, double now);
+    // Why a remove cannot start now (a task runs, the importer or the game missing, the game unreadable): refused
+    // with its title; false when it can.
+    bool remove_refused(double now);
     // Gon's look switch (look:tekken3 / look:3ds): the look kept, and an added one updated to it at once.
     std::vector<Effect> chosen_look(const std::string& look, double now);
     void start_update(double now);
@@ -319,6 +325,7 @@ private:
 
     std::optional<Dialog> dialog_;
     std::string remove_all_game_;
+    std::string remove_name_; // the character Remove's question is about
     UninstallChoice uninstall_;
     fs::path setup_source_;
 

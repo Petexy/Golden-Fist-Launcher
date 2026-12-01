@@ -110,16 +110,31 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
             title = added.empty() ? tr("task.none_added", "No characters added")
                                   : tr("task.added_names", "Added {names}", {{"names", joined(added)}});
             detail = added.empty() ? "" : tr("task.added_names_about", "They are on the select screen next time the game starts.");
+        } else if (cancelled) {
+            // (What really happened, from its @added lines, as a cancelled remove says it: a pack is made whole or
+            // not at all; one made before the stop may still wait for what all share, which its panel then says.)
+            title = spec.update ? tr("task.updating_cancelled", "Updating cancelled")
+                                : tr("task.adding_cancelled", "Adding cancelled");
+            const bool all = !added.empty() && std::all_of(spec.names.begin(), spec.names.end(), [&](const std::string& n) {
+                return std::find(end.added.begin(), end.added.end(), n) != end.added.end();
+            });
+            const i18n::Args names = {{"names", joined(added)}};
+            if (spec.update)
+                detail = added.empty() ? tr("task.updating_cancelled_none", "Nothing was updated: every character is as it was.")
+                         : all ? tr("task.updating_cancelled_all", "Made again before it stopped: {names}.", names)
+                               : tr("task.updating_cancelled_some", "Made again before it stopped: {names}. The others are "
+                                                                    "as they were.", names);
+            else
+                detail = added.empty() ? tr("task.adding_cancelled_none", "Nothing was added: every character is as it was.")
+                         : all ? tr("task.adding_cancelled_all", "Made before it stopped: {names}.", names)
+                               : tr("task.adding_cancelled_some", "Made before it stopped: {names}. The others were not "
+                                                                  "added.", names);
         } else if (spec.update) {
-            title = cancelled ? tr("task.updating_cancelled", "Updating cancelled")
-                              : tr("task.updating_failed", "Updating {what} failed", {{"what", spec.subject}});
-            detail = cancelled ? tr("task.updating_cancelled_about",
-                                    "The characters updated before stay updated, the others as they were.")
-                               : why;
+            title = tr("task.updating_failed", "Updating {what} failed", {{"what", spec.subject}});
+            detail = why;
         } else {
-            title = cancelled ? tr("task.adding_cancelled", "Adding cancelled")
-                              : tr("task.adding_failed", "Adding {what} failed", {{"what", spec.subject}});
-            detail = cancelled ? tr("task.adding_cancelled_about", "The characters added before stay.") : why;
+            title = tr("task.adding_failed", "Adding {what} failed", {{"what", spec.subject}});
+            detail = why;
         }
         const auto then = [&detail](const std::string& next) {
             detail = detail.empty() ? next : tr("common.two_sentences", "{first} {second}", {{"first", detail}, {"second", next}});

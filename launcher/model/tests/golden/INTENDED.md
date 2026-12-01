@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I10 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I13 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -76,6 +76,22 @@ they differ in just that.
   (most of the bar) instead of jumping to 95 % and waiting there. An add's
   or update's bar gives it the share of the time it takes (about as long as
   0.6 of a fighter's pack): with one fighter it starts at 62 %, not 95 %.
+- **I11 A cancelled add or update says what really happened**, as a cancelled
+  removal does: "Adding cancelled" / "Nothing was added: every character is
+  as it was." (the goldens' cancels came before any "@added" line), or which
+  were made before the stop ("Made before it stopped: Kazumi Mishima. The
+  others were not added."; an update's "Made again before it stopped: ...")
+  instead of "The characters added before stay." (and "The characters updated
+  before stay updated, the others as they were.").
+- **I12 Remove is refused while the importer cannot read the installed game**,
+  as Update is (removing makes what the other characters share again from
+  the game): the game-unreadable case's Remove and Remove All are dimmed and
+  say why. Remove also asks first ("Remove Lucky Chloe?", Keep focused and
+  Escape's): the replay answers that question as the launcher's own test
+  action does, so the dumps after it are the old ones.
+- **I13 Tekken 3's disc image is named** where the characters' sources are:
+  "Install the game first: the characters are made from it and from your
+  Tekken 7, Tekken 8 or Tekken 3 disc image." (and Set up ... on Windows).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -119,8 +135,8 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I9** as above: Settings' Game section with Player name and Language;
   the display section called Display.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
-  characters are made from it and from your Tekken 7 or Tekken 8." (Tk: "Set
-  up the game first: characters are made from it.").
+  characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
+  disc image." (Tk: "Set up the game first: characters are made from it.").
 
 Where the game is built differs, so Windows keeps Tk's words there: an update
 of the game "builds it again on this PC from your game", its builds shown as

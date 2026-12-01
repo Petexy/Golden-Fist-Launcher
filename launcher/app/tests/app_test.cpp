@@ -6,6 +6,7 @@
 #include "protocol.h"
 #include "steps.h"
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -120,16 +121,24 @@ void test_steps() {
     auto extra = build_steps({"@step shaders Preparing shaders"}, false, false);
     check(extra.size() == 8 && extra[7].id == "shaders" && current_step(extra) == 8, "a step not known is added");
 
-    // Home's number: the builder's steps on Linux (each one share), as before.
+    // One number everywhere (Home's big number, the quit question, the task strip): the task's own bar, its steps
+    // weighted by how long each takes; Home's step list keeps each step's own part.
     using launcher::model::TaskKind;
     check(lists_builder_steps(TaskKind::kInstall, false) && lists_builder_steps(TaskKind::kUpdate, false) &&
               !lists_builder_steps(TaskKind::kImport, false),
           "Linux: an install's and an update's steps listed");
-    const double linux_home = home_fraction(log, true, true, false, 0.2);
-    check(linux_home > (3 + 0.73) / 7 && linux_home < (3 + 0.74) / 7, "Linux: Home's number from the steps");
-    check(home_fraction(log, true, false, true, 0.2) == 1, "Linux: all of it once done");
-    // Windows: the worker's tasks show one row, and Home's number is the task strip's (the task's own bar), which
-    // moves from its first step; Update ("upgrade") too: never the builder's seven steps done, 87 % at its start.
+    {
+        launcher::Progress strip(launcher::Progress::Kind::kBuild);
+        for (const std::string& l : log) strip.feed(launcher::parse_line(l));
+        check(strip.fraction() > 0 && home_fraction(true, false, strip.fraction()) == strip.fraction(),
+              "Linux: Home's number is the strip's");
+        // (Not each step one share: the compile is most of a build; steps 1-3 done and 73 % of it is more than 53 %.)
+        check(std::fabs(strip.fraction() - (3 + 0.73) / 7) > .01, "Linux: the steps weighted, not equal shares");
+        check(home_fraction(false, true, 0.2) == 1, "Linux: all of it once done");
+        check(home_fraction(false, false, 0.4) == 0.4, "a task that stopped: where it stopped");
+    }
+    // Windows: the worker's tasks show one row; Update ("upgrade") too: never the builder's seven steps done, 87 % at
+    // its start.
     check(!lists_builder_steps(TaskKind::kUpdate, true) && !lists_builder_steps(TaskKind::kSetup, true) &&
               !lists_builder_steps(TaskKind::kBuild, true) && !lists_builder_steps(TaskKind::kUpdateInstalled, true),
           "Windows: one row for the worker's tasks");
@@ -145,20 +154,17 @@ void test_steps() {
                                              "@progress 1701 3402",
                                              "@step install Updating the installed game"};
     launcher::Progress strip(launcher::Progress::Kind::kBuild);
-    std::vector<std::string> said;
     double before = -1;
     bool same = true, rising = true;
     for (const std::string& l : worker) {
-        said.push_back(l);
         strip.feed(launcher::parse_line(l));
-        const double home = home_fraction(said, lists_builder_steps(TaskKind::kUpdate, true), true, false,
-                                          strip.fraction());
+        const double home = home_fraction(true, false, strip.fraction());
         same = same && home == strip.fraction();
         rising = rising && home >= before;
         before = home;
     }
     check(same && rising, "Windows: Home's number is the strip's, rising");
-    check(home_fraction({worker[0]}, false, true, false, 0) == 0, "Windows: an update starts at 0");
+    check(home_fraction(true, false, 0) == 0, "Windows: an update starts at 0");
     check(before > 0.85 && before < 0.9, "Windows: the update's install near the end");
 }
 

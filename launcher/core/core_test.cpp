@@ -916,6 +916,10 @@ void test_actions() {
     check(rows && rows->size() == 2 && (*rows)[0].args == std::vector<std::string>{"pe:", "300"} &&
               (*rows)[1].args == std::vector<std::string>{"pp:", "0.5"},
           "actions: rows of a list in view (" + error + ")");
+    const auto lines = parse_test_actions("same-line:look:tekken3,look:3ds;in-view:remove:gon", &error);
+    check(lines && lines->size() == 2 && (*lines)[0].args == std::vector<std::string>{"look:tekken3", "look:3ds"} &&
+              (*lines)[1].args == std::vector<std::string>{"remove:gon"},
+          "actions: same-line and in-view (" + error + ")");
     const auto shown = parse_test_actions(
         "fullscreen:yes;fullscreen:no;resolution:1920x1080;resolution:AUTO;interpolation:no;interpolation:yes;"
         "input-delay:yes",
@@ -948,7 +952,7 @@ void test_actions() {
                             "resolution:", "resolution:1920", "resolution:1366x768",
                             "resolution:auto:x", "add-all", "add-all:", "add-all:tekken6", "remove-all",
                             "get-packages:numpy", "rows", "rows:", "rows:pe:", "rows::300", "rows:pe::x",
-                            "rows:pe::-1"}) {
+                            "rows:pe::-1", "same-line", "same-line:a", "same-line:a,b,c", "in-view", "in-view:"}) {
         check(!parse_test_actions(bad), std::string("actions: rejects ") + bad);
     }
 }

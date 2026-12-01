@@ -184,6 +184,7 @@ bool App::open_window() {
     canvas_ = std::make_unique<Canvas>(window_.renderer(), *textures_);
     ui_ = std::make_unique<Ui>(*text_, *icons_);
     ui_->set_highlight(paint_focus_highlight);
+    ui_->set_fallback([this](const std::string& lost) { return focus_fallback(lost); });
     stage_ = std::make_unique<SplitStage>(*textures_, 20261124);
     stage_->set_frozen(o_.testing);
     wipe_ = std::make_unique<Wipe>(*textures_);
@@ -614,9 +615,14 @@ void App::frame(double t) {
     // button under it may be now (Add becomes Remove): one more Enter would remove them. Their tile has it instead.
     if (ended && (runner.spec().kind == m::TaskKind::kImport || runner.spec().kind == m::TaskKind::kRemove)) {
         const std::string f = ui_->focused();
+        const std::string back = ui_->focus_after_modal(); // (a question open as it ended: where its close goes)
         std::string& kept = saved_focus_[static_cast<int>(Screen::kFighters)]; // (Fighters left while it ran)
         for (const std::string& name : runner.spec().names) {
             if (kept == "fighter:" + name || kept == "remove:" + name) kept = "tile:" + name;
+            if (back == "fighter:" + name || back == "remove:" + name) {
+                if (drill_ && drill_->screen == Screen::kFighters) drill_.reset(); // (out of the panel, quietly)
+                ui_->set_focus_after_modal("tile:" + name);
+            }
             if (f != "fighter:" + name && f != "remove:" + name) continue;
             if (drilled()) drill_out("tile:" + name, true);
             else ui_->focus("tile:" + name);
@@ -630,7 +636,9 @@ void App::frame(double t) {
     sync_log();
     view_ = model_->view();
     update_portraits();
-    if (drill_ && (drill_->screen != screen_ || picker_ || view_.dialog)) drill_.reset();
+    // (A dialog over a drill-in keeps it: closed with Keep Running, Cancel or Keep, the panel is drilled into as it was
+    // and B goes back to its opener; drilled() is false while the dialog shows.)
+    if (drill_ && (drill_->screen != screen_ || picker_)) drill_.reset();
     if (name_edit_sync(t)) view_ = model_->view();
 
     // The seam first: this frame is laid out for the split as it is DRAWN now (springing), never for a target or
@@ -1048,7 +1056,14 @@ void App::task_strip() {
     else if (((fo == "strip/task" && !has_button) || (fo == "strip/details" && !has_details)) && !strip_from_.empty())
         ui.focus(strip_from_);
     if (!toast && !task) return;
-    const float h = 62;
+    // (A note's whole why, as many lines as it takes - a long one, a game the importer cannot read, is read to its
+    // end; a task's line stays one line, its whole reason behind Details.)
+    float h = 62;
+    if (toast) {
+        const float words = size.x - 34 - 26;
+        const size_t lines = ui.text().wrap(tx::kParaSmall, toast_text_, std::max(1.f, words)).size();
+        if (lines > 1) h += static_cast<float>(std::min<size_t>(lines, 6) - 1) * ui.text().line_height(tx::kParaSmall);
+    }
     Box band;
     band.layout = Layout::Row;
     band.align = Align::Center;
@@ -1068,6 +1083,7 @@ void App::task_strip() {
         const Color tc = toast ? (toast_bad_ ? c::kBad : c::kText) : tv.failed ? c::kBad : c::kText;
         text(ui, "strip/title", TextSpec{title, tx::kStepName, tc});
         TextSpec d{detail, tx::kParaSmall, c::kDim};
+        d.wrap = toast;
         text(ui, "strip/detail", d);
     }
     if (!toast && tv.running) {
@@ -1159,6 +1175,7 @@ void App::dialog_band() {
     const std::string label = d.id == "uninstall"       ? tr("home.uninstall", "Uninstall")
                               : d.id == "stop-and-quit" ? tr("dialog.quit", "Quit")
                               : d.id == "remove-all"    ? tr("dialog.remove_all_label", "Remove all")
+                              : d.id == "remove"        ? tr("chars.remove", "Remove")
                               : d.id == "setup"         ? tr("home.set_up", "Set Up")
                                                         : tr("dialog.message", "Message");
     {
@@ -1166,14 +1183,16 @@ void App::dialog_band() {
         section_label(ui, "dlg/label", label, Half::Crimson, {}, fitted({}, SeamFit::CrimsonRect));
         // (Set Up Game asks a question, its OK named for what it starts; the Tk window's words stay the model's.)
         const bool setup = d.id == "setup";
-        const bool sub = d.id == "stop-and-quit" || setup;
+        // (Remove's question: under it, what it does to them and whether they can be added again.)
+        const bool sub = d.id == "stop-and-quit" || setup || (d.id == "remove" && !d.text.empty());
         text(ui, "dlg/title", TextSpec{.text = setup ? tr("dialog.setup_now", "Set up the game now?") : d.title, .style = tx::kDialogTitle,
                                        .wrap = true},
              fitted(Box{.margin = {0, 0, 0, sub ? 6.f : 14.f}}, SeamFit::CrimsonRect));
         if (sub)
             text(ui, "dlg/sub",
                  TextSpec{.text = setup ? tr("dialog.setup_needs", "It needs internet, at least 30 GB of free space, and a while.")
-                                        : tr("dialog.not_finished", "The task is not finished."),
+                                  : d.id == "remove" ? d.text
+                                                     : tr("dialog.not_finished", "The task is not finished."),
                           .style = tx::kParaSmall, .color = c::kRedDim, .wrap = true},
                  fitted(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonRect));
         for (const m::Line& l : d.lines) {
@@ -1257,6 +1276,14 @@ void App::dialog_band() {
         what.push_back({tr("dialog.stays", "Stays"), WhatTone::Kept,
                         {{tr("dialog.stays_others", "The game's own fighters and the other game's characters.")}}});
         what.push_back({tr("dialog.later", "Later"), WhatTone::Neutral, {{d.text}}});
+    } else if (d.id == "remove") {
+        // (Their pack, then whether Add can make it again now: a warning when it cannot.)
+        if (!d.lines.empty())
+            what.push_back({tr("dialog.removed", "Removed"), WhatTone::Removed, {{d.lines[0].text}}});
+        if (d.lines.size() > 1)
+            what.push_back({tr("dialog.later", "Later"),
+                            d.lines[1].tone == m::Tone::kWarning ? WhatTone::Removed : WhatTone::Kept,
+                            {{d.lines[1].text}}});
     } else if (d.id == "setup") {
         // (Windows: the archive and the folder just chosen, and what the setup does with them.)
         const auto& folders = model_->facts().windows.folders;
@@ -1428,7 +1455,8 @@ void App::toast(const std::string& title, const std::string& text, bool bad) {
     toast_title_ = title;
     toast_text_ = text;
     toast_bad_ = bad;
-    toast_until_ = now() + 4;
+    // (Long enough to be read: a long why stays longer.)
+    toast_until_ = now() + std::clamp(4 + (static_cast<double>(text.size()) - 80) / 25, 4.0, 10.0);
 }
 
 const m::Action* App::action(const std::string& id) const {

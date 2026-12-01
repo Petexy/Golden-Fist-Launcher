@@ -33,6 +33,8 @@ struct UninstallChoice {
 };
 Dialog uninstall_view(const Facts& facts, const fs::path& saves, bool saves_custom, const UninstallChoice& choice);
 Dialog remove_all_view(const Facts& facts, const std::string& game);
+// Remove's question for one character: Keep (focused, Escape) or Remove; whether they can be added again now.
+Dialog remove_view(const Facts& facts, const Fighter& fighter);
 Dialog stop_and_quit_view(const std::string& task_title);
 Dialog task_running_view(); // Windows: closing refused while a task runs
 Dialog setup_confirm_view();

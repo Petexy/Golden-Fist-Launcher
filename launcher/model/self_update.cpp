@@ -10,7 +10,11 @@ namespace launcher::model {
 
 std::string full_sentence(std::string text) {
     text = i18n::capitalized(std::move(text));
-    if (!text.empty() && text.back() != '.') text += '.';
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\n')) text.pop_back();
+    // (Ended already: a question, an exclamation or an ellipsis gets no period after it.)
+    if (!text.empty() && !text.ends_with('.') && !text.ends_with('!') && !text.ends_with('?') &&
+        !text.ends_with("\u2026"))
+        text += '.';
     return text;
 }
 

@@ -121,6 +121,14 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             ok = !rest.empty();
             if (a.name == "tab")
                 ok = rest == "next" || rest == "prev" || rest == "home" || rest == "fighters" || rest == "settings";
+        } else if (a.name == "same-line") {
+            // same-line:<id>,<id>: two items laid out on one line (their tops level), both in view.
+            a.args = split(rest, ',');
+            ok = a.args.size() == 2;
+        } else if (a.name == "in-view") {
+            // in-view:<id>: an item wholly inside the view of its half (not scrolled away, not cut).
+            a.args = {rest};
+            ok = !rest.empty();
         } else if (a.name == "rows") {
             // rows:<id prefix>:<points>: the rows of a list (ids with that prefix) in view, each at least that wide.
             const size_t last = rest.rfind(':');

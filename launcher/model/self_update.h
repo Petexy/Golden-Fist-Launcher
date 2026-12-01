@@ -46,7 +46,7 @@ struct RealUpdateFiles : UpdateFiles {
     std::string keep_previous(const fs::path& appimage) override { return launcher::keep_previous(appimage); }
 };
 
-// Errors as a sentence: the first letter in capitals and a period.
+// Errors (and the importer's reasons) as a sentence: the first letter in capitals and a period, unless it ends already.
 std::string full_sentence(std::string text);
 // curl's or wget's last line without its name and code ("curl: (6) Could not resolve host: x" -> "Could not ...").
 std::string last_error(std::string text);

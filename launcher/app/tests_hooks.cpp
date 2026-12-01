@@ -43,6 +43,35 @@ bool is_task_action(const std::string& n) {
 
 } // namespace
 
+// same-line / in-view: where items are as painted. in-view: wholly in the view of the half (or dialog half) they are
+// in, above the task strip; same-line: two of them so, their tops level.
+bool App::test_layout(const std::string& n, const std::vector<std::string>& args, std::string* why) const {
+    const auto in_view = [&](const std::string& id) {
+        const Rect r = ui_->rect(id);
+        if (r.empty()) return *why = id + " is not there", false;
+        const Rect strip = ui_->rect("strip");
+        for (const char* v : {"dlg/crimson", "dlg/blue", "fi/crimson", "fi/blue", "home/crimson", "home/blue",
+                              "st/crimson", "st/blue", "pk/crimson", "pk/blue"}) {
+            const Rect h = ui_->rect(v);
+            if (h.empty() || r.center().x < h.x || r.center().x > h.right() || r.center().y < h.y ||
+                r.center().y > h.bottom())
+                continue;
+            if (r.y < h.y - .5f || r.bottom() > h.bottom() + .5f) return *why = id + " is cut by " + v, false;
+            if (!strip.empty() && r.bottom() > strip.y + .5f) return *why = id + " is under the task strip", false;
+            return true;
+        }
+        return *why = id + " is in no half's view", false;
+    };
+    for (const std::string& id : args)
+        if (!in_view(id)) return false;
+    if (n != "same-line" || args.size() != 2) return n == "in-view";
+    const Rect a = ui_->rect(args[0]), b = ui_->rect(args[1]);
+    char said[96];
+    std::snprintf(said, sizeof said, "tops %.1f and %.1f", static_cast<double>(a.y), static_cast<double>(b.y));
+    *why = said;
+    return std::fabs(a.y - b.y) <= .5f;
+}
+
 bool App::settled(double t) const {
     return t - idle_since_ >= 0.4 && frames_idle_ >= 2;
 }
@@ -132,6 +161,20 @@ void App::test_watch_task() {
     if (!test_running_shot_ && fraction >= 0.5) {
         test_running_shot_ = true;
         shot(test_label_ + "-running");
+        // TTT2_LAUNCHER_TEST_RUNNING_CHECKS=<same-line:..;in-view:..>: checked then, while it runs (its own line each,
+        // "@while-running in-view:fv/progress ok").
+        if (const char* checks = std::getenv("TTT2_LAUNCHER_TEST_RUNNING_CHECKS"); checks && *checks) {
+            std::string error;
+            const auto list = launcher::parse_test_actions(checks, &error);
+            for (const TestAction& c : list.value_or(std::vector<TestAction>{})) {
+                std::string why;
+                const bool ok = (c.name == "same-line" || c.name == "in-view") && test_layout(c.name, c.args, &why);
+                std::fprintf(stderr, "@while-running %s %s%s%s\n", c.text.c_str(), ok ? "ok" : "failed",
+                             why.empty() ? "" : " ", why.c_str());
+            }
+            if (!list) std::fprintf(stderr, "@while-running %s failed %s\n", checks, error.c_str());
+            std::fflush(stderr);
+        }
     }
     // TTT2_LAUNCHER_TEST_SHOT_EVERY=<seconds>: a picture that often while it runs (-t<seconds into it>).
     if (const char* every = std::getenv("TTT2_LAUNCHER_TEST_SHOT_EVERY"); every && std::atof(every) > 0) {
@@ -150,6 +193,7 @@ void App::test_watch_task() {
             test_quit_ = 1;
             test_quit_at_ = now() + 0.8;
             activate("quit");
+            std::fprintf(stderr, "@test quit-asked %s\n", model_->view().dialog ? "yes" : "no");
         } else if (test_quit_ == 1 && now() >= test_quit_at_) {
             test_quit_ = 2;
             shot(test_label_ + "-quit");
@@ -493,7 +537,11 @@ void App::test_tick(double t) {
     const std::string arg = args.empty() ? std::string() : args[0];
     const auto task_step = [&](const std::string& id) {
         handle(model_->activate(id, t));
-        if (view_.dialog && view_.dialog->id == "remove-all") handle(model_->activate("remove-all-confirm", t));
+        // (The actions remove: and remove-all: answer the question themselves; the buttons' routes ask it.)
+        // (The model's question as it is now: view_ is the frame's, before this action.)
+        const std::optional<m::Dialog> asked = model_->view().dialog;
+        if (asked && asked->id == "remove-all") handle(model_->activate("remove-all-confirm", t));
+        if (asked && asked->id == "remove") handle(model_->activate("remove-confirm", t));
         if (model_->task().running() || working_ > 0) {
             test_wait_ = TestWait::kTask;
         } else {
@@ -593,6 +641,10 @@ void App::test_tick(double t) {
         std::snprintf(said, sizeof said, "%d in view of %d declared, %.0f-%.0f points wide%s%s", shown, declared,
                       shown ? lo : 0.f, hi, narrow ? ", narrower than wanted: " : "", first_narrow.c_str());
         test_said(shown > 0 && narrow == 0, said);
+    } else if (n == "same-line" || n == "in-view") {
+        std::string why;
+        const bool ok = test_layout(n, args, &why);
+        test_said(ok, why);
     } else if (n == "toggle") {
         // (As a click: the launcher's own ids too, "slot:game" opens its file browser.)
         activate(arg);

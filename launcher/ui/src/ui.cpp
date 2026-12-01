@@ -643,6 +643,14 @@ void Ui::resolve_focus() {
         const std::string alt = fallback_(focused_);
         for (int i = 0; i < static_cast<int>(items_.size()) && !alt.empty(); ++i)
             if (nodes_[static_cast<std::size_t>(items_[static_cast<std::size_t>(i)].node)].id == alt) pick = i;
+        // (The app's choice may be an item of a locked box (a drilled-in panel's opener): focused as it is, out of
+        // reach until the app unlocks it; nothing near the lost one is taken instead.)
+        if (pick < 0 && !alt.empty())
+            for (int l : locked_items_)
+                if (nodes_[static_cast<std::size_t>(l)].id == alt) {
+                    focused_ = alt;
+                    return;
+                }
     }
     if (pick < 0 && !focused_.empty() && !last_focus_rect_.empty()) {
         std::vector<FocusItem> f;
@@ -1102,6 +1110,12 @@ void Ui::scroll_to_end(const std::string& container, bool snap) {
     if (snap) st.scroll.snap();
 }
 
+void Ui::scroll_to_top(const std::string& container, bool snap) {
+    NodeState& st = states_[container];
+    st.scroll.target = 0;
+    if (snap) st.scroll.snap();
+}
+
 // ---- painting ----------------------------------------------------------------------------------------------------
 
 void Ui::paint_node(Canvas& canvas, int index) {
@@ -1250,11 +1264,16 @@ std::vector<std::string> Ui::audit(float min_gap) const {
         }
         const bool crimson = fit == SeamFit::CrimsonSkewed || fit == SeamFit::CrimsonRect ||
                              (fit == SeamFit::None && r.center().x < seam->x_at(r.center().y));
-        const bool skewed_edge = self && (fit == SeamFit::CrimsonSkewed || fit == SeamFit::BlueSkewed) &&
-                                 visible.h >= n.h - .5f;
+        // (A skewed node fitted by itself is drawn with its seam-side edge parallel to the seam: measured along that
+        // edge, at its whole box's middle, also while its scroller cuts part of it off - the part in view lies on
+        // the same edge. Its bounding box's corner is never drawn.)
+        const bool skewed_edge = self && (fit == SeamFit::CrimsonSkewed || fit == SeamFit::BlueSkewed);
+        const Rect whole = Rect{n.x, n.y, n.w, n.h}.translated(shift);
         float gap;
-        if (crimson) gap = seam->x_at(skewed_edge ? r.y + r.h / 2 : r.bottom()) - r.right();
-        else gap = r.x - seam->x_at(skewed_edge ? r.y + r.h / 2 : r.y);
+        if (skewed_edge && crimson) gap = seam->x_at(whole.y + whole.h / 2) - whole.right();
+        else if (skewed_edge) gap = whole.x - seam->x_at(whole.y + whole.h / 2);
+        else if (crimson) gap = seam->x_at(r.bottom()) - r.right();
+        else gap = r.x - seam->x_at(r.y);
         if (gap < min_gap - .5f)
             out.push_back(n.id + (crimson ? " (crimson)" : " (blue)") + " is " + fmt(gap) + " from the seam at " +
                           fmt(seam->c) + " (at least " + fmt(min_gap) + ")");
