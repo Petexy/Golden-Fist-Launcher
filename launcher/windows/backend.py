@@ -175,25 +175,64 @@ def failure(lines):
     return ''
 
 
+class Said(RuntimeError):
+    """A failure whose reason the task's '@error' line has said already (main.py adds none; another exception says
+    so with an attribute `said`)."""
+
+
+# Ninja's "[12/345] Building CXX object ..." (the game's build, its libraries'): how far that build is.
+NINJA_STEP = re.compile(r'^\[(\d+)/(\d+)\] ')
+
+
 def run_command(command, settings):
+    """`command` run, its lines passed on as they come (pip's progress lines and Ninja's counts as @progress: the
+    launcher's bar moves while it downloads or builds); a failure says why in an '@error' line and raises Said."""
+    from setup_game import PIP_PROGRESS, Paced
     print('Starting:', subprocess.list2cmdline(command), flush=True)
     last = collections.deque(maxlen=400)
+    built = Paced(lambda done, total: print('@progress %d %d' % (done, total), flush=True))
     with subprocess.Popen(command, cwd=settings.root, env=settings.environment(), stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
         try:
             for data in process.stdout:
                 line = decoded(data).rstrip('\r\n')
+                if found := PIP_PROGRESS.match(line):
+                    if int(found[2]): print('@progress %s %s' % (found[1], found[2]), flush=True)
+                    continue
                 print(line, flush=True)
                 last.append(line)
+                if found := NINJA_STEP.match(line):
+                    built(int(found[1]), int(found[2]))
                 if line.startswith('@folder '):
                     settings.values['install'] = line[8:].strip(); settings.save()
             result = process.wait()
         except BaseException:
             process.terminate(); process.wait(); raise
     if result:
-        # (Said in the task panel too: what a tester sends when it is all that is seen.)
-        if why := failure(list(last)): print('@error ' + why, flush=True)
-        raise RuntimeError(tr('backend.task_exited', 'Task exited with code {code}; see the log above.', code=result))
+        # (Said in the task panel too: what a tester sends when it is all that is seen. A program that said its own
+        # '@error' line said it already.)
+        if not any(line.startswith('@error ') for line in last):
+            program, told = Path(command[0]).name, last_said(list(last))
+            why = failure(list(last)) or (
+                tr('backend.command_failed', '{program} stopped with code {code}: {last}', program=program,
+                   code=result, last=told) if told else
+                tr('backend.command_failed_silent', '{program} stopped with code {code}.', program=program, code=result))
+            print('@error ' + why, flush=True)
+        raise Said(tr('backend.task_exited', 'Task exited with code {code}; see the log above.', code=result))
+
+
+# PowerShell's lines after an error's own: where it was thrown ("At C:\...\x.ps1:9 char:30") and the "+ ..." ones.
+POWERSHELL_PLACE = re.compile(r'^At .+:\d+ char:\d+$')
+
+
+def last_said(lines):
+    """The last line a program that failed said of its own (no protocol line, nor PowerShell's lines about where its
+    error was thrown), at most 300 letters; '' when none."""
+    for line in reversed(lines):
+        text = line.strip()
+        if text and not text.startswith(('@', '+')) and not POWERSHELL_PLACE.match(text):
+            return text if len(text) <= 300 else text[:297] + '...'
+    return ''
 
 
 def built_by(settings):
@@ -249,6 +288,48 @@ def importer(settings, *args, timeout=None):
                                                       code=result.returncode))
 
 
+def importer_needs(settings, action, names):
+    """(the C compiler, numpy and Pillow): what of Set Up Game's tools the importer needs for this task, as
+    setup_game.ensure_importer takes it. An add needs both (the games' helpers and C code are built on this PC). A
+    remove needs numpy and Pillow only when what the packs left share is made again (import_character.py remove():
+    a pack the game loads goes and another stays); finishing ('shared') always makes it again. Making it needs the
+    compiler only for a Tekken 8 fighter whose pack has no copy of what it takes from its game (made before packs
+    kept one): Tekken 8's own files are read then, whose decompressor is built here. When the packs cannot be read,
+    both (the importer says what is wrong)."""
+    if action == 'import': return True, True
+    try:
+        from ttt2char import pack
+        from ttt2char.characters import CHARACTERS, definition, game_of
+        folder = Path(settings.values['packs'])
+        known = {definition(f).CODE: definition(f) for f in CHARACTERS}
+        installed = pack.installed(str(folder))
+        loaded = [p for _, p in pack.loaded(installed)]
+        gone = {definition(name).CODE for name in names} if action == 'remove' else set()
+        stays = [p for p in loaded if p['code'] in known and p['code'] not in gone]
+        # (a pack whose replacing was stopped between its two renames: the importer puts it back first, pack.recover)
+        stopped = folder.is_dir() and any(n.startswith('.') and n.endswith('.old') for n in os.listdir(folder))
+        remake = action == 'shared' or stopped or (
+            bool(stays) and any(p['code'] in gone for p in loaded if p['code'] in known))
+    except Exception as error:                  # (never in the way of a remove: everything is got then)
+        print('Cannot tell what the importer needs (%s): getting all of it' % error, flush=True)
+        return True, True
+    compiler = remake and any(game_of(known[p['code']]) == 'tekken8' and not pack.carries_source(p['path'],
+                                                                                                known[p['code']])
+                              for p in stays)
+    return compiler, remake
+
+
+def tekken8_saves(t8, game, ids, references):
+    """Whether t8.dump(ids, references=references) runs Tekken 8: what it reads of this version is not saved yet
+    (its plan; anything unexpected: yes)."""
+    try:
+        out = os.path.abspath(t8.MOVESETS)
+        todo, common, _ = t8.plan(ids, references, t8.read_manifest(out, t8.game_version(game.game, game.library)), out)
+        return bool(todo or common)
+    except Exception:
+        return True
+
+
 def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
     os.environ.update(settings.environment())
     sys.path[:0] = [str(settings.root / 'local/windows-python'), str(settings.root / 'tools/characters'), str(Path(settings.values['tools']) / 'python')]
@@ -291,7 +372,8 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
         run_command([settings.game_command()[0], '--precompile'], settings)
     elif action in ('import', 'shared', 'remove'):
         from setup_game import ensure_importer
-        ensure_importer(settings, run_command)
+        compiler, packages = importer_needs(settings, action, names)
+        ensure_importer(settings, run_command, compiler, packages)
         # ('shared': their packs are made, only what all share is made again: no game is read, no moves are saved.)
         command = settings.import_command(names, action == 'remove', outfits, only_shared=action == 'shared')
         if action == 'import':
@@ -300,12 +382,19 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
             t8_fighters = [d for d in selected if game_of(d) == 'tekken8']
             if t8_fighters:
                 from ttt2char.tekken8 import autodump as t8
-                game = t8.find_tekken8()
                 ids = [d.TEKKEN8_ID for d in t8_fighters]
+                references = [fid for fid in t8.ROSTER if fid not in ids]
                 try:
-                    t8.dump(ids, references=[fid for fid in t8.ROSTER if fid not in ids])
+                    game = t8.find_tekken8()
+                    # (Tekken 8 runs hidden for a minute: the task says so, as the importer's own saving does)
+                    if tekken8_saves(t8, game, ids, references):
+                        print('@step dump ' + tr('worker.saving_tekken8', 'Saving what Tekken 8 has only while it runs '
+                                                                          '(it runs hidden in the background for a '
+                                                                          'minute)'), flush=True)
+                    t8.dump(ids, references=references)
                 except t8.DumpError as error:
                     print('@error ' + str(error), flush=True)        # (the task panel says why)
+                    error.said = True
                     raise
                 version = t8.game_version(game.game, game.library)
                 for d in t8_fighters:

@@ -179,6 +179,65 @@ class Folders(Project):
         self.prepare()
 
 
+class PlayersTools(unittest.TestCase):
+    """Set Up Game's tools as the first start gets them: its bar follows the downloads, the unpacking and pip's own
+    progress lines, and an unpacking stopped half-way (bin/clang++.exe there, the rest not) is done again."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / 'tools').mkdir()
+        lock = Path(__file__).resolve().parents[2] / 'tools/windows-bootstrap.lock.json'
+        (self.root / 'tools/windows-bootstrap.lock.json').write_bytes(lock.read_bytes())
+        self.lock = json.loads(lock.read_text(encoding='utf-8-sig'))
+        self.tools = self.root / 'local/windows-tools'
+        self.settings = SimpleNamespace(root=self.root, values={'tools': str(self.tools)})
+        # (all there: CMake, Ninja, SDL 3)
+        for path in ('python/cmake/data/bin/cmake.exe', 'python/bin/ninja.exe'):
+            (self.tools / path).parent.mkdir(parents=True, exist_ok=True); (self.tools / path).touch()
+        sdl = self.root / 'third_party/windows' / self.lock['sdl']['folder'] / bl.SDL_CONFIG
+        sdl.mkdir(parents=True); (sdl / 'SDL3Config.cmake').touch()
+        self.clang = self.tools / self.lock['compiler']['folder'] / 'bin/clang++.exe'
+        self.clang.parent.mkdir(parents=True); self.clang.touch()
+
+    def tools_got(self):
+        import setup_game
+        fractions = []
+        report = Report(); report.fraction = fractions.append
+        def download(asset, cache, progress):
+            progress(50, 200); progress(200, 200)
+            return cache
+        def unzip(archive, target, progress):
+            progress(1, 4); progress(4, 4)
+            setup_game.unpacking_mark(target, Path(archive).stem).unlink(missing_ok=True)
+        with mock.patch('setup_game.download', side_effect=download) as got, mock.patch('setup_game.unzip', side_effect=unzip):
+            bl.players_tools(self.settings, report, FakeRun(), root=self.root)
+        return got.call_count, report.steps, fractions
+
+    def test_nothing_is_got_when_all_is_there(self):
+        self.assertEqual(self.tools_got(), (0, [], []))
+
+    def test_a_stopped_unpacking_is_done_again(self):
+        import setup_game
+        setup_game.unpacking_mark(self.tools, setup_game.COMPILER_ARCHIVE).write_text('stopped')
+        count, steps, fractions = self.tools_got()
+        self.assertEqual((count, steps), (1, ['Getting the C compiler (once)', 'Unpacking the C compiler (once)']))
+        self.assertEqual(fractions, [0.25, 1.0, 0.25, 1.0])
+        self.assertTrue(setup_game.unpacked(self.tools, setup_game.COMPILER_ARCHIVE))
+
+    def test_pips_progress_moves_the_bar(self):
+        (self.tools / 'python/cmake/data/bin/cmake.exe').unlink()
+        fractions, calls = [], []
+        report = Report(); report.fraction = fractions.append
+        def run(argv, failure, lines=None, cwd=None):
+            calls.append(argv)
+            for line in ('Collecting cmake==4.1.2', 'Progress 0 of 400', 'Progress 100 of 400', 'Progress 0 of 0'):
+                lines(line)
+        bl.players_tools(self.settings, report, run, root=self.root)
+        self.assertEqual(report.steps, ['Getting CMake and Ninja (once)'])
+        self.assertEqual(fractions, [0.0, 0.25])
+        self.assertEqual(calls[0][1:4], ['-m', 'pip', 'install'])
+
+
 class Builds(Project):
     def test_first_start_builds_then_reuses_the_build(self):
         run = FakeRun()
