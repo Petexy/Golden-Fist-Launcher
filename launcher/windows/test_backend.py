@@ -94,6 +94,17 @@ class LauncherBackend(unittest.TestCase):
         status,owned=(c.args[0] for c in run.call_args_list)
         self.assertEqual(status[status.index('--3ds')+1],'D:/3ds/gon.3ds')
         self.assertNotIn('--tekken3',owned)
+        self.assertNotIn('--look',status)
+        # (the look switch: main.py --look, passed on to an import and the status as the Linux launcher passes it)
+        self.settings.copies['look']='tekken3'
+        cmd=self.settings.import_command(['gon'])
+        self.assertEqual(cmd[cmd.index('--look')+1],'tekken3')
+        self.assertNotIn('--look',self.settings.import_command(['gon'],True))
+        with mock.patch.object(backend.subprocess,'run',return_value=mock.Mock(stdout='{}',stderr='',returncode=0)) as run:
+            backend.importer(self.settings,'status')
+        status=run.call_args.args[0]
+        self.assertEqual(status[status.index('--look')+1],'tekken3')
+        self.assertEqual(status[status.index('--3ds')+1],'D:/3ds/gon.3ds')
     def test_incomplete_title_and_empty_selection_are_rejected(self):
         with self.assertRaises(ValueError):self.settings.import_command(['reina'])
         with self.assertRaises(ValueError):self.settings.import_command([])

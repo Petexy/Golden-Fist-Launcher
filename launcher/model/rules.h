@@ -79,6 +79,10 @@ std::vector<const Fighter*> outfit_choices(const Facts& facts);
 bool outfits_changed(const Facts& facts, const Fighter& fighter);
 std::vector<std::string> outfits_to_change(const Facts& facts);
 bool newer_on_main(const Facts& facts, const std::string& fighter);
+// The look a Tekken 3 character with another look (Gon) is made with now, as an import makes him: the 3DS game's
+// (kLook3ds) when his look switch is set to it (launcher.ini look3ds_use) and the image chosen of that game can be
+// read, else Tekken 3's (kTekken3).
+std::string wanted_look(const Facts& facts);
 
 // Everything Home's UPDATE brings up to date, in its order: the launcher (a newer release, when this one updates
 // itself), the game program (built again: for this launcher, or for the new one after it), the added characters

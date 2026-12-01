@@ -441,6 +441,17 @@ class Routing(unittest.TestCase):
              mock.patch('query.main', return_value=0), \
              mock.patch('build_launcher.main', side_effect=AssertionError('bridge')):
             self.assertEqual(main.main(), 0)
+        # (the copies chosen for Tekken 3's fighter and his look, as the launcher passes them: on to the status)
+        with mock.patch.object(sys, 'argv', ['main.py', '--query', 'status', '--tekken3', 'D:/t3.cue', '--3ds',
+                                             'D:/gon.3ds', '--look', 'tekken3']), \
+             mock.patch('query.main', return_value=0) as asked:
+            self.assertEqual(main.main(), 0)
+        self.assertEqual(asked.call_args.args[1].copy_args(),
+                         ['--tekken3', 'D:/t3.cue', '--3ds', 'D:/gon.3ds', '--look', 'tekken3'])
+        with mock.patch.object(sys, 'argv', ['main.py', '--query', 'status']), \
+             mock.patch('query.main', return_value=0) as asked:
+            self.assertEqual(main.main(), 0)
+        self.assertEqual(asked.call_args.args[1].copy_args(), [])
 
 
 @unittest.skipUnless(os.name == 'nt', 'the Tk window is tried on Windows only (no window on a developer\'s desktop)')

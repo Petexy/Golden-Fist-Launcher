@@ -163,6 +163,11 @@ struct FighterRow {
     std::vector<Action> buttons;   // remove:<name>, fighter:<name>
     std::string button_note;       // "Not owned" in place of Add Again / Update
     Describe describe;             // the row's: name, state, explanation
+    // A Tekken 3 character with another look (Gon), his disc image readable: his look switch, one item per look
+    // (look:tekken3, look:3ds; kSwitch, `checked`: the look an import gives him now, rules.h wanted_look), and the
+    // 3DS game's image that look is read from (choose-3ds, forget-3ds: the TEKKEN 3 group header's choices).
+    std::vector<Action> looks;
+    std::vector<Action> look_copies;
     bool operator==(const FighterRow&) const = default;
 };
 

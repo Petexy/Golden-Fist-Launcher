@@ -175,6 +175,9 @@ struct LauncherSettings {
     // The copies chosen for Tekken 3's characters (Fighters): the Tekken 3 disc image and the 3DS game's image for
     // Gon's other look (optional). UTF-8 paths, empty: none chosen.
     std::string tekken3_copy, look3ds_copy;
+    // The look his panel's switch is set to: the 3DS game's (on by default: with its image chosen, that look, as
+    // before the switch) or, false, his Tekken 3 look whatever image is chosen.
+    bool look3ds_use = true;
     bool operator==(const LauncherSettings&) const = default;
 };
 
@@ -197,8 +200,9 @@ struct Facts {
     bool icon = false;      // <folder>/icon.png is there (the banner's)
     fs::path chosen_game;   // a .wua chosen or given (Linux: shown in the card)
     // The copies chosen for Tekken 3's characters (launcher.ini, LauncherSettings): the status asks about them, an
-    // import reads them. Empty: none chosen.
+    // import reads them. Empty: none chosen. look3ds_use: the look switch (LauncherSettings), passed on with them.
     fs::path tekken3_copy, look3ds_copy;
+    bool look3ds_use = true;
     std::optional<Preflight> preflight;
     fs::path installing;       // the folder the install that runs goes to
     bool game_running = false; // the installed program runs (started here or elsewhere)

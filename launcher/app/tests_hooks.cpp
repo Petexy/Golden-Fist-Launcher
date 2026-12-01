@@ -570,7 +570,11 @@ void App::test_tick(double t) {
         int shown = 0, narrow = 0, declared = 0;
         float lo = 1e9f, hi = 0;
         std::string first_narrow;
-        const Rect view = ui_->rect(picker_ ? "pk/crimson" : "");
+        // (In view: inside the browser's list, else the screen's crimson list, as scrolled.)
+        const Rect view = ui_->rect(picker_                         ? "pk/crimson"
+                                    : screen_ == Screen::kFighters ? "fi/crimson"
+                                    : screen_ == Screen::kSettings ? "st/crimson"
+                                                                   : "home/crimson");
         for (const std::string& id : ui_->focusable_ids()) {
             if (!id.starts_with(prefix)) continue;
             ++declared;

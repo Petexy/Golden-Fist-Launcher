@@ -262,6 +262,16 @@ struct ButtonSpec {
     Half half = Half::Blue;         // the focused ghost's colour
 };
 void button(Ui& ui, const std::string& id, const ButtonSpec& spec, Focus focus = {}, const Box& box = {});
+// One choice of a switch on the blue side (Gon's look: Tekken 3 | 3DS), each choice an item of its own beside the
+// others in a row (Accept or a click chooses it): the chips the blue side shows a setting's choices with (chips()),
+// the chosen one lit blue with its mark filled, at a small button's height so that they stand in a row of buttons;
+// disabled: dimmed (Accept gives Refused, whose why the launcher says).
+struct ChoiceChipSpec {
+    std::string label{};
+    bool on = false;
+    bool disabled = false;
+};
+void choice_chip(Ui& ui, const std::string& id, const ChoiceChipSpec& spec, Focus focus = {}, const Box& box = {});
 
 // The blue half's content follows the focused item: when its key changes, the old content slides out toward the
 // seam's far side and fades while the new one slides in from the seam (direction of the move: dy -1 up, 1 down).

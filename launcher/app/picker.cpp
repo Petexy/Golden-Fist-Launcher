@@ -122,6 +122,11 @@ void App::open_picker(bool folder, const std::string& purpose) {
     p.folder = folder;
     p.purpose = purpose;
     p.back_focus = ui_->focused();
+    for (const char* id : {"home/crimson", "fi/crimson", "st/crimson", "ready/crimson"})
+        if (const NodeState* s = ui_->state(id)) {
+            p.back_scroller = id;
+            p.back_scroll = s->scroll.target;
+        }
     p.session = ++picker_serial_;
     // (A double-click's second click lands on the browser that its first opened, or on what the first one's choice
     // closed it onto: neither is meant.)
@@ -288,6 +293,8 @@ bool App::shortcut(const ui::RawEvent& raw) {
 void App::close_picker() {
     if (!picker_) return;
     const std::string back = picker_->back_focus;
+    scroll_back_id_ = picker_->back_scroller;
+    scroll_back_ = picker_->back_scroll;
     picker_.reset();
     ui_->hold_pointer(kDoubleClickSeconds);
     wipe_->start(now(), -1, model_->launcher_settings().reduce_motion);

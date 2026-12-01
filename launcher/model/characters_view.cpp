@@ -66,22 +66,26 @@ Action choose_tekken3(const Facts& facts) {
     return a;
 }
 
-// The 3DS game's image for a Tekken 3 character's other look: chosen, or another; Forget when one is chosen.
-// Why a Tekken 3 fighter is to update for his look (the 3DS image chosen, or no longer).
 // What a character added or updated only up to its last step shows: their pack is made, what all share is not yet.
 std::string unshared_text() {
     return tr("chars.update_unshared", "Adding or updating them was stopped before the select screen was made again: "
                                        "Update finishes it.");
 }
 
-std::string look_update_text(const Fighter& f) {
-    return f.look == kLook3ds ? tr("chars.update_look_tekken3", "Made with their look from the 3DS game, whose image "
-                                                                "is no longer chosen: updating them gives them back "
-                                                                "their Tekken 3 look.")
-                              : tr("chars.update_look3ds", "Made with their Tekken 3 look: updating them gives them "
-                                                           "their look from the 3DS game image chosen.");
+// Why a Tekken 3 fighter is to update for his look: his look switch set to the other one, the 3DS image chosen, or no
+// longer.
+std::string look_update_text(const Facts& facts, const Fighter& f) {
+    if (f.look != kLook3ds)
+        return tr("chars.update_look3ds", "Made with their Tekken 3 look: updating them gives them their look from the "
+                                          "3DS game image chosen.");
+    return !facts.look3ds_use && !facts.look3ds_copy.empty()
+               ? tr("chars.update_look_switched", "Made with their look from the 3DS game, and their Tekken 3 look is "
+                                                  "chosen: updating them gives it to them.")
+               : tr("chars.update_look_tekken3", "Made with their look from the 3DS game, whose image is no longer "
+                                                 "chosen: updating them gives them back their Tekken 3 look.");
 }
 
+// The 3DS game's image for a Tekken 3 character's other look: chosen, or another; Forget when one is chosen.
 std::vector<Action> look3ds_actions(const Facts& facts) {
     const ChosenCopy& c = facts.status->look3ds;
     std::vector<Action> out;
@@ -106,6 +110,43 @@ std::vector<Action> look3ds_actions(const Facts& facts) {
         out.push_back(forget);
     }
     return out;
+}
+
+// A Tekken 3 character with another look, his disc image readable: his look switch (look:tekken3, look:3ds, the
+// look an import gives him now checked) and the 3DS game's image that look is read from (its panel's copies of the
+// TEKKEN 3 header's Choose / Change and Forget). Choosing a look keeps it (launcher.ini look3ds_use); added with the
+// other look, they are updated to it at once (LauncherModel::chosen_look), so a look that cannot be had now - the
+// 3DS one without a readable image, any while a task runs, the other one while their update cannot run - is disabled
+// with why.
+void look_switch(const Facts& facts, const Fighter& f, FighterRow& r) {
+    const ImporterStatus& s = *facts.status;
+    const std::string wanted = wanted_look(facts);
+    for (const char* look : {kTekken3, kLook3ds}) {
+        const bool other = std::string_view(look) == kLook3ds;
+        std::string why;
+        if (other && !s.look3ds.found)
+            why = facts.look3ds_copy.empty() ? tr("chars.look3ds_first", "Choose your 3DS image first.")
+                  : facts.status_loading     ? tr("chars.look3ds_checking", "Your 3DS image is being checked…")
+                  : s.look3ds.error.empty()  ? tr("chars.look3ds_unreadable", "Your 3DS image cannot be read.")
+                                             : s.look3ds.error;
+        else if (facts.task)
+            why = task_why(tr("chars.wait_look", "Wait for it to end, then change their look."));
+        else if (f.added() && f.look != look) {
+            // (pressing it updates them: as their Update would)
+            if (f.newer)
+                why = tr("chars.pill_newer_explain", "Made by a newer version of Golden Fist Launcher: the game leaves "
+                                                     "them out until it is updated.");
+            else
+                game_usable(facts, f.game, &why);
+        }
+        Action a = button(std::string("look:") + look, other ? std::string("3DS") : std::string(game_name(kTekken3)),
+                          why.empty(), why);
+        a.kind = ActionKind::kSwitch;
+        a.checked = wanted == look;
+        a.describe.title = tr("chars.look_title", "{name}: look", {{"name", f.display}}); // (a refusal's title)
+        r.looks.push_back(a);
+    }
+    r.look_copies = look3ds_actions(facts);
 }
 
 // Why an import button of a game is disabled, when nothing else says: the
@@ -162,7 +203,7 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
                       f.only_unshared() ? unshared_text()
                       : f.stand_in ? tr("chars.update_stand_in",
                                       "They fight with Heihachi's moves: updating them gives them their own.")
-                      : f.look_update ? look_update_text(f)
+                      : f.look_update ? look_update_text(facts, f)
                       : f.without_subtitles
                           ? tr("chars.update_subtitles", "Their intro and win subtitles could not be saved from Tekken "
                                                          "7 when they were added (Steam was not running): updating "
@@ -243,6 +284,7 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
     }
     // (A Tekken 3 character: what to do when the disc image cannot be read, beside Add.)
     if (f.of(kTekken3) && facts.status && !facts.status->tekken3.found) r.buttons.push_back(choose_tekken3(facts));
+    if (f.looks && facts.status && facts.status->tekken3.found) look_switch(facts, f, r);
     r.describe.title = f.display;
     r.describe.state = r.pill                  ? r.pill->text
                        : !r.state_text.empty() ? r.state_text
@@ -554,7 +596,7 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
                                         "made again: Update finishes it.",
                                         "Adding or updating {n} characters was stopped before the select screen was "
                                         "made again: Update All finishes it.")
-                              : updates.size() == 1 && updates[0]->look_update ? look_update_text(*updates[0])
+                              : updates.size() == 1 && updates[0]->look_update ? look_update_text(facts, *updates[0])
                               : updates.size() == 1
                                   ? tr("chars.updates_one", "{name} was made by an older version: update them to get "
                                                             "what this one adds.",

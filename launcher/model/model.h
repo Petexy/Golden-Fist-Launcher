@@ -287,6 +287,8 @@ private:
     void start_task(TaskSpec spec, double now);
     void start_import(const std::vector<std::string>& names, double now);
     void start_remove(const std::vector<std::string>& names, double now);
+    // Gon's look switch (look:tekken3 / look:3ds): the look kept, and an added one updated to it at once.
+    std::vector<Effect> chosen_look(const std::string& look, double now);
     void start_update(double now);
     void start_worker(TaskKind kind, std::string title, double now);
     std::vector<Effect> play(double now);
