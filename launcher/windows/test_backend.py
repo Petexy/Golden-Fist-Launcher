@@ -249,6 +249,9 @@ class OlderGame(unittest.TestCase):
         self.assertEqual(older_game(self.settings,files),'')
 
 class T8Extraction(unittest.TestCase):
+    def packs(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        return temp.name
     def extract(self, names, complete=True):
         from backend import worker
         from ttt2char.tekken8 import autodump as t8
@@ -263,6 +266,7 @@ class T8Extraction(unittest.TestCase):
              mock.patch.object(t8, 'game_version', return_value='test'), \
              mock.patch.object(t8, 'saved_files', return_value=[]) as saved, \
              mock.patch.object(t8, 'whole', return_value=complete), \
+             mock.patch('backend.tekken8_saves', return_value=True), \
              mock.patch('runpy.run_path') as run, \
              mock.patch('setup_game.ensure_importer') as tools, \
              mock.patch.object(sys, 'argv', sys.argv[:]), \
@@ -290,7 +294,7 @@ class T8Extraction(unittest.TestCase):
         from ttt2char.tekken8 import autodump as t8
         settings = mock.Mock()
         settings.root = Path(__file__).resolve().parents[2]
-        settings.values = {'tools': str(settings.root / 'local/windows-tools')}
+        settings.values = {'tools': str(settings.root / 'local/windows-tools'), 'packs': self.packs()}
         settings.environment.return_value = {}
         settings.import_command.return_value = ['python', '-u', 'import_character.py', 'reina', '--only-shared']
         with mock.patch.object(t8, 'dump') as dump, mock.patch.object(t8, 'find_tekken8') as find, \
@@ -314,6 +318,7 @@ class T8Extraction(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(t8, 'find_tekken8', return_value=SimpleNamespace(game='g', library='l')), \
              mock.patch.object(t8, 'dump', side_effect=t8.DumpError('this Tekken 8 build is not known')), \
+             mock.patch('backend.tekken8_saves', return_value=True), \
              mock.patch('runpy.run_path') as run, mock.patch('setup_game.ensure_importer'), \
              mock.patch.object(sys, 'argv', sys.argv[:]), mock.patch.object(sys, 'path', sys.path[:]), \
              contextlib.redirect_stdout(out):
@@ -321,5 +326,315 @@ class T8Extraction(unittest.TestCase):
                 worker(settings, 'import', ['clive'])
         run.assert_not_called()
         self.assertIn('@error this Tekken 8 build is not known\n', out.getvalue())
+
+
+SAVING_TEKKEN8 = ('@step dump Saving what Tekken 8 has only while it runs (it runs hidden in the background for a '
+                  'minute)')
+
+
+def make_pack(folder, name, source=True, current=True):
+    """A pack of fighter `name` in characters folder `folder` (made-up files: a character.ini, its copy of what
+    shared/ takes from its game when `source`)."""
+    from ttt2char import pack
+    from ttt2char.characters import definition
+    d = definition(name)
+    path = Path(folder) / d.CODE
+    path.mkdir(parents=True)
+    (path / 'character.ini').write_text('code=%s\ndonor=law\nformat=%d\n' % (d.CODE, 1 if current else 0))
+    if source:
+        (path / pack.SOURCE).mkdir()
+        for picture in pack.source_pictures(d):
+            (path / pack.SOURCE / pack.source_name(picture)).write_bytes(b'made up')
+    return path
+
+
+class Tekken8Saving(unittest.TestCase):
+    """The audit's F8: a Tekken 8 fighter's add ran Tekken 8 hidden (a minute and more) before the importer with no
+    step line, so the launcher said "Starting…" all along. It says what the importer says for its own saving."""
+    def settings(self):
+        settings = mock.Mock()
+        settings.root = Path(__file__).resolve().parents[2]
+        settings.values = {'tools': str(settings.root / 'local/windows-tools')}
+        settings.environment.return_value = {}
+        settings.import_command.return_value = ['python', '-u', 'import_character.py', 'reina']
+        return settings
+    def add(self, saves):
+        from backend import worker
+        from ttt2char.tekken8 import autodump as t8
+        out, seen = io.StringIO(), []
+        dump = lambda *args, **kwargs: seen.append(out.getvalue())   # (what was said before Tekken 8 ran)
+        with mock.patch.object(t8, 'find_tekken8', return_value=SimpleNamespace(game='g', library='l')), \
+             mock.patch.object(t8, 'dump', side_effect=dump), mock.patch.object(t8, 'game_version', return_value='v'), \
+             mock.patch.object(t8, 'saved_files', return_value=[]), mock.patch.object(t8, 'whole', return_value=True), \
+             mock.patch('backend.tekken8_saves', return_value=saves) as plan, \
+             mock.patch('runpy.run_path') as run, mock.patch('setup_game.ensure_importer'), \
+             mock.patch.object(sys, 'argv', sys.argv[:]), mock.patch.object(sys, 'path', sys.path[:]), \
+             contextlib.redirect_stdout(out):
+            worker(self.settings(), 'import', ['reina'])
+        run.assert_called_once()
+        self.assertEqual(plan.call_args.args[2], [28])
+        return seen[0], out.getvalue()
+    def test_the_step_is_said_before_tekken8_runs(self):
+        before, said = self.add(True)
+        self.assertEqual(before.splitlines(), [SAVING_TEKKEN8])
+        self.assertEqual(said.count('@step dump '), 1)
+    def test_no_step_when_it_has_nothing_to_save(self):
+        before, said = self.add(False)
+        self.assertNotIn('@step dump', said)
+    def test_what_it_reads_decides(self):
+        # (its plan, in a movesets folder of the test's: nothing saved yet, so it reads them)
+        from backend import tekken8_saves
+        from ttt2char.tekken8 import autodump as t8
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        game = SimpleNamespace(game='g', library='l')
+        with mock.patch.object(t8, 'MOVESETS', temp.name), mock.patch.object(t8, 'game_version', return_value={'build': '1'}):
+            self.assertTrue(tekken8_saves(t8, game, [28], [29]))
+            with mock.patch.object(t8, 'plan', return_value=([], False, {})) as plan:
+                self.assertFalse(tekken8_saves(t8, game, [28], [29]))
+            self.assertEqual(plan.call_args.args[:2], ([28], [29]))
+            self.assertEqual(plan.call_args.args[3], os.path.abspath(temp.name))
+            with mock.patch.object(t8, 'plan', return_value=([(28, False)], False, {})):
+                self.assertTrue(tekken8_saves(t8, game, [28], [29]))
+            with mock.patch.object(t8, 'plan', side_effect=KeyError('fighters')):
+                self.assertTrue(tekken8_saves(t8, game, [28], [29]), 'when it cannot tell, it says it')
+
+
+class ImporterNeeds(unittest.TestCase):
+    """The audit's F9: Remove got the C compiler (~100 MB) first when it was missing, though removing compiles
+    nothing. What the task needs: an add the compiler, numpy and Pillow; a remove numpy and Pillow only when what
+    the packs left share is made again, finishing ('shared') always; the compiler then only for a Tekken 8 pack
+    without its copy of what it takes from its game (its game's files are read: their decompressor is built)."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        self.packs = Path(temp.name) / 'characters'; self.packs.mkdir()
+        self.settings = SimpleNamespace(values={'packs': str(self.packs)})
+    def needs(self, action, names):
+        from backend import importer_needs
+        return importer_needs(self.settings, action, names)
+    def test_an_add_needs_everything(self):
+        self.assertEqual(self.needs('import', ['gon']), (True, True))
+    def test_a_remove_compiles_nothing(self):
+        make_pack(self.packs, 'kazumi'); make_pack(self.packs, 'reina'); make_pack(self.packs, 'gon')
+        self.assertEqual(self.needs('remove', ['kazumi']), (False, True))
+        self.assertEqual(self.needs('remove', ['kazumi', 'reina']), (False, True))
+    def test_the_last_one_going_makes_nothing_again(self):
+        make_pack(self.packs, 'kazumi')
+        self.assertEqual(self.needs('remove', ['kazumi']), (False, False))
+        make_pack(self.packs, 'gon', current=False)       # (an older importer's: the game does not load it)
+        self.assertEqual(self.needs('remove', ['kazumi']), (False, False))
+        self.assertEqual(self.needs('remove', ['gon']), (False, False))
+    def test_finishing_makes_it_again(self):
+        self.assertEqual(self.needs('shared', ['gon']), (False, True))
+        make_pack(self.packs, 'gon'); make_pack(self.packs, 'reina')
+        self.assertEqual(self.needs('shared', ['gon']), (False, True))
+    def test_a_tekken8_pack_without_its_copy_needs_the_compiler(self):
+        make_pack(self.packs, 'kazumi'); make_pack(self.packs, 'reina', source=False)
+        self.assertEqual(self.needs('remove', ['kazumi']), (True, True))
+        self.assertEqual(self.needs('shared', ['kazumi']), (True, True))
+        self.assertEqual(self.needs('remove', ['reina']), (False, True), 'it goes: nothing is read of it')
+    def test_a_tekken7_pack_without_its_copy_does_not(self):
+        # (Tekken 7's files are read in Python)
+        make_pack(self.packs, 'kazumi', source=False); make_pack(self.packs, 'gon')
+        self.assertEqual(self.needs('remove', ['gon']), (False, True))
+    def test_a_pack_put_back_first_counts(self):
+        make_pack(self.packs, 'kazumi')
+        (self.packs / '.rei.old').mkdir()                 # (a replacing stopped between its renames)
+        self.assertEqual(self.needs('remove', ['kazumi']), (False, True))
+    def test_when_it_cannot_tell_it_gets_everything(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.needs('remove', ['nobody']), (True, True))
+        self.assertIn('getting all of it', out.getvalue())
+    def test_the_worker_asks_for_what_it_needs(self):
+        from backend import worker, run_command
+        make_pack(self.packs, 'kazumi'); make_pack(self.packs, 'gon')
+        title = self.packs.parent / 'title'
+        (title / 'code').mkdir(parents=True); (title / 'code/Tekken.rpx').touch()
+        (title / 'content/hdd').mkdir(parents=True); (title / 'content/hdd/data000.ofs').touch()
+        settings = Settings(self.packs.parent / 'build', self.packs.parent / 'settings.json', self.packs.parent)
+        settings.values.update(title=str(title), packs=str(self.packs), install='', data=str(self.packs.parent / 'TTT2Ultimate'))
+        for action, names, needs in (('remove', ['kazumi'], (False, True)), ('shared', ['gon'], (False, True)),
+                                     ('import', ['gon'], (True, True))):
+            with mock.patch('setup_game.ensure_importer') as tools, mock.patch('runpy.run_path') as run, \
+                 mock.patch.dict(os.environ), mock.patch.object(sys, 'argv', sys.argv[:]), \
+                 mock.patch.object(sys, 'path', sys.path[:]):
+                worker(settings, action, names)
+            self.assertEqual(tools.call_args.args, (settings, run_command, *needs), action)
+            run.assert_called_once()
+
+
+class FakeImporter:
+    """A project folder whose importer and launcher.py are made-up scripts: they write the arguments they were given
+    and print the lines a real one prints (the shared step's @progress among log lines)."""
+    LINES = ['Making what the packs share for 2 fighters ...', '@step shared', '@progress 0 40', '  select screen',
+             '@progress 17 40', '@progress 40 40', '@added gon', '@done']
+    def __init__(self, test):
+        temp = tempfile.TemporaryDirectory(); test.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        tools = self.root / 'tools/characters'; tools.mkdir(parents=True)
+        self.argv = self.root / 'argv.json'
+        (tools / 'import_character.py').write_text(
+            'import json, sys\n'
+            'open(%r, "w").write(json.dumps(sys.argv[1:]))\n'
+            'for line in %r: print(line, flush=True)\n' % (str(self.argv), self.LINES))
+        (tools / 'launcher.py').write_text('import json, sys\nprint(json.dumps({"argv": sys.argv[1:]}))\n')
+        self.title = self.root / 'title'
+        (self.title / 'code').mkdir(parents=True); (self.title / 'code/Tekken.rpx').touch()
+        (self.title / 'content/hdd').mkdir(parents=True); (self.title / 'content/hdd/data000.ofs').touch()
+        self.packs = self.root / 'TTT2Ultimate/characters'; self.packs.mkdir(parents=True)
+        self.config = self.root / 'settings.json'
+        write_json(self.config, {'title': str(self.title), 'packs': str(self.packs), 'install': '',
+                                 'data': str(self.root / 'TTT2Ultimate'), 'saves': str(self.root / 'saves'),
+                                 'tools': str(self.root / 'tools-windows')})
+    def main(self, argv):
+        """main.py run with `argv` (as the launcher program starts it), in this folder: (exit code, its lines)."""
+        import main
+        out = io.StringIO()
+        with mock.patch('main.Settings', lambda build, config: Settings(build, config, self.root)), \
+             mock.patch.object(sys, 'argv', ['main.py', *argv]), mock.patch('setup_game.ensure_importer'), \
+             mock.patch.dict(os.environ), mock.patch.object(sys, 'path', sys.path[:]), contextlib.redirect_stdout(out):
+            code = main.main()
+        return code, out.getvalue().splitlines()
+    def given(self):
+        import json
+        return json.loads(self.argv.read_text())
+
+
+class LauncherArguments(unittest.TestCase):
+    """Round 1's Windows path: the launcher program's arguments (launcher/model/model.cpp WindowsCommands, the same
+    copies and look as LinuxCommands passes) reach the importer and launcher.py status, and the importer's lines of
+    the shared step (its @progress) come out of the worker unchanged and in order."""
+    COPIES = ['--tekken3', 'D:/ps1/Tekken 3 (Europe) (Track 1).bin', '--3ds', 'D:/3ds/Gon.3ds', '--look', '3ds']
+    def worker_argv(self, fake, action, names, copies=True):
+        # (WindowsCommands::worker_command: the copies only for import and shared)
+        return ['--build-dir', str(fake.root / 'build'), '--config', str(fake.config), '--worker', action,
+                '--cancel-file', str(fake.root / (action + '.cancel')), '--outfits', 'none',
+                *(self.COPIES if copies else []), *names]
+    def test_finishing_passes_the_copies_and_relays_the_shared_step(self):
+        fake = FakeImporter(self)
+        code, lines = fake.main(self.worker_argv(fake, 'shared', ['gon']))
+        self.assertEqual(code, 0)
+        self.assertEqual([l for l in lines if l in FakeImporter.LINES], FakeImporter.LINES)
+        given = fake.given()
+        self.assertEqual(given[0], 'gon')
+        self.assertIn('--only-shared', given); self.assertIn('--progress', given); self.assertNotIn('--outfits', given)
+        self.assertNotIn('--remove', given)
+        for key, value in zip(self.COPIES[::2], self.COPIES[1::2]):
+            self.assertEqual(given[given.index(key) + 1], value, key)
+        self.assertEqual(given[given.index('--game') + 1], str(fake.title))
+        self.assertEqual(given[given.index('--out') + 1], str(fake.packs))
+    def test_an_add_passes_the_copies_and_the_look(self):
+        fake = FakeImporter(self)
+        argv = self.worker_argv(fake, 'import', ['gon'])
+        argv[argv.index('--outfits') + 1] = 'gon'
+        self.assertEqual(fake.main(argv)[0], 0)
+        given = fake.given()
+        self.assertEqual(given[given.index('--outfits') + 1], 'gon'); self.assertNotIn('--only-shared', given)
+        for key, value in zip(self.COPIES[::2], self.COPIES[1::2]):
+            self.assertEqual(given[given.index(key) + 1], value, key)
+    def test_a_remove_passes_none(self):
+        # (as on Linux: the remove's shared step reads no disc for packs that carry their copy)
+        fake = FakeImporter(self)
+        self.assertEqual(fake.main(self.worker_argv(fake, 'remove', ['gon'], copies=False))[0], 0)
+        given = fake.given()
+        self.assertEqual(given[0], 'gon'); self.assertIn('--remove', given)
+        for key in ('--tekken3', '--3ds', '--look', '--only-shared', '--outfits'): self.assertNotIn(key, given)
+    def test_status_gets_the_copies_and_the_look(self):
+        # (WindowsCommands::status: main.py --query status and the copies)
+        import json
+        fake = FakeImporter(self)
+        code, lines = fake.main(['--build-dir', str(fake.root / 'build'), '--config', str(fake.config), '--query',
+                                 'status', *self.COPIES])
+        self.assertEqual(code, 0)
+        answer = json.loads(lines[-1])
+        self.assertEqual(answer['argv'][0], 'status')
+        self.assertEqual(answer['argv'][1:], self.COPIES)
+
+
+class RunCommand(unittest.TestCase):
+    """What the worker's programs say passed on: pip's and Ninja's progress as @progress (the launcher's bar moves
+    while they download or build), and why one failed in an '@error' line (the task panel shows it)."""
+    def run_script(self, script):
+        from backend import run_command
+        settings = SimpleNamespace(root=Path.cwd(), environment=lambda: dict(os.environ), values={}, save=lambda: None)
+        out = io.StringIO()
+        error = None
+        with contextlib.redirect_stdout(out):
+            try:
+                run_command([sys.executable, '-c', script], settings)
+            except Exception as e:
+                error = e
+        return out.getvalue().splitlines()[1:], error
+    def prints(self, *lines, code=0):
+        return 'import sys; [print(line, flush=True) for line in %r]; sys.exit(%d)' % (list(lines), code)
+    def test_pips_progress_lines(self):
+        lines, error = self.run_script(self.prints('Collecting numpy==2.3.4', 'Progress 0 of 12582912',
+                                                   'Progress 6291456 of 12582912', 'Progress 12582912 of 12582912',
+                                                   'Progress 0 of 0', 'Installing collected packages: numpy'))
+        self.assertIsNone(error)
+        self.assertEqual(lines, ['Collecting numpy==2.3.4', '@progress 0 12582912', '@progress 6291456 12582912',
+                                 '@progress 12582912 12582912', 'Installing collected packages: numpy'])
+    def test_ninjas_counts(self):
+        lines, error = self.run_script(self.prints('[1/3] Building CXX object a.obj', '[2/3] Building CXX object b.obj',
+                                                   '[3/3] Linking CXX executable game.exe'))
+        self.assertIsNone(error)
+        self.assertEqual(lines[:2], ['[1/3] Building CXX object a.obj', '@progress 1 3'])
+        self.assertEqual(lines[-2:], ['[3/3] Linking CXX executable game.exe', '@progress 3 3'])
+    def test_a_failure_says_why(self):
+        # (PowerShell's throw: its message, then where it was thrown)
+        lines, error = self.run_script(self.prints(
+            '-- Configuring incomplete, errors occurred!', 'Runtime configure failed',
+            "At C:\\TTT2\\tools\\build_windows_runtime.ps1:9 char:30",
+            "+ if ($LASTEXITCODE -ne 0) { throw 'Runtime configure failed' }",
+            '+                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+            '    + CategoryInfo          : OperationStopped: (Runtime configure failed:String) [], RuntimeException',
+            '    + FullyQualifiedErrorId : Runtime configure failed', code=1))
+        from backend import Said
+        self.assertIsInstance(error, Said); self.assertIsInstance(error, RuntimeError)
+        program = Path(sys.executable).name
+        self.assertEqual(lines[-1], '@error %s stopped with code 1: Runtime configure failed' % program)
+    def test_a_silent_failure(self):
+        lines, error = self.run_script(self.prints(code=3))
+        self.assertEqual(lines, ['@error %s stopped with code 3.' % Path(sys.executable).name])
+    def test_a_build_error_is_named(self):
+        lines, error = self.run_script(self.prints("C:/TTT2/a.cpp:1:2: error: use of undeclared identifier 'x'",
+                                                   'ninja: build stopped: subcommand failed.', code=1))
+        self.assertEqual(lines[-1], "@error Build error: C:/TTT2/a.cpp:1:2: error: use of undeclared identifier 'x'")
+    def test_a_program_that_said_why_is_not_repeated(self):
+        lines, error = self.run_script(self.prints('@error The disc is full.', code=1))
+        self.assertEqual([l for l in lines if l.startswith('@error')], ['@error The disc is full.'])
+
+
+class WorkerFailure(unittest.TestCase):
+    """A worker that failed with an exception said no '@error': the task panel said only "It stopped with code 1
+    (see Details)", the reason was in a traceback. It says the exception's words once, the traceback goes to the log."""
+    def run_main(self, failure):
+        import main
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        out, err = io.StringIO(), io.StringIO()
+        argv = ['main.py', '--config', str(Path(temp.name) / 'settings.json'), '--worker', 'build']
+        with mock.patch('main.worker', side_effect=failure), mock.patch.object(sys, 'argv', argv), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main.main()
+        return code, out.getvalue().splitlines(), err.getvalue()
+    def test_its_words(self):
+        code, lines, log = self.run_main(ValueError('Select the Windows build tools folder in Paths first.'))
+        self.assertEqual(code, 1)
+        self.assertEqual(lines, ['@error Select the Windows build tools folder in Paths first.'])
+        self.assertIn('Traceback', log)
+    def test_a_file_it_could_not_use_is_named(self):
+        code, lines, _ = self.run_main(PermissionError(13, 'Access is denied', 'C:/TTT2/local/windows-tools/x.dll'))
+        self.assertEqual(lines, ['@error Access is denied: C:/TTT2/local/windows-tools/x.dll'])
+    def test_said_once(self):
+        from backend import Said
+        code, lines, _ = self.run_main(Said('Task exited with code 1; see the log above.'))
+        self.assertEqual((code, lines), (1, []))
+        error = RuntimeError('Tekken 8 did not start within 120 s'); error.said = True
+        self.assertEqual(self.run_main(error)[:2], (1, []))
+    def test_cancel_is_no_failure(self):
+        code, lines, _ = self.run_main(KeyboardInterrupt())
+        self.assertEqual(code, 130)
+        self.assertFalse([l for l in lines if l.startswith('@error')])
+
 
 if __name__=='__main__':unittest.main()

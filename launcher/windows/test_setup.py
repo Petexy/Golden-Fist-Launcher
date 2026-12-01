@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from types import SimpleNamespace
 import zipfile
 from backend import Settings
 from setup_game import download, unzip, verified_rpx, setup, validate_setup_paths, ensure_importer, importer_ready
@@ -36,6 +37,18 @@ class FirstRun(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'Unsafe'):
             unzip(archive,self.root/'tools')
         self.assertFalse((self.root/'escape.exe').exists())
+    def test_no_name_leaves_the_folder(self):
+        # (zipfile reads a backslash as a folder on Windows and as a name's character elsewhere: a backslash name
+        # that climbs out is refused on both)
+        for name in ('/abs.exe','tools/../../up.exe','C:/drive.exe','win\\..\\..\\up.exe'):
+            archive=self.root/'test.zip'
+            with zipfile.ZipFile(archive,'w') as z:z.writestr('fine.txt',b'ok');z.writestr(name,b'bad')
+            with self.assertRaisesRegex(ValueError,'Unsafe'):unzip(archive,self.root/'tools')
+            self.assertFalse((self.root/'tools/fine.txt').exists(),name)
+        archive=self.root/'test.zip'
+        with zipfile.ZipFile(archive,'w') as z:z.writestr('./',b'');z.writestr('a/./b.txt',b'ok')
+        unzip(archive,self.root/'tools')
+        self.assertEqual((self.root/'tools/a/b.txt').read_bytes(),b'ok')
     def test_valid_tool_zip_extracts(self):
         archive=self.root/'test.zip'
         with zipfile.ZipFile(archive,'w') as z:z.writestr('bin/tool.exe',b'fake')
@@ -100,6 +113,104 @@ class ImporterTools(unittest.TestCase):
             ensure_importer(self.settings,run)
         download.assert_not_called();run.assert_not_called()
         import os;self.assertEqual(os.environ['TTT2_HELPER_CC'],str(clang))
+
+    def test_only_what_is_asked_for_is_got(self):
+        # (a remove: numpy and Pillow, only when what the packs share is made again; never the compiler)
+        run=mock.Mock()
+        with mock.patch('setup_game.download') as download, mock.patch('setup_game.unzip') as unzip, \
+             mock.patch('setup_game.importer_ready',return_value=False), mock.patch('builtins.print') as said:
+            ensure_importer(self.settings,run,False,True)
+        download.assert_not_called();unzip.assert_not_called()
+        self.assertEqual(run.call_args.args[0][1:4],['-m','pip','install'])
+        self.assertEqual([c.args[0] for c in said.call_args_list],['@step tools Getting numpy and Pillow'])
+        run=mock.Mock()
+        with mock.patch('setup_game.download') as download, mock.patch('setup_game.importer_ready') as ready:
+            ensure_importer(self.settings,run,False,False)
+        download.assert_not_called();ready.assert_not_called();run.assert_not_called()
+    def test_a_probe_that_hangs_is_no_answer(self):
+        with mock.patch('subprocess.run',side_effect=subprocess.TimeoutExpired('python',120)):
+            self.assertFalse(importer_ready(self.settings))
+
+class Progress(unittest.TestCase):
+    """The audit's F9: getting the C compiler (~100 MB, then thousands of files) said only its step, so the launcher's
+    bar stood still for minutes. Every download and unpacking says how far it is in bytes (@progress <done>
+    <total>), and an unpacking stopped half-way is done again (a Cancel left bin/clang.exe without the rest)."""
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name)
+    def archive(self,name='llvm-mingw.zip',files=None):
+        archive=self.root/name
+        with zipfile.ZipFile(archive,'w') as z:
+            for path,data in (files or {'llvm-mingw-x/bin/clang.exe':b'c'*300000,'llvm-mingw-x/lib/libc.a':b'l'*700000}).items():
+                z.writestr(path,data)
+        return archive
+    def test_a_download_says_how_far_it_is(self):
+        from setup_game import download
+        source=self.root/'source.zip';source.write_bytes(os.urandom(3*1024*1024+5))
+        asset=dict(url=source.as_uri(),sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+        seen=[]
+        download(asset,self.root/'cache/x.zip',lambda done,total:seen.append((done,total)))
+        total=source.stat().st_size
+        self.assertEqual(seen[0],(0,total));self.assertEqual(seen[-1],(total,total))
+        self.assertEqual([d for d,_ in seen],sorted(d for d,_ in seen))
+        self.assertTrue(all(t==total for _,t in seen))
+    def test_the_lines_by_default(self):
+        from setup_game import download
+        source=self.root/'source.zip';source.write_bytes(b'x'*1000)
+        asset=dict(url=source.as_uri(),sha256=hashlib.sha256(b'x'*1000).hexdigest())
+        with mock.patch('builtins.print') as said:
+            download(asset,self.root/'cache/x.zip')
+        lines=[c.args[0] for c in said.call_args_list]
+        self.assertEqual(lines,['Downloading source.zip','@progress 0 1000','@progress 1000 1000'])
+    def test_a_download_that_fails_says_which_and_why(self):
+        from setup_game import download
+        asset=dict(url=(self.root/'gone.zip').as_uri(),sha256='0'*64)
+        with mock.patch('builtins.print'), self.assertRaisesRegex(ValueError,'^gone.zip cannot be downloaded: .+\\.$'):
+            download(asset,self.root/'cache/x.zip')
+    def test_unpacking_says_how_far_it_is(self):
+        seen=[]
+        unzip(self.archive(),self.root/'tools',lambda done,total:seen.append((done,total)))
+        self.assertEqual(seen[0],(0,1000000));self.assertEqual(seen[-1],(1000000,1000000))
+        self.assertEqual((self.root/'tools/llvm-mingw-x/lib/libc.a').stat().st_size,700000)
+        from setup_game import unpacked
+        self.assertTrue(unpacked(self.root/'tools','llvm-mingw'))
+        self.assertEqual(sorted(p.name for p in (self.root/'tools').iterdir()),['llvm-mingw-x'])
+    def test_unpacking_stopped_half_way_is_done_again(self):
+        from setup_game import unpacked, ensure_compiler
+        archive=self.archive()
+        real=zipfile.ZipFile.extract
+        def stop_at_the_second(reader,item,path):
+            if item.filename.endswith('libc.a'): raise KeyboardInterrupt  # (the launcher's Cancel)
+            return real(reader,item,path)
+        tools=self.root/'tools'
+        with mock.patch('zipfile.ZipFile.extract',stop_at_the_second), mock.patch('builtins.print'), \
+             self.assertRaises(KeyboardInterrupt):
+            unzip(archive,tools)
+        self.assertTrue((tools/'llvm-mingw-x/bin/clang.exe').is_file())
+        self.assertFalse(unpacked(tools,'llvm-mingw'))
+        settings=SimpleNamespace(root=self.root)
+        lock={'compiler':{'url':'unused','sha256':'0'*64,'folder':'llvm-mingw-x'}}
+        with mock.patch('setup_game.download',return_value=archive) as download, mock.patch('builtins.print') as said:
+            ensure_compiler(settings,lock,tools)
+        download.assert_called_once()
+        self.assertTrue(unpacked(tools,'llvm-mingw'))
+        self.assertEqual((tools/'llvm-mingw-x/lib/libc.a').stat().st_size,700000)
+        steps=[c.args[0] for c in said.call_args_list if c.args[0].startswith('@step')]
+        self.assertEqual(steps,['@step tools Getting the C compiler','@step tools Unpacking the C compiler'])
+        with mock.patch('setup_game.download') as download:
+            ensure_compiler(settings,lock,tools)
+        download.assert_not_called()
+    def test_pip_says_how_far_its_downloads_are(self):
+        from setup_game import pip_install
+        import importlib.metadata
+        for version,raw in (('26.2.2',True),('24.1',True),('24.0',False),('nonsense',False)):
+            with mock.patch('importlib.metadata.version',return_value=version):
+                command=pip_install(self.root/'python',['numpy==2.3.4'])
+            self.assertEqual('--progress-bar' in command,raw,version)
+            if raw: self.assertEqual(command[command.index('--progress-bar')+1],'raw')
+            self.assertEqual(command[command.index('--target')+1:],[str(self.root/'python'),'numpy==2.3.4'])
+        with mock.patch('importlib.metadata.version',side_effect=importlib.metadata.PackageNotFoundError('pip')):
+            self.assertNotIn('--progress-bar',pip_install(self.root/'python',[]))
 
 class PathPreflight(unittest.TestCase):
     def settings(self, root='D:/TTT2', tools='D:/TTT2/local/windows-tools'):

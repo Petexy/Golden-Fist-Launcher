@@ -149,26 +149,33 @@ def players_tools(settings, report, run, root=ROOT):
     tools = setup_game.tools_folder(settings)
     downloads = root / 'local/windows-downloads'
     compiler = tools / lock['compiler']['folder'] / 'bin'
-    if not (compiler / 'clang++.exe').is_file():
+    # (the bar: a download's or an unpacking's bytes)
+    moved = lambda done, total: report.fraction(done / total)
+    if not (compiler / 'clang++.exe').is_file() or not setup_game.unpacked(tools, setup_game.COMPILER_ARCHIVE):
         report.step('Getting the C compiler (once)')
-        setup_game.unzip(setup_game.download(lock['compiler'], downloads / 'llvm-mingw.zip'), tools)
+        archive = setup_game.download(lock['compiler'], downloads / (setup_game.COMPILER_ARCHIVE + '.zip'), moved)
+        report.step('Unpacking the C compiler (once)')
+        setup_game.unzip(archive, tools, moved)
     packages = tools / 'python'
     cmake = packages / 'cmake/data/bin/cmake.exe'
     ninja = packages / 'bin/ninja.exe'
     if not cmake.is_file() or not (ninja.is_file() or (packages / 'ninja/data/bin/ninja.exe').is_file()):
         report.step('Getting CMake and Ninja (once)')
         pins = [p for p in lock['packages'] if p.split('==')[0] in ('cmake', 'ninja')]
-        run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
-             '--upgrade', '--target', str(packages), *pins], 'Getting CMake and Ninja failed')
+
+        def pip_line(line):
+            if (found := setup_game.PIP_PROGRESS.match(line)) and int(found[2]):
+                moved(int(found[1]), int(found[2]))
+        run(setup_game.pip_install(packages, pins), 'Getting CMake and Ninja failed', lines=pip_line)
     if not ninja.is_file():
         ninja.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(packages / 'ninja/data/bin/ninja.exe', ninja)
     # (Where tools/setup_windows_runtime.ps1 puts it: Set Up Game then finds it there.)
     native = root / 'third_party/windows'
     sdl = native / lock['sdl']['folder'] / SDL_CONFIG
-    if not (sdl / 'SDL3Config.cmake').is_file():
+    if not (sdl / 'SDL3Config.cmake').is_file() or not setup_game.unpacked(native, 'SDL3'):
         report.step('Getting SDL 3 (once)')
-        setup_game.unzip(setup_game.download(lock['sdl'], native / 'SDL3.zip'), native)
+        setup_game.unzip(setup_game.download(lock['sdl'], native / 'SDL3.zip', moved), native, moved)
         if not (sdl / 'SDL3Config.cmake').is_file():
             raise BuildError('The SDL 3 download holds no %s.' % (Path(lock['sdl']['folder']) / SDL_CONFIG))
     return Tools(str(cmake), str(ninja), str(compiler / 'clang.exe'), str(compiler / 'clang++.exe'), str(sdl),
@@ -554,6 +561,9 @@ class Window:
                 break
             if kind == 'step':
                 self.text['text'] = value
+                if str(self.bar['mode']) == 'determinate':      # (a new step: how far it is not known yet)
+                    self.bar.configure(mode='indeterminate', value=0)
+                    self.bar.start(12)
             elif kind == 'fraction':
                 if str(self.bar['mode']) != 'determinate':
                     self.bar.stop()
