@@ -45,11 +45,13 @@ Command script(const Facts& facts, const std::map<std::string, std::string>& env
 }
 
 // The copies chosen for Tekken 3's characters, as the importer takes them (launcher.py status, import_character.py;
-// on Windows main.py passes them on).
+// on Windows main.py passes them on), and with the 3DS game's image the look Gon's switch is set to: an import makes
+// him with that look, the status compares his pack's with it (and still checks the image, whose path it shows).
 std::vector<std::string> copy_args(const Facts& facts) {
     std::vector<std::string> out;
     if (!facts.tekken3_copy.empty()) out.insert(out.end(), {"--tekken3", path_utf8(facts.tekken3_copy)});
-    if (!facts.look3ds_copy.empty()) out.insert(out.end(), {"--3ds", path_utf8(facts.look3ds_copy)});
+    if (!facts.look3ds_copy.empty())
+        out.insert(out.end(), {"--3ds", path_utf8(facts.look3ds_copy), "--look", facts.look3ds_use ? kLook3ds : kTekken3});
     return out;
 }
 
@@ -1002,6 +1004,7 @@ void LauncherModel::set_launcher_settings(LauncherSettings s) {
     launcher_ = std::move(s);
     facts_.tekken3_copy = utf8_path(launcher_.tekken3_copy);
     facts_.look3ds_copy = utf8_path(launcher_.look3ds_copy);
+    facts_.look3ds_use = launcher_.look3ds_use;
 }
 
 std::vector<Effect> LauncherModel::chosen_copy(const std::string& what, const fs::path& copy, double now) {
@@ -1012,6 +1015,57 @@ std::vector<Effect> LauncherModel::chosen_copy(const std::string& what, const fs
     set_launcher_settings(std::move(s));
     load_status(now); // (what the importer says of it: found, or why not)
     return {Effect{Effect::Kind::kSaveLauncher, {}, {}, {}, {}}};
+}
+
+// The look switch of a Tekken 3 character with another look (his panel, characters_view.cpp look_switch): the look
+// chosen is kept (launcher.ini look3ds_use). Every such character added with the other look is updated to it at once,
+// one task: the switch says it changes their look, so it does (choosing or forgetting the 3DS image only makes them
+// "Update ready": those change what there is to read, and never start minutes of work themselves). Added with that
+// look already, or not added: nothing runs (Add gives that look); the status is asked again with the look wanted.
+std::vector<Effect> LauncherModel::chosen_look(const std::string& look, double now) {
+    std::vector<Effect> effects;
+    if (!facts_.status || (look != kTekken3 && look != kLook3ds)) {
+        said_ = "no look " + look;
+        return effects;
+    }
+    // (The switch's own rule, as it shows it: a look that cannot be had now says why.)
+    const CharactersView v = characters_view(facts_);
+    const Action* choice = nullptr;
+    std::vector<std::string> names;
+    for (const GameGroup& g : v.games)
+        for (const FighterRow& r : g.rows)
+            for (const Action& a : r.looks)
+                if (a.id == "look:" + look) {
+                    choice = &a;
+                    const Fighter* f = fighter(facts_, r.name);
+                    if (f && f->added() && f->look != look) names.push_back(f->name);
+                }
+    if (!choice) {
+        said_ = "no look:" + look + " to choose";
+        return effects;
+    }
+    if (!choice->enabled) {
+        said_ = choice->why;
+        return effects;
+    }
+    LauncherSettings s = launcher_;
+    s.look3ds_use = look == kLook3ds;
+    const bool changed = !(s == launcher_);
+    if (changed) {
+        set_launcher_settings(std::move(s));
+        effects.push_back({Effect::Kind::kSaveLauncher, {}, {}, {}, {}});
+    }
+    if (!names.empty()) {
+        // (What the status says of them with the look wanted now, as it will at the update's end: an update, for
+        // their look.)
+        for (Fighter& f : facts_.status->fighters)
+            if (std::find(names.begin(), names.end(), f.name) != names.end()) f.update = f.look_update = true;
+        start_import(names, now); // (the status is asked again at its end)
+    } else if (changed)
+        load_status(now);
+    else
+        said_ = "the look is " + look + " already";
+    return effects;
 }
 
 // ---------------------------------------------------------------- actions
@@ -1344,7 +1398,10 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         start_import(all_owned_to_add(facts_), now);
     else if (const auto game = rest("add-all-owned:"))
         start_import(owned_to_add(facts_, *game), now);
-    else if (id == "choose-tekken3")
+    else if (const auto look = rest("look:")) {
+        auto saved = chosen_look(*look, now);
+        effects.insert(effects.end(), saved.begin(), saved.end());
+    } else if (id == "choose-tekken3")
         effects.push_back({Effect::Kind::kChooseCopy, kTekken3, facts_.tekken3_copy, {}, {}});
     else if (id == "choose-3ds")
         effects.push_back({Effect::Kind::kChooseCopy, kLook3ds, facts_.look3ds_copy, {}, {}});

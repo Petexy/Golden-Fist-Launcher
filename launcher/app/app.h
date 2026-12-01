@@ -234,6 +234,7 @@ private:
     const Fighter* status_fighter(const std::string& name) const;
     const m::FighterRow* fighter_row(const std::string& name) const;
     std::vector<m::Action> fighter_actions(const m::FighterRow& row) const;
+    std::vector<m::Action> look_actions(const m::FighterRow& row) const;
     FighterTask fighter_task(const std::string& name) const;
     std::vector<m::Action> group_actions(const FighterGroup& group) const;
     void fighters(const ui::Box& crimson, const ui::Box& blue);
@@ -468,6 +469,10 @@ private:
         std::string error;
         std::optional<uint64_t> free;
         std::string back_focus;
+        // The screen's crimson list it opens over and that list's scroll (the Ui forgets an id's state in a frame
+        // that does not declare it: the list would come back at its top, the fighter whose button opened it gone).
+        std::string back_scroller;
+        float back_scroll = 0;
         uint64_t session = 0;     // this opening (its places' answer)
         uint64_t generation = 0;  // the listing asked for last (an older answer is dropped)
         bool places_ready = false;
@@ -483,6 +488,8 @@ private:
         int declared = 0;         // rows declared in the last frame
     };
     std::optional<Picker> picker_;
+    std::string scroll_back_id_; // a closed browser's back_scroller, put back once declared again (declare())
+    float scroll_back_ = 0;
     std::string picker_key_; // the browser's entry the blue side shows
     uint64_t picker_serial_ = 0;
     bool picker_hidden_ = false; // Show hidden (Ctrl+H): names starting with a dot listed too

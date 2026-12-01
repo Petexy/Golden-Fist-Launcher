@@ -305,6 +305,45 @@ for way in "tekken3 click:choose-tekken3" "tekken3 focus:choose-tekken3;press:Re
     has "$h" "@picker $1"
 done
 
+# Both of his images read, Gon added with his 3DS look: his panel's look switch updates him at once with the other
+# look (one import, --look tekken3; launcher.ini keeps look3ds_use=no), by pointer and by the pad drilled in; his
+# panel's own Forget 3DS Image (Enter, drilled in) forgets it without an import; Choose 3DS Image opens its browser,
+# and closing it leaves the list where it was: his tile in view (the list once came back at its top).
+t3look=$WORK/tekken3-look-case.json
+"$PYTHON" -I - "$t3" "$t3look" <<'PY'
+import json, sys
+case = json.load(open(sys.argv[1]))
+next(f for f in case['status']['fighters'] if f['name'] == 'gon').update(installed=True, look='3ds')
+case['status']['tekken3'] = {'found': True, 'path': '/games/t3.cue', 'error': None, 'kind': None, 'title': 'Tekken 3'}
+case['status']['look3ds'] = {'found': True, 'path': '/games/gon.3ds', 'error': None, 'kind': None,
+                             'title': 'A 3DS game'}
+json.dump(case, open(sys.argv[2], 'w'))
+PY
+i=0
+for way in "flip focus:tile:gon;click:look:tekken3" "flip focus:tile:gon;pad:south;focus:look:tekken3;pad:south" \
+    "forget focus:tile:gon;press:Return;focus:fv/forget-3ds;press:Return" "choose focus:tile:gon;click:fv/choose-3ds" \
+    "back focus:tile:gon;click:fv/choose-3ds;press:Escape;rows:tile:gon:0"; do
+    set -- $way
+    i=$((i + 1))
+    h=$(home "tekken3-look-$i")
+    printf 'tekken3_copy=/games/t3.cue\nlook3ds_copy=/games/gon.3ds\n' > "$h/.config/ttt2/launcher.ini"
+    run "$h" installed "TTT2_STUB_CASE=$t3look" "TTT2_STUB_STATE=$h/stub-state.json" \
+        "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;$2;ids;quit" -- --size 1280x800
+    clean "$h"
+    imports=$(cat "$h/stub-state.json.log" 2> /dev/null | wc -l)
+    case $1 in
+    flip)
+        [ "$imports" = 1 ] || fail "$h: $imports imports, not one"
+        grep -qs -- '--look tekken3' "$h/stub-state.json.log" || fail "$h: not imported with --look tekken3"
+        grep -qx 'look3ds_use=no' "$h/.config/ttt2/launcher.ini" || fail "$h: launcher.ini kept no look3ds_use=no" ;;
+    forget)
+        [ "$imports" = 0 ] || fail "$h: forgetting the 3DS image imported"
+        grep -q 'look3ds_copy' "$h/.config/ttt2/launcher.ini" && fail "$h: launcher.ini still names the 3DS image" ;;
+    choose) has "$h" "@picker 3ds" ;;
+    back) has "$h" "@test rows:tile:gon:0 ok 1 in view" ;;
+    esac
+done
+
 # Things pressed that once did nothing: Settings > Keyboard's two notes (a key given to two inputs, a folder that
 # cannot be written: both once had one id, the second did nothing), Enter on the task's details log (its own: it opens
 # the log's file where there is one).

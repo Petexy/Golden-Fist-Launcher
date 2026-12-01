@@ -145,10 +145,10 @@ class Settings:
                 *(['--remove'] if remove else ['--outfits', outfits, *self.copy_args()])]
 
     def copy_args(self):
-        """The copies the player chose for a Tekken 3 fighter (main.py --tekken3 / --3ds, from the launcher's
-        settings) as the importer takes them."""
+        """The copies the player chose for a Tekken 3 fighter and the look wanted (main.py --tekken3 / --3ds / --look,
+        from the launcher's settings) as the importer and launcher.py status take them."""
         copies = getattr(self, 'copies', None) or {}
-        return [arg for key in ('tekken3', '3ds') if copies.get(key) for arg in ('--' + key, copies[key])]
+        return [arg for key in ('tekken3', '3ds', 'look') if copies.get(key) for arg in ('--' + key, copies[key])]
 
 
 def failure(lines):

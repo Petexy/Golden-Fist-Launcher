@@ -40,6 +40,8 @@ model::LauncherSettings read_launcher_ini(const std::filesystem::path& file) {
             s.tekken3_copy = value;
         } else if (key == "look3ds_copy") {
             s.look3ds_copy = value;
+        } else if (key == "look3ds_use" && (yes || no)) {
+            s.look3ds_use = yes;
         } else if (key == "prompts") {
             for (size_t i = 0; i < std::size(model::kPrompts); ++i) {
                 std::string name = model::kPrompts[i];
@@ -64,6 +66,8 @@ bool write_launcher_ini(const std::filesystem::path& file, const model::Launcher
     // (Fighters: the copies chosen for Tekken 3's characters; only once one is.)
     if (!s.tekken3_copy.empty()) o << "tekken3_copy=" << s.tekken3_copy << "\n";
     if (!s.look3ds_copy.empty()) o << "look3ds_copy=" << s.look3ds_copy << "\n";
+    // (Gon's look switch: written once it is set to his Tekken 3 look, or once a 3DS image is chosen.)
+    if (!s.look3ds_use || !s.look3ds_copy.empty()) o << "look3ds_use=" << (s.look3ds_use ? "yes" : "no") << "\n";
     std::error_code ec;
     if (!file.parent_path().empty()) std::filesystem::create_directories(file.parent_path(), ec);
     std::filesystem::path tmp = file;

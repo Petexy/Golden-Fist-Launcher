@@ -1881,6 +1881,51 @@ void button(Ui& ui, const std::string& id, const ButtonSpec& spec, Focus focus, 
         &focus);
 }
 
+void choice_chip(Ui& ui, const std::string& id, const ChoiceChipSpec& spec, Focus focus, const Box& box) {
+    static constexpr float kPad = 16, kMark = 12, kGap = 8;
+    const float h = m::kButtonSmallHeight;
+    Box b = with_height(box, h);
+    if (ui.mirrored()) b.hug = true;  // (blue: as wide as its label, as a button)
+    focus.disabled = focus.disabled || spec.disabled;
+    // (Blue, the mirror: the last of each line stands upright at the half's right edge, as a button does.)
+    const bool upright_right = ui.mirrored();
+    if (upright_right) focus.straight_right_last = true;
+    TextEngine& te = ui.text();
+    ui.leaf(
+        id, b,
+        [&te, spec, h](float) { return Vec2{kPad * 2 + kMark + kGap + te.width(tx::kButtonSmall, spec.label), h}; },
+        [spec, upright_right](PaintContext& ctx) {
+            Canvas& cv = ctx.canvas;
+            const Rect r = ctx.rect;
+            const float f = ctx.focus_t;
+            const Shape shape = upright_right && ctx.line_end ? Shape::StraightRight : Shape::Skewed;
+            if (spec.disabled) cv.push_layer({}, f > .5f ? .7f : .42f);
+            const Quad q = shaped(r, shape, kSeamTan);
+            const auto grad = [&](Color a, Color b2) { return Gradient::css(r, 100, {{0, a}, {1, b2}}); };
+            // (The chips' colours: the chosen one blue, the other one dark; the focus brightens either.)
+            if (spec.on)
+                cv.fill(q, grad(mix(rgb(0x3b8cff), rgb(0x5aa0ff), f), mix(rgb(0x1452d6), rgb(0x2364f0), f)));
+            else
+                cv.fill(q, grad(mix(rgba(255, 255, 255, .04f), rgba(45, 128, 255, .5f), f),
+                                mix(rgba(255, 255, 255, .04f), rgba(20, 82, 214, .4f), f)));
+            cv.stroke(q, 1, mix(spec.on ? rgba(160, 205, 255, .8f) : rgba(255, 255, 255, .22f), rgb(0xffffff), f));
+            // Its mark: filled when chosen (a switch's choice, not a button that does something), a ring otherwise.
+            const float w = kMark + kGap + ctx.text.width(tx::kButtonSmall, spec.label);
+            float x = r.center().x - w / 2;
+            const Vec2 c{x + kMark / 2, r.y + r.h / 2};
+            if (spec.on) {
+                cv.circle(c, kMark / 2 - .5f, rgb(0xffffff));
+            } else {
+                cv.ring(c, kMark / 2 - 1, 2, mix(rgba(255, 255, 255, .55f), rgb(0xffffff), f));
+            }
+            x += kMark + kGap;
+            ctx.text.draw(cv, tx::kButtonSmall, spec.label, {x, centred_y(ctx.text, tx::kButtonSmall, r)},
+                          spec.on ? rgb(0xffffff) : mix(c::kBlueFaint, rgb(0xffffff), f));
+            if (spec.disabled) cv.pop_layer();
+        },
+        &focus);
+}
+
 // ---- text entry -----------------------------------------------------------------------------------------------------
 
 void text_field(Ui& ui, const std::string& id, const TextFieldSpec& spec, const Box& box) {

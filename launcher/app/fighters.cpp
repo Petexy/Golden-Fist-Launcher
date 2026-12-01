@@ -229,6 +229,18 @@ std::vector<m::Action> App::fighter_actions(const m::FighterRow& r) const {
     return out;
 }
 
+// A Tekken 3 character's look row on the blue side (characters_view's look switch, while his disc image can be read):
+// his looks (look:tekken3, look:3ds), then the 3DS game's image's choices under ids of the panel's own (fv/choose-3ds,
+// fv/forget-3ds: the TEKKEN 3 group header shows the same choices in the same frame; fighters_activate takes fv/ off).
+std::vector<m::Action> App::look_actions(const m::FighterRow& r) const {
+    std::vector<m::Action> out = r.looks;
+    for (m::Action c : r.look_copies) {
+        c.id = kPanelCopy + c.id;
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
 App::FighterTask App::fighter_task(const std::string& name) const {
     FighterTask t;
     const m::TaskRunner& r = model_->task();
@@ -295,8 +307,10 @@ void App::fighters(const Box& crimson, const Box& blue) {
 
     const std::vector<FighterGroup> groups = fighter_groups();
     for (const FighterGroup& g : groups)
-        for (const m::FighterRow* r : g.rows)
+        for (const m::FighterRow* r : g.rows) {
             for (const m::Action& a : fighter_actions(*r)) screen_actions_[a.id] = a;
+            for (const m::Action& a : look_actions(*r)) screen_actions_[a.id] = a;
+        }
     group_of_button_.clear();
     const m::Fact* missing = nullptr;
     for (const m::Fact& f : cv.facts)
@@ -596,8 +610,9 @@ void App::fighter_view(const std::string& name) {
                                                                      : tr("fighters.steam_unknown", "Steam: not known");
         } else if (t3) {
             // (One short line, as it fits beside the pill: while the disc image cannot be read, that; once it can,
-            // his look: the one his pack has once added, else the one he would get.)
-            const bool look3ds = f->added() && !f->look.empty() ? f->look == kLook3ds : s.look3ds.found;
+            // his look: the one his pack has once added (his look switch below says the one wanted: when they differ,
+            // his state is Update ready and says why), else the one Add gives him: the switch's.)
+            const bool look3ds = f->added() && !f->look.empty() ? f->look == kLook3ds : m::wanted_look(facts) == kLook3ds;
             found = s.tekken3.found && f->looks ? (look3ds ? tr("fighters.look_3ds", "3DS look")
                                                            : tr("fighters.look_tekken3", "Tekken 3 look"))
                     : s.tekken3.found  ? tr("fighters.disc_found", "Disc image found")
@@ -704,13 +719,51 @@ void App::fighter_view(const std::string& name) {
         if (task.state == 1 && !task.detail.empty()) line += " · " + task.detail;
         text(ui, "fv/progress", TextSpec{line, tx::kKick, c::kBlueDim}, fit({}, SeamFit::BlueRect));
     }
+    bool first_button = true;
+    // A Tekken 3 character with another look (his disc image readable): which look he is to have, a switch (each
+    // look its own item; a disabled one says why when pressed), with the 3DS game's image it is read from beside it:
+    // Choose 3DS Image... while there is none, then Change and Forget.
+    if (const std::vector<m::Action> looks = look_actions(*r); !looks.empty()) {
+        auto row = ui.open("fv/look", fit(Box{.layout = Layout::Row, .margin = {0, 12, 0, 0}, .gap = 8, .line_gap = 10,
+                                              .align = Align::Center, .wrap = true},
+                                          SeamFit::BlueRect));
+        // (The label and the switch's choices are rows of their own: where the words beside the portrait are too
+        // narrow for all of it, the label goes above the choices, and the choices stay side by side, one control.)
+        std::optional<Ui::Guard> group, chips;
+        group.emplace(ui.open("fv/look-switch", Box{.layout = Layout::Row, .gap = 8, .line_gap = 10,
+                                                    .align = Align::Center, .wrap = true}));
+        text(ui, "fv/look-label", TextSpec{tr("fighters.look", "Look"), tx::kKick, c::kBlueDim}, Box{.margin = {0, 0, 4, 0}});
+        bool chip = false;
+        for (const m::Action& a : looks) {
+            Focus fo = blue_focus(!a.enabled);
+            if (first_button && !drilled()) fo.left = "tile:" + name;
+            first_button = false;
+            if (a.kind == m::ActionKind::kSwitch) {
+                // (The switch's choices close together: one control, its looks side by side.)
+                if (!chips)
+                    chips.emplace(ui.open("fv/look-chips", Box{.layout = Layout::Row, .gap = 8, .line_gap = 10,
+                                                               .align = Align::Center, .wrap = true}));
+                choice_chip(ui, a.id, ChoiceChipSpec{a.label, a.checked, !a.enabled}, fo,
+                            Box{.margin = {chip ? -5.f : 0.f, 0, 0, 0}});
+                chip = true;
+                continue;
+            }
+            chips.reset();
+            group.reset();
+            ButtonSpec bs;
+            bs.label = a.label;
+            bs.size = ButtonSize::Small;
+            bs.disabled = !a.enabled;
+            bs.kind = a.flat ? ButtonKind::Ghost : ButtonKind::Blue;
+            button(ui, a.id, bs, fo);
+        }
+    }
     // Its actions: right-aligned in the blue half; disabled ones dimmed, their why is the sentence
     // or comes as a note when Accept is pressed on them.
     const std::vector<m::Action> acts = fighter_actions(*r);
     auto b = ui.open("fv/btns",
                      fit(Box{.layout = Layout::Row, .margin = {0, 14, 0, 0}, .gap = 12, .line_gap = 12, .wrap = true},
                          SeamFit::BlueRect));
-    bool first_button = true;
     for (const m::Action& a : acts) {
         ButtonSpec bs;
         bs.label = a.label;

@@ -180,11 +180,11 @@ class Routes(unittest.TestCase):
         with self.assertRaises(InputError):
             source.Sources()(GON)                                    # (no copy given)
 
-    def add(self, folder, fighters, tekken3=None, all_=False, look3ds=None):
+    def add(self, folder, fighters, tekken3=None, all_=False, look3ds=None, look=None):
         runs = []
         args = types.SimpleNamespace(tekken7=None, tekken8=None, movesets=None, files=None, game='g', out=folder,
                                      no_shared=False, tekken8_movesets=None, all=all_, remove=False, outfits=set(),
-                                     tekken3=tekken3, look3ds=look3ds)
+                                     tekken3=tekken3, look3ds=look3ds, look=look)
 
         def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True,
                 tekken3=None, **more):
@@ -222,6 +222,12 @@ class Routes(unittest.TestCase):
         self.assertEqual(import_character.look3ds_arg(types.SimpleNamespace(look3ds='~/g.3ds')),
                          os.path.expanduser('~/g.3ds'))
         self.assertIsNone(import_character.look3ds_arg(types.SimpleNamespace()))
+        # (--look tekken3, the launcher's switch on his Tekken 3 look: the image given is not handed over)
+        self.assertIsNone(import_character.look3ds_arg(types.SimpleNamespace(look3ds='/g.3ds', look='tekken3')))
+        self.assertEqual(import_character.look3ds_arg(types.SimpleNamespace(look3ds='/g.3ds', look='3ds')), '/g.3ds')
+        with tempfile.TemporaryDirectory() as d:
+            runs, _, _ = self.add(d, ['gon'], tekken3='/t3.cue', look3ds='/gon.3ds', look='tekken3')
+        self.assertEqual(runs, [('gon', '/t3.cue')])
 
     def test_alone_without_a_copy_fails(self):
         with tempfile.TemporaryDirectory() as d:

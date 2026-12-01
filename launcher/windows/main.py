@@ -27,10 +27,11 @@ def main():
     # (the copies the player chose for a Tekken 3 fighter: the status asks about them, an import reads them)
     parser.add_argument('--tekken3', default='')
     parser.add_argument('--3ds', dest='look3ds', default='')
+    parser.add_argument('--look', choices=('', '3ds', 'tekken3'), default='')  # (the look switch: passed on with them)
     parser.add_argument('fighters', nargs='*')
     args = parser.parse_args()
     settings = Settings(args.build_dir, args.config)
-    settings.copies = {'tekken3': args.tekken3, '3ds': args.look3ds}
+    settings.copies = {'tekken3': args.tekken3, '3ds': args.look3ds, 'look': args.look}
     if args.query: return query.main(args.query, settings, args.fighters, args.action)
     if args.worker:
         cancelled = lambda: bool(args.cancel_file and args.cancel_file.exists())
