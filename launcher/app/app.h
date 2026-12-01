@@ -437,6 +437,7 @@ private:
 
     // Fighters
     std::string fighters_key_;                       // what the blue side shows ("f:<name>", "g:<group>:<id>", ...)
+    bool fighters_crimson_focus_ = true;             // the focus was on the crimson side (not in the blue panel)
     struct PortraitArt {
         fs::path file;
         fs::file_time_type mtime{};

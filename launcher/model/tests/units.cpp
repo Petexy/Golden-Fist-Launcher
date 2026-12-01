@@ -1209,6 +1209,22 @@ void model_rules(const fs::path& golden, const fs::path& scratch) {
                 CHECK(std::any_of(h.effects.begin(), h.effects.end(),
                                   [](const Effect& e) { return e.kind == Effect::Kind::kQuit; }));
             }});
+    current = "the task ends while Stop and quit? asks";
+    replay(fixture(golden, "add-ok"), Caps::linux_caps(), scratch / "c",
+           {0, [](Harness& h) {
+                h.model.activate("fighter:kazumi", h.now);
+                CHECK(h.model.task().running());
+                CHECK(h.model.request_close(h.now).empty());
+                CHECK(h.model.view().dialog && h.model.view().dialog->id == "stop-and-quit");
+                // (It ends with the question open: the question goes, nothing quits; the next Quit closes at once.)
+                h.settle();
+                CHECK(!h.model.task().running() && h.model.task().last().ok);
+                CHECK(!h.model.view().dialog);
+                CHECK(std::none_of(h.effects.begin(), h.effects.end(),
+                                   [](const Effect& e) { return e.kind == Effect::Kind::kQuit; }));
+                const auto e = h.model.request_close(h.now);
+                CHECK(e.size() == 1 && e[0].kind == Effect::Kind::kQuit);
+            }});
     current = "close while a task runs (Windows)";
     replay(fixture(golden, "add-ok"), Caps::windows_caps(), scratch / "c",
            {0, [](Harness& h) {
@@ -2529,6 +2545,28 @@ void tekken3_copies(const fs::path& golden, const fs::path& scratch) {
         h.settle();
         CHECK(!h.model.task().running());
     }});
+    // Added with the 3DS look, then stopped in the last step (what they share not made for him: the user's own state
+    // after a Cancel): choosing Tekken 3 makes his pack again with that look, not only what they share.
+    std::string stopped3ds = added3ds;
+    stopped3ds.replace(stopped3ds.find("\"update\": false"), 15, R"("update": true, "update_pack": false, "unshared": true)");
+    current = "Tekken 3's look switch: 3DS look, stopped in the last step";
+    replay(with_gon(found, stopped3ds), Caps::linux_caps(), scratch / "look-stopped", {0, [&](Harness& h) {
+        h.settle();
+        both(h);
+        const Fighter* g = fighter(h.model.facts(), "gon");
+        CHECK(g && g->added() && g->look == kLook3ds && g->unshared && g->only_unshared());
+        const size_t before = h.starter.started.size();
+        h.model.activate("look:tekken3", h.now);
+        CHECK(h.model.task().running() && h.model.task().spec().update &&
+              h.model.task().spec().names == std::vector<std::string>{"gon"});
+        CHECK(h.starter.started.size() == before + 1);
+        if (h.starter.started.size() == before + 1) {
+            const Command& c = h.starter.started[before];
+            CHECK(is_import(c) && has_arg(c, "gon") && !has_arg(c, "--only-shared") &&
+                  arg_after(c, "--look") == "tekken3");
+        }
+        h.settle();
+    }});
     // No 3DS image chosen: the 3DS look says to choose one first (Choose 3DS Image... beside it).
     std::string disc_only = found;
     {
@@ -2904,6 +2942,12 @@ void remove_asks(const fs::path& golden, const fs::path& scratch) {
         const Dialog d = remove_view(gone, *chloe);
         CHECK(d.text.starts_with("Their pack is deleted: they leave the select screen. They cannot be added again now. "));
         CHECK(d.lines.size() == 2 && d.lines[1].tone == Tone::kWarning && !add_back_why(gone, *chloe).empty());
+        // (One fighter's pack, said so; the importer's reason ended as a sentence, in the text and on its line.)
+        CHECK(!d.lines.empty() && d.lines[0].text == "Lucky Chloe: their pack, from the game.");
+        CHECK(d.text.ends_with(".") && d.lines.size() == 2 && d.lines[1].text.ends_with("."));
+        CHECK_EQ(full_sentence("not installed in any Steam library"), std::string("Not installed in any Steam library."));
+        CHECK_EQ(full_sentence("Choose your 3DS image first."), std::string("Choose your 3DS image first."));
+        CHECK_EQ(full_sentence("Is it there? "), std::string("Is it there?"));
         CHECK(add_back_why(h.model.facts(), *fighter(h.model.facts(), "lucky_chloe")).empty());
         // The importer cannot read the installed game: Remove refused as Update is, its buttons dimmed with the why.
         Facts unreadable = h.model.facts();

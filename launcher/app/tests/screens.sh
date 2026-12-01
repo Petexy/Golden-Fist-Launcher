@@ -521,6 +521,17 @@ clean "$h"
 has "$h" '@test quit-while-running asks'
 has "$h" '@test focused ok focus tile:gon'
 
+# A task that ends while the quit question is open: the question goes (it would say a finished task is not finished),
+# nothing quits, and the focus is on the tile, not on the panel's main button (Remove once he is added).
+h=$(home quit-task-ends)
+run "$h" installed TTT2_STUB_STEP_SECONDS=0.05 TTT2_LAUNCHER_TEST_QUIT_AT=0.3 \
+    "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;focus:tile:kazumi;click:fighter:kazumi;wait:1;focused;ids;quit" \
+    -- --size 1280x800
+clean "$h"
+has "$h" '@test quit-asked yes'
+has "$h" '@test focused ok focus tile:kazumi'
+hasnt "$h" 'keep-running'
+
 # Gon's panel with his portrait (a made-up one: a plain card of the select portrait's size) at the default 1280x800,
 # as the player starts (added with his 3DS look, only the disc image chosen: UPDATE READY): his look switch on one
 # line (it once broke in two, 3DS under Tekken 3), his whole panel in view without scrolling, his name to his Remove,

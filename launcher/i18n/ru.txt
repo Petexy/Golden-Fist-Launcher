@@ -304,6 +304,7 @@ dialog.remove_text = Пакет персонажа удаляется: он ис
 dialog.remove_text_gone = Пакет персонажа удаляется: он исчезает с экрана выбора. Сейчас его нельзя добавить снова. {why}
 dialog.remove_title = Удалить: {name}?
 dialog.removed = Удаляется
+dialog.removed_pack = {name}: пакет персонажа, из игры.
 dialog.removed_packs = {names}: их пакеты, из игры.
 dialog.saves = Сохранения
 dialog.saves_deleted = Тоже удаляются: {path}

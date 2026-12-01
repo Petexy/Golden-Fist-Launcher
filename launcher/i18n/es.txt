@@ -285,6 +285,7 @@ dialog.remove_text = Su paquete se borra: sale de la pantalla de selección. Pod
 dialog.remove_text_gone = Su paquete se borra: sale de la pantalla de selección. Ahora no se puede volver a añadir. {why}
 dialog.remove_title = ¿Quitar a {name}?
 dialog.removed = Se quita
+dialog.removed_pack = {name}: su paquete, del juego.
 dialog.removed_packs = {names}: sus paquetes, del juego.
 dialog.saves = Partidas
 dialog.saves_deleted = También se borra: {path}

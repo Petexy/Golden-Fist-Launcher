@@ -5,6 +5,7 @@
 #include "builders.h"
 #include "utf8_path.h"
 #include "rules.h"
+#include "self_update.h"
 
 #include <map>
 
@@ -712,7 +713,7 @@ Dialog remove_view(const Facts& facts, const Fighter& f) {
                                             "again later.")
                  : tr("dialog.remove_text_gone", "Their pack is deleted: they leave the select screen. They cannot be "
                                                  "added again now. {why}",
-                      {{"why", sentence(back)}});
+                      {{"why", full_sentence(back)}});
     // (The safe one first and focused: Escape and B keep them too.)
     d.buttons.push_back(button("remove-keep", tr("hint.keep", "Keep")));
     Action r = button("remove-confirm", tr("chars.remove", "Remove"));
@@ -720,9 +721,9 @@ Dialog remove_view(const Facts& facts, const Fighter& f) {
     d.buttons.push_back(r);
     d.cancel = d.default_id = "remove-keep";
     // (What happens, line by line: the blue side's.)
-    d.lines.push_back(text_line(tr("dialog.removed_packs", "{names}: their packs, from the game.", {{"names", name}})));
+    d.lines.push_back(text_line(tr("dialog.removed_pack", "{name}: their pack, from the game.", {{"name", name}})));
     d.lines.push_back(text_line(back.empty() ? tr("dialog.remove_later", "Add makes their pack again whenever you want.")
-                                             : sentence(back),
+                                             : full_sentence(back),
                                 back.empty() ? Tone::kNormal : Tone::kWarning));
     return d;
 }

@@ -285,6 +285,7 @@ dialog.remove_text = Il suo pacchetto viene eliminato: esce dalla schermata di s
 dialog.remove_text_gone = Il suo pacchetto viene eliminato: esce dalla schermata di selezione. Ora non può essere aggiunto di nuovo. {why}
 dialog.remove_title = Rimuovere {name}?
 dialog.removed = Rimosso
+dialog.removed_pack = {name}: il suo pacchetto, dal gioco.
 dialog.removed_packs = {names}: i loro pacchetti, dal gioco.
 dialog.saves = Salvataggi
 dialog.saves_deleted = Eliminati anche: {path}

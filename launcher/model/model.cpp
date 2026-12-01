@@ -940,6 +940,10 @@ void LauncherModel::task_ended(const TaskResult& r) {
     sync();
     if (chain_ && chain_->running) part_ended(r);
     if (r.kind == TaskKind::kRefusal) return;
+    // (A question about the task that ended is not true any more: "Stop and quit?" ("... is not finished") goes, and
+    // so does "a task is running"; the window closes at the next Quit, nothing left to stop.)
+    if (dialog_ && (dialog_->id == "stop-and-quit" || dialog_->id == "task-running") && !runner_.running())
+        dialog_.reset();
     said_ = r.ok ? r.title : r.title + (r.detail.empty() ? "" : ": " + r.detail);
     if (r.kind == TaskKind::kInstall) {
         // Done, or stopped before ttt2 --install began (while the program was built): there is nothing to resume.
@@ -1094,10 +1098,12 @@ std::vector<Effect> LauncherModel::chosen_look(const std::string& look, double n
         effects.push_back({Effect::Kind::kSaveLauncher, {}, {}, {}, {}});
     }
     if (!names.empty()) {
-        // (What the status says of them with the look wanted now, as it will at the update's end: an update, for
-        // their look.)
+        // (What the status says of them with the look wanted now, as it will at the update's end: an update of their
+        // pack, for their look. Their pack too even when only what all share was left to make: an add or update of
+        // them stopped in its last step, or start_import would make only that and leave the old look.)
         for (Fighter& f : facts_.status->fighters)
-            if (std::find(names.begin(), names.end(), f.name) != names.end()) f.update = f.look_update = true;
+            if (std::find(names.begin(), names.end(), f.name) != names.end())
+                f.update = f.look_update = f.update_pack = true;
         start_import(names, now); // (the status is asked again at its end)
     } else if (changed)
         load_status(now);

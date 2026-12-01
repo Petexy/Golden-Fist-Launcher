@@ -285,6 +285,7 @@ dialog.remove_text = Son pack est supprimé : le personnage quitte l'écran de s
 dialog.remove_text_gone = Son pack est supprimé : le personnage quitte l'écran de sélection. Il ne peut pas être rajouté pour l'instant. {why}
 dialog.remove_title = Retirer {name} ?
 dialog.removed = Retiré
+dialog.removed_pack = {name} : son pack, du jeu.
 dialog.removed_packs = {names} : leurs packs, du jeu.
 dialog.saves = Sauvegardes
 dialog.saves_deleted = Supprimées aussi : {path}

@@ -615,9 +615,14 @@ void App::frame(double t) {
     // button under it may be now (Add becomes Remove): one more Enter would remove them. Their tile has it instead.
     if (ended && (runner.spec().kind == m::TaskKind::kImport || runner.spec().kind == m::TaskKind::kRemove)) {
         const std::string f = ui_->focused();
+        const std::string back = ui_->focus_after_modal(); // (a question open as it ended: where its close goes)
         std::string& kept = saved_focus_[static_cast<int>(Screen::kFighters)]; // (Fighters left while it ran)
         for (const std::string& name : runner.spec().names) {
             if (kept == "fighter:" + name || kept == "remove:" + name) kept = "tile:" + name;
+            if (back == "fighter:" + name || back == "remove:" + name) {
+                if (drill_ && drill_->screen == Screen::kFighters) drill_.reset(); // (out of the panel, quietly)
+                ui_->set_focus_after_modal("tile:" + name);
+            }
             if (f != "fighter:" + name && f != "remove:" + name) continue;
             if (drilled()) drill_out("tile:" + name, true);
             else ui_->focus("tile:" + name);

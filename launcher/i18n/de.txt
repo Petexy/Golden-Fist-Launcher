@@ -266,6 +266,7 @@ dialog.remove_text = Das Paket wird gelöscht: Der Charakter verlässt den Auswa
 dialog.remove_text_gone = Das Paket wird gelöscht: Der Charakter verlässt den Auswahlbildschirm. Er kann jetzt nicht wieder hinzugefügt werden. {why}
 dialog.remove_title = {name} entfernen?
 dialog.removed = Entfernt
+dialog.removed_pack = {name}: das Paket, aus dem Spiel.
 dialog.removed_packs = {names}: ihre Pakete, aus dem Spiel.
 dialog.saves = Speicherdaten
 dialog.saves_deleted = Ebenfalls gelöscht: {path}

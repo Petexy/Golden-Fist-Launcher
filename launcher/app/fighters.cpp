@@ -567,6 +567,9 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
     else if (fo == "outfits-all") key = "outfits";
     else if (fo == "add-all-owned:all") key = "all";
     else if (fo == "fx:needs") key = "needs";
+    // (The focus on the crimson side: what blue shows was not scrolled to by the focus.)
+    const bool crimson_focus = !drilled() && (fo.starts_with("tile:") || group_of_button_.count(fo) ||
+                                              fo == "outfits-all" || fo == "add-all-owned:all" || fo == "fx:needs");
     // (Nothing focused yet, or a key from another state: the first fighter.)
     const auto known = [&](const std::string& k) {
         if (k.starts_with("f:")) return fighter_row(k.substr(2)) != nullptr;
@@ -585,6 +588,10 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
         for (const FighterGroup& fg : groups)
             if (!fg.rows.empty() && key.empty()) key = "f:" + fg.rows[0]->name;
     }
+    // Back on the crimson side (B, a drill-out, the pointer), or another item's panel: blue from its top, its title in
+    // view (a small window had it scrolled down to the button the focus was on, and kept it so).
+    if ((crimson_focus && !fighters_crimson_focus_) || key != fighters_key_) ui.scroll_to_top("fi/blue");
+    fighters_crimson_focus_ = crimson_focus;
     fighters_key_ = key;
     fighters_ro_.show(key, last_dy_, ui.now());
     fighters_ro_.build(ui, "fi/ro", Box{}, [&](const std::string& k) {

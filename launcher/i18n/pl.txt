@@ -304,6 +304,7 @@ dialog.remove_text = Paczka postaci zostaje usunięta: postać znika z ekranu wy
 dialog.remove_text_gone = Paczka postaci zostaje usunięta: postać znika z ekranu wyboru. Teraz nie da się jej dodać ponownie. {why}
 dialog.remove_title = Usunąć: {name}?
 dialog.removed = Usuwane
+dialog.removed_pack = {name}: paczka postaci, z gry.
 dialog.removed_packs = {names}: ich paczki, z gry.
 dialog.saves = Zapisy
 dialog.saves_deleted = Też usuwane: {path}

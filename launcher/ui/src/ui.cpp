@@ -1110,6 +1110,12 @@ void Ui::scroll_to_end(const std::string& container, bool snap) {
     if (snap) st.scroll.snap();
 }
 
+void Ui::scroll_to_top(const std::string& container, bool snap) {
+    NodeState& st = states_[container];
+    st.scroll.target = 0;
+    if (snap) st.scroll.snap();
+}
+
 // ---- painting ----------------------------------------------------------------------------------------------------
 
 void Ui::paint_node(Canvas& canvas, int index) {

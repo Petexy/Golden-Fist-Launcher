@@ -267,6 +267,7 @@ dialog.remove_text = Their pack is deleted: they leave the select screen. You ca
 dialog.remove_text_gone = Their pack is deleted: they leave the select screen. They cannot be added again now. {why}
 dialog.remove_title = Remove {name}?
 dialog.removed = Removed
+dialog.removed_pack = {name}: their pack, from the game.
 dialog.removed_packs = {names}: their packs, from the game.
 dialog.saves = Saves
 dialog.saves_deleted = Deleted too: {path}

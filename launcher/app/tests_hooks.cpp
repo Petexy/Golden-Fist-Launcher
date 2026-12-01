@@ -193,6 +193,7 @@ void App::test_watch_task() {
             test_quit_ = 1;
             test_quit_at_ = now() + 0.8;
             activate("quit");
+            std::fprintf(stderr, "@test quit-asked %s\n", model_->view().dialog ? "yes" : "no");
         } else if (test_quit_ == 1 && now() >= test_quit_at_) {
             test_quit_ = 2;
             shot(test_label_ + "-quit");
