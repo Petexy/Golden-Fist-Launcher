@@ -26,10 +26,15 @@ Line parse_line(std::string_view line);
 
 // A task's progress as one bar: where it is, how far (0..1, or below 0 while
 // that is unknown), and a detail ("412 of 1,203 files"). A download's steps
-// are its text, and its progress in bytes ("1.2 of 2.6 MB").
+// are its text, and its progress in bytes ("1.2 of 2.6 MB"). An import's
+// steps are its fighters' (an equal share each), then what the packs share
+// ("shared", the rest of the bar, its @progress lines moving through it); a
+// remove makes what the packs left share first (most of its bar), then the
+// packs go.
 class Progress {
 public:
-    enum class Kind { kBuild, kImport, kDownload, kCount }; // (kCount: a step's text and "412 of 1,203")
+    // (kCount: a step's text and "412 of 1,203"; kRemove: an import's lines, of a remove)
+    enum class Kind { kBuild, kImport, kDownload, kCount, kRemove };
     explicit Progress(Kind kind) : kind_(kind) {}
 
     // Fighters' names as the user sees them ("kazumi" -> "Kazumi Mishima").
@@ -41,6 +46,10 @@ public:
     const std::string& step() const { return step_; }
     const std::string& detail() const { return detail_; }
     double fraction() const { return fraction_; }
+    // The step's id ("shared", "fighter", "compile"; empty before the first).
+    const std::string& step_id() const { return step_id_; }
+    // How far the step itself is (0..1, from its @progress lines), below 0 while unknown.
+    double step_fraction() const { return step_part_; }
 
 private:
     void build_step(const Line& line);
@@ -50,7 +59,9 @@ private:
     Kind kind_;
     std::map<std::string, std::string> names_;
     std::string step_id_, step_, detail_;
-    double fraction_ = -1, step_start_ = 0, step_weight_ = 0;
+    double fraction_ = -1, step_start_ = 0, step_weight_ = 0, step_part_ = -1;
+    bool fighters_ = false, removed_ = false; // (an import's fighter steps seen; a remove's packs gone)
+    double fighters_share_ = 1;               // (an import's: the fighters' share of the bar)
 };
 
 // What the game said last in its output (the end of its log is enough), to

@@ -356,12 +356,49 @@ void test_protocol() {
     import.feed(parse_line("@step fighter kazumi 1 2"));
     check(import.step() == "Adding Kazumi Mishima" && import.detail() == "1 of 2" && import.fraction() == 0,
           "progress: first fighter");
+    // (Two fighters: 2 / 2.6 of the bar; what they share, made after them, the rest: about as long as 0.6 of one.)
+    const double fighters = 2 / 2.6;
     import.feed(parse_line("@added kazumi"));
-    check(std::fabs(import.fraction() - 0.475) < 1e-9, "progress: a fighter added");
+    check(std::fabs(import.fraction() - fighters / 2) < 1e-9, "progress: a fighter added");
     import.feed(parse_line("@step fighter chloe 2 2"));
-    check(import.step() == "Adding chloe" && std::fabs(import.fraction() - 0.475) < 1e-9, "progress: second fighter");
+    check(import.step() == "Adding chloe" && std::fabs(import.fraction() - fighters / 2) < 1e-9,
+          "progress: second fighter");
     import.feed(parse_line("@step shared"));
-    check(import.fraction() == 0.95, "progress: shared");
+    check(std::fabs(import.fraction() - fighters) < 1e-9 && import.step_id() == "shared" &&
+              import.step_fraction() < 0,
+          "progress: shared");
+    check(import.step() == "Updating what the added characters share", "progress: shared's text");
+    // (What they share, made again: its own @progress lines move the rest of the bar, and say how far it is.)
+    import.feed(parse_line("@progress 12 24"));
+    check(std::fabs(import.fraction() - (fighters + (1 - fighters) / 2)) < 1e-9 && import.detail() == "12 of 24" &&
+              std::fabs(import.step_fraction() - 0.5) < 1e-9,
+          "progress: shared moves (" + import.detail() + ")");
+    import.feed(parse_line("@progress 24 24"));
+    check(std::fabs(import.fraction() - 1) < 1e-9, "progress: shared made");
+    import.feed(parse_line("@added kazumi"));
+    check(std::fabs(import.fraction() - 1) < 1e-9, "progress: added after it changes nothing");
+
+    // Alone (import_character.py --only-shared: an add or update stopped in its last step, finished): the whole bar.
+    Progress finish(Progress::Kind::kImport);
+    finish.feed(parse_line("@step shared"));
+    check(finish.fraction() == 0, "progress: shared alone starts at 0");
+    finish.feed(parse_line("@progress 6 24"));
+    check(std::fabs(finish.fraction() - 0.25) < 1e-9 && finish.detail() == "6 of 24", "progress: shared alone moves");
+
+    // A remove: what they share made first, without the ones going (most of the bar); then their packs go.
+    Progress remove(Progress::Kind::kRemove);
+    remove.feed(parse_line("@step shared"));
+    check(remove.fraction() == 0 && remove.step_id() == "shared", "progress: remove starts with shared");
+    remove.feed(parse_line("@progress 12 24"));
+    check(std::fabs(remove.fraction() - 0.475) < 1e-9 && remove.detail() == "12 of 24", "progress: remove's shared");
+    remove.feed(parse_line("@removed gon"));
+    remove.feed(parse_line("@done"));
+    check(remove.fraction() == 1, "progress: removed");
+    // (The last one removed: their packs first, what they shared deleted at once after it.)
+    Progress last(Progress::Kind::kRemove);
+    last.feed(parse_line("@removed gon"));
+    last.feed(parse_line("@step shared"));
+    check(last.fraction() >= 0.95, "progress: the last one's shared after the pack");
 
     Progress download(Progress::Kind::kDownload);
     download.feed(parse_line("@step update Downloading version 0.2.0"));

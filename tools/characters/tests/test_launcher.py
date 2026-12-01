@@ -39,6 +39,14 @@ def write(path, text=''):
         f.write(text)
 
 
+def shared_made(folder):
+    """shared/ said made for the packs the game loads in characters folder `folder` as they are now (its MADE_FOR, as
+    an add writes it): none of them is unshared (pack.unshared), as after an add or update that ended."""
+    os.makedirs(os.path.join(folder, pack.SHARED), exist_ok=True)
+    with open(os.path.join(folder, pack.SHARED, pack.MADE_FOR), 'wb') as f:
+        f.write(pack.made_for([(k, p['code'], p['path']) for k, p in pack.loaded(pack.installed(folder))]))
+
+
 def made_pack(folder, code, slot, form=pack.PACK_FORMAT):
     """A pack (character.ini and a model file) at place `slot` (None: it names none) of format `form` (None: no
     format line, as the importer's before it wrote one: format 1, as it has no keys/)."""
@@ -92,7 +100,8 @@ class Status(unittest.TestCase):
                                                   'installed': False, 'outdated': False, 'newer': False,
                                                   'update': False, 'without_subtitles': False,
                                                   'partial_subtitles': False, 'moveset_saved': False, 'outfits': 9, 'outfits_added': False,
-                                                  'needs_game': False, 'subtitles_saved': False})
+                                                  'needs_game': False, 'subtitles_saved': False, 'update_pack': False,
+                                          'unshared': False})
             self.assertEqual(fighters['reina']['outfits'], 0)
             self.assertEqual(fighters['eliza']['dlc'], 592370)
 
@@ -157,6 +166,7 @@ class Status(unittest.TestCase):
                                                                        ' '.join(source.SUBTITLE_LANGUAGES)))
 
             def fighters():
+                shared_made(packs)                      # (an add's end: shared/ made for the pack as it is)
                 return {f['name']: f for f in launcher.status(None, os.path.join(d, 'movesets'))['fighters']}
 
             def kazumi():
@@ -198,6 +208,7 @@ class Status(unittest.TestCase):
                 with open(inis[name], 'w') as f:
                     f.write(''.join('%s = %s\n' % kv for kv in text.items() if kv[0] != 'subtitle_languages')
                             + ('subtitle_languages = %s\n' % languages if languages is not None else ''))
+                shared_made(packs)                      # (an add's end: shared/ made for the pack as it is)
                 f = {f['name']: f for f in launcher.status(None, os.path.join(d, 'movesets'))['fighters']}[name]
                 return f['update'], f['without_subtitles'], f['partial_subtitles']
             everything = ' '.join(source.SUBTITLE_LANGUAGES)

@@ -133,6 +133,16 @@ void App::test_watch_task() {
         test_running_shot_ = true;
         shot(test_label_ + "-running");
     }
+    // TTT2_LAUNCHER_TEST_SHOT_EVERY=<seconds>: a picture that often while it runs (-t<seconds into it>).
+    if (const char* every = std::getenv("TTT2_LAUNCHER_TEST_SHOT_EVERY"); every && std::atof(every) > 0) {
+        if (test_shot_next_ <= 0) {
+            test_shot_start_ = now();
+            test_shot_next_ = now() + std::atof(every);
+        } else if (now() >= test_shot_next_) {
+            test_shot_next_ += std::atof(every);
+            shot(test_label_ + "-t" + std::to_string(static_cast<int>(now() - test_shot_start_ + 0.5)));
+        }
+    }
     // TTT2_LAUNCHER_TEST_QUIT_AT: the window's Quit at that part of the progress; its question's picture
     // (-quit), then Keep Running (the task goes on).
     if (const char* at = std::getenv("TTT2_LAUNCHER_TEST_QUIT_AT"); at && *at && test_quit_ < 2) {
@@ -376,6 +386,8 @@ void App::test_tick(double t) {
     }
     switch (test_wait_) {
     case TestWait::kSettle:
+        // (A task a click or a key started: watched as the actions' own are, for its pictures and Cancel.)
+        if (model_->task().running()) test_watch_task();
         if (!settled(t)) return;
         shot(test_label_);
         if (test_now_.name == "show-uninstall" && view_.dialog) handle(model_->activate("uninstall-cancel", t));
@@ -461,6 +473,7 @@ void App::test_tick(double t) {
     test_label_ = prefix + test_now_.label();
     audit_where_ = test_label_;
     test_running_shot_ = test_cancelled_ = test_task_seen_ = false;
+    test_shot_next_ = 0;
     // --frames: the last action starts the capture (the clock held from now on).
     if (!o_.frames.empty() && test_next_ == o_.tests.size()) {
         capturing_ = true;

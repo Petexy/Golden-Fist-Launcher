@@ -68,6 +68,12 @@ Action choose_tekken3(const Facts& facts) {
 
 // The 3DS game's image for a Tekken 3 character's other look: chosen, or another; Forget when one is chosen.
 // Why a Tekken 3 fighter is to update for his look (the 3DS image chosen, or no longer).
+// What a character added or updated only up to its last step shows: their pack is made, what all share is not yet.
+std::string unshared_text() {
+    return tr("chars.update_unshared", "Adding or updating them was stopped before the select screen was made again: "
+                                       "Update finishes it.");
+}
+
 std::string look_update_text(const Fighter& f) {
     return f.look == kLook3ds ? tr("chars.update_look_tekken3", "Made with their look from the 3DS game, whose image "
                                                                 "is no longer chosen: updating them gives them back "
@@ -151,9 +157,10 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         r.pill = Pill{tr("chars.pill_newer", "Newer version"), PillKind::kWarn,
                       tr("chars.pill_newer_explain", "Made by a newer version of Golden Fist Launcher: the game leaves "
                                                      "them out until it is updated.")};
-    } else if (f.update && !(f.stand_in && !addable(facts, f))) {
+    } else if (f.update && !(f.stand_in && !addable(facts, f) && !f.only_unshared())) {
         r.pill = Pill{tr("chars.pill_update", "Update ready"), PillKind::kWarn,
-                      f.stand_in ? tr("chars.update_stand_in",
+                      f.only_unshared() ? unshared_text()
+                      : f.stand_in ? tr("chars.update_stand_in",
                                       "They fight with Heihachi's moves: updating them gives them their own.")
                       : f.look_update ? look_update_text(f)
                       : f.without_subtitles
@@ -201,22 +208,26 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         b.describe.title = tr("chars.remove_title", "Remove {name}", {{"name", f.display}});
         r.buttons.push_back(b);
     };
+    // (Only what all share to make again: their game is not read, so it need not be usable now.)
+    const bool finishing = finishes_shared(facts, f);
     const auto add_button = [&](const std::string& text, const std::string& title) {
         const bool can = addable(facts, f);
-        const std::string tip = !usable  ? ""
-                                : !owned ? unknown_owned_why(facts, f)
-                                : can    ? ""
-                                         : not_addable_why(facts, f);
+        const bool ready = usable || finishing;
+        const std::string tip = !ready || finishing ? ""
+                                : !owned            ? unknown_owned_why(facts, f)
+                                : can               ? ""
+                                                    : not_addable_why(facts, f);
         std::string why = tip;
-        if (why.empty() && !usable) why = game_why(facts, f.game);
+        if (why.empty() && !ready) why = game_why(facts, f.game);
         if (why.empty() && task) why = task_why(wait_add());
-        Action b = button("fighter:" + f.name, text, usable && !task && can, why, tip);
+        if (why.empty() && finishing) can_import(facts, &why); // (why stays empty when it can run)
+        Action b = button("fighter:" + f.name, text, ready && !task && can && why.empty(), why, tip);
         b.describe.title = title;
         r.buttons.push_back(b);
     };
     if (f.outdated || f.update || outfits_changed(facts, f)) {
         remove_button("remove:" + f.name);
-        if (owned != false) {
+        if (owned != false || finishing) {
             if (f.outdated)
                 add_button(tr("chars.add_again", "Add Again"),
                            tr("chars.add_again_title", "Add Again {name}", {{"name", f.display}}));
@@ -528,9 +539,22 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
         if (f.of(game) && f.update && !f.stand_in && owns(facts, f) != false) updates.push_back(&f);
     }
     if (!updates.empty()) {
+        // (All of them to finish only, their game not read: the button needs no usable game.)
+        const bool finishing = std::all_of(updates.begin(), updates.end(),
+                                           [&](const Fighter* f) { return finishes_shared(facts, *f); });
         // (One to update for his look alone: that, not a newer version.)
         Line line = note_line(Icon::kUpdate,
-                              updates.size() == 1 && updates[0]->look_update ? look_update_text(*updates[0])
+                              finishing && updates.size() == 1
+                                  ? tr("chars.unshared_one", "Adding or updating {name} was stopped before the select "
+                                                             "screen was made again: Update finishes it.",
+                                       {{"name", updates[0]->display}})
+                              : finishing
+                                  ? trn("chars.unshared", static_cast<long long>(updates.size()),
+                                        "Adding or updating {n} character was stopped before the select screen was "
+                                        "made again: Update finishes it.",
+                                        "Adding or updating {n} characters was stopped before the select screen was "
+                                        "made again: Update All finishes it.")
+                              : updates.size() == 1 && updates[0]->look_update ? look_update_text(*updates[0])
                               : updates.size() == 1
                                   ? tr("chars.updates_one", "{name} was made by an older version: update them to get "
                                                             "what this one adds.",
@@ -543,16 +567,17 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
                               true);
         const auto names = to_update(facts, game);
         std::string tip;
-        if (usable && names.empty() && game != kTekken3) {
+        if (usable && !finishing && names.empty() && game != kTekken3) {
             tip = !tekken8                                ? tr("chars.steam_tekken7", "Start Steam: Tekken 7 needs it")
                   : !owns(facts, *updates[0]).has_value() ? unknown_owned_why(facts, *updates[0])
                                                           : not_addable_why(facts, *updates[0]);
         }
-        std::string why = !tip.empty() ? tip : task ? task_why(wait_update()) : game_why(facts, game);
+        std::string why = !tip.empty() ? tip : task ? task_why(wait_update()) : finishing ? "" : game_why(facts, game);
+        if (why.empty() && finishing) can_import(facts, &why); // (why stays empty when it can run)
         line.actions.push_back(button(game == kTekken7 ? std::string("update-all") : "update-all:" + game,
                                       updates.size() == 1 ? tr("chars.update", "Update")
                                                           : tr("chars.update_all", "Update All"),
-                                      usable && !task && !names.empty(), why, tip));
+                                      (usable || finishing) && !task && !names.empty() && why.empty(), why, tip));
         g.notes.push_back(line);
     }
 

@@ -35,6 +35,14 @@ import_character = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(import_character)
 
 
+def shared_made(folder):
+    """shared/ said made for the packs the game loads in characters folder `folder` as they are now (its MADE_FOR, as
+    an add writes it): none of them is unshared (pack.unshared), as after an add or update that ended."""
+    os.makedirs(os.path.join(folder, pack.SHARED), exist_ok=True)
+    with open(os.path.join(folder, pack.SHARED, pack.MADE_FOR), 'wb') as f:
+        f.write(pack.made_for([(k, p['code'], p['path']) for k, p in pack.loaded(pack.installed(folder))]))
+
+
 def fnv1a(data):
     h = 0xcbf29ce484222325
     for b in data:
@@ -426,6 +434,7 @@ class LauncherStatus(unittest.TestCase):
                 write_saved(movesets8, {definition(f).TEKKEN8_CODE: saved for f in CHARACTERS
                                         if game_of(definition(f)) == 'tekken8'}, {'build': 'old'})
             os.makedirs(os.path.join(game, 'Polaris', 'Content', 'Paks'))
+            shared_made(packs)                          # (an add's end: shared/ made for her pack as it is)
             with mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=packs), \
                     mock.patch.object(source, 'find_tekken8', return_value=game if tekken8 else None), \
                     mock.patch.object(dump8, 'known_build', return_value=known) as checked:

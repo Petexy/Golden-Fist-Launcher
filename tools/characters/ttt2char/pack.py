@@ -57,6 +57,8 @@ revision(d) is loaded but misses what a new import gives (the launcher offers to
 character.ini is read as the port reads it: a line is `key = value` ('#' starts a comment), and numbers (format, slot,
 revision) are ASCII digits only, else none.
 """
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -72,6 +74,10 @@ from .characters import GAMES, game_of
 FILES = ('.xml', '.nud', '.nut', '.bon', '.moveset', '.motion')
 SHARED = 'shared'               # the packs' shared title entries
 SOURCE = 'source'               # a pack's copy of what shared/ takes from its game
+MADE_FOR = 'made_for.json'      # in shared/: the packs it was made for (made_for(); the port reads only keys/ and
+                                # grid.ini there)
+SHOP = 'shop.bxml'              # a pack's shop list (convert/wardrobe.SHOP_FILE, which needs numpy): shared/ greys out
+                                # the faces of fighters without one
 PACK_FORMAT = 1                 # character.ini `format` of the packs made now (the port's kPackFormat, roster.cpp)
 REVISION = 10                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
                                 # 2: tag combos; Reina's throws, bounds and icon; 3: face animations and eyelids;
@@ -280,6 +286,105 @@ def holds(folder, codes):
             data = f.read()
         found |= {code for code, symbol in wanted.items() if symbol in data}
     return found
+
+
+def shared_stamp(path):
+    """A stamp of what shared/ takes from pack folder `path` (a hex string): its character.ini, colours.json and the
+    text files of source/ as they are, the other files of source/ (its pictures, its name call) by name and size, and
+    whether it has a shop list. A pack made again (added again, updated) has another one."""
+    h = hashlib.sha256()
+
+    def take(name, data):
+        h.update(name.encode('utf-8', 'replace') + b'\0' + data + b'\0')
+    for name in ('character.ini', 'colours.json'):
+        try:
+            with open(os.path.join(path, name), 'rb') as f:
+                take(name, f.read())
+        except OSError:
+            take(name, b'-')
+    take(SHOP, b'1' if os.path.isfile(os.path.join(path, SHOP)) else b'0')
+    folder = os.path.join(path, SOURCE)
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        file = os.path.join(folder, name)
+        try:
+            if name.endswith(('.json', '.ini', '.txt')):
+                with open(file, 'rb') as f:
+                    take(SOURCE + '/' + name, f.read())
+            else:
+                take(SOURCE + '/' + name, b'%d' % os.path.getsize(file))
+        except OSError:
+            take(SOURCE + '/' + name, b'-')
+    return h.hexdigest()
+
+
+def made_for(fighters):
+    """shared/'s MADE_FOR for the fighters [(place, definition or code, pack folder)] it is made for -> bytes."""
+    listed = [{'code': getattr(d, 'CODE', d), 'place': k, 'stamp': shared_stamp(path) if path else None}
+              for k, d, path in fighters]
+    return (json.dumps({'format': 1, 'fighters': listed}, indent=1) + '\n').encode('utf-8')
+
+
+def read_made_for(folder):
+    """{code: (place, stamp)} of characters folder `folder`'s shared/ MADE_FOR, or None when it has none (a shared/
+    made before it had one) or it cannot be read."""
+    try:
+        with open(os.path.join(folder, SHARED, MADE_FOR), encoding='utf-8') as f:
+            listed = json.load(f)['fighters']
+        return {f['code']: (f['place'], f['stamp']) for f in listed}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def unshared(folder, packs=None):
+    """The codes of the packs the port loads (loaded(); packs: installed(folder)) whose fighter shared/ in characters
+    folder `folder` was not made for as its pack is now: an add or update stopped before shared/ was made again (the
+    launcher's Cancel in its last step), so that the game shows that fighter without its pictures, or with an earlier
+    pack's. shared/ says what it was made for (MADE_FOR: each fighter's place and pack's shared_stamp); one made before
+    it said holds the packs older than its files (a pack whose character.ini is newer was made after it); none there
+    holds no fighter."""
+    if packs is None:
+        packs = installed(folder)
+    current = loaded(packs)
+    listed = read_made_for(folder)
+    if listed is not None:
+        return {p['code'] for k, p in current if listed.get(p['code']) != (k, shared_stamp(p['path']))}
+    oldest = None
+    for top, _, names in os.walk(os.path.join(folder, SHARED)):
+        for name in names:
+            try:
+                when = os.stat(os.path.join(top, name)).st_mtime
+            except OSError:
+                continue
+            oldest = when if oldest is None else min(oldest, when)
+    out = set()
+    for k, p in current:
+        try:
+            when = os.stat(os.path.join(p['path'], 'character.ini')).st_mtime
+        except OSError:
+            when = None
+        if oldest is None or when is None or when > oldest:
+            out.add(p['code'])
+    return out
+
+
+def restamp(folder, codes):
+    """shared/'s MADE_FOR with the packs of `codes` taken as they are now (their stamps made again, where it lists
+    them at their place): after they were made again with shared/ left as it was (import_character.py --no-shared:
+    what shared/ takes from them did not change)."""
+    path = os.path.join(folder, SHARED, MADE_FOR)
+    try:
+        with open(path, encoding='utf-8') as f:
+            made = json.load(f)
+        places = {p['code']: (k, p['path']) for k, p in loaded(installed(folder))}
+        for entry in made['fighters']:
+            if entry['code'] in codes and entry['code'] in places and places[entry['code']][0] == entry['place']:
+                entry['stamp'] = shared_stamp(places[entry['code']][1])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    part = path + '.part'
+    with open(part, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(made, indent=1) + '\n')
+    os.replace(part, path)
 
 
 def revision(d):

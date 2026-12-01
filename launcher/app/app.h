@@ -229,6 +229,10 @@ private:
         std::string verb;      // "Adding", "Updating", "Removing" (in the launcher's language)
         bool removing = false;
         std::string detail;
+        // The task makes what all added characters share now (an add's or update's last step, a remove's first):
+        // `shared`; and while that is their part, its words (`step`; `fraction` is then that step's).
+        bool shared = false;
+        std::string step;
     };
     std::vector<FighterGroup> fighter_groups() const;
     const Fighter* status_fighter(const std::string& name) const;
@@ -498,6 +502,7 @@ private:
     bool test_running_shot_ = false, test_cancelled_ = false, test_task_seen_ = false;
     bool test_start_shot_ = false, screenshot_done_ = false;
     double cancel_poll_ = 0;
+    double test_shot_start_ = 0, test_shot_next_ = 0; // TTT2_LAUNCHER_TEST_SHOT_EVERY
     int test_quit_ = 0;        // TTT2_LAUNCHER_TEST_QUIT_AT: 1 Quit pressed, 2 its dialog's picture taken
     double test_quit_at_ = 0;  // when that picture is taken
     int exit_code_ = 0;
