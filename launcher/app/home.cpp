@@ -763,17 +763,8 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
 // the quit question and the tests' pictures show the same number.)
 double App::task_fraction() const {
     const m::TaskRunner& r = model_->task();
-    const bool running = r.running();
-    if (!running && r.last().ok) return 1.0;
-    const m::TaskKind kind = r.spec().kind;
-    if (kind != m::TaskKind::kInstall && kind != m::TaskKind::kUpdate) return r.progress_state().fraction();
-    // (A build's whole: its steps, each one share.)
-    const std::vector<StepLine> steps = build_steps(r.log(), !running, false);
-    if (steps.empty()) return r.progress_state().fraction();
-    double sum = 0;
-    for (const StepLine& l : steps)
-        sum += l.state == StepLine::State::kDone ? 1 : l.state == StepLine::State::kPending ? 0 : l.fraction;
-    return sum / static_cast<double>(steps.size());
+    return home_fraction(r.log(), lists_builder_steps(r.spec().kind, model_->facts().caps.windows), r.running(),
+                         r.last().ok, r.progress_state().fraction());
 }
 
 void App::home_task(const Box& crimson, const Box& blue) {
@@ -785,7 +776,7 @@ void App::home_task(const Box& crimson, const Box& blue) {
     const bool ok = !running && last.ok;
     const bool stopped = !running && last.cancelled;
     const bool failed = !running && !ok && !stopped;
-    const bool build = task_kind_ == m::TaskKind::kInstall || task_kind_ == m::TaskKind::kUpdate;
+    const bool build = lists_builder_steps(task_kind_, f.caps.windows);
     // Home's UPDATE: its parts one after another ("Update · 2 of 3 · The game program"); between two of them (the
     // next starts by itself) and once the new launcher opens, nothing to close yet.
     const m::TaskView::Chain& chain = view_.task.chain;

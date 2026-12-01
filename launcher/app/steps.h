@@ -4,6 +4,8 @@
 // recompile, compile, link, copy, finish) with its own part done, from the task's log (the builder's @step and
 // @progress lines, which the task runner keeps as they came).
 
+#include "facts.h"
+
 #include <string>
 #include <vector>
 
@@ -23,6 +25,14 @@ struct StepLine {
 std::vector<StepLine> build_steps(const std::vector<std::string>& log, bool ended, bool ok);
 // The step the task is at (or stopped at), 1-based; 0 when none began.
 int current_step(const std::vector<StepLine>& steps);
+
+// Whether Home's task screen lists the builder's steps for a task: a Linux install or update (ttt2-build). The others
+// show one row with the task's own bar: an add, a remove, and the Windows worker's tasks (Set Up Game, the game's
+// Update, More's), whose steps are not the builder's.
+bool lists_builder_steps(model::TaskKind kind, bool windows);
+// The whole task's part done as Home's task screen shows it: of the builder's steps (`builder`), each one share, from
+// the task's log; else the task's own bar (`fraction`, as the task strip shows it). All of it once it succeeded.
+double home_fraction(const std::vector<std::string>& log, bool builder, bool running, bool ok, double fraction);
 
 } // namespace launcher::app
 

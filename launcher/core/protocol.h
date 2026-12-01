@@ -34,6 +34,14 @@ Line parse_line(std::string_view line);
 // remove makes what the packs left share first (most of its bar), then the
 // packs go. A fighter's own step says its parts as it goes ("@progress 412
 // 1203 voice"): the bar moves through that fighter's share, never back.
+// A build's steps are the Linux builder's (check ... finish) or the Windows
+// worker's (tools ... install: Set Up Game, Update's game program, More >
+// Build), each with its share of the bar. The Windows worker says a step
+// again for each of its parts ("@step tools Getting Git"), and "tools" twice
+// (got, then built); its counts start again (pip's next file, Ninja's next
+// build): its bar never goes back. So does an import's or remove's, whose
+// worker gets the compiler, numpy and Pillow first (a small share at the
+// start of its bar).
 class Progress {
 public:
     // (kCount: a step's text and "412 of 1,203"; kRemove: an import's lines, of a remove)
@@ -58,9 +66,16 @@ public:
     // A fighter's step: the part it is in, in the launcher's language ("Voice", "Outfits · 3 of 8"), else "".
     const std::string& phase() const { return phase_; }
 
+    // What a step's @progress lines count, as its detail says them.
+    enum class Unit { kCount, kFiles, kMB, kGB };
+
 private:
     void build_step(const Line& line);
+    bool worker_step(const Line& line);
     void import_step(const Line& line);
+    void begin_part(double start, double end, bool halves);
+    void count(const Line& line);
+    double at(double x) const { return pre_ + (1 - pre_) * x; }
     std::string name(const std::string& fighter) const;
 
     Kind kind_;
@@ -71,6 +86,16 @@ private:
     double fraction_ = -1, step_start_ = 0, step_weight_ = 0, step_part_ = -1;
     bool fighters_ = false, removed_ = false; // (an import's fighter steps seen; a remove's packs gone)
     double fighters_share_ = 1;               // (an import's: the fighters' share of the bar)
+    Unit unit_ = Unit::kCount;                // (the step's @progress lines' unit)
+    // A step whose bar moves by parts, never back (the Windows worker's; an import's before the importer's own):
+    // the part it is in (of the whole bar), and the count it is at (where the bar was when it began).
+    bool parts_ = false;
+    double part_start_ = 0, part_end_ = 0, count_start_ = 0;
+    uint64_t count_done_ = 0, count_total_ = 0;
+    int entry_ = -1;     // (the Windows worker's: its step's place in the order, -1 before the first)
+    double origin_ = 0;  // (the Windows worker's: where its first step starts in the order: the bar's 0)
+    bool importer_ = false; // (an import's or remove's: the importer's own steps began)
+    double pre_ = 0;     // (an import's or remove's: the share of its steps before the importer's own)
 };
 
 // What the game said last in its output (the end of its log is enough), to

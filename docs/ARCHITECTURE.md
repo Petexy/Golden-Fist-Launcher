@@ -2397,8 +2397,13 @@ Game builds the project itself with a pinned LLVM-MinGW,
 - **Windows' side** (`launcher/windows`): Python run by the launcher, hidden,
   from the files folder's private Python. `main.py --worker
   setup|build|install|update|upgrade|import|remove|launcher|files|shaders` is
-  one task, its lines the protocol above, its log in the data folder's
-  `logs`; `--query state|status|owned|main|release|check|save-settings`
+  one task, its lines the protocol above (Set Up Game's and the game's
+  Update's steps `tools`, `dependencies`, `tools` again, `source`,
+  `generate`, `build` and `install`, More > Build's only `build`: each its
+  share of the bar, the build most of it; the tools are got part by part,
+  in bytes, and pip's and Ninja's counts are `@progress` lines; the bar
+  never goes back, and an add's or remove's tools got first take a tenth
+  of it), its log in the data folder's `logs`; `--query state|status|owned|main|release|check|save-settings`
   (`query.py`) answers one JSON line of facts with its `protocol`, which the
   model words (another protocol: the `.exe` puts its own files back, once). A
   task runs in a job that ends with the launcher; Cancel makes the worker's

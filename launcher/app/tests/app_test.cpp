@@ -3,6 +3,7 @@
 #include <algorithm>
 #include "browser.h"
 #include "launcher_ini.h"
+#include "protocol.h"
 #include "steps.h"
 
 #include <cstdio>
@@ -118,6 +119,47 @@ void test_steps() {
     check(current_step(none) == 0, "none began");
     auto extra = build_steps({"@step shaders Preparing shaders"}, false, false);
     check(extra.size() == 8 && extra[7].id == "shaders" && current_step(extra) == 8, "a step not known is added");
+
+    // Home's number: the builder's steps on Linux (each one share), as before.
+    using launcher::model::TaskKind;
+    check(lists_builder_steps(TaskKind::kInstall, false) && lists_builder_steps(TaskKind::kUpdate, false) &&
+              !lists_builder_steps(TaskKind::kImport, false),
+          "Linux: an install's and an update's steps listed");
+    const double linux_home = home_fraction(log, true, true, false, 0.2);
+    check(linux_home > (3 + 0.73) / 7 && linux_home < (3 + 0.74) / 7, "Linux: Home's number from the steps");
+    check(home_fraction(log, true, false, true, 0.2) == 1, "Linux: all of it once done");
+    // Windows: the worker's tasks show one row, and Home's number is the task strip's (the task's own bar), which
+    // moves from its first step; Update ("upgrade") too: never the builder's seven steps done, 87 % at its start.
+    check(!lists_builder_steps(TaskKind::kUpdate, true) && !lists_builder_steps(TaskKind::kSetup, true) &&
+              !lists_builder_steps(TaskKind::kBuild, true) && !lists_builder_steps(TaskKind::kUpdateInstalled, true),
+          "Windows: one row for the worker's tasks");
+    const std::vector<std::string> worker = {"@step tools Getting the missing Windows tools ready",
+                                             "@step tools Getting the C compiler",
+                                             "@progress 52428800 104857600",
+                                             "@step dependencies Preparing graphics libraries",
+                                             "@progress 605 1210",
+                                             "@step tools Building game preparation tools",
+                                             "@step source Checking your own Wii U game",
+                                             "@step generate Preparing game code from your own copy",
+                                             "@step build Building the Windows game",
+                                             "@progress 1701 3402",
+                                             "@step install Updating the installed game"};
+    launcher::Progress strip(launcher::Progress::Kind::kBuild);
+    std::vector<std::string> said;
+    double before = -1;
+    bool same = true, rising = true;
+    for (const std::string& l : worker) {
+        said.push_back(l);
+        strip.feed(launcher::parse_line(l));
+        const double home = home_fraction(said, lists_builder_steps(TaskKind::kUpdate, true), true, false,
+                                          strip.fraction());
+        same = same && home == strip.fraction();
+        rising = rising && home >= before;
+        before = home;
+    }
+    check(same && rising, "Windows: Home's number is the strip's, rising");
+    check(home_fraction({worker[0]}, false, true, false, 0) == 0, "Windows: an update starts at 0");
+    check(before > 0.85 && before < 0.9, "Windows: the update's install near the end");
 }
 
 } // namespace
