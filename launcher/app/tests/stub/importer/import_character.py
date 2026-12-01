@@ -4,7 +4,9 @@ order: an add's fighters (each said added after it), then what they share (with 
 step first, then the packs going; --only-shared that step alone, then the fighters named said added. With
 $TTT2_STUB_STATE (a JSON file) it also notes what it added or removed there, and the look a fighter with a 3DS look was
 made with (the real one's rule: --3ds gives it unless --look tekken3), which the stub launcher.py status then says;
-each run's arguments go on a line of $TTT2_STUB_STATE.log."""
+each run's arguments go on a line of $TTT2_STUB_STATE.log. A fighter's step says its parts as the real one's does
+("@progress 2 6 pictures"). With $TTT2_STUB_IMPORT_FAIL it fails at once, as the real one does when the game's folder cannot
+be read: a few log lines, "@error <that text>", exit 1."""
 import json
 import os
 import sys
@@ -29,6 +31,16 @@ def main():
         with open(state_file, encoding="utf-8") as f:
             state = json.load(f)
 
+    fail = os.environ.get("TTT2_STUB_IMPORT_FAIL", "")
+    if fail:
+        if state_file:
+            with open(state_file + ".log", "a", encoding="utf-8") as f:   # (a failed run's arguments too)
+                f.write(" ".join(args) + "\n")
+        print("Checking the installed game ...", flush=True)
+        print("import_character: %s" % fail, file=sys.stderr, flush=True)
+        print("@error %s" % fail, flush=True)
+        return 1
+
     def shared():
         print("@step shared", flush=True)
         for k in range(1, 4):
@@ -52,7 +64,9 @@ def main():
     else:
         for i, name in enumerate(names):
             print("@step fighter %s %d %d" % (name, i + 1, len(names)), flush=True)
-            time.sleep(pause)
+            for k, part in enumerate(("reading", "model", "pictures", "voice", "moves", "writing")):
+                time.sleep(pause / 6)
+                print("@progress %d 6 %s" % (k, part), flush=True)
             said(name, "added")
         shared()
     if state_file:

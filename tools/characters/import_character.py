@@ -62,7 +62,10 @@ replaces it whole, in its place. A newer importer's pack is not replaced.
     @step dump <text>              saving what only the running Tekken 7 has (hidden in the background)
     @step fighter <name> <i> <n>   importing fighter i of n
     @step shared                   making what the packs share
-    @progress <done> <total>       (in the step shared) how far it is
+    @progress <done> <total> [<part> [<i> <n>]]
+                                   how far the step is: in the step shared, and in a fighter's (with the part it is
+                                   in: reading, model, pictures, voice, moves, outfits, writing; and, in a long one,
+                                   which of how many: "outfits 3 8")
     @added <name>                  that fighter's pack is complete
     @stand-in <name> <reason>      (a Tekken 8 fighter, after @added) it fights with its stand-in's moveset: why its
                                    own could not be saved
@@ -101,9 +104,10 @@ class Progress:
         self('error', text)
         sys.exit('import_character: %s' % text)
 
-    def of_step(self, done, total):
-        """How far the step is: @progress <done> <total>."""
-        self('progress', done, total)
+    def of_step(self, done, total, *part):
+        """How far the step is: @progress <done> <total>; a fighter's step adds the part it is in and, inside a long
+        one, how far that is ("outfits 3 8": the third of eight; importer.Phases)."""
+        self('progress', done, total, *part)
 
 
 def missing_packages():
@@ -344,13 +348,13 @@ def add(args, fighters, progress):
             if fighter in tekken3_fighters:
                 look = look3ds_arg(args)
                 target = importer.run(fighter, None, None, game, out, make_shared=False, tekken3=tekken3,
-                                      **({'look3ds': look} if look else {}))
+                                      progress=progress.of_step, **({'look3ds': look} if look else {}))
             elif fighter in tekken8_fighters:
                 target = importer.run(fighter, None, movesets8, game, out, make_shared=False, tekken8=tekken8,
-                                      outfits=outfits)
+                                      outfits=outfits, progress=progress.of_step)
             else:
                 target = importer.run(fighter, tekken7, movesets, game, out, make_shared=False, files=files_folder,
-                                      outfits=outfits)
+                                      outfits=outfits, progress=progress.of_step)
         except InputError as error:
             progress.fail(str(error))
         slot = int(pack.read_ini(os.path.join(target, 'character.ini')).get('slot', '0'))

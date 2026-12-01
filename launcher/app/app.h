@@ -184,6 +184,8 @@ private:
     void top_band();
     void bottom_band();
     void task_strip();
+    void open_task_details();
+    bool can_try_again() const;
     std::string strip_from_;  // the item focused before the task strip's button (Up from it goes back there)
     void dialog_band();
     std::vector<ui::Hint> hints() const;
@@ -222,18 +224,9 @@ private:
         std::vector<const m::FighterRow*> rows;
     };
     // A fighter in the task that runs: their turn (0 waiting, 1 now, 2 done), their share of the bar.
-    struct FighterTask {
-        bool in = false;
-        int index = 0, count = 0, state = 0;
-        double fraction = 0;
-        std::string verb;      // "Adding", "Updating", "Removing" (in the launcher's language)
-        bool removing = false;
-        std::string detail;
-        // The task makes what all added characters share now (an add's or update's last step, a remove's first):
-        // `shared`; and while that is their part, its words (`step`; `fraction` is then that step's).
-        bool shared = false;
-        std::string step;
-    };
+    // (A character's part of the task that runs: model/task.h.)
+    using FighterTask = m::FighterTaskView;
+    bool add_all_blocked(size_t count) const;
     std::vector<FighterGroup> fighter_groups() const;
     const Fighter* status_fighter(const std::string& name) const;
     const m::FighterRow* fighter_row(const std::string& name) const;
@@ -413,6 +406,8 @@ private:
     std::string readout_key_ = "play";
     int pre_index_ = 0;           // the check the blue side shows (preflight)
     bool task_screen_ = false;    // the install / update / uninstall / launcher update fills Home
+    std::optional<Screen> task_back_; // the task screen opened by the task strip's Details: the screen to go back to
+    bool task_details_opened_ = false; // ... and its log opened by it (closed again with it)
     m::TaskKind task_kind_ = m::TaskKind::kInstall;
     std::string task_title_;
     bool task_was_running_ = false;

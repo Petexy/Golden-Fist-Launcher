@@ -26,9 +26,12 @@ they differ in just that.
   before Settings was opened since the launcher started) was missed. The model
   reads the file at Play: the play-shaders case prepares the shaders first,
   where the old app started the game at once.
-- **I4 A cancelled removal says calmly what is left**: "Removing cancelled" /
-  "The characters removed before stay removed, the others are kept." instead
-  of the signal ("It was stopped: Terminated (code 143, see Details)").
+- **I4 A cancelled removal says calmly what really happened**: "Removing
+  cancelled" / "Nothing was removed: every character is as it was." (no
+  "@removed" line before the stop: a remove makes what the others share
+  first, nearly all of its time), or which were removed ("Removed before it
+  stopped: Kazumi Mishima. The others are kept.") instead of the signal ("It
+  was stopped: Terminated (code 143, see Details)").
 - **I5 New ids** (everything that can be activated has one): the header's
   `refresh`, the task panel's `details`, and the uninstall dialog's
   `uninstall-saves`, `uninstall-characters`, `uninstall-cancel` and

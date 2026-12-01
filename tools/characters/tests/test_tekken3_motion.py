@@ -226,6 +226,14 @@ class TestClips(Setup, unittest.TestCase):
         with self.assertRaises(KeyError):
             motion3.convert(self.conv, ['o099'])
 
+    def test_convert_tells_how_far_it_is(self):
+        """progress(i, n) before each of the n (the launcher's bar in his clips' part); the clips are the same."""
+        told = []
+        out = motion3.convert(self.conv, iter(['o001', anim3.AnimRef(True, 7), 'o001']),
+                              progress=lambda i, n: told.append((i, n)))
+        self.assertEqual(told, [(0, 3), (1, 3), (2, 3)])
+        self.assertEqual(out, motion3.convert(self.conv, ['o001', anim3.AnimRef(True, 7), 'o001']))
+
 
 class FakeMove:
     """moves3.Move's fields velocity_of reads: raw (s16 at +0x16) and the airborne frames."""

@@ -462,14 +462,17 @@ def refs_of(keys):
     return [k if isinstance(k, anim3.AnimRef) else anim3.AnimRef.from_key(k) for k in keys]
 
 
-def convert(converter, refs, velocities=None, victims=(), log=None, **kw):
+def convert(converter, refs, velocities=None, victims=(), log=None, progress=None, **kw):
     """{clip key: clip bytes} of any set of animations (AnimRefs, their keys, velocity_key's or handoff_key's keys),
     each converted once; velocities {animation key: Velocity}: the travel baked into an animation's plain clip
     (velocities()); victims: the animation keys his throws make the opponent play (their heights: victim_heights);
-    log: told how far each hand-off turns the facing."""
+    log: told how far each hand-off turns the facing; progress(i, n): told before each of the n (i done)."""
     out, first = {}, {}
     velocities = velocities or {}
-    for item in refs:
+    refs = list(refs)
+    for i, item in enumerate(refs):
+        if progress is not None:
+            progress(i, len(refs))
         key, velocity, hand = parse_key(item) if isinstance(item, str) else (item, None, None)
         ref = refs_of([key])[0]
         name = velocity_key(ref.key, velocity)

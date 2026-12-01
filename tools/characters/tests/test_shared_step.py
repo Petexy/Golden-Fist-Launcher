@@ -329,7 +329,7 @@ class Lines(unittest.TestCase):
         self.assertEqual((code, lines), (2, []))                             # (as a command line mistake)
 
     def test_the_shared_steps_progress_in_an_add(self):
-        def imported(name, tekken7, movesets, game, out, make_shared, files, outfits=True):
+        def imported(name, tekken7, movesets, game, out, make_shared, files, outfits=True, progress=None):
             return current_kazumi(out)
 
         def make_shared(tekken7, game, out, progress=None, **kwargs):

@@ -405,7 +405,7 @@ class Progress(unittest.TestCase):
         return code, [line for line in out.getvalue().splitlines() if line.startswith('@')]
 
     def test_import_lines(self):
-        def imported(name, tekken7, movesets, game, out, make_shared, files, outfits=True):
+        def imported(name, tekken7, movesets, game, out, make_shared, files, outfits=True, progress=None):
             self.assertFalse(make_shared)                    # (made once, after the last)
             made_pack(out, importer.definition(name).CODE, 3)
             outfits_made[name] = outfits

@@ -400,6 +400,55 @@ void test_protocol() {
     last.feed(parse_line("@step shared"));
     check(last.fraction() >= 0.95, "progress: the last one's shared after the pack");
 
+    // A fighter's own step says its parts (importer.Phases): the bar moves through that fighter's share, never back;
+    // the detail says whose turn and the part, not the part's numbers ("2 of 3 · Outfits · 3 of 8").
+    {
+        const Line part = parse_line("@progress 310 820 outfits 3 8");
+        check(part.kind == Line::Kind::kProgress && part.done == 310 && part.total == 820 && part.word == "outfits" &&
+                  part.text == "3 8",
+              "line: progress with its part");
+        const Line plain = parse_line("@progress 12 24");
+        check(plain.kind == Line::Kind::kProgress && plain.word.empty() && plain.text.empty(), "line: progress alone");
+        Progress p(Progress::Kind::kImport);
+        p.set_names({{"kazumi", "Kazumi Mishima"}, {"gon", "Gon"}});
+        p.set_updating({"gon"});
+        p.feed(parse_line("@step fighter kazumi 2 3"));
+        const double share = 3 / 3.6, start = share / 3, weight = share / 3;
+        check(p.step() == "Adding Kazumi Mishima" && p.detail() == "2 of 3" && p.phase().empty() &&
+                  std::fabs(p.fraction() - start) < 1e-9 && p.step_fraction() < 0,
+              "progress: fighter step starts");
+        p.feed(parse_line("@progress 10 820 model"));
+        check(p.detail() == "2 of 3 · Model" && p.phase() == "Model" &&
+                  std::fabs(p.fraction() - (start + weight * 10 / 820)) < 1e-9 &&
+                  std::fabs(p.step_fraction() - 10.0 / 820) < 1e-9,
+              "progress: fighter part (" + p.detail() + ")");
+        p.feed(parse_line("@progress 430 820 outfits 2 4"));
+        const double outfits = p.fraction();
+        check(p.detail() == "2 of 3 · Outfits · 2 of 4" && std::fabs(outfits - (start + weight * 430 / 820)) < 1e-9,
+              "progress: fighter part's count (" + p.detail() + ")");
+        p.feed(parse_line("@progress 300 820 voice")); // (a line that would go back: the bar stays)
+        check(p.fraction() == outfits && p.step_fraction() == 430.0 / 820 && p.phase() == "Voice",
+              "progress: a fighter's bar never goes back");
+        p.feed(parse_line("@progress 500 820 juggling")); // (a part this launcher has no words for)
+        check(p.phase().empty() && p.detail() == "2 of 3" && p.fraction() > outfits, "progress: an unknown part");
+        p.feed(parse_line("@added kazumi"));
+        check(std::fabs(p.fraction() - (start + weight)) < 1e-9, "progress: fighter added");
+        p.feed(parse_line("@step fighter gon 3 3"));
+        check(p.step() == "Updating Gon" && p.detail() == "3 of 3" && p.phase().empty(),
+              "progress: an update's fighter says Updating");
+        p.feed(parse_line("@step shared"));
+        p.feed(parse_line("@progress 12 24"));
+        check(p.detail() == "12 of 24" && p.phase().empty(), "progress: shared's own detail after a fighter's parts");
+        Progress one(Progress::Kind::kImport);
+        one.feed(parse_line("@step fighter gon 1 1"));
+        one.feed(parse_line("@progress 100 230 moves"));
+        check(one.detail() == "Moves" && std::fabs(one.fraction() - (1 / 1.6) * 100 / 230) < 1e-9,
+              "progress: one fighter's part (" + one.detail() + ")");
+    }
+    check(percent(0.629) == 62 && percent(0.29) == 29 && percent(0.999) == 99 && percent(1) == 100 &&
+              percent(-1) == 0 && percent(1.5) == 100,
+          "percent: rounded down, 100 only when done");
+
     Progress download(Progress::Kind::kDownload);
     download.feed(parse_line("@step update Downloading version 0.2.0"));
     check(download.step() == "Downloading version 0.2.0" && download.fraction() < 0, "progress: download step");
