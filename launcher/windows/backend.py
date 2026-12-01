@@ -348,6 +348,8 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
             raise ValueError(tr('backend.libraries_not_ready', 'The libraries the game is built with are not ready; Set '
                                                                'Up Game prepares them. Use Set Up Game: it carries on '
                                                                'from where an earlier one stopped.'))
+        # (Its one step said: the launcher's bar then moves with Ninja's count, as Set Up Game's build step does.)
+        print('@step build ' + tr('setup.building_game', 'Building the Windows game'), flush=True)
         run_command(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                      str(settings.root / 'tools/build_windows_runtime.ps1'), '-ToolsRoot', str(tools)], settings)
     elif action == 'launcher':
