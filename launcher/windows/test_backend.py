@@ -131,6 +131,19 @@ class LauncherBackend(unittest.TestCase):
         cmake.parent.mkdir(parents=True);cmake.touch()
         with self.assertRaisesRegex(ValueError, 'Use Set Up Game'):
             worker(self.settings, 'build', [])
+    def test_build_says_its_step_before_it_runs(self):
+        # (More > Build: the launcher's bar moves with Ninja's count in the worker's "build" step, as in Set Up Game.)
+        from backend import worker
+        cmake=Path(self.settings.values['tools'])/'python/cmake/data/bin/cmake.exe'
+        cmake.parent.mkdir(parents=True);cmake.touch()
+        shaderc=self.root/'build-windows-shaderc/libshaderc/libshaderc_shared.dll'
+        shaderc.parent.mkdir(parents=True);shaderc.touch()
+        out=io.StringIO();said=[]
+        with contextlib.redirect_stdout(out), \
+             mock.patch('backend.run_command', side_effect=lambda command, settings: said.append(out.getvalue())), \
+             mock.patch('self_update.files_id', return_value='0.9.0'):
+            worker(self.settings, 'build', [])
+        self.assertEqual(said, ['@step build Building the Windows game\n'])
     def test_only_release_exe_updates_itself(self):
         from backend import worker
         with mock.patch.dict(os.environ, {'TTT2_LAUNCHER_EXE': ''}), self.assertRaisesRegex(ValueError, 'release .exe'):

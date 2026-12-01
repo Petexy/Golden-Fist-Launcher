@@ -305,6 +305,171 @@ void test_saved_ownership(const fs::path& root) {
     check(!saved_ownership(file), "saved owned: a broken file is none");
 }
 
+// The Windows worker's lines (launcher/windows/setup_game.py, backend.run_command: pip's and Ninja's counts as
+// @progress) as a first Set Up Game says them: its bar rises from 0, never back (the tools got part by part, "tools"
+// said again after "dependencies", counts that start again), byte counts in MB, Ninja's in files.
+void test_worker_progress() {
+    struct Fed {
+        double fraction;
+        std::string step, detail;
+    };
+    const auto feed = [](Progress& p, const std::vector<std::string>& lines) {
+        std::vector<Fed> seen;
+        for (const std::string& l : lines) {
+            p.feed(parse_line(l));
+            seen.push_back({p.fraction(), p.step(), p.detail()});
+        }
+        return seen;
+    };
+    // (Never back, and once known never unknown again.)
+    const auto rising = [](const std::vector<Fed>& seen) {
+        for (size_t i = 1; i < seen.size(); ++i)
+            if (seen[i].fraction < seen[i - 1].fraction - 1e-12 || (seen[i - 1].fraction >= 0 && seen[i].fraction < 0))
+                return false;
+        return true;
+    };
+    const std::vector<std::string> setup = {
+        "@step tools Getting the missing Windows tools ready",
+        "@step tools Getting the C compiler",
+        "Downloading llvm-mingw-20261020-ucrt-x86_64.zip",
+        "@progress 0 104857600",
+        "@progress 52428800 104857600",
+        "@progress 104857600 104857600",
+        "@step tools Unpacking the C compiler",
+        "@progress 0 734003200",
+        "@progress 367001600 734003200",
+        "@progress 734003200 734003200",
+        "@step tools Getting Git",
+        "Downloading MinGit-2.47.1-64-bit.zip",
+        "@progress 41943040 41943040",
+        "@step tools Unpacking Git",
+        "@progress 125829120 125829120",
+        "@step tools Getting CMake, Ninja, numpy and Pillow",
+        "Starting: python.exe -m pip install --progress-bar raw ...",
+        "Collecting cmake==3.31.6",
+        "@progress 0 50331648",
+        "@progress 50331648 50331648",
+        "Collecting numpy==2.3.4",
+        "@progress 0 12582912",
+        "@progress 12582912 12582912",
+        "@step dependencies Preparing graphics libraries",
+        "Starting: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/setup_windows_runtime.ps1",
+        "[1/1210] Building CXX object libshaderc/CMakeFiles/shaderc.dir/src/shaderc.cc.obj",
+        "@progress 1 1210",
+        "@progress 605 1210",
+        "@progress 1210 1210",
+        "@step tools Building game preparation tools",
+        "@progress 1 412",
+        "@progress 412 412",
+        "@step source Checking your own Wii U game",
+        "@step generate Preparing game code from your own copy",
+        "@step build Building the Windows game",
+        "@progress 1 3", // (its preparation tools relinked first: a few files)
+        "@progress 3 3",
+        "@progress 1 3402",
+        "@progress 1701 3402",
+        "@progress 3402 3402",
+        "1/12 Test #1: windows_memory_smoke .............   Passed    0.05 sec",
+        "@step install Installing the game",
+        "@progress 7950000000 15900000000", // (the installer's bytes, were it to say them)
+        "@progress 15900000000 15900000000",
+        "@done",
+    };
+    Progress p(Progress::Kind::kBuild);
+    const std::vector<Fed> seen = feed(p, setup);
+    check(rising(seen), "worker: the bar never goes back");
+    check(seen[0].fraction == 0 && seen[0].step == "Getting the missing Windows tools ready", "worker: first step at 0");
+    check(seen[4].detail == "52.4 of 104.9 MB" && seen[4].step == "Getting the C compiler" &&
+              seen[4].fraction > seen[3].fraction,
+          "worker: a download in MB, the bar moves (" + seen[4].detail + ")");
+    check(seen[8].detail == "367.0 of 734.0 MB" && seen[8].fraction > seen[6].fraction,
+          "worker: unpacking in MB, its next part (" + seen[8].detail + ")");
+    check(seen[22].detail == "12.6 of 12.6 MB" && seen[22].fraction < 0.06, "worker: pip's next file, within the tools");
+    check(std::fabs(seen[23].fraction - 0.06) < 1e-9 && seen[23].step == "Preparing graphics libraries",
+          "worker: dependencies after the tools' share");
+    check(seen[27].detail == "605 of 1,210 files" && std::fabs(seen[27].fraction - (0.06 + 0.12 / 2)) < 1e-9,
+          "worker: Ninja's count in files (" + seen[27].detail + ")");
+    check(std::fabs(seen[29].fraction - 0.18) < 1e-9 && seen[29].step == "Building game preparation tools",
+          "worker: \"tools\" again after dependencies is the second (" + std::to_string(seen[29].fraction) + ")");
+    check(std::fabs(seen[31].fraction - 0.26) < 1e-9, "worker: the preparation tools built");
+    check(std::fabs(seen[34].fraction - 0.32) < 1e-9 && seen[34].step == "Building the Windows game",
+          "worker: the build's start");
+    check(seen[35].fraction == seen[34].fraction && seen[35].detail == "1 of 3 files",
+          "worker: a few files relinked first leave the bar");
+    check(std::fabs(seen[38].fraction - (0.32 + 0.56 / 2)) < 1e-9 && seen[38].detail == "1,701 of 3,402 files",
+          "worker: the game's build moves through its share (" + std::to_string(seen[38].fraction) + ")");
+    check(std::fabs(seen[40].fraction - 0.88) < 1e-9 && seen[40].step == seen[39].step, "worker: tests' lines are text");
+    check(std::fabs(seen[41].fraction - 0.88) < 1e-9 && seen[41].step == "Installing the game", "worker: install");
+    check(seen[42].detail == "8.0 of 15.9 GB" && std::fabs(seen[42].fraction - 0.94) < 1e-9,
+          "worker: the installer's bytes in GB (" + seen[42].detail + ")");
+    check(std::fabs(seen[43].fraction - 1) < 1e-9 && p.fraction() == 1, "worker: rises to 1");
+
+    // Set Up Game again, the tools there: each step at its place, "tools" twice.
+    Progress again(Progress::Kind::kBuild);
+    const std::vector<Fed> second =
+        feed(again, {"@step tools Getting the missing Windows tools ready", "@step dependencies Preparing graphics libraries",
+                     "ninja: no work to do.", "@step tools Building game preparation tools", "@progress 2 2",
+                     "@step source", "@step generate", "@step build", "@progress 120 240"});
+    check(rising(second) && std::fabs(second[3].fraction - 0.18) < 1e-9 && second[5].step == "Checking your own Wii U game",
+          "worker: again, its steps at their places, its own words when it says none");
+    check(std::fabs(second[8].fraction - 0.60) < 1e-9, "worker: again, the build");
+
+    // More > Build: only "build": its start is the bar's 0.
+    Progress build(Progress::Kind::kBuild);
+    build.feed(parse_line("@step build Building the Windows game"));
+    check(build.fraction() == 0, "worker build: starts at 0");
+    build.feed(parse_line("@progress 1701 3402"));
+    check(std::fabs(build.fraction() - 0.56 / 0.68 / 2) < 1e-9 && build.detail() == "1,701 of 3,402 files",
+          "worker build: moves (" + std::to_string(build.fraction()) + ")");
+
+    // An add on Windows: the worker gets the C compiler, numpy and Pillow first (in bytes): a small share at the start;
+    // the fighter's step after it never takes the bar back.
+    Progress add(Progress::Kind::kImport);
+    add.set_names({{"kazumi", "Kazumi Mishima"}});
+    const std::vector<Fed> adding = feed(
+        add, {"@step tools Getting the C compiler", "@progress 0 104857600", "@progress 52428800 104857600",
+              "@progress 104857600 104857600", "@step tools Unpacking the C compiler", "@progress 734003200 734003200",
+              "@step tools Getting numpy and Pillow", "@progress 6291456 12582912", "@progress 12582912 12582912",
+              "@step fighter kazumi 1 1", "@progress 410 820 voice", "@added kazumi", "@step shared",
+              "@progress 12 24", "@progress 24 24", "@done"});
+    check(rising(adding), "worker add: the bar never goes back");
+    check(adding[0].fraction == 0 && adding[2].detail == "52.4 of 104.9 MB" && adding[2].fraction > 0 &&
+              adding[8].fraction < 0.1,
+          "worker add: the tools within the first tenth, in MB (" + adding[2].detail + ")");
+    check(std::fabs(adding[9].fraction - 0.1) < 1e-9 && add.step_id() == "shared" &&
+              adding[9].step == "Adding Kazumi Mishima",
+          "worker add: the fighter after them");
+    check(std::fabs(adding[10].fraction - (0.1 + 0.9 * 0.625 / 2)) < 1e-9 && adding[10].detail == "Voice",
+          "worker add: the fighter's part in the rest of the bar");
+    check(std::fabs(adding[12].fraction - (0.1 + 0.9 * 0.625)) < 1e-9 &&
+              std::fabs(adding[13].fraction - (0.1 + 0.9 * (0.625 + 0.375 / 2))) < 1e-9 &&
+              std::fabs(adding[14].fraction - 1) < 1e-9 && adding[15].fraction == 1,
+          "worker add: what they share, to the end");
+    // (Tekken 8 saved by the worker after the tools: the bar stays where they left it, never unknown again.)
+    Progress t8(Progress::Kind::kImport);
+    const std::vector<Fed> saving =
+        feed(t8, {"@step tools Getting numpy and Pillow", "@progress 6291456 12582912", "@step dump Saving what Tekken 8 has",
+                  "@step fighter reina 1 1"});
+    check(rising(saving) && std::fabs(saving[2].fraction - 0.1) < 1e-9, "worker add: Tekken 8's saving after the tools");
+
+    // A remove on Windows: numpy and Pillow got first, then what the packs left share, then the packs go.
+    Progress remove(Progress::Kind::kRemove);
+    const std::vector<Fed> removing =
+        feed(remove, {"@step tools Getting numpy and Pillow", "@progress 6291456 12582912", "@progress 12582912 12582912",
+                      "@step shared", "@progress 12 24", "@removed gon", "@done"});
+    check(rising(removing) && removing[1].detail == "6.3 of 12.6 MB" && std::fabs(removing[1].fraction - 0.025) < 1e-9,
+          "worker remove: the packages in MB (" + removing[1].detail + ")");
+    check(std::fabs(removing[3].fraction - 0.1) < 1e-9 && std::fabs(removing[4].fraction - (0.1 + 0.9 * 0.475)) < 1e-9 &&
+              removing[6].fraction == 1,
+          "worker remove: what the packs left share after them");
+    // (A step with no share after the importer's own began: how far it is, the bar stays.)
+    Progress late(Progress::Kind::kImport);
+    late.feed(parse_line("@step fighter kazumi 1 1"));
+    late.feed(parse_line("@step tidy Tidying up"));
+    late.feed(parse_line("@progress 3 4"));
+    check(late.fraction() == 0 && late.detail() == "3 of 4", "import: an unknown step later leaves the bar");
+}
+
 void test_protocol() {
     Line l = parse_line("@step compile Compiling the game program\n");
     check(l.kind == Line::Kind::kStep && l.word == "compile" && l.text == "Compiling the game program", "line: step");
@@ -1520,6 +1685,7 @@ int main(int argc, char** argv) {
     test_json();
     test_status();
     test_protocol();
+    test_worker_progress();
     test_saved_ownership(root / "owned");
     test_paths(root / "paths");
     test_running(root / "running");

@@ -2723,12 +2723,90 @@ void finish_shared(const fs::path& golden, const fs::path& scratch) {
     CHECK(has_arg(lc, "--only-shared") && !has_arg(lc, "--outfits") && has_arg(lc, "--progress"));
 }
 
+// The Windows worker's Set Up Game, its Update and an add with the tools got first, as the task strip shows them line
+// by line: a bar that moves from the first step and never goes back, the step's words and how far it is (MB, files).
+void windows_worker_bar() {
+    current = "windows worker bar";
+    FakeStarter starter;
+    TaskRunner t(starter, Caps::windows_caps());
+    t.set_names({{"kazumi", "Kazumi Mishima"}});
+    struct Seen {
+        double fraction;
+        std::string detail;
+    };
+    const auto run = [&](TaskKind kind, const std::string& title, std::vector<std::string> lines) {
+        starter.set_script([lines](Run& r) {
+            for (const std::string& l : lines) r.lines.push_back({l, false});
+        });
+        TaskSpec spec;
+        spec.kind = kind;
+        spec.title = title;
+        spec.command.argv = {"python.exe", "main.py", "--worker", "setup"};
+        spec.names = {"kazumi"};
+        std::vector<Seen> seen;
+        CHECK(t.start(spec, 600));
+        starter.pump([&] {
+            if (t.running()) seen.push_back({t.view().fraction, t.view().detail});
+        });
+        t.tick(600);
+        CHECK(!t.running() && t.last().ok);
+        bool rising = true;
+        for (size_t i = 1; i < seen.size(); ++i) rising = rising && seen[i].fraction >= seen[i - 1].fraction - 1e-12;
+        CHECK(rising);
+        return seen;
+    };
+    const std::vector<std::string> worker = {
+        "@step tools Getting the missing Windows tools ready",
+        "@step tools Getting the C compiler",
+        "@progress 52428800 104857600",
+        "@progress 104857600 104857600",
+        "@step tools Unpacking the C compiler",
+        "@progress 734003200 734003200",
+        "@step dependencies Preparing graphics libraries",
+        "@progress 605 1210",
+        "@step tools Building game preparation tools",
+        "@progress 412 412",
+        "@step source Checking your own Wii U game",
+        "@step generate Preparing game code from your own copy",
+        "@step build Building the Windows game",
+        "@progress 1701 3402",
+        "@progress 3402 3402",
+        "@step install Installing the game",
+    };
+    const std::vector<Seen> setup = run(TaskKind::kSetup, "Setting up the game", worker);
+    CHECK_EQ(setup.size(), worker.size());
+    if (setup.size() == worker.size()) {
+        CHECK(setup[0].fraction == 0);
+        CHECK_EQ(setup[0].detail, std::string("Getting the missing Windows tools ready · 0%"));
+        CHECK_EQ(setup[2].detail, std::string("Getting the C compiler · 52.4 of 104.9 MB · 1%"));
+        CHECK_EQ(setup[7].detail, std::string("Preparing graphics libraries · 605 of 1,210 files · 12%"));
+        CHECK(std::fabs(setup[8].fraction - 0.18) < 1e-9);
+        CHECK_EQ(setup[13].detail, std::string("Building the Windows game · 1,701 of 3,402 files · 60%"));
+        CHECK(std::fabs(setup[15].fraction - 0.88) < 1e-9);
+    }
+    // (The game's Update: the worker's "upgrade", the same steps.)
+    const std::vector<Seen> update = run(TaskKind::kUpdate, "Updating the game", worker);
+    CHECK(update.size() == worker.size() && update[0].fraction == 0 && std::fabs(update[15].fraction - 0.88) < 1e-9);
+    // An add: the C compiler got first, within the first tenth of the bar; the fighter after it.
+    const std::vector<Seen> add = run(TaskKind::kImport, "Adding Kazumi Mishima",
+                                      {"@step tools Getting the C compiler", "@progress 52428800 104857600",
+                                       "@step fighter kazumi 1 1", "@progress 410 820 voice", "@added kazumi",
+                                       "@step shared", "@progress 12 24", "@done"});
+    CHECK_EQ(add.size(), size_t{8});
+    if (add.size() == 8) {
+        CHECK_EQ(add[1].detail, std::string("Getting the C compiler · 52.4 of 104.9 MB · 2%"));
+        CHECK(std::fabs(add[2].fraction - 0.1) < 1e-9);
+        CHECK_EQ(add[3].detail, std::string("Adding Kazumi Mishima · Voice · 38%"));
+    }
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
     display(scratch / "display");
     game_settings(golden, scratch / "game");
     task_runner();
+    windows_worker_bar();
     self_update();
     preflight();
     model_rules(golden, scratch / "model");
