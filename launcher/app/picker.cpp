@@ -330,6 +330,21 @@ void App::picker_chosen(fs::path path) {
     }
 }
 
+// Browsing: an entry that opens a folder (Up too), a place, Open, a file browser's Look Again, New Folder. They sound
+// as another tab does (the player moves between folders as between tabs); choosing what the browser is for, and
+// everything else, keeps Accept's sound.
+bool App::picker_browses(const std::string& id) const {
+    if (!picker_) return false;
+    const Picker& p = *picker_;
+    if (id.starts_with("pp:") || id == "pk/new") return true;
+    if (const Entry* e = entry_of(p.entries, id)) return e->kind != Entry::Kind::kFile;
+    if (id == "pk/open") {
+        const Entry* e = entry_of(p.entries, picker_key_);
+        return e && e->kind != Entry::Kind::kFile;
+    }
+    return id == "pk/here" && !p.folder;
+}
+
 bool App::picker_activate(const std::string& id) {
     if (!picker_) return false;
     Picker& p = *picker_;
@@ -376,8 +391,7 @@ bool App::picker_activate(const std::string& id) {
                   ec ? ec.message() : tr("picker.cannot_hold", "This folder cannot hold another one."));
             return true;
         }
-        picker_dir(made);
-        cue(ttt2::app::Cue::Accept);
+        picker_dir(made); // (its sound: picker_browses)
         return true;
     }
     if (id == "pk/choose") {

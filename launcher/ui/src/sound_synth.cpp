@@ -220,16 +220,18 @@ SoundClip build(Cue cue) {
         buzz(m, 0.012, 155, 1.059, 0.09, 0.6f);
         return to_clip(m);
     }
-    case Cue::DrillIn: { // a rising whoosh, a small ping as it arrives
-        Mix m(0.38);
-        whoosh(m, 0, 0.16, 800, 5200, 2.0, Band::Pass, 0.06, 0.05, 1.0f, -0.2f, 0.3f, 81);
-        ping(m, 0.07, 1760, 0.05, 0.22f, 0.3f);
-        return to_clip(m);
-    }
-    case Cue::DrillOut: { // the same, falling back
+    // (Opening and going back sound as the player chose for the game's own sounds (core/game_sounds.cpp): opening
+    // has the falling one, going back the rising one.)
+    case Cue::DrillIn: { // a falling whoosh, a low ping
         Mix m(0.34);
         whoosh(m, 0, 0.15, 5200, 900, 2.0, Band::Pass, 0.02, 0.06, 1.0f, 0.3f, -0.2f, 91);
         ping(m, 0.015, 880, 0.04, 0.2f, -0.2f);
+        return to_clip(m);
+    }
+    case Cue::DrillOut: { // the same, rising, a small ping as it arrives
+        Mix m(0.38);
+        whoosh(m, 0, 0.16, 800, 5200, 2.0, Band::Pass, 0.06, 0.05, 1.0f, -0.2f, 0.3f, 81);
+        ping(m, 0.07, 1760, 0.05, 0.22f, 0.3f);
         return to_clip(m);
     }
     case Cue::TaskDone: { // a struck chime: two bright notes a fifth apart over a shimmer

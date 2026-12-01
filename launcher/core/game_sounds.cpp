@@ -90,8 +90,8 @@ const std::array<CueSource, kCueCount>& cue_sources() {
         {"se_Aly_Basic", "sele_cursor"},        // SectionSwitch
         {"se_practice", "pra_icon_glow01"},     // Toggle
         {"se_Btl_Battle", "RES_BANK_GRD_MD01"}, // Refuse
-        {"se_online", "on_window"},             // DrillIn
-        {"se_Aly_Basic", "main_return"},        // DrillOut
+        {"se_Aly_Basic", "main_return"},        // DrillIn (the player's choice: opening a fighter's panel)
+        {"se_online", "on_window"},             // DrillOut (... and going back from it)
         {"se_online", "on_taisen"},             // TaskDone
         {"se_online", "on_room_out"},           // TaskFailed
         {"se_Btl_Battle", "se_fight"},          // Play
@@ -108,8 +108,8 @@ const std::array<CueLevel, kCueCount>& cue_levels() {
         {-20.f, 0.40f}, // SectionSwitch
         {-20.f, 0.35f}, // Toggle
         {-17.f, 0.45f}, // Refuse
-        {-19.f, 0.60f}, // DrillIn
-        {-19.f, 0.45f}, // DrillOut
+        {-19.f, 0.45f}, // DrillIn
+        {-19.f, 0.60f}, // DrillOut
         {-16.f, 1.30f}, // TaskDone
         {-16.f, 1.00f}, // TaskFailed
         {-12.f, 1.40f}, // Play: the strongest

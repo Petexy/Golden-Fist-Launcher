@@ -75,6 +75,14 @@ run "$h" "rows:pe::0;press:Ctrl+H;rows:pe::0;focus:pk/hidden;press:Return;rows:p
 [ "$(declared "$h" 1)/$(declared "$h" 2)/$(declared "$h" 3)" = "3/5/3" ] ||
     fail "hidden: rows $(declared "$h" 1)/$(declared "$h" 2)/$(declared "$h" 3), not 3/5/3 (Ctrl+H, then its row)"
 
+# Its sounds: into a folder and back up sound as another tab does (moving between folders as between tabs), choosing
+# the file as any button does (Accept). (The browser's opening is Home's toggle: not counted here.)
+h=$(home sounds 0)
+mkdir -p "$h/Downloads/sub" && : > "$h/Downloads/game.wua"
+TTT2_LAUNCHER_TEST_CUES=1 run "$h" "wait:0.3;focus:pe:1;press:Return;wait:0.5;focus:pe:0;press:Return;wait:0.5;focus:pe:2;press:Return;wait:0.5"
+browsed=$(sed -n '/@test focus:pe:1 ok/,$p' "$h/out.txt" | grep -o '@cue [a-z-]*' | cut -d' ' -f2 | grep -v '^move$' | tr '\n' ' ')
+[ "$browsed" = "tab tab accept " ] || fail "sounds: into sub, up, the .wua: cues '$browsed' (not 'tab tab accept ')"
+
 # A slow folder (a home named /slow...: every folder in it takes 3 s to open)
 if [ -n "$SLOW" ]; then
     h=$(home slowhome 4)
