@@ -6,6 +6,7 @@ admin installation, system PATH change, game download, or Linux launcher change.
 from pathlib import Path
 import hashlib
 import importlib
+import importlib.metadata
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -24,28 +26,84 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def download(asset, cache):
+def say_progress(done, total):
+    """The task's '@progress <done> <total>' line (the launcher's bar)."""
+    print('@progress %d %d' % (done, total), flush=True)
+
+
+class Paced:
+    """`progress` (done, total) called at most four times a second, and at the end."""
+
+    def __init__(self, progress):
+        self.progress, self.shown = progress, None
+
+    def __call__(self, done, total):
+        if not self.progress or not total: return
+        if self.shown is None or done >= total or time.monotonic() - self.shown >= .25:
+            self.progress(min(done, total), total)
+            self.shown = time.monotonic()
+
+
+def download(asset, cache, progress=say_progress):
+    """`asset` ({url, sha256}) downloaded into `cache` (kept when it is there and checked), checked; `progress`
+    (done, total) is told the bytes as they come (a task's @progress lines: the launcher's bar moves)."""
     cache.parent.mkdir(parents=True, exist_ok=True)
     if cache.is_file() and digest(cache) == asset['sha256']:
         return cache
     part = cache.with_suffix(cache.suffix + '.part')
-    print('Downloading ' + asset['url'].rsplit('/', 1)[-1], flush=True)
-    with urllib.request.urlopen(asset['url'], timeout=120) as response, part.open('wb') as output:
-        shutil.copyfileobj(response, output, 1024 * 1024)
+    name = asset['url'].rsplit('/', 1)[-1]
+    print('Downloading ' + name, flush=True)
+    paced = Paced(progress)
+    try:
+        with urllib.request.urlopen(asset['url'], timeout=120) as response, part.open('wb') as output:
+            total, done = int(response.headers.get('Content-Length') or 0), 0
+            paced(0, total)
+            while chunk := response.read(1 << 20):
+                output.write(chunk)
+                done += len(chunk)
+                paced(done, total)
+    except OSError as error:                    # (the task panel says it: no internet, GitHub not answering)
+        from self_update import reason
+        raise ValueError(tr('setup.cannot_download', '{file} cannot be downloaded: {why}.', file=name,
+                            why=reason(error))) from error
     if digest(part) != asset['sha256']:
-        raise ValueError('Download checksum mismatch: ' + cache.name)
+        raise ValueError(tr('setup.download_damaged', 'The download of {file} is damaged: its checksum is not the '
+                                                      'expected one. Try again.', file=name))
     part.replace(cache)
     return cache
 
 
-def unzip(archive, target):
+def unpacking_mark(target, name):
+    """The file that says an unzip of archive `name` (its file name without .zip) into `target` has not ended."""
+    return Path(target) / ('.unpacking-' + name)
+
+
+def unpacked(target, name):
+    """No unzip of archive `name` into `target` was stopped half-way (a Cancel, a crash, a power cut): the tool a
+    file of it stands for (bin/clang.exe) is whole, else it is unpacked again."""
+    return not unpacking_mark(target, name).exists()
+
+
+def unzip(archive, target, progress=say_progress):
+    """The archive's files into `target`, told to `progress` (done, total: their bytes) as they come; until the last
+    one is there, unpacking_mark says so (unpacked())."""
     target.mkdir(parents=True, exist_ok=True)
+    root = os.path.normpath(os.path.abspath(target))
     with zipfile.ZipFile(archive) as reader:
-        for item in reader.infolist():
-            path = (target / item.filename).resolve()
-            if not path.is_relative_to(target.resolve()) or ':' in item.filename or '\\' in item.filename:
+        items = reader.infolist()
+        for item in items:      # (by their names alone: tens of thousands of files are checked at once)
+            path = os.path.normpath(os.path.join(root, item.filename))
+            if not (path == root or path.startswith(root + os.sep)) or ':' in item.filename or '\\' in item.filename:
                 raise ValueError('Unsafe downloaded archive path: ' + item.filename)
-        reader.extractall(target)
+        mark = unpacking_mark(target, Path(archive).stem)
+        mark.write_text(str(archive) + '\n', encoding='utf-8')
+        paced, total, done = Paced(progress), sum(item.file_size for item in items), 0
+        paced(0, total)
+        for item in items:
+            reader.extract(item, target)
+            done += item.file_size
+            paced(done, total)
+    mark.unlink()
 
 
 def manifest(settings):
@@ -60,36 +118,60 @@ def tools_folder(settings):
     return Path(settings.values['tools'] or settings.root / 'local/windows-tools').resolve()
 
 
+COMPILER_ARCHIVE = 'llvm-mingw'     # (its download's name: local/windows-downloads/llvm-mingw.zip)
+
+
 def ensure_compiler(settings, lock, tools):
     compiler = tools / lock['compiler']['folder'] / 'bin/clang.exe'
-    if not compiler.is_file():
+    if not compiler.is_file() or not unpacked(tools, COMPILER_ARCHIVE):
         print('@step tools ' + tr('setup.getting_compiler', 'Getting the C compiler'), flush=True)
-        unzip(download(lock['compiler'], settings.root / 'local/windows-downloads/llvm-mingw.zip'), tools)
+        archive = download(lock['compiler'], settings.root / 'local/windows-downloads' / (COMPILER_ARCHIVE + '.zip'))
+        print('@step tools ' + tr('setup.unpacking_compiler', 'Unpacking the C compiler'), flush=True)
+        unzip(archive, tools)
     return compiler
+
+
+# pip's own progress lines (--progress-bar raw, pip 24.1 on), each download's bytes: "Progress <done> of <total>"
+PIP_PROGRESS = re.compile(r'^Progress (\d+) of (\d+)$')
+
+
+def pip_install(target, pins):
+    """pip's command installing `pins` into `target`, its downloads' progress in lines run() turns into @progress
+    (PIP_PROGRESS) where this Python's pip prints them."""
+    try:
+        version = tuple(int(part) for part in importlib.metadata.version('pip').split('.')[:2])
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        version = ()
+    return [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
+            *(['--progress-bar', 'raw'] if version >= (24, 1) else []), '--upgrade', '--target', str(target), *pins]
 
 
 IMPORTER_PACKAGES = ('numpy', 'Pillow')
 
 def importer_ready(settings):
-    """numpy and Pillow import, as the importer finds them (the build tools' python folder)."""
-    probe = subprocess.run([sys.executable, '-c', 'import numpy, PIL.Image'], cwd=settings.root,
-                           env=settings.environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    """numpy and Pillow import, as the importer finds them (the build tools' python folder). (Not within two
+    minutes: as not there, they are installed again.)"""
+    try:
+        probe = subprocess.run([sys.executable, '-c', 'import numpy, PIL.Image'], cwd=settings.root,
+                               env=settings.environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        return False
     return probe.returncode == 0
 
 
-def ensure_importer(settings, run):
+def ensure_importer(settings, run, compiler=True, packages=True):
     """What adding or removing characters needs of Set Up Game's tools, got when missing: the C compiler (the
-    games' helpers), numpy and Pillow. A launcher whose own folder did not set up the game has none of them, though
-    the game and its characters are there (the release .exe after Set Up Game in the project ZIP)."""
+    games' helpers, the C code the importer builds), numpy and Pillow; each only when asked for (backend.
+    importer_needs: a remove compiles nothing). A launcher whose own folder did not set up the game has none of
+    them, though the game and its characters are there (the release .exe after Set Up Game in the project ZIP)."""
     lock = manifest(settings)
     tools = tools_folder(settings)
-    ensure_compiler(settings, lock, tools)
-    if not importer_ready(settings):
+    if compiler: ensure_compiler(settings, lock, tools)
+    if packages and not importer_ready(settings):
         print('@step tools ' + tr('setup.getting_packages', 'Getting numpy and Pillow'), flush=True)
         pins = [p for p in lock['packages'] if p.split('==')[0] in IMPORTER_PACKAGES]
-        run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
-             '--upgrade', '--target', str(tools / 'python'), *pins], settings)
+        run(pip_install(tools / 'python', pins), settings)
         importlib.invalidate_caches()           # (this process imports them next: its path had no such folder)
     os.environ.update(settings.environment())   # (TTT2_HELPER_CC: the compiler now there)
 
@@ -98,9 +180,12 @@ def recent_git():
     """A Git on PATH that takes safe.directory from its command line (2.38 on), which tools/setup_deps.py gives it."""
     found = shutil.which('git')
     if not found: return False
-    said = subprocess.run([found, '--version'], capture_output=True, text=True,
-                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
-    version = re.match(r'git version (\d+)\.(\d+)', said)
+    try:
+        said = subprocess.run([found, '--version'], capture_output=True, text=True, timeout=60,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    version = re.match(r'git version (\d+)\.(\d+)', said or '')
     return bool(version) and (int(version[1]), int(version[2])) >= (2, 38)
 
 
@@ -111,8 +196,11 @@ def ensure_tools(settings, run):
     downloads = settings.root / 'local/windows-downloads'
     compiler = ensure_compiler(settings, lock, tools)
     git = tools / 'git/cmd/git.exe'
-    if not git.is_file() and not recent_git():
-        unzip(download(lock['git'], downloads / 'mingit.zip'), tools / 'git')
+    if not unpacked(tools / 'git', 'mingit') or (not git.is_file() and not recent_git()):
+        print('@step tools ' + tr('setup.getting_git', 'Getting Git'), flush=True)
+        archive = download(lock['git'], downloads / 'mingit.zip')
+        print('@step tools ' + tr('setup.unpacking_git', 'Unpacking Git'), flush=True)
+        unzip(archive, tools / 'git')
     if git.is_file():
         os.environ['PATH'] = str(git.parent) + os.pathsep + os.environ.get('PATH','')
     # Existing scripts use python on PATH; prefer this launcher's portable
@@ -121,8 +209,8 @@ def ensure_tools(settings, run):
     package_dir = tools / 'python'
     stamp = package_dir / '.ttt2-packages.json'
     if not stamp.exists() or json.loads(stamp.read_text()) != lock['packages']:
-        run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
-             '--upgrade', '--target', str(package_dir), *lock['packages']], settings)
+        print('@step tools ' + tr('setup.getting_python_packages', 'Getting CMake, Ninja, numpy and Pillow'), flush=True)
+        run(pip_install(package_dir, lock['packages']), settings)
         stamp.write_text(json.dumps(lock['packages']), encoding='utf-8')
     ninja = package_dir / 'ninja/data/bin/ninja.exe'
     (package_dir / 'bin').mkdir(exist_ok=True)

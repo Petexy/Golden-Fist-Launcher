@@ -7,9 +7,16 @@ import sys
 import threading
 import traceback
 
-from backend import Settings, worker
+from backend import Said, Settings, worker
 import query
 import self_update
+
+
+def reason(error):
+    """Why a task failed, for its '@error' line: the exception's own words, an OSError's with its file."""
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror + (': %s' % error.filename if error.filename else '')
+    return self_update.reason(error)
 
 
 def main():
@@ -53,6 +60,13 @@ def main():
             return 130
         except self_update.UpdateError as error:
             print('@error ' + str(error), flush=True)
+            return 1
+        except Exception as error:
+            # (The task panel says why: without an '@error' line it says only "It stopped with code 1". The
+            # traceback goes to the task's log.)
+            if not isinstance(error, Said) and not getattr(error, 'said', False):
+                print('@error ' + reason(error), flush=True)
+            traceback.print_exc()
             return 1
         return 0
     import build_launcher
