@@ -1565,6 +1565,7 @@ void App::on_events(const std::vector<Event>& events) {
             const m::Action* a = action(e.id);
             const bool tab = e.id.starts_with("tab:") || e.id == "fighters" || e.id == "settings" || e.id == "ph/home";
             if (e.id == "play" || e.id == "task/play") cue(Cue::Play);
+            else if (picker_browses(e.id)) cue(Cue::TabSwitch); // (another folder: as another tab)
             else if (e.id == "sound" || (a && a->kind == m::ActionKind::kCheck)) {
                 // (Sound: its cue after the switch, so turning it on is heard.)
             } else if (!tab && !(e.id.starts_with("check:") && (check_has_copy(e.id) || e.device == ttt2::ui::Device::Mouse)) &&
