@@ -134,6 +134,17 @@ the AppImage and the Windows launcher attached, both built with that version as 
 checks that the new one is that version (the AppImage by its `--version`, the
 `.exe` by the files in it). How the launchers update themselves: [Updates](LAUNCHER.md#updates).
 
+GitHub Actions makes the release's files and its draft (`.github/workflows/build.yml`). Every run's launcher job
+uploads the three files as the artifact `release-files`: the `.exe`, the AppImage, and
+`Golden_Fist_Launcher-x86_64.tar.gz`, the AppImage's `usr/` as a folder with the start script
+`golden-fist-launcher` for systems where AppImages don't start (`launcher/appimage/make_tarball.sh AppDir OUTPUT`,
+which starts it as a player would before packing it). On a push to `main` with every job green, the release job
+makes the draft release `v<version>`, or brings the draft up to date: those three files and nothing else, and as
+notes `CHANGELOG.md`'s section of that version followed by `.github/release/footer.md` with the files' SHA-256
+(`tools/release_notes.py`, which stops when `CHANGELOG.md` has no section of that version). It checks that
+GitHub's digest of each file is its SHA-256. The tag is made when the draft is published by hand; once
+`v<version>` is published, later pushes change nothing.
+
 ## Tests
 
 ```bash
