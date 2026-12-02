@@ -2,7 +2,7 @@
 // by movie ("0", its k-th line "0.k"), UTF-8, the line only (its timing stays the English line's;
 // the lines English leaves empty are captions its picture shows in English).
 {"0", u8"REZYDENCJA VIOLETA, BAHAMY"},
-{"0.1", u8"Wejść."},
+{"0.1", u8"Proszę wejść."},
 {"0.2", u8"Przygotowania idą zgodnie z planem."},
 {"0.3", u8"\"PROJEKT SUPER COMBOT DX\""},
 {"0.4", u8"Zespół operacyjny w gotowości."},

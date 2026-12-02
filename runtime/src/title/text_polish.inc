@@ -3725,7 +3725,7 @@
 {"tutorial_997", u8"To tryb turbo!\nTwoja szybkość znacznie wzrasta!"},
 {"tutorial_1001", u8"Powtórz!\nNp. (\uE002\uE016\uE063\uE001\uE016\uE063\uE004\uE016)"},
 {"tutorial_1030", u8"SERIA"},
-{"tutorial_1033", u8"Wejść."},
+{"tutorial_1033", u8"Proszę wejść."},
 {"tutorial_1034", u8"Wszystkie przygotowania idą zgodnie z planem."},
 {"tutorial_1035", u8"Zespół operacyjny w gotowości."},
 {"tutorial_1036", u8"Dobrze, teraz symulacja."},
