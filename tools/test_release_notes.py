@@ -2,6 +2,7 @@
 """Tests of release_notes.py (CI's release job's notes): python3 tools/test_release_notes.py"""
 from pathlib import Path
 import hashlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -112,8 +113,12 @@ class Notes(unittest.TestCase):
             with self.assertRaisesRegex(release_notes.NotesError, 'not there or is empty', msg=bad):
                 release_notes.notes(CHANGELOG, '{checksums}', '1.1.0', self.files + [bad])
 
-    def test_real_changelog_and_footer_0_9_0(self):
+    def test_real_changelog_and_footer(self):
+        # (the version the launcher is at: CHANGELOG.md must have its section before it reaches main)
         repo = Path(__file__).resolve().parent.parent
+        version = re.search(r'^set\(TTT2_LAUNCHER_VERSION ([0-9.]+)\)$',
+                            (repo / 'launcher' / 'builder' / 'CMakeLists.txt').read_text(encoding='utf-8'),
+                            re.M).group(1)
         names = ('Golden_Fist_Launcher-x86_64.exe', 'Golden_Fist_Launcher-x86_64.AppImage',
                  'Golden_Fist_Launcher-x86_64.tar.gz')
         files = []
@@ -121,11 +126,12 @@ class Notes(unittest.TestCase):
             files.append(file.rename(file.with_name(name)))
         got = release_notes.notes((repo / 'CHANGELOG.md').read_text(encoding='utf-8'),
                                   (repo / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8'),
-                                  '0.9.0', files)
-        self.assertTrue(got.startswith('**A new launcher with a new name: Golden Fist Launcher**'), got[:80])
+                                  version, files)
+        self.assertTrue(got.startswith('**'), got[:80])
         headings = [line for line in got.split('\n') if line.startswith('#')]
-        self.assertEqual(headings[:6], ["## What's new", '### The game', '### The added fighters',
-                                        '### Golden Fist Launcher', '### Documentation', '## Downloads'])
+        self.assertEqual(headings[0], "## What's new")
+        self.assertTrue(headings[1].startswith('### '), headings[:2])
+        self.assertIn('## Downloads', headings)
         for name, file in zip(names, files):
             self.assertIn('| `%s` | `%s` |' % (name, hashlib.sha256(file.read_bytes()).hexdigest()), got)
         self.assertNotRegex(got, r'\{[a-z]+\}')
