@@ -308,22 +308,18 @@ constexpr int32_t kVpadOk = 0;
 constexpr int32_t kVpadNoController = -2;
 
 GamepadState movement_state(GamepadState state) {
-    // Keep DP and LS movement consistent. Resolve opposite digital
-    // directions to neutral on that axis; digital input takes precedence
-    // over analog drift.
-    const auto digital_axis = [&](uint32_t negative, uint32_t positive, float analog) {
-        const bool neg = state.buttons & negative, pos = state.buttons & positive;
-        if (!neg && !pos) return std::clamp(analog, -1.0f, 1.0f);
-        if (neg && pos) state.buttons &= ~(negative | positive);
-        return float(pos) - float(neg);
+    // Resolve opposing digital inputs independently of the analog sticks.
+    const auto neutralize_opposites = [&](uint32_t axis) {
+        if ((state.buttons & axis) == axis) state.buttons &= ~axis;
     };
-    state.left_x = digital_axis(vpad::kLeft, vpad::kRight, state.left_x);
-    state.left_y = digital_axis(vpad::kDown, vpad::kUp, state.left_y);
+    neutralize_opposites(vpad::kLeft | vpad::kRight);
+    neutralize_opposites(vpad::kDown | vpad::kUp);
+    state.left_x = std::clamp(state.left_x, -1.0f, 1.0f);
+    state.left_y = std::clamp(state.left_y, -1.0f, 1.0f);
     state.right_x = std::clamp(state.right_x, -1.0f, 1.0f);
     state.right_y = std::clamp(state.right_y, -1.0f, 1.0f);
 
-    // Wii U reports stick directions in hold/trigger/release too. Sending
-    // only axes leaves LS-mode controllers without these digital inputs.
+    // VPAD has separate stick direction flags, derived only from stick axes.
     constexpr uint32_t directions = vpad::kStickLLeft | vpad::kStickLRight | vpad::kStickLUp | vpad::kStickLDown |
                                     vpad::kStickRLeft | vpad::kStickRRight | vpad::kStickRUp | vpad::kStickRDown;
     state.buttons &= ~directions;
@@ -335,10 +331,6 @@ GamepadState movement_state(GamepadState state) {
     stick_axis(state.left_y, vpad::kStickLDown, vpad::kStickLUp);
     stick_axis(state.right_x, vpad::kStickRLeft, vpad::kStickRRight);
     stick_axis(state.right_y, vpad::kStickRDown, vpad::kStickRUp);
-    // Combat's sub_03F52F20 matches the D-pad masks, not the VPAD stick
-    // emulation flags. An LS-mode leverless therefore needs these bits too.
-    stick_axis(state.left_x, vpad::kLeft, vpad::kRight);
-    stick_axis(state.left_y, vpad::kDown, vpad::kUp);
     return state;
 }
 
@@ -489,7 +481,6 @@ int32_t KPADReadEx(int32_t channel, KPADStatus* status, uint32_t count, be<int32
         if (error) *error = kKpadNoController;
         return 0;
     }
-    // (Movement as on the GamePad: each player's D-pad and stick agree the same way.)
     GamepadState pad = g_pro[channel].value_or(GamepadState{});
     pad.buttons |= scripted_buttons(channel + 1);
     pad = movement_state(pad);
