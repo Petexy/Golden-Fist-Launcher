@@ -18,6 +18,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import keys
+import gamepads
 import look
 import self_update
 from backend import built_by, importer, installed_by, older_game, older_game_note
@@ -1181,6 +1182,9 @@ class Window:
         card = section('Keyboard', 'Keys by position on the keyboard; the game uses them as the Wii U GamePad\'s buttons. '
                        'Changes apply at once, also while the game runs.', px(28))
         self.build_keys(card)
+        card = section('Gamepad Settings', 'Map a connected controller to the Wii U GamePad. Profiles are saved per '
+                       'controller; attack combinations remain configured in the game.', px(28))
+        self.build_gamepads(card)
         card = section('Folders', 'Where the launcher finds your game and keeps its tools, characters and saves '
                        '(Windows).', px(28))
         self.build_folders(card)
@@ -1231,6 +1235,232 @@ class Window:
         self.resolution.set('1280 × 720')
         self.display_vars['interpolation'].set(False)
         self.save_display()
+
+    # -- gamepads
+
+    def gamepad_file(self):
+        return self.display_file().with_name('gamepad.ini')
+
+    def build_gamepads(self, card):
+        L, px = self.look, self.look.px
+        self.pad_config = gamepads.parse('')
+        self.pad_provider = None
+        self.pad_devices = []
+        self.pad_selected = None
+        self.pad_capture = None
+        self.pad_buttons = []
+        self.pad_axis_buttons = []
+        self.pad_note = L.label(card, '', 'small', wrap=True)
+        row = L.frame(card)
+        row.pack(fill='x', pady=(0, px(10)))
+        L.label(row, 'Controller', 'small_bold').pack(side='left')
+        self.pad_device_var = tk.StringVar(value='Searching…')
+        self.pad_device_box = ttk.Combobox(row, state='readonly', textvariable=self.pad_device_var, width=38)
+        self.pad_device_box.pack(side='right')
+        self.pad_device_box.bind('<<ComboboxSelected>>', self.select_gamepad)
+        self.pad_live = L.label(card, 'Input: none', 'small')
+        self.pad_live.pack(fill='x', pady=(0, px(8)))
+        L.label(card, 'Left-click to bind, right-click to clear', 'small', fg=DIM).pack(fill='x', pady=(0, px(6)))
+        grid = L.frame(card)
+        grid.pack(fill='x')
+        for col in range(2): grid.columnconfigure(col, weight=1, uniform='pad')
+        groups = [gamepads.INPUTS[0:4], gamepads.INPUTS[4:8], gamepads.INPUTS[8:12],
+                  gamepads.INPUTS[12:16], gamepads.INPUTS[21:25], gamepads.INPUTS[16:21]]
+        self.pad_control_buttons = {}
+        for group_no, group in enumerate(groups):
+            cell = L.frame(grid)
+            cell.grid(row=group_no // 2, column=group_no % 2, sticky='new',
+                      padx=(0 if group_no % 2 == 0 else px(8), px(8) if group_no % 2 == 0 else 0),
+                      pady=(0, px(10)))
+            rows = L.box(cell, 'List'); rows.configure(padding=px(3)); rows.pack(fill='x')
+            for index, (id_, label, _) in enumerate(group):
+                if index: tk.Frame(rows, bg=look.ROW_LINE, height=1).pack(fill='x')
+                line = L.frame(rows); line.pack(fill='x', padx=(px(8), px(5)), pady=px(4))
+                L.label(line, label, 'small').pack(side='left')
+                cap = ttk.Button(line, style='Keycap.TButton', takefocus=True,
+                                 command=lambda key=id_: self.pick_gamepad_input(key))
+                cap.pack(side='right')
+                cap.bind('<Button-3>', lambda event, key=id_: self.clear_gamepad_input(key), add='+')
+                self.pad_control_buttons[id_] = cap
+        axes = L.frame(card); axes.pack(fill='x', pady=(px(2), px(6)))
+        self.pad_axis_controls = {}
+        for axis_id, label, _ in gamepads.AXES:
+            line = L.frame(axes); line.pack(side='left', fill='x', expand=True, padx=(0, px(6)))
+            L.label(line, label, 'small').pack(side='left')
+            cap = ttk.Button(line, style='Keycap.TButton', takefocus=True,
+                             command=lambda key=axis_id: self.pick_gamepad_input(key))
+            cap.pack(side='right')
+            cap.bind('<Button-3>', lambda event, key=axis_id: self.clear_gamepad_input(key), add='+')
+            self.pad_axis_controls[axis_id] = cap
+        self.pad_values = {}
+        tuning = L.frame(card); tuning.pack(fill='x', pady=(px(4), px(8)))
+        for key, label in (('trigger_threshold', 'Trigger threshold'),):
+            part = L.frame(tuning); part.pack(side='left', fill='x', expand=True, padx=(0, px(8)))
+            L.label(part, label, 'small').pack(anchor='w')
+            var = tk.DoubleVar(value=.5)
+            scale = ttk.Scale(part, from_=0, to=1, variable=var,
+                              command=lambda _value, k=key: self.update_gamepad_setting(k))
+            scale.pack(fill='x')
+            scale.bind('<ButtonRelease-1>', lambda _event, k=key: self.save_gamepad_setting(k), add='+')
+            self.pad_values[key] = var
+        buttons = L.frame(card); buttons.pack(fill='x')
+        L.button(buttons, 'Restore Defaults', self.reset_gamepad_profile).pack(side='left')
+        L.button(buttons, 'Open gamepad.ini', lambda: opened(self.gamepad_file()), 'flat').pack(side='left', padx=(px(8), 0))
+        self.load_gamepads()
+        self.root.after(500, self.poll_gamepads)
+
+    def load_gamepads(self):
+        try:
+            file = self.gamepad_file()
+            if file.exists():
+                if file.stat().st_size > gamepads.MAX_FILE: raise ValueError('gamepad.ini is larger than 64 KiB')
+                self.pad_config = gamepads.parse(file.read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError) as error:
+            self.say_gamepad('Cannot read gamepad settings: %s' % error, BAD)
+
+    def pad_profile(self):
+        if self.pad_selected:
+            return self.pad_config['profiles'].setdefault(self.pad_selected[1],
+                                                          gamepads.copy_profile(self.pad_config['default']))
+        return self.pad_config['default']
+
+    def show_gamepad_profile(self):
+        profile = self.pad_profile()
+        for i, (id_, _, _) in enumerate(gamepads.INPUTS):
+            value = profile['buttons'][i]
+            self.pad_control_buttons[id_].configure(text='Unbound' if value == 'unbound' else value.split(':', 1)[-1])
+        for i, (id_, _, _) in enumerate(gamepads.AXES):
+            value = profile['axes'][i]
+            self.pad_axis_controls[id_].configure(text='Unbound' if value == 'unbound' else value)
+        for key, var in self.pad_values.items(): var.set(profile[key])
+
+    def say_gamepad(self, text, colour=DIM):
+        self.pad_note.configure(text=text, fg=colour)
+        if text: self.pad_note.pack(fill='x', pady=(self.look.px(8), 0))
+        else: self.pad_note.pack_forget()
+
+    def select_gamepad(self, _event=None):
+        index = self.pad_device_box.current()
+        selected = self.pad_devices[index] if 0 <= index < len(self.pad_devices) else None
+        if self.pad_capture and (not selected or selected[0] != self.pad_capture[2]): self.pad_capture = None
+        self.pad_selected = selected
+        self.show_gamepad_profile()
+        self.say_gamepad('Profile: %s' % self.pad_selected[2] if self.pad_selected else 'Select a connected controller.')
+
+    def poll_gamepads(self):
+        if not hasattr(self, 'pad_control_buttons'): return
+        try:
+            if self.pad_provider is None:
+                install = self.settings.installed()
+                dll = install / 'SDL3.dll' if install else None
+                if not dll or not dll.is_file(): raise OSError('Install the game to configure a gamepad.')
+                self.pad_provider = gamepads.SDLGamepads(dll)
+            devices = self.pad_provider.devices()
+            old = self.pad_device_box.current()
+            changed = [(d[0], d[1], d[2]) for d in devices] != [(d[0], d[1], d[2]) for d in self.pad_devices]
+            self.pad_devices = devices
+            if changed:
+                self.pad_device_box['values'] = ['%s — %s' % (name, guid) for _, guid, name in devices]
+                if devices:
+                    keep = next((i for i, item in enumerate(devices) if self.pad_selected and item[1] == self.pad_selected[1]), -1)
+                    self.pad_device_box.current(keep if keep >= 0 else min(max(old, 0), len(devices)-1))
+                    if self.pad_capture and all(item[0] != self.pad_capture[2] for item in devices):
+                        self.pad_capture = None
+                    self.select_gamepad()
+                else:
+                    self.pad_selected = None; self.pad_capture = None; self.pad_device_var.set('No controller connected')
+                    self.show_gamepad_profile()
+            if self.pad_capture:
+                self.poll_gamepad_capture()
+            if self.pad_selected:
+                buttons, axes = self.pad_provider.sample(self.pad_selected[0])
+                active = sorted(buttons) + ['%s %+.2f' % (key, value) for key, value in axes.items() if abs(value) > .2]
+                self.pad_live.configure(text='Input: ' + (', '.join(active) if active else 'none'))
+        except (OSError, AttributeError) as error:
+            self.say_gamepad(str(error), WARN)
+        self.root.after(150, self.poll_gamepads)
+
+    def pick_gamepad_input(self, input_id):
+        if not self.pad_selected:
+            self.say_gamepad('Connect and select a controller first.', WARN); return
+        try: baseline = self.pad_provider.sample(self.pad_selected[0])
+        except OSError as error: self.say_gamepad(str(error), WARN); return
+        self.pad_capture = (input_id, baseline, self.pad_selected[0])
+        button = self.pad_control_buttons.get(input_id) or self.pad_axis_controls.get(input_id)
+        button.configure(text='Press…')
+        self.say_gamepad('Press a button or move an axis. Esc cancels.', NOTICE_ICON)
+        self.root.bind('<Escape>', self.cancel_gamepad_capture, add='+')
+
+    def clear_gamepad_input(self, input_id):
+        if self.pad_capture: self.pad_capture = None
+        if not self.pad_selected:
+            self.say_gamepad('Connect and select a controller first.', WARN)
+            return 'break'
+        gamepads.unbind(self.pad_profile(), input_id)
+        self.show_gamepad_profile()
+        try: self.save_gamepad_profile()
+        except OSError as error: self.say_gamepad('Cannot save: %s' % error, BAD)
+        else: self.say_gamepad('%s is now Unbound.' % input_id)
+        return 'break'
+
+    def poll_gamepad_capture(self):
+        input_id, baseline, instance = self.pad_capture
+        if not self.pad_selected or self.pad_selected[0] != instance: return
+        buttons, axes = self.pad_provider.sample(instance)
+        old_buttons, old_axes = baseline
+        added = sorted(buttons - old_buttons)
+        source = 'button:' + added[0] if added else None
+        if source is None:
+            moved = [(name, value) for name, value in axes.items()
+                     if abs(value) > .55 and abs(old_axes[name]) < .3]
+            if moved:
+                name, value = max(moved, key=lambda pair: abs(pair[1]))
+                source = ('trigger:' + name) if name.endswith('trigger') else ('axis:%s%s' % (name, '+' if value > 0 else '-'))
+        if source is not None:
+            profile = self.pad_profile()
+            if input_id in {row[0] for row in gamepads.AXES}:
+                name = source.split(':')[-1].rstrip('+-')
+                if name in gamepads.AXIS_NAMES: profile['axes'][[r[0] for r in gamepads.AXES].index(input_id)] = name
+                else: self.say_gamepad('Move an analog axis to assign this axis.', WARN); return
+            else: profile['buttons'][[r[0] for r in gamepads.INPUTS].index(input_id)] = source
+            self.pad_capture = None
+            self.show_gamepad_profile()
+            try: self.save_gamepad_profile()
+            except OSError as error: self.say_gamepad('Cannot save: %s' % error, BAD)
+            else: self.say_gamepad('Assigned %s to %s.' % (source.split(':', 1)[-1], input_id))
+
+    def cancel_gamepad_capture(self, _event=None):
+        if self.pad_capture:
+            self.pad_capture = None; self.show_gamepad_profile(); self.say_gamepad('')
+            return 'break'
+
+    def save_gamepad_profile(self):
+        if not self.pad_selected: return
+        self.pad_config['profiles'][self.pad_selected[1]] = gamepads.copy_profile(self.pad_profile())
+        self.save_gamepad_file()
+
+    def save_gamepad_setting(self, key):
+        if not self.pad_selected: return
+        self.pad_profile()[key] = round(float(self.pad_values[key].get()), 3)
+        try: self.save_gamepad_profile()
+        except OSError as error: self.say_gamepad('Cannot save: %s' % error, BAD)
+
+    def update_gamepad_setting(self, key):
+        if self.pad_selected: self.pad_profile()[key] = round(float(self.pad_values[key].get()), 3)
+
+    def save_gamepad_file(self):
+        file = self.gamepad_file(); file.parent.mkdir(parents=True, exist_ok=True)
+        part = file.with_name(file.name + '.part')
+        part.write_text(gamepads.serialize(self.pad_config), encoding='utf-8')
+        part.replace(file)
+
+    def reset_gamepad_profile(self):
+        if not self.pad_selected: self.say_gamepad('Select a connected controller first.', WARN); return
+        gamepads.reset_profile(self.pad_profile())
+        self.show_gamepad_profile()
+        try: self.save_gamepad_file()
+        except OSError as error: self.say_gamepad('Cannot save: %s' % error, BAD)
+        else: self.say_gamepad('This controller now uses the standard Wii U layout.')
 
     # -- the keyboard
 

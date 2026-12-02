@@ -4,6 +4,7 @@
 #include "cafe/runtime.h"
 #include "host/display_settings.h"
 #include "host/keymap.h"
+#include "host/padmap.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -53,6 +54,8 @@ void update_window_refresh() {
 // Main thread only.
 keymap::Keys g_keymap = keymap::default_keys();
 std::optional<keymap::Watcher> g_keymap_file;
+std::optional<padmap::Watcher> g_padmap_file;
+padmap::Config g_padmap;
 
 // The keymap's numbers are SDL's scancodes: the defaults are these keys.
 static_assert(keymap::kKeyCount == SDL_SCANCODE_COUNT);
@@ -79,22 +82,6 @@ void reload_keymap() {
     for (const std::string& line : loaded->log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
     g_keymap = loaded->keys;
 }
-
-// Gamepads by button position: the Wii U's A is on the right, B at the bottom.
-struct PadButton {
-    SDL_GamepadButton button;
-    uint32_t vpad;
-};
-constexpr PadButton kPadButtons[] = {
-    {SDL_GAMEPAD_BUTTON_EAST, os::vpad::kA},           {SDL_GAMEPAD_BUTTON_SOUTH, os::vpad::kB},
-    {SDL_GAMEPAD_BUTTON_NORTH, os::vpad::kX},          {SDL_GAMEPAD_BUTTON_WEST, os::vpad::kY},
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, os::vpad::kUp},       {SDL_GAMEPAD_BUTTON_DPAD_DOWN, os::vpad::kDown},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, os::vpad::kLeft},   {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, os::vpad::kRight},
-    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, os::vpad::kL},  {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, os::vpad::kR},
-    {SDL_GAMEPAD_BUTTON_START, os::vpad::kPlus},       {SDL_GAMEPAD_BUTTON_BACK, os::vpad::kMinus},
-    {SDL_GAMEPAD_BUTTON_GUIDE, os::vpad::kHome},       {SDL_GAMEPAD_BUTTON_LEFT_STICK, os::vpad::kStickL},
-    {SDL_GAMEPAD_BUTTON_RIGHT_STICK, os::vpad::kStickR},
-};
 
 // ------------------------------------------------------------ controller kind
 
@@ -185,9 +172,47 @@ void note_controller(const SDL_Event& event) {
     }
 }
 
-float axis(SDL_Gamepad* pad, SDL_GamepadAxis a) {
+float raw_axis(SDL_Gamepad* pad, SDL_GamepadAxis a) {
     const float v = SDL_GetGamepadAxis(pad, a) / 32767.0f;
-    return std::fabs(v) < 0.15f ? 0.0f : std::clamp(v, -1.0f, 1.0f);
+    return std::clamp(v, -1.0f, 1.0f);
+}
+
+const padmap::Profile& profile_for(SDL_JoystickID id) {
+    char text[33]{};
+    SDL_GUIDToString(SDL_GetGamepadGUIDForID(id), text, sizeof(text));
+    const auto found = g_padmap.profiles.find(text);
+    return found == g_padmap.profiles.end() ? g_padmap.defaults : found->second;
+}
+
+SDL_GamepadAxis axis_from(std::string_view name) {
+    return SDL_GetGamepadAxisFromString(std::string(name).c_str());
+}
+
+float mapped_axis(SDL_Gamepad* pad, std::string_view name) {
+    const SDL_GamepadAxis axis = axis_from(name);
+    return axis == SDL_GAMEPAD_AXIS_INVALID ? 0.0f : raw_axis(pad, axis);
+}
+
+float mapped_source(SDL_Gamepad* pad, std::string_view source, float trigger_threshold) {
+    const size_t colon = source.find(':');
+    if (colon == source.npos) return 0.0f;
+    const auto kind = source.substr(0, colon);
+    auto value = source.substr(colon + 1);
+    if (kind == "button") {
+        const SDL_GamepadButton b = SDL_GetGamepadButtonFromString(std::string(value).c_str());
+        return b == SDL_GAMEPAD_BUTTON_INVALID ? 0.0f : (SDL_GetGamepadButton(pad, b) ? 1.0f : 0.0f);
+    }
+    if (kind == "trigger") {
+        const float v = mapped_axis(pad, value);
+        return v >= trigger_threshold ? 1.0f : 0.0f;
+    }
+    if (kind == "axis" && value.size() > 1) {
+        const char sign = value.back();
+        value.remove_suffix(1);
+        const float v = mapped_axis(pad, value) * (sign == '-' ? -1.0f : 1.0f);
+        return std::max(v, 0.0f);
+    }
+    return 0.0f;
 }
 
 // ------------------------------------------------------------ players
@@ -463,16 +488,10 @@ void update_input() {
         SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
         if (pad == nullptr) pad = SDL_OpenGamepad(ids[i]);
         if (pad == nullptr) continue;
-        os::GamepadState state{};
-        for (const PadButton& b : kPadButtons) {
-            if (SDL_GetGamepadButton(pad, b.button)) state.buttons |= b.vpad;
-        }
-        if (axis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 0.5f) state.buttons |= os::vpad::kZL;
-        if (axis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5f) state.buttons |= os::vpad::kZR;
-        state.left_x = axis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-        state.left_y = -axis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-        state.right_x = axis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
-        state.right_y = -axis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+        const padmap::Profile& mapping = profile_for(ids[i]);
+        const auto state = padmap::sample(mapping,
+            [&](std::string_view binding) { return mapped_source(pad, binding, mapping.trigger_threshold); },
+            [&](std::string_view axis) { return mapped_axis(pad, axis); });
         devices.push_back({ids[i], state});
     }
     SDL_free(ids);
@@ -538,6 +557,11 @@ bool open_window(const char* title) {
         return static_cast<uint16_t>(SDL_GetScancodeFromName(name.c_str()));
     });
     reload_keymap();
+    g_padmap_file.emplace(padmap::file_path());
+    if (const auto loaded = g_padmap_file->reload()) {
+        g_padmap = *loaded;
+        for (const auto& line : loaded->warnings) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
+    }
     return true;
 }
 
@@ -617,6 +641,12 @@ bool run_event_loop(const std::function<bool()>& finished) {
         if (const auto now = std::chrono::steady_clock::now(); now - keymap_check >= 1s) {
             keymap_check = now;
             reload_keymap();
+            if (g_padmap_file) {
+                if (const auto loaded = g_padmap_file->reload()) {
+                    g_padmap = *loaded;
+                    for (const auto& line : loaded->warnings) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
+                }
+            }
         }
         SDL_Event event;
         while (SDL_PollEvent(&event)) {

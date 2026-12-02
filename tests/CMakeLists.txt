@@ -140,6 +140,14 @@ target_link_libraries(keyboard_file_test PRIVATE ttt2_launcher_core SDL3::SDL3)
 target_compile_options(keyboard_file_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME keyboard_file_test COMMAND keyboard_file_test)
 
+# Gamepad profiles share the launcher's INI format; missing profiles keep the SDL defaults.
+add_executable(padmap_test padmap_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/padmap.cpp)
+target_include_directories(padmap_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${CMAKE_SOURCE_DIR}/runtime/include)
+target_compile_features(padmap_test PRIVATE cxx_std_20)
+target_link_libraries(padmap_test PRIVATE SDL3::SDL3)
+target_compile_options(padmap_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME padmap_test COMMAND padmap_test)
+
 # The display settings from display.ini, the environment over them and the
 # window's size (files in a scratch folder of the build tree; no SDL).
 add_executable(display_settings_test display_settings_test.cpp
