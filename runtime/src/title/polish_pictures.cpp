@@ -1,6 +1,5 @@
 #include "title/polish_pictures.h"
 
-#include "title/font.h"
 #include "title/lettering.h"
 
 #include <algorithm>
@@ -14,7 +13,7 @@ namespace {
 
 using lettering::Align;
 
-constexpr const char* kFontArchive = "content/hdd/data003";
+constexpr const char* kHudArchive = "content/hdd/data003";
 constexpr const char* kTitleArchive = "content/hdd/data007";
 constexpr const char* kSpecialArchive = "content/hdd/data055";
 
@@ -22,17 +21,22 @@ constexpr const char* kSpecialArchive = "content/hdd/data055";
 constexpr uint32_t kSelectLayout = 0x3DBB1771, kSelectSet = 0x23CAEC22;             // select screen, English
 constexpr uint32_t kGermanSelectLayout = 0xC7AB8865, kGermanSelectSet = 0x39EA28C0; // ... German
 constexpr uint32_t kFightLayout = 0x7C26A748, kFightSet = 0x7C8EF99A;               // fight cards, English
+constexpr uint32_t kFrenchFightLayout = 0x3E8A5F39, kFrenchFightSet = 0x5BCE14C8;   // ... French
+constexpr uint32_t kGermanFightLayout = 0x8636385C, kGermanFightSet = 0x66AE3D78;   // ... German
+constexpr uint32_t kSpanishFightLayout = 0x594DF894, kSpanishFightSet = 0xF3CE0C3A; // ... Spanish
+constexpr uint32_t kHudSet = 0x7C476BDE; // the fight's screen (timer digits, labels), each label in every language
 constexpr uint32_t kEntryLayout = 0x794FFCD9, kEntrySet = 0xFB833313;               // players' entry screen
 constexpr uint32_t kBallLayout = 0x891F12CC, kBallSet = 0x96AE8716;                 // Tekken Ball's courses
 constexpr uint32_t kMushroomLayout = 0xCBDD64FD, kMushroomSet = 0xC732455A;         // Mushroom Battle's stages
-constexpr uint32_t kPlainGlyphs = 0x7C74E49A, kPlainTexture = 0x099AF947;           // the plain font
 
 constexpr File kFiles[] = {
     {kTitleArchive, kSelectLayout},   {kTitleArchive, kSelectSet},      {kTitleArchive, kGermanSelectLayout},
     {kTitleArchive, kGermanSelectSet}, {kTitleArchive, kFightLayout},    {kTitleArchive, kFightSet},
     {kTitleArchive, kEntryLayout},    {kTitleArchive, kEntrySet},       {kSpecialArchive, kBallLayout},
     {kSpecialArchive, kBallSet},      {kSpecialArchive, kMushroomLayout}, {kSpecialArchive, kMushroomSet},
-    {kFontArchive, kPlainGlyphs},     {kFontArchive, kPlainTexture},
+    {kTitleArchive, kFrenchFightLayout}, {kTitleArchive, kFrenchFightSet}, {kTitleArchive, kGermanFightLayout},
+    {kTitleArchive, kGermanFightSet}, {kTitleArchive, kSpanishFightLayout}, {kTitleArchive, kSpanishFightSet},
+    {kHudArchive, kHudSet},
 };
 
 constexpr uint8_t nibble(char c) {
@@ -63,15 +67,19 @@ constexpr Replaced kReplaced[] = {
     {{kBallSet, 12}, 680, 48, kBc3, md5_of_hex("3377c1abeb113ef6818a9b7ecb041c9b")},
     {{kMushroomSet, 13}, 512, 512, kBc3, md5_of_hex("9ef72224799260889296d6ac5d75473b")},
     {{kMushroomSet, 14}, 512, 512, kBc3, md5_of_hex("10e99cd502a8e6a23b0626099134dba6")},
+    {{kHudSet, 239}, 280, 80, kBc3, md5_of_hex("ab1db2b1a745f651b7a27069dfba6806")},
+    {{kHudSet, 240}, 232, 80, kBc3, md5_of_hex("ace25ae80abf4c224fb5902aeebf04f5")},
 };
 
 enum class Style {
-    kChrome,   // metal letters in a black edge (lettering::chrome_word)
-    kFire,     // the chrome letters' shapes in fire colours (coloured_word)
-    kLine,     // a line of the plain font in the picture's colours (coloured_lines)
-    kTwoLines, // ... two lines
+    kChrome, // metal letters in a black edge (lettering::chrome_word)
+    kFire,   // the chrome letters' shapes in fire colours (coloured_word)
+    kCard,   // the fight cards' sans: one line, or two (lettering::sans_lines)
+    kLabel,  // the fight labels' sans: one line
 };
 
+// A shape of a layout, or (layout 0) a whole texture of a set: `shape` its
+// number.
 struct Picture {
     uint32_t layout, set, shape;
     const char* key; // the record whose text it shows
@@ -79,6 +87,7 @@ struct Picture {
     Align align;
     int stage = 0;      // Mushroom Battle's: "<key's text> <stage>"
     bool learnt = true; // its letters are among those the chrome pictures are made of
+    bool two_lines = false;
 };
 
 constexpr Picture kPictures[] = {
@@ -108,16 +117,19 @@ constexpr Picture kPictures[] = {
     {kMushroomLayout, kMushroomSet, 19, "common_1", Style::kChrome, Align::kLeft, 6},
     // the fight's cards
     {kFightLayout, kFightSet, 789, "common_102", Style::kFire, Align::kCentre},
-    {kFightLayout, kFightSet, 665, "common_715", Style::kLine, Align::kRight},
-    {kFightLayout, kFightSet, 667, "common_97", Style::kLine, Align::kRight},
-    {kFightLayout, kFightSet, 424, "common_694", Style::kTwoLines, Align::kCentre},
-    {kFightLayout, kFightSet, 642, "common_742", Style::kTwoLines, Align::kCentre},
+    {kFightLayout, kFightSet, 665, "common_715", Style::kCard, Align::kRight},
+    {kFightLayout, kFightSet, 667, "common_97", Style::kCard, Align::kRight},
+    {kFightLayout, kFightSet, 424, "common_694", Style::kCard, Align::kCentre, 0, true, true},
+    {kFightLayout, kFightSet, 642, "common_742", Style::kCard, Align::kCentre, 0, true, true},
     // the players' entry screen of the modes for two or more (its letters not learnt: the pictures above are
     // drawn from the same letters with or without these)
     {kEntryLayout, kEntrySet, 74, "online_943", Style::kChrome, Align::kCentre, 0, false},
     {kEntryLayout, kEntrySet, 76, "common_246", Style::kChrome, Align::kCentre, 0, false},
     {kEntryLayout, kEntrySet, 78, "online_106", Style::kChrome, Align::kCentre, 0, false},
     {kEntryLayout, kEntrySet, 120, "Manu_1502", Style::kChrome, Align::kCentre, 0, false},
+    // the fight's labels of a rank to win or lose (textures of their own)
+    {0, kHudSet, 239, "common_696", Style::kLabel, Align::kCentre},
+    {0, kHudSet, 240, "common_697", Style::kLabel, Align::kCentre},
 };
 
 // Pictures whose letters the chrome pictures are made of: the English ones
@@ -132,10 +144,42 @@ constexpr Source kGermanSources[] = {
     {kGermanSelectLayout, kGermanSelectSet, 211, "Manu_1502"},
 };
 
-// The plain font's letters lean right by this many pixels per row; drawn
-// upright, heavier (mostly across: its stems) and closer (it is spaced for
-// its black edge), they come near the cards' heavy upright sans.
-constexpr double kPlainSlant = 0.172, kPlainHeavier = 0.3, kPlainWider = 1.0, kPlainCloser = 1.6;
+// Pictures the sans letters are cut from, first drawn from first: the
+// cards' and labels' own (each showing its record's text in a language),
+// and the rank plates' (black letters on wood: small letters the cards
+// lack).
+enum class Language { kEnglish, kFrench, kItalian, kGerman, kSpanish };
+struct SansSource {
+    uint32_t layout, set, shape;
+    const char* key;
+    Language language;
+    lettering::Ink ink = lettering::Ink::kBright;
+    lettering::Rect inside{}; // where its letters are (a plate's edge left out); all of it if empty
+};
+// Inside a rank plate's wooden edge.
+constexpr lettering::Rect kPlateInside{18, 20, 164, 56};
+constexpr SansSource kCardSources[] = {
+    {kFightLayout, kFightSet, 665, "common_715", Language::kEnglish},
+    {kFightLayout, kFightSet, 667, "common_97", Language::kEnglish},
+    {kFightLayout, kFightSet, 424, "common_694", Language::kEnglish},
+    {kFightLayout, kFightSet, 642, "common_742", Language::kEnglish},
+    {kFightLayout, kFightSet, 563, "common_761", Language::kEnglish, lettering::Ink::kDark, kPlateInside},
+    {kFightLayout, kFightSet, 553, "common_756", Language::kEnglish, lettering::Ink::kDark, kPlateInside},
+    {kSpanishFightLayout, kSpanishFightSet, 665, "common_715", Language::kSpanish},
+    {kSpanishFightLayout, kSpanishFightSet, 667, "common_97", Language::kSpanish},
+    {kSpanishFightLayout, kSpanishFightSet, 424, "common_694", Language::kSpanish},
+    {kGermanFightLayout, kGermanFightSet, 665, "common_715", Language::kGerman},
+    {kGermanFightLayout, kGermanFightSet, 667, "common_97", Language::kGerman},
+    {kFrenchFightLayout, kFrenchFightSet, 424, "common_694", Language::kFrench},
+    {kFrenchFightLayout, kFrenchFightSet, 642, "common_742", Language::kFrench},
+};
+constexpr SansSource kLabelSources[] = {
+    {0, kHudSet, 239, "common_696", Language::kEnglish}, {0, kHudSet, 240, "common_697", Language::kEnglish},
+    {0, kHudSet, 241, "common_696", Language::kFrench},  {0, kHudSet, 242, "common_697", Language::kFrench},
+    {0, kHudSet, 243, "common_696", Language::kItalian}, {0, kHudSet, 244, "common_697", Language::kItalian},
+    {0, kHudSet, 245, "common_696", Language::kGerman},  {0, kHudSet, 246, "common_697", Language::kGerman},
+    {0, kHudSet, 247, "common_696", Language::kSpanish}, {0, kHudSet, 248, "common_697", Language::kSpanish},
+};
 
 const std::vector<uint8_t>* file(const Files& files, uint32_t hash) {
     const auto it = files.find(hash);
@@ -158,6 +202,11 @@ public:
         lettering::Rect rect;
     };
     std::optional<Found> find(uint32_t layout, uint32_t set, uint32_t shape) {
+        if (layout == 0) { // a whole texture
+            const ntp3::Texture* t = texture(set, shape);
+            if (!t) return std::nullopt;
+            return Found{{set, shape}, {0, 0, t->width, t->height}};
+        }
         auto& shapes = layouts_[layout];
         if (!shapes) {
             const auto* f = file(files_, layout);
@@ -231,13 +280,38 @@ __attribute__((format(printf, 1, 2))) std::string format(const char* f, ...) {
     return line;
 }
 
+// A word in fire is condensed as far as this, then made smaller; its letters
+// this far apart (pixels, at the chrome letters' size: capitals 22 high).
+constexpr double kFireCondense = 0.56, kFireGap = 1.5;
+
+// The letters a picture shows of its record's text: its letters but the
+// markup; an English card shows an all-capitals text with only its first
+// letter a capital, the other languages' pictures theirs in capitals.
+std::u32string shown_text(const std::string& text, bool english) {
+    std::u32string out;
+    bool small = false, parameter = false;
+    for (const char32_t c : lettering::utf32(text)) {
+        // markup; U+FFFA takes the code point after it as its parameter
+        if (parameter) {
+            parameter = false;
+            continue;
+        }
+        parameter = c == 0xFFFA;
+        if (c < 0x20 || (c >= 0xE000 && c <= 0xF8FF) || c >= 0xFFF0) continue;
+        out += c;
+        small = small || lettering::upper(std::u32string(1, c)) != std::u32string(1, c);
+    }
+    if (!english) return lettering::upper(out);
+    return small ? out : lettering::capitalised(out);
+}
+
 } // namespace
 
 std::span<const File> files() { return kFiles; }
 
 std::span<const Replaced> replaced() { return kReplaced; }
 
-Result draw(const Files& files, const Texts& english, const Texts& german, const Texts& polish, const Md5& md5) {
+Result draw(const Files& files, const Languages& texts, const Md5& md5) {
     Result result;
     result.pictures = std::size(kPictures);
     Reader reader(files);
@@ -254,13 +328,23 @@ Result draw(const Files& files, const Texts& english, const Texts& german, const
                      (!md5 || md5(std::span(x->data.data(), x->level0_size())) == r->md5);
         return it->second;
     };
+    const auto of_language = [&](Language l) -> const Texts& {
+        switch (l) {
+        case Language::kFrench: return texts.french;
+        case Language::kItalian: return texts.italian;
+        case Language::kGerman: return texts.german;
+        case Language::kSpanish: return texts.spanish;
+        case Language::kEnglish: break;
+        }
+        return texts.english;
+    };
     // the chrome letters: of the English pictures (each shows its record's English text), then the German
     lettering::Letters letters;
-    const auto learn = [&](uint32_t layout, uint32_t set, uint32_t shape, const Texts& texts, const char* key,
+    const auto learn = [&](uint32_t layout, uint32_t set, uint32_t shape, const Texts& from, const char* key,
                            int stage) {
         const auto found = reader.find(layout, set, shape);
         const auto picture = found ? reader.picture(*found) : std::nullopt;
-        auto shown = text(texts, key);
+        auto shown = text(from, key);
         if (!picture || !shown) return;
         std::u32string word = lettering::upper(lettering::utf32(*shown));
         if (stage) word += U" " + lettering::utf32(std::to_string(stage));
@@ -269,19 +353,37 @@ Result draw(const Files& files, const Texts& english, const Texts& german, const
         }
     };
     for (const Picture& p : kPictures) {
-        if (p.style == Style::kChrome && p.learnt) learn(p.layout, p.set, p.shape, english, p.key, p.stage);
+        if (p.style == Style::kChrome && p.learnt) learn(p.layout, p.set, p.shape, texts.english, p.key, p.stage);
     }
-    for (const Source& s : kGermanSources) learn(s.layout, s.set, s.shape, german, s.key, 0);
+    for (const Source& s : kGermanSources) learn(s.layout, s.set, s.shape, texts.german, s.key, 0);
 
-    std::optional<lettering::LineFont> plain;
-    if (const auto* glyphs = file(files, kPlainGlyphs); glyphs) {
-        const auto metrics = font::parse_metrics(*glyphs);
-        const ntp3::Texture* t = reader.texture(kPlainTexture, 0);
-        auto pixels = t ? ntp3::decode(*t) : std::nullopt;
-        if (metrics && pixels)
-            plain = lettering::LineFont{*metrics, std::move(*pixels), kPlainSlant, kPlainHeavier, kPlainWider,
-                                        kPlainCloser};
-    }
+    // the sans letters of the cards and of the labels
+    const auto sans = [&](std::span<const SansSource> sources) {
+        lettering::SansLetters out;
+        for (const SansSource& s : sources) {
+            const auto found = reader.find(s.layout, s.set, s.shape);
+            auto picture = found ? reader.picture(*found) : std::nullopt;
+            const auto shown = text(of_language(s.language), s.key);
+            if (!picture || !shown) continue;
+            if (s.inside.width) {
+                for (uint32_t y = 0; y < picture->height; ++y) {
+                    for (uint32_t x = 0; x < picture->width; ++x) {
+                        if (x >= s.inside.x && x < s.inside.x + s.inside.width && y >= s.inside.y &&
+                            y < s.inside.y + s.inside.height) {
+                            continue;
+                        }
+                        const size_t at = (size_t{y} * picture->width + x) * 4;
+                        std::fill_n(picture->pixels.begin() + static_cast<ptrdiff_t>(at), 4, uint8_t{0});
+                    }
+                }
+            }
+            if (!out.add(*picture, shown_text(*shown, s.language == Language::kEnglish), s.ink)) {
+                result.notes.push_back(format("sans letters of picture %u (%s) not told apart", s.shape, s.key));
+            }
+        }
+        return out;
+    };
+    const lettering::SansLetters card_letters = sans(kCardSources), label_letters = sans(kLabelSources);
 
     for (const Picture& p : kPictures) {
         const auto found = reader.find(p.layout, p.set, p.shape);
@@ -294,7 +396,7 @@ Result draw(const Files& files, const Texts& english, const Texts& german, const
             result.notes.push_back(format("picture %u: its texture is not the one listed; stays English", p.shape));
             continue;
         }
-        const auto ours = text(polish, p.key), theirs = text(english, p.key);
+        const auto ours = text(texts.polish, p.key), theirs = text(texts.english, p.key);
         if (!ours || !theirs || *ours == *theirs) {
             result.notes.push_back(format("picture %u: %s has no Polish; stays English", p.shape, p.key));
             continue;
@@ -305,16 +407,17 @@ Result draw(const Files& files, const Texts& english, const Texts& german, const
         std::optional<Rgba> drawn;
         switch (p.style) {
         case Style::kChrome: drawn = lettering::chrome_word(*picture, lettering::upper(word), letters, p.align, &fit); break;
-        case Style::kFire: drawn = lettering::coloured_word(*picture, lettering::upper(word), letters, &fit); break;
-        case Style::kLine:
-            if (plain) drawn = lettering::coloured_lines(*picture, {lettering::capitalised(word)}, *plain, p.align, &fit);
+        case Style::kFire:
+            drawn = lettering::coloured_word(*picture, lettering::upper(word), letters, &fit, kFireCondense, kFireGap);
             break;
-        case Style::kTwoLines:
-            if (plain) {
-                drawn = lettering::coloured_lines(*picture, lettering::two_lines(lettering::capitalised(word)), *plain,
-                                                  p.align, &fit);
-            }
+        case Style::kCard:
+        case Style::kLabel: {
+            const std::u32string line = lettering::capitalised(word);
+            drawn = lettering::sans_lines(*picture, shown_text(*theirs, true),
+                                          p.two_lines ? lettering::two_lines(line) : std::vector{line},
+                                          p.style == Style::kCard ? card_letters : label_letters, p.align, &fit);
             break;
+        }
         }
         if (!drawn) {
             result.notes.push_back(

@@ -1244,33 +1244,43 @@ in Polish: ...`). `TTT2_TRACE_TEXTS=1` logs each text the title asks for
 (`sub_04D49F5C`: the part's number and the text's, and where from) the
 first time, to find which texts a screen shows.
 
-Some words are pictures in each language's lettering: the mode banners
-of the select screen (data007 layout 3dbb1771, set 23caec22) and of the
+Some words are pictures in each language's lettering: the mode banners of
+the select screen (data007 layout 3dbb1771, set 23caec22) and of the
 players' entry screen (794ffcd9, fb833313), the fight's cards of a prize
-and of ranks (7c26a748, 7c8ef99a), and the plates of Tekken Ball's courses
-and Mushroom Battle's stages (data055 891f12cc / 96ae8716, cbdd64fd /
-c732455a). With Polish, `title/polish_pictures.h` draws them again with
-our Polish of the records they show, in the English pictures' own
-lettering (`title/lettering.h`), on a thread while the title starts:
-chrome letters are cut from the English pictures themselves (each face
-eroded until the faces part into as many letters as its English text
+and of ranks (7c26a748, 7c8ef99a), the fight's labels of a promotion's
+chance and a demotion's risk (data003 set 7c476bde, one texture per
+language in one file: the title picks the English), and the plates of
+Tekken Ball's courses and Mushroom Battle's stages (data055 891f12cc /
+96ae8716, cbdd64fd / c732455a). With Polish, `title/polish_pictures.h`
+draws them again with our Polish of the records they show, in the English
+pictures' own lettering (`title/lettering.h`), on a thread while the title
+starts: chrome letters are cut from the English pictures themselves (each
+face eroded until the faces part into as many letters as its English text
 has; W from two V, Ż from the German pictures' Z and Ü dot), the new word
 set on their baseline, condensed to fit (then smaller), aligned as the
 English letters were, with the black edge and shadow drawn again by
-distance as measured on the picture replaced; the fire-coloured card
-takes those shapes in its colours by row and depth; the cards in a sans
-take the plain font's letters (de-slanted, heavier), each line in the
-colours of the English line it replaces. The textures replaced are
-listed by their English contents (size, format and the MD5 of level 0:
-`polish_pictures::replaced()`), so their replacements are registered
-(`gpu::add_texture_replacement`) before any file is read; the drawing
-reads the files and starts on a thread of its own once the presentation
-is prepared (about 10 ms at start-up, the drawing about 200 ms beside
-it), draws only on a texture that is as listed, and a texture that loads
-before it is done waits for it. Nothing of the game's is in the
-repository, and other languages are untouched. The log says `ttt2:
-Polish pictures: <n> of <m> drawn in <t> ms`, and why a picture stays
-English (`TTT2_TRACE_PRESENTATION` lists how each was fitted).
+distance as measured on the picture replaced; the fire-coloured card takes
+those shapes in its colours by row and depth. The cards and labels in an
+upright sans are cut from their pictures in every language and from the
+rank plates (dark letters on wood, used only for letters no bright picture
+has: k, y): each picture read by its text (faces eroded, or letters that
+touch parted at their thinnest neck), its lines' baselines, small letters'
+and capitals' heights, stroke weight, letter and word spacing and dark
+edge measured; the new lines are set at four times the size in the
+replaced picture's measures (letters scaled per kind, their stems
+thickened or thinned to its weight; u, p, l, d, v, w, y, s and z made from
+others), then painted with its face colours by row and depth inside the
+faces, its edge colour by row and its glow by distance. The textures
+replaced are listed by their English contents (size, format and the MD5 of
+level 0: `polish_pictures::replaced()`), so their replacements are
+registered (`gpu::add_texture_replacement`) before any file is read; the
+drawing reads the files and starts on a thread of its own once the
+presentation is prepared (about 10 ms at start-up, the drawing about 0.7
+s beside it), draws only on a texture that is as listed, and a texture
+that loads before it is done waits for it. Nothing of the game's is in the
+repository, and other languages are untouched. The log says `ttt2: Polish
+pictures: <n> of <m> drawn in <t> ms`, and why a picture stays English
+(`TTT2_TRACE_PRESENTATION` lists how each was fitted).
 
 Japanese (`cafe.language` 0) is not offered: the title's Japanese menus
 draw, but the port's own texts have no Japanese (the frame data panels'

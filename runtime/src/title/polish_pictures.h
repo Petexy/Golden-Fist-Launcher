@@ -3,11 +3,12 @@
 // Polish in the title's pictures of words. The title has some of its words
 // as pictures in each language's lettering: the mode banners of the select
 // screen and of the players' entry screen, the fight's cards (a prize, a
-// rank won or lost), the special modes' plates (Tekken Ball's courses,
-// Mushroom Battle's stages). Polish runs the title in English, so these show
-// the English pictures; they get our Polish (the texts of the records they
-// show, as put_polish leaves the English banks) in the English pictures' own
-// lettering, drawn as the title starts from its pictures and fonts
+// rank won or lost) and its labels (a promotion's chance, a demotion's
+// risk), the special modes' plates (Tekken Ball's courses, Mushroom Battle's
+// stages). Polish runs the title in English, so these show the English
+// pictures; they get our Polish (the texts of the records they show, as
+// put_polish leaves the English banks) in the English pictures' own
+// lettering, drawn as the title starts from its pictures in every language
 // (lettering.h): nothing of the game's is kept here.
 
 #include "title/image.h"
@@ -56,11 +57,16 @@ struct Result {
     std::vector<std::string> notes; // per picture: how it was fitted, or why it stays English
 };
 
-// `english` and `german`: the English and German banks' texts by key as the
-// title has them; `polish`: the English banks' with our Polish. Draws on
-// the textures of replaced() only, each only when it is as listed there
-// (`md5` of its level 0; unchecked when empty).
+// The banks' texts by key as the title has them, of English and of the
+// languages whose pictures lend letters; `polish`: the English banks' with
+// our Polish.
+struct Languages {
+    Texts english, french, italian, german, spanish, polish;
+};
+
+// Draws on the textures of replaced() only, each only when it is as listed
+// there (`md5` of its level 0; unchecked when empty).
 using Md5 = std::function<std::array<uint8_t, 16>(std::span<const uint8_t>)>;
-Result draw(const Files& files, const Texts& english, const Texts& german, const Texts& polish, const Md5& md5);
+Result draw(const Files& files, const Languages& texts, const Md5& md5);
 
 } // namespace cafe::title::polish_pictures

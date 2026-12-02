@@ -1805,6 +1805,64 @@ Box faces_box(const Rgba& im, bool chrome) {
     return b;
 }
 
+// A made-up picture in an upright sans: its faces (boxes) white at the top
+// to orange at the bottom inside a dark edge `edge` pixels wide and an orange
+// glow 4 pixels wide; or (dark) black on an opaque wooden plate.
+Rgba sans_picture(uint32_t w, uint32_t h, const std::vector<Face>& faces, int edge, bool dark = false) {
+    std::vector<uint8_t> face(size_t{w} * h);
+    for (const Face& f : faces) {
+        for (int y = f.y0; y <= f.y1; ++y) {
+            for (int x = f.x0; x <= f.x1; ++x) face[size_t(y) * w + x] = 1;
+        }
+    }
+    const std::vector<float> d = distance(face, w, h);
+    Rgba out = blank(w, h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t* p = out.at(x, y);
+            const float dist = d[size_t{y} * w + x];
+            if (dark) {
+                const uint8_t v = dist == 0 ? 10 : 150;
+                p[0] = v;
+                p[1] = static_cast<uint8_t>(v * 2 / 3);
+                p[2] = static_cast<uint8_t>(v / 3);
+                p[3] = 255;
+            } else if (dist == 0) {
+                p[0] = 255;
+                p[1] = static_cast<uint8_t>(std::max(0, 255 - 6 * static_cast<int>(y))); // white to orange
+                p[2] = static_cast<uint8_t>(std::max(0, 220 - 12 * static_cast<int>(y)));
+                p[3] = 255;
+            } else if (dist <= static_cast<float>(edge)) {
+                p[0] = 110;
+                p[1] = 30;
+                p[3] = 255;
+            } else {
+                p[0] = 255;
+                p[1] = 80;
+                const float glow = 1 - (dist - static_cast<float>(edge)) / 4;
+                p[3] = static_cast<uint8_t>(std::clamp(200.0f * glow, 0.0f, 255.0f));
+            }
+        }
+    }
+    return out;
+}
+
+// The rows and columns of a picture's bright faces (as the sans pictures').
+Box sans_box(const Rgba& im) {
+    Box b;
+    for (uint32_t y = 0; y < im.height; ++y) {
+        for (uint32_t x = 0; x < im.width; ++x) {
+            const uint8_t* p = im.at(x, y);
+            if (std::max({p[0], p[1], p[2]}) * p[3] / 255 < 190) continue;
+            b.x0 = std::min(b.x0, static_cast<int>(x));
+            b.x1 = std::max(b.x1, static_cast<int>(x));
+            b.y0 = std::min(b.y0, static_cast<int>(y));
+            b.y1 = std::max(b.y1, static_cast<int>(y));
+        }
+    }
+    return b;
+}
+
 void test_lettering() {
     // A layout: one atlas 256 x 128, a shape whose graphic spans (32, 16) to (96, 48) of it.
     std::vector<uint8_t> lmb = bytes("LMB"s + '\0');
@@ -1900,29 +1958,84 @@ void test_lettering() {
               std::abs(cb.y1 - 35) <= 1,
           "lettering: coloured letters take the picture's colours by row");
 
-    // Lines in a font: a made-up one, its glyphs white boxes in black.
-    lettering::LineFont font;
-    font.metrics.size = 20;
-    font.texture = blank(64, 32);
-    for (uint32_t y = 0; y < 24; ++y) {
-        for (uint32_t x = 0; x < 64; ++x) {
-            uint8_t* p = font.texture.at(x, y);
-            p[3] = 255;
-            if (y >= 2 && y < 22 && (x % 16) >= 2 && (x % 16) < 12) p[0] = p[1] = p[2] = 255;
-        }
+    // Upright sans: made-up letters, boxes (H a capital 24 high, n and o small letters 18 high).
+    const Rgba sans = sans_picture(120, 48, {{20, 31, 10, 33}, {36, 47, 16, 33}, {62, 73, 16, 33}}, 2);
+    const auto sans_set = lettering::sans_set(sans, U"Hn o", lettering::Ink::kBright);
+    const bool one_line = sans_set && sans_set->lines.size() == 1;
+    check(one_line && std::abs(sans_set->lines[0].baseline - 34) <= 0.5 &&
+              std::abs(sans_set->lines[0].small() - 18) <= 0.5 && std::abs(sans_set->lines[0].capital() - 24) <= 0.5,
+          "lettering: a sans picture's baseline, small letters' and capitals' heights");
+    check(one_line && std::abs(sans_set->gap - 4) <= 0.5 && std::abs(sans_set->space - 14) <= 0.5 &&
+              sans_set->edge == 2,
+          "lettering: a sans picture's room between letters and words, its dark edge's width");
+    const auto thin = lettering::sans_set(sans_picture(120, 48, {{20, 31, 10, 33}, {36, 47, 16, 33}}, 1), U"Hn",
+                                          lettering::Ink::kBright);
+    check(thin && thin->edge == 1, "lettering: a thinner dark edge measured as it is");
+    check(!lettering::sans_set(sans, U"Hno o", lettering::Ink::kBright),
+          "lettering: a sans picture not showing the text is not read");
+    // Two n of thin strokes that touch (a neck one pixel across): eroding parts their strokes, not them; they are
+    // parted where they are thinnest between thicker columns.
+    std::vector<Face> strokes = {{10, 21, 10, 33}, {70, 79, 16, 33}};
+    for (const int x : {26, 37}) {
+        strokes.push_back({x, x + 2, 16, 33});     // left stem
+        strokes.push_back({x + 3, x + 6, 16, 17}); // bar
+        strokes.push_back({x + 7, x + 9, 16, 33}); // right stem
     }
-    uint32_t at = 0;
-    for (const char16_t c : std::u16string(u"HAB")) {
-        font.metrics.glyphs[c] = {{at, 0, 14, 24}, {0, 22, 14}};
-        at += 16;
+    strokes.push_back({36, 36, 24, 25}); // the neck
+    const Rgba touching_sans = sans_picture(100, 48, strokes, 2);
+    check(lettering::sans_set(touching_sans, U"Hnno", lettering::Ink::kBright).has_value(),
+          "lettering: sans letters that touch are parted at their neck");
+    check(!lettering::sans_set(touching_sans, U"Hnnoo", lettering::Ink::kBright),
+          "lettering: one sans letter is not parted in two");
+
+    lettering::SansLetters sans_letters;
+    check(sans_letters.add(sans, U"Hn o", lettering::Ink::kBright), "lettering: sans letters learnt");
+    // capitals to make small letters from: Z 14 wide, S 12, V 16
+    check(sans_letters.add(sans_picture(120, 48, {{10, 23, 10, 33}, {28, 39, 10, 33}, {44, 59, 10, 33}}, 2), U"ZSV",
+                           lettering::Ink::kBright),
+          "lettering: sans capitals learnt");
+    // a plate's s, 2 wide
+    check(sans_letters.add(sans_picture(80, 48, {{10, 21, 16, 33}, {26, 27, 16, 33}}, 0, true), U"os",
+                           lettering::Ink::kDark),
+          "lettering: letters on a plate learnt");
+    const auto sn = sans_letters.draw(U'n', *sans_set, 0, 4), su = sans_letters.draw(U'u', *sans_set, 0, 4),
+               sz = sans_letters.draw(U'z', *sans_set, 0, 4), ss = sans_letters.draw(U's', *sans_set, 0, 4),
+               sv = sans_letters.draw(U'v', *sans_set, 0, 4), sw = sans_letters.draw(U'w', *sans_set, 0, 4);
+    check(sn && su && su->width == sn->width && su->height == sn->height, "lettering: u made of n turned round");
+    check(sz && sn && std::abs(static_cast<int>(sz->height) - static_cast<int>(sn->height)) <= 4,
+          "lettering: z made of Z as high as small letters");
+    check(ss && ss->width > 24, "lettering: s made of S before a plate's rougher s");
+    check(sv && sw && sw->width > sv->width + 2, "lettering: w made of two v");
+    check(!sans_letters.draw(U'q', *sans_set, 0, 4), "lettering: a sans letter nothing has is not made up");
+
+    lettering::Fit sans_fit;
+    const auto sans_word =
+        lettering::sans_lines(sans, U"Hn o", {U"Hon zu"}, sans_letters, lettering::Align::kCentre, &sans_fit);
+    const Box sb = sans_word ? sans_box(*sans_word) : Box{};
+    check(sans_word && sans_word->width == 120 && sans_word->height == 48 && std::abs(sb.y1 - 33) <= 1 &&
+              std::abs(sb.y0 - 10) <= 1 && std::abs(sb.x0 + sb.x1 - (20 + 73)) <= 4,
+          "lettering: sans words on the picture's baseline, as high as its letters, centred");
+    check(sans_word && sb.x0 > 2 && sans_word->at(static_cast<uint32_t>(sb.x0 + 2), 11)[1] > 170 &&
+              sans_word->at(static_cast<uint32_t>(sb.x0 + 2), 32)[1] < 90,
+          "lettering: sans words in the picture's colours by row");
+    check(sans_word && sans_word->at(static_cast<uint32_t>(sb.x0 - 1), 25)[3] >= 250 &&
+              sans_word->at(static_cast<uint32_t>(sb.x0 - 1), 25)[0] < 150 && sans_word->at(0, 0)[3] == 0,
+          "lettering: sans words in the picture's dark edge, no glow far from them");
+    check(!lettering::sans_lines(sans, U"Hn o", {U"Hq"}, sans_letters, lettering::Align::kCentre),
+          "lettering: sans words with a letter nothing has are not drawn");
+    const Rgba two = sans_picture(120, 80, {{20, 31, 10, 33}, {36, 47, 16, 33}, {40, 51, 46, 69}, {56, 67, 46, 69}}, 2);
+    const auto two_drawn =
+        lettering::sans_lines(two, U"Hn on", {U"Ho", U"nu"}, sans_letters, lettering::Align::kCentre);
+    Box top, bottom;
+    if (two_drawn) {
+        Rgba upper = *two_drawn, lower = *two_drawn;
+        std::fill(upper.pixels.begin() + 40 * 120 * 4, upper.pixels.end(), uint8_t{0});
+        std::fill(lower.pixels.begin(), lower.pixels.begin() + 40 * 120 * 4, uint8_t{0});
+        top = sans_box(upper);
+        bottom = sans_box(lower);
     }
-    const auto lines = lettering::coloured_lines(fire, {U"AB A"}, font, lettering::Align::kRight);
-    const Box lb = lines ? faces_box(*lines, false) : Box{};
-    check(lines && std::abs(lb.x1 - 100) <= 2 && std::abs(lb.y1 - 35) <= 1 &&
-              lines->at(static_cast<uint32_t>(lb.x1 - 3), 14)[1] > 200,
-          "lettering: a line in a font, right-aligned, on the baseline, in the picture's colours");
-    check(!lettering::coloured_lines(fire, {U"AQ"}, font, lettering::Align::kRight),
-          "lettering: a line with a letter the font lacks is not drawn");
+    check(two_drawn && std::abs(top.y1 - 33) <= 1 && std::abs(bottom.y1 - 69) <= 1 && std::abs(bottom.y0 - 46) <= 1,
+          "lettering: two lines of sans words, each on its line's baseline");
 
     // Texts.
     check(lettering::two_lines(U"Abcde f ghijk") == std::vector<std::u32string>{U"Abcde", U"f ghijk"} &&
@@ -1935,7 +2048,7 @@ void test_lettering() {
           "lettering: capitals of Polish letters");
 
     // The pictures stay as they are without the title's files.
-    const auto none = polish_pictures::draw({}, {}, {}, {}, {});
+    const auto none = polish_pictures::draw({}, {}, {});
     check(none.textures.empty() && none.drawn == 0 && none.pictures > 0,
           "polish pictures: none drawn without the files");
     // The textures replaced: each once, with a size, a format and an MD5.
