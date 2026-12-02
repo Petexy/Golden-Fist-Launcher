@@ -31,6 +31,7 @@
 namespace cafe::title {
 
 void system_info_created(uint32_t info);
+uint32_t own_screen_buttons(uint32_t lr, uint32_t bits);
 
 namespace {
 
@@ -80,6 +81,39 @@ void apply_confirm_button() {
     const uint32_t big_endian = __builtin_bswap32(g_controller == host::Controller::kNintendo ? 1u : 0u);
     std::memcpy(guest_pointer(info + 8), &big_endian, 4);
 }
+
+// A few screens of Mushroom Battle and Tekken Ball read the pad themselves
+// (sub_034843A0: repeated, sub_034840AC: pressed) and take the Wii U's A, the
+// right button, to confirm and B, the bottom one, to go back, where the other
+// menus ask the title which (sub_03483B78, sub_03483C08: the word at +8).
+// Their help bars ask, so with the bottom button confirming they showed one
+// layout and took the other. Their reads, by return address: (repeated,
+// pressed) in each.
+constexpr uint32_t kPadA = 0x8000, kPadB = 0x4000; // the title's pad bits (the GamePad's)
+constexpr uint32_t kOwnButtonReads[] = {
+    0x029D2D70, 0x029D2D80, // Mushroom Battle's stage list (sub_029D1C14)
+    0x029D8888, 0x029D8898, // its how-to-play pages (sub_029D777C)
+    0x029B0F2C, 0x029B0F3C, // Tekken Ball's how-to-play pages (sub_029AFE28)
+    0x029B7A18, 0x029B7A28, 0x029B8B1C, 0x029B8B2C, 0x029B9834, 0x029B9844, // Tekken Ball VS's rules
+    0x029BA54C, 0x029BA55C, 0x029BB69C, 0x029BB6AC, 0x029BC7C8, 0x029BC7D8, // (sub_029BD6F4's states)
+};
+
+} // namespace
+
+// The pad bits a read at `lr` gives those screens: A and B swapped while the
+// bottom button confirms (the title's pause menus get the same from
+// sub_02277A68: the confirming button as A, the other as B).
+uint32_t own_screen_buttons(uint32_t lr, uint32_t bits) {
+    const uint32_t info = g_system_info;
+    if (info == 0 || std::find(std::begin(kOwnButtonReads), std::end(kOwnButtonReads), lr) == std::end(kOwnButtonReads))
+        return bits;
+    uint32_t right;
+    std::memcpy(&right, guest_pointer(info + 8), 4);
+    if (__builtin_bswap32(right) == 1) return bits;
+    return (bits & ~(kPadA | kPadB)) | (bits & kPadB ? kPadA : 0) | (bits & kPadA ? kPadB : 0);
+}
+
+namespace {
 
 // ------------------------------------------------------------------ text
 
@@ -540,4 +574,19 @@ PPC_FUNC(sub_0864107C) {
     const uint32_t out = ctx.r[3];
     sub_0864107C_orig(ctx, base);
     cafe::title::system_info_created(PPC_LOAD_U32(out));
+}
+
+// The pad's buttons pressed (sub_034840AC) and repeated (sub_034843A0), as
+// the screens that read them themselves see them (own_screen_buttons).
+PPC_FUNC(sub_034840AC_orig);
+PPC_FUNC(sub_034840AC) {
+    const uint32_t lr = ctx.lr;
+    sub_034840AC_orig(ctx, base);
+    ctx.r[3] = cafe::title::own_screen_buttons(lr, ctx.r[3]);
+}
+PPC_FUNC(sub_034843A0_orig);
+PPC_FUNC(sub_034843A0) {
+    const uint32_t lr = ctx.lr;
+    sub_034843A0_orig(ctx, base);
+    ctx.r[3] = cafe::title::own_screen_buttons(lr, ctx.r[3]);
 }

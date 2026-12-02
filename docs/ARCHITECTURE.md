@@ -573,7 +573,14 @@ version's system setting; 1 on the Wii U: confirm with A, the right button).
 The port overrides `sub_0864107C` to keep the object's address and writes 0
 (confirm with the bottom button) unless a Nintendo controller is in use, at
 start and whenever the controller changes. The help bar's icons follow the
-same word. Fights read the buttons themselves, so they do not change.
+same word. Fights read the buttons themselves, so they do not change. So do
+a few screens of Mushroom Battle and Tekken Ball (Mushroom Battle's stage
+list and how-to-play pages, Tekken Ball's how-to-play pages and VS rules:
+`sub_029D1C14`, `sub_029D777C`, `sub_029AFE28`, `sub_029BD6F4`'s states),
+which take A to confirm and B to go back while their help bars follow the
+word: the port overrides the pad reads they use (`sub_034840AC`,
+`sub_034843A0`) and, for their call sites only, swaps A and B while the word
+is 0 (as `sub_02277A68` does for the pause menus).
 
 **Icons** (`title/font.*`, `title/draw.*`). Button icons are glyphs of the
 main font (data003, glyph table 3A27BC43, texture 4FC9A19E) at private-use
@@ -1286,7 +1293,13 @@ effects filled it and the match did not load, so with added fighters it is
 twice the size. And the CPU's play (`sub_039A6214`) reads a table of 67
 fighters by the player's motion row with no bound, past which added fighters
 from place 5 on lie: the attract demo crashed on Lidia, so it gets the
-donor's row meanwhile.
+donor's row meanwhile. Mushroom Battle's and Tekken Ball's fixed hit
+reactions (a mushroom's stagger, the ball's hits) come from seven static
+tables of 66 by motion row (`sub_02A83CDC` .. `sub_02A8418C`), asked with
+the hit fighter's opponent's row and no bound: past them the reaction's
+pushbacks were null and the fight crashed (`sub_0414EDCC`), so the getters
+are asked the donor's row for an added fighter's (its moveset keeps the
+donor's reaction moves at the donor's numbers).
 
 **Its voice.** A fighter has sound banks (raw NUS3BANKs in the sound
 archives): shouts, damage voices, KO screams and the announcer's call of its
