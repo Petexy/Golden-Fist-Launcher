@@ -642,11 +642,12 @@ void prepare_polish_items(Changed& changed) {
         std::fprintf(stderr, "ttt2: warning: the item databases are not where expected; their names stay English\n");
         return;
     }
-    size_t files = 0, names = 0, moves = 0, kept = 0;
+    size_t files = 0, names = 0, moves = 0, kept = 0, broken = 0;
     for (const archive::Entry& e : index->entries) {
         uint8_t flags[8] = {};
         const auto file = game_entry(item_names::kArchive, e.hash, &flags);
         const auto polish = file ? item_names::in_polish(*file) : std::nullopt;
+        if (polish) broken += polish->broken;
         if (!polish || polish->names + polish->moves == 0) continue;
         changed[item_names::kArchive][e.hash] = archive::store(polish->file, e.hash, flags);
         ++files;
@@ -655,7 +656,8 @@ void prepare_polish_items(Changed& changed) {
         kept += polish->kept;
     }
     std::fprintf(stderr, "ttt2: item names in Polish: %zu names and %zu move texts ours in %zu databases (%zu left "
-                         "English: markup)\n", names, moves, files, kept);
+                         "English: markup; %zu: a reference to the English that does not fit)\n", names, moves, files,
+                 kept, broken);
 }
 
 // The stock fighters' command lists with their phrases in our Polish (command_list.h), stored
@@ -677,6 +679,7 @@ void prepare_polish_command_lists(Changed& changed) {
         if (!polish) continue;
         counts.phrases += polish->counts.phrases;
         counts.left += polish->counts.left;
+        counts.broken += polish->counts.broken;
         if (polish->commands + polish->titles == 0) continue;
         changed[command_list::kArchive][e.hash] = archive::store(polish->file, e.hash, flags);
         ++lists;
@@ -684,8 +687,8 @@ void prepare_polish_command_lists(Changed& changed) {
         titles += polish->titles;
     }
     std::fprintf(stderr, "ttt2: command lists in Polish: %zu phrases ours in %zu commands and %zu title lines of %zu "
-                         "lists (%zu left English: none of ours)\n", counts.phrases, commands, titles, lists,
-                 counts.left);
+                         "lists (%zu left English: none of ours; %zu: a reference to the English that does not fit)\n",
+                 counts.phrases, commands, titles, lists, counts.left, counts.broken);
 }
 
 } // namespace

@@ -1,5 +1,7 @@
 #include "title/command_list.h"
 
+#include "title/text.h"
+
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -85,13 +87,19 @@ std::string phrases_by(std::string_view english, const ByHash& ours, Counts& cou
         const size_t last = r.find_last_not_of(" \t\r") + 1;
         const std::string_view phrase = r.substr(first, last - first);
         const auto our = ours.find(phrase_hash(phrase));
+        // (ours with its references to the English phrase filled; English where one does not fit)
+        const auto filled = our != ours.end() ? text::with_english(our->second, phrase) : std::nullopt;
         out.append(r.substr(0, first));
-        if (our != ours.end()) {
-            out.append(our->second);
+        if (filled) {
+            out.append(*filled);
             ++counts.phrases;
         } else {
             out.append(phrase);
-            if (has_letters(phrase)) ++counts.left;
+            if (our != ours.end()) {
+                ++counts.broken;
+            } else if (has_letters(phrase)) {
+                ++counts.left;
+            }
         }
         out.append(r.substr(last));
     };

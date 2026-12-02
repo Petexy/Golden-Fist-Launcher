@@ -1043,6 +1043,68 @@ std::vector<uint8_t> bxml_of(const std::vector<std::tuple<std::string, uint32_t,
     return out;
 }
 
+// Whether a table text's braces are only well-formed references to the English (filled from a long English text
+// they all fit in, none is left).
+bool references_only(std::string_view ours) {
+    const auto filled = text::with_english(ours, std::string(4096, 'x'));
+    return filled && filled->find_first_of("{}") == std::string::npos;
+}
+
+// References of ours to the English text (made-up texts): "{A+N}" = the English text's bytes from A, N of them;
+// nothing when one is not well formed, past the English or not on its characters' boundaries.
+void test_with_english() {
+    const std::string english = "During Glimmer Stance";
+    check(text::with_english("{7+7} teraz", english) == "Glimmer teraz" &&
+              text::with_english("Podczas {7+14} szybko", english) == "Podczas Glimmer Stance szybko" &&
+              text::with_english("Podczas {7+14}", english) == "Podczas Glimmer Stance" &&
+              text::with_english("{0+21}", english) == english,
+          "with_english: a reference at the start, in the middle, at the end, the whole English text");
+    check(text::with_english("{15+6} i {7+7}, potem {7+7}", english) == "Stance i Glimmer, potem Glimmer" &&
+              text::with_english("{0+6}{6+1}{7+7}", english) == "During Glimmer",
+          "with_english: two references (and one twice), side by side");
+    check(text::with_english("Bez nazwy", english) == "Bez nazwy" && text::with_english("", english) == "",
+          "with_english: a text without references stays as it is");
+    // "Ćma Żółw": Ć (2 bytes), m, a, space, Ż ó ł (2 bytes each), w
+    const std::string wide = "\xC4\x86ma \xC5\xBB\xC3\xB3\xC5\x82w";
+    check(text::with_english("Styl {5+7}", wide) == "Styl \xC5\xBB\xC3\xB3\xC5\x82w" &&
+              text::with_english("{0+4}!", wide) == "\xC4\x86ma!",
+          "with_english: a multi-byte English text, by bytes");
+    check(!text::with_english("{1+3}", wide) && !text::with_english("{0+1}", wide) && !text::with_english("{5+5}", wide),
+          "with_english: nothing for a reference that begins or ends inside a character");
+    bool malformed = true;
+    for (const char* bad : {"{7+}", "{+7}", "{a+1}", "{7-7}", "{07+7}", "{7+07}", "{7+0}", "{ 7+7}", "{7+7 }", "{7+7",
+                            "x {7+7", "x } y", "{7+7}}", "{{7+7}", "}{7+7}", "{}", "{-1+2}"}) {
+        malformed = malformed && !text::with_english(bad, english);
+    }
+    check(malformed, "with_english: nothing for a brace not of a well-formed reference");
+    check(!text::with_english("{0+22}", english) && !text::with_english("{21+1}", english) &&
+              !text::with_english("{22+0}", english) && !text::with_english("{7+99999999999999999999999}", english) &&
+              !text::with_english("{99999999999999999999999+1}", english) && !text::with_english("{0+1}", ""),
+          "with_english: nothing for a reference past the English text");
+
+    // in a command list's phrases and an item's name: English kept (and counted) where a reference does not fit
+    const command_list::Phrase ours[] = {{command_list::phrase_hash(english), "Podczas {7+14}"},
+                                         {command_list::phrase_hash("During Zap"), "Podczas {7+40}"}};
+    const std::string g1 = "\xEE\x80\x83"; // U+E003, a command glyph
+    command_list::Counts counts;
+    check(command_list::phrases_in_polish(g1 + " " + english + " " + g1 + "During Zap", ours, counts) ==
+                  g1 + " Podczas Glimmer Stance " + g1 + "During Zap" &&
+              counts.phrases == 1 && counts.broken == 1 && counts.left == 0,
+          "with_english: a command's phrase with its name from the English; one whose reference does not fit stays");
+    const auto database = [&](const std::string& hat, const std::string& scarf) {
+        return bxml_of({{"Item", 0, {{"label", "aaa_hat"}}},
+                        {"English", 1, {{"name", hat}}},
+                        {"Item", 0, {{"label", "aaa_scarf"}}},
+                        {"English", 1, {{"name", scarf}}}});
+    };
+    const item_names::Name names[] = {{item_names::english_hash("Zorbo Hat"), "Kapelusz {0+5}"},
+                                      {item_names::english_hash("Zip Scarf"), "Szalik {4+9}"}};
+    const auto items = item_names::in_polish(database("Zorbo Hat", "Zip Scarf"), names);
+    check(items && items->names == 1 && items->broken == 1 && items->kept == 0 &&
+              items->file == database("Kapelusz Zorbo", "Zip Scarf"),
+          "with_english: an item's name from the English; one whose reference does not fit stays English");
+}
+
 // The customization items' names (made-up texts): <English> and <English_tech> names by their English text's hash,
 // where the markup is kept; the file rebuilt in first-use order, byte for byte when nothing changes.
 void test_item_names() {
@@ -1087,10 +1149,12 @@ void test_item_names() {
             well_formed = well_formed && c != text::kRightButton && c != text::kBottomButton && c != text::kTopButton &&
                           c != text::kLeftButton && c != text::kStartButton && c != text::kSelectButton &&
                           c != text::kPad && !(c >= 0x3400 && c < 0xE000) && c != U'„' && c != U'”' &&
-                          c != U'…' && c != U'{' && c != U'}';
+                          c != U'…';
         }
+        well_formed = well_formed && references_only(n.text);
     }
-    check(well_formed, "items: our names by hash, each once, none with an icon's code point");
+    check(well_formed, "items: our names by hash, each once, none with an icon's code point, braces only in "
+                       "references to the English");
 }
 
 // A command list (command_list.h's format) of entries {12 strings, kind}, one demo of two inputs.
@@ -1227,9 +1291,11 @@ void test_command_list() {
             well_formed = well_formed && !(c >= 0xE000 && c <= 0xF8FF) && c != U'\n' && c != 0x3010 && c != 0x3011 &&
                           c != 0x2606 && c != 0x2191 && c != 0x2193;
         }
+        well_formed = well_formed && references_only(p.text);
     }
     check(well_formed && !command_list::polish_phrases().empty(),
-          "commands: our phrases by hash, each once, none with a glyph or input symbol");
+          "commands: our phrases by hash, each once, none with a glyph or input symbol, braces only in references "
+          "to the English");
 }
 
 // A timed subtitle line (show and hide frames as code points below U+0800, then the words).
@@ -1899,6 +1965,7 @@ int main() {
     test_polish_texts();
     test_polish_keyless();
     test_polish_container();
+    test_with_english();
     test_item_names();
     test_command_list();
     test_subtitles();

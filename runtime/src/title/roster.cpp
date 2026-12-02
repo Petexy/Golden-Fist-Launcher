@@ -873,8 +873,9 @@ void polish_command_list(vfs::ArchiveEntry& entry, uint32_t key, const Flags& fl
     entry = vfs::ArchiveEntry{};
     entry.stored = archive::store(polish->file, key, raw);
     std::fprintf(stderr, "ttt2: %s's command list in Polish: %zu texts its own, %zu phrases ours in %zu commands and "
-                         "%zu title lines (%zu left English: none of ours)\n", pack.code.c_str(), polish->own,
-                 polish->counts.phrases, polish->commands, polish->titles, polish->counts.left);
+                         "%zu title lines (%zu left English: none of ours; %zu: a reference to the English that does "
+                         "not fit)\n", pack.code.c_str(), polish->own, polish->counts.phrases, polish->commands,
+                 polish->titles, polish->counts.left, polish->counts.broken);
 }
 
 // The pack's files as archive entries, the donor's where the pack has none.

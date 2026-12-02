@@ -18,7 +18,8 @@
 // With Polish the title shows the English command. Its words are phrases
 // between glyphs: each run between private-use glyphs (U+E000..U+F8FF), line
 // breaks and the input symbols 【 】 ☆ ↑ ↓, its spaces at either end aside,
-// gets ours by a hash of its English (phrase_hash); glyphs, spaces and a run
+// gets ours by a hash of its English (phrase_hash; a name in ours is a
+// reference to that English, text::with_english); glyphs, spaces and a run
 // without ours stay as they were. A title line's English command is empty,
 // as its text is in the names (shown in yellow above the command in every
 // language, as the moves' names): its English name with its phrases in ours
@@ -71,6 +72,7 @@ size_t own_polish_slot(std::string_view command_languages);
 struct Counts {
     size_t phrases = 0; // phrases given ours
     size_t left = 0;    // phrases with letters left English: none of ours
+    size_t broken = 0;  // ... left English: ours has a reference that does not fit (text::with_english)
 };
 
 // An English command (or a title line's text: `title`) with its phrases in our Polish.

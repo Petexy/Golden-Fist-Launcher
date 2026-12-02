@@ -103,11 +103,15 @@ std::optional<Polish> in_polish(const std::vector<uint8_t>& file, std::span<cons
             done[a] = true;
             put_be32(out, at, intern(*name));
             std::string_view text = *value;
+            std::optional<std::string> filled; // (ours with its references to the English text filled)
             if ((english || move) && *name == "name" && !text.empty()) {
                 const auto our = by_hash.find(english_hash(text));
-                if (our != by_hash.end() && our->second != text) {
-                    if (markup_unbroken(our->second) == markup_unbroken(text)) {
-                        text = our->second;
+                if (our != by_hash.end()) filled = text::with_english(our->second, text);
+                if (our != by_hash.end() && !filled) {
+                    ++polish.broken;
+                } else if (filled && *filled != text) {
+                    if (markup_unbroken(*filled) == markup_unbroken(text)) {
+                        text = *filled;
                         ++(english ? polish.names : polish.moves);
                     } else {
                         ++polish.kept;

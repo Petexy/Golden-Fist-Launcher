@@ -11,8 +11,9 @@
 // and one per language with how its move is done, when it gives one
 // (<English_tech name="...">). With Polish the title reads English's: each
 // <English> and <English_tech> name gets ours, by a hash of its English text
-// (english_hash), where its markup (text::markup, line breaks aside) is the
-// English text's; the rest of the file stays as it was.
+// (english_hash; a name in ours is a reference to that English,
+// text::with_english), where its markup (text::markup, line breaks aside) is
+// the English text's; the rest of the file stays as it was.
 //
 // The format (big-endian): "BXML", u32 the file's size, u32 where the string
 // table starts, u32 0, u32 the node count, three u32 0; the nodes from 0x20,
@@ -57,6 +58,7 @@ struct Polish {
     size_t names = 0;  // <English> names given ours
     size_t moves = 0;  // <English_tech> texts given ours
     size_t kept = 0;   // ... left in English: ours does not keep the English text's markup
+    size_t broken = 0; // ... or ours has a reference that does not fit (text::with_english)
 };
 
 // The database with its English names and move texts in our Polish; nothing

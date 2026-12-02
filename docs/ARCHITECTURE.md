@@ -1229,7 +1229,12 @@ moves up). A title line (a list's heading) has an empty English command and
 its text in the names: its English name with its phrases in ours (its frame
 squares split them too) becomes its command, shown under the English name
 as French shows its own; the log says `ttt2: command lists in Polish: <n>
-phrases ours in <c> commands and <t> title lines of <k> lists`. A Tekken 8
+phrases ours in <c> commands and <t> title lines of <k> lists`. Where ours
+names a move, a stance or an item as the English text does, these two
+tables hold no name but a reference to the English text, `{A+N}` (its
+bytes from A, N of them): `text::with_english` fills it from the player's
+English, the text the hash was of, and a reference that does not fit keeps
+the English text (counted in the logs). A Tekken 8
 fighter's list keeps Tekken 8's own Polish in its Chinese place, which the
 title never shows (its character.ini says `command_languages = ja en fr it
 de es ru ko pl`): `roster.cpp` serves the pack's list with that text in

@@ -89,6 +89,17 @@ std::span<const Translation> russian_texts();
 std::optional<std::string> with_references(
     std::string_view text, const std::function<std::optional<std::string_view>(std::string_view key)>& russian);
 
+// A text of ours with its references to the English text it translates
+// expanded: "{A+N}" (decimal, no leading zeros, N at least 1) stands for
+// the English text's UTF-8 bytes from A, N of them. Where ours names a move,
+// a stance or an item as the English text does, our tables hold that
+// reference, not the name: the title fills it from the player's English.
+// Nothing if a reference is not well formed, does not lie within the
+// English text or does not begin and end on its characters' boundaries
+// (the caller then keeps the English text). (Our texts have no other
+// braces.)
+std::optional<std::string> with_english(std::string_view ours, std::string_view english);
+
 // The Russian banks lack texts the other languages have (the Wii U's own:
 // of Practice, all; of the menus, the special modes'; ...). Each gets the
 // English bank's records of the numbers it has none of, each with its text

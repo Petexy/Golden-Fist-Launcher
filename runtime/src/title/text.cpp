@@ -557,6 +557,46 @@ std::optional<std::string> with_references(
     return out;
 }
 
+std::optional<std::string> with_english(std::string_view ours, std::string_view english) {
+    // a reference's number at `at`, up to `end` (read past it): digits, no leading zero; nothing past the English
+    const auto number = [&](size_t& at, char end) -> std::optional<size_t> {
+        const size_t first = at;
+        size_t value = 0;
+        for (; at < ours.size() && ours[at] >= '0' && ours[at] <= '9'; ++at) {
+            value = value * 10 + static_cast<size_t>(ours[at] - '0');
+            if (value > english.size()) return std::nullopt;
+        }
+        if (at == first || (ours[first] == '0' && at - first > 1) || at == ours.size() || ours[at] != end) {
+            return std::nullopt;
+        }
+        ++at;
+        return value;
+    };
+    // where a character begins (or the English text ends)
+    const auto boundary = [&](size_t at) {
+        return at == english.size() || (static_cast<uint8_t>(english[at]) & 0xC0) != 0x80;
+    };
+    std::string out;
+    out.reserve(ours.size() + english.size());
+    size_t at = 0;
+    for (size_t open; (open = ours.find('{', at)) != std::string_view::npos;) {
+        if (ours.substr(at, open - at).find('}') != std::string_view::npos) return std::nullopt;
+        out += ours.substr(at, open - at);
+        at = open + 1;
+        const std::optional<size_t> from = number(at, '+');
+        if (!from) return std::nullopt;
+        const std::optional<size_t> length = number(at, '}');
+        if (!length || *length == 0 || *length > english.size() - *from || !boundary(*from) ||
+            !boundary(*from + *length)) {
+            return std::nullopt;
+        }
+        out += english.substr(*from, *length);
+    }
+    if (ours.find('}', at) != std::string_view::npos) return std::nullopt;
+    out += ours.substr(at);
+    return out;
+}
+
 namespace {
 
 // A record's text (after its header, up to its English text).
