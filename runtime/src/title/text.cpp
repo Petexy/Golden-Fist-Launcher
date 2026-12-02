@@ -570,6 +570,20 @@ std::string_view key_of(const Indexed::Record& r) {
     return rest.substr(0, rest.find('\0'));
 }
 
+} // namespace
+
+std::map<std::string, std::string> texts_by_key(const std::vector<uint8_t>& bank) {
+    std::map<std::string, std::string> out;
+    const auto indexed = read_index(bank);
+    if (!indexed) return out;
+    for (const Indexed::Record& r : indexed->records) {
+        if (r.keyed) out.emplace(std::string(key_of(r)), std::string(text_of(r)));
+    }
+    return out;
+}
+
+namespace {
+
 // The English record with `text` in its English one's place (its header
 // that text's: hash and length; table 1's word its line count: up to 15,
 // in bits 4-7); its English text, key and number stay, and so do its index
