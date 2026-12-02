@@ -13,16 +13,12 @@
 // with the camera calls of the title's own Practice restart (sub_04A28490):
 // the round's start camera, and the 2P one when REVERSE is on.
 //
-// 3 is the title's own button, after the Controller Setup: the fighter's
-// buttons at +2032 (1 to 4 = 0x200 to 0x1000), read from the fighter the
-// GamePad drives (its raw buttons at +2052; the training dummy's stay 0).
-// The input layer holds - back a moment so that it can join 3
-// (cafe::os::arm_select_chord), armed only on the fighters' frames, which
-// stop while the pause menu is open; a - that is the chord's never reaches
-// the game.
+// The reset uses the virtual GamePad's B (3 on the default Wii U layout).
+// Arm it only on fighter frames, which stop while the pause menu is open.
 
 #include "title/framedata.h"
 #include "title/gauge.h"
+#include "title/practice_input.h"
 #include "title/warp.h"
 
 #include "cafe/input.h"
@@ -55,13 +51,12 @@ constexpr uint32_t kPracticeKinds[] = {4, 5};                       // as sub_06
 constexpr uint32_t kPracticeSettings = 0x108D1C60, kReverse = 100; // sub_04F1BD58; 1: the player on the right
 constexpr uint32_t kSidePlayers = 0x1087FB60;                     // per side: its first member (sub_05C5EF14)
 constexpr uint32_t kPlayerActive = 7808, kPlayerPartner = 172;
-constexpr uint32_t kPlayerButtons = 2032, kButton3 = 0x800, kPlayerPad = 2052;
 constexpr uint32_t kPracticeStart = 15; // the situation of a Practice round's start
 constexpr uint32_t k2PCamera = 2;
 
 uint32_t load(uint8_t* base, uint32_t address) { return ppc::ld32(base, address); }
 
-bool practice(uint8_t* base) {
+bool in_practice(uint8_t* base) {
     const uint32_t object = load(base, kMatchObject);
     const uint32_t match = object ? load(base, object + 228) : 0;
     const uint32_t mode = match ? load(base, match + 228) : 0;
@@ -78,16 +73,6 @@ uint32_t active_fighter(uint8_t* base, uint32_t side) {
     const uint32_t first = load(base, kSidePlayers + 4 * side);
     if (!first || load(base, first + kPlayerActive)) return first;
     return load(base, first + kPlayerPartner);
-}
-
-bool three_held(uint8_t* base) {
-    for (uint32_t side = 0; side < 2; ++side) {
-        const uint32_t fighter = active_fighter(base, side);
-        if (fighter && load(base, fighter + kPlayerPad) && (load(base, fighter + kPlayerButtons) & kButton3)) {
-            return true;
-        }
-    }
-    return false;
 }
 
 // Calls guest function `f` with arguments (and f1); -> r3. The caller's registers are kept.
@@ -564,6 +549,34 @@ void weaken(uint8_t* base, const uint32_t fighters[2]) {
 
 } // namespace
 
+namespace {
+thread_local cafe::title::practice::FighterPad g_fighter_pad{};
+}
+
+PPC_FUNC(sub_03F53ED8_orig);
+PPC_FUNC(sub_03F53ED8) {
+    const auto previous = g_fighter_pad;
+    g_fighter_pad = {in_practice(base) ? ctx.r[3] : 0u, 0};
+    sub_03F53ED8_orig(ctx, base);
+    g_fighter_pad = previous;
+}
+
+PPC_FUNC(sub_034841BC);
+PPC_FUNC(sub_033585F4_orig);
+PPC_FUNC(sub_033585F4) {
+    // 03F538E8 asks for this fighter's logical controller, before the
+    // stock game removes Select and before the combat/assist paths split.
+    const bool collect = g_fighter_pad.fighter && ctx.lr == 0x03F538ECu;
+    const uint32_t controller = ctx.r[4];
+    if (collect) g_fighter_pad.held = call(ctx, base, sub_034841BC, {0x10844840, controller});
+    sub_033585F4_orig(ctx, base);
+}
+
+cafe::title::practice::CombatInput cafe::title::practice::combat_input(uint32_t fighter, uint32_t hold,
+                                                                      uint32_t pressed) {
+    return g_fighter_pad.combat(fighter, hold, pressed);
+}
+
 PPC_FUNC(sub_039C2DB0); // the situation set-up (r3: the situation)
 PPC_FUNC(sub_05FBD4C8); // -> the camera
 PPC_FUNC(sub_05FBB480); // the camera (r3) as at a round's start (r4 = 0)
@@ -576,17 +589,18 @@ PPC_FUNC(sub_03ADB118_orig);
 bool g_fighters_ran = false; // in the battle frame that ran last
 
 PPC_FUNC(sub_03ADB118) {
-    const bool in_practice = practice(base);
+    const bool in_practice_now = in_practice(base);
     g_fighters_ran = true;
-    if (in_practice) os::arm_select_chord(three_held(base));
+    if (in_practice_now) os::arm_select_chord();
+    else os::disarm_select_chord();
     sub_03ADB118_orig(ctx, base);
     close_submenu(ctx, base); // (left by closing the pause menu)
-    update_texts(base, in_practice);
+    update_texts(base, in_practice_now);
     const uint32_t fighters[2] = {active_fighter(base, 0), active_fighter(base, 1)};
     weaken(base, fighters);
-    title::gauge::fighters_frame(ctx, base, fighters, in_practice);
+    title::gauge::fighters_frame(ctx, base, fighters, in_practice_now);
     title::warp::fighters_frame(base);
-    if (in_practice) title::framedata::fighters_frame(base, fighters);
+    if (in_practice_now) title::framedata::fighters_frame(base, fighters);
 }
 
 // SLOW MOTION: while the fighters are in play, the battle's frame (the
@@ -609,10 +623,10 @@ bool battle_frame_held() {
 
 PPC_FUNC(sub_0726DF8C_orig);
 PPC_FUNC(sub_0726DF8C) {
-    if (practice(base) ? battle_frame_held() : (os::set_input_step(1), false)) return;
+    if (in_practice(base) ? battle_frame_held() : (os::set_input_step(1), false)) return;
     g_fighters_ran = false;
     if (g_submenu_in) take_settings(ctx, base); // (the battle state runs on in the pause menu)
-    if (os::take_select_chord() && practice(base)) {
+    if (os::take_select_chord() && in_practice(base)) {
         const bool reverse = load(base, kPracticeSettings + kReverse) == 1;
         if (std::getenv("TTT2_TRACE_PRACTICE")) {
             std::fprintf(stderr, "ttt2: practice: position reset%s\n", reverse ? " (reversed)" : "");
@@ -653,7 +667,7 @@ bool named(uint8_t* base, uint32_t at, const char* name) {
 
 PPC_FUNC(sub_085A7C38_orig);
 PPC_FUNC(sub_085A7C38) {
-    if (practice(base)) {
+    if (in_practice(base)) {
         if (named(base, ctx.r[4], "FramePracticeEasyInput")) {
             open_submenu(ctx, base);
             ctx.r[4] = names().hud_frame;
@@ -675,7 +689,7 @@ PPC_FUNC(sub_085AA2D8) {
     }
     const bool hud = named(base, ctx.r[4], "MenuPracticeMenu01-09-04");
     sub_085AA2D8_orig(ctx, base);
-    if (menu && practice(base)) call(ctx, base, sub_085A9978, {names().row_label, names().row});
+    if (menu && in_practice(base)) call(ctx, base, sub_085A9978, {names().row_label, names().row});
     if (hud && g_submenu) {
         frame_data_looks(ctx, base);
         show_settings(ctx, base);

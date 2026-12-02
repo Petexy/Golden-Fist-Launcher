@@ -96,16 +96,34 @@ int main() {
         const auto mixed = read({vpad::kRight, -0.2f, 0.25f});
         check(mixed.lx == 1 && mixed.ly == 0.25f, "digital axis overrides analog drift without changing the other axis");
         read({});
-        arm_select_chord(true);
-        const auto chord = read({vpad::kMinus | vpad::kB, -1, 0});
-        check(!(chord.hold & vpad::kMinus) && (chord.hold & vpad::kLeft),
-              "practice Select chord is consumed while leverless movement remains available");
-        check(take_select_chord() && !take_select_chord(), "practice chord is delivered exactly once");
+        arm_select_chord();
+        const auto reset = read({vpad::kMinus | vpad::kB});
+        check(reset.hold == vpad::kMinus && reset.trigger == vpad::kMinus &&
+                  take_select_chord() && !take_select_chord(),
+              "position reset retains Select and consumes only its kick button");
+        read({vpad::kMinus | vpad::kB});
+        check(!take_select_chord(), "a held kick cannot reset twice");
+        read({vpad::kMinus});
+        read({vpad::kMinus | vpad::kB});
+        check(take_select_chord(), "another kick resets without releasing Select");
+        uint32_t previous = vpad::kMinus;
+        for (const uint32_t button : {vpad::kA, vpad::kX, vpad::kY, vpad::kL, vpad::kR, vpad::kA}) {
+            const auto next = read({vpad::kMinus | button});
+            check(next.hold == (vpad::kMinus | button) && next.trigger == button &&
+                      next.release == (previous & ~vpad::kMinus),
+                  "the game sees held Select and one genuine edge per partner");
+            previous = next.hold;
+        }
         read({});
-        const auto start = read({vpad::kPlus, 1, 0});
-        check((start.hold & vpad::kPlus) && (start.hold & vpad::kRight),
-              "Start remains available alongside leverless movement");
-        std::puts("VPAD leverless DP/LS, diagonals, attacks, transitions, opposite directions, analog input and Select chord passed");
+        const auto together = read({vpad::kMinus | vpad::kA});
+        check(together.hold == (vpad::kMinus | vpad::kA) && together.trigger == together.hold,
+              "simultaneous Select and Circle are delivered on the same read");
+        disarm_select_chord();
+        read({});
+        const auto outside = read({vpad::kMinus | vpad::kB});
+        check(outside.hold == (vpad::kMinus | vpad::kB) && outside.trigger == outside.hold &&
+                  !take_select_chord(), "other modes receive unmodified edges");
+        std::puts("VPAD direction handling and repeatable Select chords passed");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL: %s\n", e.what());
