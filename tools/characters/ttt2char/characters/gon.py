@@ -151,6 +151,14 @@ LOOK_3DS = {
     },
 }
 
+# ------------------------------------------------------------------------------------------------ name call
+# his name call on the select screen, joined from TTT2's own announcer's calls (convert/namecall.py: needs TTT2
+# only): Tekken 3's call of him was recorded at 8 kHz and his 3DS game has none. TTT2's "Ganryu" up to 40 ms past its
+# vowel's onset (the g and its turn into the vowel), then "Lee Chao-LAN" from 30 ms past its last vowel's onset to its
+# end (the open vowel, the n and its natural ending), a 45 ms crossfade: "Gon" with the vowel of "Bob" (the player
+# chose it by ear among the ones made)
+NAME_CALL_JOIN = {'start': ('gan', 0.04), 'end': ('lee', 0.03), 'crossfade': 0.045}
+
 # ------------------------------------------------------------------------------------------------ pictures
 # his pictures (convert/art.py), from Tekken 3 (tekken3/pictures3.py): his select screen portrait (the only artwork
 # of him on the disc) upscaled, the fights' name graphic, and renders of his model (importer3.renders) for the costume

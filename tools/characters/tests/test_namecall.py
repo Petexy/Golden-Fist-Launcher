@@ -1,10 +1,11 @@
-"""convert/namecall.py: a name call cut from a recording (the last word of a line), its loudness and its rate, on
-made-up signals (no game files needed).
+"""convert/namecall.py: a name call cut from a recording (the last word of a line), its loudness and its rate, and
+one joined from two calls, on made-up signals (no game files needed).
 
     python3 -m unittest discover tools/characters/tests
 """
 import os
 import sys
+import types
 import unittest
 
 import numpy as np
@@ -85,6 +86,40 @@ class Loudness(unittest.TestCase):
         self.assertGreater(np.abs(a).max() / 32768, 10 ** ((namecall.LIMIT - 0.3) / 20))
         # at the select bank's rate already: not resampled
         self.assertEqual(len(namecall.called(word[:4410], namecall.RATE, 0.0)), 4410)
+
+
+class Joined(unittest.TestCase):
+    RATE = 44100
+
+    def test_crossing(self):
+        t = np.arange(10) / 10.0
+        v = np.array([1.0, 1, 1, 1, 0, 0, 0, 0, 0, 0])
+        self.assertAlmostEqual(namecall.crossing(t, v, 0.5, 0.0, smooth=1), 0.35)
+        self.assertIsNone(namecall.crossing(t, v, 0.5, 0.5, smooth=1))             # (none after 0.5 s)
+        self.assertAlmostEqual(namecall.crossing(t, 1 - v, 0.5, 0.0, down=False, smooth=1), 0.35)
+
+    def test_a_join_of_one_sound_with_itself(self):
+        # the windows sum to 1, the levels match and the best shift is none: x itself
+        x = 0.3 * np.sin(2 * np.pi * 150 * np.arange(self.RATE) / self.RATE)
+        y = namecall.join(x, x, self.RATE, 0.4, 0.4, 0.8, 0.045, 0.004)
+        self.assertEqual(len(y), int(round(0.8 * self.RATE)) + 1)
+        np.testing.assert_allclose(y, x[:len(y)], atol=1e-9)
+
+    def test_level_matched_at_the_join(self):
+        x = 0.4 * np.sin(2 * np.pi * 200 * np.arange(self.RATE) / self.RATE)
+        y = namecall.join(x, x * 0.25, self.RATE, 0.3, 0.3, 0.6, 0.03, 0.004)
+        np.testing.assert_allclose(y, x[:len(y)], atol=1e-3)     # (the level windows end on whole samples)
+
+    def test_no_call_without_takes(self):
+        def calls(code):
+            raise KeyError(code)
+        self.assertIsNone(namecall.joined(calls, {'start': ('gan', 0.04), 'end': ('lee', 0.03), 'crossfade': 0.045}))
+        self.assertIsNone(namecall.made_call(types.SimpleNamespace(CODE='tst'), b''))
+
+    def test_silence_has_no_cuts(self):
+        def calls(code):
+            return self.RATE, np.zeros(self.RATE, np.int16)
+        self.assertIsNone(namecall.joined(calls, {'start': ('gan', 0.04), 'end': ('lee', 0.03), 'crossfade': 0.045}))
 
 
 if __name__ == '__main__':

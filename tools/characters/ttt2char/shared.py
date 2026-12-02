@@ -9,7 +9,9 @@ copy and the last would win, so these are made here for all installed packs toge
 and name call, which come from its own game (Tekken 7 or Tekken 8): from the copy its import saved in its pack
 (`source/`: source_files), else from that game again (source.py). A pack made before packs had that copy, whose
 game is gone, keeps what the shared/ there has of it (its pictures, its name call: art.keep, voice.kept_name_call),
-so that one game uninstalled never stops the other game's fighters being added, updated or removed. Only current
+so that one game uninstalled never stops the other game's fighters being added, updated or removed. A fighter whose
+game has no call of him that TTT2's announcer could stand next to (Gon) has one joined from TTT2's own calls
+(convert/namecall.made_call), made again here for a pack made before it kept one. Only current
 packs (pack.PACK_FORMAT) are in it: the port loads no other, and these are the only copies of the title's entries
 it reads (never a pack's own `keys/`).
 """
@@ -26,7 +28,7 @@ from PIL import Image
 
 from . import InputError, pack, signals
 from .characters import GAMES, game_of
-from .convert import art, colours, subtitles, voice, wardrobe
+from .convert import art, colours, namecall, subtitles, voice, wardrobe
 from .ttt2.archive import key_of
 from .ttt2.nus3bank import wave as wave_file
 
@@ -138,7 +140,12 @@ def name_calls(source_of, archives, fighters, log=None, earlier=None, kept=()):
             before = earlier(name)
             made = voice.kept_name_call(before, bank, d.DONOR, d.CODE) if before else None
         else:
-            made = voice.name_call(source_of(d).clips(d), bank, d.DONOR, d.CODE)
+            clips = source_of(d).clips(d)
+            if ('name', None) not in clips.kinds:
+                # a call joined from TTT2's (namecall.made_call: Gon's), also for a pack made before it kept one
+                made = namecall.made_call(d, archives)
+                clips = types.SimpleNamespace(kinds={('name', None): [made]}) if made else clips
+            made = voice.name_call(clips, bank, d.DONOR, d.CODE)
         if made is not None:
             bank, changed = made, True
         elif log:
