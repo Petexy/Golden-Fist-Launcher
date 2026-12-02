@@ -29,6 +29,7 @@
 #include "cafe/vfs.h"
 #include "gx2/hooks.h"
 #include "title/archive.h"
+#include "title/command_list.h"
 #include "title/select_grid.h"
 
 #include <zlib.h>
@@ -446,6 +447,7 @@ struct Pack {
     float body_height = 0;             // character.ini body's second number: its body this many times as tall (0: body)
     bool small = false;                // character.ini small = 1: Tekken 3's small fighter (title/giant_body.h)
     std::vector<float> hurt;           // character.ini hurt: its 14 hurt cylinders' own scales (title/giant_body.h)
+    size_t polish_commands = 0;        // character.ini command_languages: its command list's own Polish (title/command_list.h)
 };
 
 fs::path packs_directory() {
@@ -522,6 +524,8 @@ std::optional<Pack> read_pack(const fs::path& directory) {
             const bool fits = std::isfinite(scale) && scale >= 0.25f && scale <= 4;
             if (fits) pack.body = scale;
             if (fits && std::isfinite(height) && height >= 0.25f && height <= 4) pack.body_height = height;
+        } else if (key == "command_languages") { // its command list's commands' languages, e.g. ja en fr it de es ru ko pl
+            pack.polish_commands = command_list::own_polish_slot(value);
         } else if (key == "small") { // 1: Tekken 3's small fighter (Gon)
             pack.small = std::strtol(value.c_str(), nullptr, 10) == 1;
         } else if (key == "hurt") { // 14 scales, one per hurt cylinder (Gon: Tekken 3's)
@@ -853,6 +857,27 @@ std::vector<std::string> serve_raw(const std::map<std::string, std::map<uint32_t
     return failed;
 }
 
+// With Polish, its command list (the pack's or the donor's) in Polish
+// (command_list.h): made now, a list is small.
+void polish_command_list(vfs::ArchiveEntry& entry, uint32_t key, const Flags& flags, const Pack& pack) {
+    auto stored = entry.make ? entry.make() : std::optional<std::vector<uint8_t>>(entry.stored);
+    const auto contents = stored ? archive::unpack(std::move(*stored), key) : std::nullopt;
+    const auto polish = contents ? command_list::in_polish(*contents, pack.polish_commands) : std::nullopt;
+    if (!polish) {
+        std::fprintf(stderr, "ttt2: warning: %s: its command list could not be read; it stays English\n",
+                     pack.directory.string().c_str());
+        return;
+    }
+    uint8_t raw[8];
+    std::copy(flags.begin(), flags.end(), raw);
+    entry = vfs::ArchiveEntry{};
+    entry.stored = archive::store(polish->file, key, raw);
+    std::fprintf(stderr, "ttt2: %s's command list in Polish: %zu texts its own, %zu phrases ours in %zu commands and "
+                         "%zu title lines (%zu left English: none of ours; %zu: a reference to the English that does "
+                         "not fit)\n", pack.code.c_str(), polish->own, polish->counts.phrases, polish->commands,
+                 polish->titles, polish->counts.left, polish->counts.broken);
+}
+
 // The pack's files as archive entries, the donor's where the pack has none.
 // Each is stored with the NRCZ flags of the donor's matching entry. Its
 // pictures (`art/`), effects (`alo/`: the title loads a fighter's effect files
@@ -909,6 +934,9 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
             std::fprintf(stderr, "ttt2: warning: neither %s nor its donor has %s\n", pack.directory.string().c_str(),
                          f.name.c_str());
             return false;
+        }
+        if (f.name == pack.code + kMovelistName && language::place() == language::kPolish && entries.count(key)) {
+            polish_command_list(entries[key], key, flags, pack);
         }
     }
     // Its own sound banks: raw entries of a sound archive.

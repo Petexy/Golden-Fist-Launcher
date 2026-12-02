@@ -89,6 +89,10 @@ class Format(unittest.TestCase):
     def test_the_languages_of_its_subtitles(self):
         """character.ini subtitle_languages: those its subtitles were read in; none written by an earlier version."""
         self.assertNotIn('subtitle_languages', pack.character_ini(KAZUMI, 3))
+        self.assertNotIn('command_languages', pack.character_ini(KAZUMI, 3))
+        self.assertIn('command_languages = ja en fr it de es ru ko pl\n',
+                      pack.character_ini(KAZUMI, 3, command_languages=('ja', 'en', 'fr', 'it', 'de', 'es', 'ru', 'ko',
+                                                                       'pl')))
         self.assertIn('subtitle_languages = en ru\n', pack.character_ini(KAZUMI, 3, subtitle_languages=('en', 'ru')))
         with tempfile.TemporaryDirectory() as d:
             pack.write(d, KAZUMI, {'.nud': b'nud'}, 3)

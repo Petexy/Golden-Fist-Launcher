@@ -1,17 +1,23 @@
 // The title's file formats and the pictures made from them, on synthetic
 // data (no game files needed): archive scrambling, packing and rebuilding,
 // texture decoding, the font's glyph table and icon sets, the text banks'
-// button names, our Russian and Polish texts and Polish subtitles, the
+// button names, our Russian and Polish texts (the Tekken Supporters
+// container, the texts without a key, the item databases' names, the command
+// lists' phrases) and Polish subtitles, the
 // copyright line without "Wii U Edition", a still without the logo's
 // subtitle getting none, and the Offline menu's SOLO GHOST BATTLE row.
 
 #include "title/archive.h"
+#include "title/command_list.h"
 #include "title/draw.h"
 #include "title/font.h"
 #include "title/image.h"
+#include "title/item_names.h"
 #include "title/language.h"
+#include "title/lettering.h"
 #include "title/menudata.h"
 #include "title/pictures.h"
+#include "title/polish_pictures.h"
 #include "title/subtitles.h"
 #include "title/text.h"
 #include "title/title_screen.h"
@@ -27,6 +33,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 using namespace cafe::title;
@@ -900,6 +907,397 @@ void test_polish_texts() {
     check(well_formed, "polish: our Polish texts by key, each once, none with an icon's code point");
 }
 
+std::vector<uint8_t> table_of(const std::vector<std::vector<uint8_t>>& parts, const std::vector<size_t>& use);
+std::vector<std::vector<uint8_t>> parts_of(const std::vector<uint8_t>& t);
+
+// Polish for records without a key (made-up texts): a part whose English and second English banks hold the same
+// keyless texts, as the title's part 0 does; they take ours by their English text only.
+void test_polish_keyless() {
+    std::vector<std::vector<uint8_t>> banks;
+    for (uint8_t l = 1; l <= text::kBankRussian; ++l) {
+        std::vector<Numbered> records;
+        if (l == text::kBankEnglish || l == text::kBankEnglishAgain || l == text::kBankJapanese) {
+            records = {{1, "", "RAIN", "RAIN"}, {2, "", "Mud Ahead", "Mud Ahead"}, {3, "", "NOTHING OF OURS", "NOTHING"},
+                       {4, "", "Hold \xEF\xBF\xB4\xE8\x80\x81 tight", "Hold"}};
+        } else if (l == text::kBankRussian) {
+            records = {{0xFFFF, "", " ", "@_@"}};
+        }
+        banks.push_back(make_indexed(l, records));
+    }
+    // a keyed part after it: its English has the texts we translate (and a keyed record in its second English bank)
+    auto keyed = part(Russian::kAll);
+    keyed[text::kBankEnglish - 1] = make_indexed(text::kBankEnglish, {{1, "practice_1", "RAIN", "RAIN"},
+                                                                        {2, "practice_2", "Mud Ahead", "Mud"},
+                                                                        {3, "practice_3", "Hold \xEF\xBF\xB4\xE8\x80\x81 tight", "Hold"}});
+    keyed[text::kBankEnglishAgain - 1] = make_indexed(text::kBankEnglishAgain, {{1, "practice_1", "RAIN", "RAIN"}});
+    banks.insert(banks.end(), keyed.begin(), keyed.end());
+    const std::vector<std::vector<uint8_t>> before = banks;
+    const text::Translation ours[] = {{"practice_1", "DESZCZ"},
+                                      {"practice_2", "Błoto przed nami"},
+                                      {"practice_3", "Trzymaj mocno"}}; // (its code left out: stays English)
+    const text::Filled filled = text::put_polish(pointers_to(banks), ours);
+    const auto english = indexed(banks[1]), again = indexed(banks[2]), keyed_again = indexed(banks[12]);
+    check(filled.keyless == 4 && english.size() == 4 && english[0].text == "DESZCZ" &&
+              english[1].text == "Błoto przed nami" && english[2].text == "NOTHING OF OURS" &&
+              english[3].text == "Hold \xEF\xBF\xB4\xE8\x80\x81 tight" && english[0].key.empty() &&
+              english[1].number == 2 && english[1].header_hash == text::text_hash("Błoto przed nami") &&
+              again.size() == 4 && again[0].text == "DESZCZ" && again[1].text == "Błoto przed nami",
+          "polish: texts without a key, in both English banks, ours by their English text; English otherwise");
+    check(banks[0] == before[0] && banks[12] == before[12] && keyed_again.size() == 1 && banks[3] == before[3] &&
+              filled.kept_english == (std::vector<std::string>{"practice_3"}),
+          "polish: the other languages' banks and the second English bank's keyed records stay");
+}
+
+// A language container of 16 banks (banks 0-9 a part's, 10-15 a bank each that holds " ").
+std::vector<uint8_t> container_of(const std::vector<std::vector<uint8_t>>& part_banks) {
+    std::vector<std::vector<uint8_t>> banks = part_banks;
+    for (uint8_t l = 11; l <= 16; ++l) banks.push_back(make_indexed(l, {{0xFFFF, "", " ", "@"}}));
+    std::vector<size_t> use(16);
+    for (size_t k = 0; k < 16; ++k) use[k] = k;
+    return table_of(banks, use);
+}
+
+// The Tekken Supporters container (made-up texts): ours by key in its English bank, put at its end; the rest stays.
+void test_polish_container() {
+    const auto make_part = [] {
+        std::vector<std::vector<uint8_t>> banks;
+        for (uint8_t l = 1; l <= text::kBankRussian; ++l) {
+            const std::string own = "LINE " + std::to_string(l);
+            banks.push_back(make_indexed(l, l == text::kBankRussian
+                                                ? std::vector<Numbered>{}
+                                                : std::vector<Numbered>{{1, "talk_1", own + "\nmore", "LINE"},
+                                                                        {2, "talk_2", "Bye " + own, "Bye"}}));
+        }
+        return banks;
+    };
+    const std::vector<uint8_t> container = container_of(make_part());
+    const text::Translation ours[] = {{"talk_2", "Pa\npa"}, {"common_1", "Inny"}};
+    text::Filled filled;
+    const auto polish = text::container_in_polish(container, ours, &filled);
+    check(polish && filled.banks == (std::vector<size_t>{1}), "polish: a container's English bank changed");
+    if (!polish) return;
+    const auto before = parts_of(container), after = parts_of(*polish);
+    bool others = after.size() == 16;
+    for (size_t k = 0; k < 16 && others; ++k) {
+        others = (k == 1 || after[k] == before[k]) && get32(*polish, 4 + 8 * k) % 16 == 0 &&
+                 (k == 1 || get32(*polish, 4 + 8 * k) == get32(container, 4 + 8 * k));
+    }
+    const auto english = indexed(after[1]);
+    check(others && polish->size() % 16 == 0 && get32(*polish, 4 + 8 * 1) >= container.size() &&
+              std::equal(container.begin() + 132, container.end(), polish->begin() + 132) && english.size() == 2 &&
+              english[0].text == "LINE 2\nmore" && english[1].text == "Pa\npa" && english[1].key == "talk_2" &&
+              (word_of(after[1], 1) >> 4 & 0xF) == 2,
+          "polish: a container's English bank at its end, ours by key; the other banks and old bytes stay");
+    check(!text::container_in_polish(container, {}) && !text::container_in_polish({0, 0, 0, 16}, ours) &&
+              !text::container_in_polish(table_of(make_part(), {0, 1, 2}), ours),
+          "polish: a container without ours, or not a 16-bank container: nothing");
+}
+
+// A binary XML file (item_names.h's format) of {tag, depth, attributes} in pre-order; strings in first-use order.
+std::vector<uint8_t> bxml_of(const std::vector<std::tuple<std::string, uint32_t, std::vector<std::pair<std::string, std::string>>>>& nodes) {
+    std::string table;
+    std::map<std::string, uint32_t> at;
+    const auto intern = [&](const std::string& s) {
+        if (!at.count(s)) {
+            at[s] = static_cast<uint32_t>(table.size());
+            table += s;
+            table += '\0';
+        }
+        return at[s];
+    };
+    const size_t n = nodes.size();
+    std::vector<uint8_t> out(0x20 + 28 * n, 0);
+    std::vector<uint32_t> attrs;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& [tag, depth, as] = nodes[i];
+        // next sibling: the next node at this depth before one shallower; first child: the next node if deeper
+        uint32_t next = 0xFFFFFFFF, child = i + 1 < n && std::get<1>(nodes[i + 1]) > depth ? i + 1 : 0xFFFFFFFF;
+        for (size_t j = i + 1; j < n && std::get<1>(nodes[j]) >= depth; ++j) {
+            if (std::get<1>(nodes[j]) == depth) {
+                next = static_cast<uint32_t>(j);
+                break;
+            }
+        }
+        const size_t e = 0x20 + 28 * i;
+        put32(out, e, intern(tag));
+        put32(out, e + 4, depth);
+        put32(out, e + 8, next);
+        put32(out, e + 12, child);
+        put32(out, e + 20, static_cast<uint32_t>(as.size()));
+        put32(out, e + 24, as.empty() ? 0xFFFFFFFF : static_cast<uint32_t>(attrs.size() / 2));
+        for (const auto& [name, value] : as) {
+            attrs.push_back(intern(name));
+            attrs.push_back(intern(value));
+        }
+    }
+    for (const uint32_t a : attrs) {
+        out.resize(out.size() + 4);
+        put32(out, out.size() - 4, a);
+    }
+    const size_t strings = out.size();
+    out.insert(out.end(), table.begin(), table.end());
+    std::memcpy(out.data(), "BXML", 4);
+    put32(out, 4, static_cast<uint32_t>(out.size()));
+    put32(out, 8, static_cast<uint32_t>(strings));
+    put32(out, 16, static_cast<uint32_t>(n));
+    return out;
+}
+
+// Whether a table text's braces are only well-formed references to the English (filled from a long English text
+// they all fit in, none is left).
+bool references_only(std::string_view ours) {
+    const auto filled = text::with_english(ours, std::string(4096, 'x'));
+    return filled && filled->find_first_of("{}") == std::string::npos;
+}
+
+// References of ours to the English text (made-up texts): "{A+N}" = the English text's bytes from A, N of them;
+// nothing when one is not well formed, past the English or not on its characters' boundaries.
+void test_with_english() {
+    const std::string english = "During Glimmer Stance";
+    check(text::with_english("{7+7} teraz", english) == "Glimmer teraz" &&
+              text::with_english("Podczas {7+14} szybko", english) == "Podczas Glimmer Stance szybko" &&
+              text::with_english("Podczas {7+14}", english) == "Podczas Glimmer Stance" &&
+              text::with_english("{0+21}", english) == english,
+          "with_english: a reference at the start, in the middle, at the end, the whole English text");
+    check(text::with_english("{15+6} i {7+7}, potem {7+7}", english) == "Stance i Glimmer, potem Glimmer" &&
+              text::with_english("{0+6}{6+1}{7+7}", english) == "During Glimmer",
+          "with_english: two references (and one twice), side by side");
+    check(text::with_english("Bez nazwy", english) == "Bez nazwy" && text::with_english("", english) == "",
+          "with_english: a text without references stays as it is");
+    // "Ćma Żółw": Ć (2 bytes), m, a, space, Ż ó ł (2 bytes each), w
+    const std::string wide = "\xC4\x86ma \xC5\xBB\xC3\xB3\xC5\x82w";
+    check(text::with_english("Styl {5+7}", wide) == "Styl \xC5\xBB\xC3\xB3\xC5\x82w" &&
+              text::with_english("{0+4}!", wide) == "\xC4\x86ma!",
+          "with_english: a multi-byte English text, by bytes");
+    check(!text::with_english("{1+3}", wide) && !text::with_english("{0+1}", wide) && !text::with_english("{5+5}", wide),
+          "with_english: nothing for a reference that begins or ends inside a character");
+    bool malformed = true;
+    for (const char* bad : {"{7+}", "{+7}", "{a+1}", "{7-7}", "{07+7}", "{7+07}", "{7+0}", "{ 7+7}", "{7+7 }", "{7+7",
+                            "x {7+7", "x } y", "{7+7}}", "{{7+7}", "}{7+7}", "{}", "{-1+2}"}) {
+        malformed = malformed && !text::with_english(bad, english);
+    }
+    check(malformed, "with_english: nothing for a brace not of a well-formed reference");
+    check(!text::with_english("{0+22}", english) && !text::with_english("{21+1}", english) &&
+              !text::with_english("{22+0}", english) && !text::with_english("{7+99999999999999999999999}", english) &&
+              !text::with_english("{99999999999999999999999+1}", english) && !text::with_english("{0+1}", ""),
+          "with_english: nothing for a reference past the English text");
+
+    // in a command list's phrases and an item's name: English kept (and counted) where a reference does not fit
+    const command_list::Phrase ours[] = {{command_list::phrase_hash(english), "Podczas {7+14}"},
+                                         {command_list::phrase_hash("During Zap"), "Podczas {7+40}"}};
+    const std::string g1 = "\xEE\x80\x83"; // U+E003, a command glyph
+    command_list::Counts counts;
+    check(command_list::phrases_in_polish(g1 + " " + english + " " + g1 + "During Zap", ours, counts) ==
+                  g1 + " Podczas Glimmer Stance " + g1 + "During Zap" &&
+              counts.phrases == 1 && counts.broken == 1 && counts.left == 0,
+          "with_english: a command's phrase with its name from the English; one whose reference does not fit stays");
+    const auto database = [&](const std::string& hat, const std::string& scarf) {
+        return bxml_of({{"Item", 0, {{"label", "aaa_hat"}}},
+                        {"English", 1, {{"name", hat}}},
+                        {"Item", 0, {{"label", "aaa_scarf"}}},
+                        {"English", 1, {{"name", scarf}}}});
+    };
+    const item_names::Name names[] = {{item_names::english_hash("Zorbo Hat"), "Kapelusz {0+5}"},
+                                      {item_names::english_hash("Zip Scarf"), "Szalik {4+9}"}};
+    const auto items = item_names::in_polish(database("Zorbo Hat", "Zip Scarf"), names);
+    check(items && items->names == 1 && items->broken == 1 && items->kept == 0 &&
+              items->file == database("Kapelusz Zorbo", "Zip Scarf"),
+          "with_english: an item's name from the English; one whose reference does not fit stays English");
+}
+
+// The customization items' names (made-up texts): <English> and <English_tech> names by their English text's hash,
+// where the markup is kept; the file rebuilt in first-use order, byte for byte when nothing changes.
+void test_item_names() {
+    const std::string glyph = "\xEE\x80\x86"; // U+E006, a command glyph
+    const auto database = [&](const std::string& hat, const std::string& move, const std::string& scarf) {
+        return bxml_of({{"Item", 0, {{"label", "aaa_hat"}}},
+                        {"Japanease", 1, {{"name", "Kasa"}}},
+                        {"English", 1, {{"name", hat}}},
+                        {"French", 1, {{"name", "Chapeau"}}},
+                        {"English_tech", 1, {{"name", move}}},
+                        {"Item", 0, {{"label", "aaa_scarf"}}},
+                        {"English", 1, {{"name", scarf}}},
+                        {"French", 1, {{"name", "Hat"}}},
+                        {"English_tech", 1, {{"name", ""}}}});
+    };
+    const std::string move = "Press " + glyph + " now", our_move = "Naciśnij " + glyph, scarf = "Szalik " + glyph;
+    const std::vector<uint8_t> file = database("Hat", move, "Scarf");
+    const item_names::Name ours[] = {{item_names::english_hash("Hat"), "Kapelusz"},
+                                     {item_names::english_hash(move), our_move},
+                                     {item_names::english_hash("Scarf"), scarf}}; // (a glyph of its own)
+    const auto none = item_names::in_polish(file, {});
+    check(none && none->file == file && none->names == 0, "items: nothing of ours, the file byte for byte");
+    const auto polish = item_names::in_polish(file, ours);
+    check(polish && polish->names == 1 && polish->moves == 1 && polish->kept == 1 &&
+              polish->file == database("Kapelusz", our_move, "Scarf"),
+          "items: the English name and move text ours, the French 'Hat' and a text whose markup differs stay");
+    check(item_names::english_hash("") == 0xCBF29CE484222325ull && item_names::english_hash("a") == 0xAF63DC4C8601EC8Cull,
+          "items: the English text's hash is 64-bit FNV-1a");
+    std::vector<uint8_t> short_file = file;
+    put32(short_file, 4, static_cast<uint32_t>(file.size() + 1));
+    std::vector<uint8_t> bad_attribute = file;
+    put32(bad_attribute, 0x20 + 24, 99); // the first node's attributes past the table
+    check(!item_names::in_polish(short_file, ours) && !item_names::in_polish(bad_attribute, ours) &&
+              !item_names::in_polish({'B', 'X', 'M', 'L'}, ours),
+          "items: a file that is not a database this reads: nothing");
+    // the table: each hash once, texts without the icons' code points, typographic quotes or braces
+    std::set<uint64_t> hashes;
+    bool well_formed = true;
+    for (const item_names::Name& n : item_names::polish_names()) {
+        well_formed = well_formed && hashes.insert(n.english).second && !n.text.empty();
+        for (const char32_t c : code_points(n.text)) {
+            well_formed = well_formed && c != text::kRightButton && c != text::kBottomButton && c != text::kTopButton &&
+                          c != text::kLeftButton && c != text::kStartButton && c != text::kSelectButton &&
+                          c != text::kPad && !(c >= 0x3400 && c < 0xE000) && c != U'„' && c != U'”' &&
+                          c != U'…';
+        }
+        well_formed = well_formed && references_only(n.text);
+    }
+    check(well_formed, "items: our names by hash, each once, none with an icon's code point, braces only in "
+                       "references to the English");
+}
+
+// A command list (command_list.h's format) of entries {12 strings, kind}, one demo of two inputs.
+std::vector<uint8_t> mvlt_of(const std::vector<std::pair<std::vector<std::string>, uint16_t>>& entries) {
+    std::string strings;
+    std::vector<std::vector<uint32_t>> offsets;
+    for (const auto& [texts, kind] : entries) {
+        offsets.emplace_back();
+        for (const std::string& t : texts) {
+            offsets.back().push_back(static_cast<uint32_t>(strings.size()));
+            strings += t;
+            strings += '\0';
+        }
+    }
+    while (strings.size() % 4) strings += '\0';
+    const uint32_t eo = 0x20 + static_cast<uint32_t>(strings.size()), dof = eo + 92 * static_cast<uint32_t>(entries.size());
+    std::vector<uint8_t> out(dof + 20 + 8, 0);
+    std::memcpy(out.data(), "MVLT", 4);
+    out[5] = 2;
+    put32(out, 8, static_cast<uint32_t>(entries.size()));
+    put32(out, 12, 1);
+    put32(out, 16, 0x20);
+    put32(out, 20, eo);
+    put32(out, 24, dof);
+    put32(out, 28, dof + 20);
+    std::memcpy(out.data() + 0x20, strings.data(), strings.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        for (size_t k = 0; k < 12; ++k) put32(out, eo + 92 * i + 4 * k, offsets[i][k]);
+        out[eo + 92 * i + 64] = 0xFF; // (no demo)
+        out[eo + 92 * i + 65] = 0xFF;
+        out[eo + 92 * i + 69] = static_cast<uint8_t>(entries[i].second);
+    }
+    for (size_t k = 0; k < 28; ++k) out[dof + k] = static_cast<uint8_t>(0xA0 + k); // the demo and its inputs
+    return out;
+}
+
+// Entry i's 12 strings in a command list.
+std::vector<std::string> mvlt_strings(const std::vector<uint8_t>& f, size_t i) {
+    const uint32_t eo = be32(f.data() + 20);
+    std::vector<std::string> out;
+    for (size_t k = 0; k < 12; ++k) out.emplace_back(reinterpret_cast<const char*>(f.data() + 0x20 + be32(f.data() + eo + 92 * i + 4 * k)));
+    return out;
+}
+
+// The command lists' phrases (made-up texts): the English command's runs between glyphs, line breaks and input
+// symbols get ours by their hash, spaces and glyphs kept; a list's own Polish (a slot the title never shows) first.
+void test_command_list() {
+    const std::string g1 = "\xEE\x80\x83", g2 = "\xEE\x80\x95", star = "\xE2\x98\x86"; // U+E003, U+E015, ☆
+    const std::string square = "\xE2\x96\xA0";                                           // ■
+    const auto entry = [](const std::string& name, const std::string& en, const std::string& fr,
+                          const std::string& zh) -> std::vector<std::string> {
+        return {"Nazwa", name, "Yomi", en, en, fr, en, en, en, en, en, zh};
+    };
+    const std::string hop = g1 + " When wobbling " + g2 + "or" + star + g2, plain = g1 + g2;
+    const std::vector<uint8_t> file = mvlt_of({
+        {entry("Zap Move", hop, "Fr un", "Zh"), 0},
+        {entry("Bop Move", plain, plain, plain), 0},
+        {entry("Wobble Move", "Over the moon" + g2 + "\nbeside a cloud", "Fr deux", "Nad chmurami" + g2), 0},
+        {{"    " + square + " Zappy Things " + square, "    " + square + " Zappy Things " + square, "", "", "", "Fr trois", "", "", "", "",
+          "", "    " + square + " Rzeczy zapowe " + square},
+         8},
+    });
+    const command_list::Phrase ours[] = {{command_list::phrase_hash("When wobbling"), "Gdy sie chwieje"},
+                                         {command_list::phrase_hash("or"), "lub"},
+                                         {command_list::phrase_hash("beside a cloud"), "obok chmury"},
+                                         {command_list::phrase_hash("Zappy Things"), "Zapowe rzeczy"}};
+    command_list::Counts counts;
+    check(command_list::phrases_in_polish(hop, ours, counts) == g1 + " Gdy sie chwieje " + g2 + "lub" + star + g2 &&
+              counts.phrases == 2 && counts.left == 0,
+          "commands: the phrases between glyphs and symbols ours, their spaces and the glyphs kept");
+    counts = {};
+    check(command_list::phrases_in_polish("  Not ours  " + g1, ours, counts) == "  Not ours  " + g1 &&
+              counts.left == 1 && command_list::phrases_in_polish("12 " + g1, ours, counts) == "12 " + g1 &&
+              counts.left == 1,
+          "commands: a phrase without ours stays, counted when it has letters");
+    check(command_list::phrase_hash("") == 0xCBF29CE484222325ull && command_list::phrase_hash("a") == 0xAF63DC4C8601EC8Cull,
+          "commands: the phrase's hash is 64-bit FNV-1a");
+
+    const auto none = command_list::in_polish(file, 0, {});
+    check(none && none->file == file && none->commands == 0, "commands: nothing of ours, the file byte for byte");
+    const auto polish = command_list::in_polish(file, 0, ours);
+    check(polish && polish->commands == 2 && polish->titles == 1 && polish->own == 0 && polish->counts.phrases == 4 &&
+              polish->counts.left == 1,
+          "commands: two English commands and a title line ours, the list's own Polish not asked for");
+    if (polish) {
+        const std::vector<uint8_t>& f = polish->file;
+        const uint32_t grown = be32(f.data() + 20) - be32(file.data() + 20);
+        check(grown > 0 && grown % 4 == 0 && be32(f.data() + 24) == be32(file.data() + 24) + grown &&
+                  be32(f.data() + 28) == be32(file.data() + 28) + grown && f.size() == file.size() + grown &&
+                  std::equal(file.begin() + be32(file.data() + 24), file.end(), f.begin() + be32(f.data() + 24)),
+              "commands: the new strings after the old, the demos and inputs moved up as they were");
+        std::vector<std::string> kick = entry("Zap Move", hop, "Fr un", "Zh");
+        kick[4] = g1 + " Gdy sie chwieje " + g2 + "lub" + star + g2;
+        std::vector<std::string> sweep = entry("Wobble Move", "Over the moon" + g2 + "\nbeside a cloud", "Fr deux", "Nad chmurami" + g2);
+        sweep[4] = "Over the moon" + g2 + "\nobok chmury";
+        std::vector<std::string> title = mvlt_strings(file, 3);
+        title[4] = "    " + square + " Zapowe rzeczy " + square;
+        check(mvlt_strings(f, 0) == kick && mvlt_strings(f, 1) == entry("Bop Move", plain, plain, plain) &&
+                  mvlt_strings(f, 2) == sweep && mvlt_strings(f, 3) == title,
+              "commands: only the English command changes (a title line's: its English name in ours); a line break "
+              "splits too");
+        counts = {};
+        check(command_list::phrases_in_polish(square + " Zappy Things " + square, ours, counts) == square + " Zappy Things " + square &&
+                  counts.phrases == 0,
+              "commands: a frame's square splits a title line's text only");
+    }
+    const auto own = command_list::in_polish(file, 11, ours);
+    check(own && own->own == 3 && own->commands == 0 && mvlt_strings(own->file, 0)[4] == "Zh" &&
+              mvlt_strings(own->file, 1)[4] == plain && mvlt_strings(own->file, 2)[4] == "Nad chmurami" + g2 &&
+              mvlt_strings(own->file, 3)[4] == "    " + square + " Rzeczy zapowe " + square &&
+              mvlt_strings(own->file, 3)[1] == "    " + square + " Zappy Things " + square,
+          "commands: the list's own Polish first, a title line's too");
+    check(command_list::in_polish(file, 4, ours)->own == 0 && command_list::in_polish(file, 5, ours)->own == 0 &&
+              command_list::in_polish(file, 5, ours)->titles == 1,
+          "commands: no own Polish from a slot the title shows");
+    check(command_list::own_polish_slot("ja en fr it de es ru ko pl") == 11 &&
+              command_list::own_polish_slot("ja en fr it de es ru pl zh") == 10 &&
+              command_list::own_polish_slot("pl en") == 0 && command_list::own_polish_slot("") == 0,
+          "commands: character.ini command_languages names the own Polish's slot, 10 or 11 only");
+    std::vector<uint8_t> past = file;
+    put32(past, be32(file.data() + 20) + 4 * 4, 0x10000); // the first entry's English command past the strings
+    std::vector<uint8_t> long_count = file;
+    put32(long_count, 8, 99);
+    check(!command_list::in_polish(past, 0, ours) && !command_list::in_polish(long_count, 0, ours) &&
+              !command_list::in_polish({'M', 'V', 'L', 'T'}, 0, ours) && !command_list::in_polish(bytes("BXML"), 0, ours),
+          "commands: a file that is not a command list this reads: nothing");
+    // the table: each hash once, texts without glyphs, line breaks, input symbols or spaces at their ends
+    std::set<uint64_t> hashes;
+    bool well_formed = true;
+    for (const command_list::Phrase& p : command_list::polish_phrases()) {
+        well_formed = well_formed && hashes.insert(p.english).second && !p.text.empty() && p.text.front() != ' ' &&
+                      p.text.back() != ' ';
+        for (const char32_t c : code_points(p.text)) {
+            well_formed = well_formed && !(c >= 0xE000 && c <= 0xF8FF) && c != U'\n' && c != 0x3010 && c != 0x3011 &&
+                          c != 0x2606 && c != 0x2191 && c != 0x2193;
+        }
+        well_formed = well_formed && references_only(p.text);
+    }
+    check(well_formed && !command_list::polish_phrases().empty(),
+          "commands: our phrases by hash, each once, none with a glyph or input symbol, braces only in references "
+          "to the English");
+}
+
 // A timed subtitle line (show and hide frames as code points below U+0800, then the words).
 std::string timed(const std::string& words, char32_t show, char32_t hide) {
     const auto utf8 = [](char32_t c) {
@@ -1354,6 +1752,315 @@ void test_menudata() {
           "menudata: the menu after the statics");
 }
 
+
+// ------------------------------------------------------------------ lettering
+
+// A made-up chrome picture: bright faces (boxes, each `x0`..`x1` wide from
+// `top` to `bottom`; dots), a black edge 2 pixels wide fading out by 6.
+struct Face {
+    int x0, x1, y0, y1;
+};
+Rgba chrome_picture(uint32_t w, uint32_t h, const std::vector<Face>& faces) {
+    std::vector<uint8_t> face(size_t{w} * h);
+    for (const Face& f : faces) {
+        for (int y = f.y0; y <= f.y1; ++y) {
+            for (int x = f.x0; x <= f.x1; ++x) face[size_t(y) * w + x] = 1;
+        }
+    }
+    const std::vector<float> d = distance(face, w, h);
+    Rgba out = blank(w, h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t* p = out.at(x, y);
+            const float dist = d[size_t{y} * w + x];
+            if (dist == 0) {
+                const auto grey = static_cast<uint8_t>(250 - 4 * y); // brighter at the top
+                p[0] = p[1] = p[2] = grey;
+                p[3] = 255;
+            } else {
+                p[3] = static_cast<uint8_t>(std::clamp(255.0f * (1 - (dist - 2) / 4), 0.0f, 255.0f));
+            }
+        }
+    }
+    return out;
+}
+
+// The faces' box in a picture (chrome: bright and opaque; else opaque).
+struct Box {
+    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+};
+Box faces_box(const Rgba& im, bool chrome) {
+    const std::vector<uint8_t> f = chrome ? lettering::chrome_faces(im) : std::vector<uint8_t>{};
+    Box b;
+    for (uint32_t y = 0; y < im.height; ++y) {
+        for (uint32_t x = 0; x < im.width; ++x) {
+            const bool on = chrome ? f[size_t{y} * im.width + x] != 0 : im.at(x, y)[3] >= 250;
+            if (!on) continue;
+            b.x0 = std::min(b.x0, static_cast<int>(x));
+            b.x1 = std::max(b.x1, static_cast<int>(x));
+            b.y0 = std::min(b.y0, static_cast<int>(y));
+            b.y1 = std::max(b.y1, static_cast<int>(y));
+        }
+    }
+    return b;
+}
+
+// A made-up picture in an upright sans: its faces (boxes) white at the top
+// to orange at the bottom inside a dark edge `edge` pixels wide and an orange
+// glow 4 pixels wide; or (dark) black on an opaque wooden plate.
+Rgba sans_picture(uint32_t w, uint32_t h, const std::vector<Face>& faces, int edge, bool dark = false) {
+    std::vector<uint8_t> face(size_t{w} * h);
+    for (const Face& f : faces) {
+        for (int y = f.y0; y <= f.y1; ++y) {
+            for (int x = f.x0; x <= f.x1; ++x) face[size_t(y) * w + x] = 1;
+        }
+    }
+    const std::vector<float> d = distance(face, w, h);
+    Rgba out = blank(w, h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t* p = out.at(x, y);
+            const float dist = d[size_t{y} * w + x];
+            if (dark) {
+                const uint8_t v = dist == 0 ? 10 : 150;
+                p[0] = v;
+                p[1] = static_cast<uint8_t>(v * 2 / 3);
+                p[2] = static_cast<uint8_t>(v / 3);
+                p[3] = 255;
+            } else if (dist == 0) {
+                p[0] = 255;
+                p[1] = static_cast<uint8_t>(std::max(0, 255 - 6 * static_cast<int>(y))); // white to orange
+                p[2] = static_cast<uint8_t>(std::max(0, 220 - 12 * static_cast<int>(y)));
+                p[3] = 255;
+            } else if (dist <= static_cast<float>(edge)) {
+                p[0] = 110;
+                p[1] = 30;
+                p[3] = 255;
+            } else {
+                p[0] = 255;
+                p[1] = 80;
+                const float glow = 1 - (dist - static_cast<float>(edge)) / 4;
+                p[3] = static_cast<uint8_t>(std::clamp(200.0f * glow, 0.0f, 255.0f));
+            }
+        }
+    }
+    return out;
+}
+
+// The rows and columns of a picture's bright faces (as the sans pictures').
+Box sans_box(const Rgba& im) {
+    Box b;
+    for (uint32_t y = 0; y < im.height; ++y) {
+        for (uint32_t x = 0; x < im.width; ++x) {
+            const uint8_t* p = im.at(x, y);
+            if (std::max({p[0], p[1], p[2]}) * p[3] / 255 < 190) continue;
+            b.x0 = std::min(b.x0, static_cast<int>(x));
+            b.x1 = std::max(b.x1, static_cast<int>(x));
+            b.y0 = std::min(b.y0, static_cast<int>(y));
+            b.y1 = std::max(b.y1, static_cast<int>(y));
+        }
+    }
+    return b;
+}
+
+void test_lettering() {
+    // A layout: one atlas 256 x 128, a shape whose graphic spans (32, 16) to (96, 48) of it.
+    std::vector<uint8_t> lmb = bytes("LMB"s + '\0');
+    lmb.resize(0x40);
+    const auto tag = [&](uint32_t type, const std::vector<uint32_t>& words) {
+        put_be32(lmb, type);
+        put_be32(lmb, static_cast<uint32_t>(words.size()));
+        for (const uint32_t word : words) put_be32(lmb, word);
+    };
+    const auto f = [](float v) {
+        uint32_t u;
+        std::memcpy(&u, &v, 4);
+        return u;
+    };
+    tag(0xF007, {1, 5, 0, f(256), f(128)});
+    tag(0xF022, {42, 0, 0, 0, 1});
+    tag(0xF024, {5, 0x00410004, 6, f(0), f(0), f(0.125f), f(0.125f), f(64), f(0), f(0.375f), f(0.125f), f(0), f(32),
+                 f(0.125f), f(0.375f), f(64), f(32), f(0.375f), f(0.375f), 0x00000001, 0x00020001, 0x00020003});
+    tag(0xFF00, {});
+    const auto shapes = lettering::shape_pictures(lmb);
+    const bool found = shapes && shapes->count(42);
+    check(found && shapes->at(42).atlas == 5 && shapes->at(42).rect.x == 32 && shapes->at(42).rect.y == 16 &&
+              shapes->at(42).rect.width == 64 && shapes->at(42).rect.height == 32 && shapes->at(42).atlas_width == 256,
+          "lettering: a layout's shape takes its picture from its atlas, the part its texture coordinates span");
+    check(!lettering::shape_pictures(bytes("not a layout")), "lettering: not a layout, no shapes");
+
+    // Letters that touch (a bridge one pixel high between the first two) are told apart by their cores.
+    const Rgba touching = chrome_picture(80, 36, {{8, 17, 8, 27}, {18, 18, 18, 18}, {19, 26, 8, 27}, {34, 45, 8, 27}});
+    const auto label = lettering::letters_of(touching, 3);
+    check(label && (*label)[size_t{18} * 80 + 10] == 1 && (*label)[size_t{18} * 80 + 22] == 2 &&
+              (*label)[size_t{18} * 80 + 40] == 3 && (*label)[0] == 0,
+          "lettering: touching letters parted, numbered left to right");
+    check(!lettering::letters_of(touching, 4), "lettering: no parting into more letters than there are");
+
+    // Made-up letters: N a wide box, V a narrow one, Z a box, U a box with two dots over it.
+    lettering::Letters letters;
+    const Rgba english = chrome_picture(160, 36, {{40, 51, 8, 27}, {55, 62, 8, 27}});
+    check(letters.add(english, U"NV"), "lettering: the letters of a picture showing a word are learnt");
+    check(!letters.add(english, U"NVN"), "lettering: a picture not showing the word teaches nothing");
+    const Rgba other = chrome_picture(160, 36, {{40, 49, 8, 27}, {60, 69, 8, 27}, {60, 62, 2, 4}, {66, 68, 2, 4}});
+    check(letters.add(other, U"ZÜ"), "lettering: letters with dots learnt");
+    const auto v = letters.find(U'V', 20), w = letters.find(U'W', 20), z = letters.find(U'Z', 20),
+               z_dot = letters.find(U'Ż', 20), big = letters.find(U'N', 30);
+    check(v && w && w->width > v->width * 1.3 && w->cap() == v->cap(), "lettering: W made of two V");
+    check(z && z_dot && z_dot->height > z->height + 2 && z_dot->cap() == z->cap(),
+          "lettering: Z with a dot over it made of Z and a U's dot");
+    check(big && std::abs(big->cap() - 30) <= 1, "lettering: a letter made the size asked for");
+    check(!letters.find(U'Q', 20), "lettering: a letter no picture has is not made up");
+
+    // A word in the letters, in place of the picture's: as high, on its baseline, centred, the edge drawn again.
+    lettering::Fit fit;
+    const auto word = lettering::chrome_word(english, U"VN NV", letters, lettering::Align::kCentre, &fit);
+    const Box was = faces_box(english, true);
+    const Box now = word ? faces_box(*word, true) : Box{};
+    check(word && word->width == english.width && word->height == english.height, "lettering: the word as big as the picture");
+    check(word && std::abs(now.y0 - was.y0) <= 1 && std::abs(now.y1 - was.y1) <= 1 &&
+              std::abs((now.x0 + now.x1) - (was.x0 + was.x1)) <= 3 && fit.condense == 1,
+          "lettering: the word as high as the letters, on their baseline, where they were");
+    const auto left = static_cast<uint32_t>(now.x0);
+    check(word && word->at(left - 1, 18)[3] > 200 && word->at(left - 1, 18)[0] < 30 && word->at(left - 7, 18)[3] < 30,
+          "lettering: the black edge drawn again as the picture's");
+    const auto longer = lettering::chrome_word(english, U"NVNVNVNV NVNVNVNV", letters, lettering::Align::kLeft, &fit);
+    const Box tight = longer ? faces_box(*longer, true) : Box{};
+    check(longer && fit.condense < 1 && tight.x0 >= 7 && tight.x1 < 160 - 7,
+          "lettering: a long word condensed to fit with its edge");
+    check(!lettering::chrome_word(english, U"NQV", letters, lettering::Align::kCentre),
+          "lettering: a word with a letter missing is not drawn");
+
+    // Coloured: a made-up red-to-yellow word in an orange glow keeps its colours by row.
+    Rgba fire = blank(160, 48);
+    for (uint32_t y = 0; y < 48; ++y) {
+        for (uint32_t x = 0; x < 160; ++x) {
+            const bool in = y >= 12 && y <= 35 && ((x >= 50 && x <= 70) || (x >= 80 && x <= 100));
+            const double glow = std::max(0.0, 1 - (std::max({0, 12 - static_cast<int>(y), static_cast<int>(y) - 35}) +
+                                                   std::max({0, 50 - static_cast<int>(x), static_cast<int>(x) - 100})) / 6.0);
+            uint8_t* p = fire.at(x, y);
+            if (in) {
+                p[0] = 255;
+                p[1] = static_cast<uint8_t>(255 - (y - 12) * 10); // yellow at the top, red at the bottom
+                p[2] = 0;
+                p[3] = 255;
+            } else {
+                p[0] = 255;
+                p[1] = 128;
+                p[3] = static_cast<uint8_t>(glow * 120);
+            }
+        }
+    }
+    const auto coloured = lettering::coloured_word(fire, U"NVZ", letters);
+    const Box cb = coloured ? faces_box(*coloured, false) : Box{};
+    check(coloured && cb.x1 > 0 && coloured->at(static_cast<uint32_t>((cb.x0 + cb.x1) / 2), 13)[1] > 200 &&
+              coloured->at(static_cast<uint32_t>(cb.x0 + 2), 34)[1] < 80 && std::abs(cb.y0 - 12) <= 1 &&
+              std::abs(cb.y1 - 35) <= 1,
+          "lettering: coloured letters take the picture's colours by row");
+
+    // Upright sans: made-up letters, boxes (H a capital 24 high, n and o small letters 18 high).
+    const Rgba sans = sans_picture(120, 48, {{20, 31, 10, 33}, {36, 47, 16, 33}, {62, 73, 16, 33}}, 2);
+    const auto sans_set = lettering::sans_set(sans, U"Hn o", lettering::Ink::kBright);
+    const bool one_line = sans_set && sans_set->lines.size() == 1;
+    check(one_line && std::abs(sans_set->lines[0].baseline - 34) <= 0.5 &&
+              std::abs(sans_set->lines[0].small() - 18) <= 0.5 && std::abs(sans_set->lines[0].capital() - 24) <= 0.5,
+          "lettering: a sans picture's baseline, small letters' and capitals' heights");
+    check(one_line && std::abs(sans_set->gap - 4) <= 0.5 && std::abs(sans_set->space - 14) <= 0.5 &&
+              sans_set->edge == 2,
+          "lettering: a sans picture's room between letters and words, its dark edge's width");
+    const auto thin = lettering::sans_set(sans_picture(120, 48, {{20, 31, 10, 33}, {36, 47, 16, 33}}, 1), U"Hn",
+                                          lettering::Ink::kBright);
+    check(thin && thin->edge == 1, "lettering: a thinner dark edge measured as it is");
+    check(!lettering::sans_set(sans, U"Hno o", lettering::Ink::kBright),
+          "lettering: a sans picture not showing the text is not read");
+    // Two n of thin strokes that touch (a neck one pixel across): eroding parts their strokes, not them; they are
+    // parted where they are thinnest between thicker columns.
+    std::vector<Face> strokes = {{10, 21, 10, 33}, {70, 79, 16, 33}};
+    for (const int x : {26, 37}) {
+        strokes.push_back({x, x + 2, 16, 33});     // left stem
+        strokes.push_back({x + 3, x + 6, 16, 17}); // bar
+        strokes.push_back({x + 7, x + 9, 16, 33}); // right stem
+    }
+    strokes.push_back({36, 36, 24, 25}); // the neck
+    const Rgba touching_sans = sans_picture(100, 48, strokes, 2);
+    check(lettering::sans_set(touching_sans, U"Hnno", lettering::Ink::kBright).has_value(),
+          "lettering: sans letters that touch are parted at their neck");
+    check(!lettering::sans_set(touching_sans, U"Hnnoo", lettering::Ink::kBright),
+          "lettering: one sans letter is not parted in two");
+
+    lettering::SansLetters sans_letters;
+    check(sans_letters.add(sans, U"Hn o", lettering::Ink::kBright), "lettering: sans letters learnt");
+    // capitals to make small letters from: Z 14 wide, S 12, V 16
+    check(sans_letters.add(sans_picture(120, 48, {{10, 23, 10, 33}, {28, 39, 10, 33}, {44, 59, 10, 33}}, 2), U"ZSV",
+                           lettering::Ink::kBright),
+          "lettering: sans capitals learnt");
+    // a plate's s, 2 wide
+    check(sans_letters.add(sans_picture(80, 48, {{10, 21, 16, 33}, {26, 27, 16, 33}}, 0, true), U"os",
+                           lettering::Ink::kDark),
+          "lettering: letters on a plate learnt");
+    const auto sn = sans_letters.draw(U'n', *sans_set, 0, 4), su = sans_letters.draw(U'u', *sans_set, 0, 4),
+               sz = sans_letters.draw(U'z', *sans_set, 0, 4), ss = sans_letters.draw(U's', *sans_set, 0, 4),
+               sv = sans_letters.draw(U'v', *sans_set, 0, 4), sw = sans_letters.draw(U'w', *sans_set, 0, 4);
+    check(sn && su && su->width == sn->width && su->height == sn->height, "lettering: u made of n turned round");
+    check(sz && sn && std::abs(static_cast<int>(sz->height) - static_cast<int>(sn->height)) <= 4,
+          "lettering: z made of Z as high as small letters");
+    check(ss && ss->width > 24, "lettering: s made of S before a plate's rougher s");
+    check(sv && sw && sw->width > sv->width + 2, "lettering: w made of two v");
+    check(!sans_letters.draw(U'q', *sans_set, 0, 4), "lettering: a sans letter nothing has is not made up");
+
+    lettering::Fit sans_fit;
+    const auto sans_word =
+        lettering::sans_lines(sans, U"Hn o", {U"Hon zu"}, sans_letters, lettering::Align::kCentre, &sans_fit);
+    const Box sb = sans_word ? sans_box(*sans_word) : Box{};
+    check(sans_word && sans_word->width == 120 && sans_word->height == 48 && std::abs(sb.y1 - 33) <= 1 &&
+              std::abs(sb.y0 - 10) <= 1 && std::abs(sb.x0 + sb.x1 - (20 + 73)) <= 4,
+          "lettering: sans words on the picture's baseline, as high as its letters, centred");
+    check(sans_word && sb.x0 > 2 && sans_word->at(static_cast<uint32_t>(sb.x0 + 2), 11)[1] > 170 &&
+              sans_word->at(static_cast<uint32_t>(sb.x0 + 2), 32)[1] < 90,
+          "lettering: sans words in the picture's colours by row");
+    check(sans_word && sans_word->at(static_cast<uint32_t>(sb.x0 - 1), 25)[3] >= 250 &&
+              sans_word->at(static_cast<uint32_t>(sb.x0 - 1), 25)[0] < 150 && sans_word->at(0, 0)[3] == 0,
+          "lettering: sans words in the picture's dark edge, no glow far from them");
+    check(!lettering::sans_lines(sans, U"Hn o", {U"Hq"}, sans_letters, lettering::Align::kCentre),
+          "lettering: sans words with a letter nothing has are not drawn");
+    const Rgba two = sans_picture(120, 80, {{20, 31, 10, 33}, {36, 47, 16, 33}, {40, 51, 46, 69}, {56, 67, 46, 69}}, 2);
+    const auto two_drawn =
+        lettering::sans_lines(two, U"Hn on", {U"Ho", U"nu"}, sans_letters, lettering::Align::kCentre);
+    Box top, bottom;
+    if (two_drawn) {
+        Rgba upper = *two_drawn, lower = *two_drawn;
+        std::fill(upper.pixels.begin() + 40 * 120 * 4, upper.pixels.end(), uint8_t{0});
+        std::fill(lower.pixels.begin(), lower.pixels.begin() + 40 * 120 * 4, uint8_t{0});
+        top = sans_box(upper);
+        bottom = sans_box(lower);
+    }
+    check(two_drawn && std::abs(top.y1 - 33) <= 1 && std::abs(bottom.y1 - 69) <= 1 && std::abs(bottom.y0 - 46) <= 1,
+          "lettering: two lines of sans words, each on its line's baseline");
+
+    // Texts.
+    check(lettering::two_lines(U"Abcde f ghijk") == std::vector<std::u32string>{U"Abcde", U"f ghijk"} &&
+              lettering::two_lines(U"Abcdefgh ij klm") == std::vector<std::u32string>{U"Abcdefgh", U"ij klm"} &&
+              lettering::two_lines(U"Abc") == std::vector<std::u32string>{U"Abc"},
+          "lettering: two even lines, none ending in a word of one letter");
+    check(lettering::capitalised(U"ŻÓŁW AB") == U"Żółw ab" &&
+              lettering::upper(U"ąężśüx") == U"ĄĘŻŚÜX" &&
+              lettering::utf32("\xC5\xBB" "a") == U"Ża",
+          "lettering: capitals of Polish letters");
+
+    // The pictures stay as they are without the title's files.
+    const auto none = polish_pictures::draw({}, {}, {});
+    check(none.textures.empty() && none.drawn == 0 && none.pictures > 0,
+          "polish pictures: none drawn without the files");
+    // The textures replaced: each once, with a size, a format and an MD5.
+    std::set<polish_pictures::Target> listed;
+    bool whole = true;
+    for (const polish_pictures::Replaced& r : polish_pictures::replaced()) {
+        whole = whole && listed.insert(r.target).second && r.width && r.height && r.format &&
+                r.md5 != std::array<uint8_t, 16>{};
+    }
+    check(whole && !listed.empty(), "polish pictures: textures replaced listed once each, whole");
+}
+
 } // namespace
 
 int main() {
@@ -1369,11 +2076,17 @@ int main() {
     test_missing_texts();
     test_markup();
     test_polish_texts();
+    test_polish_keyless();
+    test_polish_container();
+    test_with_english();
+    test_item_names();
+    test_command_list();
     test_subtitles();
     test_language();
     test_copyright_line();
     test_logo();
     test_menudata();
+    test_lettering();
     if (g_failures == 0) std::printf("title_test: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }
