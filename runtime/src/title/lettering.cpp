@@ -927,7 +927,7 @@ std::optional<Rgba> chrome_word(const Rgba& english, std::u32string_view word, c
 }
 
 std::optional<Rgba> coloured_word(const Rgba& english, std::u32string_view word, const Letters& letters, Fit* fit,
-                                  double min_condense) {
+                                  double min_condense, double gap) {
     const uint32_t W = english.width, H = english.height;
     const std::vector<uint8_t> face = opaque(english);
     int tx0 = static_cast<int>(W), tx1 = -1;
@@ -940,12 +940,12 @@ std::optional<Rgba> coloured_word(const Rgba& english, std::u32string_view word,
     const Colours colours = colours_of(english, face);
     const int ttop = colours.top, tbot = colours.bottom, reach = reach_of(colours.outside);
     // the chrome letters' shapes at their own size (capitals 22 high), then enlarged
-    constexpr double kCap = 22, kGap = 3.5, kSpace = 18;
+    constexpr double kCap = 22, kSpace = 18;
     const double room = static_cast<double>(W) - 2 * reach;
     double condense = 1, s = 1;
     std::optional<Glyph> set;
     for (int round = 0; round < 4; ++round) {
-        set = composed(letters, word, kCap, kGap / condense, kSpace, 1);
+        set = composed(letters, word, kCap, gap / condense, kSpace, 1);
         if (!set) return std::nullopt;
         s = (tbot - ttop) / static_cast<double>(std::max(1, set->cap()));
         double c = std::min(1.0, room / (set->width * s));
@@ -985,203 +985,6 @@ std::optional<Rgba> coloured_word(const Rgba& english, std::u32string_view word,
         std::fill_n(row_of.begin() + static_cast<ptrdiff_t>(size_t{y} * W), W, row);
     }
     if (fit) *fit = {s * set->cap() / std::max(1, tbot - ttop), condense};
-    return painted(colours, coverage, row_of);
-}
-
-namespace {
-
-// A line of the font at its size: coverage (its glyphs' white), the row of
-// its capitals' top and of its baseline.
-struct Line {
-    Plane coverage;
-    int cap_top = 0, baseline = 0;
-};
-
-std::optional<Line> font_line(std::u32string_view text, const LineFont& font, int pad_left) {
-    const auto h_glyph = font.metrics.glyphs.find(u'H');
-    if (h_glyph == font.metrics.glyphs.end()) return std::nullopt;
-    struct Item {
-        double x, y;
-        font::Glyph box;
-    };
-    std::vector<Item> items;
-    double pen = 0;
-    for (const char32_t c : text) {
-        if (is_space(c)) {
-            pen += font.metrics.size * 0.28;
-            continue;
-        }
-        const auto g = c > 0xFFFF ? font.metrics.glyphs.end() : font.metrics.glyphs.find(static_cast<uint16_t>(c));
-        if (g == font.metrics.glyphs.end()) return std::nullopt;
-        items.push_back({pen + g->second.placement.left, -g->second.placement.top, g->second.box});
-        pen += g->second.placement.advance - font.closer;
-    }
-    if (items.empty()) return std::nullopt;
-    const double cap_top = -h_glyph->second.placement.top;
-    double top = cap_top, bottom = -1e9, x0 = 0, x1 = pen;
-    for (const Item& it : items) {
-        top = std::min(top, it.y);
-        bottom = std::max(bottom, it.y + it.box.height);
-        x0 = std::min(x0, it.x);
-        x1 = std::max(x1, it.x + it.box.width);
-    }
-    top -= 2;
-    bottom += 2;
-    x0 -= 2 + pad_left;
-    Line line;
-    line.coverage = Plane(static_cast<uint32_t>(std::ceil(x1 - x0 + 4)), static_cast<uint32_t>(std::ceil(bottom - top)));
-    for (const Item& it : items) {
-        const long gx = std::lround(it.x - x0), gy = std::lround(it.y - top);
-        for (uint32_t y = 0; y < it.box.height; ++y) {
-            for (uint32_t x = 0; x < it.box.width; ++x) {
-                const long cx = gx + x, cy = gy + y;
-                if (cx < 0 || cy < 0 || cx >= line.coverage.w || cy >= line.coverage.h) continue;
-                if (it.box.x + x >= font.texture.width || it.box.y + y >= font.texture.height) continue;
-                const uint8_t* p = font.texture.at(it.box.x + x, it.box.y + y);
-                const float white = (p[0] + p[1] + p[2]) / (3 * 255.0f) * p[3] / 255.0f;
-                float& v = *line.coverage.at(static_cast<uint32_t>(cx), static_cast<uint32_t>(cy));
-                v = std::max(v, white);
-            }
-        }
-    }
-    line.cap_top = static_cast<int>(std::lround(cap_top - top));
-    line.baseline = static_cast<int>(std::lround(-top));
-    return line;
-}
-
-} // namespace
-
-std::optional<Rgba> coloured_lines(const Rgba& english, const std::vector<std::u32string>& lines, const LineFont& font,
-                                   Align align, Fit* fit, double min_condense) {
-    const uint32_t W = english.width, H = english.height;
-    const std::vector<uint8_t> face = opaque(english);
-    const auto bands = line_rows(face, W, H);
-    if (bands.empty() || lines.empty() || lines.size() > bands.size()) return std::nullopt;
-    int left = static_cast<int>(W), right = -1;
-    for (size_t i = 0; i < face.size(); ++i) {
-        if (!face[i]) continue;
-        left = std::min(left, static_cast<int>(i % W));
-        right = std::max(right, static_cast<int>(i % W));
-    }
-    const Colours colours = colours_of(english, face);
-    const int reach = reach_of(colours.outside);
-    // Each line at four times the font's size: upright, heavier, its ink's columns.
-    constexpr int k = 4;
-    struct Drawn {
-        Plane big;
-        int x0 = 0, x1 = 0; // its ink's columns, big
-        Line line;
-        double s = 1;
-        int t0 = 0, t1 = 0;
-    };
-    std::vector<Drawn> drawn;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const int pad = static_cast<int>(std::ceil(font.slant * 64)) + 2;
-        auto line = font_line(lines[i], font, pad);
-        if (!line) return std::nullopt;
-        Drawn d;
-        d.t0 = bands[std::min(i, bands.size() - 1)].first;
-        d.t1 = bands[std::min(i, bands.size() - 1)].second;
-        d.s = (d.t1 - d.t0) / static_cast<double>(std::max(1, line->baseline - line->cap_top));
-        const Plane hi = resampled(line->coverage, line->coverage.w * k, line->coverage.h * k, Filter::kCubic);
-        std::vector<uint8_t> ink(hi.v.size());
-        for (uint32_t y = 0; y < hi.h; ++y) {
-            const auto shift = static_cast<long>(std::lround(font.slant * (line->baseline * k - static_cast<double>(y))));
-            for (uint32_t x = 0; x < hi.w; ++x) {
-                const long from = static_cast<long>(x) + shift;
-                ink[size_t{y} * hi.w + x] = from >= 0 && from < hi.w && *hi.at(static_cast<uint32_t>(from), y) > 0.5f;
-            }
-        }
-        // wider: each row's ink stretched both ways
-        const auto across = static_cast<long>(std::lround(font.wider * k));
-        if (across > 0) {
-            std::vector<uint8_t> wide(ink.size());
-            for (uint32_t y = 0; y < hi.h; ++y) {
-                const uint8_t* row = &ink[size_t{y} * hi.w];
-                uint8_t* out = &wide[size_t{y} * hi.w];
-                long last = -1000000; // the last ink column so far
-                for (long x = 0; x < static_cast<long>(hi.w); ++x) {
-                    if (row[x]) last = x;
-                    if (x - last <= across) out[x] = 1;
-                }
-                last = 1000000;
-                for (long x = static_cast<long>(hi.w) - 1; x >= 0; --x) {
-                    if (row[x]) last = x;
-                    if (last - x <= across) out[x] = 1;
-                }
-            }
-            ink = std::move(wide);
-        }
-        const std::vector<float> dist = distance(ink, hi.w, hi.h);
-        d.big = Plane(hi.w, hi.h);
-        d.x0 = static_cast<int>(hi.w);
-        d.x1 = -1;
-        for (size_t p = 0; p < dist.size(); ++p) {
-            if (dist[p] > font.heavier * k) continue;
-            d.big.v[p] = 1;
-            d.x0 = std::min(d.x0, static_cast<int>(p % hi.w));
-            d.x1 = std::max(d.x1, static_cast<int>(p % hi.w));
-        }
-        if (d.x1 < 0) return std::nullopt;
-        d.line = std::move(*line);
-        drawn.push_back(std::move(d));
-    }
-    // one width for all lines: the widest fits
-    double widest = 0;
-    for (const Drawn& d : drawn) widest = std::max(widest, (d.x1 - d.x0 + 1) / static_cast<double>(k) * d.s);
-    const double room = static_cast<double>(W) - 2 * reach;
-    double condense = std::min(1.0, room / widest), shrink = 1;
-    if (condense < min_condense) {
-        shrink = condense / min_condense;
-        condense = min_condense;
-    }
-    Plane coverage(W, H);
-    std::vector<int> row_of(size_t{W} * H);
-    for (size_t li = 0; li < drawn.size(); ++li) {
-        const Drawn& d = drawn[li];
-        const double s = d.s * shrink;
-        // the ink's columns and one of the font's pixels on each side
-        const int c0 = std::max(0, d.x0 - k), c1 = std::min(static_cast<int>(d.big.w) - 1, d.x1 + k);
-        Plane cut(static_cast<uint32_t>(c1 - c0 + 1), d.big.h);
-        for (uint32_t y = 0; y < d.big.h; ++y) {
-            std::copy_n(d.big.at(static_cast<uint32_t>(c0), y), cut.w, cut.at(0, y));
-        }
-        const auto w = static_cast<uint32_t>(std::max<long>(1, std::lround(cut.w / static_cast<double>(k) * s * condense)));
-        const auto h = static_cast<uint32_t>(std::max<long>(1, std::lround(cut.h / static_cast<double>(k) * s)));
-        const Plane small = resampled(cut, w, h, Filter::kArea);
-        const double margin = (d.x0 - c0) / static_cast<double>(k) * s * condense;
-        const double ink = (d.x1 - d.x0 + 1) / static_cast<double>(k) * s * condense;
-        long ox = 0;
-        switch (align) {
-        case Align::kCentre: ox = std::lround((left + right + 1) / 2.0 - ink / 2 - margin); break;
-        case Align::kLeft: ox = std::lround(left - margin); break;
-        case Align::kRight: ox = std::lround(right + 1 - ink - margin); break;
-        }
-        ox = std::max<long>(reach - 2 - static_cast<long>(std::lround(margin)),
-                            std::min<long>(static_cast<long>(W) - reach + 2 - static_cast<long>(w), ox));
-        const long oy = std::lround(d.t1 - d.line.baseline * s);
-        for (uint32_t y = 0; y < h; ++y) {
-            const long ty = oy + static_cast<long>(y);
-            if (ty < 0 || ty >= H) continue;
-            for (uint32_t x = 0; x < w; ++x) {
-                const long tx = ox + static_cast<long>(x);
-                if (tx < 0 || tx >= W) continue;
-                float& v = *coverage.at(static_cast<uint32_t>(tx), static_cast<uint32_t>(ty));
-                v = std::max(v, std::clamp(*small.at(x, y), 0.0f, 1.0f));
-            }
-        }
-        // its colours: the original line's rows over ours, on the rows nearer it than another line
-        const double our_top = oy + d.line.cap_top * s, our_bottom = oy + d.line.baseline * s;
-        const int lo = li == 0 ? 0 : static_cast<int>(std::ceil((bands[li - 1].second + bands[li].first) / 2.0));
-        const int hi = li + 1 == drawn.size() ? static_cast<int>(H)
-                                               : static_cast<int>(std::ceil((bands[li].second + bands[li + 1].first) / 2.0));
-        for (int y = lo; y < hi; ++y) {
-            const auto row = static_cast<int>(
-                std::lround(d.t0 + (y - our_top) * (d.t1 - d.t0) / std::max(1e-6, our_bottom - our_top)));
-            std::fill_n(row_of.begin() + static_cast<ptrdiff_t>(size_t(y) * W), W, std::clamp(row, d.t0, d.t1));
-        }
-    }
-    if (fit) *fit = {shrink, condense};
     return painted(colours, coverage, row_of);
 }
 
@@ -1272,6 +1075,985 @@ std::u32string capitalised(std::u32string_view text) {
 size_t letter_count(std::u32string_view text) {
     return static_cast<size_t>(
         std::count_if(text.begin(), text.end(), [](char32_t c) { return !is_space(c) && !is_markup(c); }));
+}
+
+// ------------------------------------------------------------------ upright sans
+
+namespace {
+
+// Letters are cut, measured and made at four times their pictures' size.
+constexpr int kFine = 4;
+
+bool is_small(char32_t c) { return to_upper(c) != c; }
+// Small letters no taller than an x, capitals with nothing over them.
+bool is_x_high(char32_t c) { return std::u32string_view(U"acemnorsuvwxz").find(c) != std::u32string_view::npos; }
+bool is_plain_capital(char32_t c) { return c >= U'A' && c <= U'Z'; }
+bool descends(char32_t c) { return std::u32string_view(U"gjpqy,;").find(c) != std::u32string_view::npos; }
+
+// How much of each pixel is a letter's face.
+std::vector<float> face_cover(const Rgba& p, Ink ink) {
+    std::vector<float> out(size_t{p.width} * p.height);
+    for (size_t i = 0; i < out.size(); ++i) {
+        const uint8_t* q = &p.pixels[i * 4];
+        const float m = static_cast<float>(std::max({q[0], q[1], q[2]})) * (q[3] / 255.0f);
+        out[i] = ink == Ink::kBright ? std::clamp((m - 150) / 80, 0.0f, 1.0f)
+                                     : (q[3] > 200 ? std::clamp((90 - m) / 60, 0.0f, 1.0f) : 0.0f);
+    }
+    return out;
+}
+
+Inked blank_inked(uint32_t w, uint32_t h, int baseline) {
+    Inked out;
+    out.width = w;
+    out.height = h;
+    out.face.assign(size_t{w} * h, 0);
+    out.baseline = baseline;
+    return out;
+}
+
+// Its faces' columns (first, last) in rows [from, to); -1 when none.
+std::pair<int, int> ink_columns(const Inked& g, int from = 0, int to = -1) {
+    if (to < 0) to = static_cast<int>(g.height);
+    int c0 = -1, c1 = -1;
+    for (int y = std::max(0, from); y < std::min(to, static_cast<int>(g.height)); ++y) {
+        for (uint32_t x = 0; x < g.width; ++x) {
+            if (!g.face[size_t(y) * g.width + x]) continue;
+            if (c0 < 0 || static_cast<int>(x) < c0) c0 = static_cast<int>(x);
+            c1 = std::max(c1, static_cast<int>(x));
+        }
+    }
+    return {c0, c1};
+}
+
+// Rows of faces: first and the one under the last; -1 when none.
+std::pair<int, int> ink_rows(const Inked& g) {
+    int r0 = -1, r1 = -1;
+    for (uint32_t y = 0; y < g.height; ++y) {
+        for (uint32_t x = 0; x < g.width; ++x) {
+            if (!g.face[size_t{y} * g.width + x]) continue;
+            if (r0 < 0) r0 = static_cast<int>(y);
+            r1 = static_cast<int>(y) + 1;
+            break;
+        }
+    }
+    return {r0, r1};
+}
+
+// Cut to its faces' columns.
+Inked trimmed(const Inked& g) {
+    const auto [c0, c1] = ink_columns(g);
+    if (c0 < 0) return g;
+    Inked out = blank_inked(static_cast<uint32_t>(c1 - c0 + 1), g.height, g.baseline);
+    for (uint32_t y = 0; y < g.height; ++y) {
+        std::copy_n(&g.face[size_t{y} * g.width + static_cast<size_t>(c0)], out.width,
+                    &out.face[size_t{y} * out.width]);
+    }
+    return out;
+}
+
+// Grown (positive) or thinned (negative) by `by` pixels all round, with
+// room around it for growing.
+Inked weighted(const Inked& g, double by) {
+    const int pad = by > 0 ? static_cast<int>(std::ceil(by)) + 1 : 0;
+    Inked out = blank_inked(g.width + 2 * pad, g.height + 2 * pad, g.baseline + pad);
+    for (uint32_t y = 0; y < g.height; ++y) {
+        std::copy_n(&g.face[size_t{y} * g.width], g.width, &out.face[(size_t{y} + pad) * out.width + pad]);
+    }
+    if (std::abs(by) < 0.25) return out;
+    if (by > 0) {
+        const std::vector<float> d = distance(out.face, out.width, out.height);
+        for (size_t i = 0; i < d.size(); ++i) out.face[i] = d[i] <= by;
+    } else {
+        const std::vector<float> d = distance(inverted(out.face), out.width, out.height);
+        for (size_t i = 0; i < d.size(); ++i) out.face[i] = out.face[i] && d[i] > -by;
+    }
+    return out;
+}
+
+// Resized to `w` x `h`; the baseline with it.
+Inked resized(const Inked& g, uint32_t w, uint32_t h) {
+    Inked out = blank_inked(std::max(1u, w), std::max(1u, h), 0);
+    out.face = as_mask(resampled(as_plane(g.face, g.width, g.height), out.width, out.height, Filter::kLinear), 0.5f);
+    out.baseline = static_cast<int>(std::lround(g.baseline * static_cast<double>(out.height) / g.height));
+    return out;
+}
+
+// Turned round (upside down and back to front) within a band of `band` rows
+// above its baseline: n into u, d into p.
+Inked turned(const Inked& g, int band) {
+    Inked out = blank_inked(g.width, g.height, static_cast<int>(g.height) - g.baseline + band);
+    for (size_t i = 0; i < g.face.size(); ++i) out.face[g.face.size() - 1 - i] = g.face[i];
+    return out;
+}
+
+// The stem of a letter with an ascender (h, k, b, d): its columns above the
+// small letters' height.
+std::optional<Inked> stem_of(const Inked& g, int small) {
+    const int above = g.baseline - small - std::max(1, small / 6);
+    const auto [c0, c1] = ink_columns(g, 0, above);
+    if (c0 < 0) return std::nullopt;
+    Inked out = blank_inked(static_cast<uint32_t>(c1 - c0 + 1), g.height, g.baseline);
+    for (uint32_t y = 0; y < g.height; ++y) {
+        std::copy_n(&g.face[size_t{y} * g.width + static_cast<size_t>(c0)], out.width,
+                    &out.face[size_t{y} * out.width]);
+    }
+    return out;
+}
+
+// `b` over `a` (their baselines on one row), `b`'s first column at `a`'s
+// column `dx`.
+Inked overlaid(const Inked& a, const Inked& b, int dx) {
+    const int above = std::max(a.baseline, b.baseline);
+    const int below = std::max(static_cast<int>(a.height) - a.baseline, static_cast<int>(b.height) - b.baseline);
+    const int left = std::min(0, dx);
+    const int right = std::max(static_cast<int>(a.width), dx + static_cast<int>(b.width));
+    Inked out = blank_inked(static_cast<uint32_t>(right - left), static_cast<uint32_t>(above + below), above);
+    const auto put_in = [&](const Inked& g, int x0) {
+        const int y0 = above - g.baseline;
+        for (uint32_t y = 0; y < g.height; ++y) {
+            for (uint32_t x = 0; x < g.width; ++x) {
+                if (g.face[size_t{y} * g.width + x]) {
+                    out.face[(size_t(y0) + y) * out.width + static_cast<size_t>(x0 - left) + x] = 1;
+                }
+            }
+        }
+    };
+    put_in(a, 0);
+    put_in(b, dx);
+    return out;
+}
+
+// The runs of faces in a row: [first, last] each.
+std::vector<std::pair<int, int>> runs(const Inked& g, int y) {
+    std::vector<std::pair<int, int>> out;
+    for (int x = 0; x < static_cast<int>(g.width); ++x) {
+        if (!g.face[size_t(y) * g.width + x]) continue;
+        if (!out.empty() && out.back().second == x - 1) {
+            out.back().second = x;
+        } else {
+            out.emplace_back(x, x);
+        }
+    }
+    return out;
+}
+
+// An A upside down without its bar: a V. The rows of one run between rows
+// of two (the bar) take the legs drawn on from the rows next to them.
+Inked unbarred(const Inked& g) {
+    Inked out = g;
+    const auto [r0, r1] = ink_rows(g);
+    std::vector<std::vector<std::pair<int, int>>> row(g.height);
+    for (int y = std::max(0, r0); y < r1; ++y) row[y] = runs(g, y);
+    for (int y = std::max(0, r0); y < r1; ++y) {
+        if (row[y].size() != 1) continue;
+        int up = y - 1, down = y + 1;
+        while (up >= r0 && row[up].size() == 1) --up;
+        while (down < r1 && row[down].size() == 1) ++down;
+        if (up < r0 || down >= r1 || row[up].size() != 2 || row[down].size() != 2) continue;
+        const double t = static_cast<double>(y - up) / (down - up);
+        std::fill_n(&out.face[size_t(y) * g.width], g.width, 0);
+        for (int leg = 0; leg < 2; ++leg) {
+            const auto lerp = [&](int a, int b) { return static_cast<int>(std::lround(a + t * (b - a))); };
+            const int a = lerp(row[up][leg].first, row[down][leg].first);
+            const int b = lerp(row[up][leg].second, row[down][leg].second);
+            for (int x = std::max(0, a); x <= std::min(b, static_cast<int>(g.width) - 1); ++x) {
+                out.face[size_t(y) * g.width + x] = 1;
+            }
+        }
+    }
+    return out;
+}
+
+// Two of a V side by side, as narrow as a W's halves: the second's left arm
+// rising where the first's right arm does.
+Inked doubled(const Inked& v, double stem) {
+    constexpr double kHalf = 0.81; // a W's half of a V's width
+    Inked half = trimmed(resized(v, static_cast<uint32_t>(std::lround(v.width * kHalf)), v.height));
+    half = weighted(half, (1 - kHalf) * stem / 2);
+    half.baseline = std::min(half.baseline, static_cast<int>(half.height));
+    const auto [r0, r1] = ink_rows(half);
+    if (r0 < 0) return half;
+    // the right arm's top: its first row's last run
+    int dx = static_cast<int>(half.width) / 2;
+    for (int y = r0; y < std::min(r1, r0 + 3); ++y) {
+        const auto r = runs(half, y);
+        if (r.size() >= 2) {
+            dx = r.back().first - r.front().first;
+            break;
+        }
+    }
+    return trimmed(overlaid(half, half, dx));
+}
+
+// A v with its right arm drawn on below the baseline to `depth`: a y.
+Inked tailed(const Inked& v, int small, int depth) {
+    // the right arm's edges, fitted on the rows where both arms are apart
+    std::vector<double> ys, lefts, rights;
+    for (int y = v.baseline - small * 3 / 4; y < v.baseline - small / 5; ++y) {
+        if (y < 0) continue;
+        const auto r = runs(v, y);
+        if (r.size() < 2) continue;
+        ys.push_back(y);
+        lefts.push_back(r.back().first);
+        rights.push_back(r.back().second);
+    }
+    Inked out = blank_inked(v.width, static_cast<uint32_t>(v.baseline + depth), v.baseline);
+    for (uint32_t y = 0; y < std::min<uint32_t>(v.height, static_cast<uint32_t>(v.baseline)); ++y) {
+        std::copy_n(&v.face[size_t{y} * v.width], v.width, &out.face[size_t{y} * out.width]);
+    }
+    if (ys.size() < 2) return out;
+    const auto fit = [&](const std::vector<double>& x) {
+        const double n = static_cast<double>(ys.size());
+        const double my = std::accumulate(ys.begin(), ys.end(), 0.0) / n;
+        const double mx = std::accumulate(x.begin(), x.end(), 0.0) / n;
+        double sxy = 0, syy = 0;
+        for (size_t i = 0; i < ys.size(); ++i) {
+            sxy += (ys[i] - my) * (x[i] - mx);
+            syy += (ys[i] - my) * (ys[i] - my);
+        }
+        const double slope = syy > 0 ? sxy / syy : 0;
+        return std::pair{mx - slope * my, slope};
+    };
+    const auto [la, ls] = fit(lefts);
+    const auto [ra, rs] = fit(rights);
+    // drawn on, it may reach past the left edge: all moves right
+    const double lowest = la + ls * (out.height - 1);
+    const int shift = lowest < 0 ? static_cast<int>(std::ceil(-lowest)) : 0;
+    Inked wide = blank_inked(out.width + static_cast<uint32_t>(shift), out.height, out.baseline);
+    for (uint32_t y = 0; y < out.height; ++y) {
+        std::copy_n(&out.face[size_t{y} * out.width], out.width, &wide.face[size_t{y} * wide.width + shift]);
+    }
+    for (int y = v.baseline - small / 4; y < static_cast<int>(wide.height); ++y) {
+        if (y < 0) continue;
+        const long a = std::lround(la + ls * y) + shift, b = std::lround(ra + rs * y) + shift;
+        for (long x = std::max(0L, a); x <= std::min<long>(b, wide.width - 1); ++x) {
+            wide.face[size_t(y) * wide.width + static_cast<size_t>(x)] = 1;
+        }
+    }
+    return trimmed(wide);
+}
+
+// The letters of a picture told apart by the text it shows.
+struct Cutting {
+    std::u32string letters;          // the text's letters, in reading order
+    std::vector<size_t> line;        // each letter's line
+    std::vector<bool> word_start;    // each letter: the first of a word after another
+    std::vector<Inked> face;         // each letter, kFine times the picture's size
+    std::vector<int> x, y;           // each letter's face's place in the picture, kFine times its size
+    SansSet set;
+};
+
+// The middle of values (none: 0).
+double middle(std::vector<double> v) {
+    if (v.empty()) return 0;
+    std::sort(v.begin(), v.end());
+    const size_t n = v.size();
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
+// The widths of a face's strokes: twice the distance to its outside along
+// its ridges (where it is farthest across or down), pixels.
+void stroke_widths(const Inked& g, std::vector<double>& out, double per) {
+    const uint32_t w = g.width + 2, h = g.height + 2;
+    std::vector<uint8_t> outside(size_t{w} * h, 1);
+    for (uint32_t y = 0; y < g.height; ++y) {
+        for (uint32_t x = 0; x < g.width; ++x) outside[(size_t{y} + 1) * w + x + 1] = !g.face[size_t{y} * g.width + x];
+    }
+    const std::vector<float> d = distance(outside, w, h);
+    for (uint32_t y = 1; y + 1 < h; ++y) {
+        for (uint32_t x = 1; x + 1 < w; ++x) {
+            const size_t i = size_t{y} * w + x;
+            if (outside[i]) continue;
+            const bool across = d[i] >= d[i - 1] && d[i] >= d[i + 1];
+            const bool down = d[i] >= d[i - w] && d[i] >= d[i + w];
+            if (across || down) out.push_back((2.0 * d[i] - 1) * per);
+        }
+    }
+}
+
+// The cores of `count` letters whose faces cover a picture as `cover` does,
+// each pixel's from 1 (0: none). The faces (as much face as some levels of
+// cover) eroded until they part into that many big parts (a dot, a speck
+// left out); failing that, letters that touch parted: the widest part for
+// its height cut at its column thinnest between thicker ones.
+std::optional<std::vector<uint32_t>> letter_cores(const std::vector<float>& cover, uint32_t w, uint32_t h,
+                                                  size_t count) {
+    const auto at_least = [&](float level) {
+        std::vector<uint8_t> m(cover.size());
+        for (size_t i = 0; i < m.size(); ++i) m[i] = cover[i] >= level;
+        return m;
+    };
+    // the big parts of a mask, from 1; how many
+    const auto big = [&](const std::vector<uint8_t>& m, std::vector<uint32_t>& out) {
+        std::vector<uint32_t> label;
+        const std::vector<Part> found = parts(m, w, h, label, true);
+        std::vector<double> sizes;
+        for (const Part& p : found) sizes.push_back(static_cast<double>(p.size));
+        const double least = std::max(3.0, middle(sizes) / 4);
+        std::vector<uint32_t> id(found.size() + 1, 0);
+        uint32_t n = 0;
+        for (size_t i = 0; i < found.size(); ++i) {
+            if (static_cast<double>(found[i].size) >= least) id[i + 1] = ++n;
+        }
+        out.assign(m.size(), 0);
+        for (size_t i = 0; i < m.size(); ++i) out[i] = id[label[i]];
+        return size_t{n};
+    };
+    std::vector<uint32_t> cores;
+    for (int depth = 0; depth <= 4; ++depth) {
+        for (const float level : {0.5f, 0.75f, 0.9f}) {
+            std::vector<uint8_t> m = at_least(level);
+            for (int d = 0; d < depth; ++d) m = eroded(m, w, h);
+            if (big(m, cores) == count) return cores;
+        }
+    }
+    for (const float level : {0.9f, 0.75f, 0.5f}) {
+        size_t n = big(at_least(level), cores);
+        while (n > 0 && n < count) {
+            std::vector<int> x0(n, static_cast<int>(w)), x1(n, -1), y0(n, static_cast<int>(h)), y1(n, -1);
+            for (size_t i = 0; i < cores.size(); ++i) {
+                if (!cores[i]) continue;
+                const size_t k = cores[i] - 1;
+                const auto x = static_cast<int>(i % w), y = static_cast<int>(i / w);
+                x0[k] = std::min(x0[k], x);
+                x1[k] = std::max(x1[k], x);
+                y0[k] = std::min(y0[k], y);
+                y1[k] = std::max(y1[k], y);
+            }
+            size_t widest = 0;
+            double ratio = 0;
+            std::vector<double> widths;
+            for (size_t k = 0; k < n; ++k) {
+                widths.push_back(x1[k] - x0[k] + 1);
+                const double r = static_cast<double>(x1[k] - x0[k] + 1) / (y1[k] - y0[k] + 1);
+                if (r > ratio) {
+                    ratio = r;
+                    widest = k;
+                }
+            }
+            const int cw = x1[widest] - x0[widest] + 1;
+            if (cw < 1.7 * middle(widths)) break; // as wide as one letter: not two that touch
+            std::vector<int> column(static_cast<size_t>(cw));
+            for (size_t i = 0; i < cores.size(); ++i) {
+                if (cores[i] == widest + 1) ++column[static_cast<size_t>(static_cast<int>(i % w) - x0[widest])];
+            }
+            int cut = -1, best = 0;
+            for (int x = std::max(2, cw / 5); x < std::min(cw - 2, cw - cw / 5); ++x) {
+                const auto c = [&](int at) { return column[static_cast<size_t>(at)]; };
+                const int contrast = std::min(std::max(c(x - 2), c(x - 1)), std::max(c(x + 1), c(x + 2))) - c(x);
+                if (cut < 0 || contrast > best) {
+                    cut = x;
+                    best = contrast;
+                }
+            }
+            if (cut < 0 || best <= 0) break;
+            for (size_t i = 0; i < cores.size(); ++i) {
+                if (cores[i] != widest + 1) continue;
+                const int x = static_cast<int>(i % w) - x0[widest];
+                if (x == cut) cores[i] = 0;
+                if (x > cut) cores[i] = static_cast<uint32_t>(n + 1);
+            }
+            ++n;
+        }
+        if (n == count) return cores;
+    }
+    return std::nullopt;
+}
+
+// The colour of the dark edge round a picture's bright faces, by row: the
+// middle of its opaque pixels with nothing of a face (a row without: the
+// nearest row's). None if it has no edge.
+std::vector<std::array<float, 3>> edge_colours(const Rgba& picture, const std::vector<uint8_t>& opaque_) {
+    const uint32_t w = picture.width, h = picture.height;
+    const std::vector<float> cover = face_cover(picture, Ink::kBright);
+    std::vector<std::array<float, 3>> out(h);
+    std::vector<int> rows;
+    for (uint32_t y = 0; y < h; ++y) {
+        std::array<std::vector<float>, 3> samples;
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t{y} * w + x;
+            if (cover[i] > 0 || !opaque_[i]) continue;
+            for (int c = 0; c < 3; ++c) samples[c].push_back(picture.pixels[i * 4 + c] / 255.0f);
+        }
+        if (samples[0].empty()) continue;
+        for (int c = 0; c < 3; ++c) out[y][c] = median(samples[c]);
+        rows.push_back(static_cast<int>(y));
+    }
+    if (rows.empty()) return {};
+    for (uint32_t y = 0; y < h; ++y) {
+        int best = rows[0];
+        for (const int r : rows) {
+            if (std::abs(r - static_cast<int>(y)) < std::abs(best - static_cast<int>(y))) best = r;
+        }
+        out[y] = out[static_cast<size_t>(best)];
+    }
+    return out;
+}
+
+// The picture of faces and their dark edge (coverages, 0 to 1): the faces in
+// the colours of row `row_of` at their depth, the edge in its row's colour
+// (none: the faces' outermost), the glow round them by distance.
+Rgba painted_with_edge(const Colours& faces, const std::vector<std::array<float, 3>>& edge,
+                       const std::vector<Ring>& glow, const Plane& face, const Plane& opaque_,
+                       const std::vector<int>& row_of) {
+    const uint32_t w = face.w, h = face.h;
+    const std::vector<uint8_t> inner = as_mask(face, 0.5f), outer = as_mask(opaque_, 0.5f);
+    const std::vector<float> din = distance(inverted(inner), w, h), dout = distance(outer, w, h);
+    Plane out(w, h, 4);
+    for (size_t i = 0; i < inner.size(); ++i) {
+        const int row = std::clamp(row_of[i], 0, static_cast<int>(faces.height) - 1);
+        const auto& fc = faces.inside[size_t(row) * kDepths + depth_of(din[i])];
+        const auto& ec = edge.empty() ? faces.inside[size_t(row) * kDepths] : edge[static_cast<size_t>(row)];
+        const long b = std::lround(dout[i] * 2);
+        const Ring ring = b < kRings ? glow[static_cast<size_t>(std::max(0L, b))] : Ring{}; // farther: none
+        const float of = outer[i] ? 1.0f : std::clamp(opaque_.v[i], 0.0f, 1.0f);
+        const float ff = std::min(of, inner[i] ? 1.0f : std::clamp(face.v[i], 0.0f, 1.0f));
+        float* o = &out.v[i * 4];
+        for (int c = 0; c < 3; ++c) o[c] = fc[c] * ff + ec[c] * (of - ff) + ring.colour[c] * ring.alpha * (1 - of);
+        o[3] = of + ring.alpha * (1 - of);
+    }
+    return to_rgba(out);
+}
+
+std::optional<Cutting> cutting(const Rgba& picture, std::u32string_view text, Ink ink) {
+    Cutting c;
+    for (const char32_t ch : text) {
+        if (is_markup(ch)) continue;
+        if (!is_space(ch)) c.letters += ch;
+    }
+    {
+        // which letters start a word after another
+        bool after_space = false;
+        for (const char32_t ch : text) {
+            if (is_markup(ch)) continue;
+            if (is_space(ch)) {
+                after_space = !c.word_start.empty();
+                continue;
+            }
+            c.word_start.push_back(after_space);
+            after_space = false;
+        }
+    }
+    const size_t count = c.letters.size();
+    const uint32_t w = picture.width, h = picture.height;
+    if (count == 0 || count > 0xFFFF || w < 3 || h < 3) return std::nullopt;
+    const std::vector<float> cover = face_cover(picture, ink);
+    std::vector<uint8_t> face(cover.size());
+    for (size_t i = 0; i < face.size(); ++i) face[i] = cover[i] >= 0.5f;
+    std::vector<uint32_t> face_part;
+    const std::vector<Part> face_parts = parts(face, w, h, face_part, true);
+    const auto found = letter_cores(cover, w, h, count);
+    if (!found) return std::nullopt;
+    const std::vector<uint32_t>& label = *found;
+    {
+        // lines: the bands of the cores' rows
+        std::vector<uint8_t> any_core(label.size());
+        std::vector<double> sum_x(count), sum_y(count), size(count), top(count, 1e9), bottom(count, -1);
+        for (size_t i = 0; i < label.size(); ++i) {
+            if (!label[i]) continue;
+            any_core[i] = 1;
+            const size_t k = label[i] - 1;
+            const double x = static_cast<double>(i % w), y = static_cast<double>(i / w);
+            sum_x[k] += x;
+            sum_y[k] += y;
+            size[k] += 1;
+            top[k] = std::min(top[k], y);
+            bottom[k] = std::max(bottom[k], y);
+        }
+        const auto bands = line_rows(any_core, w, h);
+        std::vector<size_t> band_of(count);
+        for (size_t k = 0; k < count; ++k) {
+            const double cy = sum_y[k] / std::max(1.0, size[k]);
+            size_t best = 0;
+            double near = 1e9;
+            for (size_t b = 0; b < bands.size(); ++b) {
+                const double d = cy < bands[b].first    ? bands[b].first - cy
+                                 : cy > bands[b].second ? cy - bands[b].second
+                                                        : 0;
+                if (d < near) {
+                    near = d;
+                    best = b;
+                }
+            }
+            band_of[k] = best;
+        }
+        std::vector<size_t> order(count);
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            if (band_of[a] != band_of[b]) return band_of[a] < band_of[b];
+            return sum_x[a] / std::max(1.0, size[a]) < sum_x[b] / std::max(1.0, size[b]);
+        });
+        // each face pixel: the nearest core of its part of the face; a part without one (a dot, an accent) the
+        // nearest core above or under it, if near; nothing else (a plate's edge)
+        std::vector<double> heights;
+        for (size_t k = 0; k < count; ++k) heights.push_back(bottom[k] - top[k] + 1);
+        const double reach = std::max(2.0, middle(heights) / 2);
+        std::vector<std::vector<float>> near(count);
+        std::vector<int> x0(count, static_cast<int>(w)), x1(count, -1);
+        for (size_t k = 0; k < count; ++k) {
+            std::vector<uint8_t> set(label.size());
+            for (size_t i = 0; i < label.size(); ++i) {
+                set[i] = label[i] == k + 1;
+                if (!set[i]) continue;
+                x0[k] = std::min(x0[k], static_cast<int>(i % w));
+                x1[k] = std::max(x1[k], static_cast<int>(i % w));
+            }
+            near[k] = distance(set, w, h);
+        }
+        std::vector<std::vector<size_t>> cores_in(face_parts.size() + 1);
+        for (size_t i = 0; i < label.size(); ++i) {
+            if (!label[i]) continue;
+            auto& in = cores_in[face_part[i]];
+            const auto k = size_t{label[i] - 1};
+            if (std::find(in.begin(), in.end(), k) == in.end()) in.push_back(k);
+        }
+        std::vector<int> owner(face.size(), -1);
+        for (size_t i = 0; i < face.size(); ++i) {
+            if (!face[i]) continue;
+            const auto& in = cores_in[face_part[i]];
+            int best = -1;
+            if (!in.empty()) {
+                for (const size_t k : in) {
+                    if (best < 0 || near[k][i] < near[static_cast<size_t>(best)][i]) best = static_cast<int>(k);
+                }
+            } else {
+                const auto x = static_cast<int>(i % w);
+                for (size_t k = 0; k < count; ++k) {
+                    if (x < x0[k] - 1 || x > x1[k] + 1 || near[k][i] > reach) continue;
+                    if (best < 0 || near[k][i] < near[static_cast<size_t>(best)][i]) best = static_cast<int>(k);
+                }
+            }
+            owner[i] = best;
+        }
+        // each letter: its pixels and the pixels round them no other letter's, as much as they are face; kFine
+        // times bigger
+        c.face.assign(count, {});
+        c.x.assign(count, 0);
+        c.y.assign(count, 0);
+        c.line.assign(count, 0);
+        bool ok = true;
+        for (size_t n = 0; n < count; ++n) {
+            const size_t k = order[n];
+            c.line[n] = band_of[k];
+            std::vector<uint8_t> mine(face.size());
+            for (size_t i = 0; i < face.size(); ++i) mine[i] = owner[i] == static_cast<int>(k);
+            const std::vector<uint8_t> around = dilated(mine, w, h);
+            uint32_t bx0 = w, by0 = h, bx1 = 0, by1 = 0;
+            for (size_t i = 0; i < face.size(); ++i) {
+                if (!mine[i]) continue;
+                bx0 = std::min(bx0, static_cast<uint32_t>(i % w));
+                bx1 = std::max(bx1, static_cast<uint32_t>(i % w));
+                by0 = std::min(by0, static_cast<uint32_t>(i / w));
+                by1 = std::max(by1, static_cast<uint32_t>(i / w));
+            }
+            if (bx0 > bx1) {
+                ok = false;
+                break;
+            }
+            bx0 = bx0 > 0 ? bx0 - 1 : 0;
+            by0 = by0 > 0 ? by0 - 1 : 0;
+            bx1 = std::min(w - 1, bx1 + 1);
+            by1 = std::min(h - 1, by1 + 1);
+            Plane p(bx1 - bx0 + 1, by1 - by0 + 1);
+            for (uint32_t y = by0; y <= by1; ++y) {
+                for (uint32_t x = bx0; x <= bx1; ++x) {
+                    const size_t i = size_t{y} * w + x;
+                    if (mine[i] || (around[i] && owner[i] < 0)) *p.at(x - bx0, y - by0) = cover[i];
+                }
+            }
+            Inked g = blank_inked(p.w * kFine, p.h * kFine, 0);
+            // dark ink on wood: its grain smoothed away
+            if (ink == Ink::kDark) p = blurred(p, 0.6);
+            g.face = as_mask(resampled(p, g.width, g.height, Filter::kCubic), 0.5f);
+            c.face[n] = std::move(g);
+            c.x[n] = static_cast<int>(bx0) * kFine;
+            c.y[n] = static_cast<int>(by0) * kFine;
+        }
+        if (!ok) return std::nullopt;
+        // the lines' baselines and tops (kFine), then in pixels
+        const size_t lines = bands.size();
+        std::vector<std::vector<double>> bases(lines), smalls(lines), caps(lines);
+        std::vector<int> band_top(lines, 1 << 30), band_bottom(lines, -1);
+        for (size_t n = 0; n < count; ++n) {
+            const auto [r0, r1] = ink_rows(c.face[n]);
+            if (r0 < 0) continue;
+            const size_t l = c.line[n];
+            const char32_t ch = c.letters[n];
+            if (!descends(ch)) bases[l].push_back(c.y[n] + r1);
+            if (is_x_high(ch)) smalls[l].push_back(c.y[n] + r0);
+            if (is_plain_capital(ch)) caps[l].push_back(c.y[n] + r0);
+            band_top[l] = std::min(band_top[l], (c.y[n] + r0) / kFine);
+            band_bottom[l] = std::max(band_bottom[l], (c.y[n] + r1 - 1) / kFine);
+        }
+        // the share of the capitals' height small letters have, from lines with both (or as most sans have)
+        std::vector<double> shares;
+        for (size_t l = 0; l < lines; ++l) {
+            if (bases[l].empty() || smalls[l].empty() || caps[l].empty()) continue;
+            const double b = middle(bases[l]);
+            shares.push_back((b - middle(smalls[l])) / std::max(1.0, b - middle(caps[l])));
+        }
+        const double share = shares.empty() ? 0.72 : middle(shares);
+        c.set.lines.assign(lines, {});
+        for (size_t l = 0; l < lines; ++l) {
+            if (bases[l].empty() || (smalls[l].empty() && caps[l].empty())) return std::nullopt;
+            SansLine& line = c.set.lines[l];
+            const double b = middle(bases[l]);
+            const double small = smalls[l].empty() ? (b - middle(caps[l])) * share : b - middle(smalls[l]);
+            const double capital = caps[l].empty() ? small / share : b - middle(caps[l]);
+            line.baseline = b / kFine;
+            line.small_top = (b - small) / kFine;
+            line.capital_top = (b - capital) / kFine;
+            line.top = band_top[l];
+            line.bottom = band_bottom[l];
+        }
+        // the stems' widths, as a part of the letters' heights
+        std::vector<double> small_weights, capital_weights;
+        for (size_t n = 0; n < count; ++n) {
+            const SansLine& line = c.set.lines[c.line[n]];
+            if (is_small(c.letters[n])) {
+                stroke_widths(c.face[n], small_weights, 1.0 / (kFine * std::max(1.0, line.small())));
+            } else if (is_plain_capital(c.letters[n])) {
+                stroke_widths(c.face[n], capital_weights, 1.0 / (kFine * std::max(1.0, line.capital())));
+            }
+        }
+        c.set.small_weight = middle(small_weights);
+        c.set.capital_weight = middle(capital_weights);
+        // the room between letters and between words: where their faces come closest
+        std::vector<double> gaps, spaces;
+        for (size_t n = 1; n < count; ++n) {
+            if (c.line[n] != c.line[n - 1]) continue;
+            const Inked &a = c.face[n - 1], &b = c.face[n];
+            double least = 1e9;
+            for (int y = std::max(c.y[n - 1], c.y[n]);
+                 y < std::min(c.y[n - 1] + static_cast<int>(a.height), c.y[n] + static_cast<int>(b.height)); ++y) {
+                int right = -1, left = -1;
+                for (int x = static_cast<int>(a.width) - 1; x >= 0 && right < 0; --x) {
+                    if (a.face[size_t(y - c.y[n - 1]) * a.width + x]) right = c.x[n - 1] + x;
+                }
+                for (int x = 0; x < static_cast<int>(b.width) && left < 0; ++x) {
+                    if (b.face[size_t(y - c.y[n]) * b.width + x]) left = c.x[n] + x;
+                }
+                if (right >= 0 && left >= 0) least = std::min(least, static_cast<double>(left - right - 1));
+            }
+            if (least > 1e8) continue;
+            (c.word_start[n] ? spaces : gaps).push_back(std::max(0.0, least) / kFine);
+        }
+        c.set.gap = middle(gaps);
+        c.set.space = middle(spaces);
+        // the dark edge round bright faces: how far the opaque reaches past them (from the faces to its last
+        // pixels, the most common, to half a pixel)
+        if (ink == Ink::kBright) {
+            const std::vector<float> d = distance(face, w, h);
+            const std::vector<uint8_t> solid = opaque(picture);
+            std::vector<double> edge;
+            for (uint32_t y = 1; y + 1 < h; ++y) {
+                for (uint32_t x = 1; x + 1 < w; ++x) {
+                    const size_t i = size_t{y} * w + x;
+                    if (face[i] || !solid[i] || d[i] > 6) continue;
+                    if (!solid[i - 1] || !solid[i + 1] || !solid[i - w] || !solid[i + w]) {
+                        edge.push_back(std::round(d[i] * 2) / 2);
+                    }
+                }
+            }
+            std::map<double, size_t> seen;
+            for (const double e : edge) ++seen[e];
+            size_t most = 0;
+            for (const auto& [e, n] : seen) {
+                if (n > most) {
+                    most = n;
+                    c.set.edge = e;
+                }
+            }
+        }
+        return c;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<SansSet> sans_set(const Rgba& picture, std::u32string_view text, Ink ink) {
+    auto c = cutting(picture, text, ink);
+    if (!c) return std::nullopt;
+    return std::move(c->set);
+}
+
+bool SansLetters::add(const Rgba& picture, std::u32string_view text, Ink ink) {
+    auto c = cutting(picture, text, ink);
+    if (!c) return false;
+    for (size_t n = 0; n < c->letters.size(); ++n) {
+        const SansLine& line = c->set.lines[c->line[n]];
+        const bool small = is_small(c->letters[n]);
+        Cut cut;
+        cut.small = small;
+        cut.dark = ink == Ink::kDark;
+        cut.size = (small ? line.small() : line.capital()) * kFine;
+        cut.weight = small ? c->set.small_weight : c->set.capital_weight;
+        cut.face = std::move(c->face[n]);
+        cut.face.baseline = static_cast<int>(std::lround(line.baseline * kFine)) - c->y[n];
+        cuts_.emplace(c->letters[n], std::move(cut));
+    }
+    if (c->set.space > 0 && !c->set.lines.empty() && c->set.lines[0].small() > 0) {
+        spaces_.push_back(c->set.space / c->set.lines[0].small());
+    }
+    return true;
+}
+
+bool SansLetters::has(char32_t c) const { return cuts_.count(c) != 0; }
+
+bool SansLetters::bright(char32_t c) const {
+    const auto [from, to] = cuts_.equal_range(c);
+    return std::any_of(from, to, [](const auto& cut) { return !cut.second.dark; });
+}
+
+double SansLetters::space() const { return middle(spaces_); }
+
+std::optional<Inked> SansLetters::cut(char32_t c, const SansSet& set, size_t line, int k, bool as_small) const {
+    // the first from a bright picture, or the first
+    const auto [from, to] = cuts_.equal_range(c);
+    if (from == to || set.lines.empty()) return std::nullopt;
+    const auto it = std::find_if(from, to, [](const auto& cut) { return !cut.second.dark; });
+    const Cut& cut = (it == to ? from : it)->second;
+    const SansLine& l = set.lines[std::min(line, set.lines.size() - 1)];
+    const double size = (as_small ? l.small() : l.capital()) * k;
+    if (size <= 1 || cut.size <= 1) return std::nullopt;
+    const double f = size / cut.size;
+    Inked g = resized(cut.face, static_cast<uint32_t>(std::lround(cut.face.width * f)),
+                      static_cast<uint32_t>(std::lround(cut.face.height * f)));
+    g.baseline = static_cast<int>(std::lround(cut.face.baseline * f));
+    // its stems as wide as the set's (of its kind: small letters or capitals)
+    const double target = as_small ? set.small_weight : set.capital_weight;
+    if (target > 0 && cut.weight > 0) g = weighted(g, (target - cut.weight) * size / 2);
+    return g;
+}
+
+std::optional<Inked> SansLetters::draw(char32_t c, const SansSet& set, size_t line, int k) const {
+    if (set.lines.empty()) return std::nullopt;
+    if (bright(c)) return cut(c, set, line, k, is_small(c));
+    // a smaller capital before a rougher cut
+    if (std::u32string_view(U"svwz").find(c) != std::u32string_view::npos) {
+        if (auto g = made(c, set, line, k)) return g;
+    }
+    if (has(c)) return cut(c, set, line, k, is_small(c));
+    return made(c, set, line, k);
+}
+
+std::optional<Inked> SansLetters::made(char32_t c, const SansSet& set, size_t line, int k) const {
+    const SansLine& l = set.lines[std::min(line, set.lines.size() - 1)];
+    const int small = static_cast<int>(std::lround(l.small() * k));
+    const double stem = (set.small_weight > 0 ? set.small_weight : 0.18) * l.small() * k;
+    const auto make = [&](char32_t of, bool as_small) -> std::optional<Inked> {
+        if (has(of)) return cut(of, set, line, k, as_small);
+        if (of == U'V' && has(U'A')) {
+            auto a = cut(U'A', set, line, k, as_small);
+            if (!a) return std::nullopt;
+            const int band = static_cast<int>(std::lround((as_small ? l.small() : l.capital()) * k));
+            return trimmed(unbarred(turned(*a, band)));
+        }
+        return std::nullopt;
+    };
+    switch (c) {
+    case U'u':
+    case U'p': {
+        auto g = c == U'u' ? draw(U'n', set, line, k) : draw(U'd', set, line, k);
+        if (!g) return std::nullopt;
+        return turned(*g, small);
+    }
+    case U'l':
+        for (const char32_t of : {U'h', U'k', U'b'}) {
+            if (auto g = make(of, true)) return stem_of(*g, small);
+        }
+        return std::nullopt;
+    case U'd': {
+        auto o = draw(U'o', set, line, k), stem = draw(U'l', set, line, k);
+        if (!o || !stem) return std::nullopt;
+        const auto [o0, o1] = ink_columns(*o);
+        const auto [s0, s1] = ink_columns(*stem);
+        if (o0 < 0 || s0 < 0) return std::nullopt;
+        return trimmed(overlaid(*o, *stem, o1 - s1));
+    }
+    case U'V':
+        return make(U'V', false);
+    case U'v': {
+        if (has(U'V')) return make(U'V', true);
+        if (has(U'y')) {
+            auto y = cut(U'y', set, line, k, true);
+            if (!y) return std::nullopt;
+            const int above = std::clamp(y->baseline, 1, static_cast<int>(y->height));
+            Inked v = blank_inked(y->width, static_cast<uint32_t>(above), y->baseline);
+            std::copy_n(y->face.begin(), v.face.size(), v.face.begin());
+            return trimmed(v);
+        }
+        return make(U'V', true);
+    }
+    case U'w':
+    case U'W': {
+        auto v = c == U'w' ? draw(U'v', set, line, k) : make(U'V', false);
+        if (!v) return std::nullopt;
+        const double s = c == U'w' ? stem
+                                   : (set.capital_weight > 0 ? set.capital_weight : 0.18) * l.capital() * k;
+        return doubled(*v, s);
+    }
+    case U'y': {
+        auto v = draw(U'v', set, line, k);
+        if (!v) return std::nullopt;
+        const int depth = static_cast<int>(std::lround((l.capital() - l.small()) * k));
+        return tailed(*v, small, std::max(1, depth));
+    }
+    case U's':
+        return make(U'S', true);
+    case U'z':
+        return make(U'Z', true);
+    default:
+        return std::nullopt;
+    }
+}
+
+std::optional<Rgba> sans_lines(const Rgba& english, std::u32string_view english_text,
+                               const std::vector<std::u32string>& lines, const SansLetters& letters, Align align,
+                               Fit* fit, double min_condense) {
+    const auto set = sans_set(english, english_text, Ink::kBright);
+    if (!set || lines.empty() || lines.size() > set->lines.size()) return std::nullopt;
+    const uint32_t W = english.width, H = english.height;
+    const std::vector<uint8_t> opaque_face = opaque(english);
+    std::vector<uint8_t> english_face(opaque_face.size());
+    {
+        const std::vector<float> cover = face_cover(english, Ink::kBright);
+        for (size_t i = 0; i < cover.size(); ++i) english_face[i] = cover[i] >= 0.5f;
+    }
+    const Colours face_colours = colours_of(english, english_face);
+    int left = static_cast<int>(W), right = -1;
+    for (size_t i = 0; i < opaque_face.size(); ++i) {
+        if (!opaque_face[i]) continue;
+        left = std::min(left, static_cast<int>(i % W));
+        right = std::max(right, static_cast<int>(i % W));
+    }
+    if (right < 0) return std::nullopt;
+    const Colours colours = colours_of(english, opaque_face);
+    const int reach = reach_of(colours.outside);
+    constexpr int k = kFine;
+    // each line set at the original's size, kFine times bigger
+    std::vector<Inked> drawn;
+    for (size_t li = 0; li < lines.size(); ++li) {
+        const SansLine& l = set->lines[li];
+        const double gap = (set->gap > 0 ? set->gap : 0.08 * l.small()) * k;
+        const double space_share = set->space > 0 ? set->space / l.small() : letters.space();
+        const double space = (space_share > 0 ? space_share : 0.3) * l.small() * k;
+        std::vector<std::pair<Inked, bool>> items; // letter, starts a word
+        bool after_space = false;
+        for (const char32_t c : lines[li]) {
+            if (is_space(c)) {
+                after_space = !items.empty();
+                continue;
+            }
+            if (is_markup(c)) continue;
+            auto g = letters.draw(c, *set, li, k);
+            if (!g) return std::nullopt;
+            items.emplace_back(std::move(*g), after_space);
+            after_space = false;
+        }
+        if (items.empty()) return std::nullopt;
+        int above = 0, below = 0;
+        double width = 0;
+        for (const auto& [g, word] : items) {
+            above = std::max(above, g.baseline);
+            below = std::max(below, static_cast<int>(g.height) - g.baseline);
+            width += g.width + (word ? space : gap) + 2;
+        }
+        Inked out =
+            blank_inked(static_cast<uint32_t>(std::ceil(width)) + 4, static_cast<uint32_t>(above + below), above);
+        std::vector<int> rightmost(out.height, -1);
+        bool first = true;
+        for (const auto& [g, word] : items) {
+            const int oy = above - g.baseline;
+            int x = 0;
+            if (!first) {
+                const double need = word ? space : gap;
+                for (uint32_t y = 0; y < g.height; ++y) {
+                    int lx = -1;
+                    for (uint32_t c = 0; c < g.width && lx < 0; ++c) {
+                        if (g.face[size_t{y} * g.width + c]) lx = static_cast<int>(c);
+                    }
+                    if (lx >= 0 && rightmost[oy + y] >= 0) {
+                        x = std::max(x, static_cast<int>(std::ceil(rightmost[oy + y] + 1 + need - lx)));
+                    }
+                }
+            }
+            first = false;
+            for (uint32_t y = 0; y < g.height; ++y) {
+                for (uint32_t c = 0; c < g.width; ++c) {
+                    if (!g.face[size_t{y} * g.width + c]) continue;
+                    const size_t at = (size_t(oy) + y) * out.width + static_cast<size_t>(x) + c;
+                    if (static_cast<size_t>(x) + c >= out.width) continue;
+                    out.face[at] = 1;
+                    rightmost[oy + y] = std::max(rightmost[oy + y], x + static_cast<int>(c));
+                }
+            }
+        }
+        drawn.push_back(trimmed(out));
+    }
+    // one width for all lines: the widest fits within the glow's reach of the edges
+    double widest = 0;
+    for (const Inked& d : drawn) widest = std::max(widest, d.width / static_cast<double>(k) + 2 * set->edge);
+    const double room = static_cast<double>(W) - 2 * reach;
+    double condense = std::min(1.0, room / widest), shrink = 1;
+    if (condense < min_condense) {
+        shrink = condense / min_condense;
+        condense = min_condense;
+    }
+    // the faces on the picture, kFine times bigger, then their dark edge, then down to its pixels
+    const uint32_t FW = W * k, FH = H * k;
+    std::vector<uint8_t> fine(size_t{FW} * FH);
+    std::vector<int> row_of(size_t{W} * H);
+    for (size_t li = 0; li < drawn.size(); ++li) {
+        const SansLine& l = set->lines[li];
+        Inked g = drawn[li];
+        if (condense != 1 || shrink != 1) {
+            const int base = g.baseline;
+            g = resized(g, static_cast<uint32_t>(std::lround(g.width * condense * shrink)),
+                        static_cast<uint32_t>(std::lround(g.height * shrink)));
+            g.baseline = static_cast<int>(std::lround(base * shrink));
+        }
+        const double ink = g.width / static_cast<double>(k); // pixels
+        double ox = 0;
+        switch (align) {
+        case Align::kCentre: ox = (left + right + 1) / 2.0 - ink / 2; break;
+        case Align::kLeft: ox = left + set->edge; break;
+        case Align::kRight: ox = right + 1 - set->edge - ink; break;
+        }
+        ox = std::clamp(ox, reach + set->edge, std::max(reach + set->edge, W - reach - set->edge - ink));
+        const long fx = std::lround(ox * k), fy = std::lround(l.baseline * k) - g.baseline;
+        for (uint32_t y = 0; y < g.height; ++y) {
+            const long ty = fy + static_cast<long>(y);
+            if (ty < 0 || ty >= FH) continue;
+            for (uint32_t x = 0; x < g.width; ++x) {
+                const long tx = fx + static_cast<long>(x);
+                if (tx < 0 || tx >= FW || !g.face[size_t{y} * g.width + x]) continue;
+                fine[static_cast<size_t>(ty) * FW + static_cast<size_t>(tx)] = 1;
+            }
+        }
+        // its colours: the original line's rows over ours, on the rows nearer it than another line
+        const auto& lines_of = set->lines;
+        const int lo = li == 0 ? 0 : static_cast<int>(std::ceil((lines_of[li - 1].bottom + l.top) / 2.0));
+        const int hi = li + 1 == drawn.size() ? static_cast<int>(H)
+                                               : static_cast<int>(std::ceil((l.bottom + lines_of[li + 1].top) / 2.0));
+        const int top = static_cast<int>(std::floor(l.top - set->edge));
+        const int bottom = static_cast<int>(std::ceil(l.bottom + set->edge));
+        for (int y = std::max(0, lo); y < std::min(hi, static_cast<int>(H)); ++y) {
+            const auto row = static_cast<int>(std::lround(l.baseline + (y + 0.5 - l.baseline) / shrink - 0.5));
+            std::fill_n(row_of.begin() + static_cast<ptrdiff_t>(size_t(y) * W), W, std::clamp(row, top, bottom));
+        }
+    }
+    std::vector<uint8_t> edged = fine;
+    if (set->edge > 0) {
+        const std::vector<float> d = distance(fine, FW, FH);
+        for (size_t i = 0; i < fine.size(); ++i) edged[i] = d[i] <= set->edge * k;
+    }
+    const Plane face_coverage = resampled(as_plane(fine, FW, FH), W, H, Filter::kArea);
+    const Plane coverage = resampled(as_plane(edged, FW, FH), W, H, Filter::kArea);
+    if (fit) *fit = {shrink, condense};
+    return painted_with_edge(face_colours, edge_colours(english, opaque_face), colours.outside,
+                             face_coverage, coverage, row_of);
 }
 
 } // namespace cafe::title::lettering
