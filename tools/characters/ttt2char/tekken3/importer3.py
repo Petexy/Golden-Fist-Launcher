@@ -39,8 +39,8 @@ import numpy as np
 
 from .. import InputError, pack, shared, source as sources
 from ..characters import CHARACTERS, definition, game_of
-from ..convert import art, chains, effects as fx, itemdb, model as cmodel, movelist_rows, outfits, tagsystem, \
-    tiger, voice, weapons
+from ..convert import art, chains, effects as fx, itemdb, model as cmodel, movelist_rows, namecall, outfits, \
+    tagsystem, tiger, voice, weapons
 from ..ttt2 import bone, motbin, nut
 from ..ttt2.archive import key_of, member_key
 
@@ -751,6 +751,12 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         step('voice: %s\'s Tekken 3 voice (his sound banks are made after his moveset: its cut voices)' % d.NAME)
         try:
             clips = source.clips(d, sub)
+            if ('name', None) not in clips.kinds:      # his name call: joined from TTT2's (convert/namecall.py)
+                made = namecall.made_call(d, archives)
+                if made is not None:
+                    clips.kinds[('name', None)] = [made]
+                    sub('name call: joined from TTT2\'s calls %s' % ' and '.join(
+                        code for code, _ in (d.NAME_CALL_JOIN['start'], d.NAME_CALL_JOIN['end'])))
             vlist = voice.voice_list(rpx, d.DONOR)
             donor_banks = {w: archives.raw(key_of('%s_%s.nus3bank' % (w, d.DONOR)))
                            for w in ('se_Chr', 'se_Dwi', 'rm_Dst', 'rm_Dwi')}
