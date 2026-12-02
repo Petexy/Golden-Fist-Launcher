@@ -140,10 +140,10 @@ uploads the three files as the artifact `release-files`: the `.exe`, the AppImag
 `golden-fist-launcher` for systems where AppImages don't start (`launcher/appimage/make_tarball.sh AppDir OUTPUT`,
 which starts it as a player would before packing it). On a push to `main` with every job green, the release job
 makes the draft release `v<version>`, or brings the draft up to date: those three files and nothing else, and as
-notes `CHANGELOG.md`'s section of that version followed by `.github/release/footer.md` with the files' SHA-256
-(`tools/release_notes.py`, which stops when `CHANGELOG.md` has no section of that version). It checks that
-GitHub's digest of each file is its SHA-256. The tag is made when the draft is published by hand; once
-`v<version>` is published, later pushes change nothing.
+notes `CHANGELOG.md`'s section of that version (its sections under a "What's new" heading) followed by
+`.github/release/footer.md` with the files' SHA-256 (`tools/release_notes.py`, which stops when `CHANGELOG.md` has
+no section of that version). It checks that GitHub's digest of each file is its SHA-256. The tag is made when the
+draft is published by hand; once `v<version>` is published, later pushes change nothing.
 
 ## Tests
 

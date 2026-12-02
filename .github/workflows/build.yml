@@ -116,8 +116,8 @@ jobs:
         shell: bash
         run: launcher/appimage/make_tarball.sh build-appimage/AppDir build-release/Golden_Fist_Launcher-x86_64.tar.gz
       - name: The release's three files, for testers and the release job
-        # (on every run; a zip, which drops the AppImage's executable bit: chmod +x after downloading. A test
-        # build's .exe (a branch other than main) follows its branch: make_launcher_exe.py)
+        # (on every run, as a zip: unpacked by hand, the AppImage may lose its executable bit, so chmod +x it. A
+        # test build's .exe (a branch other than main) follows its branch: make_launcher_exe.py)
         uses: actions/upload-artifact@v7
         with:
           name: release-files

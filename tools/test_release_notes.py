@@ -85,7 +85,21 @@ class Notes(unittest.TestCase):
         got = release_notes.notes(CHANGELOG, footer, '1.1.0', self.files)
         table = '\n'.join(['| File | SHA-256 |', '| --- | --- |'] +
                           ['| `%s` | `%s` |' % (f.name, hashlib.sha256(f.read_bytes()).hexdigest()) for f in self.files])
-        self.assertEqual(got, '- older\n\n## Downloads\n\nAll are 1.1.0.\n\n' + table + '\n\nCheck 1.1.0.\n')
+        self.assertEqual(got, "## What's new\n\n- older\n\n## Downloads\n\nAll are 1.1.0.\n\n" + table +
+                         '\n\nCheck 1.1.0.\n')
+
+    def test_whats_new_after_the_summary(self):
+        # (as the releases' notes had it up to 0.8.0: "### The game" and so on under "## What's new")
+        got = release_notes.notes(CHANGELOG, '## Downloads\n\n{checksums}', '1.2.0', self.files)
+        want = "**Summary** of 1.2.0.\n\n## What's new\n\n### The game\n\n- a fix\n\n## Downloads\n"
+        self.assertTrue(got.startswith(want), got[:120])
+
+    def test_whats_new_only_once_and_not_over_own_headings(self):
+        self.assertEqual(release_notes.under_whats_new('Sum.\n\n### A\n\n- a\n\n### B\n\n- b'),
+                         "Sum.\n\n## What's new\n\n### A\n\n- a\n\n### B\n\n- b")
+        self.assertEqual(release_notes.under_whats_new("Sum.\n- a"), "Sum.\n\n## What's new\n\n- a")
+        for text in ("Sum.\n\n## What's fixed\n\n- a", 'Only a paragraph.', 'Sum.\n\n  - indented only'):
+            self.assertEqual(release_notes.under_whats_new(text), text, msg=text)
 
     def test_footer_without_checksums(self):
         with self.assertRaisesRegex(release_notes.NotesError, r'no \{checksums\}'):
@@ -97,6 +111,25 @@ class Notes(unittest.TestCase):
         for bad in (Path(self.folder.name) / 'missing.exe', empty):
             with self.assertRaisesRegex(release_notes.NotesError, 'not there or is empty', msg=bad):
                 release_notes.notes(CHANGELOG, '{checksums}', '1.1.0', self.files + [bad])
+
+    def test_real_changelog_and_footer_0_9_0(self):
+        repo = Path(__file__).resolve().parent.parent
+        names = ('Golden_Fist_Launcher-x86_64.exe', 'Golden_Fist_Launcher-x86_64.AppImage',
+                 'Golden_Fist_Launcher-x86_64.tar.gz')
+        files = []
+        for name, file in zip(names, self.files):
+            files.append(file.rename(file.with_name(name)))
+        got = release_notes.notes((repo / 'CHANGELOG.md').read_text(encoding='utf-8'),
+                                  (repo / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8'),
+                                  '0.9.0', files)
+        self.assertTrue(got.startswith('**A new launcher with a new name: Golden Fist Launcher**'), got[:80])
+        headings = [line for line in got.split('\n') if line.startswith('#')]
+        self.assertEqual(headings[:6], ["## What's new", '### The game', '### The added fighters',
+                                        '### Golden Fist Launcher', '### Documentation', '## Downloads'])
+        for name, file in zip(names, files):
+            self.assertIn('| `%s` | `%s` |' % (name, hashlib.sha256(file.read_bytes()).hexdigest()), got)
+        self.assertNotRegex(got, r'\{[a-z]+\}')
+        self.assertNotIn('## [', got)
 
     def test_real_footer_has_its_places(self):
         footer = (Path(__file__).resolve().parent.parent / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8')

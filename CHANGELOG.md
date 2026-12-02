@@ -2,6 +2,64 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.9.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.9.0) - 2026-12-03
+
+**A new launcher with a new name: Golden Fist Launcher** (Ultimate Launcher up to 0.8.0). It is one program on Linux and Windows, looks and sounds like part of the game, works with a controller, and one **UPDATE** brings the launcher, the game and your fighters up to date. **A new fighter from Tekken 3: Gon**, made from your own disc image. **The game in French, German, Italian, Spanish, Russian and Polish** (Polish is our own translation), **your own name in place of "Player"**, and **added fighters' own subtitles** instead of their donor's. Also **Team Battle**, **Mushroom Battle** and **Tekken Ball** with added fighters fixed, and the launcher in seven languages.
+
+### The game
+
+- **Choose the game's language: English, French, German, Italian, Spanish, Russian or Polish** (Settings > Game > Language). Until now the port always showed English. French, German, Italian, Spanish and Russian are the European Wii U game's own texts. The port's own screens follow the language too: Practice's ULTIMATE SETTINGS, the frame data panels, Solo Ghost Battle and the CUSTOMIZE notices.
+- **Russian now covers the screens only the Wii U version has.** The Wii U's Russian has no texts for Practice, SPECIAL GAME MODE, Tekken Ball, Mushroom Battle, PAINT and the touch screen settings. They now show our own Russian translation, and START, SELECT and BACK show as button icons, as in the other languages.
+- **New: Polish**, our own translation (the Wii U game has no Polish). It covers the menus, Practice and its command lists, Fight Lab and its story, Tekken Supporters, CUSTOMIZE's item names, the online menus, the intro and win subtitles, and the subtitles of the ending and opening movies. Some words are pictures in the game: the mode banners, the fight's rank and prize cards, and the special modes' course and stage plates. These are drawn again in Polish in the game's own lettering. A few words stay in English, among them CLEAN and COUNTER, as in Tekken 8's Polish.
+- **Your name in place of "Player"** (Settings > Game > Player name). It shows on the main menu, on the select and VS screens and under your health bar. A name has up to 16 characters: letters A to Z, digits, spaces and the punctuation of an English keyboard, except #.
+- **Team Battle keeps the added fighters** ([#107](https://github.com/Petexy/Golden-Fist-Launcher/issues/107), [#124](https://github.com/Petexy/Golden-Fist-Launcher/issues/124)).
+  - From the second battle on, added fighters turned into a Tekken Force soldier with Paul's pictures, first on the CPU's side and then on yours, and the result screen crashed at the end. They now stay themselves for the whole team, and the result screen shows their faces and names.
+  - Each added member wears the outfit picked for it (members 3 to 8 wore the first two's).
+  - Once the fighters are updated, the team bars of GET READY FOR THE NEXT BATTLE and the VS screen show their faces instead of "?", and player 2's added fighters on the select screen are mirrored, as the game's own are.
+- **The VS and loading screens no longer call an added fighter "PAUL"** when the team's first fighter is one of the game's own. This happened in every mode.
+- **Mushroom Battle and Tekken Ball no longer crash with added fighters.** In a fight with an added fighter, a mushroom's or the ball's hit could crash the game or give a Tekken Force soldier's reaction. It now gives the right reaction.
+- **Mushroom Battle and Tekken Ball confirm with the bottom button** ([#127](https://github.com/Petexy/Golden-Fist-Launcher/issues/127)). Mushroom Battle's stage list and how-to-play pages, and Tekken Ball's how-to-play pages and VS rules, confirmed with the right button and went back with the bottom one. They now work like every other menu. Nintendo controllers keep the Wii U's buttons.
+
+### The added fighters
+
+- **New: Gon** (Tekken 3). He doesn't need Steam: you add him from your own disc image of Tekken 3 for the PlayStation. It must be the European release (SCES-01237), as a .cue with its .bin, a .bin or an .iso, chosen in the Tekken 3 group on Fighters.
+  - He is as small as in Tekken 3, so highs pass over him while he stands. He has his moves, voice, fire breath and gas, both of his Tekken 3 costumes and a Practice command list. His f,f+1+2, f,f+1+2,1+2, d+4, u+3+4 and u/f+1+2 bound. He has no CUSTOMIZE outfits.
+  - His intro and win shots are framed for his height, with the whole LED wall behind him in his intro.
+  - Optionally, with your own decrypted image of his 3DS game *Gon: Baku Baku Baku Baku Adventure* (Japan; .3ds, .cci or .cxi), he takes that game's model, pictures and voice and keeps his Tekken 3 moves. A switch in his panel changes between the two looks.
+  - The announcer calls his name on the select screen, with a call made from Tekken Tag Tournament 2's own announcer.
+- **Intros and wins show the fighters' own subtitles** in the game's language: the lines they say in their own game, not their donor's (Lars's or Jun's) over their voice. Tekken 7's fighters get their lines from Tekken 7, and Polish from our translation. Tekken 8's fighters get theirs from Tekken 8, Polish and Russian included. A line that has no text in their game shows no subtitle.
+- **Azazel's name is called on the select screen.** Tekken 8's announcer never calls him, so the call is Claudio's "Azazel", cut from your own Tekken 8.
+- **Command lists mark more bounds.** A bound now has its icon even when you reach it through a dash (f,f or b,b), an input sequence or a stance, or when it is a later hit of a string that follows by itself.
+- **In Polish, Tekken 8 fighters' command lists are Tekken 8's own Polish.** Tekken 7 fighters' lists use our translation.
+- **Every added fighter shows Update ready**, and these changes come with that update. Home's UPDATE does it, or Update All on Fighters. Updating a Tekken 7 fighter needs Steam running, because Tekken 7 runs hidden once to save their subtitles. With Steam closed, UPDATE leaves them for later and says why.
+
+### Golden Fist Launcher
+
+- **A new launcher with a new name.** Ultimate Launcher is now **Golden Fist Launcher**, with a golden fist as its icon. One program now runs on Linux and Windows alike, in place of the two different launchers before, and on Linux it no longer needs GTK.
+  - It looks and sounds like part of the game: a crimson and blue split screen, animations, and Tekken Tag Tournament 2's own menu sounds, read from your install. It has three screens: Home, Fighters and Settings.
+  - Everything works with a controller (Steam Deck and Steam Controller too), the keyboard or the mouse, including its own file browser.
+  - The repository is now [Petexy/Golden-Fist-Launcher](https://github.com/Petexy/Golden-Fist-Launcher). Old links still lead there, and launchers up to 0.8.0 find the renamed files.
+- **One UPDATE for everything.** When something is out of date, Home's big button becomes **UPDATE**. It updates the launcher, rebuilds the game program and updates your added fighters, one after another. Before you start, it lists these parts and anything it has to leave for later, with the reason.
+- **Settings > Game** has **Player name**, the game's **Language** and **Input delay** (moved here from Display). Type your name with the keyboard, or on on-screen keys with a controller.
+- **The launcher in seven languages**: English, French, German, Italian, Spanish, Russian and Polish (Settings > Launcher > Language). By default it uses your system's language. Settings > Launcher also has Sounds, Reduce motion, Text size and Button prompts.
+- **New on Fighters:**
+  - one **Add All Owned** at the top adds every fighter you can add, from every game;
+  - Tekken 8's DLC fighters have their own group, as Tekken 7's do;
+  - added fighters show their portraits;
+  - the new Tekken 3 group is where you choose Gon's disc image and 3DS image.
+- **Remove asks first.** It says what will be deleted and whether Add can make the fighter again now.
+- **Adding, updating and removing fighters finishes much sooner.** The last step makes the select screen and the pictures all added fighters share. With 24 fighters it took about 6 minutes; it now takes about 35 seconds and shows its progress.
+  - The bar follows each part of a fighter: model, pictures, voice, moves and outfits.
+  - An add or update stopped in that last step leaves the fighter **Update ready**, instead of added without their pictures.
+  - A failed task has **Details**, with its whole reason and log, and **Try Again**.
+- **Windows: Set Up Game and the game's update show how far they are.** The bar fills step by step, and downloads count in MB. More failures say why, not only "stopped with code 1". Removing a fighter downloads only the tools it needs.
+- **"Prepare shaders before playing" is now on by default** (Settings > Display). If you changed a display setting with 0.8.0, it stays off until you turn it on.
+- **The AppImage puts the old version back if a new one can't start.** From the next update on, if a new version can't open its window on your PC, the launcher goes back to the version you had and tells you.
+
+### Documentation
+
+- **A new README**: what the project is, screenshots, downloads and a quick start. The details moved to guides in [docs](https://github.com/Petexy/Golden-Fist-Launcher/tree/main/docs): playing, Practice, the launcher, adding fighters and building from source. The launcher guide also tells how to translate the launcher. The WINDOWS START HERE text is gone, because the launcher now walks you through Set Up.
+
 ## [0.8.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.8.0) - 2026-11-24
 
 **CUSTOMIZE for added fighters**: 20 of them can wear Tekken Tag Tournament 2's shop outfits, fitted to their own bodies, with colours, PAINT and five saved slots each. Also **PAINT without a Wii U GamePad**, **added fighters keep their own rank and record**, **much lower memory use**, **Azazel with a crouch and a normal guard**, and the Tekken 8 beta testers' second round of fixes for **Clive** and **Miary Zo**.

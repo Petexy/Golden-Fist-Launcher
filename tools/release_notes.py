@@ -5,9 +5,11 @@
 
 VERSION is the launcher's (TTT2_LAUNCHER_VERSION in launcher/builder/CMakeLists.txt, the release's tag without
 its v). The notes are CHANGELOG.md's section of that version, from its "## [VERSION]" heading to the next "## ["
-heading, without the heading itself (the release's title and date say it), then the footer
-(.github/release/footer.md) with {version} as VERSION and {checksums} as a table of each FILE's name and SHA-256,
-in the order given. CI's release job (.github/workflows/build.yml) makes the draft release with them.
+heading, without the heading itself (the release's title and date say it), with a "## What's new" heading after
+its summary (as the releases' notes had it: the section's "### The game" and so on under it, the footer's
+"## Downloads" next to it), then the footer (.github/release/footer.md) with {version} as VERSION and {checksums} as
+a table of each FILE's name and SHA-256, in the order given. CI's release job (.github/workflows/build.yml) makes
+the draft release with them.
 
 Stops with an error (exit 1) when CHANGELOG.md has no section of that version, or an empty one, or two; when
 the footer has no {checksums}; or when a FILE is missing or empty.
@@ -19,6 +21,7 @@ import re
 import sys
 
 REPO = Path(__file__).resolve().parent.parent
+WHATS_NEW = "## What's new"
 CHANGELOG = REPO / 'CHANGELOG.md'
 FOOTER = REPO / '.github' / 'release' / 'footer.md'
 
@@ -48,6 +51,19 @@ def section(changelog_text, version, name='CHANGELOG.md'):
     return text
 
 
+def under_whats_new(text):
+    """The section with WHATS_NEW after its summary: before its first "### " heading or, without one, its first
+    list item. A section with "## " headings of its own, or with neither, stays as it is."""
+    lines = text.split('\n')
+    if any(line.startswith('## ') for line in lines):
+        return text
+    for i, line in enumerate(lines):
+        if line.startswith('### ') or line.startswith('- '):
+            before = lines[:i] + ([''] if i and lines[i - 1].strip() else [])
+            return '\n'.join(before + [WHATS_NEW, ''] + lines[i:])
+    return text
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, 'rb') as file:
@@ -71,7 +87,7 @@ def notes(changelog_text, footer_text, version, files, changelog_name='CHANGELOG
     if '{checksums}' not in footer_text:
         raise NotesError('the footer has no {checksums} (where the files\' table goes)')
     footer = footer_text.replace('{version}', version).replace('{checksums}', checksums(files))
-    return section(changelog_text, version, changelog_name) + '\n\n' + footer.strip('\n') + '\n'
+    return under_whats_new(section(changelog_text, version, changelog_name)) + '\n\n' + footer.strip('\n') + '\n'
 
 
 def main(argv=None):
