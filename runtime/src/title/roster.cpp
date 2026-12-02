@@ -1603,6 +1603,11 @@ constexpr uint32_t kPlayerSelectId = 84, kPlayerAnimator = 7944;
 // The added fighter (its slot) a fighter is, or -1.
 int added_slot(uint32_t player) { return player ? slot_of_id(load(player + kPlayerSelectId)) : -1; }
 
+int added_donor(uint32_t player) {
+    const int k = added_slot(player);
+    return k < 0 ? -1 : static_cast<int>(g_added[k].donor);
+}
+
 // The polygons TTT2's motion blur leaves out: at start-up, and anew at each situation (below: title/unblurred.h).
 void install_unblurred();
 void unblurred_situation();
