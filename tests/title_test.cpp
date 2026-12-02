@@ -10,8 +10,10 @@
 #include "title/font.h"
 #include "title/image.h"
 #include "title/language.h"
+#include "title/lettering.h"
 #include "title/menudata.h"
 #include "title/pictures.h"
+#include "title/polish_pictures.h"
 #include "title/subtitles.h"
 #include "title/text.h"
 #include "title/title_screen.h"
@@ -1354,6 +1356,202 @@ void test_menudata() {
           "menudata: the menu after the statics");
 }
 
+
+// ------------------------------------------------------------------ lettering
+
+// A made-up chrome picture: bright faces (boxes, each `x0`..`x1` wide from
+// `top` to `bottom`; dots), a black edge 2 pixels wide fading out by 6.
+struct Face {
+    int x0, x1, y0, y1;
+};
+Rgba chrome_picture(uint32_t w, uint32_t h, const std::vector<Face>& faces) {
+    std::vector<uint8_t> face(size_t{w} * h);
+    for (const Face& f : faces) {
+        for (int y = f.y0; y <= f.y1; ++y) {
+            for (int x = f.x0; x <= f.x1; ++x) face[size_t(y) * w + x] = 1;
+        }
+    }
+    const std::vector<float> d = distance(face, w, h);
+    Rgba out = blank(w, h);
+    for (uint32_t y = 0; y < h; ++y) {
+        for (uint32_t x = 0; x < w; ++x) {
+            uint8_t* p = out.at(x, y);
+            const float dist = d[size_t{y} * w + x];
+            if (dist == 0) {
+                const auto grey = static_cast<uint8_t>(250 - 4 * y); // brighter at the top
+                p[0] = p[1] = p[2] = grey;
+                p[3] = 255;
+            } else {
+                p[3] = static_cast<uint8_t>(std::clamp(255.0f * (1 - (dist - 2) / 4), 0.0f, 255.0f));
+            }
+        }
+    }
+    return out;
+}
+
+// The faces' box in a picture (chrome: bright and opaque; else opaque).
+struct Box {
+    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;
+};
+Box faces_box(const Rgba& im, bool chrome) {
+    const std::vector<uint8_t> f = chrome ? lettering::chrome_faces(im) : std::vector<uint8_t>{};
+    Box b;
+    for (uint32_t y = 0; y < im.height; ++y) {
+        for (uint32_t x = 0; x < im.width; ++x) {
+            const bool on = chrome ? f[size_t{y} * im.width + x] != 0 : im.at(x, y)[3] >= 250;
+            if (!on) continue;
+            b.x0 = std::min(b.x0, static_cast<int>(x));
+            b.x1 = std::max(b.x1, static_cast<int>(x));
+            b.y0 = std::min(b.y0, static_cast<int>(y));
+            b.y1 = std::max(b.y1, static_cast<int>(y));
+        }
+    }
+    return b;
+}
+
+void test_lettering() {
+    // A layout: one atlas 256 x 128, a shape whose graphic spans (32, 16) to (96, 48) of it.
+    std::vector<uint8_t> lmb = bytes("LMB"s + '\0');
+    lmb.resize(0x40);
+    const auto tag = [&](uint32_t type, const std::vector<uint32_t>& words) {
+        put_be32(lmb, type);
+        put_be32(lmb, static_cast<uint32_t>(words.size()));
+        for (const uint32_t word : words) put_be32(lmb, word);
+    };
+    const auto f = [](float v) {
+        uint32_t u;
+        std::memcpy(&u, &v, 4);
+        return u;
+    };
+    tag(0xF007, {1, 5, 0, f(256), f(128)});
+    tag(0xF022, {42, 0, 0, 0, 1});
+    tag(0xF024, {5, 0x00410004, 6, f(0), f(0), f(0.125f), f(0.125f), f(64), f(0), f(0.375f), f(0.125f), f(0), f(32),
+                 f(0.125f), f(0.375f), f(64), f(32), f(0.375f), f(0.375f), 0x00000001, 0x00020001, 0x00020003});
+    tag(0xFF00, {});
+    const auto shapes = lettering::shape_pictures(lmb);
+    const bool found = shapes && shapes->count(42);
+    check(found && shapes->at(42).atlas == 5 && shapes->at(42).rect.x == 32 && shapes->at(42).rect.y == 16 &&
+              shapes->at(42).rect.width == 64 && shapes->at(42).rect.height == 32 && shapes->at(42).atlas_width == 256,
+          "lettering: a layout's shape takes its picture from its atlas, the part its texture coordinates span");
+    check(!lettering::shape_pictures(bytes("not a layout")), "lettering: not a layout, no shapes");
+
+    // Letters that touch (a bridge one pixel high between the first two) are told apart by their cores.
+    const Rgba touching = chrome_picture(80, 36, {{8, 17, 8, 27}, {18, 18, 18, 18}, {19, 26, 8, 27}, {34, 45, 8, 27}});
+    const auto label = lettering::letters_of(touching, 3);
+    check(label && (*label)[size_t{18} * 80 + 10] == 1 && (*label)[size_t{18} * 80 + 22] == 2 &&
+              (*label)[size_t{18} * 80 + 40] == 3 && (*label)[0] == 0,
+          "lettering: touching letters parted, numbered left to right");
+    check(!lettering::letters_of(touching, 4), "lettering: no parting into more letters than there are");
+
+    // Made-up letters: N a wide box, V a narrow one, Z a box, U a box with two dots over it.
+    lettering::Letters letters;
+    const Rgba english = chrome_picture(160, 36, {{40, 51, 8, 27}, {55, 62, 8, 27}});
+    check(letters.add(english, U"NV"), "lettering: the letters of a picture showing a word are learnt");
+    check(!letters.add(english, U"NVN"), "lettering: a picture not showing the word teaches nothing");
+    const Rgba other = chrome_picture(160, 36, {{40, 49, 8, 27}, {60, 69, 8, 27}, {60, 62, 2, 4}, {66, 68, 2, 4}});
+    check(letters.add(other, U"ZÜ"), "lettering: letters with dots learnt");
+    const auto v = letters.find(U'V', 20), w = letters.find(U'W', 20), z = letters.find(U'Z', 20),
+               z_dot = letters.find(U'Ż', 20), big = letters.find(U'N', 30);
+    check(v && w && w->width > v->width * 1.3 && w->cap() == v->cap(), "lettering: W made of two V");
+    check(z && z_dot && z_dot->height > z->height + 2 && z_dot->cap() == z->cap(),
+          "lettering: Z with a dot over it made of Z and a U's dot");
+    check(big && std::abs(big->cap() - 30) <= 1, "lettering: a letter made the size asked for");
+    check(!letters.find(U'Q', 20), "lettering: a letter no picture has is not made up");
+
+    // A word in the letters, in place of the picture's: as high, on its baseline, centred, the edge drawn again.
+    lettering::Fit fit;
+    const auto word = lettering::chrome_word(english, U"VN NV", letters, lettering::Align::kCentre, &fit);
+    const Box was = faces_box(english, true);
+    const Box now = word ? faces_box(*word, true) : Box{};
+    check(word && word->width == english.width && word->height == english.height, "lettering: the word as big as the picture");
+    check(word && std::abs(now.y0 - was.y0) <= 1 && std::abs(now.y1 - was.y1) <= 1 &&
+              std::abs((now.x0 + now.x1) - (was.x0 + was.x1)) <= 3 && fit.condense == 1,
+          "lettering: the word as high as the letters, on their baseline, where they were");
+    const auto left = static_cast<uint32_t>(now.x0);
+    check(word && word->at(left - 1, 18)[3] > 200 && word->at(left - 1, 18)[0] < 30 && word->at(left - 7, 18)[3] < 30,
+          "lettering: the black edge drawn again as the picture's");
+    const auto longer = lettering::chrome_word(english, U"NVNVNVNV NVNVNVNV", letters, lettering::Align::kLeft, &fit);
+    const Box tight = longer ? faces_box(*longer, true) : Box{};
+    check(longer && fit.condense < 1 && tight.x0 >= 7 && tight.x1 < 160 - 7,
+          "lettering: a long word condensed to fit with its edge");
+    check(!lettering::chrome_word(english, U"NQV", letters, lettering::Align::kCentre),
+          "lettering: a word with a letter missing is not drawn");
+
+    // Coloured: a made-up red-to-yellow word in an orange glow keeps its colours by row.
+    Rgba fire = blank(160, 48);
+    for (uint32_t y = 0; y < 48; ++y) {
+        for (uint32_t x = 0; x < 160; ++x) {
+            const bool in = y >= 12 && y <= 35 && ((x >= 50 && x <= 70) || (x >= 80 && x <= 100));
+            const double glow = std::max(0.0, 1 - (std::max({0, 12 - static_cast<int>(y), static_cast<int>(y) - 35}) +
+                                                   std::max({0, 50 - static_cast<int>(x), static_cast<int>(x) - 100})) / 6.0);
+            uint8_t* p = fire.at(x, y);
+            if (in) {
+                p[0] = 255;
+                p[1] = static_cast<uint8_t>(255 - (y - 12) * 10); // yellow at the top, red at the bottom
+                p[2] = 0;
+                p[3] = 255;
+            } else {
+                p[0] = 255;
+                p[1] = 128;
+                p[3] = static_cast<uint8_t>(glow * 120);
+            }
+        }
+    }
+    const auto coloured = lettering::coloured_word(fire, U"NVZ", letters);
+    const Box cb = coloured ? faces_box(*coloured, false) : Box{};
+    check(coloured && cb.x1 > 0 && coloured->at(static_cast<uint32_t>((cb.x0 + cb.x1) / 2), 13)[1] > 200 &&
+              coloured->at(static_cast<uint32_t>(cb.x0 + 2), 34)[1] < 80 && std::abs(cb.y0 - 12) <= 1 &&
+              std::abs(cb.y1 - 35) <= 1,
+          "lettering: coloured letters take the picture's colours by row");
+
+    // Lines in a font: a made-up one, its glyphs white boxes in black.
+    lettering::LineFont font;
+    font.metrics.size = 20;
+    font.texture = blank(64, 32);
+    for (uint32_t y = 0; y < 24; ++y) {
+        for (uint32_t x = 0; x < 64; ++x) {
+            uint8_t* p = font.texture.at(x, y);
+            p[3] = 255;
+            if (y >= 2 && y < 22 && (x % 16) >= 2 && (x % 16) < 12) p[0] = p[1] = p[2] = 255;
+        }
+    }
+    uint32_t at = 0;
+    for (const char16_t c : std::u16string(u"HAB")) {
+        font.metrics.glyphs[c] = {{at, 0, 14, 24}, {0, 22, 14}};
+        at += 16;
+    }
+    const auto lines = lettering::coloured_lines(fire, {U"AB A"}, font, lettering::Align::kRight);
+    const Box lb = lines ? faces_box(*lines, false) : Box{};
+    check(lines && std::abs(lb.x1 - 100) <= 2 && std::abs(lb.y1 - 35) <= 1 &&
+              lines->at(static_cast<uint32_t>(lb.x1 - 3), 14)[1] > 200,
+          "lettering: a line in a font, right-aligned, on the baseline, in the picture's colours");
+    check(!lettering::coloured_lines(fire, {U"AQ"}, font, lettering::Align::kRight),
+          "lettering: a line with a letter the font lacks is not drawn");
+
+    // Texts.
+    check(lettering::two_lines(U"Abcde f ghijk") == std::vector<std::u32string>{U"Abcde", U"f ghijk"} &&
+              lettering::two_lines(U"Abcdefgh ij klm") == std::vector<std::u32string>{U"Abcdefgh", U"ij klm"} &&
+              lettering::two_lines(U"Abc") == std::vector<std::u32string>{U"Abc"},
+          "lettering: two even lines, none ending in a word of one letter");
+    check(lettering::capitalised(U"ŻÓŁW AB") == U"Żółw ab" &&
+              lettering::upper(U"ąężśüx") == U"ĄĘŻŚÜX" &&
+              lettering::utf32("\xC5\xBB" "a") == U"Ża",
+          "lettering: capitals of Polish letters");
+
+    // The pictures stay as they are without the title's files.
+    const auto none = polish_pictures::draw({}, {}, {}, {}, {});
+    check(none.textures.empty() && none.drawn == 0 && none.pictures > 0,
+          "polish pictures: none drawn without the files");
+    // The textures replaced: each once, with a size, a format and an MD5.
+    std::set<polish_pictures::Target> listed;
+    bool whole = true;
+    for (const polish_pictures::Replaced& r : polish_pictures::replaced()) {
+        whole = whole && listed.insert(r.target).second && r.width && r.height && r.format &&
+                r.md5 != std::array<uint8_t, 16>{};
+    }
+    check(whole && !listed.empty(), "polish pictures: textures replaced listed once each, whole");
+}
+
 } // namespace
 
 int main() {
@@ -1374,6 +1572,7 @@ int main() {
     test_copyright_line();
     test_logo();
     test_menudata();
+    test_lettering();
     if (g_failures == 0) std::printf("title_test: all passed\n");
     return g_failures == 0 ? 0 : 1;
 }

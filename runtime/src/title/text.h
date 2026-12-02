@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -39,6 +40,10 @@ int show_button_icons(std::vector<uint8_t>& bank);
 
 // Adds the code points of the bank's texts to `used`.
 void code_points(const std::vector<uint8_t>& bank, std::set<char32_t>& used);
+
+// The texts of the bank's records by their keys (of a key twice, the first
+// record's). Empty when it is not a bank this reads.
+std::map<std::string, std::string> texts_by_key(const std::vector<uint8_t>& bank);
 
 // A bank's language (its byte 6): data003 has each part's banks in this
 // order, one per language.

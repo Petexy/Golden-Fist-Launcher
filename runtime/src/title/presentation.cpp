@@ -9,6 +9,7 @@
 #include "title/font.h"
 #include "title/image.h"
 #include "title/language.h"
+#include "title/polish_pictures.h"
 #include "title/subtitles.h"
 #include "title/text.h"
 #include "title/title_screen.h"
@@ -25,10 +26,13 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <thread>
 
 namespace cafe::title {
 
@@ -522,6 +526,64 @@ void prepare_title_screen() {
     prepare_logo(set->front());
 }
 
+// ------------------------------------------------------------------ Polish pictures
+
+// The texts of the banks of a language by key (the update's over the game's).
+polish_pictures::Texts texts_of_language(const std::vector<Bank>& banks, uint8_t language) {
+    polish_pictures::Texts texts;
+    for (const Bank& b : banks) {
+        if (text::bank_language(b.contents) != language) continue;
+        for (auto& [key, value] : text::texts_by_key(b.contents)) texts.insert_or_assign(key, std::move(value));
+    }
+    return texts;
+}
+
+// The pictures of words in our Polish (polish_pictures.h): their textures'
+// replacements registered here, before the title runs, as listed (no file
+// read); the drawing, which reads the files, is returned to start on a
+// thread of its own once the presentation is prepared, and a texture that
+// loads before it is done waits for it.
+std::function<void()> prepare_polish_pictures(polish_pictures::Texts english, polish_pictures::Texts german,
+                                              polish_pictures::Texts polish) {
+    using Drawn = std::shared_ptr<const polish_pictures::Result>;
+    auto task = std::make_shared<std::packaged_task<Drawn()>>(
+        [english = std::move(english), german = std::move(german), polish = std::move(polish)] {
+            const auto begin = std::chrono::steady_clock::now();
+            polish_pictures::Files files;
+            for (const polish_pictures::File& f : polish_pictures::files()) {
+                if (auto contents = game_entry(f.archive, f.hash)) files[f.hash] = std::move(*contents);
+            }
+            auto result = std::make_shared<polish_pictures::Result>(polish_pictures::draw(
+                files, english, german, polish,
+                [](std::span<const uint8_t> level0) { return md5_of(level0.data(), level0.size()); }));
+            const bool trace = std::getenv("TTT2_TRACE_PRESENTATION") != nullptr;
+            for (const std::string& note : result->notes) {
+                if (trace || note.find("stays English") != std::string::npos) {
+                    std::fprintf(stderr, "ttt2: Polish pictures: %s\n", note.c_str());
+                }
+            }
+            std::fprintf(stderr, "ttt2: Polish pictures: %zu of %zu drawn in %.0f ms\n", result->drawn,
+                         result->pictures,
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+            return Drawn(std::move(result));
+        });
+    const std::shared_future<Drawn> drawing = task->get_future().share();
+    for (const polish_pictures::Replaced& r : polish_pictures::replaced()) {
+        gpu::TextureReplacement replacement;
+        replacement.width = r.width;
+        replacement.height = r.height;
+        replacement.format = r.format;
+        replacement.md5 = r.md5;
+        replacement.contents = [drawing, target = r.target]() -> const std::vector<uint8_t>* {
+            const Drawn& drawn = drawing.get();
+            const auto it = drawn->textures.find(target);
+            return it == drawn->textures.end() ? nullptr : &it->second.pixels;
+        };
+        gpu::add_texture_replacement(std::move(replacement));
+    }
+    return [task] { std::thread([task] { (*task)(); }).detach(); };
+}
+
 } // namespace
 
 void system_info_created(uint32_t info) {
@@ -558,6 +620,13 @@ void prepare_presentation() {
     // banks where it says what they say) or the game's of the same English text, English where one's markup is
     // not the English text's or it names a record the banks lack; they are rewritten as the others are.)
     std::vector<bool> filled(banks.size());
+    // (Polish: the English and German texts as the title has them, before ours, for the pictures of words.)
+    const bool in_polish = language::place() == language::kPolish;
+    polish_pictures::Texts english, german;
+    if (in_polish) {
+        english = texts_of_language(banks, text::kBankEnglish);
+        german = texts_of_language(banks, text::kBankGerman);
+    }
     for (const char* archive_name : {kFontArchive, kPatchArchive}) {
         std::vector<std::vector<uint8_t>*> of_archive;
         std::vector<size_t> at;
@@ -584,6 +653,11 @@ void prepare_presentation() {
             std::fprintf(stderr, "ttt2: Polish text %s left in English: its markup is not the English text's\n",
                          key.c_str());
         }
+    }
+    std::function<void()> draw_polish_pictures;
+    if (in_polish) {
+        draw_polish_pictures =
+            prepare_polish_pictures(std::move(english), std::move(german), texts_of_language(banks, text::kBankEnglish));
     }
     size_t rewritten = 0;
     for (size_t i = 0; i < banks.size(); ++i) {
@@ -624,6 +698,7 @@ void prepare_presentation() {
         std::fprintf(stderr, "ttt2: presentation prepared in %.0f ms\n",
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
     }
+    if (draw_polish_pictures) draw_polish_pictures();
     host::on_controller_change([](host::Controller kind) {
         g_controller = kind;
         apply_confirm_button();
