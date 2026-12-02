@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import test_tekken8_synth as synth                    # noqa: E402
 from test_tekken8_convert import Source8              # noqa: E402
 from ttt2char import InputError                       # noqa: E402
-from ttt2char.convert import idmaps as M, voice as convert_voice     # noqa: E402
+from ttt2char.convert import idmaps as M, namecall, voice as convert_voice     # noqa: E402
 from ttt2char.tekken8 import cityhash, store, voice, wwise, zen     # noqa: E402
 
 NULL = synth.NULL
@@ -161,6 +161,9 @@ class Clips(unittest.TestCase):
         'Play_TST_Attack_Line_001': (92, 802), 'Play_tst_win_00_vr00': (93, 803), 'Play_syvo_name_TST': (94, 804),
         'Play_TST_Attack_M_002': (95, 805), 'Play_TSTX_Attack_S_001': (96, 806)}
 
+    # a name another fighter says: 0.2 s of a 220 Hz tone at 48 kHz (no sample of it 0)
+    WORD = np.round(8000 * np.sin(2 * np.pi * 220 * (np.arange(9600) + 0.5) / 48000)).astype(np.int16)
+
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.mkdtemp()
@@ -185,6 +188,12 @@ class Clips(unittest.TestCase):
         files['Polaris/Content/WwiseAudio/Media/116.wem'] = wem(np.pad(tone(903, 60), ((0, 0), (32000, 32000))), 32000)
         # a shout's silence is left as it is
         files['Polaris/Content/WwiseAudio/Media/41.wem'] = wem(np.pad(tone(301), ((0, 0), (4800, 4800))), 48000)
+        # another fighter's lines naming one: "..., <pause> Name." (the name alone after its last pause) and a line
+        # that runs on into the name (a 0.1 s pause only)
+        for name, media, pause in (('Play_oth_sta_00', 120, 0.4), ('Play_oth_sta_01', 121, 0.1)):
+            line = np.concatenate([np.full(4800, 700), np.zeros(int(pause * 48000)), cls.WORD, np.zeros(9600)])
+            files['Polaris/Content/WwiseAudio/Event/%s.bnk' % name] = simple_bank(name, [media])
+            files['Polaris/Content/WwiseAudio/Media/%d.wem' % media] = wem(line[None], 48000)
         synth.write_pak(os.path.join(paks, 'pakchunk0-Windows.pak'), files)
         cls.store = store.Store(game)
         cls.clips = voice.Clips(cls.store, 'tst')
@@ -239,6 +248,23 @@ class Clips(unittest.TestCase):
         self.assertEqual([int(c.pick(('dmg', 'm'), counter)[2][0, 0]) for _ in range(3)], [501, 502, 501])
         self.assertEqual(int(c.pick(('win', None), counter)[2][0, 0]), 902)
         self.assertIsNone(c.pick(('nothing', None), {}))
+
+    def test_name_said_by_another(self):
+        # a fighter the announcer never calls (no Play_syvo_name_TSTX): the name another fighter says alone at the end
+        # of a line, at the select bank's rate, turned up by the gain asked for
+        clips = voice.Clips(self.store, 'tstx', ('Play_oth_sta_00', 6.0))
+        name, rate, a = clips.kinds[('name', None)][0]
+        self.assertEqual((name, rate, a.shape[0], a.dtype), ('Play_oth_sta_00', namecall.RATE, 1, np.int16))
+        self.assertEqual(a.shape[1], round(len(self.WORD) * namecall.RATE / 48000))
+        self.assertAlmostEqual(20 * np.log10(np.abs(a[0, 400:-400]).max() / np.abs(self.WORD).max()), 6.0, delta=0.1)
+        # the announcer's own call wins; a missing line or one with no pause before the name gives none (noted)
+        self.assertEqual(self.values(voice.Clips(self.store, 'tst', ('Play_oth_sta_00', 6.0)).kinds[('name', None)]),
+                         [804])
+        for line in ('Play_oth_sta_01', 'Play_oth_sta_09'):
+            clips = voice.Clips(self.store, 'tstx', (line, 6.0))
+            self.assertNotIn(('name', None), clips.kinds)
+            self.assertIn(line, [n for n, _ in clips.skipped])
+        self.assertNotIn(('name', None), voice.Clips(self.store, 'tstx').kinds)
 
     def test_no_voice(self):
         with self.assertRaises(InputError):

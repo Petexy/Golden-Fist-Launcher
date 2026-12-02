@@ -117,8 +117,8 @@ class AzazelPrisonTest(unittest.TestCase):
         self.assertEqual(azazel.THROWN['key:477c5f91']['frame'], 79)
 
     def test_packs_made_before_are_offered_an_update(self):
-        self.assertEqual(azazel.REVISION, 1)
-        self.assertEqual(pack.revision(azazel), pack.REVISION + 1)
+        self.assertEqual(azazel.REVISION, 2)                # (2: his name call)
+        self.assertEqual(pack.revision(azazel), pack.REVISION + 2)
 
 
 if __name__ == '__main__':

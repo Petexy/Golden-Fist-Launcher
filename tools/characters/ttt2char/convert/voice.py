@@ -18,7 +18,7 @@ and KO screams (0x80) its clips of those kinds. Shouts past the donor's count be
 port adds to the fighter's voice list (character.ini `voice_extra`). voice_values gives each clip's number in these
 banks (Tekken 8's moves name the line they say instead, tekken8/voice.py: the converter plays it by that number).
 
-A donor's tone of a kind the fighter has no clip of (Tekken 8's Azazel has no intro line, win quote or name call)
+A donor's tone of a kind the fighter has no clip of (Tekken 8's Azazel has no intro line or win quote)
 keeps none of the donor's voice: it plays silence as long as the donor's line (SILENCE), never the donor speaking for
 the fighter.
 
