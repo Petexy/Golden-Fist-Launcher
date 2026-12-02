@@ -1169,17 +1169,33 @@ of its own at entry 10 (its language byte 11; the importer writes it for
 an added fighter) shows it in entry 1's place; the title's own lines show
 ours (`title/subtitles_polish.inc`, by entry, `N.k` for the k-th text of
 an entry that has several) with the English line's timing; any other line
-stays English. The log says `ttt2: subtitles in Polish: <n> of the
-title's lines (ours), <m> of added fighters`. The Fight Lab story's lines
-(entry 9dc7a6fa) are a file of the same kind, a language container per
-movie (the story's two parts) whose banks hold one timed record per line.
-Every language plays the same movie, its captions (places, the time
-skip) in English in the picture; English's bank leaves those records
-empty and the others fill them. With Polish `presentation.cpp` serves the
-file with each record of the English bank in ours
-(`title/subtitles_story_polish.inc`, `movie` / `movie.record`), captions
-included, with the English timing; the log says `ttt2: Fight Lab story in
-Polish: <n> of its movies' lines ours`.
+stays English. A bank's index (table 1) marks the lines said in its own
+language, a flag (0x8) in each record's word, and the title does not show
+a marked line: English's marks the lines of the fighters who speak
+English, so English players get no subtitle there. Nothing is said in
+Polish, so the served English bank has the flag cleared on every record
+(`subtitles::in_polish`): every line shows, ours or, where there is none,
+English's. The log says `ttt2: subtitles in Polish: <n> of the title's
+lines (ours), <m> of added fighters (<s> said in English shown too)`. The
+movies' lines are files of the same kind, a language container per movie
+whose banks hold one timed record per line, all in data003 and read at
+start-up: the Fight Lab story's (entry 9dc7a6fa, its two parts), the
+fighters' ending movies' (entry b84749b2, a movie per fighter id * 2, the
+odd entries and the endings without words empty) and the opening movies'
+(entry dc9d9d2f, the Wii U edition's opening and its epilogue). Every
+language plays the same story movie, its captions (places, the time skip)
+in English in the picture; English's bank leaves those records empty and
+the others fill them. With Polish `presentation.cpp` serves each file of
+`subtitles::movie_files()` with each record of the English bank in ours
+(`title/subtitles_story_polish.inc`, `subtitles_ending_polish.inc`,
+`subtitles_opening_polish.inc`; `movie` / `movie.record`; a line may break
+in two as the English ones do), captions included, with the English
+timing, the English line's closing line breaks (in every language they
+lift a line over a title in the picture) and the flag cleared as above
+(the endings of the fighters who speak English, the opening's English
+line); the log says `ttt2: <file> in Polish: <n> of <m> lines ours (<s>
+said in English shown too)` for each (`m`: the records with words in
+English or in another of the title's languages).
 
 Japanese (`cafe.language` 0) is not offered: the title's Japanese menus
 draw, but the port's own texts have no Japanese (the frame data panels'

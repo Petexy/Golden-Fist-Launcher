@@ -1102,8 +1102,8 @@ void prepare_subtitles() {
         std::fprintf(stderr, "ttt2: warning: the subtitle file is not as expected; its lines stay English\n");
         return;
     }
-    std::fprintf(stderr, "ttt2: subtitles in Polish: %zu of the title's lines (ours), %zu of added fighters\n",
-                 polish->ours, polish->added);
+    std::fprintf(stderr, "ttt2: subtitles in Polish: %zu of the title's lines (ours), %zu of added fighters (%zu said "
+                         "in English shown too)\n", polish->ours, polish->added, polish->spoken);
 }
 
 namespace {

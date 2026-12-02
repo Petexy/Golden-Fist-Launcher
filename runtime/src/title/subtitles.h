@@ -18,16 +18,23 @@
 // then shows Polish where there is one: the added fighters' own (the
 // importer writes it to entry 10: a timed text there), else ours for the
 // title's own lines (subtitles_polish.inc, by entry), with the English
-// line's timing (roster.h: prepare_subtitles serves it).
+// line's timing (roster.h: prepare_subtitles serves it). A bank's index
+// marks the lines said in its own language (a flag in the record's word),
+// which the title does not show: English's marks the lines said in
+// English. Nothing is said in Polish, so entry 1 then shows every line,
+// ours or, where there is none, English's.
 //
-// The Fight Lab story's lines (entry 9dc7a6fa) are a file of the same kind:
-// per movie (the story's two parts) a language container whose banks hold
-// that movie's lines, one timed record each. There is one movie for every
-// language, its captions (places, the time skip) in English in the
-// picture; English's bank leaves those records empty, the others' fill them.
-// With Polish each record of entry 1 shows ours (subtitles_story_polish.inc,
-// "movie" / "movie.record"), captions included, with the English timing
-// (presentation.cpp serves it).
+// The movies' lines are files of the same kind: per movie a language
+// container whose banks hold that movie's lines, one timed record each. The
+// Fight Lab story's (entry 9dc7a6fa, its two parts): one movie for every
+// language, its captions (places, the time skip) in English in the picture;
+// English's bank leaves those records empty, the others' fill them. The
+// fighters' ending movies' (entry b84749b2, a movie by fighter id * 2) and
+// the opening movies' (entry dc9d9d2f) are read at start-up as the story's.
+// With Polish each record of a movie's entry 1 shows ours (by "movie" /
+// "movie.record"), captions included, with the English timing and closing
+// line breaks (in every language they lift a line over a title in the
+// picture) (presentation.cpp serves them: movie_files).
 
 #include <cstddef>
 #include <cstdint>
@@ -41,8 +48,11 @@ namespace cafe::title::subtitles {
 // The subtitle file's entry in the title's archives.
 inline constexpr uint32_t kFile = 0x917395EB;
 
-// The Fight Lab story's subtitle file's.
+// The movies' subtitle files': the Fight Lab story's, the ending movies', the
+// opening movies'.
 inline constexpr uint32_t kStoryFile = 0x9DC7A6FA;
+inline constexpr uint32_t kEndingFile = 0xB84749B2;
+inline constexpr uint32_t kOpeningFile = 0xDC9D9D2F;
 
 // The container entry an added fighter's Polish line is in.
 inline constexpr size_t kPolishEntry = 10;
@@ -55,13 +65,25 @@ struct Line {
 // Our Polish for the title's own lines (subtitles_polish.inc).
 std::span<const Line> polish_lines();
 
-// Our Polish for the Fight Lab story's lines (subtitles_story_polish.inc).
-std::span<const Line> story_lines();
+// A movies' subtitle file and our Polish for its lines.
+struct MovieFile {
+    uint32_t hash;               // its entry in the title's archive (data003)
+    std::string_view name;       // what the log calls it
+    std::span<const Line> lines; // "movie" / "movie.record"
+};
+
+// The movies' subtitle files with our Polish: the Fight Lab story's
+// (subtitles_story_polish.inc), the ending movies' (subtitles_ending_polish.inc)
+// and the opening movies' (subtitles_opening_polish.inc).
+std::span<const MovieFile> movie_files();
 
 struct Polish {
     std::vector<uint8_t> file;
-    size_t ours = 0;  // the title's lines shown in our Polish
-    size_t added = 0; // lines shown in their own Polish (entry 10)
+    size_t ours = 0;   // the title's lines (a file's entries) shown in our Polish
+    size_t added = 0;  // lines shown in their own Polish (entry 10)
+    size_t texts = 0;  // texts (an entry's records) shown in our Polish
+    size_t worded = 0; // texts with words in English or in another of the title's languages (entries 0 to 9)
+    size_t spoken = 0; // texts English's bank hides as said in English, shown
 };
 
 // The subtitle file with each line's English entry showing its Polish (see

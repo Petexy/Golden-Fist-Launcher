@@ -1,4 +1,4 @@
-// Our Polish for the Fight Lab story's lines (the story subtitle file, title::subtitles::story_lines):
+// Our Polish for the Fight Lab story's lines (its movies' subtitle file, title::subtitles::movie_files):
 // by movie ("0", its k-th line "0.k"), UTF-8, the line only (its timing stays the English line's;
 // the lines English leaves empty are captions its picture shows in English).
 {"0", u8"REZYDENCJA VIOLETA, BAHAMY"},
