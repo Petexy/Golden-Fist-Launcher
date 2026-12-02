@@ -3119,6 +3119,39 @@ PPC_FUNC(sub_039A6214_orig);
 PPC_FUNC(sub_039A6214) { with_donor_row(ctx, base, load(0x10874864), sub_039A6214_orig); }
 PPC_FUNC(sub_039AFA34_orig);
 PPC_FUNC(sub_039AFA34) { with_donor_row(ctx, base, load(0x10874864), sub_039AFA34_orig); }
+// Mushroom Battle and Tekken Ball give a fighter some fixed hit reactions (a
+// mushroom's stagger, the ball's hits): seven static tables of 66 reactions
+// (80 bytes each), one by motion row, built on first use from that row's
+// reaction moves (0x100C42D4, 9 move numbers a row). The mushroom's contact
+// (sub_02B9C9E0) and the ball's (sub_029F3984, also through a pointer) ask
+// the tables' getters (row r3) with the motion row of the hit fighter's
+// opponent, and the getters read with no bound: from place 5 on an added
+// fighter's row (69 on) lies past the table, the reaction's pushbacks are
+// null, and the hit fighter's next frame faulted at address 8 (sub_0414EDCC);
+// places 0-4 (ZAKO's rows) got ZAKO's moves. An added fighter's moveset keeps
+// its donor's reaction moves at the donor's numbers, so the getters are asked
+// the donor's row; any other row past the tables row 0 (past them nothing is
+// read but other tables and zeros).
+constexpr uint32_t kReactionRows = 66;
+uint32_t reaction_row(uint32_t row) {
+    const auto it = std::find_if(g_added.begin(), g_added.end(), [&](const Added& a) { return a.active && a.row == row; });
+    if (it != g_added.end()) return it->donor_row;
+    return row < kReactionRows ? row : 0;
+}
+#define REACTION_TABLE(name)                                                                                     \
+    PPC_FUNC(name##_orig);                                                                                       \
+    PPC_FUNC(name) {                                                                                             \
+        ctx.r[3] = reaction_row(ctx.r[3]);                                                                       \
+        name##_orig(ctx, base);                                                                                  \
+    }
+REACTION_TABLE(sub_02A83CDC) // 1-6: a ball's hit asks one of them; the first (the stagger sDm_Sty00_) is the mushroom's
+REACTION_TABLE(sub_02A83DA4)
+REACTION_TABLE(sub_02A83E6C)
+REACTION_TABLE(sub_02A83F34)
+REACTION_TABLE(sub_02A83FFC)
+REACTION_TABLE(sub_02A840C4)
+REACTION_TABLE(sub_02A8418C) // 7: the ball's own (sDm_PNG00_)
+#undef REACTION_TABLE
 // The select strip's labels by select id (kProfiles), read with a bound (Paul's
 // row past it) or none (sub_0294C400, id r4): the added fighter's row lent to
 // Paul's, and Paul's id asked.
