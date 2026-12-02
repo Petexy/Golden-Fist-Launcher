@@ -185,7 +185,7 @@ class Tekken8Source:
 
     def clips(self, d):
         from .tekken8 import voice
-        return voice.Clips(self.store, getattr(d, 'VOICE', d.TEKKEN8_CODE))
+        return voice.Clips(self.store, getattr(d, 'VOICE', d.TEKKEN8_CODE), getattr(d, 'NAME_CALL_LINE', None))
 
 
 def material_name(path):

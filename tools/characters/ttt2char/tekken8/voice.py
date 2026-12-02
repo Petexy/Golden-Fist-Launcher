@@ -13,7 +13,9 @@ events by these numbers; variants such as Play_<code>_win_00_vr00 are left out, 
 Attack_Line_*, Charge, Yell, RageArt, Laugh and the Stun/Wall/Choke/Faint damage voices). Most fighters have 9, 6
 and 4 shouts of the sizes, 4 special ones, 10 short and 5 long damage voices, 3 KO screams, 3 intros and 3 wins;
 King, Kuma, Panda, Azazel and knk fewer (5, 4, 2 shouts, 2 special ones, 6 or 7 short and 3 or 5 long damage voices;
-Azazel no intro, win or name call). Numbers can have gaps; each kind is in number order.
+Azazel no intro, win or name call). Numbers can have gaps; each kind is in number order. A fighter the announcer never
+calls can have his name as another fighter says it alone at the end of a line instead (the definition's
+NAME_CALL_LINE: Azazel's from Claudio's intro line against him; convert/namecall.py).
 Each event is a bank of tekken8/wwise.py; an intro's or win pose's plays a layer container: the voice line (mono)
 with its foley (stereo): the clip is the mono medium (the voice), else the event's first. Intro and win lines are
 padded with digital silence to the timing of Tekken 8's own scenes; they play on the donor's animations here, so the
@@ -84,7 +86,7 @@ class Clips:
     # keeps a bank within (the title's sound memory is sized for its own banks); stored once, 48 kHz fits
     STORED_ONCE = True
 
-    def __init__(self, store, code):
+    def __init__(self, store, code, name_line=None):
         self.events = wwise.Events(store)
         self.kinds = {}
         self.skipped = []                  # (event name, why) of events found whose audio could not be read
@@ -107,6 +109,8 @@ class Clips:
                 self.kinds[kind] = clips
         name = self.events.name(NAME_CALL % code.upper())
         clip = self.clip(name) if name else None
+        if clip is None and name_line:
+            clip = self.said_name(*name_line)
         if clip is not None:
             self.kinds[('name', None)] = [clip]
         if not self.kinds:
@@ -130,6 +134,24 @@ class Clips:
             self.skipped.append((name, str(error)))
             return None
         return name, rate, trim(audio, rate) if kind in TRIMMED else audio
+
+    def said_name(self, event, gain_db):
+        """The name call of a fighter the announcer never calls: the last word of line `event` (said alone after
+        its last pause: namecall.last_word) turned up by gain_db (to TTT2's calls' loudness: namecall.called) at the
+        select bank's rate -> (event name, rate, int16 [1, samples]); None (noted in .skipped) when the line is
+        missing or has no word alone at its end."""
+        from ..convert import namecall
+        name = self.events.name(event)
+        clip = self.clip(name) if name else None
+        if clip is None:
+            self.skipped.append((event, 'no such line for the name call'))
+            return None
+        _, rate, audio = clip
+        word = namecall.last_word(audio[0], rate)
+        if word is None:
+            self.skipped.append((name, 'no word alone at its end for the name call'))
+            return None
+        return name, namecall.RATE, namecall.called(word, rate, gain_db)[None]
 
     def kiai(self):
         """The shouts in the order a move numbers them (shout n is the n-th; taken as Tekken 7's: short, medium,
