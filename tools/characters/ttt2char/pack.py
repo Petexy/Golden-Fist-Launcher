@@ -16,7 +16,10 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
                                offers to update it, and look = 3ds | tekken3 for a fighter of an older game that can
                                wear another game's look (Gon: his 3DS game's, tekken3/look3ds.py): the one it was
                                made with (the launcher offers to update a pack made without the look the player's
-                               copies give now; the port ignores this too)
+                               copies give now; the port ignores this too), and command_languages = the
+                               languages of its command list's 9 commands, in order (a Tekken 8 fighter's: ja en fr it
+                               de es ru ko pl, tekken8/movelist.py: with Polish the port shows that one; none: TTT2's
+                               jp en fr it de es ru ko zh)
     <code>.xml                 item database (BXML)
     <code>.nud .nut .bon       body model, textures, skeleton
     <code>.mop                 spring entries of its extra bones (Kazumi's tiger)
@@ -396,7 +399,7 @@ def revision(d):
 
 
 def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(), gauge_sound=None,
-                  without_subtitles=False, subtitle_languages=(), look=None):
+                  without_subtitles=False, subtitle_languages=(), look=None, command_languages=()):
     """voice_extra: the se_Chr tones of the shouts past the donor's (the port appends them to the voice list);
     sound_extra: the se_Chr tones of its sound effects (the port appends them to its item sounds: convert/sounds.py);
     gauge_sound: the item sound its gauge plays as it fills up (convert/gauge.py);
@@ -410,7 +413,8 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
     lowest point, to his top, horns included, that the port's fight camera keeps in the picture: title/fight_camera.cpp)
     as camera; the definition's BODY (a giant's size, times a man's, his skeleton's scale: his hurt and push spheres grow
     by it and a man-sized fighter counts him that much bigger in the distance between them, as in the title's Mushroom
-    Battle: title/giant_body.cpp) as body."""
+    Battle: title/giant_body.cpp) as body; command_languages: the languages of the command list's commands, when not
+    TTT2's own (tekken8/movelist.COMMAND_LANGUAGES)."""
     def item(k, parent, points, summon, ramp=0, channels=None, anchored=0):
         return '%d:%d:%s' % (k, parent, ','.join('%d' % n if n == slot else '%d>%d' % (n, slot) for n, slot in points)) \
             + (':%d' % summon if summon is not None else (':' if ramp or channels is not None or anchored else '')) \
@@ -423,6 +427,7 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
                revision(d))
             + ('stand_in = %s\n' % d.DONOR if getattr(d, 'WITHOUT_OWN_MOVESET', False) else '')
             + ('subtitle_languages = %s\n' % ' '.join(subtitle_languages) if subtitle_languages else '')
+            + ('command_languages = %s\n' % ' '.join(command_languages) if command_languages else '')
             + ('without_subtitles = 1\n' if without_subtitles else '')
             + ('look = %s\n' % look if look else '')
             + ('voice_extra = %s\n' % ' '.join(map(str, voice_extra)) if voice_extra else '')
@@ -582,7 +587,7 @@ def target_of(folder, d):
 
 
 def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(),
-          gauge_sound=None, without_subtitles=False, subtitle_languages=(), look=None):
+          gauge_sound=None, without_subtitles=False, subtitle_languages=(), look=None, command_languages=()):
     """Writes the pack <folder>/<code>/ from files {suffix or file name: bytes} (a suffix starts with '.': the file
     is <code><suffix>); returns its path. The pack is made whole in a hidden folder beside its place first
     (.<code>.part, character.ini last), which then takes the place of the fighter's earlier pack: that one goes
@@ -597,7 +602,7 @@ def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfi
     out.pop('character.ini', None)
     out['character.ini'] = character_ini(d, slot, chr_tones, voice_extra, weapons, outfits,
                                          sound_extra, gauge_sound, without_subtitles,
-                                         subtitle_languages, look).encode('utf-8')
+                                         subtitle_languages, look, command_languages).encode('utf-8')
     os.makedirs(os.path.dirname(real), exist_ok=True)
     for path in (part, old):                        # (a killed write's, or one that could not be deleted)
         try:

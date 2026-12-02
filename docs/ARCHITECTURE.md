@@ -1197,6 +1197,48 @@ line); the log says `ttt2: <file> in Polish: <n> of <m> lines ours (<s>
 said in English shown too)` for each (`m`: the records with words in
 English or in another of the title's languages).
 
+Four more kinds of text get our Polish. The arcade texts without a key
+(data003's first part, #3578 on: its English bank and its second English
+bank hold the same texts and its French to Spanish banks none; the title in
+English loads them, though none was seen on screen in its arcade mode) take
+ours by their English text only, from a keyed record with the same English
+text (`put_polish`; the log says `ttt2: Polish: <n> texts without a key in
+ours by their English text`). The Tekken Supporters
+mode's dialogue is a language container of its own (entry b094f830, read
+at start-up, keys `supporters_N`): `text::container_in_polish` runs
+`put_polish` over its banks and serves it with the rebuilt English bank at
+its end. The customization items' names and the texts saying how an
+item's move is done are in the item databases (data053, one binary XML
+file per fighter, a child per language under each `<Item>`; an added
+fighter's CUSTOMIZE reads the one of the fighter its shop list is of):
+`title/item_names.h` rebuilds each with the `<English>` and
+`<English_tech>` names in ours (`title/item_names_polish.inc`, by the
+64-bit FNV-1a hash of the English text, as the repository holds no game
+text; the markup check as above), the string table in its first-use order
+(with nothing of ours a file comes out byte for byte as it was); the log
+says `ttt2: item names in Polish: <n> names and <m> move texts ours in
+<k> databases`. Practice's command lists (data018, one MVLT file per
+fighter; an added fighter's from its pack) hold each move's command in
+nine languages but show every language the English name: with Polish the
+title shows the English command. `title/command_list.h` rewrites the
+English command's phrases, the words between its glyphs, line breaks and
+input symbols, with ours (`title/command_phrases_polish.inc`, by the 64-bit
+FNV-1a hash of the English phrase), glyphs and spaces kept, the new strings
+after the old ones (the demos name their inputs by number, so the rest only
+moves up). A title line (a list's heading) has an empty English command and
+its text in the names: its English name with its phrases in ours (its frame
+squares split them too) becomes its command, shown under the English name
+as French shows its own; the log says `ttt2: command lists in Polish: <n>
+phrases ours in <c> commands and <t> title lines of <k> lists`. A Tekken 8
+fighter's list keeps Tekken 8's own Polish in its Chinese place, which the
+title never shows (its character.ini says `command_languages = ja en fr it
+de es ru ko pl`): `roster.cpp` serves the pack's list with that text in
+place of the English command and ours only where Tekken 8 has none; a Tekken 7 fighter's (Tekken 7 has
+no Polish) takes ours as the stock lists do (`ttt2: <code>'s command list
+in Polish: ...`). `TTT2_TRACE_TEXTS=1` logs each text the title asks for
+(`sub_04D49F5C`: the part's number and the text's, and where from) the
+first time, to find which texts a screen shows.
+
 Japanese (`cafe.language` 0) is not offered: the title's Japanese menus
 draw, but the port's own texts have no Japanese (the frame data panels'
 atlas has no faces for it), and its texts name the Wii U's buttons
@@ -2762,6 +2804,7 @@ debugging:
 | `TTT2_TRACE_FS=1` | file and save opens, reads and writes, with times |
 | `TTT2_TRACE_TEXTURES=1` | every texture loaded from memory once, with the MD5 a replacement names |
 | `TTT2_TRACE_PRESENTATION=1` | how long the icons, texts and logo took to prepare |
+| `TTT2_TRACE_TEXTS=1` | each text the title asks for (its part and number, and where from), the first time |
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |

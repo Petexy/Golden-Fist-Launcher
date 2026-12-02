@@ -23,7 +23,7 @@ from .convert import art, chains, cloth, effects as fx, face, gauge, idmaps, ite
     movelist_rows, moveset, outfits, particles, prefabs8, snakes8, sounds, subtitles, summons8, tagsystem, tiger, \
     voice, wardrobe, weapons
 from .tekken7 import tkmvst
-from .tekken8 import sounds as sounds8
+from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
 from .tekken7.pak import EncryptedError, Paks, pak_names
 from .ttt2 import bone, motbin, title_folder
@@ -561,9 +561,11 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
         contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
     gauge_sound = effects.number(gauge.full_sound(d)) if effects and gauge.full_sound(d) else None
+    # (a Tekken 8 fighter's own command list keeps Tekken 8's Polish in TTT2's Chinese place: the pack says so)
+    command_languages = movelist8.COMMAND_LANGUAGES if game_of(d) == 'tekken8' and mvl is not None else ()
     phases('writing')
     target = pack.write(out, d, contents, slot, chr_tones=chr_tones, voice_extra=voice_extra, sound_extra=sound_extra,
-                        gauge_sound=gauge_sound,
+                        gauge_sound=gauge_sound, command_languages=command_languages,
                         weapons=weapons.of_skeleton(bone.read(bon), getattr(d, 'WEAPONS', ())) if weapons8 is None
                         else prefabs8.with_fades(d, prefabs8.with_channels(weapons8, summonfade.ramps(  # (Tekken 8:
                             bone.read(bon), nud, weapons.of_skeleton(bone.read(bon), weapons8)))),  # how its summons fade)

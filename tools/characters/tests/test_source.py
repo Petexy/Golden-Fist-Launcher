@@ -276,6 +276,7 @@ class RunStandIn(unittest.TestCase):
         self.assertEqual(ini['stand_in'], 'hei')                    # (the launcher offers an update for her own)
         self.assertEqual(ini['subtitle_languages'], 'en fr de it es ru pl ja')  # (her game's, all read)
         self.assertNotIn('without_subtitles', ini)
+        self.assertNotIn('command_languages', ini)                  # (no command list of her own)
         self.assertTrue(any(line.startswith('WARNING: Reina\'s own moveset cannot be had: not saved') for line in lines))
         row = pack.place(0)['row']
         self.assertEqual(struct.unpack_from('>4H', moves, 0xF8 + 64),
@@ -307,7 +308,8 @@ class RunStandIn(unittest.TestCase):
 class RunOwnVoice(unittest.TestCase):
     """importer.run for Reina with her Tekken 8 moveset saved: the lines her moves say join her clips before the
     banks are built (add_lines), and the TTT2 voice of each of her moves' voices (move_voices on voice_values of
-    those clips and the donor's voice list) reaches the moveset's conversion."""
+    those clips and the donor's voice list) reaches the moveset's conversion; her own command list's languages (Tekken
+    8's Polish in TTT2's Chinese place) are in her character.ini."""
 
     def test_run(self):
         archives = mock.Mock()
@@ -351,8 +353,13 @@ class RunOwnVoice(unittest.TestCase):
                 order.append('banks'), (dict(banks), [], {}, (), (), {}))[1]))
             values = stack.enter_context(mock.patch.object(importer.voice, 'voice_values', return_value='values'))
             convert = stack.enter_context(mock.patch.object(
-                importer, '_converted_tekken8_moveset', return_value=(b'moves', b'motions', b'<jun/> body', {}, None)))
-            importer.run('reina', None, None, 'g', out, log=lambda s: None, tekken8='t8')
+                importer, '_converted_tekken8_moveset', return_value=(b'moves', b'motions', b'<jun/> body', {},
+                                                                      b'her command list')))
+            target = importer.run('reina', None, None, 'g', out, log=lambda s: None, tekken8='t8')
+            ini = pack.read_ini(os.path.join(target, 'character.ini'))
+            with open(os.path.join(target, 'rei.mvl'), 'rb') as f:
+                self.assertEqual(f.read(), b'her command list')
+        self.assertEqual(ini['command_languages'], 'ja en fr it de es ru ko pl')
         clips.add_lines.assert_called_once_with(k)
         self.assertEqual(order, ['lines', 'banks'])
         self.assertEqual(values.call_args, mock.call(clips, 'vlist'))
