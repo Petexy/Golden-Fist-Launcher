@@ -60,12 +60,10 @@ void set_pro_controller_states(const std::array<std::optional<GamepadState>, kPr
 
 // - (Select) pressed together with another button, for a mode that gives the
 // chord a meaning of its own (title/practice.cpp: Practice's position reset).
-// The mode arms it on every frame the chord can happen, saying whether the
-// other button is held. While armed, a press of - waits eight of those frames
-// before the game sees it; if the other button is held by then, the press is
-// the chord's and the game never sees it. take_select_chord() is true once
-// for each chord.
-void arm_select_chord(bool partner_held);
+// The mode arms it on each fighter frame. Only the reset's VPAD B is
+// consumed. Select remains visible, and the next press can reset again.
+void arm_select_chord();
+void disarm_select_chord();
 bool take_select_chord();
 
 // Stepped input, for a game that runs its frame every `every` reads of the

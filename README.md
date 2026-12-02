@@ -438,12 +438,12 @@ Controllers, and from then on each device plays only for its player, as
 on the console. Back in the menus every device controls the game together
 again.
 
-In Practice, 3 (left kick: by default K, or a gamepad's bottom button) and
-− (Select: Backspace) pressed together, in either order, put both fighters
+In Practice, virtual GamePad B (left kick on the default layout: K or a
+gamepad's bottom button) and − (Select: Backspace) pressed together put both fighters
 back where the stage put them, standing, as Tekken 8's position reset does;
-the pause menu's POSITION SETTINGS apply as at the start of training. 3 is
-whichever button the game's Controller Setup gives left kick. − alone still
-reaches the game, a few frames later than before.
+the pause menu's POSITION SETTINGS apply as at the start of training.
+Hold Select and press the reset button again to repeat. The game continues
+to receive Select for its own training commands.
 
 Practice's pause menu has ULTIMATE SETTINGS where the Wii U had TOUCH
 SELECT (the GamePad's touch-screen moves, which a computer has no use for,

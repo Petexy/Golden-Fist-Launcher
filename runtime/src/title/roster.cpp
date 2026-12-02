@@ -19,6 +19,7 @@
 #include "title/gauge.h"
 #include "title/framedata.h"
 #include "title/warp.h"
+#include "title/practice_input.h"
 #include "outfit_menu.h"
 
 #include "cafe/ppc_ops.h"
@@ -5521,12 +5522,17 @@ void finish_special_assist(PPCContext& ctx, uint8_t* base, uint32_t player) {
 PPC_FUNC(sub_03F53238_orig);
 PPC_FUNC(sub_03F52F20_orig);
 PPC_FUNC(sub_03F52F20) {
+    const uint32_t held = ctx.r[5], pressed = ctx.r[6];
+    const title::practice::CombatInput input = title::practice::combat_input(ctx.r[3], held, pressed);
+    ctx.r[5] = input.hold;
+    ctx.r[6] = input.pressed;
     const uint32_t player = ctx.r[3];
     const bool owned_before = player && load(player + 0x1e80);
     finish_special_assist(ctx, base, player);
     const uint32_t partner = player ? load(player + 0xac) : 0;
-    if (special_assist_sequence(partner) ||
-        (owned_before && !load(player + 0x1e80)))
+    const bool assist_route = special_assist_sequence(partner) ||
+                              (owned_before && !load(player + 0x1e80));
+    if (assist_route)
         sub_03F53238_orig(ctx, base);
     else
         sub_03F52F20_orig(ctx, base);
@@ -5581,6 +5587,9 @@ PPC_FUNC(sub_03F53238) {
     // Decode human input while an installed special/string selection window
     // is open; terminal moves retain the native inactive assist route.
     const bool glide_input = special_assist_sequence(player);
+    const auto input = title::practice::combat_input(player, raw, pressed);
+    ctx.r[5] = input.hold;
+    ctx.r[6] = input.pressed;
     if (glide_input || (!owned_before && player && load(player + 0x1e80)))
         sub_03F52F20_orig(ctx, base);
     else

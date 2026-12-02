@@ -243,66 +243,10 @@ std::optional<TouchState> scripted_touch() {
 }
 
 // ------------------------------------------------------------ the - chord
-// See arm_select_chord. A press of - waits kChordFrames armings (the mode's
-// frames, so slow frames wait longer): the mode sees a button two or three
-// frames after the pad has it, and the other button may come a little after
-// -. A press of - let go meanwhile still reaches the game, late, for
-// kHeldReads reads.
 using Clock = std::chrono::steady_clock;
-constexpr uint32_t kChordFrames = 8;                         // how many armings a press of - waits for the partner
-constexpr auto kChordArmed = std::chrono::milliseconds(250); // how long an arming lasts (frames may be slow)
-constexpr auto kChordTaken = std::chrono::milliseconds(500); // how long a chord waits to be taken
-
-struct SelectChord {
-    enum Gate { kOpen, kWaiting, kChord } gate = kOpen;
-    Clock::time_point armed_until{}, chord_at{};
-    uint32_t armings = 0, pressed_armings = 0; // armings so far, and at the press of -
-    bool partner = false;
-    bool raw = false;     // - held, as the host has it
-    bool chord = false;   // a chord not taken yet
-    int late_reads = 0;
-};
-SelectChord g_chord;
-
-uint32_t gate_select(uint32_t hold) {
-    SelectChord& c = g_chord;
-    const Clock::time_point now = Clock::now();
-    const bool raw = hold & vpad::kMinus, pressed = raw && !c.raw, armed = now < c.armed_until;
-    c.raw = raw;
-    auto chord = [&] {
-        c.gate = SelectChord::kChord;
-        c.chord = true;
-        c.chord_at = now;
-    };
-    if (pressed) {
-        if (!armed) c.gate = SelectChord::kOpen;
-        else if (c.partner) chord();
-        else {
-            c.gate = SelectChord::kWaiting;
-            c.pressed_armings = c.armings;
-        }
-    } else if (c.gate == SelectChord::kWaiting) {
-        if (armed && c.partner) {
-            chord();
-        } else if (!armed || c.armings - c.pressed_armings >= kChordFrames) {
-            c.gate = SelectChord::kOpen;
-            if (!raw) c.late_reads = kHeldReads;
-        }
-    }
-    switch (c.gate) {
-    case SelectChord::kWaiting: return hold & ~vpad::kMinus;
-    case SelectChord::kChord:
-        if (!raw) c.gate = SelectChord::kOpen;
-        return hold & ~vpad::kMinus;
-    case SelectChord::kOpen: break;
-    }
-    if (c.late_reads > 0) {
-        --c.late_reads;
-        return hold | vpad::kMinus;
-    }
-    return hold;
-}
-
+constexpr auto kChordArmed = std::chrono::milliseconds(250);
+Clock::time_point g_select_armed_until{};
+bool g_reset_held = false, g_reset_requested = false;
 // ------------------------------------------------------------------- vpad
 constexpr int32_t kVpadOk = 0;
 constexpr int32_t kVpadNoController = -2;
@@ -377,7 +321,7 @@ int32_t VPADRead(int32_t channel, VPADStatus* status, uint32_t count, be<int32_t
     GamepadState state = g_gamepad;
     state.buttons |= scripted_buttons(0);
     state = movement_state(state);
-    uint32_t hold = gate_select(state.buttons);
+    uint32_t hold = state.buttons;
     if (g_step_every > 1 && std::chrono::steady_clock::now() > g_step_until) g_step_every = 1;
     g_step_delivered = g_step_every <= 1 || ++g_step_reads % g_step_every == 0;
     if (!g_step_delivered) {
@@ -387,6 +331,16 @@ int32_t VPADRead(int32_t channel, VPADStatus* status, uint32_t count, be<int32_t
         hold |= g_step_pressed;
         g_step_pressed = 0;
     }
+    // Select is always delivered as held. Only the port's position reset
+    // consumes its kick button, and each press can queue one reset.
+    if (g_step_delivered) {
+        const bool armed = Clock::now() < g_select_armed_until;
+        constexpr uint32_t reset = vpad::kMinus | vpad::kB;
+        const bool chord = armed && (hold & reset) == reset;
+        if (chord && !g_reset_held) g_reset_requested = true;
+        g_reset_held = chord;
+    }
+    if (g_reset_held) hold &= ~vpad::kB;
     status->hold = hold;
     status->trigger = hold & ~g_previous_hold;
     status->release = g_previous_hold & ~hold;
@@ -570,13 +524,16 @@ void set_pro_controller_states(const std::array<std::optional<GamepadState>, kPr
     g_pro = states;
 }
 
-void arm_select_chord(bool partner_held) {
+void arm_select_chord() {
     std::lock_guard lock(g_input_mutex);
-    g_chord.armed_until = Clock::now() + kChordArmed;
-    g_chord.partner = partner_held;
-    ++g_chord.armings;
+    g_select_armed_until = Clock::now() + kChordArmed;
 }
 
+void disarm_select_chord() {
+    std::lock_guard lock(g_input_mutex);
+    g_select_armed_until = {};
+    g_reset_held = g_reset_requested = false;
+}
 void set_input_step(uint32_t every) {
     std::lock_guard lock(g_input_mutex);
     g_step_until = std::chrono::steady_clock::now() + kStepLasts;
@@ -593,11 +550,10 @@ bool input_step_delivered() {
 
 bool take_select_chord() {
     std::lock_guard lock(g_input_mutex);
-    const bool chord = g_chord.chord && Clock::now() - g_chord.chord_at < kChordTaken;
-    g_chord.chord = false;
+    const bool chord = g_reset_requested;
+    g_reset_requested = false;
     return chord;
 }
-
 CAFE_EXPORT(vpad, VPADInit, VPADInit);
 CAFE_EXPORT(vpad, VPADRead, VPADRead);
 CAFE_EXPORT(vpad, VPADSetBtnRepeat, VPADSetBtnRepeat);
