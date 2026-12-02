@@ -2,12 +2,13 @@
 // data (no game files needed): archive scrambling, packing and rebuilding,
 // texture decoding, the font's glyph table and icon sets, the text banks'
 // button names, our Russian and Polish texts (the Tekken Supporters
-// container, the texts without a key, the item databases' names) and Polish
-// subtitles, the
+// container, the texts without a key, the item databases' names, the command
+// lists' phrases) and Polish subtitles, the
 // copyright line without "Wii U Edition", a still without the logo's
 // subtitle getting none, and the Offline menu's SOLO GHOST BATTLE row.
 
 #include "title/archive.h"
+#include "title/command_list.h"
 #include "title/draw.h"
 #include "title/font.h"
 #include "title/image.h"
@@ -1090,6 +1091,145 @@ void test_item_names() {
     check(well_formed, "items: our names by hash, each once, none with an icon's code point");
 }
 
+// A command list (command_list.h's format) of entries {12 strings, kind}, one demo of two inputs.
+std::vector<uint8_t> mvlt_of(const std::vector<std::pair<std::vector<std::string>, uint16_t>>& entries) {
+    std::string strings;
+    std::vector<std::vector<uint32_t>> offsets;
+    for (const auto& [texts, kind] : entries) {
+        offsets.emplace_back();
+        for (const std::string& t : texts) {
+            offsets.back().push_back(static_cast<uint32_t>(strings.size()));
+            strings += t;
+            strings += '\0';
+        }
+    }
+    while (strings.size() % 4) strings += '\0';
+    const uint32_t eo = 0x20 + static_cast<uint32_t>(strings.size()), dof = eo + 92 * static_cast<uint32_t>(entries.size());
+    std::vector<uint8_t> out(dof + 20 + 8, 0);
+    std::memcpy(out.data(), "MVLT", 4);
+    out[5] = 2;
+    put32(out, 8, static_cast<uint32_t>(entries.size()));
+    put32(out, 12, 1);
+    put32(out, 16, 0x20);
+    put32(out, 20, eo);
+    put32(out, 24, dof);
+    put32(out, 28, dof + 20);
+    std::memcpy(out.data() + 0x20, strings.data(), strings.size());
+    for (size_t i = 0; i < entries.size(); ++i) {
+        for (size_t k = 0; k < 12; ++k) put32(out, eo + 92 * i + 4 * k, offsets[i][k]);
+        out[eo + 92 * i + 64] = 0xFF; // (no demo)
+        out[eo + 92 * i + 65] = 0xFF;
+        out[eo + 92 * i + 69] = static_cast<uint8_t>(entries[i].second);
+    }
+    for (size_t k = 0; k < 28; ++k) out[dof + k] = static_cast<uint8_t>(0xA0 + k); // the demo and its inputs
+    return out;
+}
+
+// Entry i's 12 strings in a command list.
+std::vector<std::string> mvlt_strings(const std::vector<uint8_t>& f, size_t i) {
+    const uint32_t eo = be32(f.data() + 20);
+    std::vector<std::string> out;
+    for (size_t k = 0; k < 12; ++k) out.emplace_back(reinterpret_cast<const char*>(f.data() + 0x20 + be32(f.data() + eo + 92 * i + 4 * k)));
+    return out;
+}
+
+// The command lists' phrases (made-up texts): the English command's runs between glyphs, line breaks and input
+// symbols get ours by their hash, spaces and glyphs kept; a list's own Polish (a slot the title never shows) first.
+void test_command_list() {
+    const std::string g1 = "\xEE\x80\x83", g2 = "\xEE\x80\x95", star = "\xE2\x98\x86"; // U+E003, U+E015, ☆
+    const std::string square = "\xE2\x96\xA0";                                           // ■
+    const auto entry = [](const std::string& name, const std::string& en, const std::string& fr,
+                          const std::string& zh) -> std::vector<std::string> {
+        return {"Nazwa", name, "Yomi", en, en, fr, en, en, en, en, en, zh};
+    };
+    const std::string hop = g1 + " When wobbling " + g2 + "or" + star + g2, plain = g1 + g2;
+    const std::vector<uint8_t> file = mvlt_of({
+        {entry("Zap Move", hop, "Fr un", "Zh"), 0},
+        {entry("Bop Move", plain, plain, plain), 0},
+        {entry("Wobble Move", "Over the moon" + g2 + "\nbeside a cloud", "Fr deux", "Nad chmurami" + g2), 0},
+        {{"    " + square + " Zappy Things " + square, "    " + square + " Zappy Things " + square, "", "", "", "Fr trois", "", "", "", "",
+          "", "    " + square + " Rzeczy zapowe " + square},
+         8},
+    });
+    const command_list::Phrase ours[] = {{command_list::phrase_hash("When wobbling"), "Gdy sie chwieje"},
+                                         {command_list::phrase_hash("or"), "lub"},
+                                         {command_list::phrase_hash("beside a cloud"), "obok chmury"},
+                                         {command_list::phrase_hash("Zappy Things"), "Zapowe rzeczy"}};
+    command_list::Counts counts;
+    check(command_list::phrases_in_polish(hop, ours, counts) == g1 + " Gdy sie chwieje " + g2 + "lub" + star + g2 &&
+              counts.phrases == 2 && counts.left == 0,
+          "commands: the phrases between glyphs and symbols ours, their spaces and the glyphs kept");
+    counts = {};
+    check(command_list::phrases_in_polish("  Not ours  " + g1, ours, counts) == "  Not ours  " + g1 &&
+              counts.left == 1 && command_list::phrases_in_polish("12 " + g1, ours, counts) == "12 " + g1 &&
+              counts.left == 1,
+          "commands: a phrase without ours stays, counted when it has letters");
+    check(command_list::phrase_hash("") == 0xCBF29CE484222325ull && command_list::phrase_hash("a") == 0xAF63DC4C8601EC8Cull,
+          "commands: the phrase's hash is 64-bit FNV-1a");
+
+    const auto none = command_list::in_polish(file, 0, {});
+    check(none && none->file == file && none->commands == 0, "commands: nothing of ours, the file byte for byte");
+    const auto polish = command_list::in_polish(file, 0, ours);
+    check(polish && polish->commands == 2 && polish->titles == 1 && polish->own == 0 && polish->counts.phrases == 4 &&
+              polish->counts.left == 1,
+          "commands: two English commands and a title line ours, the list's own Polish not asked for");
+    if (polish) {
+        const std::vector<uint8_t>& f = polish->file;
+        const uint32_t grown = be32(f.data() + 20) - be32(file.data() + 20);
+        check(grown > 0 && grown % 4 == 0 && be32(f.data() + 24) == be32(file.data() + 24) + grown &&
+                  be32(f.data() + 28) == be32(file.data() + 28) + grown && f.size() == file.size() + grown &&
+                  std::equal(file.begin() + be32(file.data() + 24), file.end(), f.begin() + be32(f.data() + 24)),
+              "commands: the new strings after the old, the demos and inputs moved up as they were");
+        std::vector<std::string> kick = entry("Zap Move", hop, "Fr un", "Zh");
+        kick[4] = g1 + " Gdy sie chwieje " + g2 + "lub" + star + g2;
+        std::vector<std::string> sweep = entry("Wobble Move", "Over the moon" + g2 + "\nbeside a cloud", "Fr deux", "Nad chmurami" + g2);
+        sweep[4] = "Over the moon" + g2 + "\nobok chmury";
+        std::vector<std::string> title = mvlt_strings(file, 3);
+        title[4] = "    " + square + " Zapowe rzeczy " + square;
+        check(mvlt_strings(f, 0) == kick && mvlt_strings(f, 1) == entry("Bop Move", plain, plain, plain) &&
+                  mvlt_strings(f, 2) == sweep && mvlt_strings(f, 3) == title,
+              "commands: only the English command changes (a title line's: its English name in ours); a line break "
+              "splits too");
+        counts = {};
+        check(command_list::phrases_in_polish(square + " Zappy Things " + square, ours, counts) == square + " Zappy Things " + square &&
+                  counts.phrases == 0,
+              "commands: a frame's square splits a title line's text only");
+    }
+    const auto own = command_list::in_polish(file, 11, ours);
+    check(own && own->own == 3 && own->commands == 0 && mvlt_strings(own->file, 0)[4] == "Zh" &&
+              mvlt_strings(own->file, 1)[4] == plain && mvlt_strings(own->file, 2)[4] == "Nad chmurami" + g2 &&
+              mvlt_strings(own->file, 3)[4] == "    " + square + " Rzeczy zapowe " + square &&
+              mvlt_strings(own->file, 3)[1] == "    " + square + " Zappy Things " + square,
+          "commands: the list's own Polish first, a title line's too");
+    check(command_list::in_polish(file, 4, ours)->own == 0 && command_list::in_polish(file, 5, ours)->own == 0 &&
+              command_list::in_polish(file, 5, ours)->titles == 1,
+          "commands: no own Polish from a slot the title shows");
+    check(command_list::own_polish_slot("ja en fr it de es ru ko pl") == 11 &&
+              command_list::own_polish_slot("ja en fr it de es ru pl zh") == 10 &&
+              command_list::own_polish_slot("pl en") == 0 && command_list::own_polish_slot("") == 0,
+          "commands: character.ini command_languages names the own Polish's slot, 10 or 11 only");
+    std::vector<uint8_t> past = file;
+    put32(past, be32(file.data() + 20) + 4 * 4, 0x10000); // the first entry's English command past the strings
+    std::vector<uint8_t> long_count = file;
+    put32(long_count, 8, 99);
+    check(!command_list::in_polish(past, 0, ours) && !command_list::in_polish(long_count, 0, ours) &&
+              !command_list::in_polish({'M', 'V', 'L', 'T'}, 0, ours) && !command_list::in_polish(bytes("BXML"), 0, ours),
+          "commands: a file that is not a command list this reads: nothing");
+    // the table: each hash once, texts without glyphs, line breaks, input symbols or spaces at their ends
+    std::set<uint64_t> hashes;
+    bool well_formed = true;
+    for (const command_list::Phrase& p : command_list::polish_phrases()) {
+        well_formed = well_formed && hashes.insert(p.english).second && !p.text.empty() && p.text.front() != ' ' &&
+                      p.text.back() != ' ';
+        for (const char32_t c : code_points(p.text)) {
+            well_formed = well_formed && !(c >= 0xE000 && c <= 0xF8FF) && c != U'\n' && c != 0x3010 && c != 0x3011 &&
+                          c != 0x2606 && c != 0x2191 && c != 0x2193;
+        }
+    }
+    check(well_formed && !command_list::polish_phrases().empty(),
+          "commands: our phrases by hash, each once, none with a glyph or input symbol");
+}
+
 // A timed subtitle line (show and hide frames as code points below U+0800, then the words).
 std::string timed(const std::string& words, char32_t show, char32_t hide) {
     const auto utf8 = [](char32_t c) {
@@ -1562,6 +1702,7 @@ int main() {
     test_polish_keyless();
     test_polish_container();
     test_item_names();
+    test_command_list();
     test_subtitles();
     test_language();
     test_copyright_line();

@@ -104,6 +104,7 @@ target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missin
 # (title/): no runtime, so tests use them on synthetic data.
 add_library(cafe_title STATIC
     src/title/archive.cpp
+    src/title/command_list.cpp
     src/title/draw.cpp
     src/title/font.cpp
     src/title/image.cpp

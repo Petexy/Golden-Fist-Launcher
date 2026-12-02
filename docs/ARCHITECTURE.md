@@ -1197,7 +1197,7 @@ line); the log says `ttt2: <file> in Polish: <n> of <m> lines ours (<s>
 said in English shown too)` for each (`m`: the records with words in
 English or in another of the title's languages).
 
-Three more kinds of text get our Polish. The arcade texts without a key
+Four more kinds of text get our Polish. The arcade texts without a key
 (data003's first part, #3578 on: its English bank and its second English
 bank hold the same texts and its French to Spanish banks none; the title in
 English loads them, though none was seen on screen in its arcade mode) take
@@ -1217,7 +1217,25 @@ fighter's CUSTOMIZE reads the one of the fighter its shop list is of):
 text; the markup check as above), the string table in its first-use order
 (with nothing of ours a file comes out byte for byte as it was); the log
 says `ttt2: item names in Polish: <n> names and <m> move texts ours in
-<k> databases`. `TTT2_TRACE_TEXTS=1` logs each text the title asks for
+<k> databases`. Practice's command lists (data018, one MVLT file per
+fighter; an added fighter's from its pack) hold each move's command in
+nine languages but show every language the English name: with Polish the
+title shows the English command. `title/command_list.h` rewrites the
+English command's phrases, the words between its glyphs, line breaks and
+input symbols, with ours (`title/command_phrases_polish.inc`, by the 64-bit
+FNV-1a hash of the English phrase), glyphs and spaces kept, the new strings
+after the old ones (the demos name their inputs by number, so the rest only
+moves up). A title line (a list's heading) has an empty English command and
+its text in the names: its English name with its phrases in ours (its frame
+squares split them too) becomes its command, shown under the English name
+as French shows its own; the log says `ttt2: command lists in Polish: <n>
+phrases ours in <c> commands and <t> title lines of <k> lists`. A Tekken 8
+fighter's list keeps Tekken 8's own Polish in its Chinese place, which the
+title never shows (its character.ini says `command_languages = ja en fr it
+de es ru ko pl`): `roster.cpp` serves the pack's list with that text in
+place of the English command and ours only where Tekken 8 has none; a Tekken 7 fighter's (Tekken 7 has
+no Polish) takes ours as the stock lists do (`ttt2: <code>'s command list
+in Polish: ...`). `TTT2_TRACE_TEXTS=1` logs each text the title asks for
 (`sub_04D49F5C`: the part's number and the text's, and where from) the
 first time, to find which texts a screen shows.
 

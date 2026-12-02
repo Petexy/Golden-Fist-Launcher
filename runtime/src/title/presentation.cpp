@@ -6,6 +6,7 @@
 #include "gpu/replacements.h"
 #include "host/window.h"
 #include "title/archive.h"
+#include "title/command_list.h"
 #include "title/font.h"
 #include "title/image.h"
 #include "title/item_names.h"
@@ -595,6 +596,36 @@ void prepare_polish_items(Changed& changed) {
                          "English: markup)\n", names, moves, files, kept);
 }
 
+// The stock fighters' command lists with their phrases in our Polish (command_list.h), stored
+// uncompressed (an added fighter's: roster.cpp).
+void prepare_polish_command_lists(Changed& changed) {
+    if (command_list::polish_phrases().empty()) return;
+    const auto ofs = vfs::read_whole(std::string("/vol/") + command_list::kArchive + ".ofs");
+    const auto index = ofs ? archive::parse_index(*ofs) : std::nullopt;
+    if (!index) {
+        std::fprintf(stderr, "ttt2: warning: the command lists are not where expected; they stay English\n");
+        return;
+    }
+    size_t lists = 0, commands = 0, titles = 0;
+    command_list::Counts counts;
+    for (const archive::Entry& e : index->entries) {
+        uint8_t flags[8] = {};
+        const auto file = game_entry(command_list::kArchive, e.hash, &flags);
+        const auto polish = file ? command_list::in_polish(*file) : std::nullopt;
+        if (!polish) continue;
+        counts.phrases += polish->counts.phrases;
+        counts.left += polish->counts.left;
+        if (polish->commands + polish->titles == 0) continue;
+        changed[command_list::kArchive][e.hash] = archive::store(polish->file, e.hash, flags);
+        ++lists;
+        commands += polish->commands;
+        titles += polish->titles;
+    }
+    std::fprintf(stderr, "ttt2: command lists in Polish: %zu phrases ours in %zu commands and %zu title lines of %zu "
+                         "lists (%zu left English: none of ours)\n", counts.phrases, commands, titles, lists,
+                 counts.left);
+}
+
 } // namespace
 
 void prepare_presentation() {
@@ -667,6 +698,7 @@ void prepare_presentation() {
         }
         prepare_polish_supporters(changed);
         prepare_polish_items(changed);
+        prepare_polish_command_lists(changed);
     }
     for (const auto& [archive_name, entries] : changed) {
         if (!entries.empty() && !vfs::set_archive_entries(archive_name, entries)) {

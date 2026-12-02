@@ -210,6 +210,26 @@ class Convert(unittest.TestCase):
         setup, n, first = demos[throw['demo']]
         self.assertEqual(rows[first + n - 1], bytes([0, 0, movelist.LONG_TAIL, 0]))       # in the Throws section
 
+    def test_polish_in_the_chinese_place(self):
+        # Tekken 8's Polish goes where TTT2 keeps Chinese (the port never shows it; with Polish it shows this one), a
+        # text without one the English; the pack says so (COMMAND_LANGUAGES, character.ini command_languages)
+        texts = dict(self.texts, pl={'T_NORMAL': 'Ruchy proste', 'C_PARRY': 'Z piescia w pore %s%s' % (img(7), img(35))},
+                     **{'zh-CN': {'T_NORMAL': 'Chinese'}})
+        entries, _, _ = read_ttt2(movelist.convert(self.mvl, None, log=lambda line: None, texts_by_language=texts))
+        title, flash, parry, _, _ = entries
+        self.assertEqual(movelist.LANGUAGES[-1], 'pl')
+        self.assertEqual(movelist.COMMAND_LANGUAGES, ('ja', 'en', 'fr', 'it', 'de', 'es', 'ru', 'ko', 'pl'))
+        self.assertEqual(title['strings'][11], '    ■ Ruchy proste ■')
+        self.assertEqual(title['strings'][1], '    ■ Normal Moves ■')
+        self.assertEqual(parry['strings'][4], 'Time with punch \ue004☆')
+        self.assertEqual(parry['strings'][11], 'Z piescia w pore \ue004☆')
+        self.assertEqual(flash['strings'][11], flash['strings'][4])                       # none: the English
+        en = 'Polaris/Content/Localize/en/'
+        s = Store({en + 'GTB_Movelist.uasset': self.texts['en'],
+                   'Polaris/Content/Localize/pl/GTB_Movelist.uasset': texts['pl'],
+                   'Polaris/Content/Localize/zh-CN/GTB_Movelist.uasset': texts['zh-CN']})
+        self.assertEqual(sorted(movelist.texts(s, {'T_NORMAL', 'C_PARRY'}, log=lambda line: None)), ['en', 'pl'])
+
     def test_buffered_entry_bound_override_sets_its_icon(self):
         # an entry the demo walk cannot follow (the definition's bound_entries): its icon is the named hit when that
         # move is a bound, none when it is not; Tekken 8's tornado hit is never shown
