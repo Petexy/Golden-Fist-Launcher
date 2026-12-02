@@ -1,7 +1,9 @@
 // The title's file formats and the pictures made from them, on synthetic
 // data (no game files needed): archive scrambling, packing and rebuilding,
 // texture decoding, the font's glyph table and icon sets, the text banks'
-// button names, our Russian and Polish texts and Polish subtitles, the
+// button names, our Russian and Polish texts (the Tekken Supporters
+// container, the texts without a key, the item databases' names) and Polish
+// subtitles, the
 // copyright line without "Wii U Edition", a still without the logo's
 // subtitle getting none, and the Offline menu's SOLO GHOST BATTLE row.
 
@@ -9,6 +11,7 @@
 #include "title/draw.h"
 #include "title/font.h"
 #include "title/image.h"
+#include "title/item_names.h"
 #include "title/language.h"
 #include "title/menudata.h"
 #include "title/pictures.h"
@@ -27,6 +30,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 using namespace cafe::title;
@@ -900,6 +904,192 @@ void test_polish_texts() {
     check(well_formed, "polish: our Polish texts by key, each once, none with an icon's code point");
 }
 
+std::vector<uint8_t> table_of(const std::vector<std::vector<uint8_t>>& parts, const std::vector<size_t>& use);
+std::vector<std::vector<uint8_t>> parts_of(const std::vector<uint8_t>& t);
+
+// Polish for records without a key (made-up texts): a part whose English and second English banks hold the same
+// keyless texts, as the title's part 0 does; they take ours by their English text only.
+void test_polish_keyless() {
+    std::vector<std::vector<uint8_t>> banks;
+    for (uint8_t l = 1; l <= text::kBankRussian; ++l) {
+        std::vector<Numbered> records;
+        if (l == text::kBankEnglish || l == text::kBankEnglishAgain || l == text::kBankJapanese) {
+            records = {{1, "", "RAIN", "RAIN"}, {2, "", "Mud Ahead", "Mud Ahead"}, {3, "", "NOTHING OF OURS", "NOTHING"},
+                       {4, "", "Hold \xEF\xBF\xB4\xE8\x80\x81 tight", "Hold"}};
+        } else if (l == text::kBankRussian) {
+            records = {{0xFFFF, "", " ", "@_@"}};
+        }
+        banks.push_back(make_indexed(l, records));
+    }
+    // a keyed part after it: its English has the texts we translate (and a keyed record in its second English bank)
+    auto keyed = part(Russian::kAll);
+    keyed[text::kBankEnglish - 1] = make_indexed(text::kBankEnglish, {{1, "practice_1", "RAIN", "RAIN"},
+                                                                        {2, "practice_2", "Mud Ahead", "Mud"},
+                                                                        {3, "practice_3", "Hold \xEF\xBF\xB4\xE8\x80\x81 tight", "Hold"}});
+    keyed[text::kBankEnglishAgain - 1] = make_indexed(text::kBankEnglishAgain, {{1, "practice_1", "RAIN", "RAIN"}});
+    banks.insert(banks.end(), keyed.begin(), keyed.end());
+    const std::vector<std::vector<uint8_t>> before = banks;
+    const text::Translation ours[] = {{"practice_1", "DESZCZ"},
+                                      {"practice_2", "Błoto przed nami"},
+                                      {"practice_3", "Trzymaj mocno"}}; // (its code left out: stays English)
+    const text::Filled filled = text::put_polish(pointers_to(banks), ours);
+    const auto english = indexed(banks[1]), again = indexed(banks[2]), keyed_again = indexed(banks[12]);
+    check(filled.keyless == 4 && english.size() == 4 && english[0].text == "DESZCZ" &&
+              english[1].text == "Błoto przed nami" && english[2].text == "NOTHING OF OURS" &&
+              english[3].text == "Hold \xEF\xBF\xB4\xE8\x80\x81 tight" && english[0].key.empty() &&
+              english[1].number == 2 && english[1].header_hash == text::text_hash("Błoto przed nami") &&
+              again.size() == 4 && again[0].text == "DESZCZ" && again[1].text == "Błoto przed nami",
+          "polish: texts without a key, in both English banks, ours by their English text; English otherwise");
+    check(banks[0] == before[0] && banks[12] == before[12] && keyed_again.size() == 1 && banks[3] == before[3] &&
+              filled.kept_english == (std::vector<std::string>{"practice_3"}),
+          "polish: the other languages' banks and the second English bank's keyed records stay");
+}
+
+// A language container of 16 banks (banks 0-9 a part's, 10-15 a bank each that holds " ").
+std::vector<uint8_t> container_of(const std::vector<std::vector<uint8_t>>& part_banks) {
+    std::vector<std::vector<uint8_t>> banks = part_banks;
+    for (uint8_t l = 11; l <= 16; ++l) banks.push_back(make_indexed(l, {{0xFFFF, "", " ", "@"}}));
+    std::vector<size_t> use(16);
+    for (size_t k = 0; k < 16; ++k) use[k] = k;
+    return table_of(banks, use);
+}
+
+// The Tekken Supporters container (made-up texts): ours by key in its English bank, put at its end; the rest stays.
+void test_polish_container() {
+    const auto make_part = [] {
+        std::vector<std::vector<uint8_t>> banks;
+        for (uint8_t l = 1; l <= text::kBankRussian; ++l) {
+            const std::string own = "LINE " + std::to_string(l);
+            banks.push_back(make_indexed(l, l == text::kBankRussian
+                                                ? std::vector<Numbered>{}
+                                                : std::vector<Numbered>{{1, "talk_1", own + "\nmore", "LINE"},
+                                                                        {2, "talk_2", "Bye " + own, "Bye"}}));
+        }
+        return banks;
+    };
+    const std::vector<uint8_t> container = container_of(make_part());
+    const text::Translation ours[] = {{"talk_2", "Pa\npa"}, {"common_1", "Inny"}};
+    text::Filled filled;
+    const auto polish = text::container_in_polish(container, ours, &filled);
+    check(polish && filled.banks == (std::vector<size_t>{1}), "polish: a container's English bank changed");
+    if (!polish) return;
+    const auto before = parts_of(container), after = parts_of(*polish);
+    bool others = after.size() == 16;
+    for (size_t k = 0; k < 16 && others; ++k) {
+        others = (k == 1 || after[k] == before[k]) && get32(*polish, 4 + 8 * k) % 16 == 0 &&
+                 (k == 1 || get32(*polish, 4 + 8 * k) == get32(container, 4 + 8 * k));
+    }
+    const auto english = indexed(after[1]);
+    check(others && polish->size() % 16 == 0 && get32(*polish, 4 + 8 * 1) >= container.size() &&
+              std::equal(container.begin() + 132, container.end(), polish->begin() + 132) && english.size() == 2 &&
+              english[0].text == "LINE 2\nmore" && english[1].text == "Pa\npa" && english[1].key == "talk_2" &&
+              (word_of(after[1], 1) >> 4 & 0xF) == 2,
+          "polish: a container's English bank at its end, ours by key; the other banks and old bytes stay");
+    check(!text::container_in_polish(container, {}) && !text::container_in_polish({0, 0, 0, 16}, ours) &&
+              !text::container_in_polish(table_of(make_part(), {0, 1, 2}), ours),
+          "polish: a container without ours, or not a 16-bank container: nothing");
+}
+
+// A binary XML file (item_names.h's format) of {tag, depth, attributes} in pre-order; strings in first-use order.
+std::vector<uint8_t> bxml_of(const std::vector<std::tuple<std::string, uint32_t, std::vector<std::pair<std::string, std::string>>>>& nodes) {
+    std::string table;
+    std::map<std::string, uint32_t> at;
+    const auto intern = [&](const std::string& s) {
+        if (!at.count(s)) {
+            at[s] = static_cast<uint32_t>(table.size());
+            table += s;
+            table += '\0';
+        }
+        return at[s];
+    };
+    const size_t n = nodes.size();
+    std::vector<uint8_t> out(0x20 + 28 * n, 0);
+    std::vector<uint32_t> attrs;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& [tag, depth, as] = nodes[i];
+        // next sibling: the next node at this depth before one shallower; first child: the next node if deeper
+        uint32_t next = 0xFFFFFFFF, child = i + 1 < n && std::get<1>(nodes[i + 1]) > depth ? i + 1 : 0xFFFFFFFF;
+        for (size_t j = i + 1; j < n && std::get<1>(nodes[j]) >= depth; ++j) {
+            if (std::get<1>(nodes[j]) == depth) {
+                next = static_cast<uint32_t>(j);
+                break;
+            }
+        }
+        const size_t e = 0x20 + 28 * i;
+        put32(out, e, intern(tag));
+        put32(out, e + 4, depth);
+        put32(out, e + 8, next);
+        put32(out, e + 12, child);
+        put32(out, e + 20, static_cast<uint32_t>(as.size()));
+        put32(out, e + 24, as.empty() ? 0xFFFFFFFF : static_cast<uint32_t>(attrs.size() / 2));
+        for (const auto& [name, value] : as) {
+            attrs.push_back(intern(name));
+            attrs.push_back(intern(value));
+        }
+    }
+    for (const uint32_t a : attrs) {
+        out.resize(out.size() + 4);
+        put32(out, out.size() - 4, a);
+    }
+    const size_t strings = out.size();
+    out.insert(out.end(), table.begin(), table.end());
+    std::memcpy(out.data(), "BXML", 4);
+    put32(out, 4, static_cast<uint32_t>(out.size()));
+    put32(out, 8, static_cast<uint32_t>(strings));
+    put32(out, 16, static_cast<uint32_t>(n));
+    return out;
+}
+
+// The customization items' names (made-up texts): <English> and <English_tech> names by their English text's hash,
+// where the markup is kept; the file rebuilt in first-use order, byte for byte when nothing changes.
+void test_item_names() {
+    const std::string glyph = "\xEE\x80\x86"; // U+E006, a command glyph
+    const auto database = [&](const std::string& hat, const std::string& move, const std::string& scarf) {
+        return bxml_of({{"Item", 0, {{"label", "aaa_hat"}}},
+                        {"Japanease", 1, {{"name", "Kasa"}}},
+                        {"English", 1, {{"name", hat}}},
+                        {"French", 1, {{"name", "Chapeau"}}},
+                        {"English_tech", 1, {{"name", move}}},
+                        {"Item", 0, {{"label", "aaa_scarf"}}},
+                        {"English", 1, {{"name", scarf}}},
+                        {"French", 1, {{"name", "Hat"}}},
+                        {"English_tech", 1, {{"name", ""}}}});
+    };
+    const std::string move = "Press " + glyph + " now", our_move = "Naciśnij " + glyph, scarf = "Szalik " + glyph;
+    const std::vector<uint8_t> file = database("Hat", move, "Scarf");
+    const item_names::Name ours[] = {{item_names::english_hash("Hat"), "Kapelusz"},
+                                     {item_names::english_hash(move), our_move},
+                                     {item_names::english_hash("Scarf"), scarf}}; // (a glyph of its own)
+    const auto none = item_names::in_polish(file, {});
+    check(none && none->file == file && none->names == 0, "items: nothing of ours, the file byte for byte");
+    const auto polish = item_names::in_polish(file, ours);
+    check(polish && polish->names == 1 && polish->moves == 1 && polish->kept == 1 &&
+              polish->file == database("Kapelusz", our_move, "Scarf"),
+          "items: the English name and move text ours, the French 'Hat' and a text whose markup differs stay");
+    check(item_names::english_hash("") == 0xCBF29CE484222325ull && item_names::english_hash("a") == 0xAF63DC4C8601EC8Cull,
+          "items: the English text's hash is 64-bit FNV-1a");
+    std::vector<uint8_t> short_file = file;
+    put32(short_file, 4, static_cast<uint32_t>(file.size() + 1));
+    std::vector<uint8_t> bad_attribute = file;
+    put32(bad_attribute, 0x20 + 24, 99); // the first node's attributes past the table
+    check(!item_names::in_polish(short_file, ours) && !item_names::in_polish(bad_attribute, ours) &&
+              !item_names::in_polish({'B', 'X', 'M', 'L'}, ours),
+          "items: a file that is not a database this reads: nothing");
+    // the table: each hash once, texts without the icons' code points, typographic quotes or braces
+    std::set<uint64_t> hashes;
+    bool well_formed = true;
+    for (const item_names::Name& n : item_names::polish_names()) {
+        well_formed = well_formed && hashes.insert(n.english).second && !n.text.empty();
+        for (const char32_t c : code_points(n.text)) {
+            well_formed = well_formed && c != text::kRightButton && c != text::kBottomButton && c != text::kTopButton &&
+                          c != text::kLeftButton && c != text::kStartButton && c != text::kSelectButton &&
+                          c != text::kPad && !(c >= 0x3400 && c < 0xE000) && c != U'„' && c != U'”' &&
+                          c != U'…' && c != U'{' && c != U'}';
+        }
+    }
+    check(well_formed, "items: our names by hash, each once, none with an icon's code point");
+}
+
 // A timed subtitle line (show and hide frames as code points below U+0800, then the words).
 std::string timed(const std::string& words, char32_t show, char32_t hide) {
     const auto utf8 = [](char32_t c) {
@@ -1369,6 +1559,9 @@ int main() {
     test_missing_texts();
     test_markup();
     test_polish_texts();
+    test_polish_keyless();
+    test_polish_container();
+    test_item_names();
     test_subtitles();
     test_language();
     test_copyright_line();

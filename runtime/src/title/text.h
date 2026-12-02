@@ -98,6 +98,7 @@ struct Filled {
     std::vector<size_t> banks;               // the banks changed (their language byte kept, rebuilt with their index)
     std::vector<std::string> kept_english;   // the keys of our texts left out: their markup is not English's
     std::vector<std::string> unresolved;     // ... and of those left out as they name a record the banks lack
+    size_t keyless = 0;                      // records without a key given ours by their English text (put_polish)
 };
 Filled fill_missing_texts(std::vector<std::vector<uint8_t>*> banks,
                           std::span<const Translation> russian = russian_texts());
@@ -113,9 +114,29 @@ std::span<const Translation> polish_texts();
 // text in the banks), else stay English; one whose markup is not the
 // English text's (its line breaks aside: lines may break elsewhere, and
 // table 1 counts the new text's) stays English. `banks` in an archive's
-// order, each part's in the languages' order. (Records without a key, the
-// arcade texts the other languages show in English too, stay English.)
+// order, each part's in the languages' order. Records without a key (the
+// arcade texts of data003's first part, in its English bank and the second
+// English one, the same texts: the other languages' banks of it are empty;
+// the title in English loads them, though none was seen on screen in its
+// arcade mode) get ours by their English text only.
 Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Translation> polish = polish_texts());
+
+// A language container of texts (a u32 count of 16, then 16 x {u32 offset,
+// u32 size} of its banks, 16-aligned, bank k of language k + 1): the Tekken
+// Supporters mode's dialogue (entry b094f830 of data003, read at start-up;
+// keys "supporters_1" ...). put_polish over its banks of Japanese to
+// Russian; a changed English bank is put at the container's end (16-aligned)
+// and its entry points there, the other banks stay where they were. Nothing
+// when it is not such a container or nothing changed.
+inline constexpr uint32_t kSupportersFile = 0xB094F830;
+std::optional<std::vector<uint8_t>> container_in_polish(const std::vector<uint8_t>& container,
+                                                        std::span<const Translation> polish = polish_texts(),
+                                                        Filled* filled = nullptr);
+
+// A test aid (TTT2_TRACE_TEXTS=1, off by default): logs each text the title
+// asks its texts for (sub_04D49F5C: `which` = the part's number << 24 | the
+// text's number; `caller` its return address) the first time it is asked.
+void trace_text_read(uint32_t which, uint32_t caller);
 
 // The bank with texts changed: `change` gets each record's text (table 1's
 // order) and gives its new text, or nothing to keep it; a changed record as

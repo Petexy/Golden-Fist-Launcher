@@ -1,8 +1,11 @@
 #include "title/text.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -726,6 +729,7 @@ Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Tran
     struct EnglishPart {
         size_t at;
         Indexed english;
+        bool again; // the part's second English bank (its records without a key only)
     };
     std::vector<EnglishPart> parts;
     for (size_t i = kLanguages - 1; i < banks.size(); ++i) {
@@ -733,8 +737,12 @@ Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Tran
         bool part = true;
         for (size_t l = 0; l < kLanguages && part; ++l) part = bank_language(*banks[i + 1 - kLanguages + l]) == l + 1;
         if (!part) continue;
-        const size_t at = i + kBankEnglish - kLanguages;
-        if (auto english = read_index(*banks[at])) parts.push_back({at, std::move(*english)});
+        for (const uint8_t language : {kBankEnglish, kBankEnglishAgain}) {
+            const size_t at = i + language - kLanguages;
+            if (auto english = read_index(*banks[at])) {
+                parts.push_back({at, std::move(*english), language == kBankEnglishAgain});
+            }
+        }
     }
     std::map<std::string_view, std::string_view> ours;
     for (const Translation& t : polish) ours.emplace(t.key, t.text);
@@ -743,6 +751,7 @@ Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Tran
     // English and gives none.
     std::map<std::string, std::string_view, std::less<>> by_english;
     for (const EnglishPart& part : parts) {
+        if (part.again) continue;
         for (const Indexed::Record& r : part.english.records) {
             if (!r.keyed || text_of(r).empty()) continue;
             const auto our = ours.find(key_of(r));
@@ -753,8 +762,9 @@ Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Tran
     for (EnglishPart& part : parts) {
         bool changed = false;
         for (Indexed::Record& r : part.english.records) {
-            if (!r.keyed || text_of(r).empty()) continue;
-            const auto our = ours.find(key_of(r));
+            if (text_of(r).empty() || (r.keyed && part.again)) continue;
+            // (a record without a key: by its English text only)
+            const auto our = r.keyed ? ours.find(key_of(r)) : ours.end();
             if (our != ours.end() && our->second.empty()) continue; // pinned: stays English
             const auto same = our == ours.end() ? by_english.find(text_of(r)) : by_english.end();
             if (our == ours.end() && same == by_english.end()) continue;
@@ -764,6 +774,7 @@ Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Tran
                 continue;
             }
             r = with_text(r, text);
+            filled.keyless += !r.keyed;
             changed = true;
         }
         if (!changed) continue;
@@ -771,6 +782,48 @@ Filled put_polish(std::vector<std::vector<uint8_t>*> banks, std::span<const Tran
         filled.banks.push_back(part.at);
     }
     return filled;
+}
+
+std::optional<std::vector<uint8_t>> container_in_polish(const std::vector<uint8_t>& container,
+                                                        std::span<const Translation> polish, Filled* filled) {
+    constexpr size_t kBanks = 16;
+    if (container.size() < 4 + 8 * kBanks || be32(container, 0) != kBanks) return std::nullopt;
+    std::vector<std::vector<uint8_t>> banks;
+    for (size_t k = 0; k < kBankRussian; ++k) {
+        const size_t offset = be32(container, 4 + 8 * k), size = be32(container, 8 + 8 * k);
+        if (offset > container.size() || size > container.size() - offset) return std::nullopt;
+        banks.emplace_back(container.begin() + static_cast<ptrdiff_t>(offset),
+                           container.begin() + static_cast<ptrdiff_t>(offset + size));
+    }
+    std::vector<std::vector<uint8_t>*> pointers;
+    for (std::vector<uint8_t>& b : banks) pointers.push_back(&b);
+    Filled done = put_polish(pointers, polish);
+    const size_t english = kBankEnglish - 1;
+    const bool changed = std::find(done.banks.begin(), done.banks.end(), english) != done.banks.end();
+    if (filled) *filled = std::move(done);
+    if (!changed) return std::nullopt;
+    std::vector<uint8_t> out = container;
+    out.resize(align16(out.size()), 0);
+    put_be32(out, 4 + 8 * english, static_cast<uint32_t>(out.size()));
+    put_be32(out, 8 + 8 * english, static_cast<uint32_t>(banks[english].size()));
+    out.insert(out.end(), banks[english].begin(), banks[english].end());
+    out.resize(align16(out.size()), 0);
+    return out;
+}
+
+void trace_text_read(uint32_t which, uint32_t caller) {
+    static const bool on = [] {
+        const char* v = std::getenv("TTT2_TRACE_TEXTS");
+        return v != nullptr && *v != '\0' && *v != '0';
+    }();
+    if (!on) return;
+    static std::mutex mutex;
+    static std::set<uint32_t> seen;
+    {
+        std::lock_guard lock(mutex);
+        if (!seen.insert(which).second) return;
+    }
+    std::fprintf(stderr, "ttt2: text read: part %u text %u (from %08X)\n", which >> 24, which & 0xFFFFFF, caller);
 }
 
 std::optional<std::vector<uint8_t>> with_texts(

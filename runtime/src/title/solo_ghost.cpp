@@ -16,6 +16,7 @@
 #include "title/archive.h"
 #include "title/menudata.h"
 #include "title/presentation.h"
+#include "title/text.h"
 
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
@@ -167,9 +168,11 @@ PPC_FUNC(sub_06EE94D0) {
 // The title's texts (sub_04D49F5C: r3 the texts, r4 the bank's number << 24
 // | the text's; -> r3 the text, UTF-8): the fight's corner (sub_033DB714 and
 // sub_033DAEAC, every frame) names the mode by common 144, GHOST BATTLE.
+// (TTT2_TRACE_TEXTS logs the texts asked for: text::trace_text_read.)
 constexpr uint32_t kModeName = 0x03000090, kCornerName[] = {0x033DBFE4, 0x033DAF74};
 PPC_FUNC(sub_04D49F5C_orig);
 PPC_FUNC(sub_04D49F5C) {
+    cafe::title::text::trace_text_read(ctx.r[4], ctx.lr);
     if (ctx.r[4] == kModeName && (ctx.lr == kCornerName[0] || ctx.lr == kCornerName[1]) &&
         cafe::title::solo_ghost_battle()) {
         // as a text of a bank: its length in characters before it

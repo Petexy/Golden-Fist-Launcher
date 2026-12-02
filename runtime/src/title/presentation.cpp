@@ -8,6 +8,7 @@
 #include "title/archive.h"
 #include "title/font.h"
 #include "title/image.h"
+#include "title/item_names.h"
 #include "title/language.h"
 #include "title/subtitles.h"
 #include "title/text.h"
@@ -544,6 +545,58 @@ void replace_texture(const ntp3::Texture& original, std::function<const std::vec
     gpu::add_texture_replacement(std::move(r));
 }
 
+namespace {
+
+using Changed = std::map<std::string, std::map<uint32_t, std::vector<uint8_t>>>;
+
+// The Tekken Supporters mode's dialogue (a language container of its own, read at start-up) in our Polish.
+void prepare_polish_supporters(Changed& changed) {
+    uint8_t flags[8] = {};
+    const auto file = game_entry(kFontArchive, text::kSupportersFile, &flags);
+    text::Filled filled;
+    const auto polish = file ? text::container_in_polish(*file, text::polish_texts(), &filled) : std::nullopt;
+    for (const std::string& key : filled.kept_english) {
+        std::fprintf(stderr, "ttt2: Polish text %s left in English: its markup is not the English text's\n",
+                     key.c_str());
+    }
+    if (!polish) {
+        std::fprintf(stderr, file ? "ttt2: Tekken Supporters: none of our texts fits; they stay English\n"
+                                  : "ttt2: warning: the Tekken Supporters texts are not where expected; they stay "
+                                    "English\n");
+        return;
+    }
+    changed[kFontArchive][text::kSupportersFile] = archive::pack(*polish, text::kSupportersFile, flags);
+    std::fprintf(stderr, "ttt2: Tekken Supporters in Polish\n");
+}
+
+// The customization items' names and move texts in our Polish (item_names.h): every item database of the
+// archive, stored uncompressed (archive::store: quick, they are read when CUSTOMIZE mode opens).
+void prepare_polish_items(Changed& changed) {
+    if (item_names::polish_names().empty()) return;
+    const auto ofs = vfs::read_whole(std::string("/vol/") + item_names::kArchive + ".ofs");
+    const auto index = ofs ? archive::parse_index(*ofs) : std::nullopt;
+    if (!index) {
+        std::fprintf(stderr, "ttt2: warning: the item databases are not where expected; their names stay English\n");
+        return;
+    }
+    size_t files = 0, names = 0, moves = 0, kept = 0;
+    for (const archive::Entry& e : index->entries) {
+        uint8_t flags[8] = {};
+        const auto file = game_entry(item_names::kArchive, e.hash, &flags);
+        const auto polish = file ? item_names::in_polish(*file) : std::nullopt;
+        if (!polish || polish->names + polish->moves == 0) continue;
+        changed[item_names::kArchive][e.hash] = archive::store(polish->file, e.hash, flags);
+        ++files;
+        names += polish->names;
+        moves += polish->moves;
+        kept += polish->kept;
+    }
+    std::fprintf(stderr, "ttt2: item names in Polish: %zu names and %zu move texts ours in %zu databases (%zu left "
+                         "English: markup)\n", names, moves, files, kept);
+}
+
+} // namespace
+
 void prepare_presentation() {
     const auto begin = std::chrono::steady_clock::now();
     // Texts name buttons by code points only the changed fonts show as icons.
@@ -551,7 +604,7 @@ void prepare_presentation() {
     banks.insert(banks.end(), std::make_move_iterator(patch.begin()), std::make_move_iterator(patch.end()));
     std::set<char32_t> used;
     for (const Bank& b : banks) text::code_points(b.contents, used);
-    std::map<std::string, std::map<uint32_t, std::vector<uint8_t>>> changed;
+    Changed changed;
     changed[kFontArchive] = prepare_icons(used);
     const bool icons = !changed[kFontArchive].empty();
     // (Russian lacks the Wii U's own texts: they come in Russian, ours (naming records of the player's Russian
@@ -584,6 +637,10 @@ void prepare_presentation() {
             std::fprintf(stderr, "ttt2: Polish text %s left in English: its markup is not the English text's\n",
                          key.c_str());
         }
+        if (polish.keyless > 0) {
+            std::fprintf(stderr, "ttt2: Polish: %zu texts without a key in ours by their English text (%s)\n",
+                         polish.keyless, archive_name);
+        }
     }
     size_t rewritten = 0;
     for (size_t i = 0; i < banks.size(); ++i) {
@@ -608,6 +665,8 @@ void prepare_presentation() {
             std::fprintf(stderr, "ttt2: %.*s in Polish: %zu of %zu lines ours (%zu said in English shown too)\n", name,
                          movies.name.data(), polish->texts, polish->worded, polish->spoken);
         }
+        prepare_polish_supporters(changed);
+        prepare_polish_items(changed);
     }
     for (const auto& [archive_name, entries] : changed) {
         if (!entries.empty() && !vfs::set_archive_entries(archive_name, entries)) {
