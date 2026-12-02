@@ -593,14 +593,21 @@ void prepare_presentation() {
         if (renamed || filled[i]) changed[b.archive][b.hash] = archive::pack(b.contents, b.hash, b.flags);
     }
     if (language::place() == language::kPolish) {
-        // the Fight Lab story's lines in our Polish (subtitles.h)
-        uint8_t flags[8] = {};
-        const auto story = game_entry(kFontArchive, subtitles::kStoryFile, &flags);
-        const auto polish = story ? subtitles::in_polish(*story, subtitles::story_lines()) : std::nullopt;
-        if (polish && polish->ours > 0) {
-            changed[kFontArchive][subtitles::kStoryFile] = archive::pack(polish->file, subtitles::kStoryFile, flags);
+        // the movies' lines in our Polish (subtitles.h)
+        for (const subtitles::MovieFile& movies : subtitles::movie_files()) {
+            const auto name = static_cast<int>(movies.name.size());
+            uint8_t flags[8] = {};
+            const auto file = game_entry(kFontArchive, movies.hash, &flags);
+            const auto polish = file ? subtitles::in_polish(*file, movies.lines) : std::nullopt;
+            if (!polish) {
+                std::fprintf(stderr, "ttt2: warning: the subtitles of the %.*s are not where expected; they stay "
+                                     "English\n", name, movies.name.data());
+                continue;
+            }
+            if (polish->texts > 0) changed[kFontArchive][movies.hash] = archive::pack(polish->file, movies.hash, flags);
+            std::fprintf(stderr, "ttt2: %.*s in Polish: %zu of %zu lines ours (%zu said in English shown too)\n", name,
+                         movies.name.data(), polish->texts, polish->worded, polish->spoken);
         }
-        std::fprintf(stderr, "ttt2: Fight Lab story in Polish: %zu of its movies' lines ours\n", polish ? polish->ours : 0);
     }
     for (const auto& [archive_name, entries] : changed) {
         if (!entries.empty() && !vfs::set_archive_entries(archive_name, entries)) {

@@ -2,8 +2,10 @@
 
 #include "title/text.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
+#include <utility>
 
 namespace cafe::title::subtitles {
 namespace {
@@ -25,6 +27,16 @@ constexpr PolishLine kStory[] = {
     {}, // (the end: the table may be empty)
 };
 
+constexpr PolishLine kEnding[] = {
+#include "title/subtitles_ending_polish.inc"
+    {}, // (the end: the table may be empty)
+};
+
+constexpr PolishLine kOpening[] = {
+#include "title/subtitles_opening_polish.inc"
+    {}, // (the end: the table may be empty)
+};
+
 std::vector<Line> lines_of(std::span<const PolishLine> table) {
     std::vector<Line> out;
     for (const PolishLine& l : table) {
@@ -38,14 +50,26 @@ std::vector<Line> lines_of(std::span<const PolishLine> table) {
 constexpr std::string_view kShow = "\xEF\xBF\xBB", kStart = "\xEF\xBF\xB5\x01",
                            kEnd = "\xEF\xBF\xBB\x01\xEF\xBF\xBC\xEF\xBF\xBF";
 
-// The text with `words` in its words' place; nothing when it is not a timed line.
-std::optional<std::string> with_words(std::string_view text, std::string_view words) {
+// Where a timed line's words begin and end; nothing when it is not a timed line.
+std::optional<std::pair<size_t, size_t>> words_in(std::string_view text) {
     const size_t start = text.find(kStart);
     if (!text.starts_with(kShow) || start == std::string_view::npos || !text.ends_with(kEnd) ||
         start + kStart.size() > text.size() - kEnd.size()) {
         return std::nullopt;
     }
-    return std::string(text.substr(0, start + kStart.size())) + std::string(words) + std::string(kEnd);
+    return std::pair{start + kStart.size(), text.size() - kEnd.size()};
+}
+
+// The text with `words` in its words' place, the old words' closing line breaks kept (in every language they
+// lift a line over the picture's own text, as the English one's place); nothing when it is not a timed line.
+std::optional<std::string> with_words(std::string_view text, std::string_view words) {
+    const auto in = words_in(text);
+    if (!in) return std::nullopt;
+    const std::string_view old = text.substr(in->first, in->second - in->first);
+    size_t lift = 0;
+    while (lift < old.size() && old[old.size() - 1 - lift] == '\n') ++lift;
+    return std::string(text.substr(0, in->first)) + std::string(words) + std::string(old.substr(old.size() - lift)) +
+           std::string(kEnd);
 }
 
 uint32_t be32(const std::vector<uint8_t>& b, size_t at) {
@@ -73,20 +97,49 @@ std::optional<std::vector<std::pair<size_t, size_t>>> table_of(const std::vector
     return out;
 }
 
-// The first text of a bank, or nothing.
-std::optional<std::string> first_text(const std::vector<uint8_t>& bank) {
-    std::optional<std::string> first;
-    text::with_texts(bank, [&](size_t record, std::string_view text) -> std::optional<std::string> {
-        if (record == 0) first = std::string(text);
-        return std::nullopt;
-    });
-    return first;
+// A record's flag in its bank's index (table 1's word, the low bits): its line is spoken in the bank's own
+// language, and the title does not show it (English's bank has it on the lines said in English).
+constexpr uint32_t kSpoken = 0x8;
+
+// The bank with every record's line shown (kSpoken taken off); how many were hidden.
+size_t show_spoken(std::vector<uint8_t>& bank) {
+    if (bank.size() < 0x20) return 0;
+    const size_t index = be32(bank, 16);
+    if (index > bank.size() - 4) return 0;
+    const size_t count = be32(bank, index);
+    if (count > (bank.size() - index - 4) / 16) return 0;
+    size_t shown = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t at = index + 4 + 16 * i + 12;
+        const uint32_t word = be32(bank, at);
+        if (!(word & kSpoken)) continue;
+        put_be32(bank, at, word & ~kSpoken);
+        ++shown;
+    }
+    return shown;
 }
 
-// A line's container with Polish in its English entry, or nothing to keep it.
+// The texts of a bank, by record.
+std::vector<std::string> texts_of(const std::vector<uint8_t>& bank) {
+    std::vector<std::string> texts;
+    text::with_texts(bank, [&](size_t, std::string_view text) -> std::optional<std::string> {
+        texts.emplace_back(text);
+        return std::nullopt;
+    });
+    return texts;
+}
+
+// The first text of a bank, or nothing.
+std::optional<std::string> first_text(const std::vector<uint8_t>& bank) {
+    std::vector<std::string> texts = texts_of(bank);
+    if (texts.empty()) return std::nullopt;
+    return std::move(texts.front());
+}
+
+// A line's container with Polish in its English entry, or nothing to keep it; `counts` counts its texts.
 std::optional<std::vector<uint8_t>> container_in_polish(const std::vector<uint8_t>& container, size_t entry,
                                                         const std::map<std::string, std::string_view>& ours,
-                                                        bool& added) {
+                                                        bool& added, Polish& counts) {
     const auto banks = table_of(container, container.size());
     if (!banks || banks->size() <= kPolishEntry) return std::nullopt;
     const auto bank = [&](size_t k) {
@@ -107,17 +160,35 @@ std::optional<std::vector<uint8_t>> container_in_polish(const std::vector<uint8_
         added = true;
         return out;
     }
+    // (the records with words in a language of the title's, entries 0 to 9: English's own, or captions its
+    // picture shows that the others' fill)
+    std::vector<bool> worded;
+    for (size_t k = 0; k < kPolishEntry; ++k) {
+        const std::vector<std::string> texts = texts_of(bank(k));
+        worded.resize(std::max(worded.size(), texts.size()));
+        for (size_t r = 0; r < texts.size(); ++r) {
+            const auto in = words_in(texts[r]);
+            if (in && in->second > in->first) worded[r] = true;
+        }
+    }
     // ours, with the English line's timing
     const auto changed = text::with_texts(bank(kEnglishEntry), [&](size_t record, std::string_view text) {
+        counts.worded += worded[record];
         const std::string key = std::to_string(entry) + (record == 0 ? "" : "." + std::to_string(record));
         const auto our = ours.find(key);
-        return our == ours.end() ? std::nullopt : with_words(text, our->second);
+        std::optional<std::string> line = our == ours.end() ? std::nullopt : with_words(text, our->second);
+        counts.texts += line && *line != text;
+        return line;
     });
-    if (!changed || *changed == bank(kEnglishEntry)) return std::nullopt;
+    if (!changed) return std::nullopt;
+    // (nothing is said in Polish: the lines English's bank hides as said in English show too, ours or English)
+    std::vector<uint8_t> english = std::move(*changed);
+    counts.spoken += show_spoken(english);
+    if (english == bank(kEnglishEntry)) return std::nullopt;
     pad16(out);
     put_be32(out, 4 + 8 * kEnglishEntry, static_cast<uint32_t>(out.size()));
-    put_be32(out, 8 + 8 * kEnglishEntry, static_cast<uint32_t>(changed->size()));
-    out.insert(out.end(), changed->begin(), changed->end());
+    put_be32(out, 8 + 8 * kEnglishEntry, static_cast<uint32_t>(english.size()));
+    out.insert(out.end(), english.begin(), english.end());
     return out;
 }
 
@@ -128,9 +199,14 @@ std::span<const Line> polish_lines() {
     return lines;
 }
 
-std::span<const Line> story_lines() {
-    static const std::vector<Line> lines = lines_of(kStory);
-    return lines;
+std::span<const MovieFile> movie_files() {
+    static const std::vector<Line> story = lines_of(kStory), ending = lines_of(kEnding), opening = lines_of(kOpening);
+    static const MovieFile files[] = {
+        {kStoryFile, "Fight Lab story", story},
+        {kEndingFile, "ending movies", ending},
+        {kOpeningFile, "opening movies", opening},
+    };
+    return files;
 }
 
 std::optional<Polish> in_polish(const std::vector<uint8_t>& file, std::span<const Line> ours) {
@@ -148,9 +224,10 @@ std::optional<Polish> in_polish(const std::vector<uint8_t>& file, std::span<cons
         std::vector<uint8_t> entry(file.begin() + static_cast<ptrdiff_t>(offset),
                                    file.begin() + static_cast<ptrdiff_t>(offset + size));
         bool added = false;
-        if (auto changed = container_in_polish(entry, i, by_key, added)) {
+        const size_t texts = polish.texts;
+        if (auto changed = container_in_polish(entry, i, by_key, added, polish)) {
             entry = std::move(*changed);
-            ++(added ? polish.added : polish.ours);
+            if (added || polish.texts > texts) ++(added ? polish.added : polish.ours);
         }
         put_be32(out, 4 + 8 * i, static_cast<uint32_t>(out.size()));
         put_be32(out, 8 + 8 * i, static_cast<uint32_t>(entry.size()));

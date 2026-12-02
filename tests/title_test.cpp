@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -962,6 +963,91 @@ std::vector<uint8_t> line_container(const std::vector<std::string>& english, boo
     return table_of(banks, use);
 }
 
+// A movie's language container (the movies' subtitle files): English's records at entry 1, French's at 3, the
+// other languages' English's, " " from entry 10 on; the records said in English (`said`) and in French
+// (`dit`) flagged so in their banks' index (the title does not show them in that language).
+std::vector<uint8_t> movie_container(const std::vector<std::string>& english, const std::vector<std::string>& french,
+                                     const std::set<size_t>& said = {}, const std::set<size_t>& dit = {}) {
+    std::vector<std::vector<uint8_t>> banks;
+    std::vector<size_t> use;
+    for (uint8_t e = 0; e < 16; ++e) {
+        const std::vector<std::string>& texts = e == 3 ? french : e >= 10 ? std::vector<std::string>{" "} : english;
+        std::vector<Numbered> records;
+        for (size_t k = 0; k < texts.size(); ++k) records.push_back({static_cast<uint32_t>(k), "", texts[k], ""});
+        banks.push_back(make_indexed(static_cast<uint8_t>(e + 1), records));
+        for (const size_t k : e == 1 ? said : e == 3 ? dit : std::set<size_t>{}) {
+            put32(banks.back(), 0x40 + 16 * k, word_of(banks.back(), k) | 0x8);
+        }
+        use.push_back(e);
+    }
+    return table_of(banks, use);
+}
+
+// The ending movies' file (a movie by fighter id * 2, the odd entries empty) and the opening movies' (two movies),
+// made-up texts.
+void test_movie_subtitles() {
+    const std::vector<std::vector<uint8_t>> endings = {
+        movie_container({timed("Hello", 'A', 'B'), timed("One line", 'C', 'D'), timed("", 'E', 'F'),
+                         timed("Two\nlines", 'G', 'H')},
+                        {timed("Salut", 'A', 'B'), timed("Une ligne", 'C', 'D'), timed("ECRIT", 'E', 'F'),
+                         timed("Deux\nlignes", 'G', 'H')},
+                        {0, 3}, {1}), // 0: a caption only French fills (2), one not ours (3), two said in English
+        {0xFF, 0xFF, 0xFF, 0xFF},                         // 1: none
+        movie_container({timed("", 'A', 'B'), timed("Later", 0x100, 0x7FF)},
+                        {timed("", 'A', 'B'), timed("Plus tard", 0x100, 0x7FF)}), // 2: a record empty in every language
+        {0xFF, 0xFF, 0xFF, 0xFF},                                                 // 3: none
+        movie_container({timed("Nobody", 'A', 'B')}, {timed("Personne", 'A', 'B')}), // 4: none of ours
+        movie_container({timed("Said", 'A', 'B')}, {timed("Dit", 'A', 'B')}, {0}),   // 5: none of ours, said in English
+        movie_container({timed("A sign\n\n\n", 'A', 'B')}, {timed("Une enseigne\n\n\n", 'A', 'B')}), // 6: lifted
+    };
+    const std::vector<uint8_t> file = table_of(endings, {0, 1, 2, 3, 4, 5, 6});
+    const subtitles::Line ours[] = {{"0", "Cześć"}, {"0.1", "Dwie\nlinie"}, {"0.2", "NAPIS"}, {"2.1", "Później"},
+                                    {"2", "Puste"}, {"6", "Szyld"}, {"7", "Nikt"}};
+    const auto polish = subtitles::in_polish(file, ours);
+    check(polish && polish->ours == 3 && polish->added == 0 && polish->texts == 6 && polish->worded == 8 &&
+              polish->spoken == 3,
+          "movies: the endings' file, ours in three movies, its texts with words in a language counted");
+    if (!polish) return;
+    const auto entries = parts_of(polish->file);
+    const auto english = [&](size_t movie) { return parts_of(entries[movie])[1]; };
+    const auto text_of = [&](size_t movie, size_t k) {
+        const auto records = indexed(english(movie));
+        return k < records.size() ? records[k].text : std::string("?");
+    };
+    check(entries.size() == 7 && text_of(0, 0) == timed("Cześć", 'A', 'B') &&
+              text_of(0, 1) == timed("Dwie\nlinie", 'C', 'D') && text_of(0, 2) == timed("NAPIS", 'E', 'F') &&
+              text_of(0, 3) == timed("Two\nlines", 'G', 'H') &&
+              text_of(2, 0) == timed("Puste", 'A', 'B') && text_of(2, 1) == timed("Później", 0x100, 0x7FF),
+          "movies: ours with the English timing, the caption English leaves empty too, a line not ours stays");
+    check(entries.size() == 7 && text_of(6, 0) == timed("Szyld\n\n\n", 'A', 'B') &&
+              word_of(english(6), 0) == 0x42,
+          "movies: a line the English lifts with closing line breaks lifted the same");
+    check(entries.size() == 7 && (word_of(english(0), 1) >> 4 & 0xF) == 2 &&
+              (word_of(english(0), 0) >> 4 & 0xF) == 1 &&
+              indexed(english(0))[1].header_hash == text::text_hash(timed("Dwie\nlinie", 'C', 'D')),
+          "movies: a line of ours in two lines counts two");
+    bool kept = entries.size() == 7 && entries[1] == endings[1] && entries[3] == endings[3] && entries[4] == endings[4];
+    for (const size_t m : {size_t{0}, size_t{2}, size_t{5}}) {
+        for (size_t e = 0; kept && e < 16; ++e) kept = e == 1 || parts_of(entries[m])[e] == parts_of(endings[m])[e];
+    }
+    check(kept, "movies: the other languages' banks, the empty entries and a movie without ours stay");
+    check(entries.size() == 7 && word_of(english(0), 0) == 0x12 && word_of(english(0), 3) == 0x30012 &&
+              word_of(english(5), 0) == 0x12 && text_of(5, 0) == timed("Said", 'A', 'B') &&
+              (word_of(parts_of(entries[0])[3], 1) & 0x8) != 0,
+          "movies: the lines said in English shown (ours or English's), French's own flag kept");
+
+    const std::vector<std::vector<uint8_t>> openings = {
+        movie_container({timed("Welcome\nall", 'A', 'B'), timed("Which road", 'C', 'D')},
+                        {timed("Bienvenue", 'A', 'B'), timed("Quelle route", 'C', 'D')}, {1}),
+        movie_container({timed("Here we are", 'A', 'B')}, {timed("Nous y voila", 'A', 'B')})};
+    const subtitles::Line opening[] = {{"0", "Witajcie\nwszyscy"}, {"0.1", "Która droga"}, {"1", "Jesteśmy"}};
+    const auto opened = subtitles::in_polish(table_of(openings, {0, 1}), opening);
+    check(opened && opened->ours == 2 && opened->texts == 3 && opened->worded == 3 && opened->spoken == 1 &&
+              indexed(parts_of(parts_of(opened->file)[1])[1])[0].text == timed("Jesteśmy", 'A', 'B') &&
+              word_of(parts_of(parts_of(opened->file)[0])[1], 1) == 0x10012,
+          "movies: the opening movies' file, both movies ours, its line said in English shown");
+}
+
 void test_subtitles() {
     const std::vector<std::vector<uint8_t>> lines = {
         line_container({timed("Hello there", '@', 0x90)}, false, ""),                         // 0: the title's
@@ -1016,22 +1102,34 @@ void test_subtitles() {
               movie(0, 1) == timed("Mówione", 'C', 'D') && movie(0, 2) == timed("Not ours", 'E', 'F') &&
               movie(1, 0) == timed("Potem", 'G', 'H'),
           "subtitles: the story's lines in ours, the empty ones (captions) too, with the English timing");
-    // the tables: "N" / "N.k" keys, each once, a line of words (no control codes, no typographic quotes)
+    test_movie_subtitles();
+    // the tables: "N" / "N.k" keys, each once, a line of words (no control codes but a movie line's break, no
+    // typographic quotes)
     bool well_formed = true;
-    for (const auto table : {subtitles::polish_lines(), subtitles::story_lines()}) {
+    std::vector<std::span<const subtitles::Line>> tables = {subtitles::polish_lines()};
+    std::set<uint32_t> files;
+    for (const subtitles::MovieFile& m : subtitles::movie_files()) {
+        tables.push_back(m.lines);
+        well_formed = well_formed && files.insert(m.hash).second && !m.name.empty() && !m.lines.empty();
+    }
+    for (const auto table : tables) {
         std::set<std::string_view> keys;
         for (const subtitles::Line& l : table) {
             const bool key = !l.key.empty() && std::all_of(l.key.begin(), l.key.end(), [](char c) {
                 return (c >= '0' && c <= '9') || c == '.';
             });
-            well_formed = well_formed && key && keys.insert(l.key).second && !l.text.empty();
+            well_formed = well_formed && key && keys.insert(l.key).second && !l.text.empty() &&
+                          !l.text.starts_with('\n') && !l.text.ends_with('\n') && l.text.find("\n\n") == l.text.npos;
             for (const char32_t c : code_points(l.text)) {
-                well_formed = well_formed && c >= 0x20 && c < 0xE000 && c != U'\u00AB' && c != U'\u201E' &&
-                              c != U'\u201D' && c != U'\u2026' && c != U'\u2013';
+                well_formed = well_formed && (c >= 0x20 || (c == '\n' && table.data() != tables[0].data())) &&
+                              c < 0x3400 && c != U'\u00AB' && c != U'\u201E' && c != U'\u201D' && c != U'\u2026' &&
+                              c != U'\u2013';
             }
         }
     }
-    check(well_formed && !subtitles::story_lines().empty(), "subtitles: our tables' keys and lines well formed");
+    check(well_formed && files == std::set<uint32_t>{subtitles::kStoryFile, subtitles::kEndingFile,
+                                                     subtitles::kOpeningFile},
+          "subtitles: our tables' keys and lines well formed, the three movies' files with lines of ours");
 }
 
 void test_language() {
