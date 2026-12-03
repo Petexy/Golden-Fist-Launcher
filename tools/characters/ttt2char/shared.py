@@ -2,13 +2,16 @@
 
 Each added fighter changes some of the title's own entries: the 2D layouts (its labels beside Paul's, its select
 grid cell), the big portraits' container, the fights' HUD pictures, the costume palettes and colour grid (its
-player 2 colours) and the select screen's announcer bank (its name call). Packs made one by one would each carry a
+player 2 colours), the select screen's announcer bank (its name call) and the subtitle file (its intro and win
+lines' text: convert/subtitles.py, from its pack's source/subtitles.json). Packs made one by one would each carry a
 copy and the last would win, so these are made here for all installed packs together, each fighter in its place
 (pack.place): after an import, from each pack's `colours.json` (its player 2 colours) and each fighter's pictures
 and name call, which come from its own game (Tekken 7 or Tekken 8): from the copy its import saved in its pack
 (`source/`: source_files), else from that game again (source.py). A pack made before packs had that copy, whose
 game is gone, keeps what the shared/ there has of it (its pictures, its name call: art.keep, voice.kept_name_call),
-so that one game uninstalled never stops the other game's fighters being added, updated or removed. Only current
+so that one game uninstalled never stops the other game's fighters being added, updated or removed. A fighter whose
+game has no call of him that TTT2's announcer could stand next to (Gon) has one joined from TTT2's own calls
+(convert/namecall.made_call), made again here for a pack made before it kept one. Only current
 packs (pack.PACK_FORMAT) are in it: the port loads no other, and these are the only copies of the title's entries
 it reads (never a pack's own `keys/`).
 """
@@ -16,6 +19,7 @@ import io
 import json
 import os
 import shutil
+import struct
 import types
 import wave
 
@@ -24,11 +28,12 @@ from PIL import Image
 
 from . import InputError, pack, signals
 from .characters import GAMES, game_of
-from .convert import art, colours, voice, wardrobe
+from .convert import art, colours, namecall, subtitles, voice, wardrobe
 from .ttt2.archive import key_of
 from .ttt2.nus3bank import wave as wave_file
 
 NAME_CALL = 'name_call.wav'     # a pack's copy of its name call, in source/
+OWN_BUST = 'own_bust.png'       # a pack's copy of its own picture for the small faces (art.OWN_BUST), in source/
 
 
 def fighters_of(folder, definitions, leaving=()):
@@ -46,13 +51,18 @@ def fighters_of(folder, definitions, leaving=()):
 
 def source_files(source, d, clips):
     """What fighter d's pack keeps of its game for shared/ (its source/): the pictures shared/ is made from
-    (pack.source_pictures: PNG) and its name call (16-bit WAVE, if its game has one), as its source (source.py)
-    and its clips give them -> {file name in the pack: bytes}."""
+    (pack.source_pictures: PNG; and its own picture for the small faces, OWN_BUST, when its source gives one: art.py
+    OWN_BUST) and its name call (16-bit WAVE, if its game has one), as its source (source.py) and its clips give
+    them -> {file name in the pack: bytes}."""
+    pictures = [(pack.source_name(path), source.picture(path)) for path in pack.source_pictures(d)]
+    pictures.append((OWN_BUST, art.own_bust(source)))
     files = {}
-    for path in pack.source_pictures(d):
+    for name, picture in pictures:
+        if picture is None:             # (no own picture for the small faces: art.own_bust)
+            continue
         out = io.BytesIO()
-        Image.fromarray(np.ascontiguousarray(source.picture(path), np.uint8), 'RGBA').save(out, 'PNG')
-        files['%s/%s' % (pack.SOURCE, pack.source_name(path))] = out.getvalue()
+        Image.fromarray(np.ascontiguousarray(picture, np.uint8), 'RGBA').save(out, 'PNG')
+        files['%s/%s' % (pack.SOURCE, name)] = out.getvalue()
     clip = clips.kinds.get(('name', None))
     if clip:
         _, rate, a = clip[0]
@@ -69,6 +79,14 @@ class PackSource:
 
     def picture(self, path):
         with Image.open(os.path.join(self.folder, pack.source_name(path))) as img:
+            return np.asarray(img.convert('RGBA'), np.uint8)
+
+    def own_bust(self):
+        """Its own picture for the small faces (art.OWN_BUST) if its import kept one (OWN_BUST), else None."""
+        path = os.path.join(self.folder, OWN_BUST)
+        if not os.path.isfile(path):
+            return None
+        with Image.open(path) as img:
             return np.asarray(img.convert('RGBA'), np.uint8)
 
     def clips(self, d):
@@ -122,12 +140,43 @@ def name_calls(source_of, archives, fighters, log=None, earlier=None, kept=()):
             before = earlier(name)
             made = voice.kept_name_call(before, bank, d.DONOR, d.CODE) if before else None
         else:
-            made = voice.name_call(source_of(d).clips(d), bank, d.DONOR, d.CODE)
+            clips = source_of(d).clips(d)
+            if ('name', None) not in clips.kinds:
+                # a call joined from TTT2's (namecall.made_call: Gon's), also for a pack made before it kept one
+                made = namecall.made_call(d, archives)
+                clips = types.SimpleNamespace(kinds={('name', None): [made]}) if made else clips
+            made = voice.name_call(clips, bank, d.DONOR, d.CODE)
         if made is not None:
             bank, changed = made, True
         elif log:
             log('no name call of %s on the select screen' % d.NAME)
     return {name: bank} if changed else {}
+
+
+def subtitle_file(archives, fighters, log=None):
+    """The subtitle file with every fighter's lines (its pack's source/subtitles.json) under its select id:
+    {file name: bytes}, or {} when no pack has lines."""
+    lines = {}
+    for slot, d, folder in fighters:
+        if folder is None:
+            continue
+        try:
+            mine = subtitles.read_lines(folder)
+        except (OSError, ValueError, AttributeError) as error:
+            mine = {}
+            if log:
+                log('the subtitles of %s are left out (%s)' % (d.NAME, error))
+        if mine:
+            lines[pack.place(slot)['id']] = mine
+    if not lines:
+        return {}
+    try:
+        made = subtitles.table(archives.read(subtitles.KEY), lines, subtitles.font_glyphs(archives))
+    except (KeyError, ValueError, struct.error) as error:
+        if log:
+            log('no subtitles of the added fighters: the game\'s subtitle file cannot be read (%s)' % error)
+        return {}
+    return {'keys/%08x.bin' % subtitles.KEY: made}
 
 
 def own_sources(fighters, source_of):
@@ -146,14 +195,24 @@ def own_sources(fighters, source_of):
     return sources, kept
 
 
-def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
+def build(source_of, archives, rpx, folder, definitions, log=None, leaving=(), progress=None):
     """Writes <folder>/shared/ for the installed packs (but those of codes `leaving`); definitions: {code:
     definition}; source_of(d): fighter d's source (source.Sources: a Tekken 7 and a Tekken 8 fighter are read from
     their own games) for a pack without its copy (source/). A fighter whose game cannot be read (InputError) keeps
     what the shared/ there has of it; InputError when that has none. The select grid gets its new top row only while
     a fighter's place is past the title's grid's room (pack.needs_new_row; grid.ini `grid = rows` tells the port).
+    shared/ says what it was made for (pack.MADE_FOR: each fighter's place and its pack's stamp, pack.shared_stamp),
+    which launcher.py status compares with the packs (pack.unshared). progress(done, total): called as it goes.
     -> the fighters it has."""
     fighters = fighters_of(folder, definitions, leaving)
+    made_for = pack.made_for(fighters)              # (the packs as they are when it is made from them)
+    steps = [0, 0]                                  # (shared_files' total, then its own two: the rest, writing)
+
+    def went(done, total=None):
+        if total is not None:
+            steps[0] = total
+        if progress:
+            progress(done, steps[0] + 2)
     target = os.path.join(folder, pack.SHARED)
     part, old = target + '.part', target + '.old'
     if not os.path.lexists(target) and os.path.isdir(old):
@@ -170,7 +229,7 @@ def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
         closed = {d.CODE for _, d, path in fighters if d is not None and (
             path is None or not os.path.isfile(os.path.join(path, wardrobe.SHOP_FILE)))}
         files.update(art.shared_files(own, archives, rpx, [(slot, d) for slot, d, _ in fighters], log=log,
-                                      new_row=new_row, closed=closed))
+                                      new_row=new_row, closed=closed, progress=went))
         try:
             art.keep(files, earlier, kept, archives)
         except art.Lost as lost:
@@ -185,6 +244,9 @@ def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
             files['grid.ini'] = b'grid = rows\n'
         files.update(palettes(archives, fighters))
         files.update(name_calls(own, archives, fighters, log=log, earlier=earlier, kept={d.CODE for _, d in kept}))
+        files.update(subtitle_file(archives, fighters, log=log))
+        files[pack.MADE_FOR] = made_for
+        went(steps[0] + 1)
     # (A link put there goes, not what it leads to: shared/ is made anew each time, here.)
     for path in (part, old):
         pack.delete_path(path)
@@ -209,6 +271,8 @@ def build(source_of, archives, rpx, folder, definitions, log=None, leaving=()):
             pack.delete_path(old)
         except OSError:
             pass                            # (deleted at the next build)
+    if fighters:
+        went(steps[0] + 2)
     return fighters
 
 

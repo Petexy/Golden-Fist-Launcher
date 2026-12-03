@@ -6,7 +6,9 @@ voice from that game, and everything after it is the same for both. Its moveset 
 the files the running game's own reader saved, tekken8/autodump.py, through id maps from TTT2's movesets and the
 other Tekken 8 fighters saved with it), or, with MOVESET_SOURCE 'donor', the donor's TTT2 moveset stands in for it
 (stand_in_moveset). A Tekken 8 fighter whose moveset cannot be had (none saved, and the game could not be run to
-save it) is imported with its STAND_IN as the donor, fighting with that donor's moveset (with_stand_in).
+save it) is imported with its STAND_IN as the donor, fighting with that donor's moveset (with_stand_in). A Tekken 3
+fighter (Gon, from the player's PlayStation disc image) is imported by tekken3/importer3.py: its game's formats are
+its own, so its steps rebuild the model, clips and moveset there (tekken3/) and share the TTT2 side's writers.
 """
 import collections
 import json
@@ -18,9 +20,10 @@ import types
 from . import InputError, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
 from .convert import art, chains, cloth, effects as fx, face, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, outfits, particles, prefabs8, snakes8, sounds, summons8, tagsystem, tiger, voice, wardrobe, weapons
+    movelist_rows, moveset, outfits, particles, prefabs8, snakes8, sounds, subtitles, summons8, tagsystem, tiger, \
+    voice, wardrobe, weapons
 from .tekken7 import tkmvst
-from .tekken8 import sounds as sounds8
+from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
 from .tekken7.pak import EncryptedError, Paks, pak_names
 from .ttt2 import bone, motbin, title_folder
@@ -126,16 +129,59 @@ def tekken8_moveset(d, folder):
     return (k, files, references), None
 
 
-def run(name, tekken7, movesets, game, out=None, log=print, make_shared=True, files=FILES, tekken8=None, outfits=True):
+class Phases:
+    """A fighter's own step said as it goes (import_character.py --progress: "@progress <done> <total> <part>" after
+    "@step fighter"): its parts in their order, each with about the seconds it takes (its weight), said as it starts
+    and, inside a long one, as it goes ("outfits 3 8": the third of eight being made). done and total are tenths of
+    those seconds, so the bar moves about evenly. The parts' names are the launcher's (launcher/core/protocol.cpp
+    phase_text): reading, model, pictures, voice, moves, outfits, writing."""
+
+    def __init__(self, progress, parts, clock=time.monotonic):
+        self.progress = progress        # progress(done, total, part[, at, of]), or None
+        self.parts = [(key, part, max(1, int(round(seconds * 10)))) for key, part, seconds in parts]
+        self.total = sum(weight for _, _, weight in self.parts)
+        self.clock = clock
+        self.said, self.at, self.key = None, None, None
+
+    def __call__(self, key, done=None, of=None, counted=True):
+        """Part `key` starts; or, with done and of, `done` of its `of` are made (counted: said as "<part> i n", the one
+        being made). A part not planned says nothing."""
+        if self.progress is None:
+            return
+        before = 0
+        for k, part, weight in self.parts:
+            if k != key:
+                before += weight
+                continue
+            inside = weight * min(done, of) // of if done is not None and of else 0
+            line = (before + inside, self.total, part) + ((min(done + 1, of), of) if done is not None and of and
+                                                          counted else ())
+            now = self.clock()
+            # (a long part's lines: at most a few a second; a part's first and a new count always)
+            if line != self.said and (key != self.key or line[2:] != self.said[2:] or now - self.at >= 0.2):
+                self.said, self.at, self.key = line, now, key
+                self.progress(*line)
+            return
+
+
+def run(name, tekken7, movesets, game, out=None, log=print, make_shared=True, files=FILES, tekken8=None, outfits=True,
+        tekken3=None, look3ds=None, progress=None):
     """Imports fighter `name`; returns the pack's folder. movesets: the folder of the fighter's saved movesets
     (Tekken 7: the .tkmvst files; Tekken 8: tekken8/autodump.py's, None: its MOVESETS). make_shared: also remake what
     the packs share (shared/; an import of several fighters makes it once, after the last). files: the folder of the
     files Tekken 7 keeps encrypted, as the game reads them (tekken7/autodump.py saves them). tekken8: the Tekken 8
     installation (a Tekken 8 fighter's, else for shared/ when a Tekken 8 fighter's pack is installed; None: found
     through Steam). outfits: also build the definition's preset outfits (PRESETS: a complete body each, most of an
-    import's time); without them the pack has the default costume only."""
+    import's time); without them the pack has the default costume only. tekken3: the player's Tekken 3 copy (a
+    Tekken 3 fighter's: the disc image the player gave, source.tekken3_copy). look3ds: the player's Nintendo 3DS game
+    image giving a Tekken 3 fighter its other look (the definition's LOOK_3DS: tekken3/look3ds.py), or None.
+    progress(done, total, part[, at, of]): how far it is, as it goes (Phases), or None."""
+    if game_of(definition(name)) == 'tekken3':
+        from .tekken3 import importer3
+        return importer3.run(name, tekken3, game, out=out, log=log, make_shared=make_shared, tekken7=tekken7,
+                             tekken8=tekken8, files=files, look3ds=look3ds, progress=progress)
     try:
-        return _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, outfits)
+        return _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, outfits, progress)
     except EncryptedError as error:
         raise _not_saved(error.args[0], name)
 
@@ -152,13 +198,15 @@ def _not_saved(path, name=None):
                       % (path, name or 'for that fighter'))
 
 
-def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, leaving=()):
+def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, leaving=(), tekken3=None,
+                progress=None):
     """Remakes what the packs in `out` share (shared/) for the packs there now (but those of codes `leaving`, about
     to be removed), from their copies of what it takes from their games (source/), else from the games' files (each
     fighter's own game, and TTT2): after imports with make_shared=False, or before packs are removed. tekken7 /
     tekken8: the installations (a fighter of that game without its copy is read from it; tekken7 None: no Tekken 7,
-    tekken8 None: the one Steam has, if any; a fighter whose game is not there keeps what shared/ has of it). ->
-    shared.build's [(slot, definition, pack folder)]."""
+    tekken8 None: the one Steam has, if any; tekken3: the Tekken 3 copy given, if any; a fighter whose game is not
+    there keeps what shared/ has of it). progress(done, total): called as it goes (shared.build).
+    -> shared.build's [(slot, definition, pack folder)]."""
     game = ttt2_folder(game)
     out = pack.output_folder(out)
     step = _steps(log)
@@ -167,10 +215,11 @@ def make_shared(tekken7, game, out=None, log=print, files=FILES, tekken8=None, l
         tekken7_paks(tekken7)                   # (said before anything is read)
     step('reading %s and Tekken Tag Tournament 2 (%s)' % (
         ' and '.join('%s (%s)' % (GAMES[g], tekken7 or 'not there' if g == 'tekken7' else
+                                  tekken3 or 'none chosen' if g == 'tekken3' else
                                   tekken8 or 'found through Steam') for g in needed) or 'the packs\' copies', game))
     try:
-        return _shared(sources.Sources(tekken7, tekken8, files), _archives(game), _rpx(game), out, log, step,
-                       leaving)
+        return _shared(sources.Sources(tekken7, tekken8, files, tekken3=tekken3), _archives(game), _rpx(game), out,
+                       log, step, leaving, progress)
     except EncryptedError as error:
         raise _not_saved(error.args[0])
 
@@ -216,11 +265,11 @@ def _rpx(game):
                          % (game, error))
 
 
-def _shared(source_of, archives, rpx, out, log, step, leaving=()):
+def _shared(source_of, archives, rpx, out, log, step, leaving=(), progress=None):
     """source_of(d): fighter d's source (source.Sources)."""
     step('what the added fighters share: their pictures in the title\'s screens, colours and name calls')
     together = shared.build(source_of, archives, rpx, out, _known(), log=lambda s: log('         ' + s),
-                            leaving=leaving)
+                            leaving=leaving, progress=progress)
     if together:
         step('wrote %s for %s' % (os.path.join(out, pack.SHARED), ', '.join('%s (place %d)' % (f[1].NAME, f[0])
                                                                            for f in together)))
@@ -256,11 +305,15 @@ def spring_file(archives, d, bon, cloth_springs):
     return mop
 
 
-def stand_in_moveset(donor, row, name):
+def stand_in_moveset(donor, row, name, shown=None):
     """The donor's moveset (a TTT2 motbin, data006) as the added fighter's own while it has none (MOVESET_SOURCE
     'donor'): its header's character id fields made its motion row `row` and its name `name`, as
-    moveset.Converter.write makes them; its aliases, tables and embedded motions are the donor's as they are."""
+    moveset.Converter.write makes them; its aliases, tables and embedded motions are the donor's as they are, but
+    its poses' subtitles (shown: the fighter's, subtitles.values for moveset.rewrite_subtitles; None: the donor's as
+    they are)."""
     m = motbin.read(donor)
+    if shown is not None:
+        moveset.rewrite_subtitles(m.tables, shown)
     hdr, strings, blob, slots = motbin.split(m)
     hdr = bytearray(hdr)
     struct.pack_into('>4H', hdr, MOVESET_HEADER_ID, row - 1, (-(row - 1)) & 0xFFFF, row, (-row) & 0xFFFF)
@@ -283,13 +336,38 @@ def _source(d, tekken7, tekken8, files):
     return tekken7, lambda: sources.Tekken7Source(_paks(paks_dir, files))
 
 
+def _subtitles(source, d, streams, log):
+    """The fighter's subtitle lines (convert/subtitles.lines_of) for the clips the donor's poses stream (voice.build's
+    streams), from its source's text."""
+    names = sorted({clip[0] for tones in streams.values() for clip in tones.values() if clip[0] != voice.SILENCE})
+    texts = source.subtitles(d, names, log=log) if names and hasattr(source, 'subtitles') else {}
+    said = subtitles.lines_of(streams, texts)
+    log('subtitles: %d lines of its own%s%s' % (len(said), ''.join(
+        '; %d %s "%s"' % (line, v['clip'], v['text']['en']) for line, v in sorted(said.items())),
+        ''.join('; %s: no text' % n for n in names if n not in texts)))
+    return said
+
+
 def _donor_effects(d, donor_xml):
     """The donor's effect files the pack gets (its generic moves fire them): none when the definition says
     DONOR_EFFECTS = False. The database goes on naming them, as the game's own name files that do not exist."""
     return itemdb.effect_names(donor_xml) if getattr(d, 'DONOR_EFFECTS', True) else []
 
 
-def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, make_outfits):
+def phases_of(d, make_outfits, progress):
+    """The Phases of fighter d's import from Tekken 7 or 8 (seconds as a Tekken 7 fighter's take: the model most, then
+    each preset outfit)."""
+    presets = len(getattr(d, 'PRESETS', ())) if make_outfits else 0
+    return Phases(progress, [('reading', 'reading', 1), ('model', 'model', 30)] +
+                  ([('tiger', 'model', 2)] if getattr(d, 'TIGER', None) else []) +
+                  [('pictures', 'pictures', 7), ('voice', 'voice', 10), ('moves', 'moves', 15)] +
+                  ([('gauge', 'moves', 3)] if gauge.of(d) else []) +
+                  ([('outfits', 'outfits', 12 * presets)] if presets else []) +
+                  ([('wardrobe', 'outfits', 10)] if wardrobe.source_of(d) is not None else []) +
+                  [('writing', 'writing', 3)])
+
+
+def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, make_outfits, progress=None):
     d = definition(name)
     folder, open_source = _source(d, tekken7, tekken8, files)
     saved8 = None
@@ -304,7 +382,9 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
     game = ttt2_folder(game)
     out = pack.output_folder(out)
     step = _steps(log)
+    phases = phases_of(d, make_outfits, progress)
 
+    phases('reading')
     step('reading %s (%s) and Tekken Tag Tournament 2 (%s)' % (GAMES[game_of(d)], folder, game))
     source = open_source()
     archives = _archives(game)
@@ -322,6 +402,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         step('%s\'s pack in %s was made by an older importer: it is replaced whole (place %d kept)'
              % (d.NAME, out, slot))
 
+    phases('model')
     step('model: %s (place %d)' % (d.NAME, slot))
     own_moveset = tkmvst.read(own) if own is not None else None
     standing = cloth.standing(own_moveset) if own_moveset is not None and game_of(d) == 'tekken7' else None
@@ -342,13 +423,16 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                        log=lambda s: log('         ' + s))
     part3, opt_anims = None, {}
     if getattr(d, 'TIGER', None):
+        phases('tiger')
         step('tiger: its animations and its bones\' spring entries')
         part3, opt_anims = tiger.animations(source.paks, d, bone.read(bon), log=lambda s: log('         ' + s.strip()))
     mop = spring_file(archives, d, bon, cloth_springs)
 
+    phases('pictures')
     step('pictures: %s\'s %s pictures for the loading and VS screens and the costume chooser' % (d.NAME, source.NAME))
     pictures = art.pack_files(source, archives, rpx, d, slot, log=lambda s: log('         ' + s))
 
+    phases('voice')
     step('voice: %s\'s %s voice in %s\'s sound banks' % (d.NAME, source.NAME, d.DONOR))
     effects = None
     if own_moveset is not None and game_of(d) == 'tekken7':
@@ -373,7 +457,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         if saved8 is not None:              # (Tekken 8: the lines her own moves say, shouts after hers)
             clips.add_lines(saved8[0])
         vlist = voice.voice_list(rpx, d.DONOR)
-        banks, lines, wins, voice_extra, sound_extra = voice.build(
+        banks, lines, wins, voice_extra, sound_extra, streams = voice.build(
             clips, {w: archives.raw(key_of('%s_%s.nus3bank' % (w, d.DONOR))) for w in ('se_Chr', 'se_Dwi', 'rm_Dst',
                                                                                      'rm_Dwi')}, d.CODE, vlist, slot,
             effects.clips if effects else (), saved8 is not None)
@@ -394,11 +478,25 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
             lines.append('WARNING: sound effect not read: %s (%s)' % (what, why))
     for line in lines:
         log('         ' + line)
+    said = _subtitles(source, d, streams, lambda s: log('         ' + s))
+    # (the languages its subtitles were read in, which the pack keeps: a Tekken 7 fighter's not saved, Steam not
+    # running when they were asked for or the game not reading them in time, are left out, all of them or some, and
+    # the pack says so, so that it is updated once they can be had)
+    languages = tuple(source.subtitle_languages(d)) if hasattr(source, 'subtitle_languages') else ()
+    without_subtitles = game_of(d) == 'tekken7' and 'en' not in languages
+    unsaved = [lang for lang in sources.SUBTITLE_LANGUAGES if lang not in languages]
+    if without_subtitles:
+        log('         WARNING: its Tekken 7 subtitles are not saved: made without them, to update with Steam running')
+    elif game_of(d) == 'tekken7' and unsaved:
+        log('         WARNING: its Tekken 7 subtitles are not saved in %s: made without those, to update with Steam '
+            'running' % ' '.join(unsaved))
+    shown = subtitles.values(said, place['id'])     # (its poses' subtitles: moveset.rewrite_subtitles)
 
+    phases('moves')
     if stand_in(d):
         step('moveset: %s\'s moveset and motions stand in for %s\'s (motion row %d; the command list is %s\'s)'
              % (d.DONOR, d.NAME, place['row'], d.DONOR))
-        moves = stand_in_moveset(archives.entry('data006', d.DONOR_ROW), place['row'], d.MOVESET['name'])
+        moves = stand_in_moveset(archives.entry('data006', d.DONOR_ROW), place['row'], d.MOVESET['name'], shown)
         motions = archives.entry('data005', d.DONOR_ROW)
         xml = itemdb.body_only(donor_xml)
         effect_files = fx.still_named(effect_files, itemdb.effect_files_named(xml))
@@ -412,12 +510,12 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                                                             clips.move_voices(voice.voice_values(
                                                                                 clips, vlist)), slot=slot,
                                                                             named=named8, effects=effects,
-                                                                            unsaid=unsaid)
+                                                                            unsaid=unsaid, shown=shown)
     else:
         moves, motions, xml, effect_files, mvl = _converted_moveset(source.paks, archives, d, slot, place, own_moveset,
                                                                     heihachi, donor_xml, effect_files, wins, vlist,
                                                                     voice_extra, opt_anims, part3, bon, log, step,
-                                                                    effects, unsaid=unsaid)
+                                                                    effects, unsaid=unsaid, shown=shown)
 
     lids = face.tekken7_lids(tkmvst.face_animations(own_moveset)) if own_moveset is not None else None
     # (a Tekken 8 fighter: no face animations of its own to measure; its eyes' closing turn measured on the meshes)
@@ -432,7 +530,10 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
     contents.update(banks)
     contents.update(pictures)
     contents.update(shared.source_files(source, d, clips))      # (so that shared/ is made again without its game)
+    if said:                                                    # (its lines for shared/'s subtitle file)
+        contents['%s/%s' % (pack.SOURCE, subtitles.FILE)] = subtitles.dumps(said)
     if gauge.of(d):
+        phases('gauge')
         step('gauge: %s\'s gauge and its HUD from %s' % (d.NAME, source.NAME))
         if game_of(d) == 'tekken7':              # (its HUD movie)
             contents.update(gauge.hud_files(source.paks, d, log=lambda s: log('         ' + s)))
@@ -447,22 +548,28 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         contents['colours.json'] = json.dumps({str(nn): v for nn, v in sorted(palettes.items())}).encode('utf-8')
     outfit_codes = []
     if make_outfits and getattr(d, 'PRESETS', ()):          # (outfits: the module that makes them)
+        phases('outfits')
         step('preset outfits: complete bodies for the in-game costume chooser')
         contents.update(outfits.build(source.paks, archives, rpx, d, slot, xml,
                                    lambda bon, cloth_springs: spring_file(archives, d, bon, cloth_springs),
                                    (nud, nut, bon, mop), standing=standing,
-                                   log=lambda s: log('         ' + s.strip()), reference_bon=bon))
+                                   log=lambda s: log('         ' + s.strip()), reference_bon=bon,
+                                   progress=lambda i, n: phases('outfits', i, n)))
         outfit_codes = [c for c in outfits.codes(d) if c + '.nud' in contents]     # (but presets left out)
     if wardrobe.source_of(d) is not None:
+        phases('wardrobe')
         step('wardrobe: the Customize outfits of Tekken Tag Tournament 2 fitted to %s' % d.NAME)
         contents.update(wardrobe.for_pack(archives, d, contents, outfit_codes, log=lambda s: log('         ' + s)))
     gauge_sound = effects.number(gauge.full_sound(d)) if effects and gauge.full_sound(d) else None
+    # (a Tekken 8 fighter's own command list keeps Tekken 8's Polish in TTT2's Chinese place: the pack says so)
+    command_languages = movelist8.COMMAND_LANGUAGES if game_of(d) == 'tekken8' and mvl is not None else ()
+    phases('writing')
     target = pack.write(out, d, contents, slot, chr_tones=chr_tones, voice_extra=voice_extra, sound_extra=sound_extra,
-                        gauge_sound=gauge_sound,
+                        gauge_sound=gauge_sound, command_languages=command_languages,
                         weapons=weapons.of_skeleton(bone.read(bon), getattr(d, 'WEAPONS', ())) if weapons8 is None
                         else prefabs8.with_fades(d, prefabs8.with_channels(weapons8, summonfade.ramps(  # (Tekken 8:
                             bone.read(bon), nud, weapons.of_skeleton(bone.read(bon), weapons8)))),  # how its summons fade)
-                        outfits=outfit_codes)
+                        outfits=outfit_codes, without_subtitles=without_subtitles, subtitle_languages=languages)
     step('wrote %s' % target)
 
     if make_shared:
@@ -471,10 +578,10 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
 
 
 def _converted_moveset(paks, archives, d, slot, place, k, heihachi, donor_xml, effect_files, wins, vlist, voice_extra,
-                       opt_anims, part3, bon, log, step, effects=None, unsaid=frozenset()):
+                       opt_anims, part3, bon, log, step, effects=None, unsaid=frozenset(), shown=None):
     """The fighter's own Tekken 7 moveset converted (k: its tkmvst.read), with its effects and command list ->
     (moveset bytes, motion pack bytes, item database, effect files, command list or None). unsaid: the kinds of lines
-    ('intro', 'win') it has none of (its voice)."""
+    ('intro', 'win') it has none of (its voice); shown: its poses' subtitles (subtitles.values)."""
     step('moveset: the id maps from Heihachi in both games')
     h7 = tkmvst.read(heihachi)
     evidence = collections.defaultdict(idmaps.Evidence)
@@ -494,6 +601,7 @@ def _converted_moveset(paks, archives, d, slot, place, k, heihachi, donor_xml, e
                           archives.entry('data004', 0), maps, usage, place['row'], d)
     _options(c, archives, d, wins, vlist, voice_extra, tag_states, bon)
     c.unsaid = frozenset(unsaid)    # (its poses leave the donor's lines of these kinds out)
+    c.subtitles = shown             # (... and show its own subtitles)
     c.opt_anims, c.part3 = opt_anims, part3
     c.effects = effects
     c.run()
@@ -564,7 +672,7 @@ def _name_moves8(archives, d, k, log):
 
 def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, effect_files, wins, vlist, voice_extra,
                                bon, log, step, voices8=None, slot=None, named=None, effects=None,
-                               unsaid=frozenset()):
+                               unsaid=frozenset(), shown=None):
     """The fighter's own Tekken 8 moveset converted (saved: tekken8_moveset's), with its command list -> (moveset
     bytes, motion pack bytes, item database, effect files, command list or None). Its moves are named from TTT2's
     movesets, the id maps come from those and the other Tekken 8 fighters saved with it (their moves named alike),
@@ -635,6 +743,7 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
         _options(c, archives, d, {voice8.pose_move(n) or n: tone for n, tone in wins.items()}, vlist, voice_extra,
                  tag_states, bon)
         c.unsaid = frozenset(unsaid)    # (its poses leave the donor's lines of these kinds out; its intros say its own)
+        c.subtitles = shown             # (... and show its own subtitles)
         c.voices8 = voices8 or {}           # her moves' Tekken 8 voices -> the TTT2 voices of the same lines
         c.effects = effects                 # her moves' sound effects (tekken8/sounds.py)
         if snakes:                          # (their clips in part 3 of the motion pack, started as a tiger's)

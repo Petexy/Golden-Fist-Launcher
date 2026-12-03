@@ -43,6 +43,14 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         s.tekken8_build_known = known.boolean();
     }
     s.tekken8_run_error = d["tekken8"]["run_error"].string();
+    for (auto [copy, key] : {std::pair{&s.tekken3, "tekken3"}, std::pair{&s.look3ds, "look3ds"}}) {
+        const json::Value& c = d[key];
+        copy->found = c["found"].boolean();
+        copy->path = c["path"].string();
+        copy->error = copy->found ? std::string() : c["error"].string();
+        copy->kind = copy->found ? std::string() : c["kind"].string(copy->path.empty() ? "none" : "");
+        copy->title = c["title"].string();
+    }
     s.packs_folder = d["packs_folder"].string();
     s.heihachi_saved = d["movesets"]["heihachi"].boolean(true);
     s.game_error = d["game"]["error"].string();
@@ -51,6 +59,7 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         fighter.name = f["name"].string();
         if (fighter.name.empty()) continue;
         fighter.display = f["display"].string(fighter.name);
+        fighter.code = f["code"].string();
         fighter.game = f["game"].string(kTekken7);
         fighter.dlc = static_cast<int64_t>(f["dlc"].number(0));
         fighter.installed = f["installed"].boolean();
@@ -59,10 +68,20 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         fighter.update = fighter.added() && f["update"].boolean();
         fighter.moveset_saved = f["moveset_saved"].boolean();
         fighter.stand_in = fighter.added() && f["stand_in"].boolean();
+        fighter.subtitles_saved = f["subtitles_saved"].boolean(true);
+        fighter.without_subtitles = fighter.added() && f["without_subtitles"].boolean();
+        fighter.partial_subtitles = fighter.added() && !fighter.without_subtitles && f["partial_subtitles"].boolean();
         fighter.outfits = static_cast<int>(f["outfits"].number(0));
         fighter.outfits_added = fighter.added() && f["outfits_added"].boolean();
         // (An importer without "needs_game": every pack needs its game.)
         fighter.needs_game = fighter.added() && f["needs_game"].boolean(true);
+        // ("look": null when there is none to tell, missing for a character with one look)
+        fighter.looks = f.is_object() && f["look_update"].type() == json::Value::Type::kBool;
+        fighter.look = fighter.added() ? f["look"].string() : std::string();
+        fighter.look_update = fighter.added() && f["look_update"].boolean();
+        // (An importer before "unshared": its "update" is the pack's.)
+        fighter.unshared = fighter.added() && f["unshared"].boolean();
+        fighter.update_pack = fighter.added() && f["update_pack"].boolean(fighter.update);
         s.fighters.push_back(std::move(fighter));
     }
     return s;

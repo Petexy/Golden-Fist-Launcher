@@ -28,8 +28,9 @@ between a combo's parts; {gui_bank0_heat}, {gui_bank0_rage} and {gui_rb} buttons
 TTT2 has the same glyphs (U+E000 + 0..15 the directions, U+E014 + mask the buttons, U+E063 the arrow, written
 without the spaces around it) but writes neutral as a star (Tekken 7: U+E034).
 
-The texts in TTT2's command languages are Tekken 8's own (a language without one gets the English), the names in
-Japanese and English and the reading in kana; demos are pad inputs played through the fighter's own moveset.
+The texts in TTT2's command languages are Tekken 8's own (a language without one gets the English), with Tekken 8's
+Polish in TTT2's Chinese place (LANGUAGES), the names in Japanese and English and the reading in kana; demos are pad
+inputs played through the fighter's own moveset.
 Left out: what TTT2 has no counterpart for: the drills, key moves, Heat tips and other practice data (kinds 14 to
 21) and all after the first of them (the game modes' lists: Arcade Quest's notes, Tekken Ball's moves, as moves
 without demos), the Heat Moves and Rage Moves sections, entries whose demo needs Heat or Rage or whose text uses
@@ -52,8 +53,11 @@ NONE = 0xFFFF
 SUB_VERSIONS = range(2, 7)                       # the game's own check
 KIND_MOVE, KIND_COMBO, KIND_KEY_MOVE, KIND_DRILL = 0, 10, 14, 15
 KEPT_KINDS = (KIND_MOVE, KIND_TITLE, KIND_COMBO)
-# Tekken 8's languages for TTT2's command languages (jp en fr it de es ru ko zh: simplified Chinese)
-LANGUAGES = ['ja', 'en', 'fr', 'it', 'de', 'es', 'ru', 'ko', 'zh-CN']
+# Tekken 8's languages for TTT2's command languages (jp en fr it de es ru ko zh); TTT2's Chinese place, which the port
+# never shows, keeps Tekken 8's Polish: with Polish the port shows it (runtime/src/title/command_list.h), as the
+# pack's character.ini command_languages (COMMAND_LANGUAGES) says
+LANGUAGES = ['ja', 'en', 'fr', 'it', 'de', 'es', 'ru', 'ko', 'pl']
+COMMAND_LANGUAGES = tuple(LANGUAGES)
 ENGLISH = 'en'
 TABLES = 'Polaris/Content/Localize/%s/'
 TABLE_NAMES = ('GTB_Movelist.', 'GTB_Upd_')      # the command lists' tables and the updates' (all their parts)

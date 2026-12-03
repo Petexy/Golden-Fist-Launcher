@@ -57,6 +57,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/textures.cpp
     src/host/audio.cpp
     src/host/display_settings.cpp
+    src/host/game_settings.cpp
     src/host/keymap.cpp
     src/host/window.cpp
     src/gx2/cbpool.cpp
@@ -75,6 +76,7 @@ add_library(cafe_runtime OBJECT
     src/title/gauge.cpp
     src/title/input_delay.cpp
     src/title/paint.cpp
+    src/title/player_name.cpp
     src/title/controllers.cpp
     src/title/practice.cpp
     src/title/presentation.cpp
@@ -102,11 +104,17 @@ target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missin
 # (title/): no runtime, so tests use them on synthetic data.
 add_library(cafe_title STATIC
     src/title/archive.cpp
+    src/title/command_list.cpp
     src/title/draw.cpp
     src/title/font.cpp
     src/title/image.cpp
+    src/title/item_names.cpp
+    src/title/language.cpp
+    src/title/lettering.cpp
     src/title/menudata.cpp
     src/title/pictures.cpp
+    src/title/polish_pictures.cpp
+    src/title/subtitles.cpp
     src/title/text.cpp
     src/title/title_screen.cpp)
 target_include_directories(cafe_title PUBLIC src)

@@ -165,7 +165,7 @@ class OutfitTests(unittest.TestCase):
                 raise EncryptedError(unread)
             return b'picture'
 
-        previews, lines = [], []
+        previews, lines, told = [], [], []
         with patch.object(outfits, 'definition', side_effect=preset), \
              patch.object(outfits.model, 'convert', return_value=(b'nud', b'nut', b'bon', {}, None)), \
              patch.object(outfits, 'relocate', return_value=(b'nud', b'nut')), \
@@ -174,8 +174,11 @@ class OutfitTests(unittest.TestCase):
              patch.object(outfits.nut, 'read', side_effect=lambda b: {'textures': [{'gidx': 0}]}), \
              patch.object(outfits.nut, 'write', side_effect=lambda t: previews.append(list(t)) or b'previews'):
             files = outfits.build(None, None, None, geese, 0, b'xml', lambda bon, springs: b'mop',
-                                  (b'nud', b'nut', b'bon', b'mop'), log=lines.append)
+                                  (b'nud', b'nut', b'bon', b'mop'), log=lines.append,
+                                  progress=lambda i, n: told.append((i, n)))
         codes = outfits.codes(geese)
+        # (the launcher's bar moves with each preset, the one left out too: i of n made before it)
+        self.assertEqual(told, [(i, len(geese.PRESETS)) for i in range(len(geese.PRESETS))])
         made = [c for c in codes if c + '.nud' in files]
         self.assertEqual(made, codes[:3] + codes[4:])                      # (houou is the fourth)
         self.assertFalse([name for name in files if name.startswith(codes[3])])

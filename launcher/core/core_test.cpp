@@ -4,6 +4,8 @@
 // updates (in a folder of its own, made and deleted here).
 
 #include "display.h"
+#include "game_ini.h"
+#include "host/game_settings.h"
 #include "json.h"
 #include "paths.h"
 #include "protocol.h"
@@ -13,6 +15,8 @@
 #include "test_actions.h"
 #include "uninstall.h"
 
+#include <fcntl.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -185,11 +189,15 @@ void test_status() {
                     "readable": true},
         "tekken8": {"found": true, "path": "/l/TEKKEN 8", "error": null, "run_error": null, "build_known": false},
         "fighters": [{"name": "kazumi", "display": "Kazumi Mishima", "dlc": null, "installed": true,
-                      "moveset_saved": true},
+                      "moveset_saved": true, "subtitles_saved": false, "without_subtitles": true,
+                      "partial_subtitles": true},
                      {"name": "reina", "display": "Reina", "dlc": null, "installed": true, "outdated": false,
                       "newer": false, "update": true, "moveset_saved": false, "stand_in": true, "game": "tekken8"},
                      {"name": "later", "display": "Later", "dlc": 2732280, "installed": false, "update": false,
-                      "moveset_saved": false, "stand_in": true, "game": "tekken8"}]})");
+                      "moveset_saved": false, "stand_in": true, "game": "tekken8", "without_subtitles": true,
+                      "partial_subtitles": true},
+                     {"name": "josie", "display": "Josie Rizal", "dlc": null, "installed": true,
+                      "moveset_saved": true, "subtitles_saved": false, "partial_subtitles": true}]})");
     check(both && both->tekken8_helper == "mingw" && both->helper == "prebuilt" && both->cc == "/usr/bin/gcc",
           "status both: each game's helper, the C compiler");
     check(both && !both->tekken7_usable() && both->tekken7_readable && both->readable(kTekken7) &&
@@ -198,10 +206,17 @@ void test_status() {
     check(both && both->tekken8_usable() && both->readable(kTekken8) && both->tekken8_path == "/l/TEKKEN 8" &&
               both->tekken8_build_known == false && both->tekken8_run_error.empty(),
           "status both: Tekken 8");
-    check(both && both->fighters.size() == 3, "status both: fighters");
-    if (both && both->fighters.size() == 3) {
-        const Fighter &kazumi = both->fighters[0], &reina = both->fighters[1], &later = both->fighters[2];
+    check(both && both->fighters.size() == 4, "status both: fighters");
+    if (both && both->fighters.size() == 4) {
+        const Fighter &kazumi = both->fighters[0], &reina = both->fighters[1], &later = both->fighters[2],
+                      &josie = both->fighters[3];
         check(kazumi.of(kTekken7) && !kazumi.of(kTekken8) && !kazumi.stand_in, "status both: kazumi");
+        check(!kazumi.subtitles_saved && kazumi.without_subtitles && reina.subtitles_saved && !reina.without_subtitles &&
+                  !later.without_subtitles,
+              "status both: Tekken 7's subtitles not saved, a pack made without them (only with a pack)");
+        check(josie.partial_subtitles && !josie.without_subtitles && !josie.subtitles_saved &&
+                  !kazumi.partial_subtitles && !later.partial_subtitles && !reina.partial_subtitles,
+              "status both: a pack made with English only (only with a pack, never with no subtitles at all)");
         check(reina.of(kTekken8) && reina.added() && reina.stand_in && reina.update && !reina.moveset_saved &&
                   reina.dlc == 0,
               "status both: a stand-in Reina to update");
@@ -290,6 +305,171 @@ void test_saved_ownership(const fs::path& root) {
     check(!saved_ownership(file), "saved owned: a broken file is none");
 }
 
+// The Windows worker's lines (launcher/windows/setup_game.py, backend.run_command: pip's and Ninja's counts as
+// @progress) as a first Set Up Game says them: its bar rises from 0, never back (the tools got part by part, "tools"
+// said again after "dependencies", counts that start again), byte counts in MB, Ninja's in files.
+void test_worker_progress() {
+    struct Fed {
+        double fraction;
+        std::string step, detail;
+    };
+    const auto feed = [](Progress& p, const std::vector<std::string>& lines) {
+        std::vector<Fed> seen;
+        for (const std::string& l : lines) {
+            p.feed(parse_line(l));
+            seen.push_back({p.fraction(), p.step(), p.detail()});
+        }
+        return seen;
+    };
+    // (Never back, and once known never unknown again.)
+    const auto rising = [](const std::vector<Fed>& seen) {
+        for (size_t i = 1; i < seen.size(); ++i)
+            if (seen[i].fraction < seen[i - 1].fraction - 1e-12 || (seen[i - 1].fraction >= 0 && seen[i].fraction < 0))
+                return false;
+        return true;
+    };
+    const std::vector<std::string> setup = {
+        "@step tools Getting the missing Windows tools ready",
+        "@step tools Getting the C compiler",
+        "Downloading llvm-mingw-20261020-ucrt-x86_64.zip",
+        "@progress 0 104857600",
+        "@progress 52428800 104857600",
+        "@progress 104857600 104857600",
+        "@step tools Unpacking the C compiler",
+        "@progress 0 734003200",
+        "@progress 367001600 734003200",
+        "@progress 734003200 734003200",
+        "@step tools Getting Git",
+        "Downloading MinGit-2.47.1-64-bit.zip",
+        "@progress 41943040 41943040",
+        "@step tools Unpacking Git",
+        "@progress 125829120 125829120",
+        "@step tools Getting CMake, Ninja, numpy and Pillow",
+        "Starting: python.exe -m pip install --progress-bar raw ...",
+        "Collecting cmake==3.31.6",
+        "@progress 0 50331648",
+        "@progress 50331648 50331648",
+        "Collecting numpy==2.3.4",
+        "@progress 0 12582912",
+        "@progress 12582912 12582912",
+        "@step dependencies Preparing graphics libraries",
+        "Starting: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/setup_windows_runtime.ps1",
+        "[1/1210] Building CXX object libshaderc/CMakeFiles/shaderc.dir/src/shaderc.cc.obj",
+        "@progress 1 1210",
+        "@progress 605 1210",
+        "@progress 1210 1210",
+        "@step tools Building game preparation tools",
+        "@progress 1 412",
+        "@progress 412 412",
+        "@step source Checking your own Wii U game",
+        "@step generate Preparing game code from your own copy",
+        "@step build Building the Windows game",
+        "@progress 1 3", // (its preparation tools relinked first: a few files)
+        "@progress 3 3",
+        "@progress 1 3402",
+        "@progress 1701 3402",
+        "@progress 3402 3402",
+        "1/12 Test #1: windows_memory_smoke .............   Passed    0.05 sec",
+        "@step install Installing the game",
+        "@progress 7950000000 15900000000", // (the installer's bytes, were it to say them)
+        "@progress 15900000000 15900000000",
+        "@done",
+    };
+    Progress p(Progress::Kind::kBuild);
+    const std::vector<Fed> seen = feed(p, setup);
+    check(rising(seen), "worker: the bar never goes back");
+    check(seen[0].fraction == 0 && seen[0].step == "Getting the missing Windows tools ready", "worker: first step at 0");
+    check(seen[4].detail == "52.4 of 104.9 MB" && seen[4].step == "Getting the C compiler" &&
+              seen[4].fraction > seen[3].fraction,
+          "worker: a download in MB, the bar moves (" + seen[4].detail + ")");
+    check(seen[8].detail == "367.0 of 734.0 MB" && seen[8].fraction > seen[6].fraction,
+          "worker: unpacking in MB, its next part (" + seen[8].detail + ")");
+    check(seen[22].detail == "12.6 of 12.6 MB" && seen[22].fraction < 0.06, "worker: pip's next file, within the tools");
+    check(std::fabs(seen[23].fraction - 0.06) < 1e-9 && seen[23].step == "Preparing graphics libraries",
+          "worker: dependencies after the tools' share");
+    check(seen[27].detail == "605 of 1,210 files" && std::fabs(seen[27].fraction - (0.06 + 0.12 / 2)) < 1e-9,
+          "worker: Ninja's count in files (" + seen[27].detail + ")");
+    check(std::fabs(seen[29].fraction - 0.18) < 1e-9 && seen[29].step == "Building game preparation tools",
+          "worker: \"tools\" again after dependencies is the second (" + std::to_string(seen[29].fraction) + ")");
+    check(std::fabs(seen[31].fraction - 0.26) < 1e-9, "worker: the preparation tools built");
+    check(std::fabs(seen[34].fraction - 0.32) < 1e-9 && seen[34].step == "Building the Windows game",
+          "worker: the build's start");
+    check(seen[35].fraction == seen[34].fraction && seen[35].detail == "1 of 3 files",
+          "worker: a few files relinked first leave the bar");
+    check(std::fabs(seen[38].fraction - (0.32 + 0.56 / 2)) < 1e-9 && seen[38].detail == "1,701 of 3,402 files",
+          "worker: the game's build moves through its share (" + std::to_string(seen[38].fraction) + ")");
+    check(std::fabs(seen[40].fraction - 0.88) < 1e-9 && seen[40].step == seen[39].step, "worker: tests' lines are text");
+    check(std::fabs(seen[41].fraction - 0.88) < 1e-9 && seen[41].step == "Installing the game", "worker: install");
+    check(seen[42].detail == "8.0 of 15.9 GB" && std::fabs(seen[42].fraction - 0.94) < 1e-9,
+          "worker: the installer's bytes in GB (" + seen[42].detail + ")");
+    check(std::fabs(seen[43].fraction - 1) < 1e-9 && p.fraction() == 1, "worker: rises to 1");
+
+    // Set Up Game again, the tools there: each step at its place, "tools" twice.
+    Progress again(Progress::Kind::kBuild);
+    const std::vector<Fed> second =
+        feed(again, {"@step tools Getting the missing Windows tools ready", "@step dependencies Preparing graphics libraries",
+                     "ninja: no work to do.", "@step tools Building game preparation tools", "@progress 2 2",
+                     "@step source", "@step generate", "@step build", "@progress 120 240"});
+    check(rising(second) && std::fabs(second[3].fraction - 0.18) < 1e-9 && second[5].step == "Checking your own Wii U game",
+          "worker: again, its steps at their places, its own words when it says none");
+    check(std::fabs(second[8].fraction - 0.60) < 1e-9, "worker: again, the build");
+
+    // More > Build: only "build": its start is the bar's 0.
+    Progress build(Progress::Kind::kBuild);
+    build.feed(parse_line("@step build Building the Windows game"));
+    check(build.fraction() == 0, "worker build: starts at 0");
+    build.feed(parse_line("@progress 1701 3402"));
+    check(std::fabs(build.fraction() - 0.56 / 0.68 / 2) < 1e-9 && build.detail() == "1,701 of 3,402 files",
+          "worker build: moves (" + std::to_string(build.fraction()) + ")");
+
+    // An add on Windows: the worker gets the C compiler, numpy and Pillow first (in bytes): a small share at the start;
+    // the fighter's step after it never takes the bar back.
+    Progress add(Progress::Kind::kImport);
+    add.set_names({{"kazumi", "Kazumi Mishima"}});
+    const std::vector<Fed> adding = feed(
+        add, {"@step tools Getting the C compiler", "@progress 0 104857600", "@progress 52428800 104857600",
+              "@progress 104857600 104857600", "@step tools Unpacking the C compiler", "@progress 734003200 734003200",
+              "@step tools Getting numpy and Pillow", "@progress 6291456 12582912", "@progress 12582912 12582912",
+              "@step fighter kazumi 1 1", "@progress 410 820 voice", "@added kazumi", "@step shared",
+              "@progress 12 24", "@progress 24 24", "@done"});
+    check(rising(adding), "worker add: the bar never goes back");
+    check(adding[0].fraction == 0 && adding[2].detail == "52.4 of 104.9 MB" && adding[2].fraction > 0 &&
+              adding[8].fraction < 0.1,
+          "worker add: the tools within the first tenth, in MB (" + adding[2].detail + ")");
+    check(std::fabs(adding[9].fraction - 0.1) < 1e-9 && add.step_id() == "shared" &&
+              adding[9].step == "Adding Kazumi Mishima",
+          "worker add: the fighter after them");
+    check(std::fabs(adding[10].fraction - (0.1 + 0.9 * 0.625 / 2)) < 1e-9 && adding[10].detail == "Voice",
+          "worker add: the fighter's part in the rest of the bar");
+    check(std::fabs(adding[12].fraction - (0.1 + 0.9 * 0.625)) < 1e-9 &&
+              std::fabs(adding[13].fraction - (0.1 + 0.9 * (0.625 + 0.375 / 2))) < 1e-9 &&
+              std::fabs(adding[14].fraction - 1) < 1e-9 && adding[15].fraction == 1,
+          "worker add: what they share, to the end");
+    // (Tekken 8 saved by the worker after the tools: the bar stays where they left it, never unknown again.)
+    Progress t8(Progress::Kind::kImport);
+    const std::vector<Fed> saving =
+        feed(t8, {"@step tools Getting numpy and Pillow", "@progress 6291456 12582912", "@step dump Saving what Tekken 8 has",
+                  "@step fighter reina 1 1"});
+    check(rising(saving) && std::fabs(saving[2].fraction - 0.1) < 1e-9, "worker add: Tekken 8's saving after the tools");
+
+    // A remove on Windows: numpy and Pillow got first, then what the packs left share, then the packs go.
+    Progress remove(Progress::Kind::kRemove);
+    const std::vector<Fed> removing =
+        feed(remove, {"@step tools Getting numpy and Pillow", "@progress 6291456 12582912", "@progress 12582912 12582912",
+                      "@step shared", "@progress 12 24", "@removed gon", "@done"});
+    check(rising(removing) && removing[1].detail == "6.3 of 12.6 MB" && std::fabs(removing[1].fraction - 0.025) < 1e-9,
+          "worker remove: the packages in MB (" + removing[1].detail + ")");
+    check(std::fabs(removing[3].fraction - 0.1) < 1e-9 && std::fabs(removing[4].fraction - (0.1 + 0.9 * 0.475)) < 1e-9 &&
+              removing[6].fraction == 1,
+          "worker remove: what the packs left share after them");
+    // (A step with no share after the importer's own began: how far it is, the bar stays.)
+    Progress late(Progress::Kind::kImport);
+    late.feed(parse_line("@step fighter kazumi 1 1"));
+    late.feed(parse_line("@step tidy Tidying up"));
+    late.feed(parse_line("@progress 3 4"));
+    check(late.fraction() == 0 && late.detail() == "3 of 4", "import: an unknown step later leaves the bar");
+}
+
 void test_protocol() {
     Line l = parse_line("@step compile Compiling the game program\n");
     check(l.kind == Line::Kind::kStep && l.word == "compile" && l.text == "Compiling the game program", "line: step");
@@ -341,12 +521,98 @@ void test_protocol() {
     import.feed(parse_line("@step fighter kazumi 1 2"));
     check(import.step() == "Adding Kazumi Mishima" && import.detail() == "1 of 2" && import.fraction() == 0,
           "progress: first fighter");
+    // (Two fighters: 2 / 2.6 of the bar; what they share, made after them, the rest: about as long as 0.6 of one.)
+    const double fighters = 2 / 2.6;
     import.feed(parse_line("@added kazumi"));
-    check(std::fabs(import.fraction() - 0.475) < 1e-9, "progress: a fighter added");
+    check(std::fabs(import.fraction() - fighters / 2) < 1e-9, "progress: a fighter added");
     import.feed(parse_line("@step fighter chloe 2 2"));
-    check(import.step() == "Adding chloe" && std::fabs(import.fraction() - 0.475) < 1e-9, "progress: second fighter");
+    check(import.step() == "Adding chloe" && std::fabs(import.fraction() - fighters / 2) < 1e-9,
+          "progress: second fighter");
     import.feed(parse_line("@step shared"));
-    check(import.fraction() == 0.95, "progress: shared");
+    check(std::fabs(import.fraction() - fighters) < 1e-9 && import.step_id() == "shared" &&
+              import.step_fraction() < 0,
+          "progress: shared");
+    check(import.step() == "Updating what the added characters share", "progress: shared's text");
+    // (What they share, made again: its own @progress lines move the rest of the bar, and say how far it is.)
+    import.feed(parse_line("@progress 12 24"));
+    check(std::fabs(import.fraction() - (fighters + (1 - fighters) / 2)) < 1e-9 && import.detail() == "12 of 24" &&
+              std::fabs(import.step_fraction() - 0.5) < 1e-9,
+          "progress: shared moves (" + import.detail() + ")");
+    import.feed(parse_line("@progress 24 24"));
+    check(std::fabs(import.fraction() - 1) < 1e-9, "progress: shared made");
+    import.feed(parse_line("@added kazumi"));
+    check(std::fabs(import.fraction() - 1) < 1e-9, "progress: added after it changes nothing");
+
+    // Alone (import_character.py --only-shared: an add or update stopped in its last step, finished): the whole bar.
+    Progress finish(Progress::Kind::kImport);
+    finish.feed(parse_line("@step shared"));
+    check(finish.fraction() == 0, "progress: shared alone starts at 0");
+    finish.feed(parse_line("@progress 6 24"));
+    check(std::fabs(finish.fraction() - 0.25) < 1e-9 && finish.detail() == "6 of 24", "progress: shared alone moves");
+
+    // A remove: what they share made first, without the ones going (most of the bar); then their packs go.
+    Progress remove(Progress::Kind::kRemove);
+    remove.feed(parse_line("@step shared"));
+    check(remove.fraction() == 0 && remove.step_id() == "shared", "progress: remove starts with shared");
+    remove.feed(parse_line("@progress 12 24"));
+    check(std::fabs(remove.fraction() - 0.475) < 1e-9 && remove.detail() == "12 of 24", "progress: remove's shared");
+    remove.feed(parse_line("@removed gon"));
+    remove.feed(parse_line("@done"));
+    check(remove.fraction() == 1, "progress: removed");
+    // (The last one removed: their packs first, what they shared deleted at once after it.)
+    Progress last(Progress::Kind::kRemove);
+    last.feed(parse_line("@removed gon"));
+    last.feed(parse_line("@step shared"));
+    check(last.fraction() >= 0.95, "progress: the last one's shared after the pack");
+
+    // A fighter's own step says its parts (importer.Phases): the bar moves through that fighter's share, never back;
+    // the detail says whose turn and the part, not the part's numbers ("2 of 3 · Outfits · 3 of 8").
+    {
+        const Line part = parse_line("@progress 310 820 outfits 3 8");
+        check(part.kind == Line::Kind::kProgress && part.done == 310 && part.total == 820 && part.word == "outfits" &&
+                  part.text == "3 8",
+              "line: progress with its part");
+        const Line plain = parse_line("@progress 12 24");
+        check(plain.kind == Line::Kind::kProgress && plain.word.empty() && plain.text.empty(), "line: progress alone");
+        Progress p(Progress::Kind::kImport);
+        p.set_names({{"kazumi", "Kazumi Mishima"}, {"gon", "Gon"}});
+        p.set_updating({"gon"});
+        p.feed(parse_line("@step fighter kazumi 2 3"));
+        const double share = 3 / 3.6, start = share / 3, weight = share / 3;
+        check(p.step() == "Adding Kazumi Mishima" && p.detail() == "2 of 3" && p.phase().empty() &&
+                  std::fabs(p.fraction() - start) < 1e-9 && p.step_fraction() < 0,
+              "progress: fighter step starts");
+        p.feed(parse_line("@progress 10 820 model"));
+        check(p.detail() == "2 of 3 · Model" && p.phase() == "Model" &&
+                  std::fabs(p.fraction() - (start + weight * 10 / 820)) < 1e-9 &&
+                  std::fabs(p.step_fraction() - 10.0 / 820) < 1e-9,
+              "progress: fighter part (" + p.detail() + ")");
+        p.feed(parse_line("@progress 430 820 outfits 2 4"));
+        const double outfits = p.fraction();
+        check(p.detail() == "2 of 3 · Outfits · 2 of 4" && std::fabs(outfits - (start + weight * 430 / 820)) < 1e-9,
+              "progress: fighter part's count (" + p.detail() + ")");
+        p.feed(parse_line("@progress 300 820 voice")); // (a line that would go back: the bar stays)
+        check(p.fraction() == outfits && p.step_fraction() == 430.0 / 820 && p.phase() == "Voice",
+              "progress: a fighter's bar never goes back");
+        p.feed(parse_line("@progress 500 820 juggling")); // (a part this launcher has no words for)
+        check(p.phase().empty() && p.detail() == "2 of 3" && p.fraction() > outfits, "progress: an unknown part");
+        p.feed(parse_line("@added kazumi"));
+        check(std::fabs(p.fraction() - (start + weight)) < 1e-9, "progress: fighter added");
+        p.feed(parse_line("@step fighter gon 3 3"));
+        check(p.step() == "Updating Gon" && p.detail() == "3 of 3" && p.phase().empty(),
+              "progress: an update's fighter says Updating");
+        p.feed(parse_line("@step shared"));
+        p.feed(parse_line("@progress 12 24"));
+        check(p.detail() == "12 of 24" && p.phase().empty(), "progress: shared's own detail after a fighter's parts");
+        Progress one(Progress::Kind::kImport);
+        one.feed(parse_line("@step fighter gon 1 1"));
+        one.feed(parse_line("@progress 100 230 moves"));
+        check(one.detail() == "Moves" && std::fabs(one.fraction() - (1 / 1.6) * 100 / 230) < 1e-9,
+              "progress: one fighter's part (" + one.detail() + ")");
+    }
+    check(percent(0.629) == 62 && percent(0.29) == 29 && percent(0.999) == 99 && percent(1) == 100 &&
+              percent(-1) == 0 && percent(1.5) == 100,
+          "percent: rounded down, 100 only when done");
 
     Progress download(Progress::Kind::kDownload);
     download.feed(parse_line("@step update Downloading version 0.2.0"));
@@ -530,6 +796,26 @@ void test_system() {
 
     check(run_output({"sh", "-c", "echo hello"}) == std::optional<std::string>("hello\n"), "run: output");
     check(!run_output({"sh", "-c", "exit 3"}) && !run_output({"no-such-program-ttt2"}), "run: failures");
+    // The preflight probes from a worker thread; a file the launcher has open without O_CLOEXEC
+    // (another thread's, a library's) is not the probe's, and the probe runs with no signal blocked.
+    {
+        const int leaky = ::open("/dev/null", O_RDONLY); // (no O_CLOEXEC on purpose)
+        sigset_t block, old;
+        sigemptyset(&block);
+        sigaddset(&block, SIGTERM);
+        std::optional<std::string> fds, blocked;
+        std::thread worker([&] {
+            ::pthread_sigmask(SIG_BLOCK, &block, &old); // (as a thread may have them)
+            fds = run_output({"sh", "-c", "test -e /proc/self/fd/" + std::to_string(leaky) + " && echo open || echo closed"});
+            blocked = run_output({"sh", "-c", "grep SigBlk /proc/self/status"});
+        });
+        worker.join();
+        check(leaky > 2 && fds == std::optional<std::string>("closed\n"),
+              "run: the launcher's files are closed in the probe (" + fds.value_or("none") + ")");
+        check(blocked && blocked->find("SigBlk:\t0000000000000000") != std::string::npos,
+              "run: no signal blocked in the probe (" + blocked.value_or("none") + ")");
+        ::close(leaky);
+    }
 }
 
 // The compiler as the builder chooses it, with compilers that only say their
@@ -583,9 +869,11 @@ void test_actions() {
               (*actions)[2].label() == "add-kazumi-chloe",
           "actions: add");
     check((*actions)[7].label() == "uninstall-all", "actions: uninstall label");
-    const auto all = parse_test_actions("add-all:tekken8;remove-all:tekken7", &error);
-    check(all && all->size() == 2 && (*all)[0].args == std::vector<std::string>{"tekken8"} &&
-              (*all)[0].label() == "add-all-tekken8" && (*all)[1].label() == "remove-all-tekken7",
+    const auto all = parse_test_actions("add-all:tekken8;remove-all:tekken7;add-all-owned:tekken8", &error);
+    check(all && all->size() == 3 && (*all)[0].args == std::vector<std::string>{"tekken8"} &&
+              (*all)[0].label() == "add-all-tekken8" && (*all)[1].label() == "remove-all-tekken7" &&
+              (*all)[2].label() == "add-all-owned-tekken8" && !parse_test_actions("add-all-owned:tekken6", nullptr) &&
+              parse_test_actions("add-all-owned:all", nullptr),
           "actions: a game's Add All and Remove All (" + error + ")");
     const auto settings =
         parse_test_actions("settings; bind:face_bottom:38 ;bind:plus:9;reset-keys;back;bind:zl:64+23", &error);
@@ -601,6 +889,37 @@ void test_actions() {
         check((*settings)[0].name == "settings" && (*settings)[3].name == "reset-keys" && (*settings)[4].name == "back",
               "actions: settings, reset-keys, back");
     }
+    const auto input =
+        parse_test_actions("press:Return;pad:south;steam:south;click:play;hover:fighters;tab:next", &error);
+    check(input && input->size() == 6 && (*input)[0].args == std::vector<std::string>{"Return"} &&
+              (*input)[5].label() == "tab-next",
+          "actions: input as the devices give it (" + error + ")");
+    const auto name = parse_test_actions("player-name:Mira Q;player-name:;type:ab c", &error);
+    check(name && name->size() == 3 && (*name)[0].args == std::vector<std::string>{"Mira Q"} &&
+              (*name)[1].args == std::vector<std::string>{""} && (*name)[2].args == std::vector<std::string>{"ab c"} &&
+              (*name)[0].label() == "player-name-_ira__",
+          "actions: player-name and type (" + error + ")");
+    check(!parse_test_actions("player-name", &error) && !parse_test_actions("type:", &error) &&
+              !parse_test_actions("type", &error),
+          "actions: player-name needs its colon, type its text");
+    const auto language = parse_test_actions("language:fr;language:RU;language:en", &error);
+    check(language && language->size() == 3 && (*language)[0].args == std::vector<std::string>{"fr"} &&
+              (*language)[1].args == std::vector<std::string>{"ru"} && (*language)[1].label() == "language-ru" &&
+              (*language)[2].args == std::vector<std::string>{"en"},
+          "actions: language, by the game's codes in any case (" + error + ")");
+    check(!parse_test_actions("language:xx", &error) && !parse_test_actions("language:", &error) &&
+              !parse_test_actions("language", &error),
+          "actions: language needs a code the game has");
+    check(!parse_test_actions("tab:sideways", &error) && !parse_test_actions("press", &error),
+          "actions: input needs what to press");
+    const auto rows = parse_test_actions("rows:pe::300;rows:pp::0.5", &error);
+    check(rows && rows->size() == 2 && (*rows)[0].args == std::vector<std::string>{"pe:", "300"} &&
+              (*rows)[1].args == std::vector<std::string>{"pp:", "0.5"},
+          "actions: rows of a list in view (" + error + ")");
+    const auto lines = parse_test_actions("same-line:look:tekken3,look:3ds;in-view:remove:gon", &error);
+    check(lines && lines->size() == 2 && (*lines)[0].args == std::vector<std::string>{"look:tekken3", "look:3ds"} &&
+              (*lines)[1].args == std::vector<std::string>{"remove:gon"},
+          "actions: same-line and in-view (" + error + ")");
     const auto shown = parse_test_actions(
         "fullscreen:yes;fullscreen:no;resolution:1920x1080;resolution:AUTO;interpolation:no;interpolation:yes;"
         "input-delay:yes",
@@ -632,7 +951,8 @@ void test_actions() {
                             "async-shaders:1", "async_shaders:yes", "precompile-shaders", "precompile-shaders:on", "resolution",
                             "resolution:", "resolution:1920", "resolution:1366x768",
                             "resolution:auto:x", "add-all", "add-all:", "add-all:tekken6", "remove-all",
-                            "get-packages:numpy"}) {
+                            "get-packages:numpy", "rows", "rows:", "rows:pe:", "rows::300", "rows:pe::x",
+                            "rows:pe::-1", "same-line", "same-line:a", "same-line:a,b,c", "in-view", "in-view:"}) {
         check(!parse_test_actions(bad), std::string("actions: rejects ") + bad);
     }
 }
@@ -759,6 +1079,180 @@ void test_display(const fs::path& root) {
                   "These displays refresh at up to 75 Hz: the game stays at 60 fps." &&
               note({{1080, 60000}, {1440, 144000}}).empty() && note({{1080, 60000}, {1440, 0}}).empty(),
           "display: the 60 fps note, more monitors");
+}
+
+// game.ini as Settings > Game saves it: the player's name, every other line kept.
+void test_game_ini(const fs::path& root) {
+    Places places;
+    places.config = root / "config";
+    const fs::path file = game_ini::beside(places.display());
+    check(file == root / "config/ttt2/game.ini", "game.ini: beside display.ini");
+    game_ini::Loaded loaded = game_ini::load(file);
+    check(loaded.error.empty() && !loaded.exists && loaded.settings.player_name.empty(), "game.ini: no file, no name");
+
+    // The limits.
+    check(game_ini::name_problem("").empty() && game_ini::name_problem("   ").empty() &&
+              game_ini::name_problem("Mira").empty() && game_ini::name_problem("  Mira Q.  ").empty() &&
+              game_ini::name_problem("A~z!0 9_-'()[]{}").empty() && game_ini::name_problem("a#b").size() > 0,
+          "game.ini: names that can be kept, # cannot");
+    check(game_ini::name_problem("ABCDEFGHIJKLMNOP").empty() &&
+              game_ini::name_problem("ABCDEFGHIJKLMNOPQ") == "It has 17 characters: 16 at most." &&
+              game_ini::name_problem(" ABCDEFGHIJKLMNOP ").empty(),
+          "game.ini: 16 characters at most, the spaces at both ends not counted");
+    check(game_ini::name_problem("Jos\xC3\xA9") == "It has \u201C\xC3\xA9\u201D, which a name cannot have." &&
+              game_ini::name_problem("a\tb") == "It has a control character, which a name cannot have." &&
+              game_ini::name_problem("a\xFF") == "It has \u201C\xFF\u201D, which a name cannot have.",
+          "game.ini: what a name cannot have, said (" + game_ini::name_problem("Jos\xC3\xA9") + ")");
+    check(game_ini::first_refused("ok \xE2\x82\xAC!") == "\xE2\x82\xAC" && game_ini::first_refused("ok").empty() &&
+              game_ini::first_refused("\xE2\x82") == "\xE2",
+          "game.ini: the first character refused, whole");
+    check(game_ini::tidy_name("  Mira Q  ") == "Mira Q" && game_ini::tidy_name(" \t ").empty(), "game.ini: tidied");
+    // The game's own name in each of its languages: its own word, or none where the font cannot draw it.
+    for (const cafe::host::game::Language& l : cafe::host::game::kLanguages) {
+        const std::string_view own = game_ini::own_name(l.code);
+        check(l.code == "en" ? own == "Player" : own != "Player",
+              "game.ini: the game's own name in " + std::string(l.name) + " (\"" + std::string(own) + "\")");
+        for (const char c : own) check(static_cast<unsigned char>(c) < 0x80 || l.code != "ru", "game.ini: drawable");
+    }
+    check(game_ini::own_name("") == "Player" && game_ini::own_name("Klingon") == "Player" &&
+              game_ini::own_name("FR") == "Joueur" && game_ini::own_name("ru").empty() &&
+              game_ini::own_name("pl") == "Gracz",
+          "game.ini: the game's own name, by code");
+    // An overlong UTF-8 sequence is no letter: refused whole (the game shows "?" for it).
+    check(game_ini::first_refused("\xC1\xA1" "bc") == "\xC1\xA1" && !game_ini::name_problem("\xC1\xA1" "bc").empty(),
+          "game.ini: an overlong sequence refused");
+    // The launcher reads a file's lines as the game does: its name, cleaned as the game cleans it, is the game's.
+    for (const std::string text :
+         {"player_name = Mira\n", "player_name = A #B\n", "player_name = A#B # c\n", "# c\nplayer_name=  Zo\xC3\xAB \n",
+          "\xEF\xBB\xBFplayer_name = X\r\nplayer_name = Y\r\n", "player_name =\n", "other = 1\nplayer_name = Q\n",
+          "player_name = ABCDEFGHIJKLMNOPQRST\n", "player_name\n", "player_name = \t tab\t\n", "#player_name = no\n",
+          "  player_name   =   Spaced Out  \n", "player_name = a\xFF" "b\n", "player_name = \xC1\xA1" "bc\n", ""}) {
+        const std::string mine = cafe::host::game::clean_name(game_ini::parse(text).player_name),
+                          game = cafe::host::game::parse(text).settings.player_name;
+        check(mine == game, "game.ini: read as the game reads it (" + mine + " / " + game + ")");
+    }
+    check(game_ini::name_rule().find("16") != std::string::npos, "game.ini: the rule says the most");
+
+    // A new file: a header, the name.
+    std::string error;
+    check(game_ini::save_name(file, "  Mira Q ", &error), "game.ini: saved (" + error + ")");
+    loaded = game_ini::load(file);
+    check(loaded.exists && loaded.error.empty() && loaded.settings.player_name == "Mira Q",
+          "game.ini: read back (" + loaded.error + ")");
+    check(text_of(file).starts_with("# ") && text_of(file).ends_with("\nplayer_name = Mira Q\n"),
+          "game.ini: a new file's text (" + text_of(file) + ")");
+
+    // Another one's lines kept: comments, settings the launcher does not know, their order, CRLF.
+    const std::string hand = "\xEF\xBB\xBF# mine\r\nvolume = 7  # loud\r\nplayer_name = Old # was\r\n"
+                             "\r\nfuture_thing = yes\r\nplayer_name=Older\r\nlast = 1";
+    write(file, hand);
+    check(game_ini::load(file).settings.player_name == "Older", "game.ini: the later line counts");
+    check(game_ini::save_name(file, "New One", &error), "game.ini: saved over another's (" + error + ")");
+    check(text_of(file) == "\xEF\xBB\xBF# mine\r\nvolume = 7  # loud\r\nplayer_name = New One\r\n\r\n"
+                           "future_thing = yes\r\nlast = 1",
+          "game.ini: every other line kept (" + text_of(file) + ")");
+    check(game_ini::load(file).settings.player_name == "New One", "game.ini: the new name read back");
+    // The key on the first line, after a byte order mark; a name in a comment is no setting.
+    check(game_ini::with_name("\xEF\xBB\xBFplayer_name = A\n# player_name = B\n", "C") ==
+              "\xEF\xBB\xBFplayer_name = C\n# player_name = B\n",
+          "game.ini: the key after a byte order mark");
+    check(game_ini::parse("# player_name = B\nplayer_name = A#1 # comment\n").player_name == "A#1",
+          "game.ini: comments as display.ini's");
+    // None: the key left out, the rest kept.
+    check(game_ini::save_name(file, "   ", &error), "game.ini: no name saved (" + error + ")");
+    check(text_of(file) == "\xEF\xBB\xBF# mine\r\nvolume = 7  # loud\r\n\r\nfuture_thing = yes\r\nlast = 1",
+          "game.ini: no name, no key (" + text_of(file) + ")");
+    check(game_ini::load(file).settings.player_name.empty(), "game.ini: no name read back");
+    check(game_ini::with_name("last = 1", "Z") == "last = 1\nplayer_name = Z\n", "game.ini: added at the end");
+    check(game_ini::with_name("", "") == game_ini::with_name("\n \n", "") &&
+              game_ini::parse(game_ini::with_name("", "")).player_name.empty(),
+          "game.ini: a new file without a name");
+
+    // The language: its line set, every other line kept.
+    write(file, hand);
+    check(game_ini::load(file).settings.language.empty(), "game.ini: no language");
+    check(game_ini::save_language(file, "fr", &error), "game.ini: language saved (" + error + ")");
+    check(text_of(file) == hand + "\nlanguage = fr\n", "game.ini: language added at the end (" + text_of(file) + ")");
+    loaded = game_ini::load(file);
+    check(loaded.settings.language == "fr" && loaded.settings.player_name == "Older",
+          "game.ini: language read back, the name kept");
+    // English is written too (the choice, not the key left out).
+    check(game_ini::save_language(file, "en", &error) && text_of(file) == hand + "\nlanguage = en\n",
+          "game.ini: English written (" + text_of(file) + ")");
+    // Given twice: the later line (the one that counts) takes it, the earlier one goes; CRLF, comments and
+    // unknown keys kept.
+    const std::string twice = "# mine\r\nlanguage = de # first\r\nvolume = 7\r\nplayer_name = Mira\r\n"
+                              "language = XX\r\nfuture_thing = yes\r\n";
+    write(file, twice);
+    check(game_ini::load(file).settings.language == "XX", "game.ini: the later language line counts");
+    check(game_ini::save_language(file, "it", &error) &&
+              text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n",
+          "game.ini: the later language line replaced (" + text_of(file) + ")");
+    // The name saved after: the language line kept, and the other way round.
+    check(game_ini::save_name(file, "Zo", &error) &&
+              text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Zo\r\nlanguage = it\r\nfuture_thing = yes\r\n",
+          "game.ini: a name saved keeps the language (" + text_of(file) + ")");
+    // A comment naming the key is no setting; a byte order mark before it.
+    check(game_ini::with_language("\xEF\xBB\xBFlanguage = de\n# language = fr\n", "es") ==
+              "\xEF\xBB\xBFlanguage = es\n# language = fr\n",
+          "game.ini: the language after a byte order mark");
+    check(game_ini::with_language("\xEF\xBB\xBFlanguage = de\nlanguage = fr\n", "es") == "\xEF\xBB\xBFlanguage = es\n",
+          "game.ini: the byte order mark of a line left out kept");
+    // A byte order mark counts only at the start of the file, as the game reads it: one later on starts no key.
+    {
+        const std::string mid = "player_name = Mira\nlanguage = it\n\xEF\xBB\xBFlanguage = es\n";
+        const std::string saved = game_ini::with_language(mid, "de");
+        check(saved == "player_name = Mira\nlanguage = de\n\xEF\xBB\xBFlanguage = es\n" &&
+                  cafe::host::game::parse(saved).settings.language == "de" &&
+                  game_ini::with_name(mid, "Zo").find("\xEF\xBB\xBFlanguage = es") != std::string::npos,
+              "game.ini: a byte order mark inside the file starts no setting (" + saved + ")");
+        const std::string twice = game_ini::with_language("\xEF\xBB\xBF\xEF\xBB\xBFlanguage = it\nlanguage = fr\n", "de");
+        check(cafe::host::game::parse(twice).settings.language == "de", "game.ini: two marks at the start");
+    }
+    check(game_ini::with_language("last = 1", "ru") == "last = 1\nlanguage = ru\n" &&
+              game_ini::with_language("language = fr\n", "") == "",
+          "game.ini: language added at the end, or left out");
+    // A new file: the header (the game's codes), then the line.
+    std::error_code gone;
+    fs::remove(file, gone);
+    check(game_ini::save_language(file, "de", &error) && text_of(file).starts_with("# ") &&
+              text_of(file).find("en, fr, de, it, es") != std::string::npos &&
+              text_of(file).ends_with("\nlanguage = de\n") && game_ini::load(file).settings.language == "de",
+          "game.ini: a new file with a language (" + text_of(file) + ")");
+    // The launcher reads the language as the game does: the code it shows is the game's.
+    for (const std::string text :
+         {"language = fr\n", "language = FR\n", "language=de # mine\n", "language = xx\n", "language =\n",
+          "language = en\n", "language = it\nlanguage = es\n", "language = es\nlanguage = qq\n",
+          "\xEF\xBB\xBFlanguage = ru\r\n", "a = 1\n\xEF\xBB\xBFlanguage = fr\n", "#language = fr\n", "language\n", "Language = fr\n", "language = f r\n",
+          "  language   =   It  \n", "language = de#x\n", "language = de #x\n", "player_name = A\nlanguage = es\n",
+          ""}) {
+        const cafe::host::game::Language* found = cafe::host::game::find_language(game_ini::parse(text).language);
+        const std::string mine = found && found != &cafe::host::game::kLanguages[0] ? std::string(found->code) : "",
+                          game = cafe::host::game::parse(text).settings.language;
+        check(mine == game, "game.ini: the language read as the game reads it (" + mine + " / " + game + ")");
+    }
+
+    // Files that cannot be read: said, and written anew.
+    std::error_code ec;
+    fs::remove(file, ec);
+    fs::create_directories(file, ec);
+    loaded = game_ini::load(file);
+    check(loaded.error == file.string() + " is not a file" && loaded.settings.player_name.empty(),
+          "game.ini: a folder (" + loaded.error + ")");
+    check(!game_ini::save_name(file, "X", &error) && !error.empty(), "game.ini: a folder is not replaced");
+    fs::remove(file, ec);
+    write(file, std::string(70 * 1024, '#'));
+    check(game_ini::load(file).error == file.string() + " is larger than 64 KiB", "game.ini: too large");
+    check(game_ini::save_name(file, "Mira", &error) && game_ini::load(file).settings.player_name == "Mira" &&
+              text_of(file).size() < 400,
+          "game.ini: one too large written anew");
+    if (::geteuid() != 0) {
+        ::chmod(file.c_str(), 0);
+        loaded = game_ini::load(file);
+        check(loaded.error.starts_with("cannot read " + file.string() + ": "),
+              "game.ini: unreadable (" + loaded.error + ")");
+        ::chmod(file.c_str(), 0600);
+    }
 }
 
 void test_uninstall(const fs::path& root) {
@@ -956,6 +1450,98 @@ void test_uninstall(const fs::path& root) {
     check(r.refused.empty() && !there(folder / "game"), "uninstall: once the game has ended");
 }
 
+// The output of `argv` run by /bin/sh (stdout and stderr) and its code; `env` set over this one's.
+std::string run_shell(const std::vector<std::string>& argv, const std::vector<std::pair<std::string, std::string>>& env,
+                      int* code) {
+    int out[2];
+    if (::pipe(out) != 0) return {};
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::dup2(out[1], 1);
+        ::dup2(out[1], 2);
+        ::close(out[0]);
+        ::close(out[1]);
+        for (const auto& [name, value] : env) ::setenv(name.c_str(), value.c_str(), 1);
+        std::vector<char*> args;
+        for (const std::string& a : argv) args.push_back(const_cast<char*>(a.c_str()));
+        args.push_back(nullptr);
+        ::execv(args[0], args.data());
+        ::_exit(127);
+    }
+    ::close(out[1]);
+    std::string text;
+    char buffer[4096];
+    for (ssize_t n; (n = ::read(out[0], buffer, sizeof buffer)) > 0;) text.append(buffer, static_cast<size_t>(n));
+    ::close(out[0]);
+    int status = 0;
+    ::waitpid(pid, &status, 0);
+    *code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    return text;
+}
+
+std::string read_all(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+// The way back: the AppImage an update replaces kept until the new one drew its first frame.
+void test_way_back(const fs::path& root) {
+    const fs::path folder = root / "way back";
+    fs::create_directories(folder);
+    const fs::path image = folder / "Golden_Fist_Launcher-x86_64.AppImage", previous = previous_file(image);
+    check(previous == folder / ".Golden_Fist_Launcher-x86_64.AppImage.previous", "way back: its name");
+    // The versions are scripts here: the old one says who it is and why it was opened.
+    const std::string old_one = "#!/bin/sh\necho \"old one: rolled back from [$TTT2_LAUNCHER_ROLLED_BACK] after [$TTT2_LAUNCHER_AFTER]\"\n";
+    const auto install = [&](const std::string& script) {
+        write(image, script);
+        ::chmod(image.c_str(), 0755);
+    };
+    install(old_one);
+    check(keep_previous(image).empty() && read_all(previous) == old_one, "way back: kept");
+    struct stat a = {}, b = {};
+    check(::stat(image.c_str(), &a) == 0 && ::stat(previous.c_str(), &b) == 0 && a.st_ino == b.st_ino &&
+              (b.st_mode & 0777) == 0755,
+          "way back: a hard link, executable");
+    check(keep_previous(image).empty(), "way back: kept again over an earlier one");
+    const auto update = [&](const std::string& new_one) {
+        install(old_one);
+        check(keep_previous(image).empty(), "way back: kept before the update");
+        write(update_file(image), new_one);
+        ::chmod(update_file(image).c_str(), 0755);
+        check(replace_appimage(update_file(image), image).empty() && read_all(previous) == old_one,
+              "way back: the old one stays when the new one is put in place");
+    };
+    const std::vector<std::pair<std::string, std::string>> env = {{"TTT2_LAUNCHER_AFTER", "42"}};
+    int code = -1;
+    // A new version that crashes before its first frame: the old one is put back and opened, told which.
+    update("#!/bin/sh\necho new one\nkill -SEGV $$\n");
+    std::string said = run_shell(open_with_rollback(image, "9.9.9"), env, &code);
+    check(code == 0 && said.find("new one") != std::string::npos &&
+              said.find("version 9.9.9 ended (code 139) before its first frame") != std::string::npos &&
+              said.find("old one: rolled back from [9.9.9] after [42]") != std::string::npos,
+          "way back: a crash before the first frame puts the old one back and opens it: " + said);
+    check(read_all(image) == old_one && !there(previous), "way back: the old one is back in place");
+    // One that drew its first frame (it forgets the previous one) and crashes later: it stays.
+    update("#!/bin/sh\nrm -f \"$(dirname \"$0\")/.$(basename \"$0\").previous\"\nkill -SEGV $$\n");
+    said = run_shell(open_with_rollback(image, "9.9.9"), env, &code);
+    check(code == 139 && said.find("old one") == std::string::npos && read_all(image) != old_one,
+          "way back: after its first frame a crash changes nothing: " + said);
+    // One that ends normally (handed over to a running launcher) or says no: it stays, the copy waits.
+    for (const int exit : {0, 1}) {
+        update("#!/bin/sh\necho new one; exit " + std::to_string(exit) + "\n");
+        said = run_shell(open_with_rollback(image, "9.9.9"), env, &code);
+        check(code == exit && said == "new one\n" && read_all(image) != old_one && there(previous),
+              "way back: code " + std::to_string(exit) + " changes nothing: " + said);
+    }
+    // forget_previous (the new one after its first frame) and restore_previous (the new one without a window).
+    forget_previous(image);
+    check(!there(previous) && read_all(image) != old_one, "way back: forgotten");
+    check(!restore_previous(image).empty(), "way back: nothing to put back");
+    update("new");
+    check(restore_previous(image).empty() && read_all(image) == old_one && !there(previous), "way back: put back");
+    fs::remove_all(folder);
+}
+
 void test_release(const fs::path& root) {
     using V = std::vector<unsigned>;
     check(version_numbers("0.1.0") == V{0, 1, 0} && version_numbers("v0.2") == V{0, 2} &&
@@ -1023,7 +1609,7 @@ void test_release(const fs::path& root) {
     check(!a.none && !a.release && a.error.starts_with("GitHub's answer is not readable"), "release: not JSON");
 
     // The AppImage it runs from: only with the program inside $APPDIR.
-    const fs::path image = root / "Ultimate_Launcher-x86_64.AppImage", mount = root / "mount";
+    const fs::path image = root / "Golden_Fist_Launcher-x86_64.AppImage", mount = root / "mount";
     write(image, "old");
     const fs::path program = mount / "usr/bin/ttt2-launcher";
     check(running_appimage(program, image.c_str(), mount.c_str()) == image, "release: running AppImage");
@@ -1033,7 +1619,7 @@ void test_release(const fs::path& root) {
               !running_appimage(program, "relative.AppImage", mount.c_str()) &&
               !running_appimage(program, (root / "gone.AppImage").c_str(), mount.c_str()),
           "release: no AppImage");
-    check(update_file(image) == root / ".Ultimate_Launcher-x86_64.AppImage.update", "release: update file");
+    check(update_file(image) == root / ".Golden_Fist_Launcher-x86_64.AppImage.update", "release: update file");
     check(cannot_replace(image).empty() && !cannot_replace(root / "missing/x.AppImage").empty(),
           "release: folder writable");
 
@@ -1058,6 +1644,7 @@ void test_release(const fs::path& root) {
     const std::string now((std::istreambuf_iterator<char>(in)), {});
     check(now == written, "release: the new one's bytes");
     check(!replace_appimage(update, image).empty(), "release: nothing to replace with");
+    test_way_back(root);
 
     check(version_in("ttt2-launcher 0.2.0\n") == "0.2.0" && version_in("ttt2-launcher v1.0\n") == "1.0" &&
               version_in("Gtk-WARNING\nttt2-launcher 0.3.1") == "0.3.1" && version_in("usage: ttt2-launcher").empty(),
@@ -1102,6 +1689,7 @@ int main(int argc, char** argv) {
     test_json();
     test_status();
     test_protocol();
+    test_worker_progress();
     test_saved_ownership(root / "owned");
     test_paths(root / "paths");
     test_running(root / "running");
@@ -1109,6 +1697,7 @@ int main(int argc, char** argv) {
     test_compiler(root / "compiler");
     test_actions();
     test_display(root / "display");
+    test_game_ini(root / "game");
     test_uninstall(root / "uninstall");
     test_release(root / "release");
     std::error_code ec;

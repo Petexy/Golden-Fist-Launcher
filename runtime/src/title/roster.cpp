@@ -18,6 +18,8 @@
 #include "title/damage_scaling.h"
 #include "title/gauge.h"
 #include "title/framedata.h"
+#include "title/language.h"
+#include "title/subtitles.h"
 #include "title/warp.h"
 #include "outfit_menu.h"
 
@@ -27,6 +29,7 @@
 #include "cafe/vfs.h"
 #include "gx2/hooks.h"
 #include "title/archive.h"
+#include "title/command_list.h"
 #include "title/select_grid.h"
 
 #include <zlib.h>
@@ -441,6 +444,10 @@ struct Pack {
     std::vector<std::string> unblurred; // character.ini unblurred: meshes the motion blur leaves out (title/unblurred.h)
     float camera = 0;                  // character.ini camera: mm from its feet up the fight camera frames (title/fight_camera.h)
     float body = 1;                    // character.ini body: its body this many times a man's in the fight (title/giant_body.h)
+    float body_height = 0;             // character.ini body's second number: its body this many times as tall (0: body)
+    bool small = false;                // character.ini small = 1: Tekken 3's small fighter (title/giant_body.h)
+    std::vector<float> hurt;           // character.ini hurt: its 14 hurt cylinders' own scales (title/giant_body.h)
+    size_t polish_commands = 0;        // character.ini command_languages: its command list's own Polish (title/command_list.h)
 };
 
 fs::path packs_directory() {
@@ -510,9 +517,21 @@ std::optional<Pack> read_pack(const fs::path& directory) {
         } else if (key == "camera") { // mm, e.g. 3950 (a giant: Azazel)
             const float height = std::strtof(value.c_str(), nullptr);
             if (std::isfinite(height) && height > 0 && height < 20000) pack.camera = height;
-        } else if (key == "body") { // a scale, e.g. 1.8 (a giant: Azazel)
-            const float scale = std::strtof(value.c_str(), nullptr);
-            if (std::isfinite(scale) && scale >= 1 && scale <= 4) pack.body = scale;
+        } else if (key == "body") { // a scale, e.g. 1.8 (a giant: Azazel), and its height's if other, e.g. 1 0.6 (Gon)
+            char* end = nullptr;
+            const float scale = std::strtof(value.c_str(), &end);
+            const float height = std::strtof(end, nullptr);
+            const bool fits = std::isfinite(scale) && scale >= 0.25f && scale <= 4;
+            if (fits) pack.body = scale;
+            if (fits && std::isfinite(height) && height >= 0.25f && height <= 4) pack.body_height = height;
+        } else if (key == "command_languages") { // its command list's commands' languages, e.g. ja en fr it de es ru ko pl
+            pack.polish_commands = command_list::own_polish_slot(value);
+        } else if (key == "small") { // 1: Tekken 3's small fighter (Gon)
+            pack.small = std::strtol(value.c_str(), nullptr, 10) == 1;
+        } else if (key == "hurt") { // 14 scales, one per hurt cylinder (Gon: Tekken 3's)
+            std::istringstream scales(value);
+            pack.hurt.clear();
+            for (float k; scales >> k;) pack.hurt.push_back(k);
         } else if (key == "rest_summons") { // summon numbers, e.g. 2 3 4 8 9
             std::istringstream numbers(value);
             for (uint32_t n; numbers >> n;) {
@@ -838,6 +857,27 @@ std::vector<std::string> serve_raw(const std::map<std::string, std::map<uint32_t
     return failed;
 }
 
+// With Polish, its command list (the pack's or the donor's) in Polish
+// (command_list.h): made now, a list is small.
+void polish_command_list(vfs::ArchiveEntry& entry, uint32_t key, const Flags& flags, const Pack& pack) {
+    auto stored = entry.make ? entry.make() : std::optional<std::vector<uint8_t>>(entry.stored);
+    const auto contents = stored ? archive::unpack(std::move(*stored), key) : std::nullopt;
+    const auto polish = contents ? command_list::in_polish(*contents, pack.polish_commands) : std::nullopt;
+    if (!polish) {
+        std::fprintf(stderr, "ttt2: warning: %s: its command list could not be read; it stays English\n",
+                     pack.directory.string().c_str());
+        return;
+    }
+    uint8_t raw[8];
+    std::copy(flags.begin(), flags.end(), raw);
+    entry = vfs::ArchiveEntry{};
+    entry.stored = archive::store(polish->file, key, raw);
+    std::fprintf(stderr, "ttt2: %s's command list in Polish: %zu texts its own, %zu phrases ours in %zu commands and "
+                         "%zu title lines (%zu left English: none of ours; %zu: a reference to the English that does "
+                         "not fit)\n", pack.code.c_str(), polish->own, polish->counts.phrases, polish->commands,
+                 polish->titles, polish->counts.left, polish->counts.broken);
+}
+
 // The pack's files as archive entries, the donor's where the pack has none.
 // Each is stored with the NRCZ flags of the donor's matching entry. Its
 // pictures (`art/`), effects (`alo/`: the title loads a fighter's effect files
@@ -894,6 +934,9 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
             std::fprintf(stderr, "ttt2: warning: neither %s nor its donor has %s\n", pack.directory.string().c_str(),
                          f.name.c_str());
             return false;
+        }
+        if (f.name == pack.code + kMovelistName && language::place() == language::kPolish && entries.count(key)) {
+            polish_command_list(entries[key], key, flags, pack);
         }
     }
     // Its own sound banks: raw entries of a sound archive.
@@ -1022,10 +1065,13 @@ PPC_FUNC(sub_06322428) {
 // The title entries the added fighters share (`shared/keys/`, made by the
 // importer for every installed pack: layouts with each one's labels, the
 // big portraits' container with their frames, the pages and HUD pictures to
-// add, the 2P colour palettes, the select screen's name calls).
-void add_shared(const fs::path& directory) {
+// add, the 2P colour palettes, the select screen's name calls). -> the names
+// of the files it took (none when its entries could not be added; a changed
+// sound bank's archive may still refuse it: serve_raw).
+std::set<std::string> add_shared(const fs::path& directory) {
+    std::set<std::string> taken;
     std::error_code ec;
-    if (!fs::is_directory(directory / "keys", ec)) return;
+    if (!fs::is_directory(directory / "keys", ec)) return taken;
     const auto located = locate_entries();
     std::map<uint32_t, vfs::ArchiveEntry> entries;
     std::map<std::string, std::map<uint32_t, vfs::ArchiveEntry>> raw;
@@ -1041,11 +1087,13 @@ void add_shared(const fs::path& directory) {
         if (!add_title_copy(located, name, *key, item.path(), entries, raw)) {
             std::fprintf(stderr, "ttt2: warning: %s: %s does not fit the title's entry; left out\n",
                          directory.string().c_str(), name.c_str());
+            continue;
         }
+        taken.insert(name);
     }
     if (!vfs::set_archive_entries(kUpdateArchive, std::move(entries))) {
         std::fprintf(stderr, "ttt2: warning: %s could not be added\n", directory.string().c_str());
-        return;
+        return {};
     }
     const auto failed = serve_raw(raw, directory);
     // The select screen's name calls: each added fighter's tone in the shared copy of the bank.
@@ -1055,12 +1103,38 @@ void add_shared(const fs::path& directory) {
     const auto where = located.find(key_of(kSelectBank));
     if (!bank || where == located.end() ||
         std::find(failed.begin(), failed.end(), where->second.archive) != failed.end()) {
-        return;
+        return taken;
     }
     for (size_t k = 0; k < g_added.size(); ++k) {
         if (g_added[k].active) g_voice[k].name_tone = tone_index(*bank, "sel_syvo_name_" + g_added[k].code);
     }
+    return taken;
 }
+
+} // namespace
+
+void prepare_subtitles() {
+    if (language::place() != language::kPolish) return;
+    // the file as the title reads it now (with the packs' copy), unpacked, and its stored flags
+    const auto located = locate_entries();
+    const auto it = located.find(subtitles::kFile);
+    const auto described = describe_entry(located, subtitles::kFile);
+    const auto file = it != located.end() && described ? read_title_contents(it->second.archive, subtitles::kFile)
+                                                        : std::nullopt;
+    const auto polish = file ? subtitles::in_polish(*file) : std::nullopt;
+    uint8_t flags[8];
+    if (described) std::copy(described->flags.begin(), described->flags.end(), flags);
+    if (!polish || !vfs::set_archive_entries(kUpdateArchive,
+                                             std::map<uint32_t, std::vector<uint8_t>>{
+                                                 {subtitles::kFile, archive::pack(polish->file, subtitles::kFile, flags)}})) {
+        std::fprintf(stderr, "ttt2: warning: the subtitle file is not as expected; its lines stay English\n");
+        return;
+    }
+    std::fprintf(stderr, "ttt2: subtitles in Polish: %zu of the title's lines (ours), %zu of added fighters (%zu said "
+                         "in English shown too)\n", polish->ours, polish->added, polish->spoken);
+}
+
+namespace {
 
 // The se_Chr bank id of fighter `id` (what sub_07A5CAC8 computes).
 uint32_t chr_bank(uint32_t id) {
@@ -1327,6 +1401,7 @@ struct Art {
     bool swaps_made = false;
     uint32_t portrait_frames[2] = {}; // its big portraits' frames (player 1, 2), as last listed
     std::vector<uint8_t> profile;     // its row of the select strip's labels (kProfiles)
+    int32_t team_items[2] = {-1, -1}; // its faces in the team bars' atlas (side 0, 1: find_team_items), or -1
 };
 std::vector<Art> g_art;
 int g_shown = -1;                  // the slot whose entries Paul's rows hold, or -1
@@ -1430,6 +1505,64 @@ void prepare_art(const Pack& pack, size_t slot, const fs::path& shared) {
     art.hud = fs::is_regular_file(shared / "keys" / "7c476bde.add", ec);
 }
 
+// Team Battle's team bars (a small face per member of both teams, on GET
+// READY FOR THE NEXT BATTLE and VS: sub_06F23528) draw from an atlas of
+// their own, whose items an XML file (kTeamItems) lists, taken in the file's
+// order into the VS panel's list (sub_06F2743C), on the textures of a
+// container (kTeamFaces: a texid is the texture's number in it). A member's
+// face is the item of a table by UI position (0x107D13BC: {side 0's, side
+// 1's}), which for UI position 59 (an added fighter's records: kUiPosition,
+// or a hidden member) is the '?' (kTeamUnknown). The shared files list each
+// added fighter's two faces after the title's items, named as the title
+// names its (face_<code>_85_p1, _p2), on pages added after the container's
+// own textures (tools/characters art.py team_bar_files): their numbers in
+// the list, when both files were taken and the texid is one of those pages.
+// An earlier shared/ has neither: the '?' stays.
+constexpr uint32_t kTeamItems = 0x115169A5, kTeamFaces = 0x988DB668, kTeamFaceTextures = 3;
+void find_team_items(const fs::path& directory, const std::set<std::string>& taken) {
+    char items_name[24], faces_name[24];
+    std::snprintf(items_name, sizeof items_name, "keys/%08x.bin", kTeamItems);
+    std::snprintf(faces_name, sizeof faces_name, "keys/%08x.add", kTeamFaces);
+    if (!taken.count(items_name) || !taken.count(faces_name)) return;
+    const auto text = read_file(directory / items_name);
+    const auto faces = read_file(directory / faces_name);
+    if (!text || !faces || faces->size() < 16 || std::memcmp(faces->data(), "NTP3", 4) != 0) return;
+    const uint32_t pages = uint32_t((*faces)[6]) << 8 | (*faces)[7];
+    const std::string xml(text->begin(), text->end());
+    auto attribute = [](const std::string& item, const char* name) -> std::string {
+        const std::string key = std::string(" ") + name + "=\"";
+        const size_t at = item.find(key);
+        const size_t end = at == std::string::npos ? at : item.find('"', at + key.size());
+        return end == std::string::npos ? std::string() : item.substr(at + key.size(), end - at - key.size());
+    };
+    int32_t index = 0;
+    for (size_t at = xml.find("<Item"); at != std::string::npos; at = xml.find("<Item", at + 5)) {
+        const size_t end = xml.find('>', at);
+        if (end == std::string::npos) break;
+        if (at + 5 >= xml.size() || std::string_view(" \t\r\n/>").find(xml[at + 5]) == std::string_view::npos) continue;
+        const std::string item = xml.substr(at, end - at);
+        const std::string name = attribute(item, "name"), texid = attribute(item, "texid");
+        uint32_t number = 0;
+        const auto read = std::from_chars(texid.data(), texid.data() + texid.size(), number);
+        const bool page = !texid.empty() && read.ec == std::errc() && read.ptr == texid.data() + texid.size() &&
+                          number >= kTeamFaceTextures && number - kTeamFaceTextures < pages;
+        for (size_t k = 0; page && k < g_added.size(); ++k) {
+            if (!g_added[k].active) continue;
+            for (int side = 0; side < 2; ++side) {
+                if (name == "face_" + g_added[k].code + (side ? "_85_p2" : "_85_p1")) g_art[k].team_items[side] = index;
+            }
+        }
+        ++index;
+    }
+    if (traces().roster) {
+        for (size_t k = 0; k < g_added.size(); ++k) {
+            if (g_added[k].active)
+                std::fprintf(stderr, "ttt2: team bars: %s's faces are items %d, %d (of %d)\n", g_added[k].code.c_str(),
+                             g_art[k].team_items[0], g_art[k].team_items[1], index);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ costume chooser
 
 // The select screen's costume chooser (CHANGE COSTUME) lists a fighter's
@@ -1497,6 +1630,11 @@ constexpr uint32_t kPlayerSelectId = 84, kPlayerAnimator = 7944;
 
 // The added fighter (its slot) a fighter is, or -1.
 int added_slot(uint32_t player) { return player ? slot_of_id(load(player + kPlayerSelectId)) : -1; }
+
+int added_donor(uint32_t player) {
+    const int k = added_slot(player);
+    return k < 0 ? -1 : static_cast<int>(g_added[k].donor);
+}
 
 // The polygons TTT2's motion blur leaves out: at start-up, and anew at each situation (below: title/unblurred.h).
 void install_unblurred();
@@ -1702,7 +1840,17 @@ void prepare_roster() {
         }
         if (pack.gauge) gauge::configure(static_cast<int>(k), *pack.gauge, pack.directory);
         if (pack.camera > 0) fight_camera::configure(static_cast<int>(k), pack.camera);
-        if (pack.body > 1) giant_body::configure(static_cast<int>(k), pack.body);
+        if (pack.body != 1 || (pack.body_height > 0 && pack.body_height != 1))
+            giant_body::configure(static_cast<int>(k), pack.body, pack.body_height);
+        if (pack.small) giant_body::configure_small(static_cast<int>(k));
+        if (pack.hurt.size() == 14) {
+            float scales[14];
+            std::copy(pack.hurt.begin(), pack.hurt.end(), scales);
+            giant_body::configure_hurt(static_cast<int>(k), scales);
+        } else if (!pack.hurt.empty()) {
+            std::fprintf(stderr, "ttt2: warning: %s: hurt takes 14 numbers, not %zu: its cylinders stay the title's\n",
+                         pack.directory.string().c_str(), pack.hurt.size());
+        }
         if (const auto place = cell_of(k)) {
             added.cell = kFirstAddedCell + static_cast<uint32_t>(k);
             added.column = place->column;
@@ -1726,7 +1874,7 @@ void prepare_roster() {
         add_shared(armor);
     }
     if (!g_active) return;
-    add_shared(directory / "shared");
+    find_team_items(directory / "shared", add_shared(directory / "shared"));
     patch_sounds();
     place_cells();
     install_unblurred();
@@ -1947,8 +2095,24 @@ PPC_FUNC(sub_033D504C) { // first record of id
 // ghost fighting alone it is the partner's block's own fighter (r31 the
 // block), or the ghost fought with ZAKO B as its partner.
 constexpr uint32_t kGhostPartnerRecord = 0x06EF0500, kPartnerBlockFighter = 20, kCappedId = 62;
+// Team Battle's round (sub_0292C084, below) gives each member that comes in a
+// fighter byte in its side of the match (its id, capped at 62), and then takes
+// the member's record again from that byte (record 0 of the id) into the
+// team's list (battle + 784 + side * 0x8084, a record a member) and the mode
+// manager's records: from the second battle on, every added fighter that came
+// in became ZAKO B (record 121, a Tekken Force soldier, Paul's pictures) for
+// the rest of the Team Battle, and the end's result screen crashed on its id.
+// There r16 still holds the member's own record (loaded once, at 0x0292C1F4,
+// from the round's copy of the place's member): it is the answer, so the list
+// keeps the added fighter, and its byte is put back after the round
+// (fix_side_ids) as in the other modes.
+constexpr uint32_t kTeamRecordAgain[] = {0x0292C4BC, 0x0292C908}; // the member's own look / the usual set-up
 PPC_FUNC(sub_033D5064_orig);
 PPC_FUNC(sub_033D5064) { // record i of id
+    if ((ctx.lr == kTeamRecordAgain[0] || ctx.lr == kTeamRecordAgain[1]) && slot_of_record(ctx.r[16]) >= 0) {
+        ctx.r[3] = ctx.r[16];
+        return;
+    }
     if (ctx.lr == kGhostPartnerRecord && ctx.r[3] == kCappedId && slot_of_id(load(ctx.r[31] + kPartnerBlockFighter)) >= 0) {
         ctx.r[3] = load(ctx.r[31] + kPartnerBlockFighter);
     }
@@ -2258,6 +2422,10 @@ std::set<uint32_t> team_added(uint32_t cursor) {
 }
 int g_lent = -1;                // the added fighter whose bit is lent (sub_033E265C), or -1
 bool g_lent_bit = false;        // and TTT2 fighter k's own bit meanwhile
+// The outfit each pick chose (player, pick): Team Battle's members (up to 8)
+// come into the match's two places as the battles go, so g_outfit_picks (by
+// place) is set from the member in each place after every round (below).
+uint32_t g_pick_outfits[2][kCursorTeamMax] = {};
 // Select screen: a pick (player r3, record r4).
 PPC_FUNC(sub_033E2530_orig);
 PPC_FUNC(sub_033E2530) {
@@ -2271,10 +2439,14 @@ PPC_FUNC(sub_033E2530) {
     } else if (g_lent >= 0 && guest_call(ctx, base, sub_033D50A8, {record}) == static_cast<uint32_t>(g_lent)) {
         g_lent_bit = false; // TTT2 fighter k picked while the bit was lent
     }
-    if (number < 2 && member < 2) {
-        g_picks[number][member] = k >= 0 ? g_added[k].id : 0;
-        const uint32_t outfit = g_outfit_cursor == player ? g_outfit_choice : 0;
-        g_outfit_picks[number][member] = k >= 0 && outfit < g_added[k].outfits.size() ? outfit : 0;
+    if (number < 2 && member < kCursorTeamMax) {
+        const uint32_t chosen = g_outfit_cursor == player ? g_outfit_choice : 0;
+        const uint32_t outfit = k >= 0 && chosen < g_added[k].outfits.size() ? chosen : 0;
+        g_pick_outfits[number][member] = outfit;
+        if (member < 2) {
+            g_picks[number][member] = k >= 0 ? g_added[k].id : 0;
+            g_outfit_picks[number][member] = outfit;
+        }
     }
     fix_side_ids();
 }
@@ -2393,12 +2565,74 @@ PPC_FUNC(sub_076D6CB0) {
     fix_side_ids();
 }
 // Team Battle's round (battle r3, side r4): the side's next two members to
-// the mode manager's records, and their bytes.
+// the mode manager's records, and their bytes (see kTeamRecordAgain). The
+// battle is the mode manager; a side's team is at +784 + side * 0x8084: the
+// members' records (8, 139 = none), and at +41 a byte each, set while the
+// member has not been beaten.
+constexpr uint32_t kTeams = 784, kTeamSize = 0x8084, kTeamAlive = 41, kTeamMembers = 8;
+uint32_t g_team_outfit[2][kTeamMembers] = {}; // each member's outfit (side, member), from the select's picks
 PPC_FUNC(sub_0292C084_orig);
 PPC_FUNC(sub_0292C084) {
+    const uint32_t battle = ctx.r[3], side = ctx.r[4] & 1;
     sub_0292C084_orig(ctx, base);
     sync_picks();
-    if (g_active) fix_side_ids();
+    if (!g_active) return;
+    fix_side_ids();
+    // each place's outfit: its member's (the member whose record is the place's)
+    const uint32_t team = battle + kTeams + kTeamSize * side;
+    for (uint32_t m = 0; m < 2; ++m) {
+        const uint32_t record = load(battle + kModeRecords + 4 * (side + 2 * m));
+        for (uint32_t j = 0; j < kTeamMembers; ++j) {
+            if (load(team + 4 * j) != record || !load8(team + kTeamAlive + j)) continue;
+            g_outfit_picks[side][m] = g_team_outfit[side][j];
+            break;
+        }
+    }
+    if (traces().roster) {
+        std::string members;
+        for (uint32_t j = 0; j < kTeamMembers; ++j) {
+            const uint32_t record = load(team + 4 * j);
+            const int k = slot_of_record(record);
+            char text[48];
+            std::snprintf(text, sizeof text, " %u%s%s%s", record, k >= 0 ? "=" : "", k >= 0 ? g_added[k].code.c_str() : "",
+                          load8(team + kTeamAlive + j) ? "" : "(out)");
+            members += text;
+        }
+        const uint32_t at = match_side(side);
+        std::fprintf(stderr,
+                     "ttt2: roster: team battle round, side %u: team%s; places: records %u %u, ids %u %u, picks %u %u, "
+                     "outfits %u %u\n",
+                     side, members.c_str(), load(battle + kModeRecords + 4 * side),
+                     load(battle + kModeRecords + 4 * (side + 2)), at ? load8(at + kSideIds) : 0,
+                     at ? load8(at + kSideIds + kSideMember) : 0, g_picks[side][0], g_picks[side][1],
+                     g_outfit_picks[side][0], g_outfit_picks[side][1]);
+    }
+}
+// An item of the VS panel's atlas drawn (panel r3, item r4: the team bars'
+// faces and frames, see find_team_items). sub_06F23528 draws a member's face
+// at kTeamFaceDraws[side] with the member in r28, the side in r29 and the
+// battle in r30 (sub_06ECB1B0's, kept there for the question that gives the
+// member's UI position, sub_0292BDB8: 59 for a hidden member, whose bytes
+// are at +49 of its team, or an added fighter). An added fighter that is not
+// hidden gets its own face for the '?', when the shared files have it and
+// the panel's list holds it (the panel takes an item past its list's end
+// through address 0).
+constexpr uint32_t kTeamFaceDraws[2] = {0x06F23668, 0x06F236F0};
+constexpr uint32_t kTeamCount = 32, kTeamHidden = 49, kTeamUnknown = 118, kPanelItems = 540;
+PPC_FUNC(sub_06F22CD8_orig);
+PPC_FUNC(sub_06F22CD8) {
+    const uint32_t side = ctx.lr == kTeamFaceDraws[0] ? 0 : ctx.lr == kTeamFaceDraws[1] ? 1 : 2;
+    if (side < 2 && ctx.r[4] == kTeamUnknown && ctx.r[29] == side) {
+        const uint32_t team = ctx.r[30] + kTeams + kTeamSize * side, m = ctx.r[28];
+        if (m < kTeamMembers && m < load(team + kTeamCount) && !load8(team + kTeamHidden + m)) {
+            const int k = slot_of_record(load(team + 4 * m));
+            const uint32_t begin = load(ctx.r[3] + kPanelItems), end = load(ctx.r[3] + kPanelItems + 4);
+            const int32_t item = k >= 0 ? g_art[k].team_items[side] : -1;
+            if (item >= 0 && begin && end > begin && static_cast<uint32_t>(item) < (end - begin) / 4)
+                ctx.r[4] = static_cast<uint32_t>(item);
+        }
+    }
+    sub_06F22CD8_orig(ctx, base);
 }
 
 // ------------------------------------------------------------------ the added fighters as CPU opponents
@@ -2711,11 +2945,18 @@ PPC_FUNC(sub_02929460) {
 // cleared and sub_0292BC10(battle, side, member, record, 1) adds it, called
 // at kTeamDraw (cursor r25, side r24, member r31, the CPU's r21, id r22).
 // There an added fighter not in the team takes the place with probability
-// (added left) / (all left), the TTT2 fighter's bit set again.
-constexpr uint32_t kTeamDraw = 0x033E967C;
+// (added left) / (all left), the TTT2 fighter's bit set again. The picks
+// before them are added at kTeamPick (cursor r25); a member's outfit is its
+// pick's (none for a drawn one).
+constexpr uint32_t kTeamDraw = 0x033E967C, kTeamPick = 0x033E94F4, kCursorNumber = 340;
 std::set<uint32_t> g_team_drawn[2]; // the added fighters drawn into a side's team
 PPC_FUNC(sub_0292BC10_orig);
 PPC_FUNC(sub_0292BC10) {
+    if (g_active && (ctx.lr == kTeamPick || ctx.lr == kTeamDraw)) {
+        const uint32_t side = ctx.r[4] & 1, member = ctx.r[5] & 0xFF, number = load(ctx.r[25] + kCursorNumber);
+        const bool picked = ctx.lr == kTeamPick && ctx.r[7] == 0 && number < 2 && member < kTeamMembers;
+        if (member < kTeamMembers) g_team_outfit[side][member] = picked ? g_pick_outfits[number][member] : 0;
+    }
     const uint32_t mode = mode_manager();
     if (g_active && ctx.lr == kTeamDraw && ctx.r[7] == 1 && mode && load(mode + kModeKind) == kTeamBattle) {
         const uint32_t cursor = ctx.r[25], side = ctx.r[24] & 1, member = ctx.r[31], id = ctx.r[22];
@@ -2735,6 +2976,54 @@ PPC_FUNC(sub_0292BC10) {
         }
     }
     sub_0292BC10_orig(ctx, base);
+}
+
+// Team Battle's result screen at its end (tkLumen::LumenOfflineResult, kind
+// 2 at +48) has a row a battle: the four fighters' select ids at +52 + 20 *
+// row (r30 in sub_02985D94, which draws a row). It labels each fighter from
+// tables of the 59 fighters, by id and with no bound: 0x107B1C70 (face_<code>
+// and face_<code>_lose, 8 bytes a fighter) and 0x107B1E48 (chara_name_s_
+// <code>), making a string of the label (sub_0298B5F0, from a char*) at the
+// calls below. An added fighter's id read past them: other data, or 0, and
+// the title crashed on it. Its own labels are in the screen's layout (the
+// shared set's 50b38fcf, as the launcher makes it), so they are the answers;
+// any other id past the tables gets Paul's.
+constexpr uint32_t kResultKind = 48, kTeamBattleResult = 2, kResultFaces = 0x107B1C70, kResultNames = 0x107B1E48;
+constexpr uint32_t kResultFighters = 59;
+constexpr uint32_t kResultFace = 0x02986D94;       // face (r25: the fighter's offset in the row)
+constexpr uint32_t kResultName = 0x02986DF0;       // name (r25 the same)
+constexpr uint32_t kResultFaceOrLost = 0x02986FD0; // face, or the beaten one's (r25: the fighter's place; r6: beaten)
+PPC_FUNC(sub_0298B5F0_orig);
+PPC_FUNC(sub_0298B5F0) {
+    const uint32_t lr = ctx.lr;
+    if (g_active && (lr == kResultFace || lr == kResultName || lr == kResultFaceOrLost) &&
+        load(ctx.r[28] + kResultKind) == kTeamBattleResult) {
+        const uint32_t id = load(ctx.r[30] + (lr == kResultFaceOrLost ? 4 * ctx.r[25] : ctx.r[25]));
+        const bool lost = lr == kResultFaceOrLost && (ctx.r[6] & 1) != 0;
+        if (id >= kResultFighters) {
+            if (const int k = slot_of_id(id); k >= 0) {
+                static std::map<std::string, uint32_t> labels; // made once each
+                const std::string& code = g_added[k].code;
+                const std::string label = lr == kResultName ? "chara_name_s_" + code : "face_" + code + (lost ? "_lose" : "");
+                uint32_t& text = labels[label];
+                if (!text) text = guest_string(label);
+                ctx.r[4] = text;
+            } else {
+                ctx.r[4] = lr == kResultName ? load(kResultNames) : load(kResultFaces + 4 * (lost ? 1 : 0));
+            }
+            if (traces().roster) {
+                static std::map<std::array<uint32_t, 3>, uint32_t> traced; // (row, call, fighter): its label, as last told
+                uint32_t& told = traced[{ctx.r[30], lr, ctx.r[25]}];
+                if (told != ctx.r[4]) {
+                    told = ctx.r[4];
+                    std::fprintf(stderr, "ttt2: roster: team battle result: row %08X, id %u %s -> %s\n", ctx.r[30], id,
+                                 lr == kResultName ? "name" : lost ? "beaten face" : "face",
+                                 reinterpret_cast<const char*>(guest_pointer(ctx.r[4])));
+                }
+            }
+        }
+    }
+    sub_0298B5F0_orig(ctx, base);
 }
 
 // The attract demo's set-up (sub_06ED6740) draws four fighters, sides' members
@@ -2863,6 +3152,39 @@ PPC_FUNC(sub_039A6214_orig);
 PPC_FUNC(sub_039A6214) { with_donor_row(ctx, base, load(0x10874864), sub_039A6214_orig); }
 PPC_FUNC(sub_039AFA34_orig);
 PPC_FUNC(sub_039AFA34) { with_donor_row(ctx, base, load(0x10874864), sub_039AFA34_orig); }
+// Mushroom Battle and Tekken Ball give a fighter some fixed hit reactions (a
+// mushroom's stagger, the ball's hits): seven static tables of 66 reactions
+// (80 bytes each), one by motion row, built on first use from that row's
+// reaction moves (0x100C42D4, 9 move numbers a row). The mushroom's contact
+// (sub_02B9C9E0) and the ball's (sub_029F3984, also through a pointer) ask
+// the tables' getters (row r3) with the motion row of the hit fighter's
+// opponent, and the getters read with no bound: from place 5 on an added
+// fighter's row (69 on) lies past the table, the reaction's pushbacks are
+// null, and the hit fighter's next frame faulted at address 8 (sub_0414EDCC);
+// places 0-4 (ZAKO's rows) got ZAKO's moves. An added fighter's moveset keeps
+// its donor's reaction moves at the donor's numbers, so the getters are asked
+// the donor's row; any other row past the tables row 0 (past them nothing is
+// read but other tables and zeros).
+constexpr uint32_t kReactionRows = 66;
+uint32_t reaction_row(uint32_t row) {
+    const auto it = std::find_if(g_added.begin(), g_added.end(), [&](const Added& a) { return a.active && a.row == row; });
+    if (it != g_added.end()) return it->donor_row;
+    return row < kReactionRows ? row : 0;
+}
+#define REACTION_TABLE(name)                                                                                     \
+    PPC_FUNC(name##_orig);                                                                                       \
+    PPC_FUNC(name) {                                                                                             \
+        ctx.r[3] = reaction_row(ctx.r[3]);                                                                       \
+        name##_orig(ctx, base);                                                                                  \
+    }
+REACTION_TABLE(sub_02A83CDC) // 1-6: a ball's hit asks one of them; the first (the stagger sDm_Sty00_) is the mushroom's
+REACTION_TABLE(sub_02A83DA4)
+REACTION_TABLE(sub_02A83E6C)
+REACTION_TABLE(sub_02A83F34)
+REACTION_TABLE(sub_02A83FFC)
+REACTION_TABLE(sub_02A840C4)
+REACTION_TABLE(sub_02A8418C) // 7: the ball's own (sDm_PNG00_)
+#undef REACTION_TABLE
 // The select strip's labels by select id (kProfiles), read with a bound (Paul's
 // row past it) or none (sub_0294C400, id r4): the added fighter's row lent to
 // Paul's, and Paul's id asked.
@@ -3299,7 +3621,11 @@ PPC_FUNC(sub_06F0A484) {
 // position for one fighter alone (sub_06F248CC, and inline in sub_06F24960):
 // two added fighters (both Paul's) would show as the first alone. At those
 // questions, whose answers are only compared, an added fighter has a
-// position of its own, beyond the tables.
+// position of its own, beyond the tables. Paul's rows stay as they are there
+// for any fighter: the VS screen asks them about both members of player 1's
+// team between its question about the second member and that member's
+// name (sub_06F24960, 0x06F251D4 and 0x06F251E4), and a TTT2 fighter first
+// put Paul's own entries back: an added second member's name read "PAUL".
 constexpr uint32_t kTeamQuestions[] = {0x06F24904, 0x06F24920, 0x06F251D8, 0x06F251E8};
 constexpr uint32_t kOwnPositions = 0x1000;
 
@@ -3310,8 +3636,9 @@ PPC_FUNC(sub_06F0A4A4) {
     const uint32_t lr = ctx.lr;
     const int k = slot_of_record(ctx.r[3]);
     const int slot = k >= 0 && g_art[k].on ? k : -1;
-    if (k >= 0 && std::find(std::begin(kTeamQuestions), std::end(kTeamQuestions), lr) != std::end(kTeamQuestions)) {
-        ctx.r[3] = kOwnPositions + static_cast<uint32_t>(k);
+    if (std::find(std::begin(kTeamQuestions), std::end(kTeamQuestions), lr) != std::end(kTeamQuestions)) {
+        if (k >= 0) ctx.r[3] = kOwnPositions + static_cast<uint32_t>(k);
+        else sub_06F0A4A4_orig(ctx, base);
         return;
     }
     if (slot >= 0) {
@@ -3750,6 +4077,55 @@ PPC_FUNC(sub_024306B4); // the title's save call (manager r3, player r4, select 
 
 customize_store::Unsaved g_unsaved; // saves the disk refused: kept, read back by a load, tried again
 
+// The port's messages on the screen, in each language shown ({en, fr, de, it, es, ru}).
+constexpr language::Text kNotSaved = {"The customization could not be saved to the disk.",
+    "La personnalisation n'a pas pu \xC3\xAAtre sauvegard\xC3\xA9" "e sur le disque.",
+    "Die Anpassung konnte nicht auf dem Datentr\xC3\xA4ger gespeichert werden.",
+    "Impossibile salvare la personalizzazione sul disco.",
+    "No se ha podido guardar la personalizaci\xC3\xB3n en el disco.",
+    "\xD0\x9D\xD0\xB5 \xD1\x83\xD0\xB4\xD0\xB0\xD0\xBB\xD0\xBE\xD1\x81\xD1\x8C "
+    "\xD1\x81\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB8\xD1\x82\xD1\x8C "
+    "\xD0\xBD\xD0\xB0\xD1\x81\xD1\x82\xD1\x80\xD0\xBE\xD0\xB9\xD0\xBA\xD0\xB8 "
+    "\xD0\xB2\xD0\xBD\xD0\xB5\xD1\x88\xD0\xBD\xD0\xBE\xD1\x81\xD1\x82\xD0\xB8 \xD0\xBD\xD0\xB0 "
+    "\xD0\xB4\xD0\xB8\xD1\x81\xD0\xBA.",
+    "Nie uda\xC5\x82o si\xC4\x99 zapisa\xC4\x87 personalizacji na dysku."};
+constexpr language::Text kSavedLater = {"It is kept while the game runs and the save is tried again.",
+    "Elle est conserv\xC3\xA9" "e pendant la partie et la sauvegarde sera retent\xC3\xA9" "e.",
+    "Sie bleibt erhalten, solange das Spiel l\xC3\xA4uft, und das Speichern wird wiederholt.",
+    "Resta valida finch\xC3\xA9 il gioco \xC3\xA8 aperto e il salvataggio verr\xC3\xA0 ritentato.",
+    "Se mantiene mientras el juego est\xC3\xA9 abierto y se volver\xC3\xA1 a intentar guardar.",
+    "\xD0\x9E\xD0\xBD\xD0\xB8 \xD1\x81\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD1\x8F\xD1\x82\xD1\x81\xD1\x8F, "
+    "\xD0\xBF\xD0\xBE\xD0\xBA\xD0\xB0 \xD0\xB8\xD0\xB4\xD1\x91\xD1\x82 \xD0\xB8\xD0\xB3\xD1\x80\xD0\xB0, \xD0\xB8 "
+    "\xD1\x81\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB5 "
+    "\xD0\xB1\xD1\x83\xD0\xB4\xD0\xB5\xD1\x82 "
+    "\xD0\xBF\xD0\xBE\xD0\xB2\xD1\x82\xD0\xBE\xD1\x80\xD0\xB5\xD0\xBD\xD0\xBE.",
+    "Zostaje do ko\xC5\x84" "ca gry, a zapis zostanie ponowiony."};
+constexpr language::Text kKeptForSession = {"It is kept only while the game runs.",
+    "Elle n'est conserv\xC3\xA9" "e que pendant la partie.", "Sie bleibt nur erhalten, solange das Spiel l\xC3\xA4uft.",
+    "Resta valida solo finch\xC3\xA9 il gioco \xC3\xA8 aperto.",
+    "Solo se mantiene mientras el juego est\xC3\xA9 abierto.",
+    "\xD0\x9E\xD0\xBD\xD0\xB8 \xD1\x81\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD1\x8F\xD1\x82\xD1\x81\xD1\x8F "
+    "\xD1\x82\xD0\xBE\xD0\xBB\xD1\x8C\xD0\xBA\xD0\xBE \xD0\xB4\xD0\xBE "
+    "\xD0\xB2\xD1\x8B\xD1\x85\xD0\xBE\xD0\xB4\xD0\xB0 \xD0\xB8\xD0\xB7 \xD0\xB8\xD0\xB3\xD1\x80\xD1\x8B.",
+    "Zostaje tylko do ko\xC5\x84" "ca gry."};
+constexpr language::Text kSavedNow = {"The customization is saved now.",
+    "La personnalisation est maintenant sauvegard\xC3\xA9" "e.", "Die Anpassung ist jetzt gespeichert.",
+    "La personalizzazione \xC3\xA8 stata salvata.", "La personalizaci\xC3\xB3n ya se ha guardado.",
+    "\xD0\x9D\xD0\xB0\xD1\x81\xD1\x82\xD1\x80\xD0\xBE\xD0\xB9\xD0\xBA\xD0\xB8 "
+    "\xD0\xB2\xD0\xBD\xD0\xB5\xD1\x88\xD0\xBD\xD0\xBE\xD1\x81\xD1\x82\xD0\xB8 "
+    "\xD1\x81\xD0\xBE\xD1\x85\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB5\xD0\xBD\xD1\x8B.",
+    "Personalizacja jest ju\xC5\xBC zapisana."};
+constexpr language::Text kNoAddedPick = {"Added fighters cannot be set on this screen.",
+    "Les combattants ajout\xC3\xA9s ne peuvent pas \xC3\xAAtre choisis sur cet \xC3\xA9" "cran.",
+    "Hinzugef\xC3\xBCgte K\xC3\xA4mpfer k\xC3\xB6nnen auf diesem Bildschirm nicht gew\xC3\xA4hlt werden.",
+    "I personaggi aggiunti non possono essere scelti in questa schermata.",
+    "Los luchadores a\xC3\xB1" "adidos no se pueden elegir en esta pantalla.",
+    "\xD0\x94\xD0\xBE\xD0\xB1\xD0\xB0\xD0\xB2\xD0\xBB\xD0\xB5\xD0\xBD\xD0\xBD\xD1\x8B\xD1\x85 "
+    "\xD0\xB1\xD0\xBE\xD0\xB9\xD1\x86\xD0\xBE\xD0\xB2 \xD0\xBD\xD0\xB5\xD0\xBB\xD1\x8C\xD0\xB7\xD1\x8F "
+    "\xD0\xB2\xD1\x8B\xD0\xB1\xD1\x80\xD0\xB0\xD1\x82\xD1\x8C \xD0\xBD\xD0\xB0 \xD1\x8D\xD1\x82\xD0\xBE\xD0\xBC "
+    "\xD1\x8D\xD0\xBA\xD1\x80\xD0\xB0\xD0\xBD\xD0\xB5.",
+    "Na tym ekranie nie mo\xC5\xBCna wybra\xC4\x87 dodanych postaci."};
+
 PPC_FUNC(sub_02669380_orig);
 PPC_FUNC(sub_02669380) {
     const uint32_t object = ctx.r[3], player = ctx.r[4], id = ctx.r[5];
@@ -3794,9 +4170,8 @@ PPC_FUNC(sub_02669264) {
                      named ? ": they stay for this session and the save is tried again every few seconds" : "");
     // (the title's save call has no failure of its own to show: the port's message, on the screen)
     if (!written)
-        framedata::notice({"The customization could not be saved to the disk.",
-                           named ? "It is kept while the game runs and the save is tried again."
-                                 : "It is kept only while the game runs."},
+        framedata::notice({std::string(language::in_current(kNotSaved)),
+                           std::string(language::in_current(named ? kSavedLater : kKeptForSession))},
                           10.0);
     else if (traces().roster)
         std::fprintf(stderr, "ttt2: customize: %s: saved to its own file (player %u)\n", g_added[k].code.c_str(),
@@ -3814,7 +4189,7 @@ void retry_unsaved() {
     for (const std::string& code : g_unsaved.retry(vfs::save_root()))
     {
         std::fprintf(stderr, "Tekken Tag Tournament 2: the customizations of %s are saved now\n", code.c_str());
-        framedata::notice({"The customization is saved now."}, 5.0);
+        framedata::notice({std::string(language::in_current(kSavedNow))}, 5.0);
     }
 }
 
@@ -4134,7 +4509,7 @@ void refuse_added_pick(PPCContext& ctx, uint8_t* base, uint32_t events, uint32_t
     if (entry == 0 || slot_of_id(load(entry)) < 0) return;
     store(events, load(events) & ~kEventConfirm);
     if (traces().roster) std::fprintf(stderr, "ttt2: customize: no pick of added fighter %u on this screen\n", load(entry));
-    framedata::notice({"Added fighters cannot be set on this screen."}, 2.5);
+    framedata::notice({std::string(language::in_current(kNoAddedPick))}, 2.5);
 }
 #define NO_ADDED_PICK(name, events, cell)                                                                        \
     PPC_FUNC(name##_orig);                                                                                       \

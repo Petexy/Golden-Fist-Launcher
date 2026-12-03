@@ -21,7 +21,7 @@ HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, HERE)
 
 import launcher                                       # noqa: E402
-from ttt2char import InputError, pack, shared, signals    # noqa: E402
+from ttt2char import InputError, pack, shared, signals, source    # noqa: E402
 from ttt2char.characters import definition             # noqa: E402
 from ttt2char.tekken7 import autodump                 # noqa: E402
 
@@ -32,6 +32,14 @@ spec.loader.exec_module(import_character)
 KAZUMI = mock.Mock(CODE='kzm', NAME='Kazumi Mishima', DONOR='jun', SEX='female')
 CHLOE = mock.Mock(CODE='dnc', NAME='Lucky Chloe', DONOR='jun', SEX='female',     # (her definition's revision)
                   REVISION=vars(definition('chloe')).get('REVISION', 0))
+
+
+def shared_made(folder):
+    """shared/ said made for the packs the game loads in characters folder `folder` as they are now (its MADE_FOR, as
+    an add writes it): none of them is unshared (pack.unshared), as after an add or update that ended."""
+    os.makedirs(os.path.join(folder, pack.SHARED), exist_ok=True)
+    with open(os.path.join(folder, pack.SHARED, pack.MADE_FOR), 'wb') as f:
+        f.write(pack.made_for([(k, p['code'], p['path']) for k, p in pack.loaded(pack.installed(folder))]))
 
 
 def write(path, text=''):
@@ -56,7 +64,7 @@ def files_in(folder):
 
 
 def current_pack(folder, d, slot):
-    return pack.write(folder, d, {'.nud': b'nud'}, slot)
+    return pack.write(folder, d, {'.nud': b'nud'}, slot, subtitle_languages=source.SUBTITLE_LANGUAGES)
 
 
 class Format(unittest.TestCase):
@@ -68,6 +76,30 @@ class Format(unittest.TestCase):
             self.assertEqual(pack.read_ini(os.path.join(d, 'kzm', 'character.ini'))['format'], str(pack.PACK_FORMAT))
             [p] = pack.installed(d)
             self.assertEqual((p['format'], p['current'], p['slot']), (pack.PACK_FORMAT, True, 3))
+
+    def test_a_pack_made_without_its_subtitles_says_so(self):
+        self.assertNotIn('without_subtitles', pack.character_ini(KAZUMI, 3))
+        self.assertIn('without_subtitles = 1\n', pack.character_ini(KAZUMI, 3, without_subtitles=True))
+        with tempfile.TemporaryDirectory() as d:
+            pack.write(d, KAZUMI, {'.nud': b'nud'}, 3)
+            pack.write(d, definition('chloe'), {'.nud': b'nud'}, 4, without_subtitles=True)
+            self.assertEqual({p['code']: p['without_subtitles'] for p in pack.installed(d)},
+                             {'kzm': False, 'dnc': True})
+
+    def test_the_languages_of_its_subtitles(self):
+        """character.ini subtitle_languages: those its subtitles were read in; none written by an earlier version."""
+        self.assertNotIn('subtitle_languages', pack.character_ini(KAZUMI, 3))
+        self.assertNotIn('command_languages', pack.character_ini(KAZUMI, 3))
+        self.assertIn('command_languages = ja en fr it de es ru ko pl\n',
+                      pack.character_ini(KAZUMI, 3, command_languages=('ja', 'en', 'fr', 'it', 'de', 'es', 'ru', 'ko',
+                                                                       'pl')))
+        self.assertIn('subtitle_languages = en ru\n', pack.character_ini(KAZUMI, 3, subtitle_languages=('en', 'ru')))
+        with tempfile.TemporaryDirectory() as d:
+            pack.write(d, KAZUMI, {'.nud': b'nud'}, 3)
+            pack.write(d, definition('chloe'), {'.nud': b'nud'}, 4, subtitle_languages=source.SUBTITLE_LANGUAGES)
+            pack.write(d, definition('eliza'), {'.nud': b'nud'}, 5, without_subtitles=True, subtitle_languages=())
+            self.assertEqual({p['code']: p['subtitle_languages'] for p in pack.installed(d)},
+                             {'kzm': None, 'dnc': source.SUBTITLE_LANGUAGES, 'elz': None})
 
     def test_unblurred_meshes_listed_only_for_a_definition_that_names_them(self):
         made_up = dict(NAME='X', CODE='abc', DONOR='lar', SEX='male')
@@ -470,6 +502,7 @@ class Status(unittest.TestCase):
             write(os.path.join(packs, 'ita', 'character.ini'), 'code = ita\ndonor = lar\nslot = 3\n')  # (no format)
             write(os.path.join(packs, 'mut', 'character.ini'), 'format = \u00b9\ncode = mut\ndonor = jun\n'
                   'slot = \u00b2\n')                                  # (no number: no crash)
+            shared_made(packs)                          # (an add's end: shared/ made for the packs as they are)
             fighters = {f['name']: f for f in launcher.status(None, os.path.join(d, 'movesets'))['fighters']}
             state = {name: (f['installed'], f['outdated'], f['newer']) for name, f in fighters.items()}
             self.assertEqual(state['kazumi'], (True, True, False))
@@ -569,6 +602,7 @@ class NoShared(unittest.TestCase):
                 mock.patch.object(importer, 'tekken7_paks'), \
                 mock.patch.object(importer, 'saved_movesets', return_value={26: 'k', 8: 'h', 22: 'c'}), \
                 mock.patch.object(autodump, 'unsaved_files', return_value=[]), \
+                mock.patch('ttt2char.tekken7.subtitles.saved', return_value=True), \
                 mock.patch.object(importer, 'run', side_effect=lambda f, *a, **k: current_pack(
                     folder, {'kazumi': KAZUMI, 'chloe': CHLOE}[f], {'kazumi': 0, 'chloe': 1}[f])), \
                 mock.patch.object(importer, 'make_shared', side_effect=lambda *a, **k: made.append(1)), \

@@ -573,7 +573,14 @@ version's system setting; 1 on the Wii U: confirm with A, the right button).
 The port overrides `sub_0864107C` to keep the object's address and writes 0
 (confirm with the bottom button) unless a Nintendo controller is in use, at
 start and whenever the controller changes. The help bar's icons follow the
-same word. Fights read the buttons themselves, so they do not change.
+same word. Fights read the buttons themselves, so they do not change. So do
+a few screens of Mushroom Battle and Tekken Ball (Mushroom Battle's stage
+list and how-to-play pages, Tekken Ball's how-to-play pages and VS rules:
+`sub_029D1C14`, `sub_029D777C`, `sub_029AFE28`, `sub_029BD6F4`'s states),
+which take A to confirm and B to go back while their help bars follow the
+word: the port overrides the pad reads they use (`sub_034840AC`,
+`sub_034843A0`) and, for their call sites only, swaps A and B while the word
+is 0 (as `sub_02277A68` does for the pause menus).
 
 **Icons** (`title/font.*`, `title/draw.*`). Button icons are glyphs of the
 main font (data003, glyph table 3A27BC43, texture 4FC9A19E) at private-use
@@ -622,14 +629,19 @@ and the Korean and Japanese gothic fonts (22 px, help panels such as
 Controller Setup; B1277EE3/C4C9633E, 46B70814/335915C9), which have Latin
 letters; only the main font has the icon glyphs.
 
-**Texts** (`title/text.*`). An `NTXB` record is the key (padded to four with
-at least one zero), two bytes, the length in characters, the UTF-8 text and
-the English original (each padded with at least two zeros); the bank's index
-points at records, so a text can change in place. In every bank (data003's
+**Texts** (`title/text.*`). An `NTXB` record is two bytes, the length in
+characters, the UTF-8 text and the English original (each padded with at
+least two zeros), then its key (padded to four with at least one zero),
+which the next record follows; the bank's index points at records, so a
+text can change in place. In every bank (data003's
 and data100's), names of the Wii U's buttons (English, French, Italian,
-German, Spanish: "the X Button", "bouton X", "X-Knopf", "+Control Pad", …)
-become the buttons' icons, which are always shorter, and the prompt "PRESS
-THE + BUTTON" and its translations show the Start icon. An icon in a text is
+German, Spanish: "the X Button", "bouton X", "X-Knopf", "+Control Pad", …;
+Russian, whose texts are the PlayStation 3's and Xbox 360's: "кнопку
+START", "кнопку SELECT", "кнопку BACK"; and our Russian translations'
+"кнопку A", "кнопками A, B, X и Y", "крестовину") become the buttons' icons, which
+are always shorter, and the prompt "PRESS THE + BUTTON" and its
+translations show the Start icon (the Russian texts' "кнопку PS", the HOME
+Button elsewhere, stays). An icon in a text is
 a symbol no text uses that all four fonts have (£ ¥ ¢ ª for the right,
 bottom, top and left buttons, ＼ ³ » for +, − and the D-pad), its glyph
 changed in each: in the main font to the icon's box and placement, in the
@@ -803,8 +815,8 @@ line where the title puts its hints (Defensive Training's "Select +
 button: Start", at the left: 23 pixels high at y 643 to 666 of the TV
 image): Select's icon and 3's button picture from the main font's texture
 with the port's icons for the controller in use (neutral or PlayStation,
-`font::neutral_icons`/`playstation_icons`), "+" and "Reset Position" in
-the label font outlined as the title outlines its hints. The panels and
+`font::neutral_icons`/`playstation_icons`), "+" and "Reset Position" (in
+the language shown) in the label font outlined as the title outlines its hints. The panels and
 the top view stand above that line (their bottom at y 634, whether DAMAGE
 INFO 2's bars are on or not; those bars share the line). The title's own
 hints stay where its HUD movie puts them: their place is in that movie's
@@ -830,8 +842,11 @@ inside dark glass at 72% and the rim opaque, all at four texels a pixel,
 filtered, so the outline cuts smoothly on larger screens. 2P's has its
 colours turned to their opposites (the teal rim red). Without the texture
 a box drawn in its likeness stands in. The panels sit in
-from the screen's sides under the fighters, and the ASCII glyphs of the title's Japanese gothic font (labels)
-and main bold italic font (values), neither of which has a space glyph.
+from the screen's sides under the fighters, and the glyphs of the title's Japanese gothic font (labels)
+and main bold italic font (values), neither of which has a space glyph: ASCII, Latin-1, Latin Extended-A and
+Cyrillic, for the panels' words in each language shown (`words::` in `framedata.cpp`: the game's own HUD words
+where it has them). A label too long to leave its value room is drawn smaller; the flags' row (Clean, Counter,
+Punish, Wall) closes its gaps, then shrinks, where a language's words are longer.
 
 The pause menu's ULTIMATE SETTINGS row takes the place of TOUCH SELECT, which
 opens the GamePad's Easy Input screen. The pause menu is a Lumen movie
@@ -879,9 +894,13 @@ description (menu text Manu_1669, which other menus may show) while
 Practice runs, the submenu's while it is open; a text can only take the
 space of the one it replaces. The row's label, longer than TOUCH SELECT's
 space, is set on the row itself whenever the pause menu's frame comes up
-(`MenuEntitySetText`, `sub_085A9978`: r3 the text, plain ASCII, r4 the
+(`MenuEntitySetText`, `sub_085A9978`: r3 the text, UTF-8, r4 the
 entity's name); the pause menu's labels come from the movie's own data,
-not through the script (`MenuEntitySetTextID` is not called).
+not through the script (`MenuEntitySetTextID` is not called). The texts
+are in each language shown (see Language), each within that language's
+space; one that does not fit is English's. SLOW MOTION's 1/2 and 1/4 take
+the place of the ON word of the language shown (ON, OUI, EIN, SÌ, SÍ,
+ВКЛ).
 
 HITBOXES draws where the title tests attacks against bodies. Each fighter
 has 14 spheres on its bones (+2168, 24 bytes each: the centre, the radius
@@ -1008,6 +1027,266 @@ delay as they say. The game logs `ttt2: input delay: 0 frames in place of
 the game's 2` when a mode first asks; `TTT2_TRACE_INPUT_DELAY=1` logs each
 delay the queues get.
 
+## Player name
+
+Offline, the Wii U game calls the player "Player" (in its language:
+Joueur, Giocatore, Spieler, Jugador, ...) on the main menu's player panel,
+the select and versus screens and under the fight's health bar. That is
+the text common 1599 of the language's text bank (in a bank a text's key
+follows its record; table 1 numbers the records), which the local player's
+name (`sub_021ECCFC`) returns when the player is not online (online it is
+the network account's name), through the thunk `sub_020044AC` to the text
+getter `sub_04D49F5C`. The title asks for it every frame: the menus' name
+objects (`sub_05816540` by the player's id, then `sub_0581677C`) and the
+records filled at start-up (`sub_02262AE8`, `sub_058168E8`) copy it with
+`strncpy` into 20-byte fields (a 16-bit kind follows at +20), and a mode's
+records copy those fields whole (`sub_0380470C`: 62-byte blocks). Other
+uses of the text (the tuning data dialog, `sub_025043DC`) are not the
+player's name, and the bank's PLAYER 1 and PLAYER 2 are other texts.
+
+`game.ini`, beside display.ini (`runtime/src/host/game_settings.cpp`,
+`host::game::file_path()`: display.ini's folder on both systems, read once
+when the game starts), may give another: `player_name = <name>`, one
+`key = value` per line, `#` starting a comment as in display.ini, the later
+of two lines counting and other keys left out with a warning (the
+launcher's Settings write the file and keep what they do not know). The
+name loses the spaces and tabs at both ends, each character outside
+printable ASCII (a UTF-8 sequence, or a byte that is not one) becomes `?`,
+and it is cut to 16 characters (`host::game::kMaxNameLength`: with at most
+19 bytes a 20-byte field keeps its terminating zero, and every Latin font
+of the title has all of printable ASCII, not all of Latin-1); empty, it is
+the game's own. `title/player_name.cpp` puts it in guest memory as a text
+of a bank (its length in characters, big-endian, in the two bytes before
+it) and answers `sub_020044AC` with it when called from `sub_021ECCFC`
+(lr `0x021ECDD4`) for text 1599, so every place above shows it and the
+records keep it; nothing else changes (a save written meanwhile loads as
+before without the file). The game logs
+`ttt2: game: player name "<name>" (from <file>)`, `game: player name the
+game's own (from <file>)` or `game: defaults (no <file>)`, and a line for
+each line of the file it leaves out or changes.
+
+## Language
+
+The European Wii U game has its texts in English, French, German, Italian
+and Spanish, and the Russian texts of the PlayStation 3 and Xbox 360
+versions; the port adds Polish, its own translation (below). `game.ini`'s
+`language` (`host::game::kLanguages`: en, fr, de, it, es, ru, pl; none:
+English) chooses the one shown. `main.cpp` reads
+game.ini once before the title runs and makes the language the console's
+(`cafe.language` of `UCReadSysConfig`, `os/system_config.cpp`: 1 English,
+2 French, 3 German, 4 Italian, 5 Spanish, 10 Russian; the console stays a
+European one in the United Kingdom) and the port's (`title/language.h`),
+and logs `ttt2: the console's language: <name> (cafe.language <n>)`.
+
+The title loads every language's text banks (data003: each part of the
+game, online, common, practice, menus, tutorial, has ten banks, their byte
+6 the language: 1 Japanese, 2 English, 3 English again, 4 French, 5
+Italian, 6 German, 7 Spanish, 8 Korean, 9 Chinese, 10 Russian) and shows
+the language at +4 of its system settings object (`sub_0864107C`: 1
+Japanese, 2 English, 3 French, 4 Italian, 5 German, 6 Spanish, 7 Russian),
+which it sets from `cafe.language` (0 to 5 through a table; 10, Russian,
+it takes for English). With game.ini's Russian the port sets +4 to 7 as
+the object is made (`presentation.cpp`). The pictures with words (the
+select screen's movie and textures, data007 entries 6 to 21) follow the
+language too; the copyright lines of the title screen are one picture for
+all.
+
+The Russian banks lack the texts only the Wii U has: Practice's bank has
+none, and the menus', common and online ones lack their Wii U screens'
+(the main menu's SPECIAL GAME MODE row, Tekken Ball, paint ...), which
+showed blank. `text::fill_missing_texts` rebuilds each such Russian bank
+(served through the archive overlay, its language byte kept) with every
+record it has and, for the 1,471 numbers it lacks, English's records with
+our own Russian: `title/text_russian.inc`, the port's translation of each
+such text by key (`text::russian_texts`; UTF-8, the game's control codes
+as `\u` escapes; about 1,030 records, only keys and our Russian, none of
+the game's texts). Where ours would say what a record of the player's
+Russian banks says (a mode's name, a menu's, a term the game uses
+elsewhere: about 40 entries), the entry names that record by key with
+our markup around it, `■{common_82}`, `{common_911:upper}` (in capitals),
+`{common_375:capital}` (a capital first letter only), and
+`text::with_references` puts in the player's text of that record (spaces
+at its ends dropped) before the markup check; an entry naming a record the
+banks lack stays English, and the port logs `ttt2: Russian text <key> left
+in English: it names a record the Russian banks lack`. A record the table
+has no entry for gets the Russian text the bank has for the same English
+text under another number (SELECT, CONFIRM, ON, OFF, COMMAND LIST ...), if
+any; the rest (song titles, a stage's name, texts of icons only) stay
+English. A text goes in only with its English record's markup
+(`text::markup`: after the button names become icons, the control codes
+with their arguments (as the title's table of them at 0x102F619C says:
+two for U+FFF2, a colour's two halves, none for U+FFFF, one for the
+others), the line breaks, the icons and the symbols ☆【】↑↓, in order); one
+that differs (the player's banks decide, and another version of the game
+may differ) leaves the record English, and the port logs `ttt2: Russian
+text <key> left in English: its markup is not the English text's`. A bank
+is its header, three tables and its records: table 1 one entry per record
+by number (offsets of its header, English text and key, its number), table
+2 the English texts' hashes (and lengths), table 3 the keys', each
+pointing at a table 1 entry (4 + 16 per entry from table 1), then the
+records (the text's hash, its length in characters, the text, the English
+one, the key). A rebuilt record keeps its English record's index entries,
+with its own text's hash (`text::text_hash`: for each character c, h =
+T(h) ^ c, T a linear map of the 16 bits) and length.
+
+The port's own texts (ULTIMATE SETTINGS, SOLO GHOST BATTLE, the frame data
+panels and the position reset's hint, the customization's messages) are a
+`language::Text` each, in every language offered (English where one has
+none), chosen by `language::in_current`; non-ASCII characters are written
+as `\x` escapes (the Russian table above as UTF-8). A text written over one
+of the title's fits that text's space in that language's bank (in Russian,
+for the texts the Wii U lacks, our translation's).
+
+**Polish**, which no version of the game has, runs as English
+(`cafe.language` 1; `kLanguages` marks it `added`, and the log line says
+the port's texts go over English's) with our Polish in English's place:
+`text::put_polish` rebuilds each English bank (byte 6 = 2; served through
+the archive overlay like the Russian ones) with, for each record, our
+Polish of its key (`title/text_polish.inc`, `text::polish_texts`: only
+keys and our Polish, as for Russian), else our Polish of another record
+with the same English text in the player's banks (the first one in the
+banks' order that has an entry), else its English. An entry without a
+text pins its record to English: it takes no other record's Polish of
+the same English text, and gives none (a name or a track title whose
+English another record shares, one we translate). The markup check is
+the Russian one without the line breaks: our Polish may break its lines
+where Polish needs, and the record's table 1 word then says its own count
+of lines (bits 4 to 7, at most 15; the title sizes text boxes by it). One
+whose markup differs stays English and is logged `ttt2: Polish text <key>
+left in English: its markup is not the English text's`. The Polish texts
+name buttons in Polish (przycisk A, przycisku A, przyciskiem A, krzyżak,
+...), which `text.cpp`'s button names turn into the icons as they do the
+English names. The plain font (7C74E49A) drew one of its icons over Ź,
+an unused glyph until Polish: its boxes are now `£ ¥ Þ Œ ＼ Ř Ý`, none of
+them a letter of any language offered. The port's own texts
+(`language::Text`) have a Polish place too (in the English records'
+space where they go over the title's, as Polish runs on English's banks).
+The fighters' intro and win subtitles (title entry 917395eb, one
+container of language banks per line, the English bank at entry 1) are in
+Polish too (`title/subtitles.h`, `roster.cpp`'s `prepare_subtitles`, which
+serves the file in its place): a line whose container has a Polish bank
+of its own at entry 10 (its language byte 11; the importer writes it for
+an added fighter) shows it in entry 1's place; the title's own lines show
+ours (`title/subtitles_polish.inc`, by entry, `N.k` for the k-th text of
+an entry that has several) with the English line's timing; any other line
+stays English. A bank's index (table 1) marks the lines said in its own
+language, a flag (0x8) in each record's word, and the title does not show
+a marked line: English's marks the lines of the fighters who speak
+English, so English players get no subtitle there. Nothing is said in
+Polish, so the served English bank has the flag cleared on every record
+(`subtitles::in_polish`): every line shows, ours or, where there is none,
+English's. The log says `ttt2: subtitles in Polish: <n> of the title's
+lines (ours), <m> of added fighters (<s> said in English shown too)`. The
+movies' lines are files of the same kind, a language container per movie
+whose banks hold one timed record per line, all in data003 and read at
+start-up: the Fight Lab story's (entry 9dc7a6fa, its two parts), the
+fighters' ending movies' (entry b84749b2, a movie per fighter id * 2, the
+odd entries and the endings without words empty) and the opening movies'
+(entry dc9d9d2f, the Wii U edition's opening and its epilogue). Every
+language plays the same story movie, its captions (places, the time skip)
+in English in the picture; English's bank leaves those records empty and
+the others fill them. With Polish `presentation.cpp` serves each file of
+`subtitles::movie_files()` with each record of the English bank in ours
+(`title/subtitles_story_polish.inc`, `subtitles_ending_polish.inc`,
+`subtitles_opening_polish.inc`; `movie` / `movie.record`; a line may break
+in two as the English ones do), captions included, with the English
+timing, the English line's closing line breaks (in every language they
+lift a line over a title in the picture) and the flag cleared as above
+(the endings of the fighters who speak English, the opening's English
+line); the log says `ttt2: <file> in Polish: <n> of <m> lines ours (<s>
+said in English shown too)` for each (`m`: the records with words in
+English or in another of the title's languages).
+
+Four more kinds of text get our Polish. The arcade texts without a key
+(data003's first part, #3578 on: its English bank and its second English
+bank hold the same texts and its French to Spanish banks none; the title in
+English loads them, though none was seen on screen in its arcade mode) take
+ours by their English text only, from a keyed record with the same English
+text (`put_polish`; the log says `ttt2: Polish: <n> texts without a key in
+ours by their English text`). The Tekken Supporters
+mode's dialogue is a language container of its own (entry b094f830, read
+at start-up, keys `supporters_N`): `text::container_in_polish` runs
+`put_polish` over its banks and serves it with the rebuilt English bank at
+its end. The customization items' names and the texts saying how an
+item's move is done are in the item databases (data053, one binary XML
+file per fighter, a child per language under each `<Item>`; an added
+fighter's CUSTOMIZE reads the one of the fighter its shop list is of):
+`title/item_names.h` rebuilds each with the `<English>` and
+`<English_tech>` names in ours (`title/item_names_polish.inc`, by the
+64-bit FNV-1a hash of the English text, as the repository holds no game
+text; the markup check as above), the string table in its first-use order
+(with nothing of ours a file comes out byte for byte as it was); the log
+says `ttt2: item names in Polish: <n> names and <m> move texts ours in
+<k> databases`. Practice's command lists (data018, one MVLT file per
+fighter; an added fighter's from its pack) hold each move's command in
+nine languages but show every language the English name: with Polish the
+title shows the English command. `title/command_list.h` rewrites the
+English command's phrases, the words between its glyphs, line breaks and
+input symbols, with ours (`title/command_phrases_polish.inc`, by the 64-bit
+FNV-1a hash of the English phrase), glyphs and spaces kept, the new strings
+after the old ones (the demos name their inputs by number, so the rest only
+moves up). A title line (a list's heading) has an empty English command and
+its text in the names: its English name with its phrases in ours (its frame
+squares split them too) becomes its command, shown under the English name
+as French shows its own; the log says `ttt2: command lists in Polish: <n>
+phrases ours in <c> commands and <t> title lines of <k> lists`. Where ours
+names a move, a stance or an item as the English text does, these two
+tables hold no name but a reference to the English text, `{A+N}` (its
+bytes from A, N of them): `text::with_english` fills it from the player's
+English, the text the hash was of, and a reference that does not fit keeps
+the English text (counted in the logs). A Tekken 8
+fighter's list keeps Tekken 8's own Polish in its Chinese place, which the
+title never shows (its character.ini says `command_languages = ja en fr it
+de es ru ko pl`): `roster.cpp` serves the pack's list with that text in
+place of the English command and ours only where Tekken 8 has none; a Tekken 7 fighter's (Tekken 7 has
+no Polish) takes ours as the stock lists do (`ttt2: <code>'s command list
+in Polish: ...`). `TTT2_TRACE_TEXTS=1` logs each text the title asks for
+(`sub_04D49F5C`: the part's number and the text's, and where from) the
+first time, to find which texts a screen shows.
+
+Some words are pictures in each language's lettering: the mode banners of
+the select screen (data007 layout 3dbb1771, set 23caec22) and of the
+players' entry screen (794ffcd9, fb833313), the fight's cards of a prize
+and of ranks (7c26a748, 7c8ef99a), the fight's labels of a promotion's
+chance and a demotion's risk (data003 set 7c476bde, one texture per
+language in one file: the title picks the English), and the plates of
+Tekken Ball's courses and Mushroom Battle's stages (data055 891f12cc /
+96ae8716, cbdd64fd / c732455a). With Polish, `title/polish_pictures.h`
+draws them again with our Polish of the records they show, in the English
+pictures' own lettering (`title/lettering.h`), on a thread while the title
+starts: chrome letters are cut from the English pictures themselves (each
+face eroded until the faces part into as many letters as its English text
+has; W from two V, Ż from the German pictures' Z and Ü dot), the new word
+set on their baseline, condensed to fit (then smaller), aligned as the
+English letters were, with the black edge and shadow drawn again by
+distance as measured on the picture replaced; the fire-coloured card takes
+those shapes in its colours by row and depth. The cards and labels in an
+upright sans are cut from their pictures in every language and from the
+rank plates (dark letters on wood, used only for letters no bright picture
+has: k, y): each picture read by its text (faces eroded, or letters that
+touch parted at their thinnest neck), its lines' baselines, small letters'
+and capitals' heights, stroke weight, letter and word spacing and dark
+edge measured; the new lines are set at four times the size in the
+replaced picture's measures (letters scaled per kind, their stems
+thickened or thinned to its weight; u, p, l, d, v, w, y, s and z made from
+others), then painted with its face colours by row and depth inside the
+faces, its edge colour by row and its glow by distance. The textures
+replaced are listed by their English contents (size, format and the MD5 of
+level 0: `polish_pictures::replaced()`), so their replacements are
+registered (`gpu::add_texture_replacement`) before any file is read; the
+drawing reads the files and starts on a thread of its own once the
+presentation is prepared (about 10 ms at start-up, the drawing about 0.7
+s beside it), draws only on a texture that is as listed, and a texture
+that loads before it is done waits for it. Nothing of the game's is in the
+repository, and other languages are untouched. The log says `ttt2: Polish
+pictures: <n> of <m> drawn in <t> ms`, and why a picture stays English
+(`TTT2_TRACE_PRESENTATION` lists how each was fitted).
+
+Japanese (`cafe.language` 0) is not offered: the title's Japanese menus
+draw, but the port's own texts have no Japanese (the frame data panels'
+atlas has no faces for it), and its texts name the Wii U's buttons
+("Aボタン", "十字ボタン") with no rewrite to the icons.
+
 ## Paint without a GamePad
 
 CUSTOMIZE > PAINT draws on a fighter's clothes where the Wii U GamePad's
@@ -1089,7 +1368,9 @@ arrays its OnLoad script fills (an append each: `02 02 00 VV` loads the
 icon's number, `43 01 02` appends it). At start-up the port writes the file
 again with a ninth row, MenuItemMode002-09, at place 2: a copy of GHOST
 BATTLE's (the same OnEnter script) with its own label (the `text`
-attribute, without GHOST BATTLE's `textid`), an append more after GHOST
+attribute, without GHOST BATTLE's `textid`; in the language shown, from
+the game's GHOST BATTLE and SOLO, as its description and the fight
+corner's mode name are), an append more after GHOST
 BATTLE's in both icon arrays (the script's code size, at +8, and the word
 holding the code's size less one, 66 bytes after the code, grow by 14), and
 a description and a value at place 2 (the later ones renamed a number on),
@@ -1246,11 +1527,11 @@ pack names. A pack: `character.ini` (format, code, donor, sex, slot, chr_tones),
 banks, costume parts in `parts/<kind>/<index>` and its own pictures in
 `art/`. The title's entries that several added fighters change (layouts, the
 big portraits' container, the HUD's pictures, the colour palettes and grid,
-the select screen's name calls) are made by the importer for all installed
-packs together, each fighter at its number, in the folder `shared/keys/`
-(`<key>.bin` a changed copy, `<key>.add` textures appended to a container; a
-copy of a sound bank stays raw, in the original's archive). The port loads
-only packs whose `format` is its own (`kPackFormat`, the importer's
+the select screen's name calls, the subtitle file) are made by the importer
+for all installed packs together, each fighter at its number, in the folder
+`shared/keys/` (`<key>.bin` a changed copy, `<key>.add` textures appended to a
+container; a copy of a sound bank stays raw, in the original's archive). The
+port loads only packs whose `format` is its own (`kPackFormat`, the importer's
 `pack.PACK_FORMAT`) and never a pack's own `keys/`: the earliest packs carried
 title entries made for them alone there, whose texture pages, joined before
 `shared/`'s, moved every added fighter's pictures one place. A pack without a
@@ -1286,7 +1567,13 @@ effects filled it and the match did not load, so with added fighters it is
 twice the size. And the CPU's play (`sub_039A6214`) reads a table of 67
 fighters by the player's motion row with no bound, past which added fighters
 from place 5 on lie: the attract demo crashed on Lidia, so it gets the
-donor's row meanwhile.
+donor's row meanwhile. Mushroom Battle's and Tekken Ball's fixed hit
+reactions (a mushroom's stagger, the ball's hits) come from seven static
+tables of 66 by motion row (`sub_02A83CDC` .. `sub_02A8418C`), asked with
+the hit fighter's opponent's row and no bound: past them the reaction's
+pushbacks were null and the fight crashed (`sub_0414EDCC`), so the getters
+are asked the donor's row for an added fighter's (its moveset keeps the
+donor's reaction moves at the donor's numbers).
 
 **Its voice.** A fighter has sound banks (raw NUS3BANKs in the sound
 archives): shouts, damage voices, KO screams and the announcer's call of its
@@ -1331,6 +1618,42 @@ se_Slt_StartChar (`sub_079E5D64(id, 1)`); the shared folder adds every
 fighter's to a changed copy of it. Between matches the title releases its
 fighters' cached bank files (`sub_07967F58`); the port releases the added
 fighters' then too.
+
+**Its subtitles.** An intro or win pose streams a line (property 0x8300,
+`0x0D000000 | n`: tone n of rm_Dst, `0x0D001000 | n`: of rm_Dwi) and shows a
+subtitle with its own begin property 0x8180 (`id << 8 | k`, `sub_04D32E08`):
+entry `id * 30 + k` of title entry 917395eb, a table of language containers of
+text banks whose only bound is its count (`sub_04D32CA8`: past it, or an empty
+entry, nothing is shown). The donor's poses an added fighter plays kept the
+donor's k, and so the donor's text; the importer gives each fighter lines of
+its own under its select id (line n for rm_Dst tone n, 10 + n for rm_Dwi tone
+n) with the text its source game shows for the clip on that tone (kept in the
+pack's `source/subtitles.json`), points each pose's 0x8180 at the line it
+streams (a pose whose clip has no text shows none), and the shared folder holds
+the file with the count raised to cover every added fighter's id
+(`convert/subtitles.py`). The entry the title shows follows the game's
+language (game.ini's `language`), so each line has a text bank in every
+language its source game has a text in: an import reads English, French,
+German, Italian, Spanish, Russian and Japanese (Tekken 8's text banks; Tekken
+7's subtitle files, which the hidden Tekken 7 reads and the importer saves per
+language), and every language entry without a text of its own shows the
+English one. Polish is entry 10 (the title leaves 10 to 15 unused; the
+port shows it with game.ini's Polish, see Language): Tekken 8's own Polish,
+which an import reads with the others, and for a Tekken 7 fighter (Tekken 7
+has no Polish) our translation of each of its lines that Tekken 7 has in
+English (`tekken7/polish.py`, by fighter code and the line's key), which
+needs nothing of Tekken 7: such a pack lists `pl` whenever it has English,
+and Tekken 7 is never asked for it. A pack keeps the languages it was read in (character.ini
+`subtitle_languages`): a pack of an earlier version, which has English only, or
+a Tekken 7 fighter's made while Steam was not running, is offered as an update
+(one made before Polish too, its update needing no Steam for it),
+as is one whose file in some language the hidden Tekken 7 had not read in time
+(the helper answers `late` for it, unlike the game's "none", which is saved as
+an empty file): nothing is saved for that language, so the update asks again.
+Russian needs no glyphs of the port's: the subtitles' font (46b70814) has
+Cyrillic. The characters the port draws as button icons in that font
+(presentation.cpp's carriers, `»` among them) are never kept: guillemets become
+straight quotes.
 
 **Its pictures.** The 2D screens find a fighter's pictures by its UI
 position, its row in tables of 59 (from the select id through `sub_06F0A484`
@@ -1487,7 +1810,8 @@ costumes are whole bodies, not records), and the mode's save writes that
 file, with the slot's picture.
 The title's save call has no failure of its own, so a save the disk refuses
 is said on the screen by the port (`framedata::notice`: a box in the title's
-fonts over the picture, the overlay Practice's panels use), and again when
+fonts over the picture, the overlay Practice's panels use, in the language
+shown), and again when
 a later try has written it. The mode's two other screens with a character
 grid, REGISTER TAG and TOUCH SELECT, are the title's own code with the
 fights' grid, where the cursor stands on an added fighter's cell as on any
@@ -1961,11 +2285,13 @@ later.
 
 ## The launcher
 
-`launcher/` is what players start: `ttt2-launcher`, shown as "Ultimate
-Launcher" (to be shipped as an AppImage). Nothing derived from the
-game may be shipped, so the game program is built on the player's PC from
-their own `.wua`, by the tools this build uses and the system's C++
-compiler.
+`launcher/` is what players start: `ttt2-launcher`, shown as "Golden Fist
+Launcher" ("Ultimate Launcher" up to 0.8.0), released as an AppImage and a
+Windows `.exe`. Nothing derived from the game may be shipped, so the game
+program is built on the player's PC from their own `.wua`, by the tools this
+build uses and the system's C++ compiler (the kit, below; on Windows Set Up
+Game builds the project itself with a pinned LLVM-MinGW,
+`launcher/windows/setup_game.py`).
 
 - **The kit** (`launcher/builder`, target `ttt2_kit`: `<build>/launcher/kit`,
   installed as `<prefix>/lib/ttt2/kit`): `bin/ttt2-build`, `bin/cafe-recomp`,
@@ -2035,7 +2361,11 @@ compiler.
   once its own moveset can be had) and whether its moveset is saved);
   `owned` asks Steam through the hidden helper which DLC fighters the
   account owns (Steam is never started). `import_character.py --progress`
-  adds `@step dump|fighter|shared`, `@added`, `@stand-in` (a Tekken 8
+  adds `@step dump|fighter|shared`, `@progress <done> <total>` (in the step
+  `shared`, and in a fighter's with the part it is in, `reading`, `model`,
+  `pictures`, `voice`, `moves`, `outfits` or `writing`, and in a long part
+  which of how many: `@progress 310 820 outfits 2 4`; the launcher's bar
+  moves through that fighter's share, never back), `@added`, `@stand-in` (a Tekken 8
   fighter added with Heihachi's moves, and why), `@removed`, `@skipped`,
   `@error` and `@done` lines (a game the packs there need for `shared/` and
   that is gone fails before anything is saved or written), and `--remove`
@@ -2050,8 +2380,64 @@ compiler.
   between its two renames is put back before anything is placed.
   `--no-shared` still remakes `shared/` for a fighter that was not in it. Steam from Flatpak or Snap is reported
   (`steam.sandbox`) with Tekken 7's folder, as not supported yet.
-- **The window** (`launcher/app`, plain GTK 4.10, no libadwaita; its logic
-  without GTK in `launcher/core`, tested by `launcher_core_test`) finds the
+- **The program** (C++20 on SDL 3, the same on Linux and Windows; the GTK
+  and the Tk window of 0.8.0 are gone) is made of layers:
+  - `launcher/core`, without any toolkit: where things are (`paths`), the
+    importer's status and the tasks' lines (`status`, `protocol`), processes
+    (`subprocess`), the start (`startup`, `single_instance`, `payload`),
+    releases and the AppImage (`release`, `appimage`), the PC's checks before
+    an install (`system`, `distro`), `uninstall`, the game's own
+    settings (`keymap`, `display`, and `game_ini`: game.ini's player name
+    and language, each saved keeping the file's other lines, comments and
+    keys; of a language given twice the later line, the one the game reads,
+    takes the new code), and what is read from the player's own
+    files as it runs: the game's menu sounds from the install's sound banks
+    (`game_sounds`) and the added fighters' portraits from their packs
+    (`game_art`).
+  - `launcher/model`, without drawing, processes or a clock of its own: the
+    facts (`facts.h`: all the launcher knows, as plain data), the rules on
+    them (`rules.cpp`), the views made of both (`game_view.cpp`,
+    `characters_view.cpp`, `settings.cpp`, `task.cpp`: every text, id and
+    reason the player sees) and the controllers, which turn an element's id
+    into a program to run or an effect for the app (`model.cpp`,
+    `self_update.cpp`). What an OS has is in `Caps`; the rules are the same
+    on both. `tests/golden` has what the GTK and the Tk launcher showed, case
+    by case: `launcher_model_test` plays each case and compares, after the
+    intended differences in its `INTENDED.md`.
+  - `launcher/backend`: the model's programs run through core's processes,
+    and Windows' answers read (`main.py --query`, below).
+  - `launcher/ui`, the toolkit (it knows no screen of the launcher): boxes
+    with stable ids laid out each frame, spatial focus, actions from the
+    keyboard, the mouse and gamepads (the same press from two devices, as
+    Steam's keyboard and pad report it, counts once), text (stb_truetype; the
+    fonts are built in, the system's stand in for missing characters), SVG
+    icons, the split stage, sounds and the borderless window. Every constant
+    of the look is in `theme.h`.
+  - `launcher/app`: the loop (`app.cpp`), the screens (`home.cpp`,
+    `fighters.cpp`, `settings_screen.cpp`, the file browser `picker.cpp` and
+    `browser.cpp`), what any OS is asked through SDL (`backend_sdl.cpp`) and
+    each OS's side (`backend_linux.cpp`; `backend_windows.cpp` and
+    `windows_app.cpp`). The crimson half lists what can be chosen, the blue
+    half is about the focused item. A frame is drawn only when something
+    changed or moves; the background's motion is at most 30 frames a second
+    and stops after 20 s without input, without the window's focus, while
+    the game runs and under Reduce motion. The checks before an install, the
+    uninstall, the file browser's folders and the portraits run off the
+    window's thread. `launcher.ini`, beside display.ini, has the
+    launcher's own settings (sounds, reduce motion, button prompts, text
+    size).
+- **Its start** (`core/startup`, before SDL): `--version` and `--help` answer
+  and end. `TTT2_LAUNCHER_AFTER=<pid>` names the launcher this one replaces,
+  which is waited for (10 s; Windows 60 s). One launcher runs per user: a
+  second start hands over its `.wua` and activation token and ends. Linux
+  claims an abstract socket named after the app id and the user, asks an old
+  GTK launcher on the session bus to show itself, and answers under that bus
+  name for one started later (libdbus opened at run time); Windows has a
+  mutex and a named pipe. The release `.exe` then unpacks its files (the
+  project's, resource 100) into `%LOCALAPPDATA%\TTT2Ultimate\launcher`
+  (`%PUBLIC%` or the system drive when that path is not ASCII), with their
+  digest and paths in `local/launcher-files.txt`.
+- **The pieces and the tasks** (Linux): the program finds the
   kit, the importer and Python beside it (`../lib/ttt2/kit`,
   `../share/ttt2/characters`, `../lib/ttt2/python/bin/python3`), else in
   the build and source trees it was built from (unless built with
@@ -2069,7 +2455,7 @@ compiler.
   checks the processor, the compiler and free space before an install, to
   name what is missing with the distribution's install command (on an
   image-based system, by the builder's rule and words, where it must come
-  from instead), and runs one task at a time through GSubprocess, reading
+  from instead), and runs one task at a time (`core/subprocess`), reading
   its lines as they come, each in a process group of its own that gets
   SIGTERM if the launcher dies. Cancel sends SIGTERM to the program alone
   (it stops what it started in order: the importer closes the hidden
@@ -2093,18 +2479,67 @@ compiler.
   through file descriptors, never following a link or crossing into
   another file system and never while the game runs, then the folder if it
   is empty (and the link to it, when it is reached through one), the menu
-  entry and the record when they are that folder's, the shader caches and the game's log;
+  entry and the records when they are that folder's, the shader caches, the
+  builder's work folder, Steam's DLC answer and the game's log;
   when asked, the saves the game wrote (`common/` and the 8-digit user
   folders, nothing else of a `TTT2_SAVE_DIR` folder) and the character
   packs (with the importer's hidden `.<code>.part` and `.<code>.old`
-  folders). The game's settings, `keyboard.ini` and `display.ini`, are
+  folders and what was saved from Tekken 7 and Tekken 8 for them). The game's settings, `keyboard.ini` and `display.ini`, are
   kept (`~/.config/ttt2` goes only when it is left empty). A character
   whose pack is outdated shows "Older version", Remove
-  and Add Again (Add All and Add All Owned add them again too, and a line
-  above the list counts them); a newer version's shows "Newer version" and
+  and Add Again (Add All and Add All Owned add them again too, and their
+  group's notes count them); a newer version's shows "Newer version" and
   Remove only; one to update shows "Update ready", Remove and Update (a
-  line above the list counts them, with Update All; Add All leaves them,
+  note in its group counts them, with Update All; Add All leaves them,
   and an import of only such characters is called an update).
+- **UPDATE** (`rules.cpp`'s `update_plan`, `model.cpp`'s chain): Home's one
+  button for the launcher (a newer release), the game program (built again
+  when another version of the launcher built it, and always after a new
+  launcher) and the fighters to update that can be updated now; those that
+  cannot are named with the reason. The parts run one after another; the
+  new launcher goes on with the rest (`TTT2_LAUNCHER_CONTINUE=update`), Try
+  Again goes on from the part that stopped. Play stays beside it, except
+  for a game built by an older launcher, which this one's fighters need
+  newer.
+- **The AppImage's update** (`model/self_update.cpp`, `core/release`): the
+  newest release asked of GitHub with curl or wget at the start and, once six
+  hours old, when the window is focused; its AppImage downloaded beside this
+  one, checked (size, GitHub's SHA-256, that it is an AppImage and that its
+  `--version`, within 60 s, names the release) and renamed over it. The old
+  one is kept as `.<name>.previous` until the new one drew its first frame,
+  and put back when that one crashes or cannot open its window before.
+- **Windows' side** (`launcher/windows`): Python run by the launcher, hidden,
+  from the files folder's private Python. `main.py --worker
+  setup|build|install|update|upgrade|import|remove|launcher|files|shaders` is
+  one task, its lines the protocol above (Set Up Game's and the game's
+  Update's steps `tools`, `dependencies`, `tools` again, `source`,
+  `generate`, `build` and `install`, More > Build's only `build`: each its
+  share of the bar, the build most of it; the tools are got part by part,
+  in bytes, and pip's and Ninja's counts are `@progress` lines; the bar
+  never goes back, and an add's or remove's tools got first take a tenth
+  of it), its log in the data folder's `logs`; `--query state|status|owned|main|release|check|save-settings`
+  (`query.py`) answers one JSON line of facts with its `protocol`, which the
+  model words (another protocol: the `.exe` puts its own files back, once). A
+  task runs in a job that ends with the launcher; Cancel makes the worker's
+  cancel file, and the job is ended after 45 s. The update workers are in no
+  job and never killed. `launcher` (`self_update.py`) puts the newest
+  release's `.exe` in place (the old one renamed to `<name>.old.exe`, which
+  the new one deletes); `files` replaces a test build's files with its
+  branch's newest commit's, refused when that changes the program built into
+  the `.exe` or the answers' protocol. Without `--worker` or `--query` (the project ZIP's `Start Golden
+  Fist Launcher.cmd`, old test builds) `main.py` builds the launcher with the
+  compiler Set Up Game uses, into `%LOCALAPPDATA%\TTT2Ultimate\launcher-build`
+  when its inputs changed, and starts it (`build_launcher.py`).
+- **What launchers up to 0.8.0 rely on** when they update to a newer one, so
+  it stays: a release tagged `v<version>` with one `x86_64` `.AppImage` and one
+  `x86_64` `.exe`; `--version` printing exactly `ttt2-launcher <version>`
+  without a display; `TTT2_LAUNCHER_AFTER`; the `.exe` a 64-bit program with
+  its files in the `TTT2PAY1` format (`core/payload.h`: the paths and bytes,
+  then their size, count and SHA-256), `launcher/builder/CMakeLists.txt` among
+  them naming `TTT2_LAUNCHER_VERSION`; for the test builds of then also
+  `Start Ultimate Launcher.cmd` and `main.py` started without a worker; and
+  the app id `io.github.petexy.TekkenTag2UltimateEdition` (the bus name, the
+  menu entry, the icon).
 
 **The AppImage**: `launcher/appimage/make_appimage.sh OUTPUT BUILD_DIR`
 configures BUILD_DIR afresh (a folder of its own: it refuses another build
@@ -2114,8 +2549,9 @@ folder) for Release with Clang and Ninja, with
 runtime's messages name are relative; it builds `ttt2-launcher` and
 `ttt2_kit`, installs them with `cmake --install --prefix AppDir/usr --strip`,
 refuses an AppDir holding anything but the launcher, the kit, the importer's
-scripts and C sources (and checks that what a Tekken 8 import needs is there), the desktop entry and the icon (nothing of the game, no tests, no
-Python caches), adds `AppRun` (it only starts `usr/bin/ttt2-launcher`: no
+scripts and C sources (and checks that what a Tekken 8 import needs is there), the desktop entry, the icon and
+the license texts of what is built in, `usr/share/licenses/ttt2-launcher` (nothing of the game, no tests, no
+Python caches; each text `release_checks.sh` lists must be there), adds `AppRun` (it only starts `usr/bin/ttt2-launcher`: no
 `LD_LIBRARY_PATH`, as the compiler, Python, gamescope, Proton and the game
 it starts must not load anything of the AppImage), the desktop entry, the
 icon and `.DirIcon` at the AppDir's root, and packs it as zstd squashfs
@@ -2134,27 +2570,36 @@ x86-64-v4 `libstdc++.a` and `libgcc_eh.a`, and a Steam Deck stopped them at
 start-up with SIGILL, "exit code 132"), so the kit's programs use the
 system's libstdc++, like the launcher. cafe-recomp is C++23: GCC 16's
 libstdc++ declares `std::format`'s code an extern template only in C++20,
-which made C++20 programs need GCC 16's libstdc++. The launcher is held to
-the API of GTK 4.10 and the GLib it needs (2.76), and the script refuses
+which made C++20 programs need GCC 16's libstdc++. The launcher has SDL 3
+built in (`TTT2_LAUNCHER_SDL=static`: `third_party/SDL` at its pinned
+revision, `cmake/LauncherSDL.cmake`; its display and sound libraries are
+opened at run time) and may need no library but the C and C++ runtimes'; a
+header made from this system's glibc (`cmake/GlibcFloor.cmake`) binds its
+calls to versions up to 2.39. The script refuses (`release_checks.sh`)
 any of the programs, and the game program as the kit links it
 (`kit_check`), that needs a newer glibc or libstdc++ than Ubuntu 24.04 has
-(2.39, GCC 14's). Now the launcher needs glibc 2.38 and GCC 13's libstdc++,
-and the game program glibc 2.38 and GCC 13.2's (`kit.ini`'s `needs`); the
+(2.39, GCC 14's), or a library the launcher must not need, and a launcher
+whose `--version`, without a display, is not `ttt2-launcher <version>`. The game
+program needs glibc 2.38 and GCC 13.2's (`kit.ini`'s `needs`); the
 kit's programs need libstdc++ (as the launcher), libcrypto 3, zstd and zlib,
 which such distributions all have. (GCC 16's libstdc++ exports std::string's C++20 members, so a
 call to one that is not inlined makes a program need it: `install.cpp`
-calls string_view's.) It is about 4 MB.
+calls string_view's.) It is about 6.5 MB.
 
 Still to do for an AppImage for any distribution: ship SDL 3 (Ubuntu 24.04
 has none; any 3.2 or newer will do) and shaderc in the kit for the game
 program (link those, copy them to `<install>/lib/` with a mark that
 uninstall then deletes it by, as it leaves any `lib/` alone now, and add an
-`$ORIGIN/lib` rpath); bundle GTK 4 and GLib, and once AppRun sets
-`LD_LIBRARY_PATH` or GTK and GIO variables for them, restore those for the
-programs the launcher starts, as the compiler, Python and the game must not
-load the AppImage's libraries (and ttt2-build would give the game a run path into
-the AppImage for a library it found through `LD_LIBRARY_PATH`). The
-player's compiler cannot be bundled.
+`$ORIGIN/lib` rpath). The player's compiler cannot be bundled.
+
+**The Windows `.exe`**: `launcher/windows/make_launcher_exe.py OUTPUT`
+cross-builds the same program with MinGW-w64 (`TTT2_LAUNCHER_ONLY`, SDL 3
+built in, no time stamp) with Git's tracked files (it refuses uncommitted
+changes), its branch and commit named among them, as resource 100: the same
+commit makes the same bytes. One made on a branch other than main is a test
+build, whose files update from that branch. The README's pictures
+(`docs/images/`) stay out of both (`self_update.NOT_PACKED`): GitHub's page
+shows them, a player's launcher folder does without them.
 
 ## Running the port
 
@@ -2223,13 +2668,13 @@ Steam controller's keyboard device are ignored (Steam types Enter for its A,
 which would be +), and F11 held toggles fullscreen once. The launcher reads
 the file as the game does (it knows all of SDL's key names, and shows a key
 it cannot take from the keyboard by SDL's name or its number); where the
-file gives one key to two inputs, which it cannot show, its Settings page
-says so, gives each input a key of its own and saves that when a key is
+file gives one key to two inputs, which it cannot show, its Settings'
+Keyboard section says so, gives each input a key of its own and saves that when a key is
 chosen or Restore Defaults pressed. There a key is taken when pressed, but
 Ctrl, Shift and Alt alone only once let go (with another key they are a
-shortcut, which stops choosing), and the keys' labels follow the keyboard's
-layout (GTK 4.18's, else that of the last key pressed that every layout
-defines). Saving writes through a link to where it leads, keeping that
+shortcut, which stops choosing), Escape, a pad's button, a click or ten
+seconds leave it as it was, and the keys' labels follow the keyboard's layout
+(`SDL_GetKeyFromScancode`). Saving writes through a link to where it leads, keeping that
 file's mode.
 
 **Players** (`host/window.cpp`, `os/input.cpp`, `title/controllers.cpp`).
@@ -2284,7 +2729,7 @@ a button in the frame the game reads it; yes: two frames later, as the Wii
 U game does; see [Input delay](#input-delay)), `async_shaders = yes` or
 `no` (default no; yes: shaders compile in the background and what is seen
 for the first time may appear a few frames late) and `precompile_shaders =
-yes` or `no` (default no; yes: the launcher runs `ttt2 --precompile`
+yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
 before it starts the game).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
@@ -2301,22 +2746,23 @@ multiple of 640x360 that does (at least 640x360; Automatic always so). The
 game logs `ttt2: display: fullscreen no, resolution auto, interpolation yes,
 input delay no (from <file>)` (or `display: defaults (no <file>)`), a line
 per variable set, `ttt2: window: <w>x<h> pixels, windowed` and `ttt2: GPU:
-rendering at <w>x<h> (scale <s>)`. The launcher's Settings show the four
-above the keys, in a Game section: Fullscreen and 120 fps switches, a
-Resolution list (Automatic, 1280 × 720 ... 5120 × 2880, as wide as its
-widest item whichever is chosen) and an Input delay switch. Under them it
-says what the game will do only as far as it can be sure, since GTK cannot name the primary
-display on Wayland (`automatic_note` and `refresh_note` in
+rendering at <w>x<h> (scale <s>)`. The launcher's Settings show
+them in their Display section (but the input delay, which is in their Game
+section with the player's name and the language from game.ini: a list of the
+game's languages, `host::game::kLanguages`, by their English names, the one
+chosen being what the game's own reader makes of the file, and a note when the
+file names one the game does not have), a switch each and a list for the resolution
+(Automatic, 1280 × 720 ... 5120 × 2880). Resolution and 120 fps, focused,
+say what the game will do only as far as it can be sure, as the game goes by
+its primary display, which the launcher does not look for (`automatic_note` and `refresh_note` in
 `launcher/core/display.h`). With one monitor: the size Automatic gives on
-it (its height in pixels from GTK 4.14's fractional scale; before 4.14
-only a whole scale factor of 1 counts, as fractional scaling rounds the
-factor up, otherwise no size is named) and, when it reports a refresh rate
+it (its height in pixels from SDL's desktop mode) and, when it reports a refresh rate
 below 100 Hz by the game's exact rule, that the game stays at 60 fps (a
 rate just below is shown with decimals, "99.98 Hz", never as 100). With
 several: "enough to cover the main display" without a size, and the 60 fps
 note only when every monitor reports a rate below 100 Hz (it gives the
-highest). The monitors are read again each time the page opens and when
-one is added or removed. The page reads the file each time it opens and
+highest). The monitors are read again when one is added, removed or
+changed. The launcher reads the file each time Settings opens and
 writes it whole whenever a control changes, as keyboard.ini (a temporary
 file renamed over it, through a link, keeping its mode); when that fails
 it shows why and puts the control back, and a file that is there but
@@ -2401,6 +2847,7 @@ debugging:
 | `TTT2_TRACE_FS=1` | file and save opens, reads and writes, with times |
 | `TTT2_TRACE_TEXTURES=1` | every texture loaded from memory once, with the MD5 a replacement names |
 | `TTT2_TRACE_PRESENTATION=1` | how long the icons, texts and logo took to prepare |
+| `TTT2_TRACE_TEXTS=1` | each text the title asks for (its part and number, and where from), the first time |
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
@@ -2414,12 +2861,14 @@ has loaded, then quits:
 
 | Variable | Effect |
 | --- | --- |
-| `TTT2_LAUNCHER_TEST_ACTIONS="install:<GAME>:<FOLDER>;add:kazumi;quit"` | actions one after another, each once the one before has ended: `install:<GAME>:<FOLDER>`, `update`, `add:<name>[,<name>...]`, `add-all-base`, `add-all-owned`, `remove:<name>`, `uninstall:keep`, `uninstall:all`, `play` (ends once the game has run 3 s), `quit`, `add-all:<game>` and `remove-all:<game>` (a game's Add All and Remove All, `tekken7` or `tekken8`, the latter without its question), and `expand-dlc`, `expand-log`, `show-uninstall`, `wait:<seconds>`, `focus:<id>` (the keyboard focus on `play`, `uninstall`, `fighter:<name>`, `add-all`, `dlc` ...) and `refresh` (logs the id focused afterwards); for Settings `settings` (opens it through the gear), `back`, `bind:<input>:<XKB keycode>[+<XKB keycode>...]` (that input's key clicked unless it waits for one already, then those keys pressed one after another and let go the other way round through the window's key handler, e.g. `bind:face_bottom:39` gives it S, `bind:zl:64` Left Alt, `bind:zl:64+23` is Alt+Tab, which stops choosing; a refused key, Esc and a shortcut log `failed` with the reason) and `reset-keys` (Restore Defaults), and for its Game section `fullscreen:yes`/`no`, `interpolation:yes`/`no`, `input-delay:yes`/`no`, `async-shaders:yes`/`no`, `precompile-shaders:yes`/`no` and `resolution:<value>` (a value of display.ini's `resolution`, in any case: `auto`, `1920x1080` ...), each setting that switch or list as a click does, which saves display.ini, then reading the file back (`ok` when it holds what was set; the text is what it holds, or why it could not be saved); each logs `@test <action> ok\|failed <why>` to stderr |
+| `TTT2_LAUNCHER_TEST_ACTIONS="install:<GAME>:<FOLDER>;add:kazumi;quit"` | actions one after another, each once the one before has ended: `install:<GAME>:<FOLDER>`, `update`, `add:<name>[,<name>...]`, `add-all-base`, `add-all-owned`, `remove:<name>`, `uninstall:keep`, `uninstall:all`, `play` (ends once the game has run 3 s), `quit`, `add-all:<game>` and `remove-all:<game>` (a game's Add All and Remove All, `tekken7` or `tekken8`, the latter without its question), and `expand-dlc`, `expand-log`, `show-uninstall`, `wait:<seconds>`, `focus:<id>` (the keyboard focus on `play`, `uninstall`, `fighter:<name>`, `add-all`, `dlc` ...), `ids` (logs `@ids` with every id that can take the focus now and, with the browser open, `@picker <game\|folder\|tekken3\|3ds>`), `focused` (logs the id focused now) and `refresh` (logs the id focused afterwards); for Settings `settings` (opens it through the gear), `back`, `bind:<input>:<XKB keycode>[+<XKB keycode>...]` (that input's key clicked unless it waits for one already, then those keys pressed one after another and let go the other way round through the window's key handler, e.g. `bind:face_bottom:39` gives it S, `bind:zl:64` Left Alt, `bind:zl:64+23` is Alt+Tab, which stops choosing; a refused key, Esc and a shortcut log `failed` with the reason) and `reset-keys` (Restore Defaults), and for its Display and Game sections `fullscreen:yes`/`no`, `interpolation:yes`/`no`, `input-delay:yes`/`no`, `async-shaders:yes`/`no`, `precompile-shaders:yes`/`no` and `resolution:<value>` (a value of display.ini's `resolution`, in any case: `auto`, `1920x1080` ...), each setting that switch or list as a click does, which saves display.ini, then reading the file back (`ok` when it holds what was set; the text is what it holds, or why it could not be saved), `player-name:<name>` (Game's Player name typed as a player does: the old one cleared, `<name>` typed, Done, which saves game.ini, then read back; empty: none), `language:<code>` (Game's Language list set to the game's language of that code, `en`, `fr` ... in any case, which saves game.ini, then read back: `ok` when it holds that code) and `type:<text>` (`<text>` as the system's text input gives it, into the name being typed); each logs `@test <action> ok\|failed <why>` to stderr |
 | `TTT2_LAUNCHER_TEST_SHOTS=<dir>` | the window as `<dir>/NN-<action>.png` after each action (`00-start.png` first, `NN-<action>-running.png` half-way through its task) |
 | `TTT2_LAUNCHER_TEST_PAGE=1` | also all of the window's content, scrolled into view or not, as `...-page.png` |
 | `TTT2_LAUNCHER_TEST_SCALE=2`, `TTT2_LAUNCHER_TEST_SIZE=<w>x<h>` | pictures at twice the scale; the window's size |
 | `TTT2_LAUNCHER_TEST_CANCEL=<0..1>` | press Cancel once a task's progress is that far (`-1`: at its first step), saving `NN-<action>-stopping.png` |
 | `TTT2_LAUNCHER_TEST_CANCEL_FILE=<file>` | press Cancel once that file exists (a script watching the task makes it, e.g. once the hidden Tekken 7 or Tekken 8 runs), saving `NN-<action>-stopping.png` |
+| `TTT2_LAUNCHER_TEST_QUIT_AT=<0..1>` | once a task's progress is that far, the window's Quit: its question's picture (`NN-<action>-quit.png`), `@test quit-while-running asks` and `@quit-percent dialog=<n> strip=<n>` (the question's percent and the task strip's: the same), then Keep Running |
+| `TTT2_LAUNCHER_TEST_SHOT_EVERY=<seconds>` | while a task runs, a picture that often, `NN-<action>-t<seconds into it>.png` (these, `-running`, and the two Cancels also for a task that a `click:`, `press:` or `pad:` started) |
 | `TTT2_KIT`, `TTT2_IMPORTER`, `TTT2_PYTHON` | the builder's kit, the importer (`tools/characters`) and Python the launcher uses (default: installed beside it, else the build and source trees it was built from unless `TTT2_LAUNCHER_BUILD_TREE_PATHS=OFF`, and `python3`) |
 
 ## Verification
@@ -2436,7 +2885,7 @@ has loaded, then quits:
   mismatches. One oracle correction: Dolphin's `addme`/`subfme` carry is
   wrong when CA=1 (architecture and Cemu agree on CA=1); the test documents it.
   Branches, `lwarx`/`stwcx.`, `dcbz` and traps are not covered by it yet.
-- Reference checkouts (sparse, read-only, never shipped; the README's Tests
+- Reference checkouts (sparse, read-only, never shipped; docs/BUILDING.md's Tests
   section has the commands for Dolphin's, a non-cone sparse checkout), at
   these revisions:
   Dolphin `771fb154059c5812d6a715a23226249cc42877a2` into

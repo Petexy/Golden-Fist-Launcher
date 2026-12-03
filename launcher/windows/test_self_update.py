@@ -37,8 +37,8 @@ class Release(unittest.TestCase):
         self.assertIsNone(compare_versions('', '0.3'))
         self.assertEqual(self_update.version(), self_update.version(self_update.ROOT))
     def test_exe_of_newest_release(self):
-        assets = [dict(name='Ultimate_Launcher-x86_64.AppImage', browser_download_url='https://x/a', size=5),
-                  dict(name='Ultimate_Launcher-x86_64.exe', browser_download_url='https://x/e', size=7,
+        assets = [dict(name='Golden_Fist_Launcher-x86_64.AppImage', browser_download_url='https://x/a', size=5),
+                  dict(name='Golden_Fist_Launcher-x86_64.exe', browser_download_url='https://x/e', size=7,
                        digest='sha256:' + 'A' * 64)]
         answer = parse_release(json.dumps(dict(tag_name='v0.4.0', html_url='https://x/r', assets=assets)))
         self.assertEqual((answer.release.version, answer.release.url, answer.release.size, answer.release.sha256),
@@ -89,7 +89,7 @@ class Update(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
-        self.exe = self.folder / 'Ultimate_Launcher-x86_64.exe'; self.exe.write_bytes(fake_exe(b'old'))
+        self.exe = self.folder / 'Golden_Fist_Launcher-x86_64.exe'; self.exe.write_bytes(fake_exe(b'old'))
         self.new = fake_exe(b'new' * 100000)
         handler = type('Handler', (GitHub,), dict(files={'/new.exe': self.new}))
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), handler); self.handler = handler
@@ -100,7 +100,7 @@ class Update(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.lines = []
     def release(self, version='99.0.0', sha256=None, size=None, status=200):
-        asset = dict(name='Ultimate_Launcher-x86_64.exe', browser_download_url=self.base + '/new.exe',
+        asset = dict(name='Golden_Fist_Launcher-x86_64.exe', browser_download_url=self.base + '/new.exe',
                      size=len(self.new) if size is None else size,
                      digest='sha256:' + (sha256 or hashlib.sha256(self.new).hexdigest()))
         self.handler.answer = json.dumps(dict(tag_name='v' + version, html_url=self.base, assets=[asset])).encode()
@@ -169,18 +169,57 @@ class Answers(BaseHTTPRequestHandler):
 OLD, HEAD = 'a' * 40, 'b' * 40
 PROJECT = {'launcher/windows/main.py': b'new main', 'launcher/windows/self_update.py': b'new update',
            'launcher/builder/CMakeLists.txt': b'set(TTT2_LAUNCHER_VERSION 0.4.0)\n',
-           'Start Ultimate Launcher.cmd': b'@echo off\n:start\n', 'tools/added.py': b'added'}
+           'Start Golden Fist Launcher.cmd': b'@echo off\n:start\n', 'tools/added.py': b'added'}
 
 def archive(files, commit=HEAD, others=()):
     """GitHub's ZIP of a commit: its files in one folder, the commit in its comment (and `others`, by their
     names in the ZIP)."""
-    data, top = io.BytesIO(), 'Tekken-Tag-2-Ultimate-Edition-' + HEAD + '/'
+    data, top = io.BytesIO(), 'Golden-Fist-Launcher-' + HEAD + '/'
     with zipfile.ZipFile(data, 'w') as z:
         z.comment = commit.encode()
         z.writestr(top, b'')
         for path, content in files.items(): z.writestr(top + path, content)
         for name in others: z.writestr(name, b'x')
     return data.getvalue()
+
+class NotPacked(unittest.TestCase):
+    """The README's pictures stay out of a player's launcher folder: the .exe leaves them out (here), and a test
+    build's update does not write them (Files.test_the_readmes_pictures_stay_out)."""
+    def test_the_exe_leaves_them_out(self):
+        import make_launcher_exe
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'docs/images').mkdir(parents=True)
+            (root / 'docs/images/1-select.jpg').write_bytes(b'picture')
+            (root / 'docs/USE.md').write_bytes(b'text')
+            listing = b''.join(b'100644 %d 0\t%s\0' % (n, path) for n, path in
+                               enumerate([b'docs/images/1-select.jpg', b'docs/USE.md']))
+            def git(*args): return b'' if args[0] == 'status' else listing
+            with mock.patch.object(make_launcher_exe, 'REPO', root), mock.patch.object(make_launcher_exe, 'git', git):
+                self.assertEqual(make_launcher_exe.tracked(False), {'docs/USE.md': b'text'})
+    def test_only_the_pictures(self):
+        self.assertFalse(self_update.packed('docs/images/a.jpg'))
+        for path in ('docs/ARCHITECTURE.md', 'docs/imagesx.md', 'README.md', 'launcher/app/images/a.png'):
+            self.assertTrue(self_update.packed(path), path)
+
+class OpenUpdated(unittest.TestCase):
+    """The new .exe waits for the launcher's window to end: the new launcher names it (TTT2_LAUNCHER_UI_PID), as
+    its update runs in a worker program of its own; the Tk window updated in its own process."""
+    def opened_after(self, **environment):
+        exe = Path(tempfile.gettempdir()) / 'Golden_Fist_Launcher-x86_64.exe'
+        with mock.patch.dict(os.environ, environment), mock.patch('subprocess.Popen') as popen:
+            if 'TTT2_LAUNCHER_UI_PID' not in environment: os.environ.pop('TTT2_LAUNCHER_UI_PID', None)
+            self_update.open_updated(exe)
+        (command,), options = popen.call_args
+        self.assertEqual(command, [str(exe)])
+        return options['env']['TTT2_LAUNCHER_AFTER']
+    def test_the_new_launchers_window(self):
+        self.assertEqual(self.opened_after(TTT2_LAUNCHER_UI_PID='4242'), '4242')
+    def test_this_process_without_it(self):
+        self.assertEqual(self.opened_after(), str(os.getpid()))
+        for value in ('', 'abc', '0', '-5'):
+            with self.subTest(value=value):
+                self.assertEqual(self.opened_after(TTT2_LAUNCHER_UI_PID=value), str(os.getpid()))
 
 class Files(unittest.TestCase):
     """A test build's files updated in place from its branch (update_files)."""
@@ -189,7 +228,7 @@ class Files(unittest.TestCase):
         self.root = Path(temp.name)
         self.old = {'launcher/windows/main.py': b'old main', 'launcher/windows/self_update.py': b'old update',
                     'launcher/builder/CMakeLists.txt': b'set(TTT2_LAUNCHER_VERSION 0.4.0)\n',
-                    'Start Ultimate Launcher.cmd': b'@echo off\r\n', 'tools/removed.py': b'gone',
+                    'Start Golden Fist Launcher.cmd': b'@echo off\r\n', 'tools/removed.py': b'gone',
                     self_update.BUILD_COMMIT: (OLD + '\n').encode(), self_update.BUILD_BRANCH: b'dev-0-4-0\n'}
         for path, data in self.old.items(): (self.root / path).parent.mkdir(parents=True, exist_ok=True); (self.root / path).write_bytes(data)
         self.stamp = 'f' * 64 + '\n' + ''.join(path + '\n' for path in sorted(self.old))
@@ -220,7 +259,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.update(), HEAD)
         self.assertEqual((self.root / 'launcher/windows/main.py').read_bytes(), b'new main')
         self.assertEqual((self.root / 'tools/added.py').read_bytes(), b'added')
-        self.assertEqual((self.root / 'Start Ultimate Launcher.cmd').read_bytes(), b'@echo off\r\n:start\r\n')
+        self.assertEqual((self.root / 'Start Golden Fist Launcher.cmd').read_bytes(), b'@echo off\r\n:start\r\n')
         self.assertFalse((self.root / 'tools/removed.py').exists())
         self.assertEqual((self.root / 'build-windows-tools/game.exe').read_bytes(), b'built')
         self.assertEqual(self_update.build_commit(self.root), HEAD)
@@ -232,12 +271,20 @@ class Files(unittest.TestCase):
         self.assertEqual(sorted(stamp[1:]), sorted(set(PROJECT) | {self_update.BUILD_COMMIT, self_update.BUILD_BRANCH}))
         self.assertIn('@launcher-updated bbbbbbb', self.lines)
         self.assertEqual(sorted(p.name for p in (self.root / 'local').iterdir()), ['launcher-files.txt'])
+    def test_the_readmes_pictures_stay_out(self):
+        self.github(data=archive(dict(PROJECT, **{'docs/images/1-select.jpg': b'picture', 'docs/USE.md': b'text'})))
+        self.assertEqual(self.update(), HEAD)
+        self.assertFalse((self.root / 'docs/images').exists())
+        self.assertEqual((self.root / 'docs/USE.md').read_bytes(), b'text')
+        stamp = (self.root / self_update.STAMP).read_text().splitlines()
+        self.assertNotIn('docs/images/1-select.jpg', stamp)
+        self.assertIn('docs/USE.md', stamp)
     def test_nothing_newer(self):
         self.github(ahead=0)
         self.assertIsNone(self.update()); self.assertUnchanged()
     def test_wrong_downloads_change_nothing(self):
         for data, why in [(b'<html>', 'not a ZIP'), (archive(PROJECT, commit=OLD), 'another commit'),
-                          (archive(PROJECT, others=['Tekken-Tag-2-Ultimate-Edition-%s/../escape.py' % HEAD]),
+                          (archive(PROJECT, others=['Golden-Fist-Launcher-%s/../escape.py' % HEAD]),
                            'not a plain file'),
                           (archive(PROJECT, others=['another-folder/a.py']), 'not a plain file'),
                           (archive({k: v for k, v in PROJECT.items() if 'main.py' not in k}), 'lacks')]:
@@ -261,6 +308,52 @@ class Files(unittest.TestCase):
         stamp = (self.root / self_update.STAMP).read_text().splitlines()
         self.assertEqual(stamp[0], 'updating')
         self.assertIn('tools/added.py', stamp)
+    def program_files(self, query_protocol=1, app=b'void app() {}\n'):
+        # (The test build's files with its program's sources: the .exe has these built in.)
+        extra = {'launcher/app/app.cpp': b'void app() {}\n',
+                 'launcher/windows/query.py': b'PROTOCOL = 1\n'}
+        for path, data in extra.items(): (self.root / path).parent.mkdir(parents=True, exist_ok=True); (self.root / path).write_bytes(data)
+        self.old.update(extra)
+        self.stamp = 'f' * 64 + '\n' + ''.join(path + '\n' for path in sorted(self.old))
+        (self.root / self_update.STAMP).write_text(self.stamp)
+        return dict(PROJECT, **{'launcher/app/app.cpp': app,
+                                'launcher/windows/query.py': b'PROTOCOL = %d\n' % query_protocol})
+    def test_program_in_exe_takes_python_changes(self):
+        # (A test build's .exe: changes to the files it runs, not to its program, are put in place.)
+        self.github(data=archive(dict(self.program_files(), **{'launcher/app/app.cpp': b'void app() {}\r\n'})))
+        self.assertEqual(self_update.update_files(self.root, 'dev-0-4-0', say=self.lines.append, program_in_exe=True),
+                         HEAD)
+        self.assertEqual((self.root / 'launcher/windows/main.py').read_bytes(), b'new main')
+    def test_program_in_exe_refuses_its_programs_changes(self):
+        # (The .exe's program stays the old one, so these need a new test build; nothing changes.)
+        for project, why in [(self.program_files(app=b'void app() { new(); }\n'),
+                              r'change the launcher program itself \(launcher/app/app\.cpp\), which is built into '
+                              r'this test build.s \.exe: Update only replaces its files, so it needs a new test build '
+                              r'of dev-0-4-0'),
+                             (self.program_files(query_protocol=2),
+                              r'the launcher.s answers \(their protocol 2, this \.exe.s 1\).*new test build'),
+                             (dict(self.program_files(), **{'launcher/ui/fonts/new.ttf': b'font',
+                                                            'cmake/LauncherSDL.cmake': b'new'}),
+                              r'cmake/LauncherSDL\.cmake and 1 more')]:
+            with self.subTest(why):
+                self.github(data=archive(project))
+                with self.assertRaisesRegex(UpdateError, why):
+                    self_update.update_files(self.root, 'dev-0-4-0', say=self.lines.append, program_in_exe=True)
+                self.assertUnchanged()
+        # (A launcher the source ZIP's bridge builds from these files is built again from them: it takes them.)
+        self.github(data=archive(self.program_files(app=b'void app() { new(); }\n')))
+        self.assertEqual(self.update(), HEAD)
+        self.assertEqual((self.root / 'launcher/app/app.cpp').read_bytes(), b'void app() { new(); }\n')
+    def test_program_files(self):
+        for name, program in [('launcher/app/app.cpp', True), ('launcher/ui/fonts/Barlow/Barlow-Bold.ttf', True),
+                              ('cmake/LauncherSDL.cmake', True), ('launcher/windows/launcher.manifest', True),
+                              ('launcher/builder/CMakeLists.txt', True), ('runtime/src/host/display_settings.cpp', True),
+                              ('dependencies.launcher.lock.json', True), ('launcher/windows/query.py', False),
+                              ('launcher/windows/main.py', False), (self_update.BUILD_COMMIT, False),
+                              ('launcher/builder/kit.cpp', False), ('launcher/app/tests/e2e.sh', False),
+                              ('launcher/appimage/make_appimage.sh', False), ('runtime/src/memory.cpp', False),
+                              ('tools/characters/launcher.py', False), ('CMakeLists.txt', False), ('README.md', False)]:
+            self.assertEqual(self_update.program_file(name), program, name)
     def test_its_release_is_newer(self):
         with mock.patch.object(self_update, 'version', return_value='0.4.0'):
             self.assertTrue(self_update.newer_release('0.4.0', self.root))

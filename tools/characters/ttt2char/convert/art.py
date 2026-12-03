@@ -36,8 +36,10 @@ background (cut_out takes either).
 
 Nothing of either game is in this file: it reads the player's files.
 """
+import hashlib
 import re
 import struct
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image, ImageFilter
@@ -93,6 +95,19 @@ PORTRAIT_FILES = [('art/portrait_1p.nut', 0x10529004, False), ('art/portrait_2p.
 # 30, 105, 164; the faces are 59 apart). The fighter's three go after the container's own, in that order.
 HUD = 0x7C476BDE
 HUD_PAUL = (30, 105, 164)
+# Team Battle's team bars (a small face per member, a team on each side, on GET READY FOR THE NEXT BATTLE and VS): an
+# atlas of their own, whose items an XML file lists (data003 115169a5: <Item id texid u v width height name />, taken
+# in the file's order) on the textures of a container (988db668, texid = the texture's number in it): per UI position
+# a face for player 1 (56 x 88, texid 0) and one for player 2 (mirrored, texid 1), then the '?', the frames and the
+# beaten mark. The title picks a member's item from a table by UI position, which has none for an added fighter (its
+# '?'). The added fighters' two faces go on a texture page per place after the container's own (TEAM_PAGE wide:
+# player 1's at x 0, player 2's at x TEAM_PAGE / 2), their items after the title's, named as the title names its
+# (face_<code>_85_p1, _p2), by which the port finds them (roster.cpp find_team_items).
+TEAM_ITEMS, TEAM_FACES = 0x115169A5, 0x988DB668
+TEAM_FACE = (56, 88)
+TEAM_PAGE = 120
+TEAM_ITEM = re.compile(r'<Item\b([^>]*?)/?>')
+TEAM_ATTRIBUTE = re.compile(r'(\w+)="([^"]*)"')
 # The select screen's costume chooser: per select id a texture container of costume pictures (124 x 304, one per
 # costume; their keys in a table of the title by select id). The fighter has one costume; its picture is made from
 # its game's costume picture (Tekken 7's costume slot: a full-body render on a grey panel between white margins;
@@ -140,12 +155,6 @@ def _uint8(a):
     return np.clip(a * 255.0 + 0.5, 0, 255).astype(np.uint8)
 
 
-def _premultiplied(a):
-    out = a.copy()
-    out[..., :3] *= out[..., 3:4]
-    return out
-
-
 def _straight(p):
     out = p.copy()
     alpha = out[..., 3:4]
@@ -155,8 +164,23 @@ def _straight(p):
 
 def _resize(a, w, h):
     """An RGBA float picture resized (premultiplied, so edges do not darken or bleed)."""
-    p = _premultiplied(a)
-    chans = [np.asarray(Image.fromarray(p[..., c]).resize((w, h), Image.LANCZOS)) for c in range(4)]
+    return _resized(_premultiplied_channels(a), w, h)
+
+
+def _premultiplied_channels(a):
+    """A float32 RGBA picture's four channels premultiplied (each colour times its alpha), as pictures (what _resized
+    scales)."""
+    h, w = a.shape[:2]
+    planes = np.empty((4, h, w), np.float32)
+    for c in range(3):
+        np.multiply(a[..., c], a[..., 3], out=planes[c])
+    planes[3] = a[..., 3]
+    return [Image.frombuffer('F', (w, h), planes[c], 'raw', 'F', 0, 1) for c in range(4)]
+
+
+def _resized(channels, w, h):
+    """_resize's picture from its premultiplied channels (_premultiplied_channels)."""
+    chans = [np.asarray(c.resize((w, h), Image.LANCZOS)) for c in channels]
     return _straight(np.clip(np.stack(chans, -1), 0.0, 1.0))
 
 
@@ -198,9 +222,16 @@ class Sources:
         grades = GRADES.get(getattr(source, 'game', None), {})
         zoom, drop = BUST_FRAME.get(getattr(source, 'game', None), (1.0, 0.0))
         self.pictures, self.faces = {}, {}
-        for kind in ('bust', 'body'):
-            path, face = d.ART[kind]
-            img = _float(source.picture(path))
+        self.backdrop = BACKDROPS.get(getattr(source, 'game', None))
+        own = own_bust(source)
+        for kind in ('bust', 'body') + (('select',) if getattr(source, 'game', None) in OWN_SELECT
+                                        and 'select' in d.ART else ()):
+            if kind == 'bust' and own is not None:
+                img = _float(own)
+                face = (OWN_BUST[0] * img.shape[1], OWN_BUST[1] * img.shape[0], OWN_BUST[2] * img.shape[0])
+            else:
+                path, face = d.ART[kind]
+                img = _float(source.picture(path))
             if kind in glows:
                 img = glows[kind](img)
             if kind in grades:
@@ -215,7 +246,15 @@ class Sources:
         self.name = _float(source.picture(d.ART['name']))
 
     def framed(self, place, w, h, mirror=False):
-        """The fighter's picture scaled and moved so that its face sits at `place` in a w x h picture."""
+        """The fighter's picture scaled and moved so that its face sits at `place` in a w x h picture. (Each one is
+        made once: the layouts ask for the same ones again and again.)"""
+        made = self.__dict__.setdefault('_framed_made', {})
+        key = (tuple(place), w, h, bool(mirror))
+        if key not in made:
+            made[key] = self._framed(place, w, h, mirror)
+        return made[key].copy()
+
+    def _framed(self, place, w, h, mirror):
         fx, fy, chin, kind = place
         img = self.pictures[kind]
         ex, ey, ec = self.faces[kind]
@@ -225,7 +264,7 @@ class Sources:
             fx = 1.0 - fx
         scale = chin * h / ec
         sw, sh = max(1, round(img.shape[1] * scale)), max(1, round(img.shape[0] * scale))
-        scaled = _resize(img, sw, sh)
+        scaled = _resized(_premultiplied_channels(img), sw, sh)
         out = np.zeros((h, w, 4), np.float32)
         x0, y0 = round(ex * scale - fx * w), round(ey * scale - fy * h)      # the picture's corner in `scaled`
         sx0, sy0, sx1, sy1 = max(x0, 0), max(y0, 0), min(x0 + w, sw), min(y0 + h, sh)
@@ -235,7 +274,15 @@ class Sources:
 
     def title_name(self, w, h):
         """The fighter's name for a w x h name picture of the title: in the title's own letters (see Letters) as
-        wide as it needs, else its game's name picture fitted in w x h."""
+        wide as it needs, else its game's name picture fitted in w x h. (Made once for each size, once the letters
+        are known.)"""
+        made = self.__dict__.setdefault('_names_made', {})
+        key = (w, h, id(getattr(self, 'letters', None)), getattr(self, 'short_name', None))
+        if key not in made:
+            made[key] = (getattr(self, 'letters', None), self._title_name(w, h))
+        return made[key][1].copy()
+
+    def _title_name(self, w, h):
         letters = getattr(self, 'letters', None)
         text = getattr(self, 'short_name', None)
         pic = letters.picture(text) if letters is not None and text else None
@@ -424,6 +471,32 @@ GRADES = {'tekken8': {'bust': warmed}}
 # 1.25 times the face's (all five, 2026-11-10): framed 1.25 times bigger, the face is as big as TTT2's and the
 # shoulders show as in theirs (1.5 showed only the head, user 2026-11-10; 1.0 a small head, user 2026-10-26)
 BUST_FRAME = {'tekken8': (1.25, 0.1)}
+# Games whose pictures are laid over the backdrop the title's pictures show where their fighters are not (compose's
+# `backdrop`), by game: 'clear' = no ghost of the title's fighters where some of their pictures are transparent (the
+# darkest-quarter background shows their dark hair round a fighter whose picture is narrower or shaped otherwise:
+# Tekken 3's portrait); fully clear where at least CLEAR_FROM of them are transparent, and everywhere in pictures
+# that are cut-outs (fighters on a transparent background: at least CUT_OUT_SHARE of the pixels transparent in a
+# tenth to nine tenths of them; a panel's or frame's own transparent corners are the same in all)
+BACKDROPS = {'tekken3': 'clear'}
+CLEAR_FROM = 3
+CUT_OUT_SHARE = 0.05
+# Games whose definitions may frame the select screen's big portrait apart from the VS and loading screens' (ART
+# 'select': (picture, face) like 'body', a picture shared/ keeps a copy of: pack.source_pictures)
+OWN_SELECT = ('tekken3',)
+# A fighter's own picture for the bust framings (the small faces: grid cells, team bars, rank plates, the fights' HUD
+# faces), when its picture source, of a game of OWN_BUSTS, gives one (own_bust() -> (H, W, 4) uint8, or None; shared/
+# keeps a copy: shared.OWN_BUST): for a look whose one picture the definition's ART cannot frame both whole and close
+# (a Tekken 3 fighter's 3DS look). Its face is at these fractions of it, whatever ART says: eyes' centre x of its
+# width, y of its height, eyes-to-chin of its height
+OWN_BUST = (0.5, 0.35, 0.175)
+OWN_BUSTS = ('tekken3',)
+
+
+def own_bust(source):
+    """The picture source's own picture for the bust framings (OWN_BUST), or None (the definition's ART frames them)."""
+    if getattr(source, 'game', None) not in OWN_BUSTS or not callable(getattr(source, 'own_bust', None)):
+        return None
+    return source.own_bust()
 
 
 def greyed(picture):
@@ -434,11 +507,26 @@ def greyed(picture):
     return out
 
 
-def compose(others, picture, fade=None):
+def compose(others, picture, fade=None, backdrop=None, base=None):
     """A picture like `others` (N, h, w, 4 floats: every fighter's picture for the place) with `picture` (h, w, 4)
     in it: where all of them agree (a frame, a background they share) theirs, elsewhere `picture` cut to the area
     theirs cover, over their darkest and most transparent pixels; `fade` (h, w, see edge_fade): how much of
-    `picture` shows at each pixel."""
+    `picture` shows at each pixel; backdrop (BACKDROPS): 'clear' = that background transparent where some of them
+    are. base: compose_base(others, backdrop), when it is made once for several pictures."""
+    shared, mean, background, cover = compose_base(others, backdrop) if base is None else base
+    p = picture.copy()
+    p[..., 3] *= cover
+    if fade is not None:
+        p[..., 3] *= fade
+        shared = shared & (fade <= 0.0)     # (where the picture fades out, theirs differ too little to tell apart)
+    out = _over(p, background)
+    out[shared] = mean[shared]
+    return out
+
+
+def compose_base(others, backdrop=None):
+    """What compose takes from `others` whatever the picture: (where they agree, their mean, the background, the
+    area they cover). (Read only: compose never changes them.)"""
     n = len(others)
     spread = others.std(0).max(-1)
     shared = spread < 0.04
@@ -447,15 +535,14 @@ def compose(others, picture, fade=None):
     weight = others[..., 3] * (0.25 + others[..., :3].mean(-1))
     order = np.argsort(weight, axis=0)[:max(1, n // 4)]
     background = np.take_along_axis(others, order[..., None], 0).mean(0)
+    if backdrop == 'clear':
+        clear = others[..., 3] < 0.05
+        some = clear.mean(0)
+        if ((some > 0.1) & (some < 0.9)).mean() >= CUT_OUT_SHARE:     # cut-outs: nothing of theirs behind him
+            background[...] = 0.0
+        background[..., 3] *= 1.0 - np.minimum(clear.sum(0) / CLEAR_FROM, 1.0)
     cover = np.percentile(others[..., 3], 85, axis=0)
-    p = picture.copy()
-    p[..., 3] *= cover
-    if fade is not None:
-        p[..., 3] *= fade
-        shared &= fade <= 0.0       # (where the picture fades out, theirs differ too little to tell apart)
-    out = _over(p, background)
-    out[shared] = mean[shared]
-    return out
+    return shared, mean, background, cover
 
 
 FADE_REACH = 64        # how far into a window (pixels) its edges' fade is measured
@@ -680,14 +767,87 @@ def code_label(label, code):
     return None if m is None else label[:m.start()] + code + label[m.end():]
 
 
-class Layout:
-    """One LMB layout and its texture container, with the fighter's labels and pictures added."""
+def _shape_key(shape):
+    """What a shape's picture (Layout.shape_picture) is made of: its id, its first graphic's atlas and region."""
+    g = shape.graphics[0]
+    return shape.id, g.atlas, tuple(g.uv_box())
 
-    def __init__(self, lm, textures, sources, code, codes, cell):
+
+ENCODE_THREADS = 3      # (Encoder: the threads the shared step's new pictures are encoded on)
+
+
+class Encoder:
+    """The BC3 encodings of new pictures (nut.make_texture(picture, gidx, fmt=2, mips=1)), each different picture
+    encoded once (a screen's layouts in the game's languages get the same pages), on `threads` threads while the
+    caller goes on making the next ones (the encoder's numpy arithmetic lets go of the interpreter); none: at once.
+    texture() gives a texture whose 'mips' are still to come; written() the NTP3 bytes of such textures, once they
+    are there. close() drops what is not started yet (a stop)."""
+
+    def __init__(self, threads=0):
+        self.made = {}
+        self.pool = ThreadPoolExecutor(threads, thread_name_prefix='encode') if threads > 0 else None
+
+    def texture(self, picture, gidx):
+        key = (picture.shape, hashlib.sha256(picture.tobytes()).digest())
+        if key not in self.made:
+            if self.pool is not None:
+                self.made[key] = self.pool.submit(_page_mips, picture)
+            else:
+                self.made[key] = Future()
+                self.made[key].set_result(_page_mips(picture))
+        return dict(fmt=2, w=picture.shape[1], h=picture.shape[0], mips=self.made[key], gidx=gidx)
+
+    @staticmethod
+    def done(texture):
+        """A texture() as nut.make_texture gives it (waiting for its mips)."""
+        return dict(texture, mips=list(texture['mips'].result()))
+
+    @staticmethod
+    def written(textures):
+        return nut.write([Encoder.done(t) for t in textures])
+
+    def close(self):
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _page_mips(picture):
+    return nut.make_texture(picture, 0, fmt=2, mips=1, distinct=True)['mips']
+
+
+class Title:
+    """What the Layouts of one layout (its fighters', one after the other) share, made once: its atlases decoded,
+    the title's pictures of a place (every fighter's: fighters_pictures, panel_pictures, by the shapes they are cut
+    from) and what compose takes from them (compose_base). The title's shapes and atlases are never changed by the
+    edits (which add shapes and pages of their own), so these are the same for every added fighter. encoder: what
+    encodes the new pages (Encoder), shared by every layout's Title."""
+
+    def __init__(self, encoder=None):
+        self.decoded, self.stacks, self.bases = {}, {}, {}
+        self.encoder = Encoder() if encoder is None else encoder
+
+    def texture(self, page, gidx):
+        """nut.make_texture(page, gidx, fmt=2, mips=1) of a uint8 page, its 'mips' still to come (Encoder.texture)."""
+        return self.encoder.texture(page, gidx)
+
+    def base(self, stack, backdrop):
+        """compose_base(stack, backdrop) of a stack of `stacks`."""
+        key = (id(stack), backdrop)
+        if key not in self.bases:
+            self.bases[key] = compose_base(stack, backdrop)
+        return self.bases[key]
+
+
+class Layout:
+    """One LMB layout and its texture container, with the fighter's labels and pictures added. title: what the
+    layout's Layouts share (Title; the fighters' Layouts of one layout share one)."""
+
+    def __init__(self, lm, textures, sources, code, codes, cell, title=None):
         self.lm, self.textures, self.sources, self.code, self.codes = lm, textures, sources, code, codes
         self.cell = cell              # the new grid cell: pack.place's dict (anchor, columns, grid_row)
         self.atlases = {t['gidx']: t for t in textures['textures']}
-        self.decoded = {}
+        self.title = title if title is not None else Title()
+        self.decoded = self.title.decoded
         self.new = []                  # (shape id, Paul's shape, picture): pictures waiting for a page
         self.changed = False
         self.grey = False              # the grid cell's picture without its colours (a fighter CUSTOMIZE is closed to)
@@ -717,7 +877,7 @@ class Layout:
 
     def fighters_pictures(self, sprite, labels, prefix, suffix, depth, size, last=False):
         """Every fighter's picture at `depth` of its label (prefix + code + suffix), resized to `size`."""
-        out = []
+        shapes = []
         for code in self.codes:
             name = prefix + code + suffix
             if name not in labels:
@@ -728,10 +888,16 @@ class Layout:
             shape = self.lm.char(hits[0].char) if hits else None
             if not isinstance(shape, lmb.Shape) or not shape.graphics or shape.graphics[0].atlas not in self.atlases:
                 continue
-            pic, _ = self.shape_picture(shape)
-            if pic.size:
-                out.append(pic if pic.shape[1::-1] == size else _resize(pic, *size))
-        return np.stack(out) if out else None
+            shapes.append(shape)
+        key = ('fighters', tuple(_shape_key(shape) for shape in shapes), tuple(size))
+        if key not in self.title.stacks:
+            out = []
+            for shape in shapes:
+                pic, _ = self.shape_picture(shape)
+                if pic.size:
+                    out.append(pic if pic.shape[1::-1] == size else _resize(pic, *size))
+            self.title.stacks[key] = np.stack(out) if out else None
+        return self.title.stacks[key]
 
     # -- the fighter's labels
     def add_labels(self):
@@ -778,14 +944,28 @@ class Layout:
                 stack = self.fighters_pictures(sprite, labels, prefix, suffix, c.depth, size, last)
                 mirror = False
                 if 'p2' in prefix:                          # player 2's pictures: mirrored if player 1's are
-                    one = prefix.replace('p2', 'p1')
-                    if one + PAUL + suffix in labels:
-                        ref = self.fighters_pictures(sprite, labels, one, suffix, c.depth, size, last)
-                        mirror = ref is not None and mirrored(ref[0], pic)
+                    ref = self.player_one(sprite, labels, prefix.replace('p2', 'p1'), suffix, c.depth, size, last)
+                    mirror = ref is not None and mirrored(ref[0], pic)
                 mine_pic = self.sources.framed(face_place(*size), size[0], size[1], mirror)
-                picture = compose(stack, mine_pic) if stack is not None and len(stack) >= 3 else mine_pic
+                backdrop = getattr(self.sources, 'backdrop', None)
+                picture = (compose(stack, mine_pic, backdrop=backdrop, base=self.title.base(stack, backdrop))
+                           if stack is not None and len(stack) >= 3 else mine_pic)
                 char_map[shape.id] = self.new_shape(shape, picture)
         return char_map
+
+    def player_one(self, sprite, labels, prefix, suffix, depth, size, last):
+        """Every fighter's player 1 picture of the place (fighters_pictures of the labels prefix + code + suffix) at
+        `depth`, from `sprite`, else from the layout's sprite that has those labels (Team Battle's select screen has
+        player 1's team row in one sprite, player 2's in another), or None."""
+        if prefix + PAUL + suffix not in labels:
+            for other in self.lm.sprites():
+                theirs = self.lm.labels_of(other)
+                if prefix + PAUL + suffix in theirs:
+                    sprite, labels = other, theirs
+                    break
+            else:
+                return None
+        return self.fighters_pictures(sprite, labels, prefix, suffix, depth, size, last)
 
     def new_shape(self, like, picture):
         """A shape like `like` (same geometry; as wide as `picture` needs, about the same centre: names) that will
@@ -831,7 +1011,9 @@ class Layout:
                 if self.grey:
                     mine = greyed(mine)
                 ok = stack is not None and stack.shape[1:3] == (size[1], size[0])
-                char_map[shape.id] = self.new_shape(shape, compose(stack, mine) if ok else mine)
+                backdrop = getattr(self.sources, 'backdrop', None)
+                char_map[shape.id] = self.new_shape(shape, compose(
+                    stack, mine, backdrop=backdrop, base=self.title.base(stack, backdrop)) if ok else mine)
         xs = [_place_xy(lm, p[0][2])[0] for p in pitch]
         top = _place_xy(lm, beside[0][2])[1]
         ys = [_place_xy(lm, r[0][2])[1] for r in rows]
@@ -886,9 +1068,12 @@ class Layout:
                 shapes.append(own[0])
         if len(shapes) < 3:
             return None
-        pics = [self.shape_picture(s) for s in shapes]
-        size = max(set(p[1] for p in pics), key=[p[1] for p in pics].count)
-        return np.stack([p[0] for p in pics if p[1] == size])
+        key = ('panels', tuple(_shape_key(s) for s in shapes))
+        if key not in self.title.stacks:
+            pics = [self.shape_picture(s) for s in shapes]
+            size = max(set(p[1] for p in pics), key=[p[1] for p in pics].count)
+            self.title.stacks[key] = np.stack([p[0] for p in pics if p[1] == size])
+        return self.title.stacks[key]
 
     # -- texture pages
     def pages(self):
@@ -914,8 +1099,7 @@ class Layout:
             shape = self.lm.char(cid)
             shape.graphics = [self.remap(g, like.graphics[0], (px / pw, py / ph, (px + w) / pw, (py + h) / ph))
                               for g in like.graphics]
-        tex = nut.make_texture(_uint8(page), aid, fmt=2, mips=1)
-        return [tex]
+        return [self.title.texture(_uint8(page), aid)]
 
     @staticmethod
     def remap(g, first, box):
@@ -1075,11 +1259,16 @@ def _card_offset(lm, panel, other):
 
 # ------------------------------------------------------------------------------------------------ portraits
 
-def portrait(sources, others, player2, fade):
-    """A big portrait (356x612) like `others` (every fighter's of that kind; fade: edge_fade(others))."""
+def portrait(sources, others, player2, fade, bases=None):
+    """A big portrait (356x612) like `others` (every fighter's of that kind; fade: edge_fade(others)). bases: {backdrop:
+    compose_base(others, backdrop)} made so far, for the portraits of several fighters."""
     w, h = PORTRAIT_SIZE
-    mine = sources.framed(FACE_PORTRAIT, w, h, mirror=player2)
-    return compose(others, mine, fade)
+    place = FACE_PORTRAIT[:3] + ('select',) if 'select' in getattr(sources, 'pictures', ()) else FACE_PORTRAIT
+    mine = sources.framed(place, w, h, mirror=player2)
+    backdrop = getattr(sources, 'backdrop', None)
+    if bases is not None and backdrop not in bases:
+        bases[backdrop] = compose_base(others, backdrop)
+    return compose(others, mine, fade, backdrop=backdrop, base=bases[backdrop] if bases is not None else None)
 
 
 def container_frames(d):
@@ -1105,10 +1294,6 @@ def _texture_picture(d):
     return _float(nut.decode(nut.read(d)['textures'][0]))
 
 
-def _one_texture(picture):
-    return nut.write([nut.make_texture(_uint8(picture), 0, fmt=2, mips=1)])
-
-
 def like_texture(texture, picture):
     """A copy of one of the title's textures (its header as it is) with `picture` (same size) in it."""
     out = dict(texture)
@@ -1132,7 +1317,8 @@ def portrait_files(sources, archives, rpx):
             if (t['w'], t['h']) == (paul['w'], paul['h']):
                 pics.append(_float(nut.decode(t)))
         pics = np.stack(pics)
-        mine = compose(pics, sources.framed(FACE_PORTRAIT, paul['w'], paul['h'], mirror=player2), edge_fade(pics))
+        mine = compose(pics, sources.framed(FACE_PORTRAIT, paul['w'], paul['h'], mirror=player2), edge_fade(pics),
+                       backdrop=getattr(sources, 'backdrop', None))
         files[name] = nut.write([like_texture(paul, mine)])
     return files
 
@@ -1234,11 +1420,13 @@ def costume_previews(source, archives, rpx, d, slot):
 
 # ------------------------------------------------------------------------------------------------ build
 
-def hud_textures(sources, archives):
+def hud_textures(sources, archives, encoder=None):
     """The added fighters' HUD names and faces, as textures to add to the HUD's container (NTP3 bytes): three per
-    place up to the last one with a fighter (sources: {slot: Sources}; an empty place gets Paul's)."""
+    place up to the last one with a fighter (sources: {slot: Sources}; an empty place gets Paul's). encoder: what
+    encodes them (Encoder)."""
     textures = nut.read(archives.read(HUD))['textures']
     pictures = []
+    stacks, bases = {}, {}              # (every fighter's faces of a player, and what compose takes from them: once)
     for slot in range(max(sources) + 1):
         if slot not in sources:
             pictures += [_float(nut.decode(textures[n])) for n in HUD_PAUL]
@@ -1249,11 +1437,116 @@ def hud_textures(sources, archives):
             name = np.concatenate([name, np.zeros((name.shape[0], 4 - name.shape[1] % 4, 4), np.float32)], 1)
         pictures.append(name)
         for player, first in enumerate(HUD_PAUL[1:]):
-            others = np.stack([_float(nut.decode(textures[first + ui])) for ui in range(UI_ROWS)])
+            if player not in stacks:
+                stacks[player] = np.stack([_float(nut.decode(textures[first + ui])) for ui in range(UI_ROWS)])
+            others = stacks[player]
             h, w = others.shape[1:3]
-            pictures.append(compose(others, sources[slot].framed(FACE_HUD, w, h, mirror=player == 1)))
-    return nut.write([nut.make_texture(_uint8(p), len(textures) + 1 + i, fmt=2, mips=1)
-                      for i, p in enumerate(pictures)])
+            backdrop = getattr(sources[slot], 'backdrop', None)
+            if (player, backdrop) not in bases:
+                bases[(player, backdrop)] = compose_base(others, backdrop)
+            pictures.append(compose(others, sources[slot].framed(FACE_HUD, w, h, mirror=player == 1),
+                                    backdrop=backdrop, base=bases[(player, backdrop)]))
+    encoder = Encoder() if encoder is None else encoder
+    return encoder.written([encoder.texture(_uint8(p), len(textures) + 1 + i) for i, p in enumerate(pictures)])
+
+
+def team_items(text):
+    """The items of a team bar atlas's XML (TEAM_ITEMS), in its order: [{attribute: text}]."""
+    return [dict(TEAM_ATTRIBUTE.findall(m.group(1))) for m in TEAM_ITEM.finditer(text)]
+
+
+def team_face_names(code):
+    """The names of fighter `code`'s two items in the team bars' atlas (player 1's, player 2's)."""
+    return tuple('face_%s_85_p%d' % (code, player) for player in (1, 2))
+
+
+def with_team_items(text, rows):
+    """The team bars' XML `text` with items rows [(texid, u, v, width, height, name)] after its own (numbered on from
+    them, written as they are), the rest as it was."""
+    if not rows:
+        return text
+    end = text.rindex('</Root>')
+    newline = '\r\n' if '\r\n' in text else '\n'
+    last = text.rfind('/>', 0, end)
+    at = last + 2 if last >= 0 else text.rindex('>', 0, end) + 1     # (after its last item, or <Root>)
+    lead = ''
+    if text.startswith(newline, at):
+        at += len(newline)
+    else:
+        lead = newline
+    first = len(team_items(text))
+    made = ''.join('\t<Item id="%d" texid="%d" u="%d" v="%d" width="%d" height="%d" name="%s" />%s'
+                   % ((first + i,) + tuple(row) + (newline,)) for i, row in enumerate(rows))
+    return text[:at] + lead + made + text[at:]
+
+
+def without_team_items(text, names):
+    """The team bars' XML `text` without the items named one of `names` (their lines), those after them numbered
+    on."""
+    newline = '\r\n' if '\r\n' in text else '\n'
+    out, n, gone = [], 0, False
+    for line in text.split(newline):
+        m = TEAM_ITEM.search(line)
+        if m:
+            if dict(TEAM_ATTRIBUTE.findall(m.group(1))).get('name') in names:
+                gone = True
+                continue
+            if gone:
+                line = re.sub(r'\bid="\d+"', 'id="%d"' % n, line, count=1)
+            n += 1
+        out.append(line)
+    return newline.join(out)
+
+
+def team_bar_files(sources, codes, archives, encoder=None):
+    """The added fighters' faces on Team Battle's team bars (TEAM_ITEMS): {'keys/<items>.bin': the atlas's XML with
+    their items, 'keys/<faces>.add': their texture pages}, a page per place up to the last one with a fighter (sources:
+    {slot: Sources}, codes: {slot: its fighter's code}; an empty place's page is blank and has no items). Each face is
+    made like the title's 56 x 88 ones of the player (its frame, its grey panel: compose), player 2's mirrored as the
+    title's are. encoder: what encodes the pages (Encoder)."""
+    text = archives.read(TEAM_ITEMS).decode('utf-8')
+    textures = nut.read(archives.read(TEAM_FACES))['textures']
+    items = team_items(text)
+    decoded = {}
+    stacks, bases = {}, {}
+    w, h = TEAM_FACE
+    for player in (0, 1):
+        faces = []
+        for item in items:
+            try:
+                texid, u, v = int(item['texid']), int(item['u']), int(item['v'])
+                size = int(item['width']), int(item['height'])
+            except (KeyError, ValueError):
+                continue
+            if texid != player or size != TEAM_FACE or texid >= len(textures):
+                continue                                    # (Tiger's are bigger: left out)
+            if texid not in decoded:
+                decoded[texid] = _float(nut.decode(textures[texid]))
+            face = decoded[texid][v:v + h, u:u + w]
+            if face.shape[:2] == (h, w):
+                faces.append(face)
+        stacks[player] = np.stack(faces) if faces else None
+    pages, rows = [], []
+    for slot in range(max(sources) + 1 if sources else 0):
+        page = np.zeros((h, TEAM_PAGE, 4), np.float32)
+        if slot in sources:
+            backdrop = getattr(sources[slot], 'backdrop', None)
+            names = team_face_names(codes[slot])
+            for player in (0, 1):
+                mine = sources[slot].framed(FACE_TALL, w, h, mirror=player == 1)
+                others = stacks[player]
+                if others is not None and len(others) >= 3:
+                    if (player, backdrop) not in bases:
+                        bases[(player, backdrop)] = compose_base(others, backdrop)
+                    mine = compose(others, mine, backdrop=backdrop, base=bases[(player, backdrop)])
+                x = player * TEAM_PAGE // 2
+                page[:, x:x + w] = mine
+                rows.append((len(textures) + slot, x, 0, w, h, names[player]))
+        pages.append(page)
+    encoder = Encoder() if encoder is None else encoder
+    return {'keys/%08x.bin' % TEAM_ITEMS: with_team_items(text, rows).encode('utf-8'),
+            'keys/%08x.add' % TEAM_FACES: encoder.written([encoder.texture(_uint8(p), len(textures) + 1 + i)
+                                                           for i, p in enumerate(pages)])}
 
 
 def layout_entries(archives):
@@ -1265,10 +1558,11 @@ def layout_entries(archives):
     return out
 
 
-def codes_in(lm):
-    """The fighter codes of a layout's per-fighter labels (the code tokens that Paul's labels have beside them)."""
+def codes_in(symbols):
+    """The fighter codes of a layout's per-fighter labels (the code tokens that Paul's labels have beside them), from
+    its symbols (lmb.symbols_of)."""
     found = set()
-    for s in lm.symbols:
+    for s in symbols:
         m = re.match(r'^(?:.*_)?face_panel_([a-z]{3})$', s) or re.match(r'^face_([a-z]{3})$', s)
         if m:
             found.add(m.group(1))
@@ -1290,18 +1584,25 @@ def pack_files(source, archives, rpx, d, slot, log=None):
     return files
 
 
-def shared_files(source, archives, rpx, fighters, log=None, new_row=False, closed=()):
+def shared_files(source, archives, rpx, fighters, log=None, new_row=False, closed=(), progress=None):
     """What the added fighters share, for fighters [(slot, definition)]: the 2D layouts with every fighter's labels
-    and grid cell, the big portraits' container with two frames per place, the HUD's pictures by place.
-    -> {file name: bytes}. source: the fighters' picture source (one for all, by slot or code, or by definition:
+    and grid cell, the big portraits' container with two frames per place, the HUD's pictures by place, the team
+    bars' faces by place (team_bar_files). -> {file name: bytes}. source: the fighters' picture source (one for all, by slot or code, or by definition:
     source_of; or Tekken 7's paks); rpx: the title's executable (ttt2.rpx); new_row: the select grid with a new top
     row (four_rows), for fighters past pack.CELLS; closed: the codes of the fighters CUSTOMIZE mode cannot be entered
     with (no wardrobe: their packs have no shop list): their faces are grey in the script grids' layout, every one
-    of them the same way wherever its cell is, and the cursor passes them (the port: title/customize_grid.h)."""
+    of them the same way wherever its cell is, and the cursor passes them (the port: title/customize_grid.h).
+    progress(done, total): called as it goes (each fighter's pictures read, each layout, the big portraits, the HUD's
+    pictures, the team bars' faces: `total` of them)."""
     fighters = sorted(fighters, key=lambda f: f[0])
-    files = {}
     # the game's fighters' codes: from every layout's labels `face_<code>` and `face_panel_<code>`
     entries = layout_entries(archives)
+    total, done = len(fighters) + len(entries) + 3, [0]
+
+    def went():
+        done[0] += 1
+        if progress:
+            progress(done[0], total)
     blobs = {}
     codes = set()
     for i, key, tkey in entries:
@@ -1309,13 +1610,14 @@ def shared_files(source, archives, rpx, fighters, log=None, new_row=False, close
         if data[:4] != b'LMB\0':
             continue
         blobs[i] = data
-        codes |= codes_in(lmb.Lmb.read(data))
+        codes |= codes_in(lmb.symbols_of(data))
     codes -= {d.CODE for _, d in fighters}
     codes = [PAUL] + sorted(codes - {PAUL})
     sources = {}
     for slot, d in fighters:
         sources[slot] = Sources(source_of(source, slot, d), d)
         sources[slot].short_name = getattr(d, 'SHORT_NAME', d.NAME.split()[0].upper())
+        went()
     # the fighters' names in the title's lettering, learnt from the select screen's names
     letters = None
     for i, key, tkey in entries:
@@ -1333,15 +1635,25 @@ def shared_files(source, archives, rpx, fighters, log=None, new_row=False, close
             made = letters.picture(sources[slot].short_name) if letters else None
             log('%s in the title\'s letters: %s' % (d.NAME, '%d x %d' % made.shape[1::-1] if made is not None
                                                    else 'no (its game\'s name picture instead)'))
+    # (the new pages, portraits and HUD pictures are encoded on threads while the next ones are made: Encoder)
+    encoder = Encoder(ENCODE_THREADS)
+    try:
+        return _shared_layouts(archives, fighters, entries, blobs, sources, codes, new_row, closed, encoder, went, log)
+    finally:
+        encoder.close()
+
+
+def _shared_layouts(archives, fighters, entries, blobs, sources, codes, new_row, closed, encoder, went, log):
+    """shared_files' layouts, big portraits, HUD pictures and team bars' faces, with the fighters' Sources made."""
+    files = {}
     count = 0
-    for i, key, tkey in entries:
-        if i not in blobs:
-            continue
-        nxt = archives.entry(LAYOUTS, i + 1)
-        if nxt[:4] != b'NTP3':
-            continue
+
+    def layout_files(i, nxt):
+        """Layout i (and its texture container nxt) with every fighter's labels and cell: (its LMB, its new pages'
+        textures (Encoder.texture's: written once all are made) or None), or None when no fighter changes it."""
         lm = lmb.Lmb.read(blobs[i])
         textures = nut.read(nxt)
+        title = Title(encoder)
         pages, changed = [], False
         for slot, d in fighters:
             cell = place(slot)
@@ -1349,7 +1661,7 @@ def shared_files(source, archives, rpx, fighters, log=None, new_row=False, close
                 continue                          # no cell left in the grid
             if not any(code_label(s, d.CODE) for s in lm.symbols) and 'face_panel_' + cell['anchor'] not in lm.symbols:
                 continue
-            layout = Layout(lm, textures, sources[slot], d.CODE, codes, cell)
+            layout = Layout(lm, textures, sources[slot], d.CODE, codes, cell, title)
             layout.grey = d.CODE in closed and SCRIPT_GRID in lm.symbols
             layout.add_labels()
             layout.add_cell()
@@ -1364,28 +1676,55 @@ def shared_files(source, archives, rpx, fighters, log=None, new_row=False, close
                             g.atlas = tex['gidx']
             pages += new
         if not changed:
-            continue
+            return None
         if new_row:
             four_rows(lm)
-        files['keys/%08x.bin' % key] = lm.write()
-        if pages:
-            files['keys/%08x.add' % tkey] = nut.write(pages)
+        return lm.write(), pages or None
+
+    for n, (i, key, tkey) in enumerate(entries):
+        if n:
+            went()                                  # (the one before is done)
+        if i not in blobs:
+            continue
+        nxt = archives.entry(LAYOUTS, i + 1)
+        if nxt[:4] != b'NTP3':
+            continue
+        made = layout_files(i, nxt)
+        if made is None:
+            continue
+        files['keys/%08x.bin' % key] = made[0]
+        if made[1] is not None:
+            files['keys/%08x.add' % tkey] = made[1]           # (written below, once encoded)
         count += 1
+    if entries:
+        went()
     # the big portraits: two frames per place (Paul's for a place with no fighter)
     cont = archives.read(PORTRAITS)
     frames = container_frames(cont)
     pics = np.stack([_texture_picture(cont[o:o + s]) for o, s in frames])
     fades = [edge_fade(pics[p::2]) for p in (0, 1)]
+    bases = ({}, {})
     new = []
     for slot in range(max(sources) + 1):
         if slot in sources:
-            new += [_one_texture(portrait(sources[slot], pics[p::2], p == 1, fades[p])) for p in (0, 1)]
+            new += [encoder.texture(_uint8(portrait(sources[slot], pics[p::2], p == 1, fades[p], bases[p])), 0)
+                    for p in (0, 1)]
         else:
             new += [cont[o:o + s] for o, s in frames[:2]]
-    files['keys/%08x.bin' % PORTRAITS] = with_frames(cont, new)
-    files['keys/%08x.add' % HUD] = hud_textures(sources, archives)
+    files['keys/%08x.bin' % PORTRAITS] = new                   # (written below, once encoded)
+    went()
+    files['keys/%08x.add' % HUD] = hud_textures(sources, archives, encoder)
+    went()
+    files.update(team_bar_files(sources, {slot: d.CODE for slot, d in fighters}, archives, encoder))
+    for name, made in files.items():
+        if name == 'keys/%08x.bin' % PORTRAITS:
+            files[name] = with_frames(cont, [encoder.written([n]) if isinstance(n, dict) else n for n in made])
+        elif isinstance(made, list):
+            files[name] = encoder.written(made)
+    went()
     if log:
-        log('pictures in %d layouts; the big select portraits; the names and faces in fights' % count)
+        log('pictures in %d layouts; the big select portraits; the names and faces in fights; the faces on Team '
+            'Battle\'s team bars' % count)
     return files
 
 
@@ -1434,7 +1773,8 @@ def keep(files, earlier, kept, archives):
     """shared_files' `files`, made with Blank pictures for fighters `kept` [(slot, definition)], with their pictures
     as an earlier shared_files made them (earlier(file name) -> its bytes, or None): their texture page in each
     layout, their two big portraits and three HUD pictures (by place), as they are (BC3 blocks and all). Lost
-    when the earlier ones lack any of them or have them at other sizes."""
+    when the earlier ones lack any of them or have them at other sizes. Their team bars' faces (by place) likewise,
+    or, where the earlier ones lack them, left out (their '?' stays)."""
     if not kept:
         return files
     for i, key, tkey in layout_entries(archives):
@@ -1490,4 +1830,37 @@ def keep(files, earlier, kept, archives):
                 raise Lost(d, 'its HUD pictures')
             pages['textures'][at]['mips'] = old_textures[at]['mips']
     files[name] = nut.write(pages)
+    return keep_team_bars(files, earlier, kept, archives)
+
+
+def keep_team_bars(files, earlier, kept, archives):
+    """keep's part for the team bars' faces (team_bar_files): a kept fighter's page as the earlier one where that has
+    its two items (at its place), else its items left out (the title's '?' stays: a small face is no reason to stop
+    an add or a remove; a shared/ made before the team bars has none)."""
+    name, items_name = 'keys/%08x.add' % TEAM_FACES, 'keys/%08x.bin' % TEAM_ITEMS
+    if not kept or name not in files or items_name not in files:
+        return files
+    old, old_text = earlier(name), earlier(items_name)
+    pages = nut.read(files[name])
+    try:
+        old_textures = nut.read(old)['textures'] if old else []
+    except (ValueError, struct.error):
+        old_textures = []
+    first = len(nut.read(archives.read(TEAM_FACES))['textures'])
+    theirs = {item.get('name'): item.get('texid')
+              for item in (team_items(old_text.decode('utf-8', 'replace')) if old_text else [])}
+    left_out = set()
+    for slot, d in kept:
+        new = pages['textures'][slot] if slot < len(pages['textures']) else None
+        was = old_textures[slot] if slot < len(old_textures) else None
+        if (new is not None and was is not None
+                and all(theirs.get(n) == str(first + slot) for n in team_face_names(d.CODE))
+                and (new['fmt'], new['w'], new['h'], len(new['mips'])) == (was['fmt'], was['w'], was['h'],
+                                                                           len(was['mips']))):
+            new['mips'] = was['mips']
+        else:
+            left_out |= set(team_face_names(d.CODE))
+    files[name] = nut.write(pages)
+    if left_out:
+        files[items_name] = without_team_items(files[items_name].decode('utf-8'), left_out).encode('utf-8')
     return files

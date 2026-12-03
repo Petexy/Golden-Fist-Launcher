@@ -31,9 +31,16 @@ void prepare_roster();
 // cells (title/customize_grid.h).
 void prepare_customize_select();
 
+// After prepare_roster: with game.ini's Polish, the fighters' subtitles
+// shown in Polish (title/subtitles.h).
+void prepare_subtitles();
+
 // The added fighter (its number: its pack's slot) a fighter (a player
 // struct) is, or -1.
 int added_slot(uint32_t player);
+
+// The select id of the donor of the added fighter a fighter is, or -1.
+int added_donor(uint32_t player);
 
 // The title's situation set-up (sub_039C2DB0's kind): every kind but the
 // round end after a KO (26, before its replay) puts every added fighter's

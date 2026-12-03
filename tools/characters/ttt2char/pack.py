@@ -8,7 +8,18 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
                                after), revision = revision(d) (the port ignores it), and stand_in = <a TTT2
                                fighter's code> when the fighter fights with that one's moveset because its own could
                                not be had when it was imported (importer.with_stand_in; the launcher offers to update
-                               the pack once it can be had; the port ignores this too)
+                               the pack once it can be had; the port ignores this too), subtitle_languages = the
+                               languages its intro and win subtitles were read in (source.SUBTITLE_LANGUAGES; a pack
+                               made before has none: the launcher offers to update a pack missing one), and
+                               without_subtitles = 1 when a Tekken 7 fighter's subtitles were not saved when it was
+                               imported (Steam was not running): its intro and win poses show none, and the launcher
+                               offers to update it, and look = 3ds | tekken3 for a fighter of an older game that can
+                               wear another game's look (Gon: his 3DS game's, tekken3/look3ds.py): the one it was
+                               made with (the launcher offers to update a pack made without the look the player's
+                               copies give now; the port ignores this too), and command_languages = the
+                               languages of its command list's 9 commands, in order (a Tekken 8 fighter's: ja en fr it
+                               de es ru ko pl, tekken8/movelist.py: with Polish the port shows that one; none: TTT2's
+                               jp en fr it de es ru ko zh)
     <code>.xml                 item database (BXML)
     <code>.nud .nut .bon       body model, textures, skeleton
     <code>.mop                 spring entries of its extra bones (Kazumi's tiger)
@@ -22,14 +33,17 @@ $XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters, as the port
                                its art when the pack has this folder)
     colours.json               its player 2 colours (palette number: 1P and 2P colour), for shared/
     source/                    what shared/ takes from its game, saved by its import (shared.source_files): the
-                               pictures (PNG, named after their objects: source_name) and its name call
-                               (name_call.wav), so that shared/ is made again without its game (the port skips it)
+                               pictures (PNG, named after their objects: source_name), its name call
+                               (name_call.wav) and its intro and win lines' subtitles (subtitles.json:
+                               convert/subtitles.py), so that shared/ is made again without its game (the port
+                               skips it)
     <outfit>.nud .nut .bon     optional complete preset bodies, with matching .xml and .mop;
                                character.ini outfits lists their three-letter codes in preview order
                                (up to fourteen). art/costumes.nut then has one texture per preset.
 The packs share `shared/keys/` (made for all of them together, shared.py): changed copies of the title's own entries
 (2D layouts with every added fighter's pictures, the big portraits' container, the costume palettes and colour grid,
-the select screen's name calls; `<key>.bin`) and texture pages to add to its texture containers (`<key>.add`).
+the select screen's name calls, the subtitle file; `<key>.bin`) and texture pages to add to its texture containers
+(`<key>.add`).
 Files a pack leaves out (<code>.mop, .havok.xml: spring bones and cloth collision; <code>.mvl: the practice
 command list; the sound banks) are the donor's (a fighter fighting with its donor's moveset for now, MOVESET_SOURCE
 'donor', has no .mvl: the donor's command list). A pack holds the other game's assets: it is for the player's own
@@ -46,6 +60,8 @@ revision(d) is loaded but misses what a new import gives (the launcher offers to
 character.ini is read as the port reads it: a line is `key = value` ('#' starts a comment), and numbers (format, slot,
 revision) are ASCII digits only, else none.
 """
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -61,8 +77,12 @@ from .characters import GAMES, game_of
 FILES = ('.xml', '.nud', '.nut', '.bon', '.moveset', '.motion')
 SHARED = 'shared'               # the packs' shared title entries
 SOURCE = 'source'               # a pack's copy of what shared/ takes from its game
+MADE_FOR = 'made_for.json'      # in shared/: the packs it was made for (made_for(); the port reads only keys/ and
+                                # grid.ini there)
+SHOP = 'shop.bxml'              # a pack's shop list (convert/wardrobe.SHOP_FILE, which needs numpy): shared/ greys out
+                                # the faces of fighters without one
 PACK_FORMAT = 1                 # character.ini `format` of the packs made now (the port's kPackFormat, roster.cpp)
-REVISION = 9                    # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
+REVISION = 10                   # what packs made before lack, for every fighter (1: cloth, outfits, move fixes;
                                 # 2: tag combos; Reina's throws, bounds and icon; 3: face animations and eyelids;
                                 # 5: main sync; 6: the definitions' bounds alone, Tekken 7's after the Bound Mod:
                                 # screws, tornados and slams no longer bound; 7: hit reactions that keep what they
@@ -74,7 +94,11 @@ REVISION = 9                    # what packs made before lack, for every fighter
                                 # 8: a group cancel row counts its own group's rows, not the source's;
                                 # 9: the item database keeps worn items of the common packs: itemdb.ITEMS;
                                 # the game's wardrobe fitted to the human-sized fighters, their shop list for
-                                # CUSTOMIZE mode: convert/wardrobe.py; Tekken 7's skin as dark as its materials say)
+                                # CUSTOMIZE mode: convert/wardrobe.py; Tekken 7's skin as dark as its materials say;
+                                # 10: the donor's intro and win poses show the fighter's own subtitles, not the
+                                # donor's text: convert/subtitles.py; its faces on Team Battle's team bars:
+                                # convert/art.py team_bar_files, and player 2's faces on Team Battle's select
+                                # screen mirrored, as the title's are)
 # Added fighter k's place as the port gives it (roster.cpp): select id 64 + k, a motion row (what the moveset's
 # fighter fields hold: the rows no fighter has first, then 69 on) and a select grid cell (roster.cpp kCells): the free
 # ends of the top row, then columns beyond the grid's ends (-1 and 23, then -2 and 24), then (ROW_CELLS) a new top row
@@ -269,13 +293,113 @@ def holds(folder, codes):
     return found
 
 
+def shared_stamp(path):
+    """A stamp of what shared/ takes from pack folder `path` (a hex string): its character.ini, colours.json and the
+    text files of source/ as they are, the other files of source/ (its pictures, its name call) by name and size, and
+    whether it has a shop list. A pack made again (added again, updated) has another one."""
+    h = hashlib.sha256()
+
+    def take(name, data):
+        h.update(name.encode('utf-8', 'replace') + b'\0' + data + b'\0')
+    for name in ('character.ini', 'colours.json'):
+        try:
+            with open(os.path.join(path, name), 'rb') as f:
+                take(name, f.read())
+        except OSError:
+            take(name, b'-')
+    take(SHOP, b'1' if os.path.isfile(os.path.join(path, SHOP)) else b'0')
+    folder = os.path.join(path, SOURCE)
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+        file = os.path.join(folder, name)
+        try:
+            if name.endswith(('.json', '.ini', '.txt')):
+                with open(file, 'rb') as f:
+                    take(SOURCE + '/' + name, f.read())
+            else:
+                take(SOURCE + '/' + name, b'%d' % os.path.getsize(file))
+        except OSError:
+            take(SOURCE + '/' + name, b'-')
+    return h.hexdigest()
+
+
+def made_for(fighters):
+    """shared/'s MADE_FOR for the fighters [(place, definition or code, pack folder)] it is made for -> bytes."""
+    listed = [{'code': getattr(d, 'CODE', d), 'place': k, 'stamp': shared_stamp(path) if path else None}
+              for k, d, path in fighters]
+    return (json.dumps({'format': 1, 'fighters': listed}, indent=1) + '\n').encode('utf-8')
+
+
+def read_made_for(folder):
+    """{code: (place, stamp)} of characters folder `folder`'s shared/ MADE_FOR, or None when it has none (a shared/
+    made before it had one) or it cannot be read."""
+    try:
+        with open(os.path.join(folder, SHARED, MADE_FOR), encoding='utf-8') as f:
+            listed = json.load(f)['fighters']
+        return {f['code']: (f['place'], f['stamp']) for f in listed}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def unshared(folder, packs=None):
+    """The codes of the packs the port loads (loaded(); packs: installed(folder)) whose fighter shared/ in characters
+    folder `folder` was not made for as its pack is now: an add or update stopped before shared/ was made again (the
+    launcher's Cancel in its last step), so that the game shows that fighter without its pictures, or with an earlier
+    pack's. shared/ says what it was made for (MADE_FOR: each fighter's place and pack's shared_stamp); one made before
+    it said holds the packs older than its files (a pack whose character.ini is newer was made after it); none there
+    holds no fighter."""
+    if packs is None:
+        packs = installed(folder)
+    current = loaded(packs)
+    listed = read_made_for(folder)
+    if listed is not None:
+        return {p['code'] for k, p in current if listed.get(p['code']) != (k, shared_stamp(p['path']))}
+    oldest = None
+    for top, _, names in os.walk(os.path.join(folder, SHARED)):
+        for name in names:
+            try:
+                when = os.stat(os.path.join(top, name)).st_mtime
+            except OSError:
+                continue
+            oldest = when if oldest is None else min(oldest, when)
+    out = set()
+    for k, p in current:
+        try:
+            when = os.stat(os.path.join(p['path'], 'character.ini')).st_mtime
+        except OSError:
+            when = None
+        if oldest is None or when is None or when > oldest:
+            out.add(p['code'])
+    return out
+
+
+def restamp(folder, codes):
+    """shared/'s MADE_FOR with the packs of `codes` taken as they are now (their stamps made again, where it lists
+    them at their place): after they were made again with shared/ left as it was (import_character.py --no-shared:
+    what shared/ takes from them did not change)."""
+    path = os.path.join(folder, SHARED, MADE_FOR)
+    try:
+        with open(path, encoding='utf-8') as f:
+            made = json.load(f)
+        places = {p['code']: (k, p['path']) for k, p in loaded(installed(folder))}
+        for entry in made['fighters']:
+            if entry['code'] in codes and entry['code'] in places and places[entry['code']][0] == entry['place']:
+                entry['stamp'] = shared_stamp(places[entry['code']][1])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    part = path + '.part'
+    with open(part, 'w', encoding='utf-8') as f:
+        f.write(json.dumps(made, indent=1) + '\n')
+    os.replace(part, path)
+
+
 def revision(d):
     """The character.ini `revision` of fighter d's pack made now: REVISION and the definition's own (each only goes
     up, so a pack made before has a lower one)."""
     return REVISION + vars(d).get('REVISION', 0)
 
 
-def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(), gauge_sound=None):
+def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(), gauge_sound=None,
+                  without_subtitles=False, subtitle_languages=(), look=None, command_languages=()):
     """voice_extra: the se_Chr tones of the shouts past the donor's (the port appends them to the voice list);
     sound_extra: the se_Chr tones of its sound effects (the port appends them to its item sounds: convert/sounds.py);
     gauge_sound: the item sound its gauge plays as it fills up (convert/gauge.py);
@@ -289,7 +413,8 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
     lowest point, to his top, horns included, that the port's fight camera keeps in the picture: title/fight_camera.cpp)
     as camera; the definition's BODY (a giant's size, times a man's, his skeleton's scale: his hurt and push spheres grow
     by it and a man-sized fighter counts him that much bigger in the distance between them, as in the title's Mushroom
-    Battle: title/giant_body.cpp) as body."""
+    Battle: title/giant_body.cpp) as body; command_languages: the languages of the command list's commands, when not
+    TTT2's own (tekken8/movelist.COMMAND_LANGUAGES)."""
     def item(k, parent, points, summon, ramp=0, channels=None, anchored=0):
         return '%d:%d:%s' % (k, parent, ','.join('%d' % n if n == slot else '%d>%d' % (n, slot) for n, slot in points)) \
             + (':%d' % summon if summon is not None else (':' if ramp or channels is not None or anchored else '')) \
@@ -301,6 +426,10 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
             % (d.NAME.split(' (')[0], GAMES[game_of(d)], PACK_FORMAT, d.CODE, d.DONOR, d.SEX, slot, chr_tones,
                revision(d))
             + ('stand_in = %s\n' % d.DONOR if getattr(d, 'WITHOUT_OWN_MOVESET', False) else '')
+            + ('subtitle_languages = %s\n' % ' '.join(subtitle_languages) if subtitle_languages else '')
+            + ('command_languages = %s\n' % ' '.join(command_languages) if command_languages else '')
+            + ('without_subtitles = 1\n' if without_subtitles else '')
+            + ('look = %s\n' % look if look else '')
             + ('voice_extra = %s\n' % ' '.join(map(str, voice_extra)) if voice_extra else '')
             + ('sound_extra = %s\n' % ' '.join(map(str, sound_extra)) if sound_extra else '')
             + ('weapons = %s\n' % ' '.join(item(*w) for w in weapons) if weapons else '')
@@ -335,7 +464,10 @@ def number(value):
 def installed(folder):
     """The packs in the characters folder: [{'path', 'code', 'donor', 'slot' (None if it names none), 'format' (0:
     an older importer's; see above), 'revision' (0 without one), 'stand_in' (the code of the fighter whose moveset
-    it fights with because its own could not be had, '' for none), 'outfits' (how many preset outfits it has),
+    it fights with because its own could not be had, '' for none), 'without_subtitles' (made without its Tekken 7
+    subtitles: not saved then), 'subtitle_languages' (the languages its subtitles were read in, a tuple; None: a pack
+    made before packs said), 'look' (the look it was made with: '3ds', 'tekken3', or None: a fighter with one look,
+    or a pack made before packs said), 'outfits' (how many preset outfits it has),
     'valid' (the port takes it: a three-letter code and a donor), 'current' (valid and of PACK_FORMAT: the port loads
     it), 'newer' (valid and of a later format)}], by folder name. A folder whose name starts with a dot is none
     (write()'s pack being made, or the one it replaces; the port skips them too)."""
@@ -355,7 +487,9 @@ def installed(folder):
         valid = bool(CODE.fullmatch(v.get('code', ''))) and v.get('donor', '') != ''
         out.append(dict(path=path, code=v.get('code', ''), donor=v.get('donor', ''), slot=number(v.get('slot', '')),
                         format=form, revision=number(v.get('revision', '')) or 0, stand_in=v.get('stand_in', ''),
-                        outfits=len(v.get('outfits', '').split()), valid=valid,
+                        without_subtitles=v.get('without_subtitles', '') == '1',
+                        subtitle_languages=tuple(v['subtitle_languages'].split()) if 'subtitle_languages' in v
+                        else None, look=v.get('look') or None, outfits=len(v.get('outfits', '').split()), valid=valid,
                         current=valid and form == PACK_FORMAT, newer=valid and form > PACK_FORMAT))
     return out
 
@@ -447,13 +581,13 @@ def target_of(folder, d):
     for p in installed(folder):
         if p['code'] == d.CODE and p['newer']:
             raise InputError('%s\'s pack in %s was made by a newer importer (pack format %d; this one makes %d): it is '
-                             'not replaced by an older one; update Tekken Tag 2 Ultimate Edition'
+                             'not replaced by an older one; update Golden Fist Launcher'
                              % (d.NAME, p['path'], p['format'], PACK_FORMAT))
     return real
 
 
 def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), sound_extra=(),
-          gauge_sound=None):
+          gauge_sound=None, without_subtitles=False, subtitle_languages=(), look=None, command_languages=()):
     """Writes the pack <folder>/<code>/ from files {suffix or file name: bytes} (a suffix starts with '.': the file
     is <code><suffix>); returns its path. The pack is made whole in a hidden folder beside its place first
     (.<code>.part, character.ini last), which then takes the place of the fighter's earlier pack: that one goes
@@ -467,7 +601,8 @@ def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfi
     out = {(d.CODE + name if name.startswith('.') else name): data for name, data in files.items()}
     out.pop('character.ini', None)
     out['character.ini'] = character_ini(d, slot, chr_tones, voice_extra, weapons, outfits,
-                                         sound_extra, gauge_sound).encode('utf-8')
+                                         sound_extra, gauge_sound, without_subtitles,
+                                         subtitle_languages, look, command_languages).encode('utf-8')
     os.makedirs(os.path.dirname(real), exist_ok=True)
     for path in (part, old):                        # (a killed write's, or one that could not be deleted)
         try:

@@ -1,4 +1,4 @@
-"""Where an added fighter comes from: the player's own Tekken 7 or Tekken 8, behind one interface.
+"""Where an added fighter comes from: the player's own Tekken 7 or Tekken 8 (or Tekken 3), behind one interface.
 
 The TTT2 side of the importer (skeleton fitting, strips, NUD/NUT/BON, the sound banks, the 2D pictures, shared/)
 never asks which game a fighter came from: it asks the fighter's source for what it needs, in the vocabulary
@@ -14,6 +14,12 @@ convert/voice.py's Clips):
     NO_COLOURS                            the costume colours of a reference face (none: the material's own)
     picture(path)                         a UI picture as (H, W, 4) uint8 (convert/art.py)
     clips(d)                              the fighter's voice clips by kind (convert/voice.Clips' interface)
+    subtitles(d, names, log)              what its subtitles say for its clips of those names: {name: {language:
+                                          text}} (convert/subtitles.py; languages SUBTITLE_LANGUAGES; a clip with
+                                          no text left out)
+    subtitle_languages(d)                 the languages of those its game was read in (a Tekken 7 fighter's: those
+                                          saved, and Polish, ours, with its English; the pack keeps them:
+                                          character.ini subtitle_languages)
     cloth(k, parts, log)                  (Tekken 8) the cloth it simulates as convert/cloth.add takes it
 Tekken7Source wraps the paks (tekken7/), Tekken8Source the store (tekken8/). A definition with TEKKEN8_CODE is a
 Tekken 8 fighter (characters.game_of); source_of() opens the source a definition needs, and Sources keeps one per
@@ -21,8 +27,9 @@ game for shared/, which reads an installed fighter's pictures and name call agai
 (shared.py: packs made before they kept one).
 
 Tekken 8 is found like Tekken 7, through Steam's files (its app id's manifest in a library), when no folder is
-given. This module imports no numpy itself (the launcher asks where the games are): each source loads its readers
-when it is made.
+given. A Tekken 3 fighter (tekken3/importer3.py) comes from the player's PlayStation copy of Tekken 3 (Europe): the
+disc image (.cue, .bin or .iso) the player gives (--tekken3; nothing looks for one). This module imports no numpy
+itself (the launcher asks where the games are): each source loads its readers when it is made.
 
 Written for this project (no third-party code).
 """
@@ -32,6 +39,8 @@ import re
 from . import InputError
 from .characters import GAMES, game_of
 
+# the languages an import reads the subtitles in: those the port shows (game.ini's language) and Japanese
+SUBTITLE_LANGUAGES = ('en', 'fr', 'de', 'it', 'es', 'ru', 'pl', 'ja')
 TEKKEN8_APP_ID = 1778820        # Tekken 8's Steam app id (its manifest appmanifest_<id>.acf in a Steam library)
 TEKKEN8_FOLDER = 'TEKKEN 8'     # its folder below steamapps/common when the manifest names none
 
@@ -102,6 +111,58 @@ class Tekken7Source:
     def clips(self, d):
         from .convert import voice
         return voice.Clips(self.paks, d.TEKKEN7_CODE, d.VOICE_PREFIX)
+
+    # (Tekken 7's subtitle files are inside its moveset archive, read by the running game: tekken7/subtitles.py
+    # gives what was saved of them; Tekken 7's language codes for the subtitle languages)
+    TEKKEN7_LANGUAGES = (('en', 'us'), ('fr', 'fr'), ('de', 'de'), ('it', 'it'), ('es', 'es'), ('ru', 'ru'),
+                         ('ja', 'jp'))
+    # (the languages Tekken 7 has none of: a line's text in them is ours, tekken7/polish.py, wherever it has its
+    # English; Tekken 7 is never asked for them)
+    OWN_LANGUAGES = ('pl',)
+
+    def subtitles(self, d, names, log=None):
+        """Its clips' subtitles: tekken7/subtitles.lines(code, language) {event name ('mz_s00'): text}, saved in
+        the folder of the files the game read (the paks' `saved`, the importer's --files; else autodump.FILES), {}
+        when not saved (then the donor's poses show no subtitle)."""
+        from .tekken7 import subtitles as text7
+        folder = getattr(self.paks, 'saved', None)
+        out = {}
+        for lang, theirs in self.TEKKEN7_LANGUAGES:
+            try:
+                got = text7.lines(d.TEKKEN7_CODE, theirs, folder) or {}
+            except (InputError, OSError, ValueError, KeyError, IndexError, UnicodeDecodeError) as error:
+                if log:
+                    log('Tekken 7 subtitles of %s (%s) not read: %s' % (d.TEKKEN7_CODE, theirs, error))
+                continue
+            low = {k.lower(): v for k, v in got.items()}
+            for name in names:
+                if low.get(name.lower()):
+                    out.setdefault(name, {})[lang] = low[name.lower()]
+        return with_own_lines(out, d.TEKKEN7_CODE)
+
+    def subtitle_languages(self, d):
+        """The languages its subtitles are saved in (those subtitles() read; an empty file counts: the game has
+        none in that language)."""
+        from .tekken7 import subtitles as text7
+        have = text7.saved_languages(d.TEKKEN7_CODE, getattr(self.paks, 'saved', None))
+        read = {lang for lang, theirs in self.TEKKEN7_LANGUAGES if theirs in have}
+        if 'en' in read:
+            read |= set(self.OWN_LANGUAGES)
+        return tuple(lang for lang in SUBTITLE_LANGUAGES if lang in read)
+
+
+def with_own_lines(lines, code, own=None):
+    """A Tekken 7 fighter's subtitles {name: {language: text}} with ours (tekken7/polish.LINES, or `own`: {'<code>/<name>':
+    text}) in the languages Tekken 7 has none of, for each line it has in English."""
+    if own is None:
+        from .tekken7.polish import LINES as own
+    low = {k.lower(): v for k, v in own.items()}
+    for name, texts in lines.items():
+        ours = low.get(('%s/%s' % (code, name)).lower())
+        if ours and texts.get('en'):
+            for lang in Tekken7Source.OWN_LANGUAGES:
+                texts.setdefault(lang, ours)
+    return lines
 
 
 # ------------------------------------------------------------------------------------------------ Tekken 8
@@ -185,7 +246,16 @@ class Tekken8Source:
 
     def clips(self, d):
         from .tekken8 import voice
-        return voice.Clips(self.store, getattr(d, 'VOICE', d.TEKKEN8_CODE))
+        return voice.Clips(self.store, getattr(d, 'VOICE', d.TEKKEN8_CODE), getattr(d, 'NAME_CALL_LINE', None))
+
+    def subtitles(self, d, names, log=None):
+        """Its intro and win lines' subtitles from Tekken 8's text banks (tekken8/text.py)."""
+        from .tekken8 import text
+        return text.pose_lines(self.store, names, languages=SUBTITLE_LANGUAGES, log=log)
+
+    def subtitle_languages(self, d):
+        """Every language (its text banks are read in each)."""
+        return SUBTITLE_LANGUAGES
 
 
 def material_name(path):
@@ -234,6 +304,33 @@ def tekken8_folder(folder):
     return store.game_folder(folder)
 
 
+# ------------------------------------------------------------------------------------------------ Tekken 3
+TEKKEN3_ASK = 'your own copy of Tekken 3 (Europe) for the PlayStation: its disc image (.cue, .bin or .iso)'
+
+
+def tekken3_reason(path):
+    """None when `path` (the PlayStation disc image: .cue, raw .bin or .iso) is the copy of Tekken 3 the importer
+    reads (tekken3/disc.py's check: that one pressing), else why not, as the player is told."""
+    if not path:
+        return 'no Tekken 3 copy chosen'
+    if not os.path.exists(path):
+        return '%s is not there' % path
+    from .tekken3 import disc
+    return disc.check(path)['error']
+
+
+def tekken3_copy(path):
+    """The Tekken 3 copy to read: `path`, the one the player gave (checked; nothing looks for one). InputError when
+    none was given or it cannot be read."""
+    if not path:
+        raise InputError('give --tekken3 with %s' % TEKKEN3_ASK)
+    path = os.path.expanduser(path)
+    why = tekken3_reason(path)
+    if why is not None:
+        raise InputError('--tekken3 %s: %s' % (path, why))
+    return path
+
+
 def open_tekken8(folder):
     """A Tekken8Source of the installation in `folder` (tekken8_folder)."""
     from .tekken8 import store
@@ -259,8 +356,17 @@ def open_tekken7(folder, files=None):
         raise InputError('cannot read the pak files in %s (%s): let Steam verify Tekken 7\'s files' % (paks, error))
 
 
-def source_of(d, tekken7_dir=None, tekken8_dir=None, files=None):
+def open_tekken3(path):
+    """The pictures and voice of a Tekken 3 fighter as shared/ asks a source for them (tekken3/importer3.py's
+    source), from the Tekken 3 copy `path` the player gave (tekken3_copy)."""
+    from .tekken3 import importer3
+    return importer3.open_source(tekken3_copy(path))
+
+
+def source_of(d, tekken7_dir=None, tekken8_dir=None, files=None, tekken3_path=None):
     """The source fighter d is read from (its game's: characters.game_of), opened from that game's folder."""
+    if game_of(d) == 'tekken3':
+        return open_tekken3(tekken3_path)
     if game_of(d) == 'tekken8':
         return open_tekken8(tekken8_dir)
     if not tekken7_dir:
@@ -273,8 +379,8 @@ class Sources:
     fighter's pictures and name call again when its pack has no copy of them). opened: sources already open (the
     import's own). InputError when that game is not there (shared/ then keeps what it has of the fighter)."""
 
-    def __init__(self, tekken7=None, tekken8=None, files=None, opened=()):
-        self.folders = {'tekken7': tekken7, 'tekken8': tekken8}
+    def __init__(self, tekken7=None, tekken8=None, files=None, opened=(), tekken3=None):
+        self.folders = {'tekken7': tekken7, 'tekken8': tekken8, 'tekken3': tekken3}
         self.files = files
         self.opened = {s.game: s for s in opened}
 
@@ -285,7 +391,10 @@ class Sources:
                 raise InputError('%s\'s pack is installed: what the packs share is made again from every added '
                                  'fighter\'s own game, and %s comes from Tekken 7: give --tekken7 (or remove that '
                                  'pack)' % (d.NAME, d.NAME))
-            self.opened[game] = source_of(d, self.folders['tekken7'], self.folders['tekken8'], self.files)
+            if game == 'tekken3':
+                self.opened[game] = open_tekken3(self.folders['tekken3'])
+            else:
+                self.opened[game] = source_of(d, self.folders['tekken7'], self.folders['tekken8'], self.files)
         return self.opened[game]
 
     def games(self):

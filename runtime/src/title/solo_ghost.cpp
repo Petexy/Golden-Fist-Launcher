@@ -16,6 +16,7 @@
 #include "title/archive.h"
 #include "title/menudata.h"
 #include "title/presentation.h"
+#include "title/text.h"
 
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
@@ -27,6 +28,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <string_view>
 
 PPC_FUNC(sub_04545920); // the menu's entity by name (r3 the menus + 4, r4 the name) -> r3
 
@@ -166,18 +168,24 @@ PPC_FUNC(sub_06EE94D0) {
 // The title's texts (sub_04D49F5C: r3 the texts, r4 the bank's number << 24
 // | the text's; -> r3 the text, UTF-8): the fight's corner (sub_033DB714 and
 // sub_033DAEAC, every frame) names the mode by common 144, GHOST BATTLE.
+// (TTT2_TRACE_TEXTS logs the texts asked for: text::trace_text_read.)
 constexpr uint32_t kModeName = 0x03000090, kCornerName[] = {0x033DBFE4, 0x033DAF74};
 PPC_FUNC(sub_04D49F5C_orig);
 PPC_FUNC(sub_04D49F5C) {
+    cafe::title::text::trace_text_read(ctx.r[4], ctx.lr);
     if (ctx.r[4] == kModeName && (ctx.lr == kCornerName[0] || ctx.lr == kCornerName[1]) &&
         cafe::title::solo_ghost_battle()) {
         // as a text of a bank: its length in characters before it
         static const uint32_t name = [] {
-            constexpr char kName[] = "SOLO GHOST BATTLE";
-            const uint32_t at = system_alloc(4 + sizeof kName);
+            namespace language = cafe::title::language;
+            const std::string_view label = language::in_current(cafe::title::menudata::kSoloGhostLabel);
+            const uint32_t at = system_alloc(4 + static_cast<uint32_t>(label.size()) + 1);
+            const size_t characters = language::characters(label);
             std::memset(guest_pointer(at), 0, 4);
-            guest_pointer(at)[3] = static_cast<uint8_t>(sizeof kName - 1);
-            std::memcpy(guest_pointer(at + 4), kName, sizeof kName);
+            guest_pointer(at)[2] = static_cast<uint8_t>(characters >> 8);
+            guest_pointer(at)[3] = static_cast<uint8_t>(characters);
+            std::memcpy(guest_pointer(at + 4), label.data(), label.size());
+            guest_pointer(at + 4)[label.size()] = 0;
             return at + 4;
         }();
         ctx.r[3] = name;

@@ -25,6 +25,7 @@ sys.path.insert(0, HERE)
 import launcher                                       # noqa: E402
 from ttt2char import importer, pack, shared, signals, source, ttt2   # noqa: E402
 from ttt2char.tekken7 import autodump                 # noqa: E402
+from ttt2char.tekken7 import subtitles as subtitles7  # noqa: E402
 from ttt2char.tekken8 import autodump as dump8        # noqa: E402
 
 spec = importlib.util.spec_from_file_location('import_character', os.path.join(HERE, 'import_character.py'))
@@ -36,6 +37,14 @@ def write(path, text=''):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f:
         f.write(text)
+
+
+def shared_made(folder):
+    """shared/ said made for the packs the game loads in characters folder `folder` as they are now (its MADE_FOR, as
+    an add writes it): none of them is unshared (pack.unshared), as after an add or update that ended."""
+    os.makedirs(os.path.join(folder, pack.SHARED), exist_ok=True)
+    with open(os.path.join(folder, pack.SHARED, pack.MADE_FOR), 'wb') as f:
+        f.write(pack.made_for([(k, p['code'], p['path']) for k, p in pack.loaded(pack.installed(folder))]))
 
 
 def made_pack(folder, code, slot, form=pack.PACK_FORMAT):
@@ -87,10 +96,12 @@ class Status(unittest.TestCase):
             self.assertIsNone(s['game']['path'])
             fighters = {f['name']: f for f in s['fighters']}
             self.assertEqual(list(fighters), list(importer.CHARACTERS))
-            self.assertEqual(fighters['kazumi'], {'name': 'kazumi', 'display': 'Kazumi Mishima', 'dlc': None,
+            self.assertEqual(fighters['kazumi'], {'name': 'kazumi', 'display': 'Kazumi Mishima', 'code': 'kzm', 'dlc': None,
                                                   'installed': False, 'outdated': False, 'newer': False,
-                                                  'update': False, 'moveset_saved': False, 'outfits': 9,
-                                                  'outfits_added': False, 'needs_game': False})
+                                                  'update': False, 'without_subtitles': False,
+                                                  'partial_subtitles': False, 'moveset_saved': False, 'outfits': 9, 'outfits_added': False,
+                                                  'needs_game': False, 'subtitles_saved': False, 'update_pack': False,
+                                          'unshared': False})
             self.assertEqual(fighters['reina']['outfits'], 0)
             self.assertEqual(fighters['eliza']['dlc'], 592370)
 
@@ -140,6 +151,81 @@ class Status(unittest.TestCase):
                 f.write('outfits = kza kzb\n')
             fighters = {f['name']: f for f in launcher.status(install, os.path.join(d, 'movesets'))['fighters']}
             self.assertTrue(fighters['kazumi']['outfits_added'])
+
+    def test_a_pack_made_without_its_subtitles(self):
+        """A Tekken 7 fighter's subtitles not saved: status says so; a pack made without them is one to update."""
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=os.path.join(d, 'packs')), \
+                mock.patch.object(autodump, 'FILES', os.path.join(d, 'files')), \
+                mock.patch.object(source, 'find_tekken8', return_value=None):
+            packs = os.path.join(d, 'packs')
+            made_pack(packs, 'kzm', 0)
+            ini = os.path.join(packs, 'kzm', 'character.ini')
+            with open(ini, 'a') as f:
+                f.write('revision = %d\nsubtitle_languages = %s\n' % (pack.revision(importer.definition('kazumi')),
+                                                                       ' '.join(source.SUBTITLE_LANGUAGES)))
+
+            def fighters():
+                shared_made(packs)                      # (an add's end: shared/ made for the pack as it is)
+                return {f['name']: f for f in launcher.status(None, os.path.join(d, 'movesets'))['fighters']}
+
+            def kazumi():
+                k = fighters()['kazumi']
+                return k['update'], k['without_subtitles'], k['subtitles_saved']
+            self.assertEqual(kazumi(), (False, False, False))           # (made with them, before they went)
+            with open(ini, 'a') as f:
+                f.write('without_subtitles = 1\n')
+            self.assertEqual(kazumi(), (True, True, False))
+            for language in autodump.SUBTITLE_LANGUAGES:
+                write(subtitles7.saved_path(importer.definition('kazumi').TEKKEN7_CODE, language,
+                                            os.path.join(d, 'files')))
+                if language == 'us':
+                    self.assertEqual(kazumi(), (True, True, False))     # (English only: the other languages too)
+            self.assertEqual(kazumi(), (True, True, True))              # (saved since: the update has them)
+            self.assertNotIn('subtitles_saved', fighters()['reina'])    # (Tekken 7's only)
+            self.assertFalse(fighters()['chloe']['without_subtitles'])  # (no pack)
+
+    def test_packs_made_without_some_languages(self):
+        """A pack whose subtitles are missing a language an import reads (source.SUBTITLE_LANGUAGES) is one to update:
+        one made before packs said which (English only then) or before a language was added (Polish), a Tekken 7
+        fighter's made while some were not saved.
+        Status tells which (update, without_subtitles: no English, partial_subtitles: English, not all the others),
+        the C++ launcher's words for each."""
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=os.path.join(d, 'packs')), \
+                mock.patch.object(autodump, 'FILES', os.path.join(d, 'files')), \
+                mock.patch.object(source, 'find_tekken8', return_value=None):
+            packs = os.path.join(d, 'packs')
+            inis = {}
+            for name, code, slot in (('kazumi', 'kzm', 0), ('reina', 'rei', 1)):
+                made_pack(packs, code, slot)
+                inis[name] = os.path.join(packs, code, 'character.ini')
+                with open(inis[name], 'a') as f:
+                    f.write('revision = %d\n' % pack.revision(importer.definition(name)))
+
+            def state(name, languages):
+                text = pack.read_ini(inis[name])
+                with open(inis[name], 'w') as f:
+                    f.write(''.join('%s = %s\n' % kv for kv in text.items() if kv[0] != 'subtitle_languages')
+                            + ('subtitle_languages = %s\n' % languages if languages is not None else ''))
+                shared_made(packs)                      # (an add's end: shared/ made for the pack as it is)
+                f = {f['name']: f for f in launcher.status(None, os.path.join(d, 'movesets'))['fighters']}[name]
+                return f['update'], f['without_subtitles'], f['partial_subtitles']
+            everything = ' '.join(source.SUBTITLE_LANGUAGES)
+            for name in ('kazumi', 'reina'):
+                self.assertEqual(state(name, everything), (False, False, False))
+                self.assertEqual(state(name, 'ru ja it pl es de fr en'), (False, False, False))  # (any order)
+                # (an earlier version's, before Polish: to update; a Tekken 7 fighter's Polish is ours, no Steam)
+                self.assertEqual(state(name, 'en fr de it es ru ja'), (True, False, False))
+                self.assertEqual(state(name, None), (True, False, False))   # (an earlier version's pack: to update)
+                self.assertEqual(state(name, 'en fr de it es ja'),
+                                 (True, False, False) if name == 'reina' else (True, False, True))
+            self.assertEqual(state('kazumi', 'en'), (True, False, True))    # (Steam closed: an earlier English only)
+            self.assertEqual(state('kazumi', ''), (True, True, False))      # (no English: none saved)
+            self.assertEqual(state('kazumi', 'fr de it es ru ja'), (True, True, False))
+            with open(inis['kazumi'], 'a') as f:
+                f.write('without_subtitles = 1\n')
+            self.assertEqual(state('kazumi', ''), (True, True, False))
 
     def test_needs_its_game_only_without_a_copy_of_its_pictures(self):
         # (Reina's and Azucena's packs, made by an older version, have no source/; Tekken 8 is gone)
@@ -319,7 +405,7 @@ class Progress(unittest.TestCase):
         return code, [line for line in out.getvalue().splitlines() if line.startswith('@')]
 
     def test_import_lines(self):
-        def imported(name, tekken7, movesets, game, out, make_shared, files, outfits=True):
+        def imported(name, tekken7, movesets, game, out, make_shared, files, outfits=True, progress=None):
             self.assertFalse(make_shared)                    # (made once, after the last)
             made_pack(out, importer.definition(name).CODE, 3)
             outfits_made[name] = outfits
@@ -333,6 +419,7 @@ class Progress(unittest.TestCase):
                     mock.patch('ttt2char.tekken7.pak.Paks'), mock.patch.object(importer, 'tekken7_paks'), \
                     mock.patch.object(importer, 'saved_movesets', return_value={26: 'k', 22: 'c', 8: 'h'}), \
                     mock.patch.object(autodump, 'unsaved_files', return_value=[]), \
+                    mock.patch('ttt2char.tekken7.subtitles.saved', return_value=True), \
                     mock.patch.object(importer, 'run', side_effect=imported), \
                     mock.patch.object(importer, 'make_shared') as shared:
                 code, lines = self.main(['kazumi', 'chloe', '--game', 'g', '--out', d, '--progress']

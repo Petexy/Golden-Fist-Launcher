@@ -6,6 +6,7 @@ admin installation, system PATH change, game download, or Linux launcher change.
 from pathlib import Path
 import hashlib
 import importlib
+import importlib.metadata
 import json
 import os
 import re
@@ -13,8 +14,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
+
+from texts import tr
 
 
 def digest(path):
@@ -22,28 +26,84 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def download(asset, cache):
+def say_progress(done, total):
+    """The task's '@progress <done> <total>' line (the launcher's bar)."""
+    print('@progress %d %d' % (done, total), flush=True)
+
+
+class Paced:
+    """`progress` (done, total) called at most four times a second, and at the end."""
+
+    def __init__(self, progress):
+        self.progress, self.shown = progress, None
+
+    def __call__(self, done, total):
+        if not self.progress or not total: return
+        if self.shown is None or done >= total or time.monotonic() - self.shown >= .25:
+            self.progress(min(done, total), total)
+            self.shown = time.monotonic()
+
+
+def download(asset, cache, progress=say_progress):
+    """`asset` ({url, sha256}) downloaded into `cache` (kept when it is there and checked), checked; `progress`
+    (done, total) is told the bytes as they come (a task's @progress lines: the launcher's bar moves)."""
     cache.parent.mkdir(parents=True, exist_ok=True)
     if cache.is_file() and digest(cache) == asset['sha256']:
         return cache
     part = cache.with_suffix(cache.suffix + '.part')
-    print('Downloading ' + asset['url'].rsplit('/', 1)[-1], flush=True)
-    with urllib.request.urlopen(asset['url'], timeout=120) as response, part.open('wb') as output:
-        shutil.copyfileobj(response, output, 1024 * 1024)
+    name = asset['url'].rsplit('/', 1)[-1]
+    print('Downloading ' + name, flush=True)
+    paced = Paced(progress)
+    try:
+        with urllib.request.urlopen(asset['url'], timeout=120) as response, part.open('wb') as output:
+            total, done = int(response.headers.get('Content-Length') or 0), 0
+            paced(0, total)
+            while chunk := response.read(1 << 20):
+                output.write(chunk)
+                done += len(chunk)
+                paced(done, total)
+    except OSError as error:                    # (the task panel says it: no internet, GitHub not answering)
+        from self_update import reason
+        raise ValueError(tr('setup.cannot_download', '{file} cannot be downloaded: {why}.', file=name,
+                            why=reason(error))) from error
     if digest(part) != asset['sha256']:
-        raise ValueError('Download checksum mismatch: ' + cache.name)
+        raise ValueError(tr('setup.download_damaged', 'The download of {file} is damaged: its checksum is not the '
+                                                      'expected one. Try again.', file=name))
     part.replace(cache)
     return cache
 
 
-def unzip(archive, target):
+def unpacking_mark(target, name):
+    """The file that says an unzip of archive `name` (its file name without .zip) into `target` has not ended."""
+    return Path(target) / ('.unpacking-' + name)
+
+
+def unpacked(target, name):
+    """No unzip of archive `name` into `target` was stopped half-way (a Cancel, a crash, a power cut): the tool a
+    file of it stands for (bin/clang.exe) is whole, else it is unpacked again."""
+    return not unpacking_mark(target, name).exists()
+
+
+def unzip(archive, target, progress=say_progress):
+    """The archive's files into `target`, told to `progress` (done, total: their bytes) as they come; until the last
+    one is there, unpacking_mark says so (unpacked())."""
     target.mkdir(parents=True, exist_ok=True)
+    root = os.path.normpath(os.path.abspath(target))
     with zipfile.ZipFile(archive) as reader:
-        for item in reader.infolist():
-            path = (target / item.filename).resolve()
-            if not path.is_relative_to(target.resolve()) or ':' in item.filename or '\\' in item.filename:
+        items = reader.infolist()
+        for item in items:      # (by their names alone: tens of thousands of files are checked at once)
+            path = os.path.normpath(os.path.join(root, item.filename))
+            if not (path == root or path.startswith(root + os.sep)) or ':' in item.filename or '\\' in item.filename:
                 raise ValueError('Unsafe downloaded archive path: ' + item.filename)
-        reader.extractall(target)
+        mark = unpacking_mark(target, Path(archive).stem)
+        mark.write_text(str(archive) + '\n', encoding='utf-8')
+        paced, total, done = Paced(progress), sum(item.file_size for item in items), 0
+        paced(0, total)
+        for item in items:
+            reader.extract(item, target)
+            done += item.file_size
+            paced(done, total)
+    mark.unlink()
 
 
 def manifest(settings):
@@ -58,36 +118,60 @@ def tools_folder(settings):
     return Path(settings.values['tools'] or settings.root / 'local/windows-tools').resolve()
 
 
+COMPILER_ARCHIVE = 'llvm-mingw'     # (its download's name: local/windows-downloads/llvm-mingw.zip)
+
+
 def ensure_compiler(settings, lock, tools):
     compiler = tools / lock['compiler']['folder'] / 'bin/clang.exe'
-    if not compiler.is_file():
-        print('@step tools Getting the C compiler', flush=True)
-        unzip(download(lock['compiler'], settings.root / 'local/windows-downloads/llvm-mingw.zip'), tools)
+    if not compiler.is_file() or not unpacked(tools, COMPILER_ARCHIVE):
+        print('@step tools ' + tr('setup.getting_compiler', 'Getting the C compiler'), flush=True)
+        archive = download(lock['compiler'], settings.root / 'local/windows-downloads' / (COMPILER_ARCHIVE + '.zip'))
+        print('@step tools ' + tr('setup.unpacking_compiler', 'Unpacking the C compiler'), flush=True)
+        unzip(archive, tools)
     return compiler
+
+
+# pip's own progress lines (--progress-bar raw, pip 24.1 on), each download's bytes: "Progress <done> of <total>"
+PIP_PROGRESS = re.compile(r'^Progress (\d+) of (\d+)$')
+
+
+def pip_install(target, pins):
+    """pip's command installing `pins` into `target`, its downloads' progress in lines run() turns into @progress
+    (PIP_PROGRESS) where this Python's pip prints them."""
+    try:
+        version = tuple(int(part) for part in importlib.metadata.version('pip').split('.')[:2])
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        version = ()
+    return [sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
+            *(['--progress-bar', 'raw'] if version >= (24, 1) else []), '--upgrade', '--target', str(target), *pins]
 
 
 IMPORTER_PACKAGES = ('numpy', 'Pillow')
 
 def importer_ready(settings):
-    """numpy and Pillow import, as the importer finds them (the build tools' python folder)."""
-    probe = subprocess.run([sys.executable, '-c', 'import numpy, PIL.Image'], cwd=settings.root,
-                           env=settings.environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    """numpy and Pillow import, as the importer finds them (the build tools' python folder). (Not within two
+    minutes: as not there, they are installed again.)"""
+    try:
+        probe = subprocess.run([sys.executable, '-c', 'import numpy, PIL.Image'], cwd=settings.root,
+                               env=settings.environment(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        return False
     return probe.returncode == 0
 
 
-def ensure_importer(settings, run):
+def ensure_importer(settings, run, compiler=True, packages=True):
     """What adding or removing characters needs of Set Up Game's tools, got when missing: the C compiler (the
-    games' helpers), numpy and Pillow. A launcher whose own folder did not set up the game has none of them, though
-    the game and its characters are there (the release .exe after Set Up Game in the project ZIP)."""
+    games' helpers, the C code the importer builds), numpy and Pillow; each only when asked for (backend.
+    importer_needs: a remove compiles nothing). A launcher whose own folder did not set up the game has none of
+    them, though the game and its characters are there (the release .exe after Set Up Game in the project ZIP)."""
     lock = manifest(settings)
     tools = tools_folder(settings)
-    ensure_compiler(settings, lock, tools)
-    if not importer_ready(settings):
-        print('@step tools Getting numpy and Pillow', flush=True)
+    if compiler: ensure_compiler(settings, lock, tools)
+    if packages and not importer_ready(settings):
+        print('@step tools ' + tr('setup.getting_packages', 'Getting numpy and Pillow'), flush=True)
         pins = [p for p in lock['packages'] if p.split('==')[0] in IMPORTER_PACKAGES]
-        run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
-             '--upgrade', '--target', str(tools / 'python'), *pins], settings)
+        run(pip_install(tools / 'python', pins), settings)
         importlib.invalidate_caches()           # (this process imports them next: its path had no such folder)
     os.environ.update(settings.environment())   # (TTT2_HELPER_CC: the compiler now there)
 
@@ -96,9 +180,12 @@ def recent_git():
     """A Git on PATH that takes safe.directory from its command line (2.38 on), which tools/setup_deps.py gives it."""
     found = shutil.which('git')
     if not found: return False
-    said = subprocess.run([found, '--version'], capture_output=True, text=True,
-                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
-    version = re.match(r'git version (\d+)\.(\d+)', said)
+    try:
+        said = subprocess.run([found, '--version'], capture_output=True, text=True, timeout=60,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    version = re.match(r'git version (\d+)\.(\d+)', said or '')
     return bool(version) and (int(version[1]), int(version[2])) >= (2, 38)
 
 
@@ -109,8 +196,11 @@ def ensure_tools(settings, run):
     downloads = settings.root / 'local/windows-downloads'
     compiler = ensure_compiler(settings, lock, tools)
     git = tools / 'git/cmd/git.exe'
-    if not git.is_file() and not recent_git():
-        unzip(download(lock['git'], downloads / 'mingit.zip'), tools / 'git')
+    if not unpacked(tools / 'git', 'mingit') or (not git.is_file() and not recent_git()):
+        print('@step tools ' + tr('setup.getting_git', 'Getting Git'), flush=True)
+        archive = download(lock['git'], downloads / 'mingit.zip')
+        print('@step tools ' + tr('setup.unpacking_git', 'Unpacking Git'), flush=True)
+        unzip(archive, tools / 'git')
     if git.is_file():
         os.environ['PATH'] = str(git.parent) + os.pathsep + os.environ.get('PATH','')
     # Existing scripts use python on PATH; prefer this launcher's portable
@@ -119,8 +209,8 @@ def ensure_tools(settings, run):
     package_dir = tools / 'python'
     stamp = package_dir / '.ttt2-packages.json'
     if not stamp.exists() or json.loads(stamp.read_text()) != lock['packages']:
-        run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--only-binary=:all:',
-             '--upgrade', '--target', str(package_dir), *lock['packages']], settings)
+        print('@step tools ' + tr('setup.getting_python_packages', 'Getting CMake, Ninja, numpy and Pillow'), flush=True)
+        run(pip_install(package_dir, lock['packages']), settings)
         stamp.write_text(json.dumps(lock['packages']), encoding='utf-8')
     ninja = package_dir / 'ninja/data/bin/ninja.exe'
     (package_dir / 'bin').mkdir(exist_ok=True)
@@ -134,7 +224,8 @@ def ensure_tools(settings, run):
 def verified_rpx(root, expected):
     for candidate in root.rglob('Tekken.rpx'):
         if digest(candidate) == expected: return candidate
-    raise ValueError('This game source does not contain the supported European Wii U update v16 executable.')
+    raise ValueError(tr('setup.no_rpx', 'This game source does not contain the supported European Wii U update v16 '
+                                        'executable.'))
 
 
 def prepare_rpx(settings, run):
@@ -142,7 +233,7 @@ def prepare_rpx(settings, run):
     if (not source_text or not Path(source_text).exists()) and settings.installed():
         source_text = str(settings.installed() / 'game')   # (an update: the installed game has it too)
     if not source_text or not Path(source_text).exists():
-        raise ValueError('Choose your European Wii U game archive with update v16 first.')
+        raise ValueError(tr('setup.choose_archive', 'Choose your European Wii U game archive with update v16 first.'))
     source = Path(source_text)
     expected = manifest(settings)['rpx_sha256']
     destination = settings.root / 'local/windows-setup/Tekken.rpx'
@@ -166,46 +257,75 @@ def prepare_rpx(settings, run):
 MAX_PROJECT_PATH = 110
 MAX_TOOLS_PATH = 150
 
-def validate_setup_paths(settings):
-    def windows_length(path):
-        return len(str(path).encode('utf-16-le')) // 2
+def windows_length(path):
+    return len(str(path).encode('utf-16-le')) // 2
+
+
+def _tools_path(settings):
+    return settings.values.get('tools') or settings.root / 'local/windows-tools'
+
+
+def _validate_lengths(settings):
     if windows_length(settings.root) > MAX_PROJECT_PATH:
-        raise ValueError(
-            'The extracted project folder path is too long for Windows build tools. '
-            'Extract a fresh copy into a short folder such as D:/TTT2 or C:/Games/TTT2 '
-            '(Start Ultimate Launcher.cmd must be directly inside that folder), then start setup again. '
-            'Your game archive does not need to move. Current project: ' + str(settings.root))
-    tools = settings.values.get('tools') or settings.root / 'local/windows-tools'
+        raise ValueError(tr(
+            'setup.project_too_long',
+            'The extracted project folder path is too long for Windows build tools. Extract a fresh copy into a short '
+            'folder such as D:/TTT2 or C:/Games/TTT2 (Start Golden Fist Launcher.cmd must be directly inside that '
+            'folder), then start setup again. Your game archive does not need to move. Current project: {folder}',
+            folder=settings.root))
+    tools = _tools_path(settings)
     if windows_length(tools) > MAX_TOOLS_PATH:
-        raise ValueError('The Windows tools folder path is too long. Choose a shorter tools folder '
-                         'in Paths, or use a fresh project copy in D:/TTT2. Current tools: ' + str(tools))
-    # The game's installer gets its source and folder in the ANSI code page: a letter it has not is lost.
-    from backend import unreadable_letters
-    for what, key in (('installation folder', 'install'), ('Wii U archive', 'source')):
-        if letters := unreadable_letters(settings.values.get(key) or ''):
-            raise ValueError('The %s path has letters the game\'s installer cannot be given on this PC (%s). Choose one '
-                             'whose path has only plain letters, such as C:/Games/TTT2. Current %s: %s'
-                             % (what, letters, what, settings.values[key]))
+        raise ValueError(tr('setup.tools_too_long', 'The Windows tools folder path is too long. Choose a shorter tools '
+                                                    'folder in Paths, or use a fresh project copy in D:/TTT2. Current '
+                                                    'tools: {folder}', folder=tools))
+
+
+def _validate_plain_letters(settings):
     # CMake runs some build steps through batch files it writes in UTF-8, which cmd.exe reads in the console's
     # code page (850 on an Italian Windows): a letter such as à in the path breaks them ("path not found").
-    for what, path in (('project folder', settings.root), ('Windows tools folder', tools)):
+    for what, path in ((tr('setup.project_folder', 'project folder'), settings.root),
+                       (tr('setup.tools_folder', 'Windows tools folder'), _tools_path(settings))):
         if not str(path).isascii():
             letters = ''.join(sorted({c for c in str(path) if not c.isascii()}))
-            raise ValueError('The %s path has letters the Windows build tools cannot read (%s). Extract a fresh copy '
-                             'into a folder whose path has only plain letters, such as C:/TTT2 (outside OneDrive), '
-                             'then start setup again; or use Ultimate_Launcher-x86_64.exe, which keeps its files in '
-                             'such a folder by itself. Current %s: %s' % (what, letters, what, path))
+            raise ValueError(tr('setup.letters_tools', 'The {what} path has letters the Windows build tools cannot read '
+                                                       '({letters}). Extract a fresh copy into a folder whose path has '
+                                                       'only plain letters, such as C:/TTT2 (outside OneDrive), then '
+                                                       'start setup again; or use Golden_Fist_Launcher-x86_64.exe, which '
+                                                       'keeps its files in such a folder by itself. Current {what}: '
+                                                       '{path}', what=what, letters=letters, path=path))
+
+
+def validate_build_paths(settings):
+    """What the Windows build tools need of the project and tools folders (also the new launcher's build from a
+    project ZIP: build_launcher.py, before it downloads anything)."""
+    _validate_lengths(settings)
+    _validate_plain_letters(settings)
+
+
+def validate_setup_paths(settings):
+    _validate_lengths(settings)
+    # The game's installer gets its source and folder in the ANSI code page: a letter it has not is lost.
+    from backend import unreadable_letters
+    for what, key in ((tr('setup.install_folder', 'installation folder'), 'install'),
+                      (tr('setup.archive', 'Wii U archive'), 'source')):
+        if letters := unreadable_letters(settings.values.get(key) or ''):
+            raise ValueError(tr('setup.letters_installer', 'The {what} path has letters the game\'s installer cannot be '
+                                                           'given on this PC ({letters}). Choose one whose path has only '
+                                                           'plain letters, such as C:/Games/TTT2. Current {what}: {path}',
+                                what=what, letters=letters, path=settings.values[key]))
+    _validate_plain_letters(settings)
 
 
 def setup(settings, run):
     # Refuse missing inputs before downloading large developer tools.
     source = settings.values['source'] or settings.values['title']
     if not source or not Path(source).exists() or not settings.values['install']:
-        raise ValueError('Choose your Wii U game source and installation folder first.')
+        raise ValueError(tr('setup.choose_both', 'Choose your Wii U game source and installation folder first.'))
     if settings.build != settings.root / 'build-windows-tools':
-        raise ValueError('First-time setup requires the project build-windows-tools folder.')
+        raise ValueError(tr('setup.needs_build_folder', 'First-time setup requires the project build-windows-tools '
+                                                        'folder.'))
     build_game(settings, run)
-    print('@step install Installing the game', flush=True)
+    print('@step install ' + tr('setup.installing', 'Installing the game'), flush=True)
     # The project already has its launcher entry point. Do not require writing
     # a system/desktop shortcut to finish a portable first-time setup.
     run(settings.installer_command() + ['--no-launcher'], settings)
@@ -215,11 +335,12 @@ def setup(settings, run):
 def upgrade(settings, run):
     """The installed game built again from this launcher's files and put in its place: after the
     launcher updated itself, as the Linux launcher's Update."""
-    if not settings.installed(): raise ValueError('Set up the game first.')
+    if not settings.installed(): raise ValueError(tr('setup.set_up_first', 'Set up the game first.'))
     if settings.build != settings.root / 'build-windows-tools':
-        raise ValueError('Updating the game requires the project build-windows-tools folder.')
+        raise ValueError(tr('setup.update_needs_build_folder', 'Updating the game requires the project '
+                                                               'build-windows-tools folder.'))
     build_game(settings, run)
-    print('@step install Updating the installed game', flush=True)
+    print('@step install ' + tr('model.updating_installed', 'Updating the installed game'), flush=True)
     run(settings.installer_command(True), settings)
     print('The game is updated. You can now click Play.', flush=True)
 
@@ -227,17 +348,17 @@ def upgrade(settings, run):
 def build_game(settings, run):
     """Everything up to the built game: the tools, the libraries, the code from the player's RPX."""
     validate_setup_paths(settings)
-    print('@step tools Getting the missing Windows tools ready', flush=True)
+    print('@step tools ' + tr('setup.tools_ready', 'Getting the missing Windows tools ready'), flush=True)
     tools = ensure_tools(settings, run)
-    print('@step dependencies Preparing graphics libraries', flush=True)
+    print('@step dependencies ' + tr('setup.libraries', 'Preparing graphics libraries'), flush=True)
     run(powershell(settings.root / 'tools/setup_windows_runtime.ps1', '-ToolsRoot', tools), settings)
-    print('@step tools Building game preparation tools', flush=True)
+    print('@step tools ' + tr('setup.building_tools', 'Building game preparation tools'), flush=True)
     run(powershell(settings.root / 'tools/build_windows_tools.ps1', '-ToolsRoot', tools), settings)
-    print('@step source Checking your own Wii U game', flush=True)
+    print('@step source ' + tr('setup.checking_game', 'Checking your own Wii U game'), flush=True)
     rpx = prepare_rpx(settings, run)
     generated = settings.root / 'generated/ttt2-windows'
-    print('@step generate Preparing game code from your own copy', flush=True)
+    print('@step generate ' + tr('setup.generating', 'Preparing game code from your own copy'), flush=True)
     run([str(settings.build / 'recomp/cafe-recomp.exe'), str(rpx), str(generated)], settings)
-    print('@step build Building the Windows game', flush=True)
+    print('@step build ' + tr('setup.building_game', 'Building the Windows game'), flush=True)
     run(powershell(settings.root / 'tools/build_windows_runtime.ps1', '-ToolsRoot', tools,
                    '-Rpx', rpx), settings)

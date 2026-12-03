@@ -6,8 +6,13 @@
 #include "gpu/replacements.h"
 #include "host/window.h"
 #include "title/archive.h"
+#include "title/command_list.h"
 #include "title/font.h"
 #include "title/image.h"
+#include "title/item_names.h"
+#include "title/language.h"
+#include "title/polish_pictures.h"
+#include "title/subtitles.h"
 #include "title/text.h"
 #include "title/title_screen.h"
 
@@ -23,14 +28,18 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
+#include <thread>
 
 namespace cafe::title {
 
 void system_info_created(uint32_t info);
+uint32_t own_screen_buttons(uint32_t lr, uint32_t bits);
 
 namespace {
 
@@ -74,12 +83,59 @@ std::atomic<host::Controller> g_controller{host::Controller::kOther};
 // when menus confirm with the right face button (the Wii U's A).
 std::atomic<uint32_t> g_system_info{0};
 
+// Its word at +4 is the language the title shows its texts in: its own
+// numbers (1 Japanese, 2 English, 3 French, 4 Italian, 5 German, 6
+// Spanish, 7 Russian), set from the console's language. The title has the
+// Russian texts of the PlayStation 3 and Xbox 360 versions, but takes the
+// Wii U's Russian (cafe.language 10) for English: with game.ini's Russian
+// they are chosen here.
+constexpr uint32_t kTitleRussian = 7;
+
+void apply_text_language(uint32_t info) {
+    if (language::place() != language::kRussian) return;
+    const uint32_t big_endian = __builtin_bswap32(kTitleRussian);
+    std::memcpy(guest_pointer(info + 4), &big_endian, 4);
+}
+
 void apply_confirm_button() {
     const uint32_t info = g_system_info;
     if (info == 0) return;
     const uint32_t big_endian = __builtin_bswap32(g_controller == host::Controller::kNintendo ? 1u : 0u);
     std::memcpy(guest_pointer(info + 8), &big_endian, 4);
 }
+
+// A few screens of Mushroom Battle and Tekken Ball read the pad themselves
+// (sub_034843A0: repeated, sub_034840AC: pressed) and take the Wii U's A, the
+// right button, to confirm and B, the bottom one, to go back, where the other
+// menus ask the title which (sub_03483B78, sub_03483C08: the word at +8).
+// Their help bars ask, so with the bottom button confirming they showed one
+// layout and took the other. Their reads, by return address: (repeated,
+// pressed) in each.
+constexpr uint32_t kPadA = 0x8000, kPadB = 0x4000; // the title's pad bits (the GamePad's)
+constexpr uint32_t kOwnButtonReads[] = {
+    0x029D2D70, 0x029D2D80, // Mushroom Battle's stage list (sub_029D1C14)
+    0x029D8888, 0x029D8898, // its how-to-play pages (sub_029D777C)
+    0x029B0F2C, 0x029B0F3C, // Tekken Ball's how-to-play pages (sub_029AFE28)
+    0x029B7A18, 0x029B7A28, 0x029B8B1C, 0x029B8B2C, 0x029B9834, 0x029B9844, // Tekken Ball VS's rules
+    0x029BA54C, 0x029BA55C, 0x029BB69C, 0x029BB6AC, 0x029BC7C8, 0x029BC7D8, // (sub_029BD6F4's states)
+};
+
+} // namespace
+
+// The pad bits a read at `lr` gives those screens: A and B swapped while the
+// bottom button confirms (the title's pause menus get the same from
+// sub_02277A68: the confirming button as A, the other as B).
+uint32_t own_screen_buttons(uint32_t lr, uint32_t bits) {
+    const uint32_t info = g_system_info;
+    if (info == 0 || std::find(std::begin(kOwnButtonReads), std::end(kOwnButtonReads), lr) == std::end(kOwnButtonReads))
+        return bits;
+    uint32_t right;
+    std::memcpy(&right, guest_pointer(info + 8), 4);
+    if (__builtin_bswap32(right) == 1) return bits;
+    return (bits & ~(kPadA | kPadB)) | (bits & kPadB ? kPadA : 0) | (bits & kPadA ? kPadB : 0);
+}
+
+namespace {
 
 // ------------------------------------------------------------------ text
 
@@ -143,8 +199,8 @@ struct TextFont {
     std::array<uint16_t, kCarried> boxes;
 };
 const TextFont kTextFonts[] = {
-    // The plain font (descriptions): £ ¥ Þ Œ ＼ Ź Ý.
-    {0x7C74E49A, 0x099AF947, 21, {0, 19, 22}, {0x00A3, 0x00A5, 0x00DE, 0x0152, 0xFF3C, 0x0179, 0x00DD}},
+    // The plain font (descriptions): £ ¥ Þ Œ ＼ Ř Ý (no Polish letter: our Polish texts are drawn with it too).
+    {0x7C74E49A, 0x099AF947, 21, {0, 19, 22}, {0x00A3, 0x00A5, 0x00DE, 0x0152, 0xFF3C, 0x0158, 0x00DD}},
     // The Korean and Japanese gothic fonts (help panels; they have Latin
     // letters too).
     {0xB1277EE3, 0xC4C9633E, 21, {0, 17, 22}, {}},
@@ -472,10 +528,76 @@ void prepare_title_screen() {
     prepare_logo(set->front());
 }
 
+// ------------------------------------------------------------------ Polish pictures
+
+// The texts of the banks of a language by key (the update's over the game's,
+// as the banks are listed).
+polish_pictures::Texts texts_of_language(const std::vector<std::vector<uint8_t>>& banks, uint8_t language) {
+    polish_pictures::Texts texts;
+    for (const std::vector<uint8_t>& b : banks) {
+        if (text::bank_language(b) != language) continue;
+        for (auto& [key, value] : text::texts_by_key(b)) texts.insert_or_assign(key, std::move(value));
+    }
+    return texts;
+}
+
+// The pictures of words in our Polish (polish_pictures.h): their textures'
+// replacements registered here, before the title runs, as listed (no file
+// read); the drawing, which reads the files and the banks' texts (`theirs`:
+// copies of the banks of English and of the languages lending letters, as
+// the title has them; `ours`: of the English banks with our Polish), is
+// returned to start on a thread of its own once the presentation is
+// prepared, and a texture that loads before it is done waits for it.
+std::function<void()> prepare_polish_pictures(std::vector<std::vector<uint8_t>> theirs,
+                                              std::vector<std::vector<uint8_t>> ours) {
+    using Drawn = std::shared_ptr<const polish_pictures::Result>;
+    auto task = std::make_shared<std::packaged_task<Drawn()>>([theirs = std::move(theirs), ours = std::move(ours)] {
+        const auto begin = std::chrono::steady_clock::now();
+        polish_pictures::Languages texts;
+        texts.english = texts_of_language(theirs, text::kBankEnglish);
+        texts.french = texts_of_language(theirs, text::kBankFrench);
+        texts.italian = texts_of_language(theirs, text::kBankItalian);
+        texts.german = texts_of_language(theirs, text::kBankGerman);
+        texts.spanish = texts_of_language(theirs, text::kBankSpanish);
+        texts.polish = texts_of_language(ours, text::kBankEnglish);
+        polish_pictures::Files files;
+        for (const polish_pictures::File& f : polish_pictures::files()) {
+            if (auto contents = game_entry(f.archive, f.hash)) files[f.hash] = std::move(*contents);
+        }
+        auto result = std::make_shared<polish_pictures::Result>(polish_pictures::draw(
+            files, texts, [](std::span<const uint8_t> level0) { return md5_of(level0.data(), level0.size()); }));
+        const bool trace = std::getenv("TTT2_TRACE_PRESENTATION") != nullptr;
+        for (const std::string& note : result->notes) {
+            if (trace || note.find("stays English") != std::string::npos) {
+                std::fprintf(stderr, "ttt2: Polish pictures: %s\n", note.c_str());
+            }
+        }
+        std::fprintf(stderr, "ttt2: Polish pictures: %zu of %zu drawn in %.0f ms\n", result->drawn, result->pictures,
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
+        return Drawn(std::move(result));
+    });
+    const std::shared_future<Drawn> drawing = task->get_future().share();
+    for (const polish_pictures::Replaced& r : polish_pictures::replaced()) {
+        gpu::TextureReplacement replacement;
+        replacement.width = r.width;
+        replacement.height = r.height;
+        replacement.format = r.format;
+        replacement.md5 = r.md5;
+        replacement.contents = [drawing, target = r.target]() -> const std::vector<uint8_t>* {
+            const Drawn& drawn = drawing.get();
+            const auto it = drawn->textures.find(target);
+            return it == drawn->textures.end() ? nullptr : &it->second.pixels;
+        };
+        gpu::add_texture_replacement(std::move(replacement));
+    }
+    return [task] { std::thread([task] { (*task)(); }).detach(); };
+}
+
 } // namespace
 
 void system_info_created(uint32_t info) {
     g_system_info = info;
+    apply_text_language(info);
     apply_confirm_button();
 }
 
@@ -493,6 +615,91 @@ void replace_texture(const ntp3::Texture& original, std::function<const std::vec
     gpu::add_texture_replacement(std::move(r));
 }
 
+namespace {
+
+using Changed = std::map<std::string, std::map<uint32_t, std::vector<uint8_t>>>;
+
+// The Tekken Supporters mode's dialogue (a language container of its own, read at start-up) in our Polish.
+void prepare_polish_supporters(Changed& changed) {
+    uint8_t flags[8] = {};
+    const auto file = game_entry(kFontArchive, text::kSupportersFile, &flags);
+    text::Filled filled;
+    const auto polish = file ? text::container_in_polish(*file, text::polish_texts(), &filled) : std::nullopt;
+    for (const std::string& key : filled.kept_english) {
+        std::fprintf(stderr, "ttt2: Polish text %s left in English: its markup is not the English text's\n",
+                     key.c_str());
+    }
+    if (!polish) {
+        std::fprintf(stderr, file ? "ttt2: Tekken Supporters: none of our texts fits; they stay English\n"
+                                  : "ttt2: warning: the Tekken Supporters texts are not where expected; they stay "
+                                    "English\n");
+        return;
+    }
+    changed[kFontArchive][text::kSupportersFile] = archive::pack(*polish, text::kSupportersFile, flags);
+    std::fprintf(stderr, "ttt2: Tekken Supporters in Polish\n");
+}
+
+// The customization items' names and move texts in our Polish (item_names.h): every item database of the
+// archive, stored uncompressed (archive::store: quick, they are read when CUSTOMIZE mode opens).
+void prepare_polish_items(Changed& changed) {
+    if (item_names::polish_names().empty()) return;
+    const auto ofs = vfs::read_whole(std::string("/vol/") + item_names::kArchive + ".ofs");
+    const auto index = ofs ? archive::parse_index(*ofs) : std::nullopt;
+    if (!index) {
+        std::fprintf(stderr, "ttt2: warning: the item databases are not where expected; their names stay English\n");
+        return;
+    }
+    size_t files = 0, names = 0, moves = 0, kept = 0, broken = 0;
+    for (const archive::Entry& e : index->entries) {
+        uint8_t flags[8] = {};
+        const auto file = game_entry(item_names::kArchive, e.hash, &flags);
+        const auto polish = file ? item_names::in_polish(*file) : std::nullopt;
+        if (polish) broken += polish->broken;
+        if (!polish || polish->names + polish->moves == 0) continue;
+        changed[item_names::kArchive][e.hash] = archive::store(polish->file, e.hash, flags);
+        ++files;
+        names += polish->names;
+        moves += polish->moves;
+        kept += polish->kept;
+    }
+    std::fprintf(stderr, "ttt2: item names in Polish: %zu names and %zu move texts ours in %zu databases (%zu left "
+                         "English: markup; %zu: a reference to the English that does not fit)\n", names, moves, files,
+                 kept, broken);
+}
+
+// The stock fighters' command lists with their phrases in our Polish (command_list.h), stored
+// uncompressed (an added fighter's: roster.cpp).
+void prepare_polish_command_lists(Changed& changed) {
+    if (command_list::polish_phrases().empty()) return;
+    const auto ofs = vfs::read_whole(std::string("/vol/") + command_list::kArchive + ".ofs");
+    const auto index = ofs ? archive::parse_index(*ofs) : std::nullopt;
+    if (!index) {
+        std::fprintf(stderr, "ttt2: warning: the command lists are not where expected; they stay English\n");
+        return;
+    }
+    size_t lists = 0, commands = 0, titles = 0;
+    command_list::Counts counts;
+    for (const archive::Entry& e : index->entries) {
+        uint8_t flags[8] = {};
+        const auto file = game_entry(command_list::kArchive, e.hash, &flags);
+        const auto polish = file ? command_list::in_polish(*file) : std::nullopt;
+        if (!polish) continue;
+        counts.phrases += polish->counts.phrases;
+        counts.left += polish->counts.left;
+        counts.broken += polish->counts.broken;
+        if (polish->commands + polish->titles == 0) continue;
+        changed[command_list::kArchive][e.hash] = archive::store(polish->file, e.hash, flags);
+        ++lists;
+        commands += polish->commands;
+        titles += polish->titles;
+    }
+    std::fprintf(stderr, "ttt2: command lists in Polish: %zu phrases ours in %zu commands and %zu title lines of %zu "
+                         "lists (%zu left English: none of ours; %zu: a reference to the English that does not fit)\n",
+                 counts.phrases, commands, titles, lists, counts.left, counts.broken);
+}
+
+} // namespace
+
 void prepare_presentation() {
     const auto begin = std::chrono::steady_clock::now();
     // Texts name buttons by code points only the changed fonts show as icons.
@@ -500,30 +707,111 @@ void prepare_presentation() {
     banks.insert(banks.end(), std::make_move_iterator(patch.begin()), std::make_move_iterator(patch.end()));
     std::set<char32_t> used;
     for (const Bank& b : banks) text::code_points(b.contents, used);
-    std::map<std::string, std::map<uint32_t, std::vector<uint8_t>>> changed;
+    Changed changed;
     changed[kFontArchive] = prepare_icons(used);
-    if (!changed[kFontArchive].empty()) {
-        size_t rewritten = 0;
-        for (Bank& b : banks) {
-            if (text::show_button_icons(b.contents) == 0) continue;
-            changed[b.archive][b.hash] = archive::pack(b.contents, b.hash, b.flags);
-            ++rewritten;
-        }
-        for (const auto& [archive_name, entries] : changed) {
-            if (!vfs::set_archive_entries(archive_name, entries)) {
-                std::fprintf(stderr, "ttt2: warning: cannot change %s; texts may name the Wii U's buttons\n",
-                             archive_name.c_str());
+    const bool icons = !changed[kFontArchive].empty();
+    // (Russian lacks the Wii U's own texts: they come in Russian, ours (naming records of the player's Russian
+    // banks where it says what they say) or the game's of the same English text, English where one's markup is
+    // not the English text's or it names a record the banks lack; they are rewritten as the others are.)
+    std::vector<bool> filled(banks.size());
+    // (Polish: the banks of English and of the languages whose pictures lend letters as the title has them,
+    // before ours, for the pictures of words.)
+    const bool in_polish = language::place() == language::kPolish;
+    std::vector<std::vector<uint8_t>> theirs;
+    if (in_polish) {
+        for (const Bank& b : banks) {
+            switch (text::bank_language(b.contents)) {
+            case text::kBankEnglish:
+            case text::kBankFrench:
+            case text::kBankItalian:
+            case text::kBankGerman:
+            case text::kBankSpanish: theirs.push_back(b.contents); break;
+            default: break;
             }
         }
-        if (std::getenv("TTT2_TRACE_PRESENTATION")) {
-            std::fprintf(stderr, "ttt2: %zu text banks, %zu with button names changed\n", banks.size(), rewritten);
+    }
+    for (const char* archive_name : {kFontArchive, kPatchArchive}) {
+        std::vector<std::vector<uint8_t>*> of_archive;
+        std::vector<size_t> at;
+        for (size_t i = 0; i < banks.size(); ++i) {
+            if (std::strcmp(banks[i].archive, archive_name) != 0) continue;
+            of_archive.push_back(&banks[i].contents);
+            at.push_back(i);
         }
+        const text::Filled f = text::fill_missing_texts(of_archive);
+        for (const size_t i : f.banks) filled[at[i]] = true;
+        for (const std::string& key : f.kept_english) {
+            std::fprintf(stderr, "ttt2: Russian text %s left in English: its markup is not the English text's\n",
+                         key.c_str());
+        }
+        for (const std::string& key : f.unresolved) {
+            std::fprintf(stderr, "ttt2: Russian text %s left in English: it names a record the Russian banks lack\n",
+                         key.c_str());
+        }
+        // (Polish, which the Wii U has none of: our Polish over the English texts the title shows.)
+        if (language::place() != language::kPolish) continue;
+        const text::Filled polish = text::put_polish(of_archive);
+        for (const size_t i : polish.banks) filled[at[i]] = true;
+        for (const std::string& key : polish.kept_english) {
+            std::fprintf(stderr, "ttt2: Polish text %s left in English: its markup is not the English text's\n",
+                         key.c_str());
+        }
+        if (polish.keyless > 0) {
+            std::fprintf(stderr, "ttt2: Polish: %zu texts without a key in ours by their English text (%s)\n",
+                         polish.keyless, archive_name);
+        }
+    }
+    std::function<void()> draw_polish_pictures;
+    if (in_polish) {
+        std::vector<std::vector<uint8_t>> ours;
+        for (const Bank& b : banks) {
+            if (text::bank_language(b.contents) == text::kBankEnglish) ours.push_back(b.contents);
+        }
+        draw_polish_pictures = prepare_polish_pictures(std::move(theirs), std::move(ours));
+    }
+    size_t rewritten = 0;
+    for (size_t i = 0; i < banks.size(); ++i) {
+        Bank& b = banks[i];
+        const bool renamed = icons && text::show_button_icons(b.contents) != 0;
+        rewritten += renamed;
+        if (renamed || filled[i]) changed[b.archive][b.hash] = archive::pack(b.contents, b.hash, b.flags);
+    }
+    if (language::place() == language::kPolish) {
+        // the movies' lines in our Polish (subtitles.h)
+        for (const subtitles::MovieFile& movies : subtitles::movie_files()) {
+            const auto name = static_cast<int>(movies.name.size());
+            uint8_t flags[8] = {};
+            const auto file = game_entry(kFontArchive, movies.hash, &flags);
+            const auto polish = file ? subtitles::in_polish(*file, movies.lines) : std::nullopt;
+            if (!polish) {
+                std::fprintf(stderr, "ttt2: warning: the subtitles of the %.*s are not where expected; they stay "
+                                     "English\n", name, movies.name.data());
+                continue;
+            }
+            if (polish->texts > 0) changed[kFontArchive][movies.hash] = archive::pack(polish->file, movies.hash, flags);
+            std::fprintf(stderr, "ttt2: %.*s in Polish: %zu of %zu lines ours (%zu said in English shown too)\n", name,
+                         movies.name.data(), polish->texts, polish->worded, polish->spoken);
+        }
+        prepare_polish_supporters(changed);
+        prepare_polish_items(changed);
+        prepare_polish_command_lists(changed);
+    }
+    for (const auto& [archive_name, entries] : changed) {
+        if (!entries.empty() && !vfs::set_archive_entries(archive_name, entries)) {
+            std::fprintf(stderr, "ttt2: warning: cannot change %s; texts may name the Wii U's buttons\n",
+                         archive_name.c_str());
+        }
+    }
+    if (std::getenv("TTT2_TRACE_PRESENTATION")) {
+        std::fprintf(stderr, "ttt2: %zu text banks, %zu with button names changed, %zu given the texts they lack\n",
+                     banks.size(), rewritten, static_cast<size_t>(std::count(filled.begin(), filled.end(), true)));
     }
     prepare_title_screen();
     if (std::getenv("TTT2_TRACE_PRESENTATION")) {
         std::fprintf(stderr, "ttt2: presentation prepared in %.0f ms\n",
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count());
     }
+    if (draw_polish_pictures) draw_polish_pictures();
     host::on_controller_change([](host::Controller kind) {
         g_controller = kind;
         apply_confirm_button();
@@ -540,4 +828,19 @@ PPC_FUNC(sub_0864107C) {
     const uint32_t out = ctx.r[3];
     sub_0864107C_orig(ctx, base);
     cafe::title::system_info_created(PPC_LOAD_U32(out));
+}
+
+// The pad's buttons pressed (sub_034840AC) and repeated (sub_034843A0), as
+// the screens that read them themselves see them (own_screen_buttons).
+PPC_FUNC(sub_034840AC_orig);
+PPC_FUNC(sub_034840AC) {
+    const uint32_t lr = ctx.lr;
+    sub_034840AC_orig(ctx, base);
+    ctx.r[3] = cafe::title::own_screen_buttons(lr, ctx.r[3]);
+}
+PPC_FUNC(sub_034843A0_orig);
+PPC_FUNC(sub_034843A0) {
+    const uint32_t lr = ctx.lr;
+    sub_034843A0_orig(ctx, base);
+    ctx.r[3] = cafe::title::own_screen_buttons(lr, ctx.r[3]);
 }

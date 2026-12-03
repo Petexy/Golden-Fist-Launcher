@@ -218,7 +218,7 @@ class RunStandIn(unittest.TestCase):
                                                        'hei.nud': b'nud'}[name]
         archives.entry.side_effect = lambda what, row: {('data006', 13): donor_moveset(),
                                                          ('data005', 13): motion}[(what, row)]
-        src = mock.Mock(game='tekken8', NAME='Tekken 8')
+        src = mock.Mock(game='tekken8', NAME='Tekken 8', **{'subtitle_languages.return_value': source.SUBTITLE_LANGUAGES})
         src.clips.return_value = 'clips'
         banks = {'se_Chr_rei.nus3bank': b'chr', 'se_Dwi_rei.nus3bank': b'dwi', 'rm_Dst_rei.nus3bank': b'dst',
                  'rm_Dwi_rei.nus3bank': b'rdwi'}
@@ -251,7 +251,7 @@ class RunStandIn(unittest.TestCase):
                 stack.enter_context(p)
             opened = stack.enter_context(mock.patch.object(source, 'open_tekken8', return_value=src))
             build = stack.enter_context(mock.patch.object(importer.voice, 'build',
-                                                          return_value=(dict(banks), [], {}, (), ())))
+                                                          return_value=(dict(banks), [], {}, (), (), {})))
             lines = []
             target = importer.run('reina', None, None, 'g', out, log=lines.append, files='/saved', tekken8='t8', **run)
             yield target, lines, opened, build, made, src, motion
@@ -274,6 +274,9 @@ class RunStandIn(unittest.TestCase):
                               'alo', 'art', 'source'}, files)     # (source/: her pictures and name call for shared/)
         self.assertEqual((ini['donor'], ini['code'], ini['slot']), ('hei', 'rei', '0'))
         self.assertEqual(ini['stand_in'], 'hei')                    # (the launcher offers an update for her own)
+        self.assertEqual(ini['subtitle_languages'], 'en fr de it es ru pl ja')  # (her game's, all read)
+        self.assertNotIn('without_subtitles', ini)
+        self.assertNotIn('command_languages', ini)                  # (no command list of her own)
         self.assertTrue(any(line.startswith('WARNING: Reina\'s own moveset cannot be had: not saved') for line in lines))
         row = pack.place(0)['row']
         self.assertEqual(struct.unpack_from('>4H', moves, 0xF8 + 64),
@@ -305,14 +308,15 @@ class RunStandIn(unittest.TestCase):
 class RunOwnVoice(unittest.TestCase):
     """importer.run for Reina with her Tekken 8 moveset saved: the lines her moves say join her clips before the
     banks are built (add_lines), and the TTT2 voice of each of her moves' voices (move_voices on voice_values of
-    those clips and the donor's voice list) reaches the moveset's conversion."""
+    those clips and the donor's voice list) reaches the moveset's conversion; her own command list's languages (Tekken
+    8's Polish in TTT2's Chinese place) are in her character.ini."""
 
     def test_run(self):
         archives = mock.Mock()
         archives.has.return_value = True
         archives.read_name.side_effect = lambda name: {'jun.xml': b'<jun/>', 'jun.bon': b'bon', 'jun.nud': b'nud'}[name]
         k = mock.Mock(name='her moveset')
-        src = mock.Mock(game='tekken8', NAME='Tekken 8')
+        src = mock.Mock(game='tekken8', NAME='Tekken 8', **{'subtitle_languages.return_value': source.SUBTITLE_LANGUAGES})
         clips = src.clips.return_value
         order = []
         clips.add_lines.side_effect = lambda m: order.append('lines')
@@ -346,11 +350,16 @@ class RunOwnVoice(unittest.TestCase):
                 stack.enter_context(p)
             stack.enter_context(mock.patch.object(source, 'open_tekken8', return_value=src))
             stack.enter_context(mock.patch.object(importer.voice, 'build', side_effect=lambda *a: (
-                order.append('banks'), (dict(banks), [], {}, (), ()))[1]))
+                order.append('banks'), (dict(banks), [], {}, (), (), {}))[1]))
             values = stack.enter_context(mock.patch.object(importer.voice, 'voice_values', return_value='values'))
             convert = stack.enter_context(mock.patch.object(
-                importer, '_converted_tekken8_moveset', return_value=(b'moves', b'motions', b'<jun/> body', {}, None)))
-            importer.run('reina', None, None, 'g', out, log=lambda s: None, tekken8='t8')
+                importer, '_converted_tekken8_moveset', return_value=(b'moves', b'motions', b'<jun/> body', {},
+                                                                      b'her command list')))
+            target = importer.run('reina', None, None, 'g', out, log=lambda s: None, tekken8='t8')
+            ini = pack.read_ini(os.path.join(target, 'character.ini'))
+            with open(os.path.join(target, 'rei.mvl'), 'rb') as f:
+                self.assertEqual(f.read(), b'her command list')
+        self.assertEqual(ini['command_languages'], 'ja en fr it de es ru ko pl')
         clips.add_lines.assert_called_once_with(k)
         self.assertEqual(order, ['lines', 'banks'])
         self.assertEqual(values.call_args, mock.call(clips, 'vlist'))
@@ -534,7 +543,8 @@ class ImportTekken8(unittest.TestCase):
                          files=os.path.join(folder, '.f'), game='g', out=folder, no_shared=False,
                          tekken8_movesets=None, outfits=set())
 
-        def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True):
+        def run(name, t7, movesets, game, out, make_shared=True, files=None, tekken8=None, outfits=True,
+                progress=None):
             runs.append((name, t7, tekken8, make_shared))
             return pack.write(folder, definition(name), {'.nud': b'nud'}, 0)
 
@@ -554,8 +564,8 @@ class ImportTekken8(unittest.TestCase):
                                   side_effect=lambda fighters, *rest, **kw: fighters), \
                 mock.patch.object(import_character, 'tekken8_ready'), \
                 mock.patch.object(importer, 'run', side_effect=run), \
-                mock.patch.object(importer, 'make_shared', side_effect=lambda t7, game, out, files=None, tekken8=None:
-                                  shared.append((t7, tekken8))), \
+                mock.patch.object(importer, 'make_shared', side_effect=lambda t7, game, out, files=None, tekken8=None,
+                                  progress=None: shared.append((t7, tekken8))), \
                 contextlib.redirect_stdout(io.StringIO()):
             import_character.add(args, list(fighters), import_character.Progress(False))
         return runs, shared
@@ -611,10 +621,12 @@ class Launcher(unittest.TestCase):
             s = launcher.status(None, os.path.join(d, 'movesets'), os.path.join(d, 'movesets8'))
             json.dumps(s)
         fighters = {f['name']: f for f in s['fighters']}
-        self.assertEqual(fighters['reina'], {'name': 'reina', 'display': 'Reina', 'dlc': None, 'installed': False,
+        self.assertEqual(fighters['reina'], {'name': 'reina', 'display': 'Reina', 'code': 'rei', 'dlc': None, 'installed': False,
                                              'outdated': False, 'newer': False, 'update': False,
+                                             'without_subtitles': False, 'partial_subtitles': False,
                                              'moveset_saved': False, 'outfits': 0, 'outfits_added': False,
-                                             'needs_game': False, 'stand_in': False, 'game': 'tekken8'})
+                                             'needs_game': False, 'stand_in': False, 'game': 'tekken8',
+                                         'update_pack': False, 'unshared': False})
         self.assertNotIn('game', fighters['kazumi'])
         self.assertEqual(s['tekken8'], {'found': False, 'path': None,
                                         'error': 'Tekken 8 is not installed in any Steam library',

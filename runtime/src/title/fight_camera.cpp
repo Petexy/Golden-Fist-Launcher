@@ -60,14 +60,24 @@
 //
 // The intros stand each fighter before an LED wall (an effect of the
 // "entry" scene: sub_07AD75C8 sets it up for a side, sub_07AD60F0, and
-// places it, 6 m behind the fighter and as big as a man's shots need). The
-// effect takes its place and size once, as it starts: moving it later does
-// not move what is drawn. A giant's scaled intro shots looked past it: a lit
-// band or rectangle in black, with him over its edges. A giant's wall is
-// placed as it is set up as his shots are: about his head, as much bigger
-// (giant_wall(): the same scaling of the scene about the same points shows
-// what a man's shot shows), and kWallMargin bigger again (his shots also
-// turn to his head and go back for a close-up).
+// places it for his first shot, 6 m behind the fighter and as big as a man's
+// shots need; sub_07AD74EC places it again for his close-up; each place is
+// moved by the fighter's own offsets for the side and shot, an added
+// fighter's by none). The effect takes its place and size as it starts a
+// shot: moving it later does not move what is drawn. Scaled intro shots
+// looked past it: a giant's, a lit band or rectangle in black with him over
+// its edges; a smaller fighter's (Gon's: 0.58 times as far from his head,
+// and as low as it), black under its lower edge. The wall of a fighter whose
+// shots are scaled is placed as it is set up (scaled_wall()): a giant's as
+// his shots are, about his head, as much bigger (the same scaling of the
+// scene about the same points shows what a man's shot shows), for his first
+// shot (his close-up's wall is the title's place at his size); a smaller
+// fighter's, which that would bring as much nearer (in front of a tag
+// partner as big as Azazel), as far behind his head as his donor's wall is
+// behind a man's (moved as his head is from a man's; the donor's shots are
+// made for the donor's wall) and as big as his shots' picture is there, for
+// his close-up too (shot_wall()); and kWallMargin bigger again (his shots
+// also turn to his head and go back for a close-up).
 //
 // The KO's slow motion and replays (tcb_camera_replay_t) and the throws'
 // camera (tcb_camera_throw_t) frame a man from a man's distance: with a
@@ -530,54 +540,144 @@ std::map<uint32_t, Motion> g_motions; // by camera
 
 // The intros' LED wall: the effect of the wall's object (sub_07AD75C8's scene +608, the effect at +228); an effect's
 // place (+944, or +1028 for one its file marks so: +92 bit 0x80, as sub_08BE5688 puts it) and scale (+1024,
-// sub_08BE5FC4's: its matrix's, sub_08BDE41C) count as it starts.
-constexpr uint32_t kSceneWall = 608, kWallEffect = 228;
+// sub_08BE5FC4's: its matrix's, sub_08BDE41C) count as it starts a shot. Each shot's place is the wall's parameters'
+// moved by the scene's offset for the shot (+624, 16 bytes a shot: sub_07AD75C8 copies the side's fighter's from
+// kWallOffsets, none for an added fighter).
+constexpr uint32_t kSceneWall = 608, kWallEffect = 228, kSceneWallOffsets = 624, kWallShots = 2;
+constexpr uint32_t kWallOffsets[2] = {0x10917650, 0x10917E30}; // per side: 32 bytes a select id (up to 63)
 constexpr uint32_t kEffectFile = 932, kEffectScale = 1024, kEffectPlace = 944, kEffectPlaceMarked = 1028;
 constexpr uint32_t kFileFlags = 92, kFileMarked = 0x80;
 constexpr uint32_t kPlayerActive = 7808; // 0: the side's first member is out, its partner plays (sub_05C5EF14)
-constexpr float kWallMargin = 1.4f;      // the giant's wall this much bigger again, about his head
+constexpr float kWallMargin = 1.4f;      // his wall this much bigger again
+constexpr float kWallUnder = 1000;       // the wall reaches this far under its place (and 3 m over it, 8 m wide), at its
+                                         // scale 1
+constexpr float kShotDistance = 4000;    // a man's intro shots look at his head from about this far (Alex's, Gon's
+                                         // donor: 3.2 to 4.3 m)
 
-// The wall of a side's intro (sub_07AD75C8 set it up for the side's fighter in play): for a giant, placed and sized
-// as his intro shots are scaled (motion_after(): what a man's shot has at a man's head, his shot has at his head,
-// his body's size times as far).
-void giant_wall(uint8_t* base, uint32_t scene, uint32_t side) {
+// How much a fighter's camera animations are scaled (motion_after(), for a fighter with a camera height): a giant's
+// by his body's size, another's by his camera height over a man's.
+float shots_scale(uint32_t player, float height) {
+    const float grown = giant_body::scale_of(player);
+    return grown > 1 ? grown : height / kManHeight;
+}
+
+uint32_t wall_effect(uint8_t* base, uint32_t scene) {
+    const uint32_t wall = ppc::ld32(base, scene + kSceneWall);
+    const uint32_t effect = wall ? ppc::ld32(base, wall + kWallEffect) : 0;
+    return effect && ppc::ld32(base, effect + kEffectFile) ? effect : 0;
+}
+uint32_t wall_place(uint8_t* base, uint32_t effect) {
+    return ppc::ld32(base, ppc::ld32(base, effect + kEffectFile) + kFileFlags) & kFileMarked ? kEffectPlaceMarked
+                                                                                            : kEffectPlace;
+}
+
+// A smaller fighter's wall as scaled_wall() placed it for the scene's shots: how far from the title's place each is
+// (shot_wall() places it so again for his close-up), and where it put it for the first.
+struct ShotWall {
+    uint32_t scene = 0, effect = 0;
+    float moved[kWallShots][3] = {}, placed[3] = {};
+};
+ShotWall g_shot_wall;
+
+// The wall of a side's intro (sub_07AD75C8 set it up for the side's fighter in play, for his first shot) for a
+// fighter whose intro shots are scaled: a giant's placed and sized as his shots are (motion_after(): what a man's
+// shot has at a man's head, his shot has at his head, `scale` times as far); a smaller fighter's, which that would
+// bring as much nearer (in front of a tag partner as big as Azazel, whose wings reach 2.2 m behind his body), as far
+// behind his head as his donor's wall is behind a man's (the donor's shots are made for it) and as big as his shots'
+// picture is there, for each of his shots; and kWallMargin bigger again.
+void scaled_wall(uint8_t* base, uint32_t scene, uint32_t side) {
+    g_shot_wall = {};
     if (side > 1) return;
     uint32_t player = ppc::ld32(base, kSidePlayers + 4 * side);
     if (player && !ppc::ld32(base, player + kPlayerActive)) player = ppc::ld32(base, player + kPlayerPartner);
     if (!is_player(base, player)) return;
-    const float scale = giant_body::scale_of(player);
-    if (!(scale > 1)) return;
-    const uint32_t wall = ppc::ld32(base, scene + kSceneWall);
-    const uint32_t effect = wall ? ppc::ld32(base, wall + kWallEffect) : 0;
-    const uint32_t file = effect ? ppc::ld32(base, effect + kEffectFile) : 0;
-    if (!file) return;
-    const uint32_t at = ppc::ld32(base, file + kFileFlags) & kFileMarked ? kEffectPlaceMarked : kEffectPlace;
+    const float height = height_of(player);
+    if (height <= 0) return;
+    const float scale = shots_scale(player, height);
+    if (!(scale > 0) || scale == 1) return;
+    const uint32_t effect = wall_effect(base, scene);
+    if (!effect) return;
+    const uint32_t at = wall_place(base, effect);
     const float centre[3] = {ldf(base, player), ldf(base, player + kPlayerFloor), ldf(base, player + 8)};
-    // His head: as his standing pose has it (the highest of his spheres; a man's head grown by his size if that is
-    // not between a man's and that).
+    // His head: a giant's as his standing pose has it (the highest of his spheres; a man's head grown by his size if
+    // that is not between a man's and that); a smaller fighter's a man's head made as much smaller, over his place
+    // (as the title sets up the first side's wall his spheres are still where it took him from, in his stance, the
+    // second side's in his intro's first pose: neither is where his shots go, which follow his head through his
+    // intro the same way on both sides).
     float head[3] = {centre[0], centre[1] + kManHead * scale, centre[2]}, highest = -INFINITY;
-    for (uint32_t i = 0; i < kBodySphereCount; ++i) {
-        const uint32_t s = player + kBodySpheres + kBodySphereSize * i;
-        const float c[3] = {ldf(base, s), ldf(base, s + 4), ldf(base, s + 8)};
-        if (std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[2]) && c[1] > highest) {
-            highest = c[1];
-            if (c[1] - centre[1] > kManHead && c[1] - centre[1] < kManHead * scale) std::copy(c, c + 3, head);
+    if (scale > 1)
+        for (uint32_t i = 0; i < kBodySphereCount; ++i) {
+            const uint32_t s = player + kBodySpheres + kBodySphereSize * i;
+            const float c[3] = {ldf(base, s), ldf(base, s + 4), ldf(base, s + 8)};
+            if (std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[2]) && c[1] > highest) {
+                highest = c[1];
+                if (c[1] - centre[1] > kManHead && c[1] - centre[1] < kManHead * scale) std::copy(c, c + 3, head);
+            }
         }
-    }
-    float place[3];
+    const float was = ldf(base, effect + kEffectScale);
+    float title[3], from[3], place[3], grown;
     for (int k = 0; k < 3; ++k) {
-        const float from = centre[k] + (k == 1 ? kManHead : 0);
-        place[k] = head[k] + scale * (ldf(base, effect + at + 4 * k) - from);
+        title[k] = ldf(base, effect + at + 4 * k);
+        from[k] = centre[k] + (k == 1 ? kManHead : 0); // (a man's head over his place)
     }
-    const float was = ldf(base, effect + kEffectScale), grown = was * scale * kWallMargin;
+    ShotWall shots;
+    if (scale > 1) {
+        for (int k = 0; k < 3; ++k) place[k] = head[k] + scale * (title[k] - from[k]);
+        grown = was * scale * kWallMargin;
+    } else {
+        // (A smaller fighter's: the donor's wall for each shot (his offsets, where the title's are the side's
+        // fighter's) moved as his head is from a man's head, so as far behind it and on the same line through it.
+        // His shots look at it from kShotDistance x scale in front of his head, a man's from kShotDistance in front
+        // of a man's: the picture there is that much smaller than a man's at the donor's wall. It grows by the margin
+        // about its middle (Gon's shots, as low as his head, see from 1.2 m under the floor to 2.5 m over it there).)
+        const int donor = added_donor(player);
+        float donor_wall[3];
+        for (uint32_t shot = 0; shot < kWallShots; ++shot)
+            for (int k = 0; k < 3; ++k) {
+                const float own = donor >= 0 && donor <= 63
+                                      ? ldf(base, kWallOffsets[side] + 32 * donor + 16 * shot + 4 * k) : 0;
+                const float scenes = ldf(base, scene + kSceneWallOffsets + 16 * shot + 4 * k);
+                shots.moved[shot][k] = own - scenes + head[k] - from[k];
+                if (shot == 0) donor_wall[k] = title[k] + own - scenes;
+            }
+        const float behind = std::hypot(from[0] - donor_wall[0], from[1] - donor_wall[1], from[2] - donor_wall[2]);
+        const float sized = was * (scale * kShotDistance + behind) / (kShotDistance + behind);
+        for (uint32_t shot = 0; shot < kWallShots; ++shot)
+            shots.moved[shot][1] -= kWallUnder * sized * (kWallMargin - 1);
+        for (int k = 0; k < 3; ++k) place[k] = title[k] + shots.moved[0][k];
+        grown = sized * kWallMargin;
+        shots.scene = scene, shots.effect = effect;
+        std::copy(place, place + 3, shots.placed);
+    }
     if (!std::isfinite(place[0]) || !std::isfinite(place[1]) || !std::isfinite(place[2]) || !std::isfinite(grown)) return;
     if (trace())
-        std::fprintf(stderr, "ttt2: camera: the intro's LED wall for a giant (sid %u, head %.0f %.0f %.0f): %.0f %.0f %.0f "
-                     "scale %.2f (the title's %.0f %.0f %.0f scale %.2f)\n", ppc::ld32(base, player + kPlayerSelectId),
-                     head[0], head[1], head[2], place[0], place[1], place[2], grown, ldf(base, effect + at),
-                     ldf(base, effect + at + 4), ldf(base, effect + at + 8), was);
+        std::fprintf(stderr, "ttt2: camera: the intro's LED wall for scaled shots (sid %u x%.2f, head %.0f %.0f %.0f): "
+                     "%.0f %.0f %.0f scale %.2f (the title's %.0f %.0f %.0f scale %.2f)\n",
+                     ppc::ld32(base, player + kPlayerSelectId), scale, head[0], head[1], head[2], place[0], place[1],
+                     place[2], grown, title[0], title[1], title[2], was);
     for (int k = 0; k < 3; ++k) stf(base, effect + at + 4 * k, place[k]);
     stf(base, effect + kEffectScale, grown);
+    g_shot_wall = shots;
+}
+
+// The wall placed again for a shot of the intro (sub_07AD74EC: the close-up's), a smaller fighter's as scaled_wall()
+// placed it for that shot: as far from the title's place, which the title has just put it at.
+void shot_wall(uint8_t* base, uint32_t scene, uint32_t shot) {
+    const ShotWall& w = g_shot_wall;
+    if (!w.effect || scene != w.scene || shot >= kWallShots || wall_effect(base, scene) != w.effect) return;
+    const uint32_t at = wall_place(base, w.effect);
+    float title[3], place[3];
+    for (int k = 0; k < 3; ++k) {
+        title[k] = ldf(base, w.effect + at + 4 * k);
+        place[k] = title[k] + w.moved[shot][k];
+    }
+    if (std::equal(title, title + 3, w.placed)) return; // (a safety check: his first shot's place is never the title's)
+    if (!std::isfinite(place[0]) || !std::isfinite(place[1]) || !std::isfinite(place[2])) return;
+    if (trace())
+        std::fprintf(stderr, "ttt2: camera: the intro's LED wall for scaled shots, shot %u: %.0f %.0f %.0f "
+                     "(the title's %.0f %.0f %.0f)\n", shot + 1, place[0], place[1], place[2], title[0], title[1],
+                     title[2]);
+    for (int k = 0; k < 3; ++k) stf(base, w.effect + at + 4 * k, place[k]);
 }
 
 void motion_before(uint8_t* base, uint32_t camera) {
@@ -673,7 +773,7 @@ void motion_after(uint8_t* base, uint32_t camera) {
     }
     for (int k = 0; k < 3; ++k) m.head[k] = starts ? head[k] : m.head[k] + kHeadEase * (head[k] - m.head[k]);
     m.frame = frame;
-    const float grown = giant_body::scale_of(player), scale = grown > 1 ? grown : height / kManHeight;
+    const float scale = shots_scale(player, height);
     for (int k = 0; k < 3; ++k) {
         m.shot[k] = ldf(base, camera + kMotionShot + 4 * k);
         m.shot[3 + k] = ldf(base, camera + kMotionTarget + 4 * k);
@@ -784,7 +884,14 @@ PPC_FUNC(sub_07AD75C8_orig); // the intros' LED wall of a side (r3 the entry sce
 PPC_FUNC(sub_07AD75C8) {
     const uint32_t scene = ctx.r[3], side = ctx.r[4];
     sub_07AD75C8_orig(ctx, base);
-    giant_wall(base, scene, side);
+    scaled_wall(base, scene, side);
+}
+
+PPC_FUNC(sub_07AD74EC_orig); // the intros' LED wall placed again (r3 the entry scene, r4 the shot: 1, the close-up)
+PPC_FUNC(sub_07AD74EC) {
+    const uint32_t scene = ctx.r[3], shot = ctx.r[4];
+    sub_07AD74EC_orig(ctx, base);
+    shot_wall(base, scene, shot);
 }
 
 PPC_FUNC(sub_060B44E4_orig); // the replay camera's frame (r3 the camera): the KO's slow motion, replays

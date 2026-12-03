@@ -754,17 +754,31 @@ def downed_reaction(c, name, reaction):
         hits.append(hit)
     move['hit_condition'] = TS.write(c.T, 'hit_conditions', hits)
 # the command list's bound marks (command_bounds): the standing alias the walk starts from; a cancel row's press
-# bits (1 2 4 8 the buttons, 0x100 tag; 9-17 are held ones) and its "any of them" flag; requirement 0 = always
+# bits (1 2 4 8 the buttons, 0x100 tag; 9-17 are held ones) and its "any of them" flag; requirement 0 = always; the
+# stick bits of neutral, forward and back; the dash rows' directions (f,f / b,b) and the first input sequence's (a
+# row's direction from SEQ0 on names input sequence direction - SEQ0); an input's "released" flag
 STANDING, PRESS_BITS, ANY_OF, ALWAYS = 0x8001, 0x1FF, 0x20000000, 0
+NEUTRAL, FORWARD, BACK = 0x20, 0x40, 0x10
+DASHES = {FORWARD: 0x8001, BACK: 0x8002}
+SEQ0, RELEASED = 0x800D, 0x80000000
+AUTO_DEPTH = 4                                  # automatic rows followed after a press at most
 
 
 def command_bounds(c):
     """The moves MOVESET['bounds'] makes bounds (or not) for the command list (its bound icon): a function of a
-    command's presses [(stick, buttons, frame)] (a cancel row's direction and press bits, the demo frame of the
-    press) -> {press number from 1: bound} for the presses that reach such a move; None when the definition names
-    none. The presses walk the converted moveset from standing: each takes the first input row of the current move
-    (its groups inline) whose direction, buttons and window fit it and whose requirements always hold; a press no
-    row takes ends the walk."""
+    command's inputs [(stick, buttons, frame)] (a cancel row's direction and press bits, the demo frame; buttons 0:
+    the stick moved alone, a dash's or a motion's) -> {press number from 1: bound} for the presses (the inputs with
+    buttons) that reach such a move; None when the definition names none. The inputs walk the converted moveset from
+    standing: a press takes the first input row of the current move (its groups inline) whose direction, buttons and
+    window (the press's frame of the move: from the frame the previous row moved on at, its start frame or its press's
+    when later) fit it and whose requirements always hold, or else an input-sequence row of it whose sticks the stick
+    made since the last row taken, ending with the press (the press too: its last input); the stick tapped, let go
+    and tapped again forward or back takes the move's dash row (f,f / b,b) that always holds; a move that goes on by
+    an automatic row (no input, always) before the press's frame is walked on first (moved_on). A press is marked when
+    its move is named, or the first named move its automatic rows go on to (reaches). A press no row takes
+    ends the walk, and so does one after the stick moved in a way no row took (a held state the walk does not know:
+    no mark rather than a wrong one). The function's `moves()` gives {move: bound} of the named moves (for a walk
+    made elsewhere: convert/movelist_rows.py)."""
     named = c.defn.MOVESET.get('bounds', {})
     if not named:
         return None
@@ -778,25 +792,112 @@ def command_bounds(c):
             else:
                 yield r
 
+    def always(r):
+        return all(cond == ALWAYS for cond, _ in TS.reqs(T, r['req']))
+
     def takes(r, stick, buttons, frame):
         bits = r['button'] & PRESS_BITS
         return bool(bits and r['direction'] < M.LIST_END and (not r['direction'] or r['direction'] & stick)
                     and (bits & buttons if r['button'] & ANY_OF else bits == buttons)
-                    and r['win_start'] <= frame <= r['win_end']
-                    and all(cond == ALWAYS for cond, _ in TS.reqs(T, r['req'])))
+                    and r['win_start'] <= frame <= r['win_end'] and always(r))
+
+    def sequence(r):
+        """[(stick bits, press bits)] of an input-sequence row's inputs (None: not one)."""
+        k = r['direction'] - SEQ0
+        if r['button'] or r['direction'] < SEQ0 or r['direction'] in (M.GROUP, M.GROUP_END) \
+                or not 0 <= k < len(T.get('input_sequences', ())):
+            return None
+        s = T['input_sequences'][k]
+        if s['inputs'] is None:
+            return None
+        return [(x['direction'] & 0x3FE, 0 if x['button'] & RELEASED else x['button'] & PRESS_BITS)
+                for x in T['inputs'][s['inputs']:s['inputs'] + s['amount']]]
+
+    def takes_sequence(r, taps, stick, buttons, frame):
+        """The row is an input sequence the stick's taps (since the last row) and the press make (its sticks but
+        neutral, in order, the last one with the press's buttons)."""
+        seq = sequence(r)
+        if not seq or not r['win_start'] <= frame <= r['win_end'] or not always(r):
+            return False
+        last_stick, last_buttons = seq[-1]
+        if not last_buttons or not (last_buttons == buttons or r['button'] & ANY_OF and last_buttons & buttons):
+            return False
+        want = [s for s, _ in seq[:-1] if s and s != NEUTRAL] + [last_stick]
+        made = [s for s in taps if s != NEUTRAL]
+        if not made or made[-1] != stick:
+            made.append(stick)
+        return 1 < len(want) <= len(made) and all(not w or w & m for w, m in zip(want, made[-len(want):]))
+
+    def begins(start, frame, at, row):
+        """The demo frame a row's move begins at (its frame 0; the next input's frame there = demo frame - this):
+        the press's when it is the first, else the frame the row moves on at (its start frame, or the press's frame
+        of the move when later)."""
+        return frame if start is None else start + max(at, row['start_frame'])
 
     def marks(presses):
-        marked = {c.newidx[c.kn[name]]: bound for name, bound in named.items()}     # (resolved when walked)
-        out, move, start = {}, TS.resolve(c.aliases, STANDING), None
-        for n, (stick, buttons, frame) in enumerate(presses, 1):
-            at = 1 if start is None else frame - start + 1
-            row = next((r for r in rows(move) if takes(r, stick, buttons, at)), None)
+        marked = moves()
+        out, move, start, taps, n = {}, TS.resolve(c.aliases, STANDING), None, [], 0
+        for stick, buttons, frame in presses:
+            at = 1 if start is None else frame - start
+            if not buttons:                         # the stick alone
+                if taps and taps[-1] == stick or not taps and stick == NEUTRAL:
+                    continue
+                taps.append(stick)
+                if stick in DASHES and taps[-3:] == [stick, NEUTRAL, stick]:
+                    row = next((r for r in rows(move) if r['direction'] == DASHES[stick] and not r['button']
+                                and r['win_start'] <= at <= r['win_end'] and always(r)), None)
+                    if row is not None:
+                        move, start, taps = TS.resolve(c.aliases, row['move_id']), begins(start, frame, at, row), []
+                continue
+            n += 1
+            if start is not None:
+                move, start, at = moved_on(move, start, at)
+            plain = not [s for s in taps if s != NEUTRAL and s != stick]   # (taps of the press's own stick at most)
+            row = next((r for r in rows(move) if plain and takes(r, stick, buttons, at)
+                        or taps and takes_sequence(r, taps, stick, buttons, at)), None)
             if row is None:
                 break
-            move, start = TS.resolve(c.aliases, row['move_id']), frame
-            if move in marked:
-                out[n] = marked[move]
+            move, start, taps = TS.resolve(c.aliases, row['move_id']), begins(start, frame, at, row), []
+            bound = reaches(move, marked)
+            if bound is not None:
+                out[n] = bound
         return out
+
+    def moved_on(move, start, at):
+        """(move, its start, the press's frame of it) after the automatic rows (no input, always) the move goes on by
+        before the press's frame (the earliest such row; not into the stance): a string's next hit pressed after the
+        game moved on by itself."""
+        stances = {TS.resolve(c.aliases, a) for a in (STANDING, STANDING + 1)}
+        for _ in range(AUTO_DEPTH):
+            autos = [r for r in rows(move) if not r['direction'] and not r['button'] and always(r)]
+            r = min(autos, key=lambda r: max(r['win_start'], r['start_frame']), default=None)
+            if r is None:
+                break
+            w, t = max(r['win_start'], r['start_frame']), TS.resolve(c.aliases, r['move_id'])
+            if w >= at or t >= len(T['moves']) or t in stances:
+                break
+            move, start, at = t, start + w, at - w
+        return move, start, at
+
+    def moves():
+        return {c.newidx[c.kn[name]]: bound for name, bound in named.items()}     # (resolved when walked)
+
+    def reaches(move, marked=None, depth=AUTO_DEPTH):
+        """The bound of the move a press goes to, or of the first named one its automatic rows (no input, always)
+        go on to (a string's later hit the game plays by itself: f,f+1+2's second hit); None: none named."""
+        marked = moves() if marked is None else marked
+        stances = {TS.resolve(c.aliases, a) for a in (STANDING, STANDING + 1)}
+        seen = set()
+        while move is not None and move not in seen and depth >= 0:
+            if move in marked:
+                return marked[move]
+            seen.add(move)
+            depth -= 1
+            move = next((t for t in (TS.resolve(c.aliases, r['move_id']) for r in rows(move)
+                                     if not r['direction'] and not r['button'] and always(r))
+                         if t < len(T['moves']) and t not in stances), None)
+        return None
+    marks.moves, marks.reaches = moves, reaches
     return marks
 
 
