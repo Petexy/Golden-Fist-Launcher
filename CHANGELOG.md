@@ -2,6 +2,23 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.9.1](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.9.1) - 2026-12-03
+
+**A fix for the game crashing right after the title screen on Linux with an AMD graphics card**, which started with version 26.3 of the Mesa graphics drivers. To get it, update the launcher and then let it update the game program. **The Windows launcher has its icon again.**
+
+### The game
+
+- **No more crash right after the title screen on Linux with an AMD graphics card.** Since Mesa 26.3, the game closed as soon as the title screen was over, with or without added fighters. It now starts as before. Older Mesa versions, NVIDIA and Intel graphics cards, and Windows were not affected.
+- **Let the launcher update the game program.** The fix is in the game program, which the launcher builds on your PC. On Home, click **UPDATE**: it updates the launcher to 0.9.1 and then builds the game again, which takes a few minutes. The .tar.gz launcher doesn't update itself: download the new one, start it and click **UPDATE**. Until the game is updated, the launcher asks you to update it before you play. Your saves and settings stay as they are.
+
+### Golden Fist Launcher
+
+- **Windows: the launcher's .exe has its icon again.** 0.9.0's Golden_Fist_Launcher-x86_64.exe showed a blank page in Explorer instead of the golden fist.
+
+### The added fighters
+
+- **Nothing changes for the added fighters.** They don't need to be updated or added again for this release.
+
 ## [0.9.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.9.0) - 2026-12-03
 
 **Golden Fist Launcher** replaces Ultimate Launcher: one launcher for Linux and Windows that looks like part of the game, works with a controller and updates everything with one button. **The game can now be played in French, German, Italian, Spanish, Russian or Polish**, and **Gon from Tekken 3** joins the added fighters. Also new: **your own name in the game**, **added fighters' own subtitles**, and fixes for **Team Battle**, **Mushroom Battle** and **Tekken Ball** with added fighters.
