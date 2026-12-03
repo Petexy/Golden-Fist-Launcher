@@ -245,6 +245,30 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     ef.shaderStorageImageWriteWithoutFormat = af.shaderStorageImageWriteWithoutFormat;
     storage_without_format = af.shaderStorageImageWriteWithoutFormat;
 
+    // VK_EXT_extended_dynamic_state, on whichever GPU offers it, for RADV
+    // 26.3.0 and 26.3.1 (Mesa): there a fragment shader writing depth or
+    // stencil gets a "PS epilog" when the depth/stencil test enable is
+    // dynamic, but the cache those epilogs live in is only made when the
+    // device enables one of a list of features, this one among them, not for
+    // the core Vulkan 1.3 states our draws use. Without it the first such draw
+    // (the one after the title screen) reads a null pointer in the driver.
+    // The draws need nothing new from it (they set the core 1.3 versions of
+    // the states), no Mesa driver but RADV reads the feature, and RADV only
+    // for that cache. Mesa's main branch makes the cache always: once 26.3.x
+    // is gone this can go.
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT eds{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT};
+    if (has_extension(available, VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &eds;
+        vkGetPhysicalDeviceFeatures2(physical, &query);
+    }
+    if (eds.extendedDynamicState) {
+        device_extensions.push_back(VK_EXT_EXTENDED_DYNAMIC_STATE_EXTENSION_NAME);
+        eds.pNext = e2.pNext;
+        e2.pNext = &eds;
+    }
+
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci[2]{};
     qci[0].sType = qci[1].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
