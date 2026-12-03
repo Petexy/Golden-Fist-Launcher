@@ -58,11 +58,12 @@ jobs:
     steps:
       - name: Install build dependencies
         # (openssl-3: the kit's OpenSSL, which the players' systems have; lld, squashfs-tools: make_appimage.sh;
-        # wine: the .exe's tests)
+        # wine: the .exe's tests; librsvg: rsvg-convert draws the .exe's icon, without it the .exe has none, as
+        # 0.9.0's)
         run: >-
           pacman -Syu --noconfirm --needed git cmake ninja clang lld gcc python
           python-numpy python-pillow zstd zlib openssl openssl-3 vulkan-headers
-          vulkan-icd-loader sdl3 shaderc mingw-w64-gcc squashfs-tools wine curl
+          vulkan-icd-loader sdl3 shaderc mingw-w64-gcc squashfs-tools wine curl librsvg
           libx11 libxext libxrandr libxcursor libxfixes libxi libxss libxtst
           libxkbcommon wayland wayland-protocols libdecor libpulse pipewire
           alsa-lib systemd-libs dbus mesa
