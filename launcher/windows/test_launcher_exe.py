@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -118,6 +119,36 @@ class LauncherExe(unittest.TestCase):
 def files_digest(exe):
     """The SHA-256 (hex) of the files in `exe` (what the stamp of their unpacking names first)."""
     return hashlib.sha256(payload(self_update.stored_files(exe))[:-self_update.TRAILER.size]).hexdigest()
+
+
+def resource_types(exe):
+    """The numbers of the resource types in the Windows program `exe` (3 RT_ICON, 14 RT_GROUP_ICON, ...): the top
+    level of its resource directory (data directory 2), read from the PE headers."""
+    data = Path(exe).read_bytes()
+    pe = struct.unpack_from('<I', data, 0x3C)[0]
+    sections, optional_size = struct.unpack_from('<H', data, pe + 6)[0], struct.unpack_from('<H', data, pe + 20)[0]
+    optional = pe + 24
+    directories = optional + (112 if struct.unpack_from('<H', data, optional)[0] == 0x20B else 96)
+    rva = struct.unpack_from('<I', data, directories + 2 * 8)[0]
+    if not rva: return []
+    for i in range(sections):
+        header = optional + optional_size + 40 * i
+        size, address, _, raw = struct.unpack_from('<IIII', data, header + 8)
+        if address <= rva < address + max(size, 1):
+            top = rva - address + raw
+            named, numbered = struct.unpack_from('<HH', data, top + 12)
+            return [struct.unpack_from('<I', data, top + 16 + 8 * j)[0] for j in range(named, named + numbered)]
+    return []
+
+
+@unittest.skipUnless(RELEASE, 'needs a release .exe (the third argument)')
+class ReleaseExeIcon(unittest.TestCase):
+    def test_icon(self):
+        # (make_launcher_exe.py leaves the icon out when rsvg-convert is missing: 0.9.0's .exe, the first made by
+        # GitHub Actions, showed a blank page in Explorer.)
+        types = resource_types(RELEASE)
+        self.assertIn(14, types, 'no icon (RT_GROUP_ICON) in %s: is rsvg-convert installed?' % RELEASE)
+        self.assertIn(3, types, 'no icon images (RT_ICON) in %s' % RELEASE)
 
 
 @unittest.skipUnless(RELEASE, 'needs a release .exe (the third argument)')
