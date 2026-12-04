@@ -148,6 +148,29 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(ranks, sorted(ranks))
 
 
+    def test_recoil_keeps_the_push_mode(self):
+        # a recoil on a block (every row into it tests the block) from moves of one mode with spheres off keeps that
+        # mode; a recoil some other row goes to, from a mode with every sphere on or from moves of two modes, or one
+        # whose own mode is not 0 keeps its own (made-up moves: rows (requirement, target global id) by move)
+        rows = {Ref(False, 1): [(27, 2)], Ref(False, 2): [], Ref(False, 3): [(27, 4)], Ref(False, 4): [],
+                Ref(False, 5): [(0, 4), (27, 6)], Ref(False, 6): [], Ref(False, 7): [(27, 8)],
+                Ref(False, 8): [], Ref(True, 0): [(27, 8)]}
+        modes = {Ref(False, 1): 0xF00, Ref(False, 3): 0xF00, Ref(False, 5): 0x0, Ref(False, 7): 0xF00,
+                 Ref(True, 0): 0xF70}
+        g = object.__new__(G.Graft3)
+        g.stats, g._into = collections.Counter(), None
+        g.f = types.SimpleNamespace(
+            rows=lambda ref: [moves3.Row(X.Cancel(0, 0, q, 0, t, 6, 1, 255, 1), None) for q, t in rows[ref]],
+            refs=lambda: [r for r in rows if not r.common], common=types.SimpleNamespace(moves=[0]),
+            target=lambda gid: Ref(False, gid), push_mode=lambda ref: modes.get(ref, 0))
+        self.assertEqual(g.recoil_push_mode(Ref(False, 2), 0), 0xF00)          # m1's block recoil
+        self.assertEqual(g.recoil_push_mode(Ref(False, 4), 0), 0)              # also the always row of m5
+        self.assertEqual(g.recoil_push_mode(Ref(False, 6), 0), 0)              # from every sphere on
+        self.assertEqual(g.recoil_push_mode(Ref(False, 8), 0), 0)              # from two modes
+        self.assertEqual(g.recoil_push_mode(Ref(False, 2), 0x35), 0x35)        # its own mode is not 0
+        self.assertEqual(g.stats['recoils on a block keeping the push mode of the move blocked'], 1)
+
+
 class ListTest(unittest.TestCase):
     def setUp(self):
         self.f = fighter()
@@ -189,6 +212,40 @@ class ListTest(unittest.TestCase):
         self.assertEqual(g.T['cancel_extras'][either['extradata']]['value'], 150)
         end = g.conv_list(Ref(False, 1))[2]
         self.assertEqual(g.T['cancel_extras'][end['extradata']]['value'], 128)      # nothing learnt: the donor's
+
+    def test_blocked_recoil_takes_ttt2s_value(self):
+        # a row on a block (Tekken 3's 27) into another clip whose learnt value TTT2's recoils on a block never have
+        # (the automatic rows' 0x401 without the frame count: 0x1) takes the value most of them have; one they have
+        # stays; rows on no block, and nothing learnt about blocks, keep theirs (made-up values)
+        L = G.Learnt()
+        L.extradata[('auto', 6)][0x401] += 3
+        g = bare(self.f, L)
+        value = lambda row: g.T['cancel_extras'][row['extradata']]['value']
+        self.assertEqual(value(g.conv_row(cancel(moves3.ANY_OF, req=27))), 0x1)        # nothing learnt about blocks
+        L.blocked.update({0x80: 5, 0x182: 2})
+        self.assertEqual(L.blocked_extra(), 0x80)
+        self.assertEqual(value(g.conv_row(cancel(moves3.ANY_OF, req=27))), 0x80)
+        self.assertEqual(value(g.conv_row(cancel(moves3.ANY_OF))), 0x1)                # no block
+        L.extradata[('auto', 6)][0x182] += 9
+        self.assertEqual(value(g.conv_row(cancel(moves3.ANY_OF, req=27))), 0x182)      # TTT2's recoils have it
+        self.assertEqual(g.stats["rows on a block into another clip: TTT2's value for a recoil"], 1)
+
+    def test_learn_blocked_recoils(self):
+        # TTT2's automatic rows on a block into a move of another clip vote their value; into the same clip, the
+        # stance or the crouch, a press or another requirement do not (a made-up TTT2 moveset)
+        T = {'requirements': [dict(condition=G.BLOCKED, param=0), dict(condition=G.TT_END, param=0),
+                              dict(condition=0, param=0), dict(condition=G.TT_END, param=0)],
+             'cancel_extras': [dict(value=0x80), dict(value=0x401), dict(value=0x99)],
+             'group_cancels': [], 'moves': [dict(anim=k, cancel=None) for k in (0, 1, 2, 3, 0)]}
+        row = lambda d, b, req, ex, t: dict(direction=d, button=b, req=req, extradata=ex, move_id=t)
+        T['cancels'] = [row(0, 0, 0, 0, 1), row(0, 0, 0, 1, 4), row(0, 0, 0, 2, G.STANDING),
+                        row(0, 0, 0, 2, G.CROUCHING), row(0, G.PRESS | 1, 0, 2, 1), row(0, 0, 2, 2, 1),
+                        row(G.LIST_END, 0, 2, 2, 0)]
+        T['moves'][0]['cancel'] = 0
+        m = types.SimpleNamespace(tables=T, aliases=[0, 2, 3])          # (the stance move 2, the crouch move 3)
+        L = G.Learnt()
+        L.add_blocked(m, G.MR.Walk(T, m.aliases))
+        self.assertEqual(dict(L.blocked), {0x80: 1})
 
     def test_turned_to_him(self):
         # a row that keeps the facing (mode 6) into an attack, from a move that keeps turning to the opponent: the

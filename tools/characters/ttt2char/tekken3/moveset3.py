@@ -833,6 +833,7 @@ class Learnt:
         self.flags = collections.Counter()              # (Tekken 3's hit flags == TTT2's high half) votes
         self.active = collections.Counter()             # TTT2 first_active - Tekken 3's, over attack pairs
         self.pairs = {}                                 # fid -> [(Ref, TTT2 move)]
+        self.blocked = collections.Counter()            # TTT2's rows on a block into another clip: extradata votes
         self.stats = collections.Counter()
 
     def add(self, f, m, pairs):
@@ -872,6 +873,22 @@ class Learnt:
                 st = t3_step(f, r)
                 for v in rows2.get(st, ()):
                     self.extradata[(t3_kind(r), r.flags)][v] += 1 / len(rows2[st])
+        self.add_blocked(m, w)
+
+    def add_blocked(self, m, w):
+        """Learn the cancel extradata of TTT2's own automatic rows that go on, when the opponent blocked the move's hit,
+        to a recoil of another clip (a move of its own: not the stance or the crouch; the blocker takes the guard's
+        push), from a TTT2 moveset m (its movelist_rows.Walk w)."""
+        moves, extras = m.tables['moves'], m.tables['cancel_extras']
+        stances = {tagsystem.resolve(m.aliases, a) for a in (STANDING, CROUCHING)}
+        for j, y in enumerate(moves):
+            for r in w.rows(j):
+                t = w.target(r)
+                if t is None or r['extradata'] is None or w.kind(r) != 'auto' or t in stances \
+                        or moves[t]['anim'] == y['anim']:
+                    continue
+                if tagsystem.has(m.tables, r['req'], BLOCKED):
+                    self.blocked[extras[r['extradata']]['value']] += 1
 
     @staticmethod
     def _top(c):
@@ -889,6 +906,10 @@ class Learnt:
     def vuln(self, state):
         v = self._top(self.vulns.get(state))
         return state if v is None else v
+
+    def blocked_extra(self):
+        """The cancel extradata most of TTT2's rows on a block into another clip have (add_blocked), else None."""
+        return self._top(self.blocked)
 
     def extra(self, kind, flags, skip=None):
         """The learnt TTT2 cancel extradata value of a Tekken 3 row (kind, flags), else None. skip(value): a value
@@ -958,6 +979,7 @@ class Graft3(MS.Converter):
         self.donor_pack, self.newid, self.defn, self.log = donor_pack, newid, d, log
         self.tag_states = tag_states
         self.stats, self.dropped = collections.Counter(), collections.Counter()
+        self._into = None                               # recoil_push_mode's {target Ref: push modes of rows into it}
         self.T = {t: [dict(r) for r in rows] for t, rows in donor.tables.items()}
         self.strings = bytearray(donor.raw[motbin.BASE:motbin.BASE + donor.table_info['reactions'][0]])
         while self.strings and self.strings[-1] == 0:
@@ -1289,7 +1311,8 @@ class Graft3(MS.Converter):
                     move_id_lo=0, hit_condition=self.d.tables['moves'][self.still]['hit_condition'], anim_len=0,
                     airborne_start=air[0], airborne_end=air[1], ground_fall=air[2], voiceclip=None, extraprops=None,
                     begin_props=None, end_props=None, bitfield=tpl['bitfield'], hitbox=self.hitbox(ref),
-                    first_active=x.first_active, last_active=x.last_active, m_a8=self.push_mode(ref),
+                    first_active=x.first_active, last_active=x.last_active,
+                    m_a8=self.recoil_push_mode(ref, self.push_mode(ref)),
                     distance=tpl['distance'])
 
     def push_mode(self, ref):
@@ -1298,6 +1321,31 @@ class Graft3(MS.Converter):
             self.stats['ground throws without push spheres'] += 1
             return NO_PUSH
         return self.f.push_mode(ref)
+
+    def recoil_push_mode(self, ref, mode):
+        """A move's push mode (mode: push_mode's): for a recoil on a block with every sphere on (mode 0), the mode of
+        the moves before it when every row of his into it goes on as the opponent blocked (rows requirement_rows
+        turns into BLOCKED) from moves of one mode with spheres off; else mode. Their spheres off let his body into
+        the blocker's; the recoil turning them on as it began shoved both apart in one frame. Kept, he leaves the
+        blocker by the recoil's own travel."""
+        if mode:
+            return mode
+        if self._into is None:
+            self._into = collections.defaultdict(set)
+            refs = self.f.refs() + [Ref(True, i) for i in range(len(self.f.common.moves))]
+            for source in refs:
+                for row in self.f.rows(source):
+                    t = self.f.target(row.record.move) if row.record.cmd != X.END else None
+                    if t is not None:
+                        rules = requirement_rows(row.record.req, row.record.param) or ()
+                        blocked = any(c == BLOCKED for c, _ in rules)
+                        self._into[t].add(self.f.push_mode(source) if blocked else None)
+        modes = self._into.get(ref, set())
+        before = next(iter(modes)) if len(modes) == 1 else None
+        if before is None or before & moves3.PUSH_MODE_MASK or not before & NO_PUSH:
+            return mode
+        self.stats['recoils on a block keeping the push mode of the move blocked'] += 1
+        return before
 
     def target(self, gid, input_target=False, reaction=False):
         """A global id (his map) -> the new moveset's move id (his stance and crouch: their alias slots), or None.
@@ -1364,6 +1412,8 @@ class Graft3(MS.Converter):
             self.stats['rows into a jump that turns him to the opponent: the donor stance\'s jump value'] += 1
         else:
             extradata = self.extradata(kind, flags, capture, keep=keep)
+            if any(c == BLOCKED for c, _ in rows) and not keep and not capture:
+                extradata = self.recoil_extradata(extradata, flags)
         if capture and r.req in OTHER_WAY_UP and extradata is not None:
             extradata = self.extradata_value(self.T['cancel_extras'][extradata]['value'] | TURN_ROW, capture=True)
             self.stats['ground throw connects on the other way up: the facing turned half round by the row'] += 1
@@ -1371,6 +1421,19 @@ class Graft3(MS.Converter):
                     extradata=extradata,
                     win_start=r.win_start, win_end=window(r.win_end),
                     start_frame=r.win_start if r.start == moves3.NO_START else r.start, move_id=t, option=0)
+
+    def recoil_extradata(self, extradata, flags):
+        """The cancel extradata (index) of a row that goes on to another clip when the opponent blocked: its own when
+        TTT2's recoils on a block have that value too (Learnt.add_blocked), else the value most of them have: with a
+        value they never have (the automatic rows' less the frame count kept) the blocker's guard push went to him
+        and slid his recoil back over the first frames, a jump."""
+        top = self.L.blocked_extra()
+        if extradata is None or top is None:
+            return extradata
+        if self.T['cancel_extras'][extradata]['value'] & ~TURN_ROW in {v & ~TURN_ROW for v in self.L.blocked}:
+            return extradata
+        self.stats['rows on a block into another clip: TTT2\'s value for a recoil'] += 1
+        return self.extradata_value(top, flags)
 
     def same_clip(self, source, gid):
         """Whether the move global id gid names plays the clip of his move `source` (a Ref; None: unknown): its

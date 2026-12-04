@@ -26,7 +26,7 @@ import import_character                                         # noqa: E402
 import launcher                                                 # noqa: E402
 from ttt2char import InputError, importer, pack, source         # noqa: E402
 from ttt2char.characters import CHARACTERS, GAMES, definition, game_of     # noqa: E402
-from ttt2char.convert import outfits, weapons                   # noqa: E402
+from ttt2char.convert import movelist_rows, outfits, weapons    # noqa: E402
 from ttt2char.tekken3 import importer3, skeleton3               # noqa: E402
 from ttt2char.ttt2 import bone                                  # noqa: E402
 
@@ -92,15 +92,18 @@ class Definition(unittest.TestCase):
 
     def test_command_list_moves_distinct(self):
         # one move shows under one name of his list (two names on one move = two entries with the same input), and
-        # an entry's options are ones the list knows (a state his list names, a demo distance)
+        # an entry's options are ones the list knows (a state the walk starts from, taps, a move walked through, the
+        # opponent's place, a demo distance)
         entries = {}
         for x in GON.COMMANDS:
             if isinstance(x, str):
                 continue
             entries.setdefault(x[0], set()).add(x[1])
             options = x[2] if len(x) > 2 else {}
-            self.assertLessEqual(set(options), {'state', 'distance'})
-            self.assertIn(options.get('state', 'crouch'), ('crouch', 'jump'))
+            self.assertLessEqual(set(options), {'state', 'distance', 'taps', 'via', 'setup'})
+            self.assertIn(options.get('state', 'crouch'), ('crouch', 'jump', 'rising', 'back'))
+            self.assertRegex(options.get('via', 'm0'), r'^[mc]\d+$')
+            self.assertIn(options.get('setup', 'front'), movelist_rows.SETUPS)
         self.assertEqual({k: v for k, v in entries.items() if len(v) > 1}, {})
 
     def test_hit_point_slots(self):
