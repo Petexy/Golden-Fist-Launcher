@@ -105,11 +105,13 @@ class CommandTest(unittest.TestCase):
         # him out of his hand's reach); any other move keeps Tekken 3's mode
         rows = {Ref(False, 1): [2, 0], Ref(False, 2): [0, 12], Ref(False, 3): [17], Ref(False, 4): [18, 9]}
         g = object.__new__(G.Graft3)
-        g.stats = collections.Counter()
+        g.stats, g.no_push = collections.Counter(), set()
         g.f = types.SimpleNamespace(
             rows=lambda ref: [moves3.Row(types.SimpleNamespace(req=q), None) for q in rows[ref]],
             push_mode=lambda ref: 0x35)
         self.assertEqual([g.push_mode(Ref(False, k)) for k in (1, 2, 3, 4)], [0x35, G.NO_PUSH, G.NO_PUSH, 0x35])
+        self.assertEqual(g.push_mode(Ref(False, 2)), G.NO_PUSH)                 # (asked again: counted once)
+        self.assertEqual(g.no_push, {Ref(False, 2), Ref(False, 3)})             # the attempts ground_throw_twins takes
         self.assertEqual(G.NO_PUSH & 0xF, 0)                                    # mode 0: the sphere bits apply
         self.assertEqual(G.NO_PUSH >> 4, 0xFF)                                  # every one of the 8 spheres off
         self.assertEqual(G.LYING_THROWS, frozenset(k for k in G.THROW_CONNECTS
@@ -537,30 +539,37 @@ class LyingThrowTest(unittest.TestCase):
         g = bare(fighter())
         g.twins = {}
         g.f = types.SimpleNamespace(push_mode=lambda ref: 0x35)
-        g.newidx = {Ref(False, 0): 0, Ref(False, 1): 1}
+        g.newidx = {Ref(False, 0): 0, Ref(False, 1): 1, Ref(False, 2): 2}
+        g.no_push = {Ref(False, 1)}                     # (move 2's own push mode is the same number: not a throw)
         end = dict(direction=G.LIST_END, button=0, req=ALWAYS, extradata=0, win_start=0, win_end=0, start_frame=0,
                    move_id=0x8001, option=0)
-        g.T['cancels'] = [dict(end, direction=0x2, button=0x5, win_start=1, win_end=5, move_id=1), dict(end),
-                          dict(end, direction=0, req=ALWAYS, move_id=7), dict(end)]
+        g.T['cancels'] = [dict(end, direction=0x2, button=0x5, win_start=1, win_end=5, move_id=1), dict(end, move_id=1),
+                          dict(end, direction=0, req=ALWAYS, move_id=7), dict(end), dict(end)]
         g.T['group_cancels'] = [dict(end, direction=G.GROUP, move_id=1),                 # a group call: a list
                                 dict(end, direction=0x4, button=0x5, move_id=1),
                                 dict(end, direction=G.GROUP_END, move_id=1)]
-        g.T['moves'] = [dict(m_a8=0, first_active=0, cancel=0, hitlevel=0, last_active=0),
-                        dict(m_a8=G.NO_PUSH, first_active=20, last_active=20, cancel=2, hitlevel=0x17)]
+        g.T['moves'] = [dict(m_a8=0, first_active=0, cancel=0, hitlevel=0, last_active=0, transition=1),
+                        dict(m_a8=G.NO_PUSH, first_active=20, last_active=20, cancel=2, hitlevel=0x17,
+                             transition=0x8001),
+                        dict(m_a8=G.NO_PUSH, first_active=12, last_active=13, cancel=4, hitlevel=0x17,
+                             transition=0x8001)]
         g.ground_throw_twins()
-        self.assertEqual(len(g.T['moves']), 3)
-        twin = g.T['moves'][2]
+        self.assertEqual(len(g.T['moves']), 4)                                          # (no twin of move 2)
+        twin = g.T['moves'][3]
         self.assertEqual((twin['m_a8'], twin['hitlevel'], twin['first_active']), (0x35, 0, 0))
-        self.assertEqual(g.T['cancels'][0]['move_id'], 2)                              # the press -> the twin
+        self.assertEqual(g.T['cancels'][0]['move_id'], 3)                              # the press -> the twin
+        self.assertEqual(g.T['cancels'][1]['move_id'], 3)                              # an END into it too
+        self.assertEqual(g.T['moves'][0]['transition'], 3)                             # and a move going on into it
         first = g.T['cancels'][twin['cancel']]
         self.assertEqual((first['move_id'], first['win_start'], first['win_end']), (1, 1, 19))
         rows = g.T['requirements'][first['req']:]
         self.assertEqual((rows[0]['condition'], rows[1]['condition']), (G.DOWN_NEAR, G.TT_END))  # lying, not juggled
         self.assertGreaterEqual(rows[0]['param'], 10000)                                     # anywhere
-        self.assertEqual([r['move_id'] for r in g.T['group_cancels']], [1, 2, 1])            # group rows name lists
+        self.assertEqual([r['move_id'] for r in g.T['group_cancels']], [1, 3, 1])            # group rows name lists
         self.assertTrue(g.T['cancel_extras'][first['extradata']]['value'] & G.KEEP_FRAME)
         self.assertEqual(g.T['cancels'][twin['cancel'] + 1]['move_id'], 7)              # then the attempt's rows
         self.assertEqual(g.T['moves'][1]['m_a8'], G.NO_PUSH)                            # the attempt as it was
+        self.assertEqual(g.T['moves'][1]['transition'], 0x8001)
 
 
 class VictimThrowTest(unittest.TestCase):

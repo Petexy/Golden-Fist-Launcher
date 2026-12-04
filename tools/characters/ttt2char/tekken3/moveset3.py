@@ -66,7 +66,7 @@ from .moves3 import Ref
 
 # ------------------------------------------------------------------------------------------------ TTT2's format
 LIST_END, GROUP, GROUP_END = M.LIST_END, M.GROUP, M.GROUP_END
-NOT_A_MOVE = (LIST_END, GROUP, GROUP_END)       # rows whose move id names no move (a group call: a group list)
+GROUP_ROWS = (GROUP, GROUP_END)                 # rows whose move id is a group list's index (a group call), not a move
 TT_END = M.END_REQ['ttt2']
 STANDING, CROUCHING = 0x8001, 0x8002            # alias slots of the stance and the crouch (a target)
 DASH_FORWARD, DASH_BACK = 0x8001, 0x8002        # cancel directions of the dashes
@@ -577,10 +577,9 @@ def lie_cost(a, b, half=False):
     return float(sum(retarget.angle(x, Y @ y if half else y) for x, y in zip(a[:2], b[:2])))
 
 
-def _resplit_hara(v, kind, R_new, frames, ref=None):
+def _resplit_hara(v, kind, R_new, frames):
     """Body channel values with HARA_ROT1's world R_new on `frames` (a slice; R_new: one per frame of v), MUNE1 and
-    KOSHI re-split so that their worlds stay; the changed frames in the hemisphere of `ref` (nch, 3) on its frame when
-    given (ref_frame) or else carried on from the frame before."""
+    KOSHI re-split so that their worlds stay; the changed frames' rotation values carried on from the frame before."""
     import numpy as np
     from ..convert import retarget
     H = animation.local_rotation(v[:, HARA], kind)
@@ -1040,6 +1039,7 @@ class Graft3(MS.Converter):
         self._templates()
         self.counterpart, self.victims, self.connects = {}, {}, {}
         self.lying_connects, self.twins = {}, {}       # connect -> lying the other way up (OTHER_WAY_UP); twins
+        self.no_push = set()                            # the ground throw attempts push_mode gave NO_PUSH
         self.connect_from = {}                          # connect -> (the attempt it is caught from, the row's frame)
         self.face = None                    # face3.Timelines: his face's rows on his moves (None: none)
         self.look_voice = False             # the moveset of his 3DS look's voice (look3ds.voiced): its own shouts too
@@ -1543,7 +1543,9 @@ class Graft3(MS.Converter):
     def push_mode(self, ref):
         """The move's push mode (m_a8): Tekken 3's (moves3.Fighter.push_mode), NO_PUSH for a ground throw."""
         if any(row.record.req in LYING_THROWS for row in self.f.rows(ref)):
-            self.stats['ground throws without push spheres'] += 1
+            if ref not in self.no_push:
+                self.no_push.add(ref)
+                self.stats['ground throws without push spheres'] += 1
             return NO_PUSH
         return self.f.push_mode(ref)
 
@@ -2752,11 +2754,12 @@ class Graft3(MS.Converter):
         """Each ground throw attempt (NO_PUSH) gets a twin its rows go to: the same move with Tekken 3's push mode and
         no hit, whose first row goes on into the attempt from its own frame once the opponent lies on the floor
         (DOWN_NEAR anywhere: not while he is juggled), before the attempt's active frame; its other rows the
-        attempt's (see NO_PUSH). Only rows that name a move are repointed (a group call names a group list)."""
+        attempt's (see NO_PUSH). Every row into the attempt (an END's next move too) and every move going on into it
+        is repointed to the twin; a group call's row is not (its move id names a group list)."""
         moves, cancels = self.T['moves'], self.T['cancels']
         for ref in sorted(self.newidx):
             g = self.newidx[ref]
-            if g >= len(moves) or moves[g]['m_a8'] != NO_PUSH or not moves[g]['first_active']:
+            if ref not in self.no_push or g >= len(moves) or not moves[g]['first_active']:
                 continue
             tw = dict(moves[g], m_a8=self.f.push_mode(ref), hitlevel=0, first_active=0, last_active=0)
             own = []
@@ -2778,9 +2781,13 @@ class Graft3(MS.Converter):
             for table in ('cancels', 'group_cancels'):
                 for n, r in enumerate(self.T[table]):
                     if r['move_id'] == g and not (table == 'cancels' and tw['cancel'] <= n) and \
-                            r['direction'] not in NOT_A_MOVE:
+                            r['direction'] not in GROUP_ROWS:
                         r['move_id'] = t
                         self.stats['rows into a ground throw attempt -> its twin (pushes, no hit)'] += 1
+            for n, mv in enumerate(moves[:t]):
+                if mv['transition'] == g and n != g:
+                    mv['transition'] = t
+                    self.stats['moves going on into a ground throw attempt -> its twin'] += 1
 
     @staticmethod
     def clip_bytes(key, clip):
