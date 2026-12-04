@@ -193,65 +193,102 @@ MOVESET = {
 }
 
 # ------------------------------------------------------------------------------------------------ command list
-# his command list in Practice: the entries of his own Tekken 3 list (by their number in it: the names are read from
-# the player's disc when the importer runs, tekken3/names3.py), each with the Tekken 3 move it shows ('m' + the move's
-# number in his moveset: the move the entry's input ends on), or our own title text; after them his moves his list
-# does not show, each with our own name for it (TTT2's lists show every move: the names stand in every language, as
-# TTT2's own move names do; the inputs are glyphs). An entry made from a state
-# (crouching, jumping: his list's own state words) says so ({'state': 'crouch' | 'jump'}): the walk of the list
-# (convert/movelist_rows.py) starts from the stance, so such an entry shows only when the stance reaches its move,
-# else it is left out (4: the crouch's d/b+3+4 starts the d+3+4 move and goes on to its own move while d/b is still
-# held; 10: the jump's 3+4 later than m192's frames)
+# his command list in Practice, grouped and ordered as TTT2's own lists are (buttons alone, then by the stick: f, d/f,
+# d, d/b, b, u/b, u, u/f, a follow-up after the move it follows; dashes, running, rising, crouching, jumping, his back
+# turned, throws, ground throws): the entries of his own Tekken 3 list (by their number in it: the names are read
+# from the player's disc when the importer runs, tekken3/names3.py), each with the Tekken 3 move it shows ('m' + the
+# move's number in his moveset: the move the entry's input ends on), and his moves his list does not show, each with
+# our own name for it (TTT2's lists show every move: the names stand in every language, as TTT2's own move names do;
+# the inputs are glyphs). The list's walk (convert/movelist_rows.py) starts from the stance; an entry's options:
+# 'state' 'crouch' | 'jump' (from the crouch or a jump: the stick held shown), 'rising' (rising from the crouch) |
+# 'back' (his back turned: both start with TTT2's own words for it, read from the player's lists at import; with
+# none the entry is left out), 'taps' (sticks alone tapped on the way: a dash of steps, a short hop, a roll, a move
+# going on to another as it ends), 'via' (the walk through that move: the roll his list's d/b+3+4 goes on to, the
+# lying his list's d/b+1+2 ends in), 'setup' (where the demo places the opponent: lying for a ground throw, whose
+# entry starts with TTT2's words for it), 'distance' (the demo's). An entry whose move the walk does not reach is
+# left out (4: the crouch's d/b+3+4 starts the d+3+4 move and goes on to its own move while d/b is still held; 10:
+# the jump's 3+4 later than m192's frames)
+TAPS, RISING, BACK = {'taps': True}, {'state': 'rising'}, {'state': 'back'}
+RUN = dict(TAPS, distance=3000)       # (a run's moves from further off: the run takes him there)
+CROUCH, JUMP = {'state': 'crouch'}, {'state': 'jump'}
 COMMANDS = [
-    'Tekken 3',
+    ('m143', 'Punch flurry'),
+    ('m27', 'Quick punch'),
+    ('m115', 'Low kick'),
+    ('m150', 16),
+    ('m131', 13),
+    ('m177', 'Breath, then strike'),
+    ('m170', 5),
+    ('m184', 'All-out charge'),
+    ('m49', 'Punch pair'),
+    ('m157', 17),
+    ('m116', 'Low poke kick'),
     ('m206', 0),
-    ('m162', 1),
+    ('m212', 8),
+    ('m200', 6),
+    ('m40', 'Mid kick'),
+    ('m202', 'Stagger push'),
+    ('m199', 'Hop kick'),
+    ('m217', 'Crouching jab'),
+    ('m39', 'Low crouch kick'),
+    ('m129', 9),
+    ('m166', 14),
+    ('m228', 'Kick from lying', dict(TAPS, via='m168')),
+    ('m42', 15),
+    ('m53', 'Forward roll', TAPS),
+    ('m224', 'Forward roll kick', dict(TAPS, via='m53')),
+    ('m66', 'Forward roll pounce', dict(TAPS, via='m53')),
+    ('m54', 'Backward roll', TAPS),
+    ('m226', 'Backward roll kick', dict(TAPS, via='m54')),
+    ('m144', 'Heavy punch'),
+    ('m130', 7),
+    ('m267', 'Knockdown push'),
+    ('m154', 'Roll back'),
+    ('m121', 18),
+    ('m245', 'Backward hop kick'),
+    ('m197', 'Backward body splash'),
+    ('m120', 18),
+    ('m102', 'Hopping punch'),
+    ('m243', 'Small hop kick'),
+    ('m195', 'Body splash'),
+    ('m192', 12),
+    ('m119', 18),
+    ('m244', 'Forward hop kick'),
+    ('m196', 'Forward body splash'),
+    ('m240', 'Short hop punch', TAPS),
+    ('m246', 'Short hop kick', TAPS),
     ('m125', 2),
     ('m127', 3),
-    ('m215', 4, {'state': 'crouch'}),
-    ('m170', 5),
-    ('m200', 6),
-    ('m130', 7),
-    ('m212', 8),
-    ('m129', 9),
-    ('m263', 10, {'state': 'jump'}),
-    ('m172', 11, {'state': 'crouch'}),
-    ('m192', 12),
-    ('m131', 13),
-    ('m166', 14),
-    ('m42', 15),
-    ('m150', 16),
-    ('m157', 17),
-    ('m120', 18),
-    ('m121', 18),
-    ('m119', 18),
+    ('m162', 1),
+    ('m210', 'Crouch dash punch', TAPS),
+    ('m213', 'Running punch', RUN),
+    ('m31', 'Running high kick', RUN),
+    ('m43', 'Running low kick', RUN),
+    ('m50', 'Running double kick', RUN),
+    ('m51', 'Running triple kick', RUN),
+    ('m218', 'Rising punch', RISING),
+    ('m219', 'Rising left kick', RISING),
+    ('m220', 'Rising right kick', RISING),
+    ('m221', 'Rising double kick', RISING),
+    ('m215', 4, CROUCH),
+    ('m172', 11, CROUCH),
+    ('m35', 'Crouching sweep', CROUCH),
+    ('m37', 'Crouching low kick', CROUCH),
+    ('m38', 'Crouching toe kick', CROUCH),
+    ('m263', 10, JUMP),
+    ('m247', 'Jumping kick', JUMP),
+    ('m234', 'Jumping punch', JUMP),
+    ('m117', 'Turning punch', BACK),
+    ('m28', 'Turning double punch', BACK),
+    ('m222', 'Turning kick', BACK),
+    ('m32', 'Turning low punch', BACK),
+    ('m223', 'Turning low kick', BACK),
+    ('m237', 'Turning jump kick', dict(BACK, taps=True)),
+    ('m59', 'Turning throw', BACK),
+    ('m60', 'Turning throw', BACK),
     ('m55', 19),
     ('m56', 19),
-    ('m27', 'Quick punch'),
-    ('m143', 'Punch flurry'),
-    ('m49', 'Punch pair'),
-    ('m144', 'Heavy punch'),
-    ('m267', 'Knockdown push'),
-    ('m202', 'Stagger push'),
-    ('m177', 'Breath, then strike'),
-    ('m217', 'Crouching jab'),
-    ('m102', 'Hopping punch'),
-    ('m115', 'Low kick'),
-    ('m116', 'Low poke kick'),
-    ('m39', 'Low crouch kick'),
-    ('m40', 'Mid kick'),
-    ('m199', 'Hop kick'),
-    ('m243', 'Small hop kick'),
-    ('m244', 'Forward hop kick'),
-    ('m245', 'Backward hop kick'),
-    ('m195', 'Body splash'),
-    ('m196', 'Forward body splash'),
-    ('m197', 'Backward body splash'),
-    ('m154', 'Roll back'),
-    ('m184', 'All-out charge'),
-    ('m35', 'Crouching sweep', {'state': 'crouch'}),
-    ('m37', 'Crouching low kick', {'state': 'crouch'}),
-    ('m38', 'Crouching toe kick', {'state': 'crouch'}),
-    ('m247', 'Jumping kick', {'state': 'jump'}),
-    ('m234', 'Jumping punch', {'state': 'jump'}),
+    ('m57', 'Ground throw', dict(TAPS, setup='face up feet', distance=1000)),
+    ('m58', 'Ground throw', dict(TAPS, setup='face up feet', distance=1000)),
+    ('m58', 'Ground throw', dict(TAPS, setup='face down feet', distance=1000)),
 ]

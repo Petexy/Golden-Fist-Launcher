@@ -33,7 +33,9 @@ or a state on the way) by its walked path (walked_bound): every move the definit
 
 Written for this project (no third-party code).
 """
+import collections
 import heapq
+import struct
 
 from . import idmaps as M
 from . import tagsystem as TS
@@ -71,8 +73,43 @@ FRAMES = 255                            # a demo input's frames at most
 # goes), the frames the demo holds it before that move begins, the frame of that move the first press is made at;
 # the stick stays held up to that press). The text starts with that stick shown held. Such a walk also takes a row
 # with a direction alone (the stick held on into the next move: a move that turns into another while it is held)
-STATES = {'crouch': (0x4, 21, 1), 'jump': (0x100, 3, 10)}
+STATES = {'crouch': (0x4, 21, 1), 'jump': (0x100, 3, 10), 'rising': (0x4, 21, 2)}
 HOLD_FRAMES = 2                         # a held stick's frames in the demo (the row's window is often one frame)
+LET_GO = 2                              # taps: the first frame of a move the stick is let go at
+KEEP_FRAME = 0x400                      # a row's cancel value: the move it goes on to counts on from this one's frame
+KEPT = None                             # a path step's start for such a row (taps: the demo's frames go on, a frame later)
+# 'rising' (rising from the crouch): the walk starts from the crouch as 'crouch' does, but the demo lets the stick go
+# for a frame before the first press (its press is made with the stick let go) and the text shows TTT2's own words
+# for it (state_words) in place of the held stick. 'back': the walk starts from the stance turned away from the
+# opponent (rows that test it hold), the demo starts him so (its setup's BACK_SLOT) and the text starts with
+# TTT2's words for it. Option 'taps': the walk also takes rows with a stick alone, the stick let go among them
+# (a dash of steps: f, N, d, d/f), each tapped for a frame in the demo and shown (the let-go as NEUTRAL_MARK).
+# Option 'setup': where the demo places the opponent (SETUPS), a throw's text starting with TTT2's own words for a
+# throw from there.
+BACK_TURNED = 69                        # TTT2's requirement: turned away from the opponent
+OPPONENT_DOWN = 124                     # TTT2's requirement: the opponent lying (a setup's lying opponent: true)
+LYING = (5, 6)                          # a setup's opponent actions: lying face up, face down
+NEUTRAL_MARK = '\u2606'                 # TTT2's lists' mark for the stick let go between two inputs
+SETUP_SLOTS, BACK_SLOT = 7, 5           # a demo's setup: (opponent action, distance, angle, ?, ?, back turned, ?)
+QUARTER = 0x4000                        # a setup angle's quarter turn (a u16 turn)
+# a setup option -> (the opponent's action: 0 standing, 5 lying face up, 6 lying face down; the quarter turns
+# around the fighter it is placed at)
+SETUPS = {'front': (0, 0), 'right': (0, 1), 'behind': (0, 2), 'left': (0, 3),
+          'face up feet': (5, 0), 'face up side': (5, 1), 'face up head': (5, 2),
+          'face down head': (6, 0), 'face down right': (6, 1), 'face down feet': (6, 2), 'face down left': (6, 3)}
+THROW_BUTTONS = (5, 10)                 # the throws' buttons (1+3, 2+4): a throw's command
+COMMANDS = 9                            # the command languages of a list (jp en fr it de es ru ko zh)
+
+
+ROUND = [0x40, 0x8, 0x4, 0x2, 0x10, 0x80, 0x100, 0x200]      # the sticks around (f, d/f, d, ...)
+
+
+def _turn(a, b):
+    """How far apart two sticks are around (0..4; the stick let go: 2 from any)."""
+    if NEUTRAL in (a, b):
+        return 0 if a == b else 2
+    k = abs(ROUND.index(a) - ROUND.index(b))
+    return min(k, len(ROUND) - k)
 
 
 def _button_glyph(buttons):
@@ -86,19 +123,22 @@ def _stick_glyph(stick, held=False):
 class Walk:
     """The input rows of a converted moveset (tables, aliases as movesets.py reads them) as the walk sees them."""
 
-    def __init__(self, tables, aliases, distance=DISTANCE, state=None):
-        self.T, self.aliases, self.distance = tables, aliases, distance
+    def __init__(self, tables, aliases, distance=DISTANCE, state=None, taps=False, frames=None, lying=False):
+        self.T, self.aliases, self.distance, self.frames, self.lying = tables, aliases, distance, frames, lying
         # (an entry's 'state' (STATES): the move walked from, the frame of it the first press is made at, and rows
-        # with a direction alone taken as held sticks)
+        # with a direction alone taken as held sticks; 'back' and taps: see STATES)
         self.state, self.start, self.start_frame, self.held = state, None, 1, False
-        if state is not None:
+        self.back, self.taps = state == 'back', taps
+        if state in STATES:
             stick, _, self.start_frame = STATES[state]
-            self.start, self.held = self.state_move(state, stick), True
+            self.start, self.held = self.state_move(state, stick), state != 'rising'
+        self.held = self.held or taps
+        self.found = state not in STATES or self.start is not None     # (the state's move found: it can be walked)
 
     def state_move(self, state, stick):
         """The move a state starts from: the crouch's alias, else the target of the stance's first row for the stick
         alone that always holds (None: none)."""
-        if state == 'crouch':
+        if state in ('crouch', 'rising'):
             return TS.resolve(self.aliases, STANDING + 1)
         for r in self.rows(TS.resolve(self.aliases, STANDING)):
             if r['direction'] == stick and not r['button'] and self.holds(r):
@@ -132,6 +172,8 @@ class Walk:
             return self.distance >= param
         if condition == ITEM:
             return False
+        if condition == BACK_TURNED and self.back or condition == OPPONENT_DOWN and self.lying:
+            return True
         return None
 
     def holds(self, r):
@@ -171,6 +213,8 @@ class Walk:
 
     def takes(self, r, step, frame):
         kind = self.kind(r)
+        if kind is None and self.held and self.stick_alone(r):
+            kind = 'hold'
         if kind is None or kind == 'auto' or not r['win_start'] <= frame <= r['win_end']:
             return False
         if step[0] != kind:
@@ -180,6 +224,8 @@ class Walk:
             bits = r['button'] & PRESS_BITS
             return bool((not r['direction'] or r['direction'] & stick)
                         and (bits & buttons if r['button'] & ANY_OF else bits == buttons))
+        if kind == 'hold':                   # (a row of sticks takes each of them)
+            return bool(r['direction'] & step[1])
         return r['direction'] == step[1]
 
     def first(self, move, step, frame, walked):
@@ -211,6 +257,17 @@ class Walk:
         made at that frame of `move`, the frame of `move` the target begins at, the requirements of the row the walk
         does not know; entered: the step that began `move` (after a dash the next press is made at once)."""
         out = []
+        let_go = self.let_go(move) if self.taps else None
+        if self.taps:                        # (the move it goes on to as it ends, not the stance or the crouch: as
+            # its clip ends, not before its list's end row's frame; not when letting the stick go takes him first)
+            stances = {TS.resolve(self.aliases, a) for a in (STANDING, STANDING + 1)}
+            length = self.frames(move) if self.frames else None
+            for r in TS.cancels(self.T, self.T['moves'][move]['cancel']):
+                t = self.target(r) if r['direction'] == M.LIST_END else None
+                if t is not None and t != move and t not in stances and self.holds(r) and length:
+                    at = max(r['win_start'], length)
+                    if let_go is None or at <= let_go:
+                        out.append(((0, 0, 0), t, None, at, at, ()))
         for r in self.rows(move):
             kind, t = self.kind(r), self.target(r)
             if kind is None and self.held and t is not None and self.stick_alone(r):
@@ -218,8 +275,9 @@ class Walk:
             if kind is None or t is None:
                 continue
             if kind == 'auto':
-                if self.holds(r):
-                    out.append(((0, 0, 0), t, None, r['win_start'], max(r['win_start'], r['start_frame']), ()))
+                if self.holds(r) and (let_go is None or r['win_start'] <= let_go):
+                    out.append(((0, 0, 0), t, None, r['win_start'],
+                                KEPT if self.keeps(r) else max(r['win_start'], r['start_frame']), ()))
                 continue
             ok, unknown = self.possible(r)
             if not ok:
@@ -229,7 +287,10 @@ class Walk:
             elif kind == 'dash':
                 steps = [('dash', r['direction'])]
             elif kind == 'hold':
-                steps = [('hold', s) for s in STICKS if s != NEUTRAL and r['direction'] & s]
+                steps = [('hold', s) for s in STICKS if (s != NEUTRAL or self.taps) and r['direction'] & s]
+                if self.taps and entered is not None and entered[0] == 'hold':
+                    # (let go, else rolled on: the nearest stick first)
+                    steps.sort(key=lambda x: (x[1] != NEUTRAL, _turn(entered[1], x[1])))
             else:
                 inputs = self.sequence(r['direction'])
                 if not inputs or not inputs[-1][1] or not all(s in DEMO_STICK or not s for s, _ in inputs):
@@ -239,15 +300,34 @@ class Walk:
                 frame = self.frame(r, move, entered)
                 if frame is None or not self.first(move, step, frame, r):
                     continue
+                if let_go is not None and frame > let_go:
+                    continue                 # (taps: the stick let go while waiting for it is taken first)
                 if step[0] == 'press':
                     rank = (1, STICKS.index(step[1][0]), bin(step[1][1]).count('1'))
                 elif step[0] == 'hold':
                     rank = (1, STICKS.index(step[1]), 0)
                 else:
-                    rank = (2 if step[0] == 'dash' else 1, 0, 0)
-                out.append((rank, t, step, frame, max(frame, r['start_frame']), tuple(unknown)))
+                    rank = ((3 if self.taps else 2) if step[0] == 'dash' else 1, 0, 0)   # (taps: f, N, f)
+                if self.taps and unknown:    # (taps: a row that holds for sure before one that may not)
+                    rank = (rank[0], rank[1] + len(STICKS), rank[2])
+                out.append((rank, t, step, frame, KEPT if self.keeps(r) else max(frame, r['start_frame']),
+                            tuple(unknown)))
                 break
         return out
+
+    def keeps(self, r):
+        """Whether the move the row goes on to counts on from the frame it was taken at (taps: the demo's timing
+        follows it; else the walk times it as a move of its own, as it always has)."""
+        extras = self.T.get('cancel_extras')
+        return self.taps and r['extradata'] is not None and extras is not None and \
+            bool(extras[r['extradata']]['value'] & KEEP_FRAME)
+
+    def let_go(self, move):
+        """The first frame after the first (LET_GO) a row of the move for the stick let go alone takes (taps: the
+        demo lets the stick go between inputs), or None."""
+        found = [max(r['win_start'], LET_GO) for r in self.rows(move)
+                 if self.stick_alone(r) and r['direction'] & NEUTRAL and self.holds(r) and r['win_end'] >= LET_GO]
+        return min(found) if found else None
 
     def end(self, move, depth=4):
         """The frame a move ends at (its list's end row's, else its animation's length), or that of the moves its
@@ -270,21 +350,22 @@ class Walk:
             want = 1
         elif move == self.start:
             want = self.start_frame
-        elif entered is not None and entered[0] == 'dash':
-            want = 2                        # (a dash's follow-up: at once, the stick still held)
+        elif entered is not None and (entered[0] == 'dash' or entered[0] == 'hold' and self.taps):
+            want = 2                        # (a dash's or a tap's follow-up: at once, the stick still held)
         else:
             want = GAP
         frame = min(max(want, r['win_start']), r['win_end'])
         return frame if r['win_start'] <= frame <= r['win_end'] else None
 
 
-def paths(walk, targets):
+def paths(walk, targets, start=None, entered=None):
     """{target move: [(step, frame, start, from move, unknown requirements)]}: the fewest presses from the stance
     that reach each target (the plainest when several do); a target the walk cannot reach is left out. A walk with
-    a state (Walk's state) starts from its move instead."""
-    start = TS.resolve(walk.aliases, STANDING) if walk.start is None else walk.start
+    a state (Walk's state) starts from its move instead; start: from that move (entered: the step that began it)."""
+    if start is None:
+        start = TS.resolve(walk.aliases, STANDING) if walk.start is None else walk.start
     best = {start: (0, 0, 0)}
-    heap = [((0, 0, 0), 0, start, None, [])]
+    heap = [((0, 0, 0), 0, start, entered, [])]
     count = 1
     found = {}
     while heap and len(found) < len(targets):
@@ -299,8 +380,10 @@ def paths(walk, targets):
                 continue
             best[t] = c
             count += 1
-            heapq.heappush(heap, (c, count, t, step if step is not None else entered,
-                                  path + [(step, frame, begin, move, unknown)]))
+            # (the step that began the move: an automatic row's keeps the one before, but for taps, whose next
+            # input after a tap comes at once: a move the walk waited into gets the usual gap)
+            began = step if step is not None else None if walk.taps else entered
+            heapq.heappush(heap, (c, count, t, began, path + [(step, frame, begin, move, unknown)]))
     return found
 
 
@@ -329,13 +412,20 @@ def render(walk, path):
     begun = 0                                # the demo frame the current move's frame 1 is at
     ahead = [s[0] for s in path]
     waits = [NEUTRAL]                        # the stick a wait holds (a state's stick, until its first press)
-    if walk.state is not None:
+    if walk.state == 'rising':               # (the crouch held, then let go a frame: no glyph, the words say it)
+        stick, frames, _ = STATES[walk.state]
+        inputs += [bytes([0, DEMO_STICK[stick], frames, 0]), bytes([0, DEMO_STICK[NEUTRAL], 1, 0])]
+        now, begun = frames + 1, frames
+        plain = None
+    elif walk.state in STATES:
         stick, frames, _ = STATES[walk.state]
         glyphs.append(_stick_glyph(stick, True))
         inputs.append(bytes([0, DEMO_STICK[stick], frames, 1]))
         now = begun = frames
         plain = None
         waits[0] = stick                     # (a jump let go early is a different, shorter jump)
+    elif walk.state is not None or walk.taps:
+        plain = None
 
     def wait(n):
         while n > 0:
@@ -348,7 +438,7 @@ def render(walk, path):
     dashed = None                            # the stick of the dash just made (its second tap shown held)
     for n, (step, frame, start, _, _) in enumerate(path):
         if step is None:                     # an automatic row: the next move begins at its frame
-            begun += start - 1
+            begun += 1 if start is KEPT else start - 1
             continue
         at = max(begun + frame - 1, now)
         wait(at - now)
@@ -376,6 +466,15 @@ def render(walk, path):
                 tap(stick, buttons, int(shown) + bool(buttons))
             last = at + len(seq) - 1
             plain, dashed = None, None
+        elif kind == 'hold' and walk.taps:   # (a tap: one frame, shown as it is; not before a press with it at once)
+            stick = step[1]
+            following = ahead[n + 1] if n + 1 < len(ahead) else None
+            if not (following is not None and following[0] == 'press' and following[1][0] == stick
+                    and path[n + 1][1] == LET_GO and stick != NEUTRAL):
+                glyphs.append(NEUTRAL_MARK if stick == NEUTRAL else _stick_glyph(stick))
+            inputs.append(bytes([0, DEMO_STICK[stick], 1, 1]))
+            last = at
+            dashed = None
         elif kind == 'hold':
             stick = step[1]
             if not (n and ahead[n - 1] is not None and ahead[n - 1][0] == 'press' and ahead[n - 1][1][0] == stick):
@@ -401,7 +500,10 @@ def render(walk, path):
             last = at
             dashed = None
         now = last + 1
-        begun += max(last - begun + 1, start) - 1      # (later than planned when a press had to wait)
+        if start is KEPT:                    # (the frame it went on from is counted again in game)
+            begun += 1
+        else:
+            begun += max(last - begun + 1, start) - 1  # (later than planned when a press had to wait)
     return ''.join(glyphs), inputs, plain, now, begun
 
 
@@ -425,7 +527,8 @@ def walked_bound(bounds, path, move):
 # ------------------------------------------------------------------------------------------------ the list
 def entries_of(commands, index_of, log=print):
     """The definition's COMMANDS -> [title text | (move index, name, options)]; a move the moveset does not have
-    (index_of(ref) None: not found, or dropped) is logged and left out."""
+    (index_of(ref) None: not found, or dropped) is logged and left out, as is an entry whose option 'via' (a move
+    its walk goes through: ref) it does not have."""
     out = []
     for x in commands:
         if isinstance(x, str):
@@ -437,27 +540,62 @@ def entries_of(commands, index_of, log=print):
         if i is None:
             log('command list: %s (%s) is not in the moveset: left out' % (ref, name))
             continue
+        if options.get('via') is not None:
+            via = index_of(options['via'])
+            if via is None:
+                log('command list: %s (%s) goes through %s, not in the moveset: left out' % (ref, name, options['via']))
+                continue
+            options = dict(options, via=via)
         out.append((i, name, options))
     return out
 
 
-def convert(tables, aliases, entries, log=print, bounds=None):
+def via_path(walk, via, move):
+    """The walk to `move` through `via` (the fewest presses to it, then from it), or None."""
+    first = paths(walk, {via}).get(via)
+    if not first:
+        return None
+    entered = next((s[0] for s in reversed(first) if s[0] is not None), None)
+    rest = paths(walk, {move}, start=via, entered=entered).get(move)
+    return first + rest if rest else None
+
+
+def _walk_key(options):
+    """The Walk arguments of an entry's options (distance, state, taps, lying)."""
+    lying = options.get('setup') is not None and SETUPS[options['setup']][0] in LYING
+    return options['distance'], options.get('state'), bool(options.get('taps')), lying
+
+
+def state_key(options):
+    """The state_words key of an entry's options: 'rising', 'back', ('throw', action, quarter turns) for a throw's
+    setup (the throw's own words: only for an entry whose command is a throw), or None."""
+    if options.get('state') in ('rising', 'back'):
+        return options['state']
+    if options.get('setup') is not None:
+        return ('throw',) + SETUPS[options['setup']]
+    return None
+
+
+def convert(tables, aliases, entries, log=print, bounds=None, words=None, frames=None):
     """The TTT2 command list (MVLT bytes) of entries (entries_of's) walked through a converted moveset (tables and
     aliases as movesets.py reads them); None when no move entry is left. bounds: the definition's bound moves for the
-    bound icons (move_overrides.command_bounds; None: no icons)."""
+    bound icons (move_overrides.command_bounds; None: no icons); words: state_words' of TTT2's own lists (an entry
+    of a state with none is left out: its glyphs alone would show another input; a throw's setup without them
+    shows no words); frames(move index): its clip's frame count (None: not known; the walk of an entry with taps
+    goes on as a move ends at it)."""
     probe = Walk(tables, aliases)
     entries = [x if isinstance(x, str) else (x[0], x[1], dict(x[2], distance=x[2].get(
         'distance', THROW_DISTANCE if probe.throw(x[0]) else DISTANCE))) for x in entries]
-    walked = {}                              # (distance, state) -> {move: path or None}
+    walked = {}                              # (distance, state, taps, lying) -> {move: path or None}
     for x in entries:
         if not isinstance(x, str):
-            walked.setdefault((x[2]['distance'], x[2].get('state')), {})[x[0]] = None
+            walked.setdefault(_walk_key(x[2]), {})[x[0]] = None
     walks = {}
     for key, found in walked.items():
-        walks[key] = Walk(tables, aliases, *key)
-        found.update(paths(walks[key], set(found)) if walks[key].state is None or walks[key].start is not None else {})
+        walks[key] = Walk(tables, aliases, *key[:3], frames=frames, lying=key[3])
+        found.update(paths(walks[key], set(found)) if walks[key].found else {})
     out, demos, all_inputs = [], [], []
-    dropped = {'no input from the stance': 0, 'empty title lines': 0}
+    dropped = {'no input from the stance': 0, 'no words of TTT2\'s for its state': 0, 'empty title lines': 0}
     for x in entries:
         if isinstance(x, str):
             out.append(dict(strings=title_strings([x] * 9), demo=NONE, count=0, kind=KIND_TITLE, demo_kind=0,
@@ -465,11 +603,17 @@ def convert(tables, aliases, entries, log=print, bounds=None):
             continue
         move, name, options = x
         distance = options['distance']
-        key = (distance, options.get('state'))
-        path = walked[key][move]
+        key = _walk_key(options)
+        path = walked[key][move] if options.get('via') is None else \
+            via_path(walks[key], options['via'], move) if walks[key].found else None
         if not path:
             log('command list: no input from the stance reaches %s (move %d): left out' % (name, move))
             dropped['no input from the stance'] += 1
+            continue
+        lead = (words or {}).get(state_key(options))
+        if lead is None and options.get('state') in ('rising', 'back'):
+            log('command list: %s: TTT2\'s lists have no words for %s: left out' % (name, options['state']))
+            dropped['no words of TTT2\'s for its state'] += 1
             continue
         unknown = sorted({c for s in path for c in s[4]})
         if unknown:
@@ -488,9 +632,15 @@ def convert(tables, aliases, entries, log=print, bounds=None):
             hit = bound_hit(bounds, plain, len(plain)) if plain else 0
         else:
             hit = walked_bound(bounds, path, move)
-        demos.append(([0, distance, 0, 0, 0, 0, 0], len(inputs), len(all_inputs)))
+        setup = [0, distance] + [0] * (SETUP_SLOTS - 2)
+        if options.get('setup') is not None:
+            action, quarters = SETUPS[options['setup']]
+            setup[0], setup[2] = action, quarters * QUARTER
+        setup[BACK_SLOT] = int(options.get('state') == 'back')
+        demos.append((setup, len(inputs), len(all_inputs)))
         all_inputs.extend(inputs)
-        out.append(dict(strings=[name, name, name] + [text] * 9, demo=len(demos) - 1, count=1, kind=KIND_MOVE,
+        commands = [w + text for w in lead] if lead is not None else [text] * COMMANDS
+        out.append(dict(strings=[name, name, name] + commands, demo=len(demos) - 1, count=1, kind=KIND_MOVE,
                         demo_kind=1, icons=(0, hit << 8)))
     kept, dropped['empty title lines'] = drop_empty_titles(out)
     if not any(x['kind'] != KIND_TITLE for x in kept):
@@ -498,3 +648,82 @@ def convert(tables, aliases, entries, log=print, bounds=None):
         return None
     log(summary(kept, demos, dropped))
     return write(kept, demos, all_inputs)
+
+
+# ------------------------------------------------------------------------------------------------ TTT2's state words
+GLYPHS = (0xE000, 0xF8FF)                  # the private-use glyphs (directions, buttons) of a command
+NAME_SLOTS = 3                             # the strings before the commands (names, reading)
+
+
+def read_list(data):
+    """A TTT2 command list (MVLT bytes) -> [(its 12 strings, its kind, the first demo's setup or None, that demo's
+    inputs [(buttons, stick, frames, lit)])]."""
+    _, _, _, n, _, so, eo, do, io = struct.unpack_from('>4sHHIIIIII', data, 0)
+    out = []
+    for i in range(n):
+        at = eo + 92 * i
+        strings = []
+        for o in struct.unpack_from('>12I', data, at):
+            end = data.index(b'\0', so + o)
+            strings.append(data[so + o:end].decode('utf-8', 'replace'))
+        demo, count, kind, _ = struct.unpack_from('>HHHH', data, at + 64)
+        setup, inputs = None, []
+        if count and demo != NONE:
+            d = struct.unpack_from('>7HHI', data, do + 20 * demo)
+            setup = list(d[:SETUP_SLOTS])
+            inputs = [struct.unpack_from('>4B', data, io + 4 * (d[8] + k)) for k in range(d[7])]
+        out.append((strings, kind, setup, inputs))
+    return out
+
+
+def _lead(text):
+    """The words of a command before its first glyph (spaces kept), or None (no glyph after them, or no words)."""
+    for k, c in enumerate(text):
+        if GLYPHS[0] <= ord(c) <= GLYPHS[1]:
+            return text[:k] if text[:k].strip() else None
+    return None
+
+
+def _rising(inputs):
+    """Whether a demo's inputs hold the stick down, let it go, then press with it let go (rising from a crouch)."""
+    k = 0
+    down, let_go = DEMO_STICK[0x4], DEMO_STICK[NEUTRAL]
+    while k < len(inputs) and inputs[k][0] == 0 and inputs[k][1] == down:
+        k += 1
+    return 0 < k < len(inputs) - 1 and inputs[k][:2] == (0, let_go) and inputs[k + 1][0] and \
+        inputs[k + 1][1] == let_go
+
+
+def _throw(command):
+    """Whether a command's first button is a throw's (THROW_BUTTONS)."""
+    buttons = [ord(c) - 0xE014 for c in command if 0xE014 <= ord(c) < 0xE014 + 16]
+    return bool(buttons) and buttons[0] in THROW_BUTTONS
+
+
+def state_words(lists):
+    """{state_key: the words before the glyphs in each of the COMMANDS languages} read from TTT2's own command lists
+    (MVLT bytes): 'rising' (a move whose demo rises from the crouch: _rising), 'back' (its demo starts him back
+    turned), ('throw', action, quarter turns) (a throw whose demo places the opponent so); for each, the English
+    words most such entries start with, then in each language the words most of those entries have there."""
+    found = collections.defaultdict(list)                  # key -> [commands]
+    for data in lists:
+        for strings, kind, setup, inputs in read_list(data):
+            if kind != KIND_MOVE or setup is None:
+                continue
+            commands = strings[NAME_SLOTS:NAME_SLOTS + COMMANDS]
+            if _lead(commands[1]) is None:
+                continue
+            if setup[BACK_SLOT]:
+                found['back'].append(commands)
+            elif _throw(commands[1]):
+                found[('throw', setup[0], round(setup[2] / QUARTER) % 4)].append(commands)
+            elif not setup[0] and _rising(inputs):
+                found['rising'].append(commands)
+    words = {}
+    for key, commands in found.items():
+        english = collections.Counter(_lead(c[1]) for c in commands).most_common(1)[0][0]
+        same = [c for c in commands if _lead(c[1]) == english]
+        words[key] = [collections.Counter(_lead(c[k]) or '' for c in same).most_common(1)[0][0]
+                      for k in range(COMMANDS)]
+    return words
+

@@ -541,11 +541,26 @@ def moveset3_anim_base(c):
 
 
 # ------------------------------------------------------------------------------------------------ command list
-def command_list(c, d, names, moves, log=print):
+COMMAND_LISTS = 'data018'                       # the archive of TTT2's own command lists (<code>.mvl)
+
+
+def stock_lists(archives):
+    """TTT2's own command lists (MVLT bytes) in the player's install."""
+    out = []
+    for i in range(len(archives.indices.get(COMMAND_LISTS, ()))):
+        data = archives.entry(COMMAND_LISTS, i)
+        if data[:4] == b'MVLT':
+            out.append(data)
+    return out
+
+
+def command_list(c, d, names, moves, log=print, words=None, frames=None):
     """His command list (MVLT bytes) from the converted moveset (moves: its bytes; c: the Graft3 that made it): the
     definition's COMMANDS (Tekken 3 move keys with the number of his list's entry whose name they show, or with our
     own name for a move his list does not have; or titles) named from his own list on the disc (names:
-    names3.MoveList), walked through its rows; or None."""
+    names3.MoveList), walked through its rows; or None. words: movelist_rows.state_words of TTT2's own lists (the
+    words of an entry's state); frames: clip_frames' (a move's clip length, where an entry's walk goes on as a move
+    ends)."""
     from .moves3 import Ref
     if not getattr(d, 'COMMANDS', None):
         return None
@@ -572,7 +587,8 @@ def command_list(c, d, names, moves, log=print):
     entries = movelist_rows.entries_of(commands, index_of, log=log)
     # (the bound icon on the entries reaching a move of MOVESET['bounds'], as every added fighter's list has)
     from ..convert import move_overrides
-    return movelist_rows.convert(m.tables, m.aliases, entries, log=log, bounds=move_overrides.command_bounds(c))
+    return movelist_rows.convert(m.tables, m.aliases, entries, log=log, bounds=move_overrides.command_bounds(c),
+                                 words=words, frames=frames)
 
 
 # ------------------------------------------------------------------------------------------------ the pack
@@ -826,7 +842,9 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
         step('command list: his own Tekken 3 list\'s names from the disc')
         mvl = None
         try:
-            mvl = command_list(c, d, names3.read(t3, d.TEKKEN3['slots'][0], sub), moves, log=sub)
+            words = movelist_rows.state_words(stock_lists(archives))
+            mvl = command_list(c, d, names3.read(t3, d.TEKKEN3['slots'][0], sub), moves, log=sub, words=words,
+                               frames=clip_frames(c, fighter))
         except (ValueError, KeyError, IndexError, InputError) as error:
             sub('WARNING: the command list could not be made (%s): Practice shows %s\'s' % (error, d.DONOR))
         if mvl is None:

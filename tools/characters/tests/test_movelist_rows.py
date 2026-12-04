@@ -191,6 +191,17 @@ class Walked(unittest.TestCase):
                                            bytes([0x80, 0x20, 1, 1])])
         self.assertEqual(entries[0]['icons'], (0, 0))
 
+    def test_a_back_dash_after_a_forward_dash_row(self):
+        # (each dash's row takes its own dash only: the forward one before it does not hide the back dash)
+        claw, back_kick = self.ms.move([]), self.ms.move([])
+        forward = self.ms.move([self.ms.row(0, ONLY | ONE, claw, window=(1, 20))])
+        back = self.ms.move([self.ms.row(0, ONLY | THREE, back_kick, window=(1, 20))])
+        self.stance_rows([self.ms.row(R.DASH_FORWARD, 0, forward), self.ms.row(R.DASH_BACK, 0, back)])
+        header, entries, demos = self.walk([(claw, 'Dash Claw'), (back_kick, 'Back Kick')])
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[1]['strings'][3][:2], glyphs(('d', 3), ('d', 3)))           # b,b
+        self.assertEqual(demos[1][1][0], bytes([0, 0x80, 1, 1]))
+
     def test_an_input_sequence(self):
         throw = self.ms.move([])
         seq = self.ms.sequence([(0x20, 0x80000000), (0x40, 0x80000000), (0x20, 0x80000000), (0x40, ONLY | 3)])
