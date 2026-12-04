@@ -47,6 +47,7 @@ def bare(fighter, learnt=None):
     g.stance, g.crouch = Ref(False, 0), Ref(True, 0)
     g.alloc_ok = g.linking = 0
     g.ref_victim, g.pool, g._pool, g.reaction_choice, g.dn_first = fighter, [], None, {}, {}
+    g.borrowed, g._air = {}, {}
     return g
 
 
@@ -1208,6 +1209,156 @@ class PoolTest(unittest.TestCase):
         self.other.names[2] = 'Z'                                # a move the donor does not have
         g = self.graft([self.other])
         self.assertEqual(g.reaction(Ref(False, 1), 0x217), 0)
+
+
+class AirEntryTest(unittest.TestCase):
+    """An attack's air entry: the row TTT2's own attacks of its reaction row play on an airborne opponent, by their
+    majority (a tie or a throw: none). Made-up donor: rows 0 and 1 hit on the ground, row 2 in the air, row 3 is a
+    bound's."""
+
+    def setUp(self):
+        still = dict(transition=G.STANDING, airborne_start=0, airborne_end=0)
+        atk = lambda hc, level=0x217: dict(still, hitlevel=level, hit_condition=hc)     # noqa: E731
+        hit = lambda req, rr: dict(req=req, damage=10, reactions=rr)                    # noqa: E731
+        # requirement lists: 0 always, 1 the opponent airborne, 3 a bound
+        reqs = [dict(condition=G.TT_END, param=0), dict(condition=G.tagsystem.AIR, param=0),
+                dict(condition=G.TT_END, param=0), dict(condition=G.tagsystem.BOUND, param=0),
+                dict(condition=G.TT_END, param=0)]
+        # hit lists: 0 [air -> 2][-> 0]; 2 [-> 1]; 3 [air -> 2][-> 1]; 5 [bound -> 3][air -> 2][-> 0]
+        hcs = [hit(1, 2), hit(0, 0), hit(0, 1), hit(1, 2), hit(0, 1), hit(3, 3), hit(1, 2), hit(0, 0)]
+        moves = [dict(still, hitlevel=0, hit_condition=None), atk(0), atk(5), atk(2), atk(3),
+                 atk(3, level=G.THROW_LEVEL)]
+        self.donor = FakeMoveset(['S', 'p', 'q', 'r', 't', 'w'], moves, [reaction_row(n) for n in (0, 1, 2, 3)],
+                                 hcs)
+        self.donor.tables['requirements'] = reqs
+        self.other = FakeMoveset(['S', 'p', 'q', 'r', 't', 'w'], moves, [reaction_row(n) for n in (0, 1, 2, 3)],
+                                 hcs)
+        self.other.tables['requirements'] = reqs
+        own = [move(), move(hit_type=moves3.MID, damage=12, active=(10, 10), reaction=7)]
+        ids = [NONE] * 64
+        ids[3], ids[10] = 0, 1
+        common = dfile(0, [move()], [record(X.END, move=3)], [NONE] * 64)
+        self.f = moves3.Fighter(moves3.DFile(dfile(FID, own, [record(X.END, move=3)], ids)), moves3.DFile(common),
+                                program(reactions={7: tuple([10] * 21)}), CELL)
+
+    def graft(self):
+        g = bare(self.f)
+        g.d = self.donor
+        g.dn_first = {n: i for i, n in enumerate(self.donor.names)}
+        g.T.update(reactions=[dict(r) for r in self.donor.tables['reactions']], pushbacks=[], pushback_extras=[],
+                   hit_conditions=[])
+        return g
+
+    def test_majority_of_the_rows_attacks(self):
+        g = self.graft()
+        self.assertEqual(g.air_reaction(0), 2)          # p and q (a bound move too): their air entry
+        self.assertIsNone(g.air_reaction(1))            # r none, t row 2: a tie (the throw w is not counted)
+        self.assertIsNone(g.air_reaction(3))            # no attack's unconditional hit plays it
+
+    def test_hit_conditions_lead_with_the_air_entry(self):
+        g = self.graft()
+        g.is_attack, g.pushed, g.reactions_used = (lambda ref: True), (lambda ref, rr: rr), collections.Counter()
+        g.reaction = lambda ref, level: 0
+        start = g.hit_conditions(Ref(False, 1), dict(hitlevel=0x217, hit_condition=None))
+        air, ground = g.T['hit_conditions'][start:start + 2]
+        self.assertEqual([(r['condition'], r['param']) for r in g.T['requirements'][air['req']:air['req'] + 2]],
+                         [(G.tagsystem.AIR, 0), (G.TT_END, 0)])
+        self.assertEqual((air['reactions'], air['damage']), (2, 12))
+        always = g.requirements([])
+        self.assertEqual((ground['req'], ground['reactions'], ground['damage']), (always, 0, 12))
+        g.reaction = lambda ref, level: 1                # a row without one: the single entry, as before
+        start = g.hit_conditions(Ref(False, 1), dict(hitlevel=0x217, hit_condition=None))
+        self.assertEqual(g.T['hit_conditions'][start:], [dict(req=always, damage=12, reactions=1)])
+
+    def test_borrowed_row_borrows_its_air_entry(self):
+        g = self.graft()
+        rr = g._borrow_reaction(self.other, 0)
+        air = g.air_reaction(rr)
+        self.assertNotIn(air, (None, 2))                 # a copy of the other moveset's air row
+        self.assertEqual(g.T['reactions'][air]['default'], 2)       # its move the donor's of that name
+        self.other.names[2] = 'Z'                        # its air row names a move the donor lacks: none
+        g = self.graft()
+        self.assertIsNone(g.air_reaction(g._borrow_reaction(self.other, 0)))
+        self.assertEqual(sum(g.dropped.values()), 1)
+
+
+class TTT2RowsTest(unittest.TestCase):
+    """TTT2's rows in his states keep TTT2's own inputs (none, the tag button, an item) and leave a press Tekken 3
+    has to him: the donor's rows merged into his states (merge_donor_extras), the rows of the donor's table into the
+    donor's own moves (foreign_presses). Made-up donor: S and G TTT2 common moves, J and K the donor's own, V a move
+    only his opponents play (no row or slot goes to it)."""
+
+    @staticmethod
+    def row(direction, button=0, move_id=0, req=0):
+        return dict(direction=direction, button=button, req=req, extradata=0, win_start=1, win_end=G.OPEN,
+                    start_frame=1, move_id=move_id, option=0)
+
+    def graft(self, cancels, groups):
+        g = bare(fighter())
+        # requirement lists: 0 always, 2 an item worn, 4 the CPU plays, 6 a player plays
+        g.T['requirements'] = [dict(condition=0, param=0), dict(condition=G.TT_END, param=0),
+                               dict(condition=G.ITEM, param=5), dict(condition=G.TT_END, param=0),
+                               dict(condition=G.CPU, param=1), dict(condition=G.TT_END, param=0),
+                               dict(condition=G.CPU, param=0), dict(condition=G.TT_END, param=0)]
+        moves = [dict(cancel=c, transition=0) for c in (0, 0, 7, 7, 0)]
+        g.d = FakeMoveset(['S', 'J', 'K', 'G', 'V'], moves, [], [])
+        g.d.tables.update(cancels=[dict(r) for r in cancels], group_cancels=[dict(r) for r in groups])
+        g.T.update(moves=[dict(m) for m in moves] + [dict(cancel=9, transition=5)], cancels=[dict(r) for r in cancels],
+                   group_cancels=[dict(r) for r in groups])
+        g.ttt2_only_generic = {'S', 'G'}
+        g.newidx = {Ref(False, 0): 5}                    # his own move 5 (list 9)
+        g.aliases = [0, 5, 5, 1] + [0] * 52             # slot 3: J
+        g.cache = {}
+        return g
+
+    def test_ttt2_input(self):
+        row = self.row
+        g = self.graft([], [])
+        for r in (row(0), row(G.LIST_END, 0, 1), row(0, G.tagsystem.TAG_BUTTON), row(0x8, G.PRESS | 1 | 0x20000),
+                  row(0x100, G.PRESS | 6, req=2), row(0x100, req=4)):
+            self.assertTrue(g.ttt2_input(r), r)
+        for r in (row(0x8003), row(0x20), row(0, G.PRESS | 3), row(G.DASH_FORWARD), row(G.SEQ0 + 1),
+                  row(0x100, G.PRESS | 6), row(0x100, req=6)):
+            self.assertFalse(g.ttt2_input(r), r)
+
+    def test_merged_rows_keep_ttt2s_own(self):
+        row = self.row
+        tag = G.tagsystem.TAG_BUTTON
+        groups = [row(0x2, G.PRESS | 1, 0), row(0, tag, 3), row(G.GROUP_END)]
+        g = self.graft([], groups)
+        cl = [row(0x8, G.PRESS | 1, 5), row(G.LIST_END, 0, 5)]
+        dc = [row(0x8003, 0, 0), row(0, tag, 3), row(G.GROUP, 0, 0), row(0, 0, 3), row(G.LIST_END, 0, 0)]
+        out = g.merge_donor_extras(cl, dc)
+        self.assertEqual([(r['direction'], r['button'], r['move_id']) for r in out],
+                         [(0, tag, 3), (G.GROUP, 0, 3), (0, 0, 3), (0x8, G.PRESS | 1, 5), (G.LIST_END, 0, 5)])
+        self.assertEqual(g.T['group_cancels'][3:], [groups[1], groups[2]])        # the group's tag row: a copy
+        self.assertEqual(g.T['group_cancels'][:3], groups)
+        self.assertEqual(sum(g.stats.values()), 2)                                  # the up tap, the d/b+1
+
+    def test_donor_table_presses_into_the_donors_moves(self):
+        row = self.row
+        tag = G.tagsystem.TAG_BUTTON
+        cancels = [row(0, G.PRESS | 3, 1),              # 1+2 into J: dropped
+                   row(0, G.PRESS | 3, 3),              # 1+2 into G (common): kept
+                   row(0, tag, 1),                      # the tag button into J: kept
+                   row(G.GROUP, 0, 0),                  # a copy of the group without its d/f+1
+                   row(0x8003, 0, 0x8003),              # an up tap into slot 3 (J): dropped
+                   row(0x100, G.PRESS | 6, 2, req=2),   # an item's row into K: kept
+                   row(G.LIST_END, 0, 1),               # the END into J: kept
+                   row(0, G.PRESS | 2, 3), row(G.LIST_END, 0, 0),               # 7: K's and G's, unchanged
+                   row(0, G.PRESS | 1, 1), row(G.LIST_END, 0, 5)]               # 9: his own move's (not his to drop)
+        groups = [row(0x8, G.PRESS | 1, 1), row(0, 0, 1), row(G.GROUP_END)]
+        g = self.graft(cancels, groups)
+        self.assertEqual(g.his_states(), {0, 1, 2, 3, 5})
+        self.assertEqual(g.foreign_presses(5), 3)
+        new = len(cancels)
+        self.assertEqual([m['cancel'] for m in g.T['moves']], [new, new, 7, 7, 0, 9])     # V keeps the donor's
+        self.assertEqual([(r['direction'], r['button'], r['move_id']) for r in g.T['cancels'][new:]],
+                         [(0, G.PRESS | 3, 3), (0, tag, 1), (G.GROUP, 0, 3), (0x100, G.PRESS | 6, 2),
+                          (G.LIST_END, 0, 1)])
+        self.assertEqual(g.T['group_cancels'][3:], [groups[1], groups[2]])
+        self.assertEqual(g.T['cancels'][:new], cancels)                             # the donor's left as they were
+        self.assertEqual(g.T['group_cancels'][:3], groups)
 
 
 class PoseTest(unittest.TestCase):
