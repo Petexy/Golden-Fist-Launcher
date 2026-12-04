@@ -62,6 +62,7 @@ from .moves3 import Ref
 
 # ------------------------------------------------------------------------------------------------ TTT2's format
 LIST_END, GROUP, GROUP_END = M.LIST_END, M.GROUP, M.GROUP_END
+NOT_A_MOVE = (LIST_END, GROUP, GROUP_END)       # rows whose move id names no move (a group call: a group list)
 TT_END = M.END_REQ['ttt2']
 STANDING, CROUCHING = 0x8001, 0x8002            # alias slots of the stance and the crouch (a target)
 DASH_FORWARD, DASH_BACK = 0x8001, 0x8002        # cancel directions of the dashes
@@ -131,11 +132,15 @@ FRONT_QUADRANT = 0x2000                         # Tekken 3's front quadrant: wit
 # push him off; his hand, its frame and the outcomes stay Tekken 3's
 LYING_THROWS = frozenset(range(10, 18))
 NO_PUSH = 0xFF0
-# ... and only when the opponent lies: at a standing one the bodies went into each other and the reach down touched
-# him (a hit of no damage, seen in game), where Tekken 3's push keeps them apart and his row tests no standing
-# connect. The attempt so plays a twin first (Graft3.ground_throw_twins: Tekken 3's push mode, no hit), which goes on
-# into the attempt from its own frame (KEEP_FRAME) once the opponent lies (OPPONENT_DOWN), before its active frame
-OPPONENT_DOWN = 124                             # TTT2: the opponent lying (TTT2's own ground throws are entered so)
+# ... and only when the opponent lies on the floor: at a standing one the bodies went into each other and the reach
+# down touched him (a hit of no damage, seen in game), where Tekken 3's push keeps them apart and his row tests no
+# standing connect. The attempt so plays a twin first (Graft3.ground_throw_twins: Tekken 3's push mode, no hit), which
+# goes on into the attempt from its own frame (KEEP_FRAME) once the opponent lies on the floor, before its active
+# frame. TTT2's 124 is no such test: it reads the opponent's "down" state bit, which a juggled opponent has as well
+# (TTT2's own ground throws are entered with it and keep their push; their connects then test a lying state). 126
+# (DOWN_NEAR) tests that bit AND that the move he plays is not an airborne one, the test TTT2's own runs use to run
+# over a downed opponent: lying, not in the air. FLOOR_ANYWHERE is its distance, wider than a stage
+FLOOR_ANYWHERE = 10000
 # Tekken 3 measures an opponent lying the other way up (its codes 14..17) in a facing turned half round from TTT2's:
 # its victim clips of those throws start as the lie is drawn in his facing unturned, TTT2's turned half round as a
 # throw connects (the victim spun round on the connect, Gon at his head pulling at his feet: seen in game). So their
@@ -610,9 +615,12 @@ def victim_handoff(data, nxt, next_kind, end=None, half=False):
     retarget.HANDOFF_WINDOW frames ending one before the pre-blend (retarget.PREBLEND frames before `end`, the frame
     his move leaves the clip on, when that is before the clip's end) HARA_ROT1's world goes to the next's (or, when
     the two poses are further apart than retarget.HANDOFF_MATCH, to the one that gives KOSHI the next's), MUNE1 and
-    KOSHI taking the difference: the body drawn the same. The turn stays the clip's (the game draws his body in his
-    facing without it). half: his END row turns the facing half round and the next is drawn so: HARA_ROT1 goes to the
-    next's turned half round about the vertical."""
+    KOSHI taking the difference: the body drawn the same. The game draws the clip without its turn and the facing
+    takes the turn the clip ends with at the switch: the turn goes to the yaw that lays the next's hips nearest the
+    clip's last (retarget.handoff's keep_body) and HARA_ROT1 to the next's turned by it, so the next lies on as the
+    clip leaves him (with the turn left at its own, a lie 30 degrees off swung his legs 0.5 m in one frame as the
+    next began: seen in game; none when no turn lays him so, retarget.KEEP_BODY_FIT). half: his END row turns the
+    facing half round as well and the next is drawn so: the next's turned half round about the vertical."""
     import numpy as np
     from ..convert import retarget as rt
     clip = animation.decode(data, '>')
@@ -621,26 +629,48 @@ def victim_handoff(data, nxt, next_kind, end=None, half=False):
     body = len(animation.BODY_DESCRIPTORS)
     if v.shape[1] < body or len(v) < 2 or len(nxt) < body:
         return None
-    if not half and rt.handoff_mismatch(v, kind, nxt, next_kind) <= rt.HANDOFF_NEEDED:
-        return None
     F = len(v)
     last = F - 1
+    H = animation.local_rotation(v[:, HARA], kind)
+    Wk = H @ animation.local_rotation(v[:, KOSHI], kind)
+    Kn = animation.local_rotation(nxt[KOSHI][None], next_kind)[0]
+    Nd = animation.local_rotation(nxt[2][None], next_kind)[0].T @ \
+        animation.local_rotation(nxt[HARA][None], next_kind)[0]        # the next's drawn (retarget.handoff's Rn)
+    if half:
+        Nd = _up_half() @ Nd
+    N = Wk[last] @ (Nd @ Kn).T
+    a, b = N[0, 2] - N[2, 0], N[0, 0] + N[2, 2]
+    yaw = float(np.arctan2(a, b)) if np.hypot(a, b) >= rt.KEEP_BODY_FIT else 0.0
+    T = animation.local_rotation(v[:, 2], kind)
+    phi = np.unwrap(np.arctan2(T[:, 0, 2], T[:, 0, 0]))
+    yaw = float(phi[last] + (yaw - phi[last] + np.pi) % (2 * np.pi) - np.pi)
+    Rn = _about_up(yaw) @ Nd
+    if not half and abs(yaw - phi[last]) < np.radians(1.0) and \
+            rt.angle(H[last], Rn) <= rt.HANDOFF_NEEDED:
+        return None
     stop = F if end is None or not 0 < end < F else end
     w1 = max(1, last - (rt.PREBLEND + F - stop) - 1)
     w0 = max(1, w1 - rt.HANDOFF_WINDOW)
-    H = animation.local_rotation(v[:, HARA], kind)
-    Wk = H @ animation.local_rotation(v[:, KOSHI], kind)
-    Hn = animation.local_rotation(nxt[HARA][None], next_kind)[0]
-    Rn = _up_half() @ Hn if half else Hn
-    Rk = Wk[last] @ animation.local_rotation(nxt[KOSHI][None], next_kind)[0].T
+    Rk = Wk[last] @ Kn.T
     R_end = Rn if rt.angle(Rk, Rn) <= rt.HANDOFF_MATCH else Rk
     f = np.arange(F)
     s = np.clip((f - w0) / float(max(1, w1 - w0)), 0.0, 1.0)
     s = s * s * (3 - 2 * s)
     s[f >= w1] = 1.0
     out = _resplit_hara(v, kind, rt.slerp(H, np.broadcast_to(R_end, H.shape), s), slice(w0, F))
-    out = _hemisphere(out, kind, slice(w0, F), last, nxt, next_kind, skip=(HARA,) if half else ())
+    out = _hemisphere(out, kind, slice(w0, F), last, nxt, next_kind, skip=(HARA,) if half or abs(yaw) > 1e-3 else ())
+    out[w0:, 2] = rt._turn_values(((1 - s) * phi + s * yaw)[w0:], kind)
     return rt.encode(out, kind)
+
+
+def _about_up(a):
+    """The rotation about the vertical by `a` radians (an array: one per angle)."""
+    import numpy as np
+    a = np.asarray(a, np.float64)
+    c, n = np.cos(a), np.sin(a)
+    out = np.zeros(a.shape + (3, 3))
+    out[..., 0, 0], out[..., 0, 2], out[..., 1, 1], out[..., 2, 0], out[..., 2, 2] = c, n, 1.0, -n, c
+    return out
 
 
 def victim_lying_start(data, lie, hold=LIE_HOLD, ease=LIE_EASE):
@@ -708,6 +738,59 @@ def victim_turned(data, hold=VICTIM_TURN_HOLD, ease=VICTIM_TURN_EASE):
     return retarget.encode(out, kind)
 
 
+THROWER_HOLD, THROWER_EASE = 20, 20           # frames a throw connect's clip keeps its start turn, and frames it goes
+# back to the clip's own over (thrower_start; a third each in a shorter clip)
+
+
+def body_yaw(a, a_kind, fa, b, b_kind, fb):
+    """Radians about the vertical that best turn body a's chest and hips (lie_worlds: drawn without the turn) at
+    frame fa onto body b's at frame fb."""
+    import numpy as np
+    A, B = lie_worlds(a, a_kind, fa), lie_worlds(b, b_kind, fb)
+    num = den = 0.0
+    for x, y in zip(A[:2], B[:2]):
+        R = y @ x.T
+        num += R[0, 2] - R[2, 0]
+        den += R[0, 0] + R[2, 2]
+    return float(np.arctan2(num, den))
+
+
+def thrower_start(data, attempt, frame, hold=THROWER_HOLD, ease=THROWER_EASE):
+    """A throw connect's clip's TTT2 animation bytes with its turn (channel 2) turned by the quarter turns nearest the
+    body's turn off the attempt's (`attempt`: its clip's bytes, `frame`: the frame the connect follows) up to frame
+    `hold`, back to the clip's own over the next `ease` frames (smoothstep; a third of the clip each when it is shorter
+    than both); None when that is no turn. As a side, back or head throw connects, TTT2 turns the thrower's facing a
+    quarter or half round (along the opponent), and blends from his last pose into the clip: with the turn at 0 the
+    blend drew the attempt's pose under the new facing (his body swung round 90-180 degrees in one frame and back over
+    the next three: seen in game). A clip starting with the turn the other way round draws the blend from him as he
+    stood (as victim_turned's does the victim: seen in game). The quarter turns: the bodies of Tekken 3's side
+    throws start 30-40 degrees off the attempt's (the game blends that in), the facing's own turns were a quarter or
+    half round within 3 degrees. The game draws the clip without the turn, and the facing takes the turn the clip
+    ends with, which stays the clip's own."""
+    import numpy as np
+    from ..convert import retarget as rt
+    clip, prev = animation.decode(data, '>'), animation.decode(attempt, '>')
+    v, kind = clip['values'].astype(np.float64), clip['type']
+    p = prev['values'].astype(np.float64)
+    body = len(animation.BODY_DESCRIPTORS)
+    F = len(v)
+    if v.shape[1] < body or p.shape[1] < body or F < 3 or not 0 <= frame < len(p):
+        return None
+    quarters = int(np.round(body_yaw(p, prev['type'], frame, v, kind, 0) / (np.pi / 2)))
+    if quarters % 4 == 0:
+        return None
+    yaw = quarters * np.pi / 2
+    if F <= hold + ease:
+        hold = ease = F // 3
+    s = 1.0 - np.clip((np.arange(F) - hold) / float(ease), 0.0, 1.0)
+    s = s * s * (3 - 2 * s)
+    T = animation.local_rotation(v[:, 2], kind)
+    phi = np.unwrap(np.arctan2(T[:, 0, 2], T[:, 0, 0]))
+    out = v.copy()
+    out[:, 2] = rt._turn_values(phi + yaw * s, kind)
+    return rt.encode(out, kind)
+
+
 def victim_thrower(data):
     """A throw connect clip's TTT2 animation bytes with its frame-0 ground offset carried in channel 0, or None when
     it has none. Tekken 3 lays out a throw's two clips about one origin, the victim's place (the victim's root starts
@@ -715,8 +798,11 @@ def victim_thrower(data):
     (the donor's) carry it in channel 0, and as a throw connects TTT2 places the thrower so that his body stays
     where it is drawn by channel 0's first frame: with the offset in channel 1 it set his place on his body, the
     start blend of channel 1 then glided him back over the first frames, and the opponent slid to him (seen in
-    game). The drawn body is the same every frame: channel 0 gains the offset turned by each frame's turn
-    (channel 2), channel 1 loses it."""
+    game). The game draws a throw's clips without their turn (channel 2; the facing takes the clip's last turn as
+    the move ends: the thrower's body in game matched the clip drawn so to 1-3 mm while the turn went a quarter
+    round), so channel 0 gains the offset as it is and channel 1 loses it: the drawn body is the same every frame.
+    Turned by each frame's turn, the offset swung him round the victim's place as his clip's tail turned (0.7 m at
+    the end of his front throw, 1.2 m at the side throw's: seen in game) and left him there."""
     import numpy as np
     from ..convert import retarget
     clip = animation.decode(data, '>')
@@ -726,13 +812,11 @@ def victim_thrower(data):
     o = np.array([v[0, 1, 0], 0.0, v[0, 1, 2]])
     if np.abs(o).max() < 0.5:
         return None
-    T = animation.local_rotation(v[:, 2], kind)
     out = v.copy()
     out[:, 1, 0] -= o[0]
     out[:, 1, 2] -= o[2]
-    moved = np.einsum('fij,j->fi', T, o)
-    out[:, 0, 0] += moved[:, 0]
-    out[:, 0, 2] += moved[:, 2]
+    out[:, 0, 0] += o[0]
+    out[:, 0, 2] += o[2]
     return retarget.encode(out, kind)
 
 
@@ -923,6 +1007,7 @@ class Graft3(MS.Converter):
         self._templates()
         self.counterpart, self.victims, self.connects = {}, {}, {}
         self.lying_connects, self.twins = {}, {}       # connect -> lying the other way up (OTHER_WAY_UP); twins
+        self.connect_from = {}                          # connect -> (the attempt it is caught from, the row's frame)
         self.face = None                    # face3.Timelines: his face's rows on his moves (None: none)
         self.look_voice = False             # the moveset of his 3DS look's voice (look3ds.voiced): its own shouts too
         self.voice_clips = None             # his Tekken 3 voice (voice3.Clips): cut voices (one_voice) in its look
@@ -1939,6 +2024,7 @@ class Graft3(MS.Converter):
                     continue
                 tpl = self.sides[side]
                 self.connects.setdefault(t, tpl)
+                self.connect_from.setdefault(t, (ref, r.win_start))
                 if r.req in LYING_THROWS:
                     self.lying_connects.setdefault(t, r.req in OTHER_WAY_UP)
                 rr = last_reaction(self.d, self.d.tables['moves'][tpl])
@@ -2131,6 +2217,7 @@ class Graft3(MS.Converter):
         pk = self.donor_pack
         items = [pk[o:o + s] for o, s in motion.pack_items(pk)]
         throwers = self.victim_throwers()
+        froms = self.thrower_froms(throwers)
         starts = self.victim_starts()
         clips = []
         for k in self.anim_keys:
@@ -2140,6 +2227,12 @@ class Graft3(MS.Converter):
                 if moved is not None:
                     data = moved
                     self.stats['throw connect clips with their frame-0 offset in channel 0 (TTT2\'s place)'] += 1
+                if k in froms:
+                    akey, frame = froms[k]
+                    turned = thrower_start(data, self.clip_bytes(akey, clip), frame)
+                    if turned is not None:
+                        data = turned
+                        self.stats['throw connect clips starting turned as the facing turns at the connect'] += 1
             if k in lies:
                 lying = victim_lying_start(data, lies[k])
                 if lying is not None:
@@ -2184,6 +2277,19 @@ class Graft3(MS.Converter):
             out.add(key)
         return out
 
+    def thrower_froms(self, throwers):
+        """{anim_keys key of a throw connect's clip (of `throwers`): (the key of the attempt's clip it is caught
+        from, that clip's frame index the connect follows)} (thrower_start)."""
+        keys, moves, out = self.anim_refs(), self.T['moves'], {}
+        for t, (ref, frame) in sorted(self.connect_from.items()):
+            mid, aid = self.newidx.get(t), self.newidx.get(ref)
+            if mid is None or aid is None or mid >= len(moves) or aid >= len(moves):
+                continue
+            key, akey = keys.get(moves[mid]['anim']), keys.get(moves[aid]['anim'])
+            if key in throwers and akey is not None and frame > 0:
+                out.setdefault(key, (akey, frame - 1))
+        return out
+
     def victim_starts(self):
         """The anim_keys keys of the clips his throw connects start their victims in (victim_turned), each only when
         no other move plays it."""
@@ -2206,14 +2312,17 @@ class Graft3(MS.Converter):
     def downs(self):
         """[(move id or alias as the donor's rows name it, (MUNE1, KOSHI, HARA_ROT1 world) of its frame 0 drawn with its
         turn, its frame-0 values, animation type)]: the moves the donor's throw victims end in (its down moves, both
-        ways up), the lies his victims are matched to (victim_lies)."""
-        moves, out, seen = self.T['moves'], [], set()
+        ways up), the lies his victims are matched to (victim_lies). Each move once, by its alias when a donor victim
+        names it so (an alias row plays the opponent's own down move)."""
+        moves, out, names = self.T['moves'], [], {}
         for ref in sorted(self.victims):
             t = self.victim_next(ref)
             m = self.aliases[t - 0x8000] if t is not None and 0x8000 <= t < 0x8000 + len(self.aliases) else t
-            if t in seen or m is None or not 0 <= m < len(moves):
+            if m is None or not 0 <= m < len(moves):
                 continue
-            seen.add(t)
+            if m not in names or (t >= 0x8000 > names[m]):
+                names[m] = t
+        for m, t in sorted(names.items(), key=lambda mt: mt[1]):
             aid = moves[m]['anim']
             if aid & 0x8000 or not aid & ANIM_PACK or (aid & 0x3FFF) >= self.pack0_count:
                 continue
@@ -2236,7 +2345,7 @@ class Graft3(MS.Converter):
         import numpy as np
         downs = self.downs()
         keys, moves = self.anim_refs(), self.T['moves']
-        nexts, lies = {}, {}
+        nexts, lies, picks = {}, {}, {}
         if not downs:
             return nexts, lies
         firsts = {self.victim_of(t): other for t, other in self.lying_connects.items()}
@@ -2252,9 +2361,12 @@ class Graft3(MS.Converter):
             end = self.f.end_row(ref)
             stop = end.win_start if end is not None and end.cmd == X.END and 0 < end.win_start < len(v) else None
             last = lie_worlds(v, kind, (stop or len(v)) - 1)
-            cost, half, t, values, nkind = min((lie_cost(last, w, h), h, t, vals, k) for t, w, vals, k in downs
-                                               for h in (False, True))
-            if nexts.setdefault(key, (values, nkind, stop, half)) != (values, nkind, stop, half):
+            cost, half, t, values, nkind = min(((lie_cost(last, w, h), h, t, vals, k) for t, w, vals, k in downs
+                                                for h in (False, True)), key=lambda c: c[:3])
+            if key not in picks:
+                picks[key] = (t, stop, half)
+                nexts[key] = (values, nkind, stop, half)
+            elif picks[key] != (t, stop, half):
                 self.stats['victim clips two victim moves end differently: the first one\'s hand-off'] += 1
             self.end_in(mid, len(v) if stop is None else stop, t, half)
             self.stats['victim moves ending in the down move they lie as (half turned by the row)' if half else
@@ -2262,7 +2374,7 @@ class Graft3(MS.Converter):
             if ref in firsts:
                 flip = not firsts[ref]
                 first = lie_worlds(v, kind, 0)
-                cost, w = min((lie_cost(first, w, flip), w) for t, w, vals, k in downs)
+                cost, w = min(((lie_cost(first, w, flip), w) for t, w, vals, k in downs), key=lambda c: c[0])
                 if cost > LIE_FIT:
                     self.stats['ground throw victim clips starting off every lie: left as they are'] += 1
                     continue
@@ -2293,8 +2405,9 @@ class Graft3(MS.Converter):
 
     def ground_throw_twins(self):
         """Each ground throw attempt (NO_PUSH) gets a twin its rows go to: the same move with Tekken 3's push mode and
-        no hit, whose first row goes on into the attempt from its own frame once the opponent lies (OPPONENT_DOWN),
-        before the attempt's active frame; its other rows the attempt's (see NO_PUSH)."""
+        no hit, whose first row goes on into the attempt from its own frame once the opponent lies on the floor
+        (DOWN_NEAR anywhere: not while he is juggled), before the attempt's active frame; its other rows the
+        attempt's (see NO_PUSH). Only rows that name a move are repointed (a group call names a group list)."""
         moves, cancels = self.T['moves'], self.T['cancels']
         for ref in sorted(self.newidx):
             g = self.newidx[ref]
@@ -2309,7 +2422,7 @@ class Graft3(MS.Converter):
                     break
                 k += 1
             v = self.T['cancel_extras'][self.extradata('auto', 0)]['value']
-            down = dict(direction=0, button=0, req=self.requirements([(OPPONENT_DOWN, 0)]),
+            down = dict(direction=0, button=0, req=self.requirements([(DOWN_NEAR, FLOOR_ANYWHERE)]),
                         extradata=self.extradata_value(v | KEEP_FRAME, keep=True), win_start=1,
                         win_end=max(1, moves[g]['first_active'] - 1), start_frame=1, move_id=g, option=0)
             tw['cancel'] = len(cancels)
@@ -2320,7 +2433,7 @@ class Graft3(MS.Converter):
             for table in ('cancels', 'group_cancels'):
                 for n, r in enumerate(self.T[table]):
                     if r['move_id'] == g and not (table == 'cancels' and tw['cancel'] <= n) and \
-                            r['direction'] != LIST_END:
+                            r['direction'] not in NOT_A_MOVE:
                         r['move_id'] = t
                         self.stats['rows into a ground throw attempt -> its twin (pushes, no hit)'] += 1
 

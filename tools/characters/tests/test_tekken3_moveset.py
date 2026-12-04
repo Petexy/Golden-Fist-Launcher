@@ -483,6 +483,9 @@ class LyingThrowTest(unittest.TestCase):
                    move_id=0x8001, option=0)
         g.T['cancels'] = [dict(end, direction=0x2, button=0x5, win_start=1, win_end=5, move_id=1), dict(end),
                           dict(end, direction=0, req=ALWAYS, move_id=7), dict(end)]
+        g.T['group_cancels'] = [dict(end, direction=G.GROUP, move_id=1),                 # a group call: a list
+                                dict(end, direction=0x4, button=0x5, move_id=1),
+                                dict(end, direction=G.GROUP_END, move_id=1)]
         g.T['moves'] = [dict(m_a8=0, first_active=0, cancel=0, hitlevel=0, last_active=0),
                         dict(m_a8=G.NO_PUSH, first_active=20, last_active=20, cancel=2, hitlevel=0x17)]
         g.ground_throw_twins()
@@ -492,7 +495,10 @@ class LyingThrowTest(unittest.TestCase):
         self.assertEqual(g.T['cancels'][0]['move_id'], 2)                              # the press -> the twin
         first = g.T['cancels'][twin['cancel']]
         self.assertEqual((first['move_id'], first['win_start'], first['win_end']), (1, 1, 19))
-        self.assertEqual(g.T['requirements'][first['req']]['condition'], G.OPPONENT_DOWN)
+        rows = g.T['requirements'][first['req']:]
+        self.assertEqual((rows[0]['condition'], rows[1]['condition']), (G.DOWN_NEAR, G.TT_END))  # lying, not juggled
+        self.assertGreaterEqual(rows[0]['param'], 10000)                                     # anywhere
+        self.assertEqual([r['move_id'] for r in g.T['group_cancels']], [1, 2, 1])            # group rows name lists
         self.assertTrue(g.T['cancel_extras'][first['extradata']]['value'] & G.KEEP_FRAME)
         self.assertEqual(g.T['cancels'][twin['cancel'] + 1]['move_id'], 7)              # then the attempt's rows
         self.assertEqual(g.T['moves'][1]['m_a8'], G.NO_PUSH)                            # the attempt as it was
@@ -514,25 +520,235 @@ class VictimThrowTest(unittest.TestCase):
         self.data = RT.encode(v)
         self.v = animation.decode(self.data, '>')['values'].astype(np.float64)
 
+    def drawn(self, v):
+        """Bone positions as the game draws a throw's clip: channel 0's place, no turn."""
+        _, P = self.RT.pose(self.sk, v, root_motion=False)
+        return P + (v[:, 0] * self.sk.scale)[:, None]
+
     def test_offset_into_channel_0(self):
-        np, RT = self.np, self.RT
+        np = self.np
         out = G.victim_thrower(self.data)
         self.assertIsNotNone(out)
         w = self.A.decode(out, '>')['values'].astype(np.float64)
         np.testing.assert_allclose(w[:, 1, [0, 2]], 0.0, atol=0.5)
         np.testing.assert_allclose(w[:, 1, 1], self.v[:, 1, 1], atol=0.5)
-        T0 = self.A.local_rotation(self.v[0, 2][None])[0]
-        np.testing.assert_allclose(w[0, 0], self.v[0, 0] + T0 @ np.array([self.v[0, 1, 0], 0, self.v[0, 1, 2]]),
-                                   atol=1.0)
-        _, P0 = RT.pose(self.sk, self.v)
-        _, P1 = RT.pose(self.sk, w)
-        self.assertLess(np.abs(P1 - P0).max(), 2.0)                    # the drawn body (mm), turn and all
-        self.assertTrue(np.array_equal(w[:, 3:], self.v[:, 3:]))        # rotations untouched
+        o = np.array([self.v[0, 1, 0], 0, self.v[0, 1, 2]])
+        np.testing.assert_allclose(w[:, 0], self.v[:, 0] + o, atol=1.0)          # the same offset every frame
+        self.assertLess(np.abs(self.drawn(w) - self.drawn(self.v)).max(), 2.0)  # the drawn body (mm)
+        self.assertTrue(np.array_equal(w[:, 2:], self.v[:, 2:]))                # turn and rotations untouched
 
     def test_no_offset(self):
         v = self.v.copy()
         v[:, 1, 0] = v[:, 1, 2] = 0.0
         self.assertIsNone(G.victim_thrower(self.RT.encode(v)))
+
+
+class ThrowerStartTest(unittest.TestCase):
+    """A throw connect's clip whose body is turned off the attempt's (a side or head throw: the game turns his facing
+    a quarter or half round as it connects) starts with its turn turned by the nearest quarter turns and goes back to
+    its own; nothing else changes (the game draws the clip without the turn); a clip turned less than an eighth off
+    the attempt is left alone."""
+
+    def setUp(self):
+        from test_retarget import RT, smooth_values
+        from ttt2char.ttt2 import animation
+        self.RT, self.A = RT, animation
+        v = smooth_values(40)
+        v[:, 3] = 0.0                                   # HARA_ROT1 upright, the turn in the hips and chest
+        v[:, 6] = RT.SPINE_PARAMETER
+        self.data = RT.encode(v)
+        self.v = animation.decode(self.data, '>')['values'].astype(np.float64)
+
+    def attempt(self, yaw):
+        """An attempt whose frame 3 is the clip's frame 0, its chest and hips turned back by `yaw` about the
+        vertical (HARA_ROT1 as the clip's)."""
+        p = np.repeat(self.v[:1], 6, 0)
+        H = self.A.local_rotation(self.v[0, 3][None])[0]
+        for c in (4, 5):
+            C = self.A.local_rotation(self.v[0, c][None])[0]
+            p[:, c] = self.A.axis_angle_from_matrix(H.T @ G._about_up(-yaw) @ H @ C)
+        return self.RT.encode(p)
+
+    def turn(self, v):
+        T = self.A.local_rotation(v[:, 2])
+        return np.degrees(np.unwrap(np.arctan2(T[:, 0, 2], T[:, 0, 0])))
+
+    def test_body_yaw(self):
+        p = self.A.decode(self.attempt(np.radians(80)), '>')['values'].astype(np.float64)
+        self.assertAlmostEqual(np.degrees(G.body_yaw(p, self.A.COMPRESSED, 3, self.v, self.A.COMPRESSED, 0)), 80.0,
+                               delta=0.5)
+
+    def test_quarter_turns_in_the_turn(self):
+        for deg, want in ((-70.0, -90.0), (115.0, 90.0), (170.0, 180.0)):
+            out = G.thrower_start(self.data, self.attempt(np.radians(deg)), 3, hold=3, ease=5)
+            self.assertIsNotNone(out)
+            w = self.A.decode(out, '>')['values'].astype(np.float64)
+            d = (self.turn(w) - self.turn(self.v) + 180.0) % 360.0 - 180.0  # (a half turn: +-180)
+            np.testing.assert_allclose(np.abs(d[:4]), abs(want), atol=0.2)  # the start turned to `hold`
+            if abs(want) < 180.0:
+                self.assertTrue(np.all(np.sign(d[:8]) == np.sign(want)))         # the way round
+            self.assertTrue(np.all(np.diff(np.abs(d[3:9])) <= 1e-3))         # then back
+            np.testing.assert_allclose(d[8:], 0.0, atol=0.2)                  # to the clip's own
+            np.testing.assert_allclose(w[:, [0, 1] + list(range(3, w.shape[1]))],
+                                       self.v[:, [0, 1] + list(range(3, w.shape[1]))], atol=1e-3)
+
+    def test_no_turn_left_alone(self):
+        self.assertIsNone(G.thrower_start(self.data, self.attempt(np.radians(30)), 3))
+
+
+class VictimEndTurnTest(unittest.TestCase):
+    """A victim clip ending a few tens of degrees off the down move it hands off to: the turn ends on that yaw (the
+    facing takes it as the next move starts) and HARA_ROT1 on the next's turned by it; the body drawn the same."""
+
+    def setUp(self):
+        from test_retarget import RT, lying_next, smooth_values, ttt2_bon
+        from ttt2char.ttt2 import animation
+        self.RT, self.A = RT, animation
+        self.sk = RT.ttt2_skeleton(ttt2_bon())
+        v = smooth_values(60)
+        v[:, 3] = 0.0
+        v[:, 2, 2] = 0.0
+        v[:, 6] = RT.SPINE_PARAMETER
+        self.data = RT.encode(v)
+        self.v = animation.decode(self.data, '>')['values'].astype(np.float64)
+        self.nxt = lying_next(self.sk, self.v)
+
+    def turned_next(self, deg):
+        nxt = self.nxt.copy()
+        Hn = G._about_up(np.radians(-deg)) @ self.A.local_rotation(self.nxt[3][None])[0]
+        nxt[3] = self.A.axis_angle_from_matrix(Hn)
+        return nxt, Hn
+
+    def test_yaw_into_the_turn(self):
+        for half in (False, True):
+            nxt, Hn = self.turned_next(30.0)
+            if half:
+                nxt[3] = self.A.axis_angle_from_matrix(G._up_half() @ Hn)
+            w = self.A.decode(G.victim_handoff(self.data, nxt, self.A.COMPRESSED, half=half), '>')['values']
+            w = w.astype(np.float64)
+            W0, P0 = self.RT.pose(self.sk, self.v, root_motion=False)
+            W1, P1 = self.RT.pose(self.sk, w, root_motion=False)
+            self.assertLess(self.RT.angle(W1[:, 1:22], W0[:, 1:22]).max(), 0.1)
+            self.assertLess(np.abs(P1 - P0).max(), 5.0)
+            T = self.A.local_rotation(w[-1, 2][None])[0]
+            self.assertAlmostEqual(np.degrees(np.arctan2(T[0, 2], T[0, 0])), 30.0, delta=0.5)   # the facing takes it
+            H = self.A.local_rotation(w[-1, 3][None])[0]
+            self.assertLess(float(self.RT.angle(H, G._about_up(np.radians(30.0)) @ Hn)), 1.0)
+            np.testing.assert_allclose(w[:30, 2], self.v[:30, 2], atol=1e-3)                  # before the window
+
+    def test_none_when_it_lies_as_the_next(self):
+        nxt = self.v[-1].copy()                                                 # the clip's last pose, no turn
+        nxt[2] = (-np.pi / 2, 0.0, 0.0)
+        self.assertIsNone(G.victim_handoff(self.data, nxt, self.A.COMPRESSED))
+
+
+class LieChoiceTest(unittest.TestCase):
+    """victim_lies: each victim move ends in the down move its clip's last frame lies nearest (half turned by its END
+    row when that lies the other way round); two victims of one clip ending in different downs keep the first's
+    hand-off; a tie between two downs is no error; downs lists each down move once, by its alias when one is named;
+    end_in points the END row and the rows leaving the clip at its end at the down move, the half turn set or
+    cleared."""
+
+    def setUp(self):
+        from test_retarget import RT, rot_about
+        from ttt2char.ttt2 import animation
+        self.A, self.RT = animation, RT
+        self.up = rot_about((1, 0, 0), np.pi / 2)             # lying one way
+        self.down = rot_about((1, 0, 0), -np.pi / 2)          # the other way up (no yaw of the first)
+        v = np.zeros((40, 23, 3))
+        v[:, 2] = (-np.pi / 2, 0.0, 0.0)
+        v[:, 6] = RT.SPINE_PARAMETER
+        v[:20, 3] = animation.axis_angle_from_matrix(self.up)
+        v[20:, 3] = animation.axis_angle_from_matrix(self.down)
+        self.data = RT.encode(v)
+
+    def frame0(self, H):
+        f = np.zeros((23, 3))
+        f[2] = (-np.pi / 2, 0.0, 0.0)
+        f[3] = self.A.axis_angle_from_matrix(H)
+        f[6] = self.RT.SPINE_PARAMETER
+        return f
+
+    def graft(self, ends):
+        A = self.A
+        g = bare(fighter())
+        g.T['moves'] = [dict(anim=0x4000, transition=0, cancel=0), dict(anim=0x4000, transition=0, cancel=2),
+                        dict(anim=0x4001, transition=0, cancel=4)]
+        end = dict(direction=G.LIST_END, button=0, req=ALWAYS, extradata=0, win_start=0, win_end=0, start_frame=0,
+                   move_id=0x8001, option=0)
+        g.T['cancels'] = [dict(end), dict(end), dict(end, direction=0x2, button=0x5, move_id=60), dict(end),
+                          dict(end)]
+        r1, r2 = Ref(False, 1), Ref(False, 2)
+        g.victims = {r1: 0, r2: 0}
+        g.newidx = {r1: 0, r2: 1}
+        g.lying_connects = {}
+        g.victim_of = lambda t: t
+        g.anim_refs = lambda: {0x4000: 'k'}
+        g.f = types.SimpleNamespace(end_row=lambda ref: ends.get(ref))
+        up, down = self.frame0(self.up), self.frame0(self.down)
+        g.downs = lambda: [(0x8004, G.lie_worlds([up], A.COMPRESSED, 0, turn=True), up, A.COMPRESSED),
+                           (0x8008, G.lie_worlds([down], A.COMPRESSED, 0, turn=True), down, A.COMPRESSED)]
+        return g, r1, r2
+
+    def test_two_victims_of_one_clip(self):
+        # the first victim's END at frame 10 (lying one way), the second plays the clip out (the other way up)
+        g, r1, r2 = self.graft({Ref(False, 1): types.SimpleNamespace(cmd=X.END, win_start=10)})
+        nexts, lies = g.victim_lies(lambda key: self.data)
+        self.assertEqual(g.T['cancels'][0]['move_id'], 0x8004)                  # each move's own END row
+        self.assertEqual(g.T['cancels'][3]['move_id'], 0x8008)
+        self.assertEqual((g.T['moves'][0]['transition'], g.T['moves'][1]['transition']), (0x8004, 0x8008))
+        self.assertEqual(nexts['k'][2], 10)                                     # the first one's hand-off
+        self.assertEqual(g.stats['victim clips two victim moves end differently: the first one\'s hand-off'], 1)
+
+    def test_a_tie_between_downs(self):
+        g, r1, r2 = self.graft({})
+        same = g.downs()[0]                                                     # lying as the clip starts
+        g.downs = lambda: [same, (0x8009,) + same[1:]]                          # one lie twice
+        g.lying_connects = {r1: True}
+        nexts, lies = g.victim_lies(lambda key: self.data)
+        self.assertIn('k', nexts)
+        self.assertIn('k', lies)
+
+    def test_downs_once_each(self):
+        A = self.A
+        g = bare(fighter())
+        g.aliases = [0] * 12
+        g.aliases[4] = 7
+        r = [Ref(False, i) for i in range(4)]
+        g.victims = {x: 0 for x in r}
+        g.victim_next = lambda ref: {r[0]: 7, r[1]: 0x8004, r[2]: 8, r[3]: 8}[ref]
+        g.T['moves'] = [dict(anim=0)] * 7 + [dict(anim=0x4000), dict(anim=0x4001)]
+        g.pack0_count = 2
+        frames = {0x4000: self.frame0(self.up), 0x4001: self.frame0(self.down)}
+        enc = {aid: self.RT.encode(np.repeat(f[None], 2, 0)) for aid, f in frames.items()}
+        g.animation_bytes = lambda aid: (enc[aid], '>', 0)
+        out = g.downs()
+        self.assertEqual([t for t, w, vals, k in out], [8, 0x8004])               # move 7 once, by its alias
+
+    def test_end_in(self):
+        g = bare(fighter())
+        always = g.requirements([(0, 0)])
+        end = dict(direction=G.LIST_END, button=0, req=always, extradata=0, win_start=0, win_end=0, start_frame=0,
+                   move_id=0x8001, option=0)
+        g.T['cancels'] = [dict(end, direction=0x2, button=0x5, win_start=1, win_end=5, move_id=60),     # a press
+                          dict(end, direction=0, win_start=29, win_end=29, move_id=61),                # leaves
+                          dict(end, direction=0, win_start=29, win_end=29, move_id=62),                # a victim
+                          dict(end, direction=0, win_start=10, win_end=10, move_id=63),                # early
+                          dict(end)]
+        g.T['moves'] = [dict(cancel=0, transition=0x8001)]
+        g.victims = {Ref(False, 9): 0}
+        g.newidx = {Ref(False, 9): 62}
+        g.end_in(0, 30, 0x8004, True)
+        rows = g.T['cancels']
+        self.assertEqual([r['move_id'] for r in rows], [60, 0x8004, 62, 63, 0x8004])
+        value = lambda r: g.T['cancel_extras'][r['extradata']]['value']
+        self.assertTrue(value(rows[1]) & G.TURN_ROW and value(rows[4]) & G.TURN_ROW)
+        self.assertFalse(value(rows[0]) & G.TURN_ROW)
+        self.assertEqual(g.T['moves'][0]['transition'], 0x8004)
+        rows[1]['move_id'] = 61                                                  # once more, not half: cleared
+        g.end_in(0, 30, 0x8008, False)
+        self.assertEqual([r['move_id'] for r in rows], [60, 0x8008, 62, 63, 0x8008])
+        self.assertFalse(value(rows[1]) & G.TURN_ROW or value(rows[4]) & G.TURN_ROW)
 
 
 class VictimTurnTest(unittest.TestCase):
