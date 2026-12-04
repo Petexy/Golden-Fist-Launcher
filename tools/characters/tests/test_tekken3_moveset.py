@@ -398,6 +398,106 @@ class VictimHandoffTest(unittest.TestCase):
         self.assertIsNone(G.victim_handoff(self.data, lying, self.A.COMPRESSED))
 
 
+class LyingThrowTest(unittest.TestCase):
+    """Ground throws: the other way up's codes the opposite side's and turned by the row; a victim clip starts lying as
+    the down move he is caught in (HARA_ROT1 alone re-split) and hands off to the down move it ends as, turned half
+    round by the row when it lies the other way; the drawn body stays as it was."""
+
+    def setUp(self):
+        from test_retarget import RT, lying_next, smooth_values, ttt2_bon
+        from ttt2char.ttt2 import animation
+        self.RT, self.A = RT, animation
+        self.sk = RT.ttt2_skeleton(ttt2_bon())
+        v = smooth_values(60)
+        v[:, 3] = 0.0
+        v[:, 2, 2] = 0.0
+        v[:, 6] = RT.SPINE_PARAMETER
+        self.data = RT.encode(v)
+        self.v = animation.decode(self.data, '>')['values'].astype(np.float64)
+        self.nxt = lying_next(self.sk, self.v)
+
+    def values(self, data):
+        self.assertIsNotNone(data)
+        return self.A.decode(data, '>')['values'].astype(np.float64)
+
+    def same_body(self, w):
+        W0, P0 = self.RT.pose(self.sk, self.v, root_motion=False)
+        W1, P1 = self.RT.pose(self.sk, w, root_motion=False)
+        self.assertLess(self.RT.angle(W1[:, 1:22], W0[:, 1:22]).max(), 0.1)           # degrees
+        self.assertLess(np.abs(P1 - P0).max(), 5.0)                                     # mm
+
+    def test_other_way_up_codes(self):
+        # Tekken 3 10..13 lying -> TTT2 11..14 (front, back, left, right); 14..17 the other way up -> the opposite
+        # side's code (TTT2 15..18), each connect turning the facing half round
+        self.assertEqual([G.requirement_rows(k, 1536)[0][0] for k in range(10, 18)], [11, 12, 13, 14, 16, 15, 18, 17])
+        self.assertTrue(G.OTHER_WAY_UP <= G.LYING_THROWS)
+        L = G.Learnt()
+        g = bare(fighter(), L)
+        g.capture = 0x1ADC
+        g.connects = {Ref(False, 1): 0}
+        g.f.target = lambda gid: Ref(False, 1)
+        value = lambda req: g.T['cancel_extras'][g.conv_row(cancel(0x10, move_id=101, req=req))['extradata']]['value']
+        self.assertEqual(value(12), 0x1ADC)                               # face up: TTT2's half turn as the throw's
+        self.assertEqual(value(15), 0x1ADC | G.TURN_ROW)                  # the other way up: the row's turn too
+
+    def test_lie_cost(self):
+        a = G.lie_worlds(self.v, self.A.COMPRESSED, 5)
+        turned = tuple(G._up_half() @ w for w in a)
+        self.assertLess(G.lie_cost(a, a), 1e-3)
+        self.assertLess(G.lie_cost(turned, a, half=True), 1e-3)
+        self.assertGreater(G.lie_cost(turned, a), 90.0)
+
+    def test_end_turned_half(self):
+        # a next lying the other way round (its HARA_ROT1 half round): the row turns him, HARA_ROT1 ends as it is drawn
+        nxt = self.nxt.copy()
+        Hn = G._up_half() @ self.A.local_rotation(self.nxt[3][None])[0]
+        nxt[3] = self.A.axis_angle_from_matrix(Hn)
+        w = self.values(G.victim_handoff(self.data, nxt, self.A.COMPRESSED, half=True))
+        self.same_body(w)
+        np.testing.assert_allclose(w[:, 2], self.v[:, 2], atol=1e-3)                  # the turn his own
+        H = self.A.local_rotation(w[-1, 3][None])[0]
+        self.assertLess(float(self.RT.angle(H, G._up_half() @ Hn)), 1.0)               # the next's, half round
+
+    def test_end_not_turned(self):
+        w = self.values(G.victim_handoff(self.data, self.nxt, self.A.COMPRESSED))
+        self.same_body(w)
+        H = self.A.local_rotation(w[-1, 3][None])[0]
+        self.assertLess(float(self.RT.angle(H, self.A.local_rotation(self.nxt[3][None])[0])), 1.0)
+
+    def test_lying_start(self):
+        lie = self.A.local_rotation(self.nxt[3][None])[0]
+        w = self.values(G.victim_lying_start(self.data, lie, hold=6, ease=8))
+        self.same_body(w)
+        H = self.A.local_rotation(w[:, 3])
+        self.assertLess(float(self.RT.angle(H[:7], lie).max()), 0.5)                    # lying from frame 0
+        np.testing.assert_allclose(w[15:], self.v[15:], atol=1e-3)                      # then the clip's own
+
+    def test_ground_throw_twins(self):
+        # the attempt (no push, a hit on frame 20) gets a twin with Tekken 3's push mode and no hit; rows into it go to
+        # the twin, whose first row goes on into the attempt from its own frame while the opponent lies
+        g = bare(fighter())
+        g.twins = {}
+        g.f = types.SimpleNamespace(push_mode=lambda ref: 0x35)
+        g.newidx = {Ref(False, 0): 0, Ref(False, 1): 1}
+        end = dict(direction=G.LIST_END, button=0, req=ALWAYS, extradata=0, win_start=0, win_end=0, start_frame=0,
+                   move_id=0x8001, option=0)
+        g.T['cancels'] = [dict(end, direction=0x2, button=0x5, win_start=1, win_end=5, move_id=1), dict(end),
+                          dict(end, direction=0, req=ALWAYS, move_id=7), dict(end)]
+        g.T['moves'] = [dict(m_a8=0, first_active=0, cancel=0, hitlevel=0, last_active=0),
+                        dict(m_a8=G.NO_PUSH, first_active=20, last_active=20, cancel=2, hitlevel=0x17)]
+        g.ground_throw_twins()
+        self.assertEqual(len(g.T['moves']), 3)
+        twin = g.T['moves'][2]
+        self.assertEqual((twin['m_a8'], twin['hitlevel'], twin['first_active']), (0x35, 0, 0))
+        self.assertEqual(g.T['cancels'][0]['move_id'], 2)                              # the press -> the twin
+        first = g.T['cancels'][twin['cancel']]
+        self.assertEqual((first['move_id'], first['win_start'], first['win_end']), (1, 1, 19))
+        self.assertEqual(g.T['requirements'][first['req']]['condition'], G.OPPONENT_DOWN)
+        self.assertTrue(g.T['cancel_extras'][first['extradata']]['value'] & G.KEEP_FRAME)
+        self.assertEqual(g.T['cancels'][twin['cancel'] + 1]['move_id'], 7)              # then the attempt's rows
+        self.assertEqual(g.T['moves'][1]['m_a8'], G.NO_PUSH)                            # the attempt as it was
+
+
 class VictimThrowTest(unittest.TestCase):
     """A throw connect clip whose frame-0 root offset sits in channel 1 gets it in channel 0 (TTT2's throw clips' place,
     the drawn body the same every frame)."""
