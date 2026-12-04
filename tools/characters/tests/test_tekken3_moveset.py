@@ -83,6 +83,37 @@ class CommandTest(unittest.TestCase):
         self.assertIsNone(G.requirement_rows(48, 0))
         self.assertIsNone(G.requirement_rows(51, 0))                            # body contact: TTT2 has none
 
+    def test_contact_requirements(self):
+        # blocked and "touched no one by the last active frame": TTT2's own tests of the move's contact
+        self.assertEqual(G.requirement_rows(26, 0), [(G.HIT, 0)])
+        self.assertEqual(G.requirement_rows(27, 0), [(G.BLOCKED, 0)])
+        self.assertEqual(G.requirement_rows(28, 0), [(G.WHIFF, 0)])
+        self.assertEqual(len({G.HIT, G.BLOCKED, G.WHIFF}), 3)
+
+    def test_opponent_requirements(self):
+        # the opponent in the front quadrant: an angle, not the row's param (Tekken 3's rows give 0)
+        self.assertEqual(G.requirement_rows(39, 0), [(G.IN_FRONT, G.FRONT_QUADRANT)])
+        self.assertEqual(G.FRONT_QUADRANT, 0x10000 // 8)                        # a quarter turn, centred ahead
+        # lying, not in the air, within the row's distance
+        self.assertEqual(G.requirement_rows(55, 1800), [(G.DOWN_NEAR, 1800)])
+        self.assertEqual(G.requirement_rows(55, 900), [(G.DOWN_NEAR, 900)])
+
+    def test_ground_throws_keep_no_push(self):
+        # a move with a row for the throw connecting on a lying opponent: no push sphere (the lying body would push
+        # him out of his hand's reach); any other move keeps Tekken 3's mode
+        rows = {Ref(False, 1): [2, 0], Ref(False, 2): [0, 12], Ref(False, 3): [17], Ref(False, 4): [18, 9]}
+        g = object.__new__(G.Graft3)
+        g.stats = collections.Counter()
+        g.f = types.SimpleNamespace(
+            rows=lambda ref: [moves3.Row(types.SimpleNamespace(req=q), None) for q in rows[ref]],
+            push_mode=lambda ref: 0x35)
+        self.assertEqual([g.push_mode(Ref(False, k)) for k in (1, 2, 3, 4)], [0x35, G.NO_PUSH, G.NO_PUSH, 0x35])
+        self.assertEqual(G.NO_PUSH & 0xF, 0)                                    # mode 0: the sphere bits apply
+        self.assertEqual(G.NO_PUSH >> 4, 0xFF)                                  # every one of the 8 spheres off
+        self.assertEqual(G.LYING_THROWS, frozenset(k for k in G.THROW_CONNECTS
+                                                   if 11 <= G.REQUIREMENT_RULES[k][0][0] <= 18))
+        self.assertEqual(g.stats['ground throws without push spheres'], 2)
+
     def test_throw_states(self):
         # "my throw connected" by the opponent's state and side: TTT2's code is Tekken 3's + 1 (2..19 -> 3..20)
         self.assertEqual(G.THROW_CONNECTS, frozenset(range(2, 20)))

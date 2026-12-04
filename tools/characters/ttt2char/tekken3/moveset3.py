@@ -117,6 +117,19 @@ SOUND_PROPS = {VOICE_PROP, 0x82FB}              # voice and sound rows (a templa
 OWN_AT_HIT = 'hit'                              # a 3DS look's own shout's frame: the move's first active frame
 NEAR, BACK_TURNED, TURNED = 35, 69, (77, 78)    # TTT2 requirements: the opponent at most param away, back turned,
 SIDE, SIDE_AWAY, HIT = (148, 149), (146, 147), 46  # turned to a side; the player's side facing / turned away; the hit
+BLOCKED, WHIFF = 49, 51                         # TTT2: the opponent blocked the move's hit; it touched no one by its
+# last active frame
+IN_FRONT, DOWN_NEAR = 74, 126                   # TTT2: the opponent within param of straight ahead (the angle);
+# the opponent lying, not in the air, at most param away
+FRONT_QUADRANT = 0x2000                         # Tekken 3's front quadrant: within this angle of straight ahead
+# A ground throw (a move with a row for the throw connecting on a lying opponent, Tekken 3's 10..17) keeps no push
+# sphere (TTT2's move push mode, m_a8: mode 0 with bits 4..11, every sphere off, the whole move). In runs his walk
+# stopped at a lying TTT2 fighter's feet and, while he reached down, the two bodies' spheres pushed both apart: his
+# hand ended short of the feet on the throw's active frame every try [G: TTT2's lying bodies, its own fighters', are
+# bigger than Tekken 3's, whose push check runs for lying players too]. With no sphere of his the lying body cannot
+# push him off; his hand, its frame and the outcomes stay Tekken 3's
+LYING_THROWS = frozenset(range(10, 18))
+NO_PUSH = 0xFF0
 DIRECTIONS = 0x3FE                              # TTT2 direction bits d/b .. u/f (numpad n = bit n)
 NEUTRAL = 0x20
 
@@ -143,12 +156,25 @@ P = 'param'
 # 3000 of it), TTT2 35 = that distance <= param (25's "<" becomes "<="); 62..65 the player's side: Tekken 3's S+0xC6
 # = 0 while its x is below the opponent's, TTT2 148/149 = the side facing (angle <= 0x4000), 146/147 turned away
 # (> 0x4000); Tekken 3 lists the turned-away rows (64/65) first, so 62/63 after them are the facing ones; 26 the
-# move hit (S+0xD1, the flag the throw code tests) -> TTT2 46 (facts 27: the follow-up on hit). Not here: 51
-# (S+0xD5 = body contact, set by the push check; TTT2 has no requirement for it: walking into the opponent pushes).
+# move hit (S+0xD1, the flag the throw code tests) -> TTT2 46 (facts 27: the follow-up on hit); [P] 27 the opponent
+# blocked it (O+0xCF; his rows test it beside 26 for the same frames, ending at the last active frame) -> TTT2 49,
+# which TTT2's own lists test in the active frames as well; [P] 28 (S+0xD2): Tekken 3 sets it on the move's last
+# active frame when the move has touched no one (0x80044330: that frame and S+0x88, set by a contact, still 0) ->
+# TTT2 51, set by its hit test on the last active frame of a move whose lines touched no one; [P] 39 the opponent in
+# the front quadrant (S+0x32 == 0: 0x80043B24, the angle to him S+0x2E plus 0x2000 below 0x4000) -> TTT2 74 with
+# that angle (74: the absolute angle to him, player+196, below param; TTT2's own rows test near that angle); [P] 55 the
+# opponent lying (O+0x60 & 4), his move not airborne (its +0x19, the airborne start, 0) and the distance (24's) <=
+# param (0x8002E574) -> TTT2 126, the same three tests (its lying flag, its move's airborne start +0x40 == 0, 35's
+# distance <= param), which TTT2's own runs use to run over a downed opponent. Not here: 51 (S+0xD5 = body contact,
+# set by the push check; TTT2 has no requirement for it: walking into the opponent pushes).
 REQUIREMENT_RULES = {
     0: ((0, 0),),
     24: ((NEAR, P),), 25: ((NEAR, P),),
     26: ((HIT, 0),),
+    27: ((BLOCKED, 0),),
+    28: ((WHIFF, 0),),
+    39: ((IN_FRONT, FRONT_QUADRANT),),
+    55: ((DOWN_NEAR, P),),
     36: ((BACK_TURNED, 0),),
     37: ((TURNED[0], 0),), 38: ((TURNED[1], 0),),
     62: ((SIDE[0], 0),), 63: ((SIDE[1], 0),),
@@ -1054,8 +1080,15 @@ class Graft3(MS.Converter):
                     move_id_lo=0, hit_condition=self.d.tables['moves'][self.still]['hit_condition'], anim_len=0,
                     airborne_start=air[0], airborne_end=air[1], ground_fall=air[2], voiceclip=None, extraprops=None,
                     begin_props=None, end_props=None, bitfield=tpl['bitfield'], hitbox=self.hitbox(ref),
-                    first_active=x.first_active, last_active=x.last_active, m_a8=self.f.push_mode(ref),
+                    first_active=x.first_active, last_active=x.last_active, m_a8=self.push_mode(ref),
                     distance=tpl['distance'])
+
+    def push_mode(self, ref):
+        """The move's push mode (m_a8): Tekken 3's (moves3.Fighter.push_mode), NO_PUSH for a ground throw."""
+        if any(row.record.req in LYING_THROWS for row in self.f.rows(ref)):
+            self.stats['ground throws without push spheres'] += 1
+            return NO_PUSH
+        return self.f.push_mode(ref)
 
     def target(self, gid, input_target=False, reaction=False):
         """A global id (his map) -> the new moveset's move id (his stance and crouch: their alias slots), or None.

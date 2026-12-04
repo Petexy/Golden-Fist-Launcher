@@ -543,8 +543,9 @@ def moveset3_anim_base(c):
 # ------------------------------------------------------------------------------------------------ command list
 def command_list(c, d, names, moves, log=print):
     """His command list (MVLT bytes) from the converted moveset (moves: its bytes; c: the Graft3 that made it): the
-    definition's COMMANDS (Tekken 3 move keys with the number of his list's entry whose name they show, or titles)
-    named from his own list on the disc (names: names3.MoveList), walked through its rows; or None."""
+    definition's COMMANDS (Tekken 3 move keys with the number of his list's entry whose name they show, or with our
+    own name for a move his list does not have; or titles) named from his own list on the disc (names:
+    names3.MoveList), walked through its rows; or None."""
     from .moves3 import Ref
     if not getattr(d, 'COMMANDS', None):
         return None
@@ -556,6 +557,9 @@ def command_list(c, d, names, moves, log=print):
             commands.append(x)
             continue
         key, entry = x[0], x[1]
+        if isinstance(entry, str):
+            commands.append((key, entry) + tuple(x[2:]))
+            continue
         if entry not in texts:
             log('command list: his list has no entry %d (for %s): left out' % (entry, key))
             continue

@@ -14,6 +14,8 @@ SHORT_NAME = 'GON'            # his name on the 2D screens, cut from TTT2's own 
 TEKKEN3_CODE = 'gon'          # (marks a Tekken 3 fighter: characters.game_of; Tekken 3 names its fighters by number)
 CODE = 'gon'                  # his three-letter code in the pack (not a code TTT2 or another added fighter has)
 SEX = 'male'
+REVISION = 1                  # ground throws connect; follow-ups on block, on a whiff, with him in front and running
+                              # over a downed opponent; his other moves in the command list (1)
 
 # The donor: a TTT2 fighter whose records, item database, voice list layout, sound banks and costume slot he uses.
 # Alex, TTT2's own small dinosaur (a tail on the same bones, a man's moves under a costume): his skeleton is the one
@@ -192,7 +194,9 @@ MOVESET = {
 # ------------------------------------------------------------------------------------------------ command list
 # his command list in Practice: the entries of his own Tekken 3 list (by their number in it: the names are read from
 # the player's disc when the importer runs, tekken3/names3.py), each with the Tekken 3 move it shows ('m' + the move's
-# number in his moveset: the move the entry's input ends on), or our own title text. An entry made from a state
+# number in his moveset: the move the entry's input ends on), or our own title text; after them his moves his list
+# does not show, each with our own name for it (TTT2's lists show every move: the names stand in every language, as
+# TTT2's own move names do; the inputs are glyphs). An entry made from a state
 # (crouching, jumping: his list's own state words) says so ({'state': 'crouch' | 'jump'}): the walk of the list
 # (convert/movelist_rows.py) starts from the stance, so such an entry shows only when the stance reaches its move,
 # else it is left out (4: the crouch's d/b+3+4 starts the d+3+4 move and goes on to its own move while d/b is still
@@ -222,4 +226,31 @@ COMMANDS = [
     ('m119', 18),
     ('m55', 19),
     ('m56', 19),
+    ('m27', 'Quick punch'),
+    ('m143', 'Punch flurry'),
+    ('m49', 'Punch pair'),
+    ('m144', 'Heavy punch'),
+    ('m267', 'Knockdown push'),
+    ('m202', 'Stagger push'),
+    ('m177', 'Breath, then strike'),
+    ('m217', 'Crouching jab'),
+    ('m102', 'Hopping punch'),
+    ('m115', 'Low kick'),
+    ('m116', 'Low poke kick'),
+    ('m39', 'Low crouch kick'),
+    ('m40', 'Mid kick'),
+    ('m199', 'Hop kick'),
+    ('m243', 'Small hop kick'),
+    ('m244', 'Forward hop kick'),
+    ('m245', 'Backward hop kick'),
+    ('m195', 'Body splash'),
+    ('m196', 'Forward body splash'),
+    ('m197', 'Backward body splash'),
+    ('m154', 'Roll back'),
+    ('m184', 'All-out charge'),
+    ('m35', 'Crouching sweep', {'state': 'crouch'}),
+    ('m37', 'Crouching low kick', {'state': 'crouch'}),
+    ('m38', 'Crouching toe kick', {'state': 'crouch'}),
+    ('m247', 'Jumping kick', {'state': 'jump'}),
+    ('m234', 'Jumping punch', {'state': 'jump'}),
 ]
