@@ -17,7 +17,8 @@ by the first row of the list that fits it (direction, buttons, window), as in th
 always hold in the demo (ALWAYS, the player's own rows of TTT2's CPU test, a distance test that holds at the demo's
 distance) takes it before the row walked, any other row is taken to be situational and passes it on. The row walked
 may itself have requirements the walk does not know (the attack connected, ...: logged); it is never one that is false
-in Practice (a CPU row, an item worn, a distance test failing at the demo's distance). Of the presses that take a row
+in Practice (a CPU row, an item worn, a distance test failing at the demo's distance, TTT2's run carry: a moment after
+a tag-in only). Of the presses that take a row
 the list shows the plainest: neutral, then f b d, d/f d/b, u, u/f, u/b; fewer buttons.
 
 The command text is TTT2's glyphs (convert/movelist.py's: U+E000 + 0..7 the directions d/b d d/f b f u/b u u/f, + 8 the
@@ -49,6 +50,8 @@ ALWAYS = 0
 CPU = 214                               # TTT2's "CPU-controlled" test: param 0 = a player's row (Tekken 8's 228)
 NEAR, FAR = 35, 36                      # the opponent at most / at least param mm away
 ITEM = 459                              # an item worn (an added fighter wears none)
+CARRY = 235                             # moveset variable 3 at least param (convert/moveset.VAR_GE + 3): TTT2's run
+                                        # carry, which only its tag-ins set (0 in a demo: Walk's demo)
 NEUTRAL = 0x20
 # a cancel row's stick bits in the order the list prefers them (neutral first: no glyph)
 STICKS = [NEUTRAL, 0x40, 0x10, 0x4, 0x8, 0x2, 0x100, 0x200, 0x80]
@@ -86,8 +89,9 @@ def _stick_glyph(stick, held=False):
 class Walk:
     """The input rows of a converted moveset (tables, aliases as movesets.py reads them) as the walk sees them."""
 
-    def __init__(self, tables, aliases, distance=DISTANCE, state=None):
+    def __init__(self, tables, aliases, distance=DISTANCE, state=None, demo=False):
         self.T, self.aliases, self.distance = tables, aliases, distance
+        self.demo = demo                    # (a demo's walk (convert): no tag-in starts it, the run carry is false)
         # (an entry's 'state' (STATES): the move walked from, the frame of it the first press is made at, and rows
         # with a direction alone taken as held sticks)
         self.state, self.start, self.start_frame, self.held = state, None, 1, False
@@ -132,6 +136,8 @@ class Walk:
             return self.distance >= param
         if condition == ITEM:
             return False
+        if condition == CARRY and self.demo:
+            return param <= 0
         return None
 
     def holds(self, r):
@@ -445,7 +451,7 @@ def convert(tables, aliases, entries, log=print, bounds=None):
     """The TTT2 command list (MVLT bytes) of entries (entries_of's) walked through a converted moveset (tables and
     aliases as movesets.py reads them); None when no move entry is left. bounds: the definition's bound moves for the
     bound icons (move_overrides.command_bounds; None: no icons)."""
-    probe = Walk(tables, aliases)
+    probe = Walk(tables, aliases, demo=True)
     entries = [x if isinstance(x, str) else (x[0], x[1], dict(x[2], distance=x[2].get(
         'distance', THROW_DISTANCE if probe.throw(x[0]) else DISTANCE))) for x in entries]
     walked = {}                              # (distance, state) -> {move: path or None}
@@ -454,7 +460,7 @@ def convert(tables, aliases, entries, log=print, bounds=None):
             walked.setdefault((x[2]['distance'], x[2].get('state')), {})[x[0]] = None
     walks = {}
     for key, found in walked.items():
-        walks[key] = Walk(tables, aliases, *key)
+        walks[key] = Walk(tables, aliases, *key, demo=True)
         found.update(paths(walks[key], set(found)) if walks[key].state is None or walks[key].start is not None else {})
     out, demos, all_inputs = [], [], []
     dropped = {'no input from the stance': 0, 'empty title lines': 0}

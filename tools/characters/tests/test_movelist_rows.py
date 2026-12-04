@@ -147,6 +147,18 @@ class Walked(unittest.TestCase):
         header, entries, demos = self.walk([(cpu, 'CPU'), (item, 'Item'), (kick, 'Kick')])
         self.assertEqual([x['strings'][1] for x in entries], ['Kick'])
 
+    def test_the_run_carry_is_not_walked(self):
+        # (a run's input, then a button, plays the run attack a moment after a tag-in only: the demo dashes to it)
+        run_punch = self.ms.move([])
+        run = self.ms.move([self.ms.row(0x20, ONLY | ONE, run_punch)])
+        seq = self.ms.sequence([(0x20, 0x80000000), (0x40, 0x80000000), (0x20, 0x80000000), (0x40, 0x80000000),
+                                (0x20, 0x80000000), (0x40, ONLY | ONE)])
+        self.stance_rows([self.ms.row(seq, 0, run_punch, reqs=((R.CARRY, 1),)), self.ms.row(R.DASH_FORWARD, 0, run)])
+        header, entries, demos = self.walk([(run_punch, 'Run Punch')])
+        self.assertEqual(entries[0]['strings'][3], glyphs(('d', 4), ('d', 4), ('b', ONE)))     # f,f 1
+        self.assertTrue(R.Walk(self.ms.T, self.ms.aliases).possible(self.ms.T['cancels'][self.ms.T['moves'][
+            self.ms.stance]['cancel']])[0])          # (a walk that is no demo's does not know it)
+
     def test_the_plainest_input_is_shown(self):
         claw = self.ms.move([])
         self.stance_rows([self.ms.group([self.ms.row(0x200, ONLY | THREE, claw), self.ms.row(0x2, ONLY | ONE, claw),
