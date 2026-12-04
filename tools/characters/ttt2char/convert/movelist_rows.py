@@ -91,6 +91,8 @@ KEPT = None                             # a path step's start for such a row (ta
 # throw from there.
 BACK_TURNED = 69                        # TTT2's requirement: turned away from the opponent
 OPPONENT_DOWN = 124                     # TTT2's requirement: the opponent lying (a setup's lying opponent: true)
+DOWN_NEAR = 126                         # TTT2's requirement: the opponent lying on the floor within param (a setup's
+                                        # lying opponent within the walk's distance: true)
 LYING = (5, 6)                          # a setup's opponent actions: lying face up, face down
 NEUTRAL_MARK = '\u2606'                 # TTT2's lists' mark for the stick let go between two inputs
 SETUP_SLOTS, BACK_SLOT = 7, 5           # a demo's setup: (opponent action, distance, angle, ?, ?, back turned, ?)
@@ -181,6 +183,8 @@ class Walk:
             return param <= 0
         if condition == BACK_TURNED and self.back or condition == OPPONENT_DOWN and self.lying:
             return True
+        if condition == DOWN_NEAR and self.lying:
+            return self.distance <= param
         return None
 
     def holds(self, r):

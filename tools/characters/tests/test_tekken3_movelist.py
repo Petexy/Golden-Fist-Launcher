@@ -205,6 +205,20 @@ class MoreStates(unittest.TestCase):
         self.assertEqual([e['strings'][3] for e in rows],
                          [glyphs(('d', 4), ('b', THREE)), glyphs(('d', 3), ('b', THREE))])     # (f, then b: via)
 
+    def test_a_throw_at_an_opponent_lying_on_the_floor(self):
+        m = Moveset()
+        thrown = m.move([])
+        attempt = m.move([m.row(0, 0, thrown, reqs=((12, 1500),), window=(10, 10), start=10)])
+        twin = m.move([m.row(0, 0, attempt, reqs=((R.DOWN_NEAR, 10000),))])
+        near = m.move([m.row(0, 0, attempt, reqs=((R.DOWN_NEAR, 500),))])
+        m.set_rows(m.stance, [m.row(DB, ONLY | 5, twin), m.row(DB, ONLY | 6, near)])
+        words = {('throw', 5, 0): WORDS}
+        self.assertIsNone(self.convert(m, [(attempt, 'A', {})], words=words)[0])    # (a standing opponent: no)
+        (_, rows, demos), _ = self.convert(m, [(attempt, 'A', {'setup': 'face up feet', 'distance': 1000})],
+                                           words=words)
+        self.assertEqual(rows[0]['strings'][4], WORDS[1] + glyphs(('d', 0), ('b', 5)))      # (not the near row's)
+        self.assertEqual(demos[0][0][:3], [5, 1000, 0])
+
     def test_a_throw_at_a_lying_opponent(self):
         m = Moveset()
         thrown = m.move([])
