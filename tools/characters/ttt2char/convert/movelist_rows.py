@@ -87,7 +87,8 @@ KEPT = None                             # a path step's start for such a row (ta
 # Option 'setup': where the demo places the opponent (SETUPS), a throw's text starting with TTT2's own words for a
 # throw from there.
 BACK_TURNED = 69                        # TTT2's requirement: turned away from the opponent
-OPPONENT_DOWN = 124                     # TTT2's requirement: the opponent lying (a setup's lying opponent: true)
+OPPONENT_DOWN = 124                     # TTT2's requirement: the opponent down, lying or juggled (a setup's lying
+                                        # opponent: true)
 DOWN_NEAR = 126                         # TTT2's requirement: the opponent lying on the floor within param (a setup's
                                         # lying opponent within the walk's distance: true)
 LYING = (5, 6)                          # a setup's opponent actions: lying face up, face down

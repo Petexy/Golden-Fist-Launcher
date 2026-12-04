@@ -32,6 +32,7 @@ Only the disc image is read (nothing is written to it); nothing of the game is k
 Written for this project (no third-party code).
 """
 import os
+import struct
 import time
 import types
 
@@ -845,7 +846,7 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
             words = movelist_rows.state_words(stock_lists(archives))
             mvl = command_list(c, d, names3.read(t3, d.TEKKEN3['slots'][0], sub), moves, log=sub, words=words,
                                frames=clip_frames(c, fighter))
-        except (ValueError, KeyError, IndexError, InputError) as error:
+        except (ValueError, KeyError, IndexError, struct.error, InputError) as error:
             sub('WARNING: the command list could not be made (%s): Practice shows %s\'s' % (error, d.DONOR))
         if mvl is None:
             sub('no command list of %s\'s own: Practice shows %s\'s' % (d.NAME, d.DONOR))
