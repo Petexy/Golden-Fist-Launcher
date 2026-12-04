@@ -15,8 +15,8 @@ TEKKEN3_CODE = 'gon'          # (marks a Tekken 3 fighter: characters.game_of; T
 CODE = 'gon'                  # his three-letter code in the pack (not a code TTT2 or another added fighter has)
 SEX = 'male'
 REVISION = 1                  # his up and down taps his own sidestep, not TTT2's with the donor's moves (its 1+2 kept a
-                              # wall-hit opponent on the wall), no other fighter's moves in TTT2's states; his attacks'
-                              # air entries (1)
+                              # wall-hit opponent on the wall), no other fighter's moves in TTT2's states (a run attack
+                              # just after a tag-in his own); his attacks' air entries (1)
 
 # The donor: a TTT2 fighter whose records, item database, voice list layout, sound banks and costume slot he uses.
 # Alex, TTT2's own small dinosaur (a tail on the same bones, a man's moves under a costume): his skeleton is the one

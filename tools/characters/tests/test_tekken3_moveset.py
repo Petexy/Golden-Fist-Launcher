@@ -48,6 +48,7 @@ def bare(fighter, learnt=None):
     g.alloc_ok = g.linking = 0
     g.ref_victim, g.pool, g._pool, g.reaction_choice, g.dn_first = fighter, [], None, {}, {}
     g.borrowed, g._air = {}, {}
+    g._run_rows, g._run_answers, g.labels = None, {}, {}
     return g
 
 
@@ -1212,9 +1213,9 @@ class PoolTest(unittest.TestCase):
 
 
 class AirEntryTest(unittest.TestCase):
-    """An attack's air entry: the row TTT2's own attacks of its reaction row play on an airborne opponent, by their
-    majority (a tie or a throw: none). Made-up donor: rows 0 and 1 hit on the ground, row 2 in the air, row 3 is a
-    bound's."""
+    """An attack's air entry: the row TTT2's own attacks of its reaction row play on an airborne opponent, the one
+    most of them carry (throws not counted; a tie, between two rows or a row and none: none). Made-up donor: rows 0
+    and 1 hit on the ground, row 2 in the air, row 3 is a bound's."""
 
     def setUp(self):
         still = dict(transition=G.STANDING, airborne_start=0, airborne_end=0)
@@ -1254,6 +1255,20 @@ class AirEntryTest(unittest.TestCase):
         self.assertEqual(g.air_reaction(0), 2)          # p and q (a bound move too): their air entry
         self.assertIsNone(g.air_reaction(1))            # r none, t row 2: a tie (the throw w is not counted)
         self.assertIsNone(g.air_reaction(3))            # no attack's unconditional hit plays it
+
+    def test_a_tie_between_two_rows_gives_none(self):
+        g = self.graft()
+        t = self.donor.tables
+        n = len(t['hit_conditions'])
+        # two more attacks whose unconditional hit plays row 3: [air -> 0][-> 3] and [air -> 1][-> 3]
+        t['hit_conditions'] += [dict(req=1, damage=10, reactions=0), dict(req=0, damage=10, reactions=3),
+                                dict(req=1, damage=10, reactions=1), dict(req=0, damage=10, reactions=3)]
+        t['moves'] = t['moves'] + [dict(t['moves'][1], hit_condition=n), dict(t['moves'][1], hit_condition=n + 2)]
+        self.assertIsNone(g.air_reaction(3))            # row 0 once, row 1 once: no row most of them carry
+        self.assertEqual(sum(g.stats.values()), 1)      # (counted)
+        t['moves'].append(dict(t['moves'][1], hit_condition=n))
+        g._air.clear()
+        self.assertEqual(g.air_reaction(3), 0)          # row 0 twice, row 1 once
 
     def test_hit_conditions_lead_with_the_air_entry(self):
         g = self.graft()
@@ -1359,6 +1374,91 @@ class TTT2RowsTest(unittest.TestCase):
         self.assertEqual(g.T['group_cancels'][3:], [groups[1], groups[2]])
         self.assertEqual(g.T['cancels'][:new], cancels)                             # the donor's left as they were
         self.assertEqual(g.T['group_cancels'][:3], groups)
+
+
+class RunRowsTest(unittest.TestCase):
+    """The donor's run rows (a run's input, then a button, into its run attacks; TTT2's tag-ins and movement states
+    carry them too) play his run's answer to that press, in his states and in TTT2's. Made-up donor: S and G TTT2
+    common moves, J and K the donor's own, R its run (a move of the run's role); his stance 5, his run 6, 7 and 8,
+    his attacks 9, 10, 11."""
+
+    @staticmethod
+    def row(direction, button=0, move_id=0, req=0):
+        return dict(direction=direction, button=button, req=req, extradata=0, win_start=1, win_end=G.OPEN,
+                    start_frame=1, move_id=move_id, option=0)
+
+    def graft(self, runs=(6, 7, 8)):
+        row, seq = self.row, G.SEQ0
+        g = bare(fighter())
+        # requirement lists: 0 always, 2 the carry (a made-up moveset variable test), 4 turned to a side
+        g.T['requirements'] = [dict(condition=0, param=0), dict(condition=G.TT_END, param=0),
+                               dict(condition=50, param=1), dict(condition=G.TT_END, param=0),
+                               dict(condition=G.TURNED[0], param=0), dict(condition=G.TT_END, param=0)]
+        g.req_index = G.Graft3._index_lists(g.T['requirements'], lambda r: r['condition'] == G.TT_END,
+                                            lambda r: (r['condition'], r['param']))
+        # input sequences: 0 = f, N, f+1; 1 = f, N, f+3+4
+        g.T['inputs'] = [dict(direction=0x40, button=G.RELEASED), dict(direction=G.NEUTRAL, button=G.RELEASED),
+                         dict(direction=0x40, button=G.PRESS | 1), dict(direction=0x40, button=G.RELEASED),
+                         dict(direction=G.NEUTRAL, button=G.RELEASED), dict(direction=0x40, button=G.PRESS | 0xC)]
+        g.T['input_sequences'] = [dict(s_00=0, window=99, amount=3, inputs=0),
+                                  dict(s_00=0, window=99, amount=3, inputs=3)]
+        cancels = [row(G.LIST_END, 0, 0),                                           # 0: the END
+                   row(seq, 0, 1, 2), row(seq + 1, 0, 3, 2), row(0, G.PRESS | 2, 2),      # 1: S, a TTT2 state
+                   row(0, G.tagsystem.TAG_BUTTON, 1), row(G.LIST_END, 0, 0),
+                   row(seq, 0, 1, 2), row(seq + 1, 0, 3, 2), row(0x20, G.PRESS | 1, 2),   # 6: R, the donor's run
+                   row(G.LIST_END, 0, 0),
+                   row(seq, 0, 1, 2), row(seq + 1, 0, 2, 2), row(0x40, G.PRESS | 1, 9),   # 10: his stance
+                   row(G.LIST_END, 0, 5),
+                   row(0x40, G.PRESS | 1, 9, 4), row(0x70, G.PRESS | 1, 10),              # 14: his run
+                   row(G.LIST_END, 0, 6),
+                   row(0x40, G.PRESS | 1, 11), row(G.LIST_END, 0, 8)]                    # 17: his run, other
+        moves = [dict(cancel=c, transition=0) for c in (1, 0, 0, 0, 6)]
+        g.d = FakeMoveset(['S', 'J', 'K', 'G', 'Dn_' + G.RUN], moves, [], [])
+        g.d.tables.update(cancels=[dict(r) for r in cancels], group_cancels=[],
+                          requirements=[dict(r) for r in g.T['requirements']])
+        g.T.update(moves=[dict(m) for m in moves] + [dict(cancel=c, transition=5) for c in (10, 14, 14, 17, 0, 0, 0)],
+                   cancels=[dict(r) for r in cancels], group_cancels=[])
+        g.ttt2_only_generic = {'S', 'G'}
+        g.newidx = {Ref(False, k): 5 + k for k in range(7)}
+        g.labels = {Ref(False, k - 5): G.RUN for k in runs}
+        g.aliases = [0, 5, 5] + [0] * 53
+        g.cache = {}
+        return g
+
+    def test_run_rows(self):
+        row, seq = self.row, G.SEQ0
+        g = self.graft()
+        self.assertTrue(g.run_row(row(seq, 0, 1, 2)))               # the run's f, N, f+1 into J
+        self.assertFalse(g.run_row(row(seq, 0, 1, 0)))              # ... without the run's requirement
+        self.assertFalse(g.run_row(row(seq + 1, 0, 3, 2)))          # into G, a common move
+        self.assertTrue(g.run_row(row(seq + 1, 0, 2, 2)))           # into K
+        self.assertFalse(g.run_row(row(0x20, G.PRESS | 1, 2)))      # a plain press
+        self.assertEqual(g.ttt2_own(row(seq, 0, 1, 2))['move_id'], 1)  # merged into his state: kept for now
+        self.assertIsNone(g.ttt2_own(row(seq + 1, 0, 3, 2)))
+
+    def test_his_runs_answer(self):
+        g = self.graft()
+        turned = ((G.TURNED[0], 0),)
+        self.assertEqual(g.run_answer(G.SEQ0), [(turned, 9), ((), 10)])    # 6 and 7 against 8's
+        self.assertIsNone(g.run_answer(G.SEQ0 + 1))                        # no row of his run takes 3+4
+        self.assertIsNone(self.graft(runs=(6, 8)).run_answer(G.SEQ0))     # a tie
+
+    def test_run_rows_play_his_runs_answer(self):
+        g = self.graft()
+        new = len(g.T['cancels'])
+        self.assertEqual(g.foreign_presses(5), 2)       # K's 2 in S; his stance's 3+4 run row (no answer)
+        carry_turned, carry = g.requirements([(50, 1), (G.TURNED[0], 0)]), g.requirements([(50, 1)])
+        lists = [g.T['moves'][i]['cancel'] for i in range(12)]
+        self.assertEqual(lists[1:], [0, 0, 0, 6, lists[5], 14, 14, 17, 0, 0, 0])
+        rows = lambda start: [(r['direction'], r['button'], r['req'], r['move_id'])               # noqa: E731
+                              for r in G.tagsystem.cancels(g.T, start)]
+        seq = G.SEQ0
+        self.assertEqual(rows(lists[0]), [(seq, 0, carry_turned, 9), (seq, 0, carry, 10), (seq + 1, 0, 2, 3),
+                                          (0, G.tagsystem.TAG_BUTTON, 0, 1), (G.LIST_END, 0, 0, 0)])
+        self.assertEqual(rows(lists[5]), [(seq, 0, carry_turned, 9), (seq, 0, carry, 10),
+                                          (0x40, G.PRESS | 1, 0, 9), (G.LIST_END, 0, 0, 5)])
+        self.assertGreaterEqual(min(lists[0], lists[5]), new)                           # copies
+        self.assertEqual(g.T['cancels'][:new], g.d.tables['cancels'])                     # the donor's left
 
 
 class PoseTest(unittest.TestCase):

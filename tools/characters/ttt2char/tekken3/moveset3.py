@@ -15,7 +15,8 @@ What becomes what:
   movement states (ROLES: global id -> the TTT2 state of that role) get the donor's rows of that state the same way;
   of those rows only TTT2's own (ttt2_input: no input, the tag button, an item, the CPU's), a press Tekken 3 has
   stays his; the TTT2 states he can be in (his_states: the engine's alias slots) lose the rows a Tekken 3 press
-  takes into the donor's own moves (foreign_presses);
+  takes into the donor's own moves (foreign_presses); the donor's run rows (a run's input, then a button: its run
+  attacks, which TTT2's tag-ins and movement states carry too) play his run's answer to their input (run_copies);
 * his intros and wins (INTROS, WINS) play in the donor's round-start list in place of the donor's own (direct);
 * an attack's reaction: one of the donor's reaction rows (sDm_ ...), picked by the learnt votes (Learnt.reaction);
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
@@ -135,6 +136,8 @@ WINS = (3431, 3432, 3433, 3434)
 ROLES = {21: 'sWALKF', 22: 'sWALKF', 23: 'sWALKF', 24: 'sWALKB', 25: 'sWALKB', 26: 'sWALKB', 27: 'sDASHF',
          29: 'sDASHF', 30: 'sDASHB', 32: 'sDASHB', 36: 'sRUNF', 37: 'sRUNF', 38: 'sRUNF', 39: 'sRUNF',
          283: 'sYOKE', 285: 'sYOKE'}
+RUN = 'sRUNF'                                   # the run's role: TTT2 gives its tag-ins and movement states the input
+# sequence rows of its run (a run's input, then a button) into the same moves, its run attacks (Graft3.run_row)
 P = 'param'
 # Tekken 3 requirement (moves3.REQUIREMENTS) -> TTT2 requirement rows ((condition, param), P = the row's own); a
 # requirement not here drops its row (counted). [P] 2..19, "my throw connected" by the opponent's state and the side
@@ -729,6 +732,7 @@ class Graft3(MS.Converter):
         self.reaction_choice = {}                       # Ref -> (record_kinds, the row picked, its cost)
         self.borrowed = {}                              # a borrowed row's index -> (its moveset, its row there)
         self._air = {}                                  # id(moveset) -> air_entries' table of that moveset
+        self._run_rows, self._run_answers = None, {}    # run_rows' table; run_answer's by input sequence
         self.donor_pack, self.newid, self.defn, self.log = donor_pack, newid, d, log
         self.tag_states = tag_states
         self.stats, self.dropped = collections.Counter(), collections.Counter()
@@ -852,14 +856,15 @@ class Graft3(MS.Converter):
 
     def ttt2_own(self, x):
         """A donor row merged into his state (merge_donor_extras), or None (dropped, counted): kept when TTT2's own
-        (ttt2_input); a group: its members that are (a copy of the group; none: dropped)."""
+        (ttt2_input) or one of the donor's run rows (run_row: foreign_presses gives it his run's answer); a group: its
+        members that are (a copy of the group; none: dropped)."""
         if x['direction'] != GROUP:
-            if self.ttt2_input(x):
+            if self.ttt2_input(x) or self.run_row(x):
                 return x
             self.stats['donor rows of a Tekken 3 press left out of his states (the press is his)'] += 1
             return None
         g = tagsystem.chain(self.T['group_cancels'], x['move_id'], lambda r: r['direction'] == GROUP_END)
-        kept = tuple(n for n, r in enumerate(g) if self.ttt2_input(r))
+        kept = tuple(n for n, r in enumerate(g) if self.ttt2_input(r) or self.run_row(r))
         self.stats['donor rows of a Tekken 3 press left out of his states (the press is his)'] += \
             len(g) - len(kept)
         if len(kept) == len(g):
@@ -879,7 +884,7 @@ class Graft3(MS.Converter):
         (ttt2_own): a press Tekken 3 has stays his (his row, or nothing as in Tekken 3). The donor's up and down taps
         put him in TTT2's sidestep, whose 1+2 is the donor's jab string (an air hit, on a wall-hit opponent again and
         again); its back dash and sidestep rows gave TTT2's jumps and back-turned attacks, its walks the donor's
-        1+2+3+4 move, its stance rows the donor's run attacks."""
+        1+2+3+4 move. Its rows of the run's inputs (run_row) stay, to play his run's attacks (foreign_presses)."""
         mine = {id(x) for x in cl}
         out = []
         for x in super().merge_donor_extras(cl, dc):
@@ -916,53 +921,140 @@ class Graft3(MS.Converter):
                 todo += [x['move_id'] for x in rows if x['direction'] not in (GROUP, GROUP_END)]
         return seen
 
+    def run_row(self, r):
+        """Whether row r is one of the donor's run rows into the donor's own moves: the input sequences of its move of
+        the run's role (RUN) a Tekken 3 press takes (a run's input, then a button), with their requirements, into
+        another fighter's move (donor_moves). TTT2 gives its tag-ins and movement states the same rows into the same
+        moves (its run attacks): a tag-in keeps them open a while (a moveset variable), so the incoming partner's
+        run's input plays a run attack."""
+        if r['direction'] < SEQ0:
+            return False
+        if self._run_rows is None:
+            d = self.d
+            self._run_rows = set()
+            self._donor_own = self.donor_moves(len(d.tables['moves']))
+            run = [j for j in range(len(d.tables['moves'])) if tagsystem.state_name(d.move_name(j)) == RUN]
+            for x in self.list_rows(d.tables, d.tables['moves'][run[0]]['cancel']) if run else ():
+                if x['direction'] >= SEQ0 and not self.ttt2_input(x):
+                    self._run_rows.add((x['direction'], x['button'], tuple(tagsystem.reqs(d.tables, x['req']))))
+        key = (r['direction'], r['button'], tuple(tagsystem.reqs(self.T, r['req'])))
+        return key in self._run_rows and self.slot_target(r['move_id']) in self._donor_own
+
+    @staticmethod
+    def list_rows(tables, start):
+        """The rows of the cancel list at `start`, its groups' members in place of their GROUP rows."""
+        out = []
+        for r in tagsystem.cancels(tables, start) if start is not None else ():
+            if r['direction'] == GROUP:
+                out += [x for x in tagsystem.chain(tables['group_cancels'], r['move_id'],
+                                                   lambda x: x['direction'] == GROUP_END)
+                        if x['direction'] != GROUP_END]
+            else:
+                out.append(r)
+        return out
+
+    def run_answer(self, direction):
+        """His run's answer to the last step of input sequence `direction` (the stick and buttons of a run attack):
+        the rows of his move of the run's role (RUN) that take that press, in their order up to the first that
+        always holds, [(requirement rows, move)]; the answer most of those moves give (None: none has the most of
+        them alone, or it is no row)."""
+        if direction not in self._run_answers:
+            s = self.T['input_sequences'][direction - SEQ0]
+            last = self.T['inputs'][s['inputs'] + s['amount'] - 1] if s['inputs'] is not None and s['amount'] else None
+            votes = collections.Counter()
+            for ref in sorted(r for r, role in self.labels.items() if role == RUN and r in self.newidx):
+                if last is not None:
+                    votes[self.answer(self.newidx[ref], last['direction'] & DIRECTIONS, last['button'])] += 1
+            best = votes.most_common(2)
+            alone = best and (len(best) == 1 or best[1][1] < best[0][1])
+            self._run_answers[direction] = list(best[0][0]) if alone and best[0][0] else None
+        return self._run_answers[direction]
+
+    def answer(self, i, stick, button):
+        """The rows of his move i that take a press of `button` with the stick at `stick` (a press row: its direction
+        any or among the stick's, its buttons the press's, or for "either of" one of them), in order up to the first
+        that always holds: ((requirement rows, move), ...)."""
+        out = []
+        want = button & moves3.BUTTONS
+        for r in self.list_rows(self.T, self.T['moves'][i]['cancel']):
+            dr, bt = r['direction'], r['button']
+            if dr >= LIST_END or not bt & (PRESS | ANY) or (dr & DIRECTIONS and not dr & stick):
+                continue
+            bits = bt & moves3.BUTTONS
+            if not (bits & want if bt & ANY else bits == want):
+                continue
+            conds = tuple((c, p) for c, p in tagsystem.reqs(self.T, r['req']) if c)
+            out.append((conds, r['move_id']))
+            if not conds:
+                break
+        return tuple(out)
+
+    def run_copies(self, r):
+        """Run row r (run_row) as his: a copy per row of his run's answer to its input (run_answer), with that row's
+        requirements after its own and that row's move; [] when he has none."""
+        answer = self.run_answer(r['direction'])
+        if answer is None:
+            return []
+        carry = [(c, p) for c, p in tagsystem.reqs(self.T, r['req']) if c]
+        return [dict(r, req=self.requirements(carry + list(conds)), move_id=m) for conds, m in answer]
+
     def foreign_presses(self, nd):
         """The rows of the TTT2 moves he can be in (his_states: the donor's table's guard step, sidewalk, jump,
-        downs, tag-in, ...) that a Tekken 3 press takes into the donor's own moves (donor_moves) are dropped: he
+        downs, tag-ins, ...) that a Tekken 3 press takes into the donor's own moves (donor_moves) are dropped: he
         would play another fighter's attacks there (from TTT2's sidestep, guard step and tag-in, the donor's jab
         strings, its throws). TTT2's common moves stay, as do rows without a Tekken 3 press (ttt2_input), and the
-        moves only his opponents play. A list or group that changes is a copy (the donor's left for the moves that
-        keep it); -> the rows dropped."""
+        moves only his opponents play. The donor's run rows (run_row), there and in his own states, play his run's
+        answer to their input instead (run_copies: a tag-in's run attacks his own, as TTT2 gives every fighter its
+        own); without one they are dropped. A list or group that changes is a copy (the donor's left for the moves
+        that keep it); -> the rows dropped."""
         foreign = self.donor_moves(nd)
         mine = set(self.newidx.values()) | {self.aliases[1], self.aliases[2]}
+        count = collections.Counter()
 
-        def press(r):
+        def rows_of(r, own):
+            """r's rows in the new list of a state (own: one of his): [r], his run's answer, or [] (dropped)."""
             if r['direction'] in (LIST_END, GROUP, GROUP_END) or self.ttt2_input(r):
-                return False
-            return self.slot_target(r['move_id']) in foreign
+                return [r]
+            if self.run_row(r):
+                copies = self.run_copies(r)
+                count['run' if copies else 'dropped'] += 1
+                return copies
+            if own or self.slot_target(r['move_id']) not in foreign:
+                return [r]
+            count['dropped'] += 1
+            return []
 
-        lists, groups, dropped = {}, {}, 0
-        for i in sorted(self.his_states() - mine):
+        lists, groups = {}, {}
+        for i in sorted(self.his_states()):
+            own = i in mine
             row = self.T['moves'][i]
             start = row['cancel']
-            if start not in lists:
+            if (start, own) not in lists:
                 rows, out = tagsystem.cancels(self.T, start), []
                 for r in rows:
-                    if press(r):
-                        dropped += 1
-                        continue
                     if r['direction'] == GROUP:
                         g = r['move_id']
-                        if g not in groups:
+                        if (g, own) not in groups:
                             members = tagsystem.chain(self.T['group_cancels'], g, lambda x: x['direction'] == GROUP_END)
-                            kept = [x for x in members if not press(x)]
-                            dropped += len(members) - len(kept)
-                            groups[g] = g if len(kept) == len(members) else None if len(kept) < 2 else \
-                                len(self.T['group_cancels'])
-                            if groups[g] not in (g, None):
+                            kept = [y for x in members for y in rows_of(x, own)]
+                            same = len(kept) == len(members) and all(a is b for a, b in zip(kept, members))
+                            groups[(g, own)] = g if same else None if len(kept) < 2 else len(self.T['group_cancels'])
+                            if groups[(g, own)] not in (g, None):
                                 self.T['group_cancels'] += [dict(x) for x in kept]
-                        if groups[g] is None:
+                        if groups[(g, own)] is None:
                             continue
-                        if groups[g] != g:
-                            r = dict(r, move_id=groups[g])
-                    out.append(r)
+                        out.append(r if groups[(g, own)] == g else dict(r, move_id=groups[(g, own)]))
+                        continue
+                    out += rows_of(r, own)
                 if len(out) == len(rows) and all(a is b for a, b in zip(out, rows)):
-                    lists[start] = start
+                    lists[(start, own)] = start
                 else:
-                    lists[start] = len(self.T['cancels'])
+                    lists[(start, own)] = len(self.T['cancels'])
                     self.T['cancels'] += [dict(r) for r in out]
-            row['cancel'] = lists[start]
-        return dropped
+            row['cancel'] = lists[(start, own)]
+        if count['run']:
+            self.stats['run rows (a run\'s input, then a button) given his run\'s answer (run_copies)'] += count['run']
+        return count['dropped']
 
     def summon_rows(self, t7, move=None):
         return []
@@ -1527,14 +1619,19 @@ class Graft3(MS.Converter):
     def air_reaction(self, rr):
         """The reaction row his attack plays on an airborne opponent when its unconditional hit plays row rr (a row
         of the donor's, or one borrowed from the pool), or None (no air entry): what most of the TTT2 attacks of that
-        row's moveset whose unconditional hit plays it carry (air_entries; a tie: none). Without it TTT2 plays its
-        generic air hit, whose wall rows splat the opponent on the wall again: a hit on an opponent already on the
-        wall put him back on it where TTT2's own attacks of the same reaction knock him down."""
+        row's moveset whose unconditional hit plays it carry (air_entries), when it has the most of them alone; a
+        tie (two rows, or a row and none) is no majority: none, as before. Without it TTT2 plays its generic air hit,
+        whose wall rows splat the opponent on the wall again: a hit on an opponent already on the wall put him back
+        on it where TTT2's own attacks of the same reaction knock him down."""
         m, src = self.borrowed.get(rr, (self.d, rr))
         votes = self.air_entries(m).get(src)
         if not votes:
             return None
-        air = max(sorted(votes, key=lambda v: -1 if v is None else v), key=lambda v: votes[v])
+        best = votes.most_common(2)
+        if len(best) > 1 and best[1][1] == best[0][1]:
+            self.stats['attacks whose reaction row\'s attacks tie on its air entry (none given)'] += 1
+            return None
+        air = best[0][0]
         if air is None:
             return None
         if m is self.d:
