@@ -22,6 +22,10 @@ What becomes what:
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
 * a string of his that runs back into itself with every link natural (natural_links): its closing row starts on its
   move's last frame (open_loops);
+* his attacks that a single input pressed again and again repeats with every hit (highs left out) fewer frames
+  apart than the generic air hit lasts, never two in a row later than a slumped opponent's pop lets him fall
+  (held_on_the_wall), when their air hit puts the opponent on a wall: their air entry is the donor's knock-down air
+  row (floor_air_hits);
 * rows whose `who` is false for him: dropped (moves3.Fighter's counts); rows whose requirement has no rule
   (REQUIREMENT_RULES): dropped and counted;
 * bounds: Tekken 3 has none; the definition's MOVESET['bounds'] are TTT2's (Graft3.bounds), Tag Assault on them;
@@ -51,6 +55,7 @@ Nothing of either game is in this file: ids, format rules and the rules learnt a
 project (no third-party code).
 """
 import collections
+import itertools
 import re
 import struct
 
@@ -203,6 +208,13 @@ POOL_MARGIN = 0.5                                # another fighter's row only wh
 # the reaction fields of a standing opponent hit from the front, behind or a side (open_loops: how long the hit keeps
 # him from acting)
 STANDING_FIELDS = ('default', 'ch', 'left', 'right', 'back')
+# floor_air_hits: the alias slot of the move TTT2 plays for a hit on an airborne opponent by an attack with no air
+# entry; a requirement of the rows that put an opponent on a wall; the inputs mashed (TTT2 direction bits: neutral
+# and the eight directions) and for how many frames at most
+GENERIC_AIR = 0x801E
+WALL = 199
+STICKS = (NEUTRAL,) + tuple(1 << n for n in (1, 2, 3, 4, 6, 7, 8, 9))
+MASH_FRAMES = 4000
 LAUNCH = tagcombo.LAUNCH                         # air frames of a launch (TTT2's tag combo test)
 
 
@@ -1192,6 +1204,171 @@ class Graft3(MS.Converter):
         self.T['moves'][a]['cancel'] = len(self.T['cancels'])
         self.T['cancels'] += [dict(r) for r in out]
         return 1
+
+    # --- repeats on an opponent splatted on a wall -------------------------------------------------------------------
+    def move_end(self, i):
+        """(frame, next move) of move i's end: its END row's frame and target; an END at frame 0 (the clip's end): his
+        clip's frame count and the move's transition. None when neither is known."""
+        mv = self.T['moves'][i]
+        end = [r for r in tagsystem.cancels(self.T, mv['cancel']) if r['direction'] == LIST_END] \
+            if mv['cancel'] is not None else []
+        if end and end[-1]['win_start'] > 0:
+            return end[-1]['win_start'], self.slot_target(end[-1]['move_id'])
+        ref = next((r for r, n in self.newidx.items() if n == i), None)
+        try:
+            frames = self.f.animations[self.f.anim_ref(ref)].frames if ref is not None else None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            frames = None
+        if not frames:
+            return None
+        return frames, self.slot_target(end[-1]['move_id'] if end else mv['transition'])
+
+    def takes(self, r, stick, buttons):
+        """Whether row r is taken with `stick` (a TTT2 direction bit) held and `buttons` (bits 1, 2, 4, 8: 1 to 4)
+        pressed, its directions allowing the stick (or none): a press row whose buttons are all among them, an any-of
+        row with one of them, a row with no button; not an END, group, dash, tap or input sequence row, nor one naming
+        a requirement other than the move's hit (HIT)."""
+        dr, bt = r['direction'], r['button']
+        if dr >= 0x8000 or any(c not in (0, HIT) for c, _ in tagsystem.reqs(self.T, r['req'])):
+            return False
+        if dr & DIRECTIONS and not dr & stick:
+            return False
+        low = bt & ~(PRESS | ANY)
+        if bt & PRESS:
+            return bool(low) and not low & ~buttons
+        if bt & ANY:
+            return bool(low & buttons)
+        return not low & ~buttons
+
+    def next_move(self, i, stick, buttons, longest=MASH_FRAMES, first=1):
+        """(frame, next move, whether by its end, the frame the next move starts on) of move i, entered on its frame
+        `first`, with the input of `takes` on every frame: the first of its rows (groups in place, list order) that
+        takes it on the earliest frame of its window, at the row's start frame (or that frame, if later), the next move
+        going on from the frame after it when the row keeps the frame count (KEEP_FRAME), else from its frame 1; else
+        its end (move_end). None when neither comes within `longest` frames."""
+        rows = [r for r in self.list_rows(self.T, self.T['moves'][i]['cancel'])
+                if r['direction'] < LIST_END and self.takes(r, stick, buttons)]
+        end = self.move_end(i)
+        for f in range(first, min(max(end[0], first) if end else longest, longest) + 1):
+            for r in rows:
+                if r['win_start'] <= f <= r['win_end']:
+                    frame = max(f, r['start_frame'])
+                    return frame, self.slot_target(r['move_id']), False, frame + 1 if self.keeps_frame(r) else 1
+        return (max(end[0], first), end[1], True, 1) if end else None
+
+    def keeps_frame(self, r):
+        """Whether row r's next move goes on from its frame count (its extradata value has KEEP_FRAME)."""
+        extras = self.T.get('cancel_extras') or []
+        return r['extradata'] is not None and 0 <= r['extradata'] < len(extras) and \
+            bool(extras[r['extradata']]['value'] & KEEP_FRAME)
+
+    def mashed(self, stick, buttons, longest=MASH_FRAMES, once=False):
+        """His attacks that `buttons` pressed on every frame with `stick` held play from his stance, once they go
+        round: ([(frame of its first active frame, attack)] from the first attack played a second time on, the frame
+        the first of them comes again), or None (they do not go round within `longest` frames). A row's next move
+        starts the frame after the row's start frame (on its own frame next_move gives), an END's on the END's frame;
+        an attack left before its first active frame, or entered after it, is not listed. once: the buttons pressed
+        once a round, in his moves that are not attacks (the stance): an attack takes only its rows with no button."""
+        moves, t, i, first, seq, seen = self.T['moves'], 0, self.slot_target(STANDING), 1, [], {}
+        while t < longest:
+            attack = self.his_attack(i)
+            if attack and (i, first) in seen:
+                k, t0 = seen[i, first]
+                return seq[k:], (seq[k][0] if k < len(seq) else t0) + t - t0
+            if attack:
+                seen[i, first] = len(seq), t
+            step = self.next_move(i, stick, 0 if once and attack else buttons, longest, first)
+            if step is None:
+                return None
+            frame, nxt, by_end, after = step
+            fa = moves[i]['first_active']
+            if attack and first <= fa and frame >= fa + by_end:
+                seq.append((t + fa - first, i))
+            t += frame - first + 1 - by_end
+            i, first = nxt, after
+        return None
+
+    def wall_rows(self, i):
+        """Whether move i has rows (not its END) naming WALL: rows into TTT2's wall reactions."""
+        mv = self.T['moves'][i]
+        return any(r['direction'] != LIST_END and tagsystem.has(self.T, r['req'], WALL)
+                   for r in self.list_rows(self.T, mv['cancel']))
+
+    def air_move(self, i):
+        """The move his attack i's hit plays on an airborne opponent: its air entry's (AIR alone) row's front one,
+        else the move alias slot GENERIC_AIR names."""
+        for h in tagsystem.hits(self.T, self.T['moves'][i]['hit_condition'])[:-1]:
+            if [c for c, _ in tagsystem.reqs(self.T, h['req'])] == [tagsystem.AIR]:
+                return self.slot_target(self.T['reactions'][h['reactions']]['default'])
+        return self.slot_target(GENERIC_AIR)
+
+    def knock_down_air(self):
+        """The donor's reaction row that most of its attacks' air entries (air_entries) play and whose front move has
+        no wall rows (wall_rows), or None (none, or a tie)."""
+        votes = collections.Counter()
+        for c in self.air_entries(self.d).values():
+            votes.update({rr: n for rr, n in c.items() if rr is not None})
+        best = [(rr, n) for rr, n in votes.most_common()
+                if not self.wall_rows(self.slot_target(self.T['reactions'][rr]['default']))][:2]
+        if not best or len(best) > 1 and best[1][1] == best[0][1]:
+            return None
+        return best[0][0]
+
+    def pop_frames(self, i):
+        """The frames after his attack i's hit on an opponent slumped on a wall in which a next hit still finds him in
+        the air: the END of the move its unconditional entry's reaction row plays on him (wallslump), and the frame
+        after it. None when that move has no END."""
+        hs = tagsystem.hits(self.T, self.T['moves'][i]['hit_condition'])
+        pop = self.slot_target(self.T['reactions'][hs[-1]['reactions']]['wallslump'])
+        end = self.move_end(pop) if 0 <= pop < len(self.T['moves']) else None
+        return end[0] + 1 if end else None
+
+    def held_on_the_wall(self):
+        """His attacks that a single input pressed again and again (mashed: every stick, every set of buttons, on
+        every frame or once a round) plays in a round whose hits, highs (Tekken 3's hit type) left out, each come
+        fewer frames after the one before than the move alias slot GENERIC_AIR names lasts (its END), when that
+        move has wall rows, and never two in a row later than the hit before them pops a slumped opponent
+        (pop_frames): of those rounds' attacks (no highs), the ones whose air hit (air_move) has wall rows. Sorted."""
+        air = self.slot_target(GENERIC_AIR)
+        last = self.move_end(air) if 0 <= air < len(self.T['moves']) else None
+        if last is None or not self.wall_rows(air):
+            return []
+        refs = {n: r for r, n in self.newidx.items()}
+        out = set()
+        for stick, buttons, once in itertools.product(STICKS, range(1, 16), (False, True)):
+            got = self.mashed(stick, buttons, once=once)
+            if got is None:
+                continue
+            seq, again = got
+            hits = [(t, a) for t, a in seq if self.f.move(refs[a]).hit_type != moves3.HIGH]
+            if not hits:
+                continue
+            times = [t for t, _ in hits] + [hits[0][0] + again - seq[0][0]]
+            gaps = [b - a for a, b in zip(times, times[1:])]
+            late = [p is not None and g > p for g, p in zip(gaps, (self.pop_frames(a) for _, a in hits))]
+            if all(g < last[0] for g in gaps) and not any(x and y for x, y in zip(late, late[1:] + late[:1])):
+                out |= {a for _, a in hits if self.wall_rows(self.air_move(a))}
+        return sorted(out)
+
+    def floor_air_hits(self):
+        """His attacks that a mashed input repeats on a wall-splatted opponent (held_on_the_wall) get an air entry
+        (AIR alone, the move's damage) into the donor's knock-down air row (knock_down_air) in place of the one they
+        had, ahead of their unconditional entry; each list a copy. -> the attacks changed."""
+        held = self.held_on_the_wall()
+        if not held:
+            return []
+        knock = self.knock_down_air()
+        if knock is None:
+            self.dropped['attacks held on the wall left as they are: the donor has no knock-down air row'] += len(held)
+            return []
+        for a in held:
+            mv = self.T['moves'][a]
+            hs = tagsystem.hits(self.T, mv['hit_condition'])
+            keep = [dict(h) for h in hs[:-1] if [c for c, _ in tagsystem.reqs(self.T, h['req'])] != [tagsystem.AIR]]
+            mv['hit_condition'] = len(self.T['hit_conditions'])
+            self.T['hit_conditions'] += keep + [dict(req=self.requirements([(tagsystem.AIR, 0)]),
+                                                     damage=hs[-1]['damage'], reactions=knock), dict(hs[-1])]
+        return held
 
     def summon_rows(self, t7, move=None):
         return []
@@ -2356,6 +2533,8 @@ class Graft3(MS.Converter):
             += self.foreign_presses(nd)
         self.stats['strings of his that run back into themselves, every hit before the opponent can act: their closing '
                    'row starts on its move\'s last frame (open_loops)'] += self.open_loops()
+        self.stats['attacks a mashed input repeats on a wall-splatted opponent before his air hit ends: their air hit '
+                   'knocks down (floor_air_hits)'] += len(self.floor_air_hits())
         for n, row in enumerate(self.T['moves']):
             combined = (self.newid << 16) + n - (self.newid - 1)
             row['move_id_hi'] = combined >> 16 & 0xFFFF

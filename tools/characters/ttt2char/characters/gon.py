@@ -17,7 +17,9 @@ SEX = 'male'
 REVISION = 1                  # his up and down taps his own sidestep, not TTT2's with the donor's moves (its 1+2 kept a
                               # wall-hit opponent on the wall), no other fighter's attacks from his inputs (a run attack
                               # just after a tag-in his own); his attacks' air entries; his jab string lets the
-                              # opponent act once round (at a wall it held him for good) (1)
+                              # opponent act once round (at a wall it held him for good); the attacks an input
+                              # pressed again and again repeats on a wall-splatted opponent knock him down when he is
+                              # in the air (his 4,4,4 kicks, d+1, ...: they put him back on the wall) (1)
 
 # The donor: a TTT2 fighter whose records, item database, voice list layout, sound banks and costume slot he uses.
 # Alex, TTT2's own small dinosaur (a tail on the same bones, a man's moves under a costume): his skeleton is the one
