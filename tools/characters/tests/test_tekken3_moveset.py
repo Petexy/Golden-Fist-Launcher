@@ -1297,6 +1297,115 @@ class AirEntryTest(unittest.TestCase):
         self.assertEqual(sum(g.dropped.values()), 1)
 
 
+class LoopTest(unittest.TestCase):
+    """A string of his that runs back into itself with every link natural (open_loops): its closing row starts on its
+    move's last frame, its window kept. Made-up moves: S his stance, R a reaction whose move ends at frame 26 (the
+    recovery), A, B, C his attacks (first active 6, 12, 19; END 21, 40, 45) in the string A > B > C > A, its rows at
+    6, 14 and 20 (hit to hit 12, 21 and 7 frames: all under 26)."""
+
+    @staticmethod
+    def row(move_id, start, direction=0, button=G.PRESS | 1, win=(1, 20)):
+        return dict(direction=direction, button=button, req=0, extradata=0, win_start=win[0], win_end=win[1],
+                    start_frame=start, move_id=move_id, option=0)
+
+    def graft(self, c_start=20, c_end=45, share=False, a_rows=(), c_rows=None, group=False):
+        g = bare(fighter())
+        g.T['requirements'] = [dict(condition=G.TT_END, param=0)]
+        end = lambda f: self.row(G.STANDING, f, G.LIST_END, 0, (f, G.OPEN))      # noqa: E731
+        closing = [self.row(1, c_start)] if c_rows is None else list(c_rows)
+        groups = []
+        if group:                                        # C's closing rows in a group of its list
+            groups = closing + [dict(self.row(0, 0, G.GROUP_END, 0, (0, 0)))]
+            closing = [self.row(0, 0, G.GROUP, 0, (0, 0))]
+        cancels = [self.row(1, 1), end(1),                                           # 0: S
+                   end(26)]                                                          # 2: R
+        a = len(cancels)
+        cancels += list(a_rows) + [self.row(2, 6, win=(1, 10)), end(21)]             # A
+        b = len(cancels)
+        cancels += [self.row(3, 14, win=(1, 14)), end(40)]                           # B
+        c = len(cancels)
+        cancels += closing + [end(c_end)]                                            # C
+        atk = lambda cl, fa: dict(cancel=cl, transition=G.STANDING, hitlevel=0x217, hit_condition=0,  # noqa: E731
+                                  first_active=fa)
+        moves = [dict(cancel=0, transition=G.STANDING, hitlevel=0, hit_condition=None, first_active=0),
+                 atk(a, 6), atk(b, 12), atk(c, 19),
+                 dict(cancel=2, transition=G.STANDING, hitlevel=0, hit_condition=None, first_active=0)]
+        if share:
+            moves.append(atk(c, 19))                     # D: another move with C's list
+        g.T.update(moves=moves, cancels=cancels, group_cancels=groups,
+                   hit_conditions=[dict(req=0, damage=9, reactions=0)],
+                   reactions=[{f: 4 for f in G.STANDING_FIELDS}])
+        g.newidx = {Ref(False, i): i for i in range(4)}
+        g.aliases = [0, 0, 0] + [0] * 53
+        return g
+
+    def closing(self, g):
+        return G.tagsystem.cancels(g.T, g.T['moves'][3]['cancel'])
+
+    def test_closing_row_starts_on_the_last_frame(self):
+        g = self.graft()
+        self.assertEqual(g.recovery(0), 26)
+        links, rec = g.natural_links()
+        self.assertEqual(sorted((a, b, gap) for a in links for _, b, gap in links[a]),
+                         [(1, 2, 12), (2, 3, 21), (3, 1, 7)])
+        self.assertEqual(g.open_loops(), 1)
+        rows = self.closing(g)
+        # C's last frame (its END at 45): hit to hit 44 - 19 + 6 = 31; the window as it was
+        self.assertEqual((rows[0]['move_id'], rows[0]['start_frame'], rows[0]['win_end']), (1, 44, 20))
+        self.assertEqual([r['start_frame'] for r in G.tagsystem.cancels(g.T, 3)], [6, 21])   # A, B as they were
+        self.assertEqual([r['start_frame'] for r in G.tagsystem.cancels(g.T, 5)], [14, 40])
+        self.assertEqual(g.loop_rows(g.natural_links()[0]), [])
+        self.assertEqual(g.open_loops(), 0)
+
+    def test_open_already(self):
+        g = self.graft(c_start=40)                       # hit to hit 27: one frame over the recovery, no natural link
+        self.assertNotIn(3, g.natural_links()[0])
+        self.assertEqual(g.open_loops(), 0)
+        g = self.graft(c_start=39)                       # 26: on the frame he could act again, natural
+        self.assertEqual(g.open_loops(), 1)
+
+    def test_dropped_when_the_move_ends_first(self):
+        g = self.graft(c_end=35)                         # at frame 34, hit to hit 21: still under 26
+        self.assertEqual(g.open_loops(), 1)
+        self.assertEqual([r['direction'] for r in self.closing(g)], [G.LIST_END])
+        g = self.graft(c_end=40)                         # at frame 39, hit to hit 26: as long as the recovery
+        self.assertEqual(g.open_loops(), 1)
+        self.assertEqual([r['direction'] for r in self.closing(g)], [G.LIST_END])
+        g = self.graft(c_end=41)                         # at frame 40, hit to hit 27: kept
+        self.assertEqual(g.open_loops(), 1)
+        self.assertEqual(self.closing(g)[0]['start_frame'], 40)
+
+    def test_shared_list_is_copied(self):
+        g = self.graft(share=True)
+        g.open_loops()
+        self.assertNotEqual(g.T['moves'][3]['cancel'], 7)
+        self.assertEqual(G.tagsystem.cancels(g.T, g.T['moves'][5]['cancel'])[0]['start_frame'], 20)
+
+    def test_row_before_the_hit_is_no_link(self):
+        # A's row into B taken at frame 4, before A's first active frame 6: A never hits; the press row of A at 6
+        # comes after it in the list and is the link
+        g = self.graft(a_rows=[self.row(2, 4, win=(1, 4))])
+        links, _ = g.natural_links()
+        self.assertEqual([r['start_frame'] for r, _, _ in links[1]], [6])
+
+    def test_closing_row_in_a_group(self):
+        g = self.graft(group=True)
+        self.assertEqual(g.open_loops(), 1)
+        rows = self.closing(g)
+        self.assertEqual(rows[0]['direction'], G.GROUP)
+        self.assertNotEqual(rows[0]['move_id'], 0)       # a copy of the group with the row moved
+        new = G.tagsystem.chain(g.T['group_cancels'], rows[0]['move_id'], lambda x: x['direction'] == G.GROUP_END)
+        self.assertEqual([x['start_frame'] for x in new], [44, 0])
+        self.assertEqual(g.T['group_cancels'][0]['start_frame'], 20)     # the group as it was
+        self.assertEqual(g.T['cancels'][7]['move_id'], 0)                # C's old list as it was
+
+    def test_two_closing_rows_in_one_list(self):
+        # C goes back to A by 1 and by 2: both rows move, each counted once
+        g = self.graft(c_rows=[self.row(1, 20), self.row(1, 20, button=G.PRESS | 2)])
+        self.assertEqual(g.open_loops(), 2)
+        self.assertEqual([r['start_frame'] for r in self.closing(g)[:2]], [44, 44])
+
+
 class TTT2RowsTest(unittest.TestCase):
     """TTT2's rows in his states keep TTT2's own inputs (none, the tag button, an item) and leave a press Tekken 3
     has to him: the donor's rows merged into his states (merge_donor_extras), the rows of the donor's table into the

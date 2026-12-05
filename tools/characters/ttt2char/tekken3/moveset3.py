@@ -20,6 +20,8 @@ What becomes what:
 * his intros and wins (INTROS, WINS) play in the donor's round-start list in place of the donor's own (direct);
 * an attack's reaction: one of the donor's reaction rows (sDm_ ...), picked by the learnt votes (Learnt.reaction);
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
+* a string of his that runs back into itself with every link natural (natural_links): its closing row starts on its
+  move's last frame (open_loops);
 * rows whose `who` is false for him: dropped (moves3.Fighter's counts); rows whose requirement has no rule
   (REQUIREMENT_RULES): dropped and counted;
 * bounds: Tekken 3 has none; the definition's MOVESET['bounds'] are TTT2's (Graft3.bounds), Tag Assault on them;
@@ -198,6 +200,9 @@ KIND_FIELDS = ((0, 'default', 8.0), (2, 'ch', 4.0), (1, 'crouch', 3.0), (3, 'cro
                (6, 'right', 1.0), (13, 'downed', 1.0), (5, 'crouch_left', 0.5), (7, 'crouch_right', 0.5))
 AIR_SCALE = 16.0                                 # air frames that cost as much as another end
 POOL_MARGIN = 0.5                                # another fighter's row only when it fits this much better
+# the reaction fields of a standing opponent hit from the front, behind or a side (open_loops: how long the hit keeps
+# him from acting)
+STANDING_FIELDS = ('default', 'ch', 'left', 'right', 'back')
 LAUNCH = tagcombo.LAUNCH                         # air frames of a launch (TTT2's tag combo test)
 
 
@@ -1055,6 +1060,138 @@ class Graft3(MS.Converter):
         if count['run']:
             self.stats['run rows (a run\'s input, then a button) given his run\'s answer (run_copies)'] += count['run']
         return count['dropped']
+
+    # --- strings that run back into themselves ---------------------------------------------------------------------
+    def recovery(self, rr):
+        """The frames reaction row rr keeps a standing opponent from acting: the longest of its standing fields'
+        (STANDING_FIELDS) moves, each followed through its END rows to the stance or the crouch; a field that goes
+        elsewhere (a knock-down, a launch) is not counted. None when the front one (default) goes elsewhere."""
+        back = {self.slot_target(STANDING), self.slot_target(CROUCHING)}
+        moves, row, out = self.T['moves'], self.T['reactions'][rr], {}
+        for fld in STANDING_FIELDS:
+            i, frames, seen = self.slot_target(row[fld]), 0, set()
+            while i not in back and i not in seen and 0 <= i < len(moves) and len(seen) < 4:
+                seen.add(i)
+                end = [r for r in tagsystem.cancels(self.T, moves[i]['cancel']) if r['direction'] == LIST_END] \
+                    if moves[i]['cancel'] is not None else []
+                if not end or end[-1]['win_start'] <= 0:
+                    break
+                frames += end[-1]['win_start']
+                i = self.slot_target(end[-1]['move_id'])
+            if i in back and frames:
+                out[fld] = frames
+        return max(out.values()) if 'default' in out else None
+
+    def his_attack(self, i):
+        """Whether move i is one of his own attacks (a hit level, a hit, a first active frame; not a throw)."""
+        mv = self.T['moves'][i]
+        return i in self.newidx.values() and bool(mv['hitlevel']) and mv['hit_condition'] is not None and \
+            mv['first_active'] > 0 and not (mv['hitlevel'] & 0xFFFF == THROW_LEVEL or mv['hitlevel'] >> 16 & THROW_FLAG)
+
+    def natural_links(self):
+        """{attack: [(row, next attack, hit-to-hit frames)]} of his own attacks whose hit leaves the opponent standing
+        (recovery): the press rows, taken on or after the attack's first active frame, into another attack of his
+        whose hit comes at most the recovery's frames after the first (on the frame the opponent could act again or
+        before). And {attack: recovery}."""
+        moves = self.T['moves']
+        rec = {}
+        for i in sorted(self.newidx.values()):
+            if self.his_attack(i):
+                r = self.recovery(tagsystem.hits(self.T, moves[i]['hit_condition'])[-1]['reactions'])
+                if r:
+                    rec[i] = r
+        links = {}
+        for a in rec:
+            for r in self.list_rows(self.T, moves[a]['cancel']):
+                b = self.slot_target(r['move_id'])
+                if r['direction'] >= LIST_END or not r['button'] & (PRESS | ANY) or not self.his_attack(b) or \
+                        r['start_frame'] < moves[a]['first_active']:
+                    continue
+                gap = r['start_frame'] - moves[a]['first_active'] + moves[b]['first_active']
+                if 0 < gap <= rec[a]:
+                    links.setdefault(a, []).append((r, b, gap))
+        return links, rec
+
+    def loop_rows(self, links):
+        """The closing rows of the cycles of natural links: [(attack, row, next attack)], the rows a depth-first walk
+        from his string starts (attacks a row of one of his other moves leads to, then the rest) finds going back to
+        an attack still on its path. Without them no string of his runs back into itself."""
+        moves, mine = self.T['moves'], sorted(self.newidx.values())
+        starts = []
+        for i in mine:
+            if i in links:
+                continue
+            for r in self.list_rows(self.T, moves[i]['cancel']):
+                b = self.slot_target(r['move_id'])
+                if b in links and b not in starts:
+                    starts.append(b)
+        starts += [a for a in sorted(links) if a not in starts]
+        state, out = {}, []
+        for root in starts:
+            if root in state:
+                continue
+            state[root] = 1
+            stack = [(root, iter(links.get(root, ())))]
+            while stack:
+                a, it = stack[-1]
+                nxt = next(it, None)
+                if nxt is None:
+                    state[a] = 2
+                    stack.pop()
+                    continue
+                r, b, _ = nxt
+                if state.get(b) == 1:
+                    out.append((a, r, b))
+                elif b not in state:
+                    state[b] = 1
+                    stack.append((b, iter(links.get(b, ()))))
+        return out
+
+    def open_loops(self):
+        """The closing rows (loop_rows) of his strings that run back into themselves with every link natural
+        (natural_links) start on their move's last frame (the frame before its END), their windows kept; a row whose
+        next hit would then still come at most its recovery's frames after the last is left out. A list (and a group)
+        that changes is a copy. -> the rows changed."""
+        count = 0
+        for _ in range(8):
+            links, rec = self.natural_links()
+            closing = self.loop_rows(links)
+            if not closing:
+                break
+            for a, row, b in closing:
+                moves = self.T['moves']
+                end = [r for r in tagsystem.cancels(self.T, moves[a]['cancel']) if r['direction'] == LIST_END]
+                start = end[-1]['win_start'] - 1 if end and end[-1]['win_start'] > 1 else None
+                if start is not None and start - moves[a]['first_active'] + moves[b]['first_active'] <= rec[a]:
+                    start = None
+                count += self._restart_row(a, row, start)
+        return count
+
+    def _restart_row(self, a, row, start):
+        """Move a's list, as a copy, with `row` (one of its rows, or of a group it names, also copied) starting at
+        frame `start` (None: left out). -> 1, or 0 when the list (by then a copy) no longer has the row."""
+        def edit(x):
+            return [] if start is None else [dict(x, start_frame=start)]
+        out, found = [], False
+        for r in tagsystem.cancels(self.T, self.T['moves'][a]['cancel']):
+            if r is row:
+                out += edit(r)
+                found = True
+                continue
+            if r['direction'] == GROUP:
+                g = tagsystem.chain(self.T['group_cancels'], r['move_id'], lambda x: x['direction'] == GROUP_END)
+                if any(x is row for x in g):
+                    new = len(self.T['group_cancels'])
+                    self.T['group_cancels'] += [y for x in g for y in (edit(x) if x is row else [dict(x)])]
+                    out.append(dict(r, move_id=new))
+                    found = True
+                    continue
+            out.append(r)
+        if not found:
+            return 0
+        self.T['moves'][a]['cancel'] = len(self.T['cancels'])
+        self.T['cancels'] += [dict(r) for r in out]
+        return 1
 
     def summon_rows(self, t7, move=None):
         return []
@@ -2217,6 +2354,8 @@ class Graft3(MS.Converter):
         tagcombo.apply(self)
         self.stats['rows of TTT2 states into the donor\'s own moves by a Tekken 3 press, dropped (foreign_presses)'] \
             += self.foreign_presses(nd)
+        self.stats['strings of his that run back into themselves, every hit before the opponent can act: their closing '
+                   'row starts on its move\'s last frame (open_loops)'] += self.open_loops()
         for n, row in enumerate(self.T['moves']):
             combined = (self.newid << 16) + n - (self.newid - 1)
             row['move_id_hi'] = combined >> 16 & 0xFFFF
