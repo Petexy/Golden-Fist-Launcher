@@ -56,12 +56,18 @@ int main(int argc, char** argv) {
                 ctx.r[6] = 0x10100;
                 imp_vpad_VPADRead(ctx, base);
                 const uint32_t buttons = cafe::ppc::ld32(base, 0x10000);
+                constexpr uint32_t dpad = vpad::kLeft | vpad::kRight | vpad::kUp | vpad::kDown;
+                if ((buttons & dpad) != (analog ? 0u : d.dpad))
+                    throw std::runtime_error("VPAD direction did not preserve its source");
                 ctx.r[3] = 0x12000; // zeroed scratch fighter
                 ctx.r[4] = 0;       // first control scheme
                 ctx.r[5] = buttons;
                 ctx.r[6] = buttons;
                 ctx.r[7] = 0x11000; // no ancillary button data
                 sub_03F52F20(ctx, base);
+                if (cafe::ppc::ld32(base, 0x12000 + 2052) != buttons ||
+                    cafe::ppc::ld32(base, 0x12000 + 2056) != buttons)
+                    throw std::runtime_error("fighter raw history did not preserve the original pad bits");
                 const uint32_t actual = cafe::ppc::ld32(base, 0x12000 + 2036);
                 if (actual != d.fighter) {
                     std::fprintf(stderr, "FAIL: %s (%g,%g): VPAD=%08X fighter direction=%08X expected=%08X\n",
@@ -70,7 +76,25 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        std::puts("Original combat input routine accepts all eight directions in leverless LS and DP modes");
+        // This takes the logical pad word after the game's control setup
+        // has mapped its physical controls. The Tag slot is 0x10 here.
+        constexpr uint32_t first = 0x12000, second = 0x15000, logical_tag = 0x10, fighter_tag = 0x4000;
+        const auto decode = [&](uint32_t fighter, uint32_t buttons) {
+            cafe::PPCContext ctx{};
+            ctx.r[1] = 0x1f000;
+            ctx.r[3] = fighter;
+            ctx.r[5] = ctx.r[6] = buttons;
+            ctx.r[7] = 0x11000;
+            sub_03F52F20(ctx, base);
+            return cafe::ppc::ld32(base, fighter + 2032);
+        };
+        if ((decode(first, vpad::kLeft | vpad::kUp) & fighter_tag) ||
+            (decode(second, 0) & fighter_tag))
+            throw std::runtime_error("a D-pad diagonal must not become Tag on either fighter");
+        if (!(decode(first, logical_tag) & fighter_tag) ||
+            (decode(second, 0) & fighter_tag))
+            throw std::runtime_error("a configured Tag must reach only the originating fighter");
+        std::puts("Combat accepts all eight directions from either source and keeps their raw bits separate");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL: %s\n", e.what());
