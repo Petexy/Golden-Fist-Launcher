@@ -18,7 +18,10 @@ What becomes what:
   takes into the donor's own moves (foreign_presses); the donor's run rows (a run's input, then a button: its run
   attacks, which TTT2's tag-ins and movement states carry too) play his run's answer to their input (run_copies);
 * his intros and wins (INTROS, WINS) play in the donor's round-start list in place of the donor's own (direct);
-* an attack's reaction: one of the donor's reaction rows (sDm_ ...), picked by the learnt votes (Learnt.reaction);
+* an attack's reaction: one of the donor's reaction rows (sDm_ ...), or another TTT2 fighter's, whose moves do what
+  his Tekken 3 record's victim moves do: how they end, how long they keep the victim airborne and how long from
+  acting (Graft3.reaction: row_cost); ties by the learnt votes (Learnt.reaction_votes); its air entry the one of the
+  row the same choice without the stuns gives (air_source, air_reaction);
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
 * a string of his that runs back into itself with every link natural (natural_links): its closing row starts on its
   move's last frame (open_loops);
@@ -189,8 +192,10 @@ POINT_FROM = {27: 3}
 
 # ------------------------------------------------------------------------------------------------ reaction kinds
 # What a hit does to the victim, in both games: how its reaction move ends (STAND: back to the stance, CROUCH: to the
-# crouch, DOWN: on the floor (the chain of next moves never comes back), NONE: the reaction plays nothing) and how many
-# frames it keeps the victim airborne (airborne end - start; 0: not). Tekken 3's victim moves carry airborne bytes on
+# crouch, DOWN: on the floor (the chain of next moves never comes back), NONE: the reaction plays nothing), how many
+# frames it keeps the victim airborne (airborne end - start; 0: not) and, when it ends standing or crouching, how many
+# frames it keeps him from acting (its stun: the frames of the END rows from the reaction to the stance or the crouch;
+# None: not known). Tekken 3's victim moves carry airborne bytes on
 # TTT2's scale (the same reaction pairs 37/37, 47/47, 51/51 ... in the fighters both games have), so a record and a
 # row compare field by field.
 STAND, CROUCH_END, DOWN, NONE_END = 'stand', 'crouch', 'down', 'none'
@@ -204,6 +209,8 @@ KIND_FIELDS = ((0, 'default', 8.0), (2, 'ch', 4.0), (1, 'crouch', 3.0), (3, 'cro
                (10, 'block', 2.0), (9, 'crouch_back', 1.0), (11, 'crouch_block', 1.0), (4, 'left', 1.0),
                (6, 'right', 1.0), (13, 'downed', 1.0), (5, 'crouch_left', 0.5), (7, 'crouch_right', 0.5))
 AIR_SCALE = 16.0                                 # air frames that cost as much as another end
+STUN_SCALE = 16.0                                # stun frames that cost as much as another end ...
+STUN_MOST = 0.75                                 # ... but a stun never costs that much
 POOL_MARGIN = 0.5                                # another fighter's row only when it fits this much better
 # the reaction fields of a standing opponent hit from the front, behind or a side (open_loops: how long the hit keeps
 # him from acting)
@@ -218,17 +225,41 @@ MASH_FRAMES = 4000
 LAUNCH = tagcombo.LAUNCH                         # air frames of a launch (TTT2's tag combo test)
 
 
+def _t3_find(victim, attacker, g):
+    """(fighter, Ref) of a Tekken 3 global id through the victim's map, else the attacker's; (None, None)."""
+    for w in (victim, attacker):
+        t = w.target(g)
+        if t is not None:
+            return w, t
+    return None, None
+
+
+def t3_stun(victim, attacker, gid, steps=KIND_STEPS):
+    """The frames a Tekken 3 victim move (global id gid) keeps the victim from acting: its END row's frame, and the
+    next's, until one goes to the stance or the crouch. None when they never do or an END has no frame."""
+    frames, seen = 0, set()
+    for _ in range(steps):
+        if gid in (STANCE, CROUCH):
+            return frames or None
+        if gid in seen:
+            return None
+        seen.add(gid)
+        w, t = _t3_find(victim, attacker, gid)
+        if t is None:
+            return None
+        end = w.end_row(t)
+        if end.win_start <= 0:
+            return None
+        frames += end.win_start
+        gid = end.move
+    return None
+
+
 def t3_reaction_kind(victim, attacker, gid, steps=KIND_STEPS):
-    """(end, air frames) of the victim move a Tekken 3 record names (global id gid), played through the victim's map
-    (moves3.Fighter); an id the victim's map leaves to the opponent (a borrowed move) through the attacker's.
-    None when neither has it."""
-    def find(g):
-        for w in (victim, attacker):
-            t = w.target(g)
-            if t is not None:
-                return w, t
-        return None, None
-    w, t = find(gid)
+    """(end, air frames, stun) of the victim move a Tekken 3 record names (global id gid), played through the
+    victim's map (moves3.Fighter); an id the victim's map leaves to the opponent (a borrowed move) through the
+    attacker's. None when neither has it."""
+    w, t = _t3_find(victim, attacker, gid)
     if t is None:
         return None
     m = w.move(t)
@@ -236,52 +267,77 @@ def t3_reaction_kind(victim, attacker, gid, steps=KIND_STEPS):
     g, seen = m.transition, {gid}
     for _ in range(steps):
         if g == STANCE:
-            return STAND, air
+            return STAND, air, t3_stun(victim, attacker, gid, steps)
         if g == CROUCH:
-            return CROUCH_END, air
+            return CROUCH_END, air, t3_stun(victim, attacker, gid, steps)
         if g in seen:
             break
         seen.add(g)
-        w, t = find(g)
+        w, t = _t3_find(victim, attacker, g)
         if t is None:
             return None
         g = w.move(t).transition
-    return DOWN, air
+    return DOWN, air, None
+
+
+def ttt2_stun(m, t, steps=KIND_STEPS):
+    """The frames TTT2 move t of moveset m keeps a victim from acting: its END row's frame, and the next's, until one
+    goes to the stance or the crouch. None when they never do or an END has no frame."""
+    moves, back = m.tables['moves'], {m.resolve_alias(STANDING), m.resolve_alias(CROUCHING)}
+    frames, seen = 0, set()
+    for _ in range(steps):
+        if t in back:
+            return frames or None
+        if t is None or not 0 <= t < len(moves) or t in seen:
+            return None
+        seen.add(t)
+        end = [r for r in M.cancels(m, moves[t].get('cancel')) if r['direction'] == LIST_END]
+        if not end or end[-1]['win_start'] <= 0:
+            return None
+        frames += end[-1]['win_start']
+        t = m.resolve_alias(end[-1]['move_id'])
+    return None
 
 
 def ttt2_reaction_kind(m, v, steps=KIND_STEPS):
-    """(end, air frames) of the move a TTT2 reaction field names (move id v of moveset m: motbin.read), or None."""
+    """(end, air frames, stun) of the move a TTT2 reaction field names (move id v of moveset m: motbin.read), or
+    None."""
     moves = m.tables['moves']
     t = m.resolve_alias(v)
     if t is None or t >= len(moves):
         return None
     stance, crouch = m.resolve_alias(STANDING), m.resolve_alias(CROUCHING)
     if t == stance:
-        return NONE_END, 0
+        return NONE_END, 0, None
     x = moves[t]
     air = x['airborne_end'] - x['airborne_start'] if x['airborne_start'] > 0 else 0
     j, seen = m.resolve_alias(x['transition']), {t}
     for _ in range(steps):
         if j == stance:
-            return STAND, air
+            return STAND, air, ttt2_stun(m, t, steps)
         if j == crouch:
-            return CROUCH_END, air
+            return CROUCH_END, air, ttt2_stun(m, t, steps)
         if j is None or j >= len(moves) or j in seen:
             break
         seen.add(j)
         j = m.resolve_alias(moves[j]['transition'])
-    return DOWN, air
+    return DOWN, air, None
 
 
 def kind_cost(want, got):
     """How far a TTT2 field's kind is from a Tekken 3 field's: another end 1, the air frames' difference / AIR_SCALE
-    (at most 1), one launching (LAUNCH) and the other not 1 more; an unknown side 0.5."""
+    (at most 1), one launching (LAUNCH) and the other not 1 more, the stuns' difference / STUN_SCALE (at most
+    STUN_MOST, also when Tekken 3's is known and TTT2's not); an unknown side 0.5. The stun decides how long the
+    victim of a hit is kept from acting: a row with Tekken 3's keeps the move's advantage on hit."""
     if want is None or got is None:
         return 0.5
     cost = 0.0 if want[0] == got[0] else 1.0
     cost += min(1.0, abs(want[1] - got[1]) / AIR_SCALE)
     if (want[1] >= LAUNCH) != (got[1] >= LAUNCH):
         cost += 1.0
+    if len(want) > 2 and want[2] is not None:
+        stun = got[2] if len(got) > 2 else None
+        cost += STUN_MOST if stun is None else min(STUN_MOST, abs(want[2] - stun) / STUN_SCALE)
     return cost
 
 
@@ -747,6 +803,7 @@ class Graft3(MS.Converter):
         self.ref_victim = victim if victim is not None else fighter
         self.pool, self._pool = list(pool), None
         self.reaction_choice = {}                       # Ref -> (record_kinds, the row picked, its cost)
+        self.air_source = {}                            # Ref -> (moveset, row) whose attacks give its air entry
         self.borrowed = {}                              # a borrowed row's index -> (its moveset, its row there)
         self._air = {}                                  # id(moveset) -> air_entries' table of that moveset
         self._run_rows, self._run_answers = None, {}    # run_rows' table; run_answer's by input sequence
@@ -1800,9 +1857,11 @@ class Graft3(MS.Converter):
 
     def reaction(self, ref, hitlevel):
         """The donor reaction row an attack of his plays: of the donor's rows (_donor_reactions), the one whose moves
-        do what his record's victim moves do (row_cost: their ends and air frames, field by field), ties broken by
-        the learnt votes of his record (summed over the fields), then by the donor's use. Without a record: the
-        learnt votes of its class, else the donor's most used one of the hit level."""
+        do what his record's victim moves do (row_cost: their ends, air frames and stuns, field by field), ties
+        broken by the learnt votes of his record (summed over the fields), then by the donor's use. Without a
+        record: the learnt votes of its class, else the donor's most used one of the hit level. With a record, the
+        row the same choice makes without the stuns gives the attack's air entry (air_source): a row picked for its
+        stun alone keeps what the attack does to an airborne opponent."""
         x = self.f.move(ref)
         used = self._donor_reactions()
         record = self.f.reaction(ref) if x.reaction and x.reaction < 0x1000 else None
@@ -1817,16 +1876,15 @@ class Graft3(MS.Converter):
             return sum(votes[f].get(n, 0) for f, n in self._dr_names[rr].items() if f in votes)
         if record is not None:
             kinds = record_kinds(self.ref_victim, self.f, record)
-            cost = {rr: round(row_cost(kinds, self.d, self.d.tables['reactions'][rr]), 6) for rr in used}
-            best = min(sorted(used), key=lambda rr: (cost[rr], -vote(rr), -used[rr]))
-            other = self._pool_reaction(kinds, votes)
-            if other is not None and other[0] < cost[best] - POOL_MARGIN:
-                c, m, rr = other
-                new = self._borrow_reaction(m, rr)
+            c, m, best = self._pick(kinds, votes, used, vote)
+            plain = [(f2, w, k[:2] if k is not None else None) for f2, w, k in kinds]
+            self.air_source[ref] = self._pick(plain, votes, used, vote)[1:]
+            if m is not self.d:
+                new = self._borrow_reaction(m, best)
                 self.reaction_choice[ref] = (kinds, new, c)
                 self.stats['reactions by the victim moves\' kinds (record): another TTT2 fighter\'s row'] += 1
                 return new
-            self.reaction_choice[ref] = (kinds, best, cost[best])
+            self.reaction_choice[ref] = (kinds, best, c)
             self.stats['reactions by the victim moves\' kinds (record)'] += 1
             return best
         if votes is not None:
@@ -1836,6 +1894,16 @@ class Graft3(MS.Converter):
         level = self._dr_level.get(hitlevel & 0xFFFF) or used
         self.stats['reactions: the donor\'s most used of the level'] += 1
         return max(sorted(level), key=lambda v: level[v])
+
+    def _pick(self, kinds, votes, used, vote):
+        """(cost, moveset, row) of the reaction row that fits record_kinds' list best: the donor's (of `used`; ties by
+        vote, then by use), or the pool's when it fits POOL_MARGIN better (_pool_reaction)."""
+        cost = {rr: round(row_cost(kinds, self.d, self.d.tables['reactions'][rr]), 6) for rr in used}
+        best = min(sorted(used), key=lambda rr: (cost[rr], -vote(rr), -used[rr]))
+        other = self._pool_reaction(kinds, votes)
+        if other is not None and other[0] < cost[best] - POOL_MARGIN:
+            return other
+        return cost[best], self.d, best
 
     def _pool_reactions(self):
         """{kind signature: [(moveset, reaction row)]}: the rows of the pool's attacks (the unconditional hit of each;
@@ -1930,14 +1998,15 @@ class Graft3(MS.Converter):
             self._air[id(m)] = table
         return self._air[id(m)]
 
-    def air_reaction(self, rr):
+    def air_reaction(self, rr, source=None):
         """The reaction row his attack plays on an airborne opponent when its unconditional hit plays row rr (a row
         of the donor's, or one borrowed from the pool), or None (no air entry): what most of the TTT2 attacks of that
         row's moveset whose unconditional hit plays it carry (air_entries), when it has the most of them alone; a
         tie (two rows, or a row and none) is no majority: none, as before. Without it TTT2 plays its generic air hit,
         whose wall rows splat the opponent on the wall again: a hit on an opponent already on the wall put him back
-        on it where TTT2's own attacks of the same reaction knock him down."""
-        m, src = self.borrowed.get(rr, (self.d, rr))
+        on it where TTT2's own attacks of the same reaction knock him down. source: (moveset, row) counted in place of
+        rr's (reaction()'s air_source)."""
+        m, src = source if source is not None else self.borrowed.get(rr, (self.d, rr))
         votes = self.air_entries(m).get(src)
         if not votes:
             return None
@@ -2020,7 +2089,7 @@ class Graft3(MS.Converter):
             rr = self.reaction(ref, row['hitlevel'])
             react = self.pushed(ref, rr)
             self.reactions_used[react] += 1
-            air = self.air_reaction(rr)
+            air = self.air_reaction(rr, self.air_source.get(ref))
         else:
             return row['hit_condition']
         start = len(self.T['hit_conditions'])

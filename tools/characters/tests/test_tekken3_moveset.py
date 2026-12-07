@@ -47,7 +47,7 @@ def bare(fighter, learnt=None):
     g.stance, g.crouch = Ref(False, 0), Ref(True, 0)
     g.alloc_ok = g.linking = 0
     g.ref_victim, g.pool, g._pool, g.reaction_choice, g.dn_first = fighter, [], None, {}, {}
-    g.borrowed, g._air = {}, {}
+    g.borrowed, g._air, g.air_source = {}, {}, {}
     g._run_rows, g._run_answers, g.labels = None, {}, {}
     return g
 
@@ -1137,16 +1137,16 @@ class KindTest(unittest.TestCase):
                                      moves3.DFile(common), exe, CELL)
 
     def test_ttt2_kinds(self):
-        self.assertEqual(G.ttt2_reaction_kind(self.m, 0), (G.NONE_END, 0))
-        self.assertEqual(G.ttt2_reaction_kind(self.m, 1), (G.STAND, 0))
-        self.assertEqual(G.ttt2_reaction_kind(self.m, 2), (G.DOWN, 47))
-        self.assertEqual(G.ttt2_reaction_kind(self.m, 3), (G.CROUCH_END, 0))
+        self.assertEqual(G.ttt2_reaction_kind(self.m, 0), (G.NONE_END, 0, None))
+        self.assertEqual(G.ttt2_reaction_kind(self.m, 1), (G.STAND, 0, None))      # no END row: stun not known
+        self.assertEqual(G.ttt2_reaction_kind(self.m, 2), (G.DOWN, 47, None))
+        self.assertEqual(G.ttt2_reaction_kind(self.m, 3), (G.CROUCH_END, 0, None))
         self.assertIsNone(G.ttt2_reaction_kind(self.m, 9))
 
     def test_tekken3_kinds(self):
-        self.assertEqual(G.t3_reaction_kind(self.victim, self.attacker, 10), (G.STAND, 0))
-        self.assertEqual(G.t3_reaction_kind(self.victim, self.attacker, 11), (G.DOWN, 47))   # the attacker's
-        self.assertEqual(G.t3_reaction_kind(self.victim, self.attacker, 12), (G.DOWN, 0))
+        self.assertEqual(G.t3_reaction_kind(self.victim, self.attacker, 10), (G.STAND, 0, 1))  # END at 1 -> stance
+        self.assertEqual(G.t3_reaction_kind(self.victim, self.attacker, 11), (G.DOWN, 47, None))   # the attacker's
+        self.assertEqual(G.t3_reaction_kind(self.victim, self.attacker, 12), (G.DOWN, 0, None))
         self.assertIsNone(G.t3_reaction_kind(self.victim, self.attacker, 20))
 
     def test_cost(self):
@@ -1160,6 +1160,84 @@ class KindTest(unittest.TestCase):
         self.assertEqual([f for f, _, _ in kinds][:3], ['default', 'ch', 'crouch'])
         self.assertEqual(G.row_cost(kinds, self.m, reaction_row(2)), 0)
         self.assertGreater(G.row_cost(kinds, self.m, reaction_row(1)), G.row_cost(kinds, self.m, reaction_row(2)))
+
+
+class StunTest(unittest.TestCase):
+    """How long a reaction keeps the victim from acting, in both games, and the reaction choice by it (made-up
+    moves)."""
+
+    def setUp(self):
+        # TTT2: 0 the stance, 1 and 2 hits that stand up after 23 / 29 frames (END rows), 3 one with no END row,
+        # 4 a hit of 13 frames into 5, 8 more frames, then the stance
+        still = dict(airborne_start=0, airborne_end=0, transition=G.STANDING)
+        moves = [dict(still, cancel=None), dict(still, cancel=0), dict(still, cancel=1), dict(still, cancel=None),
+                 dict(still, cancel=2, transition=5), dict(still, cancel=3)]
+        self.m = FakeMoveset(['S', 'A', 'B', 'N', 'P', 'Q'], moves, [], [])
+        self.m.tables['cancels'] = [dict(direction=G.LIST_END, win_start=n, move_id=to)
+                                    for n, to in ((23, G.STANDING), (29, G.STANDING), (13, 5), (8, G.STANDING))]
+        self.m.aliases[1] = 0
+        # Tekken 3: own 0 the stance (gid 3), 1 a stagger whose END comes at 23 (gid 10), 2 one whose END at 0 has no
+        # frame (gid 11)
+        own = [move(), move(transition=3, cancel=1), move(transition=3, cancel=2)]
+        ids = [NONE] * 64
+        ids[3], ids[10], ids[11] = 0, 1, 2
+        cancels = [record(X.END, move=3), record(X.END, move=3, win=(23, 255)), record(X.END, move=3, win=(0, 255))]
+        common = dfile(0, [move()], [record(X.END, move=3)], [NONE] * 64)
+        self.f = moves3.Fighter(moves3.DFile(dfile(FID, own, cancels, ids)), moves3.DFile(common), program(), CELL)
+
+    def test_ttt2_stun(self):
+        self.assertEqual(G.ttt2_stun(self.m, 1), 23)
+        self.assertEqual(G.ttt2_stun(self.m, 4), 21)         # followed through the next move's END
+        self.assertIsNone(G.ttt2_stun(self.m, 3))
+        self.assertEqual(G.ttt2_reaction_kind(self.m, 2), (G.STAND, 0, 29))
+
+    def test_tekken3_stun(self):
+        self.assertEqual(G.t3_stun(self.f, self.f, 10), 23)
+        self.assertIsNone(G.t3_stun(self.f, self.f, 11))      # an END with no frame
+        self.assertEqual(G.t3_reaction_kind(self.f, self.f, 10), (G.STAND, 0, 23))
+
+    def test_cost_prefers_the_same_stun(self):
+        want = (G.STAND, 0, 23)
+        self.assertEqual(G.kind_cost(want, (G.STAND, 0, 23)), 0)
+        self.assertEqual(G.kind_cost(want, (G.STAND, 0, 29)), 6 / G.STUN_SCALE)
+        self.assertEqual(G.kind_cost(want, (G.STAND, 0, None)), G.STUN_MOST)   # not known: as far as it gets
+        self.assertEqual(G.kind_cost(want, (G.STAND, 0, 99)), G.STUN_MOST)
+        self.assertLess(G.kind_cost(want, (G.STAND, 0, 99)), G.kind_cost(want, (G.CROUCH_END, 0, 23)))
+        self.assertEqual(G.kind_cost((G.STAND, 0, None), (G.STAND, 0, 29)), 0)  # Tekken 3's not known: no cost
+        kinds = G.record_kinds(self.f, self.f, (10,) * 21)
+        self.assertEqual(G.row_cost(kinds, self.m, reaction_row(1)), 0)
+        self.assertGreater(G.row_cost(kinds, self.m, reaction_row(2)), 0)
+        self.assertGreater(G.row_cost(kinds, self.m, reaction_row(3)), G.row_cost(kinds, self.m, reaction_row(2)))
+
+    def test_air_entry_of_the_row_without_the_stuns(self):
+        # the donor: row 0 plays A (23 frames, as his record's victim move), row 1 plays B (29) and its attacks y and z
+        # carry the air entry row 2; x plays row 0 with none. The stun picks row 0; without it, rows 0 and 1 cost the
+        # same and row 1 is the more used: the attack plays row 0, and row 1's air entry
+        t = self.m.tables
+        moves = [dict(mv, hitlevel=0, hit_condition=None) for mv in t['moves']]
+        atk = lambda hc: dict(moves[0], hitlevel=0x217, hit_condition=hc)               # noqa: E731
+        t['moves'] = moves + [atk(0), atk(1), atk(1)]
+        self.m.names += ['x', 'y', 'z']
+        t['reactions'] = [reaction_row(1), reaction_row(2), reaction_row(3)]
+        t['requirements'] = [dict(condition=G.TT_END, param=0), dict(condition=G.tagsystem.AIR, param=0),
+                             dict(condition=G.TT_END, param=0)]
+        t['hit_conditions'] = [dict(req=0, damage=10, reactions=0), dict(req=1, damage=10, reactions=2),
+                               dict(req=0, damage=10, reactions=1)]
+        own = [move(), move(transition=3, cancel=1), move(hit_type=moves3.MID, damage=12, active=(10, 10), reaction=7)]
+        ids = [NONE] * 64
+        ids[3], ids[10] = 0, 1
+        cancels = [record(X.END, move=3), record(X.END, move=3, win=(23, 255))]
+        common = dfile(0, [move()], [record(X.END, move=3)], [NONE] * 64)
+        f = moves3.Fighter(moves3.DFile(dfile(FID, own, cancels, ids)), moves3.DFile(common),
+                           program(reactions={7: (10,) * 21}), CELL)
+        g = bare(f)
+        g.d, g.dn_first = self.m, {n: i for i, n in enumerate(self.m.names)}
+        g.T.update(reactions=[dict(r) for r in t['reactions']], pushbacks=[], pushback_extras=[], hit_conditions=[])
+        g.is_attack, g.pushed, g.reactions_used = (lambda ref: True), (lambda ref, rr: rr), collections.Counter()
+        start = g.hit_conditions(Ref(False, 2), dict(hitlevel=0x217, hit_condition=None))
+        self.assertEqual([h['reactions'] for h in g.T['hit_conditions'][start:]], [2, 0])
+        self.assertEqual(g.air_source[Ref(False, 2)], (self.m, 1))
+        self.assertIsNone(g.air_reaction(0))             # row 0's own attacks carry none
 
 
 class PoolTest(unittest.TestCase):
