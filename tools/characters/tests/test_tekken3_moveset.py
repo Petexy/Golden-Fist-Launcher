@@ -1621,6 +1621,89 @@ class FloorAirTest(unittest.TestCase):
         self.assertEqual([h['reactions'] for h in G.tagsystem.hits(g.T, g.T['moves'][4]['hit_condition'])], [1, 0])
 
 
+class StanceRestartTest(unittest.TestCase):
+    """Attacks a mashed input repeats through the stance, every hit before the opponent can act, get a later END
+    (stance_restarts). Made-up moveset: S his stance; R a hit reaction whose END is at 19 (every hit's: recovery 19);
+    his attacks A (by 1; first active 6, END 19), B (by 8; first active 5, END 26), X (by 2; first active 4, a row by
+    2 into Y at 7, window 1-7, END 33), Y (first active 3, END 18) and Z (by 4; first active 5, a row by 4 into
+    itself at 15, window 1-15, END 40)."""
+
+    row = staticmethod(FloorAirTest.row)
+
+    def graft(self):
+        g = bare(fighter())
+        g.T['requirements'] = [dict(condition=0, param=0), dict(condition=G.TT_END, param=0)]
+        g.req_index = G.Graft3._index_lists(g.T['requirements'], lambda r: r['condition'] == G.TT_END,
+                                            lambda r: (r['condition'], r['param']))
+        S, R, A, B, X, Y, Z = range(7)
+        end = lambda f, to=G.STANDING: self.row(to, f, G.LIST_END, 0, (f, G.OPEN))    # noqa: E731
+        press = lambda to, b, f=1, win=(1, G.OPEN): self.row(to, f, 0, G.PRESS | b, win)  # noqa: E731
+        cancels = [press(A, 1), press(B, 8), press(X, 2), press(Z, 4), end(0, S),     # 0: S
+                   end(19),                                                         # 5: R
+                   end(19),                                                         # 6: A
+                   end(26),                                                         # 7: B
+                   press(Y, 2, 7, (1, 7)), end(33),                                 # 8: X
+                   end(18),                                                         # 10: Y
+                   press(Z, 4, 15, (1, 15)), end(40)]                               # 11: Z
+        still = lambda cl: dict(cancel=cl, transition=G.STANDING, hitlevel=0, hit_condition=None,  # noqa: E731
+                                first_active=0)
+        atk = lambda cl, fa: dict(cancel=cl, transition=G.STANDING, hitlevel=0x217, hit_condition=0,  # noqa: E731
+                                  first_active=fa)
+        g.T.update(moves=[still(0), still(5), atk(6, 6), atk(7, 5), atk(8, 4), atk(10, 3), atk(11, 5)],
+                   cancels=cancels, group_cancels=[], cancel_extras=[dict(value=0)],
+                   hit_conditions=[dict(req=1, damage=9, reactions=0)], reactions=[reaction_row(R)])
+        g.newidx = {Ref(False, i): i for i in (S, A, B, X, Y, Z)}
+        g.aliases = [0] * 56
+        g.aliases[G.STANDING - 0x8000] = S
+        return g
+
+    def end(self, g, i):
+        return g.move_end(i)[0]
+
+    def test_later_ends(self):
+        g = self.graft()
+        _, rec = g.natural_links()
+        self.assertEqual(rec[2], 19)
+        # A alone every 19 frames = its recovery: one more; X > Y, Y's END round to X 19 after Y's hit: Y's one more;
+        # B every 26: free; Z goes round by its own row (open_loops' business): as it was
+        self.assertEqual(g.stance_restarts(), {2: 1, 5: 1})
+        self.assertEqual([self.end(g, i) for i in range(2, 7)], [20, 26, 33, 19, 40])
+        self.assertEqual(self.end_row(g, 2)['start_frame'], 20)
+        self.assertEqual(g.T['cancels'][6]['win_start'], 19)                      # A's old list as it was
+        self.assertEqual(g.stance_restarts(), {})                                 # none left
+
+    def test_recovery_by_more_frames(self):
+        g = self.graft()
+        g.T['cancels'][6] = dict(g.T['cancels'][6], win_start=9, start_frame=9)    # A every 9: 10 under 19
+        self.assertEqual(g.stance_restarts()[2], 11)
+        self.assertEqual(self.end(g, 2), 20)
+
+    @staticmethod
+    def end_row(g, i):
+        return [r for r in G.tagsystem.cancels(g.T, g.T['moves'][i]['cancel']) if r['direction'] == G.LIST_END][-1]
+
+    def clip(self, g, i, frames):
+        """Move i's clip: `frames` long (the END at frame 0, or no list, ends with it)."""
+        orig = g.move_end
+        g.move_end = lambda j: (frames, g.slot_target(G.STANDING)) if j == i and (
+            g.T['moves'][i]['cancel'] is None or self.end_row(g, i)['win_start'] == 0) else orig(j)
+
+    def test_end_at_the_clips_end(self):
+        g = self.graft()
+        g.T['cancels'][6] = dict(g.T['cancels'][6], win_start=0, start_frame=0)    # A's END: the clip's end, 19
+        self.clip(g, 2, 19)
+        self.assertEqual(g.stance_restarts(), {2: 1, 5: 1})
+        self.assertEqual((self.end_row(g, 2)['win_start'], self.end_row(g, 2)['start_frame']), (20, 20))
+
+    def test_no_list(self):
+        g = self.graft()
+        g.T['moves'][2]['cancel'] = None                                           # A: no list, a clip of 19
+        self.clip(g, 2, 19)
+        self.assertEqual(g.stance_restarts(), {2: 1, 5: 1})
+        end = self.end_row(g, 2)
+        self.assertEqual((end['win_start'], end['start_frame'], end['move_id']), (20, 20, G.STANDING))
+
+
 class TTT2RowsTest(unittest.TestCase):
     """TTT2's rows in his states keep TTT2's own inputs (none, the tag button, an item) and leave a press Tekken 3
     has to him: the donor's rows merged into his states (merge_donor_extras), the rows of the donor's table into the

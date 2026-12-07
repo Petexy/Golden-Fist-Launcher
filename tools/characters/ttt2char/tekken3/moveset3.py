@@ -25,6 +25,8 @@ What becomes what:
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
 * a string of his that runs back into itself with every link natural (natural_links): its closing row starts on its
   move's last frame (open_loops);
+* an attack a single input pressed again and again repeats through the stance with every hit before the opponent
+  can act: its END comes later, so he can act for a frame before the next round (stance_restarts);
 * his attacks that a single input pressed again and again repeats with every hit (highs left out) fewer frames
   apart than the generic air hit lasts, never two in a row later than a slumped opponent's pop lets him fall
   (held_on_the_wall), when their air hit puts the opponent on a wall: their air entry is the donor's knock-down air
@@ -1261,6 +1263,54 @@ class Graft3(MS.Converter):
         self.T['moves'][a]['cancel'] = len(self.T['cancels'])
         self.T['cancels'] += [dict(r) for r in out]
         return 1
+
+    def stance_restarts(self):
+        """His attacks that a single input, pressed again and again (mashed: every stick, every set of buttons, on
+        every frame or once a round), plays in a round whose every hit comes at most its recovery's frames
+        (natural_links) after the one before, the round's last going round to its first through its END (the
+        stance): the last one's END comes later, by as many frames as leave the opponent one frame to act before
+        the round's first hit again. A list that changes is a copy. -> {attack: frames added}."""
+        added = collections.Counter()
+        for _ in range(8):
+            _, rec = self.natural_links()
+            todo = {}
+            for stick, buttons, once in itertools.product(STICKS, range(1, 16), (False, True)):
+                got = self.mashed(stick, buttons, once=once)
+                if got is None or not got[0]:
+                    continue
+                seq, again = got
+                times = [t for t, _ in seq] + [again]
+                gaps = [b - a for a, b in zip(times, times[1:])]
+                if not all(a in rec and g <= rec[a] for (_, a), g in zip(seq, gaps)):
+                    continue
+                last = seq[-1][1]
+                end = self.move_end(last)
+                if end is None or gaps[-1] < end[0] - self.T['moves'][last]['first_active']:
+                    continue                            # it goes round by a row of its own (open_loops' rows)
+                todo[last] = max(todo.get(last, 0), rec[last] - gaps[-1] + 1)
+            if not todo:
+                break
+            for a, k in sorted(todo.items()):
+                self._later_end(a, k)
+                added[a] += k
+        return dict(added)
+
+    def _later_end(self, a, k):
+        """Move a's list, as a copy, with its END row's frame (and its start frame) k frames later than its end
+        (move_end: an END at frame 0 is the clip's end); a list without an END row gets one, to its transition."""
+        mv = self.T['moves'][a]
+        frame = self.move_end(a)[0]
+        out = [dict(r) for r in tagsystem.cancels(self.T, mv['cancel'])] if mv['cancel'] is not None else []
+        end = next((r for r in reversed(out) if r['direction'] == LIST_END), None)
+        if end is None:
+            end = dict(direction=LIST_END, button=0, req=self.requirements([(0, 0)]), extradata=self.extradata('end'),
+                       win_start=0, win_end=0, start_frame=0, move_id=mv['transition'], option=0)
+            out.append(end)
+        later = frame + k - end['win_start']
+        end['win_start'] += later
+        end['start_frame'] += later
+        mv['cancel'] = len(self.T['cancels'])
+        self.T['cancels'] += out
 
     # --- repeats on an opponent splatted on a wall -------------------------------------------------------------------
     def move_end(self, i):
@@ -2602,6 +2652,10 @@ class Graft3(MS.Converter):
             += self.foreign_presses(nd)
         self.stats['strings of his that run back into themselves, every hit before the opponent can act: their closing '
                    'row starts on its move\'s last frame (open_loops)'] += self.open_loops()
+        later = self.stance_restarts()
+        self.stats['attacks a mashed input repeats through the stance, every hit before the opponent can act: their '
+                   'END comes later (stance_restarts)'] += len(later)
+        self.stats['frames added to those ENDs (stance_restarts)'] += sum(later.values())
         self.stats['attacks a mashed input repeats on a wall-splatted opponent before his air hit ends: their air hit '
                    'knocks down (floor_air_hits)'] += len(self.floor_air_hits())
         for n, row in enumerate(self.T['moves']):
