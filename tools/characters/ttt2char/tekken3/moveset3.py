@@ -18,8 +18,19 @@ What becomes what:
   takes into the donor's own moves (foreign_presses); the donor's run rows (a run's input, then a button: its run
   attacks, which TTT2's tag-ins and movement states carry too) play his run's answer to their input (run_copies);
 * his intros and wins (INTROS, WINS) play in the donor's round-start list in place of the donor's own (direct);
-* an attack's reaction: one of the donor's reaction rows (sDm_ ...), picked by the learnt votes (Learnt.reaction);
+* an attack's reaction: one of the donor's reaction rows (sDm_ ...), or another TTT2 fighter's, whose moves do what
+  his Tekken 3 record's victim moves do: how they end, how long they keep the victim airborne and how long from
+  acting (Graft3.reaction: row_cost); ties by the learnt votes (Learnt.reaction_votes); its air entry the one of the
+  row the same choice without the stuns gives (air_source, air_reaction);
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
+* a string of his that runs back into itself with every link natural (natural_links): its closing row starts on its
+  move's last frame (open_loops);
+* an attack a single input pressed again and again repeats through the stance with every hit before the opponent
+  can act: its END comes later, so he can act for a frame before the next round (stance_restarts);
+* his attacks that a single input pressed again and again repeats with every hit (highs left out) fewer frames
+  apart than the generic air hit lasts, never two in a row later than a slumped opponent's pop lets him fall
+  (held_on_the_wall), when their air hit puts the opponent on a wall: their air entry is the donor's knock-down air
+  row (floor_air_hits);
 * rows whose `who` is false for him: dropped (moves3.Fighter's counts); rows whose requirement has no rule
   (REQUIREMENT_RULES): dropped and counted;
 * bounds: Tekken 3 has none; the definition's MOVESET['bounds'] are TTT2's (Graft3.bounds), Tag Assault on them;
@@ -50,6 +61,7 @@ Nothing of either game is in this file: ids, format rules and the rules learnt a
 project (no third-party code).
 """
 import collections
+import itertools
 import re
 import struct
 
@@ -227,8 +239,10 @@ POINT_FROM = {27: 3}
 
 # ------------------------------------------------------------------------------------------------ reaction kinds
 # What a hit does to the victim, in both games: how its reaction move ends (STAND: back to the stance, CROUCH: to the
-# crouch, DOWN: on the floor (the chain of next moves never comes back), NONE: the reaction plays nothing) and how many
-# frames it keeps the victim airborne (airborne end - start; 0: not). Tekken 3's victim moves carry airborne bytes on
+# crouch, DOWN: on the floor (the chain of next moves never comes back), NONE: the reaction plays nothing), how many
+# frames it keeps the victim airborne (airborne end - start; 0: not) and, when it ends standing or crouching, how many
+# frames it keeps him from acting (its stun: the frames of the END rows from the reaction to the stance or the crouch;
+# None: not known). Tekken 3's victim moves carry airborne bytes on
 # TTT2's scale (the same reaction pairs 37/37, 47/47, 51/51 ... in the fighters both games have), so a record and a
 # row compare field by field.
 STAND, CROUCH_END, DOWN, NONE_END = 'stand', 'crouch', 'down', 'none'
@@ -242,21 +256,57 @@ KIND_FIELDS = ((0, 'default', 8.0), (2, 'ch', 4.0), (1, 'crouch', 3.0), (3, 'cro
                (10, 'block', 2.0), (9, 'crouch_back', 1.0), (11, 'crouch_block', 1.0), (4, 'left', 1.0),
                (6, 'right', 1.0), (13, 'downed', 1.0), (5, 'crouch_left', 0.5), (7, 'crouch_right', 0.5))
 AIR_SCALE = 16.0                                 # air frames that cost as much as another end
+STUN_SCALE = 16.0                                # stun frames that cost as much as another end ...
+STUN_MOST = 0.75                                 # ... but a stun never costs that much
 POOL_MARGIN = 0.5                                # another fighter's row only when it fits this much better
+# the reaction fields of a standing opponent hit from the front, behind or a side (open_loops: how long the hit keeps
+# him from acting)
+STANDING_FIELDS = ('default', 'ch', 'left', 'right', 'back')
+# floor_air_hits: the alias slot of the move TTT2 plays for a hit on an airborne opponent by an attack with no air
+# entry; a requirement of the rows that put an opponent on a wall; the inputs mashed (TTT2 direction bits: neutral
+# and the eight directions) and for how many frames at most
+GENERIC_AIR = 0x801E
+WALL = 199
+STICKS = (NEUTRAL,) + tuple(1 << n for n in (1, 2, 3, 4, 6, 7, 8, 9))
+MASH_FRAMES = 4000
 LAUNCH = tagcombo.LAUNCH                         # air frames of a launch (TTT2's tag combo test)
 
 
+def _t3_find(victim, attacker, g):
+    """(fighter, Ref) of a Tekken 3 global id through the victim's map, else the attacker's; (None, None)."""
+    for w in (victim, attacker):
+        t = w.target(g)
+        if t is not None:
+            return w, t
+    return None, None
+
+
+def t3_stun(victim, attacker, gid, steps=KIND_STEPS):
+    """The frames a Tekken 3 victim move (global id gid) keeps the victim from acting: its END row's frame, and the
+    next's, until one goes to the stance or the crouch. None when they never do or an END has no frame."""
+    frames, seen = 0, set()
+    for _ in range(steps):
+        if gid in (STANCE, CROUCH):
+            return frames or None
+        if gid in seen:
+            return None
+        seen.add(gid)
+        w, t = _t3_find(victim, attacker, gid)
+        if t is None:
+            return None
+        end = w.end_row(t)
+        if end.win_start <= 0:
+            return None
+        frames += end.win_start
+        gid = end.move
+    return None
+
+
 def t3_reaction_kind(victim, attacker, gid, steps=KIND_STEPS):
-    """(end, air frames) of the victim move a Tekken 3 record names (global id gid), played through the victim's map
-    (moves3.Fighter); an id the victim's map leaves to the opponent (a borrowed move) through the attacker's.
-    None when neither has it."""
-    def find(g):
-        for w in (victim, attacker):
-            t = w.target(g)
-            if t is not None:
-                return w, t
-        return None, None
-    w, t = find(gid)
+    """(end, air frames, stun) of the victim move a Tekken 3 record names (global id gid), played through the
+    victim's map (moves3.Fighter); an id the victim's map leaves to the opponent (a borrowed move) through the
+    attacker's. None when neither has it."""
+    w, t = _t3_find(victim, attacker, gid)
     if t is None:
         return None
     m = w.move(t)
@@ -264,52 +314,77 @@ def t3_reaction_kind(victim, attacker, gid, steps=KIND_STEPS):
     g, seen = m.transition, {gid}
     for _ in range(steps):
         if g == STANCE:
-            return STAND, air
+            return STAND, air, t3_stun(victim, attacker, gid, steps)
         if g == CROUCH:
-            return CROUCH_END, air
+            return CROUCH_END, air, t3_stun(victim, attacker, gid, steps)
         if g in seen:
             break
         seen.add(g)
-        w, t = find(g)
+        w, t = _t3_find(victim, attacker, g)
         if t is None:
             return None
         g = w.move(t).transition
-    return DOWN, air
+    return DOWN, air, None
+
+
+def ttt2_stun(m, t, steps=KIND_STEPS):
+    """The frames TTT2 move t of moveset m keeps a victim from acting: its END row's frame, and the next's, until one
+    goes to the stance or the crouch. None when they never do or an END has no frame."""
+    moves, back = m.tables['moves'], {m.resolve_alias(STANDING), m.resolve_alias(CROUCHING)}
+    frames, seen = 0, set()
+    for _ in range(steps):
+        if t in back:
+            return frames or None
+        if t is None or not 0 <= t < len(moves) or t in seen:
+            return None
+        seen.add(t)
+        end = [r for r in M.cancels(m, moves[t].get('cancel')) if r['direction'] == LIST_END]
+        if not end or end[-1]['win_start'] <= 0:
+            return None
+        frames += end[-1]['win_start']
+        t = m.resolve_alias(end[-1]['move_id'])
+    return None
 
 
 def ttt2_reaction_kind(m, v, steps=KIND_STEPS):
-    """(end, air frames) of the move a TTT2 reaction field names (move id v of moveset m: motbin.read), or None."""
+    """(end, air frames, stun) of the move a TTT2 reaction field names (move id v of moveset m: motbin.read), or
+    None."""
     moves = m.tables['moves']
     t = m.resolve_alias(v)
     if t is None or t >= len(moves):
         return None
     stance, crouch = m.resolve_alias(STANDING), m.resolve_alias(CROUCHING)
     if t == stance:
-        return NONE_END, 0
+        return NONE_END, 0, None
     x = moves[t]
     air = x['airborne_end'] - x['airborne_start'] if x['airborne_start'] > 0 else 0
     j, seen = m.resolve_alias(x['transition']), {t}
     for _ in range(steps):
         if j == stance:
-            return STAND, air
+            return STAND, air, ttt2_stun(m, t, steps)
         if j == crouch:
-            return CROUCH_END, air
+            return CROUCH_END, air, ttt2_stun(m, t, steps)
         if j is None or j >= len(moves) or j in seen:
             break
         seen.add(j)
         j = m.resolve_alias(moves[j]['transition'])
-    return DOWN, air
+    return DOWN, air, None
 
 
 def kind_cost(want, got):
     """How far a TTT2 field's kind is from a Tekken 3 field's: another end 1, the air frames' difference / AIR_SCALE
-    (at most 1), one launching (LAUNCH) and the other not 1 more; an unknown side 0.5."""
+    (at most 1), one launching (LAUNCH) and the other not 1 more, the stuns' difference / STUN_SCALE (at most
+    STUN_MOST, also when Tekken 3's is known and TTT2's not); an unknown side 0.5. The stun decides how long the
+    victim of a hit is kept from acting: a row with Tekken 3's keeps the move's advantage on hit."""
     if want is None or got is None:
         return 0.5
     cost = 0.0 if want[0] == got[0] else 1.0
     cost += min(1.0, abs(want[1] - got[1]) / AIR_SCALE)
     if (want[1] >= LAUNCH) != (got[1] >= LAUNCH):
         cost += 1.0
+    if len(want) > 2 and want[2] is not None:
+        stun = got[2] if len(got) > 2 else None
+        cost += STUN_MOST if stun is None else min(STUN_MOST, abs(want[2] - stun) / STUN_SCALE)
     return cost
 
 
@@ -983,6 +1058,7 @@ class Graft3(MS.Converter):
         self.ref_victim = victim if victim is not None else fighter
         self.pool, self._pool = list(pool), None
         self.reaction_choice = {}                       # Ref -> (record_kinds, the row picked, its cost)
+        self.air_source = {}                            # Ref -> (moveset, row) whose attacks give its air entry
         self.borrowed = {}                              # a borrowed row's index -> (its moveset, its row there)
         self._air = {}                                  # id(moveset) -> air_entries' table of that moveset
         self._run_rows, self._run_answers = None, {}    # run_rows' table; run_answer's by input sequence
@@ -1312,6 +1388,351 @@ class Graft3(MS.Converter):
         if count['run']:
             self.stats['run rows (a run\'s input, then a button) given his run\'s answer (run_copies)'] += count['run']
         return count['dropped']
+
+    # --- strings that run back into themselves ---------------------------------------------------------------------
+    def recovery(self, rr):
+        """The frames reaction row rr keeps a standing opponent from acting: the longest of its standing fields'
+        (STANDING_FIELDS) moves, each followed through its END rows to the stance or the crouch; a field that goes
+        elsewhere (a knock-down, a launch) is not counted. None when the front one (default) goes elsewhere."""
+        back = {self.slot_target(STANDING), self.slot_target(CROUCHING)}
+        moves, row, out = self.T['moves'], self.T['reactions'][rr], {}
+        for fld in STANDING_FIELDS:
+            i, frames, seen = self.slot_target(row[fld]), 0, set()
+            while i not in back and i not in seen and 0 <= i < len(moves) and len(seen) < 4:
+                seen.add(i)
+                end = [r for r in tagsystem.cancels(self.T, moves[i]['cancel']) if r['direction'] == LIST_END] \
+                    if moves[i]['cancel'] is not None else []
+                if not end or end[-1]['win_start'] <= 0:
+                    break
+                frames += end[-1]['win_start']
+                i = self.slot_target(end[-1]['move_id'])
+            if i in back and frames:
+                out[fld] = frames
+        return max(out.values()) if 'default' in out else None
+
+    def his_attack(self, i):
+        """Whether move i is one of his own attacks (a hit level, a hit, a first active frame; not a throw)."""
+        mv = self.T['moves'][i]
+        return i in self.newidx.values() and bool(mv['hitlevel']) and mv['hit_condition'] is not None and \
+            mv['first_active'] > 0 and not (mv['hitlevel'] & 0xFFFF == THROW_LEVEL or mv['hitlevel'] >> 16 & THROW_FLAG)
+
+    def natural_links(self):
+        """{attack: [(row, next attack, hit-to-hit frames)]} of his own attacks whose hit leaves the opponent standing
+        (recovery): the press rows, taken on or after the attack's first active frame, into another attack of his
+        whose hit comes at most the recovery's frames after the first (on the frame the opponent could act again or
+        before). And {attack: recovery}."""
+        moves = self.T['moves']
+        rec = {}
+        for i in sorted(self.newidx.values()):
+            if self.his_attack(i):
+                r = self.recovery(tagsystem.hits(self.T, moves[i]['hit_condition'])[-1]['reactions'])
+                if r:
+                    rec[i] = r
+        links = {}
+        for a in rec:
+            for r in self.list_rows(self.T, moves[a]['cancel']):
+                b = self.slot_target(r['move_id'])
+                if r['direction'] >= LIST_END or not r['button'] & (PRESS | ANY) or not self.his_attack(b) or \
+                        r['start_frame'] < moves[a]['first_active']:
+                    continue
+                gap = r['start_frame'] - moves[a]['first_active'] + moves[b]['first_active']
+                if 0 < gap <= rec[a]:
+                    links.setdefault(a, []).append((r, b, gap))
+        return links, rec
+
+    def loop_rows(self, links):
+        """The closing rows of the cycles of natural links: [(attack, row, next attack)], the rows a depth-first walk
+        from his string starts (attacks a row of one of his other moves leads to, then the rest) finds going back to
+        an attack still on its path. Without them no string of his runs back into itself."""
+        moves, mine = self.T['moves'], sorted(self.newidx.values())
+        starts = []
+        for i in mine:
+            if i in links:
+                continue
+            for r in self.list_rows(self.T, moves[i]['cancel']):
+                b = self.slot_target(r['move_id'])
+                if b in links and b not in starts:
+                    starts.append(b)
+        starts += [a for a in sorted(links) if a not in starts]
+        state, out = {}, []
+        for root in starts:
+            if root in state:
+                continue
+            state[root] = 1
+            stack = [(root, iter(links.get(root, ())))]
+            while stack:
+                a, it = stack[-1]
+                nxt = next(it, None)
+                if nxt is None:
+                    state[a] = 2
+                    stack.pop()
+                    continue
+                r, b, _ = nxt
+                if state.get(b) == 1:
+                    out.append((a, r, b))
+                elif b not in state:
+                    state[b] = 1
+                    stack.append((b, iter(links.get(b, ()))))
+        return out
+
+    def open_loops(self):
+        """The closing rows (loop_rows) of his strings that run back into themselves with every link natural
+        (natural_links) start on their move's last frame (the frame before its END), their windows kept; a row whose
+        next hit would then still come at most its recovery's frames after the last is left out. A list (and a group)
+        that changes is a copy. -> the rows changed."""
+        count = 0
+        for _ in range(8):
+            links, rec = self.natural_links()
+            closing = self.loop_rows(links)
+            if not closing:
+                break
+            for a, row, b in closing:
+                moves = self.T['moves']
+                end = [r for r in tagsystem.cancels(self.T, moves[a]['cancel']) if r['direction'] == LIST_END]
+                start = end[-1]['win_start'] - 1 if end and end[-1]['win_start'] > 1 else None
+                if start is not None and start - moves[a]['first_active'] + moves[b]['first_active'] <= rec[a]:
+                    start = None
+                count += self._restart_row(a, row, start)
+        return count
+
+    def _restart_row(self, a, row, start):
+        """Move a's list, as a copy, with `row` (one of its rows, or of a group it names, also copied) starting at
+        frame `start` (None: left out). -> 1, or 0 when the list (by then a copy) no longer has the row."""
+        def edit(x):
+            return [] if start is None else [dict(x, start_frame=start)]
+        out, found = [], False
+        for r in tagsystem.cancels(self.T, self.T['moves'][a]['cancel']):
+            if r is row:
+                out += edit(r)
+                found = True
+                continue
+            if r['direction'] == GROUP:
+                g = tagsystem.chain(self.T['group_cancels'], r['move_id'], lambda x: x['direction'] == GROUP_END)
+                if any(x is row for x in g):
+                    new = len(self.T['group_cancels'])
+                    self.T['group_cancels'] += [y for x in g for y in (edit(x) if x is row else [dict(x)])]
+                    out.append(dict(r, move_id=new))
+                    found = True
+                    continue
+            out.append(r)
+        if not found:
+            return 0
+        self.T['moves'][a]['cancel'] = len(self.T['cancels'])
+        self.T['cancels'] += [dict(r) for r in out]
+        return 1
+
+    def stance_restarts(self):
+        """His attacks that a single input, pressed again and again (mashed: every stick, every set of buttons, on
+        every frame or once a round), plays in a round whose every hit comes at most its recovery's frames
+        (natural_links) after the one before, the round's last going round to its first through its END (the
+        stance): the last one's END comes later, by as many frames as leave the opponent one frame to act before
+        the round's first hit again. A list that changes is a copy. -> {attack: frames added}."""
+        added = collections.Counter()
+        for _ in range(8):
+            _, rec = self.natural_links()
+            todo = {}
+            for stick, buttons, once in itertools.product(STICKS, range(1, 16), (False, True)):
+                got = self.mashed(stick, buttons, once=once)
+                if got is None or not got[0]:
+                    continue
+                seq, again = got
+                times = [t for t, _ in seq] + [again]
+                gaps = [b - a for a, b in zip(times, times[1:])]
+                if not all(a in rec and g <= rec[a] for (_, a), g in zip(seq, gaps)):
+                    continue
+                last = seq[-1][1]
+                end = self.move_end(last)
+                if end is None or gaps[-1] < end[0] - self.T['moves'][last]['first_active']:
+                    continue                            # it goes round by a row of its own (open_loops' rows)
+                todo[last] = max(todo.get(last, 0), rec[last] - gaps[-1] + 1)
+            if not todo:
+                break
+            for a, k in sorted(todo.items()):
+                self._later_end(a, k)
+                added[a] += k
+        return dict(added)
+
+    def _later_end(self, a, k):
+        """Move a's list, as a copy, with its END row's frame (and its start frame) k frames later than its end
+        (move_end: an END at frame 0 is the clip's end); a list without an END row gets one, to its transition."""
+        mv = self.T['moves'][a]
+        frame = self.move_end(a)[0]
+        out = [dict(r) for r in tagsystem.cancels(self.T, mv['cancel'])] if mv['cancel'] is not None else []
+        end = next((r for r in reversed(out) if r['direction'] == LIST_END), None)
+        if end is None:
+            end = dict(direction=LIST_END, button=0, req=self.requirements([(0, 0)]), extradata=self.extradata('end'),
+                       win_start=0, win_end=0, start_frame=0, move_id=mv['transition'], option=0)
+            out.append(end)
+        later = frame + k - end['win_start']
+        end['win_start'] += later
+        end['start_frame'] += later
+        mv['cancel'] = len(self.T['cancels'])
+        self.T['cancels'] += out
+
+    # --- repeats on an opponent splatted on a wall -------------------------------------------------------------------
+    def move_end(self, i):
+        """(frame, next move) of move i's end: its END row's frame and target; an END at frame 0 (the clip's end): his
+        clip's frame count and the move's transition. None when neither is known."""
+        mv = self.T['moves'][i]
+        end = [r for r in tagsystem.cancels(self.T, mv['cancel']) if r['direction'] == LIST_END] \
+            if mv['cancel'] is not None else []
+        if end and end[-1]['win_start'] > 0:
+            return end[-1]['win_start'], self.slot_target(end[-1]['move_id'])
+        ref = next((r for r, n in self.newidx.items() if n == i), None)
+        try:
+            frames = self.f.animations[self.f.anim_ref(ref)].frames if ref is not None else None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            frames = None
+        if not frames:
+            return None
+        return frames, self.slot_target(end[-1]['move_id'] if end else mv['transition'])
+
+    def takes(self, r, stick, buttons):
+        """Whether row r is taken with `stick` (a TTT2 direction bit) held and `buttons` (bits 1, 2, 4, 8: 1 to 4)
+        pressed, its directions allowing the stick (or none): a press row whose buttons are all among them, an any-of
+        row with one of them, a row with no button; not an END, group, dash, tap or input sequence row, nor one naming
+        a requirement other than the move's hit (HIT)."""
+        dr, bt = r['direction'], r['button']
+        if dr >= 0x8000 or any(c not in (0, HIT) for c, _ in tagsystem.reqs(self.T, r['req'])):
+            return False
+        if dr & DIRECTIONS and not dr & stick:
+            return False
+        low = bt & ~(PRESS | ANY)
+        if bt & PRESS:
+            return bool(low) and not low & ~buttons
+        if bt & ANY:
+            return bool(low & buttons)
+        return not low & ~buttons
+
+    def next_move(self, i, stick, buttons, longest=MASH_FRAMES, first=1):
+        """(frame, next move, whether by its end, the frame the next move starts on) of move i, entered on its frame
+        `first`, with the input of `takes` on every frame: the first of its rows (groups in place, list order) that
+        takes it on the earliest frame of its window, at the row's start frame (or that frame, if later), the next move
+        going on from the frame after it when the row keeps the frame count (KEEP_FRAME), else from its frame 1; else
+        its end (move_end). None when neither comes within `longest` frames."""
+        rows = [r for r in self.list_rows(self.T, self.T['moves'][i]['cancel'])
+                if r['direction'] < LIST_END and self.takes(r, stick, buttons)]
+        end = self.move_end(i)
+        for f in range(first, min(max(end[0], first) if end else longest, longest) + 1):
+            for r in rows:
+                if r['win_start'] <= f <= r['win_end']:
+                    frame = max(f, r['start_frame'])
+                    return frame, self.slot_target(r['move_id']), False, frame + 1 if self.keeps_frame(r) else 1
+        return (max(end[0], first), end[1], True, 1) if end else None
+
+    def keeps_frame(self, r):
+        """Whether row r's next move goes on from its frame count (its extradata value has KEEP_FRAME)."""
+        extras = self.T.get('cancel_extras') or []
+        return r['extradata'] is not None and 0 <= r['extradata'] < len(extras) and \
+            bool(extras[r['extradata']]['value'] & KEEP_FRAME)
+
+    def mashed(self, stick, buttons, longest=MASH_FRAMES, once=False):
+        """His attacks that `buttons` pressed on every frame with `stick` held play from his stance, once they go
+        round: ([(frame of its first active frame, attack)] from the first attack played a second time on, the frame
+        the first of them comes again), or None (they do not go round within `longest` frames). A row's next move
+        starts the frame after the row's start frame (on its own frame next_move gives), an END's on the END's frame;
+        an attack left before its first active frame, or entered after it, is not listed. once: the buttons pressed
+        once a round, in his moves that are not attacks (the stance): an attack takes only its rows with no button."""
+        moves, t, i, first, seq, seen = self.T['moves'], 0, self.slot_target(STANDING), 1, [], {}
+        while t < longest:
+            attack = self.his_attack(i)
+            if attack and (i, first) in seen:
+                k, t0 = seen[i, first]
+                return seq[k:], (seq[k][0] if k < len(seq) else t0) + t - t0
+            if attack:
+                seen[i, first] = len(seq), t
+            step = self.next_move(i, stick, 0 if once and attack else buttons, longest, first)
+            if step is None:
+                return None
+            frame, nxt, by_end, after = step
+            fa = moves[i]['first_active']
+            if attack and first <= fa and frame >= fa + by_end:
+                seq.append((t + fa - first, i))
+            t += frame - first + 1 - by_end
+            i, first = nxt, after
+        return None
+
+    def wall_rows(self, i):
+        """Whether move i has rows (not its END) naming WALL: rows into TTT2's wall reactions."""
+        mv = self.T['moves'][i]
+        return any(r['direction'] != LIST_END and tagsystem.has(self.T, r['req'], WALL)
+                   for r in self.list_rows(self.T, mv['cancel']))
+
+    def air_move(self, i):
+        """The move his attack i's hit plays on an airborne opponent: its air entry's (AIR alone) row's front one,
+        else the move alias slot GENERIC_AIR names."""
+        for h in tagsystem.hits(self.T, self.T['moves'][i]['hit_condition'])[:-1]:
+            if [c for c, _ in tagsystem.reqs(self.T, h['req'])] == [tagsystem.AIR]:
+                return self.slot_target(self.T['reactions'][h['reactions']]['default'])
+        return self.slot_target(GENERIC_AIR)
+
+    def knock_down_air(self):
+        """The donor's reaction row that most of its attacks' air entries (air_entries) play and whose front move has
+        no wall rows (wall_rows), or None (none, or a tie)."""
+        votes = collections.Counter()
+        for c in self.air_entries(self.d).values():
+            votes.update({rr: n for rr, n in c.items() if rr is not None})
+        best = [(rr, n) for rr, n in votes.most_common()
+                if not self.wall_rows(self.slot_target(self.T['reactions'][rr]['default']))][:2]
+        if not best or len(best) > 1 and best[1][1] == best[0][1]:
+            return None
+        return best[0][0]
+
+    def pop_frames(self, i):
+        """The frames after his attack i's hit on an opponent slumped on a wall in which a next hit still finds him in
+        the air: the END of the move its unconditional entry's reaction row plays on him (wallslump), and the frame
+        after it. None when that move has no END."""
+        hs = tagsystem.hits(self.T, self.T['moves'][i]['hit_condition'])
+        pop = self.slot_target(self.T['reactions'][hs[-1]['reactions']]['wallslump'])
+        end = self.move_end(pop) if 0 <= pop < len(self.T['moves']) else None
+        return end[0] + 1 if end else None
+
+    def held_on_the_wall(self):
+        """His attacks that a single input pressed again and again (mashed: every stick, every set of buttons, on
+        every frame or once a round) plays in a round whose hits, highs (Tekken 3's hit type) left out, each come
+        fewer frames after the one before than the move alias slot GENERIC_AIR names lasts (its END), when that
+        move has wall rows, and never two in a row later than the hit before them pops a slumped opponent
+        (pop_frames): of those rounds' attacks (no highs), the ones whose air hit (air_move) has wall rows. Sorted."""
+        air = self.slot_target(GENERIC_AIR)
+        last = self.move_end(air) if 0 <= air < len(self.T['moves']) else None
+        if last is None or not self.wall_rows(air):
+            return []
+        refs = {n: r for r, n in self.newidx.items()}
+        out = set()
+        for stick, buttons, once in itertools.product(STICKS, range(1, 16), (False, True)):
+            got = self.mashed(stick, buttons, once=once)
+            if got is None:
+                continue
+            seq, again = got
+            hits = [(t, a) for t, a in seq if self.f.move(refs[a]).hit_type != moves3.HIGH]
+            if not hits:
+                continue
+            times = [t for t, _ in hits] + [hits[0][0] + again - seq[0][0]]
+            gaps = [b - a for a, b in zip(times, times[1:])]
+            late = [p is not None and g > p for g, p in zip(gaps, (self.pop_frames(a) for _, a in hits))]
+            if all(g < last[0] for g in gaps) and not any(x and y for x, y in zip(late, late[1:] + late[:1])):
+                out |= {a for _, a in hits if self.wall_rows(self.air_move(a))}
+        return sorted(out)
+
+    def floor_air_hits(self):
+        """His attacks that a mashed input repeats on a wall-splatted opponent (held_on_the_wall) get an air entry
+        (AIR alone, the move's damage) into the donor's knock-down air row (knock_down_air) in place of the one they
+        had, ahead of their unconditional entry; each list a copy. -> the attacks changed."""
+        held = self.held_on_the_wall()
+        if not held:
+            return []
+        knock = self.knock_down_air()
+        if knock is None:
+            self.dropped['attacks held on the wall left as they are: the donor has no knock-down air row'] += len(held)
+            return []
+        for a in held:
+            mv = self.T['moves'][a]
+            hs = tagsystem.hits(self.T, mv['hit_condition'])
+            keep = [dict(h) for h in hs[:-1] if [c for c, _ in tagsystem.reqs(self.T, h['req'])] != [tagsystem.AIR]]
+            mv['hit_condition'] = len(self.T['hit_conditions'])
+            self.T['hit_conditions'] += keep + [dict(req=self.requirements([(tagsystem.AIR, 0)]),
+                                                     damage=hs[-1]['damage'], reactions=knock), dict(hs[-1])]
+        return held
 
     def summon_rows(self, t7, move=None):
         return []
@@ -1796,9 +2217,11 @@ class Graft3(MS.Converter):
 
     def reaction(self, ref, hitlevel):
         """The donor reaction row an attack of his plays: of the donor's rows (_donor_reactions), the one whose moves
-        do what his record's victim moves do (row_cost: their ends and air frames, field by field), ties broken by
-        the learnt votes of his record (summed over the fields), then by the donor's use. Without a record: the
-        learnt votes of its class, else the donor's most used one of the hit level."""
+        do what his record's victim moves do (row_cost: their ends, air frames and stuns, field by field), ties
+        broken by the learnt votes of his record (summed over the fields), then by the donor's use. Without a
+        record: the learnt votes of its class, else the donor's most used one of the hit level. With a record, the
+        row the same choice makes without the stuns gives the attack's air entry (air_source): a row picked for its
+        stun alone keeps what the attack does to an airborne opponent."""
         x = self.f.move(ref)
         used = self._donor_reactions()
         record = self.f.reaction(ref) if x.reaction and x.reaction < 0x1000 else None
@@ -1813,16 +2236,15 @@ class Graft3(MS.Converter):
             return sum(votes[f].get(n, 0) for f, n in self._dr_names[rr].items() if f in votes)
         if record is not None:
             kinds = record_kinds(self.ref_victim, self.f, record)
-            cost = {rr: round(row_cost(kinds, self.d, self.d.tables['reactions'][rr]), 6) for rr in used}
-            best = min(sorted(used), key=lambda rr: (cost[rr], -vote(rr), -used[rr]))
-            other = self._pool_reaction(kinds, votes)
-            if other is not None and other[0] < cost[best] - POOL_MARGIN:
-                c, m, rr = other
-                new = self._borrow_reaction(m, rr)
+            c, m, best = self._pick(kinds, votes, used, vote)
+            plain = [(f2, w, k[:2] if k is not None else None) for f2, w, k in kinds]
+            self.air_source[ref] = self._pick(plain, votes, used, vote)[1:]
+            if m is not self.d:
+                new = self._borrow_reaction(m, best)
                 self.reaction_choice[ref] = (kinds, new, c)
                 self.stats['reactions by the victim moves\' kinds (record): another TTT2 fighter\'s row'] += 1
                 return new
-            self.reaction_choice[ref] = (kinds, best, cost[best])
+            self.reaction_choice[ref] = (kinds, best, c)
             self.stats['reactions by the victim moves\' kinds (record)'] += 1
             return best
         if votes is not None:
@@ -1832,6 +2254,16 @@ class Graft3(MS.Converter):
         level = self._dr_level.get(hitlevel & 0xFFFF) or used
         self.stats['reactions: the donor\'s most used of the level'] += 1
         return max(sorted(level), key=lambda v: level[v])
+
+    def _pick(self, kinds, votes, used, vote):
+        """(cost, moveset, row) of the reaction row that fits record_kinds' list best: the donor's (of `used`; ties by
+        vote, then by use), or the pool's when it fits POOL_MARGIN better (_pool_reaction)."""
+        cost = {rr: round(row_cost(kinds, self.d, self.d.tables['reactions'][rr]), 6) for rr in used}
+        best = min(sorted(used), key=lambda rr: (cost[rr], -vote(rr), -used[rr]))
+        other = self._pool_reaction(kinds, votes)
+        if other is not None and other[0] < cost[best] - POOL_MARGIN:
+            return other
+        return cost[best], self.d, best
 
     def _pool_reactions(self):
         """{kind signature: [(moveset, reaction row)]}: the rows of the pool's attacks (the unconditional hit of each;
@@ -1926,14 +2358,15 @@ class Graft3(MS.Converter):
             self._air[id(m)] = table
         return self._air[id(m)]
 
-    def air_reaction(self, rr):
+    def air_reaction(self, rr, source=None):
         """The reaction row his attack plays on an airborne opponent when its unconditional hit plays row rr (a row
         of the donor's, or one borrowed from the pool), or None (no air entry): what most of the TTT2 attacks of that
         row's moveset whose unconditional hit plays it carry (air_entries), when it has the most of them alone; a
         tie (two rows, or a row and none) is no majority: none, as before. Without it TTT2 plays its generic air hit,
         whose wall rows splat the opponent on the wall again: a hit on an opponent already on the wall put him back
-        on it where TTT2's own attacks of the same reaction knock him down."""
-        m, src = self.borrowed.get(rr, (self.d, rr))
+        on it where TTT2's own attacks of the same reaction knock him down. source: (moveset, row) counted in place of
+        rr's (reaction()'s air_source)."""
+        m, src = source if source is not None else self.borrowed.get(rr, (self.d, rr))
         votes = self.air_entries(m).get(src)
         if not votes:
             return None
@@ -2016,7 +2449,7 @@ class Graft3(MS.Converter):
             rr = self.reaction(ref, row['hitlevel'])
             react = self.pushed(ref, rr)
             self.reactions_used[react] += 1
-            air = self.air_reaction(rr)
+            air = self.air_reaction(rr, self.air_source.get(ref))
         else:
             return row['hit_condition']
         start = len(self.T['hit_conditions'])
@@ -2530,6 +2963,14 @@ class Graft3(MS.Converter):
         tagcombo.apply(self)
         self.stats['rows of TTT2 states into the donor\'s own moves by a Tekken 3 press, dropped (foreign_presses)'] \
             += self.foreign_presses(nd)
+        self.stats['strings of his that run back into themselves, every hit before the opponent can act: their closing '
+                   'row starts on its move\'s last frame (open_loops)'] += self.open_loops()
+        later = self.stance_restarts()
+        self.stats['attacks a mashed input repeats through the stance, every hit before the opponent can act: their '
+                   'END comes later (stance_restarts)'] += len(later)
+        self.stats['frames added to those ENDs (stance_restarts)'] += sum(later.values())
+        self.stats['attacks a mashed input repeats on a wall-splatted opponent before his air hit ends: their air hit '
+                   'knocks down (floor_air_hits)'] += len(self.floor_air_hits())
         self.ground_throw_twins()
         for n, row in enumerate(self.T['moves']):
             combined = (self.newid << 16) + n - (self.newid - 1)

@@ -16,10 +16,15 @@ CODE = 'gon'                  # his three-letter code in the pack (not a code TT
 SEX = 'male'
 REVISION = 1                  # his up and down taps his own sidestep, not TTT2's with the donor's moves (its 1+2 kept a
                               # wall-hit opponent on the wall), no other fighter's attacks from his inputs (a run attack
-                              # just after a tag-in his own); his attacks' air entries; ground throws connect, the
-                              # thrown opponent lying on as he lay and ending as the throw leaves him, none at a
-                              # standing one; follow-ups on block, on a whiff, with him in front and running over a
-                              # downed opponent; his other moves in the command list (1)
+                              # just after a tag-in his own); his attacks' air entries; his jab string lets the
+                              # opponent act once round (at a wall it held him for good); the attacks an input
+                              # pressed again and again repeats on a wall-splatted opponent knock him down when he is
+                              # in the air (his 4,4,4 kicks, d+1, ...: they put him back on the wall); his hits'
+                              # reactions are picked by how long they stun too; a repeat through his stance lets the
+                              # opponent act; ground throws connect, the thrown opponent lying on as he lay and ending
+                              # as the throw leaves him, none at a standing one; follow-ups on block, on a whiff, with
+                              # him in front and running over a downed opponent; his other moves in the command list
+                              # (1)
 
 # The donor: a TTT2 fighter whose records, item database, voice list layout, sound banks and costume slot he uses.
 # Alex, TTT2's own small dinosaur (a tail on the same bones, a man's moves under a costume): his skeleton is the one
