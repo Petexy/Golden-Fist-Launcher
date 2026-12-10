@@ -80,6 +80,7 @@ void GameController::load() {
     settings_ = loaded.settings;
     shown_.clear();
     language_ = std::string(cafe::host::game::kLanguages[0].code);
+    tag_transforms_ = false;
     error_.clear();
     note_.clear();
     language_note_.clear();
@@ -95,6 +96,7 @@ void GameController::load() {
     const cafe::host::game::Settings game = cafe::host::game::parse(loaded.text).settings;
     shown_ = game.player_name;
     language_ = std::string(cafe::host::game::language_of(game).code);
+    tag_transforms_ = game.tag_transforms;
     if (!settings_.player_name.empty() && shown_ != settings_.player_name)
         note_ = shown_.empty()
                     ? tr("settings.name_shows_own", "game.ini's player name “{name}” shows in the game as its own "
@@ -122,7 +124,7 @@ bool GameController::set_name(std::string_view name) {
     error_.clear();
     note_.clear(); // (the file is what is shown now)
     if (unreadable_) {
-        // (Written anew: its language is the game's own now.)
+        // (Written anew: its language is the game's own now, and it has no tag_transforms, as while unread.)
         unreadable_ = false;
         settings_.language.clear();
         language_ = std::string(cafe::host::game::kLanguages[0].code);
@@ -157,6 +159,26 @@ bool GameController::set_language(std::string_view code) {
     return true;
 }
 
+bool GameController::set_tag_transforms(bool on) {
+    std::string error;
+    if (!game_ini::save_tag_transforms(file_, on, &error)) {
+        // (What is shown is what the game reads.)
+        error_ = tr("settings.tag_transforms_not_saved", "This setting cannot be saved: {error}", {{"error", error}});
+        return false;
+    }
+    if (unreadable_) {
+        // (Written anew: no name and no language in it now, as while unread.)
+        unreadable_ = false;
+        note_.clear();
+        settings_.player_name.clear();
+        settings_.language.clear();
+    }
+    settings_.tag_transforms = on ? "yes" : "no";
+    tag_transforms_ = on;
+    error_.clear();
+    return true;
+}
+
 std::string game_summary(const game_ini::Settings& s) {
     return s.player_name.empty() ? std::string("game.ini: no player name")
                                  : "game.ini: player name " + s.player_name;
@@ -164,6 +186,11 @@ std::string game_summary(const game_ini::Settings& s) {
 
 std::string language_summary(const game_ini::Settings& s) {
     return s.language.empty() ? std::string("game.ini: no language") : "game.ini: language " + s.language;
+}
+
+std::string tag_transforms_summary(const game_ini::Settings& s) {
+    return s.tag_transforms.empty() ? std::string("game.ini: no tag_transforms")
+                                    : "game.ini: tag_transforms " + s.tag_transforms;
 }
 
 void NameEditor::begin(std::string_view name, double now) {
@@ -551,7 +578,7 @@ std::vector<std::vector<NameKey>> name_keys(bool shifted) {
 SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
     SettingsView v;
     const bool installed = facts.install.state == InstallState::kInstalled;
-    // Game: the player's name (game.ini) and the input delay (display.ini). As the display's, when the game is
+    // Game: the player's name, the language and the transformation (game.ini) and the input delay (display.ini). As the display's, when the game is
     // installed (Windows: also before).
     if (in.game && (installed || facts.caps.windows)) {
         const GameController& g = *in.game;
@@ -592,6 +619,13 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         language.control.chosen = chosen ? static_cast<int>(chosen - std::begin(cafe::host::game::kLanguages)) : 0;
         language.control.describe.state = language.control.choices[static_cast<size_t>(language.control.chosen)];
         v.game.push_back(language);
+        v.game.push_back(setting("tag-transforms", ActionKind::kSwitch,
+                                 tr("settings.tag_transforms", "Transform instead of tagging"),
+                                 tr("settings.tag_transforms_about",
+                                    "Jin, Devil Jin and Angel Jin are one man: with two of them in a team, Tag "
+                                    "transforms one into the other, as quickly as a tag and open to a hit for as long. "
+                                    "Off, they tag like every team, as on the Wii U."),
+                                 g.tag_transforms()));
         if (in.display) {
             const DisplayController& d = *in.display;
             // (display.ini's: what is said of it goes with its setting here too.)

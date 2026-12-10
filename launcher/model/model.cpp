@@ -1504,6 +1504,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
                         : id == "async-shaders" ? s.async_shaders
                                                 : s.precompile_shaders;
         if (!display_.set(id, !on)) said_ = display_.error();
+    } else if (id == "tag-transforms") {
+        if (!game_.set_tag_transforms(!game_.tag_transforms())) said_ = game_.error();
     } else if (id == "language") {
         const cafe::host::game::Language* now_shown = cafe::host::game::find_language(game_.language());
         const int at = now_shown ? static_cast<int>(now_shown - std::begin(cafe::host::game::kLanguages)) : 0;

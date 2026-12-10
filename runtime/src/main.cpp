@@ -18,6 +18,7 @@
 #include "title/presentation.h"
 #include "title/roster.h"
 #include "title/solo_ghost.h"
+#include "title/transformation.h"
 
 #include <atomic>
 #include <cstdio>
@@ -139,6 +140,7 @@ int main(int argc, char** argv) {
     title::prepare_subtitles();
     title::prepare_solo_ghost_battle();
     title::prepare_player_name(game_settings.settings.player_name);
+    title::transformation::prepare(game_settings.settings.tag_transforms);
     title::prepare_customize_select();
     std::fprintf(stderr, "ttt2: loaded image, entry 0x%08X, %zu/%zu guest entries compiled\n",
                  image.entry_point, cafe_program_info.compiled_entries,

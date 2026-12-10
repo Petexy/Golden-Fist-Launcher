@@ -722,6 +722,13 @@ void App::test_tick(double t) {
         const game_ini::Loaded back = game_ini::load(game_ini::beside(display_file_));
         if (!back.error.empty()) test_said(false, back.error);
         else test_said(language && back.settings.language == language->code, m::language_summary(back.settings));
+    } else if (n == "tag-transforms") {
+        if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
+        if (model_->game().tag_transforms() != (arg == "yes")) handle(model_->activate(n, t));
+        if (!model_->said().empty()) return test_said(false, model_->said());
+        const game_ini::Loaded back = game_ini::load(game_ini::beside(display_file_));
+        if (!back.error.empty()) test_said(false, back.error);
+        else test_said(model_->game().tag_transforms() == (arg == "yes"), m::tag_transforms_summary(back.settings));
     } else if (test_input(n, args, t)) {
     } else if (n == "tab") {
         // (As the shoulder buttons: Q / E.)

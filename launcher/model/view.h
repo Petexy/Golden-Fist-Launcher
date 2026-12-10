@@ -267,7 +267,7 @@ struct NameEditView {
 };
 
 struct SettingsView {
-    // Game (game.ini: the player's name, the language; Input delay: display.ini)
+    // Game (game.ini: the player's name, the language, the transformation; Input delay: display.ini)
     std::string game_title = tr("settings.game", "Game");
     std::string game_about = tr("settings.game_about",
                                 "Your name in the game, the language of its texts, and how it takes your presses. The "

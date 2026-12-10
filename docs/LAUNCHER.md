@@ -133,8 +133,8 @@ three screens: **Home** (Play, or UPDATE while the launcher, the game program or
 an added fighter can be updated), **Fighters** (the characters as the shared
 importer finds them: Tekken 7, Tekken 8 and Steam; Add, Update and Remove per
 fighter, Add All, the DLC with what Steam says you own) and **Settings**
-(the name the game shows for you, the language of its texts, fullscreen, resolution, 120 fps, input delay, shaders,
-and the keyboard's keys chosen by pressing them, as the Linux launcher writes keyboard.ini). A task shows
+(the name the game shows for you, the language of its texts, whether Jin, Devil Jin and Angel Jin transform instead of
+tagging, fullscreen, resolution, 120 fps, input delay, shaders, and the keyboard's keys chosen by pressing them, as the Linux launcher writes keyboard.ini). A task shows
 its progress and Cancel at the bottom of the window, an update on Home; one that failed has Details there, which
 opens its whole reason and its log on Home (Try Again starts the same task again, Close goes back).
 

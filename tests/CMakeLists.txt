@@ -293,6 +293,12 @@ target_compile_features(win_pose_test PRIVATE cxx_std_20)
 target_compile_options(win_pose_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME win_pose_test COMMAND win_pose_test)
 
+add_executable(transformation_test transformation_test.cpp)
+target_include_directories(transformation_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(transformation_test PRIVATE cxx_std_20)
+target_compile_options(transformation_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME transformation_test COMMAND transformation_test)
+
 add_executable(win_shot_test win_shot_test.cpp)
 target_include_directories(win_shot_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(win_shot_test PRIVATE cxx_std_20)

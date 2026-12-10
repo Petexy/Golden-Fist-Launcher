@@ -152,6 +152,24 @@ void test_parse() {
           "a cleaned name is told on its line");
 }
 
+void test_tag_transforms() {
+    check(!game::parse("").settings.tag_transforms, "tag_transforms: no without it");
+    for (const char* yes : {"yes", "YES", "on", "true", "1"})
+        check(game::parse(std::string("tag_transforms = ") + yes + " # mine\n").settings.tag_transforms,
+              std::string("tag_transforms = ") + yes);
+    for (const char* no : {"no", "No", "off", "false", "0"}) {
+        const game::Parsed parsed = game::parse(std::string("tag_transforms = ") + no + "\n");
+        check(!parsed.settings.tag_transforms && parsed.warnings.empty(), std::string("tag_transforms = ") + no);
+    }
+    for (const char* bad : {"maybe", "yess", "2", ""}) {
+        const game::Parsed parsed = game::parse(std::string("\ntag_transforms = ") + bad + "\n");
+        check(!parsed.settings.tag_transforms && has_warning(parsed, 2, "is not yes or no"),
+              std::string("tag_transforms = \"") + bad + "\": told, and no");
+    }
+    const game::Parsed twice = game::parse("tag_transforms = yes\ntag_transforms = no\n");
+    check(!twice.settings.tag_transforms && twice.warnings.size() == 1, "tag_transforms: the later line counts");
+}
+
 void test_language() {
     check(std::size(game::kLanguages) > 1 && game::kLanguages[0].code == "en" && game::kLanguages[0].wiiu == 1,
           "English first, the console's language 1");
@@ -231,20 +249,32 @@ void test_load(const fs::path& scratch) {
     check(loaded.settings.player_name == "Zorbax" && loaded.error.empty(),
           "file: \"" + loaded.settings.player_name + "\"");
     const std::vector<std::string> log{"game: " + name + ":3: unknown setting \"future_setting\", line ignored",
-                                       "game: player name \"Zorbax\", language English (from " + name + ")"};
+                                       "game: player name \"Zorbax\", language English, Tag transforms Jin's teams no (from " +
+                                           name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     write(file, "language = de\n");
     const game::Loaded german = game::load(file);
     check(german.settings.language == "de" &&
-              german.log == std::vector<std::string>{"game: player name the game's own, language German (from " +
+              german.log == std::vector<std::string>{"game: player name the game's own, language German, Tag "
+                                                     "transforms Jin's teams no (from " +
                                                      name + ")"},
           "a language: " + joined(german.log));
+
+    write(file, "tag_transforms = yes\n");
+    const game::Loaded transforms = game::load(file);
+    check(transforms.settings.tag_transforms &&
+              transforms.log == std::vector<std::string>{"game: player name the game's own, language English, Tag "
+                                                         "transforms Jin's teams yes (from " +
+                                                         name + ")"},
+          "tag_transforms: " + joined(transforms.log));
 
     write(file, "");
     const game::Loaded empty = game::load(file);
     check(empty.settings == game::Settings{} && empty.error.empty() &&
-              empty.log == std::vector<std::string>{"game: player name the game's own, language English (from " + name + ")"},
+              empty.log == std::vector<std::string>{"game: player name the game's own, language English, Tag "
+                                                     "transforms Jin's teams no (from " +
+                                                     name + ")"},
           "empty file: " + joined(empty.log));
 
     const auto refused = [](const game::Loaded& l, const std::string& why, const std::string& what) {
@@ -272,6 +302,7 @@ int main(int argc, char** argv) {
 
     test_clean_name();
     test_parse();
+    test_tag_transforms();
     test_language();
     test_path(scratch);
     test_load(scratch);

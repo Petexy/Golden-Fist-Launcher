@@ -15,6 +15,7 @@ Practice mode's additions have a page of their own: [Practice](PRACTICE.md).
   - [Icons and menus](#icons-and-menus)
 - [Local multiplayer](#local-multiplayer)
 - [Input delay](#input-delay)
+- [Jin, Devil Jin and Angel Jin](#jin-devil-jin-and-angel-jin)
 - [Solo Ghost Battle](#solo-ghost-battle)
 - [Settings](#settings)
   - [Display settings](#display-settings)
@@ -162,6 +163,20 @@ lag" graphic pack removes it too). The port leaves that wait out; the
 launcher's Settings can put it back. Practice's own Input Delay setting
 works either way.
 
+## Jin, Devil Jin and Angel Jin
+
+They are one man, so a team of two of them need not tag. With **Transform
+instead of tagging** (the launcher's Settings > Game, off by default), Tag
+transforms the one into the other, in the same frames as a tag: a hit in the
+first 10 stops it, the new form can be hit from frame 26, attacks from 31,
+guards and moves from 46. Up-back and Tag, which transforms Jin and
+Devil Jin in the Wii U game too (25 frames slower than a tag), becomes as
+quick. The lightning stays, but no shock wave holds the opponent any more: at
+this speed that would be a free combo after every transformation.
+
+Tags from the ground or out of a tech roll, tag throws
+and Tag Assaults stay what they are, as does every other team.
+
 ## Solo Ghost Battle
 
 A new Offline mode, below GHOST BATTLE: Ghost
@@ -206,12 +221,14 @@ variables](#environment-variables) win over it.
 ### Your name and the language
 
 The name the game shows for you, in place of its own (Player in English),
-and the language of the game's texts and menus are kept beside it in
+the language of the game's texts and menus, and whether
+[Jin's teams transform](#jin-devil-jin-and-angel-jin) are kept beside it in
 `game.ini`, which the launcher's **Settings** > **Game** write; by hand:
 
 ```ini
 player_name = Mira Q        # up to 16 characters; empty or missing: the game's own name
 language = fr               # en, fr, de, it, es, ru or pl (any case); empty, missing or another: English
+tag_transforms = yes        # Jin, Devil Jin and Angel Jin transform into each other instead of tagging; missing: no
 ```
 
 The game reads it when it starts too. A character it cannot show (anything

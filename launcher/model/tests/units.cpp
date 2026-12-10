@@ -834,6 +834,33 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
     CHECK(g.note().empty());
     CHECK_EQ(g.language(), std::string("ru"));
     CHECK(game_ini::load(file).settings.language == "ru");
+
+    current = "game.ini: the transformation";
+    std::ofstream(file) << "language = fr\n";
+    g.load();
+    CHECK(!g.tag_transforms());
+    CHECK_EQ(tag_transforms_summary(g.settings()), std::string("game.ini: no tag_transforms"));
+    CHECK(g.set_tag_transforms(true) && g.tag_transforms());
+    CHECK_EQ(read(file), std::string("language = fr\ntag_transforms = yes\n"));
+    CHECK_EQ(tag_transforms_summary(g.settings()), std::string("game.ini: tag_transforms yes"));
+    CHECK_EQ(g.language(), std::string("fr"));
+    g.load();
+    CHECK(g.tag_transforms());
+    CHECK(g.set_tag_transforms(false) && !g.tag_transforms());
+    CHECK_EQ(read(file), std::string("language = fr\ntag_transforms = no\n"));
+    // As the game reads it: another spelling, and what is neither.
+    std::ofstream(file) << "tag_transforms = ON\n";
+    g.load();
+    CHECK(g.tag_transforms());
+    std::ofstream(file) << "tag_transforms = maybe\n";
+    g.load();
+    CHECK(!g.tag_transforms());
+    // One that cannot be read (too large) is written anew with it.
+    std::ofstream(file) << std::string(70 * 1024, '#') << "\n";
+    g.load();
+    CHECK(!g.note().empty() && !g.tag_transforms());
+    CHECK(g.set_tag_transforms(true) && g.note().empty());
+    CHECK(game_ini::load(file).settings.tag_transforms == "yes");
     fs::remove(file, ec);
 
     current = "typing a name";
@@ -911,7 +938,7 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
         std::vector<std::string> game, display;
         for (const SettingRow& r : v.settings->game) game.push_back(r.control.id);
         for (const SettingRow& r : v.settings->display) display.push_back(r.control.id);
-        CHECK((game == std::vector<std::string>{"player-name", "language", "input-delay"}));
+        CHECK((game == std::vector<std::string>{"player-name", "language", "tag-transforms", "input-delay"}));
         CHECK(std::find(display.begin(), display.end(), "input-delay") == display.end());
         CHECK(std::find(display.begin(), display.end(), "fullscreen") != display.end());
         CHECK(v.settings->game[0].control.kind == ActionKind::kEntry);
@@ -971,6 +998,21 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
         h.model.activate("language", h.now);
         CHECK_EQ(read(game_ini), std::string("language = fr\n"));
         CHECK(h.model.view().settings->game_notes.empty());
+        std::ofstream(game_ini) << "";
+        h.model.activate("settings", h.now);
+        // The transformation: off at first, written as yes or no, the language kept; what the file has shown.
+        h.model.choose("language", 1, h.now);
+        CHECK(!h.model.view().settings->game[2].control.checked);
+        h.model.activate("tag-transforms", h.now);
+        CHECK(read(game_ini).ends_with("\nlanguage = fr\ntag_transforms = yes\n"));
+        v = h.model.view();
+        CHECK(v.settings->game[2].control.checked);
+        CHECK_EQ(v.settings->game[2].control.describe.state, std::string("On"));
+        h.model.activate("settings", h.now);
+        CHECK(h.model.view().settings->game[2].control.checked);
+        h.model.activate("tag-transforms", h.now);
+        CHECK(read(game_ini).ends_with("\nlanguage = fr\ntag_transforms = no\n"));
+        CHECK(!h.model.view().settings->game[2].control.checked);
         std::ofstream(game_ini) << "";
         h.model.activate("settings", h.now);
         // Input delay, now in Game: still display.ini's.
