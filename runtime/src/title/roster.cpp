@@ -5625,6 +5625,7 @@ PPC_FUNC(sub_03AE86A0_orig);
 PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     const uint32_t player = ctx.r[3], id = load(ctx.r[4]);
     if (id == win_pose::kHandoverProperty && held_handover(player, load(ctx.r[4] + 4))) return;
+    if (transformation::takes_call(player, id, load(ctx.r[4] + 4))) return;
     // (each property comes twice, pass 1 then 0: acted on once)
     if ((id == gauge::kAdd || id == gauge::kNoGain || id == gauge::kFlash || id == gauge::kMaxAdd ||
          id == gauge::kStop) &&
@@ -5633,9 +5634,11 @@ PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     if ((id == kArcProp || id == kArcBakedProp || id == kArcAirMoveProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         arc_property(player, id, load(ctx.r[4] + 4));
-    if (id == kContinueProp && ctx.r[5] == 0 &&
-        (slot_of_id(load(player + kPlayerSelectId)) >= 0 || transformation::quickened(player)))
-        continue_move(player, load(ctx.r[4] + 4));
+    if (id == kContinueProp && ctx.r[5] == 0) {
+        const uint32_t value = load(ctx.r[4] + 4);
+        if (transformation::quickened(player)) continue_move(player, transformation::continued(player, value));
+        else if (slot_of_id(load(player + kPlayerSelectId)) >= 0) continue_move(player, value);
+    }
     if ((id == kSummonProp || id == kDismissProp || id == kHoldProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         summon_property(player, id, load(ctx.r[4] + 4));

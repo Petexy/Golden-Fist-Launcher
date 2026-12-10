@@ -174,7 +174,14 @@ Devil Jin in the Wii U game too (25 frames slower than a tag), becomes as
 quick. The lightning stays, but no shock wave holds the opponent any more: at
 this speed that would be a free combo after every transformation.
 
-Tags from the ground or out of a tech roll, tag throws
+The attacks that let a team tag while they are still going on (Devil Jin's
+f, n, d, d/f+2, with Tag pressed right after it) transform just as early: the
+attack plays on as it always does, and the new form is free on the frame the
+partner would be, 25 after the hit for that one. It stands where the old form
+stood, while a partner runs in from behind. The throws that let a partner go
+on with the juggle do the same.
+
+Tags from the ground or out of a tech roll, throws the two do together
 and Tag Assaults stay what they are, as does every other team.
 
 ## Solo Ghost Battle

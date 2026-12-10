@@ -52,29 +52,64 @@ int main() {
 
     // The properties: played one after another as the title does, they show exactly those frames, open to hits for as
     // long as one who tags out. (A property of frame N counts from the next frame on.)
-    const t::OutProperties properties = t::out_properties();
+    const auto properties = t::out_properties();
     check(properties.count <= properties.list.size(), "room for them");
-    uint32_t frame = 1, state = t::kOpenState;
+    uint32_t state = t::kOpenState;
+    const auto plays = [&state](const auto& of, bool launcher, uint32_t frame, bool first) {
+        uint32_t next = frame;
+        for (uint32_t i = 0; i < of.count; ++i) {
+            const t::Property& p = of.list[i];
+            if (p.frame != frame && !(p.frame == t::kAtStart && first)) continue;
+            if (p.id == t::kContinueProp && t::goes_on(p.value, launcher)) next = t::goes_on(p.value, launcher);
+            if (p.id == t::kHitStateProp) state = p.value;
+        }
+        return next + 1;
+    };
+    uint32_t frame = 1;
     for (uint32_t time = 1; time <= out; ++time) {
         const std::string at = " (frame " + std::to_string(time) + ")";
         check(frame == t::out_frame(time), "shows frame " + std::to_string(t::out_frame(time)) + at);
         // Hit on this frame he reels from the next: the last such frame is the one before `punishable`.
         const bool open = time < t::kNormalTag.punishable;
         check(state == (open ? t::kOpenState : t::kSafeState), std::string(open ? "open" : "safe") + at);
-        uint32_t next = frame;
-        for (uint32_t i = 0; i < properties.count; ++i) {
-            const t::Property& p = properties.list[i];
-            if (p.frame != frame && !(p.frame == t::kAtStart && time == 1)) continue;
-            if (p.id == t::kContinueProp) next = p.value;
-            if (p.id == t::kHitStateProp) state = p.value;
-        }
-        frame = next + 1;
+        frame = plays(properties, false, frame, time == 1);
     }
 
-    // His other shape: attacks and the rest from the frames the tag's partner does.
-    check((t::kInAttacks.value >> 8) == 1 && (t::kInAttacks.value & 0xFF) + 1 == t::in_frame(t::kNormalTag.attacks),
+    // His other shape: attacks and the rest from the frames the tag's partner does, the clip as it is.
+    const auto in_properties = t::in_properties();
+    const t::Property attacks = in_properties.list[0];
+    check(attacks.id == t::kAttackProp && (attacks.value >> 8) == 1 &&
+              (attacks.value & 0xFF) + 1 == t::in_frame(t::kNormalTag.attacks),
           "attacks as the tag's partner");
     check(t::kInEnd + 1 == t::in_frame(t::kNormalTag.acts) && t::kInEnd < t::kInFrames, "acts as the tag's partner");
+    for (uint32_t f = 1; f <= t::kInFrames; ++f) check(plays(in_properties, false, f, f == 1) == f + 1, "all of kIn");
+
+    // After a launcher: the frames listed, and free on the one a launcher's partner is (he attacks and acts on the
+    // frame after the clip is there for it, as after a tag).
+    frame = 1;
+    for (size_t i = 0; i < t::kLauncherOutShown.size(); ++i) {
+        check(frame == t::kLauncherOutShown[i], "after a launcher: shows " + std::to_string(t::kLauncherOutShown[i]));
+        frame = plays(properties, true, frame, i == 0);
+    }
+    check(frame == t::kOutFrames + 1, "after a launcher: to the end");
+    uint32_t time = static_cast<uint32_t>(t::kLauncherOutShown.size()), free = 0, attack = 0;
+    frame = 1;
+    while (!free) {
+        const uint32_t next = plays(in_properties, true, frame, frame == 1);
+        ++time;
+        if (!attack && next - 1 >= (attacks.value & 0xFF)) attack = time + 1;
+        if (next - 1 >= t::kInEnd) free = time + 1;
+        frame = next;
+    }
+    check(attack == t::kLauncherFree && free == t::kLauncherFree, "after a launcher: free with the partner");
+
+    // Which calls for the partner are a launcher's.
+    check(t::calls_for_launcher(0x8246, 0xFFF44816) && t::calls_for_launcher(0x8248, 0x119416) &&
+              t::calls_for_launcher(0x8244, 0xFFF6A016),
+          "a launcher's calls");
+    check(!t::calls_for_launcher(0x8246, 0xFFF3800B) && !t::calls_for_launcher(0x8244, 0xFFF70401) &&
+              !t::calls_for_launcher(0x824D, 22) && !t::calls_for_launcher(481, 22),
+          "not a Tag Assault's, a tag's, or another action");
     std::printf("ok\n");
     return 0;
 }

@@ -1070,9 +1070,26 @@ give the quick transformation a free combo and keep the opponent from
 hitting the partner in the frames a tag leaves open. `Dj_ChgIn_trans`
 gets 0x8261 (attacks from) and an earlier end. The movesets are patched
 in memory when first needed (the title reads the file again for every
-match), so without the option nothing differs from the title's. Not
-replaced: tags from the ground, tech rolls, tag throws, Tag Assaults,
-launchers with Tag.
+match), so without the option nothing differs from the title's.
+
+A launcher with Tag takes another way out. X has an automatic row with
+the requirements 47 (it hit and Tag was pressed) and 481 (the partner can
+come in) into a move of its own, XChg (`Dj_shoryu_S`, the EWGF, into
+`Dj_shoryu_SChg`); a row of XChg at frame N holds the action 0x8246
+(0x8244 or 0x8248 in throws): place << 8 | 22, which calls the partner
+into `At_ChgInStdAuto`. He is there on N+1 and free on N+21, measured,
+whatever N is (5 for the EWGF, 1 to 112 for others). The port leaves X and
+XChg alone and takes over the call itself where the title runs it
+(`sub_03AE86A0`: the conditions of its row hold then, and it does not
+matter which frames the move shows, some skip a few); the next time the
+title asks for XChg's next move it gets the row to `Dj_jzTransf`, which so
+starts on N+1. 14 frames of it and 6 of `Dj_ChgIn_trans` follow, all of
+those with effects among them, and the other form is free on N+21 too.
+Both timings are in one property list: the value
+of 0x822A has the frame to go on from after a tag in its low half and the
+one after a launcher in its high half. Tag Assaults call with kind 11 and
+are not replaced, nor are tags from the ground, tech rolls and the throws
+the two do together.
 
 ## Player name
 

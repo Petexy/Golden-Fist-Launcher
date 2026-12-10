@@ -115,9 +115,10 @@ bool quick(uint32_t moveset, Pair& pair) {
     // No attack any more: his shock wave hits nobody (transformation.h).
     for (const uint32_t field : {kMoveHitLevel, kMoveFirstActive, kMoveLastActive}) store(out + field, 0);
     store(out + kMoveHitState, kOpenState);
-    static constexpr OutProperties kProperties = out_properties();
-    add_properties(out, kProperties.list.data(), kProperties.count);
-    add_properties(in, &kInAttacks, 1);
+    static constexpr auto kOutProperties = out_properties();
+    static constexpr auto kInProperties = in_properties();
+    add_properties(out, kOutProperties.list.data(), kOutProperties.count);
+    add_properties(in, kInProperties.list.data(), kInProperties.count);
     uint32_t row = load(in + kMoveCancels);
     for (uint32_t n = 0; row && load(row) != kListEnd && n < kMaxRows; ++n) row += kRowSize;
     if (!row || load(row) != kListEnd) return false;
@@ -147,6 +148,15 @@ uint32_t make_row(uint32_t direction, uint32_t first, uint32_t move) {
     return row;
 }
 
+// Who transforms, or comes in, after a launcher (else: as a tag).
+std::map<uint32_t, bool> g_launcher;
+
+// The calls for the partner taken over (takes_call): who, from which move and on which frame.
+struct Call {
+    uint32_t move = 0, frame = 0;
+};
+std::map<uint32_t, Call> g_calls;
+
 Form form_of(uint32_t player) {
     return player ? form(load(player + kPlayerSelectId), added_code(player)) : Form::kNone;
 }
@@ -159,7 +169,31 @@ void prepare(bool on) {
 }
 
 bool quickened(uint32_t player) {
-    return g_on && player && name_of(load(player + kPlayerMove)) == kOut && form_of(player) != Form::kNone;
+    if (!g_on || !player) return false;
+    const std::string_view name = name_of(load(player + kPlayerMove));
+    return (name == kOut || name == kIn) && form_of(player) != Form::kNone;
+}
+
+uint32_t continued(uint32_t player, uint32_t value) {
+    const auto found = g_launcher.find(player);
+    return goes_on(value, found != g_launcher.end() && found->second);
+}
+
+bool takes_call(uint32_t player, uint32_t id, uint32_t value) {
+    const bool call = calls_for_launcher(id, value);
+    if (!g_on || !player || (!call && id != kSwap)) return false;
+    const uint32_t move = load(player + kPlayerMove), frame = load(player + kPlayerFrame);
+    if (!call) {
+        const auto found = g_calls.find(player);
+        return found != g_calls.end() && found->second.move == move && found->second.frame == frame;
+    }
+    const uint32_t partner = load(player + kPlayerPartner);
+    Pair mine, his;
+    if (!partner || !transforms(form_of(player), form_of(partner)) || !quick(load(partner + kPlayerMoveset), his) ||
+        !quick(load(player + kPlayerMoveset), mine))
+        return false;
+    g_calls[player] = {move, frame};
+    return true;
 }
 
 uint32_t choose(uint32_t player, uint32_t row) {
@@ -178,15 +212,21 @@ uint32_t choose(uint32_t player, uint32_t row) {
     const bool home = homeward == player && homeward_from == move && rows_moveset == moveset;
     if (homeward == player) homeward = 0;
     const bool end = load(row) == kListEnd;
-    if (end && !home) return row;
+    const bool team = g_on && transforms(own, form_of(partner));
+    // A launcher's own move for the tag, which would have called the partner by now.
+    const auto call = g_calls.find(player);
+    if (call != g_calls.end() && call->second.move != move) g_calls.erase(player);
+    const bool launcher = team && g_calls.contains(player) && rows_moveset == moveset;
+    if (end && !home && !launcher) return row;
     const uint32_t target = load16(row + kRowMove);
     const std::string_view from = name_of(move), to = name_of(moves_of(rows_moveset)[target]);
     uint32_t chosen = row;
-    if (g_on && (home || tags_out(from, to, load(row + kRowButtons))) && transforms(own, form_of(partner))) {
+    if (team && (home || launcher || tags_out(from, to, load(row + kRowButtons)))) {
         Pair mine, his;
         if (quick(load(partner + kPlayerMoveset), his) && quick(moveset, mine)) {
             if (rows_moveset == moveset) {
                 chosen = make_row(0, 1, mine.out);
+                g_launcher[player] = g_launcher[partner] = launcher;
             } else {
                 // The attacker's moveset may not have the transformation: his own stance first, whose rows the title
                 // looks at next, in this frame.
