@@ -26,7 +26,7 @@ sys.path.insert(0, HERE)
 import launcher                                       # noqa: E402
 from test_tekken8_autodump import JIN, KAZUYA, REINA, FakeHelper, FakeSession, game_files, write   # noqa: E402
 from ttt2char import importer, pack, source           # noqa: E402
-from ttt2char.characters import CHARACTERS, definition, game_of   # noqa: E402
+from ttt2char.characters import CHARACTERS, definition, game_of, tekken8_parts   # noqa: E402
 from ttt2char.tekken7 import autodump as dump7        # noqa: E402
 from ttt2char.tekken8 import autodump as dump8        # noqa: E402
 
@@ -432,8 +432,8 @@ class LauncherStatus(unittest.TestCase):
             pack.write(packs, importer.with_stand_in(r) if stand_in else r, {'.nud': b'nud'}, 0,
                        subtitle_languages=source.SUBTITLE_LANGUAGES)
             if saved is not None:                  # (every Tekken 8 fighter's alike: one unsaved asks for the build)
-                write_saved(movesets8, {definition(f).TEKKEN8_CODE: saved for f in CHARACTERS
-                                        if game_of(definition(f)) == 'tekken8'}, {'build': 'old'})
+                write_saved(movesets8, {code: saved for f in CHARACTERS if game_of(definition(f)) == 'tekken8'
+                                        for _, code in tekken8_parts(definition(f))}, {'build': 'old'})
             os.makedirs(os.path.join(game, 'Polaris', 'Content', 'Paks'))
             shared_made(packs)                          # (an add's end: shared/ made for her pack as it is)
             with mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=packs), \

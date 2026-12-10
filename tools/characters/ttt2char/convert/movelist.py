@@ -30,6 +30,7 @@ import struct
 
 T7_COMMAND_FOR_TTT2 = [4, 5, 8, 9, 10, 7, 12, 15, 14]   # TTT2's jp en fr it de es ru ko zh <- Tekken 7's index
 KIND_MOVE, KIND_TITLE, KIND_KEY_MOVE, KIND_DRILL = 0, 8, 14, 15
+NO_DEMO = 0xFFFF                    # an entry without a demo (its demo field)
 ARROW = ''                                         # the arrow between the parts of a combo
 OPPONENT_ACTION = {9: 10}                                # Tekken 7's "opponent attacks" (parries) -> TTT2's
 # a demo input's stick (0x10 u, 0x20 f, 0x40 d, 0x80 b) and buttons as a cancel row's direction and press bits (the
@@ -160,6 +161,22 @@ def summary(entries, demos, dropped):
     """The log line of a converted command list; dropped: {reason: entries left out}."""
     return 'command list: %d entries, %d demos (left out: %s)' % (
         len(entries), len(demos), ', '.join('%d %s' % (n, k) for k, n in dropped.items() if n) or 'none')
+
+
+def joined(lists):
+    """One TTT2 command list (MVLT bytes) of several lists' parts ((entries, demos, inputs) as the converters return
+    them with parts=True: a merged fighter's base list, then his own entries), in that order; None when none has a
+    move entry."""
+    entries, demos, inputs = [], [], []
+    for es, ds, ins in (x for x in lists if x):
+        first_demo, first_input = len(demos), len(inputs)
+        entries += [dict(x, demo=x['demo'] + first_demo if x['demo'] != NO_DEMO else NO_DEMO) for x in es]
+        demos += [(setup, n, first + first_input) for setup, n, first in ds]
+        inputs += list(ins)
+    entries, _ = drop_empty_titles(entries)
+    if not any(x['kind'] != KIND_TITLE for x in entries):
+        return None
+    return write(entries, demos, inputs)
 
 
 def write(entries, demos, inputs):

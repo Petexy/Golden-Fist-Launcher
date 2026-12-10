@@ -130,6 +130,66 @@ def section_uvs(materials, m, geo):
     return uv
 
 
+_rests = {}
+MIRROR_Q, MIRROR_T = np.array([-1.0, 1.0, -1.0, 1.0]), np.array([1.0, -1.0, 1.0])     # (a rotation, a place: Y mirrored)
+
+
+def use_rest(store, rest):
+    """Joints of the fighter's (rest_pose's answer) whose bind is a clip's pose, for load_model on that store."""
+    _rests[id(store)] = rest
+
+
+def rest_pose(bank_path, category, index, frame=0):
+    """{Tekken 8 joint name: (rotation x y z w or None, translation (cm) or None)} of a clip of the fighter's own
+    animation bank (key list `category`, its `index`-th key) at `frame`: the joints it moves, as their bind (a
+    definition's TEKKEN8['rest_clip']: Angel Jin's wings, bound spread 3 m high, rest folded down his back as list-3
+    clip 0 has them; the body's clips never move them). A clip's joints are the mesh's mirrored in Y (snakes8.D: the
+    wing roots' place, (19.8, 19, 6) cm in the mesh, is (19.8, -19, 6) in the clip): taken back, so the folded wings
+    hang behind him (61 to 13 cm back, 34 to 187 cm up), not in front."""
+    from . import anmbin, panm
+    bank = anmbin.Bank(bank_path)
+    try:
+        keys = bank.key_lists[category]
+        blob = bank.blob(category, keys[index]) if index < len(keys) else None
+        if blob is None:
+            raise InputError('the animation bank %s has no clip %d in its list %d: dump the fighter again'
+                             % (bank_path, index, category))
+        a = panm.Animation(blob)
+        f = min(frame, a.frames - 1)
+        return {n: (np.asarray(j.rotation[f], np.float64) * MIRROR_Q if j.stored_rotation else None,
+                    np.asarray(j.translation[f], np.float64) * MIRROR_T if j.stored_translation else None)
+                for n, j in a.joints().items()}
+    finally:
+        bank.close()
+
+
+def rested(store, m, geo, source, log=print):
+    """Part m (geometry geo, Tekken 8 joint names `source`) re-bound in the rest pose use_rest gave the store, if any
+    (a body-rig summon's mesh too: convert/prefabs8.py BodyRig)."""
+    rest = _rests.get(id(store))
+    return _rested(m, geo, source, rest, log) if rest else geo
+
+
+def _rested(m, geo, source, rest, log):
+    """Part m (geometry geo, Tekken 8 joint names `source`) re-bound with rest's joints in their rest pose."""
+    pose = np.array(m.skeleton['pose'], np.float64)
+    moved = [i for i, n in enumerate(source) if n in rest]
+    if not moved:
+        return geo
+    for i in moved:
+        q, t = rest[source[i]]
+        if q is not None:
+            pose[i, 0:4] = q / max(np.linalg.norm(q), 1e-12)
+        if t is not None:
+            pose[i, 4:7] = t
+    skel, out = rebind(m.skeleton, geo, dict(m.skeleton, pose=pose))
+    if out is not geo:
+        log('  %s: %d joints bound in their rest pose (vertices moved %.1f cm at most)' % (
+            m.name, len(moved), float(np.abs(out['positions'] - geo['positions']).max())))
+        m.skeleton = dict(skel, names=m.skeleton['names'])
+    return out
+
+
 def load_model(store, parts, merge_order, log=print, worn=None):
     """The costume's meshes as one skinned mesh in TTT2 space (model.load_tekken7_model's dict).
     store: tekken8.store.Store; parts: [(tag, skeletal mesh path)] in mesh order; merge_order: the tags in
@@ -152,6 +212,7 @@ def load_model(store, parts, merge_order, log=print, worn=None):
         source = list(m.skeleton['names'])
         m.skeleton['names'] = [names.canonical(n) for n in source]
         geo = m.geometry(0)
+        geo = rested(store, m, geo, source, log)    # (joints bound in a clip's pose: rest_pose)
         if geo['weights'].shape[1] > 8:
             raise ValueError('%s: %d skin influences (8 at most)' % (m.name, geo['weights'].shape[1]))
         loaded.append((tag, m, geo, source))

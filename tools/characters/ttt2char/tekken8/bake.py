@@ -304,6 +304,32 @@ def bake_skin(eff, textures, grey=False):
     return np.clip(rgb, 0, 1).astype(np.float32), None
 
 
+def skin_parts(eff, textures, shape, spec):
+    """A skin material's texels that are no skin and its decal, for skin.masked, at `shape`: spec = {'mask': (texture
+    parameter, channel): 1 where no skin (Angel Jin's face: tx03_MTM R, 0 on the skin, 1 on the scales and metal round
+    it), 'decal': its decal's colour as baked (linear), None for the material's own (DecalColor x its intensity in
+    Tekken 8's tone curve: glow_encode) or False for none, 'decal_blend': a share of DecalBlend} -> (other (H, W), decal ((H, W, 3),
+    (H, W)) or None). The decal (tx13_Decal R: the lines on his temples and chin) is painted where it covers."""
+    t, v, s = eff['textures'], eff['vectors'], eff['scalars']
+    other = np.zeros(shape, np.float32)
+    path, channel = spec.get('mask', (None, 0))
+    if path and textures.exists(t.get(path)):
+        other = _resize(textures.image(t[path], max(shape))[0][..., channel].astype(np.float32) / 255.0, shape)
+    decal = None
+    if spec.get('decal', True) is not False and textures.exists(t.get('tx13_Decal')) and 'DecalColor' in v:
+        cover = _resize(textures.image(t['tx13_Decal'], max(shape))[0][..., 0].astype(np.float32) / 255.0, shape)
+        cover = np.clip(cover * float(s.get('DecalBlend', 0.0)) * float(spec.get('decal_blend', 1.0)), 0, 1)
+        if spec.get('decal') is not None:
+            colour = np.asarray(spec['decal'], np.float32)
+        else:
+            c = v['DecalColor']
+            colour = srgb_to_linear(glow_encode(np.clip(np.array([c['r'], c['g'], c['b']], np.float32), 0, None)
+                                                * float(c.get('a', 1.0))))
+        if cover.any():
+            decal = (np.broadcast_to(colour, shape + (3,)).astype(np.float32), cover)
+    return other, decal
+
+
 def hue_turn(rgb, angle):
     """Colours (..., 3) turned by `angle` (radians, (...)) about the grey axis (the hair shader's hue variation)."""
     grey = rgb.mean(-1, keepdims=True)
@@ -503,15 +529,20 @@ def dark_metal(rgb, eff, textures, look):
     return rgb * (factor + (1.0 - factor) * coloured)
 
 
-def specular(eff, textures, size=SPECULAR_SIZE, dark=None):
+def specular(eff, textures, size=SPECULAR_SIZE, dark=None, least_metal=None):
     """A costume material's shine as TTT2's cloth materials take it (their third texture; the module notes): (H, W, 4)
     uint8 RGBA, or None without an RMA map. dark: dark_metal's look, (metal's colour, strength, reflection, others'
-    colour): its metal's strength (R) and reflection (G) x these."""
+    colour): its metal's strength (R) and reflection (G) x these; least_metal: an id4 look's (bake_id4)."""
     t = eff['textures']
     if not textures.exists(t.get('RMA_A')):
         return None
     rma = textures.image(t['RMA_A'], size)[0][..., :3].astype(np.float32) / 255.0
     rough, metal, ao = rma[..., 0], rma[..., 1], rma[..., 2]
+    if is_id4(eff):                              # (by area: the id4 notes)
+        k = id4_terms(eff, textures, rma.shape[:2])
+        rough, metal = k['rough'][..., 0], k['metal'][..., 0]
+        if least_metal is not None:
+            metal = np.maximum(metal, float(least_metal))
     satin = id_values(eff, textures, 'AnisoPower', rough.shape)
     satin = np.zeros_like(rough) if satin is None else np.clip(satin, 0, 1)
     out = np.zeros(rma.shape[:2] + (4,), np.float32)
@@ -562,6 +593,8 @@ def bake_albedo(eff, textures, grey=False):
     (material.Materials.effective; textures: material.Textures), or (None, None) when it has no colour to bake.
     grey: a colour texture taken by its brightness alone (costume colours give the hue anyway)."""
     base, t = eff['base'] or '', eff['textures']
+    if base in ID4_BASES and textures.exists(t.get('BaseColor_A')):
+        return bake_id4(eff, textures)
     if base.startswith(COSTUME_BASES) and textures.exists(t.get('BaseColor_A')):
         return bake_costume(eff, textures)
     if base.startswith(HAIR_BASES):
@@ -710,3 +743,205 @@ def bake_emissive(eff, textures):
     if lit is None:
         return None, None
     return srgb_to_linear(glow_encode(lit + E)).astype(np.float32), None
+
+
+# ------------------------------------------------------------------------------------------------ id4 costumes
+# The id4 costume shader (M_CH_ITM_id4_UNI: Angel Jin's body and head; Azazel's M_CH_ITM_id4_got is another one, left
+# to the plain colour texture), from its compiled base-pass pixel shader (the body's own shader map, its parameter
+# table): four IDs over a colour texture, ID02 everywhere and ID01 / ID03 / ID04 over it by the R / G / B of CM_Map (a
+# mask each, not id_RGBA's levels). An ID's colour is no tint here but three adjustments of BaseColor_A (C):
+#     adjust(C, IDnn_Color) = C turned about the grey axis by r turns, lerped to its luma by -g, to white (b > 0) or
+#     black by |b| (the id_RGBA pattern layer's hue / saturation / brightness), so (0, 0, 0) leaves C as it is
+#     X = lerp(lerp(lerp(adjust(C, ID02), adjust(C, ID01), CM.R), adjust(C, ID03), CM.G), adjust(C, ID04), CM.B)
+#     X = lerp(X, luma(X), OBD.G Saturation)
+# 'Use Crystal': lerp(X, crystal, TSE.R), the crystal a reflection of its cube map plus
+#     lerp(C Outside Color, Inside Color InsideMap, facing), facing = min(f, 1) saturate(10 (1 - f)), f = N.V ** Fresnel
+#     Contrast (a band where the crystal turns to the camera), InsideMap sampled InsideMapTile times with a parallax
+# Emission ('Use Emissive Animation'): X layered IDnn_EmissiveIntensity (by the same masks) TSE.B wave blink, wave =
+#     lerp(Wave Min, Max, a cosine along v), blink = lerp(Blink Min, Max, a pulse); plus the crystal's InsideMap Inside
+#     Color facing TSE.R Emissive Inside Intensity crystal wave crystal blink (their own Min / Max)
+# Metal and roughness: layered lerp(IDnn_Metalness_Min, Max, RMA.G) (Roughness: RMA.R), then lerp to the crystal's
+#     lerp(Crystal_Metalness_Min, Max, RMA.G) by TSE.R (dirt and the rage Fresnel are 0 in default costumes)
+# Tekken 8 shows such a metal by what it reflects (a dark room but for its highlights); TTT2 lights its colour as a
+# cloth's (dark_metal), so bake_id4 bakes TTT2's look: X with its metal's colour at ID4_METAL (the crystal's base at
+# its mean facing, the cube map left to the shine), plus the emission at its means (wave and blink at the middle of
+# their ranges, facing over a cylinder seen side-on: facing_mean) in Tekken 8's tone curve (glow_encode). Angel Jin:
+# ID colours all (0, 0, 0), so X = his pale texture (sRGB ~165, metal 0.84 on average); gold veins where the crystals'
+# InsideMap glows (TSE.R: his shoulders, chest, shins; his horns and crest) and his chest emblem (ID03, x5).
+ID4_BASES = ('M_CH_ITM_id4_UNI',)                # matched whole (other id4 shaders differ)
+ID4_IDS = ((0, 1), (1, 3), (2, 4))               # CM_Map's R, G, B -> the ID they lay over ID02
+ID4_BASE_ID = 2
+ID4_METAL = 0.2                                  # a metal's colour in TTT2's look (dark_metal's metal colour of Victor
+                                                 # Chevalier and Clive Rosfield: 0.08; at 0.12 his legs were sRGB ~40 in
+                                                 # game where Tekken 8's pictures show ~66)
+ID4_NONE = {'r': 0.0, 'g': 0.0, 'b': 0.0}
+
+
+def is_id4(eff):
+    return (eff.get('base') or '') in ID4_BASES
+
+
+def id4_adjust(c, colour):
+    """Colours (..., 3) adjusted by an id4 ID colour {r, g, b} (the notes above)."""
+    r, g, b = float(colour.get('r', 0.0)), float(colour.get('g', 0.0)), float(colour.get('b', 0.0))
+    if r:
+        c = hue_turn(c, np.full(c.shape[:-1], 2 * np.pi * r, np.float32))
+    c = c - g * (_luma(c) - c)
+    return c + abs(b) * (float(b > 0) - c)
+
+
+def facing_mean(contrast, samples=4096):
+    """The screen mean of the id4 crystal's facing term min(f, 1) saturate(10 (1 - f)), f = (N.V) ** contrast, over a
+    cylinder seen side-on (as fresnel_mean)."""
+    x = (np.arange(samples) + 0.5) / samples
+    f = np.sqrt(1.0 - x * x) ** contrast
+    return float((np.minimum(f, 1.0) * np.clip(10.0 * (1.0 - f), 0.0, 1.0)).mean())
+
+
+def _range_mean(s, low, high, default=(1.0, 1.0)):
+    """The middle of a wave's or blink's range (its mean over time)."""
+    return 0.5 * (float(s.get(low, default[0])) + float(s.get(high, default[1])))
+
+
+def _channels(textures, path, shape):
+    """A data texture's RGB (0..1, no sRGB decoding) at `shape`."""
+    img = textures.image(path, max(shape))[0][..., :3].astype(np.float32) / 255.0
+    return _resize(img, shape)
+
+
+def _id4_layered(masks, value):
+    """value(ID) (a scalar or an array) layered as the id4 shader layers its IDs: ID02, then each mask's ID over it."""
+    out = value(ID4_BASE_ID)
+    for m, i in masks:
+        out = out + m * (value(i) - out)
+    return out
+
+
+def id4_terms(eff, textures, shape=None):
+    """An id4 costume material's terms (linear, at its BaseColor_A's size or `shape`): {'colour' X with the crystal's
+    base mixed in, 'emission' E (HDR), 'metal', 'rough' (H, W, 1)} (the notes above)."""
+    t, v, s, sw = eff['textures'], eff['vectors'], eff['scalars'], eff.get('switches') or {}
+    C, _ = textures.linear(t['BaseColor_A'])
+    shape = C.shape[:2] if shape is None else tuple(shape)
+    C = _resize(C, shape)
+    zero = np.zeros(shape + (1,), np.float32)
+    cm = _channels(textures, t['CM_Map'], shape) if textures.exists(t.get('CM_Map')) else np.zeros(shape + (3,))
+    masks = [(cm[..., ch:ch + 1], i) for ch, i in ID4_IDS]
+    X = _id4_layered(masks, lambda i: id4_adjust(C, v.get('ID%02d_Color' % i, ID4_NONE)))
+    obd = _channels(textures, t['OBD'], shape) if textures.exists(t.get('OBD')) else np.zeros(shape + (3,))
+    X = X + obd[..., 1:2] * float(s.get('Saturation', 0.0)) * (_luma(X) - X)
+    X = np.clip(X, 0, None)
+    tse = _channels(textures, t['TSE'], shape) if textures.exists(t.get('TSE')) else np.zeros(shape + (3,))
+    rma = _channels(textures, t['RMA_A'], shape) if textures.exists(t.get('RMA_A')) else np.zeros(shape + (3,))
+
+    def by_area(name, channel):
+        return _id4_layered(masks, lambda i: float(s.get('ID%02d_%s_Min' % (i, name), 0.0)) + channel * (
+            float(s.get('ID%02d_%s_Max' % (i, name), 1.0)) - float(s.get('ID%02d_%s_Min' % (i, name), 0.0))))
+    metal = np.clip(by_area('Metalness', rma[..., 1:2]), 0, 1)
+    rough = np.clip(by_area('Roughness', rma[..., 0:1]), 0, 1)
+    E = X * _id4_layered(masks, lambda i: float(s.get('ID%02d_EmissiveIntensity' % i, 0.0))) * tse[..., 2:3]
+    if sw.get('Use Emissive Animation'):
+        E = E * _range_mean(s, 'Wave Min Intensity', 'Wave Max Intensity') * _range_mean(
+            s, 'Blink Min Brightness', 'Blink Max Brightness')
+    if sw.get('Use Crystal'):
+        crystal = tse[..., 0:1]
+        facing = facing_mean(float(s.get('Fresnel Contrast', 1.0)))
+        inside = np.zeros(shape + (3,), np.float32)
+        if textures.exists(t.get('InsideMap')):          # (tiled as the shader samples it; the parallax left out)
+            im, _ = textures.linear(t['InsideMap'])
+            tiles = (max(1, int(round(float(s.get('InsideMapTile_V', 1.0))))),
+                     max(1, int(round(float(s.get('InsideMapTile_U', 1.0))))))
+            inside = _resize(np.tile(im, tiles + (1,)), shape)
+        inside = inside * _col(v.get('Inside Color', ID4_NONE))
+        base = C * _col(v.get('Outside Color', ID4_NONE))
+        X = X + crystal * (base + facing * (inside - base) - X)
+        metal = metal + crystal * (float(s.get('Crystal_Metalness_Min', 0.0)) + rma[..., 1:2] * (
+            float(s.get('Crystal_Metalness_Max', 1.0)) - float(s.get('Crystal_Metalness_Min', 0.0))) - metal)
+        rough = rough + crystal * (float(s.get('Crystal_Roughness_Min', 0.0)) + rma[..., 0:1] * (
+            float(s.get('Crystal_Roughness_Max', 1.0)) - float(s.get('Crystal_Roughness_Min', 0.0))) - rough)
+        glow = facing * crystal * float(s.get('Emissive Inside Intensity', 0.0))
+        if sw.get('Use Emissive Animation for Crystal'):
+            glow = glow * _range_mean(s, 'Crystal Wave Min Intensity', 'Crystal Wave Max Intensity') * _range_mean(
+                s, 'Crystal Blink Min Brightness', 'Crystal Blink Max Brightness')
+        E = E + glow * inside
+        crystal_glow = glow * inside
+    else:
+        crystal, crystal_glow = zero, zero
+    return {'colour': X.astype(np.float32), 'emission': (E + zero).astype(np.float32),
+            'crystal': (crystal_glow + zero).astype(np.float32), 'crystal_mask': (crystal + zero).astype(np.float32),
+            'metal': metal.astype(np.float32), 'rough': rough.astype(np.float32)}
+
+
+def bake_id4(eff, textures, look=None):
+    """An id4 costume material (M_CH_ITM_id4_UNI) -> (linear rgb, None): TTT2's look of it (the notes above).
+    look: a definition's own (TEKKEN8['id4_look']: id4_glow_hue): {'metal': its metal's colour (ID4_METAL),
+    'tint': a linear gain on its metal's colour (by how metal), 'glow': a gain on the emission, 'hue': how much of the
+    glow keeps its own hue (0: glow_encode's, towards white; 1: its colour at that brightness), 'over': the glow laid
+    over the colour under it by its brightness (x this share) where it is added to it otherwise (a bright crystal's
+    colour and its glow added came out a pale cream), 'fill': a gain on the IDs' own glow (the crystal's kept),
+    'lines': the crystal's glow by its mask (TSE.R) to this power, not 1 (Tekken 8's crystal glows at grazing angles:
+    min(f, 1) saturate(10 (1 - f)), f = (N.V) ** contrast, nothing where it faces the camera; at its mean over a
+    cylinder any faint crystal glowed full gold), 'least_metal': the least metal its look takes (its metal's colour and
+    tint)}."""
+    look = look or {}
+    k = id4_terms(eff, textures)
+    metal = k['metal']
+    if look.get('least_metal') is not None:      # (his pale non-metal patches drawn as his metal: TTT2 lit them as skin)
+        metal = np.maximum(metal, float(look['least_metal']))
+    rgb = k['colour'] * (1.0 - metal * (1.0 - float(look.get('metal', ID4_METAL))))
+    if look.get('tint') is not None:
+        rgb = rgb * (1.0 + metal * (np.asarray(look['tint'], np.float32) - 1.0))
+    E, crystal = k['emission'], k['crystal']
+    if look.get('lines') is not None:            # (the crystal's glow by its mask to this power: its lines alone)
+        crystal = crystal * np.power(np.clip(k['crystal_mask'], 0, 1), float(look['lines']) - 1.0)
+    if look.get('fill') is not None or look.get('lines') is not None:
+        E = crystal + float(look.get('fill', 1.0)) * (E - k['crystal'])
+    E = E * float(look.get('glow', 1.0))
+    glow = srgb_to_linear(id4_glow_hue(E, float(look.get('hue', 0.0))))
+    if look.get('over'):                         # (the glow over its colour by its brightness: gold stays gold)
+        a = np.clip(np.max(glow, axis=-1, keepdims=True), 0, 1) * float(look['over'])
+        rgb = rgb + a * (glow - rgb) + (1.0 - a) * glow
+    else:
+        rgb = rgb + glow
+    return np.clip(rgb, 0, 1).astype(np.float32), None
+
+
+def id4_glow_hue(E, hue):
+    """An id4 glow (linear HDR) -> its display value (glow_encode's), with `hue` of it (0..1) kept at the glow's own
+    colour: Tekken 8's tone curve takes a bright crystal glow (his chest, horns and crest: Inside Color's gold x ~50)
+    to white, and TTT2 lights the baked colour as a cloth's: a pale gold read cream and khaki on his chest in game.
+    That colour = the glow's chromaticity (its largest channel 1) at the display value's largest channel."""
+    shown = glow_encode(E)
+    if hue <= 0:
+        return shown
+    top = np.max(E, axis=-1, keepdims=True)
+    own = linear_to_srgb(np.clip(E / np.maximum(top, 1e-6), 0, 1)) * np.max(shown, axis=-1, keepdims=True)
+    return shown + hue * (own - shown)
+
+
+# ------------------------------------------------------------------------------------------------ glowing cloth
+# A costume material (M_CH_ITM_id_RGBA) of the 'Use Emissive Animation' permutation (Angel Jin's wings and neck
+# feathers: their parent's compiled base-pass pixel shader) glows as
+#     X EmissiveIntensity TSE.B wave blink            (X the coloured base, before the Fresnel; wave and blink as id4's)
+# and its 'Use Fresnel' lerps its base colour to Fresnel Color by OBD.G min((1 - N.V) ** Fresnel Exp, 1) (gold at the
+# wings' edges). Other fighters' costume materials name emissive intensities their shaders' permutations do not use
+# (Victor Chevalier's holsters, Clive Rosfield's cuffs), so only the materials a definition's TEKKEN8['emission'] names
+# have it baked into their colour (glowing_cloth), at the means: X lerped to the Fresnel colour by OBD.G times its mean
+# over a cylinder, plus the emission in Tekken 8's tone curve, x the definition's gain.
+
+
+def glowing_cloth(rgb, eff, textures, gain=1.0):
+    """A costume material's colour (linear, bake_costume's) with its Fresnel colour and emission baked in (the notes
+    above) -> linear rgb."""
+    t, v, s, sw = eff['textures'], eff['vectors'], eff['scalars'], eff.get('switches') or {}
+    shape = rgb.shape[:2]
+    E = np.zeros(shape + (3,), np.float32)
+    if sw.get('Use Emissive Animation') and textures.exists(t.get('TSE')):
+        E = rgb * float(s.get('EmissiveIntensity', 0.0)) * _channels(textures, t['TSE'], shape)[..., 2:3] * \
+            _range_mean(s, 'Wave Min Intensity', 'Wave Max Intensity') * _range_mean(
+                s, 'Blink Min Brightness', 'Blink Max Brightness')
+    base = rgb
+    if sw.get('Use Fresnel') and textures.exists(t.get('OBD')):
+        f = _channels(textures, t['OBD'], shape)[..., 1:2] * fresnel_mean(float(s.get('Fresnel Exp', 1.0)))
+        base = base + f * (_col(v.get('Fresnel Color', ID4_NONE)) - base)
+    return np.clip(base + srgb_to_linear(glow_encode(gain * E)), 0, 1).astype(np.float32)

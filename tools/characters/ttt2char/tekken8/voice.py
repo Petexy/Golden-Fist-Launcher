@@ -86,23 +86,34 @@ class Clips:
     # keeps a bank within (the title's sound memory is sized for its own banks); stored once, 48 kHz fits
     STORED_ONCE = True
 
-    def __init__(self, store, code, name_line=None):
+    def __init__(self, store, code, name_line=None, poses_from=None, voices_from=()):
         self.events = wwise.Events(store)
         self.kinds = {}
         self.skipped = []                  # (event name, why) of events found whose audio could not be read
-        rules = [(re.compile(r'^%s$' % (pattern % {'code': re.escape(code)}), re.I), kind) for pattern, kind in KINDS]
         found = {}
-        for path in store.find(EVENTS % code):
-            name = path.rsplit('/', 1)[-1]
-            if not name.lower().endswith('.bnk'):
-                continue
-            name = name[:-4]
-            for rx, kind in rules:
-                m = rx.match(name)
-                if m:
-                    size = m.group(1).lower() if kind in ('atk', 'dmg') else None
-                    found.setdefault((kind, size), []).append((int(m.groups()[-1]), name))
-                    break
+
+        def scan(of, kinds):
+            rules = [(re.compile(r'^%s$' % (pattern % {'code': re.escape(of)}), re.I), kind)
+                     for pattern, kind in KINDS if kind in kinds]
+            got = {}
+            for path in store.find(EVENTS % of):
+                name = path.rsplit('/', 1)[-1]
+                if not name.lower().endswith('.bnk'):
+                    continue
+                name = name[:-4]
+                for rx, kind in rules:
+                    m = rx.match(name)
+                    if m:
+                        size = m.group(1).lower() if kind in ('atk', 'dmg') else None
+                        got.setdefault((kind, size), []).append((int(m.groups()[-1]), name))
+                        break
+            return got
+        found.update(scan(code, {kind for _, kind in KINDS}))
+        # a fighter with no intro or win lines of his own says another's (the definition's VOICE_POSES: Angel Jin
+        # plays Devil Jin's intros and win poses, swl_s00 .., and says their lines, Play_swl_sta_00 ..)
+        if poses_from:
+            for kind, names in scan(poses_from, TRIMMED).items():
+                found.setdefault(kind, names)
         for kind, names in sorted(found.items(), key=lambda kv: (kv[0][0], kv[0][1] or '')):
             clips = [c for c in (self.clip(n, kind[0]) for _, n in sorted(names)) if c is not None]
             if clips:
@@ -118,6 +129,13 @@ class Clips:
                              'integrity of Tekken 8\'s files in Steam' % (code, EVENTS % code))
         self.code = code
         self.sound_ids = sound_data(store, code, self.skipped)     # SoundID -> event name: the moves' voices
+        # the sound ids his moves play from other fighters' sound data (the definition's VOICE_FROM: a merged
+        # moveset's base fighter's moves, tekken8/merge.py; Angel Jin's Devil Jin moves play Devil Jin's and story
+        # Devil Jin's): each his own event of that name where he has one (Play_SWL_Attack_M_002 -> Play_XXA_Attack_M_002:
+        # his own voice, his banks' clips), else the other's event (a line of its own: add_lines)
+        self.sound_ids = borrowed_ids(code, self.sound_ids,
+                                      [(other, sound_data(store, other, self.skipped)) for other in voices_from],
+                                      self.events.name)
 
     def clip(self, name, kind=None):
         """Event `name`'s clip (name, rate, int16 [channels, samples]): its mono medium (a voice line played with
@@ -234,6 +252,19 @@ def trim(audio, rate, margins=LINE_MARGINS):
     start = max(0, loud[0] - int(round(margins[0] * rate)))
     end = min(audio.shape[1], loud[-1] + 1 + int(round(margins[1] * rate)))
     return audio[:, start:end]
+
+
+def borrowed_ids(code, ids, others, has_event):
+    """The fighter's {SoundID: event} with other fighters' sound data (others: [(their code, their {SoundID: event})])
+    after his own: each of theirs his own event of the same name where he has one (has_event(name): the game has
+    it), else theirs; his own ids stay his."""
+    out = dict(ids)
+    for other, theirs in others:
+        mine = re.compile(r'^Play_%s_' % re.escape(other), re.I)
+        for sid, event in theirs.items():
+            own = mine.sub('Play_%s_' % code.upper(), event)
+            out.setdefault(sid, own if own != event and has_event(own) else event)
+    return out
 
 
 def sound_data(store, code, skipped=None):

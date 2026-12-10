@@ -246,7 +246,8 @@ class Tekken8Source:
 
     def clips(self, d):
         from .tekken8 import voice
-        return voice.Clips(self.store, getattr(d, 'VOICE', d.TEKKEN8_CODE), getattr(d, 'NAME_CALL_LINE', None))
+        return voice.Clips(self.store, getattr(d, 'VOICE', d.TEKKEN8_CODE), getattr(d, 'NAME_CALL_LINE', None),
+                           poses_from=getattr(d, 'VOICE_POSES', None), voices_from=getattr(d, 'VOICE_FROM', ()))
 
     def subtitles(self, d, names, log=None):
         """Its intro and win lines' subtitles from Tekken 8's text banks (tekken8/text.py)."""

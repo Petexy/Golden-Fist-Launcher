@@ -27,7 +27,20 @@ asks for it; a fighter without one is not touched.
   the move's body clip and played in step with it (shown from the frame the clip stops scaling them from 0). BodyRig:
   its bones hang under a still weapon under MUNE2_jnt, in the joints' frames as weapons are: a root's local is O^T M (O the
   calibration offset, M the bone in Spine2's frame), and they take the same part-3 animations. A stance's loops have
-  no row but go on showing the mesh: the definition's 'body_clip_moves' names their clip.
+  no row but go on showing the mesh: the definition's 'body_clip_moves' names their clip. A mesh bound in another pose
+  than it rests in (Angel Jin's wings: bound spread 3 m wide, folded down his back when no clip plays) is bound in the
+  definition's TEKKEN8 'rest_clip' (tekken8/model.py rest_pose): the part-3 animator's rest is the bind.
+  A move with several BODY_CLIP_PROP rows plays short clips one after another, each from its own row's frame (Angel Jin's
+  Wing Burst: spread at 6, held at 18, folded at 34); read as one long clip each, the last of them covered the others
+  and the wings sprang open in one frame and shut in one.
+* WINGS IN THE AIR. TTT2's program (sub_05BDC714) opens Devil Jin's wings in every move that has him airborne (its
+  airborne_start .. airborne_end, his hips 500 mm up at least), flaps them in a loop and folds them as he lands, each a
+  short shared clip; no property of the move says so. Tekken 8 keeps the same three clips at the head of his list 3 and
+  starts them from no move. The definition's PREFABS 'airborne_clips' {'open', 'loop', 'close': clip, 'height': mm} gives
+  every airborne move of the finished moveset such a timeline (airborne_clips(); TTT2's own jumps too), unless it has a clip
+  of its own: an air move entered from another flaps on from where that one was (3+4 > 2), a landing in mid-opening folds
+  from there. Never a move the opponent plays (played_by: a hit's reactions come from the attacker's moveset, and the
+  row would start an animation of the victim's own pack), so a launched fighter's own wings stay folded.
 * HIT POINTS. HOLD_CLIP_PROP names a clip of the same list with only the holding joints (R_Have, L_Have), which there
   move in the scene's space beside the prefab (the dog's lunge: 8 m along with its head): boxes on those joints hit from
   that path while the move plays (scene_spots: spots convert/summons8.py hands to tekken8/anim.py pair_values). TTT2's
@@ -81,7 +94,7 @@ import numpy as np
 
 from ..tekken7 import mesh as t7mesh
 from ..ttt2 import bone
-from . import snakes8, tiger
+from . import snakes8, tagsystem, tiger
 
 START_PROP, STOP_PROP = 0x83aa, 0x83ab
 SHOW_ROW, HIDE_ROW = 0x83ef, 0x83f0
@@ -89,6 +102,9 @@ BODY_CLIP_PROP, HOLD_CLIP_PROP = 0x8683, 0x8685     # value: index in the bank's
 MISSILE_CLIP_PROP = 0x8684                          # (the same: a missile's path, HIT POINTS)
 BODY_CLIP = '*body'                         # the kind of a model moved by BODY_CLIP_PROP
 LIST3 = 3
+PLAY_PROP, OPPONENT_PLAYS = 0x82de, 0x8128    # TTT2: start a part-3 animation; the opponent goes into that move
+OPENING, FLAP = 12, 24                      # frames of the wings' opening (and folding) clip, of their flap's loop
+CLIP_BLEND = 4                              # frames a clip is led into from the one before it (CHAINS, _chain)
 THICK = 100                                 # mm: a box's radius from here on is a line across (HIT POINTS)
 SUMMON, DISMISS = 0x8317, 0x8318            # (summons8's)
 REST = snakes8.REST
@@ -356,6 +372,8 @@ class BodyRig:
         self.names = list(self.mesh.skeleton['names'])
         self.parents = list(self.mesh.skeleton['parents'])
         self.geo = _geometry(self.mesh, spec_, log)
+        from ..tekken8 import model as model8
+        self.geo = model8.rested(store, self.mesh, self.geo, self.names, log)     # (a rest pose: A WING)
         U = t7mesh.global_matrices(np.asarray(self.mesh.skeleton['pose'], np.float64), self.parents)
         top = self.names.index(spec_['top'])
         self.S_top, self.P_top = P @ U[top, :3, :3] @ snakes8.D, P @ U[top, :3, 3]
@@ -454,7 +472,7 @@ class BodyRig:
         for k, b in enumerate(self.kept):
             stop = self.kept[self.up[k]] if self.up[k] >= 0 else self.top
             M = L[..., b, :, :]
-            q = self.parents[b]
+            q = self.parents[b] if b != self.top else stop  # (the top kept, its own skin weights: at the still weapon)
             while q != stop:
                 M = L[..., q, :, :] @ M
                 q = self.parents[q]
@@ -474,7 +492,9 @@ class BodyRig:
 
     def locals_of(self, kind, clip, place):
         if clip not in self._clips:
-            self._clips[clip] = self._ttt2(self._local(clip))
+            self._clips[clip] = chained([(at, self.locals_of(kind, n, place), start, loop)
+                                         for at, n, start, loop in clip]) if isinstance(clip, tuple) \
+                else self._ttt2(self._local(clip))
         return self._clips[clip]
 
     def streams(self, W, skel):
@@ -485,6 +505,25 @@ class BodyRig:
         place[:3, 3] = W[:3, 3] - W[:3, :3] @ (self.O.T @ self.S_top.T @ self.P_top) * snakes8.CM
         A_ = snakes8.D @ turn.T
         return snakes8.mesh_streams(self.geo, self.kept, self.table, place, A_)
+
+
+def chained(parts, blend=CLIP_BLEND):
+    """Locals (frames, bones, 4, 4) of clips played one after another: parts [(the frame it starts at, its locals, the
+    frame of its own it starts with, whether it loops)], the first at 0, the last to its end; each but the first is led
+    into over `blend` frames from the one before, which plays on under it (a clip over: its last frame)."""
+    def at(L, start, loop, x):
+        x = start + np.asarray(x)
+        return L[x % len(L) if loop else np.minimum(x, len(L) - 1)]
+    first, L, start, _ = parts[-1]
+    out = np.zeros((first + max(len(L) - start, 1),) + L.shape[1:])
+    for n, (first, L, start, loop) in enumerate(parts):
+        out[first:] = at(L, start, loop, np.arange(len(out) - first))
+        if n:
+            f0, L0, start0, loop0 = parts[n - 1]
+            x = np.arange(min(blend, len(out) - first))
+            w = (x + 1.0) / (blend + 1.0)
+            out[first + x] = _mix(at(L0, start0, loop0, first - f0 + x), out[first + x], w[:, None])
+    return out
 
 
 _rigs = {}
@@ -952,6 +991,25 @@ def model(source, d, skel, log=print):
 
 
 # ------------------------------------------------------------------------------------------------ moves
+def rest_locals(skel, first, rs, d):
+    """(bones, 4, 4) REST's locals of the prefabs' bones (from skel's `first`, rigs rs in order): their binds, each
+    root folded away (scale 0) but a summon's that is out when no move says otherwise (the definition's REST_SUMMONS:
+    Angel Jin's wings, at their bind folded down his back)."""
+    out_always = set(getattr(d, 'REST_SUMMONS', ()) or ())
+    total = sum(len(r.kept) for r in rs)
+    shown, s0 = set(), 0
+    for r in rs:
+        if r.spec.get('summon') in out_always:
+            shown.update(range(s0, s0 + len(r.kept)))
+        s0 += len(r.kept)
+    rest = np.repeat(np.eye(4)[None], total, 0)
+    for b in range(total):
+        rest[b] = bone.local_matrix(skel, first + b)
+        if skel['parent'][first + b] < first and b not in shown:
+            rest[b, :3, :3] = 0.0
+    return rest
+
+
 class Plan:
     """prepare()'s result: keys, the body animation keys whose clips carry the ground pair; held, those of them whose
     scene stays where the move began (HELD SCENES); clips [(members)] by START value (a member (model places, kind,
@@ -971,33 +1029,27 @@ class Plan:
 
     def part3(self, store, d, skel, log=print):
         """(part-3 animations [bytes], {START value: index}) of the plan's animations and REST (skel: the fighter's
-        skeleton, bone.read())."""
+        skeleton, bone.read()). REST and every animation's last frame fold each prefab away, but for one whose summon
+        is out when no move says otherwise (REST_SUMMONS): it rests in its bind."""
         rs = rigs(store, d, log)
         first = next(i for i, n in enumerate(skel['names']) if n.startswith('cha:OPT%d_' % OPT_FIRST))
         counts = [len(r.kept) for r in rs]
         starts = np.cumsum([0] + counts)
-        total = int(starts[-1])
-        rest = np.repeat(np.eye(4)[None], total, 0)
-        for b in range(total):
-            rest[b] = bone.local_matrix(skel, first + b)
-            if skel['parent'][first + b] < first:            # a root: folded away
-                rest[b, :3, :3] = 0.0
+        rest = rest_locals(skel, first, rs, d)
         places = {}
         for r in rs:
             up = skel['parent'][first + int(starts[rs.index(r)])]
             places[r.name] = bone.world_matrices(skel)[up][:3, 3].copy()
             if hasattr(r, 'offset'):
                 r.offset(skel)
-        anims, index = [], {}
-
-        def add(value, L):                                   # (led by frame 0 again, ended by REST's pose)
+        def raw(L):                                          # (led by frame 0 again, ended by REST's pose)
             t, a, s = snakes8.decompose(np.concatenate([L[:1]] * LEAD + [L, rest[None][:, :L.shape[1]]], 0))
             chans = []
             for b in range(L.shape[1]):
                 chans += [(11, t[:, b]), (7, a[:, b]), (3, s[:, b])]
-            index[value] = len(anims)
-            anims.append(tiger.raw_animation(chans))
-        for value, members in enumerate(self.clips):
+            return tiger.raw_animation(chans)
+
+        def animation(members):
             frames, last = 0, 0
             parts = []
             for places_, kind, clip, offset in members:
@@ -1012,11 +1064,42 @@ class Plan:
                 late = max(-offset, 0)                       # (it starts this many frames into the animation)
                 L = L[max(offset, 0):]
                 out[late:late + len(L), starts[p]:starts[p] + L.shape[1]] = L
-            add(value, out)
-        add(REST, rest[None])
+            return raw(out)
+        self.animation = animation
+        self.body_rigs = tuple(p for p, r in enumerate(rs) if isinstance(r, BodyRig))
+        anims = [animation(members) for members in self.clips] + [raw(rest[None])]
+        index = {**{value: value for value in range(len(self.clips))}, REST: len(self.clips)}
         log('  prefabs: %d part-3 animations, %d frames, %d bones, %d bytes' % (
-            len(anims), sum(int.from_bytes(a[4:8], 'big') for a in anims), total, sum(len(a) for a in anims)))
+            len(anims), sum(int.from_bytes(a[4:8], 'big') for a in anims), len(rest), sum(len(a) for a in anims)))
         return anims, index
+
+    def airborne(self, c, log=print):
+        """The converted moveset c's airborne moves with the wings' timelines (airborne_clips), their animations added to
+        its part 3; nothing without the definition's PREFABS['airborne_clips']."""
+        air = c.defn.PREFABS.get('airborne_clips')
+        if not air:
+            return
+        from ..ttt2 import animation
+        from .moveset import OPT_ANIM_BASE, REACTION_MOVE_FIELDS
+        values, stats, seen = {}, collections.Counter(), {}
+
+        def start(segments):
+            if segments not in values:
+                c.part3.append(self.animation([(self.body_rigs, BODY_CLIP, segments, 0)]))
+                values[segments] = OPT_ANIM_BASE + len(c.part3) - 1
+            return values[segments]
+
+        def heights(i):                                      # (the ground's channel and the hips')
+            aid = c.T['moves'][i]['anim']
+            if aid not in seen:
+                buffer, endian, at = c.animation_bytes(aid)
+                seen[aid] = [float(v[0][1] + v[1][1]) for v in animation.decode(buffer, endian, at)['values']]
+            return seen[aid]
+        before = len(c.part3)
+        airborne_clips(c.T, air, c.aliases, REACTION_MOVE_FIELDS, heights, start, stats)
+        c.stats.update(stats)
+        log('  wings in the air: %d moves, %d part-3 animations, %d bytes' % (
+            sum(stats.values()), len(c.part3) - before, sum(len(a) for a in c.part3[before:])))
 
 
 def _table(k, name):
@@ -1098,6 +1181,108 @@ def _named_body_clips(k, sp, stats):
         raise ValueError('body_clip_moves of moves not found: %s' % sorted(named))
 
 
+def played_by(T, aliases, reaction_fields):
+    """(own, theirs): the moves of a finished moveset (tables T) the fighter plays from its stances on ({move: how many
+    moves after the stance at the least}), and those the OPPONENT plays with the fighter's moveset: every reaction, a move OPPONENT_PLAYS puts him in, and what those go on
+    to by themselves (an alias is a move of his own moveset again)."""
+    moves = T['moves']
+
+    def targets(i, aliased):
+        mv = moves[i]
+        rows = tagsystem.cancels(T, mv['cancel']) if mv['cancel'] is not None else []
+        for c in rows:
+            if c['direction'] == tagsystem.M.GROUP:
+                rows_ = tagsystem.chain(T['group_cancels'], c['move_id'],
+                                        lambda g: g['direction'] == tagsystem.M.GROUP_END)
+                yield from (g['move_id'] for g in rows_ if aliased and g['direction'] != tagsystem.M.GROUP_END)
+            elif c['direction'] != tagsystem.M.LIST_END:
+                yield c['move_id']
+        if aliased and mv.get('transition') is not None:
+            yield mv['transition']
+
+    def closure(found, aliased):
+        out, todo = {}, collections.deque((i, 0) for i in found)
+        while todo:
+            i, n = todo.popleft()
+            i = tagsystem.resolve(aliases, i) if aliased else i
+            if i not in out and 0 <= i < len(moves):
+                out[i] = n
+                todo.extend((j, n + 1) for j in targets(i, aliased))
+        return out
+    hit = {r[f] for r in T['reactions'] for f in reaction_fields if r.get(f)}
+    hit |= {r['value'] for r in T['extra_move_properties'] if r['id'] == OPPONENT_PLAYS}
+    return closure(tagsystem.STANCES, True), closure(hit, False)
+
+
+def airborne_clips(T, air, aliases, reaction_fields, heights, start, stats):
+    """The definition's PREFABS['airborne_clips'] on a finished moveset (tables T): a timeline of the wings (WINGS IN THE
+    AIR) for every airborne move the fighter plays himself (played_by: a row in a move the opponent plays would start
+    the animation of that number of HIS motion pack) without a part-3 animation of its own. heights: move -> his hips'
+    height over its frames (mm); start: a timeline -> its START row's value."""
+    moves = T['moves']
+    own, theirs = played_by(T, aliases, reaction_fields)
+    extras = T['cancel_extras']
+    entries, came = collections.defaultdict(list), collections.defaultdict(list)
+    for i in sorted(own):                               # (came: the moves leading into each, at which of their frames)
+        if moves[i]['cancel'] is None:
+            continue
+        for c in tagsystem.cancels(T, moves[i]['cancel']):
+            if c['direction'] in (tagsystem.M.LIST_END, tagsystem.M.GROUP):
+                continue
+            j, keeps = tagsystem.resolve(aliases, c['move_id']), c.get('extradata') is not None and \
+                extras[c['extradata']]['value'] & tagsystem.KEEP_FRAMES
+            entries[j].append((c['start_frame'] or 1) if keeps else 1)
+            came[j].append((i, max(c['start_frame'] or 1, c['win_start'] or 1)))
+    windows = {}                                        # move -> (entry, first, last frame in the air)
+    for i in sorted(set(own) - set(theirs)):
+        mv = moves[i]
+        if not mv['airborne_end'] or any(r['id'] == PLAY_PROP for r in tagsystem.props(T, mv['extraprops'])):
+            continue
+        h = heights(i)
+        entry = _entry_of(entries.get(i))
+        up = range(max(mv['airborne_start'], entry, 1), min(mv['airborne_end'], len(h)) + 1)
+        if max(h, default=0) > air['height']:           # (else a clip of changes to the jump's, an air attack's)
+            up = [f for f in up if h[f - 1] > air['height']]
+        if up:
+            windows[i] = entry, up[0], up[-1]
+    since = {}                                          # move -> how long the wings have been opening as its window starts
+
+    def opened(i):
+        if i not in since:
+            since[i] = 0                                # (a loop of air moves: from its first)
+            entry, first, _ = windows[i]
+            if first == entry:
+                found = collections.defaultdict(collections.Counter)    # (by how near the stance the move before is:
+                for j, f in came.get(i, ()):                            # his fireball's air throw is 3+4 > 2 first)
+                    if j in windows and windows[j][1] < f <= windows[j][2] + 1:
+                        found[own[j]][_flapping(opened(j) + f - windows[j][1])] += 1
+                if found:
+                    nearest = found[min(found)]
+                    since[i] = min(nearest, key=lambda t: (-nearest[t], t))
+        return since[i]
+    made = {}
+    for i, (entry, first, last) in sorted(windows.items()):
+        t, n = opened(i), last - first + 1
+        segments = []
+        if t < OPENING:
+            segments.append((0, air['open'], t, False))
+        if t + n > OPENING:
+            segments.append((max(OPENING - t, 0), air['loop'], max(t - OPENING, 0), True))
+        segments.append((n, air['close'], max(OPENING - t - n, 0), False))
+        key = moves[i]['extraprops'], first if first > entry else AT_START, tuple(segments)
+        if key not in made:
+            rows = [dict(r) for r in tagsystem.props(T, moves[i]['extraprops'])]
+            made[key] = tagsystem.write(T, 'extra_move_properties', rows + [
+                dict(frame=key[1], id=PLAY_PROP, value=start(key[2])), dict(frame=0, id=0, value=0)])
+        moves[i]['extraprops'] = made[key]
+        stats['airborne moves with their wings open'] += 1
+
+
+def _flapping(t):
+    """Frames since the wings began to open, the loop's whole turns left out."""
+    return t if t < OPENING else OPENING + (t - OPENING) % FLAP
+
+
 def _entry_of(entries):
     """The frame a move is entered at, by its cancels (the most common; none: 1)."""
     if not entries:
@@ -1175,7 +1360,13 @@ def prepare(k, d, log=print):
             at = [_fired(_plain(r['frame'], entry), entry) for _, _, r in own]
             first_at = min(at)
             members = []
+            chain = sorted((t - first_at, clip, 0, False) for (kind, clip, _), t in zip(own, at) if kind == BODY_CLIP)
+            if len(chain) > 1:                  # (short clips one after another, each from its row: A WING)
+                members.append((tuple(by_kind[BODY_CLIP]), BODY_CLIP, tuple(chain), 0))
+                stats['moves playing several body rig clips'] += 1
             for (kind, clip, _), t in zip(own, at):
+                if kind == BODY_CLIP and len(chain) > 1:
+                    continue
                 # (a kind of no model of the definition's: not drawn)
                 if kind == BODY_CLIP:           # (in step with the body: frame x of the clip on its frame x)
                     members.append((tuple(by_kind[kind]), kind, clip, first_at - 1))
@@ -1563,7 +1754,7 @@ def thick_roots(k, stats):
     from . import summons8
     ROOT = summons8.ROOT_CODE
     for mv in _table(k, 'moves'):
-        if len(mv.get('hitboxes') or ()) < 2:
+        if len(mv.get('hitboxes') or ()) < 2 or mv.get('far'):      # (far: summons8.far_boxes gave it its lines)
             continue
         boxes = summons8._boxes(mv)
         thick = [n for n, h in enumerate(boxes) if h.loc == ROOT and h.loc2 in (ROOT, 0) and float(h.radius) >= THICK]
@@ -1593,20 +1784,75 @@ def thick_roots(k, stats):
         stats['moves hitting across a thick box at the ground origin'] += 1
 
 
-def root_windows(k, found, stats):
+def _within(start, stop, spot):
+    """The rows of root_windows' points for clip frames start .. stop - 1: a point of its own windows (summons8's far
+    boxes) in those frames, else the one point throughout."""
+    if spot[0] != 'windows':
+        return [(start, stop, spot)]
+    return [(max(a, start), min(b, stop), s) for a, b, s in spot[1] if max(a, start) < min(b, stop)]
+
+
+def _spot_at(spot, frame):
+    """A root point at clip frame `frame`: its windows' there, else itself."""
+    if spot[0] != 'windows':
+        return spot
+    return next((s for a, b, s in spot[1] if a <= frame < b), spot[1][-1][2])
+
+
+def _spot_gap(a, b, frame):
+    """How far apart two root points are at clip frame `frame` (mm; on different joints: more than any on one)."""
+    a, b = _spot_at(a, frame), _spot_at(b, frame)
+    at = [(x[1], x[2]) if isinstance(x[0], str) else (None, x) for x in (a, b)]
+    return float(np.linalg.norm(np.subtract(at[0][1], at[1][1]))) + (0.0 if at[0][0] == at[1][0] else 1e5)
+
+
+def _with_room(spots, others, frame, room):
+    """A move's root points `spots` and, in the slots it leaves free (room: the slots there are), the ones of `others`
+    (moves hitting on the same frame of the same clip) farthest from any it has: Clive's 1+2 hits from one point in
+    front of his blade, the move on its frame along the blade's whole line."""
+    out = list(dict.fromkeys(spots))
+    rest = [s for s in dict.fromkeys(others) if s not in out]
+    while rest and len(out) < room:
+        far = max(rest, key=lambda s: min((_spot_gap(s, o, frame) for o in out), default=0.0))
+        out.append(far)
+        rest.remove(far)
+    return out
+
+
+def _spot_codes(wanted, spots, codes, frame):
+    """The codes of the points `wanted` (a move's own, in order) among the ones its clip has at its frame (spots, their
+    codes): a point itself if it is there, else the nearest (a point on the same joint before any other), the two ends
+    of a line never on one point unless they are one: two moves hitting on the same frame of one clip have only its
+    points (Clive's d/f+4 from his sword's side stance, whose line became a point)."""
+    out = []
+    for n, spot in enumerate(wanted):
+        if spot is None:
+            out.append(None)
+            continue
+        order = sorted(range(len(spots)), key=lambda m: (spots[m] != spot, _spot_gap(spot, spots[m], frame), m))
+        taken = out[n - 1] if n % 2 and wanted[n - 1] not in (None, spot) else None
+        out.append(next((codes[m] for m in order if codes[m] != taken), codes[order[0]]))
+    return out
+
+
+def root_windows(k, found, stats, far_only=False):
     """found (summons8.RootPoints): a clip whose moves hit from other root points gets each move's in the frames it
     hits (root point ('windows', [(first index, end index, spot)])): 3,2 plays one clip for the sword's hit and the
-    dog's, each from its own points. Those moves' hit codes are written here and they leave found.moves."""
+    dog's, each from its own points. Those moves' hit codes are written here and they leave found.moves. far_only: the
+    clips with a far box's move alone (summons8 FAR BOXES: Miary Zo's nine snakes one after another in one clip)."""
     from . import summons8
     by_clip = collections.defaultdict(list)
     for i, key in found.moves.items():
         by_clip[key].append(i)
     moves = _table(k, 'moves')
     for key, members in by_clip.items():
-        own = {i: summons8._offsets(moves[i])[:2] for i in members}
+        if far_only and not any(moves[i].get('far') for i in members):
+            continue
+        own = {i: summons8._offsets(moves[i])[:len(found.codes)] for i in members}
         if len({tuple(o) for o in own.values()}) < 2:
             continue
-        members.sort(key=lambda i: (moves[i]['last_active'], moves[i]['first_active']))
+        # (on one frame a move that had its points before its clip's far one: summons8 FAR BOXES)
+        members.sort(key=lambda i: (moves[i]['last_active'], moves[i]['first_active'], bool(moves[i].get('far'))))
         slices = []
         end = 0
         for i in members:
@@ -1619,20 +1865,23 @@ def root_windows(k, found, stats):
             continue
         last = slices[-1]
         slices[-1] = (last[0], 1 << 20, last[2])
-        found[key] = [('windows', [(a, b, own[i][min(r, len(own[i]) - 1)]) for a, b, i in slices])
-                      for r in range(len(summons8.ROOT_CODES))]
         played = {i for _, _, i in slices}
+        sources = {i: i if i in played else
+                   next(j for _, _, j in slices if moves[j]['last_active'] >= moves[i]['last_active']) for i in members}
+        for j in sorted(played):
+            others = [s for i in members if sources[i] == j and i != j for s in own[i]]
+            own[j] = _with_room(own[j], others, int(moves[j]['first_active']) - 1, len(found.codes))
+        found[key] = [('windows', [row for a, b, i in slices
+                                   for row in _within(a, b, own[i][min(r, len(own[i]) - 1)])])
+                      for r in range(len(found.codes))]
         for i in members:
             mv = moves[i]
-            source = i if i in played else next(j for _, _, j in slices if moves[j]['last_active'] >= mv['last_active'])
-            spots = own[source]
+            spots = own[sources[i]]
             codes = list(mv['hitbox'])
             if 'spots' in mv:
-                for c, spot in enumerate(mv['spots']):
-                    if isinstance(spot, tuple):
-                        codes[c] = summons8.ROOT_CODES[spots.index(spot)] if spot in spots else summons8.ROOT_CODES[-1]
-                    else:
-                        codes[c] = spot
+                wanted = [spot if isinstance(spot, tuple) else None for spot in mv['spots']]
+                points = _spot_codes(wanted, spots, found.codes, int(mv['first_active']) - 1)
+                codes = [spot if point is None else point for spot, point in zip(mv['spots'], points)]
             else:
                 hb = summons8._boxes(mv)
                 at = [(hb[0].loc, hb[0].a), (hb[0].loc2, hb[0].b), (hb[1].loc, hb[1].a), (hb[1].loc2, hb[1].b)]
@@ -1640,7 +1889,7 @@ def root_windows(k, found, stats):
                     if loc == summons8.ROOT_CODE and codes[c] == summons8.ROOT_CODE:
                         plain = [n for n, s in enumerate(spots) if not isinstance(s[0], str)] or [0]
                         near = min(plain, key=lambda n: np.linalg.norm(np.subtract(off, spots[n])))
-                        codes[c] = summons8.ROOT_CODES[near]
+                        codes[c] = found.codes[near]
             mv['hitbox'] = bytes(codes)
             del found.moves[i]
             stats['moves hitting from root points of their own frames in a shared clip'] += 1

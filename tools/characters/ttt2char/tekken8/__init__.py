@@ -38,6 +38,7 @@ The moveset (the files autodump.py saves):
     motbin.py     a fighter's moveset (.motbin) -> the common moveset form (movesets.py), in Tekken 8's numbering
     city32.py     CityHash32: the hash the moves and animations are named by
     movenames.py  the moves' names, found on the player's machine (the moveset keeps only their hashes)
+    merge.py      two fighters' movesets as one: a base fighter whole and the moves of another's that rules reach
     anmbin.py     the animation banks: a fighter's own (.anmbin) and the shared one (com.anmbin)
     panm.py       the banks' animations (PANM) -> per-joint local transforms per frame
     anim.py       body animations retargeted onto a TTT2 skeleton, for the converter's motion pack

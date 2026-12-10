@@ -36,6 +36,7 @@ STAND_IN = ('hei', 13)        # Heihachi Mishima
 # player 2 wears the same colours, as in Tekken 8 (no 2P colour layers)
 TEKKEN8 = {
     'costume': '1p',
+    'far_boxes': False,     # (the boxes off his hips and feet are his tail's: he hits along the drawn tail, WEAPONS)
     # his tail: 8 joints from his hips back (4.3 m), Tekken 8's dynamic bones (DYB_CH_got_fac: each joint turning at
     # most 20 to 60 degrees sideways, 20 down and 50 up, colliding with a ground plane): swinging extra bones
     # (tekken8/cloth.py bone_chains). His stance stands high on his toes (ankles 0.6 m up, toe joints 0.3: his claws

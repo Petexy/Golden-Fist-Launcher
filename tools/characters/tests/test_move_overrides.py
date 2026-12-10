@@ -171,6 +171,108 @@ class DamageOverride(unittest.TestCase):
         c=types.SimpleNamespace(game='t7',defn=types.SimpleNamespace(MOVESET={'damage':{'kick':-1}}))
         with self.assertRaises(ValueError):O.apply(c)
 
+class Travel(unittest.TestCase):
+    """MOVESET 'near_travel', 'travel_scale', 'smooth_cuts': a move's own clip made anew (made-up clips)."""
+
+    KINDS = [11, 11, 5]
+
+    def converter(self, values, spec):
+        import numpy as np
+        from ttt2char.ttt2 import animation as A
+        self.assertTrue(A.is_rotation(5) and not A.is_rotation(11))
+        c = types.SimpleNamespace(kn={'warp': 0}, newidx={0: 0}, stats=collections.Counter(), pack0_count=7,
+                                  new_anims=[A.encode_raw(self.KINDS, np.asarray(values, np.float32))],
+                                  extra_index={}, converted8={0}, defn=types.SimpleNamespace(MOVESET=spec))
+        c.T = {'moves': [dict(name='warp', anim=0x4007, cancel=0)], 'requirements': [], 'cancel_extras': [],
+               'cancels': [dict(direction=0, button=1, req=0, extradata=None, win_start=1, win_end=5, start_frame=5,
+                                move_id=9, option=0),
+                           dict(direction=M.LIST_END, button=0, req=0, extradata=None, win_start=9, win_end=9,
+                                start_frame=9, move_id=0x8001, option=0)]}
+
+        def add(table, row):
+            c.T[table].append(row)
+            return len(c.T[table]) - 1
+        c.add, c.string, c.move_name = add, lambda x: x, lambda i: c.T['moves'][i]['name']
+        c.game, c.map_req = 't8', lambda i: None
+        return c
+
+    def clip(self, c, move):
+        from ttt2char.ttt2 import animation as A
+        return A.decode(c.new_anims[(move['anim'] & 0x3FFF) - c.pack0_count])['values']
+
+    def test_a_teleport_stops_at_the_opponent(self):
+        way = [[[0, 0, 1000 * f], [0, 900, 0], [0, 0, 0]] for f in range(5)]        # 4 m forward
+        c = self.converter(way, {'near_travel': {'warp': (800, (1000, 2800))}})
+        O.apply(c)
+        rows = T.cancels(c.T, c.T['moves'][0]['cancel'])
+        self.assertEqual([T.reqs(c.T, r['req']) for r in rows[:2]], [[(35, 1000)], [(35, 2800)]])   # (the nearest first)
+        self.assertEqual([(r['win_start'], r['win_end'], r['button']) for r in rows[:2]], [(1, 1, 0)] * 2)
+        ends = [self.clip(c, c.T['moves'][r['move_id']])[-1][0][2] for r in rows[:2]]
+        self.assertAlmostEqual(ends[0], 200, 2)
+        self.assertAlmostEqual(ends[1], 2000, 2)
+        self.assertEqual(self.clip(c, c.T['moves'][0])[-1][0][2], 4000)             # beyond them: as it was
+        for r in rows[:2]:                                                          # the copies' lists: its own
+            self.assertEqual(T.cancels(c.T, c.T['moves'][r['move_id']]['cancel'])[0]['move_id'], 9)
+        self.assertEqual(rows[2]['move_id'], 9)
+        self.assertEqual(c.converted8, {0, 1, 2})
+        row = c.T['cancels'][0]                                                     # a press answered on its frame 1 ..
+        row.update(start_frame=1, win_end=3)
+        c.T['moves'][0]['cancel'] = 0
+        O.near_travel(c, 'warp', 800, (1000,))
+        self.assertEqual([r['move_id'] for r in T.cancels(c.T, c.T['moves'][0]['cancel'])][:2], [9, 3])     # .. goes first
+        with self.assertRaises(ValueError):
+            O.near_travel(c, 'warp', 800, (700, 1400))                              # (nearer than where it stops)
+
+    def test_a_teleport_on_foot(self):
+        """'teleport_clips': another move's poses, the way covered while he is hidden, no time in the air."""
+        dash = [[[0, 0, 100 * f], [0, 1000 + f, 0], [0.01 * f, 0, 0]] for f in range(12)]
+        for way in (3000, -3000):
+            c = self.converter(dash, {'teleport_clips': {'warp': dict(clip='dash', way=way, hidden=(4, 8), resume=6,
+                                                                      vuln=0x90842)}})
+            c.kn['dash'], c.newidx[1] = 1, 1
+            kick = dict(name='warp', anim=0x4009, cancel=0, vuln=0x8c842, airborne_start=18, airborne_end=35, extraprops=0)
+            c.T['moves'] = [kick, dict(name='dash', anim=0x4007, cancel=0, vuln=0x10842, extraprops=None)]
+            c.T['extra_move_properties'] = [dict(frame=2, id=0x80fa, value=0xa000), dict(frame=9, id=0x80fa, value=0xc842),
+                                            dict(frame=9, id=0x82de, value=0x4036), dict(frame=3, id=0x801f, value=64),
+                                            dict(frame=0, id=0, value=0)]
+            O.apply(c)
+            m = c.T['moves'][0]
+            out = self.clip(c, m)
+            self.assertEqual(len(out), 8 + 12 - 6)
+            self.assertEqual([round(float(x[1][1])) - 1000 for x in out], [0, 1, 2, 3, 4, 4, 4, 4, 6, 7, 8, 9, 10, 11])
+            z = [float(x[0][2]) for x in out]
+            self.assertAlmostEqual(z[0], 0, 2)
+            self.assertAlmostEqual(z[-1], way, 1)
+            self.assertTrue(abs(z[4]) < 0.2 * abs(way) and abs(z[8]) > 0.9 * abs(way))      # (most of it unseen)
+            self.assertTrue(all(abs(a) <= abs(b) + 1e-3 for a, b in zip(z, z[1:])))
+            self.assertEqual((m['vuln'], m['airborne_start'], m['airborne_end']), (0x90842, 0, 0))
+            self.assertEqual([(p['frame'], p['id'], p['value']) for p in T.props(c.T, m['extraprops'])],
+                             [(2, 0x80fa, 0xa000), (9, 0x80fa, 0x842), (3, 0x801f, 64)])
+            self.assertEqual(len(self.clip(c, c.T['moves'][1])), 12)                # (the dash as it was)
+        with self.assertRaises(ValueError):
+            O.teleport_clip(c, 'warp', 'dash', 3000, (4, 8), 30, 0x90842)
+
+    def test_a_longer_way_keeps_the_height(self):
+        c = self.converter([[[5, 0, 100 * f], [0, 900 + f, 0], [0, 0, 0]] for f in range(3)], {'travel_scale': {'warp': 1.5}})
+        O.apply(c)
+        out = self.clip(c, c.T['moves'][0])
+        self.assertEqual([float(x) for x in out[2][0]], [5, 0, 300])
+        self.assertEqual(float(out[2][1][1]), 902)
+        self.assertEqual(self.clip(c, dict(anim=0x4007))[2][0][2], 200)             # (the clip other moves play: as it was)
+
+    def test_a_camera_cut_is_led_through(self):
+        poses = [[[0, 0, 0], [0, 900, 0], [0, 0, 0]]] * 5 + [[[0, 0, 400], [0, 500, 0], [3.0, 0, 0]]] * 2
+        c = self.converter(poses, {'smooth_cuts': {'warp': (1, 5)}})
+        O.apply(c)
+        out = self.clip(c, c.T['moves'][0])
+        self.assertAlmostEqual(float(out[3][2][0]), 1.5, 3)                         # halfway: half the turn, half the way
+        self.assertAlmostEqual(float(out[3][1][1]), 700, 2)
+        self.assertEqual(float(out[1][2][0]), 0)
+        self.assertAlmostEqual(float(out[5][2][0]), 3.0, 3)
+        with self.assertRaises(ValueError):
+            O.smooth_cut(c, 'warp', 4, 5)
+
+
 if __name__=='__main__':unittest.main()
 
 class CounterhitReaction(unittest.TestCase):
@@ -196,6 +298,62 @@ class CounterhitReaction(unittest.TestCase):
         self.assertEqual(c.T['moves'][1],original['moves'][1])
         self.assertEqual(c.T['reactions'][0],reaction)
         self.assertEqual(c.T['hit_conditions'][:2],original['hit_conditions'])
+
+class GroundReaction(unittest.TestCase):
+    def fixture(self):
+        c=types.SimpleNamespace(game='t8',kn={'heel':0}, newidx={0:0}, dn={'slam':9}, stats=collections.Counter(),
+                                defn=types.SimpleNamespace(MOVESET={'ground_reactions':{'heel':'slam'}}))
+        reaction=dict(default=1, standing=1, crouch=1, ch=1, crouch_ch=1, left=2, crouch_left=2, right=3,
+                      crouch_right=3, back=4, crouch_back=4, block=5, downed=6, pb_front=7, vertical_pushback=8)
+        c.T={'moves':[dict(hit_condition=0),dict(hit_condition=0)],
+             'requirements':[dict(condition=T.AIR,param=0),dict(condition=T.TT_END,param=0)],
+             'hit_conditions':[dict(req=0,damage=15,reactions=0),dict(req=1,damage=25,reactions=0)],
+             'reactions':[reaction]}
+        def add(table,row):
+            c.T[table].append(row)
+            return len(c.T[table])-1
+        c.add=add
+        return c, reaction
+
+    def test_grounded_front_and_side_slots_take_the_reaction_air_row_and_shared_lists_stay(self):
+        import copy
+        c, reaction = self.fixture()
+        original=copy.deepcopy(c.T)
+        O.ground_reaction(c,'heel','slam')
+        hits=T.hits(c.T,c.T['moves'][0]['hit_condition'])
+        self.assertEqual(hits[0],original['hit_conditions'][0])          # (the air hit: unchanged)
+        changed=c.T['reactions'][hits[1]['reactions']]
+        self.assertEqual(changed,dict(reaction,default=9,crouch=9,ch=9,crouch_ch=9,left=9,crouch_left=9,right=9,
+                                      crouch_right=9))
+        self.assertEqual((changed['back'],changed['standing'],changed['downed']),(4,1,6))
+        self.assertEqual(hits[1]['damage'],25)
+        self.assertEqual(c.T['moves'][1],original['moves'][1])            # (another move sharing the list)
+        self.assertEqual(c.T['reactions'][0],reaction)
+        self.assertEqual(c.T['hit_conditions'][:2],original['hit_conditions'])
+
+    def test_apply_runs_it_from_the_definition(self):
+        c, _ = self.fixture()
+        c.map_req=lambda i:None
+        O.apply(c)
+        hits=T.hits(c.T,c.T['moves'][0]['hit_condition'])
+        self.assertEqual(c.T['reactions'][hits[1]['reactions']]['default'],9)
+        self.assertEqual(c.stats['explicit grounded reactions replaced'],1)
+
+    def test_a_move_with_air_hits_only_is_refused(self):
+        c, _ = self.fixture()
+        c.T['hit_conditions']=[dict(req=0,damage=15,reactions=0)]
+        with self.assertRaises(ValueError):
+            O.ground_reaction(c,'heel','slam')
+
+    def test_no_shipped_tekken8_definition_but_angel_jin_uses_it(self):
+        from ttt2char import characters
+        import importlib, pkgutil
+        users=[]
+        for info in pkgutil.iter_modules(characters.__path__):
+            mod=importlib.import_module('ttt2char.characters.'+info.name)
+            if getattr(mod,'MOVESET',None) and 'ground_reactions' in mod.MOVESET:
+                users.append(info.name)
+        self.assertEqual(users,['angel_jin'])
 
 class ScopedRequirementConversion(unittest.TestCase):
     def test_override_does_not_poison_normal_requirement_cache(self):

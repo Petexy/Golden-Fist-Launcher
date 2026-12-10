@@ -755,8 +755,8 @@ def run(name, path, game, out=None, log=print, make_shared=True, tekken7=None, t
                 made = namecall.made_call(d, archives)
                 if made is not None:
                     clips.kinds[('name', None)] = [made]
-                    sub('name call: joined from TTT2\'s calls %s' % ' and '.join(
-                        code for code, _ in (d.NAME_CALL_JOIN['start'], d.NAME_CALL_JOIN['end'])))
+                    sub('name call: joined from TTT2\'s calls %s' % ' and '.join(namecall.joined_codes(
+                        d.NAME_CALL_JOIN)))
             vlist = voice.voice_list(rpx, d.DONOR)
             donor_banks = {w: archives.raw(key_of('%s_%s.nus3bank' % (w, d.DONOR)))
                            for w in ('se_Chr', 'se_Dwi', 'rm_Dst', 'rm_Dwi')}
