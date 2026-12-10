@@ -145,7 +145,9 @@ Tekken 7's glow and some of its shading are left out), Negan swings his bat
 and hits with it, Noctis summons his swords, daggers, spear and shield for the
 moves that use them, Leroy's cane and Master Raven's sheathed katana are where
 they carry them, and the moves that hit with a weapon (Kunimitsu II's blades
-too) reach as far as the weapon. Left out for now: Rage Arts and Rage Drives,
+too) reach as far as the weapon. Angel Jin also gets the transformation of Tekken
+Tag Tournament 2's Jin and Devil Jin, from your own copy of it, for a team with one
+of them. Left out for now: Rage Arts and Rage Drives,
 power crush armour (those moves are there, without it), screws (a screw move
 juggles as it does in Tekken 7 once the screw is used; Noctis's WS 2,2 still
 screws, without using up the juggle's bound),

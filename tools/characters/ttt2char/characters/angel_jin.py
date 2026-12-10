@@ -507,6 +507,9 @@ MOVESET = {
     # his throws' victims stay where Tekken 8 leaves them as they go down, facing as they lie (convert/moveset.py
     # handoffs8), as for every Tekken 8 fighter since Clive
     'keep_body_handoffs': True,
+    # he is Jin: in a team with Jin or Devil Jin he transforms as TTT2's two do, with its Devil Jin's moves (row 26;
+    # convert/transformation.py), once the player turns the option on (the runtime's title/transformation.cpp)
+    'transformation': 26,
     # his reactions of an opponent in the air keep Tekken 8's own moves (convert/moveset.py own_air8): his juggles
     # float, land and push as Tekken 8's (2+3's 13 frames, u+2+3's spike to the floor, u/f+2+3's own float) instead of
     # TTT2's air hits the reaction evidence put there (38 frames up, the donor's after-bound hop)
