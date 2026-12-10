@@ -61,7 +61,7 @@ def main():
         t8=dump8.find_tekken8()
         importer.tekken8_folder(t8.game)
         print('Reina: extracting her own Tekken 8 moveset; no stand-in fallback.',flush=True)
-        dump8.dump([28],references=[fid for fid in dump8.ROSTER if fid != 28])
+        dump8.dump([28],references=dump8.reference_ids([28]))
         if not dump8.whole(dump8.saved_files('zbr',dump8.MOVESETS,dump8.game_version(t8.game,t8.library))):
             raise RuntimeError('Reina extraction is incomplete. Existing fighter packs have not been changed.')
         import shutil

@@ -384,8 +384,9 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
             t8_fighters = [d for d in selected if game_of(d) == 'tekken8']
             if t8_fighters:
                 from ttt2char.tekken8 import autodump as t8
-                ids = [d.TEKKEN8_ID for d in t8_fighters]
-                references = [fid for fid in t8.ROSTER if fid not in ids]
+                from ttt2char.characters import tekken8_parts
+                ids = list(dict.fromkeys(fid for d in t8_fighters for fid, _ in tekken8_parts(d)))
+                references = t8.reference_ids(ids)
                 try:
                     game = t8.find_tekken8()
                     # (Tekken 8 runs hidden for a minute: the task says so, as the importer's own saving does)
@@ -400,7 +401,7 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
                     raise
                 version = t8.game_version(game.game, game.library)
                 for d in t8_fighters:
-                    if not t8.whole(t8.saved_files(d.TEKKEN8_CODE, t8.MOVESETS, version)):
+                    if not all(t8.whole(t8.saved_files(code, t8.MOVESETS, version)) for _, code in tekken8_parts(d)):
                         raise RuntimeError(tr('backend.extraction_incomplete', '{name} extraction is incomplete; '
                                                                                'existing packs were not changed.',
                                               name=d.NAME))

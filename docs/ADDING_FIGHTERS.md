@@ -19,8 +19,8 @@ The fighters of Tekken 7 that Tekken Tag Tournament 2 does not have can join
 the roster beside its own (no fighter is replaced): Kazumi Mishima, Lucky
 Chloe, Eliza, Claudio Serafino, Akuma, Gigas, Josie Rizal, Katarina Alves,
 Master Raven, Shaheen, Fahkumram, Leroy Smith, Lidia Sobieska, Kunimitsu II,
-Negan, Geese Howard and Noctis. From Tekken 8: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield and
-Azazel. From Tekken 3: Gon. Each gets a cell of its own on the select
+Negan, Geese Howard and Noctis. From Tekken 8: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield,
+Azazel and Angel Jin. From Tekken 3: Gon. Each gets a cell of its own on the select
 screen: the free ends of the top row first, then new columns beyond the rows'
 ends (19 cells), then a new top row, which appears once the 20th fighter is
 added (the grid moves down a row into the space under it; 45 cells in all;
@@ -110,7 +110,7 @@ movesets go to `~/.local/share/ttt2/tekken7/movesets/`); movesets saved with
 The fighters' names for the importer: `kazumi`, `chloe`, `eliza`, `claudio`,
 `akuma`, `gigas`, `josie`, `katarina`, `master_raven`, `shaheen`,
 `fahkumram`, `leroy`, `lidia`, `kunimitsu2`, `negan`, `geese`, `noctis`, and from Tekken 8 `reina`, `azucena`,
-`miary_zo`, `victor`, `clive`, `azazel`, and from Tekken 3 `gon` (one or several; each
+`miary_zo`, `victor`, `clive`, `azazel`, `angel_jin`, and from Tekken 3 `gon` (one or several; each
 takes about a minute, and what they share is made once at the end).
 `--remove NAME...` removes fighters again; the others keep their cells.
 
@@ -198,3 +198,4 @@ up, SS sidestep, BT back turned, FC full crouch):
 | Victor Chevalier (Tekken 8) | f+1+2; u+1+2; Perfumer 1+2; Iai 1,2,2 (its last hit) |
 | Clive Rosfield (Tekken 8) | f+3; f,F+2; f+2,2,2 (its last hit); jump 1 (straight up, forward or back); Burning Rain (jump 2,2, its last hit); Staff of Judgment (f,F+1+2) |
 | Azazel (Tekken 8) | 1; 3; 2,2 and f+2,1+2 (their second hits); d+1 or d/b+1; d+2; d+3; d+3,4; d+4 or d/b+4; d+4,3; d+4,3,4; d+4,3,4,3; d+1+2; d/f+1+2; u+3+4; jumping u+1, u/f+1, u/f+1+2, u+1+2, u/b+1, u/b+1+2, u+3 or u+4 |
+| Angel Jin (Tekken 8) | 1,2,3; 1,2,3,4; d/f+1,2; u/f+3; f,n,d,d/f+4,4; Fly (3+4) 3 |

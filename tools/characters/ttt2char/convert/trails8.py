@@ -1,8 +1,9 @@
 """Tekken 8's weapon trails (Kiseki) as TTT2 effects: the flame arc behind Victor's sword.
 
 Tekken 8 starts a trail with property TRAIL (0x831c; value parts << 24 | frames << 16 | tail << 8 | kind) and ends it
-with TRAIL_END. `parts` numbers a row of DA_<CODE>_KisekiList: a weapon with two sockets (First: the blade's far end;
-Second: its near end, on a joint of the weapons' mesh, offsets in tenths of a metre), a Width and a FrameScale curve
+with TRAIL_END. `parts` is the TracePartsId of a row of DA_<CODE>_KisekiList: a weapon with two sockets (First: the
+blade's far end; Second: its near end, on a joint of the weapons' mesh or of the body (Angel Jin's claws and the light
+blades along his forearms: TEKKEN8_TRAIL_SOCKETS BODY), offsets in tenths of a metre), a Width and a FrameScale curve
 over the age; `kind` a row of DA_<CODE>_KisekiKindList: the materials (M_EF_Ant_Trail_TL instances) of the ribbon. Each
 frame the ribbon gets a new slice along the blade; `tail` frames later that slice has gone: FrameScale shrinks it towards
 the blade's far end as it ages, and the materials' masks fade it. Their texture U runs across the blade, V along the
@@ -24,6 +25,7 @@ Written for this project from the files themselves (no third-party code).
 """
 import copy
 import math
+import re
 
 import numpy as np
 
@@ -34,7 +36,10 @@ from ..ttt2 import alo, animation, nud
 TRAIL, TRAIL_END = 0x831c, 0x831d
 SOCKET_MM = 100.0                   # a socket offset's unit (the knife's tip: 2.4, 24 cm from its joint)
 SOCKET_AXES = np.array([1.0, -1.0, 1.0])    # the mesh's joint frame -> the clips' (and so the weapon bones'): y reversed
+BODY = 'body'                       # TEKKEN8_TRAIL_SOCKETS: a joint of the body -> (BODY, TTT2 bone, its place
+                                    # there, mm)
 LIST = '/Game/Character/Trace/%s/DA_%s_KisekiList'
+PARTS_DEFAULT = 1                   # a KisekiList row without TracePartsId (the enum's default, ARMS1)
 ACROSS, ALONG = 256, 1024           # the baked look's size: across the blade, along the texture's period (ages)
 SMALL_BLADE = 700.0                 # a look only blades shorter than this (mm) draw: half that size
 RIM = 0.1                           # the look reaches this share of the blade beyond the far socket (its rim's glow)
@@ -80,24 +85,48 @@ def _curve(store, path):
     return [(float(k.get('Time') or 0.0), float(k.get('Value') or 0.0)) for k in keys]
 
 
+def parts_id(a):
+    """A KisekiList row's TracePartsId (the `parts` of TRAIL values), as a number: an enum 'TRC_PT_ARMS3(3)'; a row
+    without one is ARMS1, the enum's default (every fighter's list leaves out just that one: Victor's row 1, Angel
+    Jin's row 0)."""
+    got = a.get('TracePartsId')
+    if got is None:
+        return PARTS_DEFAULT
+    if isinstance(got, int):                    # (uprops' enums are ints named so)
+        return int(got)
+    n = re.search(r'\((\d+)\)\s*$', str(got)) or re.search(r'(\d+)\s*$', str(got))
+    return int(n.group(1)) if n else PARTS_DEFAULT
+
+
+def _kinds(store, path, cache):
+    """{kind: {'materials': [paths], 'edge': ...}} of a KindDataAssetList (read once)."""
+    if path not in cache:
+        kinds = cache[path] = {}
+        for row in _asset(store, path)['KindSettingTable']:
+            k = _asset(store, row['KindDataAsset'])
+            mesh = _asset(store, k['MeshSetting'])['SkeletalMesh']
+            kinds[int(row.get('TraceKindId') or 0)] = dict(materials=list(k['MaterialArray']),
+                                                           edge=mesh.split('.')[0].endswith('_edge'))
+    return cache[path]
+
+
 def assets(store, code):
-    """The fighter's trail data: ({parts: {'first': (joint, offset), 'second': (joint, offset), 'width', 'scale': keys}},
-    {kind: {'materials': [paths], 'edge': the last material lies on the ribbon's rim}})."""
-    parts, kinds = {}, {}
-    for n, path in enumerate(_asset(store, LIST % (code, code.upper()))['PartsDataAssetTable']):
+    """The fighter's trail data: ({parts: {'first': (joint, offset), 'second': (joint, offset), 'width', 'scale': keys,
+    'kinds': its kinds}}, {kind: {'materials': [paths], 'edge': the last material lies on the ribbon's rim}} of the
+    first row). parts is the row's TracePartsId (parts_id), not its place in the list: Angel Jin's rows are 1, 3, 5, 7,
+    6, 8 (Victor's and Clive's run 0, 1, 2, ...); each row names its own kind list (Devil Jin's last three another)."""
+    parts, first, cache = {}, None, {}
+    for path in _asset(store, LIST % (code, code.upper()))['PartsDataAssetTable']:
         a = _asset(store, path)
         s = a['PartsSettingTable'][0]
         off = lambda o: tuple(float((o or {}).get(c) or 0.0) for c in 'XYZ')
-        parts[n] = dict(first=(a['FirstEffectPartsId'], off(a.get('FirstSocketOffset'))),
-                        second=(a['SecondEffectPartsId'], off(a.get('SecondSocketOffset'))),
-                        width=float(s.get('Width') or 1.0), scale=_curve(store, s['FrameScale']))
-        if not kinds:
-            for row in _asset(store, s['KindDataAssetList'])['KindSettingTable']:
-                k = _asset(store, row['KindDataAsset'])
-                mesh = _asset(store, k['MeshSetting'])['SkeletalMesh']
-                kinds[int(row.get('TraceKindId') or 0)] = dict(materials=list(k['MaterialArray']),
-                                                               edge=mesh.split('.')[0].endswith('_edge'))
-    return parts, kinds
+        kinds = _kinds(store, s['KindDataAssetList'], cache)
+        first = kinds if first is None else first
+        parts[parts_id(a)] = dict(first=(a['FirstEffectPartsId'], off(a.get('FirstSocketOffset'))),
+                                  second=(a['SecondEffectPartsId'], off(a.get('SecondSocketOffset'))),
+                                  width=float(s.get('Width') or 1.0), scale=_curve(store, s['FrameScale']),
+                                  kinds=kinds)
+    return parts, first or {}
 
 
 def socket(offset):
@@ -130,15 +159,24 @@ def level_frame(values, skeleton, f):
     return animation.local_rotation(values[f, 2], animation.COMPRESSED), Wp[0, 0]
 
 
+def tail_of(tail, look):
+    """The frames a trail's ribbon trails the blade by: its row's, at most its kind's 'tail' (the definition's
+    TEKKEN8_TRAIL_LOOKS: Angel Jin's light blades trail theirs by 30, the whole swing at once, a band to the screen's
+    edge), at least 1."""
+    return max(1, min(tail, look.get('tail', tail)))
+
+
 class Sampler:
     """The blade's way in a fighter's moves: (move, its frame the trail starts at, frames, TRAIL value) -> a trail
-    (dict: far, near (frames + 1, 3) in the effect's frame, tail, kind, scale, width), or None (no clip; no such weapon)."""
+    (dict: far, near (frames + 1, 3) in the effect's frame, tail (tail_of), kind, scale, width), or None (no clip; no
+    such weapon)."""
 
     def __init__(self, store, d, k, banks, conv, target, played=None):
         self.parts, self.kinds = assets(store, d.TEKKEN8_CODE)
         self.weapons = {w['bone']: w for w in getattr(d, 'WEAPONS', ())}
         self.looks = getattr(d, 'TEKKEN8_TRAIL_LOOKS', {})
-        self.sockets = getattr(d, 'TEKKEN8_TRAIL_SOCKETS', {})      # (a joint no weapon has -> (a weapon's bone, offset))
+        # (a joint no weapon has -> (a weapon's bone, offset), or a body joint -> (BODY, a TTT2 bone, place): socket_of)
+        self.sockets = getattr(d, 'TEKKEN8_TRAIL_SOCKETS', {})
         self.k, self.banks, self.conv = k, banks, conv
         self.played = played                # (the animation provider's: anim.Animations.played)
         self.skeleton = retarget.ttt2_skeleton(target)
@@ -158,33 +196,56 @@ class Sampler:
             self._clips[key, skip] = self.conv.channels(panm.Animation(blob), skip=skip)[0] if blob else None
         return self._clips[key, skip]
 
+    def socket_of(self, joint, offset):
+        """A socket (a KisekiList joint, its offset) -> ((a weapon's WEAPONS entry, None) or (None, a TTT2 bone's
+        index), its place in that frame, mm), or None (a joint neither a weapon nor TEKKEN8_TRAIL_SOCKETS has). A
+        body joint (TEKKEN8_TRAIL_SOCKETS (BODY, TTT2 bone, the joint's place in that bone's frame, mm)) takes the
+        offset along the TTT2 bone's own axes (its x runs down the limb, as Tekken 8's does: his offsets are along x
+        only); a weapon's with y reversed (socket). Both in SOCKET_MM: Angel Jin's light blade 1.0 .. 1.9 along the
+        forearm is the reach of effect 66's blade (planes of 50 cm x 3.3 from 30 cm out)."""
+        got = self.sockets.get(joint)
+        if got is not None and got[0] == BODY:
+            _, bone, place = got
+            if bone not in self.skeleton.index:
+                return None
+            return (None, self.skeleton.index[bone]), np.add(place, np.multiply(offset, SOCKET_MM))
+        bone, extra = got if got is not None else (joint, (0.0, 0.0, 0.0))
+        if bone not in self.weapons:
+            return None
+        return (self.weapons[bone], None), socket(np.add(extra, offset))
+
     def __call__(self, move, start, frames, value):
         parts, _, tail, kind = decode(value)
         values = self.clip(move)
         part = self.parts.get(parts)
-        if values is None or part is None or kind not in self.kinds:
+        kinds = part.get('kinds', self.kinds) if part is not None else {}
+        if values is None or part is None or kind not in kinds:
             return None
-        sockets = [self.sockets.get(part[n][0], (part[n][0], (0.0, 0.0, 0.0))) for n in ('first', 'second')]
-        sockets = [(j, np.add(o, part[n][1])) for (j, o), n in zip(sockets, ('first', 'second'))]
-        if any(j not in self.weapons for j, _ in sockets):
+        sockets = [self.socket_of(*part[n]) for n in ('first', 'second')]
+        if any(s is None for s in sockets):
             return None
         first = max(0, start - 1 + SPAWN_LAG)   # (a move's frame f shows its clip's frame f - 1)
         last = min(len(values) - 1, first + frames)
         if last <= first:
             return None
-        ends = []
-        for joint, offset in sockets:
-            R, t = weapon_frames(self.conv, self.skeleton, values[first:last + 1], self.weapons[joint])
-            ends.append(t + np.einsum('fij,j->fi', R, socket(offset)))
+        ends, body = [], None
+        for (weapon, bone), place in sockets:
+            if weapon is not None:
+                R, t = weapon_frames(self.conv, self.skeleton, values[first:last + 1], weapon)
+            else:                               # (a body joint: as the bone is posed)
+                body = body or retarget.pose(self.skeleton, values[first:last + 1, :23], animation.COMPRESSED)
+                R, t = body[0][:, bone], body[1][:, bone]
+            ends.append(t + np.einsum('fij,j->fi', R, place))
         R0, p0 = level_frame(values, self.skeleton, max(0, start - 1 + ANCHOR_LAG))
         to_effect = lambda x: (x - p0) @ R0
         # (an emitter started later is placed from the hips of that moment: where the far end is seen from them)
         _, Wp = retarget.pose(self.skeleton, values[first:last + 1, :23], animation.COMPRESSED)
         turns = animation.local_rotation(values[first:last + 1, 2], animation.COMPRESSED)
         seen = np.einsum('fj,fji->fi', ends[0] - Wp[:, 0], turns)
-        return dict(far=to_effect(ends[0]), near=to_effect(ends[1]), seen=seen, tail=max(1, tail),
-                    kind=dict(self.kinds[kind], **self.looks.get(kind, {})), kind_id=kind, scale=part['scale'], width=part['width'],
-                    blade=float(np.linalg.norm(socket(sockets[0][1]) - socket(sockets[1][1])) * part['width']))
+        look = self.looks.get(kind, {})
+        return dict(far=to_effect(ends[0]), near=to_effect(ends[1]), seen=seen, tail=tail_of(tail, look),
+                    kind=dict(kinds[kind], **look), kind_id=kind, scale=part['scale'], width=part['width'],
+                    blade=float(np.linalg.norm(sockets[0][1] - sockets[1][1]) * part['width']))
 
 
 def catmull(p, t):
@@ -271,12 +332,14 @@ def _image(store, path, cache):
     return cache[path]
 
 
-def layer(store, eff, u, v, cache=None):
+def layer(store, eff, u, v, cache=None, lines=False):
     """What a M_EF_Ant_Trail_TL instance (material8.effective) draws at texture places u, v: (linear colour (.., 3), its
     opacity (..)), or None when it only bends the picture (Alpha 0, Tekken 8's refraction layer). colour = BaseTexture^
     ColorPower x BaseTexColor x ColorBoost + BaseTexture2^Color2Power x BaseTex2Color x ColorBoost2 (a white one adds a
     plain colour), x HDRBoostColor squared when its switch is on; opacity = MaskTexture (turned by MaskTexRotate)^
-    MaskPower x MaskMult x (half) BaseTexture (its switch UseColforAlpha) x Alpha."""
+    MaskPower x MaskMult x (half) BaseTexture (its switch UseColforAlpha) x Alpha. lines (the definition's
+    TEKKEN8_TRAIL_LOOKS): the BaseTexture's shape cuts the opacity whole and the colour has no dark floor (Angel Jin's
+    claws: thin streaks along the ribbon, which an Alpha of 10 otherwise fills into one band)."""
     sc, vec, tex = eff['scalars'], eff['vectors'], eff['textures']
     alpha = float(sc.get('Alpha') or 0.0)
     if alpha <= 0.0:
@@ -293,7 +356,7 @@ def layer(store, eff, u, v, cache=None):
         got = _sample(img, u * float(sc.get(tiling + 'U') or 1.0), along)[..., 0]
         got = np.maximum(got, 1e-6) ** float(sc.get(power) or 1.0)
         return np.maximum(got, floor)[..., None] * rgb, got
-    c1, a1 = term('BaseTexture', 'BaseTexTiling', 'ColorPower', 'BaseTexColor', 'ColorBoost', DARKEST)
+    c1, a1 = term('BaseTexture', 'BaseTexTiling', 'ColorPower', 'BaseTexColor', 'ColorBoost', 0.0 if lines else DARKEST)
     c2, _ = term('BaseTexture2', 'BaseTex2Tiling', 'Color2Power', 'BaseTex2Color', 'ColorBoost2')
     mask = _image(store, tex.get('MaskTexture'), cache)
     opacity = np.ones_like(u)
@@ -301,7 +364,7 @@ def layer(store, eff, u, v, cache=None):
         opacity = _sample(mask, *_rotated(u, v, float(sc.get('MaskTexRotate') or 0.0)), wrap=False)[..., 0]
     opacity = np.maximum(opacity, 1e-6) ** float(sc.get('MaskPower') or 1.0) * float(sc.get('MaskMult') or 1.0)
     boost = float(sc.get('HDRBoostColor') or 1.0) ** 2 if eff['switches'].get('bUseHDRBoost_Color') else 1.0
-    return (c1 + c2) * boost, np.clip(opacity * (0.5 + 0.5 * a1) * alpha, 0.0, 1.0)
+    return (c1 + c2) * boost, np.clip(opacity * (a1 if lines else 0.5 + 0.5 * a1) * alpha, 0.0, 1.0)
 
 
 def _step(a, b, x):
@@ -368,7 +431,9 @@ def bake(store, materials, kind, scale, tails=1.0, along=ALONG, across=ACROSS, e
     FrameScale keys over the age. The layers add up as Tekken 8's translucent ones do (light + what shows through x (1 -
     opacity)). An _edge mesh's last layer lies on a strip round the rim and a round head (its UVs are not readable: their
     shape by Tekken 8's frames, the colour the material's). A kind's 'edge' and 'body' can come from the definition's
-    TEKKEN8_TRAIL_LOOKS: body scales the opacity of all but the rim. A fire is coloured by `fire`."""
+    TEKKEN8_TRAIL_LOOKS: body scales the opacity of all but the rim; tint (r, g, b) multiplies the picture's colour (the
+    filmic curve turns a gold in the tens cream); lines: the layers' shapes as their base textures cut them (layer).
+    A fire is coloured by `fire`."""
     age = np.minimum((np.arange(along, dtype=np.float32) + 0.5) / along * tails, 1.0)
     q = (np.arange(across, dtype=np.float32) + 0.5) / across
     if kind.get('glass'):
@@ -381,8 +446,8 @@ def bake(store, materials, kind, scale, tails=1.0, along=ALONG, across=ACROSS, e
     alpha = np.zeros(a.shape, np.float32)
     cache = {}
     paths = kind['materials']
-    drawn = [(n, layer(store, materials.effective(path), np.clip(inside, 0.0, 1.0), 1.0 - a, cache))
-             for n, path in enumerate(paths)]
+    drawn = [(n, layer(store, materials.effective(path), np.clip(inside, 0.0, 1.0), 1.0 - a, cache,
+                       kind.get('lines'))) for n, path in enumerate(paths)]
     for n, got in drawn:
         if got is None or kind['edge'] and n == len(paths) - 1:
             continue
@@ -406,6 +471,8 @@ def bake(store, materials, kind, scale, tails=1.0, along=ALONG, across=ACROSS, e
         colour = shown(drawn[-1][1][0] * RIM_BOOST, exposure)
         rgb = colour * opacity[..., None] + rgb * (1.0 - opacity[..., None])
         alpha = opacity + alpha * (1.0 - opacity)
+    if kind.get('tint'):
+        rgb = rgb * np.asarray(kind['tint'], np.float32)
     out = np.dstack([rgb, alpha])
     out[0, :, 3] = out[-1, :, 3] = 0.0          # (clear beyond the head and the tail)
     out[a >= 1.0, 3] = 0.0
@@ -414,8 +481,9 @@ def bake(store, materials, kind, scale, tails=1.0, along=ALONG, across=ACROSS, e
 
 
 # ------------------------------------------------------------------------------------------------ the files
-def model(conv, name, times, far, near, period, width, tex_id):
-    """The swept surface as an effect model: writes conv.models[name]."""
+def model(conv, name, times, far, near, period, width, tex_id, add=False):
+    """The swept surface as an effect model: writes conv.models[name]. add: drawn additively (a light: the
+    definition's TEKKEN8_TRAIL_LOOKS 'add'), else blended by its alpha."""
     pos, uv, tris = mesh(times, far, near, period, width)
     m = copy.deepcopy(conv.nud_template)
     one = m['meshes'][0]
@@ -429,7 +497,7 @@ def model(conv, name, times, far, near, period, width, tex_id):
     poly['verts'] = v
     poly['indices'] = np.array(strips.stripify(tris), np.uint16)
     for mat in poly['materials']:
-        mat['src'], mat['dst'] = P.MODEL_ALPHA
+        mat['src'], mat['dst'] = P.MODEL_ADD if add else P.MODEL_ALPHA
         mat['cull'] = 0                         # (seen from both sides)
         for t in mat['textures']:
             t['id'] = tex_id
@@ -440,15 +508,16 @@ def model(conv, name, times, far, near, period, width, tex_id):
     conv.models[name] = nud.write(m)
 
 
-def emitter(conv, name, tex, life, period):
-    """One model particle left where the effect starts, its texture scrolling once in `period` frames."""
+def emitter(conv, name, tex, life, period, add=False):
+    """One model particle left where the effect starts, its texture scrolling once in `period` frames (add: its
+    model drawn additively)."""
     e = copy.deepcopy(conv.model_tmpl)
     alo.unpin(e)
     sp, pa = e['spawner'], e['particle']
     sp['modifiers'] = []
     P._set(sp, '>B', 251, 0)
     P._set(sp, '>I', 136, P.SFLAG_MODEL)
-    P._set(sp, '>I', 236, P.MODEL_BLEND_ALPHA)
+    P._set(sp, '>I', 236, P.MODEL_BLEND_ADD if add else P.MODEL_BLEND_ALPHA)
     P._set(pa, '>I', alo.START_FLAGS, P.PFLAG_DIRECTED)
     P._set(pa, '>B', alo.SHAPE, 0)
     pa.pop('shape', None)
@@ -602,9 +671,10 @@ def effects(conv, trails):
         times, far, near = sweep(t['far'], t['near'])
         name = 'mfm_t7_%03d.nud' % len(conv.models)
         period = tails[k] * t['tail']
-        model(conv, name, times, far, near, period, t['width'], tex[1])
+        add = bool(t['kind'].get('add'))        # (a light, TEKKEN8_TRAIL_LOOKS: no matte ribbon)
+        model(conv, name, times, far, near, period, t['width'], tex[1], add)
         doc = conv._doc()
-        conv._append(doc, emitter(conv, name, tex, len(t['far']) + t['tail'] + 1, period), tex[0], name)
+        conv._append(doc, emitter(conv, name, tex, len(t['far']) + t['tail'] + 1, period, add), tex[0], name)
         conv.stats['emitters'] += 1
         left_behind(conv, doc, t, looks)
         out[i] = alo.write(doc)

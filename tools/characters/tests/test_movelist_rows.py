@@ -191,6 +191,22 @@ class Walked(unittest.TestCase):
         header, entries, demos = self.walk([(pillar, 'Crystal Pillar')])
         self.assertEqual(entries[0]['strings'][3], glyphs(('b', ONE)))
 
+    def test_moves_an_entry_avoids_are_not_walked_through(self):
+        """A jab chain's fourth hit, also the follow-up 1 of a teleport (f+3+4): the walk shows f+3+4,1 (fewer
+        presses) unless the entry avoids the teleport; the teleport's own entry is walked as before."""
+        four = self.ms.move([])
+        three = self.ms.move([self.ms.row(0, ONLY | ONE, four, window=(1, 20))])
+        two = self.ms.move([self.ms.row(0, ONLY | ONE, three, window=(1, 20))])
+        one = self.ms.move([self.ms.row(0, ONLY | ONE, two, window=(1, 20))])
+        tele = self.ms.move([self.ms.row(0, ONLY | ONE, four, window=(1, 30))])
+        self.stance_rows([self.ms.row(0, ONLY | ONE, one), self.ms.row(0x40, ONLY | THREE | FOUR, tele)])
+        jabs = glyphs(('b', ONE), ('b', ONE), ('b', ONE), ('b', ONE))
+        header, entries, demos = self.walk([(four, 'Jab Chain 2')])
+        self.assertEqual(entries[0]['strings'][3], glyphs(('d', 4), ('b', THREE | FOUR), ('b', ONE)))
+        header, entries, demos = self.walk([(tele, 'Teleport'), (four, 'Jab Chain 2', {'avoid': [tele]})])
+        self.assertEqual([x['strings'][3] for x in entries], [glyphs(('d', 4), ('b', THREE | FOUR)), jabs])
+        self.assertEqual(len(frames(demos[1][1])), 4)
+
     def test_a_dash_and_its_follow_up_holding_forward(self):
         dash_claw, dash_punch = self.ms.move([]), self.ms.move([])
         dash = self.ms.move([self.ms.row(0x40, ONLY | ONE, dash_claw, window=(1, 20)),
@@ -222,6 +238,28 @@ class Walked(unittest.TestCase):
         self.assertEqual(entries[0]['strings'][3], glyphs(('d', 4), ('d', 4), ('b', ONE | TWO)))   # f,f+1+2
         self.assertEqual(demos[0][1][:4], [bytes([0, 0, 1, 0]), bytes([0, 0x20, 1, 1]), bytes([0, 0, 1, 0]),
                                            bytes([0x90, 0x20, 1, 2])])
+
+    def test_a_direction_right_before_another_is_let_go(self):
+        """b,f+2: b, a neutral frame, f+2, as the games' own demos tap it (b then f+2 at once: the back walk b had
+        begun took f+2 as f+2)."""
+        cannon = self.ms.move([])
+        seq = self.ms.sequence([(0x10, 0x80000000), (0x40, ONLY | TWO)])
+        self.stance_rows([self.ms.row(seq, 0, cannon)])
+        header, entries, demos = self.walk([(cannon, 'Cannon')])
+        self.assertEqual(demos[0][1][:3], [bytes([0, R.DEMO_STICK[0x10], 1, 1]), bytes([0, 0, 1, 0]),
+                                           bytes([R.DEMO_BUTTON[TWO], R.DEMO_STICK[0x40], 1, 2])])
+
+    def test_a_plain_string_before_an_input_sequence_of_as_many_steps(self):
+        """1,1,1 is shown, not the super dash's f,f,f+1 then 1,1 (as many steps, fewer buttons): an input sequence
+        ranks after any plain press."""
+        chain = self.ms.move([])
+        two = self.ms.move([self.ms.row(0, ONLY | ONE, chain, window=(1, 20))])
+        one = self.ms.move([self.ms.row(0, ONLY | ONE, two, window=(1, 20))])
+        run_jab = self.ms.move([self.ms.row(0, ONLY | ONE, two, window=(1, 20))])
+        seq = self.ms.sequence([(0x20, 0), (0x40, 0), (0x20, 0), (0x40, 0), (0x20, 0), (0x40, ONLY | ONE)])
+        self.stance_rows([self.ms.row(seq, 0, run_jab), self.ms.row(0, ONLY | ONE, one)])
+        header, entries, demos = self.walk([(chain, 'Jab Chain')])
+        self.assertEqual(entries[0]['strings'][3], glyphs(('b', ONE), ('b', ONE), ('b', ONE)))
 
     def test_distance_tests_at_the_demo_distance(self):
         far, near = self.ms.move([]), self.ms.move([])
@@ -325,6 +363,106 @@ class Walked(unittest.TestCase):
         header, entries, demos = self.walk([(throw, 'Lifting Throw')])
         self.assertEqual(sum(x[2] for x in demos[0][1][1:]), 13 + 300 - 1 + R.END)
 
+
+    def test_a_press_setting_a_latch_goes_on_where_the_latch_is_tested(self):
+        """A press row that only sets latch k and a later row of no button (or one holding anything but back) testing
+        latch k == that value: one press into that row's move, timed at the testing row; other latches it tests are
+        0 or set by rows of no button (the hit's); its other requirements walked through and logged."""
+        chain, blast, broken = self.ms.move([], anim_len=40), self.ms.move([]), self.ms.move([])
+        low = self.ms.move([
+            self.ms.row(0, ONLY | ONE, self.ms.stance, reqs=((R.LATCH_SET, 1),), window=(1, 19)),
+            self.ms.row(0, ONLY | TWO | ONE, self.ms.stance, reqs=((R.LATCH_SET + 3, 1),), window=(1, 19)),
+            self.ms.row(0, 0, self.ms.stance, reqs=((46, 0), (R.LATCH_SET + 9, 1))),     # the hit sets latch 3
+            self.ms.row(0x3EE, 0, chain, reqs=((R.LATCH_TEST, 1), (46, 0)), window=(18, 19), start=20),
+            self.ms.row(0, 0, blast, reqs=((R.LATCH_TEST + 1, 1), (R.LATCH_TEST + 3, 1)), window=(30, 30),
+                        start=30),
+            self.ms.row(0, 0, broken, reqs=((R.LATCH_TEST + 1, 1), (R.LATCH_TEST + 2, 1)), window=(30, 30))])
+        self.stance_rows([self.ms.row(0x4, ONLY | ONE, low)])
+        header, entries, demos = self.walk([(chain, 'Low Chain'), (blast, 'Low Blast'), (broken, 'Never')])
+        self.assertEqual([x['strings'][1] for x in entries], ['Low Chain', 'Low Blast'])
+        self.assertEqual(entries[0]['strings'][3], glyphs(('d', 1), ('b', ONE), ('b', ONE)))         # d+1,1
+        self.assertEqual(entries[1]['strings'][3], glyphs(('d', 1), ('b', ONE), ('b', ONE | TWO)))   # d+1,1+2
+        self.assertEqual([at for at, _ in frames(demos[0][1])], [0, 6])
+        # the demo waits for the chain, begun at the low move's frame 20 (40 frames long)
+        self.assertEqual(sum(x[2] for x in demos[0][1]), max(19 + 40 + R.END, 7 + R.TAIL))
+        self.assertTrue(any('Low Chain' in s and '46' in s for s in self.logs))
+        self.assertTrue(any('Never' in s and 'left out' in s for s in self.logs))
+
+    def test_a_step_on_the_hit_walked_only_where_nothing_else_reaches(self):
+        """A row that goes on by itself on the hit (a pause on contact, then a press): walked when no other path
+        reaches the move, not before a path of rows that always hold."""
+        fourth, other = self.ms.move([]), self.ms.move([])
+        pause = self.ms.move([self.ms.row(0, ONLY | ONE, fourth, window=(1, 30), start=20)], anim_len=45)
+        third = self.ms.move([self.ms.row(0, 0, pause, reqs=((46, 0),), window=(21, 23), start=32),
+                              self.ms.row(0, ONLY | TWO, other, window=(1, 30), start=30)], anim_len=65)
+        self.stance_rows([self.ms.row(0, ONLY | ONE, third), self.ms.row(0x4, ONLY | TWO, other)])
+        header, entries, demos = self.walk([(fourth, 'Jab Chain 2'), (other, 'Other')])
+        self.assertEqual(entries[0]['strings'][3], glyphs(('b', ONE), ('b', ONE)))           # 1, (pause) 1
+        self.assertEqual([at for at, _ in frames(demos[0][1])], [0, 31 + R.GAP - 1])       # (the pause from 31)
+        self.assertEqual(entries[1]['strings'][3], glyphs(('d', 1), ('b', TWO)))            # d+2, not 1,2
+        self.assertTrue(any('Jab Chain 2' in s and '46' in s for s in self.logs))
+
+    def test_the_lists_own_steps_are_not_in_the_walk_that_pairs_moves(self):
+        """The walk that pairs two games' moves by their commands (no demo) takes no step on the hit and none through
+        a latch, and ranks an input sequence as a press of the plainest stick: what is learnt from the pairs (an
+        added fighter's reactions) stays the same whatever the command lists' walk learns to take."""
+        on_hit, latched, after = self.ms.move([]), self.ms.move([]), self.ms.move([])
+        first = self.ms.move([self.ms.row(0, 0, on_hit, reqs=((R.HIT_NOW, 0),), window=(21, 23)),
+                              self.ms.row(0, ONLY | ONE, self.ms.stance, reqs=((R.LATCH_SET, 1),), window=(1, 19)),
+                              self.ms.row(0, 0, latched, reqs=((R.LATCH_TEST, 1),), window=(30, 30))])
+        seq = self.ms.sequence([(0x4, 0), (0x8, 0), (0x40, ONLY | TWO)])
+        self.stance_rows([self.ms.row(0, ONLY | ONE, first), self.ms.row(seq, 0, after)])
+        stance = R.TS.resolve(self.ms.aliases, R.STANDING)
+
+        def walked(demo):
+            walk = R.Walk(self.ms.T, self.ms.aliases, demo=demo)
+            ranks = [rank for rank, t, *_ in walk.edges(stance, None) if t == after]
+            return set(R.paths(walk, {on_hit, latched, after})), ranks
+        self.assertEqual(walked(False), ({after}, [(1, 0, 0)]))
+        self.assertEqual(walked(True), ({on_hit, latched, after}, [(1, len(R.STICKS), 1)]))
+
+    def test_a_motion_into_the_move_walked_from(self):
+        """An entry's 'from' and 'motion': the demo taps the motion (n shown as the converted lists' ☆), the walk
+        starts from that move, begun at the motion's last input, its first press at GAP; a token held (f*13) is held
+        on to that press, whose stick is not shown again; a 'from' without a motion is left out."""
+        wings, glide = self.ms.move([]), self.ms.move([])
+        crouch_dash = self.ms.move([self.ms.row(0, ONLY | TWO | THREE, wings)])
+        run = self.ms.move([self.ms.row(0x40, ONLY | THREE | FOUR, glide)])
+        names = {'cd': crouch_dash, 'run': run, 'wings': wings, 'glide': glide}
+        entries = R.entries_of([('wings', 'Wings', {'from': 'cd', 'motion': 'f,n,d,d/f'}),
+                                ('glide', 'Glide', {'from': 'run', 'motion': 'f,n,f,f*13'}),
+                                ('glide', 'Lost', {'from': 'gone', 'motion': 'f'}),
+                                ('glide', 'Still', {'from': 'run'})], names.get, log=self.logs.append)
+        self.assertEqual(len(entries), 2)
+        self.assertTrue(any('Lost' in s and 'gone' in s for s in self.logs))
+        self.assertTrue(any('Still' in s and 'no motion' in s for s in self.logs))
+        header, got, demos = read_mvlt(R.convert(self.ms.T, self.ms.aliases, entries, log=self.logs.append))
+        self.assertEqual(got[0]['strings'][3], glyphs(('d', 4)) + '\u2606' + glyphs(('d', 1), ('d', 2),
+                                                                                   ('b', TWO | THREE)))
+        self.assertEqual(demos[0][1][:4], [bytes([0, 0x20, 1, 1]), bytes([0, 0, 1, 1]), bytes([0, 0x40, 1, 1]),
+                                           bytes([0, 0x60, 1, 1])])
+        self.assertEqual(frames(demos[0][1])[3], (3 + R.GAP - 1, bytes([0x50, 0, 1, 1])))   # (n: no input)
+        self.assertEqual(got[1]['strings'][3], glyphs(('d', 4)) + '\u2606' + glyphs(('d', 4), ('d', 12),
+                                                                                   ('b', THREE | FOUR)))
+        held = demos[1][1]
+        self.assertEqual(held[3], bytes([0, 0x20, 13, 1]))
+        self.assertTrue(all(x[1] == 0x20 for x in held[4:6]))            # f still held, then f+3+4 (one glyph)
+        self.assertEqual(frames(held)[-1], (15 + R.GAP - 1, bytes([0x60, 0x20, 1, 1])))
+        with self.assertRaises(ValueError):
+            R.motion_inputs('f,x')
+
+    def test_a_motion_whose_move_goes_on_by_itself(self):
+        """A motion with a press into a move that goes on by itself (no press) into the entry's move: the text is the
+        motion's (u/f+2), the demo its input and then the wait for the move."""
+        blade = self.ms.move([], anim_len=64)
+        chop = self.ms.move([self.ms.row(0, 0, blade, window=(1, 1), start=1)])
+        self.stance_rows([self.ms.row(0x100, ONLY | TWO, chop), self.ms.row(0x200, ONLY | TWO, chop)])
+        entries = R.entries_of([('blade', 'Blade', {'from': 'chop', 'motion': 'u/f+2'})],
+                               {'blade': blade, 'chop': chop}.get, log=self.logs.append)
+        header, got, demos = read_mvlt(R.convert(self.ms.T, self.ms.aliases, entries, log=self.logs.append))
+        self.assertEqual(got[0]['strings'][3], glyphs(('d', 7), ('b', TWO)))
+        self.assertEqual(frames(demos[0][1]), [(0, bytes([0x10, 0x30, 1, 2]))])
+        self.assertGreaterEqual(sum(x[2] for x in demos[0][1]), 64)
 
 
 class References(unittest.TestCase):

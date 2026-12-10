@@ -77,12 +77,12 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 - **No forced input delay**: the two frames the Wii U game waits after each button press are gone (a setting puts
   them back).
 
-### 24 new fighters
+### 25 new fighters
 
 - **17 from Tekken 7**: Kazumi, Lucky Chloe, Eliza, Claudio, Akuma, Gigas, Josie, Katarina, Master Raven, Shaheen,
   Fahkumram, Leroy, Lidia, Kunimitsu II, Negan, Geese Howard and Noctis.
-- **6 from Tekken 8**: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield and Azazel (at his full giant
-  size).
+- **7 from Tekken 8**: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield, Azazel (at his full giant size)
+  and Angel Jin, from its story mode.
 - **1 from Tekken 3**: Gon, made from your Tekken 3 disc image, optionally with his look from his 3DS game.
 - Their own models, moves, voices, effects, command lists and subtitles, and a cell of their own on the select
   screen, which grows a new row when it fills up. No fighter is replaced.

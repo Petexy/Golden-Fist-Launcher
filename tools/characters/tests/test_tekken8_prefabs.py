@@ -85,7 +85,7 @@ class Tekken8PrefabsTest(unittest.TestCase):
                                                      'last_active': 1}]})
         out = summons8.weapons(D, k)
         roots = [w for w in out if w.get('root') is not None]
-        assert [w['pair'] for w in roots] == [3, 4]
+        assert [w['pair'] for w in roots] == [3, 4, 5, 6]
 
     def test_a_named_move_gets_a_body_clip_row_after_its_own(self):
         end = {'id': 0, 'frame': 0, 'value': 0}
@@ -111,6 +111,66 @@ class Tekken8PrefabsTest(unittest.TestCase):
         assert [r['value'] for r in prefabs8._extras(K(), 1)] == [7]
         assert prefabs8._extras(K(), 1)[0]['frame'] == 0x8001
         assert stats["moves showing a body rig's clip the definition names"] == 1
+
+    def test_clips_one_after_another_play_each_from_its_own_frame_led_into_from_the_last(self):
+        import numpy as np
+
+        def clip(*xs):
+            L = np.repeat(np.eye(4)[None, None], len(xs), 0)
+            L[:, 0, 0, 3] = xs
+            return L
+        got = prefabs8.chained([(0, clip(0, 1, 2), 0, False), (3, clip(10, 20), 1, True), (8, clip(5, 6, 7), 1, False)],
+                               blend=1)[:, 0, 0, 3]
+        # the first to its end; halfway from its last frame, then the loop from its second frame on; the last from 6
+        self.assertEqual([round(float(x), 6) for x in got], [0, 1, 2, 11, 10, 20, 10, 20, 8, 7])
+
+    def _air(self):
+        """Made-up tables: 0 the stance, 1 a jump left at its frame 30 for 2, the air move; 3 one with a clip of its own;
+        4 a hop shorter than the opening (from a group); 5 an air attack whose clip holds changes only; 6 a launch, the
+        opponent's, going on to 7 by itself; 8 one nobody reaches; 9 a throw's victim, put there by a property of 4."""
+        END, GROUP, GROUP_END = prefabs8.tagsystem.M.LIST_END, prefabs8.tagsystem.M.GROUP, prefabs8.tagsystem.M.GROUP_END
+
+        def move(a, b, cancel, extra=1):
+            return dict(airborne_start=a, airborne_end=b, cancel=cancel, extraprops=extra, transition=0x8001, anim=0)
+
+        def row(move_id, direction=0, win=1, start=1, button=1):
+            return dict(direction=direction, button=button, extradata=None, win_start=win, win_end=99, start_frame=start,
+                        move_id=move_id, req=0, option=0)
+        end = row(0x8001, END)
+        cancels = [row(1), row(3), row(0, GROUP), end, row(2, win=10, start=30), end, row(7), row(0x8001), end]
+        rows = [dict(id=1, frame=3, value=5), dict(id=0, frame=0, value=0),
+                dict(id=prefabs8.PLAY_PROP, frame=2, value=0x4000), dict(id=0, frame=0, value=0),
+                dict(id=prefabs8.OPPONENT_PLAYS, frame=2, value=9), dict(id=0, frame=0, value=0)]
+        return {'moves': [move(0, 0, 0), move(5, 44, 4), move(1, 20, 3), move(5, 44, 3, 2), move(5, 10, 3, 4),
+                          move(5, 10, 3, 0), move(1, 30, 6), move(1, 30, 3), move(1, 30, 3), move(1, 30, 3)],
+                'extra_move_properties': rows, 'cancels': cancels, 'cancel_extras': [],
+                'group_cancels': [row(4), row(5), row(0, GROUP_END)], 'reactions': [{'standing': 6, 'pb_front': 2}]}
+
+    def test_the_moves_the_opponent_plays_are_told_from_the_fighters_own(self):
+        own, theirs = prefabs8.played_by(self._air(), [0, 0], ('standing',))
+        self.assertEqual((own, set(theirs)), ({0: 0, 1: 1, 2: 2, 3: 1, 4: 1, 5: 1}, {6, 7, 9}))
+
+    def test_an_airborne_move_opens_flaps_and_folds_the_wings_and_the_next_one_flaps_on(self):
+        T, stats, timelines = self._air(), collections.Counter(), []
+        heights = {i: [900] * 60 for i in range(10)}
+        heights[5] = [0] * 60
+
+        def start(segments):
+            timelines.append(segments)
+            return 100 + len(timelines) - 1
+        prefabs8.airborne_clips(T, {'open': 1, 'loop': 3, 'close': 4, 'height': 500}, [0, 0], ('standing',), heights.get,
+                                start, stats)
+        got = [[(r['frame'], timelines[r['value'] - 100]) for r in prefabs8.tagsystem.props(T, m['extraprops'])
+                if r['id'] == prefabs8.PLAY_PROP and r['value'] >= 100 and r['value'] < 0x4000] for m in T['moves']]
+        self.assertEqual(got[1], [(5, ((0, 1, 0, False), (12, 3, 0, True), (40, 4, 0, False)))])
+        # entered 25 frames after the wings began to open: 13 into the flap, folding after its 20 frames in the air
+        self.assertEqual(got[2], [(prefabs8.AT_START, ((0, 3, 13, True), (20, 4, 0, False)))])
+        self.assertEqual(got[4], [(5, ((0, 1, 0, False), (6, 4, 6, False)))])
+        self.assertEqual(got[5], got[4])                    # (a clip of changes to the jump's: in the air as it says)
+        self.assertEqual([i for i, g in enumerate(got) if g], [1, 2, 4, 5])     # (none in a move the opponent plays)
+        self.assertEqual([r['id'] for r in prefabs8.tagsystem.props(T, T['moves'][4]['extraprops'])],
+                         [prefabs8.OPPONENT_PLAYS, prefabs8.PLAY_PROP])          # (its own rows kept)
+        self.assertEqual(stats['airborne moves with their wings open'], 4)
 
     def test_a_summons_shine_reads_its_own_map_and_without_one_there_is_none(self):
         import numpy as np
@@ -201,6 +261,42 @@ class Tekken8PrefabsTest(unittest.TestCase):
         finally:
             prefabs8.rigs = rigs
         assert 'place' not in out[0]
+
+    def test_a_body_rig_whose_top_is_weighted_keeps_it_at_its_still_weapon(self):
+        """Angel Jin's wings: some of their vertices weigh on Spine2, the rig's top, which is then kept: it stays at the
+        still weapon (the walk up its parents never met the top and went on for good), its child in its frame."""
+        import numpy as np
+        rig = prefabs8.BodyRig.__new__(prefabs8.BodyRig)
+        rig.parents, rig.top = [-1, 0, 1], 1           # Root, Spine2 (the top), a wing joint under it
+        rig.kept, rig.up = [1, 2], [-1, 0]
+        rig.O = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+        L = np.repeat(np.eye(4)[None], 3, 0)
+        L[2, :3, 3] = (1.0, 2.0, 3.0)                   # cm
+        got = rig._ttt2(L)
+        assert np.allclose(got[0, :3, :3], rig.O.T) and np.allclose(got[0, :3, 3], 0.0)
+        assert np.allclose(got[1, :3, :3], np.eye(3)) and np.allclose(got[1, :3, 3], (10.0, 20.0, 30.0))
+
+    def test_rest_folds_a_prefab_away_but_one_out_when_no_move_says_otherwise(self):
+        """Every part-3 animation ends in REST's pose: Clive's creatures fold away (their roots' scale 0), Angel Jin's
+        wings (summon 0, REST_SUMMONS) stay at their bind, folded down his back (folded away, they went at the end of
+        his first wing move for the rest of the round)."""
+        import numpy as np
+        skel = {'names': ['body', 'cha:OPT600_a', 'cha:OPT601_b', 'cha:OPT602_c'], 'parent': [-1, 0, 1, 0],
+                't': np.zeros((4, 3)), 'r': np.zeros((4, 3)), 's': np.ones((4, 3))}
+        rigs = [types.SimpleNamespace(kept=[0, 1], spec={'summon': 0}),       # roots: bone 0 (OPT600)
+                types.SimpleNamespace(kept=[0], spec={'summon': 6})]          # ... and bone 2 (OPT602)
+        rest = prefabs8.rest_locals(skel, 1, rigs, types.SimpleNamespace(REST_SUMMONS=(0, 62)))
+        assert np.allclose(rest[0], np.eye(4)) and np.allclose(rest[1], np.eye(4))
+        assert np.allclose(rest[2, :3, :3], 0.0)
+        rest = prefabs8.rest_locals(skel, 1, rigs, types.SimpleNamespace())
+        assert np.allclose(rest[0, :3, :3], 0.0) and np.allclose(rest[1], np.eye(4))
+
+    def test_a_costume_part_that_is_a_prefabs_or_a_weapons_mesh_is_drawn_elsewhere(self):
+        from ttt2char.convert import model
+        d = types.SimpleNamespace(PREFABS={'models': [{'mesh': '/Game/X/SK_CH_xxa_exp_1p'}]})
+        parts = [('bdf', '/Game/X/SK_CH_xxa_bdf'), ('ex0', '/game/x/sk_ch_xxa_exp_1p'), ('ex1', '/Game/X/SK_Sword')]
+        assert model.drawn_elsewhere(d, parts, [('wpn', '/Game/X/SK_Sword')]) == {'ex0', 'ex1'}
+        assert model.drawn_elsewhere(types.SimpleNamespace(), parts, []) == set()
 
     def test_a_veined_summon_glows_on_its_metal_and_its_membranes_are_lit(self):
         import numpy as np

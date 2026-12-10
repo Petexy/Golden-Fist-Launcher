@@ -122,5 +122,56 @@ class Joined(unittest.TestCase):
         self.assertIsNone(namecall.joined(calls, {'start': ('gan', 0.04), 'end': ('lee', 0.03), 'crossfade': 0.045}))
 
 
+
+class WordsJoined(unittest.TestCase):
+    """Angel Jin's call: one call whole, then another call's first or last word, found by their sound."""
+    RATE = 44100
+
+    def call(self, *spans):
+        """A made-up call: per (start s, end s, kind) a 150 Hz voice or a 'hiss' (noise above 2.5 kHz), the rest
+        silence -> int16."""
+        x = np.zeros(int(1.2 * self.RATE))
+        rng = np.random.default_rng(7)
+        for a, b, kind in spans:
+            n = int((b - a) * self.RATE)
+            if kind == 'hiss':
+                noise = rng.standard_normal(n)
+                part = namecall.fft_filter(noise, self.RATE, lambda f: (f > 3000).astype(float)) * 0.2
+            else:
+                part = sine(150, n, self.RATE, 0.4)
+            x[int(a * self.RATE):int(a * self.RATE) + n] = part
+        return np.round(x * 32767).astype(np.int16)
+
+    def test_the_first_word_ends_at_the_dip_before_the_second(self):
+        x = self.call((0.05, 0.40, 'voice'), (0.45, 0.9, 'voice')).astype(np.float64) / 32768
+        self.assertTrue(0.40 <= namecall.first_word_end(x, self.RATE) <= 0.45)     # (in the silence between)
+
+    def test_the_last_word_starts_at_its_hiss(self):
+        x = self.call((0.05, 0.50, 'voice'), (0.50, 0.58, 'hiss'), (0.58, 0.9, 'voice')).astype(np.float64) / 32768
+        self.assertAlmostEqual(namecall.last_word_start(x, self.RATE), 0.50 - namecall.LAST_WORD_LEAD, delta=0.012)
+        self.assertIsNone(namecall.last_word_start(self.call((0.05, 0.9, 'voice')).astype(np.float64) / 32768,
+                                                   self.RATE))
+
+    def test_the_words_one_after_another_without_silence(self):
+        made = {'one': self.call((0.05, 0.6, 'voice')),
+                'two': self.call((0.05, 0.50, 'voice'), (0.50, 0.58, 'hiss'), (0.58, 0.9, 'voice'))}
+        # (the first word with a long quiet tail, as a name's end: the join cuts it where it falls 12 dB)
+        one = made['one'].astype(np.float64)
+        one[int(0.6 * self.RATE):int(0.8 * self.RATE)] = sine(150, int(0.2 * self.RATE), self.RATE, 0.4) * 32767 * \
+            np.geomspace(0.1, 0.001, int(0.2 * self.RATE))
+        made['one'] = np.round(one).astype(np.int16)
+        y = namecall.words_joined(lambda code: (self.RATE, made[code]),
+                                  {'words': [('one', 'whole'), ('two', 'last')], 'crossfade': 0.015})
+        self.assertIsNotNone(y)
+        # (0.55 s of the first, crossfaded 15 ms into the second's 0.42 s from 20 ms before its hiss: about 0.98 s)
+        self.assertAlmostEqual(len(y) / self.RATE, 0.98, delta=0.03)
+        t, rms = namecall.frames_rms(y.astype(np.float64) / 32768, self.RATE, 0.001)
+        inside = (t > 0.1) & (t < len(y) / self.RATE - 0.1)
+        self.assertFalse(np.any(rms[inside] < rms.max() - 20))          # (no silence between the words)
+        self.assertEqual(namecall.joined_codes({'words': [('one', 'whole'), ('two', 'last')]}), ['one', 'two'])
+        self.assertIsNone(namecall.words_joined(lambda code: (self.RATE, made[code]),
+                                                {'words': [('one', 'last')], 'crossfade': 0.015}))
+
+
 if __name__ == '__main__':
     unittest.main()

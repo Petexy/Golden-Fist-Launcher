@@ -63,6 +63,30 @@ class Latches(unittest.TestCase):
         self.assertFalse(moveset.OWN_INPUT['t7'])
 
 
+class StatesAndDistances(unittest.TestCase):
+    """799 (0 in every saved fighter's rows) true and left out; requirement 2's values passed as distances (FIT does
+    not test them: TTT2's movesets pass 0 and 1536 alone, Angel Jin's string steps 1600 and 2600)."""
+
+    def setUp(self):
+        self.k = Source8(refs=[(0, 'own')])
+        self.c = converter(self.k, req={0: 0, 2: 2, 44: 46})
+        self.c.usage['values'] = {'req': {2: {0, 1536}, 46: {0}}, 'prop': {}}
+
+    def conv(self, *rows):
+        start, ok = self.c.conv_reqs(self.k.req(*rows))
+        return converted(self.c, start) if ok else None
+
+    def test_state_799_clear(self):
+        self.assertEqual(self.conv((358, 1), (799, 0)), [(313, 1)])
+        self.assertIsNone(self.conv((799, 1)))
+        self.assertEqual(self.c.stats['Tekken 8-only requirements true (left out): state 799 clear'], 1)
+
+    def test_requirement_2_keeps_its_parameter(self):
+        self.assertEqual(self.conv((358, 1), (44, 0), (2, 1600)), [(313, 1), (46, 0), (2, 1600)])
+        self.assertEqual(self.conv((2, 2600)), [(2, 2600)])
+        self.assertEqual(self.c.stats['requirement with a parameter TTT2 never passes -> false'], 0)
+
+
 def row(direction, button, move_id=0, req=None):
     return dict(direction=direction, button=button, req=req, extradata=None, win_start=1, win_end=32767,
                 start_frame=1, move_id=move_id, option=0)

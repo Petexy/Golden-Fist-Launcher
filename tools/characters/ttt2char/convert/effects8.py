@@ -43,7 +43,8 @@ from ..tekken8 import material as material8, niagara, niagarasim, staticmesh as 
 EFFECT_NAME = 'eff_t8_%d'            # the converted effect of a Tekken 8 id, in the pack's alo/
 SPAWN, STOP = 0x8039, 0x8035         # Tekken 8's effect properties (value: the effect id)
 FLOOR = 'floor'                      # TEKKEN8_EFFECTS: {id: part, or (part, FLOOR): placed from the floor}; a part
-                                     # may be {summon: part} (moveset.Converter.effect8_rows)
+                                     # may be {summon: part} (moveset.Converter.effect8_rows), or ROW
+ROW = 'row'                          # ... the part each Tekken 8 row names (moveset.ROW_PARTS8: one id, several)
 CURVE_POINTS = 16                    # samples of a curve over the particle's life (particles.py keeps 8 keys)
 GPU_BRIGHTNESS = 2.0                 # GPU emitters' colour scale (compiled in; the materials' HDR boost is 2)
 MAX_BRIGHTNESS = 8.0                 # (a CPU emitter's colour scale, its ScaleColor literal: at most this)
@@ -73,11 +74,14 @@ ALPHA_CURVES = re.compile(r'Scale Alpha|Alpha', re.I)
 
 
 def parts(d):
-    """A definition's TEKKEN8_EFFECTS -> {effect id: (body part, or {summon: body part}, placed from the floor)}."""
+    """A definition's TEKKEN8_EFFECTS -> {effect id: (body part, or {summon: body part}, or ROW, placed from the
+    floor)}."""
     out = {}
     for i, spec in (getattr(d, 'TEKKEN8_EFFECTS', None) or {}).items():
-        part, where = (spec, None) if isinstance(spec, (int, dict)) else (spec[0], spec[1] if len(spec) > 1 else None)
-        part = {int(n): int(p) for n, p in part.items()} if isinstance(part, dict) else int(part)
+        part, where = (spec, None) if isinstance(spec, (int, dict, str)) else \
+            (spec[0], spec[1] if len(spec) > 1 else None)
+        part = {int(n): int(p) for n, p in part.items()} if isinstance(part, dict) else \
+            ROW if part == ROW else int(part)
         out[int(i)] = (part, where == FLOOR)
     return out
 
@@ -519,6 +523,13 @@ def measured_cascade(e, r, m, sm=None, floor=False, alpha=1.0, once=False, offse
 TURNED_DISTS = {'LocationDirect': (('Location', 'vector'),), 'Location': (('StartLocation', 'vector'),),
                 'Velocity': (('StartVelocity', 'vector'),), 'TypeDataMesh': (('RollPitchYawRange', 'rotator'),),
                 'MeshRotation': (('StartRotation', 'vector'),), 'MeshRotationRate': (('StartRotationRate', 'vector'),)}
+
+
+# A definition's TEKKEN8_EFFECT_TUNE 'bone_frame' (ids): a Tekken 8 effect attached to a limb (Angel Jin's light
+# blades along his forearms) is converted for the bone's own frame, where TTT2 places its own effects (no LEVEL_MARK),
+# its emitters turned by BONE_TURN: Tekken 8's X, along the bone, to the converted -Y, which is TTT2's x (along the
+# bone too, both sides); its Y to X (TTT2's z), its Z stays (TTT2's y).
+BONE_TURN = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 
 
 def counter_pitch(degrees):
@@ -1140,11 +1151,13 @@ class Converter(P.Converter):
         self.materials = Materials(store)
         self.textures = Textures(store, first_texture_id)
         self.tune = {}                  # a definition's TEKKEN8_EFFECT_TUNE (convert_fighter)
-        self.turn = None                # the system's counter_pitch while system8 converts one the tune names
+        self.turn = None                # the system's counter_pitch or BONE_TURN while system8 converts one the tune
+                                        # names
+        self.bone_frame = False         # ... and whether it is for the bone's own frame ('bone_frame')
         self.stats.update({'left out (ribbons, lights)': 0, 'left out (a flat box)': 0})
 
     def emitter(self, em, cap_frames=None):
-        if self.turn is not None:       # (TEKKEN8_EFFECT_TUNE 'pitched': turned back from the runtime's pitch)
+        if self.turn is not None:       # (TEKKEN8_EFFECT_TUNE 'pitched' or 'bone_frame')
             em = turned(em, self.turn)
         return super().emitter(em, cap_frames)
 
@@ -1304,14 +1317,18 @@ class Converter(P.Converter):
         spawn rates emit for one loop (cascade); source: its Tekken 8 id (the tune's per id values); at: a place (cm:
         ahead, right, up) its emitters are moved to (a projectile's look: convert_fighter's looks)."""
         pitch = (self.tune.get('pitched') or {}).get(source)
-        self.turn = counter_pitch(pitch) if pitch else None
+        self.bone_frame = source in (self.tune.get('bone_frame') or ())
+        self.turn = BONE_TURN if self.bone_frame else counter_pitch(pitch) if pitch else None
         try:
             return self._system8(system, floor, cap_frames, once, source, at)
         finally:
-            self.turn = None
+            self.turn, self.bone_frame = None, False
 
     def _system8(self, system, floor, cap_frames, once, source, at):
         docs = self._docs()
+        if self.bone_frame:                 # (TTT2's own placement: the bone's frame)
+            for d in docs:
+                P._set(d['root'], '>I', P.LEVEL_MARK[0], 0)
         doc = docs[1] if floor else docs[0]
         colour = palette(system)
         measured = getattr(self, 'measured', False)

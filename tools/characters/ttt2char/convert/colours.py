@@ -31,6 +31,8 @@ FIRST_PALETTE = 51                 # the palette numbers the added fighter's col
 ID_BASE = 500                      # NU_vReg_04.w / 07.w = ID_BASE + palette number (as the game's own costumes)
 MAX_ERROR = 30 / 255.0             # fit(max_error): how far a texel's 1P colour in the layer may be from its own
 PASSES = 3                         # fit(max_error): fits, each without the texels the one before missed
+ADD_MOST = 4.0                     # fit_add: the most a channel of an added layer's palette colour may be
+ADD_TOP = 99.0                     # fit_add: the percentile of the texels' amounts its palette colour stands for
 
 
 class Palette:
@@ -45,12 +47,12 @@ class Palette:
             used |= {(int(x), int(y)) for x, y in re.findall(r'x="(\d+)" y="(\d+)"', text)}
         self.free = [(x, y) for y in range(32, 0, -1) for x in range(64, 0, -1) if (x, y) not in used]
 
-    def place(self, rgb):
-        """A palette entry (x, y, s) giving exactly rgb."""
+    def place(self, rgb, bright=False):
+        """A palette entry (x, y, s) giving exactly rgb; bright: rgb may be over 1 (an added layer's: fit_add)."""
         if not self.free:
             raise ValueError('no free cell left in the colour grid')
         x, y = self.free.pop(0)
-        self.grid[y - 1, x - 1, :, :] = np.clip(np.asarray(rgb, np.float64), 0, 1)
+        self.grid[y - 1, x - 1, :, :] = np.clip(np.asarray(rgb, np.float64), 0, ADD_MOST if bright else 1)
         return (x, y, 9)
 
     def grid_bytes(self):
@@ -122,6 +124,34 @@ def fit(c1, c2, palette, max_error=None, satin=None, lift=None):
     b = np.zeros(changed.shape)
     b[changed] = lab
     return dict(alpha=changed.astype(np.float64), shade=out_shade, b=b, groups=groups)
+
+
+def fit_add(c1, c2, drawn, palette, gain=1.0):
+    """A 2P colour layer ADDED to what is under it (model.py: a definition's TEKKEN8['layer_add']), for a material
+    whose own colour no palette reaches (drawn unlit: Angel Jin's wings): 1P and 2P colours (H, W, 3) in 0..1 (the
+    texture's own encoding) and the texels its alpha draws (H, W) bool -> None when player 2 needs nothing added, else
+    fit()'s dict. Player 1's palette colour is black (the layer adds nothing); player 2's the colour of what turns his
+    colours into player 2's (c2 - c1 where above 0: its mean's hue) at its most (ADD_TOP) x gain (a number, or one for
+    each of R, G, B: the stage's light takes the layer's channels to the screen unlike the unlit colour under it), which
+    may be over 1 (the game lights the layer as a cloth and adds that); each texel's shade how much of it that texel
+    takes (the feathers' own shading kept: at one shade for all a flat colour lay over them), filled in under the alpha
+    (no dark rim where the layer's edge texels mix with those round them)."""
+    drawn = np.asarray(drawn, bool)
+    add = np.clip(np.asarray(c2, np.float64) - np.asarray(c1, np.float64), 0, None)
+    if drawn.mean() < 0.002 or float(add[drawn].max(initial=0.0)) <= CHANGED:
+        return None
+    hue = add[drawn].mean(0)
+    hue = hue / np.linalg.norm(hue)
+    amount = np.clip(add @ hue, 0, None)
+    top = float(np.percentile(amount[drawn], ADD_TOP))
+    if top <= CHANGED:
+        return None
+    rgb2 = hue * top * np.asarray(gain, np.float64)
+    from ..tekken8 import bake as bake8
+    shade = np.clip(amount / top, 0, 1)
+    shade = bake8.fill_under(np.repeat(shade[..., None], 3, -1).astype(np.float32), drawn)[..., 0].astype(np.float64)
+    group = (palette.place((0.0, 0.0, 0.0)), np.zeros(3), palette.place(rgb2, bright=True), rgb2)
+    return dict(alpha=drawn.astype(np.float64), shade=shade, b=np.zeros(drawn.shape), groups=[group, group], add=True)
 
 
 def drawn_triangles(uv, tris, alpha, ref, margin=0, budget=1 << 22):

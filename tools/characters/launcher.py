@@ -89,7 +89,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from ttt2char import native, pack, python_packages, signals, source   # noqa: E402  (these need no numpy)
-from ttt2char.characters import CHARACTERS, definition, game_of  # noqa: E402
+from ttt2char.characters import CHARACTERS, definition, game_of, tekken8_parts  # noqa: E402
 from ttt2char.tekken7 import autodump                          # noqa: E402
 from ttt2char.tekken7 import subtitles as subtitles7            # noqa: E402
 from ttt2char.tekken7.pak import pak_names                     # noqa: E402
@@ -304,7 +304,8 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
                    'needs_game': d.CODE in copyless and d.CODE not in held}
         if tekken8_fighter:
             own = getattr(d, 'MOVESET_SOURCE', None) == 'tekken8'       # (importer.converts_tekken8, without numpy)
-            fighter['moveset_saved'] = not own or dump8.whole(dump8.saved_files(d.TEKKEN8_CODE, movesets8))
+            fighter['moveset_saved'] = not own or all(dump8.whole(dump8.saved_files(code, movesets8))
+                                                      for _, code in tekken8_parts(d))
             if own and not fighter['moveset_saved'] and build_known is None:
                 build_known = found8['found'] and dump8.known_build(found8['path'])
             fighter['stand_in'] = d.CODE in loaded and loaded[d.CODE]['stand_in'] != ''

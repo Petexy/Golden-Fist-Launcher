@@ -121,8 +121,17 @@ class Roster(unittest.TestCase):
         self.assertTrue(all(len(c) == 3 and c.isalpha() and c.islower() for c in codes))
         self.assertNotIn(autodump.COMMON, codes)
         self.assertTrue(set(autodump.DLC) <= set(autodump.ROSTER))
-        base = [fid for fid in autodump.ROSTER if fid not in autodump.DLC]
+        self.assertTrue(set(autodump.STORY) <= set(autodump.ROSTER))
+        self.assertFalse(set(autodump.STORY) & set(autodump.DLC))
+        base = [fid for fid in autodump.ROSTER if fid not in autodump.DLC and fid not in autodump.STORY]
         self.assertEqual(base, list(range(33)))             # (the base game's 32 fighters and Azazel always are owned)
+
+    def test_story_fighters_no_references(self):
+        """A story fighter (a copy of another's moves) is never an id-map reference; its own import saves it."""
+        self.assertNotIn(0x75, autodump.reference_ids())
+        self.assertNotIn(KAZUYA, autodump.reference_ids([KAZUYA]))
+        self.assertIn(KAZUYA, autodump.reference_ids())
+        self.assertEqual(autodump.story_codes(), {autodump.ROSTER[f][0] for f in autodump.STORY})
         self.assertEqual(len(set(autodump.DLC.values())), len(autodump.DLC))
         self.assertEqual(autodump.ROSTER[REINA], ('zbr', 'Reina'))
 

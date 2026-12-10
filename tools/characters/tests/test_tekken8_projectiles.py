@@ -1,6 +1,6 @@
 """Unit tests of the converter's Tekken 8 projectile rows and slow throws (convert/moveset.py: PROJ_SHAPE8, PROJ_GROUND8,
-THROW_LATE8 in contact_unseen, THROWN_FIRST; Azazel's crystals, vortices, throws and waves), on made-up tables (no game
-files needed).
+THROW_LATE8 in contact_unseen, THROWN_FIRST; Azazel's crystals, vortices, throws and waves; beams, BEAM8 and
+PROP_DROP8), on made-up tables (no game files needed).
 
     python3 -m unittest tests/test_tekken8_projectiles.py      (from tools/characters)
 """
@@ -234,6 +234,16 @@ class Beams(unittest.TestCase):
         rows = self.beam((36, 0x8262, 17, None), (36, 0x8263, 3, None))
         self.assertNotIn((36, 0x8146, 5), rows)
 
+    def test_drop_in_every_move(self):
+        # Angel Jin's lightning crawling up his body (0x8031, part 19 at 10) as his laser starts and in his other moves:
+        # left out of every move (PROP_DROP8), a beam's or not
+        self.c.beam8, self.c.drop8 = {17: 0, None: 0}, frozenset({0x8031})
+        said = "property dropped: the definition's (TEKKEN8['drop'])"
+        rows = self.beam((10, 0x8031, 19, None), (36, 0x8262, 17, None), (36, 0x8263, 3, None))
+        self.assertEqual(rows, [(36, 0x8145, 0), (36, 0x8146, 5)])
+        self.assertEqual(self.c.stats[said], 1)
+        self.assertEqual(self.beam((10, 0x8031, 19, None)), [])
+        self.assertEqual(self.c.stats[said], 2)
 
 if __name__ == '__main__':
     unittest.main()

@@ -268,7 +268,7 @@ class SummonsTest(unittest.TestCase):
         w = summons8.weapons(definition(STAFF, TAIL), k)
         self.assertEqual(w[:2], [STAFF, TAIL])
         self.assertEqual([(x['bone'], x['parent'], x['pair'], x['summon'], x['root']) for x in w[2:]],
-                         [('root_a', 'HARA_ROT1', 4, 63, 0), ('root_b', 'HARA_ROT1', 5, 63, 1)])
+                         [('root_%s' % x, 'HARA_ROT1', 4 + n, 63, n) for n, x in enumerate('abcd')])
         self.assertEqual(w[2]['points'], {0xFA: ('origin', 2)})
         self.assertEqual(w[3]['points'], {0xFB: ('origin', 3)})
         self.assertEqual(summons8.weapons(definition(), k)[0]['pair'], 0)

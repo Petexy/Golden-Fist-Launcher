@@ -573,31 +573,33 @@ def tekken8_ready(fighters, movesets, progress):
         print('Tekken 8 cannot run to save movesets (%s): the ones saved before are used' % error)
         return dict.fromkeys(wanted, str(error))
     # (a reference's motbin alone, as another Tekken 8 fighter's import saves the others, is no moveset saved)
-    missing = [f for f in wanted
-               if not dump8.whole(dump8.saved_files(importer.definition(f).TEKKEN8_CODE, movesets, version))]
+    from ttt2char.characters import tekken8_parts
+    missing = [f for f in wanted if not all(dump8.whole(dump8.saved_files(code, movesets, version))
+                                            for _, code in tekken8_parts(importer.definition(f)))]
     if not missing:
         return {}
     if not dump8.known_build(t8.game):              # (the helper would refuse it: nothing is started)
         why = dump8.UNKNOWN_BUILD % (version['build'] or 'unknown')
         print('Tekken 8 cannot run to save movesets (%s): the ones saved before are used' % why)
         return dict.fromkeys(missing, why)
-    ids = [importer.definition(f).TEKKEN8_ID for f in missing]
+    ids = list(dict.fromkeys(fid for f in missing for fid, _ in tekken8_parts(importer.definition(f))))
     print('Saving %d Tekken 8 moveset(s) first (Tekken 8 runs hidden in the background for a minute) ...'
           % len(missing))
     from ttt2char.texts import tr
     progress('step', 'dump', tr('worker.saving_tekken8', 'Saving what Tekken 8 has only while it runs (it runs hidden '
                                                          'in the background for a minute)'))
     try:
-        _, skipped = dump8.dump(ids, movesets, references=[fid for fid in dump8.ROSTER if fid not in ids])
+        _, skipped = dump8.dump(ids, movesets, references=dump8.reference_ids(ids))
     except dump8.DumpError as error:
         print('Tekken 8\'s movesets could not be saved (%s): the ones saved before are used' % error)
         return dict.fromkeys(missing, str(error))
     unsaved = {}
     for f in missing:
         d = importer.definition(f)
-        if d.TEKKEN8_ID in skipped:
-            print('%s\'s Tekken 8 moveset could not be saved: %s' % (d.NAME, skipped[d.TEKKEN8_ID]))
-            unsaved[f] = skipped[d.TEKKEN8_ID]
+        why = next((skipped[fid] for fid, _ in tekken8_parts(d) if fid in skipped), None)
+        if why is not None:
+            print('%s\'s Tekken 8 moveset could not be saved: %s' % (d.NAME, why))
+            unsaved[f] = why
     return unsaved
 
 

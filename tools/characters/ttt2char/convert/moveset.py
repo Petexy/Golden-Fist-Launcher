@@ -149,7 +149,12 @@ REQ_FALSE = {
 REQ_T8ONLY = {476: ('param2', 0, 'player variable'), 439: ('param_lo', 0, 'opponent variable'),
               453: ('always', None, 'buttons held'), 667: ('param', 0, 'game mode 4'),
               801: ('param', 0, 'game mode 14'), 1028: ('param', 0, 'Heat'),
-              461: ('always', None, 'the opponent\'s throw-break state clear')}
+              461: ('always', None, 'the opponent\'s throw-break state clear'),
+              799: ('param', 0, 'state 799 clear')}
+# (799 was not read from the requirement function: every saved fighter passes it 0 alone, beside the Heat tests of
+# their Heat rows (Reina's, Victor's ... each with 1028(1) or 668 too: false all the same), and alone on Devil Jin's
+# u/f+4's 4 (Dj_AIR_kickD -> its latch, as Angel Jin's) and Angel Jin's string steps (d+1,1,1's pause -> d+1,1,1,3),
+# which never went on while it made their rows false)
 # "player / opponent is character <roster id>" requirements; the first two of each game are the owner's. Tekken 8's
 # 224 is the owner's too (TTT2's 206, by the id maps: "the player's motion row is <param>", Jun's moves test 206(42)
 # where Reina's test 224(28)), its parameter a Tekken 8 roster id (8 Kazuya, 34 Lidia, ...): folded at conversion
@@ -332,7 +337,12 @@ REQ_OVERRIDE['t8'].update({491: 3, 493: 7})
 # ... and the parameter of a distance test is a distance in both games' units (the Ultimate Tackle tac02xk: Tekken 8
 # `(23, 1408)` and `(24 / 25 / 26, 1600)`, TTT2 `(23, 1408)` and `(24 / 25 / 26, 1536)`): FIT does not test it (TTT2
 # passes 1536 alone with 24..26, so the tackle's side and back catches were left out)
-DISTANCE_REQ = {'t7': set(), 't8': set(range(3, 35))}
+# Requirement 2 is no distance but takes its parameter all the same: TTT2's never reads it (sub_0404FF30's case 2
+# tests the opponent's state against the player's, whatever the row passes), yet passes one, the electric's follow-up
+# on hit, Kz_/Dj_/Ag_dslp -> dsrp `(2, 1536)`, as Tekken 8 passes Devil Jin's and Angel Jin's `(2, 1600)` and
+# `(2, 2600)` (and grl's; no other saved fighter a value). FIT had made those false: f,n,d,d/f+1,1,1 and
+# u/f+3+4,1+2 never went on. Exempt here with the distances (their values kept: TTT2 ignores them)
+DISTANCE_REQ = {'t7': set(), 't8': set(range(3, 35)) | {2}}
 # A cancel row that only takes its requirement list's actions has extradata 0x2800 in TTT2 (60251 rows of its own
 # movesets, none 0x2c00); Tekken 8 also writes 0x2c00 (Reina 26 rows, Azucena 3). In game such a row taken on the hit
 # (`auto [hit, 0x8001, sounds]`) kept every later hit row of the move from being taken: Reina's low sweeps' Sentai row
@@ -413,7 +423,19 @@ BODY_LOOK8 = 0x83ca
 # Tekken 8's hide (value 1 hides him, 0 shows him again; TTT2's is the tag-out's): under a body look Tekken 8 hides his
 # body but draws the look in his shape, a figure of fire; TTT2's hides him whole (a 'skins' entry's 'hidden': skin8_hidden)
 HIDE8 = 0x82c1
-PROP_OVERRIDE = {'t7': {0x8255: 0x8193, 0x8256: 0x8194, 0x8038: EFFECT_PROP}, 't8': {0x82c5: 0x8193, 0x82c6: 0x8194}}
+# Tekken 8's teleports (0x82ab, value 1 at 0x8001: Angel Jin's run b+3+4 and his on-hit warps, five moves; no other of
+# the saved fighters has it) hide him (HIDE8) and Tekken 8 draws his warp's light; TTT2's hide takes him away at once,
+# and the warp's effect (64, on the floor) did not read: the user saw him "just disappear without anything". A
+# definition's MOVESET['teleport_warp8'] (opt-in) {'out': (fade, flash), 'in': (fade, flash)} gives those hides the
+# runtime's warp (TT_WARP, title/warp.cpp, Noctis's): a hide at a plain frame f fades him out over the `fade` frames
+# before it (when at least TELEPORT8_MIN_FADE are left), a show fades him in from its frame, each with his warp's light
+# over `flash` frames. The hide rows stay (TTT2's hide keeps him away between the two). A vanish too early for a fade
+# (the warp's light, EFFECT8_SPAWN, at its frame: the on-hit warps hide at their start or frame 2) is written after one
+# from frame 1 instead (teleport_hide_frame); a hide at the start without the light (still hidden from the move before:
+# the run teleport's appear) stays
+TELEPORT8 = 0x82ab
+TELEPORT8_MIN_FADE = 4
+PROP_OVERRIDE ={'t7': {0x8255: 0x8193, 0x8256: 0x8194, 0x8038: EFFECT_PROP}, 't8': {0x82c5: 0x8193, 0x82c6: 0x8194}}
 # Moveset variables: numbers of a player's that its moves set and test (TTT2's at player +1532 + 4k, counted down each
 # frame by the game). TTT2 tests variable k with 232 + k (>= param) and 261 + k (<= param) and sets it with VAR_SET[k]
 # (sub_03AE86A0's table, id - 0x8058: 0x8064..0x8067 set 0..3, 0x806C (set, + 1 add, + 2 subtract) 4, 0x806F 5,
@@ -743,8 +765,20 @@ BEAM8 = {0x8262: 0x8145, 0x8263: 0x8146, 0x8264: 0x8147}
 # (Devil Jin's: mfm_dvjbeam00/01.nud): the definition's TEKKEN8['beam_look'] names whose the pack gets (importer)
 BEAM_EFFECT = 100
 BEAM_LOOK = '%s/alo/eff_koyuu_beam00.alo'
+# A definition's TEKKEN8['drop']: Tekken 8 properties left out of every list of every move (map_prop). Angel Jin's
+# 0x8031, the lightning crawling up the body as a laser charges or a hand glows, body part by body part, is TTT2's
+# 0x801d, the fighter's own effect: the donor's purple lightning, his body dark blue in it (TTT2's lasers have no such
+# rows; its Devil Jin's are in transformations, power-ups and items)
+PROP_DROP8 = 'drop'
+# A definition's TEKKEN8['effects_end_with_move']: an effect a move spawns ends with the move (split_effects) also where
+# no row stops it. Tekken 8's movesets carry no animation lengths (motbin anim_len 0: its game sets them on loading), so
+# frames_left takes the move's TTT2 animation's (anim_frames); without it such an effect emits for as long as its own
+# loops (an id some move stops: particles.LOOP_CAP, Angel Jin's charge balls on his hands through his stance)
+EFFECTS_END8 = 'effects_end_with_move'
 THROWING_HAND = 13                   # body part TE_L: where a thrown weapon's look is before its projectile moves
 EFFECT_PARTS = 21                    # body parts TTT2 places effects on (its skeleton's first records); others: 0
+ROW_PARTS8 = {27: 5, 120: 13, 121: 9}  # Tekken 8 effect rows' parts above those (a definition's effects8.ROW): its
+                                     # head, left and right hand holders
 TTT2_EFFECT_PARTS = {27}             # ... and the parts above them TTT2's own moves use (asa, kaz, knm, cbt)
 # Hit locations the id maps leave out (no TTT2 code pairs with them often enough) that have no position in TTT2 (its
 # hit test places codes 0..77; facts: a move's hit box is two pairs of points, (point, 0) a single one): Tekken 8's
@@ -878,6 +912,12 @@ DAMAGE_DEAL = {'t7': {0x821c: 0x8058, 0x821d: 0x8059}, 't8': {0x828c: 0x8058, 0x
 # takes them off its own fighter) is dealt by the attacker's move at that frame (TTT2's 0x8058 on a move a hit, not a
 # throw, put the victim in deals nothing: the game log of Clive's level moves)
 DIRECT_DAMAGE8 = 0x808E
+# A throw's victim move dealing points itself (0x8087 at a frame; the id maps make it TTT2's 0x8059) where its
+# attacker's move deals what is left of its amount at that frame (0x828c 0%): the attacker's rest counts those points
+# as dealt, or the throw deals them twice. Angel Jin's Thunder Chain (f,n,d,d/f+1,1): amount 30, 0% at 201 and the
+# victim's 30 at 201 dealt 60 for the throw in game (96 with its hit, Tekken 8 30 + 30); the only throw victim with
+# 0x8087 in the 42 saved Tekken 8 movesets (Anna's #2337 has no deal on the attacker: there it is the deal)
+VICTIM_POINTS8 = {'t7': None, 't8': 0x8087}
 # Floor breaks. TTT2 breaks a stage's breakable floor when a row 0x8138 of the victim's move fires (sub_03AE6B6C; then
 # every player above the hole falls, the victim by the row's value: 0 a hit's fall, 1 a thrown one, 10 points): its
 # throws have the row some 20 frames after the victim lands (He_FRnage_y lands at 81 and breaks at 100, Jack's pile_y
@@ -1168,14 +1208,16 @@ def classify8(k, donor):
     common bank (a Tekken 8 generic move TTT2 has no name for: it is converted only when one of the fighter's own
     moves or a reaction needs it, Converter.target)."""
     g = set(donor.move_name(i) for i in range(len(donor.tables['moves'])))
-    own = (own_prefix(k) or '\0') + '_'
+    # (a merged moveset's base fighter's prefix is his own too: tekken8/merge.py)
+    owns = tuple(p + '_' for p in (getattr(k, 'prefixes8', None) or (own_prefix(k) or '\0',)))
+    owns += tuple(p.lower() for p in owns)
     out = []
     for i in range(len(k.tables['moves'])):
         n = k.move_name(i)
         if not n or n.startswith(UNNAMED):
             out.append('K' if k.anim_ref(i)[1] == 'own' else 'N')
         else:
-            out.append('K' if n.startswith((own, own.lower())) else 'G' if n in g else 'T')
+            out.append('K' if n.startswith(owns) else 'G' if n in g else 'T')
     return out
 
 
@@ -1190,10 +1232,12 @@ def generic_animations(k, cls, donor_anim):
     """{Tekken 8 animation key: the donor's animation} of the common-bank clips the 'G' moves of Tekken 8 fighter k
     play (cls: classify8's; donor_anim(i): the donor's animation of 'G' move i), the first such move's. A 'G' move
     playing one of the fighter's own clips borrows it (Reina's sWALK_00BMv plays her stance): the donor's animation
-    of that move would replace her own clip in her own moves, so those clips are left out."""
+    of that move would replace her own clip in her own moves, so those clips are left out. So is motOrigin, the empty
+    first move: Tekken 8's points at the clip of the trip sDm_Fjn40C, TTT2's at the jump (sJUMP_00_), and the opponent
+    tripped by Devil Jin's f,n,d,D/F+3 jumped up instead of falling (Angel Jin's and Miary Zo's imports)."""
     out = {}
     for i, c in enumerate(cls):
-        key, bank = k.anim_ref(i) if c == 'G' else (None, None)
+        key, bank = k.anim_ref(i) if c == 'G' and k.move_name(i) != 'motOrigin' else (None, None)
         if key is not None and bank == 'com':
             out.setdefault(key, donor_anim(i))
     return out
@@ -1246,7 +1290,16 @@ class Converter:
     # their place (MOVESET['own_reactions']: source names, '#<index>' for unnamed Tekken 8 moves (resolve_keys);
     # target()), by __init__
     own_reactions = frozenset()
-    flag_reqs, flag_props = {}, {}      # the definition's state flags (FLAG_ON): test id -> (variable, kind), property
+    # MOVESET['own_air_reactions8'] (Tekken 8, opt-in: Angel Jin): the fighter's unnamed reactions of an opponent in
+    # the air keep Tekken 8's own move (target()), and its air slams their own spike (conv_hitconds), in place of the
+    # TTT2 moves the reaction evidence puts there. Those float, land and push otherwise (his 2+3's #55: 13 frames up,
+    # TTT2's aDw_ym_y01R 38; u+2+3's spike #37 the donor's after-bound hop), so Tekken 8's juggles dropped. By __init__
+    own_air8 = False
+    # MOVESET['throw_points8'] (Tekken 8, opt-in: Angel Jin): {a throw victim's move: points} its own points
+    # (VICTIM_POINTS8) become, the attacker's rest counted with Tekken 8's (conv_xps); by __init__
+    points8 = {}
+    teleport_warp8 = None               # MOVESET['teleport_warp8'] (TELEPORT8), by __init__
+    flag_reqs, flag_props = {}, {}     # the definition's state flags (FLAG_ON): test id -> (variable, kind), property
                                         # id -> variable, set by __init__
     counted = frozenset()               # the counted holds' variables of the cancel list being converted (COUNT_VAR)
     flag8 = {}                          # Tekken 8 flag slot -> its TTT2 moveset variable (FLAG8), set by __init__
@@ -1322,6 +1375,9 @@ class Converter:
             self.proj_whiffs = frozenset(mv['cancel'] for i, mv in enumerate(k.tables['moves'])
                                          if mv['cancel'] is not None and re.search(whiffs, self.name(i)))
         self.own_reactions = frozenset(d.MOVESET.get('own_reactions', ()))
+        self.own_air8 = self.game == 't8' and bool(d.MOVESET.get('own_air_reactions8'))
+        self.points8 = dict(d.MOVESET.get('throw_points8', {})) if self.game == 't8' else {}
+        self.teleport_warp8 = d.MOVESET.get('teleport_warp8') if self.game == 't8' else None
         self.effect_ids = set()                                   # the Tekken 7 effect ids the moves spawn
         self.effect_rows = []              # (property row, Tekken 7 effect id, frames left of its move or None)
         self.effects8_stopped = set()      # the Tekken 8 effect ids a move's list stops (effect8_rows)
@@ -1335,6 +1391,9 @@ class Converter:
         self.thrown = getattr(d, 'THROWN', {})                    # move name -> its projectile (thrown_rows)
         self.proj_ground8 = getattr(d, 'TEKKEN8', {}).get('projectile_ground') if self.game == 't8' else None
         self.beam8 = getattr(d, 'TEKKEN8', {}).get('beam') if self.game == 't8' else None     # (BEAM8)
+        self.drop8 = frozenset(getattr(d, 'TEKKEN8', {}).get(PROP_DROP8, ())) if self.game == 't8' else \
+            frozenset()                     # (PROP_DROP8)
+        self.effects_end8 = bool(getattr(d, 'TEKKEN8', {}).get(EFFECTS_END8)) and self.game == 't8'   # (EFFECTS_END8)
         # Tekken 7 plays some moves' animations as deltas on another's ("_sabun": Akuma's forward and back jumps
         # over his neutral jump); TTT2 has no such layers and plays them as poses (on the floor). Such a move
         # stays the fighter's own (his 2D-style jumps are not Tekken's) and plays the whole animation it is a
@@ -1452,6 +1511,9 @@ class Converter:
 
     def map_prop(self, p):
         g = self.game
+        if p in getattr(self, 'drop8', ()):                     # (PROP_DROP8)
+            self.stats['property dropped: the definition\'s (TEKKEN8[\'drop\'])'] += 1
+            return None
         # T7's meter delta (negative on EX/super entry); free-meter opt-ins
         # must not remap it onto an unrelated native property.
         if p == METER_COST[g] and self.defn.MOVESET.get('free_meter_specials'):
@@ -1553,7 +1615,10 @@ class Converter:
         if n in self.dn:
             return self.guard_copy8(mid, self.dn[n]) if standing8 else self.dn[n]
         r = self.react_remap.get(n) if n not in PRESERVE_T7_REACTIONS and n not in self.own_reactions else None
-        if r and r in self.dn and self.other_fall(mid, self.dn[r]):
+        if r and r in self.dn and reaction and self.own_air8 and self.air8(mid, n):
+            self.stats['reaction remap refused (an air reaction of the fighter\'s: Tekken 8\'s own kept, '
+                       'own_air_reactions8)'] += 1
+        elif r and r in self.dn and self.other_fall(mid, self.dn[r]):
             self.stats['reaction remap refused (the TTT2 move does another thing: stagger, crumple, launch)'] += 1
         elif r and r in self.dn and reaction and self.game == 't8' and self.convertible8(mid, n) and (
                 self.dn[r] == 0 or self.other_stun(mid, self.dn[r])):
@@ -1672,6 +1737,12 @@ class Converter:
         """Tekken 8 move mid (name n) is one target() converts as a reaction ('T' not dropped, 'N'): a remap refused
         for it then gives Tekken 8's own move, not none."""
         return (self.cls[mid] == 'T' and not DROP_T_RE.search(n)) or self.cls[mid] == 'N'
+
+    def air8(self, mid, n):
+        """(own_air_reactions8) Tekken 8 move mid (name n) is a reaction of an opponent in the air that target()
+        converts: it leaves the ground (airborne frames) and an air hit row or a slot but the standing ones names it."""
+        return self.k.tables['moves'][mid]['airborne_start'] > 0 and not self.standing8(mid) and \
+            self.convertible8(mid, n)
 
     def standing8(self, mid):
         """Tekken 8 move mid is a reaction of an opponent on its feet only: the hit rows naming it test no airborne
@@ -2499,9 +2570,10 @@ class Converter:
                                    if f != 'standing' and r[f] is not None and r[f] < len(moves)}
         return self._throw_victims
 
-    def direct8(self, move):
+    def direct8(self, move, prop=DIRECT_DAMAGE8):
         """(GATED_DAMAGE8) The direct points Tekken 8 deals in the moves `move`'s hits put its victim in (DIRECT_DAMAGE8,
-        the victim's own: in TTT2 the attacker's 0x8058 at that frame): [(frame, points)]."""
+        the victim's own: in TTT2 the attacker's 0x8058 at that frame): [(frame, points)]. prop: another such
+        property of the victim's move (VICTIM_POINTS8)."""
         k, moves = self.k, self.k.tables['moves']
         if move is None or move >= len(moves):
             return []
@@ -2509,7 +2581,7 @@ class Converter:
                    for r in (k.tables['reactions'][rx],) for f in REACTION_MOVE_FIELDS
                    if r[f] is not None and r[f] < len(moves)}
         return sorted({(f, v) for vm in victims for f, idv, v, _ in self.xp_rows(moves[vm].get('extraprops'))
-                       if idv == DIRECT_DAMAGE8})
+                       if idv == prop})
 
     def landing_frame(self, move):
         """The first frame Tekken 8 move `move`'s TTT2 animation has its hips below LYING_HIPS after they were at
@@ -2700,8 +2772,13 @@ class Converter:
                 at = 0 if f >= 0x8000 else f
                 since, amount = next(((g, a) for g, a in reversed(amounts) if g <= at),
                                      amounts[0] if amounts else (0, 0))
-                # 0 percent deals what is left of the amount (Heihachi's He_hp2_n2: 35, 42% then 0 -> 15, 20)
-                points = int(round(amount * v / 100.0)) if v else max(0, amount - dealt[since, idv])
+                # 0 percent deals what is left of the amount (Heihachi's He_hp2_n2: 35, 42% then 0 -> 15, 20), less the
+                # points its victim deals itself at that frame (VICTIM_POINTS8)
+                own = sum(p for vf, p in self.direct8(move, VICTIM_POINTS8[g]) if vf == f) \
+                    if not v and VICTIM_POINTS8[g] is not None else 0
+                if own:
+                    self.stats['throw damage: the victim\'s own points at the frame counted as dealt'] += 1
+                points = int(round(amount * v / 100.0)) if v else max(0, amount - dealt[since, idv] - own)
                 dealt[since, idv] += points
                 if points:
                     rows.append(dict(frame=f, id=DAMAGE_DEAL[g][idv], value=points))
@@ -2725,6 +2802,13 @@ class Converter:
                     {i: x for h, i, x, _ in t7 if h == f}.get(PROJ_BONE[g]) == PROJ_GROUND8:
                 v = 0 if idv == PROJ_BONE[g] else (_signed16(v) - self.ground_hips(move, f)) & 0xFFFF   # (PROJ_GROUND8)
                 self.stats['Tekken 8 projectiles from the ground origin: spawned from the hips (rows)'] += 1
+            if g == 't8' and idv == VICTIM_POINTS8[g] and move is not None and self.name(move) in self.points8:
+                v = self.points8[self.name(move)]                   # (throw_points8)
+                self.stats['throw points: the definition\'s (throw_points8)'] += 1
+            if g == 't8' and idv == HIDE8 and self.teleport_warp8 and any(i == TELEPORT8 for _, i, _, _ in t7):
+                f = self.teleport_hide_frame(f, v, t7)              # (TELEPORT8: a hide too early, after a fade)
+                if f < PLAIN_FRAME:
+                    rows += self.teleport_warp_rows(f, v)
             p = self.map_prop(self.own_effect(idv, v)) if idv >= 0x8000 else self.map_req(idv)
             if p is None:
                 continue
@@ -2768,12 +2852,53 @@ class Converter:
         self.T['extra_move_properties'] += rows
         return start
 
+    def teleport_hide_frame(self, f, v, t7):
+        """(TELEPORT8) The frame a teleport's hide (v 1) at frame f is written at: its own, or, when it comes too early
+        for TELEPORT8_MIN_FADE frames of fade before it (the start 0x8001, or frame 2: the on-hit warps of b+2+3,
+        u/b+2+3, Hook Kick Blast and Jab Chain), after a fade from frame 1 of the definition's out frames, at most
+        half the frames to the show (he stays hidden for the other half); a show (v 0) keeps its frame. Only a vanish
+        moves: a hide with an effect spawned at its frame (the warp's light, EFFECT8_SPAWN); a hide at the start
+        without one keeps him hidden from the move before (the run teleport's appear #2356)."""
+        if v != 1:
+            return f
+        at = 1 if f >= PLAIN_FRAME else f
+        if at - 1 >= TELEPORT8_MIN_FADE or not any(x == f and i == EFFECT8_SPAWN for x, i, _, _ in t7):
+            return f
+        shows = [x for x, i, s, _ in t7 if i == HIDE8 and s == 0 and at < x < PLAIN_FRAME]
+        fade = self.teleport_warp8['out'][0]
+        if shows:
+            fade = min(fade, (min(shows) - 2) // 2)
+        if fade < TELEPORT8_MIN_FADE:
+            return f
+        self.stats['Tekken 8 teleport hides moved after a fade out (TELEPORT8)'] += 1
+        return 1 + fade
+
+    def teleport_warp_rows(self, f, v):
+        """(TELEPORT8) A teleport's hide (v 1) or show (v 0) at plain frame f -> the runtime's warp rows (TT_WARP): out
+        over the fade before the hide, in from the show, each with the definition's flash."""
+        kind = 'out' if v else 'in'
+        fade, flash = self.teleport_warp8[kind]
+        if v:
+            fade = min(fade, f - 1)
+            if fade < TELEPORT8_MIN_FADE:
+                self.stats['Tekken 8 teleport hides too early for a fade (TELEPORT8)'] += 1
+                return []
+        else:
+            # (a flash longer than the fade is the runtime's arrival with a hit, warp.cpp look_at: it holds him half
+            # see-through through Tekken 7's pause on the hit, 14 frames; a teleport has no hit, and Angel Jin flew at
+            # the opponent as a blue ghost for 16 frames)
+            flash = min(flash, fade)
+        light = 1 if flash > 1 else 0
+        self.stats['Tekken 8 teleports: the warp\'s fade %s (TELEPORT8)' % kind] += 1
+        return [dict(frame=f - fade if v else f, id=TT_WARP,
+                     value=(1 if v else 0) << 24 | light << 16 | (fade & 0xFF) << 8 | (flash & 0xFF))]
+
     # --- Tekken 8 effects (convert/effects8.py) ---------------------------------------------------------------------
     def effect8_rows(self, rows, t7, f, idv, v, move):
         """A Tekken 8 effect row (EFFECT8_SPAWN, EFFECT8_STOPS; value part << 8 | id) of an effect id the definition
         attaches to a body part (effects8 {id: part, or {summon: part}: at the part of the summon the list shows or
-        hides, the first listed when it does neither}): a spawn becomes TTT2's (EFFECT_PROP, at that part), noted
-        with the frames until the same list stops it (EFFECT8_STOPS, the same id, or that summon's dismissal; else
+        hides, the first listed when it does neither, or 'row': the row's own part, ROW_PARTS8}): a spawn becomes
+        TTT2's (EFFECT_PROP, at that part), noted with the frames until the same list stops it (EFFECT8_STOPS, the same id, or that summon's dismissal; else
         the move's frames left), which split_effects makes the end of its copy; a stop has no TTT2 row (TTT2's
         effects stop by themselves; effects8_stopped notes the id: it loops until stopped)."""
         if idv in EFFECT8_STOPS:
@@ -2781,6 +2906,9 @@ class Converter:
             self.stats['Tekken 8 effect stops (their copies end there)'] += 1
             return
         eid, part = v & 0xFF, self.effects8[v & 0xFF]
+        if part == 'row':                                   # (effects8.ROW: where this row spawns it)
+            part = v >> 8 & 0xFF
+            part = part if part <= EFFECT_PARTS else ROW_PARTS8.get(part, 0)
         at = lambda g: 0 if g >= 0x8000 else g
         start = at(f)
         ends = [at(g) for g, i, x, _ in t7 if i in EFFECT8_STOPS and x & 0xFF == eid]
@@ -3365,8 +3493,11 @@ class Converter:
         return out
 
     def frames_left(self, move, f):
-        """The frames of Tekken 7 move `move` left from frame f (0x8001 = the start), or None (not known)."""
+        """The frames of Tekken 7 move `move` left from frame f (0x8001 = the start), or None (not known); a Tekken 8
+        move's (no length in its moveset) by its TTT2 animation with EFFECTS_END8."""
         length = self.k.tables['moves'][move]['anim_len'] if move is not None else 0
+        if not length and move is not None and getattr(self, 'effects_end8', False):
+            length = self.anim_frames(move) or 0
         return max(1, length - (0 if f >= 0x8000 else f)) if length else None
 
     def split_effects(self, emitting, used):
@@ -4034,7 +4165,7 @@ class Converter:
                 entry = dict(req=r, damage=h['damage'], reactions=rx)
                 air = T7_AIR[self.game]
                 if rl == [air] and (tagsystem.same_reaction(self.T, rx, self.bound_reaction) or
-                                    self.lands_at_once(h['reactions'])):                        # an air slam
+                                    (not self.own_air8 and self.lands_at_once(h['reactions']))):    # an air slam
                     # what TTT2's bound moves play on an air hit once the bound is used: the air entry after it, or
                     # the donor's (Negan's, Geese's, Noctis's slams have none)
                     if j + 1 >= len(t) or [c for c, p in M.reqs(self.k, t[j + 1]['req'])] != [air]:

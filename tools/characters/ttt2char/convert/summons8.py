@@ -42,6 +42,22 @@ for Tekken 7 fighters (title/roster.cpp, weapons; convert/weapons.py):
   line from the joint shorter than two radii: the sphere round its far end) has no TTT2 form: a line of its radius from
   the point forward, the second box's forward and up, from the body code (all inside Tekken 8's box: the body code
   sits at the joint).
+* FAR BOXES (every Tekken 8 fighter; a definition's TEKKEN8['far_boxes'] False leaves them out). Tekken 8 gives a
+  chain, a blade of light or a shockwave its reach with a later box (2 and on): a limb's point with an offset (d+1,1's
+  gold chain, 1.5 m along his left forearm) or a line ahead of his ground origin (u/f+2's Radiant Blade, 0.2 to
+  2.6 m); many plain punches and kicks have a zone there too, 200 to 400 mm under the fist (it catches a crouching or
+  low flying opponent, and reaches no further). The summary above keeps boxes 0 and 1, the arm only, so such a move
+  missed what its picture hits (Angel Jin's chains reached less far than Tekken 8's and dropped in combos).
+  far_boxes() gives those moves the far box's line in place of one of their two: which one, and whether it is worth it,
+  is measured on the pose of each active frame (farlines.py: nothing may come out shorter). Its ends are root points:
+  at the limb's joint (LIMB_JOINTS) with the offset, or ahead of him, in the frames the box is active ('windows'), at
+  the limb outside them. A move the definition chose joint or root points for (PREFABS hit points,
+  HIT_JOINTS) keeps those.
+  THICK ones: TTT2's lines have no thickness, so the chain's line (Tekken 8: 150 mm round it) passed a hand's breadth
+  over an opponent doubled over by d+1 (every time over a short one). Such a move hits along two lines, the box's
+  lower and upper edge (thick_lines), from four root points: the two spare places of a fighter without weapons.
+  TEKKEN8['far_lower'] {'key:..': mm}: the lower edge of that move's clip hangs lower still, for a TTT2 opponent who
+  bends lower than Tekken 8's. A high stays one: TTT2 asks the opponent's stance, not the line's height.
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -50,6 +66,7 @@ import collections
 import numpy as np
 
 from ..tekken8 import motbin
+from . import farlines
 
 SHOW_PROP = 0x8410                  # Tekken 8: show / hide an object of the fighter's (value bit, value2 1 / 0)
 MASK_SHOW, MASK_HIDE = 0x83a6, 0x83a7   # Tekken 8: show / hide a mask of the fighter's objects (Victor; value: bit n)
@@ -67,11 +84,13 @@ AT_JOINT = 'joint'                  # HIT_JOINTS' body code for a joint that lea
                                     # it in 18 moves: a shot's place): such an end hits from a root point following it
 ROOT_CODES = (0xFA, 0xFB)           # the codes its two offsets get in the summary (no Tekken 8 hit box uses > 191)
 ROOT_SLOTS = (2, 3)                 # their points' slots (TTT2 locations 72, 73)
+MORE_CODES = (0xFC, 0xFD)           # two more for the thick far boxes (THICK above; root_codes)
+MORE_SLOTS = (0, 1)                 # (TTT2 locations 70, 71: a weapon's points in a fighter with one)
 ROOT_SUMMON = 63                    # never summoned (runtime: summon numbers < 64)
 ROOT_PARENT = 'HARA_ROT1'
 # where the root points sit without their pairs: the generic moves' offsets (every Tekken 8 fighter's #7xx moves) from
 # a fighter's ground origin, as model-space positions of the bind (mm)
-ROOT_BIND = (np.array([-100.0, 1000.0, 750.0]), np.array([-100.0, 1000.0, 300.0]))
+ROOT_BIND = (np.array([-100.0, 1000.0, 750.0]), np.array([-100.0, 1000.0, 300.0])) * 2     # (the second pair as the first)
 MAX_PAIRS = 20                      # runtime: weapon bones OPT 800 .. 819 are posed by pairs
 # Tekken 8 limb points TTT2 has no place for, made the points of TTT2's (moveset.HIT_POINT8 takes them): 138 / 139 the
 # right / left arm's far point (paired with 9 / 37 and 13 / 39 in every fighter: the fists' front points, as 37 -> 40),
@@ -126,6 +145,22 @@ def _boxes(mv):
     return mv.get('summary') or mv['hitboxes'][:2]
 
 
+def far_on(d):
+    """Whether definition d's moves hit from their far boxes too (FAR BOXES): yes, unless it says no."""
+    return bool(getattr(d, 'TEKKEN8', {}).get('far_boxes', True))
+
+
+def root_codes(d):
+    """((code, slot), ..) of definition d's root points: two, or four for the thick far boxes (FAR BOXES) of one
+    whose weapons (WEAPONS) leave their places free."""
+    out = tuple(zip(ROOT_CODES, ROOT_SLOTS))
+    if not far_on(d):
+        return out
+    taken = {spec[1] for w in getattr(d, 'WEAPONS', []) for spec in w.get('points', {}).values()
+             if isinstance(spec, tuple)}
+    return out if taken & set(MORE_SLOTS) else out + tuple(zip(MORE_CODES, MORE_SLOTS))
+
+
 def _offsets(mv):
     """The distinct offsets (mm) of a Tekken 8 move's summary hit boxes' points at the ground origin, in order (or the
     spots of a move prepare() gave joint points: joint_spots)."""
@@ -146,31 +181,33 @@ def uses_roots(k):
     return any(_offsets(mv) for mv in _table(k, 'moves'))
 
 
-def roots(k):
+def roots(k, codes=ROOT_CODES):
     """RootPoints {clip key: [offset A, offset B?]} of the clips of Tekken 8 moveset k's moves (its banks attached)
-    hitting from the ground origin: their first two distinct offsets; a clip two such moves play with other offsets
+    hitting from the ground origin: their first two distinct offsets (as many as `codes`, the fighter's root points'
+    codes: root_codes); a clip two such moves play with other offsets
     keeps the first's (.conflicts counts the others, whose codes take the nearest of those), a move whose summary
     took a later box counting after the others (its clip's points stay where boxes 0 and 1 put them: Miary Zo's u+3
     follow-ups, an area 0.6 m up, after the box from the floor up in front of her); .moves {move: its clip key}."""
-    out = RootPoints()
+    out = RootPoints(codes)
     for i, mv in sorted(enumerate(_table(k, 'moves')), key=lambda x: 'summary' in x[1]):
-        off = _offsets(mv)
+        off = _offsets(mv)[:len(codes)]
         if not off:
             continue
         key = k.anim_ref(i)[0]
         if key is None:
             continue
-        if key in out and out[key] != off[:2]:
+        if key in out and out[key] != off:
             out.conflicts[key] += 1             # (its codes still take the clip's nearest points: prepare)
         else:
-            out[key] = off[:2]
+            out[key] = off
         out.moves[i] = key
     return out
 
 
 class RootPoints(dict):
-    def __init__(self):
+    def __init__(self, codes=ROOT_CODES):
         super().__init__()
+        self.codes = tuple(codes)       # the codes of the fighter's root points (root_codes)
         self.moves = {}                 # move index -> its clip key
         self.conflicts = collections.Counter()
 
@@ -182,10 +219,11 @@ def weapons(d, k=None):
     if k is None or not uses_roots(k):
         return out
     first = max([w[key] for w in out for key in ('pair', 'channels') if w.get(key) is not None] + [-1]) + 1
-    if first + len(ROOT_CODES) > MAX_PAIRS:
+    codes = root_codes(d)
+    if first + len(codes) > MAX_PAIRS:
         raise ValueError('no animation pairs left for the root points (%d used of %d)' % (first, MAX_PAIRS))
-    for r, (code, slot) in enumerate(zip(ROOT_CODES, ROOT_SLOTS)):
-        out.append(dict(bone='root_%s' % 'ab'[r], parent=ROOT_PARENT, pair=first + r, summon=ROOT_SUMMON, root=r,
+    for r, (code, slot) in enumerate(codes):
+        out.append(dict(bone='root_%s' % 'abcd'[r], parent=ROOT_PARENT, pair=first + r, summon=ROOT_SUMMON, root=r,
                         points={code: ('origin', slot)}))
     return out
 
@@ -236,6 +274,23 @@ def vars_as_slots(k, d, stats):
             elif r['condition'] == VAR_SET + 3 * var:
                 k.tables['requirements'][i] = dict(r, condition=SLOT_SET, param=slot, param2=life, param3=r['param'])
                 stats['Tekken 8 variable sets made flag slot sets'] += 1
+
+
+def spot_joints(k, d):
+    """The Tekken 8 joints the root points of moveset k's moves follow (prepare made them): the clips' forward
+    kinematics need them (tekken8/anim.py Converter's spots)."""
+    out = {j for j, _ in getattr(d, 'HIT_JOINTS', {}).values()}
+
+    def walk(spot):
+        if isinstance(spot, tuple) and spot and spot[0] == 'windows':
+            for _, _, s in spot[1]:
+                walk(s)
+        elif isinstance(spot, tuple) and spot and spot[0] == JOINT_SPOT:
+            out.add(spot[1])
+    for mv in _table(k, 'moves'):
+        for spot in mv.get('spots') or ():
+            walk(spot)
+    return sorted(out)
 
 
 def standard_offsets(d):
@@ -307,6 +362,225 @@ def joint_spots(boxes, joints, standard, every=()):
     return out if odd else None
 
 
+# --- far boxes (FAR BOXES above) ---
+# the Tekken 8 joint of a limb's hit code (its offsets are in that joint's frame: d+1,1's chain, (12, 13) with
+# (1500, 0, 0), runs on from the forearm's axis through the fist, 2.05 m ahead of him as it hits)
+LIMB_JOINTS = {3: 'Hip', 8: 'R_LowerArm', 9: 'R_Hand', 12: 'L_LowerArm', 13: 'L_Hand', 15: 'R_LowerLeg', 16: 'R_Foot',
+               18: 'L_LowerLeg', 19: 'L_Foot', 36: 'R_Hand', 37: 'R_Hand', 38: 'L_Hand', 39: 'L_Hand', 46: 'L_Foot',
+               47: 'R_Foot'}
+FAR = 300                           # mm: an offset from which a box reaches past the body part it names
+
+
+def _plain(off):
+    return tuple(float(x) for x in off)
+
+
+def _length(off):
+    return float(np.linalg.norm(off))
+
+
+def is_far(h):
+    """Whether hit box h reaches past the body: from the ground origin, or a limb's point FAR or more away from it."""
+    if ROOT_CODE in (h.loc, h.loc2):
+        return True
+    return any(loc in LIMB_JOINTS and _length(off) >= FAR for loc, off in ((h.loc, h.a), (h.loc2, h.b)))
+
+
+def far_ends(h, d=None):
+    """The two ends of far box h as a TTT2 line: [(x, y, z) from the ground origin, a joint's spot, or a hit code that
+    is there already: a weapon's point, a part of the body without an offset of its own] x 2; a thick box (its radius
+    SPHERE_RADIUS or more) to its round ends: TTT2's lines have no thickness. d: the definition, whose HIT_JOINTS say
+    which joint a weapon's code follows (as joint_spots reads them)."""
+    r = float(h.radius) if h.radius >= SPHERE_RADIUS else 0.0
+    joints, standard = getattr(d, 'HIT_JOINTS', {}), standard_offsets(d)
+
+    def end(loc, off):
+        off = _plain(off)
+        if loc == ROOT_CODE:
+            return off
+        if loc in joints:
+            joint, body = joints[loc]
+            if off == standard.get(loc):
+                return loc
+            if body not in (None, AT_JOINT) and _length(off) <= HAND_LINE:
+                return body
+            return (JOINT_SPOT, joint, off, (0.0, 0.0, 0.0))
+        if loc not in LIMB_JOINTS:
+            return loc
+        if _length(off) >= FAR and r:                       # (the cap past the far end, along the box)
+            off = tuple(x * (1 + r / _length(off)) for x in off)
+        return (JOINT_SPOT, LIMB_JOINTS[loc], off, (0.0, 0.0, 0.0))
+    a = end(h.loc, h.a)
+    b = end(h.loc2, h.b) if h.loc2 else a
+    if r and not h.loc2 and isinstance(a[0] if isinstance(a, tuple) else None, str) and _length(h.a) >= FAR:    # (a ball:
+                                                                                                   # the line across it)
+        b = (JOINT_SPOT, a[1], tuple(x * (1 - r / _length(h.a)) for x in _plain(h.a)), a[3])
+    if r and h.loc == ROOT_CODE and h.loc2 in (0, ROOT_CODE):   # (across it, as prefabs8.thick_roots)
+        side, up = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        return [(side, up, min(a[2], b[2]) - r), (side, up, max(a[2], b[2]) + r)]
+    return [a, b]
+
+
+def thick_lines(h, lower=0.0):
+    """The lower and the upper edge of thick far box h (its radius SPHERE_RADIUS or more) as two TTT2 lines, [lower
+    near end, far end, upper near end, far end], each end moved along the box to its round end; None for a thin box
+    and for a ball (one point, or shorter than its radius: far_ends' line across it). A chain's lines start at the
+    forearm's joint, whose own line they take the place of. lower: the lower edge hangs that many mm further down."""
+    r = float(h.radius)
+    if r < SPHERE_RADIUS or not h.loc2:
+        return None
+    if h.loc == ROOT_CODE == h.loc2:
+        a, b = sorted((np.asarray(_plain(h.a)), np.asarray(_plain(h.b))), key=lambda x: x[2])
+        length = float(np.linalg.norm(b - a))
+        if length < r:
+            return None
+        along = (b - a) / length * r
+        return [tuple(float(x) for x in end + (0.0, up, 0.0)) for up in (-r - lower, r) for end in (a - along, b + along)]
+    far = next(((loc, _plain(off)) for loc, off in ((h.loc, h.a), (h.loc2, h.b))
+                if loc in LIMB_JOINTS and _length(off) >= FAR), None)
+    if far is None or ROOT_CODE in (h.loc, h.loc2) or _length(far[1]) < r:
+        return None
+    joint, off = LIMB_JOINTS[far[0]], far[1]
+    end = tuple(x * (1 + r / _length(off)) for x in off)
+    return [(JOINT_SPOT, joint, at, (0.0, up, 0.0)) for up in (-r - lower, r) for at in ((0.0, 0.0, 0.0), end)]
+
+
+def _reach(h):
+    """How far box h reaches, then how low (of two as far, the lower one meets a falling opponent)."""
+    ends = [off if loc == ROOT_CODE else (0.0, 0.0, _length(off)) for loc, off in ((h.loc, h.a), (h.loc2, h.b))]
+    return round(max(e[2] for e in ends) + h.radius), -round(sum(e[1] for e in ends))
+
+
+def far_line(boxes, window, d=None):
+    """The far boxes of a move's `boxes` (its frames `window` (first, last)) as one TTT2 line, or None: its two ends,
+    each a root point or ('windows', ((first clip frame, end, root point), ..)) when the boxes are not all active
+    through the window. Of boxes active together the one reaching furthest. Clip frame f - 1 is the move's frame f;
+    a window lasts one more, until the next begins. An end that is a hit code (far_ends) is it throughout."""
+    far = [h for h in boxes if is_far(h)]
+    if not far:
+        return None
+    first, last = window
+    by_frame = {}
+    for f in range(first, last + 1):
+        here = [h for h in far if h.first <= f <= h.last]
+        if here:
+            by_frame[f] = max(here, key=_reach)
+    if not by_frame:
+        return None
+    whole = set(by_frame) == set(range(first, last + 1))
+    ends = {h: far_ends(h, d) for h in set(by_frame.values())}
+    if whole and len({tuple(e) for e in ends.values()}) == 1:
+        return list(next(iter(ends.values())))
+    slices = []
+    for f, h in sorted(by_frame.items()):
+        if slices and slices[-1][1] == f - 1 and slices[-1][2] == h:
+            slices[-1][1] = f
+        else:
+            slices.append([f - 1, f, h])
+    stops = [s[0] for s in slices[1:]] + [1 << 20]
+    slices = [(a, min(b + 1, stop), h) for (a, b, h), stop in zip(slices, stops)]
+    rest = next((LIMB_JOINTS[h.loc] for h in boxes if h.loc in LIMB_JOINTS), 'Hip')
+    out = []
+    for e in range(2):
+        code = next((ends[h][e] for _, _, h in slices if isinstance(ends[h][e], int)), None)
+        if code is not None:
+            out.append(code)
+            continue
+        at, rows = 0, []
+        for a, b, h in slices:
+            if a > at:
+                rows.append((at, a, (JOINT_SPOT, rest, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))))
+            rows.append((a, b, ends[h][e]))
+            at = b
+        rows.append((at, 1 << 20, (JOINT_SPOT, rest, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))))
+        out.append(('windows', tuple(rows)))
+    return out
+
+
+def _posed(d, place):
+    """(loc, offset or None: the code's own) -> the point as farlines.Poses takes it: a weapon's code its joint's, the
+    others the TTT2 code they become; 0 for none."""
+    joints, standard = getattr(d, 'HIT_JOINTS', {}), standard_offsets(d)
+
+    def end(loc, off=None):
+        if loc in joints:
+            return (JOINT_SPOT, joints[loc][0], _plain(standard.get(loc, (0, 0, 0)) if off is None else off), (0.0,) * 3)
+        return place(loc) if loc else 0
+    return end
+
+
+def _old_lines(mv, end):
+    """A move's two lines without its far box: [(point, its other point or 0)] x 2 (end: _posed)."""
+    if mv.get('spots'):
+        ends = [end(x) for x in mv['spots']]
+        return [tuple(ends[n:n + 2]) for n in (0, 2)]
+    return [(end(h.loc, h.a), end(h.loc2, h.b)) for h in _boxes(mv)]
+
+
+def far_boxes(k, d, place, stats, log=print, poses=None):
+    """The moves of Tekken 8 moveset k whose summary leaves out a box that reaches past the body hit from it too (FAR
+    BOXES above: mv['spots'], mv['far']); for a definition without them (far_on) they are counted only. poses: the
+    fighter posed on his clips (farlines.Poses), which say which of the move's two lines gives way to the far one, and
+    whether it is worth one (None: the limb's line stays)."""
+    on = far_on(d)
+    four = len(root_codes(d)) > len(ROOT_CODES)
+    posed = _posed(d, place)
+    hang = getattr(d, 'TEKKEN8', {}).get('far_lower', {})           # (by clip: the points lie in the clip)
+    lower = {k.anim_ref(i)[0]: hang['key:%08x' % mv['name_key']] for i, mv in enumerate(_table(k, 'moves'))
+             if 'key:%08x' % mv.get('name_key', 0) in hang} if hang else {}
+    if len(lower) != len(hang):
+        raise ValueError('TEKKEN8 far_lower: not a move, or two of one clip: %s' % sorted(hang))
+    for i, mv in enumerate(_table(k, 'moves')):
+        hb = [h for h in mv.get('hitboxes') or () if h.loc or h.loc2]
+        if not hb or not mv.get('last_active') or any(isinstance(x, tuple) for x in mv.get('spots') or ()):
+            continue                    # (no hit, or points the definition chose)
+        if four:
+            far = [h for h in hb if is_far(h)]          # (one thick box, all through the move's active frames)
+            lines = None
+            if len(far) == 1 and far[0].first <= mv['first_active'] and far[0].last >= mv['last_active']:
+                lines = thick_lines(far[0], lower.get(k.anim_ref(i)[0], 0.0) if lower else 0.0)
+            if lines is not None:
+                mv['spots'] = lines
+                mv['hitbox'] = bytes([ROOT_CODE] * 4)
+                mv['far'] = True
+                stats['moves hitting along both edges of a thick far box'] += 1
+                continue
+        if any(ROOT_CODE in (h.loc, h.loc2) for h in _boxes(mv)):
+            continue
+        line2 = far_line(hb, (mv['first_active'], mv['last_active']), d)
+        if line2 is None:
+            continue
+        if not on:
+            stats['moves whose far reaching box is left out (TEKKEN8 far_boxes)'] += 1
+            continue
+        choice = None
+        if poses is not None:
+            window = mv['first_active'], mv['last_active']
+            active = [f for f in range(window[0], window[1] + 1)
+                      if any(is_far(h) and h.first <= f <= h.last for h in hb)]
+            choice = poses.choose(k.anim_ref(i)[0], _old_lines(mv, posed),
+                                  tuple(posed(x) if isinstance(x, int) else x for x in line2), window, active,
+                                  k.anim_skip(i) if hasattr(k, 'anim_skip') else 0)
+            if choice is None:
+                stats['moves with a far box on a point not known (the limb\'s line kept)'] += 1
+            elif choice.keep is None:
+                stats['moves whose far box adds nothing to their two lines'] += 1
+                continue
+            elif choice.short > farlines.SAME:
+                stats['moves reaching less far for their far box'] += 1
+        # the limb's own line: two points of the body, else box 0's
+        near = [h for h in hb[:2] if not is_far(h)]
+        near.sort(key=lambda h: not (h.loc2 and place(h.loc2) != place(h.loc)))
+        arm = [near[0].loc, near[0].loc2] if near else [hb[0].loc, 0]
+        if choice:
+            arm = list(mv['spots'] if 'spots' in mv else mv['hitbox'])[2 * choice.keep:2 * choice.keep + 2]
+        mv['spots'] = arm + line2
+        mv['hitbox'] = bytes(arm + [x if isinstance(x, int) else ROOT_CODE for x in line2])
+        mv['far'] = True
+        stats['moves hitting from a far box too (a chain, a blade, a shockwave)'] += 1
+# --- end of far boxes ---
+
+
 def summon_of(bit):
     """The summon number of a SHOW_PROP value (one bit), or None."""
     if bit <= 0 or bit & (bit - 1):
@@ -329,11 +603,11 @@ def fade_value(n, frames):
 # --- end of fades ---
 
 
-def prepare(k, d, log=print, place=None):
+def prepare(k, d, log=print, place=None, poses=None):
     """Tekken 8 moveset k (motbin.read, its id maps made) made ready for the converter, in place: SHOW_PROP rows
     -> SUMMON / DISMISS n (a definition with summoned weapons), each move's summary hit boxes (place: a hit location
     code -> TTT2's, the converter's hit_location; None keeps boxes 0 and 1) and their codes, those from the ground
-    origin -> ROOT_CODES (roots). -> {clip key: root offsets} (roots) for the animation provider."""
+    origin -> ROOT_CODES (roots). poses: far_boxes'. -> {clip key: root offsets} (roots) for the animation provider."""
     stats = collections.Counter()
     vars_as_slots(k, d, stats)
     if getattr(d, 'SUMMON_MASKS', False):
@@ -365,6 +639,7 @@ def prepare(k, d, log=print, place=None):
         if getattr(d, 'PREFABS', None):       # (the definition's own ends win over the joints')
             from . import prefabs8
             prefabs8.named_spots(k, d, stats)
+        far_boxes(k, d, place, stats, log, poses)
     if any(w.get('summon') is not None for w in getattr(d, 'WEAPONS', [])):
         for table in PROP_TABLES:
             for row in _table(k, table):
@@ -384,10 +659,10 @@ def prepare(k, d, log=print, place=None):
         from . import prefabs8
         prefabs8.scene_spots(k, d, stats)
         prefabs8.thick_roots(k, stats)
-    found = roots(k)
-    if place is not None and getattr(d, 'PREFABS', None):     # (a shared clip's root points frame by frame: there too)
+    found = roots(k, [code for code, _ in root_codes(d)])
+    if place is not None:                   # (a shared clip's root points frame by frame: convert/prefabs8.py)
         from . import prefabs8
-        prefabs8.root_windows(k, found, stats)
+        prefabs8.root_windows(k, found, stats, far_only=not getattr(d, 'PREFABS', None))
     for mv in _table(k, 'moves'):           # (joint points all on body codes: no root points for the rows below to fill)
         if 'spots' in mv and all(isinstance(x, int) for x in mv['spots']):
             mv['hitbox'] = bytes(mv['spots'])
@@ -398,7 +673,7 @@ def prepare(k, d, log=print, place=None):
             if 'spots' in mv:                   # (joint points: each end's code or root point)
                 for c, spot in enumerate(mv['spots']):
                     if isinstance(spot, tuple):
-                        codes[c] = ROOT_CODES[found[key].index(spot)] if spot in found[key] else ROOT_CODES[-1]
+                        codes[c] = found.codes[found[key].index(spot)] if spot in found[key] else ROOT_CODES[-1]
                     else:
                         codes[c] = spot
                 mv['hitbox'] = bytes(codes)
@@ -411,7 +686,7 @@ def prepare(k, d, log=print, place=None):
             for c, (loc, at) in enumerate(spots):
                 if loc == ROOT_CODE and codes[c] == ROOT_CODE:
                     near = min(off, key=lambda n: np.linalg.norm(np.asarray(at, np.float64) - off[n]), default=-1)
-                    codes[c] = ROOT_CODES[near]
+                    codes[c] = found.codes[near] if near >= 0 else ROOT_CODES[-1]
             mv['hitbox'] = bytes(codes)
             stats['moves hitting from root points'] += 1
         if found.conflicts:

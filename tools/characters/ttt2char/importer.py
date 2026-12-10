@@ -19,9 +19,9 @@ import types
 
 from . import InputError, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
-from .convert import art, chains, cloth, effects as fx, face, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, outfits, particles, prefabs8, snakes8, sounds, subtitles, summons8, tagsystem, tiger, \
-    voice, wardrobe, weapons
+from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
+    movelist_rows, moveset, namecall, outfits, particles, prefabs8, snakes8, sounds, subtitles, summons8, tagsystem, \
+    tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
@@ -107,23 +107,42 @@ def _read(path):
         return f.read()
 
 
-def tekken8_moveset(d, folder):
+def tekken8_moveset(d, folder, log=lambda s: None):
     """Fighter d's own Tekken 8 moveset as tekken8/autodump.py saved it in `folder` (None: its MOVESETS), read: ((the
     moveset (tekken8.motbin.read), its files (autodump.saved_files), the other fighters saved there [(code, motbin
     path, fields path)]), None), or (None, why it cannot be had). A moveset saved from an older version of the game
-    is taken as it is (import_character.py saves it again first when it can)."""
-    from .tekken8 import autodump as dump8, motbin as motbin8
+    is taken as it is (import_character.py saves it again first when it can). A fighter built on another's moveset
+    (TEKKEN8_BASE) has the two merged (tekken8/merge.py): its files are the base's but for the animation bank, the
+    two banks merged (in the dumper's cache), and neither is a reference; log: the merge's lines."""
+    from .characters import tekken8_parts
+    from .tekken8 import autodump as dump8, merge as merge8, motbin as motbin8
     folder = folder or dump8.MOVESETS
-    files = dump8.saved_files(d.TEKKEN8_CODE, folder)
-    if not dump8.whole(files):                  # (a reference's motbin alone, saved with another fighter, is none)
+    parts = tekken8_parts(d)
+    saved = [dump8.saved_files(code, folder) for _, code in parts]
+    if not all(dump8.whole(files) for files in saved):    # (a reference's motbin alone, saved with another fighter, is none)
         return None, 'its Tekken 8 moveset is not saved in %s' % folder
     try:
-        k = motbin8.read(_read(files['motbin']), _read(files['fields']), d.TEKKEN8_CODE)
+        movesets = [motbin8.read(_read(files['motbin']), _read(files['fields']), code)
+                    for files, (_, code) in zip(saved, parts)]
     except (OSError, InputError) as error:
         return None, 'its Tekken 8 moveset in %s cannot be read (%s)' % (folder, error)
+    k, files = movesets[0], saved[0]
+    if len(parts) > 1:
+        base, base_files = movesets[1], saved[1]
+        try:
+            k = merge8.merge(base, k, d.TEKKEN8_BASE, merge8.bank_lists(motbin8.read_bank(base_files['anmbin'])),
+                             log=log)
+            bank = merge8.merged_bank(base_files['anmbin'], files['anmbin'], files['common'], parts[1][0], parts[0][0],
+                                      os.path.join(dump8.CACHE, 'merged', '%s.anmbin' % d.TEKKEN8_CODE),
+                                      log=lambda s: None)
+        except (OSError, InputError) as error:
+            return None, 'its Tekken 8 moveset cannot be made of %s\'s (%s)' % (parts[1][1], error)
+        files = dict(base_files, motbin=files['motbin'], fields=files['fields'], anmbin=bank,
+                     own_anmbin=files['anmbin'])
+    own = {code for _, code in parts} | dump8.story_codes()
     references = []
     for code in dump8.saved_codes(folder):
-        other = dump8.saved_files(code, folder) if code != d.TEKKEN8_CODE else None
+        other = dump8.saved_files(code, folder) if code not in own else None
         if other is not None:
             references.append((code, other['motbin'], other['fields']))
     return (k, files, references), None
@@ -372,7 +391,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
     folder, open_source = _source(d, tekken7, tekken8, files)
     saved8 = None
     if converts_tekken8(d):             # (decided before the model: the donor's skeleton is the base of hers)
-        saved8, why = tekken8_moveset(d, movesets)
+        saved8, why = tekken8_moveset(d, movesets, log=lambda s: log('         ' + s))
         if saved8 is None:
             log('WARNING: %s\'s own moveset cannot be had: %s (import_character.py saves it while Steam runs). %s '
                 'is imported with %s\'s TTT2 moveset instead (and that fighter\'s skeleton and voice list).'
@@ -410,6 +429,11 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
     weapons8 = summons8.weapons(d, saved8[0]) if saved8 is not None else None
     if saved8 is not None and prefabs8.spec(d):   # (a bank's clips move some of its summons: convert/prefabs8.py)
         prefabs8.use_bank(source.store, saved8[1]['anmbin'])
+    rest8 = (getattr(d, 'TEKKEN8', None) or {}).get('rest_clip') if saved8 is not None else None
+    if rest8:                       # (joints bound in a clip's pose: tekken8/model.py rest_pose)
+        from .tekken8 import model as model8
+        model8.use_rest(source.store, model8.rest_pose(saved8[1].get('own_anmbin', saved8[1]['anmbin']),
+                                                       rest8[0], rest8[1]))
     stance8 = None                  # (Tekken 8: a definition's dynamic-bone chains lying on the floor in the stance)
     if saved8 is not None and any(c.get('floor') is not None
                                   for c in (getattr(d, 'TEKKEN8', None) or {}).get('bone_chains', ())):
@@ -456,6 +480,13 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
         clips = source.clips(d)
         if saved8 is not None:              # (Tekken 8: the lines her own moves say, shouts after hers)
             clips.add_lines(saved8[0])
+        if getattr(d, 'NAME_CALL_JOIN', None) and ('name', None) not in clips.kinds:
+            # (a name call joined from TTT2's: convert/namecall.py)
+            made = namecall.made_call(d, archives)
+            if made is not None:
+                clips.kinds[('name', None)] = [made]
+                log('         name call: joined from TTT2\'s calls %s' % ' and '.join(
+                    namecall.joined_codes(d.NAME_CALL_JOIN)))
         vlist = voice.voice_list(rpx, d.DONOR)
         banks, lines, wins, voice_extra, sound_extra, streams = voice.build(
             clips, {w: archives.raw(key_of('%s_%s.nus3bank' % (w, d.DONOR))) for w in ('se_Chr', 'se_Dwi', 'rm_Dst',
@@ -712,26 +743,32 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
         banks = anmbin.Banks(own_bank, common_bank, k.character_id)
         common = archives.entry('data004', 0)
         hit_locations = _hit_locations(d, bon)       # (its summons, hit box summaries, root points: summons8.py)
+        sk = anim.load_skeleton(source.store, d.TEKKEN8_CODE)
+        poses = farlines.poses(sk, bone.read(bon), lambda key: panm.Animation(banks.blob(anmbin.BODY, key)), d)
         roots = summons8.prepare(k, d, log=sub, place=lambda x: moveset.hit_location('t8', x, hit_locations,
-                                                                                      hitboxes))
+                                                                                      hitboxes), poses=poses)
         plan = snakes8.prepare(k, d, log=sub)       # (a summoned model's clips: convert/snakes8.py)
         prefab_plan = prefabs8.prepare(k, d, log=sub)   # (its summoned creatures: convert/prefabs8.py)
-        converter = anim.Converter(anim.load_skeleton(source.store, d.TEKKEN8_CODE), bone.read(bon),
+        converter = anim.Converter(sk, bone.read(bon),
                                    weapons=summons8.weapons(d, k), hands=True,
-                                   spots=sorted({j for j, _ in getattr(d, 'HIT_JOINTS', {}).values()}))
+                                   spots=summons8.spot_joints(k, d))
         if prefab_plan:
             converter.scene = prefabs8.HoldClips(own_bank)
         snakes = snakes8.Snakes(source.store, d, converter.cal.offsets[snakes8.weapon(d)['parent']], log=sub) \
             if plan is not None else None
+        shifts = prefabs8.scene_cuts(k, d, lambda key: converter.pose(panm.Animation(
+            banks.blob(anmbin.BODY, key)))[2], log=sub) if prefab_plan else None
+        flights = anim.flight_limits(k, d, lambda key: sum(converter.pose(panm.Animation(
+            banks.blob(anmbin.BODY, key)))[1:3]), log=sub)        # (a throw flown lower: MOVESET flight_limit8)
         animations = anim.Animations(banks, converter,
                                      anim.originals(k, banks, ttt2_movesets, common,
                                                     lambda row: archives.entry('data005', row), d.DONOR_ROW),
                                      roots=roots, snakes=snakes.pairs(plan) if snakes else None,
                                      ground=prefab_plan.keys if prefab_plan else None,
                                      held=prefab_plan.held if prefab_plan else None,
-                                     shifts=prefabs8.scene_cuts(k, d, lambda key: converter.pose(panm.Animation(
-                                         banks.blob(anmbin.BODY, key)))[2], log=sub) if prefab_plan else None,
-                                     twists=prefabs8.twists(k, d, log=sub) if prefab_plan else None)
+                                     shifts=shifts,
+                                     twists=prefabs8.twists(k, d, log=sub) if prefab_plan else None,
+                                     lifts=flights)
         c = moveset.Converter(k, None, ttt2_movesets[d.DONOR_ROW], archives.entry('data005', d.DONOR_ROW),
                               ttt2_movesets[13], common, (req, prop, reactions, hitboxes), usage, place['row'], d)
         c.animations = animations
@@ -759,6 +796,8 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
                 c.disk_sampler = disks8.Sampler(c.trail_sampler, d.TEKKEN8_DISKS)
                 c.effect_conditions = d.TEKKEN8_DISKS.get('conditions', {})
         c.run()
+        if prefab_plan:
+            prefab_plan.airborne(c, log=sub)
         looks8 = {i: (spec['missile'], spec['at']) for i, spec in c.projectile_effects.items() if 'at' in spec}
         systems8 = effects8.systems_of(source.store, d.TEKKEN8_CODE, c.effect_ids | {m for m, _ in looks8.values()},
                                        log=sub) if spec8 or looks8 else {}
@@ -818,17 +857,27 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
     mvl = None
     entries = {key: (hit, d.MOVESET['bounds'][name])
                for key, (name, hit) in d.MOVESET.get('bound_entries', {}).items()}
+    # a merged fighter (TEKKEN8_BASE): the base's list, then the definition's COMMANDS (his own moves and the
+    # presses that continue the base's: tekken8/merge.py), as one list
+    both = 'mvl' in files and bool(getattr(d, 'COMMANDS', None))
+    base_list = None
     try:
         if 'mvl' in files:                  # (Azazel has none in Tekken 8: dump8.NO_COMMAND_LIST)
-            mvl = movelist8.convert(_read(files['mvl']), source.store, log=sub,
-                                    bounds=move_overrides.command_bounds(c), bound_entries=entries)     # the definition's bounds' icons
+            base_list = movelist8.convert(_read(files['mvl']), source.store, log=sub, parts=both,
+                                          bounds=move_overrides.command_bounds(c), bound_entries=entries,     # the definition's bounds' icons
+                                          left_out=frozenset(tuple(x) for x in getattr(d, 'COMMANDS_LEFT_OUT', ())))
+            mvl = None if both else base_list
     except (OSError, ValueError, KeyError, IndexError, struct.error) as error:
         sub('WARNING: the command list could not be converted (%s): Practice shows %s\'s' % (error, d.DONOR))
-    if 'mvl' not in files and getattr(d, 'COMMANDS', None):      # (none in Tekken 8: the definition's moves)
+    if getattr(d, 'COMMANDS', None) and ('mvl' not in files or both):     # (none in Tekken 8: the definition's moves)
         try:
-            mvl = _command_list_of_rows(c, d, moves, sub)
+            mvl = _command_list_of_rows(c, d, moves, sub, parts=both)
+            if both:
+                mvl = movelist.joined([base_list, mvl])
         except (ValueError, KeyError, IndexError, struct.error) as error:
             sub('WARNING: the command list could not be made (%s): Practice shows %s\'s' % (error, d.DONOR))
+            if both and base_list:
+                mvl = movelist.joined([base_list])
     if mvl is None:
         sub('no command list of %s\'s own: Practice shows %s\'s' % (d.NAME, d.DONOR))
     return moves, motions, xml, effect_files, mvl
@@ -849,10 +898,11 @@ def _command_ref(c):
     return index_of
 
 
-def _command_list_of_rows(c, d, moves, log):
+def _command_list_of_rows(c, d, moves, log, parts=False):
     """The command list of a Tekken 8 fighter whose game has none: the definition's COMMANDS (its moves, named by
     their name keys or names, with our names) walked through the converted moveset (moves: its bytes; c: its
     moveset.Converter), convert/movelist_rows.py; None when no move of it has an input."""
     m = motbin.read(moves)
     entries = movelist_rows.entries_of(d.COMMANDS, _command_ref(c), log=log)
-    return movelist_rows.convert(m.tables, m.aliases, entries, log=log, bounds=move_overrides.command_bounds(c))
+    return movelist_rows.convert(m.tables, m.aliases, entries, log=log, bounds=move_overrides.command_bounds(c),
+                                 parts=parts)
