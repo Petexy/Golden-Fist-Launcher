@@ -55,10 +55,12 @@ int main(int argc, char**) { std::vector<std::string> v(argc, "x"); std::printf(
 EOF
 expect PASS "" release_check_program --launcher "$work/clean"
 expect PASS "" release_check_program --launcher "$work/clean_cxx"
-expect PASS "" release_check_isa_level "$work"
+expect PASS "" release_check_processor "$work"
 
 # An ISA level mark (GNU ld's -z x86-64-v4).
-if "$cc" -fuse-ld=bfd -Wl,-z,x86-64-v4 -x c - -o "$work/marked" <<<'int main(void) { return 0; }' 2>/dev/null; then
+if [ "$release_machine" != x86_64 ]; then
+    echo "skip ISA level mark and AVX-512 (x86-64's)"
+elif "$cc" -fuse-ld=bfd -Wl,-z,x86-64-v4 -x c - -o "$work/marked" <<<'int main(void) { return 0; }' 2>/dev/null; then
     expect FAIL "newer processor than any x86-64" release_check_isa_level "$work/marked"
     expect FAIL "./marked" release_check_isa_level "$work"
     rm -f "$work/marked"
@@ -67,11 +69,28 @@ else
 fi
 
 # An AVX-512 instruction.
-build avx512 c "$cc" "${link[@]}" <<'EOF'
+if [ "$release_machine" = x86_64 ]; then
+    build avx512 c "$cc" "${link[@]}" <<'EOF'
 int main(void) { __asm__ volatile("vpaddd %zmm0, %zmm1, %zmm2"); return 0; }
 EOF
-expect FAIL "AVX-512 instructions" release_check_avx512 "$work/avx512"
-expect PASS "" release_check_avx512 "$work/clean_cxx"
+    expect FAIL "AVX-512 instructions" release_check_avx512 "$work/avx512"
+    expect FAIL "AVX-512 instructions" release_check_processor "$work/avx512"
+    expect PASS "" release_check_avx512 "$work/clean_cxx"
+fi
+
+# The segments' alignment (a release's rule on ARM64 only: x86-64's pages are 4 KiB everywhere).
+mkdir "$work/pages"
+for size in 4096 16384 65536; do
+    build pages/$size c "$cc" "${link[@]}" -Wl,-z,max-page-size=$size <<<'int main(void) { return 0; }'
+done
+expect FAIL "smaller than 64 KiB" release_check_alignment "$work/pages/4096"
+expect FAIL "smaller than 64 KiB" release_check_alignment "$work/pages/16384"
+expect PASS "" release_check_alignment "$work/pages/65536"
+expect PASS "" release_check_alignment "$work/clean.c"
+expect FAIL "./4096" release_check_alignment "$work/pages"
+if [ "$release_machine" = aarch64 ]; then
+    expect FAIL "smaller than 64 KiB" release_check_processor "$work/pages/4096"
+fi
 
 # Versions above the limits (here: limits below what any program needs).
 expect FAIL "needs GLIBC_" bash -c ". '$here/release_checks.sh'; release_glibc=GLIBC_2.1; release_check_versions '$work/clean'"

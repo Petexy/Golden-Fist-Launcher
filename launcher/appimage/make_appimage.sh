@@ -4,7 +4,9 @@
 # packed with the AppImage type 2 runtime. Nothing of the game is in it: the
 # game program is built on the player's PC from their own .wua.
 #
-#   launcher/appimage/make_appimage.sh [--runtime-cache DIR] OUTPUT BUILD_DIR
+#   launcher/appimage/make_appimage.sh [--runtime-cache DIR] [--without-helpers] OUTPUT BUILD_DIR
+#
+# It is for PCs of the kind it is made on: x86-64 or ARM64.
 #
 # OUTPUT      the .AppImage to write
 # BUILD_DIR   a build folder of its own (new, empty, or one this script made):
@@ -13,6 +15,9 @@
 # --runtime-cache DIR (else $TTT2_APPIMAGE_CACHE, else BUILD_DIR/appimage-cache):
 #             where the runtime is downloaded to, once (it must be the one
 #             pinned below, runtime_sha256)
+# --without-helpers  without MinGW: the kit then lacks t7helper.exe and
+#             t8helper.exe, which a release has (the importer builds them on a
+#             PC that has MinGW)
 # (--ui sdl, the only interface since the GTK one is gone, is still taken.)
 #
 # The launcher (launcher/app's ttt2-launcher) has SDL 3 built in
@@ -20,7 +25,8 @@
 # --launcher) and needs no library but the C and C++ runtimes'.
 #
 # Needs CMake 3.24+, Ninja, Clang, LLD, readelf, objdump, mksquashfs (with
-# zstd), sha256sum, and curl or wget for the first download; rsvg-convert for a PNG
+# zstd), sha256sum, and curl or wget for the first download; MinGW-w64's
+# x86_64-w64-mingw32-gcc for the kit's helpers; rsvg-convert for a PNG
 # .DirIcon (else the SVG); pkg-config where OpenSSL 3 is a package of its own
 # beside a newer one.
 #
@@ -30,7 +36,9 @@
 # packages) that is x86-64-v4, which glibc then refuses to start on any
 # processor without AVX-512 ("CPU ISA level is lower than required"). LLD
 # writes no ISA level; the image is checked for one, and for AVX-512
-# instructions, before it is packed.
+# instructions, before it is packed. On ARM64 there is no such mark; there the
+# programs must be linked for the largest pages a kernel may have, which is
+# checked.
 #
 # The AppImage uses the system's C++ runtime (the kit's programs too: a static
 # libstdc++ would be this system's, compiled for its processor); the launcher
@@ -44,10 +52,6 @@
 
 set -eu
 
-runtime_url=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
-# The runtime every release has had (that URL's file since 0.1.0; its
-# tagged builds differ): a new one is taken only after it was looked at.
-runtime_sha256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
 app_id=io.github.petexy.TekkenTag2UltimateEdition
 
 die() {
@@ -55,12 +59,33 @@ die() {
     exit 1
 }
 
+machine=$(uname -m)
+case $machine in
+    x86_64)
+        runtime_url=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
+        # The runtime every release has had (that URL's file since 0.1.0; its
+        # tagged builds differ): a new one is taken only after it was looked at.
+        runtime_sha256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+        runtime_machine=3e00 # (the two bytes of its ELF header's e_machine: 62)
+        native_parts=(decimate oodle)
+        ;;
+    aarch64)
+        # (A dated build, which stays; "continuous" is replaced by each new one.)
+        runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64
+        runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+        runtime_machine=b700 # (183)
+        native_parts=(decimate) # (oodle.so runs Tekken 8's own x86-64 code)
+        ;;
+    *) die "an AppImage of the launcher is made on x86-64 or ARM64, not on $machine" ;;
+esac
+
 usage() {
-    echo "usage: $0 [--runtime-cache DIR] OUTPUT BUILD_DIR"
+    echo "usage: $0 [--runtime-cache DIR] [--without-helpers] OUTPUT BUILD_DIR"
 }
 
 cache=${TTT2_APPIMAGE_CACHE:-}
 ui=sdl
+helpers=1
 while [ $# -gt 0 ]; do
     case $1 in
         --ui)
@@ -79,6 +104,10 @@ while [ $# -gt 0 ]; do
             ;;
         --runtime-cache=*)
             cache=${1#*=}
+            shift
+            ;;
+        --without-helpers)
+            helpers=
             shift
             ;;
         -h | --help)
@@ -118,6 +147,8 @@ esac
 for tool in cmake ninja clang clang++ ld.lld readelf objdump mksquashfs sha256sum; do
     command -v "$tool" >/dev/null || die "$tool is not installed"
 done
+[ -z "$helpers" ] || command -v x86_64-w64-mingw32-gcc >/dev/null ||
+    die "x86_64-w64-mingw32-gcc (MinGW-w64) is not installed: it builds the kit's t7helper.exe and t8helper.exe"
 
 # Only a build folder of its own: reconfiguring another (a build of the game
 # program, a developer's) would change what it builds.
@@ -137,6 +168,13 @@ fi
 # (TTT2_RPX). The compilers write source paths relative (the runtime's error
 # messages name their files) so that no folder of this computer is in it.
 prefix_maps="-ffile-prefix-map=$repo/= -ffile-prefix-map=$build/="
+linker_flags=-fuse-ld=lld
+# (The kit's objects go into a position-independent program on the player's
+# PC. Fedora's Clang, unlike most, makes such ones only when told to.)
+if ! clang++ -x c++ -dM -E /dev/null | grep -q __PIE__; then
+    prefix_maps="$prefix_maps -fPIE"
+    linker_flags="$linker_flags -pie"
+fi
 # OpenSSL 3, which the players' systems have (libcrypto.so.3): where this
 # system's own is newer (OpenSSL 4: libcrypto.so.4), its OpenSSL 3 package
 # (Arch's openssl-3) is used instead. The libraries are checked below.
@@ -152,7 +190,7 @@ done
 # launcher needs: cmake/LauncherSDL.cmake).
 cmake --fresh -S "$repo" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-    "-DCMAKE_C_FLAGS=$prefix_maps" "-DCMAKE_CXX_FLAGS=$prefix_maps" -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
+    "-DCMAKE_C_FLAGS=$prefix_maps" "-DCMAKE_CXX_FLAGS=$prefix_maps" "-DCMAKE_EXE_LINKER_FLAGS=$linker_flags" \
     -DTTT2_LAUNCHER_BUILD_TREE_PATHS=OFF -DTTT2_GENERATED_DIR= -DTTT2_RPX= ${openssl[@]+"${openssl[@]}"} \
     -DTTT2_LAUNCHER_SDL=static
 release_check_static_sdl "$build"
@@ -176,7 +214,9 @@ unexpected() {
             ./usr/lib/ttt2/kit/lib/*.a | ./usr/lib/ttt2/kit/lib/generated_stub.o) ;;
             ./usr/lib/ttt2/kit/kit.ini | ./usr/lib/ttt2/kit/VERSION) ;;
             ./usr/lib/ttt2/kit/t7helper.exe | ./usr/lib/ttt2/kit/t8helper.exe) ;;
-            ./usr/lib/ttt2/kit/native/decimate.so | ./usr/lib/ttt2/kit/native/oodle.so) ;;
+            ./usr/lib/ttt2/kit/native/*.so)
+                [[ " ${native_parts[*]/%/.so} " == *" ${file##*/} "* ]] || echo "$file"
+                ;;
             ./usr/share/ttt2/characters/*.py) ;;
             # (the numpy and Pillow wheels the launcher downloads where Python has none: get_python_packages.py)
             ./usr/share/ttt2/characters/ttt2char/python_packages.lock.json) ;;
@@ -201,17 +241,19 @@ found=$(unexpected)
 # The licenses of all that is built into it (and into the runtime it is packed with).
 release_check_licenses "$appdir/usr/share/licenses/ttt2-launcher"
 # What a Tekken 8 import needs besides Python and a C compiler: the importer
-# with its C parts, and Tekken 8's helper (prebuilt when MinGW was there, as
-# Tekken 7's; else built from its source on the player's PC).
+# with its C parts, and Tekken 8's helper (prebuilt, as Tekken 7's; without
+# it, it is built from its source on the player's PC).
 for file in import_character.py launcher.py get_python_packages.py ttt2char/python_packages.lock.json \
     t8helper/t8helper.c ttt2char/tekken8/oodle.c ttt2char/convert/decimate.c; do
     [ -f "$appdir/usr/share/ttt2/characters/$file" ] || die "the importer in the AppDir lacks $file"
 done
-if [ -f "$appdir/usr/lib/ttt2/kit/t7helper.exe" ] && [ ! -f "$appdir/usr/lib/ttt2/kit/t8helper.exe" ]; then
-    die "the kit has Tekken 7's helper but not Tekken 8's"
+if [ -n "$helpers" ]; then
+    for helper in t7helper t8helper; do
+        [ -f "$appdir/usr/lib/ttt2/kit/$helper.exe" ] || die "the kit lacks $helper.exe"
+    done
 fi
 # The importer's C parts, built (a player's PC may have no C compiler: SteamOS).
-for part in decimate oodle; do
+for part in "${native_parts[@]}"; do
     [ -f "$appdir/usr/lib/ttt2/kit/native/$part.so" ] || die "the kit lacks the importer's $part.so"
 done
 # The menu entry starts ttt2-launcher with the launcher's icon, and the window
@@ -225,26 +267,29 @@ for line in "Exec=ttt2-launcher %f" "Icon=$app_id" "StartupWMClass=$app_id" "Typ
 done
 
 # The kit's programs are copied as built: stripped like the launcher.
+kit_programs=("$appdir/usr/lib/ttt2/kit/bin/ttt2-build" "$appdir/usr/lib/ttt2/kit/bin/cafe-recomp")
+for part in "${native_parts[@]}"; do
+    kit_programs+=("$appdir/usr/lib/ttt2/kit/native/$part.so")
+done
 strip=$(sed -n 's/^CMAKE_STRIP:FILEPATH=//p' "$build/CMakeCache.txt")
 if [ -n "$strip" ] && [ -x "$strip" ]; then
-    "$strip" "$appdir/usr/lib/ttt2/kit/bin/ttt2-build" "$appdir/usr/lib/ttt2/kit/bin/cafe-recomp" \
-        "$appdir/usr/lib/ttt2/kit/native/decimate.so" "$appdir/usr/lib/ttt2/kit/native/oodle.so"
+    "$strip" "${kit_programs[@]}"
 fi
 
-# Any x86-64 processor must start them (ttt2-build itself tells a player
-# whose processor cannot run the game): no file may be marked as needing
-# more than the baseline (see LLD above), nor hold an AVX-512 instruction.
-release_check_isa_level "$appdir"
-release_check_avx512 "$appdir"
+# Any processor of their kind must start them (ttt2-build itself tells a
+# player whose processor cannot run the game): on x86-64 no file may be marked
+# as needing more than the baseline (see LLD above), nor hold an AVX-512
+# instruction; on ARM64 all, and the game program as the kit links it
+# (kit_check), must start with pages of any size.
+release_check_processor "$appdir"
+if [ "$machine" = aarch64 ]; then release_check_processor "$build/launcher/builder/kit_check"; fi
 
 # Nor may they, or the game program as the kit links it (kit_check), need a
 # newer glibc or libstdc++ than the oldest distributions it is for have
 # (Ubuntu 24.04: glibc 2.39, GCC 14's libstdc++). kit_check is linked here,
 # against this system's glibc; the game is linked on the players' PCs,
 # against theirs (release_newest_glibc_linked_here).
-for program in "$appdir/usr/bin/ttt2-launcher" "$appdir/usr/lib/ttt2/kit/bin/ttt2-build" \
-    "$appdir/usr/lib/ttt2/kit/bin/cafe-recomp" "$appdir/usr/lib/ttt2/kit/native/decimate.so" \
-    "$appdir/usr/lib/ttt2/kit/native/oodle.so" "$build/launcher/builder/kit_check"; do
+for program in "$appdir/usr/bin/ttt2-launcher" "${kit_programs[@]}" "$build/launcher/builder/kit_check"; do
     if [ "${program##*/}" = kit_check ]; then
         release_check_versions --linked-here "$program"
     else
@@ -258,12 +303,10 @@ done
 # once, with code 127, everywhere else). The launcher needs none but the C
 # and C++ runtimes' (SDL is built in, the display's libraries are opened when
 # it starts).
-known_libraries=(libc.so.6 libm.so.6 ld-linux-x86-64.so.2 libgcc_s.so.1 libstdc++.so.6 libcrypto.so.3 libz.so.1
+known_libraries=(libc.so.6 libm.so.6 "$release_loader" libgcc_s.so.1 libstdc++.so.6 libcrypto.so.3 libz.so.1
     libzstd.so.1 libvulkan.so.1 libSDL3.so.0 libshaderc_shared.so.1)
 release_check_launcher_libraries "$appdir/usr/bin/ttt2-launcher"
-for program in "$appdir/usr/bin/ttt2-launcher" "$appdir/usr/lib/ttt2/kit/bin/ttt2-build" \
-    "$appdir/usr/lib/ttt2/kit/bin/cafe-recomp" "$appdir/usr/lib/ttt2/kit/native/decimate.so" \
-    "$appdir/usr/lib/ttt2/kit/native/oodle.so" "$appdir/usr/lib/ttt2/kit/kit.ini"; do
+for program in "$appdir/usr/bin/ttt2-launcher" "${kit_programs[@]}" "$appdir/usr/lib/ttt2/kit/kit.ini"; do
     release_check_libraries "$program" "${known_libraries[@]}"
 done
 
@@ -290,7 +333,7 @@ else
 fi
 
 # 3. The runtime, downloaded once.
-runtime=$cache/runtime-x86_64
+runtime=$cache/runtime-$machine
 if [ ! -f "$runtime" ]; then
     mkdir -p "$cache"
     echo "Downloading the AppImage runtime from $runtime_url"
@@ -303,11 +346,12 @@ if [ ! -f "$runtime" ]; then
     fi
     mv -f "$runtime.part" "$runtime"
 fi
-# An x86-64 ELF program (not an error page): its magic, then e_machine 62.
+# An ELF program for this processor (not an error page): its magic, then its
+# e_machine.
 if [ "$(head -c 4 "$runtime")" != "$(printf '\177ELF')" ] ||
-    [ "$(od -An -tx1 -j18 -N2 "$runtime" | tr -d ' \n')" != "3e00" ]; then
+    [ "$(od -An -tx1 -j18 -N2 "$runtime" | tr -d ' \n')" != "$runtime_machine" ]; then
     rm -f "$runtime"
-    die "$runtime_url did not give an x86-64 program (deleted; run again)"
+    die "$runtime_url did not give a program for $machine (deleted; run again)"
 fi
 # The pinned one.
 runtime_has=$(sha256sum "$runtime" | cut -d ' ' -f 1)
