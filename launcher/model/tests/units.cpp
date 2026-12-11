@@ -692,6 +692,24 @@ struct FakeProbe final : Probe {
     uint64_t size_of(const fs::path&) override { return 0; }
 };
 
+// What the importer is told of the kit's parts: only those there (ARM64's kit has no oodle.so).
+void importer_parts() {
+    const fs::path kit = "/kit";
+    const auto names = [&](std::initializer_list<const char*> there) {
+        std::string out;
+        for (const auto& [name, value] : importer_environment(kit, [&](const fs::path& p) {
+                 return std::any_of(there.begin(), there.end(), [&](const char* file) { return p == kit / file; });
+             })) {
+            if (name.starts_with("TTT2_")) out += name + "=" + fs::path(value).filename().string() + " ";
+        }
+        return out;
+    };
+    CHECK_EQ(names({"t7helper.exe", "t8helper.exe", "native/decimate.so"}),
+             std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_T7HELPER=t7helper.exe TTT2_T8HELPER=t8helper.exe "));
+    CHECK_EQ(names({"native/decimate.so", "native/oodle.so"}),
+             std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_NATIVE_OODLE=oodle.so "));
+}
+
 void preflight() {
     current = "preflight";
     const fs::path game = "/home/player/TTT2.wua", folder = "/home/player/Games/Tekken Tag Tournament 2",
@@ -2998,6 +3016,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     task_runner();
     windows_worker_bar();
     self_update();
+    importer_parts();
     preflight();
     model_rules(golden, scratch / "model");
     every_id(golden, scratch / "ids", Caps::linux_caps());
