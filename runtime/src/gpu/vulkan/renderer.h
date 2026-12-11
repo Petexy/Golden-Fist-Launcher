@@ -757,7 +757,7 @@ private:
     // TTT2_GPU_BENCH (bench.cpp).
     struct Bench {
         enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
-                          kSkipPass = 64, kSkipShader = 128 };
+                          kSkipPass = 64, kSkipShader = 128, kOneTriangle = 256 };
         struct Variant {
             std::string name;
             uint32_t flags = 0, pass = 0;

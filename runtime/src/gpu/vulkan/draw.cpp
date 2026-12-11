@@ -1626,11 +1626,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         }
     }
     const auto record_draw = [&] {
+        const bool one = bench_.flags & Bench::kOneTriangle;
         if (indexed) {
             vkCmdBindIndexBuffer(c, ring_.buffer(), index_offset, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(c, index_count, instances, 0, 0, 0);
+            vkCmdDrawIndexed(c, one ? std::min(index_count, 3u) : index_count, one ? 1 : instances, 0, 0, 0);
         } else {
-            vkCmdDraw(c, d.count, instances, 0, 0);
+            vkCmdDraw(c, one ? std::min(d.count, 3u) : d.count, one ? 1 : instances, 0, 0);
         }
     };
     if (check_draw) {
