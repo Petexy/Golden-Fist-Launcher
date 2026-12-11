@@ -471,6 +471,7 @@ class Where(Folders):
         answer = fighterfile.describe(self.file, self.b)
         self.assertTrue(answer['fighters'][0]['older'])
         self.assertTrue(answer['fighters'][0]['same'])
+        self.assertFalse(answer['fighters'][0]['better'])
 
     def test_a_version_or_a_fighter_not_known_here(self):
         made_pack(self.a, 'kazumi', 0)
@@ -499,8 +500,18 @@ class Where(Folders):
         self.assertEqual(answer['size'], os.path.getsize(self.file))
         self.assertEqual([(f['name'], f['can'], f['installed'], f['same'], f['older']) for f in answer['fighters']],
                          [('kazumi', True, False, False, False), ('chloe', True, True, False, False)])
+        # (the pack here is as new as the file's: the launcher does not tick it by itself)
+        self.assertEqual([f['better'] for f in answer['fighters']], [True, False])
         self.assertEqual(answer['fighters'][0]['size'], sum(len(v) for v in contents(
             os.path.join(self.a, 'kzm')).values()))
+
+
+    def test_a_better_pack_than_the_one_here(self):
+        made_pack(self.a, 'kazumi', 0)
+        self.export('kazumi')
+        for here, better in (({'revision': 3}, True), ({'without_subtitles': True}, True), ({}, False)):
+            made_pack(self.b, 'kazumi', 0, b'other', **here)
+            self.assertEqual([f['better'] for f in fighterfile.describe(self.file, self.b)['fighters']], [better], here)
 
 
 class Stopped(Folders):
@@ -698,7 +709,8 @@ class Commands(Folders):
         r = run('import_character.py', '--export', self.file, '--all', '--progress')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([line.split()[0] for line in r.stdout.splitlines() if line.startswith('@')
-                          and not line.startswith('@progress')], ['@step', '@added', '@step', '@done'])
+                          and not line.startswith('@progress')], ['@step', '@added', '@step', '@folder', '@done'])
+        self.assertIn('@folder %s' % self.file, r.stdout.splitlines())
         self.assertIn('@progress', r.stdout)
         self.assertIsNone(json.loads(run('launcher.py', 'file', self.file).stdout)['error'])
         env['TTT2_CHARACTERS'] = self.b
@@ -790,6 +802,8 @@ class ReExport(unittest.TestCase):
             told = self.status(ALL, dict(ALL, unpack_error='no'), d)
             self.assertEqual({n for n, f in told.items() if f['reexport']}, {'reina', 'gon'})
             self.assertTrue(told['kazumi']['update'])
+            self.assertEqual({n: f['game_here'] for n, f in told.items()},
+                             {'kazumi': True, 'reina': False, 'gon': False, 'claudio': True, 'eliza': True})
 
 
 @unittest.skipIf(os.name == 'nt', 'what Windows\' Python runs as counts there')

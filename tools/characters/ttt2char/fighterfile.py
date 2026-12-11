@@ -623,10 +623,16 @@ def describe(path, folder):
                     'outfits': f['outfits'], 'can': kind is None, 'kind': kind, 'why': why,
                     'older': outdated_here(f), 'without_subtitles': f['without_subtitles'],
                     'stand_in': f['stand_in'], 'installed': here is not None,
-                    'same': here is not None and same(file, f, here['path'])})
+                    'same': here is not None and same(file, f, here['path']),
+                    'better': kind is None and (here is None or _rank(f) > _rank(here))})
     except Refused as error:
         out.update(error=str(error), kind=error.kind)
     return out
+
+
+def _rank(p):
+    """What makes one pack of a fighter better than another: its revision, its subtitles, its own moves."""
+    return p['revision'], not p['without_subtitles'], not p['stand_in']
 
 
 def same(file, f, path):

@@ -79,6 +79,7 @@ ttt2char/fighterfile.py. The file holds files made from your own games: it is fo
                                    in: reading, model, pictures, voice, moves, outfits, writing; and, in a long one,
                                    which of how many: "outfits 3 8"; --export: packing, --import: unpacking, in KiB)
     @step finish                   (--export) completing the file
+    @folder <file>                 (--export) the file made, its whole path
     @added <name>                  that fighter's pack is complete (--export: in the file)
     @stand-in <name> <reason>      (a Tekken 8 fighter, after @added) it fights with its stand-in's moveset: why its
                                    own could not be saved
@@ -796,6 +797,7 @@ def export_file(args, fighters, progress):
         size = fighterfile.export(folder, chosen, path, args.launcher_version, step)
     except (InputError, OSError) as error:
         progress.fail(str(error))
+    progress('folder', path)                    # (the file's whole path: a folder given gets a file of its own name)
     print('Exported %d fighter(s) to %s (%s).' % (len(chosen), path, fighterfile.size_text(size)))
     print('The file holds files made from your own games: it is for your own computers only, never share it.')
 

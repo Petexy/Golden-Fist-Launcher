@@ -105,7 +105,8 @@ class Status(unittest.TestCase):
                                                   'update': False, 'without_subtitles': False,
                                                   'partial_subtitles': False, 'moveset_saved': False, 'outfits': 9, 'outfits_added': False,
                                                   'needs_game': False, 'subtitles_saved': False, 'update_pack': False,
-                                                  'unshared': False, 'reexport': False, 'export': False,
+                                                  'unshared': False, 'game_here': False, 'reexport': False,
+                                                  'export': False,
                                                   'export_error': None})
             self.assertEqual(fighters['reina']['outfits'], 0)
             self.assertEqual(fighters['eliza']['dlc'], 592370)

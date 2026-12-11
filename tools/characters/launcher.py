@@ -63,6 +63,7 @@ or it lacks its subtitles or its own moves), but the game it is made from cannot
 installed, its files not readable, or Tekken 8's not to be unpacked by this processor; no Tekken 3 copy was chosen). Its update is then no update
 to offer here ("update_pack" is false): the fighter is updated on the computer with the games, exported there again
 (import_character.py --export) and imported here; until then it works as it is (an "outdated" one: not at all).
+"game_here": whether that game can be used here, for a fighter up to date too (a later version's update needs it).
 "export": whether a file can hold its pack as it is now, and "export_error" why not (null when it is not added).
 
 owned: which DLC fighters the player's Steam account owns, as Steam tells the game ({"owned": {name: true|false}}):
@@ -85,7 +86,8 @@ for this importer (null: it is in order), "kind": the reason's key, "size": its 
 bytes free where the characters go, "shared_room": what making shared/ again needs of them beside the fighters,
 "fighters": [{"name", "display", "code", "size": its pack's bytes, "outfits", "can": whether it can be imported here,
 "kind" and "why": why not, "older": it is an older revision than this importer makes, "without_subtitles", "stand_in",
-"installed": it is added here already, "same": that pack is this one}]} (fighterfile.describe). Nothing is written.
+"installed": it is added here already, "same": that pack is this one, "better": it can be imported and is not added
+here, or is newer or more complete than the pack here}]} (fighterfile.describe). Nothing is written.
 
 The exit code is 0 whenever the object is printed; adding and removing fighters is import_character.py's (--progress).
 Needs only Python 3; works from a read-only copy (nothing is written next to it).
@@ -343,6 +345,7 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
         # (an update whose game cannot be used here is none to offer here: the fighter is exported again elsewhere.
         # A Tekken 3 copy chosen here that has moved is asked for again instead, as ever.)
         here = readable[game_of(d)] or tekken3_fighter and found3['kind'] != 'none'
+        fighter['game_here'] = bool(here)
         fighter['reexport'] = bool(fighter['update'] or fighter['outdated']) and not here
         fighter['update_pack'] = bool(fighter['update'] or fighter.get('look_update')) and not fighter['reexport']
         fighter['export'] = name in exportable

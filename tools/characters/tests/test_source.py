@@ -627,7 +627,8 @@ class Launcher(unittest.TestCase):
                                              'without_subtitles': False, 'partial_subtitles': False,
                                              'moveset_saved': False, 'outfits': 0, 'outfits_added': False,
                                              'needs_game': False, 'stand_in': False, 'game': 'tekken8',
-                                             'update_pack': False, 'unshared': False, 'reexport': False,
+                                             'update_pack': False, 'unshared': False, 'game_here': False,
+                                             'reexport': False,
                                              'export': False, 'export_error': None})
         self.assertNotIn('game', fighters['kazumi'])
         self.assertEqual(s['tekken8'], {'found': False, 'path': None,
