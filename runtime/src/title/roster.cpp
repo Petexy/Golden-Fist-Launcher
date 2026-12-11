@@ -5290,7 +5290,8 @@ PPC_FUNC(sub_069D8B30) {
     ctx.lr = lr;
 }
 
-// A fighter vanished in a warp (title/warp.cpp) is not drawn: the title
+// A fighter vanished in a warp (title/warp.cpp), or whose body is drawn in his
+// other shape (title/transformation.cpp), is not drawn: the title
 // draws a model from its bones' local transforms as its update leaves them
 // (the hit test, the effects and the camera take the world matrices the
 // update makes from them), so their axes are collapsed as the update ends,
@@ -5341,13 +5342,14 @@ PPC_FUNC(sub_069DF470) {
     const uint32_t model = ctx.r[3];
     if (!g_collapsed.empty()) restore_bones(model);
     sub_069DF470_orig(ctx, base);
-    if (g_posed_weapons.empty() && !warp::warping()) return;
+    const bool hiding = warp::warping() || transformation::hiding();
+    if (g_posed_weapons.empty() && !hiding) return;
     const uint32_t r3 = ctx.r[3], lr = ctx.lr;
     weapon_points(ctx, base, model);
-    if (warp::warping()) {
+    if (hiding) {
         ctx.r[3] = model;
         cafe_ppc_lookup(load(load(model + kModelInterface) + 68))(ctx, base);
-        if (warp::vanished(ctx.r[3])) collapse_bones(model);
+        if (warp::vanished(ctx.r[3]) || transformation::hidden(ctx.r[3])) collapse_bones(model);
     }
     ctx.r[3] = r3;
     ctx.lr = lr;
@@ -5626,6 +5628,8 @@ PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     const uint32_t player = ctx.r[3], id = load(ctx.r[4]);
     if (id == win_pose::kHandoverProperty && held_handover(player, load(ctx.r[4] + 4))) return;
     if (transformation::takes_call(player, id, load(ctx.r[4] + 4))) return;
+    if (const uint32_t value = load(ctx.r[4] + 4), with = transformation::called_with(player, id, value); with != value)
+        ctx.r[4] = transformation::action(id, with);
     // (each property comes twice, pass 1 then 0: acted on once)
     if ((id == gauge::kAdd || id == gauge::kNoGain || id == gauge::kFlash || id == gauge::kMaxAdd ||
          id == gauge::kStop) &&

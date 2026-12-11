@@ -1087,9 +1087,50 @@ starts on N+1. 14 frames of it and 6 of `Dj_ChgIn_trans` follow, all of
 those with effects among them, and the other form is free on N+21 too.
 Both timings are in one property list: the value
 of 0x822A has the frame to go on from after a tag in its low half and the
-one after a launcher in its high half. Tag Assaults call with kind 11 and
-are not replaced, nor are tags from the ground, tech rolls and the throws
-the two do together.
+one after a launcher in its high half.
+
+Where the title has both members in play at once (a Tag Assault, a tag from
+the ground, a broken Tag Throw), only one is drawn (`OneBody`, after every
+fighters' frame): the one in charge (+7808), from where he is there or the
+two pass each other; `sub_069DF470` collapses the bones of the other, as for
+Noctis's warp. The lightning of `Dj_jzTransf` (property 0x801D, the
+fighter's own effect on a bone) strikes at the change.
+
+The Tag Throw and the Tag Crash need moves the title has not. The port makes
+them as a moveset is loaded (`sub_040D1DA4`, which turns its links into
+addresses): a copy of the table of moves with eight more behind it, all from
+the player's own two movesets' clips, and the words +0x1A0 and +0x1A4 of the
+moveset changed to it. A cancel row made there also needs its last half word,
+which the title works out in that same function (1 and 0x40: no button asked
+for; 0x100: the target is an alias), or the row never fires. The partner comes
+in by two more rows of `Co_Change_Kam`, for kinds of call (requirement 480)
+the title does not use. The victim's side of the throw (`Co_2pt_GrpM_y`) is
+the title's: caught on 1, open to the escape until 15, thrown on 70 with its
+damage. The thrower's is `Jz_Dj_Mix1chg`'s punch, the change on 33, the other
+form's `Jz_Dj_Mix5` or `Jz_Dj_Mix2`, and a partner's run in, to be free on 127
+as the title's partner is. Angel Jin's importer brings the two clips. The
+thrower lets go of the victim at the punch, where the title's notes that a
+throw is under way (a side's combo, +96 and +144, from `sub_04E184D0`) would
+go and the damage would end the combo it makes; they are kept until it lands
+(Practice gives the health back where a combo ends). In the
+crash the partner is called to the caller's own place: Jin dives as any
+partner does (`Co_ChgInHelpNew`), a winged form rises in `Dj_UDown_OKI`'s clip
+with that dive's hit and frames (the clip goes 1 m back, so the hit reaches
+nobody who stands off; his attacks out of the air do). These moves run their
+clips faster by leaving frames out (0x822A).
+
+The scenes round a fight are chosen in `??_Direct`. The title has its own rows
+there for partner 27 or 9 (`jz_dj_srm` with the partner hidden; `jz_dj_win`,
+in which the one turns into the other on frame 149); nothing in it knows
+Angel Jin. For his teams the port hides the one not in charge in every such
+scene, with or without the option. A win is played in three parts by the two
+movesets: the winner's pose (`??_wem_1`, the partner waiting in `??_wes_1`),
+the partner's (`??_wes_2`, the winner waiting in `??_wem_2`) and both side by
+side (`??_wem_3`, `??_wes_3`), which the title sets 2 m apart. The scene counts
+the parts: with the partner's left out it never ends. So the winner is drawn
+in the first part and the other form from the second on, with the lightning at
+the change, and in the third the other form stands in the middle of the two
+places.
 
 ## Player name
 

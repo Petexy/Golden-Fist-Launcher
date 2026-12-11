@@ -181,8 +181,25 @@ partner would be, 25 after the hit for that one. It stands where the old form
 stood, while a partner runs in from behind. The throws that let a partner go
 on with the juggle do the same.
 
-Tags from the ground or out of a tech roll, throws the two do together
-and Tag Assaults stay what they are, as does every other team.
+Nor are there ever two of him on the screen. These keep a normal team's
+frames and damage:
+
+- Tag Assault: where the partner would come in, he changes form on the spot and
+  goes on with the combo, and changes back when the partner would have left.
+- The Tag Throw (2+Tag) is one throw by one man: he catches the opponent,
+  punches, changes form, and the new form strikes him away and runs after him.
+- The Tag Crash (2+Tag on the ground, in Rage): Devil Jin and Angel Jin rise
+  as with 3+4 there, and Jin dives down at the opponent. Jin changes form where
+  he lies, and the new form flies up and away from the opponent. This one does
+  not strike the opponent by itself, but it can attack out of the air (1, 2, 3
+  and 1+2) from frame 26, where a partner is free on 61.
+- Tags from the ground and out of a tech roll: the old form is seen until the
+  new one comes past.
+
+With Angel Jin in the team, the intro and the Continue screen show the fighter
+in charge alone, and after a win he turns into the other form, as the Wii U
+game does with Jin and Devil Jin. That does not depend on the setting. Every
+other team stays what it is.
 
 ## Solo Ghost Battle
 

@@ -110,6 +110,69 @@ int main() {
     check(!t::calls_for_launcher(0x8246, 0xFFF3800B) && !t::calls_for_launcher(0x8244, 0xFFF70401) &&
               !t::calls_for_launcher(0x824D, 22) && !t::calls_for_launcher(481, 22),
           "not a Tag Assault's, a tag's, or another action");
+
+    // One body: the one in charge is drawn, and who he changes over with as they pass each other.
+    using t::Place;
+    t::OneBody body;
+    check(body.next(0, Place::kThere, Place::kAway, 0) == 0 && !body.changed(), "the one in play");
+    check(body.next(1, Place::kThere, Place::kComing, 2000) == 0 && body.next(1, Place::kThere, Place::kComing, 900) == 0 &&
+              body.next(1, Place::kThere, Place::kComing, 300) == 0,
+          "the one who was there, while the other comes nearer");
+    check(body.next(1, Place::kThere, Place::kComing, 320) == 0, "a step apart is no passing");
+    check(body.next(1, Place::kThere, Place::kComing, 400) == 1 && body.changed(), "then they have passed: the other");
+    check(body.next(1, Place::kThere, Place::kThere, 900) == 1 && !body.changed(), "and he stays, changed once");
+    check(body.next(0, Place::kThere, Place::kThere, 900) == 0 && body.changed(), "in charge again and there: at once");
+    check(body.next(1, Place::kAway, Place::kComing, 5000) == 1 && !body.changed(), "nobody saw one who had gone");
+    body = {};
+    check(body.next(1, Place::kThere, Place::kComing, 500) == 0 && body.next(1, Place::kThere, Place::kThere, 490) == 1,
+          "one who has landed is in");
+
+    // The Tag Throw's parts last as long as the victim's: the other shape's blow lands as he is lifted, and he is free
+    // when a normal team's partner is. (Each part's first frame follows the last of the one before.)
+    for (const uint32_t lands : {11u, 17u}) { // (Jin's blow, Devil Jin's)
+        const uint32_t swap = t::kGrabFrames + t::kPunchCalls - t::kPunchFirst + 1;
+        check(swap + t::hold_frames(lands) + lands == t::kLifted, "the blow lands on the lift");
+    }
+    check(t::kPunchFirst + t::kGrabFrames < 45 && t::kHoldFirst == t::kPunchCalls + 1, "the string's clip goes on");
+    check(t::kThrown + t::kBlowRest + (t::kChaseEnd - t::kChaseFirst + 1) + 1 == t::kThrowFree, "free with the partner");
+    // ... and is under way for the title until it lands.
+    check(t::throw_under_way(t::kGrab, t::kCaught, 1) && t::throw_under_way(t::kPunch, t::kCaught, 20) &&
+              t::throw_under_way(t::kBlow, t::kCaught, t::kThrown - 1),
+          "the throw is under way");
+    check(!t::throw_under_way(t::kBlow, t::kCaught, t::kThrown), "until it lands");
+    check(!t::throw_under_way(t::kPunch, "Dj_sKAM00_", 1) && !t::throw_under_way("Co_2pt_GrpM_n", t::kCaught, 20),
+          "only his own throw, of one he caught");
+
+    // The Tag Crash: the clip goes forward, as long as the partner's dive, and the frames they leave out are skipped by
+    // one property each.
+    const auto shows = [](const auto& shown) {
+        const auto skips = t::frames_shown(shown);
+        uint32_t frame = shown.front();
+        for (size_t i = 0; i < shown.size(); ++i) {
+            check(frame == shown[i] && (i == 0 || shown[i] > shown[i - 1]), "the crash's frames");
+            uint32_t next = frame;
+            for (uint32_t k = 0; k < skips.count; ++k)
+                if (skips.list[k].frame == frame || (i == 0 && skips.list[k].frame == t::kAtStart)) next = skips.list[k].value;
+            frame = next + 1;
+        }
+    };
+    shows(t::kRiseShown);
+    shows(t::kCrashShown);
+    shows(t::kFlyShown);
+    check(1 + t::kCrashShown.size() + t::kFlyShown.size() + 1 == 62, "free as the partner who dives: on 61 from the call");
+
+    // The scenes before and after a fight.
+    for (const char* name : {"xx_srm", "xx_yy_sls", "xx_wem_1", "xx_wns_03_2", "xx_yy_win", "Male_Cnt_M1", "Xx_KAM"})
+        check(t::in_scene(name), std::string("a scene: ") + name);
+    for (const char* name : {"Xx_sKAM00_", "cKAM__00_", "Co_Change_Kam", "Co_ChgInStd", "dwKAM_00U", "Xx_lp00"})
+        check(!t::in_scene(name), std::string("no scene: ") + name);
+    check(t::scene_for_one("jz_srm") == "jz_dj_srm" && t::scene_for_one("la_wnm_1") == "la_wem_1" &&
+              t::scene_for_one("la_wes_2") == "la_wes_2" && t::scene_for_one("la_srm") == "la_srm",
+          "the scene with one man in it");
+    check(t::winners_pose("jz_wem_1") && !t::winners_pose("jz_wem_2") && !t::partners_pose("la_wes_1") &&
+              t::partners_pose("la_wes_2") && t::partners_pose("la_wes_3") && t::side_by_side("jz_wem_3") &&
+              !t::side_by_side("jz_wem_2"),
+          "the parts of a win");
     std::printf("ok\n");
     return 0;
 }

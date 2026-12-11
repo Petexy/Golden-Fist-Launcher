@@ -10,6 +10,10 @@
 #include <cstdint>
 #include <string_view>
 
+namespace cafe {
+struct PPCContext;
+}
+
 namespace cafe::title::transformation {
 
 // The shapes the man takes; kNone: somebody else.
@@ -131,6 +135,15 @@ constexpr void add_frames(Properties<kMax>& out, const std::array<uint32_t, kTag
     }
 }
 
+// ... and for a move that shows just these.
+template <size_t kShown> constexpr auto frames_shown(const std::array<uint32_t, kShown>& shown) {
+    Properties<kShown> out;
+    for (size_t i = 0; i + 1 < kShown; ++i)
+        if (shown[i + 1] != shown[i] + 1)
+            out.list[out.count++] = {i == 0 ? kAtStart : shown[i], kContinueProp, shown[i + 1] - 1};
+    return out;
+}
+
 // The properties kOut gets besides its own: the frames it leaves out, and
 // where it can be hit: open to hits at first (kOpenState, the move's own word
 // then), nowhere once the punishable frames are over, as one who tags out. (A
@@ -164,8 +177,153 @@ static_assert(kLauncherOutShown.size() + kLauncherInShown.size() == kLauncherFre
 // 31, so it would give him a free combo, and nobody near could hit him in
 // the frames a tag's partner is open in.
 
+// ------------------------------------------------------------------ moves of the port's own
+
+// What two men do together in the title needs moves of one man here. They are
+// put behind each moveset's own as it is loaded, made of moves it has: their
+// clips, hits and cancels, other frames and properties (transformation.cpp).
+//
+// The tag throw (2 and Tag). In the title the thrower holds the victim from
+// behind and his partner runs in and kicks. The victim's part stays as it is
+// with its frames and its damage: caught on 1, open to the escape until 15,
+// bent over a blow to the stomach from 25, lifted from 59, thrown on 70, the
+// partner free on 127 and near. Here he does all of it as Jin's and Devil
+// Jin's own string does (Jz_Dj_Mix): the catch, the punch to the stomach, the
+// change of shape in that pose, the other shape's blow upwards, which follows
+// the victim up and throws him, and a run after him.
+constexpr std::string_view kGrab = "Tf_2pt_n", kPunch = "Tf_2pt_n2", kHold = "Tf_2pt_SB", kBlow = "Tf_2pt_SB2",
+                           kChase = "Tf_2pt_SB3";
+constexpr uint32_t kGrabFrames = 15;                     // (the last frame the victim can break it on)
+constexpr uint32_t kPunchFirst = 13, kPunchCalls = 30;   // of the string's clip: he punches on 21, calls on 30
+constexpr uint32_t kHoldFirst = 31;                      // ... and the other shape goes on from here
+constexpr uint32_t kLifted = 59, kThrown = 70, kThrowFree = 127; // the victim's frames
+// The other shape's blow lands on this frame of its own clip, as the victim
+// is lifted: how long he waits for it,
+constexpr uint32_t hold_frames(uint32_t blow_lands) {
+    return kLifted - blow_lands - (kGrabFrames + kPunchCalls - kPunchFirst + 1);
+}
+// ... at half the clip's speed until the throw, then on to the run, which is
+// the partners' run in (its last frame 35) from this frame on.
+constexpr uint32_t kFollows = (kThrown - kLifted) / 2, kChaseFirst = 6, kChaseEnd = 35;
+constexpr uint32_t kBlowRest = kThrowFree - kThrown - (kChaseEnd - kChaseFirst + 1) - 1;
+// The title notes that a throw is under way when it catches, and counts the
+// damage as a combo by that note; the note goes where the thrower lets go of
+// the victim. The title's partners hold him until he is thrown, but Jin's
+// hands are free from his punch on, so the port keeps the note. (Without it
+// the combo is over as it lands, and Practice gives the health back there.)
+constexpr std::string_view kCaught = "Co_2pt_GrpM_y"; // the victim's move
+constexpr bool throw_under_way(std::string_view thrower, std::string_view victim, uint32_t frame) {
+    if (victim != kCaught || frame >= kThrown) return false;
+    for (const std::string_view part : {kGrab, kPunch, kHold, kBlow, kChase})
+        if (thrower == part) return true;
+    return false;
+}
+
+// The Tag Crash (2 and Tag on the ground, in Rage): the partner is called on
+// 1, dives over the one who lies there (they pass on 10), hits from 11 to 24
+// and is free on 61. A winged shape rises as in Yomigaeri instead, his fly-up
+// from the ground: first, where Jin comes, up to where the dive begins; in
+// the air and flying, where he is the one who comes, from where Jin lies.
+constexpr std::string_view kRise = "Tf_UkeHlp", kCrash = "Tf_HelpNew", kFly = "Tf_HelpNew2";
+constexpr uint32_t kCrashKind = 30; // how the title calls him
+constexpr uint32_t kThrowKind = 103, kFlyKind = 104; // how the port's own moves are called: kinds the title has not
+// The frames of Yomigaeri's clip they show: he lies on 1 to 4, stands on 15,
+// leaps on 17 and flies from 21; a button pressed by 35 takes off from 35,
+// he lands on 58 and stands on 88.
+constexpr std::array<uint32_t, 26> kRiseShown{1,  5,  8,  11, 13, 15, 17, 19, 21, 23, 25, 27, 29,
+                                              30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42};
+constexpr std::array<uint32_t, 24> kCrashShown{1,  5,  7,  9,  11, 13, 14, 15, 16, 17, 18, 19,
+                                               20, 21, 22, 23, 24, 25, 26, 28, 30, 31, 33, 35};
+constexpr std::array<uint32_t, 36> kFlyShown{36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 47, 49, 51,
+                                             52, 53, 55, 56, 58, 59, 61, 62, 64, 66, 67, 69, 70,
+                                             72, 74, 75, 77, 79, 81, 83, 85, 86, 88};
+constexpr uint32_t kCrashHits = 11; // the first frame he hits on, up to the last of kCrashShown
+static_assert(kCrashShown.back() + 1 == kFlyShown.front() && kFlyShown.back() == 88);
+
+// One man has one body: such a team is never drawn twice. Where the title has
+// both in play (a Tag Assault, a throw of the two, a tag from the ground, a
+// Tag Crash) the one in charge is drawn and the other one is not, and where
+// they change over the lightning strikes. One who is called is in charge from
+// the call on, before he is in: the other stays drawn until the two pass each
+// other, or the one who comes is there.
+enum class Place : uint8_t { kAway, kComing, kThere }; // waiting outside, on his way in, in play
+class OneBody {
+public:
+    // The next frame: the member in charge (0 or 1), where each is, and how
+    // far they are from each other (mm). -> the member drawn.
+    uint32_t next(uint32_t in_charge, Place first, Place second, float distance) {
+        const Place place[2] = {first, second};
+        changed_ = false;
+        if (in_charge == shown_) {
+            near_ = kFar;
+        } else if (place[shown_] == Place::kAway || place[in_charge] == Place::kThere || distance > near_ + kPassed) {
+            changed_ = place[shown_] != Place::kAway;
+            shown_ = in_charge;
+            near_ = kFar;
+        } else if (place[in_charge] == Place::kComing) {
+            near_ = distance < near_ ? distance : near_;
+        }
+        return shown_;
+    }
+    uint32_t shown() const { return shown_; }
+    bool changed() const { return changed_; } // on this frame, before their eyes
+
+private:
+    static constexpr float kFar = 1e9f, kPassed = 40.0f; // (mm: less is their steps)
+    uint32_t shown_ = 0;
+    float near_ = kFar; // the closest they have been on this way in
+    bool changed_ = false;
+};
+
+// The scenes before and after a fight: the intros, the win poses, the
+// continue screen. The title has its own of them for Jin and Devil Jin, with
+// one body in them; Angel Jin is none of its fighters, so his teams get the
+// ones of any two and the port shows one man in those: who is in charge, and
+// after a win what he turns into.
+constexpr bool in_scene(std::string_view move) {
+    for (const std::string_view part : {"_srm", "_srs", "_slm", "_sls", "_wnm_", "_wns_", "_wem_", "_wes_"})
+        if (move.find(part) != std::string_view::npos) return true;
+    return move.ends_with("_win") || move.starts_with("Male_Cnt") || (move.size() == 6 && move.ends_with("_KAM"));
+}
+// The move of such a scene one of these teams goes to in place of `to` (the
+// same: that one). The intro is the title's for the two; the winner's pose is
+// the one in parts (wem), which the two play one after the other.
+constexpr std::string_view kPairScenes[][2] = {
+    {"jz_srm", "jz_dj_srm"}, {"jz_slm", "jz_dj_slm"}, {"dj_srm", "dj_jz_srm"}, {"dj_slm", "dj_jz_slm"},
+    {"jz_wnm_1", "jz_wem_1"}, {"dj_wnm_1", "dj_wem_1"}, {"la_wnm_1", "la_wem_1"}, // (Angel Jin has Lars's names)
+    {"jz_wns_1", "jz_wes_1"}, {"dj_wns_1", "dj_wes_1"}, {"la_wns_1", "la_wes_1"}};
+constexpr std::string_view scene_for_one(std::string_view to) {
+    for (const auto& [pair, one] : kPairScenes)
+        if (to == pair) return one;
+    return to;
+}
+// Where a team's leader stands in the intro's first shot, beside his partner,
+// and where one of the title's one-man team does (x, mm; the other side's are
+// negative).
+constexpr float kBesidePartner = 400.0f, kAsOne = 180.0f;
+constexpr bool leads_intro(std::string_view move) { return move.ends_with("_srm") || move.ends_with("_slm"); }
+// A team wins in three parts: the winner's pose (the partner waits, not seen),
+// the partner's (the winner does) and both side by side. All three have to be
+// played, or the scene never ends. So the winner turns into the other form
+// with the partner's pose, as Jin does into Devil Jin in the title's own, and
+// the other form stands alone in the last part, in the middle.
+constexpr bool partners_pose(std::string_view move) { return move.ends_with("_wes_2") || move.ends_with("_wes_3"); }
+constexpr bool winners_pose(std::string_view move) { return move.ends_with("_wem_1"); }
+constexpr bool side_by_side(std::string_view winners) { return winners.ends_with("_wem_3"); }
+constexpr float kSideBySide = 1500.0f; // mm: two who stand so are further apart (1970 and more)
+
 // Before the title runs: whether such teams transform (game.ini).
 void prepare(bool on);
+
+// The title has loaded a moveset (its links are addresses now): the port's
+// own moves behind the moves of one of the three (sub_040D1DA4).
+void loaded(uint32_t moveset);
+
+// After the fighters' frame (title/practice.cpp): who of such a team is drawn.
+void fighters_frame(PPCContext& ctx, uint8_t* base);
+// Whether some fighter, or this one, is not drawn (title/roster.cpp).
+bool hiding();
+bool hidden(uint32_t player);
 
 // Whether the fighter's move is kOut or kIn as `prepare` has them, and the
 // frame it goes on from there for kContinueProp's `value` (title/roster.cpp:
@@ -180,5 +338,11 @@ uint32_t choose(uint32_t player, uint32_t row);
 // Whether this action of the fighter's move is a launcher's call that
 // transforms him instead (title/roster.cpp, sub_03AE86A0: it does not run).
 bool takes_call(uint32_t player, uint32_t id, uint32_t value);
+
+// The value an action of the fighter's move runs with: the place a partner is
+// called to.
+uint32_t called_with(uint32_t player, uint32_t id, uint32_t value);
+// An action to run instead (a guest address).
+uint32_t action(uint32_t id, uint32_t value);
 
 } // namespace cafe::title::transformation
