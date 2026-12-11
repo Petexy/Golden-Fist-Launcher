@@ -1347,6 +1347,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (!rendering_ || pass_depth_ != depth ||
             !std::equal(colors.begin(), colors.end(), pass_colors_.begin())) {
             end_rendering();
+            // Work recorded goes to the GPU as passes end, a few dozen draws
+            // at a time, as the console's GPU takes commands as they come:
+            // sent at the frame's end alone, the GPU waited for the whole
+            // frame to be recorded, and the title (which times its frames
+            // by the GPU's clock samples) took the recording for GPU time
+            // and lowered the scene's resolution (to half on an M1).
+            if (recorded_draws_ >= kDrawsPerSubmission && !bench_.on) submit(false);
             uint32_t width = UINT32_MAX, height = UINT32_MAX;
             for (uint32_t i = 0; i < color_count; ++i) {
                 if (colors[i] == nullptr) continue;
@@ -1637,6 +1644,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
     }
     record_draw();
+    ++recorded_draws_;
     if (writes_stream_out) {
         stream_out_pending_ = true;
         note_stream_writes(so_writes);
