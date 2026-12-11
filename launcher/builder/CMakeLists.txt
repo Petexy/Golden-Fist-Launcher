@@ -17,7 +17,7 @@
 # kit/VERSION            the launcher's version and this build's commit
 # kit/t7helper.exe       the Tekken 7 helper, when MinGW is there to build it
 # kit/t8helper.exe       the Tekken 8 helper, likewise
-# kit/native/*.so        the importer's C parts (ttt2char/native.py)
+# kit/native/*           the importer's C parts (ttt2char/native.py)
 #
 # The same layout is installed to <prefix>/lib/ttt2/kit.
 
@@ -221,7 +221,11 @@ endif()
 # a decimated model such as Noctis's), built here with its options (on ARM64
 # TTT2_PROCESSOR_OPTIONS of the repository's CMakeLists.txt among them); the
 # launcher names them ($TTT2_NATIVE_DECIMATE, $TTT2_NATIVE_OODLE) when the kit
-# has them. oodle.so is x86-64's only: it runs Tekken 8's own x86-64 code.
+# has them. oodle.so is x86-64's only: it runs Tekken 8's own x86-64 code. ARM64
+# has oodle_helper instead ($TTT2_NATIVE_OODLE_HELPER), the same as an x86-64
+# program for the translator such a computer runs Steam's games with
+# (ttt2char/tekken8/translated.py). It needs no C library, so Clang and LLD
+# make it on any processor; the options are native.py's (KINDS, 'x86-64').
 set(native_source ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char)
 set(native_parts decimate)
 add_library(ttt2_native_decimate MODULE ${native_source}/convert/decimate.c)
@@ -230,6 +234,23 @@ if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
     list(APPEND native_parts oodle)
     add_library(ttt2_native_oodle MODULE ${native_source}/tekken8/oodle.c)
     target_link_libraries(ttt2_native_oodle PRIVATE pthread)
+else()
+    find_program(TTT2_CLANG clang)
+    find_program(TTT2_LLD ld.lld)
+    if(TTT2_CLANG AND TTT2_LLD)
+        set(helper ${TTT2_KIT_DIR}/native/oodle_helper)
+        set(helper_sources ${native_source}/tekken8/oodle_helper.c ${native_source}/tekken8/oodle.c
+            ${native_source}/tekken8/oodle_alone.h)
+        add_custom_command(OUTPUT ${helper}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${TTT2_KIT_DIR}/native
+            COMMAND ${TTT2_CLANG} -O2 -std=gnu11 -Wall --target=x86_64-linux-gnu -ffreestanding -nostdlibinc -fno-pie
+                -fno-stack-protector -nostdlib -static -fuse-ld=lld -Wl,-z,noexecstack,-z,max-page-size=65536,-s
+                -o ${helper} ${native_source}/tekken8/oodle_helper.c
+            DEPENDS ${helper_sources} VERBATIM)
+        list(APPEND kit_files ${helper})
+    else()
+        message(STATUS "No Clang with LLD: the launcher's kit has no oodle_helper (the importer builds it)")
+    endif()
 endif()
 set(native_targets)
 foreach(part IN LISTS native_parts)

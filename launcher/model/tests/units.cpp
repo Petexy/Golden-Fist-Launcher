@@ -692,7 +692,7 @@ struct FakeProbe final : Probe {
     uint64_t size_of(const fs::path&) override { return 0; }
 };
 
-// What the importer is told of the kit's parts: only those there (ARM64's kit has no oodle.so).
+// What the importer is told of the kit's parts: only those there (ARM64's kit has oodle_helper, not oodle.so).
 void importer_parts() {
     const fs::path kit = "/kit";
     const auto names = [&](std::initializer_list<const char*> there) {
@@ -708,6 +708,8 @@ void importer_parts() {
              std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_T7HELPER=t7helper.exe TTT2_T8HELPER=t8helper.exe "));
     CHECK_EQ(names({"native/decimate.so", "native/oodle.so"}),
              std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_NATIVE_OODLE=oodle.so "));
+    CHECK_EQ(names({"native/decimate.so", "native/oodle_helper"}),
+             std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_NATIVE_OODLE_HELPER=oodle_helper "));
 }
 
 void preflight() {

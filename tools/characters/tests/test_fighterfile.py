@@ -821,21 +821,26 @@ class ReExport(unittest.TestCase):
 @unittest.skipIf(os.name == 'nt', 'what Windows\' Python runs as counts there')
 class Processor(unittest.TestCase):
     def test_tekken8_says_it_in_plain_words(self):
+        from ttt2char.tekken8 import translated
         for machine, word in (('aarch64', 'ARM64'), ('riscv64', 'riscv64')):
-            with mock.patch.object(platform, 'machine', return_value=machine):
-                self.assertIn('x86-64 code, which this %s computer' % word, source.tekken8_unpack_error())
+            with mock.patch.object(platform, 'machine', return_value=machine), \
+                    mock.patch.object(translated, 'available', return_value=False) as available:
+                self.assertIn('x86-64 code, and this %s computer has no translator' % word, source.tekken8_unpack_error())
+                available.return_value = True
+                self.assertIsNone(source.tekken8_unpack_error())
         with mock.patch.object(platform, 'machine', return_value='x86_64'):
             self.assertIsNone(source.tekken8_unpack_error())
 
     def test_no_compiler_is_asked(self):
         from ttt2char import native
-        from ttt2char.tekken8 import store
+        from ttt2char.tekken8 import store, translated
         with tempfile.TemporaryDirectory() as d, mock.patch.object(platform, 'machine', return_value='aarch64'), \
-                mock.patch.object(native, 'build') as build:
+                mock.patch.object(translated, 'available', return_value=False), \
+                mock.patch.object(store.Oodle, '_instance', None), mock.patch.object(native, 'build') as build:
             exe = os.path.join(d, 'game.exe')
             open(exe, 'w').close()
             with self.assertRaisesRegex(InputError, 'import the file here'):
-                store.Oodle(exe)
+                store.Oodle.get(exe)
             build.assert_not_called()
 
 

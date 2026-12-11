@@ -67,14 +67,16 @@ case $machine in
         # tagged builds differ): a new one is taken only after it was looked at.
         runtime_sha256=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
         runtime_machine=3e00 # (the two bytes of its ELF header's e_machine: 62)
-        native_parts=(decimate oodle)
+        native_parts=(decimate.so oodle.so)
         ;;
     aarch64)
         # (A dated build, which stays; "continuous" is replaced by each new one.)
         runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-aarch64
         runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
         runtime_machine=b700 # (183)
-        native_parts=(decimate) # (oodle.so runs Tekken 8's own x86-64 code)
+        # (oodle.so runs Tekken 8's own x86-64 code; oodle_helper is an x86-64
+        # program for this computer's translator, finished as it is)
+        native_parts=(decimate.so oodle_helper)
         ;;
     *) die "an AppImage of the launcher is made on x86-64 or ARM64, not on $machine" ;;
 esac
@@ -214,8 +216,8 @@ unexpected() {
             ./usr/lib/ttt2/kit/lib/*.a | ./usr/lib/ttt2/kit/lib/generated_stub.o) ;;
             ./usr/lib/ttt2/kit/kit.ini | ./usr/lib/ttt2/kit/VERSION) ;;
             ./usr/lib/ttt2/kit/t7helper.exe | ./usr/lib/ttt2/kit/t8helper.exe) ;;
-            ./usr/lib/ttt2/kit/native/*.so)
-                [[ " ${native_parts[*]/%/.so} " == *" ${file##*/} "* ]] || echo "$file"
+            ./usr/lib/ttt2/kit/native/*)
+                [[ " ${native_parts[*]} " == *" ${file#./usr/lib/ttt2/kit/native/} "* ]] || echo "$file"
                 ;;
             ./usr/share/ttt2/characters/*.py) ;;
             # (the numpy and Pillow wheels the launcher downloads where Python has none: get_python_packages.py)
@@ -223,6 +225,7 @@ unexpected() {
             ./usr/share/ttt2/characters/t7helper/t7helper.c | ./usr/share/ttt2/characters/t8helper/t8helper.c) ;;
             # (the importer's C parts, compiled on the player's PC for Tekken 8's import: ttt2char/native.py)
             ./usr/share/ttt2/characters/ttt2char/tekken8/oodle.c | ./usr/share/ttt2/characters/ttt2char/tekken8/oodle_windows.h) ;;
+            ./usr/share/ttt2/characters/ttt2char/tekken8/oodle_helper.c | ./usr/share/ttt2/characters/ttt2char/tekken8/oodle_alone.h) ;;
             ./usr/share/ttt2/characters/ttt2char/convert/decimate.c) ;;
             # (the launcher's texts in every language and their reader, for the importer's texts: ttt2char/texts.py)
             ./usr/share/ttt2/i18n/*.txt | ./usr/share/ttt2/i18n/launcher_texts.py) ;;
@@ -244,7 +247,7 @@ release_check_licenses "$appdir/usr/share/licenses/ttt2-launcher"
 # with its C parts, and Tekken 8's helper (prebuilt, as Tekken 7's; without
 # it, it is built from its source on the player's PC).
 for file in import_character.py launcher.py get_python_packages.py ttt2char/python_packages.lock.json \
-    t8helper/t8helper.c ttt2char/tekken8/oodle.c ttt2char/convert/decimate.c; do
+    t8helper/t8helper.c ttt2char/tekken8/oodle.c ttt2char/tekken8/oodle_helper.c ttt2char/convert/decimate.c; do
     [ -f "$appdir/usr/share/ttt2/characters/$file" ] || die "the importer in the AppDir lacks $file"
 done
 if [ -n "$helpers" ]; then
@@ -254,7 +257,7 @@ if [ -n "$helpers" ]; then
 fi
 # The importer's C parts, built (a player's PC may have no C compiler: SteamOS).
 for part in "${native_parts[@]}"; do
-    [ -f "$appdir/usr/lib/ttt2/kit/native/$part.so" ] || die "the kit lacks the importer's $part.so"
+    [ -f "$appdir/usr/lib/ttt2/kit/native/$part" ] || die "the kit lacks the importer's $part"
 done
 # The menu entry starts ttt2-launcher with the launcher's icon, and the window
 # is known as the app (its id: Wayland's app id, X11's class).
@@ -269,7 +272,7 @@ done
 # The kit's programs are copied as built: stripped like the launcher.
 kit_programs=("$appdir/usr/lib/ttt2/kit/bin/ttt2-build" "$appdir/usr/lib/ttt2/kit/bin/cafe-recomp")
 for part in "${native_parts[@]}"; do
-    kit_programs+=("$appdir/usr/lib/ttt2/kit/native/$part.so")
+    [ "$part" = oodle_helper ] || kit_programs+=("$appdir/usr/lib/ttt2/kit/native/$part")
 done
 strip=$(sed -n 's/^CMAKE_STRIP:FILEPATH=//p' "$build/CMakeCache.txt")
 if [ -n "$strip" ] && [ -x "$strip" ]; then

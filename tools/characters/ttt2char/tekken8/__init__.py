@@ -7,6 +7,8 @@ The installation and its packages:
                   package(path); patches win
     pak.py        pak files (version 11): Wwise banks and media and other loose files
     oodle.c       the game's own Oodle decompressor, called natively (built by ttt2char/native.py)
+    translated.py  the same on a processor that is not an x86-64 one: the helper run in the computer's translator
+    oodle_helper.c  that helper: oodle.c as an x86-64 program of its own, without a C library (oodle_alone.h)
     cityhash.py   CityHash64 and the package / script object ids made from it
     zen.py        cooked packages: names, imports, exports, bulk data; names resolved store-wide
     reflect.py    class and struct layouts read from the game's program (cached)

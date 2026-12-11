@@ -23,6 +23,7 @@ std::map<std::string, std::string> importer_environment(const fs::path& kit,
     // (The importer's C parts, so that no C compiler is needed: ttt2char/native.py.)
     if (exists(kit / "native/decimate.so")) env["TTT2_NATIVE_DECIMATE"] = path_utf8(kit / "native/decimate.so");
     if (exists(kit / "native/oodle.so")) env["TTT2_NATIVE_OODLE"] = path_utf8(kit / "native/oodle.so");
+    if (exists(kit / "native/oodle_helper")) env["TTT2_NATIVE_OODLE_HELPER"] = path_utf8(kit / "native/oodle_helper");
     return env;
 }
 
