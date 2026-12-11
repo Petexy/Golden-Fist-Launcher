@@ -569,7 +569,11 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
          !f.chosen_game.empty()},
         {tr("home.space", "Space"), {{tr("home.install_space", "About 16 GB, plus 3 GB while building"), kValue}}, false},
         {tr("home.this_pc", "This PC"),
-         {{tr("home.this_pc_value", "A C++ compiler and an x86-64-v3 processor: checked first"), kValue}}, false}};
+         {{kProcessor == Processor::aarch64
+               ? tr("home.this_pc_value_arm64", "A C++ compiler and a 64-bit ARM processor: checked first")
+               : tr("home.this_pc_value", "A C++ compiler and an x86-64-v3 processor: checked first"),
+           kValue}},
+         false}};
     facts(ui, "home/facts", list, fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
     for (const m::Line& l : view_.game.body) {
         if (l.tone != m::Tone::kError) continue;

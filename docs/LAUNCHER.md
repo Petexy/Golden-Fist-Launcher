@@ -96,12 +96,22 @@ does the same in a terminal; `ttt2-build check` alone only checks that this
 PC can build the game program (the compiler, the libraries, and that the
 program links with them and starts).
 
+On a 64-bit ARM PC it does the same with that PC's Clang or GCC, and the game
+program it builds is an ARM64 one. The game relies on x86-64's memory order:
+the order in which its threads see each other's data. Where the kernel can
+switch that on for a program (Asahi Linux on Apple silicon), the game program
+asks for it when it starts; elsewhere `ttt2-build` compiles the game's code so
+that it keeps the order itself. The check's log says which (`memory order:`).
+
 ### The AppImage
 
 The launcher in the AppImage has SDL 3 built in and needs nothing of the system but
 glibc 2.39 and GCC 14's libstdc++ or newer (Ubuntu 24.04, Debian 13, Fedora
-40 and newer releases, and rolling distributions), on any x86-64 processor;
-it opens the display's and sound's libraries when it starts. The
+40 and newer releases, and rolling distributions). There is one for x86-64
+(`Golden_Fist_Launcher-x86_64.AppImage`) and one for 64-bit ARM
+(`Golden_Fist_Launcher-aarch64.AppImage`), each for any processor of its kind;
+each updates itself to the same one of a newer release. It opens the display's
+and sound's libraries when it starts. The
 game program it builds needs SDL 3.2 or newer from the system, which
 Ubuntu 24.04 does not have yet. How the AppImage is made: [Building from source](BUILDING.md#the-appimage).
 

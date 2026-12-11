@@ -493,9 +493,10 @@ void task_runner() {
 
 // ---------------------------------------------------------------- the AppImage's update
 
-std::string release_json(const std::string& version, const std::string& digest = {}) {
+std::string release_json(const std::string& version, const std::string& digest = {},
+                         const std::string& name = "Golden_Fist_Launcher-x86_64.AppImage") {
     return "{\"tag_name\": \"v" + version + "\", \"html_url\": \"https://example.com/v" + version +
-           "\", \"assets\": [{\"name\": \"Golden_Fist_Launcher-x86_64.AppImage\", \"state\": \"uploaded\", "
+           "\", \"assets\": [{\"name\": \"" + name + "\", \"state\": \"uploaded\", "
            "\"size\": 1000, \"browser_download_url\": \"https://example.com/U.AppImage\"" +
            (digest.empty() ? "" : ", \"digest\": \"sha256:" + digest + "\"") + "}]}";
 }
@@ -509,10 +510,10 @@ struct UpdateRig {
     std::string says = "Golden Fist Launcher 0.9.0"; // what the new one's --version prints
     bool version_hangs = false;
     std::vector<Command> opened;
-    explicit UpdateRig()
+    explicit UpdateRig(Processor processor = Processor::x86_64)
         : update(runner, starter, files,
                  SelfUpdate::Config{fs::path("/home/player/Golden_Fist_Launcher-x86_64.AppImage"), "0.8.0",
-                                    "https://api.example.com/latest", false, "ttt2-launcher/0.8.0", 42}) {
+                                    "https://api.example.com/latest", false, "ttt2-launcher/0.8.0", 42, processor}) {
         starter.set_script([this](Run& r) {
             const auto& argv = r.command.argv;
             const auto has = [&](const std::string& a) { return std::find(argv.begin(), argv.end(), a) != argv.end(); };
@@ -555,6 +556,16 @@ void self_update() {
               rig.opened[0].argv == open_with_rollback("/home/player/Golden_Fist_Launcher-x86_64.AppImage", "0.9.0"));
         CHECK(rig.opened.size() == 1 && rig.opened[0].argv[5] ==
                                             "/home/player/.Golden_Fist_Launcher-x86_64.AppImage.previous");
+    }
+    for (const bool for_arm64 : {true, false}) {
+        // An ARM64 launcher updates to ARM64's AppImage only.
+        UpdateRig rig(Processor::aarch64);
+        if (for_arm64) rig.answer = release_json("0.9.0", {}, "Golden_Fist_Launcher-aarch64.AppImage");
+        CHECK(!rig.update.start(1));
+        rig.starter.pump();
+        CHECK_EQ(rig.runner.last().ok, for_arm64);
+        CHECK_EQ(rig.opened.size(), size_t(for_arm64 ? 1 : 0));
+        if (!for_arm64) CHECK_EQ(rig.runner.last().detail, std::string("Version 0.9.0 has no AppImage to download."));
     }
     {
         UpdateRig rig;
@@ -681,14 +692,35 @@ struct FakeProbe final : Probe {
     uint64_t size_of(const fs::path&) override { return 0; }
 };
 
+// What the importer is told of the kit's parts: only those there (ARM64's kit has no oodle.so).
+void importer_parts() {
+    const fs::path kit = "/kit";
+    const auto names = [&](std::initializer_list<const char*> there) {
+        std::string out;
+        for (const auto& [name, value] : importer_environment(kit, [&](const fs::path& p) {
+                 return std::any_of(there.begin(), there.end(), [&](const char* file) { return p == kit / file; });
+             })) {
+            if (name.starts_with("TTT2_")) out += name + "=" + fs::path(value).filename().string() + " ";
+        }
+        return out;
+    };
+    CHECK_EQ(names({"t7helper.exe", "t8helper.exe", "native/decimate.so"}),
+             std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_T7HELPER=t7helper.exe TTT2_T8HELPER=t8helper.exe "));
+    CHECK_EQ(names({"native/decimate.so", "native/oodle.so"}),
+             std::string("TTT2_NATIVE_DECIMATE=decimate.so TTT2_NATIVE_OODLE=oodle.so "));
+}
+
 void preflight() {
     current = "preflight";
     const fs::path game = "/home/player/TTT2.wua", folder = "/home/player/Games/Tekken Tag Tournament 2",
                    work = "/home/player/.cache/ttt2/build";
     FakeProbe probe;
-    auto checks = run_checks(game, folder, work, probe);
+    auto checks = run_checks(game, folder, work, probe, Processor::aarch64);
+    CHECK_EQ(checks[1].detail, std::string("Has what the game program is built for (64-bit ARM)"));
+    checks = run_checks(game, folder, work, probe, Processor::x86_64);
     CHECK_EQ(checks.size(), size_t(4));
     CHECK(failed_check(checks).empty());
+    CHECK_EQ(checks[1].detail, std::string("Has what the game program is built for (x86-64-v3)"));
     CHECK_EQ(checks[0].detail, std::string("TTT2.wua"));
     CHECK_EQ(checks[2].detail, std::string("clang++ 21.1.6 (/usr/bin/clang++)"));
     CHECK(checks[3].detail.ends_with("needed (the game, and building its program)"));
@@ -698,7 +730,7 @@ void preflight() {
     probe.compiler = false;
     probe.free = 1'000'000'000;
     probe.work_system = 2;
-    checks = run_checks(game, folder, work, probe);
+    checks = run_checks(game, folder, work, probe, Processor::x86_64);
     CHECK_EQ(checks.size(), size_t(5));
     CHECK_EQ(failed_check(checks), std::string("Game: /home/player/TTT2.wua does not exist"));
     CHECK(checks[1].detail.starts_with("Lacks avx2, bmi2, fma: the game program needs an x86-64-v3 processor"));
@@ -2984,6 +3016,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     task_runner();
     windows_worker_bar();
     self_update();
+    importer_parts();
     preflight();
     model_rules(golden, scratch / "model");
     every_id(golden, scratch / "ids", Caps::linux_caps());

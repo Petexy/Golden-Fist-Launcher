@@ -8,7 +8,8 @@
 
 namespace launcher::model {
 
-std::vector<Check> run_checks(const fs::path& game, const fs::path& folder, const fs::path& work, Probe& probe) {
+std::vector<Check> run_checks(const fs::path& game, const fs::path& folder, const fs::path& work, Probe& probe,
+                              Processor processor_kind) {
     std::vector<Check> checks;
     const std::string game_title = tr("preflight.game", "Game");
     if (probe.exists(game))
@@ -19,7 +20,12 @@ std::vector<Check> run_checks(const fs::path& game, const fs::path& folder, cons
     const auto missing = probe.missing_cpu_features();
     const std::string processor = tr("preflight.processor", "Processor");
     if (missing.empty()) {
-        checks.push_back({true, processor, tr("preflight.processor_ok", "Has what the game program is built for (x86-64-v3)"), {}});
+        checks.push_back({true, processor,
+                          processor_kind == Processor::aarch64
+                              ? tr("preflight.processor_ok_arm64",
+                                   "Has what the game program is built for (64-bit ARM)")
+                              : tr("preflight.processor_ok", "Has what the game program is built for (x86-64-v3)"),
+                          {}});
     } else {
         std::string names;
         for (size_t i = 0; i < missing.size() && i < 6; ++i) names += (i ? ", " : "") + missing[i];

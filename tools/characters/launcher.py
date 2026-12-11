@@ -10,7 +10,7 @@ status: what is there, quickly (nothing is started): this Python and whether it 
 needs them; this does not) and whether the launcher can get them for it ("packages": their folder, the bytes to
 download, or the "error" why not: get_python_packages.py), the tools running Tekken 7 or Tekken 8 hidden needs (each
 game's helper: "helper" Tekken 7's, "tekken8_helper" Tekken 8's) and the C compiler a Tekken 8 import builds two small
-parts with ("cc"; "prebuilt" when the launcher names both built: native.py), Steam (its
+parts with ("cc"; "prebuilt" when the launcher names them built: native.py), Steam (its
 folder, and "flatpak" or "snap" for a sandboxed one), Tekken 7 (found through Steam as the importer finds it, or why it
 is not usable; "readable": its files are there, which what the packs share needs even when it cannot run), Tekken 8
 (found through Steam's files; "build_known": whether it is the build the helper knows, so that a moveset not saved yet
@@ -269,7 +269,7 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
     saved = saved_movesets(movesets)
     helper = 'prebuilt' if autodump.ready_helper(autodump.CACHE) else 'mingw' if shutil.which(MINGW) else None
     helper8 = 'prebuilt' if dump8.ready_helper(dump8.CACHE) else 'mingw' if shutil.which(MINGW) else None
-    cc = native.compiler() or ('prebuilt' if all(map(native.prebuilt, ('decimate', 'oodle'))) else None)
+    cc = native.compiler() or ('prebuilt' if native.all_prebuilt() else None)
     found8 = tekken8()
     found7 = tekken7()
     found3 = tekken3(tekken3_path)

@@ -4,10 +4,11 @@
 #
 #   launcher/appimage/make_tarball.sh APPDIR OUTPUT
 #
-# APPDIR  the AppDir make_appimage.sh made (BUILD_DIR/AppDir)
-# OUTPUT  the .tar.gz to write (Golden_Fist_Launcher-x86_64.tar.gz for a release); it unpacks to one folder named
-#         as OUTPUT without .tar.gz, with usr/ and golden-fist-launcher, which starts usr/bin/ttt2-launcher (also
-#         through a link to it: the launcher finds its kit and importer beside the program it runs as)
+# APPDIR  the AppDir make_appimage.sh made (BUILD_DIR/AppDir), on a PC of its kind (the launcher is started here)
+# OUTPUT  the .tar.gz to write (Golden_Fist_Launcher-x86_64.tar.gz and Golden_Fist_Launcher-aarch64.tar.gz for a
+#         release); it unpacks to one folder named as OUTPUT without .tar.gz, with usr/ and golden-fist-launcher,
+#         which starts usr/bin/ttt2-launcher (also through a link to it: the launcher finds its kit and importer
+#         beside the program it runs as)
 #
 # Before packing, the folder is checked as a player starts it: its --version (as an old launcher asks it, without
 # a display), and a start through a link to the script with test actions (offscreen, in a scratch home, no

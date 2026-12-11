@@ -747,11 +747,16 @@ void test_running(const fs::path& root) {
 
 void test_system() {
     const auto none = missing_cpu_features("processor : 0\nflags : fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 "
-                                           "sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave\n");
+                                           "sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave\n",
+                                           Processor::x86_64);
     check(none.empty(), "cpu: x86-64-v3");
-    const auto some = missing_cpu_features("flags\t\t: fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx\n");
+    const auto some = missing_cpu_features("flags\t\t: fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx\n",
+                                           Processor::x86_64);
     check(some.size() == 8 && some[0] == "AVX2", "cpu: x86-64-v2 lacks AVX2 and more");
-    check(missing_cpu_features("Features : fp asimd\n").size() == 16, "cpu: not x86");
+    check(missing_cpu_features("Features : fp asimd\n", Processor::x86_64).size() == 16, "cpu: not x86");
+    check(missing_cpu_features("Features : fp asimd\n", Processor::aarch64).empty() &&
+              missing_cpu_features("", Processor::aarch64).empty(),
+          "cpu: ARM64 lacks nothing");
 
     Distro d = parse_os_release("NAME=\"Example Linux\"\nID=example\nID_LIKE=arch\n");
     check(d.name == "Example Linux" && d.like.size() == 2 && d.like[1] == "arch", "os-release: like arch");
@@ -1586,20 +1591,51 @@ void test_release(const fs::path& root) {
                R"(", "html_url": "https://github.com/o/r/releases/tag/v0.2.0", "draft": false, "assets": [)" + assets +
                "]}";
     };
-    ReleaseAnswer a = parse_release(release_json({"x.AppImage.zsync", "TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"}));
+    const auto x86 = Processor::x86_64, arm64 = Processor::aarch64;
+    ReleaseAnswer a =
+        parse_release(release_json({"x.AppImage.zsync", "TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"}), x86);
     check(a.release && a.release->version == "0.2.0" && a.release->tag == "v0.2.0" &&
               a.release->page == "https://github.com/o/r/releases/tag/v0.2.0" &&
               a.release->asset == "TTT2-x86_64.AppImage" && a.release->size == 2652664 &&
               a.release->url == "https://github.com/o/r/releases/download/v0.2.0/TTT2-x86_64.AppImage" &&
               a.release->sha256 == "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
           "release: its x86-64 AppImage");
-    a = parse_release(release_json({"Tekken.AppImage"}, "0.3"));
+    a = parse_release(release_json({"Tekken.AppImage"}, "0.3"), x86);
     check(a.release && a.release->version == "0.3" && a.release->asset == "Tekken.AppImage", "release: the only one");
-    a = parse_release(release_json({"a.AppImage", "b.AppImage"}));
+    a = parse_release(release_json({"a.AppImage", "b.AppImage"}), x86);
     check(!a.release && !a.none && a.error == "version 0.2.0 has no AppImage to download", "release: which one");
-    a = parse_release(release_json({"notes.txt", "TTT2-aarch64.AppImage"}));
+    a = parse_release(release_json({"notes.txt", "TTT2-aarch64.AppImage"}), x86);
     check(!a.release && a.error == "version 0.2.0 has no AppImage to download", "release: none for this PC");
-    a = parse_release(release_json({"TTT2-x86_64.AppImage"}, "nightly"));
+    // On ARM64 only the one named for it: never x86-64's, nor one named for no processor (releases before ARM64's
+    // had one AppImage, x86-64's).
+    for (const auto& names : {std::initializer_list<const char*>{"TTT2-x86_64.AppImage", "TTT2-aarch64.AppImage",
+                                                                 "TTT2-aarch64.tar.gz", "TTT2-x86_64.exe"},
+                              {"TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"},
+                              {"TTT2-aarch64.AppImage"}}) {
+        a = parse_release(release_json(names), arm64);
+        check(a.release && a.release->asset == "TTT2-aarch64.AppImage" &&
+                  a.release->url == "https://github.com/o/r/releases/download/v0.2.0/TTT2-aarch64.AppImage",
+              "release: its ARM64 AppImage");
+    }
+    a = parse_release(release_json({"TTT2-arm64.AppImage", "TTT2-amd64.AppImage"}), arm64);
+    check(a.release && a.release->asset == "TTT2-arm64.AppImage", "release: named arm64");
+    for (const auto& names : {std::initializer_list<const char*>{"TTT2-x86_64.AppImage"},
+                              {"Tekken.AppImage"},
+                              {"TTT2-aarch64.tar.gz", "TTT2-armhf.AppImage"}}) {
+        a = parse_release(release_json(names), arm64);
+        check(!a.release && !a.none && a.error == "version 0.2.0 has no AppImage to download",
+              "release: none for ARM64");
+    }
+    // The release's five files: each gets its own.
+    const auto five = release_json({"Golden_Fist_Launcher-aarch64.AppImage", "Golden_Fist_Launcher-aarch64.tar.gz",
+                                    "Golden_Fist_Launcher-x86_64.AppImage", "Golden_Fist_Launcher-x86_64.exe",
+                                    "Golden_Fist_Launcher-x86_64.tar.gz"});
+    for (const auto& [processor, name] : {std::pair{x86, "Golden_Fist_Launcher-x86_64.AppImage"},
+                                          {arm64, "Golden_Fist_Launcher-aarch64.AppImage"}}) {
+        a = parse_release(five, processor);
+        check(a.release && a.release->asset == name, std::string("release: of its five files ") + name);
+    }
+    a = parse_release(release_json({"TTT2-x86_64.AppImage", "TTT2-aarch64.AppImage"}, "nightly"));
     check(!a.release && a.error.find("is not named as a version") != std::string::npos, "release: tag not a version");
     a = parse_release(R"({"message": "Not Found", "documentation_url": "https://docs.github.com", "status": "404"})");
     check(a.none && !a.release && a.error.empty(), "release: none published");
@@ -1631,10 +1667,18 @@ void test_release(const fs::path& root) {
     head[8] = 'A', head[9] = 'I', head[10] = 2, head[18] = 0x3e;
     const std::string written = head + "new";
     write(update, written);
-    check(is_appimage(update) && !is_appimage(image) && !is_appimage(root / "missing"), "release: is an AppImage");
+    check(is_appimage(update, x86) && !is_appimage(image, x86) && !is_appimage(root / "missing", x86),
+          "release: is an AppImage");
+    check(!is_appimage(update, arm64), "release: x86-64's is not one for ARM64");
+    head[18] = static_cast<char>(0xb7);
+    write(root / "arm64", head);
+    check(is_appimage(root / "arm64", arm64) && !is_appimage(root / "arm64", x86), "release: an AppImage for ARM64");
     head[10] = 1;
     write(root / "type1", head);
-    check(!is_appimage(root / "type1"), "release: type 1 is not");
+    check(!is_appimage(root / "type1", arm64), "release: ARM64's type 1 is not");
+    head[18] = 0x3e;
+    write(root / "type1", head);
+    check(!is_appimage(root / "type1", x86), "release: type 1 is not");
     ::chmod(image.c_str(), 0750);
     check(make_executable(update, image).empty(), "release: made executable");
     struct stat st = {};

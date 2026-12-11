@@ -39,7 +39,8 @@ Family family(const Distro& distro) {
 
 } // namespace
 
-std::vector<std::string> missing_cpu_features(std::string_view cpuinfo) {
+std::vector<std::string> missing_cpu_features(std::string_view cpuinfo, Processor processor) {
+    if (processor == Processor::aarch64) return {};
     // x86-64-v2 and v3 (v1 is any x86-64), as the kernel names them, and as
     // people know them.
     static const std::pair<const char*, const char*> kFeatures[] = {

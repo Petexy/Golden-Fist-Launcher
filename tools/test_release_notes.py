@@ -120,10 +120,12 @@ class Notes(unittest.TestCase):
                             (repo / 'launcher' / 'builder' / 'CMakeLists.txt').read_text(encoding='utf-8'),
                             re.M).group(1)
         names = ('Golden_Fist_Launcher-x86_64.exe', 'Golden_Fist_Launcher-x86_64.AppImage',
-                 'Golden_Fist_Launcher-x86_64.tar.gz')
+                 'Golden_Fist_Launcher-x86_64.tar.gz', 'Golden_Fist_Launcher-aarch64.AppImage',
+                 'Golden_Fist_Launcher-aarch64.tar.gz')
         files = []
-        for name, file in zip(names, self.files):
-            files.append(file.rename(file.with_name(name)))
+        for name in names:
+            files.append(Path(self.folder.name) / name)
+            files[-1].write_bytes(name.encode('ascii'))
         got = release_notes.notes((repo / 'CHANGELOG.md').read_text(encoding='utf-8'),
                                   (repo / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8'),
                                   version, files)
@@ -134,8 +136,17 @@ class Notes(unittest.TestCase):
         self.assertIn('## Downloads', headings)
         for name, file in zip(names, files):
             self.assertIn('| `%s` | `%s` |' % (name, hashlib.sha256(file.read_bytes()).hexdigest()), got)
+            self.assertIn('**%s**' % name, got) # (the footer says what each is for)
         self.assertNotRegex(got, r'\{[a-z]+\}')
         self.assertNotIn('## [', got)
+
+    def test_release_job_has_the_files_the_footer_names(self):
+        repo = Path(__file__).resolve().parent.parent
+        footer = (repo / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8')
+        workflow = (repo / '.github' / 'workflows' / 'build.yml').read_text(encoding='utf-8')
+        names = re.search(r'^ *names=\(([^)]*)\)$', workflow, re.M).group(1).split()
+        self.assertEqual(len(names), 5)
+        self.assertEqual(sorted(names), sorted(re.findall(r'^- \*\*(Golden_Fist_Launcher-[^*]+)\*\*', footer, re.M)))
 
     def test_real_footer_has_its_places(self):
         footer = (Path(__file__).resolve().parent.parent / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8')

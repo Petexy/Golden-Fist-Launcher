@@ -1,23 +1,39 @@
 #pragma once
 
-// What building the game program needs from this computer: an x86-64-v3
-// processor, a C++ compiler, the shared libraries the program links, memory
-// and free space; and how to tell the player to install what is missing,
-// for their distribution.
+// What building the game program needs from this computer: an x86-64-v3 or
+// a 64-bit ARM processor (the one the kit is for), a C++ compiler, the shared
+// libraries the program links, memory and free space; and how to tell the
+// player to install what is missing, for their distribution.
+
+#include "../../core/processor.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace build {
 
+// What ttt2-build, its kit and the game program are for (the launcher's own
+// parameter: launcher/core/processor.h).
+using launcher::kProcessor;
+using launcher::Processor;
+
 // The x86-64-v3 features this processor lacks ("AVX2", "FMA"), as
 // /proc/cpuinfo lists them; empty when it has all. The generated code is
-// compiled for x86-64-v3.
-std::vector<std::string> missing_processor_features();
+// compiled for x86-64-v3; on ARM64 for any 64-bit ARM processor, which lacks
+// nothing.
+std::vector<std::string> missing_processor_features(Processor processor = kProcessor);
+
+// Whether a program here can have its threads see each other's writes to
+// memory in x86-64's order, which the game relies on: on x86-64 always; on
+// ARM64 when the kernel can switch that order on (PR_SET_MEM_MODEL: Asahi
+// Linux, whose processors have it). A child process tries it, so this one
+// stays as it is.
+bool x86_memory_order();
 
 unsigned processors(); // the ones this process may run on
 uint64_t memory_available(); // MemAvailable, in bytes
@@ -35,11 +51,20 @@ std::vector<std::string> compiler_candidates();
 // A program in PATH (or a path), as an absolute path.
 std::optional<std::filesystem::path> find_program(const std::string& name);
 
+// Whether the file is an ELF file (64-bit, little-endian) for `processor`.
+bool elf_for(const std::filesystem::path& file, Processor processor = kProcessor);
+// The soname and file of a library for `processor` that a line of the
+// dynamic loader's cache (ldconfig -p) names; none for another processor's.
+std::optional<std::pair<std::string, std::filesystem::path>> cached_library(std::string_view line,
+                                                                            Processor processor = kProcessor);
+// The folders distributions keep their libraries for `processor` in.
+std::vector<std::filesystem::path> usual_library_folders(Processor processor = kProcessor);
+
 // A shared library by its soname ("libSDL3.so.0") or the name a
-// distribution gives it instead (Debian's libshaderc.so.1), x86-64, as the
-// dynamic loader finds it (`cached`: in its cache), else in `folders`, else
-// in the usual folders. The game program finds one that is not in the cache
-// only through a run path to its folder.
+// distribution gives it instead (Debian's libshaderc.so.1), for this
+// processor, as the dynamic loader finds it (`cached`: in its cache), else in
+// `folders`, else in the usual folders. The game program finds one that is
+// not in the cache only through a run path to its folder.
 struct Library {
     std::filesystem::path file;
     bool cached = false;

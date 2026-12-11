@@ -13,6 +13,7 @@ them).
 Written for this project (no third-party code).
 """
 import os
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -23,6 +24,9 @@ PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))       # ttt2char/: sour
 CACHE = os.path.join(paths.data_root(), 'cache', 'native') if os.name == 'nt' else os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'ttt2', 'native')
 COMPILERS = ('clang', 'gcc', 'cc') if os.name == 'nt' else ('gcc', 'cc', 'clang')
 FLAGS = ('-O2', '-std=gnu11', '-Wall')      # every build; a kind's and the caller's flags follow
+# On ARM64 the compiler fuses a*b+c by itself and `char` is unsigned: neither, so that what an importer makes there
+# is what it makes on x86-64 (the repository's CMakeLists.txt, TTT2_PROCESSOR_OPTIONS, gives the kit's the same).
+PROCESSOR_FLAGS = {'aarch64': ('-fsigned-char', '-ffp-contract=off'), 'arm64': ('-fsigned-char', '-ffp-contract=off')}
 KINDS = {'shared': ('.dll', ('-shared', '-static')) if os.name == 'nt' else ('.so', ('-shared', '-fPIC')),
          'executable': ('.exe' if os.name == 'nt' else '', ())}
 OUTPUT_TAIL = 2000                          # characters of the compiler's output an error message quotes
@@ -46,6 +50,16 @@ def prebuilt(name):
     return path if path and os.path.isfile(path) else None
 
 
+def parts():
+    """The C parts this processor has (oodle.c runs Tekken 8's own x86-64 code)."""
+    return ('decimate',) if platform.machine().lower() in PROCESSOR_FLAGS else ('decimate', 'oodle')
+
+
+def all_prebuilt():
+    """Whether every one of them is there prebuilt, so that an import needs no compiler."""
+    return all(map(prebuilt, parts()))
+
+
 def _source_path(source):
     return source if os.path.isabs(source) else os.path.join(PACKAGE_DIR, source)
 
@@ -56,7 +70,8 @@ def output_path(name, kind='shared', cache=None):
 
 
 def _command(cc, src, out, kind, flags, libs):
-    return [cc] + list(FLAGS) + list(KINDS[kind][1]) + list(flags) + ['-o', out, src] + list(libs)
+    processor = PROCESSOR_FLAGS.get(platform.machine().lower(), ())
+    return [cc] + list(FLAGS) + list(processor) + list(KINDS[kind][1]) + list(flags) + ['-o', out, src] + list(libs)
 
 
 def _stamp(cmd, out):

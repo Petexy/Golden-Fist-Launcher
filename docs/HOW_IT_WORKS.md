@@ -16,7 +16,8 @@ Golden Fist Launcher (called Ultimate Launcher up to 0.8.0) installs, updates
 and starts an unofficial native Linux (and Windows) port of **Tekken Tag Tournament 2 Wii U
 Edition**, and adds Tekken 7's and Tekken 8's fighters to it. The port is made
 by static recompilation: the game's PowerPC code is translated to C++
-ahead of time and runs as native x86-64 code on a reimplementation of the
+ahead of time and runs as native code of the PC's processor (x86-64, or on
+Linux also 64-bit ARM) on a reimplementation of the
 Wii U's system libraries. There is no CPU emulation; the game's GPU commands
 and shaders are translated to Vulkan as it runs.
 

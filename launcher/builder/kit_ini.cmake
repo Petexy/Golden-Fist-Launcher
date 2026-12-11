@@ -2,6 +2,8 @@
 # passes to the player's compiler. ${KIT} stands for the kit's folder.
 #
 # compile    for each generated file, as the ttt2 target compiles them
+# ordered    ARM64's kit only: added to compile on a computer that cannot
+#            order memory as x86-64 does, so that the code does it (ORDERED)
 # link       after the generated objects: the runtime archive as a whole,
 #            then the other archives
 # libraries  the system's shared libraries by soname, which ttt2-build finds
@@ -106,3 +108,7 @@ libraries = @libraries@
 flags = @flags@
 needs = @needs@
 ]] @ONLY)
+if(ORDERED)
+    list(JOIN ORDERED " " ordered)
+    file(APPEND ${KIT_INI} "ordered = ${ordered}\n")
+endif()

@@ -62,6 +62,7 @@ public:
         bool custom_releases = false; // TTT2_LAUNCHER_RELEASES (tests): plain http allowed
         std::string user_agent;       // "ttt2-launcher/0.8.0"
         int pid = 0;                  // this launcher's: the new one waits for it to end
+        Processor processor = kProcessor; // whose AppImage a release is asked for
     };
 
     SelfUpdate(TaskRunner& runner, Starter& starter, UpdateFiles& files, Config config)
