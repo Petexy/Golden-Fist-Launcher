@@ -53,6 +53,19 @@ bool Renderer::upscaled_size(uint32_t width, uint32_t height) const {
     return false;
 }
 
+// The rows of an upscaled target's image: of those halvings, the rows the
+// title sees, 720 >> k (its textures over them are as high). Rows the
+// rounding added never show (a texture copied from one stopped short of
+// them); without them a texture samples the image itself (view_target).
+uint32_t Renderer::image_rows(uint32_t height, float scale) const {
+    if (scale != 1) {
+        for (uint32_t k = 0; k < 4; ++k) {
+            if (height == ((720u >> k) + 15) / 16 * 16) return scaled(720u >> k, scale);
+        }
+    }
+    return scaled(height, scale);
+}
+
 Target* Renderer::find_target(uint32_t address, uint32_t format, bool depth) {
     Target* best = nullptr;
     for (auto& t : targets_) {
@@ -103,7 +116,7 @@ Target* Renderer::color_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
         t->write_back_bytes = static_cast<uint32_t>(bytes);
         t->write_back = bytes <= kWriteBackBytes;
     }
-    const uint32_t width = scaled(pitch, t->scale), rows = scaled(height, t->scale);
+    const uint32_t width = scaled(pitch, t->scale), rows = image_rows(height, t->scale);
     t->image = create_image(f.format, VK_IMAGE_ASPECT_COLOR_BIT, width, rows, 1, 1,
                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
@@ -153,7 +166,7 @@ Target* Renderer::depth_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
         std::fprintf(stderr, "ttt2: gpu: new depth target 0x%08X fmt 0x%03X %ux%u tile %u scale %g (size 0x%08X info 0x%08X)\n",
                      address, format, pitch, height, tile_mode, static_cast<double>(t->scale), size_reg, info_reg);
     }
-    t->image = create_image(f.format, f.aspect, scaled(pitch, t->scale), scaled(height, t->scale), 1, 1,
+    t->image = create_image(f.format, f.aspect, scaled(pitch, t->scale), image_rows(height, t->scale), 1, 1,
                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                             VK_IMAGE_VIEW_TYPE_2D);

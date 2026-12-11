@@ -230,6 +230,7 @@ private:
     void copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
                             uint32_t width, uint32_t height);
     bool upscaled_size(uint32_t width, uint32_t height) const;
+    uint32_t image_rows(uint32_t height, float scale) const;
     // A clear is kept with its target until something uses the image: a
     // pass into it begins with the clear (free on a tile-based GPU, which
     // else fills its tiles from an image just cleared); before anything
