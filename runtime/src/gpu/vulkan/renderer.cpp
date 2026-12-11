@@ -187,6 +187,7 @@ uint64_t Renderer::submit(bool wait) {
         video_chunks_touched_ = 0;
         recording_ = false;
         bound_pipeline_ = nullptr;
+        dynamic_valid_ = false;
     }
     if (wait) wait_value(submitted_);
     return submitted_;

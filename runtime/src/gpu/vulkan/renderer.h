@@ -678,6 +678,22 @@ private:
     const Target* pass_depth_ = nullptr;
     uint32_t pass_width_ = 0, pass_height_ = 0;
     const Pipeline* bound_pipeline_ = nullptr;
+    // The draws' dynamic state as the command buffer being recorded has it,
+    // so that a draw sets only what changed (draw.cpp). Not valid in a new
+    // command buffer, nor after the overlay's pipelines (whose state is
+    // static but for the viewport and scissor).
+    struct DynamicState {
+        VkViewport viewport;
+        VkRect2D scissor;
+        uint32_t cull, front_face, topology, restart, discard, bias_enable, bias_set;
+        float bias[3];   // constant, clamp, slope
+        float blend[4];
+        uint32_t depth_test, depth_write, depth_compare, stencil_test;
+        std::array<uint32_t, 4> stencil_op[2];   // per face: fail, pass, depth fail, compare
+        std::array<uint32_t, 3> stencil_mask[2]; // per face: reference, compare mask, write mask
+    };
+    DynamicState dynamic_{};
+    bool dynamic_valid_ = false;
 
     std::vector<std::unique_ptr<Target>> targets_;
     std::unordered_map<uint64_t, std::unique_ptr<Texture>> textures_;

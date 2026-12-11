@@ -1509,7 +1509,6 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     viewport.minDepth = std::clamp(viewport.minDepth, 0.0f, 1.0f);
     viewport.maxDepth = std::clamp(viewport.maxDepth, 0.0f, 1.0f);
     if ((r(reg::PA_CL_VTE_CNTL) & 0x3F) != 0x3F) report_once("viewport transform partly disabled", r(reg::PA_CL_VTE_CNTL));
-    vkCmdSetViewport(c, 0, 1, &viewport);
     const uint32_t tl = r(reg::PA_SC_GENERIC_SCISSOR_TL), br = r(reg::PA_SC_GENERIC_SCISSOR_TL + 4);
     const uint32_t vtl = r(reg::PA_SC_VPORT_SCISSOR_0_TL), vbr = r(reg::PA_SC_VPORT_SCISSOR_0_TL + 4);
     int32_t x0 = std::max<int32_t>(tl & 0x7FFF, vtl & 0x7FFF), y0 = std::max<int32_t>((tl >> 16) & 0x7FFF, (vtl >> 16) & 0x7FFF);
@@ -1526,57 +1525,84 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));
     VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(std::max(x1 - x0, 0)), static_cast<uint32_t>(std::max(y1 - y0, 0))}};
     if (bench_.flags & Bench::kOnePixel) scissor = {{0, 0}, {1, 1}};
-    vkCmdSetScissor(c, 0, 1, &scissor);
 
+    // The rest of the dynamic state, set where it differs from what the
+    // command buffer has (DynamicState).
+    DynamicState state{};
+    state.viewport = viewport;
+    state.scissor = scissor;
     const uint32_t mode = r(reg::PA_SU_SC_MODE_CNTL);
-    VkCullModeFlags cull = 0;
-    if (mode & 1) cull |= VK_CULL_MODE_FRONT_BIT;
-    if (mode & 2) cull |= VK_CULL_MODE_BACK_BIT;
-    vkCmdSetCullMode(c, cull);
+    if (mode & 1) state.cull |= VK_CULL_MODE_FRONT_BIT;
+    if (mode & 2) state.cull |= VK_CULL_MODE_BACK_BIT;
     // FACE: 0 counter-clockwise front, in the y-down window space Vulkan uses too.
-    vkCmdSetFrontFace(c, (mode >> 2) & 1 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
-    vkCmdSetPrimitiveTopology(c, topology);
-    vkCmdSetPrimitiveRestartEnable(c, restart_enabled);
-    vkCmdSetRasterizerDiscardEnable(c, rasterizer_discard);
-    vkCmdSetLineWidth(c, 1.0f);
-    const bool offset_enable = (mode >> 11) & 1;
-    vkCmdSetDepthBiasEnable(c, offset_enable);
-    if (offset_enable) {
+    state.front_face = (mode >> 2) & 1 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    state.topology = topology;
+    state.restart = restart_enabled;
+    state.discard = rasterizer_discard;
+    state.bias_enable = (mode >> 11) & 1;
+    if (state.bias_enable) {
         const float scale = std::bit_cast<float>(r(reg::PA_SU_POLY_OFFSET_FRONT_SCALE));
-        const float offset = std::bit_cast<float>(r(reg::PA_SU_POLY_OFFSET_FRONT_SCALE + 4));
-        const float clamp = std::bit_cast<float>(r(reg::PA_SU_POLY_OFFSET_CLAMP));
-        vkCmdSetDepthBias(c, offset, clamp, scale / 16.0f);
+        state.bias[0] = std::bit_cast<float>(r(reg::PA_SU_POLY_OFFSET_FRONT_SCALE + 4));
+        state.bias[1] = std::bit_cast<float>(r(reg::PA_SU_POLY_OFFSET_CLAMP));
+        state.bias[2] = scale / 16.0f;
     }
-    float blend_constants[4];
-    for (int i = 0; i < 4; ++i) blend_constants[i] = std::bit_cast<float>(r(reg::CB_BLEND_RED + i * 4));
-    vkCmdSetBlendConstants(c, blend_constants);
-
+    for (int i = 0; i < 4; ++i) state.blend[i] = std::bit_cast<float>(r(reg::CB_BLEND_RED + i * 4));
     const bool has_depth = depth != nullptr;
     const bool has_stencil_aspect = has_depth && (depth->image.aspect & VK_IMAGE_ASPECT_STENCIL_BIT);
-    vkCmdSetDepthTestEnable(c, has_depth && ((depth_control >> 1) & 1));
-    vkCmdSetDepthWriteEnable(c, has_depth && ((depth_control >> 2) & 1));
-    vkCmdSetDepthCompareOp(c, static_cast<VkCompareOp>((depth_control >> 4) & 7));
-    vkCmdSetDepthBoundsTestEnable(c, VK_FALSE);
     const bool stencil = has_stencil_aspect && (depth_control & 1);
-    vkCmdSetStencilTestEnable(c, stencil);
+    state.depth_test = has_depth && ((depth_control >> 1) & 1);
+    state.depth_write = has_depth && ((depth_control >> 2) & 1);
+    state.depth_compare = (depth_control >> 4) & 7;
+    state.stencil_test = stencil;
     const bool backface = (depth_control >> 7) & 1;
-    const auto op = [](uint32_t v) { return static_cast<VkStencilOp>(v & 7); };
-    vkCmdSetStencilOp(c, VK_STENCIL_FACE_FRONT_BIT, op(depth_control >> 11), op(depth_control >> 14), op(depth_control >> 17),
-                      static_cast<VkCompareOp>((depth_control >> 8) & 7));
-    if (backface) {
-        vkCmdSetStencilOp(c, VK_STENCIL_FACE_BACK_BIT, op(depth_control >> 23), op(depth_control >> 26),
-                          op(depth_control >> 29), static_cast<VkCompareOp>((depth_control >> 20) & 7));
-    } else {
-        vkCmdSetStencilOp(c, VK_STENCIL_FACE_BACK_BIT, op(depth_control >> 11), op(depth_control >> 14),
-                          op(depth_control >> 17), static_cast<VkCompareOp>((depth_control >> 8) & 7));
-    }
+    const uint32_t back = backface ? depth_control >> 12 : depth_control; // (the back face's fields 12 bits up)
     const uint32_t ref = r(reg::DB_STENCILREFMASK), ref_bf = backface ? r(reg::DB_STENCILREFMASK_BF) : ref;
-    vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_BIT, ref & 0xFF);
-    vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_FRONT_BIT, (ref >> 8) & 0xFF);
-    vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_FRONT_BIT, (ref >> 16) & 0xFF);
-    vkCmdSetStencilReference(c, VK_STENCIL_FACE_BACK_BIT, ref_bf & 0xFF);
-    vkCmdSetStencilCompareMask(c, VK_STENCIL_FACE_BACK_BIT, (ref_bf >> 8) & 0xFF);
-    vkCmdSetStencilWriteMask(c, VK_STENCIL_FACE_BACK_BIT, (ref_bf >> 16) & 0xFF);
+    for (int face = 0; face < 2; ++face) {
+        const uint32_t v = face ? back : depth_control;
+        state.stencil_op[face] = {(v >> 11) & 7, (v >> 14) & 7, (v >> 17) & 7, (v >> 8) & 7};
+        const uint32_t m = face ? ref_bf : ref;
+        state.stencil_mask[face] = {m & 0xFF, (m >> 8) & 0xFF, (m >> 16) & 0xFF};
+    }
+    const bool all = !dynamic_valid_;
+    const auto differs = [&](const auto& a, const auto& b) { return all || std::memcmp(&a, &b, sizeof(a)) != 0; };
+    if (differs(state.viewport, dynamic_.viewport)) vkCmdSetViewport(c, 0, 1, &state.viewport);
+    if (differs(state.scissor, dynamic_.scissor)) vkCmdSetScissor(c, 0, 1, &state.scissor);
+    if (differs(state.cull, dynamic_.cull)) vkCmdSetCullMode(c, state.cull);
+    if (differs(state.front_face, dynamic_.front_face)) vkCmdSetFrontFace(c, static_cast<VkFrontFace>(state.front_face));
+    if (differs(state.topology, dynamic_.topology)) vkCmdSetPrimitiveTopology(c, static_cast<VkPrimitiveTopology>(state.topology));
+    if (differs(state.restart, dynamic_.restart)) vkCmdSetPrimitiveRestartEnable(c, state.restart);
+    if (differs(state.discard, dynamic_.discard)) vkCmdSetRasterizerDiscardEnable(c, state.discard);
+    if (all) {
+        vkCmdSetLineWidth(c, 1.0f);
+        vkCmdSetDepthBoundsTestEnable(c, VK_FALSE);
+    }
+    if (differs(state.bias_enable, dynamic_.bias_enable)) vkCmdSetDepthBiasEnable(c, state.bias_enable);
+    if (state.bias_enable) {
+        if (differs(state.bias, dynamic_.bias) || !dynamic_.bias_set) vkCmdSetDepthBias(c, state.bias[0], state.bias[1], state.bias[2]);
+        state.bias_set = 1;
+    } else if (!all) { // (the values stay as they were)
+        std::memcpy(state.bias, dynamic_.bias, sizeof(state.bias));
+        state.bias_set = dynamic_.bias_set;
+    }
+    if (differs(state.blend, dynamic_.blend)) vkCmdSetBlendConstants(c, state.blend);
+    if (differs(state.depth_test, dynamic_.depth_test)) vkCmdSetDepthTestEnable(c, state.depth_test);
+    if (differs(state.depth_write, dynamic_.depth_write)) vkCmdSetDepthWriteEnable(c, state.depth_write);
+    if (differs(state.depth_compare, dynamic_.depth_compare)) vkCmdSetDepthCompareOp(c, static_cast<VkCompareOp>(state.depth_compare));
+    if (differs(state.stencil_test, dynamic_.stencil_test)) vkCmdSetStencilTestEnable(c, state.stencil_test);
+    static constexpr VkStencilFaceFlags kFaces[2] = {VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_FACE_BACK_BIT};
+    for (int face = 0; face < 2; ++face) {
+        const auto& o = state.stencil_op[face];
+        if (differs(o, dynamic_.stencil_op[face])) {
+            vkCmdSetStencilOp(c, kFaces[face], static_cast<VkStencilOp>(o[0]), static_cast<VkStencilOp>(o[1]),
+                              static_cast<VkStencilOp>(o[2]), static_cast<VkCompareOp>(o[3]));
+        }
+        const auto& m = state.stencil_mask[face];
+        if (all || m[0] != dynamic_.stencil_mask[face][0]) vkCmdSetStencilReference(c, kFaces[face], m[0]);
+        if (all || m[1] != dynamic_.stencil_mask[face][1]) vkCmdSetStencilCompareMask(c, kFaces[face], m[1]);
+        if (all || m[2] != dynamic_.stencil_mask[face][2]) vkCmdSetStencilWriteMask(c, kFaces[face], m[2]);
+    }
+    dynamic_ = state;
+    dynamic_valid_ = true;
 
     if (tracing()) {
         uint64_t vh = 0, ph = 0, fh = 0;
