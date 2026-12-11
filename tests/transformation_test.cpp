@@ -127,9 +127,20 @@ int main() {
     check(body.next(1, Place::kThere, Place::kComing, 500) == 0 && body.next(1, Place::kThere, Place::kThere, 490) == 1,
           "one who has landed is in");
 
+    // After a Tag Assault the caller is drawn again when he has something to show, or the other one leaves.
+    body = {};
+    check(body.next(1, Place::kThere, Place::kThere, 200) == 1 && body.next(0, Place::kWaits, Place::kThere, 0) == 1 &&
+              body.next(0, Place::kWaits, Place::kThere, 900) == 1 && !body.changed(),
+          "the caller with nothing to show");
+    check(body.next(0, Place::kThere, Place::kThere, 0) == 0 && body.changed(), "then he acts: changed on the spot");
+    for (const char* name : {"Xx_sKAM00_", "sTRN_R00B", "DA_KamDash"})
+        check(t::idles(name), std::string("stands there: ") + name);
+    for (const char* name : {"Xx_sWALKF", "Xx_lp00", "Xx_sKAM01_", "Co_StChgOutB"})
+        check(!t::idles(name), std::string("does something: ") + name);
+
     // The Tag Throw's parts last as long as the victim's: the other shape's blow lands as he is lifted, and he is free
     // when a normal team's partner is. (Each part's first frame follows the last of the one before.)
-    for (const uint32_t lands : {11u, 17u}) { // (Jin's blow, Devil Jin's)
+    for (const uint32_t lands : {11u, 15u}) { // (Jin's blow, the winged shapes')
         const uint32_t swap = t::kGrabFrames + t::kPunchCalls - t::kPunchFirst + 1;
         check(swap + t::hold_frames(lands) + lands == t::kLifted, "the blow lands on the lift");
     }

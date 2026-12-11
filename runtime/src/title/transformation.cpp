@@ -283,7 +283,7 @@ void make_moves(Maker& m, const std::map<std::string_view, uint32_t>& moves) {
     m.cancel(own(kOwnCrash), 1, kInAtOnce, {{kCalledAs, kFlyKind}, {kOutsideProp, 0}});
     m.finish_cancels(waiting, number(waiting));
     const uint32_t grab = named({"Co_2pt_GrpM_n"}), string = named({"Jz_Dj_Mix1chg", "Jz_Dj_Mix1chgIN"}),
-                   blow = named({"Jz_Dj_Mix2", "Jz_Dj_Mix5"}), run = named({"Co_ChgInStd"});
+                   blow = named({kStraight, "Jz_Dj_Mix5"}), run = named({"Co_ChgInStd"});
     if (grab && string && blow && run) {
         uint32_t to = m.start(kOwnGrab, grab, grab);
         m.cancel(own(kOwnPunch), kGrabFrames, kAtOnce | kAtFrame, {{kStartFrame, kPunchFirst}});
@@ -328,6 +328,7 @@ void make_moves(Maker& m, const std::map<std::string_view, uint32_t>& moves) {
         m.properties(to, load(blow + kMoveProperties),
                      [](uint32_t, uint32_t id) { return id == kOwnEffectProp || id == kSoundProp; },
                      {{lands, kSpeedProp, 0x800},
+                      {lands, kOwnEffectProp, 0x9},
                       {lands + kFollows, kSpeedProp, 0x1000},
                       {lands + kFollows, kOwnEffectProp, 0x7},
                       {lands + kFollows, kSoundProp, 0x0100002B}});
@@ -416,9 +417,11 @@ constexpr uint32_t kSides = 0x1087FB60;       // the first member of each side
 constexpr uint32_t kComboThrow[] = {96, 144}; // in a side's combo: a throw of it holds the opponent
 constexpr uint32_t kPlayerAlone = 1012;       // nonzero: no team
 constexpr uint32_t kPlayerActive = 7808;      // nonzero: the member in charge
+constexpr uint32_t kPlayerCalled = 7820;      // nonzero: he called his partner in for a Tag Assault
 constexpr uint32_t kPlayerPlace = 20;         // his place (x, height, z; mm)
 OneBody g_bodies[2];
 uint32_t g_hidden[2] = {0, 0}; // who of each side is not drawn
+uint32_t g_strikes[2] = {0, 0}; // who the lightning strikes on the next frame (it strikes where his bones were last)
 bool g_turned[2] = {false, false}; // the winner has turned into the other form (Angel Jin's teams)
 
 // Where a member of the team is.
@@ -429,6 +432,39 @@ Place place_of(uint32_t player) {
     if (name == kIn || name.find("ChgIn") == std::string_view::npos) return Place::kThere;
     const uint32_t lands = load(move + kMoveAirborneEnd); // (0: he runs in)
     return lands && load(player + kPlayerFrame) > lands ? Place::kThere : Place::kComing;
+}
+
+// A Tag Assault: who of a side called the other in and the move he did it from, until he is drawn again or leaves
+// (0: none). The title counts it over as its combo ends, which can be earlier.
+struct Assault {
+    uint32_t caller = 0, move = 0;
+};
+Assault g_assaults[2];
+
+// Whether he is outside, or on his way there.
+bool leaves(uint32_t player) {
+    const std::string_view name = name_of(load(player + kPlayerMove));
+    return name == kWaiting || name.starts_with("Co_StChgOut");
+}
+void follow(Assault& assault, uint32_t lead, uint32_t other) {
+    if (!assault.caller && load(other + kPlayerCalled) && !leaves(other)) assault = {other, load(other + kPlayerMove)};
+    if (assault.caller && leaves(assault.caller)) assault = {};
+}
+// Whether the caller, in charge again, has nothing to show yet: he is still in that move, or stands there, and the other
+// one is still at it.
+bool waits(const Assault& assault, uint32_t lead, uint32_t other) {
+    const uint32_t move = load(lead + kPlayerMove);
+    return assault.caller == lead && (move == assault.move || idles(name_of(move))) && !leaves(other);
+}
+
+// A member of the team goes on where the other one is (both in play).
+void take_place(uint32_t player, uint32_t from) {
+    for (const uint32_t axis : {0u, 8u}) {
+        const auto at = [&](uint32_t who) { return std::bit_cast<float>(load(who + kPlayerPlace + axis)); };
+        const float by = at(from) - at(player);
+        for (const uint32_t field : {player + axis, player + kPlayerPlace + axis})
+            store(field, std::bit_cast<uint32_t>(std::bit_cast<float>(load(field)) + by));
+    }
 }
 
 float distance(uint32_t a, uint32_t b) {
@@ -514,6 +550,8 @@ void fighters_frame(PPCContext& ctx, uint8_t* base) {
                                     in_scene(name_of(load(second + kPlayerMove))));
         if (!team || scene || !g_on) {
             g_bodies[side] = {};
+            g_assaults[side] = {};
+            g_strikes[side] = 0;
             if (scene && title_lacks(first, second)) {
                 const uint32_t lead = load(first + kPlayerActive) ? first : second, other = lead == first ? second : first;
                 const std::string_view leads = name_of(load(lead + kPlayerMove));
@@ -533,17 +571,33 @@ void fighters_frame(PPCContext& ctx, uint8_t* base) {
         }
         keep_throw(ctx, base, member[load(first + kPlayerActive) ? 0 : 1]);
         OneBody& body = g_bodies[side];
-        const uint32_t shown = body.next(load(first + kPlayerActive) ? 0 : 1, place_of(first), place_of(second),
-                                         distance(first, second));
+        if (g_strikes[side]) strike(ctx, base, g_strikes[side]);
+        g_strikes[side] = 0;
+        const uint32_t lead = load(first + kPlayerActive) ? 0 : 1;
+        Assault& assault = g_assaults[side];
+        follow(assault, member[lead], member[1 - lead]);
+        Place place[2] = {place_of(first), place_of(second)};
+        if (waits(assault, member[lead], member[1 - lead])) place[lead] = Place::kWaits;
+        const float apart = distance(first, second);
+        const uint32_t shown = body.next(lead, place[0], place[1], apart);
         g_hidden[side] = member[1 - shown];
         if (body.changed()) {
             warp::appear(member[shown]);
-            strike(ctx, base, member[shown]);
+            g_strikes[side] = member[shown];
         }
-        if (trace && body.changed())
-            std::fprintf(stderr, "transformation: side %u: %08X is drawn from now on (%.*s frame %u)\n", side,
-                         member[shown], static_cast<int>(name_of(load(member[shown] + kPlayerMove)).size()),
-                         name_of(load(member[shown] + kPlayerMove)).data(), load(member[shown] + kPlayerFrame));
+        // In an assault he goes on where he stood, and the form that is not seen stays with the one that is.
+        if (assault.caller && body.changed()) take_place(member[shown], member[1 - shown]);
+        else if (assault.caller == member[1 - shown]) take_place(member[1 - shown], member[shown]);
+        if (shown == lead && assault.caller == member[lead]) assault = {};
+        if (trace && body.changed()) {
+            const std::string_view now = name_of(load(member[shown] + kPlayerMove)),
+                                   before = name_of(load(member[1 - shown] + kPlayerMove));
+            std::fprintf(stderr,
+                         "transformation: side %u: %08X is drawn from now on (%.*s frame %u, after %.*s frame %u, %.0f mm "
+                         "apart)\n",
+                         side, member[shown], static_cast<int>(now.size()), now.data(), load(member[shown] + kPlayerFrame),
+                         static_cast<int>(before.size()), before.data(), load(member[1 - shown] + kPlayerFrame), apart);
+        }
     }
 }
 

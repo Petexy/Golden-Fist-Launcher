@@ -189,8 +189,11 @@ static_assert(kLauncherOutShown.size() + kLauncherInShown.size() == kLauncherFre
 // bent over a blow to the stomach from 25, lifted from 59, thrown on 70, the
 // partner free on 127 and near. Here he does all of it as Jin's and Devil
 // Jin's own string does (Jz_Dj_Mix): the catch, the punch to the stomach, the
-// change of shape in that pose, the other shape's blow upwards, which follows
-// the victim up and throws him, and a run after him.
+// change of shape in that pose, the other shape's blow, which throws the
+// victim back, and a run after him. The winged shapes strike with the straight
+// punch they both have (their blow in the string goes upwards, and the victim
+// flies back), Jin with his own of the string.
+constexpr std::string_view kStraight = "Dj_gyakurp"; // (f,F+2)
 constexpr std::string_view kGrab = "Tf_2pt_n", kPunch = "Tf_2pt_n2", kHold = "Tf_2pt_SB", kBlow = "Tf_2pt_SB2",
                            kChase = "Tf_2pt_SB3";
 constexpr uint32_t kGrabFrames = 15;                     // (the last frame the victim can break it on)
@@ -245,8 +248,11 @@ static_assert(kCrashShown.back() + 1 == kFlyShown.front() && kFlyShown.back() ==
 // Tag Crash) the one in charge is drawn and the other one is not, and where
 // they change over the lightning strikes. One who is called is in charge from
 // the call on, before he is in: the other stays drawn until the two pass each
-// other, or the one who comes is there.
-enum class Place : uint8_t { kAway, kComing, kThere }; // waiting outside, on his way in, in play
+// other, or the one who comes is there. One who called for a Tag Assault is in
+// charge again while he still rises from the blow that bound the opponent and
+// the other one strikes: that one stays drawn until the caller does something
+// of his own or the other one leaves.
+enum class Place : uint8_t { kAway, kComing, kWaits, kThere }; // outside, on his way in, with nothing to show yet, in play
 class OneBody {
 public:
     // The next frame: the member in charge (0 or 1), where each is, and how
@@ -274,6 +280,12 @@ private:
     float near_ = kFar; // the closest they have been on this way in
     bool changed_ = false;
 };
+
+// Whether he just stands there: his stance, a turn towards the opponent, or the
+// step by which the title keeps the caller of a Tag Assault near.
+constexpr bool idles(std::string_view move) {
+    return move.ends_with("_sKAM00_") || move.starts_with("sTRN_") || move == "DA_KamDash";
+}
 
 // The scenes before and after a fight: the intros, the win poses, the
 // continue screen. The title has its own of them for Jin and Devil Jin, with

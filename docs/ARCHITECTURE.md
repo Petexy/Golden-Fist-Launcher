@@ -1094,7 +1094,14 @@ the ground, a broken Tag Throw), only one is drawn (`OneBody`, after every
 fighters' frame): the one in charge (+7808), from where he is there or the
 two pass each other; `sub_069DF470` collapses the bones of the other, as for
 Noctis's warp. The lightning of `Dj_jzTransf` (property 0x801D, the
-fighter's own effect on a bone) strikes at the change.
+fighter's own effect on a bone) strikes at the change, one frame later: it
+strikes where the bones were last. In a Tag Assault (+7820 on the one who
+called) the title has the two up to a metre apart, and gives the caller the
+charge back while he still rises from the blow that bound the opponent. So the
+new form takes the old one's place (the place the move began at, +0 and +8, and
+the one he is at, +20 and +28), the caller is kept at the partner's while the
+partner is drawn, and is drawn again when he makes a move of his own or the
+partner leaves.
 
 The Tag Throw and the Tag Crash need moves the title has not. The port makes
 them as a moveset is loaded (`sub_040D1DA4`, which turns its links into
@@ -1107,8 +1114,10 @@ in by two more rows of `Co_Change_Kam`, for kinds of call (requirement 480)
 the title does not use. The victim's side of the throw (`Co_2pt_GrpM_y`) is
 the title's: caught on 1, open to the escape until 15, thrown on 70 with its
 damage. The thrower's is `Jz_Dj_Mix1chg`'s punch, the change on 33, the other
-form's `Jz_Dj_Mix5` or `Jz_Dj_Mix2`, and a partner's run in, to be free on 127
-as the title's partner is. Angel Jin's importer brings the two clips. The
+form's blow, and a partner's run in, to be free on 127 as the title's partner
+is. The blow is `Jz_Dj_Mix5` for Jin and the straight punch `Dj_gyakurp` for
+the winged forms: their blow in the string (`Jz_Dj_Mix2`) goes upwards, while
+the victim flies back. Angel Jin's importer brings the first punch's clip. The
 thrower lets go of the victim at the punch, where the title's notes that a
 throw is under way (a side's combo, +96 and +144, from `sub_04E184D0`) would
 go and the damage would end the combo it makes; they are kept until it lands

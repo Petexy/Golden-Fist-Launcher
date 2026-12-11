@@ -185,9 +185,12 @@ Nor are there ever two of him on the screen. These keep a normal team's
 frames and damage:
 
 - Tag Assault: where the partner would come in, he changes form on the spot and
-  goes on with the combo, and changes back when the partner would have left.
+  goes on with the combo, and changes back, again on the spot, with the first
+  form's next move or when the partner would have left. A normal team's first
+  fighter stands a step further back by then.
 - The Tag Throw (2+Tag) is one throw by one man: he catches the opponent,
-  punches, changes form, and the new form strikes him away and runs after him.
+  punches, changes form, and the new form strikes him away and runs after him
+  (Devil Jin and Angel Jin with the straight punch of their f, F+2).
 - The Tag Crash (2+Tag on the ground, in Rage): Devil Jin and Angel Jin rise
   as with 3+4 there, and Jin dives down at the opponent. Jin changes form where
   he lies, and the new form flies up and away from the opponent. This one does
