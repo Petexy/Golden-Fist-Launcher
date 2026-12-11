@@ -69,6 +69,7 @@ constexpr int kLinger = 10;           // frames the renderer still looks for loo
 
 struct Warp {
     bool out = false;
+    bool at_once = false;               // (no warp: `appear`)
     int fade = 0, flash = 0;            // T, N (0: no flash)
     int frame = 0;                      // frames the fighter's move ran since the property
     int frames = 0;                     // fighters' frames since it
@@ -108,7 +109,8 @@ uint32_t look(float opacity, float glow, float rim, uint32_t flags) {
 //   his edges, then his own colours dithering back in, the edges fading.
 uint32_t look_at(const Warp& w, bool& over) {
     using namespace gpu::looks;
-    over = false;
+    over = w.at_once;
+    if (w.at_once) return look(1, 0, 0, kAppearing | kStill);
     if (w.out) {
         over = w.frames > kOutFrames;
         const int whole = w.fade > kShort ? 1 : kSolid; // (a short fade: drawn whole for two frames)
@@ -154,10 +156,17 @@ void property(uint32_t player, uint32_t value) {
     if (out && it != g_warps.end() && it->second.out) return; // (going or gone already)
     Warp& w = g_warps[player];
     w.out = out;
+    w.at_once = false;
     w.fade = int(value >> 8 & 0xFF);
     w.flash = (value >> 16 & 0xFF) == 1 && (value & 0xFF) > 1 ? int(value & 0xFF) : 0;
     w.frame = w.frames = 0;
     w.move = w.move_frame = 0;
+    w.health = static_cast<int16_t>(ppc::ld16(guest_base(), player + kHealth));
+}
+
+void appear(uint32_t player) {
+    Warp& w = g_warps[player] = {};
+    w.at_once = true;
     w.health = static_cast<int16_t>(ppc::ld16(guest_base(), player + kHealth));
 }
 

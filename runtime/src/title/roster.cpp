@@ -20,6 +20,7 @@
 #include "title/framedata.h"
 #include "title/language.h"
 #include "title/subtitles.h"
+#include "title/transformation.h"
 #include "title/warp.h"
 #include "outfit_menu.h"
 
@@ -1630,6 +1631,11 @@ constexpr uint32_t kPlayerSelectId = 84, kPlayerAnimator = 7944;
 
 // The added fighter (its slot) a fighter is, or -1.
 int added_slot(uint32_t player) { return player ? slot_of_id(load(player + kPlayerSelectId)) : -1; }
+
+std::string_view added_code(uint32_t player) {
+    const int k = added_slot(player);
+    return k < 0 ? std::string_view() : std::string_view(g_added[k].code);
+}
 
 int added_donor(uint32_t player) {
     const int k = added_slot(player);
@@ -5284,7 +5290,8 @@ PPC_FUNC(sub_069D8B30) {
     ctx.lr = lr;
 }
 
-// A fighter vanished in a warp (title/warp.cpp) is not drawn: the title
+// A fighter vanished in a warp (title/warp.cpp), or whose body is drawn in his
+// other shape (title/transformation.cpp), is not drawn: the title
 // draws a model from its bones' local transforms as its update leaves them
 // (the hit test, the effects and the camera take the world matrices the
 // update makes from them), so their axes are collapsed as the update ends,
@@ -5335,13 +5342,14 @@ PPC_FUNC(sub_069DF470) {
     const uint32_t model = ctx.r[3];
     if (!g_collapsed.empty()) restore_bones(model);
     sub_069DF470_orig(ctx, base);
-    if (g_posed_weapons.empty() && !warp::warping()) return;
+    const bool hiding = warp::warping() || transformation::hiding();
+    if (g_posed_weapons.empty() && !hiding) return;
     const uint32_t r3 = ctx.r[3], lr = ctx.lr;
     weapon_points(ctx, base, model);
-    if (warp::warping()) {
+    if (hiding) {
         ctx.r[3] = model;
         cafe_ppc_lookup(load(load(model + kModelInterface) + 68))(ctx, base);
-        if (warp::vanished(ctx.r[3])) collapse_bones(model);
+        if (warp::vanished(ctx.r[3]) || transformation::hidden(ctx.r[3])) collapse_bones(model);
     }
     ctx.r[3] = r3;
     ctx.lr = lr;
@@ -5619,6 +5627,9 @@ PPC_FUNC(sub_03AE86A0_orig);
 PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     const uint32_t player = ctx.r[3], id = load(ctx.r[4]);
     if (id == win_pose::kHandoverProperty && held_handover(player, load(ctx.r[4] + 4))) return;
+    if (transformation::takes_call(player, id, load(ctx.r[4] + 4))) return;
+    if (const uint32_t value = load(ctx.r[4] + 4), with = transformation::called_with(player, id, value); with != value)
+        ctx.r[4] = transformation::action(id, with);
     // (each property comes twice, pass 1 then 0: acted on once)
     if ((id == gauge::kAdd || id == gauge::kNoGain || id == gauge::kFlash || id == gauge::kMaxAdd ||
          id == gauge::kStop) &&
@@ -5627,8 +5638,11 @@ PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     if ((id == kArcProp || id == kArcBakedProp || id == kArcAirMoveProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         arc_property(player, id, load(ctx.r[4] + 4));
-    if (id == kContinueProp && ctx.r[5] == 0 && slot_of_id(load(player + kPlayerSelectId)) >= 0)
-        continue_move(player, load(ctx.r[4] + 4));
+    if (id == kContinueProp && ctx.r[5] == 0) {
+        const uint32_t value = load(ctx.r[4] + 4);
+        if (transformation::quickened(player)) continue_move(player, transformation::continued(player, value));
+        else if (slot_of_id(load(player + kPlayerSelectId)) >= 0) continue_move(player, value);
+    }
     if ((id == kSummonProp || id == kDismissProp || id == kHoldProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         summon_property(player, id, load(ctx.r[4] + 4));
@@ -5990,6 +6004,7 @@ PPC_FUNC(sub_0414E7E4) {
     const bool trace = trace_eliza_assist(player) && trace_glide_move(player);
     const bool noctis_trace = trace_noctis_air(player);
     sub_0414E7E4_orig(ctx, base);
+    ctx.r[3] = transformation::choose(player, ctx.r[3]);
     if (noctis_trace && ctx.r[3]) {
         const uint32_t row = ctx.r[3];
         std::fprintf(stderr,"noctis-air SELECT player=%08X frame=%u buttons=%08X mode=%08X target=%u window=%u-%u start=%u\n",

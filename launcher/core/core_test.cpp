@@ -902,6 +902,10 @@ void test_actions() {
     check(!parse_test_actions("player-name", &error) && !parse_test_actions("type:", &error) &&
               !parse_test_actions("type", &error),
           "actions: player-name needs its colon, type its text");
+    const auto transforms = parse_test_actions("tag-transforms:yes;tag-transforms:no", &error);
+    check(transforms && transforms->size() == 2 && (*transforms)[0].args == std::vector<std::string>{"yes"} &&
+              (*transforms)[1].label() == "tag-transforms-no",
+          "actions: tag-transforms (" + error + ")");
     const auto language = parse_test_actions("language:fr;language:RU;language:en", &error);
     check(language && language->size() == 3 && (*language)[0].args == std::vector<std::string>{"fr"} &&
               (*language)[1].args == std::vector<std::string>{"ru"} && (*language)[1].label() == "language-ru" &&
@@ -952,7 +956,8 @@ void test_actions() {
                             "resolution:", "resolution:1920", "resolution:1366x768",
                             "resolution:auto:x", "add-all", "add-all:", "add-all:tekken6", "remove-all",
                             "get-packages:numpy", "rows", "rows:", "rows:pe:", "rows::300", "rows:pe::x",
-                            "rows:pe::-1", "same-line", "same-line:a", "same-line:a,b,c", "in-view", "in-view:"}) {
+                            "rows:pe::-1", "tag-transforms", "tag-transforms:", "tag-transforms:on",
+                            "tag_transforms:yes", "same-line", "same-line:a", "same-line:a,b,c", "in-view", "in-view:"}) {
         check(!parse_test_actions(bad), std::string("actions: rejects ") + bad);
     }
 }
@@ -1188,6 +1193,22 @@ void test_game_ini(const fs::path& root) {
     check(game_ini::save_language(file, "it", &error) &&
               text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n",
           "game.ini: the later language line replaced (" + text_of(file) + ")");
+    // The transformation: yes or no written, the line that counts replaced, the rest kept; the game reads it alike.
+    check(game_ini::save_tag_transforms(file, true, &error) &&
+              text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n"
+                               "tag_transforms = yes\n",
+          "game.ini: tag_transforms added (" + text_of(file) + ")");
+    check(game_ini::load(file).settings.tag_transforms == "yes" &&
+              cafe::host::game::parse(text_of(file)).settings.tag_transforms,
+          "game.ini: tag_transforms read back, by the game too");
+    check(game_ini::save_tag_transforms(file, false, &error) && text_of(file).ends_with("\r\ntag_transforms = no\n") &&
+              !cafe::host::game::parse(text_of(file)).settings.tag_transforms,
+          "game.ini: tag_transforms no written (" + text_of(file) + ")");
+    check(game_ini::with_tag_transforms("tag_transforms = no\n# b\ntag_transforms = maybe\n", true) ==
+              "# b\ntag_transforms = yes\n",
+          "game.ini: the tag_transforms line that counts replaced");
+    check(game_ini::with_tag_transforms("", true).ends_with("\ntag_transforms = yes\n"), "game.ini: a new file with it");
+    write(file, "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n");
     // The name saved after: the language line kept, and the other way round.
     check(game_ini::save_name(file, "Zo", &error) &&
               text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Zo\r\nlanguage = it\r\nfuture_thing = yes\r\n",
@@ -1244,7 +1265,7 @@ void test_game_ini(const fs::path& root) {
     write(file, std::string(70 * 1024, '#'));
     check(game_ini::load(file).error == file.string() + " is larger than 64 KiB", "game.ini: too large");
     check(game_ini::save_name(file, "Mira", &error) && game_ini::load(file).settings.player_name == "Mira" &&
-              text_of(file).size() < 400,
+              text_of(file).size() < 1024,
           "game.ini: one too large written anew");
     if (::geteuid() != 0) {
         ::chmod(file.c_str(), 0);

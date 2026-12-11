@@ -65,7 +65,8 @@ they differ in just that.
   (`player-name`, an entry: the name the game shows instead of Player, kept in
   game.ini beside display.ini; empty, the game's own), Language (`language`,
   a list of the game's languages by their English names, kept in game.ini
-  too) and Input delay, moved there from the display section (the same
+  too), Transform instead of tagging (`tag-transforms`, a switch, off without
+  a line of game.ini's: Jin's teams) and Input delay, moved there from the display section (the same
   switch and words, still in display.ini). display.ini's notes are said there
   too. No case has a game.ini, so the entry is empty and the language
   English.

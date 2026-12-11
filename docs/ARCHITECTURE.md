@@ -1027,6 +1027,120 @@ delay as they say. The game logs `ttt2: input delay: 0 frames in place of
 the game's 2` when a mode first asks; `TTT2_TRACE_INPUT_DELAY=1` logs each
 delay the queues get.
 
+## Jin's transformation
+
+In the title a team of Jin (select id 9) and Devil Jin (27) tags as any
+other, and transforms only on up-back and Tag: `Dj_jzTransf` (50 frames,
+with a shock wave on 10 to 43) calls the partner through
+`Co_Change_Kam`, who takes the place with `Dj_ChgIn_trans` (30 frames).
+With game.ini's `tag_transforms = yes` (`title/transformation.{h,cpp}`)
+Tag itself transforms, for every team of two of Jin, Devil Jin and Angel
+Jin whose movesets both have the two moves, in the normal tag's frames.
+
+A fighter's next move comes out of the current move's cancel rows
+(`sub_0414E7E4`: 32 bytes a row, direction, buttons, requirements, extra
+data, first and last frame, the frame the current move is left at, the
+move and an option; direction 0x8000 ends the list). Where the title
+chooses a row to a tag-out (`Co_StChgOut*`) on the Tag button, the port
+returns a row of its own to `Dj_jzTransf`, so Tag keeps its place among
+the inputs and everything the title checks first (the partner's state,
+throws, Tag Assaults) still counts. From a run the row to `Co_runchng`
+stays and its exit is replaced: he stops first, as for a tag. The rows
+belong to the moveset at +140 of the fighter, which is not always the
+one of the current move (+272): when a stun ends the title looks at the
+stance's rows in the same frame. A Tag pressed in a stagger is answered
+by the attacker's moveset (`sGrd_hara_Chg`), which may lack the
+transformation; there the port ends the list early (the own stance, move
+0x8001) and gives the stance's list, which the title asks for next, the
+row to `Dj_jzTransf`.
+
+The normal tag, measured (its first frame is 1): a hit he reels from by
+frame 10 stops it, the partner reels from a hit from 26 (open from 21,
+still out of reach), attacks from 31, acts from 46, stands idle from 56.
+`Dj_jzTransf` gets that with move properties (+0x50 of a move: 12-byte
+{frame, id, value}) in memory of the port's: 0x822A (the port's own,
+`continue_move`) leaves out 26 of its frames, all of them while he
+doubles over, spread over the first 11 so that he does not jump; 0x80FA
+sets where he can be hit (0x842 as one who tags out, in place of the
+move's 0x1052, which guards; 0xA000 nowhere). Its shock wave hits nobody
+(+0x10, +0x64, +0x68 of the move at 0; the burst seen on the opponent
+was that hit's, the lightning on him stays): in the title it holds
+whoever stands near for 60 frames and cannot be guarded, which would
+give the quick transformation a free combo and keep the opponent from
+hitting the partner in the frames a tag leaves open. `Dj_ChgIn_trans`
+gets 0x8261 (attacks from) and an earlier end. The movesets are patched
+in memory when first needed (the title reads the file again for every
+match), so without the option nothing differs from the title's.
+
+A launcher with Tag takes another way out. X has an automatic row with
+the requirements 47 (it hit and Tag was pressed) and 481 (the partner can
+come in) into a move of its own, XChg (`Dj_shoryu_S`, the EWGF, into
+`Dj_shoryu_SChg`); a row of XChg at frame N holds the action 0x8246
+(0x8244 or 0x8248 in throws): place << 8 | 22, which calls the partner
+into `At_ChgInStdAuto`. He is there on N+1 and free on N+21, measured,
+whatever N is (5 for the EWGF, 1 to 112 for others). The port leaves X and
+XChg alone and takes over the call itself where the title runs it
+(`sub_03AE86A0`: the conditions of its row hold then, and it does not
+matter which frames the move shows, some skip a few); the next time the
+title asks for XChg's next move it gets the row to `Dj_jzTransf`, which so
+starts on N+1. 14 frames of it and 6 of `Dj_ChgIn_trans` follow, all of
+those with effects among them, and the other form is free on N+21 too.
+Both timings are in one property list: the value
+of 0x822A has the frame to go on from after a tag in its low half and the
+one after a launcher in its high half.
+
+Where the title has both members in play at once (a Tag Assault, a tag from
+the ground, a broken Tag Throw), only one is drawn (`OneBody`, after every
+fighters' frame): the one in charge (+7808), from where he is there or the
+two pass each other; `sub_069DF470` collapses the bones of the other, as for
+Noctis's warp. The lightning of `Dj_jzTransf` (property 0x801D, the
+fighter's own effect on a bone) strikes at the change, one frame later: it
+strikes where the bones were last. In a Tag Assault (+7820 on the one who
+called) the title has the two up to a metre apart, and gives the caller the
+charge back while he still rises from the blow that bound the opponent. So the
+new form takes the old one's place (the place the move began at, +0 and +8, and
+the one he is at, +20 and +28), the caller is kept at the partner's while the
+partner is drawn, and is drawn again when he makes a move of his own or the
+partner leaves.
+
+The Tag Throw and the Tag Crash need moves the title has not. The port makes
+them as a moveset is loaded (`sub_040D1DA4`, which turns its links into
+addresses): a copy of the table of moves with eight more behind it, all from
+the player's own two movesets' clips, and the words +0x1A0 and +0x1A4 of the
+moveset changed to it. A cancel row made there also needs its last half word,
+which the title works out in that same function (1 and 0x40: no button asked
+for; 0x100: the target is an alias), or the row never fires. The partner comes
+in by two more rows of `Co_Change_Kam`, for kinds of call (requirement 480)
+the title does not use. The victim's side of the throw (`Co_2pt_GrpM_y`) is
+the title's: caught on 1, open to the escape until 15, thrown on 70 with its
+damage. The thrower's is `Jz_Dj_Mix1chg`'s punch, the change on 33, the other
+form's blow, and a partner's run in, to be free on 127 as the title's partner
+is. The blow is `Jz_Dj_Mix5` for Jin and the straight punch `Dj_gyakurp` for
+the winged forms: their blow in the string (`Jz_Dj_Mix2`) goes upwards, while
+the victim flies back. Angel Jin's importer brings the first punch's clip. The
+thrower lets go of the victim at the punch, where the title's notes that a
+throw is under way (a side's combo, +96 and +144, from `sub_04E184D0`) would
+go and the damage would end the combo it makes; they are kept until it lands
+(Practice gives the health back where a combo ends). In the
+crash the partner is called to the caller's own place: Jin dives as any
+partner does (`Co_ChgInHelpNew`), a winged form rises in `Dj_UDown_OKI`'s clip
+with that dive's hit and frames (the clip goes 1 m back, so the hit reaches
+nobody who stands off; his attacks out of the air do). These moves run their
+clips faster by leaving frames out (0x822A).
+
+The scenes round a fight are chosen in `??_Direct`. The title has its own rows
+there for partner 27 or 9 (`jz_dj_srm` with the partner hidden; `jz_dj_win`,
+in which the one turns into the other on frame 149); nothing in it knows
+Angel Jin. For his teams the port hides the one not in charge in every such
+scene, with or without the option. A win is played in three parts by the two
+movesets: the winner's pose (`??_wem_1`, the partner waiting in `??_wes_1`),
+the partner's (`??_wes_2`, the winner waiting in `??_wem_2`) and both side by
+side (`??_wem_3`, `??_wes_3`), which the title sets 2 m apart. The scene counts
+the parts: with the partner's left out it never ends. So the winner is drawn
+in the first part and the other form from the second on, with the lightning at
+the change, and in the third the other form stands in the middle of the two
+places.
+
 ## Player name
 
 Offline, the Wii U game calls the player "Player" (in its language:
@@ -2849,6 +2963,7 @@ debugging:
 | `TTT2_TRACE_PRESENTATION=1` | how long the icons, texts and logo took to prepare |
 | `TTT2_TRACE_TEXTS=1` | each text the title asks for (its part and number, and where from), the first time |
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
+| `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

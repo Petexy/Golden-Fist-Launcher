@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 
 namespace cafe::host::game {
 namespace {
@@ -17,6 +18,7 @@ namespace fs = std::filesystem;
 
 constexpr std::string_view kPlayerName = "player_name";
 constexpr std::string_view kLanguage = "language";
+constexpr std::string_view kTagTransforms = "tag_transforms";
 
 // A hand-edited file is a few hundred bytes; anything much larger is not one.
 constexpr uint64_t kMaxFileSize = 64 * 1024;
@@ -27,6 +29,24 @@ std::string_view trim(std::string_view s) {
     while (!s.empty() && space(s.front())) s.remove_prefix(1);
     while (!s.empty() && space(s.back())) s.remove_suffix(1);
     return s;
+}
+
+// `a` in any case is `b` (in lower case).
+bool same(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return (x >= 'A' && x <= 'Z' ? static_cast<char>(x - 'A' + 'a') : x) == y;
+           });
+}
+
+// As display.ini has it.
+std::optional<bool> yes_no(std::string_view value) {
+    for (std::string_view yes : {"yes", "true", "on", "1"}) {
+        if (same(value, yes)) return true;
+    }
+    for (std::string_view no : {"no", "false", "off", "0"}) {
+        if (same(value, no)) return false;
+    }
+    return std::nullopt;
 }
 
 // `#` starts a comment at the start of a line or after a space (a `#`
@@ -76,12 +96,7 @@ std::string clean_name(std::string_view text) {
 
 const Language* find_language(std::string_view code) {
     for (const Language& language : kLanguages) {
-        if (code.size() == language.code.size() &&
-            std::equal(code.begin(), code.end(), language.code.begin(), [](char a, char b) {
-                return (a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a) == b;
-            })) {
-            return &language;
-        }
+        if (same(code, language.code)) return &language;
     }
     return nullptr;
 }
@@ -98,7 +113,7 @@ Parsed parse(std::string_view text) {
         std::string_view key;
         size_t line = 0;
         std::string_view value;
-    } name{kPlayerName, 0, {}}, language{kLanguage, 0, {}};
+    } name{kPlayerName, 0, {}}, language{kLanguage, 0, {}}, transforms{kTagTransforms, 0, {}};
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
     size_t number = 0;
     while (!text.empty()) {
@@ -114,7 +129,10 @@ Parsed parse(std::string_view text) {
             continue;
         }
         const std::string_view id = trim(line.substr(0, equals));
-        Given* const g = id == kPlayerName ? &name : id == kLanguage ? &language : nullptr;
+        Given* const g = id == kPlayerName      ? &name
+                         : id == kLanguage      ? &language
+                         : id == kTagTransforms ? &transforms
+                                                : nullptr;
         if (!g) {
             parsed.warnings.push_back({number, "unknown setting " + in_quotes(id) + ", line ignored"});
             continue;
@@ -144,6 +162,15 @@ Parsed parse(std::string_view text) {
                                                           "), English shown"});
         } else if (found != &kLanguages[0]) {
             parsed.settings.language = std::string(found->code);
+        }
+    }
+    if (transforms.line != 0) {
+        const std::optional<bool> on = yes_no(transforms.value);
+        if (on) {
+            parsed.settings.tag_transforms = *on;
+        } else {
+            parsed.warnings.push_back({transforms.line, std::string(kTagTransforms) + ": " +
+                                                            in_quotes(transforms.value) + " is not yes or no"});
         }
     }
     std::stable_sort(parsed.warnings.begin(), parsed.warnings.end(),
@@ -193,7 +220,9 @@ Loaded load(const fs::path& file) {
     loaded.log.push_back("game: player name " +
                          (parsed.settings.player_name.empty() ? std::string("the game's own")
                                                               : in_quotes(parsed.settings.player_name)) +
-                         ", language " + std::string(language_of(parsed.settings).name) + " (from " + name + ")");
+                         ", language " + std::string(language_of(parsed.settings).name) +
+                         ", Tag transforms Jin's teams " + (parsed.settings.tag_transforms ? "yes" : "no") +
+                         " (from " + name + ")");
     return loaded;
 }
 

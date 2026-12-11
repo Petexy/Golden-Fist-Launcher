@@ -21,6 +21,7 @@
 // $XDG_DATA_HOME/ttt2/characters (~/.local/share/ttt2/characters).
 
 #include <cstdint>
+#include <string_view>
 
 namespace cafe::title {
 
@@ -38,6 +39,9 @@ void prepare_subtitles();
 // The added fighter (its number: its pack's slot) a fighter (a player
 // struct) is, or -1.
 int added_slot(uint32_t player);
+
+// ... and its pack's code; empty for one of the title's own.
+std::string_view added_code(uint32_t player);
 
 // The select id of the donor of the added fighter a fighter is, or -1.
 int added_donor(uint32_t player);

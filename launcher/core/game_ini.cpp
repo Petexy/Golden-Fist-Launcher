@@ -85,7 +85,9 @@ std::string header() {
     return "# Tekken Tag Tournament 2's game settings, written by the launcher's Settings.\n"
            "# The game reads them when it starts.\n"
            "# player_name: the name the game shows for you (without it, its own: Player in English).\n"
-           "# language: the language of its texts and menus: " + codes + " (without it, English).\n";
+           "# language: the language of its texts and menus: " + codes + " (without it, English).\n"
+           "# tag_transforms: yes or no: Jin, Devil Jin and Angel Jin transform into each other where other teams "
+           "tag (without it, no).\n";
 }
 
 // `text` with `key` set to `value`: one line of it, where the first line of the key was (`at_last`: the last one,
@@ -209,6 +211,7 @@ Settings parse(std::string_view text) {
         // (The later line counts.)
         if (key == kNameKey) settings.player_name = std::string(value);
         else if (key == kLanguageKey) settings.language = std::string(value);
+        else if (key == kTagTransformsKey) settings.tag_transforms = std::string(value);
     }
     return settings;
 }
@@ -253,6 +256,9 @@ Loaded load(const fs::path& file) {
                          ", language " +
                          (loaded.settings.language.empty() ? std::string("none")
                                                            : "\"" + loaded.settings.language + "\"") +
+                         ", Tag transforms Jin's teams " +
+                         (loaded.settings.tag_transforms.empty() ? std::string("none")
+                                                                 : "\"" + loaded.settings.tag_transforms + "\"") +
                          " (from " + name + ")");
     return loaded;
 }
@@ -274,6 +280,14 @@ std::string with_language(std::string_view text, std::string_view code) {
 
 bool save_language(const fs::path& file, std::string_view code, std::string* error) {
     return save_with(file, [&](std::string_view text) { return with_language(text, code); }, error);
+}
+
+std::string with_tag_transforms(std::string_view text, bool on) {
+    return with_setting(text, kTagTransformsKey, on ? "yes" : "no", true);
+}
+
+bool save_tag_transforms(const fs::path& file, bool on, std::string* error) {
+    return save_with(file, [&](std::string_view text) { return with_tag_transforms(text, on); }, error);
 }
 
 } // namespace launcher::game_ini

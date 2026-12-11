@@ -15,6 +15,12 @@
 //   language = <code>      the language the game shows its texts in: a code
 //                          of kLanguages (en, fr, ...; any case). None, an
 //                          empty value or a code it does not have: English.
+//   tag_transforms = <yes or no>
+//                          yes: Jin, Devil Jin and Angel Jin, two of them
+//                          in a team, transform into each other where other
+//                          teams tag, in the same frames. no (the default):
+//                          they tag, as in the Wii U game (Jin and Devil
+//                          Jin transform on up-back and Tag, more slowly).
 //
 // No SDL here, as in display_settings.h.
 
@@ -62,6 +68,7 @@ const Language* find_language(std::string_view code);
 struct Settings {
     std::string player_name; // clean_name()'s; empty: the game's own
     std::string language;    // a code of kLanguages other than "en"; empty: English
+    bool tag_transforms = false; // (title/transformation.h)
     bool operator==(const Settings&) const = default;
 };
 

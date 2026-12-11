@@ -15,6 +15,7 @@ Practice mode's additions have a page of their own: [Practice](PRACTICE.md).
   - [Icons and menus](#icons-and-menus)
 - [Local multiplayer](#local-multiplayer)
 - [Input delay](#input-delay)
+- [Jin, Devil Jin and Angel Jin](#jin-devil-jin-and-angel-jin)
 - [Solo Ghost Battle](#solo-ghost-battle)
 - [Settings](#settings)
   - [Display settings](#display-settings)
@@ -162,6 +163,47 @@ lag" graphic pack removes it too). The port leaves that wait out; the
 launcher's Settings can put it back. Practice's own Input Delay setting
 works either way.
 
+## Jin, Devil Jin and Angel Jin
+
+They are one man, so a team of two of them need not tag. With **Transform
+instead of tagging** (the launcher's Settings > Game, off by default), Tag
+transforms the one into the other, in the same frames as a tag: a hit in the
+first 10 stops it, the new form can be hit from frame 26, attacks from 31,
+guards and moves from 46. Up-back and Tag, which transforms Jin and
+Devil Jin in the Wii U game too (25 frames slower than a tag), becomes as
+quick. The lightning stays, but no shock wave holds the opponent any more: at
+this speed that would be a free combo after every transformation.
+
+The attacks that let a team tag while they are still going on (Devil Jin's
+f, n, d, d/f+2, with Tag pressed right after it) transform just as early: the
+attack plays on as it always does, and the new form is free on the frame the
+partner would be, 25 after the hit for that one. It stands where the old form
+stood, while a partner runs in from behind. The throws that let a partner go
+on with the juggle do the same.
+
+Nor are there ever two of him on the screen. These keep a normal team's
+frames and damage:
+
+- Tag Assault: where the partner would come in, he changes form on the spot and
+  goes on with the combo, and changes back, again on the spot, with the first
+  form's next move or when the partner would have left. A normal team's first
+  fighter stands a step further back by then.
+- The Tag Throw (2+Tag) is one throw by one man: he catches the opponent,
+  punches, changes form, and the new form strikes him away and runs after him
+  (Devil Jin and Angel Jin with the straight punch of their f, F+2).
+- The Tag Crash (2+Tag on the ground, in Rage): Devil Jin and Angel Jin rise
+  as with 3+4 there, and Jin dives down at the opponent. Jin changes form where
+  he lies, and the new form flies up and away from the opponent. This one does
+  not strike the opponent by itself, but it can attack out of the air (1, 2, 3
+  and 1+2) from frame 26, where a partner is free on 61.
+- Tags from the ground and out of a tech roll: the old form is seen until the
+  new one comes past.
+
+With Angel Jin in the team, the intro and the Continue screen show the fighter
+in charge alone, and after a win he turns into the other form, as the Wii U
+game does with Jin and Devil Jin. That does not depend on the setting. Every
+other team stays what it is.
+
 ## Solo Ghost Battle
 
 A new Offline mode, below GHOST BATTLE: Ghost
@@ -206,12 +248,14 @@ variables](#environment-variables) win over it.
 ### Your name and the language
 
 The name the game shows for you, in place of its own (Player in English),
-and the language of the game's texts and menus are kept beside it in
+the language of the game's texts and menus, and whether
+[Jin's teams transform](#jin-devil-jin-and-angel-jin) are kept beside it in
 `game.ini`, which the launcher's **Settings** > **Game** write; by hand:
 
 ```ini
 player_name = Mira Q        # up to 16 characters; empty or missing: the game's own name
 language = fr               # en, fr, de, it, es, ru or pl (any case); empty, missing or another: English
+tag_transforms = yes        # Jin, Devil Jin and Angel Jin transform into each other instead of tagging; missing: no
 ```
 
 The game reads it when it starts too. A character it cannot show (anything

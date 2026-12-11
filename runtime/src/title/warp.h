@@ -17,6 +17,10 @@ constexpr uint32_t kProperty = 0x823D;
 constexpr uint32_t kOut = 1, kStart = 2;
 void property(uint32_t player, uint32_t value);
 
+// A player is drawn again from this frame on, at once and in his own colours
+// (title/transformation.cpp): without the motion blur from where he was not.
+void appear(uint32_t player);
+
 // The title's situation set-up (sub_039C2DB0: a round's start, Practice's
 // position reset): every fighter shows.
 void situation();

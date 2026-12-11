@@ -24,6 +24,7 @@
 #include "title/framedata.h"
 #include "title/gauge.h"
 #include "title/language.h"
+#include "title/transformation.h"
 #include "title/warp.h"
 
 #include "cafe/input.h"
@@ -700,6 +701,7 @@ PPC_FUNC(sub_03ADB118) {
     const uint32_t fighters[2] = {active_fighter(base, 0), active_fighter(base, 1)};
     weaken(base, fighters);
     title::gauge::fighters_frame(ctx, base, fighters, in_practice);
+    title::transformation::fighters_frame(ctx, base);
     title::warp::fighters_frame(base);
     if (in_practice) title::framedata::fighters_frame(base, fighters);
 }
