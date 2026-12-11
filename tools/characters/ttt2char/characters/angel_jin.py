@@ -507,6 +507,9 @@ MOVESET = {
     # his throws' victims stay where Tekken 8 leaves them as they go down, facing as they lie (convert/moveset.py
     # handoffs8), as for every Tekken 8 fighter since Clive
     'keep_body_handoffs': True,
+    # he is Jin: in a team with Jin or Devil Jin he transforms as TTT2's two do, with its Devil Jin's moves (row 26;
+    # convert/transformation.py), once the player turns the option on (the runtime's title/transformation.cpp)
+    'transformation': 26,
     # his reactions of an opponent in the air keep Tekken 8's own moves (convert/moveset.py own_air8): his juggles
     # float, land and push as Tekken 8's (2+3's 13 frames, u+2+3's spike to the floor, u/f+2+3's own float) instead of
     # TTT2's air hits the reaction evidence put there (38 frames up, the donor's after-bound hop)
@@ -520,6 +523,9 @@ MOVESET = {
     # 8's and TTT2's Devil Jin's dw_nog00 clip) flips the victim over, body off the floor for 25 frames: he seemed to
     # jump (convert/move_overrides.py ground_reaction; its air hit stays)
     'ground_reactions': {'key:1e576f28': 'sDm_KAK10_'},
+    # Radiant Blade (u/f+2: 30 damage and a launch) guarded: 20 frames behind, so attacks of up to 20 frames punish it
+    # (the user's choice; Tekken 8's guard, sGrd_Toro38, holds the opponent 38 frames: he was only 2 behind)
+    'guard_advantage': {'key:5f64976c': {'reaction': 'sGrd_mM20', 'frames': -20}},
     # Thunder Chain's throw (f,n,d,d/f+1,1: his pair of moves, Xxa_#2340 / #2341) flies both 14 m up, which Tekken 8
     # films with a throw camera of its own; TTT2's camera follows them and showed the stage from above. Flown at most
     # 2.5 m high (his hips; the victim about 3 m, a juggle's height: at 3.5 m the camera still rose to the horizon,
@@ -534,7 +540,9 @@ MOVESET = {
     # clip (f+3) with a vanish in it, so every teleport began and ended as his f+3. A teleport is to be a move
     # of its own (the user's choice). He steps into a dash, forward or back, fades out in it and comes back at its end, on
     # foot, as Tekken 8's other teleport of his (from a run) does it. 3.9 m forward, as that clip went; 3 m back (ours:
-    # Jinpachi's goes 1.84 m); the state is Jinpachi's teleports'. 37 and 42 frames, 18 and 23 of them after he is back
+    # Jinpachi's goes 1.84 m). The state is an ordinary dash's all the way, so an attack stops them, also while he is
+    # not seen (the user's choice: nothing hits Tekken 8's from frame 2 to 19). 37 and 42 frames, 18 and 23 of them
+    # after he is back
     'teleport_clips': {
         TELEPORT: {'clip': 'key:3db39307', 'way': 3900, 'hidden': (10, 19), 'resume': 12, 'vuln': 0x90842},
         TELEPORT_BACK: {'clip': 'key:4efd1c70', 'way': -3000, 'hidden': (10, 19), 'resume': 12, 'vuln': 0xa0842}},
@@ -560,6 +568,9 @@ MOVESET = {
     # here), Lars's intros -> Devil Jin's three and his own, Lars's win poses -> Devil Jin's three
     'direct': [(r'^La_sKAM00_$', 'move', ['key:99e4aaed']),
                (r'^(la|mk)_s', 'anim', ['key:6b59f816', 'key:01ecf68d', 'key:50431a64', 'key:bfb47339']),
+               # (a team's win: the same pose for the one who won and for the partner, as Lars's. In the third he
+               # flies off: filmed by Lars's shot he was out of the picture, and stayed up there in the last part)
+               (r'^la_we', 'anim', ['key:d9cdc1c0']),
                (r'^la_w', 'anim', ['key:d9cdc1c0', 'key:14974ea4', 'key:96cd12fc'])],
     # TTT2 bounds (Tekken 8 has none): where TTT2's own Devil Jin bounds (its data006 row's 467 hit conditions), the
     # six of his eight bound moves Tekken 8's Devil Jin keeps (the same names: Dj_t_slrpF and Jz_Dj_Mix4 are gone);

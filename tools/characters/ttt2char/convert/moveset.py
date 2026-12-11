@@ -36,7 +36,7 @@ from ..ttt2 import animation, motbin, motion
 from . import arcs
 from . import gauge as G
 from . import idmaps as M
-from . import missiles8, tagsystem, tagcombo, specialcancels, move_overrides, retarget
+from . import missiles8, tagsystem, tagcombo, specialcancels, move_overrides, retarget, transformation
 
 T7_END, TT_END = M.END_REQ['t7'], M.END_REQ['ttt2']
 SEQ0 = 0x800D                       # a cancel direction from here on names an input sequence
@@ -4378,6 +4378,7 @@ class Converter:
             self.bake_air8()                # (last: copies of whole moves)
             self.guard_copies_final8()      # (... and the guard copies of the donor's moves, as those are now)
         self.own_subtitles()                # (the donor's poses, as every copy of them is now)
+        transformation.apply(self)          # (last: TTT2's own moves, nothing to convert in them)
         # every move belongs to the new motion row
         for n, row in enumerate(self.T['moves']):
             combined = (self.newid << 16) + n - (self.newid - 1)

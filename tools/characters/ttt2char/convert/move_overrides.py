@@ -132,6 +132,8 @@ def apply(c):
         hit_grab(c, name, spec)
     for name, spec in c.defn.MOVESET.get('hit_advantage', {}).items():
         hit_advantage(c, name, spec)
+    for name, spec in c.defn.MOVESET.get('guard_advantage', {}).items():
+        guard_advantage(c, name, spec)
     for name, reaction in c.defn.MOVESET.get('downed_reactions', {}).items():
         downed_reaction(c, name, reaction)
     for name, template in c.defn.MOVESET.get('air_reactions', {}).items():
@@ -260,6 +262,7 @@ def travelled(c, name, move, factor):
 TELEPORT_OUT, TELEPORT_IN = 0.12, 0.06      # the shares of a teleport's way he is seen on: as he fades out, as he is back
 STATE_PROP, PART3_PROP = 0x80fa, 0x82de     # a move's properties: its state (the low half of `vuln`) from a frame on, a
                                             # clip of the fighter's extra bones
+WARP_PROP = 0x823D                          # (convert/moveset.py TT_WARP: out or in << 24, its fade)
 
 
 def teleport_clip(c, name, clip, way, hidden, resume, vuln):
@@ -268,8 +271,13 @@ def teleport_clip(c, name, clip, way, hidden, resume, vuln):
     from the frame he is back, its frames from `resume` (its step done) to its end, and `way` mm covered (forward, or
     back when negative), nearly all of it while he is hidden. Tekken 8's only standalone teleport of Angel Jin's is
     his f+3 (Mourning Crow) with a vanish in it, so f+3 was what one saw before and after; its other one, from a run,
-    plays the dash. The frames are `clip` frames (0-based); the move gets that state (`vuln`), no time in the air and
-    no clip of its extra bones (the wings' of f+3)."""
+    plays the dash. The frames are `clip` frames (0-based); the move gets that state (`vuln`) from its first frame to
+    its last, no time in the air and no clip of its extra bones (the wings' of f+3). Tekken 8 changes the state on the
+    way (STATE_PROP: 0xa000, the one nothing hits, from frame 2 until he is back) and hides him (TTT2's hide, the
+    tag-out's, takes him out of the fight too: a jab 0.7 m from him passed while it was on): a teleport no attack could
+    stop. Those rows go: he can be hit and thrown all the way, seen or not. What hides him is the runtime's warp (the
+    definition's MOVESET['teleport_warp8']), which draws nothing of him from the end of its fade out to its fade in
+    and shows him at once when he is hit."""
     from ..ttt2 import animation as A
     gone, back = hidden
     move = c.T['moves'][c.newidx[c.kn[name]]]
@@ -287,11 +295,11 @@ def teleport_clip(c, name, clip, way, hidden, resume, vuln):
         else:
             share = 1.0 - TELEPORT_IN * (1.0 - (f - back) / (frames - 1 - back)) ** 2
         out[f, 0] = 0.0, raw[0, 0, 1], way * share
-    was = move['vuln'] & 0xFFFF
     move['anim'], move['vuln'] = new_clip(c, source, dash, out), vuln
     move['airborne_start'] = move['airborne_end'] = 0
-    props = [dict(p, value=vuln & 0xFFFF) if p['id'] == STATE_PROP and p['value'] == was else dict(p)
-             for p in TS.props(c.T, move['extraprops']) if p['id'] != PART3_PROP]
+    props = [dict(p) for p in TS.props(c.T, move['extraprops']) if p['id'] not in (STATE_PROP, PART3_PROP, TS.HIDE)]
+    if not {1, 0} <= {p['value'] >> 24 for p in props if p['id'] == WARP_PROP}:
+        raise ValueError("teleport_clip of %s: nothing hides him (MOVESET['teleport_warp8'])" % name)
     move['extraprops'] = TS.write(c.T, 'extra_move_properties', props + [dict(frame=0, id=0, value=0)])
     c.stats['teleports on foot (teleport_clips)'] += 1
 
@@ -498,6 +506,24 @@ def hit_advantage(c, name, spec):
                                     start_frame=1))
     held['cancel'] = TS.write(c.T, 'cancels', rows)
     c.stats['hit reactions ended for a set advantage (hit_advantage)'] += 1
+
+
+def guard_advantage(c, name, spec):
+    """The definition's MOVESET['guard_advantage'] {attack: {'reaction': guard, 'frames': n}}: attack `name` guarded
+    standing leaves him n frames ahead (behind when negative): its hits' standing guard becomes `reaction`, one of the
+    game's own guards, the one that lasts just that long (ValueError for another: the opponent can act at its end
+    row, he at his move's, and it begins as the attack lands, on its first active frame). What it does on a hit, what
+    he does when it misses, the push of the guard and its crouching guard stay."""
+    frames, reaction = spec['frames'], spec['reaction']
+    grounded_reaction(c, name, reaction, ('block',), 'guard', 'guards exchanged for a set advantage (guard_advantage)')
+    move = c.T['moves'][c.newidx[c.kn[name]]]
+    ends = {TS.cancels(c.T, c.T['moves'][row['block']]['cancel'])[-1]['win_start']
+            for row in (c.T['reactions'][h['reactions']] for h in TS.hits(c.T, move['hit_condition'])
+                        if not any(TS.has(c.T, h['req'], x) for x in (TS.AIR, TS.BOUND, TS.BOUND_TAG)))}
+    left = TS.cancels(c.T, move['cancel'])[-1]['win_start'] - move['first_active']
+    if type(frames) is not int or move['first_active'] <= 0 or ends != {left + frames}:
+        raise ValueError('%s: guarded with %s he is %s frames ahead, not %s' % (name, reaction,
+                                                                               sorted(e - left for e in ends), frames))
 
 
 GUARDS = ('block', 'crouch_block', 'pb_block')      # a reaction list's guard half: the two guard moves, the pushback

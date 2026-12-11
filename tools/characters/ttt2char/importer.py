@@ -675,6 +675,9 @@ def _options(c, archives, d, wins, vlist, voice_extra, tag_states, bon):
         c.air_reaction_reference = motbin.read(archives.entry('data006', d.MOVESET['air_reaction_reference']))
     if d.MOVESET.get('stance_reference'):
         c.stance_reference = motbin.read(archives.entry('data006', d.MOVESET['stance_reference'][0]))
+    if d.MOVESET.get('transformation') is not None:        # (convert/transformation.py: its moveset, its clips)
+        row = d.MOVESET['transformation']
+        c.transformation_reference = motbin.read(archives.entry('data006', row)), archives.entry('data005', row)
     c.win_tones = wins
     c.shouts = sum(1 for mask, _ in vlist if mask & voice.KIAI) + len(voice_extra)
     c.tag_states = tag_states

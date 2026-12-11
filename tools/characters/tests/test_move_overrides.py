@@ -234,6 +234,9 @@ class Travel(unittest.TestCase):
             c.T['moves'] = [kick, dict(name='dash', anim=0x4007, cancel=0, vuln=0x10842, extraprops=None)]
             c.T['extra_move_properties'] = [dict(frame=2, id=0x80fa, value=0xa000), dict(frame=9, id=0x80fa, value=0xc842),
                                             dict(frame=9, id=0x82de, value=0x4036), dict(frame=3, id=0x801f, value=64),
+                                            dict(frame=1, id=0x823d, value=0x101030a),
+                                            dict(frame=4, id=0x818f, value=1), dict(frame=9, id=0x823d, value=0x10808),
+                                            dict(frame=9, id=0x818f, value=0),
                                             dict(frame=0, id=0, value=0)]
             O.apply(c)
             m = c.T['moves'][0]
@@ -247,10 +250,16 @@ class Travel(unittest.TestCase):
             self.assertTrue(all(abs(a) <= abs(b) + 1e-3 for a, b in zip(z, z[1:])))
             self.assertEqual((m['vuln'], m['airborne_start'], m['airborne_end']), (0x90842, 0, 0))
             self.assertEqual([(p['frame'], p['id'], p['value']) for p in T.props(c.T, m['extraprops'])],
-                             [(2, 0x80fa, 0xa000), (9, 0x80fa, 0x842), (3, 0x801f, 64)])
+                             [(3, 0x801f, 64), (1, 0x823d, 0x101030a), (9, 0x823d, 0x10808)])
+            # (never out of an attack's reach: one state from the first frame to the last, and not the tag-out's hide,
+            # which takes him out of the fight: the warp hides him)
             self.assertEqual(len(self.clip(c, c.T['moves'][1])), 12)                # (the dash as it was)
         with self.assertRaises(ValueError):
             O.teleport_clip(c, 'warp', 'dash', 3000, (4, 8), 30, 0x90842)
+        c.T['extra_move_properties'] = [dict(frame=4, id=0x818f, value=1), dict(frame=0, id=0, value=0)]
+        c.T['moves'][0].update(anim=0x4009, extraprops=0)
+        with self.assertRaises(ValueError):                                         # (no warp: he would be seen)
+            O.teleport_clip(c, 'warp', 'dash', 3000, (4, 8), 6, 0x90842)
 
     def test_a_longer_way_keeps_the_height(self):
         c = self.converter([[[5, 0, 100 * f], [0, 900 + f, 0], [0, 0, 0]] for f in range(3)], {'travel_scale': {'warp': 1.5}})

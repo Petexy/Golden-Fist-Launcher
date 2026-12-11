@@ -2257,6 +2257,14 @@ them; mechanics TTT2 lacks (Rage
 Arts and Drives, power crush armour, screws) are left out, and the moves
 that bound are the definition's (Tekken 7's after the Tekken 7 Bound Mod):
 they get TTT2's bound entry and Tag Assault twins.
+Angel Jin transforms into TTT2's Jin and Devil Jin, and they into him, as
+those two do into each other: the moves for it (the one that leaves, the one
+that comes in, the reaction to its shock wave, and the entry hub's row) are in
+no other TTT2 fighter's moveset, so the importer copies them with their clips
+from the player's own Devil Jin (`convert/transformation.py`, asked for by the
+definition's `transformation`), and a clip of the string Devil Jin does with
+Jin, which the runtime makes the pair's Tag Throw of. The button is the
+runtime's.
 The donor's intros and win poses stay (their camera animations end the
 intro and the win screen) and play the fighter's animations. A tag team's
 win is played in parts the two movesets hand to each other (the winner's
