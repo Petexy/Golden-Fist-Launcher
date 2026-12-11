@@ -165,6 +165,16 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             break;
         }
     }
+    // I14 Fighters' Import from a File and Export to a File: the model's elements as they are (units.cpp
+    // fighters_in_a_file checks what they do).
+    if (const auto m = model.find("characters"); m != model.end()) {
+        for (size_t i = 0; i < m->second.size(); ++i) {
+            const auto id = m->second[i].text.find("id");
+            if (id == m->second[i].text.end() || (id->second != "import-file" && id->second != "export-file")) continue;
+            Section& c = golden["characters"];
+            c.insert(c.begin() + static_cast<long>(std::min(i, c.size())), m->second[i]);
+        }
+    }
     // I12 Remove is refused, as Update is, while the importer cannot read the installed game (removing makes what the
     // others share again from it): the model's Remove and Remove All dimmed where it says so.
     if (const auto m = model.find("characters"); m != model.end()) {
@@ -508,6 +518,8 @@ const TkDifference kTkDifferences[] = {
     {true, "notice", "You have .*\\. Update replaces this launcher with it and opens it\\.", "I7"},
     // I8 Add All Owned for every game's characters.
     {false, "characters", "Add All Owned", "I8"},
+    // I14 Fighters from a file and to one.
+    {false, "characters", "Import from a File|Export to a File", "I14"},
     // I9 Settings' Game section: the player's name, the language; the display section called Display.
     {false, "settings",
      "Display|Player name|The name the game shows for you, in place of Player\\.|Up to 16 characters: the letters A "

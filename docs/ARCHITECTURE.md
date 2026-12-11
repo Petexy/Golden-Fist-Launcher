@@ -2388,7 +2388,20 @@ Game builds the project itself with a pinned LLVM-MinGW,
   that is a link is replaced where it leads only when that is empty or that
   fighter's pack, and an earlier pack left as `.<code>.old` by a write killed
   between its two renames is put back before anything is placed.
-  `--no-shared` still remakes `shared/` for a fighter that was not in it. Steam from Flatpak or Snap is reported
+  `--no-shared` still remakes `shared/` for a fighter that was not in it.
+  `--export FILE` and `--import FILE` (`ttt2char/fighterfile.py`, standard
+  library only) write finished packs into one zip archive and put them in
+  from it: `packs/<code>/<file>` and, last, `manifest.json` with each
+  fighter's place, format, revision and every file's size and SHA-256. A
+  file is refused before anything is written unless it holds exactly what
+  its manifest lists, under names that stay in their pack's folder on every
+  system; `keys/` and `shared/` are never in it, and `shared/` is made once
+  at the end of an import. A fighter's step has the part `packing` or
+  `unpacking`; an export ends with the step `finish` and `@folder <the file>`. `launcher.py file
+  FILE` says who is in a file and who of them can be imported here. A fighter
+  whose newer pack needs a game that cannot be used on this computer (gone,
+  not readable, or Tekken 8 where its own x86-64 unpacking code cannot run)
+  has `reexport` in `status`, never `update`. Steam from Flatpak or Snap is reported
   (`steam.sandbox`) with Tekken 7's folder, as not supported yet.
 - **The program** (C++20 on SDL 3, the same on Linux and Windows; the GTK
   and the Tk window of 0.8.0 are gone) is made of layers:
@@ -2520,14 +2533,14 @@ Game builds the project itself with a pinned LLVM-MinGW,
   and put back when that one crashes or cannot open its window before.
 - **Windows' side** (`launcher/windows`): Python run by the launcher, hidden,
   from the files folder's private Python. `main.py --worker
-  setup|build|install|update|upgrade|import|remove|launcher|files|shaders` is
-  one task, its lines the protocol above (Set Up Game's and the game's
+  setup|build|install|update|upgrade|import|remove|export|import-file|launcher|files|shaders` is
+  one task (`--file` names the file of fighters of the two in the middle), its lines the protocol above (Set Up Game's and the game's
   Update's steps `tools`, `dependencies`, `tools` again, `source`,
   `generate`, `build` and `install`, More > Build's only `build`: each its
   share of the bar, the build most of it; the tools are got part by part,
   in bytes, and pip's and Ninja's counts are `@progress` lines; the bar
   never goes back, and an add's or remove's tools got first take a tenth
-  of it), its log in the data folder's `logs`; `--query state|status|owned|main|release|check|save-settings`
+  of it), its log in the data folder's `logs`; `--query state|status|owned|main|file|release|check|save-settings`
   (`query.py`) answers one JSON line of facts with its `protocol`, which the
   model words (another protocol: the `.exe` puts its own files back, once). A
   task runs in a job that ends with the launcher; Cancel makes the worker's

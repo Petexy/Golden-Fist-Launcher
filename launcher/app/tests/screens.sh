@@ -35,6 +35,7 @@
 #   the pad, drilled in or not; a drill-in from a tile never lands on Remove; the quit question during a task keeps
 #   the drill-in; Forget 3DS Image leaves the focus on Choose 3DS Image..., never on Remove; Gon's look switch on one
 #   line with his whole panel in view at 1280x800, during a task too.
+# (Fighters in a file: fighters_file.sh.)
 set -u
 LAUNCHER=$1 STUB=$2 WORK=$3 PYTHON=$4
 rm -rf "$WORK" && mkdir -p "$WORK"
@@ -299,8 +300,9 @@ case['status']['look3ds'] = {'found': False, 'path': None, 'error': 'No 3DS game
 json.dump(case, open(sys.argv[2], 'w'))
 PY
 i=0
-for way in "tekken3 click:choose-tekken3" "tekken3 focus:choose-tekken3;press:Return" "3ds click:choose-3ds" \
-    "3ds focus:choose-3ds;pad:south" "tekken3 focus:tile:gon;click:tile:gon;click:fv/choose-tekken3" \
+for way in "tekken3 focus:choose-tekken3;click:choose-tekken3" "tekken3 focus:choose-tekken3;press:Return" \
+    "3ds focus:choose-3ds;click:choose-3ds" "3ds focus:choose-3ds;pad:south" \
+    "tekken3 focus:tile:gon;click:tile:gon;click:fv/choose-tekken3" \
     "tekken3 focus:tile:gon;press:Return;press:Return" "tekken3 focus:tile:gon;pad:south;pad:south" \
     "tekken3 focus:tile:gon;click:tile:gon;click:choose-tekken3" "3ds focus:tile:gon;press:Return;click:choose-3ds"; do
     set -- $way

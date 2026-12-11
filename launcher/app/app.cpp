@@ -283,6 +283,8 @@ void App::make_model() {
     parts.update.user_agent = std::string("ttt2-launcher/") + TTT2_LAUNCHER_VERSION;
     model_ = std::make_unique<m::LauncherModel>(std::move(facts), parts);
     model_->set_monitors(sdl_monitors());
+    // (TTT2_LAUNCHER_TEST_FILE_FIRST: Fighters as on 64-bit ARM, its tests on any PC.)
+    if (o_.testing && std::getenv("TTT2_LAUNCHER_TEST_FILE_FIRST")) model_->mutable_facts().caps.file_first = true;
     // The launcher's own settings (launcher.ini beside display.ini).
     launcher_ini_ = parts.display_file.parent_path() / "launcher.ini";
     applied_ = read_launcher_ini(launcher_ini_);
@@ -636,6 +638,7 @@ void App::frame(double t) {
     sync_log();
     view_ = model_->view();
     update_portraits();
+    transfer_focus();
     // (A dialog over a drill-in keeps it: closed with Keep Running, Cancel or Keep, the panel is drilled into as it was
     // and B goes back to its opener; drilled() is false while the dialog shows.)
     if (drill_ && (drill_->screen != screen_ || picker_)) drill_.reset();
@@ -996,12 +999,13 @@ std::vector<Hint> App::hints() const {
             accept(tr("hint.options", "Options"));
             if (const m::Action* o = action("outfits:" + f.substr(5)); o && o->enabled)
                 h.push_back({Prompt::Context1, tr("fighters.outfits", "Outfits")});
-        } else if (f == "fx:needs" || f == "fx:early") {
+        } else if (f.starts_with("fx:")) {
             if (fx_has_options(f)) accept(tr("hint.options", "Options"));
         } else if (const m::Action* a = action(f); a && a->enabled) {
             accept(a->kind == m::ActionKind::kCheck ? (a->checked ? tr("hint.untick", "Untick") : tr("hint.tick", "Tick")) : a->label);
         }
-        h.push_back({Prompt::Back, tr("hint.home", "Home")});
+        // (Import's or Export's page goes back to the list.)
+        h.push_back({Prompt::Back, view_.characters.transfer ? tr("common.back", "Back") : tr("hint.home", "Home")});
         h.push_back({Prompt::Tabs, tr("hint.tabs", "Tabs")});
         return h;
     }
@@ -1050,7 +1054,10 @@ void App::task_strip() {
     const std::string& fo = ui.focused();
     const bool has_button = !toast && task && !tv.button.label.empty();
     // (A task that failed, or a refusal: its whole reason and its log on Home's task screen, which Details opens.)
-    const bool has_details = !toast && task && !tv.running && tv.failed;
+    // (So has an export or an import from a file: where the file is and what to do with it, or who came.)
+    const m::TaskKind last_kind = model_->task().spec().kind;
+    const bool of_file = last_kind == m::TaskKind::kExportFile || last_kind == m::TaskKind::kFileImport;
+    const bool has_details = !toast && task && !tv.running && (tv.failed || of_file);
     const bool on_strip = fo == "strip/task" || fo == "strip/details";
     if (!on_strip && !fo.empty()) strip_from_ = fo;
     else if (((fo == "strip/task" && !has_button) || (fo == "strip/details" && !has_details)) && !strip_from_.empty())
@@ -1120,8 +1127,9 @@ void App::task_strip() {
     }
 }
 
-// The task strip's Details (a task that failed, or a refusal): Home's task screen for it, as an install's, with its
-// whole reason and its log; its Close goes back to the screen it was opened from.
+// The task strip's Details (a task that failed, or a refusal; an export or an import from a file): Home's task screen
+// for it, as an install's, with its whole reason and its log (of one that failed); its Close goes back to the screen
+// it was opened from.
 void App::open_task_details() {
     const m::TaskRunner& r = model_->task();
     if (r.running() || !view_.task.shown) return;
@@ -1130,7 +1138,7 @@ void App::open_task_details() {
     task_back_ = screen_;
     task_screen_ = true;
     if (picker_) picker_.reset();
-    if (!view_.task.details.checked && !r.log().empty()) {
+    if (view_.task.failed && !view_.task.details.checked && !r.log().empty()) {
         handle(model_->activate("details", now()));
         task_details_opened_ = true;
     }
@@ -1155,7 +1163,9 @@ bool App::can_try_again() const {
     case m::TaskKind::kUninstall: return true;
     case m::TaskKind::kImport:
     case m::TaskKind::kRemove: return !model_->task().spec().names.empty();
-    case m::TaskKind::kPackages: return true;
+    case m::TaskKind::kPackages:
+    case m::TaskKind::kExportFile:
+    case m::TaskKind::kFileImport: return true;
     default: return false;
     }
 }
@@ -1491,6 +1501,9 @@ void App::on_events(const std::vector<Event>& events) {
             } else if (picker_) {
                 cue(ttt2::app::Cue::Back);
                 close_picker();
+            } else if (screen_ == Screen::kFighters && view_.characters.transfer) {
+                cue(ttt2::app::Cue::Back);
+                activate(view_.characters.transfer->close.id);
             } else if (screen_ != Screen::kHome) {
                 go(Screen::kHome);
             } else if (task_screen_) {
@@ -1595,6 +1608,9 @@ void App::refused(const std::string& id) {
         toast(picker_->purpose == "tekken3" ? tr("picker.not_disc", "Not a disc image") : tr("picker.not_3ds", "Not a 3DS game image"),
               picker_->purpose == "tekken3" ? tr("picker.choose_disc", "Choose your Tekken 3 disc image: a .cue, .bin or .iso.")
                                             : tr("picker.choose_3ds", "Choose the 3DS game's image: a .3ds, .cci or .cxi."));
+    else if (id == "pk/choose" && picker_ && picker_->purpose == m::kFightersFile)
+        toast(tr("picker.not_fighters", "Not a file of fighters"),
+              tr("picker.choose_fighters", "Choose a file Golden Fist Launcher exported: its name ends in .fighters."));
     else if (id == "pk/choose") toast(tr("picker.not_wua", "Not a .wua"), tr("picker.choose_wua", "Choose the game's .wua archive."));
 }
 
@@ -1663,7 +1679,8 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         const std::optional<Screen> back = std::exchange(task_back_, std::nullopt);
         // (An add or remove: the same characters again, as the model kept them; then back to where Details was
         // pressed, where its strip shows it.)
-        if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages) {
+        if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages ||
+            k == m::TaskKind::kExportFile || k == m::TaskKind::kFileImport) {
             handle(model_->activate("task-again", t));
             if (back && *back != screen_) go(*back);
             else wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
@@ -1721,6 +1738,10 @@ void App::handle(std::vector<m::Effect> effects) {
             break;
         }
         case m::Effect::Kind::kChooseFolder: {
+            if (e.text == m::kExportFolder) {
+                open_picker(true, e.text);
+                break;
+            }
             // (Windows: Set Up Game's folder, or Settings > Folders' folder:<key>: the in-app browser.)
             if (model_->facts().caps.windows) {
                 open_picker(true, e.text == "install" ? std::string("setup-folder") : "folder:" + e.text);

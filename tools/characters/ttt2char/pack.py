@@ -446,13 +446,18 @@ def character_ini(d, slot, chr_tones=0, voice_extra=(), weapons=(), outfits=(), 
 def read_ini(path):
     """{key: value} of a character.ini, as the port reads it: lines end at '\n' only, '#' starts a comment, and keys
     and values lose spaces, tabs and '\r' around them (nothing else)."""
-    out = {}
     with open(path, encoding='utf-8', errors='replace', newline='') as f:
-        for line in f.read().split('\n'):
-            line = line.split('#', 1)[0]
-            if '=' in line:
-                k, v = line.split('=', 1)
-                out[k.strip(' \t\r')] = v.strip(' \t\r')
+        return ini_values(f.read())
+
+
+def ini_values(text):
+    """read_ini() of a character.ini's text."""
+    out = {}
+    for line in text.split('\n'):
+        line = line.split('#', 1)[0]
+        if '=' in line:
+            k, v = line.split('=', 1)
+            out[k.strip(' \t\r')] = v.strip(' \t\r')
     return out
 
 
@@ -597,19 +602,12 @@ def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfi
     recover(folder)
     target = os.path.join(folder, d.CODE)
     real = target_of(folder, d)
-    part, old = _working(real)
     out = {(d.CODE + name if name.startswith('.') else name): data for name, data in files.items()}
     out.pop('character.ini', None)
     out['character.ini'] = character_ini(d, slot, chr_tones, voice_extra, weapons, outfits,
                                          sound_extra, gauge_sound, without_subtitles,
                                          subtitle_languages, look, command_languages).encode('utf-8')
-    os.makedirs(os.path.dirname(real), exist_ok=True)
-    for path in (part, old):                        # (a killed write's, or one that could not be deleted)
-        try:
-            delete_pack(path)
-        except OSError as error:
-            raise InputError('cannot delete %s, left beside %s\'s pack by an earlier import (%s): delete it yourself '
-                             '(it may need root), then add %s again' % (path, d.NAME, error.strerror or error, d.NAME))
+    part = make_room(real, d.NAME)
     try:
         for name, data in out.items():
             path = os.path.join(part, name)
@@ -619,21 +617,49 @@ def write(folder, d, files, slot, chr_tones=0, voice_extra=(), weapons=(), outfi
     except BaseException:
         shutil.rmtree(part, ignore_errors=True)
         raise
+    put_in_place([real])
+    return target
+
+
+def make_room(real, name):
+    """The hidden folder a new pack for pack folder `real` (target_of) of the fighter `name` is made in, before
+    put_in_place: what a killed write left there, or could not delete, goes. -> its path (not made yet)."""
+    os.makedirs(os.path.dirname(real), exist_ok=True)
+    for path in _working(real):
+        try:
+            delete_pack(path)
+        except OSError as error:
+            raise InputError('cannot delete %s, left beside %s\'s pack by an earlier import (%s): delete it yourself '
+                             '(it may need root), then add %s again' % (path, name, error.strerror or error, name))
+    return _working(real)[0]
+
+
+def put_in_place(targets):
+    """The packs made whole in the hidden folders of pack folders `targets` (make_room) take their places, all of them
+    or none: the earlier packs go and the new ones come by renames only, which a signal waits for; one that fails
+    puts every earlier pack back. (Several: fighters that change places among each other, fighterfile.py.)"""
+    old, put = [], []
     try:
-        with signals.deferred():                    # (renames only: the earlier pack goes and the new one comes)
-            if os.path.lexists(real):
-                os.replace(real, old)
+        with signals.deferred():
             try:
-                os.replace(part, real)
+                for real in targets:
+                    if os.path.lexists(real):
+                        os.replace(real, _working(real)[1])
+                        old.append(real)
+                for real in targets:
+                    os.replace(_working(real)[0], real)
+                    put.append(real)
             except OSError:
-                if os.path.lexists(old):
-                    os.replace(old, real)           # (the earlier pack back)
+                for real in put:
+                    os.replace(real, _working(real)[0])
+                for real in old:
+                    os.replace(_working(real)[1], real)     # (the earlier pack back)
                 raise
     finally:
-        if os.path.lexists(real):                   # (else both are kept: one of them is the fighter's pack)
-            for path in (part, old):
-                try:
-                    delete_pack(path)
-                except OSError as error:            # (the pack is written: the next write() says it cannot)
-                    _cannot_delete(path, error)
-    return target
+        for real in targets:
+            if os.path.lexists(real):               # (else both are kept: one of them is the fighter's pack)
+                for path in _working(real):
+                    try:
+                        delete_pack(path)
+                    except OSError as error:        # (the pack is written: the next write() says it cannot)
+                        _cannot_delete(path, error)

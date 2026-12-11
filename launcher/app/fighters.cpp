@@ -4,6 +4,8 @@
 // its sentence, its outfits, its own progress while a task has it, its actions), or the focused group action's
 // group (what the games and Steam say, its warnings, what that action would do), or what outfits are. Accept on a
 // tile gives its actions on the blue side the focus and locks the crimson side until Back.
+// Import from a File and Export to a File open a page of their own in place of all this (transfer_page): what starts
+// it and a check box for each fighter on crimson, the file or the focused fighter on blue. Back closes it.
 
 #include "app.h"
 
@@ -281,6 +283,12 @@ std::string App::focus_fallback(const std::string& lost) const {
     // An item of a fighter's panel gone: another of the panel, never what removes them; else their tile (drilled in:
     // the app then goes back to it).
     if (screen_ != Screen::kFighters || picker_ || view_.dialog) return {};
+    // Import's and Export's page: its first row while it is open, else what it was opened from.
+    if (lost.starts_with("transfer")) {
+        for (const std::string& id : {std::string(kTransferStart), std::string("transfer-file"), transfer_opener_})
+            if (there(id)) return id;
+        return {};
+    }
     const bool panel = lost.starts_with(kPanelCopy) || lost.starts_with("look:") || lost.starts_with("fighter:") ||
                        lost.starts_with("remove:") || lost.starts_with("outfits:");
     if (!panel) return {};
@@ -316,6 +324,9 @@ void App::fighters(const Box& crimson, const Box& blue) {
             for (const m::Action& a : l.actions) screen_actions_[a.id] = a;
     for (const m::Line& l : cv.lines)
         for (const m::Action& a : l.actions) screen_actions_[a.id] = a;
+    if (cv.import_file) screen_actions_[cv.import_file->id] = *cv.import_file;
+    if (cv.export_file) screen_actions_[cv.export_file->id] = *cv.export_file;
+    if (cv.transfer) return transfer_page(crimson, blue);
     if (cv.early) return fighters_early(crimson, blue);
 
     const std::vector<FighterGroup> groups = fighter_groups();
@@ -336,6 +347,16 @@ void App::fighters(const Box& crimson, const Box& blue) {
             note(ui, "fi/line" + std::to_string(n++), warn ? Tone::Warn : Tone::Blue, l.text.empty() ? l.title : l.text,
                  fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::CrimsonRect), warn ? "stroke:warn" : "stroke:info");
         }
+        const Box row = fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonSkewed);
+        if (cv.reexport) {
+            MenuRowSpec s{"stroke:warn", cv.reexport->title, tr("fighters.see_why", "See why")};
+            s.compact = true;
+            s.value_tone = Tone::Warn;
+            s.chevron = false;
+            menu_row(ui, "fx:reexport", s, crimson_focus(), row);
+        }
+        // (Where Tekken 7 and 8 cannot make fighters, a file of them is the way: before all else.)
+        if (cv.file_first && cv.import_file) file_action_row(*cv.import_file, true, row);
         if (missing) {
             MenuRowSpec s{"stroke:warn", tr("fighters.missing_row", "Missing to add characters"), ""};
             s.compact = true;
@@ -359,15 +380,19 @@ void App::fighters(const Box& crimson, const Box& blue) {
             menu_row(ui, a.id, s, crimson_focus(false, !a.enabled),
                      fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonSkewed));
         }
-        bool first_tile = true;
+        // Fighters from another computer of the player's, and to one.
+        if (!cv.file_first && cv.import_file) file_action_row(*cv.import_file, false, row);
+        if (cv.export_file) file_action_row(*cv.export_file, false, row);
+        bool first_tile = !(cv.file_first && cv.import_file);
         for (const FighterGroup& fg : groups) {
             auto gg = ui.open("fi/" + fg.key, Box{.margin = {0, 0, 0, 14}});
-            int added = 0, update = 0, owned = 0, known = 0;
+            int added = 0, update = 0, owned = 0, known = 0, reexport = 0;
             for (const m::FighterRow* r : fg.rows) {
                 const Fighter* f = status_fighter(r->name);
                 if (!f) continue;
                 added += f->added();
                 update += f->added() && (f->update || m::outfits_changed(model_->facts(), *f));
+                reexport += f->reexport;
                 const std::optional<bool> o = m::owns(model_->facts(), *f);
                 owned += o == true;
                 known += o.has_value();
@@ -389,6 +414,9 @@ void App::fighters(const Box& crimson, const Box& blue) {
                 }
             } else if (update) {
                 h.sub = trn("home.to_update", update, "{n} to update", "{n} to update");
+                h.sub_tone = Tone::Warn;
+            } else if (reexport) {
+                h.sub = trn("home.to_export_again", reexport, "{n} to export again", "{n} to export again");
                 h.sub_tone = Tone::Warn;
             }
             for (const m::Action& a : group_actions(fg)) {
@@ -412,6 +440,7 @@ void App::fighters(const Box& crimson, const Box& blue) {
                                              : TileTone::Red;
                 const std::optional<bool> o = f ? m::owns(model_->facts(), *f) : std::nullopt;
                 if (!f) t.state = TileState::None;
+                else if (f->reexport) t.state = TileState::Update; // (its panel says: exported again, not updated here)
                 else if (f->added() && (f->update || m::outfits_changed(model_->facts(), *f))) t.state = TileState::Update;
                 else if (f->installed && (f->outdated || f->newer)) t.state = TileState::Update;
                 else if (f->added() && m::newer_on_main(model_->facts(), f->name)) t.state = TileState::Newer;
@@ -522,9 +551,15 @@ void App::fighters_early(const Box& crimson, const Box& blue) {
                               : tr("fighters.cannot_yet", "Fighters cannot be added yet")};
         s.compact = true;
         s.chevron = fx_has_options("fx:early");
-        menu_row(ui, "fx:early", s, crimson_focus(true), fit({}, SeamFit::CrimsonSkewed));
+        const Box row = fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonSkewed);
+        if (cv.file_first && cv.import_file) file_action_row(*cv.import_file, true, row);
+        menu_row(ui, "fx:early", s, crimson_focus(!cv.file_first || !cv.import_file), row);
+        if (!cv.file_first && cv.import_file) file_action_row(*cv.import_file, false, row);
+        if (cv.export_file) file_action_row(*cv.export_file, false, row);
     }
     auto g = ui.open("fi/blue", blue);
+    for (const auto* a : {&cv.import_file, &cv.export_file})
+        if (*a && (*a)->id == ui.focused()) return file_action_view(**a);
     section_label(ui, "fe/label", tr("home.fighters", "Fighters"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
     text(ui, "fe/title",
          TextSpec{.text = looking ? tr("fighters.looking", "Looking") : tr("fighters.not_yet", "Not yet"),
@@ -567,9 +602,11 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
     else if (fo == "outfits-all") key = "outfits";
     else if (fo == "add-all-owned:all") key = "all";
     else if (fo == "fx:needs") key = "needs";
+    else if (fo == "fx:reexport" || fo == "import-file" || fo == "export-file") key = fo;
     // (The focus on the crimson side: what blue shows was not scrolled to by the focus.)
     const bool crimson_focus = !drilled() && (fo.starts_with("tile:") || group_of_button_.count(fo) ||
-                                              fo == "outfits-all" || fo == "add-all-owned:all" || fo == "fx:needs");
+                                              fo == "outfits-all" || fo == "add-all-owned:all" || fo == "fx:needs" ||
+                                              key == fo);
     // (Nothing focused yet, or a key from another state: the first fighter.)
     const auto known = [&](const std::string& k) {
         if (k.starts_with("f:")) return fighter_row(k.substr(2)) != nullptr;
@@ -579,6 +616,9 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
         }
         if (k == "outfits") return view_.characters.outfits_all.has_value();
         if (k == "all") return view_.characters.add_all_owned.has_value();
+        if (k == "fx:reexport") return view_.characters.reexport.has_value();
+        if (k == "import-file") return view_.characters.import_file.has_value();
+        if (k == "export-file") return view_.characters.export_file.has_value();
         if (k == "needs") return std::any_of(view_.characters.facts.begin(), view_.characters.facts.end(),
                                               [](const m::Fact& f) { return f.id == "missing"; });
         return false;
@@ -602,6 +642,9 @@ void App::fighters_blue(const Box& blue, const std::vector<FighterGroup>& groups
         } else if (k == "outfits") outfits_view();
         else if (k == "all") add_all_view();
         else if (k == "needs") needs_view();
+        else if (k == "fx:reexport") reexport_view();
+        else if (k == "import-file" && view_.characters.import_file) file_action_view(*view_.characters.import_file);
+        else if (k == "export-file" && view_.characters.export_file) file_action_view(*view_.characters.export_file);
     });
 }
 
@@ -1035,6 +1078,208 @@ void App::needs_view() {
     }
 }
 
+// ---------------------------------------------------------------- fighters in a file
+
+// Import from a File, Export to a File.
+void App::file_action_row(const m::Action& a, bool first, const Box& box) {
+    MenuRowSpec s{a.id == "import-file" ? "stroke:down" : "stroke:up", a.label};
+    s.compact = true;
+    s.disabled = !a.enabled;
+    if (!a.enabled) {
+        s.value = tr("fighters.see_why", "See why");
+        s.value_tone = Tone::Warn;
+    }
+    menu_row(*ui_, a.id, s, crimson_focus(first, !a.enabled), box);
+}
+
+void App::file_action_view(const m::Action& a) {
+    Ui& ui = *ui_;
+    section_label(ui, "xv/label", tr("fighters.in_a_file", "Fighters in a file"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
+    text(ui, "xv/title", TextSpec{.text = a.label, .style = tx::kBig, .chroma = 3, .autofit_min = 28},
+         fit(Box{.margin = {0, 2, 0, 12}}, SeamFit::BlueRect));
+    text(ui, "xv/about", TextSpec{.text = a.describe.explain, .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
+         fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+    int n = 0;
+    for (const std::string& more : a.describe.more)
+        note(ui, "xv/more" + std::to_string(n++), Tone::Blue, more, fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect),
+             "stroke:info");
+    if (!a.enabled && !a.why.empty())
+        note(ui, "xv/why", Tone::Warn, a.why, fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect), "stroke:warn");
+}
+
+// Fighters whose update needs a game that cannot be used on this PC: who, and what to do.
+void App::reexport_view() {
+    Ui& ui = *ui_;
+    const auto& r = view_.characters.reexport;
+    if (!r) return;
+    section_label(ui, "rv/label", tr("fighters.in_a_file", "Fighters in a file"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
+    {
+        auto row = ui.open("rv/count", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 8}}, SeamFit::BlueRect));
+        pill(ui, "rv/pill",
+             trn("home.to_export_again", static_cast<long long>(r->names.size()), "{n} to export again", "{n} to export again"),
+             Tone::Warn);
+    }
+    text(ui, "rv/title",
+         TextSpec{.text = tr("reexport.pill", "New export needed"), .style = tx::kBig, .chroma = 3, .autofit_min = 28},
+         fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
+    text(ui, "rv/about", TextSpec{.text = r->text, .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
+         fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+}
+
+void App::transfer_focus() {
+    const auto& page = view_.characters.transfer;
+    if (page) transfer_opener_ = page->importing ? "import-file" : "export-file";
+    if (page.has_value() == transfer_shown_) return;
+    transfer_shown_ = page.has_value();
+    const std::string to = transfer_shown_ ? std::string(kTransferStart) : transfer_opener_;
+    if (screen_ != Screen::kFighters) {
+        saved_focus_[static_cast<int>(Screen::kFighters)] = to;
+        return;
+    }
+    if (picker_) return;
+    ui_->focus(to, true);
+    ui_->hold_pointer(kDoubleClickSeconds); // (a double-click's second click is not for what took its place)
+    if (!wipe_->active(now())) wipe_->start(now(), transfer_shown_ ? 1 : -1, model_->launcher_settings().reduce_motion);
+}
+
+void App::transfer_page(const Box& crimson, const Box& blue) {
+    Ui& ui = *ui_;
+    const m::TransferView& page = *view_.characters.transfer;
+    screen_actions_[page.start.id] = page.start;
+    screen_actions_[page.close.id] = page.close;
+    if (page.other) screen_actions_[page.other->id] = *page.other;
+    if (page.all) screen_actions_[page.all->id] = *page.all;
+    for (const m::TransferRow& r : page.rows) screen_actions_[r.tick.id] = r.tick;
+    {
+        auto g = ui.open("fi/crimson", crimson);
+        section_label(ui, "tp/label", page.title, Half::Crimson, {}, fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonRect));
+        const bool usable = page.error.empty();
+        if (usable) {
+            MenuRowSpec s{page.importing ? "stroke:down" : "stroke:up", page.start.label};
+            s.value = page.loading ? tr("fighters.looking", "Looking") : page.start.describe.state;
+            s.disabled = !page.start.enabled;
+            menu_row(ui, page.start.id, s, crimson_focus(true, s.disabled),
+                     fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonSkewed));
+        }
+        {
+            auto btns = ui.open("tp/btns", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 18}, .gap = 12, .line_gap = 12,
+                                                   .wrap = true},
+                                               SeamFit::CrimsonRect));
+            if (page.other) {
+                ButtonSpec o;
+                o.label = page.other->label;
+                o.size = ButtonSize::Small;
+                o.half = Half::Crimson;
+                if (!usable) o.kind = ButtonKind::Primary;
+                button(ui, page.other->id, o, crimson_focus(!usable));
+            }
+            ButtonSpec b;
+            b.label = page.close.label;
+            b.size = ButtonSize::Small;
+            b.prompt = Prompt::Back;
+            b.half = Half::Crimson;
+            button(ui, page.close.id, b, crimson_focus());
+        }
+        if (page.all) {
+            MenuRowSpec s;
+            s.title = page.all->label;
+            s.value = page.all->describe.state;
+            s.check = page.all->checked ? 1 : page.all->inconsistent ? 2 : 0;
+            s.compact = true;
+            s.chevron = false;
+            s.disabled = !page.all->enabled;
+            menu_row(ui, page.all->id, s, crimson_focus(false, s.disabled),
+                     fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonSkewed));
+        }
+        auto rows = ui.open("tp/rows", Box{.gap = 6});
+        for (const m::TransferRow& r : page.rows) {
+            MenuRowSpec s;
+            s.title = r.tick.label;
+            s.value = r.pill ? r.pill->text : "";
+            s.value_tone = r.pill ? pill_tone(r.pill->kind) : Tone::Neutral;
+            s.check = r.tick.checked ? 1 : 0;
+            s.compact = true;
+            s.chevron = false;
+            s.disabled = !r.tick.enabled;
+            menu_row(ui, r.tick.id, s, crimson_focus(false, s.disabled), fit({}, SeamFit::CrimsonSkewed));
+        }
+    }
+    transfer_blue(blue, page);
+}
+
+// The focused fighter of the page, what All fighters and Choose Another File do, or the file itself.
+void App::transfer_blue(const Box& blue, const m::TransferView& page) {
+    Ui& ui = *ui_;
+    auto g = ui.open("fi/blue", blue);
+    const std::string& fo = ui.focused();
+    const auto row_of = [&](const std::string& id) -> const m::TransferRow* {
+        for (const m::TransferRow& r : page.rows)
+            if (r.tick.id == id) return &r;
+        return nullptr;
+    };
+    std::string key = kTransferStart;
+    if (row_of(fo) || (page.all && fo == page.all->id)) key = fo;
+    if (key != fighters_key_) ui.scroll_to_top("fi/blue");
+    fighters_key_ = key;
+    fighters_crimson_focus_ = true;
+    fighters_ro_.show(key, last_dy_, ui.now());
+    fighters_ro_.build(ui, "fi/ro", Box{}, [&](const std::string& k) {
+        const auto label = [&](const std::string& words) {
+            section_label(ui, "tv/label", words, Half::Blue, {}, fit({}, SeamFit::BlueRect));
+        };
+        const auto state = [&](const std::string& words, Tone tone, bool live = false) {
+            auto row = ui.open("tv/state", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 8}}, SeamFit::BlueRect));
+            pill(ui, "tv/pill", words, tone, live);
+        };
+        const auto big = [&](const std::string& words, Ellipsis cut = Ellipsis::End) {
+            text(ui, "tv/title",
+                 TextSpec{.text = words, .style = tx::kBig, .ellipsis = cut, .chroma = 3, .autofit_min = 22},
+                 fit(Box{.margin = {0, 2, 0, 12}}, SeamFit::BlueRect));
+        };
+        int n = 0;
+        const auto para = [&](const std::string& words, bool small) {
+            text(ui, "tv/p" + std::to_string(n++),
+                 TextSpec{.text = words, .style = small ? tx::kParaSmall : tx::kPara,
+                          .color = small ? c::kBlueFaint : c::kBlueDim, .wrap = true},
+                 fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect));
+        };
+        const auto warn = [&](const std::string& words, Tone tone = Tone::Warn) {
+            note(ui, "tv/n" + std::to_string(n++), tone, words, fit(Box{.margin = {0, 2, 0, 8}}, SeamFit::BlueRect),
+                 "stroke:warn");
+        };
+        if (const m::TransferRow* r = row_of(k)) {
+            const m::Describe& d = r->tick.describe;
+            label(tr("fighters.fighter", "Fighter"));
+            if (r->pill) state(r->pill->text, pill_tone(r->pill->kind));
+            else state(d.state, r->tick.checked ? Tone::Ok : Tone::Neutral);
+            big(r->tick.label);
+            if (!d.why.empty()) warn(d.why);
+            else if (!d.explain.empty()) para(d.explain, false);
+            for (const std::string& more : d.more) para(more, true);
+            return;
+        }
+        if (page.all && k == page.all->id) {
+            label(page.title);
+            state(page.all->describe.state, page.all->checked ? Tone::Ok : Tone::Neutral);
+            big(page.all->label);
+            para(page.all->describe.explain, false);
+            return;
+        }
+        label(page.title);
+        if (page.loading) state(tr("fighters.looking", "Looking"), Tone::Blue, true);
+        else if (!page.error.empty()) state(tr("file.cannot_use", "Cannot be used"), Tone::Bad);
+        else if (page.all) state(page.all->describe.state, page.start.enabled ? Tone::Ok : Tone::Neutral);
+        big(page.importing ? page.file : tr("file.one_file", "One file"), Ellipsis::Middle);
+        if (!page.error.empty()) return warn(page.error, Tone::Bad);
+        if (!page.loading && !page.start.enabled) warn(page.start.why);
+        else if (!page.loading) para(page.start.describe.explain, false);
+        for (const m::Line& l : page.lines) {
+            if (l.icon == m::Icon::kWarning) warn(l.text);
+            else para(l.text, l.small);
+        }
+    });
+}
+
 // Whether Fighters' needs / early line has actions on the blue side to drill into (else Accept does nothing).
 bool App::fx_has_options(const std::string& id) const {
     if (id == "fx:needs") {
@@ -1044,6 +1289,7 @@ bool App::fx_has_options(const std::string& id) const {
                     if (!l.actions.empty()) return true;
         return false;
     }
+    if (id != "fx:early") return false; // (fx:reexport only tells)
     for (const m::Line& l : view_.characters.lines)
         for (const m::Action& a : l.actions)
             if (a.id.starts_with("copy:")) return true;
@@ -1072,6 +1318,7 @@ bool App::fighters_activate(const std::string& id) {
                         if (!drilled()) drill_in(id, a.id);
         return true;
     }
+    if (id == "fx:reexport") return true; // (what to do is on the blue side, nothing to open)
     if (id == "fx:early") {
         for (const m::Line& l : view_.characters.lines)
             for (const m::Action& a : l.actions)

@@ -190,7 +190,11 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         o.describe.why = o.why;
         r.outfits = o;
     }
-    if (f.outdated) {
+    const bool reexport = f.reexport && !f.only_unshared(); // (what all share is made again here first)
+    if (reexport) {
+        // (Their update cannot be made on this PC: a new export from the computer with their game is it.)
+        r.pill = Pill{tr("reexport.pill", "New export needed"), PillKind::kWarn, reexport_explain(f)};
+    } else if (f.outdated) {
         r.pill = Pill{tr("chars.pill_older", "Older version"), PillKind::kWarn,
                       tr("chars.pill_older_explain",
                          "Made by an older version: the game leaves them out until they are added again.")};
@@ -267,7 +271,9 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         b.describe.title = title;
         r.buttons.push_back(b);
     };
-    if (f.outdated || f.update || outfits_changed(facts, f)) {
+    if (reexport) {
+        remove_button(f.outdated ? "remove:" + f.name : "fighter:" + f.name);
+    } else if (f.outdated || f.update || outfits_changed(facts, f)) {
         remove_button("remove:" + f.name);
         if (owned != false || finishing) {
             if (f.outdated)
@@ -306,7 +312,7 @@ void dlc_block(const Facts& facts, GameGroup& g, bool usable) {
         ++dlc_count;
         owned_count += owns(facts, f) == true;
         known_count += owns(facts, f).has_value();
-        dlc_outdated += f.outdated && owns(facts, f) != false;
+        dlc_outdated += f.outdated && !f.reexport && owns(facts, f) != false;
         dlc_update += f.update && owns(facts, f) != false;
     }
     if (dlc_count == 0) return;
@@ -458,7 +464,7 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
     std::vector<const Fighter*> outdated, newer;
     for (const Fighter& f : s.fighters) {
         if (!f.of(game)) continue;
-        if (f.outdated && owns(facts, f) != false) outdated.push_back(&f);
+        if (f.outdated && !f.reexport && owns(facts, f) != false) outdated.push_back(&f);
         if (f.newer) newer.push_back(&f);
     }
     if (outdated.size() == 1)
@@ -718,6 +724,13 @@ void add_all_owned(const Facts& facts, CharactersView& v) {
 CharactersView characters_view(const Facts& facts) {
     CharactersView v;
     const Distro& distro = facts.distro;
+    // (A file of fighters can be imported with no answer about this PC: no game is asked for it.)
+    const bool runs = !facts.importer.empty() && !facts.python.empty();
+    v.file_first = facts.caps.file_first;
+    if (facts.transfer && runs) v.transfer = transfer_view(facts);
+    if (runs) v.import_file = import_file_action(facts);
+    if (runs && facts.status) v.export_file = export_file_action(facts);
+    v.reexport = reexport_notice(facts);
     if (facts.importer.empty()) {
         v.early = true;
         v.lines.push_back(text_line(tr("chars.no_importer", "The character importer is missing from this launcher."),
@@ -772,10 +785,11 @@ CharactersView characters_view(const Facts& facts) {
         } else {
             std::string text = found ? tr("chars.found_unusable", "Found, but it cannot be used")
                                      : tr("chars.not_installed", "Not installed");
+            const bool quiet = !found && facts.caps.file_first; // (not expected there: no error)
             // (The worker's words in English too: one that found no catalog answers in English.)
             if (!error.empty() && error != absent && !(std::string_view(id) == kTekken8 && error == kTekken8Absent))
                 text = tr("chars.fact_error", "{state}: {error}", {{"state", text}, {"error", error}});
-            fact.lines.push_back(text_line(text, Tone::kError));
+            fact.lines.push_back(text_line(text, quiet ? Tone::kDim : Tone::kError));
             fact.describe.state = text;
         }
         v.facts.push_back(fact);
@@ -829,7 +843,8 @@ CharactersView characters_view(const Facts& facts) {
 
     bool unsaved8 = false;
     for (const Fighter& f : s.fighters) unsaved8 = unsaved8 || (f.of(kTekken8) && !f.moveset_saved);
-    const bool for7 = s.tekken7_found || !s.tekken8_found;
+    // (Neither there: what Tekken 7 would need is said all the same, except where fighters come from a file first.)
+    const bool for7 = s.tekken7_found || (!s.tekken8_found && !facts.caps.file_first);
     const bool for8 = s.tekken8_usable() && unsaved8 && s.tekken8_build_known == true && s.tekken8_run_error.empty();
     const std::string games = for7 && for8 ? tr("common.both_games", "Tekken 7 and Tekken 8")
                               : for8         ? "Tekken 8"
@@ -841,7 +856,7 @@ CharactersView characters_view(const Facts& facts) {
     if (!s.steam_installed) {
         steam.lines.push_back(text_line(tr("chars.steam_missing", "Not installed: Tekken 7 and Tekken 8 for PC come "
                                                                   "from Steam"),
-                                        Tone::kError));
+                                        for7 || for8 || !facts.caps.file_first ? Tone::kError : Tone::kDim));
     } else if (s.steam_running) {
         steam.lines.push_back(text_line(tr("chars.steam_running", "Running")));
     } else if (!for7 && !for8) {

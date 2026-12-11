@@ -36,7 +36,8 @@ std::string file_url(const fs::path& path);
 using Post = std::function<void(std::function<void()>)>;
 using Picked = std::function<void(fs::path chosen, std::string error)>;
 void system_pick_game(SDL_Window* window, const fs::path& start, Post post, Picked done);
-// A copy for Tekken 3's characters: "tekken3" (the disc image) or "3ds" (the 3DS game's image).
+// A copy for Tekken 3's characters: "tekken3" (the disc image) or "3ds" (the 3DS game's image); "fighters": a file of
+// fighters exported on another computer.
 void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post, Picked done);
 // A folder: `title` and `accept` say which one (where to install, a Settings > Folders folder ...).
 void system_pick_folder(SDL_Window* window, const fs::path& start, const std::string& title,

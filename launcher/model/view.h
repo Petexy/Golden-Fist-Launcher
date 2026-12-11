@@ -125,13 +125,24 @@ struct Header {
 
 enum class GameState { kNotInstalled, kChecking, kCannotInstall, kInstalling, kNotFinished, kInstalled };
 
-// A part of Home's UPDATE, as the blue side lists it: "launcher", "game", "fighters", or "later" (characters it
-// leaves for later, with why).
+// A part of Home's UPDATE, as the blue side lists it: "launcher", "game", "fighters", or what it does not do:
+// "later" (characters it leaves for later, with why) and "reexport" (those that need a new export from another
+// computer after it).
 struct UpdatePart {
     std::string kind;
     std::string title; // "Golden Fist Launcher 0.8.0 → 0.9.0", "The game program", "Fighters", "Left for later"
     std::string text;  // what happens, in a sentence or two
+    bool done_by_update() const { return kind != "later" && kind != "reexport"; }
     bool operator==(const UpdatePart&) const = default;
+};
+
+// Fighters added here from packs an older version made, whose games cannot be used on this PC: no update can be made
+// here. Home and Fighters say so until a new export of them is imported.
+struct ReexportNotice {
+    std::string title;               // "3 fighters need a new export"
+    std::string text;                // who, why, and what to do
+    std::vector<std::string> names;  // their names ("Kazumi Mishima")
+    bool operator==(const ReexportNotice&) const = default;
 };
 
 struct GameView {
@@ -144,6 +155,7 @@ struct GameView {
     size_t spacer = SIZE_MAX;    // actions from this index on are at the row's right end
     std::vector<Action> more;    // Windows: the More menu's entries (the menu button is in `actions`)
     std::vector<UpdatePart> update; // UPDATE's parts in order, then what is left for later (empty: nothing to do)
+    std::optional<ReexportNotice> reexport;
     bool operator==(const GameView&) const = default;
 };
 
@@ -190,12 +202,39 @@ struct GameGroup {
     bool operator==(const GameGroup&) const = default;
 };
 
+// Export / Import's page: one fighter that can be ticked, or why not.
+struct TransferRow {
+    Action tick;              // transfer:<name>
+    std::optional<Pill> pill; // "Older version", "Added already", "Cannot be imported", ...
+    bool operator==(const TransferRow&) const = default;
+};
+
+struct TransferView {
+    bool importing = false;
+    bool loading = false;    // the file is looked at
+    std::string title;       // "Import fighters from a file"
+    std::string file;        // importing: the file's name
+    std::vector<Line> lines; // what the file is or will be, and what to know before starting (the blue side)
+    std::string error;       // the file cannot be used: why (no rows then)
+    Action start;            // transfer-start
+    std::optional<Action> other; // importing: transfer-file, another file
+    std::optional<Action> all;   // transfer-all
+    std::vector<TransferRow> rows;
+    Action close; // transfer-close
+    bool operator==(const TransferView&) const = default;
+};
+
 struct CharactersView {
     // An early exit (no importer, no Python, looking, cannot tell): only these lines.
     bool early = false;
     std::vector<Line> lines; // early lines, or the notes above the facts
     std::vector<Fact> facts;
     std::vector<Line> news; // "Main adds ..."
+    std::optional<ReexportNotice> reexport;
+    // Fighters from another computer's export and to one (import-file, export-file); file_first: before all else.
+    std::optional<Action> import_file, export_file;
+    bool file_first = false;
+    std::optional<TransferView> transfer; // their page, in place of everything else here, while it is open
     std::optional<Action> add_all_owned; // add-all-owned:all: every game's characters at once
     std::optional<Action> outfits_all;
     std::vector<Line> outfits_notes;

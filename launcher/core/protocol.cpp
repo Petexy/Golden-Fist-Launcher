@@ -101,6 +101,8 @@ std::string amount(Unit unit, uint64_t done, uint64_t total) {
 // 24 packs: ~35 s; one fighter's pack: ~50 s, Tekken 7's with outfits longer): n fighters take n / (n + this) of the
 // bar, what they share the rest.
 constexpr double kSharedAsFighters = 0.6;
+// The same for fighters taken from a file, which are only unpacked and checked (24 packs: ~75 s, what they share ~60 s).
+constexpr double kSharedAsUnpacked = 19;
 // A remove's share of the bar for what the packs left share (made first: nearly all of its time); the packs go after.
 constexpr double kRemoveShared = 0.95;
 // An import's or remove's share of the bar for the steps its Windows worker says before the importer's own (the C
@@ -118,6 +120,8 @@ std::string phase_text(std::string_view id) {
     if (id == "moves") return tr("phase.moves", "Moves");
     if (id == "outfits") return tr("phase.outfits", "Outfits");
     if (id == "writing") return tr("phase.writing", "Writing the pack");
+    if (id == "packing") return tr("phase.packing", "Writing into the file");
+    if (id == "unpacking") return tr("phase.unpacking", "Reading from the file");
     return {};
 }
 
@@ -228,7 +232,7 @@ bool Progress::feed(const Line& line) {
         phase_.clear();
         parts_ = false;
         if (kind_ == Kind::kBuild) build_step(line);
-        else if (kind_ == Kind::kImport || kind_ == Kind::kRemove) import_step(line);
+        else if (of_fighters()) import_step(line);
         else {
             step_ = line.word == "shaders" && (line.text.empty() || !i18n::english())
                         ? i18n::tr("model.preparing_shaders", "Preparing shaders")
@@ -241,7 +245,7 @@ bool Progress::feed(const Line& line) {
     case Line::Kind::kProgress: {
         if (line.total == 0) return false;
         const double part = static_cast<double>(std::min(line.done, line.total)) / static_cast<double>(line.total);
-        const bool fighter = (kind_ == Kind::kImport || kind_ == Kind::kRemove) && step_id_ == "fighter";
+        const bool fighter = of_fighters() && step_id_ == "fighter";
         // (A fighter's own parts: within its step the bar never goes back.)
         step_part_ = fighter ? std::max(step_part_, part) : part;
         if (parts_) {
@@ -257,11 +261,11 @@ bool Progress::feed(const Line& line) {
             if (!phase_.empty() && number(word(rest), i) && number(word(rest), n) && n > 0 && i <= n)
                 phase_ += " · " + of_text(thousands(i), thousands(n));
             detail_ = fighters_of_ + (fighters_of_.empty() || phase_.empty() ? "" : " · ") + phase_;
-        } else if ((kind_ == Kind::kImport || kind_ == Kind::kRemove) && step_weight_ > 0) {
+        } else if (of_fighters() && step_weight_ > 0) {
             // (within the step's share: what the packs share)
             fraction_ = step_start_ + step_weight_ * step_part_;
             detail_ = of_text(thousands(line.done), thousands(line.total));
-        } else if (kind_ == Kind::kImport || kind_ == Kind::kRemove) {
+        } else if (of_fighters()) {
             // (A step with no share of the bar: how far it is; the bar stays where it is.)
             detail_ = of_text(thousands(line.done), thousands(line.total));
         } else if (kind_ == Kind::kBuild) {
@@ -277,7 +281,14 @@ bool Progress::feed(const Line& line) {
         return true;
     }
     case Line::Kind::kAdded:
-        if (kind_ == Kind::kImport && step_weight_ > 0 && step_id_ == "fighter") {
+        if (of_fighters() && kind_ != Kind::kRemove && step_weight_ > 0 && step_id_ == "fighter") {
+            fraction_ = step_start_ + step_weight_;
+            return true;
+        }
+        return false;
+    case Line::Kind::kSkipped:
+        // (One that does not go into the file, or not out of it: its share is over too.)
+        if ((kind_ == Kind::kExport || kind_ == Kind::kFileImport) && step_weight_ > 0 && step_id_ == "fighter") {
             fraction_ = step_start_ + step_weight_;
             return true;
         }
@@ -382,11 +393,18 @@ void Progress::import_step(const Line& line) {
         const std::string fighter(word(rest));
         uint64_t i = 0, n = 0;
         // (One added already is updated: its pack made again.)
-        step_ = std::find(updating_.begin(), updating_.end(), fighter) != updating_.end()
-                    ? i18n::tr("model.updating", "Updating {what}", {{"what", name(fighter)}})
-                    : i18n::tr("model.adding", "Adding {what}", {{"what", name(fighter)}});
+        const i18n::Args what = {{"what", name(fighter)}};
+        step_ = kind_ == Kind::kExport       ? i18n::tr("model.exporting", "Exporting {what}", what)
+                : kind_ == Kind::kFileImport ? i18n::tr("model.importing", "Importing {what}", what)
+                : std::find(updating_.begin(), updating_.end(), fighter) != updating_.end()
+                    ? i18n::tr("model.updating", "Updating {what}", what)
+                    : i18n::tr("model.adding", "Adding {what}", what);
         if (number(word(rest), i) && number(word(rest), n) && n > 0 && i >= 1 && i <= n) {
-            fighters_share_ = static_cast<double>(n) / (static_cast<double>(n) + kSharedAsFighters);
+            // (An export shares nothing after them: they are the whole bar.)
+            const double shared = kind_ == Kind::kExport       ? 0
+                                  : kind_ == Kind::kFileImport ? kSharedAsUnpacked
+                                                               : kSharedAsFighters;
+            fighters_share_ = static_cast<double>(n) / (static_cast<double>(n) + shared);
             step_start_ = at(fighters_share_ * static_cast<double>(i - 1) / static_cast<double>(n));
             step_weight_ = (1 - pre_) * fighters_share_ / static_cast<double>(n);
             fraction_ = step_start_;
@@ -406,6 +424,10 @@ void Progress::import_step(const Line& line) {
             step_weight_ = 1 - step_start_;
         }
         fraction_ = step_start_;
+    } else if (line.word == "finish") {
+        // (An export's last moments: the file is written to the disk, checked and named. The bar stays where it is.)
+        importer_ = true;
+        step_ = i18n::tr("step.finish_file", "Finishing the file");
     } else {
         step_ = line.text.empty() ? line.word : line.text;
         if (!importer_) {

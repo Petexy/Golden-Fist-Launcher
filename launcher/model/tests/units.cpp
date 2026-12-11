@@ -3008,6 +3008,411 @@ void remove_asks(const fs::path& golden, const fs::path& scratch) {
     }});
 }
 
+// ---------------------------------------------------------------- fighters in a file
+
+const std::string* after_arg(const Command& c, const std::string& a) {
+    const auto it = std::find(c.argv.begin(), c.argv.end(), a);
+    return it == c.argv.end() || it + 1 == c.argv.end() ? nullptr : &*(it + 1);
+}
+
+std::string last_effect(const std::vector<Effect>& effects) {
+    if (effects.empty()) return {};
+    const Effect& e = effects.back();
+    return (e.kind == Effect::Kind::kChooseCopy     ? "copy "
+            : e.kind == Effect::Kind::kChooseFolder ? "folder "
+                                                    : "other ") +
+           e.text;
+}
+
+const TransferRow* transfer_row(const CharactersView& v, const std::string& id) {
+    if (!v.transfer) return nullptr;
+    for (const TransferRow& r : v.transfer->rows)
+        if (r.tick.id == "transfer:" + id) return &r;
+    return nullptr;
+}
+
+const FighterRow* fighter_row_of(const CharactersView& v, const std::string& name) {
+    for (const GameGroup& g : v.games) {
+        for (const FighterRow& r : g.rows)
+            if (r.name == name) return &r;
+        if (g.dlc)
+            for (const FighterRow& r : g.dlc->rows)
+                if (r.name == name) return &r;
+    }
+    return nullptr;
+}
+
+// Export and Import: the two actions, the page that ticks fighters, what each runs on both systems, cancel, failure
+// and Try Again, and a PC with no Tekken 7 or 8 and no answer about itself.
+void fighters_in_a_file(const fs::path& golden, const fs::path& scratch) {
+    const json::Value installed = fixture(golden, "installed");
+    // kazumi and josie are not here / older; chloe is here as new as the file's; noctis' place is taken.
+    const std::string in_file = R"({"path": "/media/stick/my fighters.fighters", "error": null, "kind": null,
+        "size": 80000000, "launcher": "0.9.1", "date": "2026-12-11", "free": 9000000000, "shared_room": 300000000,
+        "fighters": [
+        {"name": "kazumi", "display": "Kazumi Mishima", "code": "kzm", "size": 50000000, "outfits": true, "can": true,
+         "kind": null, "why": null, "older": true, "installed": false, "same": false, "better": true},
+        {"name": "lucky_chloe", "display": "Lucky Chloe", "code": "dnc", "size": 40000000, "can": true, "kind": null,
+         "why": null, "older": false, "installed": true, "same": true, "better": false},
+        {"name": "geese", "display": "Geese Howard", "code": "gse", "size": 60000000, "can": true, "kind": null,
+         "why": null, "older": false, "installed": false, "same": false, "better": true},
+        {"name": "noctis", "display": "Noctis Lucis Caelum", "code": "nct", "size": 70000000, "can": false,
+         "kind": "place", "why": "Gon has the place that their files are made for.", "older": false,
+         "installed": false, "same": false, "better": false}]})";
+    std::string answer;                   // what launcher.py file says
+    std::vector<std::string> task_lines;  // what the task says
+    int code = 0;
+    bool held = false;
+    const auto script = [&](Run& r) {
+        const bool query = after_arg(r.command, "--query") && *after_arg(r.command, "--query") == "file";
+        const bool worker = after_arg(r.command, "--worker") && (*after_arg(r.command, "--worker") == "export" ||
+                                                                 *after_arg(r.command, "--worker") == "import-file");
+        if (has_arg(r.command, "check")) {
+            r.lines = {{R"({"ok": true})", false}};
+        } else if (query || (r.command.argv.size() > 2 && r.command.argv[2] == "file")) {
+            r.lines = {{answer, false}};
+        } else if (worker || has_arg(r.command, "--export") || has_arg(r.command, "--import")) {
+            for (const std::string& l : task_lines) r.lines.push_back({l, false});
+            r.code = code;
+            r.held = held;
+        } else {
+            fixture_answer(installed, r);
+        }
+    };
+    const auto reset = [&] {
+        answer = in_file;
+        task_lines.clear();
+        code = 0;
+        held = false;
+    };
+
+    for (const Caps& caps : {Caps::linux_caps(), Caps::windows_caps()}) {
+        current = std::string("an import from a file, ") + caps.platform_name;
+        reset();
+        replay(installed, caps, scratch / "import", {0, [&](Harness& h) {
+            h.starter.set_script(script);
+            LauncherModel& m = h.model;
+            for (Fighter& f : m.mutable_facts().status->fighters) f.exportable = f.installed;
+            CharactersView v = m.view().characters;
+            CHECK(v.import_file && v.import_file->enabled && v.export_file && v.export_file->enabled && !v.transfer);
+            CHECK_EQ(last_effect(m.activate("import-file", h.now)), std::string("copy fighters"));
+            CHECK(!m.view().characters.transfer); // (no file chosen yet: no page)
+            CHECK(m.chosen_copy(kFightersFile, {}, h.now).empty() && !m.view().characters.transfer);
+            size_t before = h.starter.started.size();
+            m.chosen_copy(kFightersFile, "/media/stick/my fighters.fighters", h.now);
+            v = m.view().characters;
+            CHECK(v.transfer && v.transfer->loading && !v.transfer->start.enabled && m.busy());
+            CHECK_EQ(v.transfer->file, std::string("my fighters.fighters"));
+            CHECK(h.starter.started.size() == before + 1);
+            const Command query = h.starter.started.back();
+            if (caps.windows)
+                CHECK(after_arg(query, "--query") && *after_arg(query, "--query") == "file" &&
+                      *after_arg(query, "--file") == "/media/stick/my fighters.fighters");
+            else
+                CHECK(query.argv.size() == 4 && query.argv[1].ends_with("launcher.py") && query.argv[2] == "file" &&
+                      query.argv[3] == "/media/stick/my fighters.fighters");
+            h.settle();
+            v = m.view().characters;
+            CHECK(v.transfer && !v.transfer->loading && v.transfer->error.empty() && v.transfer->rows.size() == 4);
+            if (!v.transfer || v.transfer->rows.size() != 4) return;
+            // Ticked by itself: what is not here yet. The one here already can be ticked, the one whose place is
+            // taken cannot, and says why.
+            CHECK(transfer_row(v, "kazumi")->tick.checked && transfer_row(v, "geese")->tick.checked &&
+                  !transfer_row(v, "lucky_chloe")->tick.checked && transfer_row(v, "lucky_chloe")->tick.enabled);
+            CHECK(!transfer_row(v, "noctis")->tick.enabled && !transfer_row(v, "noctis")->tick.checked &&
+                  transfer_row(v, "noctis")->tick.describe.why == "Gon has the place that their files are made for.");
+            CHECK_EQ(transfer_row(v, "kazumi")->pill->text, std::string("Older version"));
+            CHECK_EQ(transfer_row(v, "lucky_chloe")->pill->text, std::string("Added already"));
+            CHECK(v.transfer->all && v.transfer->all->inconsistent && v.transfer->all->describe.state == "2 of 3");
+            CHECK_EQ(v.transfer->start.label, std::string("Import 2 Fighters"));
+            const auto says = [&](const TransferView& t, const std::string& what) {
+                return std::any_of(t.lines.begin(), t.lines.end(),
+                                   [&](const Line& l) { return l.text.find(what) != std::string::npos; });
+            };
+            CHECK(says(*v.transfer, "Exported on 2026-12-11 by Golden Fist Launcher 0.9.1."));
+            CHECK(says(*v.transfer, "1 of them was made by an older version.") &&
+                  says(*v.transfer, "for your own computers only") && !says(*v.transfer, "free space"));
+            m.mutable_facts().transfer->contents->free = 100000000;
+            CHECK(says(*m.view().characters.transfer, "They need 410 MB of free space, and 100 MB is free"));
+            // All, none, one.
+            m.activate("transfer-all", h.now);
+            CHECK(m.view().characters.transfer->all->checked);
+            m.activate("transfer-all", h.now);
+            v = m.view().characters;
+            CHECK(!v.transfer->all->checked && !v.transfer->all->inconsistent && !v.transfer->start.enabled);
+            CHECK_EQ(v.transfer->start.why, std::string("Tick at least one fighter first."));
+            m.activate("transfer:noctis", h.now); // (one that cannot: nothing)
+            CHECK(!transfer_row(m.view().characters, "noctis")->tick.checked);
+            m.activate("transfer:kazumi", h.now);
+            m.activate("transfer:geese", h.now);
+            m.activate("transfer:geese", h.now);
+            m.activate("transfer:geese", h.now);
+            v = m.view().characters;
+            CHECK_EQ(v.transfer->start.label, std::string("Import 2 Fighters"));
+
+            // The import itself.
+            task_lines = {"@step fighter kazumi 1 2", "@progress 100 200 unpacking", "@added kazumi",
+                          "@step fighter geese 2 2", "@added geese", "@step shared", "@progress 1 2", "@done"};
+            before = h.starter.started.size();
+            m.activate("transfer-start", h.now);
+            h.settle();
+            const auto run = std::find_if(h.starter.started.begin() + static_cast<long>(before),
+                                          h.starter.started.end(), [&](const Command& c) {
+                                              return caps.windows ? after_arg(c, "--worker") != nullptr
+                                                                  : has_arg(c, "--import");
+                                          });
+            CHECK(run != h.starter.started.end());
+            if (run == h.starter.started.end()) return;
+            if (caps.windows) {
+                CHECK_EQ(*after_arg(*run, "--worker"), std::string("import-file"));
+                CHECK_EQ(*after_arg(*run, "--file"), std::string("/media/stick/my fighters.fighters"));
+                CHECK(has_arg(*run, "--cancel-file") && run->argv[run->argv.size() - 2] == "kazumi" &&
+                      run->argv.back() == "geese");
+            } else {
+                CHECK_EQ(*after_arg(*run, "--import"), std::string("/media/stick/my fighters.fighters"));
+                CHECK(run->argv[2] == "kazumi" && run->argv[3] == "geese" && has_arg(*run, "--game") &&
+                      has_arg(*run, "--progress") && !has_arg(*run, "lucky_chloe"));
+            }
+            CHECK(!m.view().characters.transfer); // (the page is done)
+            const TaskResult& r = m.task().last();
+            CHECK(r.ok && r.kind == TaskKind::kFileImport && r.file.empty());
+            CHECK_EQ(r.title, std::string("Imported Kazumi Mishima and Geese Howard"));
+            CHECK(r.detail.starts_with("They are on the select screen next time the game starts.") &&
+                  r.detail.find("Made by an older version: Kazumi Mishima.") != std::string::npos);
+        }});
+
+        // Cancel, then Try Again for the rest; a failure's reason; a file that is none.
+        current = std::string("an import from a file stopped, ") + caps.platform_name;
+        reset();
+        replay(installed, caps, scratch / "stopped", {0, [&](Harness& h) {
+            h.starter.set_script(script);
+            LauncherModel& m = h.model;
+            m.chosen_copy(kFightersFile, "/f.fighters", h.now);
+            h.settle();
+            task_lines = {"@step fighter kazumi 1 2", "@added kazumi", "@step fighter geese 2 2"};
+            held = true;
+            m.activate("transfer-start", h.now);
+            while (h.starter.step() && m.task().progress_state().step() != "Importing Geese Howard") {}
+            for (int i = 0; i < 4; ++i) m.tick(h.now);
+            h.settle();
+            CHECK(m.task().running() && m.task().cancellable());
+            const FighterTaskView kazumi = fighter_task(m.task(), "kazumi"), geese = fighter_task(m.task(), "geese");
+            CHECK(kazumi.in && kazumi.state == 2 && kazumi.verb == "Importing" && geese.in && geese.state == 1 &&
+                  geese.sentence == "Their pack is being read from the file now.");
+            m.activate("task", h.now);
+            h.settle();
+            CHECK(m.task().last().cancelled && m.task().last().title == "Import cancelled");
+            CHECK_EQ(m.task().last().detail,
+                     std::string("Imported before it stopped: Kazumi Mishima. The others were not."));
+            reset();
+            task_lines = {"@step fighter geese 1 1", "@error There is no room left in /c: make some and try again."};
+            code = 1;
+            m.activate("task-again", h.now);
+            h.settle();
+            const auto again = std::find_if(h.starter.started.rbegin(), h.starter.started.rend(), [&](const Command& c) {
+                return caps.windows ? after_arg(c, "--worker") != nullptr : has_arg(c, "--import");
+            });
+            CHECK(again != h.starter.started.rend() && has_arg(*again, "geese") && !has_arg(*again, "kazumi") &&
+                  has_arg(*again, "/f.fighters"));
+            CHECK(!m.task().last().ok && m.task().last().title == "Importing Geese Howard failed" &&
+                  m.task().last().detail == "There is no room left in /c: make some and try again.");
+
+            answer = R"({"path": "/x", "error": "x is no file of fighters.", "kind": "not_ours", "fighters": []})";
+            m.chosen_copy(kFightersFile, "/x", h.now);
+            h.settle();
+            const CharactersView v = m.view().characters;
+            CHECK(v.transfer && v.transfer->error == "X is no file of fighters." && v.transfer->rows.empty() &&
+                  !v.transfer->start.enabled && v.transfer->other && v.transfer->other->enabled);
+            CHECK_EQ(last_effect(m.activate("transfer-file", h.now)), std::string("copy fighters"));
+            // Another file chosen while one is still looked at: only the last one's answer is taken.
+            answer = in_file;
+            m.chosen_copy(kFightersFile, "/one", h.now);
+            m.chosen_copy(kFightersFile, "/two", h.now);
+            h.settle();
+            CHECK(m.view().characters.transfer->file == "two" && m.view().characters.transfer->rows.size() == 4);
+            m.activate("transfer-close", h.now);
+            CHECK(!m.view().characters.transfer);
+            m.chosen_copy(kFightersFile, "/one", h.now);
+            m.activate("transfer-close", h.now); // (closed while it is looked at: the answer opens nothing)
+            h.settle();
+            CHECK(!m.view().characters.transfer && !m.busy());
+        }});
+
+        current = std::string("an export to a file, ") + caps.platform_name;
+        reset();
+        replay(installed, caps, scratch / "export", {0, [&](Harness& h) {
+            h.starter.set_script(script);
+            LauncherModel& m = h.model;
+            for (Fighter& f : m.mutable_facts().status->fighters) {
+                f.exportable = f.installed;
+                if (f.name == "noctis") {
+                    f.exportable = false;
+                    f.export_error = "its pack is an older format";
+                }
+            }
+            CHECK(m.activate("export-file", h.now).empty());
+            CharactersView v = m.view().characters;
+            CHECK(v.transfer && !v.transfer->importing && !v.transfer->other && v.transfer->rows.size() == 4);
+            if (!v.transfer || v.transfer->rows.size() != 4) return;
+            CHECK(transfer_row(v, "josie")->tick.checked && transfer_row(v, "josie")->pill->text == "Older version" &&
+                  transfer_row(v, "lucky_chloe")->tick.checked && !transfer_row(v, "kazumi"));
+            CHECK(!transfer_row(v, "noctis")->tick.enabled &&
+                  transfer_row(v, "noctis")->pill->text == "Cannot be exported" &&
+                  transfer_row(v, "noctis")->tick.describe.why == "Its pack is an older format");
+            CHECK_EQ(v.transfer->start.label, std::string("Export 3 Fighters"));
+            const auto warned = [&] {
+                const TransferView t = *m.view().characters.transfer;
+                return std::any_of(t.lines.begin(), t.lines.end(), [](const Line& l) {
+                    return l.text.starts_with("Update first, then export: Josie Rizal.");
+                });
+            };
+            CHECK(warned());
+            m.activate("transfer:josie", h.now);
+            CHECK(!warned() && m.view().characters.transfer->start.label == "Export 2 Fighters");
+            CHECK_EQ(last_effect(m.activate("transfer-start", h.now)), std::string("folder export"));
+            CHECK(m.chosen_export({}, h.now).empty() && m.view().characters.transfer);
+            task_lines = {"@step fighter lucky_chloe 1 2", "@added lucky_chloe", "@step fighter reina 2 2",
+                          "@added reina", "@step finish", "@folder /media/stick/golden-fist-2026-12-11.fighters",
+                          "@done"};
+            m.chosen_export("/media/stick", h.now);
+            h.settle();
+            const auto run = std::find_if(h.starter.started.rbegin(), h.starter.started.rend(), [&](const Command& c) {
+                return caps.windows ? after_arg(c, "--worker") != nullptr : has_arg(c, "--export");
+            });
+            CHECK(run != h.starter.started.rend());
+            if (run == h.starter.started.rend()) return;
+            if (caps.windows)
+                CHECK(*after_arg(*run, "--worker") == "export" && *after_arg(*run, "--file") == "/media/stick");
+            else
+                CHECK(*after_arg(*run, "--export") == "/media/stick" && after_arg(*run, "--launcher-version") &&
+                      run->argv[2] == "lucky_chloe" && run->argv[3] == "reina" && !has_arg(*run, "josie"));
+            const TaskResult& r = m.task().last();
+            CHECK(r.ok && r.file == "/media/stick/golden-fist-2026-12-11.fighters" && r.title == "Exported 2 fighters");
+            CHECK(r.detail.starts_with("The file: /media/stick/golden-fist-2026-12-11.fighters.") &&
+                  r.detail.find("your own computers only") != std::string::npos);
+            CHECK(!m.view().characters.transfer);
+            // Stopped: no file.
+            m.activate("task", h.now);
+            for (Fighter& f : m.mutable_facts().status->fighters) f.exportable = f.installed;
+            m.activate("export-file", h.now);
+            held = true;
+            task_lines = {"@step fighter lucky_chloe 1 3"};
+            m.activate("transfer-start", h.now);
+            m.chosen_export("/media/stick", h.now);
+            h.settle();
+            CHECK(m.task().running());
+            // (While it runs: neither can start, and both say why.)
+            v = m.view().characters;
+            CHECK(!v.import_file->enabled && !v.export_file->enabled && !v.import_file->describe.why.empty());
+            m.activate("task", h.now);
+            h.settle();
+            CHECK(m.task().last().cancelled && m.task().last().title == "Export cancelled" &&
+                  m.task().last().detail == "No file was made.");
+        }});
+    }
+
+    // No answer about this PC, no Tekken 7 or 8 and no Steam: an import is there all the same; the game is needed,
+    // and what Linux's Python lacks is said.
+    current = "an import from a file without the games";
+    Facts f;
+    f.importer = "/importer";
+    f.python = "/usr/bin/python3";
+    f.install.state = InstallState::kInstalled;
+    f.install.folder = "/g";
+    f.status_error = "it broke";
+    CharactersView v = characters_view(f);
+    CHECK(v.early && v.import_file && v.import_file->enabled && !v.export_file);
+    f.install.state = InstallState::kNone;
+    CHECK(file_import_why(f).starts_with("Install the game first"));
+    f.install.state = InstallState::kInstalled;
+    f.status.emplace();
+    f.status->numpy = f.status->pillow = true;
+    f.status->tekken7_error = "Steam is not installed";
+    f.status->tekken8_error = "Steam is not installed";
+    f.status->fighters = {Fighter{}};
+    f.status->fighters[0].name = "kazumi";
+    f.status->fighters[0].display = "Kazumi Mishima";
+    CHECK(file_import_why(f).empty() && !game_usable(f, kTekken7));
+    CHECK_EQ(file_export_why(f), std::string("No fighter is added yet: there is nothing to export."));
+    const auto missing = [&](const Facts& of) {
+        std::string text;
+        for (const Fact& fact : characters_view(of).facts)
+            if (fact.id == "missing") text = fact.describe.state;
+        return text;
+    };
+    CHECK(missing(f).find("gamescope") != std::string::npos); // (x86-64: what Tekken 7 would need is said)
+    f.caps.file_first = true;
+    CHECK_EQ(missing(f), std::string());
+    CHECK(characters_view(f).file_first);
+    for (const Fact& fact : characters_view(f).facts)
+        for (const Line& l : fact.lines) CHECK(l.tone != Tone::kError);
+    f.status->numpy = false;
+    CHECK(missing(f).find("numpy") != std::string::npos && !file_import_why(f).empty());
+}
+
+// Fighters whose update needs a game this PC cannot use: "New export needed" on Home, on Fighters and on their panel,
+// never an update; after the launcher's update said before it, when main has newer packs.
+void new_exports(const fs::path& golden, const fs::path& scratch) {
+    current = "a new export needed";
+    const json::Value installed = fixture(golden, "installed");
+    replay(installed, Caps::linux_caps(), scratch / "r", {0, [&](Harness& h) {
+        Facts f = h.model.facts();
+        CHECK(!h.model.view().game.reexport && !h.model.view().characters.reexport);
+        for (Fighter& x : f.status->fighters) {
+            if (x.name != "josie" && x.name != "lucky_chloe") continue;
+            x.reexport = true;
+            x.game_here = x.update = x.update_pack = false;
+            x.outfits = 4;
+        }
+        const GameView home = game_view(f);
+        CHECK(home.reexport && home.reexport->title == "2 fighters need a new export");
+        CHECK(home.reexport && home.reexport->text.starts_with("An update is ready for Lucky Chloe and Josie Rizal, ") &&
+              home.reexport->text.ends_with("Until then they stay in the game as they are."));
+        for (const UpdatePart& p : home.update) CHECK(p.text.find("Josie") == std::string::npos);
+        CHECK(update_plan(f).fighters.empty() && update_plan(f).later.empty() && to_update(f, kTekken7).empty());
+        CharactersView v = characters_view(f);
+        CHECK(v.reexport == home.reexport);
+        const FighterRow* josie = fighter_row_of(v, "josie");
+        CHECK(josie && josie->pill && josie->pill->text == "New export needed" && josie->buttons.size() == 1 &&
+              josie->buttons[0].label == "Remove" && josie->outfits && !josie->outfits->enabled);
+        CHECK(josie && josie->describe.explain.find("Tekken 7, which they are made from, cannot be used on this PC") !=
+                           std::string::npos);
+        // One that the game leaves out: said so, and never "add them again".
+        for (Fighter& x : f.status->fighters)
+            if (x.name == "josie") x.outdated = true;
+        v = characters_view(f);
+        josie = fighter_row_of(v, "josie");
+        CHECK(v.reexport && v.reexport->text.ends_with("but it leaves out Josie Rizal."));
+        CHECK(josie && josie->pill->text == "New export needed" && josie->buttons.size() == 1 &&
+              josie->buttons[0].id == "remove:josie");
+        for (const GameGroup& g : v.games)
+            for (const Line& l : g.notes) CHECK(l.text.find("add them again") == std::string::npos);
+        // Imported, then stopped before what all share was made: that comes first, and can be done here.
+        for (Fighter& x : f.status->fighters)
+            if (x.name == "lucky_chloe") x.update = x.unshared = true;
+        const CharactersView unshared = characters_view(f);
+        const FighterRow* chloe = fighter_row_of(unshared, "lucky_chloe");
+        CHECK(chloe && chloe->pill->text == "Update ready" && chloe->buttons.size() == 2 && chloe->buttons[1].enabled);
+        // Before the launcher's update: main has a newer pack of one whose game is not here.
+        Facts g = h.model.facts();
+        for (Fighter& x : g.status->fighters)
+            if (x.name == "lucky_chloe") x.game_here = false;
+        g.self_update = true;
+        g.newer = Release{};
+        g.newer->version = "0.99.0";
+        MainNews news;
+        news.fighters = {"lucky_chloe", "josie"};
+        g.main_news = news;
+        const auto parts = update_parts(g, update_plan(g));
+        const auto said = std::find_if(parts.begin(), parts.end(), [](const UpdatePart& p) { return p.kind == "reexport"; });
+        CHECK(said != parts.end() && !said->done_by_update() &&
+              said->text.starts_with("The new version may have newer packs of Lucky Chloe, whose games cannot"));
+        CHECK(update_plan(g).parts() == static_cast<int>(std::count_if(parts.begin(), parts.end(), [](const UpdatePart& p) {
+                  return p.done_by_update();
+              })));
+    }});
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
@@ -3030,6 +3435,8 @@ void units(const fs::path& golden, const fs::path& scratch) {
     tekken3_copies(golden, scratch / "tekken3-copies");
     finish_shared(golden, scratch / "finish-shared");
     remove_asks(golden, scratch / "remove-asks");
+    fighters_in_a_file(golden, scratch / "file");
+    new_exports(golden, scratch / "new-exports");
     std::printf("units: %d checks, %d ids activated, %d failed\n", checks - made, activated, failures - before);
 }
 

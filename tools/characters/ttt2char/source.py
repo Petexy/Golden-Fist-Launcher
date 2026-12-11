@@ -34,10 +34,13 @@ itself (the launcher asks where the games are): each source loads its readers wh
 Written for this project (no third-party code).
 """
 import os
+import platform
 import re
+import sysconfig
 
 from . import InputError
 from .characters import GAMES, game_of
+from .texts import tr
 
 # the languages an import reads the subtitles in: those the port shows (game.ini's language) and Japanese
 SUBTITLE_LANGUAGES = ('en', 'fr', 'de', 'it', 'es', 'ru', 'pl', 'ja')
@@ -289,6 +292,19 @@ def find_tekken8():
         if os.path.isdir(folder):
             return folder
     return None
+
+
+def tekken8_unpack_error():
+    """Why Tekken 8's files cannot be unpacked on this computer, or None: the code that does it is the game's own, taken
+    from its x86-64 program (tekken8/oodle.c), which another processor cannot run. (On Windows what counts is what this
+    Python runs as: an x86-64 one can, also where Windows itself is another.)"""
+    machine = {'win-arm64': 'ARM64'}.get(sysconfig.get_platform(), 'x86_64') if os.name == 'nt' else platform.machine()
+    if machine.lower() in ('x86_64', 'amd64'):
+        return None
+    return tr('worker.tekken8_machine', 'Tekken 8\'s files are unpacked by its own x86-64 code, which this {machine} '
+                                        'computer cannot run. Add its fighters on an x86-64 PC, export them there and '
+                                        'import the file here.',
+              machine='ARM64' if machine.lower() in ('aarch64', 'arm64') else machine)
 
 
 def tekken8_folder(folder):

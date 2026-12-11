@@ -28,7 +28,8 @@ none of its containers; an encrypted one would be left out (no keys, no decrypti
 the moveset archive (Polaris/Content/Binary/pak/tkdata.bin, a loose encrypted file that this importer never opens).
 
 Compressed blocks are Oodle (Kraken), decompressed by the game's own code (oodle.c, built by ../native.py on first
-use, loaded once per process). Pak files: pak.py.
+use, loaded once per process): x86-64 code, which no other processor runs (../source.py tekken8_unpack_error). Pak
+files: pak.py.
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -44,7 +45,7 @@ import threading
 
 import numpy as np
 
-from .. import InputError, native
+from .. import InputError, native, source
 from . import pak, zen
 
 TOC_MAGIC = b'-==--==--==--==-'
@@ -74,6 +75,8 @@ class Oodle:
         if not os.path.isfile(exe):
             raise InputError('Tekken 8\'s program %s is missing, and it is needed to unpack the game\'s files: '
                              'verify the integrity of Tekken 8\'s files in Steam' % exe)
+        if why := source.tekken8_unpack_error():
+            raise InputError(why)
         lib = ctypes.CDLL(native.build('oodle', os.path.join('tekken8', 'oodle.c'), libs=('-lpthread',), dependencies=(os.path.join('tekken8', 'oodle_windows.h'),) if os.name == 'nt' else ()))
         lib.oodle8_open.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         lib.oodle8_open.restype = ctypes.c_int

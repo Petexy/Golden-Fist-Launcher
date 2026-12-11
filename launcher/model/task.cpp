@@ -1,6 +1,7 @@
 #include "task.h"
 #include "utf8_path.h"
 
+#include "builders.h"
 #include "rules.h"
 
 #include <algorithm>
@@ -43,6 +44,8 @@ Progress::Kind progress_kind(TaskKind kind) {
     switch (kind) {
     case TaskKind::kImport: return Progress::Kind::kImport;
     case TaskKind::kRemove: return Progress::Kind::kRemove;
+    case TaskKind::kExportFile: return Progress::Kind::kExport;
+    case TaskKind::kFileImport: return Progress::Kind::kFileImport;
     case TaskKind::kLauncherUpdate:
     case TaskKind::kLauncherFiles:
     case TaskKind::kPackages: return Progress::Kind::kDownload;
@@ -150,6 +153,72 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
         if (!end.skipped.empty()) then(tr("task.skipped", "Skipped {list}.", {{"list", joined(end.skipped)}}));
         break;
     }
+    case TaskKind::kExportFile: {
+        const std::string what = added.size() == 1 ? added[0]
+                                                   : trn("common.fighters", static_cast<long long>(added.size()),
+                                                         "{n} fighter", "{n} fighters");
+        r.file = ok ? end.file : std::string();
+        if (ok) {
+            title = tr("task.exported", "Exported {what}", {{"what", what}});
+            detail = r.file.empty() ? "" : tr("task.exported_to", "The file: {path}.", {{"path", shown_path(utf8_path(r.file))}});
+        } else if (cancelled) {
+            title = tr("task.export_cancelled", "Export cancelled");
+            detail = tr("task.no_file", "No file was made.");
+        } else {
+            title = tr("task.export_failed", "Exporting {what} failed", {{"what", spec.subject}});
+            detail = why;
+        }
+        const auto then = [&detail](const std::string& next) {
+            detail = detail.empty() ? next : tr("common.two_sentences", "{first} {second}", {{"first", detail}, {"second", next}});
+        };
+        if (!end.skipped.empty()) then(tr("task.skipped", "Skipped {list}.", {{"list", joined(end.skipped)}}));
+        if (ok) {
+            then(tr("task.exported_next", "Copy it to your other computer and choose Fighters, Import from a File "
+                                          "there."));
+            then(own_computers_only());
+        }
+        break;
+    }
+    case TaskKind::kFileImport: {
+        const i18n::Args names = {{"names", listed(added)}};
+        if (ok) {
+            title = added.size() > 4 ? trn("task.imported_n", static_cast<long long>(added.size()),
+                                           "Imported {n} fighter", "Imported {n} fighters")
+                                     : tr("task.imported", "Imported {names}", names);
+            detail = tr("task.added_names_about", "They are on the select screen next time the game starts.");
+        } else if (cancelled) {
+            // (What really happened, from its @added lines: each pack goes in whole or not at all.)
+            title = tr("task.import_cancelled", "Import cancelled");
+            const bool all = added.size() >= spec.names.size();
+            detail = added.empty() ? tr("task.import_cancelled_none", "Nothing was imported: every character is as it was.")
+                     : all         ? tr("task.import_cancelled_all", "Imported before it stopped: {names}.", names)
+                                   : tr("task.import_cancelled_some", "Imported before it stopped: {names}. The others "
+                                                                      "were not.", names);
+        } else {
+            title = tr("task.import_failed", "Importing {what} failed", {{"what", spec.subject}});
+            detail = why;
+            if (!added.empty())
+                detail = tr("common.two_sentences", "{first} {second}",
+                            {{"first", detail}, {"second", tr("task.import_cancelled_all",
+                                                              "Imported before it stopped: {names}.", names)}});
+        }
+        const auto then = [&detail](const std::string& next) {
+            detail = detail.empty() ? next : tr("common.two_sentences", "{first} {second}", {{"first", detail}, {"second", next}});
+        };
+        if (!end.skipped.empty()) then(tr("task.skipped", "Skipped {list}.", {{"list", joined(end.skipped)}}));
+        // (A file older than this launcher: told at once, not only on their panels.)
+        std::vector<std::string> older;
+        for (const std::string& name : spec.older)
+            if (std::find(end.added.begin(), end.added.end(), name) != end.added.end()) older.push_back(display(name));
+        if (ok && !older.empty())
+            then(trn("task.imported_older", static_cast<long long>(older.size()),
+                     "Made by an older version: {names}. They work as they are; for the newest pack, update them on "
+                     "the computer with the games, export them again there and import that file here.",
+                     "Made by an older version: {names}. They work as they are; for the newest packs, update them on "
+                     "the computer with the games, export them again there and import that file here.",
+                     {{"names", listed(older)}}));
+        break;
+    }
     case TaskKind::kRemove:
         // (Intended: a cancel says so calmly; the GTK app gave the generic why, "It was stopped: Terminated".)
         title = ok          ? tr("task.removed", "Removed {what}", {{"what", spec.subject}})
@@ -244,17 +313,23 @@ FighterTaskView fighter_task(const TaskRunner& runner, const std::string& name) 
     FighterTaskView t;
     if (!runner.running()) return t;
     const TaskSpec& s = runner.spec();
-    if (s.kind != TaskKind::kImport && s.kind != TaskKind::kRemove) return t;
+    if (s.kind != TaskKind::kImport && s.kind != TaskKind::kRemove && s.kind != TaskKind::kExportFile &&
+        s.kind != TaskKind::kFileImport)
+        return t;
     const auto it = std::find(s.names.begin(), s.names.end(), name);
     if (it == s.names.end()) return t;
     t.in = true;
     t.count = static_cast<int>(s.names.size());
     t.index = static_cast<int>(it - s.names.begin()) + 1;
     t.removing = s.kind == TaskKind::kRemove;
+    t.exporting = s.kind == TaskKind::kExportFile;
+    const bool from_file = s.kind == TaskKind::kFileImport;
     const bool updating = std::find(s.updating.begin(), s.updating.end(), name) != s.updating.end();
-    t.verb = t.removing ? tr("fighters.removing", "Removing")
-             : updating ? tr("fighters.updating", "Updating")
-                        : tr("fighters.adding", "Adding");
+    t.verb = t.removing    ? tr("fighters.removing", "Removing")
+             : t.exporting ? tr("fighters.exporting", "Exporting")
+             : from_file   ? tr("fighters.importing", "Importing")
+             : updating    ? tr("fighters.updating", "Updating")
+                           : tr("fighters.adding", "Adding");
     // The importer's "@step fighter <name> <i> <n>" lines say whose turn it is; "@step shared" comes after them (a
     // remove's first: "@removed <name>" after it says their pack is gone).
     std::string current;
@@ -295,6 +370,13 @@ FighterTaskView fighter_task(const TaskRunner& runner, const std::string& name) 
                                                   "share are made again without them; then their pack goes.");
             t.line = sharing ? shared_line : tr("fighters.now_of", "Now · {i} of {n}", args);
         }
+    } else if (t.exporting && (at > t.index || p.step_id() == "finish")) {
+        // (Nothing is made after an export's fighters: the file is completed.)
+        t.state = 2;
+        t.finished = true;
+        t.fraction = 1;
+        t.sentence = tr("fighters.in_file", "Their pack is in the file. The file is there once the others' are too.");
+        t.line = tr("fighters.done_of", "Done · {i} of {n}", args);
     } else if (sharing) {
         // (An add's or update's last step: their pack is made, what all share is made again with them in.)
         t.state = 2;
@@ -306,14 +388,20 @@ FighterTaskView fighter_task(const TaskRunner& runner, const std::string& name) 
         // (Their pack is made; the others' are being made: the whole task moves on, they are not in the game yet.)
         t.state = 2;
         t.fraction = std::max(0.0, p.fraction());
-        t.sentence = tr("fighters.made_wait", "Their pack is made. Once the others' are too, the select screen and the "
+        t.sentence = from_file
+                         ? tr("fighters.imported_wait", "Their pack is here. Once the others' are too, the select "
+                                                        "screen and the other pictures all added characters share are "
+                                                        "made again, with them in.")
+                         : tr("fighters.made_wait", "Their pack is made. Once the others' are too, the select screen and the "
                                               "other pictures all added characters share are made again, with them in.");
         t.line = tr("fighters.made_now", "Pack made · now {i} of {n}", {{"i", std::max(at, t.index)}, {"n", t.count}});
     } else if (at == t.index) {
         // (Their own step: it moves with its parts, "Voice", "Outfits · 3 of 8".)
         t.state = 1;
         t.fraction = std::max(0.0, p.step_fraction());
-        t.sentence = tr("fighters.being_made", "Their pack is being made now.");
+        t.sentence = t.exporting ? tr("fighters.being_exported", "Their pack is being written into the file now.")
+                     : from_file ? tr("fighters.being_imported", "Their pack is being read from the file now.")
+                                 : tr("fighters.being_made", "Their pack is being made now.");
         t.line = tr("fighters.now_of", "Now · {i} of {n}", args) + (p.phase().empty() ? "" : " · " + p.phase());
     } else {
         t.state = 0;
@@ -411,9 +499,18 @@ void TaskRunner::line(const std::string& text, bool is_error) {
     case launcher::Line::Kind::kError: end_.error = l.text; break;
     case launcher::Line::Kind::kAdded:
     case launcher::Line::Kind::kRemoved: end_.added.push_back(l.word); break;
-    case launcher::Line::Kind::kSkipped: end_.skipped.push_back(l.word + ": " + l.text); break;
+    case launcher::Line::Kind::kSkipped: {
+        // (A file's fighters by their names, as the rest of its result.)
+        const auto name = names_.find(l.word);
+        const bool of_file = spec_.kind == TaskKind::kExportFile || spec_.kind == TaskKind::kFileImport;
+        end_.skipped.push_back((of_file && name != names_.end() ? name->second : l.word) + ": " + l.text);
+        break;
+    }
     case launcher::Line::Kind::kStandIn: end_.stand_ins.emplace_back(l.word, l.text); break;
     case launcher::Line::Kind::kStep: end_.last_step = l.text; break;
+    case launcher::Line::Kind::kFolder:
+        if (spec_.kind == TaskKind::kExportFile) end_.file = l.text;
+        break;
     default: break;
     }
     if (progress_.feed(l)) started_ = true;
@@ -451,7 +548,10 @@ void TaskRunner::finish(bool ok, std::string title, std::string detail, bool can
     title_ = std::move(title);
     detail_ = std::move(detail);
     add_log(ok ? "Done." : title_ + (detail_.empty() ? "" : ": " + detail_));
-    last_ = TaskResult{spec_.kind, ok, cancelled, title_, detail_, end_.added, ok ? end_.updated : std::string()};
+    last_ = TaskResult{spec_.kind,  ok,          cancelled,
+                       title_,      detail_,     end_.added,
+                       ok ? end_.updated : std::string(),
+                       ok && spec_.kind == TaskKind::kExportFile ? end_.file : std::string()};
     ++serial_;
     // A success says so for a while; a failure stays until closed.
     hide_at_ = ok ? now + kShownSeconds : -1;

@@ -5,7 +5,9 @@ step first, then the packs going; --only-shared that step alone, then the fighte
 $TTT2_STUB_STATE (a JSON file) it also notes what it added or removed there, and the look a fighter with a 3DS look was
 made with (the real one's rule: --3ds gives it unless --look tekken3), which the stub launcher.py status then says;
 each run's arguments go on a line of $TTT2_STUB_STATE.log. A fighter's step says its parts as the real one's does
-("@progress 2 6 pictures"). With $TTT2_STUB_IMPORT_FAIL it fails at once, as the real one does when the game's folder cannot
+("@progress 2 6 pictures"). --export FOLDER writes a stand-in file of the fighters named there (JSON, not packs:
+"golden-fist-stub.fighters") and --import FILE takes them from one, with the real one's lines ("@progress KiB KiB packing").
+With $TTT2_STUB_IMPORT_FAIL it fails at once, as the real one does when the game's folder cannot
 be read: a few log lines, "@error <that text>", exit 1."""
 import json
 import os
@@ -18,7 +20,8 @@ def main():
     remove = bool(args) and args[0] == "--remove"
     only_shared = "--only-shared" in args
     # (The names: neither an option nor an option's value, as --outfits none or --tekken3 <path>.)
-    valued = ("--outfits", "--game", "--tekken3", "--3ds", "--look", "--build-dir", "--config", "--cancel-file")
+    valued = ("--outfits", "--game", "--tekken3", "--3ds", "--look", "--build-dir", "--config", "--cancel-file",
+              "--export", "--import", "--launcher-version")
     rest = args[1:] if remove else args
     names = [a for i, a in enumerate(rest) if not a.startswith("--") and (i == 0 or rest[i - 1] not in valued)]
     names = names[: next((i for i, a in enumerate(names) if "/" in a), len(names))]
@@ -53,7 +56,27 @@ def main():
             state[name] = {"installed": False, "look": None}
         elif not only_shared or name not in state:
             state[name] = {"installed": True, "look": look}
-    if remove:
+    folder, file = option("--export"), option("--import")
+    if folder or file:
+        size = 50000  # (KiB, a fighter's pack)
+        for i, name in enumerate(names):
+            print("@step fighter %s %d %d" % (name, i + 1, len(names)), flush=True)
+            for k in range(1, 5):
+                time.sleep(pause / 4)
+                print("@progress %d %d %s" % ((4 * i + k) * size // 4, len(names) * size,
+                                              "packing" if folder else "unpacking"), flush=True)
+            print("@added %s" % name, flush=True)
+            if file:
+                state[name] = {"installed": True, "look": None}
+        if folder:
+            print("@step finish", flush=True)
+            made = os.path.join(folder, "golden-fist-stub.fighters")
+            with open(made, "w", encoding="utf-8") as f:
+                json.dump({"fighters": names}, f)
+            print("@folder %s" % made, flush=True)
+        else:
+            shared()
+    elif remove:
         shared()
         for name in names:
             said(name, "removed")

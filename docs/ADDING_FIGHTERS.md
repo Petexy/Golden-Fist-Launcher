@@ -9,6 +9,7 @@ page explains what an added fighter brings, what adding one needs, how to do it 
 - [Who can join](#who-can-join)
 - [What you need](#what-you-need)
 - [Adding them from a terminal](#adding-them-from-a-terminal)
+- [Moving them to another computer](#moving-them-to-another-computer)
 - [Character packs](#character-packs)
 - [What they bring, and what is left out](#what-they-bring-and-what-is-left-out)
 - [Bound moves](#bound-moves)
@@ -117,6 +118,32 @@ The fighters' names for the importer: `kazumi`, `chloe`, `eliza`, `claudio`,
 takes about a minute, and what they share is made once at the end).
 `--remove NAME...` removes fighters again; the others keep their cells.
 
+## Moving them to another computer
+
+Finished fighters can be written into one file and added from it on another computer **of your own**, which then needs
+neither Steam nor any of the games the fighters come from, only Tekken Tag Tournament 2 installed. The launcher does it
+on its **Fighters** screen ([Fighters on another computer](LAUNCHER.md#fighters-on-another-computer)); from a terminal:
+
+```bash
+python3 tools/characters/import_character.py --all --export /path/to/a/folder
+python3 tools/characters/launcher.py file /path/to/golden-fist-2026-12-11.fighters
+python3 tools/characters/import_character.py --all --import /path/to/golden-fist-2026-12-11.fighters --game /path/to/your/install
+```
+
+- `--export` takes fighters' names or `--all` (every added one) and a file or a folder; into a folder it writes
+  `golden-fist-<date>.fighters`. It reads the packs only and needs neither the installed game nor numpy. A fighter whose
+  pack is older than the importer's is named: update them first, the other computer cannot.
+- `launcher.py file` prints (as JSON) who is in the file and, for each, whether they can be imported here and why not.
+  It checks the same things as an import and writes nothing.
+- `--import` takes the same names or `--all`, checks every file against the file's list and its SHA-256, puts each pack
+  in whole or not at all, and then makes what all added fighters share (`shared/`), from the installed game: that part
+  needs numpy and Pillow, as adding a fighter does. A fighter's files are made for their place in the roster, so a
+  fighter cannot go where another one already has that place: the importer names whom to remove first.
+
+The file holds the packs, never the games or the movesets saved from them, so it cannot be updated: when a later version
+has newer packs, update the fighters on the computer with the games, export them again and import that file. The packs
+from the earlier file stay in use until then.
+
 ## Character packs
 
 The packs
@@ -132,7 +159,7 @@ in its own cell. A pack with no format line counts as format 1, unless it has a
 
 > [!WARNING]
 > **The packs hold Namco's assets: keep them to yourself and never upload or
-> share them.** The importer refuses to write them inside this repository, and
+> share them**, nor a file they were exported to. The importer refuses to write them inside this repository, and
 > `.gitignore` keeps the games' file types out of commits.
 
 ## What they bring, and what is left out

@@ -12,6 +12,7 @@ source](BUILDING.md#building-the-launcher).
   - [Home](#home)
   - [Settings](#settings)
   - [Fighters](#fighters)
+  - [Fighters on another computer](#fighters-on-another-computer)
   - [What it needs](#what-it-needs)
   - [The AppImage](#the-appimage)
   - [Updates](#updates)
@@ -80,6 +81,41 @@ uninstalled its fighters stay in the game but no other can be added: the launche
 remove that game's fighters all at once. Tekken 3's group (Gon) appears below them: its header chooses the
 Tekken 3 disc image he is made from and, optionally, his 3DS game's image for his look (the launcher checks each file
 once it is chosen and remembers both). What adding a fighter does and needs: [Adding fighters](ADDING_FIGHTERS.md).
+
+### Fighters on another computer
+
+A computer that cannot have Tekken 7 or Tekken 8 (no Steam there, an ARM64 computer) can have the added fighters all
+the same: they are added on your PC with the games and moved in one file. The other computer needs Golden Fist Launcher
+and the installed game, nothing else.
+
+1. On the PC with the games: **Fighters** > **Export to a File**. Every added fighter that can go into a file is
+   ticked; untick those you do not want, choose **Export** and a folder (a USB drive, a shared folder). The file is
+   `golden-fist-<date>.fighters` there; another file of that name is never replaced.
+2. Take the file to the other computer. 24 fighters without extra outfits are about 650 MB.
+3. There: **Fighters** > **Import from a File**, and the file. The launcher checks it and shows who is in it; ticked
+   are those who are new or newer there, and a fighter who cannot be imported says why. **Import** puts them in, then
+   makes the select screen's pictures again, which takes a minute or two.
+
+**Cancel** keeps the fighters imported so far, whole, and everybody who was there before. A fighter keeps their place on
+the select screen on every computer: when another fighter already has that place, the launcher says whom to remove
+first. Importing needs neither Steam nor Tekken 7 or 8; adding fighters from the games stays on the same screen
+wherever they are there.
+
+> [!WARNING]
+> The file holds files made from your own games, as the packs do: it is for your own computers only. Never upload or
+> share it.
+
+**Updates.** A new version can have newer packs of some fighters, and making those takes the game the fighter comes
+from. Where that game cannot be used, the launcher does not offer an update: it says **New export needed**, on
+**Home** (whom, and what to do), on **Fighters** and in the fighter's own detail. Update them on the PC with the games,
+export them again there and import that file here. Until then they stay in the game as they are; only when the pack
+format itself changed does the game leave them out, and the launcher says that too. It says the same right after
+importing a file whose fighters are older than the launcher's, and before updating the launcher when the new version is
+known to have newer packs. Home's **UPDATE** leaves these fighters out. Exporting a fighter who is not up to date says
+so: update first, since the other computer cannot.
+
+On an ARM64 computer Tekken 8's fighters can only come from a file for now: Tekken 8's files are unpacked by the game's
+own x86-64 code.
 
 ### What it needs
 
