@@ -126,7 +126,6 @@ VkCommandBuffer Renderer::cmd() {
         }
         cmd_ = slot.cmd;
         recording_time_ = now_seconds();
-        recorded_draws_ = 0;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = bench_.on ? VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT : VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(cmd_, &bi));
@@ -191,6 +190,7 @@ uint64_t Renderer::submit(bool wait) {
         video_chunks_touched_ = 0;
         recording_ = false;
         bound_pipeline_ = nullptr;
+        dynamic_valid_ = false;
     }
     if (wait) wait_value(submitted_);
     return submitted_;
@@ -247,6 +247,7 @@ uint8_t* Renderer::upload(VkDeviceSize size, VkDeviceSize alignment, VkDeviceSiz
         for (uint32_t c = first; c < first + count; ++c) {
             wait_value(chunk_value_[c]);
             chunks_touched_ |= 1u << c;
+            ++ring_turns_[c];
         }
         return ring_.take_span(first, count, size, offset);
     }
@@ -255,6 +256,7 @@ uint8_t* Renderer::upload(VkDeviceSize size, VkDeviceSize alignment, VkDeviceSiz
     if (chunks_touched_ & (1u << next)) submit(false); // the commands being recorded use it
     wait_value(chunk_value_[next]);
     ring_.advance();
+    ++ring_turns_[next];
     if (uint8_t* p = ring_.allocate(size, alignment, offset)) {
         chunks_touched_ |= 1u << ring_.chunk();
         return p;

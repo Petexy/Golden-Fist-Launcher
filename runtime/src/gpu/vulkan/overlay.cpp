@@ -504,6 +504,7 @@ void Renderer::draw_overlay_solids(const Image& target, const void* scene_pointe
     }
     vkCmdEndRendering(c);
     bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
 }
 
 void Renderer::draw_overlay(const Image& target) {
@@ -595,6 +596,7 @@ void Renderer::draw_overlay_image(const Image& target, const Image& image_source
     vkCmdDraw(c, 4, static_cast<uint32_t>(quads.size()), 0, 0);
     vkCmdEndRendering(c);
     bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
 }
 
 } // namespace cafe::gpu::vk

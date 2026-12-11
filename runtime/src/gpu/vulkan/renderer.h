@@ -448,6 +448,15 @@ public: // record types, shared with interpolate.cpp's helpers
         uint32_t look = 0;      // a fighter's look (draw.cpp's fighter_look), for replays
         uint8_t look_kind = 0;
         bool skipped = false;   // left out while its shaders compiled: replays leave it out too
+        // What the frame's draw found, for its replays (the same registers):
+        // its shaders and pipeline, and its converted indices in the upload
+        // ring while their chunk is not written again (ring_turns_).
+        const ShaderModule* vs = nullptr;
+        const ShaderModule* ps = nullptr;
+        const Pipeline* pipe = nullptr;
+        VkDeviceSize index_offset = 0;
+        uint32_t index_count = 0;
+        uint64_t index_turn = 0;
     };
     // A frame's draws and the constant data they read, copied into
     // GPU-visible memory: the frame's own draws read it there too, so a
@@ -674,9 +683,7 @@ private:
     Buffer zeros_;
     // Command buffers in turn, each reused once the GPU finished it; a
     // timeline semaphore counts finished submissions.
-    static constexpr uint32_t kSlots = 16;
-    static constexpr uint32_t kDrawsPerSubmission = 48;
-    uint32_t recorded_draws_ = 0; // in the command buffer being recorded
+    static constexpr uint32_t kSlots = 32;
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         uint64_t value = 0; // timeline value of its last submission
@@ -690,6 +697,7 @@ private:
     uint64_t submitted_ = 0;               // value of the last submission
     uint64_t chunk_value_[UploadRing::kChunks] = {}; // last submission using each upload chunk
     uint32_t chunks_touched_ = 0;          // by the command buffer being recorded
+    uint64_t ring_turns_[UploadRing::kChunks] = {}; // times each chunk was taken to be written from its start
     uint64_t events_ = 1;
 
     // Current dynamic rendering pass.
@@ -701,6 +709,22 @@ private:
     const Target* pass_depth_ = nullptr;
     uint32_t pass_width_ = 0, pass_height_ = 0;
     const Pipeline* bound_pipeline_ = nullptr;
+    // The draws' dynamic state as the command buffer being recorded has it,
+    // so that a draw sets only what changed (draw.cpp). Not valid in a new
+    // command buffer, nor after the overlay's pipelines (whose state is
+    // static but for the viewport and scissor).
+    struct DynamicState {
+        VkViewport viewport;
+        VkRect2D scissor;
+        uint32_t cull, front_face, topology, restart, discard, bias_enable, bias_set;
+        float bias[3];   // constant, clamp, slope
+        float blend[4];
+        uint32_t depth_test, depth_write, depth_compare, stencil_test;
+        std::array<uint32_t, 4> stencil_op[2];   // per face: fail, pass, depth fail, compare
+        std::array<uint32_t, 3> stencil_mask[2]; // per face: reference, compare mask, write mask
+    };
+    DynamicState dynamic_{};
+    bool dynamic_valid_ = false;
 
     std::vector<std::unique_ptr<Target>> targets_;
     std::unordered_map<uint64_t, std::unique_ptr<Texture>> textures_;
