@@ -420,6 +420,15 @@ public: // record types, shared with interpolate.cpp's helpers
         uint32_t look = 0;      // a fighter's look (draw.cpp's fighter_look), for replays
         uint8_t look_kind = 0;
         bool skipped = false;   // left out while its shaders compiled: replays leave it out too
+        // What the frame's draw found, for its replays (the same registers):
+        // its shaders and pipeline, and its converted indices in the upload
+        // ring while their chunk is not written again (ring_turns_).
+        const ShaderModule* vs = nullptr;
+        const ShaderModule* ps = nullptr;
+        const Pipeline* pipe = nullptr;
+        VkDeviceSize index_offset = 0;
+        uint32_t index_count = 0;
+        uint64_t index_turn = 0;
     };
     // A frame's draws and the constant data they read, copied into
     // GPU-visible memory: the frame's own draws read it there too, so a
@@ -657,6 +666,7 @@ private:
     uint64_t submitted_ = 0;               // value of the last submission
     uint64_t chunk_value_[UploadRing::kChunks] = {}; // last submission using each upload chunk
     uint32_t chunks_touched_ = 0;          // by the command buffer being recorded
+    uint64_t ring_turns_[UploadRing::kChunks] = {}; // times each chunk was taken to be written from its start
     uint64_t events_ = 1;
 
     // Current dynamic rendering pass.

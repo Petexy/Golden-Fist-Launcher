@@ -823,7 +823,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const uint32_t instances = std::max<uint32_t>(d.num_instances, 1);
 
     // Primitive type: Vulkan topology, or a conversion through indices.
-    enum class Convert { kNone, kQuads, kQuadStrip, kLoop } convert = Convert::kNone;
+    enum class Convert { kNone, kQuads, kQuadStrip, kLoop, kReused } convert = Convert::kNone;
     VkPrimitiveTopology topology;
     uint32_t topology_class = 2;
     switch (r(reg::VGT_PRIMITIVE_TYPE)) {
@@ -936,17 +936,31 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                         pipeline_jobs_.load() < max_late_pipelines_);
     may_skip = may_skip && async_shaders_;
 
-    // Shaders.
+    // Shaders. A replay has its frame's registers, so its frame's shaders
+    // and pipeline (DrawRecord), but for a stream-out draw (the bench's),
+    // whose writes depend on its environment too.
     const ShaderCosts costs_before = frame_costs_;
+    DrawRecord* const frame_draw = logging_ && draw_index < frame_records_[current_record_].draws.size()
+                                  ? &frame_records_[current_record_].draws[draw_index]
+                                  : nullptr;
+    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out;
     ShaderEnvironment vs_env, ps_env;
-    build_environment(regs.value, Stage::kVertex, vs_env);
-    build_environment(regs.value, Stage::kPixel, ps_env);
-    const ShaderModule* vs = shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
-                                    r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, vs_env);
+    const ShaderModule* vs = nullptr;
+    const ShaderModule* ps = nullptr;
     uint32_t look = 0;
-    if (vs != nullptr && (looks::active() || replaying_)) ps_env.fighter_look = fighter_look(regs, vs, draw_index, look);
-    const ShaderModule* ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0,
-                                    ps_env);
+    if (known) {
+        vs_env.clip_space_dx = (r(reg::PA_CL_CLIP_CNTL) >> 19) & 1; // (what the draw reads of it below)
+        vs = frame_draw->vs;
+        ps = frame_draw->ps;
+        fighter_look(regs, vs, draw_index, look);
+    } else {
+        build_environment(regs.value, Stage::kVertex, vs_env);
+        build_environment(regs.value, Stage::kPixel, ps_env);
+        vs = shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
+                    r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, vs_env);
+        if (vs != nullptr && (looks::active() || replaying_)) ps_env.fighter_look = fighter_look(regs, vs, draw_index, look);
+        ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env);
+    }
     if (vs == nullptr || ps == nullptr) {
         report_once(vs == nullptr ? "draw skipped: vertex shader failed, at" : "draw skipped: pixel shader failed, at",
                     vs == nullptr ? r(reg::SQ_PGM_START_VS) << 8 : r(reg::SQ_PGM_START_PS) << 8);
@@ -1000,8 +1014,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     VkFormat formats[8]{};
     for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
     const VkFormat depth_format = depth ? depth->image.format : VK_FORMAT_UNDEFINED;
-    const Pipeline* pipe = pipeline(regs, vs, ps, formats, bare ? 0 : color_count, bare ? VK_FORMAT_UNDEFINED : depth_format,
-                                    topology_class);
+    const Pipeline* pipe = known ? frame_draw->pipe
+                                 : pipeline(regs, vs, ps, formats, bare ? 0 : color_count,
+                                            bare ? VK_FORMAT_UNDEFINED : depth_format, topology_class);
     // (TTT2_SHADOW_CHECK=2 draws it the old way too, in a pass with the targets.)
     const Pipeline* check_pipe =
         bare && shadow_check_ == 2 ? pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class) : nullptr;
@@ -1046,6 +1061,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             ++skipped_draws_;
             return;
         }
+    }
+    if (frame_draw != nullptr && !replaying_) {
+        frame_draw->vs = vs;
+        frame_draw->ps = ps;
+        frame_draw->pipe = pipe;
     }
 
     // Per-draw constants.
@@ -1221,8 +1241,18 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         else if (convert == Convert::kQuadStrip) index_count = d.count >= 4 ? (d.count - 2) / 2 * 6 : 0;
         else if (convert == Convert::kLoop) index_count = d.count + 1;
         if (index_count == 0) return;
-        uint32_t* out = reinterpret_cast<uint32_t*>(upload(VkDeviceSize{index_count} * 4, 4, index_offset));
-        switch (convert) {
+        // (A replay's are its frame's, still in the upload ring while their
+        // chunk has not been written again.)
+        const uint32_t chunk = frame_draw != nullptr ? static_cast<uint32_t>(frame_draw->index_offset / ring_.chunk_size()) : 0;
+        const bool reused = replaying_ && !track && frame_draw != nullptr && frame_draw->index_count == index_count &&
+                            frame_draw->index_turn == ring_turns_[chunk];
+        if (reused) {
+            index_offset = frame_draw->index_offset;
+            chunks_touched_ |= 1u << chunk;
+        }
+        uint32_t* out = reused ? nullptr : reinterpret_cast<uint32_t*>(upload(VkDeviceSize{index_count} * 4, 4, index_offset));
+        switch (reused ? Convert::kReused : convert) {
+        case Convert::kReused: break;
         case Convert::kNone:
             if (d.source == Draw::kIndexBuffer && (wide ? swap == 2 || swap == 0 : true)) {
                 // The common case, in loops the compiler vectorises (the
@@ -1288,6 +1318,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             for (uint32_t i = 0; i < d.count; ++i) out[i] = note_index(index(i));
             out[d.count] = index(0);
             break;
+        }
+        if (frame_draw != nullptr && !replaying_ && VkDeviceSize{index_count} * 4 <= ring_.chunk_size()) {
+            frame_draw->index_offset = index_offset;
+            frame_draw->index_count = index_count;
+            frame_draw->index_turn = ring_turns_[index_offset / ring_.chunk_size()];
         }
     } else {
         first_index = 0;
