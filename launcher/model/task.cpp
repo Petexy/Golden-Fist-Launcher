@@ -160,7 +160,7 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
         r.file = ok ? end.file : std::string();
         if (ok) {
             title = tr("task.exported", "Exported {what}", {{"what", what}});
-            detail = r.file.empty() ? "" : tr("task.exported_to", "The file: {path}.", {{"path", r.file}});
+            detail = r.file.empty() ? "" : tr("task.exported_to", "The file: {path}.", {{"path", shown_path(utf8_path(r.file))}});
         } else if (cancelled) {
             title = tr("task.export_cancelled", "Export cancelled");
             detail = tr("task.no_file", "No file was made.");

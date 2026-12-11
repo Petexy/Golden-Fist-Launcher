@@ -287,8 +287,8 @@ void App::update_list(const m::Action& a) {
         note(ui, "home/why", Tone::Warn, a.why, fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect), "stroke:warn");
     int n = 0;
     for (const m::UpdatePart& p : view_.game.update) {
-        if (p.kind == "later") {
-            note(ui, "home/later", Tone::Warn, tr("common.title_detail", "{title}: {detail}", {{"title", p.title}, {"detail", p.text}}),
+        if (!p.done_by_update()) {
+            note(ui, "home/" + p.kind, Tone::Warn, tr("common.title_detail", "{title}: {detail}", {{"title", p.title}, {"detail", p.text}}),
                  fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect), "stroke:warn");
             continue;
         }
@@ -296,6 +296,15 @@ void App::update_list(const m::Action& a) {
         numbered_item(ui, "home/part" + std::to_string(n), n, p.title, p.text,
                       fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect));
     }
+    reexport_note();
+}
+
+// Fighters whose update cannot be made on this PC: who, and what to do (until a new export of them is imported).
+void App::reexport_note() {
+    const auto& r = view_.game.reexport;
+    if (r)
+        note(*ui_, "home/reexport", Tone::Warn, tr("common.title_detail", "{title}: {detail}", {{"title", r->title}, {"detail", r->text}}),
+             fit(Box{.margin = {0, 10, 0, 6}}, SeamFit::BlueRect), "stroke:warn");
 }
 
 void App::home_installed(const Box& crimson, const Box& blue) {
@@ -304,12 +313,13 @@ void App::home_installed(const Box& crimson, const Box& blue) {
     const m::Action* primary = nullptr;
     for (const m::Action& a : view_.game.actions)
         if (a.primary) primary = &a;
-    int added = 0, total = 0, update = 0;
+    int added = 0, total = 0, update = 0, reexport = 0;
     if (f.status) {
         total = static_cast<int>(f.status->fighters.size());
         for (const Fighter& x : f.status->fighters) {
             added += x.added();
             update += x.added() && x.update;
+            reexport += x.reexport;
         }
     }
     // (The slab became UPDATE while Play was focused, the importer's answer in: the focus goes with the slab, so that
@@ -380,6 +390,10 @@ void App::home_installed(const Box& crimson, const Box& blue) {
             fighters_runs.push_back({" · ", kValue});
             fighters_runs.push_back({trn("home.to_update", update, "{n} to update", "{n} to update"), c::kWarn});
         }
+        if (reexport) {
+            fighters_runs.push_back({" · ", kValue});
+            fighters_runs.push_back({trn("home.to_export_again", reexport, "{n} to export again", "{n} to export again"), c::kWarn});
+        }
     } else {
         fighters_runs.push_back({f.status_loading ? tr("home.looking", "Looking…") : tr("home.not_known", "Not known"),
                                  c::kBlueDim});
@@ -401,6 +415,7 @@ void App::home_installed(const Box& crimson, const Box& blue) {
     if (!parts) {
         facts(ui, "home/facts", list, fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
         notice_card();
+        reexport_note();
         update_scroll_since_ = -1;
     } else {
         // (Again when a part comes in: the fighters' once the importer has answered.)
@@ -875,15 +890,19 @@ void App::home_task(const Box& crimson, const Box& blue) {
         button(ui, "details", details, crimson_focus());
     }
     auto g = ui.open("home/blue", blue);
-    // (An add or remove: where the packs are.)
-    const bool packs = (task_kind_ == m::TaskKind::kImport || task_kind_ == m::TaskKind::kRemove) && f.status &&
-                       !f.status->packs_folder.empty() && !update;
+    // (An add or remove: where the packs are. An export: where its file is.)
+    const bool packs = (task_kind_ == m::TaskKind::kImport || task_kind_ == m::TaskKind::kRemove ||
+                        task_kind_ == m::TaskKind::kFileImport) &&
+                       f.status && !f.status->packs_folder.empty() && !update;
+    const bool exported = task_kind_ == m::TaskKind::kExportFile;
 #ifdef _WIN32
-    const fs::path folder = packs ? fs::path(utf8_path(f.status->packs_folder))
+    const fs::path folder = packs      ? fs::path(utf8_path(f.status->packs_folder))
+                            : exported ? fighters_folder_
                             : task_kind_ == m::TaskKind::kLauncherUpdate && !exe_.empty() ? exe_.parent_path()
                                                                                         : f.install.folder;
 #else
-    const fs::path folder = packs ? fs::path(utf8_path(f.status->packs_folder))
+    const fs::path folder = packs      ? fs::path(utf8_path(f.status->packs_folder))
+                            : exported ? fighters_folder_
                             : task_kind_ == m::TaskKind::kInstall && !f.installing.empty() ? f.installing
                             : task_kind_ == m::TaskKind::kLauncherUpdate && appimage_    ? appimage_->parent_path()
                                                                                          : f.install.folder;
