@@ -257,6 +257,62 @@ void test_status() {
           "status: numpy and Pillow the launcher cannot get, and why");
     check(!parse_status("[1]") && !parse_status("not json"), "status: not an object");
 
+    // Fighters whose game cannot be used on this PC: their update is an export elsewhere. (An older importer says
+    // nothing of it: none, and their games taken as here.) Tekken 8 whose files this processor cannot unpack: an
+    // error like any other.
+    const auto elsewhere = parse_status(R"({
+        "tekken8": {"found": true, "path": "/l/TEKKEN 8", "error": null, "run_error": null,
+                    "unpack_error": "its files are unpacked by x86-64 code"},
+        "fighters": [{"name": "kazumi", "installed": true, "update": false, "outdated": false, "reexport": true,
+                      "game_here": false, "export": true, "export_error": null},
+                     {"name": "geese", "installed": true, "outdated": true, "reexport": true, "game_here": false,
+                      "export": false, "export_error": "an older format"},
+                     {"name": "chloe", "installed": true, "update": false, "game_here": false, "export": true},
+                     {"name": "gon", "installed": true},
+                     {"name": "lidia", "installed": false, "reexport": true, "export": true, "export_error": "x"}]})");
+    check(elsewhere && elsewhere->fighters.size() == 5, "status elsewhere: fighters");
+    if (elsewhere && elsewhere->fighters.size() == 5) {
+        const std::vector<Fighter>& f = elsewhere->fighters;
+        check(f[0].reexport && !f[0].update && !f[0].update_pack && f[0].exportable && !f[0].game_here &&
+                  f[1].reexport && !f[1].added() && !f[1].exportable && f[1].export_error == "an older format" &&
+                  !f[2].reexport && !f[2].game_here && f[2].exportable,
+              "status elsewhere: what is to be exported again, and what can be exported");
+        check(!f[3].reexport && f[3].game_here && !f[3].exportable && !f[4].reexport && !f[4].exportable &&
+                  f[4].export_error.empty(),
+              "status elsewhere: an older importer's answer, and a fighter not added");
+        check(!elsewhere->tekken8_usable() && elsewhere->tekken8_error == "its files are unpacked by x86-64 code",
+              "status elsewhere: Tekken 8 that this processor cannot unpack");
+    }
+
+    // A file of fighters (launcher.py file).
+    const auto file = parse_fighter_file(R"({"path": "/d/f.fighters", "error": null, "kind": null, "size": 1000,
+        "launcher": "0.11.0", "date": "2026-12-11", "free": 5000, "shared_room": 300, "fighters": [
+        {"name": "kazumi", "display": "Kazumi Mishima", "code": "kzm", "size": 400, "outfits": true, "can": true,
+         "kind": null, "why": null, "older": true, "installed": true, "same": false, "better": true},
+        {"name": "chloe", "display": "Lucky Chloe", "code": "dnc", "size": 300, "can": false, "kind": "place",
+         "why": "its place is taken", "older": false, "installed": false, "same": true, "better": true},
+        {"name": "", "display": "", "code": "zzz", "size": 1, "can": true},
+        {"name": "gon", "can": true, "installed": true, "same": true}]})");
+    check(file && file->error.empty() && file->path == "/d/f.fighters" && file->size == 1000 &&
+              file->launcher == "0.11.0" && file->date == "2026-12-11" && file->free == 5000 &&
+              file->shared_room == 300 && file->fighters.size() == 4,
+          "file: what it is");
+    if (file && file->fighters.size() == 4) {
+        const std::vector<FileFighter>& f = file->fighters;
+        check(f[0].can && f[0].why.empty() && f[0].older && f[0].outfits && f[0].size == 400 && f[0].installed &&
+                  !f[0].same && f[0].better,
+              "file: a fighter better than the one here");
+        check(!f[1].can && f[1].kind == "place" && f[1].why == "its place is taken" && !f[1].same && !f[1].better,
+              "file: one that cannot be imported, and why");
+        check(!f[2].can && f[2].display == "zzz" && f[3].can && f[3].same && !f[3].better && f[3].display == "gon",
+              "file: one without a name cannot, one added already is not better");
+    }
+    const auto none = parse_fighter_file(R"({"path": "/d/x", "error": "not such a file", "kind": "not_ours",
+        "size": null, "launcher": null, "date": null, "free": null, "fighters": []})");
+    check(none && none->error == "not such a file" && none->kind == "not_ours" && !none->free && none->size == 0 &&
+              !parse_fighter_file("[]") && !parse_fighter_file("no"),
+          "file: none, and why");
+
     const Ownership owned = parse_owned(R"({"owned": {"eliza": true, "geese": false}})");
     check(owned.error.empty() && owned.owned.size() == 2 && owned.owned.at("eliza") && !owned.owned.at("geese"),
           "owned: answer");
@@ -549,6 +605,42 @@ void test_protocol() {
     check(finish.fraction() == 0, "progress: shared alone starts at 0");
     finish.feed(parse_line("@progress 6 24"));
     check(std::fabs(finish.fraction() - 0.25) < 1e-9 && finish.detail() == "6 of 24", "progress: shared alone moves");
+
+    // Fighters written into a file: they are the whole bar, then the file is completed; one left out moves it too.
+    {
+        Progress out(Progress::Kind::kExport);
+        out.set_names({{"kazumi", "Kazumi Mishima"}});
+        out.feed(parse_line("@step fighter kazumi 1 2"));
+        check(out.step() == "Exporting Kazumi Mishima" && out.detail() == "1 of 2" && out.fraction() == 0,
+              "progress: an export starts");
+        out.feed(parse_line("@progress 512 1024 packing"));
+        check(std::fabs(out.fraction() - 0.25) < 1e-9 && out.detail() == "1 of 2 · Writing into the file",
+              "progress: an export's part (" + out.detail() + ")");
+        out.feed(parse_line("@added kazumi"));
+        out.feed(parse_line("@step fighter chloe 2 2"));
+        out.feed(parse_line("@skipped chloe an older format"));
+        check(std::fabs(out.fraction() - 1) < 1e-9, "progress: an export's fighter left out");
+        out.feed(parse_line("@step finish"));
+        check(out.step() == "Finishing the file" && out.step_id() == "finish" && std::fabs(out.fraction() - 1) < 1e-9 &&
+                  out.detail().empty(),
+              "progress: an export's end");
+        const Line made = parse_line("@folder /x/my fighters.fighters");
+        check(made.kind == Line::Kind::kFolder && made.text == "/x/my fighters.fighters", "line: the file made");
+
+        // Taken from one: unpacking them, then what they share, as much of the bar as nineteen of them.
+        Progress in(Progress::Kind::kFileImport);
+        in.set_names({{"kazumi", "Kazumi Mishima"}});
+        in.feed(parse_line("@step fighter kazumi 1 19"));
+        in.feed(parse_line("@progress 100 200 unpacking"));
+        check(in.step() == "Importing Kazumi Mishima" && in.detail() == "1 of 19 · Reading from the file" &&
+                  std::fabs(in.fraction() - 0.5 / 38) < 1e-9,
+              "progress: a file's fighter (" + in.detail() + ")");
+        in.feed(parse_line("@added kazumi"));
+        in.feed(parse_line("@step shared"));
+        check(std::fabs(in.fraction() - 0.5) < 1e-9, "progress: what they share after them");
+        in.feed(parse_line("@progress 5 10"));
+        check(std::fabs(in.fraction() - 0.75) < 1e-9 && in.detail() == "5 of 10", "progress: what they share moves");
+    }
 
     // A remove: what they share made first, without the ones going (most of the bar); then their packs go.
     Progress remove(Progress::Kind::kRemove);

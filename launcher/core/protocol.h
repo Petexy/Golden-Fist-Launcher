@@ -33,7 +33,9 @@ Line parse_line(std::string_view line);
 // ("shared", the rest of the bar, its @progress lines moving through it); a
 // remove makes what the packs left share first (most of its bar), then the
 // packs go. A fighter's own step says its parts as it goes ("@progress 412
-// 1203 voice"): the bar moves through that fighter's share, never back.
+// 1203 voice"): the bar moves through that fighter's share, never back. An
+// export's fighters fill the whole bar; a file import's, which only unpack,
+// leave what they all share about as much of it as twenty fighters take.
 // A build's steps are the Linux builder's (check ... finish) or the Windows
 // worker's (tools ... install: Set Up Game, Update's game program, More >
 // Build), each with its share of the bar. The Windows worker says a step
@@ -44,8 +46,9 @@ Line parse_line(std::string_view line);
 // start of its bar).
 class Progress {
 public:
-    // (kCount: a step's text and "412 of 1,203"; kRemove: an import's lines, of a remove)
-    enum class Kind { kBuild, kImport, kDownload, kCount, kRemove };
+    // (kCount: a step's text and "412 of 1,203"; kRemove: an import's lines, of a remove; kExport, kFileImport: an
+    // import's lines, of fighters written into a file and taken from one)
+    enum class Kind { kBuild, kImport, kDownload, kCount, kRemove, kExport, kFileImport };
     explicit Progress(Kind kind) : kind_(kind) {}
 
     // Fighters' names as the user sees them ("kazumi" -> "Kazumi Mishima").
@@ -76,6 +79,10 @@ private:
     void begin_part(double start, double end, bool halves);
     void count(const Line& line);
     double at(double x) const { return pre_ + (1 - pre_) * x; }
+    // Whether the lines are import_character.py's: fighters' steps and what they share.
+    bool of_fighters() const {
+        return kind_ == Kind::kImport || kind_ == Kind::kRemove || kind_ == Kind::kExport || kind_ == Kind::kFileImport;
+    }
     std::string name(const std::string& fighter) const;
 
     Kind kind_;

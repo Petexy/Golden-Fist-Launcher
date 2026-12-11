@@ -123,7 +123,6 @@ std::vector<UpdatePart> update_parts(const Facts& facts, const UpdatePlan& plan)
         for (const char* g : {kTekken3, kTekken7, kTekken8})
             if (of_game.count(g)) games.push_back(game_name(g));
         if (games.empty()) games.push_back(game_name(kTekken7));
-        const auto listed = [](const std::vector<std::string>& n) { return n.size() <= 4 ? joined(n) : joined_most(n, 3); };
         std::string text;
         if (!names.empty())
             text = trn("update.fighters_text", static_cast<long long>(names.size()),
@@ -141,6 +140,18 @@ std::vector<UpdatePart> update_parts(const Facts& facts, const UpdatePlan& plan)
             text = text.empty() ? finish : tr("common.two_sentences", "{first} {second}", {{"first", text}, {"second", finish}});
         }
         parts.push_back({"fighters", tr("update.fighters_title", "Fighters"), text});
+    }
+    if (plan.launcher) {
+        // (What main has newer packs of: the new version may bring them, and this PC cannot make them.)
+        std::vector<std::string> names;
+        for (const Fighter* f : reexport_after_update(facts)) names.push_back(f->display);
+        if (!names.empty())
+            parts.push_back({"reexport", tr("update.reexport_title", "A new export after it"),
+                             tr("update.reexport_text",
+                                "The new version may have newer packs of {names}, whose games cannot be used on this "
+                                "PC. They stay in the game as they are until you update them on the computer with the "
+                                "games, export them again there and import that file here.",
+                                {{"names", listed(names)}})});
     }
     if (!plan.later.empty()) {
         std::string text;
@@ -160,6 +171,7 @@ void installed(const Facts& facts, GameView& v) {
     const bool task = facts.task.has_value();
     v.state = GameState::kInstalled;
     v.folder = path_utf8(facts.install.folder);
+    v.reexport = reexport_notice(facts);
     v.pill.text = playing                                            ? tr("game.pill_running", "Running")
                   : task && facts.task->kind == TaskKind::kUpdate    ? tr("game.pill_updating", "Updating")
                   : task && facts.task->kind == TaskKind::kUninstall ? tr("game.pill_uninstalling", "Uninstalling")
