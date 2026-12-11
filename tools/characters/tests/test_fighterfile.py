@@ -886,13 +886,17 @@ class OneOfSeveral(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'what Windows\' Python runs as counts there')
     def test_tekken8_on_another_processor(self):
-        arm = mock.patch.object(platform, 'machine', return_value='aarch64')
-        added, skipped = self.add(['kazumi', 'reina'], patches=[arm])
+        def arm(translator):                # (whether this computer has one is not what is tested)
+            return [mock.patch.object(platform, 'machine', return_value='aarch64'),
+                    mock.patch('ttt2char.tekken8.translated.available', return_value=translator)]
+        added, skipped = self.add(['kazumi', 'reina'], patches=arm(False))
         self.assertEqual(added, ['kazumi'])
         self.assertEqual(len(skipped), 1)
         self.assertIn('@skipped reina Tekken 8\'s files are unpacked by its own x86-64 code', skipped[0])
         with self.assertRaises(SystemExit):
-            self.add(['reina'], patches=[mock.patch.object(platform, 'machine', return_value='aarch64')])
+            self.add(['reina'], patches=arm(False))
+        added, skipped = self.add(['kazumi', 'reina'], patches=arm(True))           # (it runs the code there)
+        self.assertEqual((added, skipped), (['kazumi', 'reina'], []))
 
 
 if __name__ == '__main__':
