@@ -59,8 +59,9 @@ copies of both games** and writes character packs on your computer. You need:
 For Tekken 8's fighters, Tekken 8 for PC (Steam) takes Tekken 7's place, started from Steam once in the same way;
 they need neither Tekken 7 nor any of its fighters.
 
-On a 64-bit ARM PC Tekken 8's fighters cannot be added: the importer unpacks Tekken 8's files with the game's own
-code, which is x86-64. Adding Tekken 7's fighters there has not been tested.
+On a 64-bit ARM PC the sure way is a file: add the fighters on an x86-64 PC, **Export to a file** there, and **Import
+from a file** here ([how](LAUNCHER.md#fighters-on-another-computer)). Adding them from the games needs a translator for x86-64 programs (FEX, with
+muvm on Fedora Asahi Remix) and a Steam that starts the game there, which has not been tested.
 
 ### Gon from Tekken 3
 
