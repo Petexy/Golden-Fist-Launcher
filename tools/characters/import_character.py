@@ -14,6 +14,8 @@ yourself, never upload or share it.
     python3 tools/characters/import_character.py gon --tekken3 ~/Games/ps1/'Tekken 3.cue' --game ~/Games/TekkenTag2
     python3 tools/characters/import_character.py --all --game ~/Games/TekkenTag2
     python3 tools/characters/import_character.py --remove kazumi --game ~/Games/TekkenTag2
+    python3 tools/characters/import_character.py --export ~/fighters.fighters --all
+    python3 tools/characters/import_character.py --import ~/fighters.fighters --all --game ~/Games/TekkenTag2
 
 A Tekken 8 fighter (Reina) needs no Tekken 7. Her moveset Tekken 8 only has while it runs: when it is not saved yet,
 it is saved first (tekken8/autodump.py: Tekken 8 runs in the background, no window, no sound; Steam must be running),
@@ -58,6 +60,16 @@ waits for that: the packs left would otherwise be without what they share). The 
 pack an older importer made (launcher.py status "outdated") is not loaded by the game: adding its fighter again
 replaces it whole, in its place. A newer importer's pack is not replaced.
 
+--export FILE writes the finished packs of the fighters named (--all: of every one added) into one file, to take them
+to another computer of yours: neither Tekken 7 or 8 nor Steam is needed there to have them (FILE a folder: a file with
+today's date in it). It needs no game, no numpy and no Pillow. A fighter whose pack was made by an older version, or
+lacks its subtitles or its own moves, goes in as it is, which a line says: update it first. --import FILE puts the
+fighters named (--all: every one of the file) into the characters folder here, each pack whole or not at all, then
+makes what the packs share again, once. Nothing of the file is used unless all of it is in order; a fighter goes to
+the place its files are made for, so one whose place another fighter has here is left out, which a line says, with
+what to do; so are one that is newer here, and one this version does not know yet. The file format, and every check:
+ttt2char/fighterfile.py. The file holds files made from your own games: it is for your own computers only.
+
 --progress adds lines for the launcher (launcher/app), one each, flushed, among the others:
     @step dump <text>              saving what only the running Tekken 7 has (hidden in the background)
     @step fighter <name> <i> <n>   importing fighter i of n
@@ -65,8 +77,9 @@ replaces it whole, in its place. A newer importer's pack is not replaced.
     @progress <done> <total> [<part> [<i> <n>]]
                                    how far the step is: in the step shared, and in a fighter's (with the part it is
                                    in: reading, model, pictures, voice, moves, outfits, writing; and, in a long one,
-                                   which of how many: "outfits 3 8")
-    @added <name>                  that fighter's pack is complete
+                                   which of how many: "outfits 3 8"; --export: packing, --import: unpacking, in KiB)
+    @step finish                   (--export) completing the file
+    @added <name>                  that fighter's pack is complete (--export: in the file)
     @stand-in <name> <reason>      (a Tekken 8 fighter, after @added) it fights with its stand-in's moveset: why its
                                    own could not be saved
     @removed <name>                (--remove) that fighter's pack is gone
@@ -78,7 +91,7 @@ SIGTERM (the launcher's Cancel) and SIGHUP stop it as Ctrl+C does: Tekken 7 runn
 Tekken 7 you started yourself is left alone), and the pack being written is not left half written (a fighter added
 before keeps its pack as it was); the exit code is then 128 + the signal's number.
 
-Needs Python 3 with numpy and Pillow (--remove only when what the packs left share is made again).
+Needs Python 3 with numpy and Pillow (--remove only when what the packs left share is made again; --export never).
 """
 import argparse
 import os
@@ -168,8 +181,9 @@ def main():
     parser.add_argument('--files', metavar='FOLDER',
                         help='the folder with the files Tekken 7 keeps encrypted (Geese\'s, Noctis\'s), as the game reads '
                              'them (default: %s, filled as needed)' % '~/.local/share/ttt2/tekken7/files')
-    parser.add_argument('--game', required=True, metavar='FOLDER',
-                        help='your installed Tekken Tag Tournament 2 (the folder ttt2 --install made)')
+    parser.add_argument('--game', metavar='FOLDER',
+                        help='your installed Tekken Tag Tournament 2 (the folder ttt2 --install made); needed for '
+                             'everything but --export')
     parser.add_argument('--out', metavar='FOLDER',
                         help='where character packs go (default: $TTT2_CHARACTERS, else '
                              '$XDG_DATA_HOME/ttt2/characters, else ~/.local/share/ttt2/characters)')
@@ -186,14 +200,28 @@ def main():
     parser.add_argument('--remove', action='store_true',
                         help='remove the fighters\' packs instead (with --all: every added fighter); the packs left '
                              'keep their places and what they share is made again for them')
+    parser.add_argument('--export', metavar='FILE', dest='export_file',
+                        help='write the finished packs of the fighters (--all: every added one) into FILE, to import '
+                             'them on another computer of yours; a folder: into a new file in it')
+    parser.add_argument('--import', metavar='FILE', dest='import_file',
+                        help='add the fighters (--all: every one) of a FILE that --export wrote: no Tekken 7 or 8 and '
+                             'no Steam is needed')
+    parser.add_argument('--launcher-version', metavar='VERSION', help=argparse.SUPPRESS)  # (--export: said in FILE)
     parser.add_argument('--progress', action='store_true',
                         help='also print progress lines for the launcher (@step, @added, @removed, @skipped, @error, '
                              '@done)')
     args = parser.parse_args()
     progress = Progress(args.progress)
-    fighters = everyone(args) if args.all else list(dict.fromkeys(f.lower() for f in args.fighter))
+    modes = [name for name, on in (('--export', args.export_file), ('--import', args.import_file),
+                                   ('--only-shared', args.only_shared), ('--remove', args.remove)) if on]
+    if len(modes) > 1 and modes != ['--only-shared', '--remove']:       # (those two: said below)
+        parser.error('%s and %s: one at a time' % (modes[0], modes[1]))
+    if not args.game and not args.export_file:
+        parser.error('the following arguments are required: --game')
+    fighters = (list(CHARACTERS) if args.export_file or args.import_file else everyone(args)) if args.all else list(dict.fromkeys(f.lower() for f in args.fighter))
     if not fighters and not args.only_shared:
-        parser.error('name the fighters to %s, or --all' % ('remove' if args.remove else 'add'))
+        parser.error('name the fighters to %s, or --all' % ('remove' if args.remove else 'export' if args.export_file
+                                                            else 'import' if args.import_file else 'add'))
     if args.only_shared and args.remove:
         parser.error('--only-shared makes what the packs share; it removes nothing')
     for fighter in fighters:
@@ -202,10 +230,12 @@ def main():
         except InputError as error:
             progress.fail(str(error))
     args.outfits = outfits_of(args.outfits, fighters, progress)
-    if not args.remove:
+    # (--import: only when what the packs share is made again, once the file is known to be in order)
+    if not args.remove and not args.export_file and not args.import_file:
         needs_packages(progress)
     try:
-        (remove if args.remove else only_shared if args.only_shared else add)(args, fighters, progress)
+        (remove if args.remove else only_shared if args.only_shared else export_file if args.export_file
+         else import_file if args.import_file else add)(args, fighters, progress)
     except Exception as error:              # (a bug: the launcher shows what it was; the traceback follows)
         progress('error', 'the importer failed: %s: %s' % (type(error).__name__, error))
         raise
@@ -252,7 +282,7 @@ def everyone(args):
 
 
 def add(args, fighters, progress):
-    from ttt2char import InputError, importer
+    from ttt2char import InputError, importer, source
     from ttt2char import pack
     from ttt2char.characters import game_of
     from ttt2char.tekken7 import autodump
@@ -294,8 +324,15 @@ def add(args, fighters, progress):
                 print('Skipped %s: %s' % (fighter, error))
                 progress('skipped', fighter, 'Tekken 8 is not installed')
             tekken8_fighters = []
+    if tekken8_fighters and source.tekken8_unpack_error():      # (on a processor that is not its program's)
+        why = source.tekken8_unpack_error()
+        if not fighters and not tekken3_fighters:
+            progress.fail(why)
+        for fighter in tekken8_fighters:
+            print('Skipped %s: %s' % (fighter, why))
+            progress('skipped', fighter, why)
+        tekken8_fighters = []
     if tekken3_fighters:
-        from ttt2char import source
         try:
             tekken3 = source.tekken3_copy(tekken3)
         except InputError as error:
@@ -324,7 +361,8 @@ def add(args, fighters, progress):
         # that the packs are never left with what they shared before, without the fighters added now
         tekken7, tekken8 = shared_games(folder, tekken7, tekken8, progress, tekken3=tekken3)
     if fighters:
-        fighters = tekken7_ready(fighters, tekken7, movesets, files_folder, progress, alone=not tekken8_fighters)
+        fighters = tekken7_ready(fighters, tekken7, movesets, files_folder, progress,
+                                 alone=not tekken8_fighters and not tekken3_fighters)
     movesets8 = None
     unsaved8 = {}
     if tekken8_fighters:
@@ -418,6 +456,8 @@ def shared_games(folder, tekken7, tekken8, progress, leaving=(), tekken3=None):
     if 'tekken8' in needing:
         try:
             tekken8 = importer.tekken8_folder(tekken8)
+            if source.tekken8_unpack_error():
+                why['tekken8'] = source.tekken8_unpack_error()
         except InputError as error:
             why['tekken8'] = 'Tekken 8 is not installed in any Steam library' if tekken8 is None and \
                 source.find_tekken8() is None else str(error)
@@ -461,7 +501,10 @@ def tekken7_ready(fighters, tekken7, movesets, files_folder, progress, alone=Tru
     try:
         skipped = autodump.unowned(ids)
     except autodump.DumpError as error:
-        progress.fail(str(error))
+        # (Steam cannot be asked: the DLC fighters are left out, the ones every Tekken 7 has go on)
+        skipped = {fid: str(error) for fid in ids if fid in autodump.DLC}
+        if alone and len(skipped) == len(set(ids)):
+            progress.fail(str(error))
     for fighter in list(fighters):
         d = importer.definition(fighter)
         if d.TEKKEN7_ID in skipped:
@@ -717,6 +760,118 @@ def remove(args, fighters, progress):
             except OSError:
                 pass
         raise
+
+
+def export_file(args, fighters, progress):
+    """--export: the finished packs of `fighters` in one file (ttt2char/fighterfile.py)."""
+    from ttt2char import InputError, fighterfile, pack
+    from ttt2char.characters import definition
+    folder = os.path.abspath(os.path.expanduser(args.out or pack.default_folder()))
+    can, cannot = fighterfile.exportable(folder)
+    chosen = []
+    for fighter in fighters:
+        d = definition(fighter)
+        if fighter in can:
+            chosen.append(fighter)
+            why = fighterfile.lacks(can[fighter][1], d)
+            if why:
+                print('WARNING: %s goes into the file as it is here, but %s: update it first, then export it again'
+                      % (d.NAME, why))
+        elif fighter in cannot or not args.all:
+            why = cannot.get(fighter, 'it is not added')
+            print('Skipped %s: %s' % (d.NAME, why))
+            progress('skipped', fighter, why)
+    if not chosen:
+        progress.fail('no fighter to export in %s' % folder)
+    path = fighterfile.target_file(args.export_file)
+
+    def step(word, *rest):
+        if word == 'progress':
+            progress.of_step(*rest)
+        elif word == 'added':
+            progress('added', *rest)
+        else:
+            progress('step', word, *rest)
+    try:
+        size = fighterfile.export(folder, chosen, path, args.launcher_version, step)
+    except (InputError, OSError) as error:
+        progress.fail(str(error))
+    print('Exported %d fighter(s) to %s (%s).' % (len(chosen), path, fighterfile.size_text(size)))
+    print('The file holds files made from your own games: it is for your own computers only, never share it.')
+
+
+def import_file(args, fighters, progress):
+    """--import: the fighters `fighters` of a file --export wrote, put into the characters folder, then what the packs
+    share made again. Everything that can be refused is refused before anything is written."""
+    from ttt2char import InputError, fighterfile, pack
+    from ttt2char.characters import definition
+    from ttt2char.tekken7 import autodump
+    try:
+        folder = pack.output_folder(args.out and os.path.expanduser(args.out))
+        with fighterfile.open_file(args.import_file) as file:
+            pack.recover(folder)
+            in_file = {f['name']: f for f in file.fighters}
+            groups, refused = fighterfile.plan(file, folder, None if args.all else fighters)
+            whys = []
+            for f in file.fighters:
+                if f['code'] in refused:
+                    whys.append(refused[f['code']][1])
+                    print('Skipped %s: %s' % (f['display'], whys[-1]))
+                    progress('skipped', f['name'] or f['code'], whys[-1])
+            for fighter in () if args.all else fighters:
+                if fighter not in in_file:
+                    whys.append('it is not in the file')
+                    print('Skipped %s: %s' % (definition(fighter).NAME, whys[-1]))
+                    progress('skipped', fighter, whys[-1])
+            if not groups:
+                progress.fail(whys[0] if len(whys) == 1 else
+                              'none of these fighters can be imported here (%s)' % '; '.join(whys[:3]))
+            # what making shared/ needs, before anything is written: numpy and Pillow, the game, and the games of the
+            # packs here that keep no copy of their pictures (the file's packs all do)
+            tekken3 = tekken3_arg(args)
+            tekken7 = tekken8 = None
+            files_folder = os.path.expanduser(args.files) if args.files else autodump.FILES
+            game = os.path.expanduser(args.game)
+            if not args.no_shared:
+                needs_packages(progress)
+                from ttt2char import importer
+                importer.ttt2_folder(game)
+                tekken7, tekken8 = shared_games(folder, args.tekken7 and os.path.expanduser(args.tekken7),
+                                                args.tekken8 and os.path.expanduser(args.tekken8), progress,
+                                                leaving={f['code'] for g in groups for f in g}, tekken3=tekken3)
+            needed, free = fighterfile.room_needed(groups, not args.no_shared), fighterfile.free_space(folder)
+            if free is not None and free < needed:
+                progress.fail(fighterfile.full_text(folder, needed))
+            count, i = sum(map(len, groups)), 0
+            for group in groups:
+                total = sum(f['size'] for f in group)
+                i += 1
+                progress('step', 'fighter', group[0]['name'], i, count)
+                fighterfile.put(file, folder, group, lambda done, _: progress.of_step(
+                    done >> 10, max(1, total >> 10), 'unpacking'))
+                for n, f in enumerate(group):
+                    if n:                       # (they change places with each other: they went in at once)
+                        i += 1
+                        progress('step', 'fighter', f['name'], i, count)
+                    print('Imported %s.' % f['display'])
+                    if fighterfile.outdated_here(f):
+                        print('WARNING: %s in this file was made by an older version: it works as it is; for the '
+                              'newest, update it on the computer with the games, export it again there and import '
+                              'that file here' % f['display'])
+                    progress('added', f['name'])
+    except (InputError, OSError) as error:
+        progress.fail(str(error))
+    if args.no_shared:
+        print('What the packs share was left as it is: import_character.py --only-shared makes it again, which the '
+              'game needs to show these fighters\' pictures.')
+        return
+    progress('step', 'shared')
+    try:
+        importer.make_shared(tekken7, game, args.out and os.path.expanduser(args.out), files=files_folder,
+                             tekken8=tekken8, progress=progress.of_step, **({'tekken3': tekken3} if tekken3 else {}))
+    except InputError as error:
+        progress.fail(str(error))
+    print('Start the game. The packs (in %s) are for your own use: never share them.' % folder)
 
 
 if __name__ == '__main__':
