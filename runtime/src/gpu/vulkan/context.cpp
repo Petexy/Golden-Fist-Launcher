@@ -331,6 +331,17 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         e2.pNext = &placing;
     }
 
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR executables{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR};
+    pipeline_statistics = pipeline_statistics &&
+                          has_extension(available, VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+    if (pipeline_statistics) {
+        device_extensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+        executables.pipelineExecutableInfo = VK_TRUE;
+        executables.pNext = e2.pNext;
+        e2.pNext = &executables;
+    }
+
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo qci[2]{};
     qci[0].sType = qci[1].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;

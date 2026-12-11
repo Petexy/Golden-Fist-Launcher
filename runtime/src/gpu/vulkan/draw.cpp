@@ -442,6 +442,47 @@ VkResult create_pipeline(VkDevice device, VkPipelineCache cache, const PipelineK
     return vkCreateGraphicsPipelines(device, cache, 1, &gci, nullptr, pipeline);
 }
 
+// TTT2_PIPELINE_STATS: what the driver made of a pipeline's shaders, one
+// part a stage (VK_KHR_pipeline_executable_properties), its numbers as
+// name=value with the names' spaces as underscores.
+std::string pipeline_statistics(VkDevice device, VkPipeline pipeline) {
+    static const auto properties = reinterpret_cast<PFN_vkGetPipelineExecutablePropertiesKHR>(
+        vkGetDeviceProcAddr(device, "vkGetPipelineExecutablePropertiesKHR"));
+    static const auto statistics = reinterpret_cast<PFN_vkGetPipelineExecutableStatisticsKHR>(
+        vkGetDeviceProcAddr(device, "vkGetPipelineExecutableStatisticsKHR"));
+    std::string text;
+    if (properties == nullptr || statistics == nullptr) return text;
+    VkPipelineInfoKHR info{VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR};
+    info.pipeline = pipeline;
+    uint32_t count = 0;
+    properties(device, &info, &count, nullptr);
+    std::vector<VkPipelineExecutablePropertiesKHR> executables(count, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR});
+    properties(device, &info, &count, executables.data());
+    for (uint32_t e = 0; e < count; ++e) {
+        VkPipelineExecutableInfoKHR which{VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR};
+        which.pipeline = pipeline;
+        which.executableIndex = e;
+        uint32_t n = 0;
+        statistics(device, &which, &n, nullptr);
+        std::vector<VkPipelineExecutableStatisticKHR> stats(n, {VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR});
+        statistics(device, &which, &n, stats.data());
+        text += std::string(" | ") + executables[e].name;
+        for (const VkPipelineExecutableStatisticKHR& s : stats) {
+            std::string name = s.name;
+            std::replace(name.begin(), name.end(), ' ', '_');
+            char value[32];
+            switch (s.format) {
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR: std::snprintf(value, sizeof(value), "%u", s.value.b32); break;
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_INT64_KHR: std::snprintf(value, sizeof(value), "%lld", static_cast<long long>(s.value.i64)); break;
+            case VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_UINT64_KHR: std::snprintf(value, sizeof(value), "%llu", static_cast<unsigned long long>(s.value.u64)); break;
+            default: std::snprintf(value, sizeof(value), "%g", s.value.f64); break;
+            }
+            text += " " + name + "=" + value;
+        }
+    }
+    return text;
+}
+
 } // namespace
 
 // ------------------------------------------------------- pipeline cache
@@ -1300,6 +1341,19 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         redirect_vertex_buffers(vs, dc, vb_address, first_index, last_index, stream_out && !replaying_, guest_reads);
     }
 
+    // Buffers the shaders may read: an address even where empty (zeros_).
+    const auto give_addresses = [&](abi::DrawConstants& constants) {
+        abi::Buffer* const tables[] = {constants.vs_cb, constants.ps_cb, constants.vs_buf, constants.ps_buf, constants.vb};
+        for (abi::Buffer* table : tables) {
+            for (uint32_t i = 0; i < 16; ++i) {
+                if (table[i].size != 0) continue;
+                table[i].address_lo = static_cast<uint32_t>(zeros_.address);
+                table[i].address_hi = static_cast<uint32_t>(zeros_.address >> 32);
+            }
+        }
+    };
+    give_addresses(dc);
+    if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
     VkDeviceSize dc_offset = 0, check_offset = 0;
     std::memcpy(upload(sizeof(dc), ubo_align, dc_offset), &dc, sizeof(dc));
@@ -1629,11 +1683,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         }
     }
     const auto record_draw = [&] {
+        const bool one = bench_.flags & Bench::kOneTriangle;
         if (indexed) {
             vkCmdBindIndexBuffer(c, ring_.buffer(), index_offset, VK_INDEX_TYPE_UINT32);
-            vkCmdDrawIndexed(c, index_count, instances, 0, 0, 0);
+            vkCmdDrawIndexed(c, one ? std::min(index_count, 3u) : index_count, one ? 1 : instances, 0, 0, 0);
         } else {
-            vkCmdDraw(c, d.count, instances, 0, 0);
+            vkCmdDraw(c, one ? std::min(d.count, 3u) : d.count, one ? 1 : instances, 0, 0);
         }
     };
     if (check_draw) {
@@ -1709,6 +1764,7 @@ int cafe::gpu::precompile_shaders() {
         for (const VkExtensionProperties& e : available) {
             if (std::strcmp(e.extensionName, VK_KHR_SURFACE_EXTENSION_NAME) == 0) extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         }
+        ctx.pipeline_statistics = std::getenv("TTT2_PIPELINE_STATS") != nullptr;
         ctx.init(extensions);
     }
     const VkPipelineCache cache = open_pipeline_cache(ctx.device);
@@ -1725,6 +1781,7 @@ int cafe::gpu::precompile_shaders() {
         auto& m = modules[hash];
         if (!m) {
             m = std::make_unique<ShaderModule>();
+            m->glsl_hash = hash;
             if (const std::vector<uint32_t> spirv = load_cached_spirv(hash); !spirv.empty()) {
                 m->module = create_module(ctx.device, spirv);
             }
@@ -1771,11 +1828,28 @@ int cafe::gpu::precompile_shaders() {
     size_t held = 0;
     vkGetPipelineCacheData(ctx.device, cache, &held, nullptr);
     std::atomic<size_t> next{0}, done{0}, there{0}, made{0}, failed{0};
+    // (TTT2_PIPELINE_STATS: each made again, outside the cache, its numbers kept.)
+    std::vector<std::string> statistics(ctx.pipeline_statistics ? work.size() : 0);
     const auto worker = [&] {
         for (size_t i = next++; i < work.size(); i = next++) {
             const Work& w = work[i];
             VkPipeline pipeline = VK_NULL_HANDLE;
             VkResult r = VK_PIPELINE_COMPILE_REQUIRED;
+            if (!statistics.empty()) {
+                r = create_pipeline(ctx.device, VK_NULL_HANDLE, w.key, w.layout,
+                                    VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR, &pipeline);
+                if (r == VK_SUCCESS) {
+                    char name[48];
+                    std::snprintf(name, sizeof(name), "%016llx %016llx", static_cast<unsigned long long>(w.key.vs->glsl_hash),
+                                  static_cast<unsigned long long>(w.key.ps->glsl_hash));
+                    statistics[i] = name + pipeline_statistics(ctx.device, pipeline);
+                    vkDestroyPipeline(ctx.device, pipeline, nullptr);
+                } else {
+                    ++failed;
+                }
+                ++done;
+                continue;
+            }
             if (ctx.pipeline_cache_control) {
                 r = create_pipeline(ctx.device, cache, w.key, w.layout, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT,
                                     &pipeline);
@@ -1803,6 +1877,9 @@ int cafe::gpu::precompile_shaders() {
         }
     }
     for (std::thread& t : threads) t.join();
+    for (const std::string& line : statistics) {
+        if (!line.empty()) std::printf("statistics: %s\n", line.c_str());
+    }
     size_t holds = 0;
     vkGetPipelineCacheData(ctx.device, cache, &holds, nullptr);
     if (made != 0 || holds > held) write_pipeline_cache(ctx.device, cache);
