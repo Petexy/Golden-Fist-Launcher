@@ -1,5 +1,6 @@
 #include "cafe/export.h"
 #include "cafe/generated.h"
+#include "cafe/guest.h"
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "cafe/sysmem.h"
@@ -87,9 +88,13 @@ bool order_memory() {
     const bool software = cafe_program_info.ordered_memory;
     if (software && asked != nullptr && std::strcmp(asked, "software") == 0) {
         cafe::host::set_x86_memory_order(false);
+    } else if (cafe::host::set_x86_memory_order(true)) {
         return true;
     }
-    return cafe::host::set_x86_memory_order(true) || software;
+#if defined(__aarch64__)
+    cafe::guest_barriers = software; // (the runtime's part: cafe/guest.h)
+#endif
+    return software;
 }
 
 } // namespace

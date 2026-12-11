@@ -93,7 +93,12 @@ namespace cafe::ppc {
 // that on x86-64, and on ARM64 where it is asked to (Apple's processors:
 // runtime/src/host/memory_order.h). CAFE_ORDERED_MEMORY=1 (cafe/generated.h)
 // is for other ARM64 processors: a barrier after each load and before each
-// store, which together keep every order x86-64 does.
+// store, which together keep every order x86-64 does. All of it then has names
+// of its own: the runtime, compiled without it, has the same inline functions,
+// and the linker keeps one of each name.
+#if CAFE_ORDERED_MEMORY && defined(__aarch64__)
+inline namespace ordered {
+#endif
 namespace mem {
 #if CAFE_ORDERED_MEMORY && defined(__aarch64__)
 inline void loaded() { __asm__ volatile("dmb ishld" ::: "memory"); }
@@ -606,6 +611,9 @@ inline void psq_store(const PPCContext& ctx, uint8_t* base, uint32_t frs,
     }
 }
 
+#if CAFE_ORDERED_MEMORY && defined(__aarch64__)
+} // namespace ordered
+#endif
 } // namespace cafe::ppc
 
 // Short names used by generated code.

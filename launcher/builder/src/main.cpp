@@ -63,10 +63,10 @@ constexpr const char* kStub = "lib/generated_stub.o";
 // Measured on the v16 code (2026-10-22, Clang 23 and GCC 16): the work folder
 // holds 0.54 GB of C++ and 0.1 GB of objects at most, then the 0.13 GB
 // program. One compile takes up to 1.08 GB with Clang (most 0.2-0.3 GB) and
-// 1.31 GB with GCC (most 0.5 GB).
+// 1.31 GB with GCC (most 0.5 GB). On ARM64 Clang 22 takes up to 0.55 GB.
 constexpr uint64_t kWorkBytes = 1'100'000'000;
 constexpr uint64_t kProgramBytes = 200'000'000;
-constexpr uint64_t kClangCompileBytes = 1'100'000'000;
+constexpr uint64_t kClangCompileBytes = kProcessor == Processor::aarch64 ? 600'000'000 : 1'100'000'000;
 constexpr uint64_t kGccCompileBytes = 1'350'000'000;
 
 struct Failure : std::runtime_error {

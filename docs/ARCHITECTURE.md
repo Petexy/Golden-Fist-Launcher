@@ -2309,11 +2309,13 @@ Game builds the project itself with a pinned LLVM-MinGW,
   in `LD_LIBRARY_PATH`, `LIBRARY_PATH` or the compiler's library path, with
   a run path to their folder). `needs` is the newest glibc and libstdc++
   versions the kit's programs need, for the messages. A kit is for the
-  processor it was built on (`launcher/core/processor.h`): ARM64's has no
-  `native/oodle.so`, and its `kit.ini` has `ordered`, the option the
-  generated code is compiled with where the kernel cannot give the game
-  program x86-64's memory order (`CAFE_ORDERED_MEMORY=1`; the archives are
-  the same). The stub
+  processor it was built on (`launcher/core/processor.h`): ARM64's has
+  `native/oodle_helper`, an x86-64 program for the computer's translator
+  (`ttt2char/tekken8/translated.py`), in place of `native/oodle.so`, and its
+  `kit.ini` has `ordered`, the option the generated code is compiled with
+  where the kernel cannot give the game program x86-64's memory order
+  (`CAFE_ORDERED_MEMORY=1`; the archives are the same, and the runtime in
+  them keeps the order for its own part: `cafe/guest.h`). The stub
   (`kit_stub.cmake`) defines empty what the runtime uses of the generated
   code (the tables of `cafe/generated.h`, no entries, and the `sub_*`
   functions it calls or hooks, by name only): the kit build links it with

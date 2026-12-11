@@ -114,8 +114,11 @@ importing a file whose fighters are older than the launcher's, and before updati
 known to have newer packs. Home's **UPDATE** leaves these fighters out. Exporting a fighter who is not up to date says
 so: update first, since the other computer cannot.
 
-On an ARM64 computer Tekken 8's fighters can only come from a file for now: Tekken 8's files are unpacked by the game's
-own x86-64 code.
+On an ARM64 computer a file is the way that always works. Adding fighters from the games is on the same screen there too
+and takes what Steam's games take on such a computer: a translator for x86-64 programs (FEX, with muvm on Fedora Asahi
+Remix), with which the importer also runs Tekken 8's own unpacking code. Each game must be able to start there, since
+the importer has it save its fighters' movesets once; whether it does is up to Steam and Proton on ARM64, and that step
+has not been tried there yet.
 
 ### What it needs
 
