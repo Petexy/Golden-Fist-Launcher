@@ -40,7 +40,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <unordered_map>
 
 namespace cafe::gpu::vk {
@@ -597,12 +596,18 @@ void Renderer::begin_replay(uint32_t n) {
         std::vector<uint8_t> paired; // per entry of prev
         std::vector<uint32_t> cur;   // this frame's
     };
+    struct Places { // a queue (a deque costs two allocations of half a kilobyte)
+        std::vector<uint32_t> list;
+        uint32_t next = 0;
+    };
     std::unordered_map<uint64_t, Group> groups;
-    std::unordered_map<uint64_t, std::deque<uint32_t>> unchanged; // (key ^ constants) -> place in its group
+    std::unordered_map<uint64_t, Places> unchanged; // (key ^ constants) -> places in its group
+    groups.reserve(prev.draws.size());
+    unchanged.reserve(prev.draws.size());
     for (uint32_t j = 0; j < prev.draws.size(); ++j) {
         if (!prev.draws[j].blend) continue;
         Group& g = groups[prev.draws[j].key];
-        unchanged[prev.draws[j].key ^ (prev.draws[j].hash * 0x9E3779B97F4A7C15ull)].push_back(
+        unchanged[prev.draws[j].key ^ (prev.draws[j].hash * 0x9E3779B97F4A7C15ull)].list.push_back(
             static_cast<uint32_t>(g.prev.size()));
         g.prev.push_back(j);
         g.paired.push_back(0);
@@ -618,10 +623,10 @@ void Renderer::begin_replay(uint32_t n) {
         g.cur.push_back(i);
         const auto same = unchanged.find(cur.draws[i].key ^ (cur.draws[i].hash * 0x9E3779B97F4A7C15ull));
         if (same == unchanged.end()) continue;
-        while (!same->second.empty() && g.paired[same->second.front()]) same->second.pop_front();
-        if (same->second.empty()) continue;
-        const uint32_t k = same->second.front();
-        same->second.pop_front();
+        Places& places = same->second;
+        while (places.next < places.list.size() && g.paired[places.list[places.next]]) ++places.next;
+        if (places.next == places.list.size()) continue;
+        const uint32_t k = places.list[places.next++];
         g.paired[k] = 1;
         match_[i] = static_cast<int32_t>(g.prev[k]);
         ++matched;
