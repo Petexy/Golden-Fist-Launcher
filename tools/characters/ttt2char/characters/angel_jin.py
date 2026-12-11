@@ -563,6 +563,9 @@ MOVESET = {
     # here), Lars's intros -> Devil Jin's three and his own, Lars's win poses -> Devil Jin's three
     'direct': [(r'^La_sKAM00_$', 'move', ['key:99e4aaed']),
                (r'^(la|mk)_s', 'anim', ['key:6b59f816', 'key:01ecf68d', 'key:50431a64', 'key:bfb47339']),
+               # (a team's win: the same pose for the one who won and for the partner, as Lars's. In the third he
+               # flies off: filmed by Lars's shot he was out of the picture, and stayed up there in the last part)
+               (r'^la_we', 'anim', ['key:d9cdc1c0']),
                (r'^la_w', 'anim', ['key:d9cdc1c0', 'key:14974ea4', 'key:96cd12fc'])],
     # TTT2 bounds (Tekken 8 has none): where TTT2's own Devil Jin bounds (its data006 row's 467 hit conditions), the
     # six of his eight bound moves Tekken 8's Devil Jin keeps (the same names: Dj_t_slrpF and Jz_Dj_Mix4 are gone);

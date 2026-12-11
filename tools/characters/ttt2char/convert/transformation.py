@@ -8,15 +8,21 @@ sGrd_DjJzYA, which is the attacker's as every reaction is. No other fighter has 
 (built on its donor's) has none: without this the runtime (title/transformation.cpp) finds no such move and the pair
 tags out as any other. All of it is copied from the player's own game, ids and all (both are TTT2 movesets): only the
 table links, the moves' numbers and the clips' numbers are new. The button itself is the runtime's, not a cancel row.
+
+PARTS are two more of Devil Jin's, from the string the two do together: the runtime makes the pair's Tag Throw of their
+clips and effects (one man cannot hold the victim while the other kicks). Nothing leads to them, so they come bare:
+without their hits and cancels.
 """
 from . import idmaps as M, tagsystem as TS
 from ..movesets import TTT2
 from ..ttt2 import motion
 
 OUT, IN, REACTION, HUB = 'Dj_jzTransf', 'Dj_ChgIn_trans', 'sGrd_DjJzYA', 'Co_Change_Kam'
+PARTS = 'Jz_Dj_Mix1chgIN', 'Jz_Dj_Mix2'
 ENTRY_KIND, KIND = 480, 100                 # the hub's requirement on how the partner comes in; the transformation's
 ANIM_COMMON, ANIM_PACK = 0x8000, 0x4000     # a move's clip: in the game's shared pack, in the fighter's own
 ALIAS = 0x8000                              # a move number from here on is an alias slot, the same in every moveset
+STANCE = ALIAS | 1                          # ... this one: the stance
 PUSHBACKS = [name for name, _, _, link in TTT2['reactions'][1] if link == 'pushbacks']
 REACTION_MOVES = [name for name, _, _, link in TTT2['reactions'][1] if link == 'move']
 
@@ -27,14 +33,14 @@ def apply(c):
     if c.defn.MOVESET.get('transformation') is None:
         return
     Copy(c, *c.transformation_reference).run()
-    c.stats['transformation in place of a tag: moves'] += 3
+    c.stats['transformation in place of a tag: moves'] += 3 + len(PARTS)
 
 
 class Copy:
     def __init__(self, c, reference, pack):
         self.c, self.r = c, reference
         self.source = {reference.move_name(i): i for i in range(len(reference.tables['moves']))}
-        missing = [n for n in (OUT, IN, REACTION, HUB) if n not in self.source]
+        missing = [n for n in (OUT, IN, REACTION, HUB, *PARTS) if n not in self.source]
         if missing:
             raise ValueError('the transformation\'s moves are not in TTT2 row %s: %s' % (
                 c.defn.MOVESET['transformation'], ', '.join(missing)))
@@ -46,10 +52,10 @@ class Copy:
 
     def run(self):
         c = self.c
-        taken = {c.move_name(i) for i in range(len(c.T['moves']))} & {OUT, IN, REACTION}
+        taken = {c.move_name(i) for i in range(len(c.T['moves']))} & {OUT, IN, REACTION, *PARTS}
         if taken:
             raise ValueError('the moveset has moves of the transformation\'s names: ' + ', '.join(sorted(taken)))
-        self.made = {name: c.add('moves', None) for name in (REACTION, OUT, IN)}
+        self.made = {name: c.add('moves', None) for name in (REACTION, OUT, IN, *PARTS)}
         for name, i in self.made.items():
             c.T['moves'][i] = self.move(name)
         self.enter()
@@ -58,9 +64,13 @@ class Copy:
     def move(self, name):
         c, r = self.c, self.r
         src = r.tables['moves'][self.source[name]]
+        cancels = TS.cancels(r.tables, src['cancel'])
+        if name in PARTS:
+            src = dict(src, transition=STANCE, hit_condition=0)
+            cancels = [dict(cancels[-1], move_id=STANCE)]
         row = dict(src, name=c.string(name), anim_name=c.string(r.anim_name(self.source[name])),
                    anim=self.clip(src['anim']), transition=self.target(src['transition']),
-                   cancel=TS.write(c.T, 'cancels', [self.cancel(x) for x in TS.cancels(r.tables, src['cancel'])]),
+                   cancel=TS.write(c.T, 'cancels', [self.cancel(x) for x in cancels]),
                    hit_condition=self.hits(src['hit_condition']), begin_props=None, end_props=None)
         if any(src[x] for x in ('cancel2', 'cancel3', 'cancel4')) or \
                 any(src[x] is not None for x in ('begin_props', 'end_props')):

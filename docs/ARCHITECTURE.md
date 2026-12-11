@@ -2148,7 +2148,9 @@ those two do into each other: the moves for it (the one that leaves, the one
 that comes in, the reaction to its shock wave, and the entry hub's row) are in
 no other TTT2 fighter's moveset, so the importer copies them with their clips
 from the player's own Devil Jin (`convert/transformation.py`, asked for by the
-definition's `transformation`). The button is the runtime's.
+definition's `transformation`), and two clips of the string Devil Jin does
+with Jin, which the runtime makes the pair's Tag Throw of. The button is the
+runtime's.
 The donor's intros and win poses stay (their camera animations end the
 intro and the win screen) and play the fighter's animations. A tag team's
 win is played in parts the two movesets hand to each other (the winner's

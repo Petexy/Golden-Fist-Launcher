@@ -16,7 +16,7 @@ from ttt2char.convert import idmaps as M, tagsystem as TS, transformation as X  
 from ttt2char.movesets import TTT2, Moveset  # noqa: E402
 from ttt2char.ttt2 import motion  # noqa: E402
 
-CLIPS = [b'OUT-CLIP', b'IN-CLIP!', b'OTHERS..']
+CLIPS = [b'OUT-CLIP', b'IN-CLIP!', b'PUNCHES.', b'A BLOW..', b'OTHERS..']
 STANCE, HUB_ALIAS = 0x8001, 0x802F
 
 
@@ -88,6 +88,12 @@ def reference():
           extraprops=TS.write(t, 'extra_move_properties', [
               dict(frame=50, id=0x8244, value=100), dict(frame=0, id=0, value=0)]))
     r.add(X.IN, anim=0x4001)
+    string, blow = X.PARTS
+    r.add(string, anim=0x4002, transition=r.index('Co_Other'))
+    r.add(blow, anim=0x4003, first_active=17, hit_condition=r.hits((0, 20, 1)),
+          cancel=r.cancels(dict(move_id=r.index('Co_Other'))),          # (a move the donor does not have)
+          extraprops=TS.write(t, 'extra_move_properties', [
+              dict(frame=20, id=0x801D, value=9), dict(frame=0, id=0, value=0)]))
     r.add(X.HUB, cancel=r.cancels(dict(req=r.req((X.ENTRY_KIND, 1)), move_id=r.index('Co_Stand')),
                                   dict(req=r.req((X.ENTRY_KIND, X.KIND)), move_id=r.index(X.IN))))
     return r
@@ -130,7 +136,7 @@ class Transformation(unittest.TestCase):
 
     def made(self):
         X.apply(self.c)
-        return {name: self.c.T['moves'][self.c.d.index(name)] for name in (X.OUT, X.IN, X.REACTION)}
+        return {name: self.c.T['moves'][self.c.d.index(name)] for name in (X.OUT, X.IN, X.REACTION, *X.PARTS)}
 
     def test_only_for_a_definition_that_asks(self):
         c = Converter('Co_Stand', X.HUB, rule=None)
@@ -140,15 +146,15 @@ class Transformation(unittest.TestCase):
 
     def test_clips_are_the_references(self):
         made = self.made()
-        self.assertEqual(self.c.new_anims, [b'his own', CLIPS[0], CLIPS[1]])
+        self.assertEqual(self.c.new_anims, [b'his own', *CLIPS[:4]])
         self.assertEqual([made[X.OUT]['anim'], made[X.IN]['anim'], made[X.REACTION]['anim']],
                          [0x4000 | 901, 0x4000 | 902, 0x8001])          # the shared one stays
 
     def test_last_clip_of_the_pack_ends_with_its_item(self):
         r, _ = self.c.transformation_reference
-        self.c.transformation_reference = r, pack(CLIPS[:2])
+        self.c.transformation_reference = r, pack(CLIPS[:4])
         self.made()
-        self.assertEqual(self.c.new_anims[-1], CLIPS[1])
+        self.assertEqual(self.c.new_anims[-1], CLIPS[3])
 
     def test_lists_say_what_the_references_say(self):
         made, T = self.made(), self.c.T
@@ -174,6 +180,17 @@ class Transformation(unittest.TestCase):
         self.assertEqual([x['value'] for x in T['pushback_extras'][pushback['extradata']:][:pushback['loops']]],
                          [4, 5, 6])
         self.assertEqual(len(T['pushbacks']), 1)                        # one, for all seven fields
+
+    def test_the_tag_throws_parts_come_bare(self):
+        made, T = self.made(), self.c.T
+        string, blow = (made[name] for name in X.PARTS)
+        for part in (string, blow):
+            rows = TS.cancels(T, part['cancel'])
+            self.assertEqual([(r['direction'], r['move_id']) for r in rows], [(M.LIST_END, STANCE)])
+            self.assertEqual((part['transition'], part['hit_condition']), (STANCE, 0))
+        self.assertEqual((string['anim'], blow['anim']), (0x4000 | 903, 0x4000 | 904))
+        self.assertEqual(blow['first_active'], 17)
+        self.assertEqual(TS.props(T, blow['extraprops']), [dict(frame=20, id=0x801D, value=9)])
 
     def test_hub_gets_the_way_in_before_its_end(self):
         self.made()
