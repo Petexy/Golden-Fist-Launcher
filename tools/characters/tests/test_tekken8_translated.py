@@ -189,6 +189,24 @@ class Ways(Case):
         self.assertEqual(os.listdir(cache), ['oodle_helper.copy'])
 
 
+class Proton(Case):
+    def test_its_wineserver(self):
+        from ttt2char.tekken7 import autodump
+        plain, arm64 = (os.path.join(self.dir, 'files', b, 'wineserver') for b in ('bin', 'bin-arm64'))
+        machine = self.patch(platform, 'machine', return_value='aarch64')
+        with mock.patch.dict(os.environ):
+            os.environ.pop('PROTON_USE_ARM64', None)
+            self.assertEqual(autodump.wineserver_of(self.dir), plain)        # (no such folder: an x86-64 Proton)
+            os.makedirs(os.path.dirname(arm64))
+            open(arm64, 'w').close()
+            self.assertEqual(autodump.wineserver_of(self.dir), arm64)
+            os.environ['PROTON_USE_ARM64'] = '0'
+            self.assertEqual(autodump.wineserver_of(self.dir), plain)
+            del os.environ['PROTON_USE_ARM64']
+            machine.return_value = 'x86_64'
+            self.assertEqual(autodump.wineserver_of(self.dir), plain)
+
+
 class Real(Case):
     """oodle_helper.c itself."""
 

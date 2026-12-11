@@ -31,6 +31,7 @@ Written for this project (no third-party code).
 import atexit
 import hashlib
 import os
+import platform
 if os.name != 'nt':
     import fcntl
 import re
@@ -609,9 +610,19 @@ def _wait_gone(pids, timeout):
         time.sleep(0.1)
 
 
+def wineserver_of(proton):
+    """The wineserver a Proton folder runs its prefixes with. On ARM64 a Proton made for it has its own programs in
+    files/bin-arm64, unless PROTON_USE_ARM64=0 asks for the x86-64 ones."""
+    if platform.machine().lower() in ('aarch64', 'arm64') and os.environ.get('PROTON_USE_ARM64') != '0':
+        path = os.path.join(proton, 'files', 'bin-arm64', 'wineserver')
+        if os.path.isfile(path):
+            return path
+    return os.path.join(proton, 'files', 'bin', 'wineserver')
+
+
 def _wineserver_kill(t7):
     """Stops everything in the prefix (`wineserver -k`): only when nothing of the player's uses it."""
-    wineserver = os.path.join(t7.proton, 'files', 'bin', 'wineserver')
+    wineserver = wineserver_of(t7.proton)
     try:
         subprocess.run([wineserver, '-k'], env=dict(os.environ, WINEPREFIX=os.path.join(t7.prefix, 'pfx')),
                        capture_output=True, timeout=10)
