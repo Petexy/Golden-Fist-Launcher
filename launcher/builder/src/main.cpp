@@ -370,6 +370,7 @@ struct Build {
     std::unique_ptr<Work> work;
     Compiler compiler;
     std::vector<std::string> libraries; // their files, and run paths to the folders of those not in the loader's cache
+    bool x86_memory_order = true; // as host.h says
     unsigned jobs = 1;
     uint64_t compile_bytes = 0; // one compile's memory, at most
 };
@@ -435,7 +436,8 @@ Ran run_logged(const Command& command, bool quiet = false) {
 }
 
 // What the compiler is, from the macros it defines: none when it is a Clang
-// or GCC that makes x86-64 programs (and fills in its id), else why not.
+// or GCC that makes programs for the kit's processor (and fills in its id),
+// else why not.
 std::optional<std::string> identify(Compiler& compiler) {
     std::map<std::string, std::string> macros;
     std::set<std::string> listing;
@@ -451,7 +453,11 @@ std::optional<std::string> identify(Compiler& compiler) {
     compiler.fingerprint = fs::canonical(compiler.command[0], ec).string();
     for (size_t i = 1; i < compiler.command.size(); ++i) compiler.fingerprint += " " + compiler.command[i];
     for (const std::string& line : listing) compiler.fingerprint += "\n" + line;
-    if (!macros.contains("__x86_64__")) return "it does not make x86-64 programs";
+    if (kProcessor == Processor::aarch64) {
+        if (!macros.contains("__aarch64__")) return "it does not make ARM64 programs";
+    } else if (!macros.contains("__x86_64__")) {
+        return "it does not make x86-64 programs";
+    }
     compiler.clang = macros.contains("__clang__");
     const auto part = [&](const char* clang, const char* gcc) { return macros[compiler.clang ? clang : gcc]; };
     compiler.id = (compiler.clang ? "clang " : "gcc ") + part("__clang_major__", "__GNUC__") + "." +
@@ -678,6 +684,15 @@ Build prepare(const Options& options) {
     Build build;
     build.kit = read_kit();
     log("kit %s in %s", build.kit.version.c_str(), build.kit.folder.c_str());
+    // (The kit has one variant, which needs x86-64's memory order. A second
+    // one for ARM64 computers without it, with compile options and archives of
+    // its own, would be chosen here, before anything is compiled.)
+    build.x86_memory_order = x86_memory_order();
+    if (kProcessor == Processor::aarch64) {
+        log("memory order: %s", build.x86_memory_order
+                                    ? "x86-64's, which the kernel switches on for the game program"
+                                    : "ARM64's only: this kernel cannot switch x86-64's on, which the game needs");
+    }
     check_tools(build.kit);
     build.work = std::make_unique<Work>(work_root(options), !options.work, options.keep);
     check_space(build.work->folder(), kWorkBytes, "building the game program");
@@ -829,6 +844,9 @@ void write_stamp(const fs::path& folder, const Build& build) {
     {
         std::ofstream out(part);
         out << "kit " << build.kit.version << "\ncompiler " << build.compiler.id << '\n';
+        if (kProcessor == Processor::aarch64) {
+            out << "memory_order " << (build.x86_memory_order ? "x86-64" : "arm64") << '\n';
+        }
         if (!out) fail("cannot write " + part.string());
     }
     std::error_code ec;

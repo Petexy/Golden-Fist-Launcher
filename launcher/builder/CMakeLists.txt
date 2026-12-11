@@ -210,14 +210,22 @@ endif()
 
 # Nor a C compiler (SteamOS has none): the importer's C parts, which
 # ttt2char/native.py otherwise builds on the player's PC (Tekken 8's imports,
-# a decimated model such as Noctis's), built here with its options; the
-# launcher names them ($TTT2_NATIVE_DECIMATE, $TTT2_NATIVE_OODLE).
+# a decimated model such as Noctis's), built here with its options (on ARM64
+# TTT2_PROCESSOR_OPTIONS of the repository's CMakeLists.txt among them); the
+# launcher names them ($TTT2_NATIVE_DECIMATE, $TTT2_NATIVE_OODLE) when the kit
+# has them. oodle.so is x86-64's only: it runs Tekken 8's own x86-64 code.
 set(native_source ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char)
+set(native_parts decimate)
 add_library(ttt2_native_decimate MODULE ${native_source}/convert/decimate.c)
 target_link_libraries(ttt2_native_decimate PRIVATE m)
-add_library(ttt2_native_oodle MODULE ${native_source}/tekken8/oodle.c)
-target_link_libraries(ttt2_native_oodle PRIVATE pthread)
-foreach(part decimate oodle)
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    list(APPEND native_parts oodle)
+    add_library(ttt2_native_oodle MODULE ${native_source}/tekken8/oodle.c)
+    target_link_libraries(ttt2_native_oodle PRIVATE pthread)
+endif()
+set(native_targets)
+foreach(part IN LISTS native_parts)
+    list(APPEND native_targets ttt2_native_${part})
     set_target_properties(ttt2_native_${part} PROPERTIES PREFIX "" OUTPUT_NAME ${part}
         LIBRARY_OUTPUT_DIRECTORY ${TTT2_KIT_DIR}/native C_STANDARD 11 C_EXTENSIONS ON)
     target_compile_options(ttt2_native_${part} PRIVATE -O2 -Wall)
@@ -236,8 +244,7 @@ target_link_libraries(ttt2-build PRIVATE ZArchive::zarchive OpenSSL::Crypto)
 target_compile_options(ttt2-build PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(ttt2-build PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${TTT2_KIT_DIR}/bin)
 
-add_custom_target(ttt2_kit ALL DEPENDS ${kit_files} ttt2_kit_runtime ttt2-build ttt2_native_decimate
-    ttt2_native_oodle)
+add_custom_target(ttt2_kit ALL DEPENDS ${kit_files} ttt2_kit_runtime ttt2-build ${native_targets})
 
 install(DIRECTORY ${TTT2_KIT_DIR}/ DESTINATION lib/ttt2/kit USE_SOURCE_PERMISSIONS)
 
@@ -254,7 +261,7 @@ set_tests_properties(ttt2_build_system_test PROPERTIES PASS_REGULAR_EXPRESSION "
 add_test(NAME ttt2_build_compiler_test COMMAND ttt2-build check --compiler /bin/false --work ${check_work}/compiler)
 set_tests_properties(ttt2_build_compiler_test PROPERTIES
     PASS_REGULAR_EXPRESSION "@error cannot use the compiler /bin/false: it does not run")
-foreach(case masquerade broken_kit)
+foreach(case masquerade other_processor broken_kit)
     add_test(NAME ttt2_build_${case}_test
         COMMAND ${CMAKE_COMMAND} -DCASE=${case} -DBUILD=$<TARGET_FILE:ttt2-build> -DCXX=${CMAKE_CXX_COMPILER}
             -DAR=${CMAKE_AR} -DWORK=${check_work}/${case} -P ${CMAKE_CURRENT_SOURCE_DIR}/check_test.cmake)
