@@ -641,6 +641,9 @@ private:
     Context ctx_;
     GuestMemory guest_;
     UploadRing ring_;
+    // Zeros, the address of an empty buffer in a draw's constants: shaders
+    // read buffers without branching on their size (latte/translate.cpp).
+    Buffer zeros_;
     // Command buffers in turn, each reused once the GPU finished it; a
     // timeline semaphore counts finished submissions.
     static constexpr uint32_t kSlots = 8;

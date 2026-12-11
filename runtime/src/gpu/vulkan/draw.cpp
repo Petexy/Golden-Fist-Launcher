@@ -1334,6 +1334,19 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         redirect_vertex_buffers(vs, dc, vb_address, first_index, last_index, stream_out && !replaying_, guest_reads);
     }
 
+    // Buffers the shaders may read: an address even where empty (zeros_).
+    const auto give_addresses = [&](abi::DrawConstants& constants) {
+        abi::Buffer* const tables[] = {constants.vs_cb, constants.ps_cb, constants.vs_buf, constants.ps_buf, constants.vb};
+        for (abi::Buffer* table : tables) {
+            for (uint32_t i = 0; i < 16; ++i) {
+                if (table[i].size != 0) continue;
+                table[i].address_lo = static_cast<uint32_t>(zeros_.address);
+                table[i].address_hi = static_cast<uint32_t>(zeros_.address >> 32);
+            }
+        }
+    };
+    give_addresses(dc);
+    if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
     VkDeviceSize dc_offset = 0, check_offset = 0;
     std::memcpy(upload(sizeof(dc), ubo_align, dc_offset), &dc, sizeof(dc));

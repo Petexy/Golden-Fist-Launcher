@@ -39,6 +39,9 @@ Renderer::Renderer() {
     init_formats(ctx_.physical);
     if (!ctx_.placed_memory) guest_.init(ctx_);
     ring_.init(ctx_, kRingSize);
+    zeros_ = ctx_.create_buffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    std::memset(zeros_.mapped, 0, 256);
     init_shadows();
     if (const char* e = std::getenv("TTT2_EVICT")) evict_ = *e != '0';
     VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
