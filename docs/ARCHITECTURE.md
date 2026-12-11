@@ -2322,7 +2322,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   `code/Tekken.rpx` (the v16 hash; the update over the base game, as
   `wua.cpp` reads it), the processor (x86-64-v3; on ARM64 any, and whether
   the kernel can switch x86-64's memory order on, asked in a child process
-  with `PR_SET_MEM_MODEL`; `TTT2_MEMORY_ORDER=software` says it cannot), that cafe-recomp starts,
+  with `PR_SET_MEM_MODEL`; `TTT2_MEMORY_ORDER=software` builds as if it
+  could not), that cafe-recomp starts,
   a compiler (`--compiler`, `$CXX`, else `clang++`, `clang++-N`, `g++`,
   `g++-N`; one that says it is a compiler tried already is skipped, so each
   of ccache's links counts; each tried on a file that needs guaranteed tail
@@ -2567,7 +2568,8 @@ it starts must not load anything of the AppImage), the desktop entry, the
 icon and `.DirIcon` at the AppDir's root, and packs it as zstd squashfs
 behind the AppImage type 2 runtime (downloaded once to `--runtime-cache DIR`,
 `$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked by its
-SHA-256 and to be an ELF program for the processor; the runtime reads a file back before the image is put
+SHA-256 and to be an ELF program for the processor; the runtime reads a
+file back before the image is put
 in place). Its programs are linked with LLD: GNU ld copies the ISA level the
 system's `Scrt1.o` is marked with into every program, and on a system built
 for its own processor (CachyOS's znver4 packages) that is x86-64-v4, which
