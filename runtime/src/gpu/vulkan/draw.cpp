@@ -878,6 +878,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // rasterises nothing (the fighters' skinning) is left with no effect; its
     // index is taken, so the draws after it still match the frame's.
     if (replaying_ && !(bench_.flags & Bench::kStreamOut) && stream_out && (rasterizer_discard || (color_count == 0 && depth == nullptr))) return;
+    // Such a draw has a pass without attachments: in one with the targets the
+    // title left bound (the screen's colour and depth), a tiling GPU loads
+    // and stores them whole, for no pixel. They still count as drawn into.
+    const bool bare = stream_out && (rasterizer_discard || (color_count == 0 && depth == nullptr));
 
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
@@ -996,8 +1000,16 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     VkFormat formats[8]{};
     for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
     const VkFormat depth_format = depth ? depth->image.format : VK_FORMAT_UNDEFINED;
-    const Pipeline* pipe = pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class);
-    if (pipe == nullptr) {
+    const Pipeline* pipe = pipeline(regs, vs, ps, formats, bare ? 0 : color_count, bare ? VK_FORMAT_UNDEFINED : depth_format,
+                                    topology_class);
+    // (TTT2_SHADOW_CHECK=2 draws it the old way too, in a pass with the targets.)
+    const Pipeline* check_pipe =
+        bare && shadow_check_ == 2 ? pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class) : nullptr;
+    if (check_pipe != nullptr && check_pipe->job) {
+        jobs_.finish(check_pipe->job);
+        check_pipe->job.reset();
+    }
+    if (pipe == nullptr || (check_pipe != nullptr && check_pipe->pipeline == VK_NULL_HANDLE)) {
         report_once("draw skipped: pipeline could not be created", 0);
         ++skipped_draws_;
         return;
@@ -1335,6 +1347,19 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (pending == 2) barrier(); // (the copies just recorded)
     }
 
+    // The targets the draw counts as drawn into, a bare pass's too.
+    const std::array<const Target*, 8> drawn_colors = colors;
+    const uint32_t drawn_count = color_count;
+    const Target* const drawn_depth = depth;
+    const bool drawn_stencil = depth != nullptr && (depth->image.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) && (depth_control & 1);
+    const auto go_bare = [&] {
+        colors = {};
+        color_count = 0;
+        depth = nullptr;
+    };
+    const bool check_bare = check_draw && bare; // (the old path first, with the targets)
+    if (bare && !check_bare) go_bare();
+
     // The rendering pass.
     const auto begin_pass = [&] {
         if (!rendering_ || pass_depth_ != depth ||
@@ -1380,9 +1405,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     };
     begin_pass();
     VkCommandBuffer c = cmd();
-    if (bound_pipeline_ != pipe) {
-        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipeline);
-        bound_pipeline_ = pipe;
+    if (const Pipeline* first = check_bare ? check_pipe : pipe; bound_pipeline_ != first) {
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, first->pipeline);
+        bound_pipeline_ = first;
     }
 
     // Descriptors.
@@ -1599,6 +1624,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
         record_draw();
         end_rendering();
+        if (check_bare) go_bare();
         begin_pass();
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipeline);
         bound_pipeline_ = pipe;
@@ -1619,15 +1645,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
 
     const uint64_t now = stamp();
-    for (uint32_t i = 0; i < color_count; ++i) {
-        if (colors[i]) {
-            const_cast<Target*>(colors[i])->written = now;
-            note_target_written(colors[i]);
+    for (uint32_t i = 0; i < drawn_count; ++i) {
+        if (drawn_colors[i]) {
+            const_cast<Target*>(drawn_colors[i])->written = now;
+            note_target_written(drawn_colors[i]);
         }
     }
-    if (depth && ((depth_control >> 2) & 1 || stencil)) {
-        const_cast<Target*>(depth)->written = now;
-        note_target_written(depth);
+    if (drawn_depth && ((depth_control >> 2) & 1 || drawn_stencil)) {
+        const_cast<Target*>(drawn_depth)->written = now;
+        note_target_written(drawn_depth);
     }
 }
 
