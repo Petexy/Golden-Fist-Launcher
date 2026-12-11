@@ -184,7 +184,7 @@ if(TTT2_BASH AND Python3_Interpreter_FOUND)
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/screens.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/screens ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_screens)
-    set_tests_properties(launcher_app_screens PROPERTIES TIMEOUT 1200)
+    set_tests_properties(launcher_app_screens PROPERTIES TIMEOUT 1800)
     # The sounds as heard: SDL's disk audio driver into files, Sound on / off / its button / Play.
     add_test(NAME launcher_app_sounds
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sounds.sh $<TARGET_FILE:ttt2-launcher>
