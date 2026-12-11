@@ -1,5 +1,6 @@
 """Unit tests of a hit's set advantage (move_overrides.hit_advantage: Azazel's d/f+3+4, whose hold Tekken 8 keeps for
-170 frames), on made-up data (no game files needed), and of his definition's entry.
+170 frames) and of a guard's (guard_advantage: Angel Jin's u/f+2), on made-up data (no game files needed), and of their
+definitions' entries.
 
     python3 -m unittest tests.test_hit_advantage
 """
@@ -13,7 +14,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 
 from ttt2char import pack  # noqa: E402
-from ttt2char.characters import azazel  # noqa: E402
+from ttt2char.characters import angel_jin, azazel  # noqa: E402
 from ttt2char.convert import idmaps as M, move_overrides as O, tagsystem as T  # noqa: E402
 
 STANCE = 0x8001
@@ -107,6 +108,54 @@ class HitAdvantageTest(unittest.TestCase):
         c.dn, c.game, c.map_req = {}, 't8', lambda i: None
         O.apply(c)
         self.assertEqual(T.cancels(c.T, c.T['moves'][1]['cancel'])[-1]['win_start'], 65)
+
+
+class GuardAdvantageTest(unittest.TestCase):
+    """A made-up attack active from 24, its end row at 64, guarded with move 1 (38 frames); moves 2 and 3: the game's
+    guards of 20 and 19 frames."""
+
+    def converter(self):
+        c = converter(thrown=False)
+        for row, at in zip(c.T['cancels'], (64, 38, 20, 19)):
+            row.update(win_start=at, start_frame=at)
+        c.T['moves'][0].update(first_active=24, last_active=33)
+        c.dn = {'guard20': 2, 'guard19': 3}
+
+        def add(table, row):
+            c.T[table].append(row)
+            return len(c.T[table]) - 1
+        c.add = add
+        return c
+
+    def test_the_guard_that_lasts_just_that_long(self):
+        c = self.converter()
+        before = {k: [dict(r) for r in v] for k, v in c.T.items()}
+        O.guard_advantage(c, 'prison', {'reaction': 'guard20', 'frames': -20})
+        air, ground = T.hits(c.T, c.T['moves'][0]['hit_condition'])
+        self.assertEqual((air['reactions'], air['damage'], ground['damage']), (1, 20, 20))  # (in the air: as it was)
+        row, was = c.T['reactions'][ground['reactions']], before['reactions'][0]
+        self.assertEqual(row, dict(was, block=2))           # (what a hit does, the crouching guard and the push stay)
+        self.assertEqual({k: v for k, v in c.T['moves'][0].items() if k != 'hit_condition'},
+                         {k: v for k, v in before['moves'][0].items() if k != 'hit_condition'})
+        for k, v in before.items():                         # (nor do the lists other attacks use change)
+            self.assertEqual(c.T[k][1 if k == 'moves' else 0:len(v)], v[1 if k == 'moves' else 0:])
+
+    def test_a_guard_of_another_length_is_refused(self):
+        for reaction, frames in (('guard19', -20), ('guard20', -19), ('guard20', -20.0)):
+            with self.assertRaises(ValueError):
+                O.guard_advantage(self.converter(), 'prison', {'reaction': reaction, 'frames': frames})
+
+    def test_apply_runs_it(self):
+        c = self.converter()
+        c.defn = types.SimpleNamespace(MOVESET={'guard_advantage': {'prison': {'reaction': 'guard19', 'frames': -21}}})
+        c.game, c.map_req = 't8', lambda i: None
+        O.apply(c)
+        self.assertEqual(c.stats['guards exchanged for a set advantage (guard_advantage)'], 1)
+
+    def test_angel_jins_radiant_blade_is_20_behind(self):
+        self.assertEqual(angel_jin.MOVESET['guard_advantage'],
+                         {'key:5f64976c': {'reaction': 'sGrd_mM20', 'frames': -20}})
+        self.assertIn('key:5f64976c', [entry[0] for entry in angel_jin.COMMANDS])
 
 
 class AzazelPrisonTest(unittest.TestCase):

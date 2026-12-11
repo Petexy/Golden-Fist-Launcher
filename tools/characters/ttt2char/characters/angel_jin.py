@@ -523,6 +523,9 @@ MOVESET = {
     # 8's and TTT2's Devil Jin's dw_nog00 clip) flips the victim over, body off the floor for 25 frames: he seemed to
     # jump (convert/move_overrides.py ground_reaction; its air hit stays)
     'ground_reactions': {'key:1e576f28': 'sDm_KAK10_'},
+    # Radiant Blade (u/f+2: 30 damage and a launch) guarded: 20 frames behind, so attacks of up to 20 frames punish it
+    # (the user's choice; Tekken 8's guard, sGrd_Toro38, holds the opponent 38 frames: he was only 2 behind)
+    'guard_advantage': {'key:5f64976c': {'reaction': 'sGrd_mM20', 'frames': -20}},
     # Thunder Chain's throw (f,n,d,d/f+1,1: his pair of moves, Xxa_#2340 / #2341) flies both 14 m up, which Tekken 8
     # films with a throw camera of its own; TTT2's camera follows them and showed the stage from above. Flown at most
     # 2.5 m high (his hips; the victim about 3 m, a juggle's height: at 3.5 m the camera still rose to the horizon,
@@ -537,7 +540,9 @@ MOVESET = {
     # clip (f+3) with a vanish in it, so every teleport began and ended as his f+3. A teleport is to be a move
     # of its own (the user's choice). He steps into a dash, forward or back, fades out in it and comes back at its end, on
     # foot, as Tekken 8's other teleport of his (from a run) does it. 3.9 m forward, as that clip went; 3 m back (ours:
-    # Jinpachi's goes 1.84 m); the state is Jinpachi's teleports'. 37 and 42 frames, 18 and 23 of them after he is back
+    # Jinpachi's goes 1.84 m). The state is an ordinary dash's all the way, so an attack stops them, also while he is
+    # not seen (the user's choice: nothing hits Tekken 8's from frame 2 to 19). 37 and 42 frames, 18 and 23 of them
+    # after he is back
     'teleport_clips': {
         TELEPORT: {'clip': 'key:3db39307', 'way': 3900, 'hidden': (10, 19), 'resume': 12, 'vuln': 0x90842},
         TELEPORT_BACK: {'clip': 'key:4efd1c70', 'way': -3000, 'hidden': (10, 19), 'resume': 12, 'vuln': 0xa0842}},
