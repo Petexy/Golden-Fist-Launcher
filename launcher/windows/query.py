@@ -10,7 +10,9 @@ sentences for the player: the launcher (launcher/model) words them, the same on 
   owned          launcher.py owned (which DLC Steam says is owned)
   main           launcher.py main: what main (a test build: its branch) has beyond these files
   release        GitHub's newest release: {"newer": {...} | null, "none": bool, "error": raw}
-  check          before a task: --action setup|build|install|update|upgrade|import|remove|shaders [names]:
+  file           launcher.py file: what is in the file of fighters --file names, and who can be imported here
+  check          before a task: --action setup|build|install|update|upgrade|import|remove|export|import-file|shaders
+                 [names]:
                  {"problem": {"code": "" | code, "what", "letters", "path"}} (facts.h, SetupProblem)
   save-settings  the folders (a JSON object of settings keys on standard input) checked and saved:
                  {"settings": {...}} | {"problem": {"code": "data_name" | "relative", "what": key}}
@@ -26,9 +28,9 @@ import self_update
 from backend import Settings, importer, installed_by, unreadable_letters
 
 PROTOCOL = 1
-NAMES = ('state', 'status', 'owned', 'main', 'release', 'check', 'save-settings')
+NAMES = ('state', 'status', 'owned', 'main', 'release', 'file', 'check', 'save-settings')
 FOLDERS = ('source', 'title', 'install', 'data', 'packs', 'saves', 'tools')
-ACTIONS = ('setup', 'build', 'install', 'update', 'upgrade', 'import', 'remove', 'shaders')
+ACTIONS = ('setup', 'build', 'install', 'update', 'upgrade', 'import', 'remove', 'export', 'import-file', 'shaders')
 
 
 def path_or_none(path):
@@ -105,8 +107,9 @@ def check(settings, action, names):
         source = values['source'] or values['title']
         if not source or not Path(source).exists() or not values['install']: return problem('inputs')
         if settings.build != settings.root / 'build-windows-tools': return problem('tools_folder')
-    elif action in ('import', 'remove'):
+    elif action in ('import', 'remove', 'export', 'import-file'):
         if not names: return problem('no_fighters')
+        if action == 'export': return problem()     # (the packs as they are: the game is not read)
         try:
             settings.title()
         except ValueError:
@@ -133,7 +136,7 @@ def save_settings(settings, text):
     return {'settings': {key: str(settings.values.get(key) or '') for key in FOLDERS}}
 
 
-def answer(name, settings, arguments=(), action=None, stdin=None):
+def answer(name, settings, arguments=(), action=None, stdin=None, file=''):
     """NAME's answer as a dict, with the protocol; {"error"} when it has none."""
     try:
         if name == 'state': result = state(settings)
@@ -146,6 +149,9 @@ def answer(name, settings, arguments=(), action=None, stdin=None):
             result = importer(settings, 'main', '--commit', commit, *(('--branch', branch) if branch else ()),
                               timeout=120)
         elif name == 'release': result = release()
+        elif name == 'file':
+            if not file: raise ValueError('file takes --file')
+            result = importer(settings, 'file', file, timeout=300)
         elif name == 'check':
             if action not in ACTIONS: raise ValueError('check takes --action ' + '|'.join(ACTIONS))
             result = check(settings, action, list(arguments))
@@ -157,7 +163,7 @@ def answer(name, settings, arguments=(), action=None, stdin=None):
     return dict(result, protocol=PROTOCOL)
 
 
-def main(name, settings, arguments=(), action=None):
+def main(name, settings, arguments=(), action=None, file=''):
     # (ASCII with \u escapes: standard output's code page cannot lose a letter of a path.)
-    print(json.dumps(answer(name, settings, arguments, action)), flush=True)
+    print(json.dumps(answer(name, settings, arguments, action, file=file)), flush=True)
     return 0
