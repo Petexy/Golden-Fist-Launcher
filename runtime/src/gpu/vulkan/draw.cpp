@@ -1384,6 +1384,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                 ca[i].loadOp = load(colors[i], VK_IMAGE_ASPECT_COLOR_BIT);
                 ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                if (bench_.flags & Bench::kNoLoads && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                if (bench_.flags & Bench::kNoStores) ca[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
                 ca[i].clearValue.color = colors[i]->clear_color;
             }
             VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, sa{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -1397,6 +1399,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 da.loadOp = load(depth, VK_IMAGE_ASPECT_DEPTH_BIT);
                 sa.loadOp = has_stencil(depth->image.format) ? load(depth, VK_IMAGE_ASPECT_STENCIL_BIT)
                                                              : VK_ATTACHMENT_LOAD_OP_LOAD;
+                for (VkRenderingAttachmentInfo* a : {&da, &sa}) {
+                    if (bench_.flags & Bench::kNoLoads && a->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) a->loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    if (bench_.flags & (Bench::kNoStores | Bench::kNoDepthStores)) a->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                }
             }
             // (Clears done here end any pass: begun below, after them.)
             end_rendering();

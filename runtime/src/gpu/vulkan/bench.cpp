@@ -51,6 +51,12 @@ bool Renderer::bench_next() {
         for (int i = 0; i < 4; ++i) {
             bench_.variants.push_back({"as before (copies of targets sampled and shown, clears apart)", B::kOldWays});
             bench_.variants.push_back({"whole frame", 0});
+            bench_.variants.push_back({"with the copy into a presentation image", B::kPresentCopy});
+            bench_.variants.push_back({"whole frame", 0});
+            bench_.variants.push_back({"no attachment loaded (picture wrong: timing only)", B::kNoLoads});
+            bench_.variants.push_back({"no attachment stored (picture wrong: timing only)", B::kNoStores});
+            bench_.variants.push_back({"no depth stored (picture wrong: timing only)", B::kNoDepthStores});
+            bench_.variants.push_back({"whole frame", 0});
         }
         ++bench_.index;
     } else if (bench_.index == 0) {
@@ -97,6 +103,19 @@ bool Renderer::bench_next() {
 // After the variant's replay: its one command buffer given to the GPU `kTimes` times.
 void Renderer::bench_finish() {
     constexpr uint32_t kTimes = 16;
+    if (bench_.flags & Bench::kPresentCopy && scan_source_[0].target) {
+        const Image& from = scan_source_[0].target->image;
+        if (bench_.present_copy.image == VK_NULL_HANDLE) {
+            submit(true);
+            bench_.replay_start = submitted_;
+            bench_.present_copy = create_image(from.format, VK_IMAGE_ASPECT_COLOR_BIT, scan_source_[0].width,
+                                               scan_source_[0].height, 1, 1,
+                                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                                               VK_IMAGE_VIEW_TYPE_2D);
+        }
+        copy_image(from, bench_.present_copy);
+    }
     const uint64_t before = submitted_;
     const bool split = before != bench_.replay_start; // (the ring filled, or an image was made again)
     end_rendering();
