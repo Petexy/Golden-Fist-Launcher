@@ -719,6 +719,18 @@ class Commands(Folders):
         self.assertIn('@error needs the Python packages numpy, Pillow', r.stdout)
         self.assertFalse(os.path.exists(self.b))
 
+    def test_the_parts_the_launcher_has_words_for(self):
+        """Each fighter's @progress names its part as launcher/core/protocol.cpp knows it (test_fighter_phases.py)."""
+        made_pack(self.a, 'kazumi', 0)
+        for part, command in (('packing', ['--export', self.file, '--all', '--out', self.a]),
+                              ('unpacking', ['--import', self.file, '--all', '--game', self.home, '--out', self.b,
+                                             '--no-shared'])):
+            code, lines = run_main(command + ['--progress'])
+            self.assertEqual(code, 0, lines)
+            progress = [line.split() for line in lines if line.startswith('@progress')]
+            self.assertTrue(progress)
+            self.assertEqual({tuple(words[3:]) for words in progress}, {(part,)})
+
     def test_shared_is_made_once_at_the_end(self):
         """What the packs share, made as an add makes it, after every fighter; a game folder that is none is said
         before anything is written."""
