@@ -2,14 +2,15 @@
 
 Goal: a native Linux x86-64 Tekken Tag Tournament 2 (Wii U, EU v16) that runs
 **without CPU emulation, without Cemu**, and whose code can be freely modified
-afterwards. Decided 2026-10-01.
+afterwards. Decided 2026-10-01. (Since then also for Windows, and for Linux on
+64-bit ARM.)
 
 ```
 Tekken.rpx ──► cafe-recomp ──► generated/*.cpp  (one C++ function per guest function)
                                       │
                  runtime/ (native Cafe OS: coreinit, gx2→Vulkan, snd, vpad, fs)
                                       │
-                 PPC_FUNC(sub_...) overrides of guest functions ──► ttt2 (ELF x86-64)
+                 PPC_FUNC(sub_...) overrides of guest functions ──► ttt2 (ELF x86-64 or ARM64)
 ```
 
 ## Why our own recompiler
@@ -2307,14 +2308,21 @@ Game builds the project itself with a pinned LLVM-MinGW,
   through the loader's cache, so no development packages are needed (else
   in `LD_LIBRARY_PATH`, `LIBRARY_PATH` or the compiler's library path, with
   a run path to their folder). `needs` is the newest glibc and libstdc++
-  versions the kit's programs need, for the messages. The stub
+  versions the kit's programs need, for the messages. A kit is for the
+  processor it was built on (`launcher/core/processor.h`): ARM64's has no
+  `native/oodle.so`, and its `kit.ini` has `ordered`, the option the
+  generated code is compiled with where the kernel cannot give the game
+  program x86-64's memory order (`CAFE_ORDERED_MEMORY=1`; the archives are
+  the same). The stub
   (`kit_stub.cmake`) defines empty what the runtime uses of the generated
   code (the tables of `cafe/generated.h`, no entries, and the `sub_*`
   functions it calls or hooks, by name only): the kit build links it with
   `kit.ini`'s lines and starts it before it writes them.
 - **`ttt2-build check|install|update`** checks the game's
   `code/Tekken.rpx` (the v16 hash; the update over the base game, as
-  `wua.cpp` reads it), the processor (x86-64-v3), that cafe-recomp starts,
+  `wua.cpp` reads it), the processor (x86-64-v3; on ARM64 any, and whether
+  the kernel can switch x86-64's memory order on, asked in a child process
+  with `PR_SET_MEM_MODEL`; `TTT2_MEMORY_ORDER=software` says it cannot), that cafe-recomp starts,
   a compiler (`--compiler`, `$CXX`, else `clang++`, `clang++-N`, `g++`,
   `g++-N`; one that says it is a compiler tried already is skipped, so each
   of ccache's links counts; each tried on a file that needs guaranteed tail
@@ -2333,7 +2341,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   with Clang on 12 threads, 5 with GCC. It works in
   `$XDG_CACHE_HOME/ttt2/build/run-XXXXXX`, deleted afterwards (one left by
   a killed build is deleted by the next); SIGTERM stops the compilers and
-  cleans up. `<folder>/.ttt2-build` names the kit version and the compiler:
+  cleans up. `<folder>/.ttt2-build` names the kit version and the compiler
+  (on ARM64 also the memory order it was built for):
   the launcher offers Update when its kit's version differs.
 - **Progress**, one line each on stdout (anything else is log text):
   `@step <id> <text>` (check, extract, recompile, compile, link, copy,
@@ -2344,8 +2353,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
 - **The importer's side** (`tools/characters/launcher.py`): `status` is one
   JSON object, in about 0.1 s and without numpy, with what adding fighters
   needs (numpy and Pillow, and whether the launcher can download them for
-  this Python: `get_python_packages.py`, PyPI's wheels pinned per Python
-  version in `ttt2char/python_packages.lock.json`, unpacked into
+  this Python: `get_python_packages.py`, PyPI's wheels pinned per processor
+  and Python version in `ttt2char/python_packages.lock.json`, unpacked into
   `~/.local/share/ttt2/python/cp3XY`, which `ttt2char` puts on its path
   before site-packages; gamescope, pactl, each game's helper, a C
   compiler or the kit's prebuilt `native/*.so`, Steam, Tekken 7's folder or why it cannot be used and whether
@@ -2532,7 +2541,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   when its inputs changed, and starts it (`build_launcher.py`).
 - **What launchers up to 0.8.0 rely on** when they update to a newer one, so
   it stays: a release tagged `v<version>` with one `x86_64` `.AppImage` and one
-  `x86_64` `.exe`; `--version` printing exactly `ttt2-launcher <version>`
+  `x86_64` `.exe` (they pass over the `aarch64` `.AppImage` beside them; an
+  ARM64 launcher takes only that one); `--version` printing exactly `ttt2-launcher <version>`
   without a display; `TTT2_LAUNCHER_AFTER`; the `.exe` a 64-bit program with
   its files in the `TTT2PAY1` format (`core/payload.h`: the paths and bytes,
   then their size, count and SHA-256), `launcher/builder/CMakeLists.txt` among
@@ -2556,8 +2566,8 @@ Python caches; each text `release_checks.sh` lists must be there), adds `AppRun`
 it starts must not load anything of the AppImage), the desktop entry, the
 icon and `.DirIcon` at the AppDir's root, and packs it as zstd squashfs
 behind the AppImage type 2 runtime (downloaded once to `--runtime-cache DIR`,
-`$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked to be an
-x86-64 ELF program; the runtime reads a file back before the image is put
+`$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked by its
+SHA-256 and to be an ELF program for the processor; the runtime reads a file back before the image is put
 in place). Its programs are linked with LLD: GNU ld copies the ISA level the
 system's `Scrt1.o` is marked with into every program, and on a system built
 for its own processor (CachyOS's znver4 packages) that is x86-64-v4, which
@@ -2568,7 +2578,10 @@ file hold an AVX-512 instruction: such a system's own static libraries are
 compiled for its processor (the kit's programs once linked CachyOS's
 x86-64-v4 `libstdc++.a` and `libgcc_eh.a`, and a Steam Deck stopped them at
 start-up with SIGILL, "exit code 132"), so the kit's programs use the
-system's libstdc++, like the launcher. cafe-recomp is C++23: GCC 16's
+system's libstdc++, like the launcher. On ARM64 the check is instead that
+every segment is aligned to 64 KiB, the largest page a kernel there may
+have: a program linked for 4 KiB pages does not start on Asahi Linux's
+16 KiB ones. cafe-recomp is C++23: GCC 16's
 libstdc++ declares `std::format`'s code an extern template only in C++20,
 which made C++20 programs need GCC 16's libstdc++. The launcher has SDL 3
 built in (`TTT2_LAUNCHER_SDL=static`: `third_party/SDL` at its pinned

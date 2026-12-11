@@ -17,7 +17,8 @@ the release programs are made, and how to run the tests.
 ## Requirements
 
 - Linux on x86-64 with AVX2 and FMA (x86-64-v3: Intel Haswell, AMD Excavator
-  or newer).
+  or newer), or on 64-bit ARM (ARM64, aarch64). A build is for the processor
+  it is made on.
 - A Vulkan 1.3 GPU and driver with `VK_EXT_external_memory_host` and push
   descriptors (current AMD, Intel and NVIDIA drivers).
 - To build: Git, CMake 3.20+, Ninja, Clang (or GCC 15+), Python 3, and the
@@ -41,6 +42,18 @@ sudo pacman -S --needed base-devel git cmake ninja clang python zstd zlib openss
 # and for the launcher's release programs (openssl-3: the OpenSSL the players' systems have, for the AppImage's kit)
 sudo pacman -S --needed lld squashfs-tools openssl-3 libx11 libxext libxrandr libxcursor libxfixes libxi libxss libxtst libxkbcommon wayland wayland-protocols libdecor libpulse pipewire alsa-lib systemd-libs dbus mesa
 ```
+
+On Fedora (x86-64 and ARM64):
+
+```bash
+sudo dnf install git cmake ninja-build clang gcc-c++ python3 python3-numpy python3-pillow libzstd-devel zlib-ng-compat-devel openssl-devel vulkan-headers vulkan-loader-devel SDL3-devel libshaderc-devel mingw64-gcc
+# and for the launcher's release programs
+sudo dnf install lld llvm squashfs-tools librsvg2-tools libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel libXi-devel libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols-devel libdecor-devel pulseaudio-libs-devel pipewire-devel alsa-lib-devel systemd-devel dbus-devel mesa-libGL-devel mesa-libEGL-devel mesa-libgbm-devel
+```
+
+Fedora's Clang makes position-independent programs only when told to, and the launcher's kit is left out without
+them: configure there with `-DCMAKE_C_FLAGS=-fPIE -DCMAKE_CXX_FLAGS=-fPIE -DCMAKE_EXE_LINKER_FLAGS=-pie`
+(`make_appimage.sh` does so itself).
 
 Other distributions package the same libraries under similar names; older
 releases such as Ubuntu 24.04 and Debian 12 ship SDL and Vulkan headers that
@@ -96,8 +109,12 @@ launcher/appimage/make_appimage.sh Golden_Fist_Launcher-x86_64.AppImage build-ap
 ```
 
 It builds in a folder of its own (here `build-appimage`; Git ignores it and
-the AppImage), needs LLD and `mksquashfs`,
+the AppImage), needs LLD, `mksquashfs` and MinGW (for the kit's helpers;
+`--without-helpers` makes one to try without them),
 and downloads the AppImage runtime once (`--runtime-cache DIR` says where).
+The AppImage is for the kind of processor it is made on: on an ARM64 PC name
+it `Golden_Fist_Launcher-aarch64.AppImage`. The kit in it is compiled and
+started while it is made, so there is no cross-building.
 What the AppImage needs on a player's PC: [The AppImage](LAUNCHER.md#the-appimage).
 
 ## The Windows launcher
@@ -124,23 +141,24 @@ scanners' guesses take that for a dropper's payload less often; the `.exe` is
 not code-signed, so Windows Defender may still flag a new build by guess
 (`…!ml`): report it to Microsoft as a false positive. Attach it to the release
 as it is named here: each launcher takes its own file from a release
-(`.AppImage`, `.exe`).
+(the `.exe`, or the `.AppImage` named for its processor).
 
 ## Releases
 
 A release is tagged `v<version>` (`v0.1.1`) with
-the AppImage and the Windows launcher attached, both built with that version as `TTT2_LAUNCHER_VERSION` in
+the AppImages (x86-64 and ARM64) and the Windows launcher attached, all built with that version as `TTT2_LAUNCHER_VERSION` in
 `launcher/builder/CMakeLists.txt`: before it replaces anything each launcher
 checks that the new one is that version (the AppImage by its `--version`, the
 `.exe` by the files in it). How the launchers update themselves: [Updates](LAUNCHER.md#updates).
 
 GitHub Actions makes the release's files and its draft (`.github/workflows/build.yml`). Every run's launcher job
-uploads the three files as the artifact `release-files`: the `.exe`, the AppImage, and
+uploads three files as the artifact `release-files`: the `.exe`, the x86-64 AppImage, and
 `Golden_Fist_Launcher-x86_64.tar.gz`, the AppImage's `usr/` as a folder with the start script
 `golden-fist-launcher` for systems where AppImages don't start (`launcher/appimage/make_tarball.sh AppDir OUTPUT`,
-which starts it as a player would before packing it). On a push to `main` with every job green, the release job
-makes the draft release `v<version>`, or brings the draft up to date: those three files and nothing else, and as
-notes `CHANGELOG.md`'s section of that version (its sections under a "What's new" heading) followed by
+which starts it as a player would before packing it). The `linux-arm64` job, on an ARM64 runner, uploads the AppImage
+and the folder for ARM64 (`Golden_Fist_Launcher-aarch64.AppImage` and `.tar.gz`) as `release-files-arm64`. On a push to
+`main` with every job green, the release job makes the draft release `v<version>`, or brings the draft up to date:
+those five files and nothing else, and as notes `CHANGELOG.md`'s section of that version (its sections under a "What's new" heading) followed by
 `.github/release/footer.md` with the files' SHA-256 (`tools/release_notes.py`, which stops when `CHANGELOG.md` has
 no section of that version). It checks that GitHub's digest of each file is its SHA-256. The tag is made when the
 draft is published by hand; once `v<version>` is published, later pushes change nothing.
