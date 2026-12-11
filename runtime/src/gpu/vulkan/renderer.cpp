@@ -341,33 +341,54 @@ void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan
     const int index = scan_target == gx2::kScanDrc ? 1 : 0;
     Target* t = color_target(buffer);
     if (t == nullptr) return;
-    const uint32_t width = std::min(scaled(buffer.surface.width, t->scale), t->image.width);
-    const uint32_t height = std::min(scaled(buffer.surface.height, t->scale), t->image.height);
+    end_rendering(); // (a draw into it from here on begins a pass: change_target)
+    do_clear(*t);
+    scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale), t->image.width),
+                           std::min(scaled(buffer.surface.height, t->scale), t->image.height), false};
+    scan_valid_[index] = true;
+    if (bench_.flags & Bench::kOldWays) scan_image(index);
+    if (tracing()) {
+        std::fprintf(stderr, "trace: copy to scan %u from 0x%08X fmt 0x%03X %ux%u\n", scan_target, t->address, t->format,
+                     scan_source_[index].width, scan_source_[index].height);
+    }
+}
+
+// The TV's (0) or the GamePad's (1) image, apart from the target it was
+// rendered into.
+const Image& Renderer::scan_image(int index) {
     Image& scan = scan_[index];
-    if (scan.image == VK_NULL_HANDLE || scan.width != width || scan.height != height || scan.format != t->image.format) {
+    ScanSource& source = scan_source_[index];
+    if (source.target == nullptr) return scan;
+    const Image& from = source.target->image;
+    if (scan.image == VK_NULL_HANDLE || scan.width != source.width || scan.height != source.height ||
+        scan.format != from.format) {
         if (scan.image != VK_NULL_HANDLE) {
             submit(true);
             destroy_image(scan);
         }
-        scan = create_image(t->image.format, VK_IMAGE_ASPECT_COLOR_BIT, width, height, 1, 1,
+        scan = create_image(from.format, VK_IMAGE_ASPECT_COLOR_BIT, source.width, source.height, 1, 1,
                             VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                 VK_IMAGE_USAGE_SAMPLED_BIT,
                             VK_IMAGE_VIEW_TYPE_2D);
     }
-    if (bench_.flags & Bench::kNoCopies) return;
-    end_rendering();
-    barrier();
-    VkImageCopy region{};
-    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.extent = {width, height, 1};
-    vkCmdCopyImage(cmd(), t->image.image, VK_IMAGE_LAYOUT_GENERAL, scan.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
-    barrier();
-    scan_valid_[index] = true;
-    profile_mark("copy to scan buffer", t->address, width, height);
-    if (tracing()) {
-        std::fprintf(stderr, "trace: copy to scan %u from 0x%08X fmt 0x%03X %ux%u\n", scan_target, t->address, t->format,
-                     width, height);
+    copy_image(from, scan);
+    profile_mark("copy to scan buffer", source.target->address, source.width, source.height);
+    source.target = nullptr;
+    return scan;
+}
+
+// (A frame shown already stays on the screen by itself: what the title
+// shows next comes with a copy of its own. Without one the display keeps
+// the image it has.)
+void Renderer::release_scan(const Target& t) {
+    for (int i = 0; i < 2; ++i) {
+        if (scan_source_[i].target != &t) continue;
+        if (scan_source_[i].shown) {
+            scan_source_[i].target = nullptr;
+            scan_valid_[i] = false;
+        } else {
+            scan_image(i);
+        }
     }
 }
 
@@ -433,6 +454,7 @@ void Renderer::capture() {
             std::snprintf(name, sizeof(name), "/frame%llu_%s_%08X_%03X_%ux%u.png",
                           static_cast<unsigned long long>(frame_number_), t->depth ? "depth" : "color", t->address,
                           t->format, t->pitch, t->height);
+            do_clear(*t);
             save_image(t->image, std::string(dir) + name);
         }
     }
@@ -442,7 +464,7 @@ void Renderer::capture() {
         if (!scan_valid_[s] || (tv_only && s == 1)) continue;
         char name[64];
         std::snprintf(name, sizeof(name), "/%s_%04u.png", s == 0 ? "tv" : "drc", index);
-        save_image(scan_[s], std::string(dir) + name);
+        save_image(scan_image(s), std::string(dir) + name);
     }
     captured_frame_ = tv_only ? -1 : static_cast<int64_t>(frame_number_);
     captured_index_ = index;
@@ -466,7 +488,7 @@ void Renderer::capture() {
 void Renderer::save_sequence_image(uint32_t n) {
     char name[64];
     std::snprintf(name, sizeof(name), "/seq_%04u_%03u_%u.png", sequence_index_, sequence_frame_, n);
-    save_image(scan_[0], std::string(std::getenv("TTT2_CAPTURE")) + name);
+    save_image(scan_image(0), std::string(std::getenv("TTT2_CAPTURE")) + name);
 }
 
 // ------------------------------------------------------------ profiling
@@ -525,6 +547,7 @@ void Renderer::swap() {
     if (shadow_check_) check_shadows();
     capture();
     show_frame();
+    scans_shown();
     if (profiling_) {
         submit(true);
         profile_report();

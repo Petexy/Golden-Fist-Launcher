@@ -957,6 +957,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         bool scaled;
     };
     bool samples_target = false; // a texture that a render target's content came from
+    std::copy(colors.begin(), colors.end(), attached_.begin());
+    attached_[8] = depth;
     Bound vs_textures[abi::kTextureSlots]{}, ps_textures[abi::kTextureSlots]{};
     const auto bind_textures = [&](const ShaderModule* s, uint32_t resource_base, uint32_t sampler_base,
                                    uint32_t border_base, Bound* out) {
@@ -982,8 +984,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
             }
-            out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
-            samples_target = samples_target || t->source != nullptr;
+            if (t->viewed) {
+                out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
+                             t->viewed->scale > 1};
+            } else {
+                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+            }
+            samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
         return true;
     };
@@ -1341,34 +1348,58 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             !std::equal(colors.begin(), colors.end(), pass_colors_.begin())) {
             end_rendering();
             uint32_t width = UINT32_MAX, height = UINT32_MAX;
-            VkRenderingAttachmentInfo ca[8]{};
             for (uint32_t i = 0; i < color_count; ++i) {
-                ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
                 if (colors[i] == nullptr) continue;
-                ca[i].imageView = colors[i]->image.view;
-                ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-                ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 width = std::min(width, colors[i]->image.width);
                 height = std::min(height, colors[i]->image.height);
             }
-            VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             if (depth) {
-                da.imageView = depth->image.view;
-                da.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-                da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 width = std::min(width, depth->image.width);
                 height = std::min(height, depth->image.height);
             }
             if (width == UINT32_MAX) width = height = 1;
+            // A clear waiting in a target the pass covers whole is its load.
+            const auto load = [&](const Target* t, VkImageAspectFlags aspect) {
+                if (!(t->clear_aspect & aspect)) return VK_ATTACHMENT_LOAD_OP_LOAD;
+                if (t->image.width != width || t->image.height != height) {
+                    do_clear(*t);
+                    return VK_ATTACHMENT_LOAD_OP_LOAD;
+                }
+                const_cast<Target*>(t)->clear_aspect &= ~aspect;
+                return VK_ATTACHMENT_LOAD_OP_CLEAR;
+            };
+            VkRenderingAttachmentInfo ca[8]{};
+            for (uint32_t i = 0; i < color_count; ++i) {
+                ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                if (colors[i] == nullptr) continue;
+                change_target(*colors[i]);
+                ca[i].imageView = colors[i]->image.view;
+                ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                ca[i].loadOp = load(colors[i], VK_IMAGE_ASPECT_COLOR_BIT);
+                ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                ca[i].clearValue.color = colors[i]->clear_color;
+            }
+            VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, sa{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            if (depth) {
+                change_target(*depth);
+                da.imageView = depth->image.view;
+                da.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                da.clearValue.depthStencil = depth->clear_depth;
+                sa = da;
+                da.loadOp = load(depth, VK_IMAGE_ASPECT_DEPTH_BIT);
+                sa.loadOp = has_stencil(depth->image.format) ? load(depth, VK_IMAGE_ASPECT_STENCIL_BIT)
+                                                             : VK_ATTACHMENT_LOAD_OP_LOAD;
+            }
+            // (Clears done here end any pass: begun below, after them.)
+            end_rendering();
             VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
             info.renderArea = {{0, 0}, {width, height}};
             info.layerCount = 1;
             info.colorAttachmentCount = color_count;
             info.pColorAttachments = ca;
             info.pDepthAttachment = depth ? &da : nullptr;
-            info.pStencilAttachment = depth && has_stencil(depth->image.format) ? &da : nullptr;
+            info.pStencilAttachment = depth && has_stencil(depth->image.format) ? &sa : nullptr;
             vkCmdBeginRendering(cmd(), &info);
             ++bench_.pass;
             rendering_ = true;
@@ -1551,7 +1582,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                              stage, slot, w[2] << 8, texture_surface_format(w[1], w[4]), ((w[0] >> 19) & 0x1FFF) + 1,
                              (w[1] & 0x1FFF) + 1, ((w[1] >> 13) & 0x1FFF) + 1, w[0] & 7, (w[0] >> 3) & 0xF,
                              ((w[0] >> 8) & 0x7FF) * 8 + 8, (w[5] & 0xF) + 1, (w[4] >> 16) & 0xFFF,
-                             t && t->source ? "(render target)" : "(memory)");
+                             t && (t->source || t->viewed) ? "(render target)" : "(memory)");
             }
         };
         trace_textures(vs, resource::kVsTexture, "vs");

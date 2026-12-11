@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <string>
 
 namespace cafe::gpu::vk {
 namespace {
@@ -41,7 +42,17 @@ bool Renderer::bench_next() {
                            {"one pixel (vertices alone)", B::kOnePixel},
                            {"null textures", B::kNullTextures},
                            {"with stream-out draws", B::kStreamOut},
+                           {"whole frame", 0},
+                           {"as before (copies of targets sampled and shown, clears apart)", B::kOldWays},
                            {"whole frame", 0}};
+    } else if (bench_.index == 0 && std::getenv("TTT2_GPU_BENCH_SHORT")) {
+        // (TTT2_GPU_BENCH_SHORT: the frame as it is and as before, by turns.)
+        bench_.variants.resize(2);
+        for (int i = 0; i < 4; ++i) {
+            bench_.variants.push_back({"as before (copies of targets sampled and shown, clears apart)", B::kOldWays});
+            bench_.variants.push_back({"whole frame", 0});
+        }
+        ++bench_.index;
     } else if (bench_.index == 0) {
         // (The frame's passes and shaders are known now.)
         for (uint32_t i = 0; i < bench_.passes.size(); ++i) {
@@ -77,6 +88,7 @@ bool Renderer::bench_next() {
         return false;
     }
     submit(true);
+    bench_.replay_start = submitted_;
     bench_.flags = bench_.variants[bench_.index].flags;
     bench_.pass = UINT32_MAX;
     return true;
@@ -86,6 +98,7 @@ bool Renderer::bench_next() {
 void Renderer::bench_finish() {
     constexpr uint32_t kTimes = 16;
     const uint64_t before = submitted_;
+    const bool split = before != bench_.replay_start; // (the ring filled, or an image was made again)
     end_rendering();
     bench_.repeat = kTimes;
     bench_.started = now_ms();
@@ -95,7 +108,13 @@ void Renderer::bench_finish() {
     const Bench::Variant& v = bench_.variants[bench_.index];
     if (bench_.index == 1) bench_.whole = ms;
     std::fprintf(stderr, "bench: %7.3f ms  %+7.3f  %s%s\n", ms, bench_.index == 0 ? 0.0 : ms - bench_.whole, v.name.c_str(),
-                 submitted_ != before + 1 ? "  (several submissions: not to be trusted)" : "");
+                 split || submitted_ != before + 1 ? "  (several submissions: not to be trusted)" : "");
+    // TTT2_GPU_BENCH_SAVE=directory: each variant's TV image, bench_NN.png.
+    if (const char* dir = std::getenv("TTT2_GPU_BENCH_SAVE")) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "/bench_%02zu.png", bench_.index);
+        save_image(scan_image(0), dir + std::string(name));
+    }
 }
 
 } // namespace cafe::gpu::vk
