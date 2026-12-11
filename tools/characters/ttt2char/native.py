@@ -50,6 +50,16 @@ def prebuilt(name):
     return path if path and os.path.isfile(path) else None
 
 
+def parts():
+    """The C parts this processor has (oodle.c runs Tekken 8's own x86-64 code)."""
+    return ('decimate',) if platform.machine().lower() in PROCESSOR_FLAGS else ('decimate', 'oodle')
+
+
+def all_prebuilt():
+    """Whether every one of them is there prebuilt, so that an import needs no compiler."""
+    return all(map(prebuilt, parts()))
+
+
 def _source_path(source):
     return source if os.path.isabs(source) else os.path.join(PACKAGE_DIR, source)
 

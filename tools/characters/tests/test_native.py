@@ -89,6 +89,19 @@ class Native(unittest.TestCase):
         self.assertEqual(options('x86_64'), [a for a in arm64 if a not in ('-ffp-contract=off', '-fsigned-char')])
         self.assertEqual(options('AMD64'), options('x86_64'))
 
+    def test_all_prebuilt_by_processor(self):
+        decimate, oodle = (os.path.join(self.dir, name) for name in ('decimate.so', 'oodle.so'))
+        for path in (decimate, oodle):
+            open(path, 'wb').close()
+        for machine, names, want in (('x86_64', {'DECIMATE': decimate, 'OODLE': oodle}, True),
+                                     ('x86_64', {'DECIMATE': decimate, 'OODLE': ''}, False),
+                                     ('x86_64', {'DECIMATE': '', 'OODLE': oodle}, False),
+                                     ('aarch64', {'DECIMATE': decimate, 'OODLE': ''}, True),
+                                     ('aarch64', {'DECIMATE': '', 'OODLE': ''}, False)):
+            env = {'TTT2_NATIVE_' + name: path for name, path in names.items()}
+            with mock.patch('platform.machine', return_value=machine), mock.patch.dict(os.environ, env):
+                self.assertEqual(native.all_prebuilt(), want, (machine, names))
+
     def test_no_compiler(self):
         env = dict(os.environ)
         env.pop('CC', None)
