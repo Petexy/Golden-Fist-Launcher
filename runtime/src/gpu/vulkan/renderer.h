@@ -186,6 +186,7 @@ public:
     void begin_replay(uint32_t n) override;
     void end_replay() override;
     void frame_shown() override;
+    bool bench_next() override;
     void retired(uint64_t value) override;
 
 private:
@@ -752,6 +753,31 @@ private:
         uint32_t a, b, c;
     };
     std::vector<ProfileMark> profile_marks_;
+
+    // TTT2_GPU_BENCH (bench.cpp).
+    struct Bench {
+        enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
+                          kSkipPass = 64, kSkipShader = 128 };
+        struct Variant {
+            std::string name;
+            uint32_t flags = 0, pass = 0;
+            uint64_t shader = 0;
+        };
+        struct Pass {
+            uint32_t address = 0, width = 0, height = 0, draws = 0, vertices = 0;
+            bool depth = false;
+            uint64_t vs = 0, ps = 0;
+        };
+        bool on = false, done = false;
+        uint32_t flags = 0, pass = UINT32_MAX, repeat = 1;
+        size_t index = 0;
+        double started = 0, whole = 0;
+        std::vector<Variant> variants;
+        std::vector<Pass> passes;
+        std::map<uint64_t, Pass> shaders;
+    };
+    Bench bench_;
+    void bench_finish();
 
     // Statistics, printed every ten seconds.
     uint64_t frames_ = 0, draws_ = 0, skipped_draws_ = 0, waits_ = 0;

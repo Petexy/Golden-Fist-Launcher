@@ -221,6 +221,7 @@ void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t wid
                                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     }
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     VkBufferImageCopy region{};
@@ -286,6 +287,7 @@ bool Renderer::load_texture_from_targets(Texture& t) {
         return false;
     }
     if (t.scale != scale) create_texture_image(t, scale);
+    if (bench_.flags & Bench::kNoCopies) return true;
     const uint32_t block = f.compressed ? 4 : 1;
     end_rendering();
     barrier();

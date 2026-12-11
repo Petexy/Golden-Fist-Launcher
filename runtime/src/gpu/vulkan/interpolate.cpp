@@ -500,6 +500,7 @@ void Renderer::note_target_read(const Target* c) {
 }
 
 void Renderer::copy_image(const Image& src, const Image& dst) {
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     VkImageCopy region{};
@@ -766,6 +767,10 @@ void Renderer::end_replay() {
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replay_started_).count();
         replay_seconds_ += seconds;
         frame_replay_seconds_ += seconds;
+        return;
+    }
+    if (bench_.on) {
+        bench_finish();
         return;
     }
     show_extra_frame();

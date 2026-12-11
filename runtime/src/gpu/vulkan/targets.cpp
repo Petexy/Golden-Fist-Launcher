@@ -174,6 +174,7 @@ Target* Renderer::depth_target(const gx2::DepthBuffer& buffer) {
 void Renderer::clear_color(const Registers&, const gx2::ColorBuffer& buffer, const float rgba[4]) {
     Target* t = color_target(buffer);
     if (t == nullptr) return;
+    if (bench_.flags & Bench::kNoClears) return;
     end_rendering();
     barrier();
     VkClearColorValue value{};
@@ -204,6 +205,7 @@ void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buf
     if (flags & 2) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
     aspect &= t->image.aspect;
     if (aspect == 0) return;
+    if (bench_.flags & Bench::kNoClears) return;
     end_rendering();
     barrier();
     VkClearDepthStencilValue value{std::clamp(depth, 0.0f, 1.0f), stencil & 0xFF};
@@ -224,6 +226,7 @@ void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buf
 void Renderer::copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
                                   uint32_t width, uint32_t height) {
     note_target_read(&src);
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     const VkImageAspectFlags aspect = dst.aspect & src.image.aspect;

@@ -124,7 +124,7 @@ VkCommandBuffer Renderer::cmd() {
         cmd_ = slot.cmd;
         recording_time_ = now_seconds();
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        bi.flags = bench_.on ? VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT : VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(cmd_, &bi));
         recording_ = true;
         vkCmdResetQueryPool(cmd_, busy_pool_, 2 * slot_, 2);
@@ -167,6 +167,12 @@ uint64_t Renderer::submit(bool wait) {
         si.pSignalSemaphores = &timeline_;
         {
             std::lock_guard lock(queue_mutex_);
+            for (uint32_t i = 1; i < bench_.repeat; ++i) {
+                VkSubmitInfo again{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+                again.commandBufferCount = 1;
+                again.pCommandBuffers = &cmd_;
+                VK_CHECK(vkQueueSubmit(ctx_.queue, 1, &again, VK_NULL_HANDLE));
+            }
             VK_CHECK(vkQueueSubmit(ctx_.queue, 1, &si, VK_NULL_HANDLE));
         }
         slots_[slot_].value = value;
@@ -348,6 +354,7 @@ void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan
                                 VK_IMAGE_USAGE_SAMPLED_BIT,
                             VK_IMAGE_VIEW_TYPE_2D);
     }
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     VkImageCopy region{};
