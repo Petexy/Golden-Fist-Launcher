@@ -77,6 +77,18 @@ class Native(unittest.TestCase):
         subprocess.run([sys.executable, '-c', 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).answer() == 7',
                         out], check=True)
 
+    def test_options_by_processor(self):
+        # (ARM64's compilers fuse a*b+c and have an unsigned char: without both, as on x86-64, whose options stay)
+        def options(machine):
+            with mock.patch.object(native.platform, 'machine', return_value=machine):
+                return native._command('cc', 'a.c', 'a.so', 'shared', (), ('-lm',))
+        arm64 = options('aarch64')
+        self.assertIn('-ffp-contract=off', arm64)
+        self.assertIn('-fsigned-char', arm64)
+        self.assertEqual(options('ARM64'), arm64)
+        self.assertEqual(options('x86_64'), [a for a in arm64 if a not in ('-ffp-contract=off', '-fsigned-char')])
+        self.assertEqual(options('AMD64'), options('x86_64'))
+
     def test_no_compiler(self):
         env = dict(os.environ)
         env.pop('CC', None)
