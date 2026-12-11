@@ -123,9 +123,17 @@ void write_register(uint32_t index, uint32_t value) {
     if (g_log.enabled) g_log.events.push_back({LogEvent::kRegister, index, value});
 }
 
-uint32_t rd32(uint32_t address) { return byteswap_value(*guest<uint32_t>(address)); }
-void wr32(uint32_t address, uint32_t value) { *guest<uint32_t>(address) = byteswap_value(value); }
-void wr64(uint32_t address, uint64_t value) { *guest<uint64_t>(address) = byteswap_value(value); }
+// The title's threads and the command processor wait for each other's words
+// in memory: what was written before such a word is seen by who reads it
+// (on x86-64 these are ordinary loads and stores).
+uint32_t rd32(uint32_t address) { return byteswap_value(__atomic_load_n(guest<uint32_t>(address), __ATOMIC_ACQUIRE)); }
+void wr32(uint32_t address, uint32_t value) {
+    __atomic_store_n(guest<uint32_t>(address), byteswap_value(value), __ATOMIC_RELEASE);
+}
+void wr64(uint32_t address, uint64_t value) {
+    __atomic_thread_fence(__ATOMIC_RELEASE); // (the address may be no multiple of 8)
+    *guest<uint64_t>(address) = byteswap_value(value);
+}
 
 void set_register(uint32_t address, uint32_t value) {
     if (address >= kRegisterSpaceSize) fatal("GPU: register write outside the register space: 0x%05X", address);

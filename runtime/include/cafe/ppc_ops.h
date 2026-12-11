@@ -6,6 +6,7 @@
 // Assumes FPSCR[RN]=nearest and NI=0: the census found no mffs, mtfsf,
 // mtfsfi or mtfsb* in the game, so it never changes them.
 
+#include "cafe/generated.h"
 #include "cafe/ppc_context.h"
 
 #include <array>
@@ -85,16 +86,36 @@ namespace cafe::ppc {
 // GPU), so every access is volatile: the compiler performs each load and
 // store the guest program performs, in program order, and cannot cache
 // memory in registers. Without this a guest loop polling a flag that
-// another thread sets compiles to a single read. x86 performs the unaligned
-// accesses natively.
+// another thread sets compiles to a single read. x86-64 and ARM64 perform
+// the unaligned accesses natively.
+//
+// Other threads see those accesses in program order too: the processor does
+// that on x86-64, and on ARM64 where it is asked to (Apple's processors:
+// runtime/src/host/memory_order.h). CAFE_ORDERED_MEMORY=1 (cafe/generated.h)
+// is for other ARM64 processors: a barrier after each load and before each
+// store, which together keep every order x86-64 does.
 namespace mem {
+#if CAFE_ORDERED_MEMORY && defined(__aarch64__)
+inline void loaded() { __asm__ volatile("dmb ishld" ::: "memory"); }
+inline void storing() { __asm__ volatile("dmb ishst" ::: "memory"); }
+#else
+inline void loaded() {}
+inline void storing() {}
+#endif
 using u16 = uint16_t __attribute__((aligned(1), may_alias));
 using u32 = uint32_t __attribute__((aligned(1), may_alias));
 using u64 = uint64_t __attribute__((aligned(1), may_alias));
 template <typename T>
-inline T load(const uint8_t* p) { return *reinterpret_cast<const volatile T*>(p); }
+inline T load(const uint8_t* p) {
+    const T v = *reinterpret_cast<const volatile T*>(p);
+    loaded();
+    return v;
+}
 template <typename T, typename V>
-inline void store(uint8_t* p, V v) { *reinterpret_cast<volatile T*>(p) = v; }
+inline void store(uint8_t* p, V v) {
+    storing();
+    *reinterpret_cast<volatile T*>(p) = v;
+}
 } // namespace mem
 
 inline uint8_t ld8(const uint8_t* base, uint32_t ea) { return mem::load<uint8_t>(base + ea); }

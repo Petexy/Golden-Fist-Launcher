@@ -3,6 +3,9 @@
 #include "gpu/latte.h"
 #include "gx2/types.h"
 
+#include <atomic>
+#include <cstdio>
+
 namespace cafe::gpu::vk {
 namespace {
 
@@ -10,6 +13,7 @@ using namespace latte;
 
 bool g_a4b4g4r4 = false;
 bool g_a1b5g5r5 = false;
+bool g_r4g4 = false;
 
 constexpr VkComponentSwizzle R = VK_COMPONENT_SWIZZLE_R, G = VK_COMPONENT_SWIZZLE_G, B = VK_COMPONENT_SWIZZLE_B,
                              A = VK_COMPONENT_SWIZZLE_A, I = VK_COMPONENT_SWIZZLE_IDENTITY;
@@ -37,6 +41,7 @@ void init_formats(VkPhysicalDevice physical) {
     const VkFormatFeatureFlags sampled = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     g_a4b4g4r4 = supported(physical, VK_FORMAT_A4B4G4R4_UNORM_PACK16, sampled);
     g_a1b5g5r5 = supported(physical, VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR, sampled);
+    g_r4g4 = supported(physical, VK_FORMAT_R4G4_UNORM_PACK8, sampled);
 }
 
 FormatInfo color_format(uint32_t gx2_format) {
@@ -51,6 +56,10 @@ FormatInfo color_format(uint32_t gx2_format) {
         f.bytes = 1;
         break;
     case fmt::k4_4: // X in the low nibble; Vulkan's R4G4 has R in the high one
+        if (!g_r4g4) {
+            static std::atomic_flag said; // (drawn as the driver likes)
+            if (!said.test_and_set()) std::fprintf(stderr, "ttt2: GPU: warning: a texture's format (R4G4) is not supported\n");
+        }
         f.format = VK_FORMAT_R4G4_UNORM_PACK8;
         f.swizzle = {G, R, I, I};
         f.bytes = 1;

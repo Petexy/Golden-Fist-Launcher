@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
     struct Tally { int encodings = 0; long runs = 0; long skipped = 0; long failures = 0; };
     std::map<std::string, Tally> tallies;
     long total_failures = 0;
+    Digest digest;
 
     for (size_t t = 0; t < kSemanticsTestCount; ++t) {
         const SemanticsTest& test = kSemanticsTests[t];
@@ -121,6 +122,8 @@ int main(int argc, char** argv) {
             test.function(ctx, ours);
             OracleState actual;
             to_oracle(ctx, actual);
+            digest.add(actual);
+            digest.add_memory(ours);
             std::string diff = compare(expected, actual);
             if (!memory_matches(ours, theirs)) {
                 diff += " memory differs;";
@@ -149,6 +152,6 @@ int main(int argc, char** argv) {
         std::printf("%-14s %5d %9ld %8ld %8ld%s\n", name.c_str(), t.encodings, t.runs, t.skipped,
                     t.failures, t.failures ? "  <--" : "");
     }
-    std::printf("\n%zu encodings, %ld mismatching runs\n", kSemanticsTestCount, total_failures);
+    std::printf("\n%zu encodings, %ld mismatching runs, results %016llX\n", kSemanticsTestCount, total_failures, digest.value());
     return total_failures == 0 ? 0 : 1;
 }

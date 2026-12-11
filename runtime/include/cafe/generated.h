@@ -7,6 +7,13 @@
 #include <cstddef>
 #include <cstdint>
 
+// 1: the generated code keeps the order of its memory accesses itself
+// (cafe/ppc_ops.h), for processors that cannot be asked for x86-64's order.
+// A compile option of the generated code; it is slower.
+#ifndef CAFE_ORDERED_MEMORY
+#define CAFE_ORDERED_MEMORY 0
+#endif
+
 namespace cafe {
 
 struct GuestFunction {
@@ -32,6 +39,7 @@ struct ProgramInfo {
     uint32_t heap_size;
     size_t compiled_entries;
     size_t total_entries;
+    bool ordered_memory = CAFE_ORDERED_MEMORY; // how the generated code was compiled
 };
 
 } // namespace cafe

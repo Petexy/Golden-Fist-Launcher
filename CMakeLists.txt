@@ -176,6 +176,12 @@ if(TTT2_GENERATED_DIR)
     target_include_directories(ttt2_generated PRIVATE runtime/include)
     target_compile_features(ttt2_generated PRIVATE cxx_std_20)
     target_compile_options(ttt2_generated PRIVATE ${TTT2_GENERATED_OPTIONS})
+    # For ARM64 processors that cannot order memory as x86-64 does when asked
+    # (runtime/src/host/memory_order.h; Apple's can): slower, so off.
+    option(TTT2_ORDERED_MEMORY "The generated code keeps x86-64's order of memory accesses itself" OFF)
+    if(TTT2_ORDERED_MEMORY)
+        target_compile_definitions(ttt2_generated PRIVATE CAFE_ORDERED_MEMORY=1)
+    endif()
 
     add_executable(ttt2 runtime/src/main.cpp)
     target_link_libraries(ttt2 PRIVATE cafe_runtime ttt2_generated)
