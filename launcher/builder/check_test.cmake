@@ -5,6 +5,8 @@
 #             to one program and clang is not installed: g++ is still tried
 # other_processor  a compiler that makes programs for another processor than
 #             the kit's is refused, saying so
+# memory_order  (ARM64) on a computer that cannot order memory as x86-64
+#             does, the game's code is compiled with the kit's option for it
 # broken_kit  a copy of the kit whose runtime needs a C++ library function
 #             this system lacks: the check step says so, before any build
 #
@@ -66,6 +68,17 @@ elseif(CASE STREQUAL "other_processor")
     file(CHMOD ${WORK}/clang++ PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
     run_check("@error cannot use the compiler ${WORK}/clang++: ${said}"
         ${BUILD} check --compiler ${WORK}/clang++ --work ${WORK}/work)
+elseif(CASE STREQUAL "memory_order")
+    # (TTT2_MEMORY_ORDER=software: as if the kernel could not. The compiler's
+    # arguments are kept, one per line.)
+    file(WRITE ${WORK}/clang++ "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '${WORK}/arguments'\nexec '${CXX}' \"$@\"\n")
+    file(CHMOD ${WORK}/clang++ PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    run_check("@ok;memory order: ARM64's (TTT2_MEMORY_ORDER=software)"
+        ${CMAKE_COMMAND} -E env TTT2_MEMORY_ORDER=software ${BUILD} check --compiler ${WORK}/clang++ --work ${WORK}/work)
+    file(STRINGS ${WORK}/arguments arguments REGEX "^-DCAFE_ORDERED_MEMORY=1$")
+    if(NOT arguments)
+        message(FATAL_ERROR "${CASE}: the code was not compiled with -DCAFE_ORDERED_MEMORY=1")
+    endif()
 elseif(CASE STREQUAL "broken_kit")
     get_filename_component(kit ${BUILD} DIRECTORY)
     get_filename_component(kit ${kit} DIRECTORY)

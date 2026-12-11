@@ -141,6 +141,7 @@ struct Kit {
     std::string version;
     std::string needs; // of the C and C++ libraries, in words ("glibc 2.38 and ...")
     std::vector<std::string> compile, link, libraries, flags;
+    std::vector<std::string> ordered; // ARM64: for compile too where the computer lacks x86-64's memory order
 };
 
 Kit read_kit() {
@@ -154,7 +155,8 @@ Kit read_kit() {
         fail("the launcher is incomplete: " + kit.folder.string() + " has no kit.ini or VERSION");
     }
     std::map<std::string, std::vector<std::string>*> lists = {
-        {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags}};
+        {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags},
+        {"ordered", &kit.ordered}};
     for (std::string line; std::getline(ini, line);) {
         const size_t equals = line.find('=');
         if (line.starts_with('#') || equals == std::string::npos) continue;
@@ -370,7 +372,7 @@ struct Build {
     std::unique_ptr<Work> work;
     Compiler compiler;
     std::vector<std::string> libraries; // their files, and run paths to the folders of those not in the loader's cache
-    bool x86_memory_order = true; // as host.h says
+    bool x86_memory_order = true; // as host.h says; false: the code is compiled with the kit's `ordered`
     unsigned jobs = 1;
     uint64_t compile_bytes = 0; // one compile's memory, at most
 };
@@ -684,14 +686,20 @@ Build prepare(const Options& options) {
     Build build;
     build.kit = read_kit();
     log("kit %s in %s", build.kit.version.c_str(), build.kit.folder.c_str());
-    // (The kit has one variant, which needs x86-64's memory order. A second
-    // one for ARM64 computers without it, with compile options and archives of
-    // its own, would be chosen here, before anything is compiled.)
-    build.x86_memory_order = x86_memory_order();
+    // The game needs x86-64's memory order: the kernel gives it to the game
+    // program, or else the code compiled here keeps it itself (as asked with
+    // TTT2_MEMORY_ORDER=software too, which the game program also knows).
     if (kProcessor == Processor::aarch64) {
-        log("memory order: %s", build.x86_memory_order
-                                    ? "x86-64's, which the kernel switches on for the game program"
-                                    : "ARM64's only: this kernel cannot switch x86-64's on, which the game needs");
+        const char* asked = std::getenv("TTT2_MEMORY_ORDER");
+        const bool software = asked && std::strcmp(asked, "software") == 0;
+        build.x86_memory_order = !software && x86_memory_order();
+        if (build.x86_memory_order) {
+            log("memory order: x86-64's, which this computer gives the game program");
+        } else {
+            log("memory order: ARM64's%s; the game's code is compiled to keep x86-64's",
+                software ? " (TTT2_MEMORY_ORDER=software)" : ", and this computer cannot give x86-64's");
+            build.kit.compile.insert(build.kit.compile.end(), build.kit.ordered.begin(), build.kit.ordered.end());
+        }
     }
     check_tools(build.kit);
     build.work = std::make_unique<Work>(work_root(options), !options.work, options.keep);

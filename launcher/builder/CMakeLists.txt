@@ -174,6 +174,14 @@ add_custom_command(OUTPUT ${stub_source}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake ttt2_kit_runtime ${kit_archive_files} VERBATIM)
 
+# The generated code's option for ARM64 processors that cannot order memory
+# as x86-64 does (cafe/generated.h); ttt2-build asks the player's. The
+# archives are the same for both.
+set(ordered)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(ordered -DCAFE_ORDERED_MEMORY=1)
+endif()
+
 # The libraries' files as this build links them; kit_ini.cmake reads their
 # sonames once they are known. It also compiles the stub into the kit, and
 # links it with the kit into kit_check (not part of the kit) to prove the
@@ -181,7 +189,7 @@ add_custom_command(OUTPUT ${stub_source}
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt CONTENT "$<JOIN:${libraries},\n>\n")
 add_custom_command(OUTPUT ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o
     COMMAND ${CMAKE_COMMAND} -DKIT_INI=${TTT2_KIT_DIR}/kit.ini -DVERSION=${TTT2_KIT_VERSION}
-        "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
+        "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DORDERED=${ordered}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
         -DLIBRARIES=${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt -DREADELF=${readelf}
         -DCXX=${CMAKE_CXX_COMPILER} -DSTUB_SOURCE=${stub_source} -DSTUB_OBJECT=${TTT2_KIT_DIR}/lib/generated_stub.o
         -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -DRECOMP=${TTT2_KIT_DIR}/bin/cafe-recomp
@@ -261,7 +269,11 @@ set_tests_properties(ttt2_build_system_test PROPERTIES PASS_REGULAR_EXPRESSION "
 add_test(NAME ttt2_build_compiler_test COMMAND ttt2-build check --compiler /bin/false --work ${check_work}/compiler)
 set_tests_properties(ttt2_build_compiler_test PROPERTIES
     PASS_REGULAR_EXPRESSION "@error cannot use the compiler /bin/false: it does not run")
-foreach(case masquerade other_processor broken_kit)
+set(check_cases masquerade other_processor broken_kit)
+if(ordered)
+    list(APPEND check_cases memory_order)
+endif()
+foreach(case IN LISTS check_cases)
     add_test(NAME ttt2_build_${case}_test
         COMMAND ${CMAKE_COMMAND} -DCASE=${case} -DBUILD=$<TARGET_FILE:ttt2-build> -DCXX=${CMAKE_CXX_COMPILER}
             -DAR=${CMAKE_AR} -DWORK=${check_work}/${case} -P ${CMAKE_CURRENT_SOURCE_DIR}/check_test.cmake)
