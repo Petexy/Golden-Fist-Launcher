@@ -116,7 +116,7 @@ void SelfUpdate::answered(int code, const std::string& out, const std::string& e
                                   : tr("self.github_said", "GitHub cannot be reached: {error}.",
                                        {{"error", last_error(err)}}));
     }
-    const ReleaseAnswer answer = parse_release(out);
+    const ReleaseAnswer answer = parse_release(out, config_.processor);
     if (on_release) on_release(answer);
     if (answer.none ||
         (answer.release && compare_versions(answer.release->version, config_.version).value_or(0) <= 0)) {

@@ -632,7 +632,7 @@ void LauncherModel::check_release(double now) {
                          facts_.newer.reset(); // (none published, or none newer than this one)
                  }
              } else if (code == 0 || json::parse(release_out_)) {
-                 const ReleaseAnswer answer = parse_release(answer_of(release_out_));
+                 const ReleaseAnswer answer = parse_release(answer_of(release_out_), parts_.update.processor);
                  if (self_update_->on_release) self_update_->on_release(answer);
              }
              done_job_ = std::move(release_job_);

@@ -248,6 +248,7 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
         parts.update.releases = "file://" + (home / "release.json").string();
         parts.update.custom_releases = true;
         parts.update.user_agent = "ttt2-launcher/0.8.0";
+        parts.update.processor = Processor::x86_64; // (the fixtures' AppImages)
     }
     LauncherModel model(facts, parts);
     model.set_monitors({Monitor{720, 0}});
