@@ -9,16 +9,16 @@ sGrd_DjJzYA, which is the attacker's as every reaction is. No other fighter has 
 tags out as any other. All of it is copied from the player's own game, ids and all (both are TTT2 movesets): only the
 table links, the moves' numbers and the clips' numbers are new. The button itself is the runtime's, not a cancel row.
 
-PARTS are two more of Devil Jin's, from the string the two do together: the runtime makes the pair's Tag Throw of their
-clips and effects (one man cannot hold the victim while the other kicks). Nothing leads to them, so they come bare:
-without their hits and cancels.
+PARTS is one more of Devil Jin's, from the string the two do together: the runtime makes the pair's Tag Throw of its
+clip and of moves he has (one man cannot hold the victim while the other kicks). Nothing leads to it, so it comes bare:
+without hits and cancels.
 """
 from . import idmaps as M, tagsystem as TS
 from ..movesets import TTT2
 from ..ttt2 import motion
 
 OUT, IN, REACTION, HUB = 'Dj_jzTransf', 'Dj_ChgIn_trans', 'sGrd_DjJzYA', 'Co_Change_Kam'
-PARTS = 'Jz_Dj_Mix1chgIN', 'Jz_Dj_Mix2'
+PARTS = 'Jz_Dj_Mix1chgIN',
 ENTRY_KIND, KIND = 480, 100                 # the hub's requirement on how the partner comes in; the transformation's
 ANIM_COMMON, ANIM_PACK = 0x8000, 0x4000     # a move's clip: in the game's shared pack, in the fighter's own
 ALIAS = 0x8000                              # a move number from here on is an alias slot, the same in every moveset
