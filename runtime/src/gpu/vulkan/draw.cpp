@@ -1395,6 +1395,18 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const bool check_bare = check_draw && bare; // (the old path first, with the targets)
     if (bare && !check_bare) go_bare();
 
+    // Between passes, what was recorded goes to the GPU once it took a
+    // millisecond to record: the GPU renders the frame's passes while the
+    // next are recorded, not all after the last (the title waits for the
+    // frame's end; on a tiling GPU, more so with the replay, which runs side
+    // by side with whatever of the frame is left). Not within a pass: that
+    // would store and load its targets.
+    if (!rendering_ && recording_ && !bench_.on && !profiling_ && now_ms() / 1000.0 - recording_time_ >= 0.001) {
+        const uint32_t touched = chunks_touched_; // (with the uploads for this draw, which the next command buffer reads)
+        submit(false);
+        chunks_touched_ = touched;
+    }
+
     // The rendering pass.
     const auto begin_pass = [&] {
         if (!rendering_ || pass_depth_ != depth ||

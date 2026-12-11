@@ -652,7 +652,7 @@ private:
     UploadRing ring_;
     // Command buffers in turn, each reused once the GPU finished it; a
     // timeline semaphore counts finished submissions.
-    static constexpr uint32_t kSlots = 8;
+    static constexpr uint32_t kSlots = 32;
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         uint64_t value = 0; // timeline value of its last submission
