@@ -242,8 +242,15 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     // both ways, and stale addresses read from them faulted the GPU.)
     cached_host_memory = std::strstr(properties.deviceName, "GFXStream") != nullptr;
     if (cached_host_memory) {
-        std::fprintf(stderr, "ttt2: GPU: gfxstream: memory shared with the processor taken cached where the driver "
-                             "has it (its uncached kind is not coherent)\n");
+        const VkMemoryPropertyFlags kind = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        bool cached = false;
+        for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) cached |= (memory.memoryTypes[i].propertyFlags & kind) == kind;
+        std::fprintf(stderr, cached ? "ttt2: GPU: gfxstream: memory shared with the processor taken cached (its uncached "
+                                      "kind is not coherent)\n"
+                                    : "ttt2: GPU: gfxstream offers no cached memory: what the processor and the GPU share "
+                                      "may lose words (an AMD host: start the emulator with -feature "
+                                      "-VulkanAllocateDeviceMemoryOnly)\n");
     }
     if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
         std::fprintf(stderr, "ttt2: GPU: this is the processor drawing, no graphics chip: far too slow to play\n");
