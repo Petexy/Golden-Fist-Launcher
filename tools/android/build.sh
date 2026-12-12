@@ -16,23 +16,32 @@ set -euo pipefail
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
     sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
     cat <<'EOF'
+First, once per checkout, the pinned sources every build of this repository needs (third_party/):
+  python3 tools/setup_deps.py
 The generated code, from the player's .wua, with a Linux build of this repository (cmake -B build-host; ninja):
   build-host/wua_extract extract-analysis GAME.wua work/
   build-host/recomp/cafe-recomp work/*/code/Tekken.rpx GENERATED
 Running it headless on a device or the emulator (x86_64: start the emulator with -qemu -cpu host, whose
-processor has x86-64-v3; its data partition needs room for the .wua):
-  adb push GAME.wua BUILD/ttt2-stripped /data/local/tmp/
-  adb shell 'cd /data/local/tmp && mkdir -p home && HOME=$PWD/home XDG_CONFIG_HOME=$PWD/home/config \
+processor has x86-64-v3; its data partition needs room for the .wua). Name the device in every adb command
+(SERIAL from `adb devices -l`; the emulator's is emulator-PORT): with two attached, a bare adb stops, and with
+one it may be the wrong one.
+  adb -s SERIAL push GAME.wua BUILD/ttt2-stripped /data/local/tmp/
+  adb -s SERIAL shell 'cd /data/local/tmp && mkdir -p home && HOME=$PWD/home XDG_CONFIG_HOME=$PWD/home/config \
       XDG_DATA_HOME=$PWD/home/data XDG_CACHE_HOME=$PWD/home/cache TTT2_GPU=null SDL_AUDIO_DRIVER=dummy \
       ./ttt2-stripped GAME.wua'
 EOF
     exit 2
 fi
 abi=$1
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+# (Checked first: the libraries below take minutes, and CMake would stop on these only after them.)
+if [ ! -f "$repo/third_party/ZArchive/CMakeLists.txt" ] || [ ! -f "$repo/third_party/addrlib/src/addrinterface.cpp" ]; then
+    echo "error: $repo/third_party/ lacks ZArchive or addrlib: run \`python3 tools/setup_deps.py\` there first" >&2
+    exit 1
+fi
 deps=$(mkdir -p "$2" && cd "$2" && pwd)
 build=$(mkdir -p "$3" && cd "$3" && pwd)
 generated=${4:+$(cd "$4" && pwd)}
-repo=$(cd "$(dirname "$0")/../.." && pwd)
 
 ndk_version=30.0.16248370
 ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/$ndk_version}
