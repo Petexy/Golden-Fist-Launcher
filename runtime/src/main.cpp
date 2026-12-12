@@ -103,12 +103,15 @@ bool order_memory() {
 // The generated code is compiled for x86-64-v3 (CMakeLists.txt), as on the
 // PC, where the launcher's builder checks the processor first. Android's
 // x86-64 devices are mostly the emulator, whose default processor lacks
-// AVX2, FMA and BMI2: said here rather than as an illegal instruction.
+// AVX2, FMA and BMI2: said here rather than as an illegal instruction. The
+// whole level is asked (x86-64-v2 and AVX, AVX2, BMI1, BMI2, F16C, FMA,
+// LZCNT, MOVBE, as the compiler's runtime tells them), as the compiler may
+// use any of it.
 void check_processor() {
     __builtin_cpu_init();
-    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma") || !__builtin_cpu_supports("bmi") ||
-        !__builtin_cpu_supports("bmi2")) {
-        cafe::fatal("this processor lacks x86-64-v3 (AVX2, FMA, BMI2), which the game program is built for\n"
+    if (!__builtin_cpu_supports("x86-64-v3")) {
+        cafe::fatal("this processor lacks part of x86-64-v3 (AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE,\n"
+                    "  SSE4.2, POPCNT...), which the game program is built for\n"
                     "  (Android's emulator gives the PC's processor with -qemu -cpu host)");
     }
 }
