@@ -151,7 +151,9 @@ void Renderer::bench_finish() {
 // frame is rendered again (as its extra frames are: interpolation must be
 // on, TTT2_FPS=120) the native way, then with each way around a missing
 // feature that the device does not need (descriptor sets for pushed ones,
-// BC textures decoded by our shader), then the native way again; each TV
+// BC textures decoded by our shader; the stream-out written again, by the
+// vertex shaders and by compute, what it writes filled with ones before),
+// then the native way again; each TV
 // image is saved as ab_<round>_<n>_<way>.png in TTT2_GPU_AB_SAVE, else
 // TTT2_CAPTURE. The same frame, the same data: the images should match.
 bool Renderer::ab_next() {
@@ -178,6 +180,19 @@ bool Renderer::ab_next() {
         if (ab_bc_) bench_.variants.push_back({"bc", B::kDecoded});
         if (ctx_.push_descriptors && ab_bc_) bench_.variants.push_back({"sets+bc", B::kSets | B::kDecoded});
         bench_.variants.push_back({"native-again", 0});
+        // (The stream-out data itself: compute's and the vertex shaders',
+        // word by word, TTT2_SHADOWS=0. The frame's is gone after it.)
+        if (ctx_.vertex_stores) bench_.variants.push_back({"so-check", B::kStreamOut | B::kSoCheck});
+        // Stream-out written again (the frame's skinning), what it writes
+        // filled with ones first: by the vertex shaders, then by compute.
+        // (Last: the frame's own output is gone after them.)
+        if (ctx_.vertex_stores) bench_.variants.push_back({"so", B::kStreamOut | B::kPoison});
+        bench_.variants.push_back({"so-compute", B::kStreamOut | B::kPoison | B::kSoCompute});
+        // (The control: filled, not written again. Where it differs from
+        // the native frame, the two above are a test. Then written again,
+        // for the frames after.)
+        bench_.variants.push_back({"so-filled-only", B::kStreamOut | B::kPoison | B::kSoCompute | B::kPoisonOnly});
+        bench_.variants.push_back({"so-written-back", B::kStreamOut});
     } else {
         ++bench_.index;
     }
@@ -202,6 +217,7 @@ bool Renderer::ab_next() {
 void Renderer::ab_finish() {
     end_rendering();
     submit(true);
+    if (bench_.flags & Bench::kSoCheck) stream_out_check_report();
     const char* dir = std::getenv("TTT2_GPU_AB_SAVE");
     if (dir == nullptr) dir = std::getenv("TTT2_CAPTURE");
     const Bench::Variant& v = bench_.variants[bench_.index];

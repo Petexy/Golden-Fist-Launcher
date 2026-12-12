@@ -1,7 +1,8 @@
 // How translated shaders read guest memory (latte/translate.cpp), on a small
 // vertex shader made here: a fetch shader with three vertex fetches, a
 // constant of a uniform block and a buffer fetch. Checks the reads the GLSL
-// is made of and that it compiles (shaderc, as the renderer does).
+// is made of and that it compiles (shaderc, as the renderer does); then its
+// stream-out, as a vertex shader and as a compute shader.
 #include "latte/program.h"
 #include "latte/translate.h"
 
@@ -152,12 +153,51 @@ int main() {
     shaderc_compile_options_t options = shaderc_compile_options_initialize();
     shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
     shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero);
-    shaderc_compilation_result_t result = shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), shaderc_vertex_shader,
-                                                                   "test.vert", "main", options);
-    const bool compiled = shaderc_result_get_compilation_status(result) == shaderc_compilation_status_success;
-    check(compiled, "the GLSL compiles");
-    if (!compiled) std::fprintf(stderr, "%s\n%s\n", shaderc_result_get_error_message(result), glsl.c_str());
-    shaderc_result_release(result);
+    const auto compiles = [&](const std::string& text, shaderc_shader_kind kind, const char* what) {
+        shaderc_compilation_result_t result =
+            shaderc_compile_into_spv(compiler, text.data(), text.size(), kind, "test", "main", options);
+        const bool compiled = shaderc_result_get_compilation_status(result) == shaderc_compilation_status_success;
+        check(compiled, what);
+        if (!compiled) std::fprintf(stderr, "%s\n%s\n", shaderc_result_get_error_message(result), text.c_str());
+        shaderc_result_release(result);
+    };
+    compiles(glsl, shaderc_vertex_shader, "the GLSL compiles");
+
+    // The vertex shader writing R1 to stream-out buffer 0 (16 bytes a
+    // vertex) before its position export: as a vertex shader, a store at
+    // the vertex's index; as the compute shader of a GPU without
+    // vertexPipelineStoresAndAtomics (compute_stream_out), the same store,
+    // the vertex's index from the job.
+    Program so = vs;
+    CfInstruction mem;
+    mem.index = 3;
+    mem.kind = CfInstruction::kExport;
+    mem.inst = isa::cf::kMemStream0;
+    mem.exp.rw_gpr = 1;
+    mem.exp.comp_mask = 0xF;
+    so.cf.insert(so.cf.end() - 1, mem);
+    so.cf.back().index = 4;
+    ShaderEnvironment so_env = env;
+    so_env.stream_out_mask = 1;
+    so_env.stream_out_stride[0] = 16;
+    TranslatedShader so_vs, so_cs;
+    check(translate(so, &fetch, so_env, so_vs, error), "the stream-out vertex shader translates");
+    so_env.compute_stream_out = true;
+    check(translate(so, &fetch, so_env, so_cs, error), "the stream-out compute shader translates");
+    check(environment_key(so_env) != environment_key(env), "the compute shader has a key of its own");
+    const std::string store = "gstore(dc.so[0], uint(gl_VertexIndex) * 16u + 0u, uint(R[1].x));";
+    check(has(so_vs.glsl, store), "the vertex shader stores at its index");
+    check(!has(so_vs.glsl, "local_size_x"), "the vertex shader is no compute shader");
+    check(has(so_cs.glsl, "gstore(dc.so[0], uint(so_vertex) * 16u + 0u, uint(R[1].x));"), "compute stores the same");
+    check(!has(so_cs.glsl, "gl_VertexIndex") && !has(so_cs.glsl, "gl_Position"), "compute has no vertex built-ins");
+    check(has(so_cs.glsl, "layout(local_size_x = 64) in;"), "compute runs 64 vertices a group");
+    check(has(so_cs.glsl, "uint v = so_job.indexed != 0u ? GuestWords(so_job.indices).w[n] : n;"),
+          "compute takes the vertex from the draw's indices");
+    check(has(so_cs.glsl, "if (v == 0xFFFFFFFFu) return;"), "compute skips the restart index");
+    check(so_cs.stream_out_complete == so_vs.stream_out_complete && so_cs.vb_extent[0] == so_vs.vb_extent[0],
+          "compute reads and writes what the vertex shader does");
+    compiles(so_vs.glsl, shaderc_vertex_shader, "the stream-out vertex shader compiles");
+    compiles(so_cs.glsl, shaderc_compute_shader, "the stream-out compute shader compiles");
     shaderc_compile_options_release(options);
     shaderc_compiler_release(compiler);
 

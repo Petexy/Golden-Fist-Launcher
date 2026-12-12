@@ -314,6 +314,40 @@ private:
     void decode_blocks(VkDeviceAddress src, VkDeviceAddress dst, uint32_t blocks_x, uint32_t rows, VkFormat bc);
     VkPipelineLayout bc_layout_ = VK_NULL_HANDLE;
     VkPipeline bc_pipeline_ = VK_NULL_HANDLE;
+    // Stream-out without vertexPipelineStoresAndAtomics (Context::vertex_stores
+    // false; stream_out.cpp): a draw's stream-out written by `cs`, its vertex
+    // shader translated as a compute shader, with the draw's descriptors
+    // (those of the vertex stage are taken), for `count` vertices (by the
+    // 32-bit indices at device address `indices`, if not 0) and `instances`.
+    void stream_out_dispatch(const ShaderModule* cs, uint32_t write_count, const VkWriteDescriptorSet* writes,
+                             VkDeviceAddress indices, uint32_t count, uint32_t instances);
+    // TTT2_GPU_AB's "so" frames: what a stream-out draw is to write (buffers
+    // `mask`, `vertices` of `strides` bytes) filled with ones first, so that
+    // what it leaves out shows (NaN for a float).
+    void poison_stream_out(const latte::abi::DrawConstants& dc, uint8_t mask, const uint16_t* strides, uint32_t vertices);
+    // TTT2_GPU_AB's "so-check" frames (TTT2_SHADOWS=0, vertex shaders
+    // that store): each stream-out draw's output made by compute as well,
+    // into the upload ring, and what the draw's vertex shader wrote copied
+    // next to it; compared word by word once the frame is done
+    // (stream_out_check_report). (Against the frame's own output it would
+    // not do: a replay reads the title's data as it is by then, and the
+    // title has moved on: fighters 0.2 units further.)
+    struct SoCheck {
+        uint32_t guest = 0, bytes = 0, stride = 0, draw = 0;
+        VkDeviceSize computed = 0, left = 0; // in the upload ring
+        uint64_t turns = 0;                  // the ring's turns when they were taken
+        bool copied = false;
+    };
+    std::vector<SoCheck> so_checks_;
+    void stream_out_check(const ShaderModule* cs, const latte::abi::DrawConstants& dc, uint8_t mask, const uint16_t* strides,
+                          uint32_t vertices, uint32_t write_count, const VkWriteDescriptorSet* writes,
+                          VkDeviceAddress indices, uint32_t count, uint32_t instances);
+    void stream_out_check_copy();
+    void stream_out_check_report();
+    std::unordered_map<uint64_t, VkPipelineLayout> so_layouts_;
+    std::unordered_map<const ShaderModule*, VkPipeline> so_pipelines_[2]; // [with descriptor sets]
+    VkPipelineLayout fill_layout_ = VK_NULL_HANDLE;
+    VkPipeline fill_pipeline_ = VK_NULL_HANDLE;
     Buffer depth_staging_; // video memory for depth -> texture copies
     // A 1x1 2D image of zeros, for texture slots with nothing bound.
     const Image& null_texture();
@@ -942,7 +976,7 @@ private:
         enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
                           kSkipPass = 64, kSkipShader = 128, kOldWays = 256, kPresentCopy = 512,
                           kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192,
-                          kSets = 16384, kDecoded = 32768 }; // (the last two: TTT2_GPU_AB's)
+                          kSets = 16384, kDecoded = 32768, kSoCompute = 65536, kPoison = 131072, kPoisonOnly = 262144, kSoCheck = 524288 }; // (the last six: TTT2_GPU_AB's)
         Image present_copy;
         struct Variant {
             std::string name;

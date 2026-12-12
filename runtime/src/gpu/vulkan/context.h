@@ -23,6 +23,8 @@
 //           moved onto the guest addresses with mremap (GuestMemory::move_here)
 //   bc      no textureCompressionBC: BC1-5 textures decoded by a compute
 //           shader on upload (textures.cpp)
+//   streamout  no vertexPipelineStoresAndAtomics: stream-out written by a
+//           compute pass, the vertex shader made a compute shader (draw.cpp)
 // TTT2_GPU=offscreen renders without a window: no surface, no swapchain,
 // frames "shown" at their time (captures work as usual).
 
@@ -81,6 +83,7 @@ struct Context {
     bool push_descriptors = true;       // false: descriptor sets ("sets")
     bool moved_memory = false;          // placed_memory by mremap ("mremap")
     bool bc_textures = true;            // false: BC decoded on upload ("bc")
+    bool vertex_stores = true;          // false: stream-out by a compute pass ("streamout")
     // Asked for before init(), true after it if the GPU has it:
     // VK_KHR_pipeline_executable_properties (TTT2_PIPELINE_STATS).
     bool pipeline_statistics = false;

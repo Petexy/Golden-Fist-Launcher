@@ -217,7 +217,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             continue;
         }
         usable.push_back(i);
-        const int r = rank(p) + (pushes && (imports || places) && bc ? 3 : 0);
+        const int r = rank(p) + (pushes && (imports || places) && bc && features.vertexPipelineStoresAndAtomics ? 3 : 0);
         if (best < 0 || r > best_rank) {
             best = static_cast<int>(i);
             best_rank = r;
@@ -316,7 +316,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     require(f13.dynamicRendering, "dynamicRendering");
     require(f13.synchronization2, "synchronization2");
     require(f13.shaderDemoteToHelperInvocation, "shaderDemoteToHelperInvocation");
-    require(f2.features.vertexPipelineStoresAndAtomics, "vertexPipelineStoresAndAtomics");
+    // (Forced: not enabled either, so that the validation layer would name a store left in a vertex shader.)
+    vertex_stores = f2.features.vertexPipelineStoresAndAtomics && !forced("streamout");
 
     VkPhysicalDeviceVulkan13Features e13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     e13.dynamicRendering = VK_TRUE;
@@ -352,7 +353,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     e2.pNext = &e12;
     VkPhysicalDeviceFeatures& ef = e2.features;
     const VkPhysicalDeviceFeatures& af = f2.features;
-    ef.vertexPipelineStoresAndAtomics = VK_TRUE;
+    ef.vertexPipelineStoresAndAtomics = vertex_stores ? VK_TRUE : VK_FALSE;
     ef.textureCompressionBC = bc_textures ? VK_TRUE : VK_FALSE;
     ef.independentBlend = af.independentBlend;
     ef.dualSrcBlend = af.dualSrcBlend;
@@ -448,12 +449,14 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR"));
     }
     // The ways taken around what the driver lacks (none on a PC's GPU: no line then).
-    if (!push_descriptors || moved_memory || !bc_textures) {
-        std::fprintf(stderr, "ttt2: GPU: ways around what %s lacks:%s%s%s\n",
-                     forced("sets") || forced("mremap") || forced("bc") ? "the driver (TTT2_GPU_FORCE)" : "the driver",
+    if (!push_descriptors || moved_memory || !bc_textures || !vertex_stores) {
+        std::fprintf(stderr, "ttt2: GPU: ways around what %s lacks:%s%s%s%s\n",
+                     forced("sets") || forced("mremap") || forced("bc") || forced("streamout") ? "the driver (TTT2_GPU_FORCE)"
+                                                                                            : "the driver",
                      push_descriptors ? "" : " descriptor sets (no push descriptors);",
                      moved_memory ? " guest memory moved into place (no host import, no placed mapping);" : "",
-                     bc_textures ? "" : " BC textures decoded on upload;");
+                     bc_textures ? "" : " BC textures decoded on upload;",
+                     vertex_stores ? "" : " stream-out by a compute pass (no vertex shader stores);");
     }
     if (present_wait) {
         wait_for_present = reinterpret_cast<PFN_vkWaitForPresent2KHR>(vkGetDeviceProcAddr(device, "vkWaitForPresent2KHR"));

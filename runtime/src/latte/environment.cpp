@@ -110,6 +110,7 @@ uint64_t environment_key(const ShaderEnvironment& env) {
         for (uint8_t s : env.vtx_semantic) h.add(s);
         h.add(env.clip_space_dx | (env.point_size_export << 1) | (env.stream_out_mask << 2));
         for (uint16_t s : env.stream_out_stride) h.add(s);
+        if (env.compute_stream_out) h.add(0x434F4D5055544500ull); // (only then: the other keys stay as they were)
     } else {
         h.add(env.ps_front_face | (env.ps_front_face_all_bits << 1) | (env.ps_front_face_gpr << 2) |
               (env.ps_front_face_chan << 10));
