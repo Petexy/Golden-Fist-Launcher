@@ -597,10 +597,14 @@ void start_display();
 void start() {
     std::call_once(g_started, [] {
         g_regs = new Registers{};
-        // TTT2_GPU=null renders nothing (headless); otherwise Vulkan in the window.
+        // TTT2_GPU=null renders nothing (headless); otherwise Vulkan in the
+        // window, or without one (TTT2_GPU=offscreen).
         const char* choice = std::getenv("TTT2_GPU");
-        if (host::window_open() && !(choice && std::strcmp(choice, "null") == 0)) g_backend = make_vulkan_backend();
-        else g_backend = make_null_backend();
+        if ((host::window_open() || host::offscreen()) && !(choice && std::strcmp(choice, "null") == 0)) {
+            g_backend = make_vulkan_backend();
+        } else {
+            g_backend = make_null_backend();
+        }
         std::fprintf(stderr, "ttt2: GPU backend: %s\n", g_backend->name());
         g_log.enabled = g_backend->frames_per_frame() > 1;
         std::thread(command_processor_main).detach();

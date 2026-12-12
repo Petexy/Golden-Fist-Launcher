@@ -529,6 +529,20 @@ void update_size() {
     g_height = static_cast<uint32_t>(std::max(h, 1));
 }
 
+// The player's display settings (display.ini, which the launcher's
+// Settings write) with the environment's values over them, for this run:
+// the renderer takes the scale and the frame rate when it starts.
+void activate_display_settings() {
+    const display::Loaded loaded = display::load(display::file_path());
+    std::vector<std::string> log = loaded.log;
+    display::set_active(display::resolve(loaded.settings, std::getenv("TTT2_FULLSCREEN"), std::getenv("TTT2_SCALE"),
+                                         std::getenv("TTT2_FPS"), std::getenv("TTT2_INPUT_DELAY"),
+                                         std::getenv("TTT2_ASYNC_SHADERS"), log));
+    for (const std::string& line : log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
+}
+
+bool g_offscreen = false;
+
 } // namespace
 
 bool open_window(const char* title) {
@@ -538,15 +552,7 @@ bool open_window(const char* title) {
         std::fprintf(stderr, "ttt2: no window: %s\n", SDL_GetError());
         return false;
     }
-    // The player's display settings (display.ini, which the launcher's
-    // Settings write) with the environment's values over them, for this run:
-    // the renderer takes the scale and the frame rate when it starts.
-    const display::Loaded loaded = display::load(display::file_path());
-    std::vector<std::string> log = loaded.log;
-    display::set_active(display::resolve(loaded.settings, std::getenv("TTT2_FULLSCREEN"), std::getenv("TTT2_SCALE"),
-                                         std::getenv("TTT2_FPS"), std::getenv("TTT2_INPUT_DELAY"),
-                                         std::getenv("TTT2_ASYNC_SHADERS"), log));
-    for (const std::string& line : log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
+    activate_display_settings();
     const display::Active& active = display::active();
     // The window starts at the render size when that fits on the desktop
     // with room to spare, else at the largest multiple of 640x360 that does
@@ -578,6 +584,15 @@ bool open_window(const char* title) {
 }
 
 bool window_open() { return g_window != nullptr; }
+
+void open_offscreen() {
+    activate_display_settings();
+    g_offscreen = true;
+    std::fprintf(stderr, "ttt2: no window (TTT2_GPU=offscreen): %ux%u pixels assumed, %.0f Hz\n", g_width.load(),
+                 g_height.load(), static_cast<double>(window_refresh_rate()));
+}
+
+bool offscreen() { return g_offscreen; }
 
 void set_window_icon(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height) {
     if (g_window == nullptr || rgba.size() < size_t{width} * height * 4) return;

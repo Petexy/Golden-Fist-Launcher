@@ -24,6 +24,8 @@ double now_ms() {
 } // namespace
 
 bool Renderer::bench_next() {
+    static const bool ab = std::getenv("TTT2_GPU_AB") != nullptr;
+    if (ab) return ab_next();
     static const double at = [] {
         const char* v = std::getenv("TTT2_GPU_BENCH");
         return v ? std::atof(v) * 1000.0 : -1.0;
@@ -109,6 +111,7 @@ bool Renderer::bench_next() {
 
 // After the variant's replay: its one command buffer given to the GPU `kTimes` times.
 void Renderer::bench_finish() {
+    if (std::getenv("TTT2_GPU_AB")) return ab_finish();
     constexpr uint32_t kTimes = 16;
     if (bench_.flags & Bench::kPresentCopy && scan_source_[0].target) {
         const Image& from = scan_source_[0].target->image;
@@ -141,6 +144,75 @@ void Renderer::bench_finish() {
         std::snprintf(name, sizeof(name), "/bench_%02zu.png", bench_.index);
         save_image(scan_image(0), dir + std::string(name));
     }
+}
+
+// TTT2_GPU_AB=start[,interval[,rounds]]: from `start` seconds on, every
+// `interval` (default 10) seconds, `rounds` times (default: to the end), the
+// frame is rendered again (as its extra frames are: interpolation must be
+// on, TTT2_FPS=120) the native way, then with each way around a missing
+// feature that the device does not need (descriptor sets for pushed ones,
+// BC textures decoded by our shader), then the native way again; each TV
+// image is saved as ab_<round>_<n>_<way>.png in TTT2_GPU_AB_SAVE, else
+// TTT2_CAPTURE. The same frame, the same data: the images should match.
+bool Renderer::ab_next() {
+    static const double start = now_ms();
+    static double interval = 10000;
+    static uint32_t rounds = UINT32_MAX;
+    if (ab_at_ < 0) {
+        const char* v = std::getenv("TTT2_GPU_AB");
+        double a = 0, b = 10;
+        unsigned n = 0;
+        const int got = std::sscanf(v, "%lf,%lf,%u", &a, &b, &n);
+        ab_at_ = a * 1000.0;
+        interval = b * 1000.0;
+        if (got >= 3) rounds = n;
+    }
+    if (!logging_) return false;
+    using B = Bench;
+    if (!bench_.on) {
+        if (ab_round_ >= rounds || now_ms() - start < ab_at_) return false;
+        bench_ = {};
+        bench_.on = true;
+        bench_.variants = {{"native", 0}};
+        if (ctx_.push_descriptors) bench_.variants.push_back({"sets", B::kSets});
+        if (ab_bc_) bench_.variants.push_back({"bc", B::kDecoded});
+        if (ctx_.push_descriptors && ab_bc_) bench_.variants.push_back({"sets+bc", B::kSets | B::kDecoded});
+        bench_.variants.push_back({"native-again", 0});
+    } else {
+        ++bench_.index;
+    }
+    if (bench_.index >= bench_.variants.size()) {
+        bench_.on = false;
+        bench_.flags = 0;
+        draw_sets_ = draw_decoded_ = draw_fresh_ = false;
+        ab_at_ += interval;
+        ++ab_round_;
+        return false;
+    }
+    submit(true);
+    bench_.replay_start = submitted_;
+    bench_.flags = bench_.variants[bench_.index].flags;
+    bench_.pass = UINT32_MAX;
+    draw_sets_ = bench_.flags & B::kSets;
+    draw_decoded_ = bench_.flags & B::kDecoded;
+    draw_fresh_ = true; // (every way makes its pipelines from the registers)
+    return true;
+}
+
+void Renderer::ab_finish() {
+    end_rendering();
+    submit(true);
+    const char* dir = std::getenv("TTT2_GPU_AB_SAVE");
+    if (dir == nullptr) dir = std::getenv("TTT2_CAPTURE");
+    const Bench::Variant& v = bench_.variants[bench_.index];
+    if (dir != nullptr && *dir != '\0') {
+        char name[96];
+        std::snprintf(name, sizeof(name), "/ab_%03u_%zu_%s.png", ab_round_, bench_.index, v.name.c_str());
+        save_image(scan_image(0), dir + std::string(name));
+    }
+    std::fprintf(stderr, "ab: round %u, frame %llu: %s rendered, %llu draws skipped so far\n", ab_round_,
+                 static_cast<unsigned long long>(frame_number_), v.name.c_str(),
+                 static_cast<unsigned long long>(skipped_draws_));
 }
 
 } // namespace cafe::gpu::vk

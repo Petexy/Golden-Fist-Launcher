@@ -214,7 +214,8 @@ VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, bool 
 }
 
 VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
-                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks, bool push,
+                               VkDescriptorSetLayout* set = nullptr) {
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.push_back({abi::kDrawConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -237,11 +238,11 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
         }
     }
     // (39 at most, the title's draws use far fewer; Vulkan promises 32.)
-    if (bindings.size() > ctx.max_push_descriptors) {
+    if (push && bindings.size() > ctx.max_push_descriptors) {
         fatal("Vulkan: a draw uses %zu textures and buffers, the GPU takes %u", bindings.size(), ctx.max_push_descriptors);
     }
     VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    dci.flags = push ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0;
     dci.bindingCount = static_cast<uint32_t>(bindings.size());
     dci.pBindings = bindings.data();
     VkDescriptorSetLayout set_layout;
@@ -251,6 +252,7 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
     lci.pSetLayouts = &set_layout;
     VkPipelineLayout layout;
     VK_CHECK(vkCreatePipelineLayout(ctx.device, &lci, nullptr, &layout));
+    if (set != nullptr) *set = set_layout;
     return layout;
 }
 
@@ -630,12 +632,17 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
 
 VkPipelineLayout Renderer::pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
                                            bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+    const bool sets = draw_sets_ && ctx_.push_descriptors; // (TTT2_GPU_AB's: layouts of their own)
     const std::pair<uint64_t, uint32_t> key{uint64_t{vs_textures} | (uint64_t{ps_textures} << 18) |
-                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37),
+                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37) |
+                                                (uint64_t{sets} << 38),
                                             vs_blocks | (ps_blocks << 16)};
     if (auto it = layouts_.find(key); it != layouts_.end()) return it->second;
-    return layouts_[key] =
-               create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks, ps_blocks);
+    VkDescriptorSetLayout set = VK_NULL_HANDLE;
+    const VkPipelineLayout layout = create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks,
+                                                  ps_blocks, ctx_.push_descriptors && !sets, &set);
+    note_set_layout(layout, set, sets);
+    return layouts_[key] = layout;
 }
 
 bool Renderer::locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const {
@@ -686,7 +693,8 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     k.depth_clamp = ((clip >> 26) & 3) == 3; // ZCLIP_NEAR/FAR_DISABLE
     if ((color_control >> 16 & 0xFF) != 0xCC) report_once("unsupported ROP3", (color_control >> 16) & 0xFF);
 
-    const uint64_t key = fnv(&k, sizeof(k));
+    uint64_t key = fnv(&k, sizeof(k));
+    if (draw_sets_ && ctx_.push_descriptors) key ^= 0x5E75000000000000ull; // (TTT2_GPU_AB's: their own layouts)
     auto& entry = pipelines_[key];
     if (entry) {
         // (Still being created in the background: returned with its job set.)
@@ -699,7 +707,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     entry->layout = pipeline_layout(vs->info.texture_mask, ps->info.texture_mask, vs->info.uses_registers,
                                     ps->info.uses_registers, vs->info.block_mask, ps->info.block_mask);
     Pipeline* const p = entry.get();
-    note_pipeline(k);
+    if (!draw_sets_) note_pipeline(k);
     const double start = trace_shaders_ ? now_ms() : 0;
     if (compile_inline_) {
         // (Shaders an earlier draw left to the workers: needed now.)
@@ -1015,7 +1023,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     DrawRecord* const frame_draw = logging_ && draw_index < frame_records_[current_record_].draws.size()
                                   ? &frame_records_[current_record_].draws[draw_index]
                                   : nullptr;
-    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out;
+    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_;
     ShaderEnvironment vs_env, ps_env;
     const ShaderModule* vs = nullptr;
     const ShaderModule* ps = nullptr;
@@ -1078,7 +1086,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
                              t->viewed->scale > 1};
             } else {
-                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+                out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
@@ -1659,7 +1668,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     };
     write_textures(vs, vs_textures, abi::kVsTextureBinding);
     write_textures(ps, ps_textures, abi::kPsTextureBinding);
-    ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
 
     // Viewport: the Latte transform as is (negative heights flip y).
     const float xscale = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0));
@@ -1862,7 +1871,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         // The old path first, finished before the new one (whose reads of
         // guest memory then see its output).
         buffers[0].offset = check_offset;
-        ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
         record_draw();
         end_rendering();
         if (check_bare) go_bare();
@@ -1870,7 +1879,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipeline);
         bound_pipeline_ = pipe;
         buffers[0].offset = dc_offset;
-        ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
     }
     record_draw();
     if (writes_stream_out) {
@@ -1976,7 +1985,7 @@ int cafe::gpu::precompile_shaders() {
         auto [it, fresh] = layouts.try_emplace(layout_key, VK_NULL_HANDLE);
         if (fresh) {
             it->second = create_layout(ctx, static_cast<uint32_t>(n[2] & 0x3FFFF), static_cast<uint32_t>(n[3] & 0x3FFFF),
-                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks);
+                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks, ctx.push_descriptors);
         }
         w.layout = it->second;
         w.key.color_count = static_cast<uint32_t>(n[6]);

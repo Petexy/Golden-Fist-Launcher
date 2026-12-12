@@ -252,7 +252,7 @@ VkPipeline Renderer::overlay_pipeline(VkFormat format, bool opaque) {
         const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1,
                                                    VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        dli.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        dli.flags = set_layout_flags();
         dli.bindingCount = 1;
         dli.pBindings = &binding;
         VkDescriptorSetLayout set_layout;
@@ -261,6 +261,7 @@ VkPipeline Renderer::overlay_pipeline(VkFormat format, bool opaque) {
         pli.setLayoutCount = 1;
         pli.pSetLayouts = &set_layout;
         VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &overlay_layout_));
+        note_set_layout(overlay_layout_, set_layout);
         VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
         sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -590,7 +591,7 @@ void Renderer::draw_overlay_image(const Image& target, const Image& image_source
     write.descriptorCount = 1;
     write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     write.pImageInfo = &image;
-    ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_layout_, 0, 1, &write);
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, overlay_layout_, 1, &write);
     const VkBuffer buffer = ring_.buffer();
     vkCmdBindVertexBuffers(c, 0, 1, &buffer, &offset);
     vkCmdDraw(c, 4, static_cast<uint32_t>(quads.size()), 0, 0);

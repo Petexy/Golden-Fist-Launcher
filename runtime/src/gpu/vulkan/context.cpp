@@ -5,11 +5,23 @@
 #include "gpu/backend.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
+
+#ifndef _WIN32
+#include <sys/mman.h>
+#include <unistd.h>
+#ifndef MREMAP_MAYMOVE
+#define MREMAP_MAYMOVE 1
+#endif
+#ifndef MREMAP_FIXED
+#define MREMAP_FIXED 2
+#endif
+#endif
 
 namespace cafe::gpu::vk {
 
@@ -36,23 +48,54 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
 }
 
 // How guest memory may become the GPU's: imported, or the device's own
-// mapped in its place. x86-64 only imports. TTT2_GPU_MEMORY=import or placed
-// asks for one of them.
+// mapped in its place, by the driver (placed) or moved there by hand
+// (mremap). x86-64 only imports; Android may need any of them.
+// TTT2_GPU_MEMORY=import, placed or mremap (or TTT2_GPU_FORCE=mremap) asks
+// for one of them.
 struct MemoryWays {
-    bool import = true, place = false;
+    bool import = true, place = false, move = false;
 };
 MemoryWays memory_ways() {
     const char* asked = std::getenv("TTT2_GPU_MEMORY");
-    if (asked != nullptr && std::strcmp(asked, "placed") == 0) return {false, true};
-    if (asked != nullptr && std::strcmp(asked, "import") == 0) return {true, false};
-#ifdef __aarch64__
-    return {true, true};
+    if ((asked != nullptr && std::strcmp(asked, "mremap") == 0) || forced("mremap")) return {false, false, true};
+    if (asked != nullptr && std::strcmp(asked, "placed") == 0) return {false, true, false};
+    if (asked != nullptr && std::strcmp(asked, "import") == 0) return {true, false, false};
+#if defined(__ANDROID__)
+    return {true, true, true};
+#elif defined(__aarch64__)
+    return {true, true, false};
 #else
-    return {true, false};
+    return {true, false, false};
 #endif
 }
 
+// A memory type for guest memory the device maps (placed or moved): cached
+// by the processor where the device has it (the title runs in it, and its
+// atomic and unaligned accesses are not sure to work on ARM64 otherwise).
+int guest_memory_type(const VkPhysicalDeviceMemoryProperties& memory, uint32_t bits) {
+    const VkMemoryPropertyFlags coherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (const VkMemoryPropertyFlags flags : {coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, coherent}) {
+        for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+            if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags) return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
 } // namespace
+
+bool offscreen_asked() {
+    const char* gpu = std::getenv("TTT2_GPU");
+    return gpu != nullptr && std::strcmp(gpu, "offscreen") == 0;
+}
+
+bool forced(const char* way) {
+    static const std::string list = [] {
+        const char* v = std::getenv("TTT2_GPU_FORCE");
+        return v != nullptr ? "," + std::string(v) + "," : std::string();
+    }();
+    return !list.empty() && list.find("," + std::string(way) + ",") != std::string::npos;
+}
 
 void Context::init(const std::vector<const char*>& instance_extensions) {
     std::vector<const char*> extensions = instance_extensions;
@@ -78,7 +121,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
         std::vector<VkExtensionProperties> available(count);
         vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
-        surface_capabilities2 = has_extension(available, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        // (Offscreen: no surface, nor the extension that needs one.)
+        surface_capabilities2 = !offscreen && has_extension(available, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
         if (surface_capabilities2 &&
             std::none_of(extensions.begin(), extensions.end(), [](const char* e) {
                 return std::strcmp(e, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME) == 0;
@@ -116,17 +160,17 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     }
 
     // A discrete GPU with everything the renderer needs, else the first that
-    // has it, the processor drawing (llvmpipe) last.
+    // has it, the processor drawing (llvmpipe) last; one that needs a way
+    // around something it lacks only when no GPU needs none.
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
     vkEnumeratePhysicalDevices(instance, &count, devices.data());
-    static const char* const kRequired[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
     const MemoryWays ways = memory_ways();
     const auto rank = [](const VkPhysicalDeviceProperties& p) {
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 1;
     };
-    int best = -1;
+    int best = -1, best_rank = -1;
     std::vector<uint32_t> usable;
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t n = 0;
@@ -134,16 +178,36 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         std::vector<VkExtensionProperties> exts(n);
         vkEnumerateDeviceExtensionProperties(devices[i], nullptr, &n, exts.data());
         std::string missing;
-        for (const char* r : kRequired) {
-            if (!has_extension(exts, r)) missing += std::string(" ") + r;
+        if (!offscreen && !has_extension(exts, VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+            missing += std::string(" ") + VK_KHR_SWAPCHAIN_EXTENSION_NAME;
         }
+        const bool pushes = has_extension(exts, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME) && !forced("sets");
         const bool imports = ways.import && has_extension(exts, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
         const bool places = ways.place && has_extension(exts, VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME) &&
                             has_extension(exts, VK_KHR_MAP_MEMORY_2_EXTENSION_NAME);
-        if (!imports && !places) {
+        VkPhysicalDeviceMemoryProperties types;
+        vkGetPhysicalDeviceMemoryProperties(devices[i], &types);
+        // (Moved by hand only while guest memory is still empty, and not for
+        // a driver drawing with the processor in this process, llvmpipe or
+        // SwiftShader on Linux: it reads its memory through its own mapping,
+        // which is gone then. The Android emulator's SwiftShader runs on the
+        // host, behind gfxstream: there the pages themselves are shared.)
+        VkPhysicalDeviceProperties kind;
+        vkGetPhysicalDeviceProperties(devices[i], &kind);
+#if defined(__ANDROID__)
+        const bool in_process = false;
+#else
+        const bool in_process = kind.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
+#endif
+        const bool moves = ways.move && early && !in_process && guest_memory_type(types, ~0u) >= 0;
+        if (!imports && !places && !moves) {
             if (ways.import) missing += std::string(" ") + VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
             if (ways.place) missing += std::string(" ") + VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME;
+            if (ways.move && early) missing += " host-visible coherent memory";
         }
+        VkPhysicalDeviceFeatures features;
+        vkGetPhysicalDeviceFeatures(devices[i], &features);
+        const bool bc = features.textureCompressionBC && !forced("bc");
         VkPhysicalDeviceProperties p;
         vkGetPhysicalDeviceProperties(devices[i], &p);
         if (!missing.empty() || p.apiVersion < VK_API_VERSION_1_3) {
@@ -153,14 +217,20 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             continue;
         }
         usable.push_back(i);
-        if (best < 0 || rank(p) > rank(properties)) {
+        const int r = rank(p) + (pushes && (imports || places) && bc ? 3 : 0);
+        if (best < 0 || r > best_rank) {
             best = static_cast<int>(i);
+            best_rank = r;
             properties = p;
             placed_memory = !imports;
+            moved_memory = !imports && !places;
+            push_descriptors = pushes;
+            bc_textures = bc;
         }
     }
     if (best < 0) {
-        fatal("Vulkan: no GPU supports Vulkan 1.3 with swapchain, external host memory and push descriptors");
+        fatal("Vulkan: no GPU supports Vulkan 1.3 with%s a way for guest memory (external host memory, placed or "
+              "host-visible memory)", offscreen ? "" : " swapchain and");
     }
     physical = devices[best];
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
@@ -176,11 +246,13 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
                      p.deviceName);
     }
 
-    VkPhysicalDevicePushDescriptorPropertiesKHR pushing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR};
-    VkPhysicalDeviceProperties2 limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-    limits.pNext = &pushing;
-    vkGetPhysicalDeviceProperties2(physical, &limits);
-    max_push_descriptors = pushing.maxPushDescriptors;
+    if (push_descriptors) {
+        VkPhysicalDevicePushDescriptorPropertiesKHR pushing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 limits{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        limits.pNext = &pushing;
+        vkGetPhysicalDeviceProperties2(physical, &limits);
+        max_push_descriptors = pushing.maxPushDescriptors;
+    }
 
     uint32_t family_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &family_count, nullptr);
@@ -206,8 +278,12 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> available(n);
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, available.data());
-    std::vector<const char*> device_extensions(std::begin(kRequired), std::end(kRequired));
-    if (placed_memory) {
+    std::vector<const char*> device_extensions;
+    if (!offscreen) device_extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
+    if (push_descriptors) device_extensions.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    if (moved_memory) {
+        // (no extension: plain host-visible memory)
+    } else if (placed_memory) {
         device_extensions.push_back(VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME);
         device_extensions.push_back(VK_KHR_MAP_MEMORY_2_EXTENSION_NAME);
     } else {
@@ -215,7 +291,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     }
     custom_border_color = has_extension(available, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
     if (custom_border_color) device_extensions.push_back(VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME);
-    present_wait = surface_capabilities2 && has_extension(available, VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
+    present_wait = !offscreen && surface_capabilities2 && has_extension(available, VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
                    has_extension(available, VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
     memory_budget = has_extension(available, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (memory_budget) device_extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
@@ -241,7 +317,6 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     require(f13.synchronization2, "synchronization2");
     require(f13.shaderDemoteToHelperInvocation, "shaderDemoteToHelperInvocation");
     require(f2.features.vertexPipelineStoresAndAtomics, "vertexPipelineStoresAndAtomics");
-    require(f2.features.textureCompressionBC, "textureCompressionBC");
 
     VkPhysicalDeviceVulkan13Features e13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     e13.dynamicRendering = VK_TRUE;
@@ -278,7 +353,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     VkPhysicalDeviceFeatures& ef = e2.features;
     const VkPhysicalDeviceFeatures& af = f2.features;
     ef.vertexPipelineStoresAndAtomics = VK_TRUE;
-    ef.textureCompressionBC = VK_TRUE;
+    ef.textureCompressionBC = bc_textures ? VK_TRUE : VK_FALSE;
     ef.independentBlend = af.independentBlend;
     ef.dualSrcBlend = af.dualSrcBlend;
     ef.logicOp = af.logicOp;
@@ -321,7 +396,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     }
 
     VkPhysicalDeviceMapMemoryPlacedFeaturesEXT placing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT};
-    if (placed_memory) {
+    if (placed_memory && !moved_memory) {
         VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         query.pNext = &placing;
         vkGetPhysicalDeviceFeatures2(physical, &query);
@@ -360,14 +435,26 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     VK_CHECK(vkCreateDevice(physical, &dci, nullptr, &device));
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     if (present_family != UINT32_MAX) vkGetDeviceQueue(device, present_family, 0, &present_queue);
-    if (placed_memory) {
+    if (moved_memory) {
+        // (vkMapMemory)
+    } else if (placed_memory) {
         map_memory2 = reinterpret_cast<PFN_vkMapMemory2KHR>(vkGetDeviceProcAddr(device, "vkMapMemory2KHR"));
     } else {
         get_memory_host_pointer_properties = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
             vkGetDeviceProcAddr(device, "vkGetMemoryHostPointerPropertiesEXT"));
     }
-    cmd_push_descriptor_set =
-        reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR"));
+    if (push_descriptors) {
+        cmd_push_descriptor_set =
+            reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR"));
+    }
+    // The ways taken around what the driver lacks (none on a PC's GPU: no line then).
+    if (!push_descriptors || moved_memory || !bc_textures) {
+        std::fprintf(stderr, "ttt2: GPU: ways around what %s lacks:%s%s%s\n",
+                     forced("sets") || forced("mremap") || forced("bc") ? "the driver (TTT2_GPU_FORCE)" : "the driver",
+                     push_descriptors ? "" : " descriptor sets (no push descriptors);",
+                     moved_memory ? " guest memory moved into place (no host import, no placed mapping);" : "",
+                     bc_textures ? "" : " BC textures decoded on upload;");
+    }
     if (present_wait) {
         wait_for_present = reinterpret_cast<PFN_vkWaitForPresent2KHR>(vkGetDeviceProcAddr(device, "vkWaitForPresent2KHR"));
         present_wait = wait_for_present != nullptr;
@@ -609,6 +696,165 @@ void GuestMemory::place(Context& c) {
 
 namespace {
 
+// One command buffer on the device's queue, waited for.
+template <typename Record>
+void run_once(Context& c, Record record) {
+    VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    pci.queueFamilyIndex = c.queue_family;
+    VkCommandPool pool;
+    VK_CHECK(vkCreateCommandPool(c.device, &pci, nullptr, &pool));
+    VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    ai.commandPool = pool;
+    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ai.commandBufferCount = 1;
+    VkCommandBuffer cb;
+    VK_CHECK(vkAllocateCommandBuffers(c.device, &ai, &cb));
+    VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    VK_CHECK(vkBeginCommandBuffer(cb, &bi));
+    record(cb);
+    VK_CHECK(vkEndCommandBuffer(cb));
+    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cb;
+    VK_CHECK(vkQueueSubmit(c.queue, 1, &si, VK_NULL_HANDLE));
+    VK_CHECK(vkQueueWaitIdle(c.queue));
+    vkDestroyCommandPool(c.device, pool, nullptr);
+}
+
+void host_barrier(VkCommandBuffer cb) {
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+}
+
+} // namespace
+
+// Without VK_EXT_map_memory_placed the device's memory is mapped where the
+// driver likes: the mapping is moved onto the guest addresses with mremap,
+// whole pages from the first page boundary in it (a driver that maps many
+// allocations from one large mapping, gfxstream's, may start this one inside
+// a page: guest memory then begins that far into the allocation). The range
+// it leaves is mapped again inaccessible, so that nothing else is put where
+// the driver believes its mapping is. A driver whose GPU does not use the
+// mapping's pages themselves (a CPU driver drawing through the pointer it
+// gave) is found by a check of both directions.
+void GuestMemory::move_here(Context& c) {
+#if defined(_WIN32)
+    fatal("Vulkan: guest memory cannot be moved into place on Windows");
+#else
+    const auto page = static_cast<VkDeviceSize>(sysconf(_SC_PAGESIZE));
+    // A piece of guest memory [base, base + bytes) moved into place; false
+    // if the driver has no allocation that large (the emulator's SwiftShader
+    // gives at most 768 MiB at once: the range then goes in smaller pieces,
+    // regions of their own, as imported memory is in pieces where committed).
+    const auto move_piece = [&](const uint32_t base, const uint32_t bytes) -> bool {
+        const Range r{base, bytes};
+        Region region{r.base, r.size, {}};
+        // Room for the first page boundary and a whole page after the range:
+        // the pages moved are the allocation's alone.
+        const VkDeviceSize size = r.size + 2 * page;
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = size;
+        bci.usage = kGuestUsage;
+        VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
+        const int type = guest_memory_type(c.memory, req.memoryTypeBits);
+        if (type < 0) fatal("Vulkan: no host-visible coherent memory for guest memory 0x%08X", r.base);
+        VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+        flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        mai.pNext = &flags;
+        mai.allocationSize = req.size;
+        mai.memoryTypeIndex = static_cast<uint32_t>(type);
+        const VkResult allocated = vkAllocateMemory(c.device, &mai, nullptr, &region.buffer.memory);
+        if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY || allocated == VK_ERROR_OUT_OF_HOST_MEMORY) {
+            vkDestroyBuffer(c.device, region.buffer.buffer, nullptr);
+            return false;
+        }
+        VK_CHECK(allocated);
+        VK_CHECK(vkBindBufferMemory(c.device, region.buffer.buffer, region.buffer.memory, 0));
+        void* mapped = nullptr;
+        VK_CHECK(vkMapMemory(c.device, region.buffer.memory, 0, VK_WHOLE_SIZE, 0, &mapped));
+        const auto at = reinterpret_cast<uintptr_t>(mapped);
+        const VkDeviceSize first = (page - at % page) % page;
+        // (Guest memory is read 16 bytes at a time at 16-byte addresses.)
+        if (first % 16 != 0) {
+            fatal("Vulkan: the driver maps guest memory 0x%08X at %p, %llu bytes before a page: not a multiple of 16",
+                  r.base, mapped, static_cast<unsigned long long>(first));
+        }
+        void* target = guest_pointer(r.base);
+        void* moved = mremap(reinterpret_cast<void*>(at + first), r.size, r.size, MREMAP_MAYMOVE | MREMAP_FIXED, target);
+        if (moved != target) {
+            fatal("Vulkan: the driver's mapping of guest memory 0x%08X cannot be moved into place: %s", r.base,
+                  std::strerror(errno));
+        }
+        if (mmap(reinterpret_cast<void*>(at + first), r.size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED | MAP_NORESERVE,
+                 -1, 0) == MAP_FAILED) {
+            fatal("Vulkan: cannot keep the old place of guest memory 0x%08X: %s", r.base, std::strerror(errno));
+        }
+        VkBufferDeviceAddressInfo bai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        bai.buffer = region.buffer.buffer;
+        region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
+        region.buffer.size = size;
+        region.offset = first;
+        // Both directions, on the first 64 KiB: the GPU's fill seen by the
+        // processor, the processor's writes copied by the GPU.
+        constexpr VkDeviceSize kChecked = 0x10000;
+        auto* words = static_cast<uint32_t*>(target);
+        Buffer copy = c.create_buffer(kChecked, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        run_once(c, [&](VkCommandBuffer cb) {
+            host_barrier(cb);
+            vkCmdFillBuffer(cb, region.buffer.buffer, first, kChecked, 0x5A5A1234u);
+            host_barrier(cb);
+        });
+        bool works = true;
+        for (VkDeviceSize i = 0; i < kChecked / 4; i += 61) works = works && words[i] == 0x5A5A1234u;
+        for (VkDeviceSize i = 0; i < kChecked / 4; ++i) words[i] = static_cast<uint32_t>(i * 2654435761u);
+        run_once(c, [&](VkCommandBuffer cb) {
+            host_barrier(cb);
+            const VkBufferCopy range{first, 0, kChecked};
+            vkCmdCopyBuffer(cb, region.buffer.buffer, copy.buffer, 1, &range);
+            host_barrier(cb);
+        });
+        const auto* copied = reinterpret_cast<const uint32_t*>(copy.mapped);
+        for (VkDeviceSize i = 0; i < kChecked / 4; ++i) works = works && copied[i] == static_cast<uint32_t>(i * 2654435761u);
+        c.destroy_buffer(copy);
+        if (!works) {
+            fatal("Vulkan: guest memory 0x%08X moved into place is not what the GPU uses (the driver draws through its "
+                  "own mapping)", r.base);
+        }
+        std::memset(target, 0, r.size); // (the title's .bss and heaps start as zeros; Vulkan promises nothing)
+        std::fprintf(stderr,
+                     "ttt2: GPU: guest memory 0x%08X-0x%08X is the device's, moved into place (memory type %u, flags "
+                     "0x%X; from %llu bytes into the allocation)\n",
+                     r.base, r.base + r.size - 1, mai.memoryTypeIndex, c.memory.memoryTypes[mai.memoryTypeIndex].propertyFlags,
+                     static_cast<unsigned long long>(first));
+        regions_.push_back(region);
+        return true;
+    };
+    for (const Range& r : kRanges) {
+        uint32_t piece = r.size;
+        for (uint32_t at = r.base; at - r.base < r.size;) {
+            const uint32_t bytes = std::min(piece, r.size - (at - r.base));
+            if (move_piece(at, bytes)) {
+                at += bytes;
+            } else if (piece > (64u << 20)) {
+                piece /= 2;
+            } else {
+                fatal("Vulkan: the driver has no %u MiB of host-visible memory for guest memory 0x%08X", bytes >> 20, at);
+            }
+        }
+    }
+#endif
+}
+
+namespace {
+
 struct Prepared {
     Context context;
     GuestMemory memory;
@@ -629,7 +875,7 @@ bool GuestMemory::locate(uint32_t address, uint32_t size, VkBuffer& buffer, VkDe
     for (const Region& r : regions_) {
         if (address >= r.base && uint64_t{address} + size <= uint64_t{r.base} + r.size) {
             buffer = r.buffer.buffer;
-            offset = address - r.base;
+            offset = r.offset + (address - r.base);
             return true;
         }
     }
@@ -638,8 +884,9 @@ bool GuestMemory::locate(uint32_t address, uint32_t size, VkBuffer& buffer, VkDe
 
 bool GuestMemory::guest_address(VkDeviceAddress device, uint32_t size, uint32_t& address) const {
     for (const Region& r : regions_) {
-        if (device >= r.buffer.address && device - r.buffer.address + size <= r.size) {
-            address = r.base + static_cast<uint32_t>(device - r.buffer.address);
+        const VkDeviceAddress start = r.buffer.address + r.offset;
+        if (device >= start && device - start + size <= r.size) {
+            address = r.base + static_cast<uint32_t>(device - start);
             return true;
         }
     }
@@ -650,7 +897,7 @@ VkDeviceAddress GuestMemory::device_address(uint32_t address, uint32_t& availabl
     for (const Region& r : regions_) {
         if (address >= r.base && address - r.base < r.size) {
             available = r.size - (address - r.base);
-            return r.buffer.address + (address - r.base);
+            return r.buffer.address + r.offset + (address - r.base);
         }
     }
     available = 0;
@@ -689,19 +936,26 @@ uint8_t* UploadRing::allocate(VkDeviceSize size, VkDeviceSize alignment, VkDevic
 
 void cafe::gpu::prepare_guest_memory() {
     using namespace vk;
-    if (!memory_ways().place) return;
+    const MemoryWays ways = memory_ways();
+    if (!ways.place && !ways.move) return;
     if (const char* gpu = std::getenv("TTT2_GPU"); gpu != nullptr && std::strcmp(gpu, "null") == 0) return;
-    // There is no window yet to say which kind of surface it will have.
+    // There is no window yet to say which kind of surface it will have
+    // (none without one).
     uint32_t count = 0;
     if (vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr) != VK_SUCCESS) return;
     std::vector<VkExtensionProperties> available(count);
     vkEnumerateInstanceExtensionProperties(nullptr, &count, available.data());
     std::vector<const char*> extensions;
-    for (const char* name : {"VK_KHR_surface", "VK_KHR_wayland_surface", "VK_KHR_xlib_surface", "VK_KHR_xcb_surface"}) {
-        if (has_extension(available, name)) extensions.push_back(name);
+    const bool offscreen = offscreen_asked();
+    for (const char* name :
+         {"VK_KHR_surface", "VK_KHR_wayland_surface", "VK_KHR_xlib_surface", "VK_KHR_xcb_surface", "VK_KHR_android_surface"}) {
+        if (!offscreen && has_extension(available, name)) extensions.push_back(name);
     }
     auto prepared = std::make_unique<Prepared>();
+    prepared->context.offscreen = offscreen;
+    prepared->context.early = true;
     prepared->context.init(extensions);
-    if (prepared->context.placed_memory) prepared->memory.place(prepared->context);
+    if (prepared->context.moved_memory) prepared->memory.move_here(prepared->context);
+    else if (prepared->context.placed_memory) prepared->memory.place(prepared->context);
     g_prepared = std::move(prepared);
 }

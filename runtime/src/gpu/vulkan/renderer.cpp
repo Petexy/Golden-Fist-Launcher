@@ -35,8 +35,13 @@ constexpr VkDeviceSize kRingSize = 256ull << 20;
 } // namespace
 
 Renderer::Renderer() {
-    if (!take_prepared(ctx_, guest_)) ctx_.init(host::vulkan_instance_extensions());
+    if (!take_prepared(ctx_, guest_)) {
+        ctx_.offscreen = offscreen_asked();
+        ctx_.init(ctx_.offscreen ? std::vector<const char*>{} : host::vulkan_instance_extensions());
+    }
     init_formats(ctx_.physical);
+    decode_bc_ = !ctx_.bc_textures;
+    ab_bc_ = !decode_bc_ && std::getenv("TTT2_GPU_AB") != nullptr; // (decoded as well, for its "bc" frames)
     if (!ctx_.placed_memory) guest_.init(ctx_);
     ring_.init(ctx_, kRingSize);
     zeros_ = ctx_.create_buffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -95,7 +100,7 @@ Renderer::Renderer() {
         std::fprintf(stderr, "ttt2: GPU: shaders compile in the background (%u threads%s)\n", workers,
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
-    surface_ = host::create_vulkan_surface(ctx_.instance);
+    if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
     start_presenter();
     window_start_ = now_seconds();
@@ -116,6 +121,7 @@ VkCommandBuffer Renderer::cmd() {
         Slot& slot = slots_[slot_];
         if (slot.value != 0) {
             wait_value(slot.value);
+            if (!slot.descriptors.pools.empty()) reset_descriptor_pools(slot.descriptors);
             // Its GPU execution time, for the statistics.
             uint64_t ts[2];
             if (vkGetQueryPoolResults(ctx_.device, busy_pool_, 2 * slot_, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) ==
@@ -137,6 +143,71 @@ VkCommandBuffer Renderer::cmd() {
         vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, busy_pool_, 2 * slot_);
     }
     return cmd_;
+}
+
+void Renderer::bind_descriptors(VkCommandBuffer c, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t count,
+                                const VkWriteDescriptorSet* writes, DescriptorPools* pools, bool sets) {
+    if (ctx_.push_descriptors && !sets) {
+        ctx_.cmd_push_descriptor_set(c, point, layout, 0, count, writes);
+        return;
+    }
+    VkDescriptorSetLayout set_layout;
+    {
+        std::lock_guard lock(set_layouts_mutex_);
+        const auto it = set_layouts_.find(layout);
+        if (it == set_layouts_.end()) fatal("Vulkan: descriptors for a pipeline layout without a noted set layout");
+        set_layout = it->second;
+    }
+    if (pools == nullptr) pools = &slots_[slot_].descriptors; // (c is the command buffer being recorded)
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    for (;;) {
+        if (pools->current == pools->pools.size()) {
+            // (A draw has 39 at most; most far fewer.)
+            constexpr uint32_t kSets = 256;
+            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSets * 12},
+                                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSets * 8},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSets},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSets}};
+            VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            pci.maxSets = kSets;
+            pci.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
+            pci.pPoolSizes = sizes;
+            VkDescriptorPool pool;
+            VK_CHECK(vkCreateDescriptorPool(ctx_.device, &pci, nullptr, &pool));
+            pools->pools.push_back(pool);
+        }
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = pools->pools[pools->current];
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &set_layout;
+        const VkResult r = vkAllocateDescriptorSets(ctx_.device, &ai, &set);
+        if (r == VK_SUCCESS) break;
+        if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) {
+            check_failed("vkAllocateDescriptorSets", r, __FILE__, __LINE__);
+        }
+        ++pools->current; // full: the next one
+    }
+    VkWriteDescriptorSet local[64];
+    if (count > std::size(local)) fatal("Vulkan: %u descriptors in one set", count);
+    for (uint32_t i = 0; i < count; ++i) {
+        local[i] = writes[i];
+        local[i].dstSet = set;
+    }
+    vkUpdateDescriptorSets(ctx_.device, count, local, 0, nullptr);
+    vkCmdBindDescriptorSets(c, point, layout, 0, 1, &set, 0, nullptr);
+}
+
+void Renderer::reset_descriptor_pools(DescriptorPools& pools) {
+    for (size_t i = 0; i < pools.pools.size() && i <= pools.current; ++i) {
+        VK_CHECK(vkResetDescriptorPool(ctx_.device, pools.pools[i], 0));
+    }
+    pools.current = 0;
+}
+
+void Renderer::note_set_layout(VkPipelineLayout layout, VkDescriptorSetLayout set, bool sets) {
+    if (ctx_.push_descriptors && !sets) return;
+    std::lock_guard lock(set_layouts_mutex_);
+    set_layouts_[layout] = set;
 }
 
 void Renderer::wait_value(uint64_t value) {
