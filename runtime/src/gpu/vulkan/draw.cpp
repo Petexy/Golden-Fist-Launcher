@@ -214,12 +214,20 @@ VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, bool 
 }
 
 VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
-                               bool ps_registers) {
+                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.push_back({abi::kDrawConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
     if (vs_registers) bindings.push_back({abi::kVsRegistersBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr});
     if (ps_registers) bindings.push_back({abi::kPsRegistersBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+    for (uint32_t bank = 0; bank < 16; ++bank) {
+        if (vs_blocks & (1u << bank)) {
+            bindings.push_back({abi::kVsBlockBinding + bank, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr});
+        }
+        if (ps_blocks & (1u << bank)) {
+            bindings.push_back({abi::kPsBlockBinding + bank, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+        }
+    }
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
         if (vs_textures & (1u << slot)) {
             bindings.push_back({abi::kVsTextureBinding + slot, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr});
@@ -299,8 +307,8 @@ std::string list_line(const PipelineKey& k) {
     };
     put(k.vs->glsl_hash);
     put(k.ps->glsl_hash);
-    put(k.vs->info.texture_mask);
-    put(k.ps->info.texture_mask);
+    put(k.vs->info.texture_mask | uint64_t{k.vs->info.block_mask} << 18); // (blocks above the slots)
+    put(k.ps->info.texture_mask | uint64_t{k.ps->info.block_mask} << 18);
     put(k.vs->info.uses_registers);
     put(k.ps->info.uses_registers);
     put(k.color_count);
@@ -621,11 +629,34 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
 // -------------------------------------------------------------- pipelines
 
 VkPipelineLayout Renderer::pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
-                                           bool ps_registers) {
-    const uint64_t key = uint64_t{vs_textures} | (uint64_t{ps_textures} << 18) | (uint64_t{vs_registers} << 36) |
-                         (uint64_t{ps_registers} << 37);
+                                           bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+    const std::pair<uint64_t, uint32_t> key{uint64_t{vs_textures} | (uint64_t{ps_textures} << 18) |
+                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37),
+                                            vs_blocks | (ps_blocks << 16)};
     if (auto it = layouts_.find(key); it != layouts_.end()) return it->second;
-    return layouts_[key] = create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers);
+    return layouts_[key] =
+               create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks, ps_blocks);
+}
+
+bool Renderer::locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const {
+    const VkDeviceSize ring_size = ring_.chunk_size() * UploadRing::kChunks;
+    if (address >= ring_.address() && address - ring_.address() + size <= ring_size) {
+        out = {ring_.buffer(), address - ring_.address(), ring_.mapped() + (address - ring_.address())};
+        return true;
+    }
+    for (const FrameRecord& f : frame_records_) {
+        if (f.data.buffer != VK_NULL_HANDLE && address >= f.data.address && address - f.data.address + size <= f.data.size) {
+            out = {f.data.buffer, address - f.data.address, f.data.mapped + (address - f.data.address)};
+            return true;
+        }
+    }
+    uint32_t guest = 0;
+    if (size <= UINT32_MAX && guest_.guest_address(address, static_cast<uint32_t>(size), guest) &&
+        guest_.locate(guest, static_cast<uint32_t>(size), out.buffer, out.offset)) {
+        out.host = guest_pointer(guest);
+        return true;
+    }
+    return false;
 }
 
 const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs, const ShaderModule* ps,
@@ -666,7 +697,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     entry->vs = vs;
     entry->ps = ps;
     entry->layout = pipeline_layout(vs->info.texture_mask, ps->info.texture_mask, vs->info.uses_registers,
-                                    ps->info.uses_registers);
+                                    ps->info.uses_registers, vs->info.block_mask, ps->info.block_mask);
     Pipeline* const p = entry.get();
     note_pipeline(k);
     const double start = trace_shaders_ ? now_ms() : 0;
@@ -1412,6 +1443,43 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     if (ps->info.uses_registers) {
         std::memcpy(upload(4096, ubo_align, reg_offset[1]), &regs.value[reg::SQ_ALU_CONSTANT0_0 >> 2], 4096);
     }
+    // Uniform blocks the shaders read at fixed indices (TranslatedShader::
+    // block_mask), where the draw's constants have them (a replay's: the
+    // frame's copies): in place, read by the GPU when it draws, as the
+    // shaders' other reads; a block shorter than what is read, those bytes
+    // copied and zeros after them (as kc() reads past a block's end).
+    struct BlockBinding {
+        uint32_t binding;
+        VkBuffer buffer;
+        VkDeviceSize offset, range;
+    };
+    BlockBinding blocks[2 * abi::kMaxBlockBindings];
+    uint32_t block_count = 0;
+    const auto bind_blocks = [&](const ShaderModule* s, const abi::Buffer* table, uint32_t binding_base) {
+        for (uint32_t bank = 0; bank < 16 && block_count < std::size(blocks); ++bank) {
+            if (!(s->info.block_mask & (1u << bank))) continue;
+            const uint32_t extent = s->info.block_extent[bank];
+            const VkDeviceAddress address = table[bank].address_lo | uint64_t{table[bank].address_hi} << 32;
+            const uint32_t size = table[bank].size;
+            BlockBinding& b = blocks[block_count++];
+            b.binding = binding_base + bank;
+            b.range = extent;
+            DeviceBytes in;
+            if (size >= extent && locate_bytes(address, extent, in) && in.offset % ubo_align == 0) {
+                b.buffer = in.buffer;
+                b.offset = in.offset;
+                continue;
+            }
+            uint8_t* out = upload(extent, ubo_align, b.offset);
+            b.buffer = ring_.buffer();
+            uint32_t copied = std::min(size, extent);
+            if (copied == 0 || !locate_bytes(address, copied, in)) copied = 0;
+            else std::memcpy(out, in.host, copied);
+            std::memset(out + copied, 0, extent - copied);
+        }
+    };
+    bind_blocks(vs, dc.vs_cb, abi::kVsBlockBinding);
+    bind_blocks(ps, dc.ps_cb, abi::kPsBlockBinding);
 
     // Stream-out data a run of stream-out draws wrote, read by the draws
     // after it (skinned vertices, text): a barrier first, outside the pass.
@@ -1553,9 +1621,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
 
     // Descriptors.
-    VkWriteDescriptorSet writes[3 + 2 * abi::kTextureSlots];
+    VkWriteDescriptorSet writes[3 + 2 * abi::kMaxBlockBindings + 2 * abi::kTextureSlots];
     uint32_t write_count = 0;
-    VkDescriptorBufferInfo buffers[3];
+    VkDescriptorBufferInfo buffers[3 + 2 * abi::kMaxBlockBindings];
     VkDescriptorImageInfo images[2 * abi::kTextureSlots];
     const auto write_buffer = [&](uint32_t binding, VkDeviceSize offset, VkDeviceSize range) {
         VkDescriptorBufferInfo& b = buffers[write_count];
@@ -1570,6 +1638,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     write_buffer(abi::kDrawConstantsBinding, dc_offset, sizeof(dc));
     if (vs->info.uses_registers) write_buffer(abi::kVsRegistersBinding, reg_offset[0], 4096);
     if (ps->info.uses_registers) write_buffer(abi::kPsRegistersBinding, reg_offset[1], 4096);
+    for (uint32_t i = 0; i < block_count; ++i) {
+        write_buffer(blocks[i].binding, blocks[i].offset, blocks[i].range);
+        buffers[write_count - 1].buffer = blocks[i].buffer;
+    }
     uint32_t image_count = 0;
     const auto write_textures = [&](const ShaderModule* s, const Bound* bound, uint32_t binding_base) {
         for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
@@ -1869,7 +1941,7 @@ int cafe::gpu::precompile_shaders() {
         VkPipelineLayout layout;
     };
     std::unordered_map<uint64_t, std::unique_ptr<ShaderModule>> modules; // by SPIR-V name; no handle: not in the cache
-    std::unordered_map<uint64_t, VkPipelineLayout> layouts;
+    std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> layouts;
     std::vector<Work> work;
     size_t unusable = 0, without_shaders = 0;
     const auto module = [&](uint64_t hash) -> const ShaderModule* {
@@ -1898,11 +1970,13 @@ int cafe::gpu::precompile_shaders() {
             ++without_shaders;
             continue;
         }
-        const uint64_t layout_key = (n[2] & 0x3FFFF) | ((n[3] & 0x3FFFF) << 18) | ((n[4] & 1) << 36) | ((n[5] & 1) << 37);
+        const uint32_t vs_blocks = static_cast<uint32_t>(n[2] >> 18) & 0xFFFF, ps_blocks = static_cast<uint32_t>(n[3] >> 18) & 0xFFFF;
+        const std::pair<uint64_t, uint32_t> layout_key{
+            (n[2] & 0x3FFFF) | ((n[3] & 0x3FFFF) << 18) | ((n[4] & 1) << 36) | ((n[5] & 1) << 37), vs_blocks | (ps_blocks << 16)};
         auto [it, fresh] = layouts.try_emplace(layout_key, VK_NULL_HANDLE);
         if (fresh) {
             it->second = create_layout(ctx, static_cast<uint32_t>(n[2] & 0x3FFFF), static_cast<uint32_t>(n[3] & 0x3FFFF),
-                                       n[4] & 1, n[5] & 1);
+                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks);
         }
         w.layout = it->second;
         w.key.color_count = static_cast<uint32_t>(n[6]);
