@@ -1,0 +1,147 @@
+#!/bin/bash
+# The game program for Android, for one ABI: for now a plain executable that `adb shell` runs (no APK yet). First the
+# libraries it needs, from pinned sources each checked by its SHA-256, then the runtime and, when given, the code
+# cafe-recomp generated from the player's own game. Nothing of the game is in this repository: the generated code
+# is made on the PC from the player's .wua (a host build's wua_extract and recomp/cafe-recomp, see --help).
+#
+# usage: tools/android/build.sh ABI DEPS BUILD [GENERATED]
+#   ABI        x86_64 (the emulator) or arm64-v8a (devices)
+#   DEPS       folder for the downloads and the libraries built for each ABI (outside the repository)
+#   BUILD      the CMake build folder of this ABI
+#   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 (and BUILD/ttt2-stripped, without debug
+#              information) is built from it; without it only the runtime is
+# Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors).
+set -euo pipefail
+
+if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
+    sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+    cat <<'EOF'
+The generated code, from the player's .wua, with a Linux build of this repository (cmake -B build-host; ninja):
+  build-host/wua_extract extract-analysis GAME.wua work/
+  build-host/recomp/cafe-recomp work/*/code/Tekken.rpx GENERATED
+EOF
+    exit 2
+fi
+abi=$1
+deps=$(mkdir -p "$2" && cd "$2" && pwd)
+build=$(mkdir -p "$3" && cd "$3" && pwd)
+generated=${4:+$(cd "$4" && pwd)}
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+
+ndk_version=30.0.16248370
+ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/$ndk_version}
+[ -f "$ndk/build/cmake/android.toolchain.cmake" ] || { echo "no NDK at '$ndk' (set ANDROID_NDK_HOME)" >&2; exit 1; }
+# Android 13: the port's lowest (Vulkan 1.3 on new devices, backtrace() in the C library).
+api=33
+case $abi in
+    x86_64) openssl_target=android-x86_64 ;;
+    arm64-v8a) openssl_target=android-arm64 ;;
+    *) echo "unknown ABI '$abi' (x86_64 or arm64-v8a)" >&2; exit 1 ;;
+esac
+jobs=${JOBS:-$(nproc)}
+toolchain=$ndk/toolchains/llvm/prebuilt/linux-x86_64
+prefix=$deps/$abi/prefix
+mkdir -p "$deps/download" "$deps/source" "$deps/$abi/build" "$prefix"
+
+# name, version, URL, SHA-256 (the upstream release archives)
+sources=(
+    "zstd 1.5.7 https://github.com/facebook/zstd/archive/refs/tags/v1.5.7.tar.gz 37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3"
+    "openssl 3.5.10 https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
+    "SDL3 3.4.18 https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz 9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
+)
+
+# The source folder of NAME, downloaded and unpacked once.
+source_of() {
+    local entry name version url sha folder archive
+    for entry in "${sources[@]}"; do
+        read -r name version url sha <<<"$entry"
+        [ "$name" = "$1" ] || continue
+        folder=$deps/source/$name-$version
+        if [ ! -f "$folder/.unpacked" ]; then
+            archive=$deps/download/$name-$version.tar.gz
+            if [ ! -f "$archive" ] || ! echo "$sha  $archive" | sha256sum -c --status; then
+                echo "== downloading $name $version" >&2
+                curl -fL --retry 3 -o "$archive.part" "$url" >&2
+                echo "$sha  $archive.part" | sha256sum -c --status || { echo "$url: wrong SHA-256" >&2; exit 1; }
+                mv "$archive.part" "$archive"
+            fi
+            rm -rf "$folder" && mkdir -p "$folder"
+            tar -xf "$archive" -C "$folder" --strip-components=1
+            touch "$folder/.unpacked"
+        fi
+        echo "$folder"
+        return
+    done
+    echo "no source $1" >&2
+    exit 1
+}
+
+cmake_android=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$abi"
+               -DANDROID_PLATFORM=android-$api -DCMAKE_BUILD_TYPE=Release)
+
+# zstd (ZArchive reads the .wua with it): static.
+if [ ! -f "$prefix/lib/libzstd.a" ]; then
+    echo "== zstd for $abi" >&2
+    cmake -S "$(source_of zstd)/build/cmake" -B "$deps/$abi/build/zstd" "${cmake_android[@]}" \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF -DZSTD_BUILD_SHARED=OFF \
+        -DZSTD_BUILD_STATIC=ON >/dev/null
+    cmake --build "$deps/$abi/build/zstd" -j "$jobs"
+    cmake --install "$deps/$abi/build/zstd" >/dev/null
+fi
+
+# OpenSSL's libcrypto (hashes): static, no programs.
+if [ ! -f "$prefix/lib/libcrypto.a" ]; then
+    echo "== OpenSSL for $abi" >&2
+    openssl_source=$(source_of openssl)
+    rm -rf "$deps/$abi/build/openssl" && mkdir -p "$deps/$abi/build/openssl"
+    (
+        cd "$deps/$abi/build/openssl"
+        export ANDROID_NDK_ROOT=$ndk PATH=$toolchain/bin:$PATH
+        "$openssl_source/Configure" "$openssl_target" -D__ANDROID_API__=$api --prefix="$prefix" --libdir=lib \
+            no-shared no-tests no-apps no-docs no-module >/dev/null
+        make -j "$jobs" build_libs >/dev/null
+        make install_dev >/dev/null
+    )
+fi
+
+# SDL 3: static (the program is linked whole; an APK will load it as its own library later).
+if [ ! -f "$prefix/lib/libSDL3.a" ]; then
+    echo "== SDL 3 for $abi" >&2
+    cmake -S "$(source_of SDL3)" -B "$deps/$abi/build/SDL3" "${cmake_android[@]}" -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF >/dev/null
+    cmake --build "$deps/$abi/build/SDL3" -j "$jobs"
+    cmake --install "$deps/$abi/build/SDL3" >/dev/null
+fi
+
+# shaderc (GLSL to SPIR-V at run time) from the NDK's own sources, with the NDK's ndk-build: a copy, so that nothing
+# is written into the NDK.
+if [ ! -f "$prefix/lib/libshaderc_combined.a" ]; then
+    echo "== shaderc (the NDK's) for $abi" >&2
+    shaderc=$deps/source/shaderc-ndk-$ndk_version
+    if [ ! -f "$shaderc/.copied" ]; then
+        rm -rf "$shaderc" && cp -a "$ndk/sources/third_party/shaderc" "$shaderc" && touch "$shaderc/.copied"
+    fi
+    out=$deps/$abi/build/shaderc
+    "$ndk/ndk-build" -C "$shaderc" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk APP_STL=c++_static \
+        APP_ABI="$abi" APP_PLATFORM=android-$api NDK_OUT="$out/obj" NDK_LIBS_OUT="$out/libs" -j "$jobs" \
+        libshaderc_combined >/dev/null
+    mkdir -p "$prefix/include/shaderc" "$prefix/lib"
+    cp "$shaderc"/libshaderc/include/shaderc/*.h "$prefix/include/shaderc/"
+    cp "$out/libs/c++_static/$abi/libshaderc.a" "$prefix/lib/libshaderc_combined.a"
+fi
+
+# The runtime (and the game program when GENERATED is given). zlib and Vulkan are the NDK's.
+echo "== the runtime${generated:+ and the game program} for $abi" >&2
+# (pkg-config, which CMake's FindOpenSSL asks, must see only these libraries, never the PC's own.)
+PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH= \
+cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$prefix" \
+    -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
+    -DTTT2_GENERATED_DIR="$generated" >/dev/null
+if [ -n "$generated" ]; then
+    cmake --build "$build" -j "$jobs" --target ttt2
+    # (A copy without the debug information, a sixth of the size, for adb push.)
+    "$toolchain/bin/llvm-strip" --strip-debug -o "$build/ttt2-stripped" "$build/ttt2"
+    echo "== $build/ttt2 (and ttt2-stripped)" >&2
+else
+    cmake --build "$build" -j "$jobs" --target cafe_runtime
+fi
