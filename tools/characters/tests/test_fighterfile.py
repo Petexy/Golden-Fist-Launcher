@@ -386,6 +386,25 @@ class Hostile(Folders):
                 for code in os.listdir(b):
                     self.assertEqual(contents(os.path.join(b, code)), contents(os.path.join(self.a, code)))
 
+    def test_its_end_record_changed(self):
+        # The end record says where the list of files starts; changed, a
+        # member's place can come out before the file's start (an OSError
+        # from the seek, not a refusal) or past its end. Every byte of it,
+        # on every system (the sampled test above hit it only on Windows).
+        with open(self.file, 'rb') as f:
+            whole = f.read()
+        for at in range(len(whole) - 22, len(whole)):
+            for change in (0x55, 0xFF, 0x80):
+                data = bytearray(whole)
+                data[at] ^= change
+                with open(self.file, 'wb') as f:
+                    f.write(data)
+                with self.subTest(at=at, change=change), tempfile.TemporaryDirectory() as b:
+                    with contextlib.suppress(fighterfile.Refused):
+                        self.put(folder=b)
+                    for code in os.listdir(b):
+                        self.assertEqual(contents(os.path.join(b, code)), contents(os.path.join(self.a, code)))
+
     def test_a_newer_and_an_older_file(self):
         self.rewrite(lambda m, _: m.update(version=fighterfile.VERSION + 1))
         self.assertIn('update the launcher on this computer', self.refused('newer'))
