@@ -4,6 +4,8 @@
 #include "cafe/runtime.h"
 #include "host/display_settings.h"
 #include "host/keymap.h"
+#include "host/valve_hid.h"
+#include "host/valve_hid_gamepad.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -446,6 +448,21 @@ void update_touch(std::vector<DeviceState>& devices, const std::optional<std::ar
     if (g_touch_cursor) g_touch_cursor(drawn);
 }
 
+// A Valve HID device to leave to SDL or Steam (host/valve_hid.h).
+bool leave_to_sdl(uint16_t vendor, uint16_t product) {
+    std::vector<std::pair<uint16_t, uint16_t>> sdl;
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    for (int i = 0; i < count; ++i) {
+        if (!SDL_IsJoystickVirtual(ids[i])) {
+            sdl.emplace_back(SDL_GetJoystickVendorForID(ids[i]), SDL_GetJoystickProductForID(ids[i]));
+        }
+    }
+    SDL_free(ids);
+    return valve_hid::leave(vendor, product, sdl, SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES),
+                            SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT));
+}
+
 void update_input() {
     std::vector<DeviceState> devices;
     os::GamepadState keyboard{};
@@ -476,6 +493,25 @@ void update_input() {
         devices.push_back({ids[i], state});
     }
     SDL_free(ids);
+    // Valve controllers in the Steam Deck's format SDL leaves out (a
+    // handheld's own, as InputPlumber presents it): ids below the scripted
+    // pad's, under SDL's which count up from 1. A handheld's pad is always
+    // there, so it is a device only from its first press on (that press
+    // included): an idle one would keep a Pro Controller connected (assign)
+    // and change the title's menus, offering VS Battle and Pair Play.
+    static std::vector<uint32_t> used_hid_pads; // pad numbers, never reused
+    for (const valve_hid::Pad& pad : valve_hid::poll(leave_to_sdl)) {
+        const SDL_JoystickID id = kScripted - 1 - pad.number;
+        if (pad.pressed || (pad.added && !g_controller_used)) {
+            g_controller_used = g_controller_used || pad.pressed;
+            g_last_used = id;
+            set_controller(Controller::kOther);
+        }
+        const bool used = std::find(used_hid_pads.begin(), used_hid_pads.end(), pad.number) != used_hid_pads.end();
+        if (!used && !pad.pressed) continue;
+        if (!used) used_hid_pads.push_back(pad.number);
+        devices.push_back({id, valve_hid::to_gamepad(pad.state)});
+    }
     // TTT2_INPUT_SCRIPT's held buttons and right stick, as a gamepad's for
     // the touch screen, then as the keyboard's; and its mouse.
     const os::ScriptedHostInput scripted = os::scripted_host_input();
