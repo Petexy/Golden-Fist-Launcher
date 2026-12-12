@@ -302,7 +302,8 @@ void goldens(const fs::path& dir, const fs::path& scratch, const std::string& on
         CHECK(c.has_value());
         if (!c) continue;
         ++cases;
-        const CaseRun run = replay(*c, Caps::linux_caps(), scratch / name);
+        // (the recordings are an x86-64 launcher's: ARM64 puts "Import fighters from a file" first)
+        const CaseRun run = replay(*c, Caps::linux_caps(Processor::x86_64), scratch / name);
         for (const std::string& p : run.problems) {
             fail(__FILE__, __LINE__, p);
         }

@@ -3359,6 +3359,7 @@ void fighters_in_a_file(const fs::path& golden, const fs::path& scratch) {
     // and what Linux's Python lacks is said.
     current = "an import from a file without the games";
     Facts f;
+    f.caps = Caps::linux_caps(Processor::x86_64);       // (an x86-64 launcher first; ARM64's file_first below)
     f.importer = "/importer";
     f.python = "/usr/bin/python3";
     f.install.state = InstallState::kInstalled;
