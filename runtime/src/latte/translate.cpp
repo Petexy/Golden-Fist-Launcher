@@ -174,6 +174,8 @@ private:
     uint32_t texture_mask_ = 0;
     uint32_t constant_bank_mask_ = 0; // kcache banks read
     uint32_t constant_bank_extent_[16] = {}; // bytes of each bank read (UINT32_MAX: any)
+    uint32_t block_mask_ = 0;                // banks read at fixed indices through a copy
+    uint32_t block_extent_[16] = {};
     uint32_t buffer_mask_ = 0;        // buffer resources fetched from
     uint32_t shadow_mask_ = 0;
     bool uses_registers_ = false;
@@ -280,6 +282,15 @@ std::string Translator::raw_source(const AluInstruction& in, int s, const AluGro
         // or anywhere when the index is relative.
         uint32_t& extent = constant_bank_extent_[lock.bank & 15];
         extent = src.rel ? UINT32_MAX : std::max(extent, (index + 1) * 16);
+        // A fixed index: from the block's copy (abi::kVsBlockBinding), for
+        // the first few banks; a relative one reads the block in place.
+        const uint32_t bank_bit = 1u << (lock.bank & 15);
+        if (!src.rel && (index + 1) * 16 <= abi::kMaxBlockBytes &&
+            ((block_mask_ & bank_bit) || std::popcount(block_mask_) < static_cast<int>(abi::kMaxBlockBindings))) {
+            block_mask_ |= bank_bit;
+            block_extent_[lock.bank & 15] = std::max(block_extent_[lock.bank & 15], (index + 1) * 16);
+            return format("int(cb%s%u.v[%uu].%c)", vs_ ? "v" : "p", lock.bank & 15, index, c);
+        }
         return format("kc(%uu, %s).%c", lock.bank, i.c_str(), c);
     }
     if (sel >= alu::kConstFile) {
@@ -1355,6 +1366,12 @@ std::string Translator::header() const {
     h += format("layout(set = 0, binding = %u, std140) uniform DrawConstants {\n", abi::kDrawConstantsBinding);
     h += "    uvec4 vs_cb[16];\n    uvec4 ps_cb[16];\n    uvec4 vs_buf[16];\n    uvec4 ps_buf[16];\n";
     h += "    uvec4 vb[16];\n    uvec4 so[4];\n    uvec4 vtx;\n    vec4 params;\n    uvec4 scaled;\n} dc;\n";
+    for (uint32_t bank = 0; bank < 16; ++bank) {
+        if (!(block_mask_ & (1u << bank))) continue;
+        h += format("layout(set = 0, binding = %u, std140) uniform %sBlock%u { uvec4 v[%u]; } cb%s%u;\n",
+                    (vs_ ? abi::kVsBlockBinding : abi::kPsBlockBinding) + bank, vs_ ? "Vs" : "Ps", bank,
+                    block_extent_[bank] / 16, vs_ ? "v" : "p", bank);
+    }
     if (out_.uses_registers) {
         h += format("layout(set = 0, binding = %u, std140) uniform Registers { uvec4 c[256]; } regs;\n",
                     vs_ ? abi::kVsRegistersBinding : abi::kPsRegistersBinding);
@@ -1603,6 +1620,8 @@ bool Translator::run(std::string& error) {
     out_.uses_registers = uses_registers_;
     out_.constant_bank_mask = constant_bank_mask_;
     std::copy(std::begin(constant_bank_extent_), std::end(constant_bank_extent_), std::begin(out_.constant_bank_extent));
+    out_.block_mask = block_mask_;
+    std::copy(std::begin(block_extent_), std::end(block_extent_), std::begin(out_.block_extent));
     out_.buffer_mask = buffer_mask_;
     std::copy(std::begin(vb_extent_), std::end(vb_extent_), std::begin(out_.vb_extent));
     for (uint32_t b = 0; b < 4; ++b) {

@@ -22,6 +22,14 @@ constexpr uint32_t kPsRegistersBinding = 2;   // uniform uvec4[256]: PS uniform 
 constexpr uint32_t kVsTextureBinding = 8;     // + texture slot, 18 slots
 constexpr uint32_t kPsTextureBinding = 32;    // + texture slot, 18 slots
 constexpr uint32_t kTextureSlots = 18;
+// Uniform blocks (kcache banks) a shader reads at fixed indices: the bytes
+// it reads, copied per draw, as uniform buffers (TranslatedShader::block_mask).
+// Drivers hand those to the shader as constants, where reads through the
+// block's address would be loads before each draw (Turnip, Honeykrisp).
+constexpr uint32_t kVsBlockBinding = 64;      // + bank
+constexpr uint32_t kPsBlockBinding = 80;      // + bank
+constexpr uint32_t kMaxBlockBindings = 4;     // a stage's blocks bound so; more are read in place
+constexpr uint32_t kMaxBlockBytes = 16384;    // (the uniform buffer range every Vulkan device takes)
 
 struct Buffer {
     uint32_t address_lo; // bits 0-1: misalignment of the first byte

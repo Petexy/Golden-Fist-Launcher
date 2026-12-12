@@ -126,7 +126,6 @@ VkCommandBuffer Renderer::cmd() {
         }
         cmd_ = slot.cmd;
         recording_time_ = now_seconds();
-        recorded_draws_ = 0;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = bench_.on ? VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT : VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VK_CHECK(vkBeginCommandBuffer(cmd_, &bi));
