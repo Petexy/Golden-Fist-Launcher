@@ -495,7 +495,11 @@ void update_input() {
     SDL_free(ids);
     // Valve controllers in the Steam Deck's format SDL leaves out (a
     // handheld's own, as InputPlumber presents it): ids below the scripted
-    // pad's, under SDL's which count up from 1.
+    // pad's, under SDL's which count up from 1. A handheld's pad is always
+    // there, so it is a device only from its first press on (that press
+    // included): an idle one would keep a Pro Controller connected (assign)
+    // and change the title's menus, offering VS Battle and Pair Play.
+    static std::vector<uint32_t> used_hid_pads; // pad numbers, never reused
     for (const valve_hid::Pad& pad : valve_hid::poll(leave_to_sdl)) {
         const SDL_JoystickID id = kScripted - 1 - pad.number;
         if (pad.pressed || (pad.added && !g_controller_used)) {
@@ -503,6 +507,9 @@ void update_input() {
             g_last_used = id;
             set_controller(Controller::kOther);
         }
+        const bool used = std::find(used_hid_pads.begin(), used_hid_pads.end(), pad.number) != used_hid_pads.end();
+        if (!used && !pad.pressed) continue;
+        if (!used) used_hid_pads.push_back(pad.number);
         devices.push_back({id, valve_hid::to_gamepad(pad.state)});
     }
     // TTT2_INPUT_SCRIPT's held buttons and right stick, as a gamepad's for
