@@ -306,8 +306,17 @@ private:
     // A draw of a polygon the title registered as still (gpu/still_draws.h): its pass's last-frame slot reads this frame's.
     bool keep_still(const Registers& regs, const Draw& d, latte::abi::DrawConstants& dc, uint32_t* vb_address);
     bool left_out(const Registers& regs);
-    VkPipelineLayout pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
-                                     bool ps_registers);
+    VkPipelineLayout pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers, bool ps_registers,
+                                     uint32_t vs_blocks, uint32_t ps_blocks);
+    // Bytes at a device address in a buffer a draw can bind them from
+    // (guest memory, a frame record's copies, the upload ring), with what
+    // the CPU sees of them.
+    struct DeviceBytes {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceSize offset = 0;
+        const uint8_t* host = nullptr;
+    };
+    bool locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const;
     const Pipeline* pipeline(const Registers& regs, const ShaderModule* vs, const ShaderModule* ps,
                              const VkFormat* colors, uint32_t color_count, VkFormat depth, uint32_t topology_class);
     latte::abi::Buffer buffer_descriptor(uint32_t address, uint32_t size, uint32_t stride) const;
@@ -749,7 +758,7 @@ private:
     // translation (shared by the environments that translate alike).
     std::unordered_map<uint64_t, const ShaderModule*> shaders_;
     std::unordered_map<uint64_t, std::unique_ptr<ShaderModule>> modules_;
-    std::unordered_map<uint64_t, VkPipelineLayout> layouts_;
+    std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> layouts_; // (textures, registers), blocks
     std::unordered_map<uint64_t, std::unique_ptr<Pipeline>> pipelines_;
     VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
     std::atomic<uint32_t> new_pipelines_{0}; // (workers count too)
