@@ -259,6 +259,23 @@ attachment formats and blend state.
   from vertex shaders (skinned fighters, text); the first draw after a run
   of stream-out draws ends the rendering pass for a barrier, which a pass
   cannot hold, so the draws reading the output see all of it.
+- Ways around what a driver lacks (phones, the Android emulator), each
+  taken only then and named in a `ttt2: GPU: ways around` line; a PC's
+  GPU has everything and takes none (`TTT2_GPU_FORCE=sets,mremap,bc`
+  forces them for tests). Without push descriptors, descriptor sets from
+  pools per command-buffer slot, reset when its submission is done.
+  Without host import and placed mapping (VK_EXT_map_memory_placed;
+  ARM64 Linux uses it), host-visible device memory whose mapping is moved
+  onto the guest addresses with `mremap`, from the first page boundary in
+  it (gfxstream maps 3840 or 8192 bytes into a page: guest memory then
+  starts that far into the allocation), the old range kept inaccessible,
+  in pieces where the driver has no 1 GiB allocation, checked both ways
+  at start (`GuestMemory::move_here`). Without textureCompressionBC, BC1-5
+  decoded by a compute shader of our own on upload into RGBA8, R8 or RG8
+  (the hardware interpolates in more than 8 bits: up to 1/255 apart).
+  `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
+  a frame again natively and each way around (`bench.cpp`) and saves the
+  TV images, `ab_<round>_<n>_<way>.png`, to compare.
 - Guest memory is system memory, which a discrete GPU reads over the bus,
   4 bytes at a time (uncached on some: NVIDIA documents pinned host memory
   so). On RADV a fight frame takes about 3.3 ms at any resolution; slower
@@ -2920,7 +2937,10 @@ file renamed over it, through a link, keeping its mode); when that fails
 it shows why and puts the control back, and a file that is there but
 cannot be read gets a note saying the game uses the defaults.
 
-`TTT2_GPU=null` runs headless without a window. Sound plays on the
+`TTT2_GPU=null` runs headless without a window. `TTT2_GPU=offscreen`
+renders with Vulkan without a window, surface or swapchain (frames timed
+as if shown at 60 Hz; `TTT2_CAPTURE` works), as on Android under `adb
+shell`. Sound plays on the
 default output device; `TTT2_AUDIO=0` disables it and
 `TTT2_AUDIO_VOLUME=<percent>` scales it.
 
