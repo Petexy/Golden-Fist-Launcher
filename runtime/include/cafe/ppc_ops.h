@@ -61,7 +61,28 @@ uint64_t cafe_ppc_timebase(void);
 #ifndef PPC_CHECK_RETURNS
 #define PPC_CHECK_RETURNS 1
 #endif
+//
+// With CAFE_ORDERED_MEMORY=2 (below) a call also ends with a barrier: the
+// callee may have been the runtime's (an import, a title's replacement), whose
+// own accesses to guest memory are plain (memcpy, the runtime's ppc ops), and
+// its loads are then ordered before what follows, as the first way's barrier
+// after the caller's next load would have done.
+#if CAFE_ORDERED_MEMORY == 2 && defined(__aarch64__)
+#define PPC_AFTER_CALL_ __asm__ volatile("dmb ishld" ::: "memory");
 #if PPC_CHECK_RETURNS
+#define PPC_CHECK_RETURN(expected)                                             \
+    do {                                                                       \
+        PPC_AFTER_CALL_                                                        \
+        if (__builtin_expect(ctx.lr != (expected), 0))                         \
+            cafe_ppc_bad_return(ctx, (expected));                              \
+    } while (0)
+#else
+#define PPC_CHECK_RETURN(expected)                                             \
+    do {                                                                       \
+        PPC_AFTER_CALL_                                                        \
+    } while (0)
+#endif
+#elif PPC_CHECK_RETURNS
 #define PPC_CHECK_RETURN(expected)                                             \
     do {                                                                       \
         if (__builtin_expect(ctx.lr != (expected), 0))                         \
