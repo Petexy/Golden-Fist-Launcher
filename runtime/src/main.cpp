@@ -202,9 +202,13 @@ int main(int argc, char** argv) {
                                    image.sda2_base);
     };
     // The window's event loop needs the process's main thread; the title
-    // runs beside it. TTT2_GPU=null runs headless.
+    // runs beside it. TTT2_GPU=null runs headless, TTT2_GPU=offscreen
+    // renders without a window (on the title's thread too).
     const char* gpu = std::getenv("TTT2_GPU");
-    const bool headless = (gpu && std::strcmp(gpu, "null") == 0) || !host::open_window("Tekken Tag Tournament 2");
+    const bool offscreen = gpu && std::strcmp(gpu, "offscreen") == 0;
+    if (offscreen) host::open_offscreen();
+    const bool headless = (gpu && std::strcmp(gpu, "null") == 0) || offscreen ||
+                          !host::open_window("Tekken Tag Tournament 2");
     if (!headless) {
         std::vector<uint8_t> icon;
         uint32_t width = 0, height = 0;

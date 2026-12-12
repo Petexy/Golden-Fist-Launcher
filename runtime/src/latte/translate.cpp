@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <set>
 #include <string_view>
@@ -1358,6 +1359,10 @@ std::string Translator::header() const {
     h += "#extension GL_EXT_buffer_reference_uvec2 : require\n";
     if (uses_kill_) h += "#extension GL_EXT_demote_to_helper_invocation : require\n";
     h += "\n";
+    if (env_.compute_stream_out) {
+        h += "layout(local_size_x = 64) in;\n";
+        h += "layout(push_constant) uniform StreamOutJob { uvec2 indices; uint count; uint indexed; } so_job;\n";
+    }
     h += "layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer GuestWords { uint w[]; };\n";
     h += "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer GuestVec4s { uvec4 v[]; };\n";
     if (env_.stream_out_mask) {
@@ -1406,7 +1411,8 @@ std::string Translator::header() const {
         if (!exported) continue;
         const char* q = in.flat ? "flat " : in.linear ? "noperspective " : "";
         const char* centroid = in.centroid ? "centroid " : "";
-        h += format("layout(location = %d) %s%s%s vec4 v%d;\n", k, q, centroid, vs_ ? "out" : "in", k);
+        if (env_.compute_stream_out) h += format("vec4 v%d;\n", k); // (no next stage: written, never read)
+        else h += format("layout(location = %d) %s%s%s vec4 v%d;\n", k, q, centroid, vs_ ? "out" : "in", k);
     }
     if (!vs_) {
         for (int target = 0; target < 8; ++target) {
@@ -1654,6 +1660,7 @@ bool Translator::run(std::string& error) {
         load += "    }\n    return ivec4(0);\n}\n";
         store += "    }\n}\n";
         globals += load + store;
+        if (env_.clear_all_registers) init = format("    for (int i = 0; i < %d; ++i) R[i] = ivec4(0);\n", gpr_count_);
     }
 #if !defined(__x86_64__) && !defined(_M_X64)
     // Where the driver does not unroll that loop (Mesa's for Apple's GPUs),
@@ -1663,7 +1670,32 @@ bool Translator::run(std::string& error) {
     // same text keeps the players' shader caches valid.
     if (!relative_) init = clear_registers_named(functions + main_body);
 #endif
-    out_.glsl = header() + globals + "\n" + functions + "void main() {\n" + init + main_vars + main_body + "}\n";
+    if (env_.compute_stream_out && vs_) {
+        // The vertex shader's built-ins become variables, set per invocation
+        // as the GPU would set them for the vertex: its index (the draw's
+        // index, the restart index skipped), its instance.
+        std::string code = functions + "void vs_main() {\n" + init + main_vars + main_body + "}\n";
+        static constexpr const char* kBuiltins[][2] = {{"gl_VertexIndex", "so_vertex"}, {"gl_InstanceIndex", "so_instance"},
+                                                        {"gl_Position", "so_position"}, {"gl_PointSize", "so_point_size"}};
+        for (const auto& [from, to] : kBuiltins) {
+            for (size_t at = code.find(from); at != std::string::npos; at = code.find(from, at + std::strlen(to))) {
+                code.replace(at, std::strlen(from), to);
+            }
+        }
+        globals += "int so_vertex = 0;\nint so_instance = 0;\nvec4 so_position = vec4(0.0);\nfloat so_point_size = 1.0;\n";
+        out_.glsl = header() + globals + "\n" + code +
+                    "void main() {\n"
+                    "    uint n = gl_GlobalInvocationID.x;\n"
+                    "    if (n >= so_job.count) return;\n"
+                    "    uint v = so_job.indexed != 0u ? GuestWords(so_job.indices).w[n] : n;\n"
+                    "    if (v == 0xFFFFFFFFu) return;\n"
+                    "    so_vertex = int(v);\n"
+                    "    so_instance = int(gl_GlobalInvocationID.y);\n"
+                    "    vs_main();\n"
+                    "}\n";
+    } else {
+        out_.glsl = header() + globals + "\n" + functions + "void main() {\n" + init + main_vars + main_body + "}\n";
+    }
     if (!error_.empty()) {
         error = error_;
         return false;

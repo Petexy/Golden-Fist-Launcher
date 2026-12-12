@@ -24,6 +24,10 @@ namespace cafe::host {
 // it. Main thread only.
 bool open_window(const char* title);
 bool window_open();
+// Instead of a window (TTT2_GPU=offscreen): the display settings for the
+// run, as open_window sets them; the renderer draws without showing.
+void open_offscreen();
+bool offscreen();
 // The window's icon, RGBA rows top first. Main thread only.
 void set_window_icon(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);
 

@@ -146,6 +146,10 @@ struct Texture {
     uint64_t replacement_generation = 0;
     bool rgba = false;
     uint64_t used_frame = 0, used_value = 0; // last bound: the title frame, the submission recording it
+    // TTT2_GPU_AB with BC textures decoded: the contents decoded as well, for
+    // the frames rendered with them (`image` keeps the device's BC format).
+    Image decoded;
+    VkImageView decoded_view = VK_NULL_HANDLE;
 };
 
 // With shaders compiled in the background, `job` is what is still making
@@ -218,6 +222,31 @@ private:
     void end_rendering();
     uint64_t stamp() { return ++events_; }
 
+    // Descriptors of a draw or dispatch: pushed (VK_KHR_push_descriptor), or
+    // without it written into a set of their own from pools (`pools`: the
+    // command buffer being recorded's, reset once the GPU finished it).
+    struct DescriptorPools {
+        std::vector<VkDescriptorPool> pools;
+        size_t current = 0; // the pool sets come from (those before it are full)
+    };
+    // (sets: a set although the device pushes, for TTT2_GPU_AB's "sets" frames.)
+    void bind_descriptors(VkCommandBuffer c, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t count,
+                          const VkWriteDescriptorSet* writes, DescriptorPools* pools = nullptr, bool sets = false);
+    void reset_descriptor_pools(DescriptorPools& pools);
+    // Set layouts are made for pushing when the device can; without that
+    // the set layout of each pipeline layout is noted, for its sets.
+    VkDescriptorSetLayoutCreateFlags set_layout_flags() const {
+        return ctx_.push_descriptors ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0;
+    }
+    void note_set_layout(VkPipelineLayout layout, VkDescriptorSetLayout set, bool sets = false);
+    // TTT2_GPU_AB (bench.cpp): draws of the frame rendered again with
+    // descriptor sets though the device pushes them (pipelines of their own),
+    // or with the BC textures our shader decoded.
+    bool draw_sets_ = false, draw_decoded_ = false, draw_fresh_ = false;
+    std::mutex set_layouts_mutex_;
+    std::unordered_map<VkPipelineLayout, VkDescriptorSetLayout> set_layouts_;
+    DescriptorPools present_descriptors_; // the presentation thread's (present_cmd_)
+
     // ------------------------------------------------- targets (targets.cpp)
     Target* color_target(uint32_t base_reg, uint32_t size_reg, uint32_t info_reg);
     Target* color_target(const gx2::ColorBuffer& buffer);
@@ -276,6 +305,49 @@ private:
     std::array<const Target*, 9> attached_{}; // what the draw being recorded renders into
     void copy_depth_to_texture(const Target& src, Texture& t, uint32_t width, uint32_t height);
     VkSampler sampler(const uint32_t words[3], const float border[4], bool compare);
+    // BC1-5 without the device's support (ctx_.bc_textures false): textures
+    // in an uncompressed format, their blocks decoded on upload by a compute
+    // shader (decode_blocks: `rows` rows of `blocks_x` blocks at device
+    // address `src`, texels at `dst` in rows of blocks_x * 4).
+    bool decode_bc_ = false;
+    bool ab_bc_ = false; // TTT2_GPU_AB: both, the decoded ones for its "bc" frames
+    void decode_blocks(VkDeviceAddress src, VkDeviceAddress dst, uint32_t blocks_x, uint32_t rows, VkFormat bc);
+    VkPipelineLayout bc_layout_ = VK_NULL_HANDLE;
+    VkPipeline bc_pipeline_ = VK_NULL_HANDLE;
+    // Stream-out without vertexPipelineStoresAndAtomics (Context::vertex_stores
+    // false; stream_out.cpp): a draw's stream-out written by `cs`, its vertex
+    // shader translated as a compute shader, with the draw's descriptors
+    // (those of the vertex stage are taken), for `count` vertices (by the
+    // 32-bit indices at device address `indices`, if not 0) and `instances`.
+    void stream_out_dispatch(const ShaderModule* cs, uint32_t write_count, const VkWriteDescriptorSet* writes,
+                             VkDeviceAddress indices, uint32_t count, uint32_t instances);
+    // TTT2_GPU_AB's "so" frames: what a stream-out draw is to write (buffers
+    // `mask`, `vertices` of `strides` bytes) filled with ones first, so that
+    // what it leaves out shows (NaN for a float).
+    void poison_stream_out(const latte::abi::DrawConstants& dc, uint8_t mask, const uint16_t* strides, uint32_t vertices);
+    // TTT2_GPU_AB's "so-check" frames (TTT2_SHADOWS=0, vertex shaders
+    // that store): each stream-out draw's output made by compute as well,
+    // into the upload ring, and what the draw's vertex shader wrote copied
+    // next to it; compared word by word once the frame is done
+    // (stream_out_check_report). (Against the frame's own output it would
+    // not do: a replay reads the title's data as it is by then, and the
+    // title has moved on: fighters 0.2 units further.)
+    struct SoCheck {
+        uint32_t guest = 0, bytes = 0, stride = 0, draw = 0;
+        VkDeviceSize computed = 0, left = 0; // in the upload ring
+        uint64_t turns = 0;                  // the ring's turns when they were taken
+        bool copied = false;
+    };
+    std::vector<SoCheck> so_checks_;
+    void stream_out_check(const ShaderModule* cs, const latte::abi::DrawConstants& dc, uint8_t mask, const uint16_t* strides,
+                          uint32_t vertices, uint32_t write_count, const VkWriteDescriptorSet* writes,
+                          VkDeviceAddress indices, uint32_t count, uint32_t instances);
+    void stream_out_check_copy();
+    void stream_out_check_report();
+    std::unordered_map<uint64_t, VkPipelineLayout> so_layouts_;
+    std::unordered_map<const ShaderModule*, VkPipeline> so_pipelines_[2]; // [with descriptor sets]
+    VkPipelineLayout fill_layout_ = VK_NULL_HANDLE;
+    VkPipeline fill_pipeline_ = VK_NULL_HANDLE;
     Buffer depth_staging_; // video memory for depth -> texture copies
     // A 1x1 2D image of zeros, for texture slots with nothing bound.
     const Image& null_texture();
@@ -761,6 +833,7 @@ private:
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         uint64_t value = 0; // timeline value of its last submission
         bool replay = false; // begun while a replay was recorded (its GPU time is the replays')
+        DescriptorPools descriptors; // without push descriptors: its sets' pools
     };
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Slot slots_[kSlots];
@@ -902,7 +975,8 @@ private:
     struct Bench {
         enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
                           kSkipPass = 64, kSkipShader = 128, kOldWays = 256, kPresentCopy = 512,
-                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192 };
+                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192,
+                          kSets = 16384, kDecoded = 32768, kSoCompute = 65536, kPoison = 131072, kPoisonOnly = 262144, kSoCheck = 524288 }; // (the last six: TTT2_GPU_AB's)
         Image present_copy;
         struct Variant {
             std::string name;
@@ -925,6 +999,12 @@ private:
     };
     Bench bench_;
     void bench_finish();
+    // TTT2_GPU_AB=start[,interval[,rounds]] (bench.cpp): frames rendered
+    // again the native way and each fallback's way, their TV images saved.
+    bool ab_next();
+    void ab_finish();
+    double ab_at_ = -1;
+    uint32_t ab_round_ = 0;
 
     // Statistics, printed every ten seconds.
     uint64_t frames_ = 0, draws_ = 0, skipped_draws_ = 0, waits_ = 0;

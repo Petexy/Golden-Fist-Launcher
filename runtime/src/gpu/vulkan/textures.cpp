@@ -17,6 +17,8 @@
 
 #include "cafe/runtime.h"
 
+#include <shaderc/shaderc.h>
+
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -51,6 +53,130 @@ uint64_t hash_bytes(const uint8_t* data, size_t size) {
     for (; i < size; ++i) h = (h ^ data[i]) * 0x100000001B3ull;
     return h;
 }
+
+// ------------------------------------------------- BC textures, decoded
+//
+// For devices without textureCompressionBC. Our own decoder, from the
+// formats' definitions (Khronos Data Format Specification, "S3TC" and
+// "RGTC"): one invocation per 4x4 block; colours interpolated in 8 bits per
+// component, rounded to nearest. BC1-3 give RGBA8 (sRGB ones RGBA8 sRGB,
+// interpolated before the conversion, as the definition says), BC4 R8, BC5
+// RG8 (unsigned or signed): formats every Vulkan device samples and filters.
+
+bool is_bc(VkFormat f) { return f >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && f <= VK_FORMAT_BC5_SNORM_BLOCK; }
+
+// The uncompressed format for a BC format, and its bytes per texel.
+VkFormat decoded_bc_format(VkFormat f, uint32_t& bytes) {
+    switch (f) {
+    case VK_FORMAT_BC4_UNORM_BLOCK: bytes = 1; return VK_FORMAT_R8_UNORM;
+    case VK_FORMAT_BC4_SNORM_BLOCK: bytes = 1; return VK_FORMAT_R8_SNORM;
+    case VK_FORMAT_BC5_UNORM_BLOCK: bytes = 2; return VK_FORMAT_R8G8_UNORM;
+    case VK_FORMAT_BC5_SNORM_BLOCK: bytes = 2; return VK_FORMAT_R8G8_SNORM;
+    case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
+    case VK_FORMAT_BC2_SRGB_BLOCK:
+    case VK_FORMAT_BC3_SRGB_BLOCK: bytes = 4; return VK_FORMAT_R8G8B8A8_SRGB;
+    default: bytes = 4; return VK_FORMAT_R8G8B8A8_UNORM;
+    }
+}
+
+constexpr const char* kBcShader = R"(#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Blocks { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Texels { uint w[]; };
+layout(push_constant) uniform Job {
+    uvec2 src, dst;   // device addresses: blocks, texels
+    uint blocks_x;    // blocks in a row
+    uint rows;        // rows of blocks (every slice's)
+    uint kind;        // 1-5: BC1-5; +8: signed (BC4, BC5)
+    uint pitch;       // words in a row of texels
+} job;
+
+uvec3 rgb565(uint c) {
+    uint r = (c >> 11) & 31u, g = (c >> 5) & 63u, b = c & 31u;
+    return uvec3((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2));
+}
+
+// A colour block (words c: endpoints, then 2-bit indices), texel i. Three
+// colours and transparent black when c0 <= c1, unless always four (BC2, BC3).
+uvec4 colour(uint c, uint indices, uint i, bool always_four) {
+    uint e0 = c & 0xFFFFu, e1 = c >> 16;
+    uvec3 a = rgb565(e0), b = rgb565(e1);
+    uint s = (indices >> (2u * i)) & 3u;
+    if (s == 0u) return uvec4(a, 255u);
+    if (s == 1u) return uvec4(b, 255u);
+    if (always_four || e0 > e1) return uvec4(s == 2u ? (2u * a + b + 1u) / 3u : (a + 2u * b + 1u) / 3u, 255u);
+    return s == 2u ? uvec4((a + b + 1u) / 2u, 255u) : uvec4(0u);
+}
+
+// A BC4 block (BC3's alpha, BC5's halves): words lo, hi; texel i; the value
+// as an unsigned byte, or a signed one (its bits).
+uint single(uint lo, uint hi, uint i, bool signed_) {
+    uint p = 16u + 3u * i;
+    uint s = p < 32u ? (lo >> p) | (p > 29u ? hi << (32u - p) : 0u) : hi >> (p - 32u);
+    s &= 7u;
+    if (!signed_) {
+        int a = int(lo & 0xFFu), b = int((lo >> 8) & 0xFFu), v;
+        if (s == 0u) v = a;
+        else if (s == 1u) v = b;
+        else if (a > b) v = ((8 - int(s)) * a + (int(s) - 1) * b + 3) / 7;
+        else if (s == 6u) v = 0;
+        else if (s == 7u) v = 255;
+        else v = ((6 - int(s)) * a + (int(s) - 1) * b + 2) / 5;
+        return uint(v);
+    }
+    int a = max(int(lo << 24) >> 24, -127), b = max(int(lo << 16) >> 24, -127);
+    float v;
+    if (s == 0u) v = float(a);
+    else if (s == 1u) v = float(b);
+    else if (a > b) v = round(float((8 - int(s)) * a + (int(s) - 1) * b) / 7.0);
+    else if (s == 6u) v = -127.0;
+    else if (s == 7u) v = 127.0;
+    else v = round(float((6 - int(s)) * a + (int(s) - 1) * b) / 5.0);
+    return uint(int(v)) & 0xFFu;
+}
+
+void main() {
+    uint block = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 64u + gl_LocalInvocationID.x;
+    if (block >= job.blocks_x * job.rows) return;
+    uint bx = block % job.blocks_x, by = block / job.blocks_x;
+    uint kind = job.kind & 7u;
+    bool signed_ = (job.kind & 8u) != 0u;
+    Blocks src = Blocks(job.src);
+    Texels dst = Texels(job.dst);
+    uint at = block * (kind == 1u || kind == 4u ? 2u : 4u);
+    uint w0 = src.w[at], w1 = src.w[at + 1u];
+    uint w2 = kind == 1u || kind == 4u ? 0u : src.w[at + 2u], w3 = kind == 1u || kind == 4u ? 0u : src.w[at + 3u];
+    for (uint y = 0u; y < 4u; ++y) {
+        uint row = (by * 4u + y) * job.pitch;
+        if (kind == 4u) {
+            uint packed = 0u;
+            for (uint x = 0u; x < 4u; ++x) packed |= single(w0, w1, y * 4u + x, signed_) << (8u * x);
+            dst.w[row + bx] = packed;
+        } else if (kind == 5u) {
+            for (uint x = 0u; x < 4u; x += 2u) {
+                uint i = y * 4u + x;
+                dst.w[row + bx * 2u + x / 2u] = single(w0, w1, i, signed_) | single(w2, w3, i, signed_) << 8 |
+                                                single(w0, w1, i + 1u, signed_) << 16 | single(w2, w3, i + 1u, signed_) << 24;
+            }
+        } else {
+            for (uint x = 0u; x < 4u; ++x) {
+                uint i = y * 4u + x;
+                uvec4 c;
+                if (kind == 1u) {
+                    c = colour(w0, w1, i, false);
+                } else {
+                    c = colour(w2, w3, i, true);
+                    c.a = kind == 2u ? ((i < 8u ? w0 : w1) >> (4u * (i & 7u)) & 15u) * 17u : single(w0, w1, i, false);
+                }
+                dst.w[row + bx * 4u + x] = c.r | c.g << 8 | c.b << 16 | c.a << 24;
+            }
+        }
+    }
+}
+)";
 
 VkImageViewType view_type_of(uint32_t dim) {
     switch (dim) {
@@ -175,18 +301,33 @@ void Renderer::create_texture_image(Texture& t, float scale) {
         vkDestroyImageView(ctx_.device, t.view, nullptr);
         destroy_image(t.image);
     }
+    if (t.decoded.image != VK_NULL_HANDLE) {
+        vkDestroyImageView(ctx_.device, t.decoded_view, nullptr);
+        destroy_image(t.decoded);
+        t.decoded_view = VK_NULL_HANDLE;
+    }
     const Resource r = decode(t.words.data());
     const FormatInfo f = color_format(t.rgba ? fmt::k8_8_8_8 : r.format);
     t.scale = scale;
     const uint32_t layers = r.depth;
-    t.image = create_image(f.format, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale), scaled(r.height, scale),
+    uint32_t texel_bytes = 0;
+    const VkFormat decoded = is_bc(f.format) ? decoded_bc_format(f.format, texel_bytes) : f.format;
+    const VkFormat format = decode_bc_ ? decoded : f.format;
+    t.image = create_image(format, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale), scaled(r.height, scale),
                            layers, r.last_level + 1,
                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                            view_type_of(r.dim));
+    if (ab_bc_ && decoded != f.format) {
+        t.decoded = create_image(decoded, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale), scaled(r.height, scale),
+                                 layers, r.last_level + 1,
+                                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                 view_type_of(r.dim));
+    }
     VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vci.image = t.image.image;
     vci.viewType = view_type_of(r.dim);
-    vci.format = f.format;
+    vci.format = format;
     vci.components = {component(f, r.sel[0]), component(f, r.sel[1]), component(f, r.sel[2]), component(f, r.sel[3])};
     const uint32_t base_level = std::min(r.base_level, r.last_level);
     const uint32_t array_layers = r.dim == gx2::kDim3D ? 1 : layers;
@@ -201,6 +342,59 @@ void Renderer::create_texture_image(Texture& t, float scale) {
     }
     vci.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, base_level, r.last_level - base_level + 1, first, count};
     VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &t.view));
+    if (t.decoded.image != VK_NULL_HANDLE) {
+        vci.image = t.decoded.image;
+        vci.format = decoded;
+        VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &t.decoded_view));
+    }
+}
+
+void Renderer::decode_blocks(VkDeviceAddress src, VkDeviceAddress dst, uint32_t blocks_x, uint32_t rows, VkFormat bc) {
+    if (bc_pipeline_ == VK_NULL_HANDLE) {
+        shaderc_compile_options_t options = shaderc_compile_options_initialize();
+        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+        shaderc_compilation_result_t result =
+            shaderc_compile_into_spv(compiler_, kBcShader, std::strlen(kBcShader), shaderc_compute_shader, "bc", "main", options);
+        shaderc_compile_options_release(options);
+        if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
+            fatal("Vulkan: the BC decoding shader does not compile: %s", shaderc_result_get_error_message(result));
+        }
+        VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mci.codeSize = shaderc_result_get_length(result);
+        mci.pCode = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+        VkShaderModule module;
+        VK_CHECK(vkCreateShaderModule(ctx_.device, &mci, nullptr, &module));
+        shaderc_result_release(result);
+        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 32};
+        VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges = &range;
+        VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &bc_layout_));
+        VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main",
+                     nullptr};
+        cpi.layout = bc_layout_;
+        VK_CHECK(vkCreateComputePipelines(ctx_.device, VK_NULL_HANDLE, 1, &cpi, nullptr, &bc_pipeline_));
+        vkDestroyShaderModule(ctx_.device, module, nullptr);
+    }
+    uint32_t texel_bytes = 0;
+    decoded_bc_format(bc, texel_bytes);
+    const uint32_t kind = bc <= VK_FORMAT_BC1_RGBA_SRGB_BLOCK ? 1
+                          : bc <= VK_FORMAT_BC2_SRGB_BLOCK    ? 2
+                          : bc <= VK_FORMAT_BC3_SRGB_BLOCK    ? 3
+                          : bc <= VK_FORMAT_BC4_SNORM_BLOCK   ? 4
+                                                              : 5;
+    const bool signed_ = bc == VK_FORMAT_BC4_SNORM_BLOCK || bc == VK_FORMAT_BC5_SNORM_BLOCK;
+    const uint32_t job[8] = {static_cast<uint32_t>(src), static_cast<uint32_t>(src >> 32), static_cast<uint32_t>(dst),
+                             static_cast<uint32_t>(dst >> 32), blocks_x, rows, kind | (signed_ ? 8u : 0u),
+                             blocks_x * texel_bytes};
+    const VkCommandBuffer c = cmd();
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, bc_pipeline_);
+    vkCmdPushConstants(c, bc_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof job, job);
+    const uint32_t groups = (blocks_x * rows + 63) / 64;
+    const uint32_t gx = std::min(groups, 65535u);
+    vkCmdDispatch(c, gx, (groups + gx - 1) / gx, 1);
+    profile_mark("BC decode", blocks_x, rows, kind);
 }
 
 void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t width, uint32_t height) {
@@ -352,6 +546,33 @@ bool Renderer::load_texture_from_targets(Texture& t) {
         region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
         region.extent = {std::min((width + block - 1) / block, src->image.width),
                          std::min((height + block - 1) / block, src->image.height), 1};
+        if (f.compressed && (decode_bc_ || t.decoded.image != VK_NULL_HANDLE)) {
+            // The blocks to a buffer, decoded, into the image.
+            const uint32_t bw = region.extent.width, bh = region.extent.height;
+            uint32_t texel_bytes = 0;
+            decoded_bc_format(f.format, texel_bytes);
+            const VkDeviceSize blocks_room = (VkDeviceSize{bw} * bh * f.bytes + 255) & ~VkDeviceSize{255};
+            VkDeviceSize blocks_at = 0;
+            upload(blocks_room + VkDeviceSize{bw} * 4 * bh * 4 * texel_bytes, 16, blocks_at);
+            const VkDeviceSize texels_at = blocks_at + blocks_room;
+            VkBufferImageCopy out{};
+            out.bufferOffset = blocks_at;
+            out.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            out.imageExtent = {bw, bh, 1};
+            vkCmdCopyImageToBuffer(cmd(), src->image.image, VK_IMAGE_LAYOUT_GENERAL, ring_.buffer(), 1, &out);
+            barrier();
+            decode_blocks(ring_.address() + blocks_at, ring_.address() + texels_at, bw, bh, f.format);
+            barrier();
+            VkBufferImageCopy in{};
+            in.bufferOffset = texels_at;
+            in.bufferRowLength = bw * 4;
+            in.bufferImageHeight = bh * 4;
+            in.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+            in.imageExtent = {std::min(width, bw * 4), std::min(height, bh * 4), 1};
+            vkCmdCopyBufferToImage(cmd(), ring_.buffer(), decode_bc_ ? t.image.image : t.decoded.image,
+                                   VK_IMAGE_LAYOUT_GENERAL, 1, &in);
+            if (decode_bc_) continue;
+        }
         vkCmdCopyImage(cmd(), src->image.image, VK_IMAGE_LAYOUT_GENERAL, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1,
                        &region);
     }
@@ -528,8 +749,15 @@ void Renderer::load_texture(Texture& t) {
         const uint32_t ew = (width + block - 1) / block, eh = (height + block - 1) / block;
         const uint32_t slices = r.dim == gx2::kDim3D ? std::max(1u, r.depth >> level) : r.depth;
         const VkDeviceSize bytes = VkDeviceSize{ew} * eh * slices * f.bytes;
+        // BC decoded: room for the texels after the blocks, in the same
+        // allocation (two could overlap when one takes several chunks).
+        const bool decoding = f.compressed && (decode_bc_ || t.decoded.image != VK_NULL_HANDLE);
+        uint32_t texel_bytes = 0;
+        if (decoding) decoded_bc_format(f.format, texel_bytes);
+        const VkDeviceSize blocks_room = (bytes + 255) & ~VkDeviceSize{255};
+        const VkDeviceSize texels = VkDeviceSize{ew} * 4 * eh * 4 * slices * texel_bytes;
         VkDeviceSize offset = 0;
-        uint8_t* staging = upload(bytes, 16, offset);
+        uint8_t* staging = upload(decoding ? blocks_room + texels : bytes, 16, offset);
         if (level == 0 && hw == fmt::k8 && slices == 1 && plane_filter) {
             // (Staging memory is slow to read back.)
             std::vector<uint8_t> plane(bytes);
@@ -552,6 +780,17 @@ void Renderer::load_texture(Texture& t) {
         region.bufferImageHeight = eh * block;
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, r.dim == gx2::kDim3D ? 1 : slices};
         region.imageExtent = {width, height, r.dim == gx2::kDim3D ? slices : 1};
+        if (decoding) {
+            // The blocks decoded (every slice's rows as one), into the image.
+            const VkDeviceSize texels_at = offset + blocks_room;
+            decode_blocks(ring_.address() + offset, ring_.address() + texels_at, ew, eh * slices, f.format);
+            barrier();
+            VkBufferImageCopy decoded = region;
+            decoded.bufferOffset = texels_at;
+            vkCmdCopyBufferToImage(cmd(), ring_.buffer(), decode_bc_ ? t.image.image : t.decoded.image,
+                                   VK_IMAGE_LAYOUT_GENERAL, 1, &decoded);
+            if (decode_bc_) continue;
+        }
         vkCmdCopyBufferToImage(cmd(), ring_.buffer(), t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
     }
     barrier();
@@ -738,6 +977,10 @@ void Renderer::evict_unused() {
         }
         vkDestroyImageView(ctx_.device, t->view, nullptr);
         destroy_image(t->image);
+        if (t->decoded.image != VK_NULL_HANDLE) {
+            vkDestroyImageView(ctx_.device, t->decoded_view, nullptr);
+            destroy_image(t->decoded);
+        }
         it = textures_.erase(it);
         ++evicted_textures_;
     }

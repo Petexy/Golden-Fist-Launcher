@@ -189,16 +189,15 @@ VkShaderModule create_module(VkDevice device, const std::vector<uint32_t>& spirv
 }
 
 // GLSL to SPIR-V (kept in the disk cache) to a module; null when it fails.
-VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, bool vertex, const std::string& glsl,
-                              uint64_t glsl_hash, uint64_t program_hash) {
-    const char* kind = vertex ? "vs" : "ps";
+VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, shaderc_shader_kind stage,
+                              const std::string& glsl, uint64_t glsl_hash, uint64_t program_hash) {
+    const char* kind = stage == shaderc_vertex_shader ? "vs" : stage == shaderc_compute_shader ? "cs" : "ps";
     shaderc_compile_options_t options = shaderc_compile_options_initialize();
     shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
     // The driver optimises; SPIR-V optimisation only costs compile time.
     shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero);
     shaderc_compilation_result_t result =
-        shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), vertex ? shaderc_vertex_shader : shaderc_fragment_shader,
-                                 kind, "main", options);
+        shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), stage, kind, "main", options);
     shaderc_compile_options_release(options);
     if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
         std::fprintf(stderr, "ttt2: gpu: cannot compile %s %016llx:\n%s\n", kind,
@@ -214,7 +213,8 @@ VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, bool 
 }
 
 VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
-                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks, bool push,
+                               VkDescriptorSetLayout* set = nullptr) {
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.push_back({abi::kDrawConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -237,11 +237,11 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
         }
     }
     // (39 at most, the title's draws use far fewer; Vulkan promises 32.)
-    if (bindings.size() > ctx.max_push_descriptors) {
+    if (push && bindings.size() > ctx.max_push_descriptors) {
         fatal("Vulkan: a draw uses %zu textures and buffers, the GPU takes %u", bindings.size(), ctx.max_push_descriptors);
     }
     VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    dci.flags = push ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0;
     dci.bindingCount = static_cast<uint32_t>(bindings.size());
     dci.pBindings = bindings.data();
     VkDescriptorSetLayout set_layout;
@@ -251,6 +251,7 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
     lci.pSetLayouts = &set_layout;
     VkPipelineLayout layout;
     VK_CHECK(vkCreatePipelineLayout(ctx.device, &lci, nullptr, &layout));
+    if (set != nullptr) *set = set_layout;
     return layout;
 }
 
@@ -547,7 +548,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     };
     if (auto it = shaders_.find(key); it != shaders_.end()) return settled(it->second);
     const ShaderModule*& entry = shaders_[key]; // stays null if the shader fails
-    const char* kind = stage == Stage::kVertex ? "vs" : "ps";
+    const char* kind = stage == Stage::kPixel ? "ps" : env.compute_stream_out ? "cs" : "vs";
     TranslatedShader info;
     std::string error;
     const double translate_start = trace_shaders_ ? now_ms() : 0;
@@ -587,6 +588,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     module->info = std::move(info);
     module->glsl_hash = glsl_hash;
     ShaderModule* const m = module.get();
+    const shaderc_shader_kind kind_of = stage == Stage::kPixel   ? shaderc_fragment_shader
+                                        : env.compute_stream_out ? shaderc_compute_shader
+                                                                 : shaderc_vertex_shader;
     const bool vertex = stage == Stage::kVertex;
     const double start = trace_shaders_ ? now_ms() : 0;
     // SPIR-V is cached on disk by the GLSL it came from.
@@ -603,9 +607,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         // out meanwhile (draw()). The module's text and handle are the
         // job's until the job is done.
         const bool trace = trace_shaders_;
-        m->job = jobs_.submit([this, m, vertex, glsl_hash, program_hash, trace] {
+        m->job = jobs_.submit([this, m, vertex, kind_of, glsl_hash, program_hash, trace] {
             const double begin = now_ms();
-            m->module = compile_module(ctx_.device, compiler_, vertex, m->info.glsl, glsl_hash, program_hash);
+            m->module = compile_module(ctx_.device, compiler_, kind_of, m->info.glsl, glsl_hash, program_hash);
             const double ms = now_ms() - begin;
             ++worker_shaders_;
             worker_shader_us_ += static_cast<uint64_t>(ms * 1000);
@@ -614,7 +618,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         });
         if (trace_shaders_) ++frame_costs_.queued;
     } else {
-        m->module = compile_module(ctx_.device, compiler_, vertex, m->info.glsl, glsl_hash, program_hash);
+        m->module = compile_module(ctx_.device, compiler_, kind_of, m->info.glsl, glsl_hash, program_hash);
         if (trace_shaders_) {
             ++frame_costs_.compiled;
             frame_costs_.compile_ms += now_ms() - start;
@@ -630,12 +634,17 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
 
 VkPipelineLayout Renderer::pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
                                            bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+    const bool sets = draw_sets_ && ctx_.push_descriptors; // (TTT2_GPU_AB's: layouts of their own)
     const std::pair<uint64_t, uint32_t> key{uint64_t{vs_textures} | (uint64_t{ps_textures} << 18) |
-                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37),
+                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37) |
+                                                (uint64_t{sets} << 38),
                                             vs_blocks | (ps_blocks << 16)};
     if (auto it = layouts_.find(key); it != layouts_.end()) return it->second;
-    return layouts_[key] =
-               create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks, ps_blocks);
+    VkDescriptorSetLayout set = VK_NULL_HANDLE;
+    const VkPipelineLayout layout = create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks,
+                                                  ps_blocks, ctx_.push_descriptors && !sets, &set);
+    note_set_layout(layout, set, sets);
+    return layouts_[key] = layout;
 }
 
 bool Renderer::locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const {
@@ -686,7 +695,8 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     k.depth_clamp = ((clip >> 26) & 3) == 3; // ZCLIP_NEAR/FAR_DISABLE
     if ((color_control >> 16 & 0xFF) != 0xCC) report_once("unsupported ROP3", (color_control >> 16) & 0xFF);
 
-    const uint64_t key = fnv(&k, sizeof(k));
+    uint64_t key = fnv(&k, sizeof(k));
+    if (draw_sets_ && ctx_.push_descriptors) key ^= 0x5E75000000000000ull; // (TTT2_GPU_AB's: their own layouts)
     auto& entry = pipelines_[key];
     if (entry) {
         // (Still being created in the background: returned with its job set.)
@@ -699,7 +709,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     entry->layout = pipeline_layout(vs->info.texture_mask, ps->info.texture_mask, vs->info.uses_registers,
                                     ps->info.uses_registers, vs->info.block_mask, ps->info.block_mask);
     Pipeline* const p = entry.get();
-    note_pipeline(k);
+    if (!draw_sets_) note_pipeline(k);
     const double start = trace_shaders_ ? now_ms() : 0;
     if (compile_inline_) {
         // (Shaders an earlier draw left to the workers: needed now.)
@@ -954,6 +964,18 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // title left bound (the screen's colour and depth), a tiling GPU loads
     // and stores them whole, for no pixel. They still count as drawn into.
     const bool bare = stream_out && (rasterizer_discard || (color_count == 0 && depth == nullptr));
+    // Without vertexPipelineStoresAndAtomics (Context::vertex_stores false;
+    // or TTT2_GPU_AB's "so-compute" frames) a stream-out draw's writes are a
+    // compute pass of its own, before the draw: the vertex shader made a
+    // compute shader, one invocation per vertex and instance (the same
+    // values to the same addresses, as Latte's stream-out writes each
+    // vertex at its index). A bare draw is that pass alone; one that also
+    // rasterises is drawn after it with the vertex shader without stores.
+    const bool so_compute = stream_out && (!ctx_.vertex_stores || (bench_.flags & Bench::kSoCompute));
+    const bool so_writes_now = stream_out && (!replaying_ || bench_.flags & Bench::kStreamOut);
+    // (TTT2_GPU_AB's "so-check": the vertex shaders' stores and compute's
+    // of the same draw, from the same data, compared.)
+    const bool so_check = so_writes_now && replaying_ && !so_compute && (bench_.flags & Bench::kSoCheck);
 
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
@@ -1015,11 +1037,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     DrawRecord* const frame_draw = logging_ && draw_index < frame_records_[current_record_].draws.size()
                                   ? &frame_records_[current_record_].draws[draw_index]
                                   : nullptr;
-    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out;
+    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_;
     ShaderEnvironment vs_env, ps_env;
     const ShaderModule* vs = nullptr;
     const ShaderModule* ps = nullptr;
     uint32_t look = 0;
+    const ShaderModule* so_shader = nullptr; // (so_compute: the compute shader writing the stream-out)
+    const ShaderModule* vs_drawn = nullptr;  // (so_compute: the vertex shader of the draw, without stores)
     if (known) {
         vs_env.clip_space_dx = (r(reg::PA_CL_CLIP_CNTL) >> 19) & 1; // (what the draw reads of it below)
         vs = frame_draw->vs;
@@ -1028,8 +1052,46 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     } else {
         build_environment(regs.value, Stage::kVertex, vs_env);
         build_environment(regs.value, Stage::kPixel, ps_env);
-        vs = shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
-                    r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, vs_env);
+        vs_env.clear_all_registers = ps_env.clear_all_registers = ctx_.swiftshader; // (translate.h)
+        const auto vertex_shader = [&](const ShaderEnvironment& env) {
+            return shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
+                          r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, env);
+        };
+        if (so_compute) {
+            // (The vertex shader with its stores is never made: a driver
+            // without the feature may refuse it. What the draw reads is the
+            // same in each form: `vs` stands for the shader.)
+            ShaderEnvironment e = vs_env;
+            if (so_writes_now) {
+                e.compute_stream_out = true;
+                so_shader = vertex_shader(e);
+            }
+            if (!bare || !so_writes_now) {
+                e = vs_env;
+                e.stream_out_mask = 0;
+                vs_drawn = vertex_shader(e);
+            }
+            vs = so_shader != nullptr ? so_shader : vs_drawn;
+            for (const ShaderModule* m : {so_shader, vs_drawn}) { // (compiled at once: stream-out draws are never left out)
+                if (m != nullptr && m->job) {
+                    jobs_.finish(m->job);
+                    m->job.reset();
+                }
+                if (m != nullptr && m->module == VK_NULL_HANDLE) vs = nullptr;
+            }
+            if ((so_writes_now && so_shader == nullptr) || (!(bare && so_writes_now) && vs_drawn == nullptr)) vs = nullptr;
+        } else {
+            vs = vertex_shader(vs_env);
+            if (so_check) {
+                ShaderEnvironment e = vs_env;
+                e.compute_stream_out = true;
+                so_shader = vertex_shader(e);
+                if (so_shader != nullptr && so_shader->job) {
+                    jobs_.finish(so_shader->job);
+                    so_shader->job.reset();
+                }
+            }
+        }
         if (vs != nullptr && (looks::active() || replaying_)) ps_env.fighter_look = fighter_look(regs, vs, draw_index, look);
         ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env);
     }
@@ -1039,6 +1101,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ++skipped_draws_;
         return;
     }
+    if (vs_drawn == nullptr) vs_drawn = vs; // (the vertex shader of the draw's pipeline)
 
     // Textures, before the rendering pass: they may upload or copy.
     struct Bound {
@@ -1078,7 +1141,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
                              t->viewed->scale > 1};
             } else {
-                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+                out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
@@ -1093,17 +1157,20 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     VkFormat formats[8]{};
     for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
     const VkFormat depth_format = depth ? depth->image.format : VK_FORMAT_UNDEFINED;
-    const Pipeline* pipe = known ? frame_draw->pipe
-                                 : pipeline(regs, vs, ps, formats, bare ? 0 : color_count,
-                                            bare ? VK_FORMAT_UNDEFINED : depth_format, topology_class);
+    const bool so_alone = so_compute && bare; // (the compute pass is the whole draw: no pipeline)
+    const Pipeline* pipe = so_alone ? nullptr
+                           : known  ? frame_draw->pipe
+                                    : pipeline(regs, vs_drawn, ps, formats, bare ? 0 : color_count,
+                                               bare ? VK_FORMAT_UNDEFINED : depth_format, topology_class);
     // (TTT2_SHADOW_CHECK=2 draws it the old way too, in a pass with the targets.)
-    const Pipeline* check_pipe =
-        bare && shadow_check_ == 2 ? pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class) : nullptr;
+    const Pipeline* check_pipe = bare && shadow_check_ == 2 && !so_compute
+                                     ? pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class)
+                                     : nullptr;
     if (check_pipe != nullptr && check_pipe->job) {
         jobs_.finish(check_pipe->job);
         check_pipe->job.reset();
     }
-    if (pipe == nullptr || (check_pipe != nullptr && check_pipe->pipeline == VK_NULL_HANDLE)) {
+    if ((pipe == nullptr && !so_alone) || (check_pipe != nullptr && check_pipe->pipeline == VK_NULL_HANDLE)) {
         report_once("draw skipped: pipeline could not be created", 0);
         ++skipped_draws_;
         return;
@@ -1120,7 +1187,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                      depth ? depth->address : 0, depth_control, (r(reg::CB_COLOR_CONTROL) >> 8) & 0xFF,
                      !may_skip ? "waits" : compile_inline_ ? "waits (many in the making)" : "may be left out");
     }
-    if (pipe->job) {
+    if (pipe != nullptr && pipe->job) {
         if (may_skip) {
             if (logging_ && draw_index < frame_records_[current_record_].draws.size()) {
                 frame_records_[current_record_].draws[draw_index].skipped = true;
@@ -1233,7 +1300,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     if (record) record_constants(draw_index, sources, dc);
     if (replaying_) replace_constants(draw_index, dc);
     // TTT2_SHADOW_CHECK=2: the draw as it was, writing guest memory.
-    const bool check_draw = shadow_check_ == 2 && so_writes.video_count != 0;
+    const bool check_draw = shadow_check_ == 2 && so_writes.video_count != 0 && !so_compute;
     abi::DrawConstants reference{};
     if (check_draw) {
         reference = dc;
@@ -1613,13 +1680,6 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             pass_height_ = height;
         }
     };
-    begin_pass();
-    VkCommandBuffer c = cmd();
-    if (const Pipeline* first = check_bare ? check_pipe : pipe; bound_pipeline_ != first) {
-        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, first->pipeline);
-        bound_pipeline_ = first;
-    }
-
     // Descriptors.
     VkWriteDescriptorSet writes[3 + 2 * abi::kMaxBlockBindings + 2 * abi::kTextureSlots];
     uint32_t write_count = 0;
@@ -1659,7 +1719,72 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     };
     write_textures(vs, vs_textures, abi::kVsTextureBinding);
     write_textures(ps, ps_textures, abi::kPsTextureBinding);
-    ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+
+    // Stream-out by a compute pass (so_compute): outside the rendering pass,
+    // before the draw (its constants the same; TTT2_GPU_AB's "so" frames
+    // first fill what it writes with ones).
+    const auto written_vertices = [&] { // (the vertex indices it writes: 0 up to this)
+        uint32_t vertices = d.count;
+        if (indexed) {
+            vertices = 0;
+            const uint32_t* in = reinterpret_cast<const uint32_t*>(ring_.mapped() + index_offset);
+            for (uint32_t i = 0; i < index_count; ++i) {
+                if (in[i] != 0xFFFFFFFFu) vertices = std::max(vertices, in[i] + 1);
+            }
+        }
+        return vertices;
+    };
+    if (stream_out && bench_.flags & Bench::kPoison) {
+        poison_stream_out(dc, vs_env.stream_out_mask, vs_env.stream_out_stride, written_vertices());
+    }
+    if (so_compute && so_writes_now && !(bench_.flags & Bench::kPoisonOnly)) {
+        stream_out_dispatch(so_shader, write_count, writes, indexed ? ring_.address() + index_offset : 0,
+                            indexed ? index_count : d.count, instances);
+    }
+    if (so_check && so_shader != nullptr && so_shader->module != VK_NULL_HANDLE) {
+        stream_out_check(so_shader, dc, vs_env.stream_out_mask, vs_env.stream_out_stride, written_vertices(), write_count,
+                         writes, indexed ? ring_.address() + index_offset : 0, indexed ? index_count : d.count, instances);
+    }
+    // What a draw leaves behind once recorded.
+    const auto recorded = [&] {
+        if (writes_stream_out) {
+            stream_out_pending_ = true;
+            note_stream_writes(so_writes);
+        }
+        if (replaying_ && stream_out && bench_.flags & (Bench::kStreamOut | Bench::kPoison))
+            stream_out_pending_ = true; // (TTT2_GPU_AB's: read by the frame's next draws)
+        video_chunks_touched_ |= draw_video_chunks_; // (an upload may have submitted since the copies)
+        if (profiling_) {
+            profile_mark("draw", colors[0] ? colors[0]->address : depth ? depth->address : 0,
+                         (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale) : 0) << 16 |
+                             (colors[0] ? scaled(colors[0]->height, colors[0]->scale) : 0),
+                         d.count * std::max(instances, 1u));
+        }
+        const uint64_t now = stamp();
+        for (uint32_t i = 0; i < drawn_count; ++i) {
+            if (drawn_colors[i]) {
+                const_cast<Target*>(drawn_colors[i])->written = now;
+                note_target_written(drawn_colors[i]);
+            }
+        }
+        if (drawn_depth && ((depth_control >> 2) & 1 || drawn_stencil)) {
+            const_cast<Target*>(drawn_depth)->written = now;
+            note_target_written(drawn_depth);
+        }
+    };
+    if (so_alone) {
+        recorded();
+        return;
+    }
+
+    begin_pass();
+    VkCommandBuffer c = cmd();
+    if (const Pipeline* first = check_bare ? check_pipe : pipe; bound_pipeline_ != first) {
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, first->pipeline);
+        bound_pipeline_ = first;
+    }
+
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
 
     // Viewport: the Latte transform as is (negative heights flip y).
     const float xscale = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0));
@@ -1862,7 +1987,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         // The old path first, finished before the new one (whose reads of
         // guest memory then see its output).
         buffers[0].offset = check_offset;
-        ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
         record_draw();
         end_rendering();
         if (check_bare) go_bare();
@@ -1870,32 +1995,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipeline);
         bound_pipeline_ = pipe;
         buffers[0].offset = dc_offset;
-        ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
     }
     record_draw();
-    if (writes_stream_out) {
-        stream_out_pending_ = true;
-        note_stream_writes(so_writes);
-    }
-    video_chunks_touched_ |= draw_video_chunks_; // (an upload may have submitted since the copies)
-    if (profiling_) {
-        profile_mark("draw", colors[0] ? colors[0]->address : depth ? depth->address : 0,
-                     (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale) : 0) << 16 |
-                         (colors[0] ? scaled(colors[0]->height, colors[0]->scale) : 0),
-                     d.count * std::max(instances, 1u));
-    }
-
-    const uint64_t now = stamp();
-    for (uint32_t i = 0; i < drawn_count; ++i) {
-        if (drawn_colors[i]) {
-            const_cast<Target*>(drawn_colors[i])->written = now;
-            note_target_written(drawn_colors[i]);
-        }
-    }
-    if (drawn_depth && ((depth_control >> 2) & 1 || drawn_stencil)) {
-        const_cast<Target*>(drawn_depth)->written = now;
-        note_target_written(drawn_depth);
-    }
+    if (so_check) stream_out_check_copy();
+    recorded();
 }
 
 } // namespace cafe::gpu::vk
@@ -1976,7 +2080,7 @@ int cafe::gpu::precompile_shaders() {
         auto [it, fresh] = layouts.try_emplace(layout_key, VK_NULL_HANDLE);
         if (fresh) {
             it->second = create_layout(ctx, static_cast<uint32_t>(n[2] & 0x3FFFF), static_cast<uint32_t>(n[3] & 0x3FFFF),
-                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks);
+                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks, ctx.push_descriptors);
         }
         w.layout = it->second;
         w.key.color_count = static_cast<uint32_t>(n[6]);

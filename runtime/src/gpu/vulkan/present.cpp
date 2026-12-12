@@ -83,14 +83,19 @@ void Renderer::start_presenter() {
     // The compute path needs a presenting compute queue and storage writes
     // to the swapchain.
     VkBool32 supported = VK_FALSE;
-    if (ctx_.present_queue != VK_NULL_HANDLE) {
-        vkGetPhysicalDeviceSurfaceSupportKHR(ctx_.physical, ctx_.present_family, surface_, &supported);
+    VkSurfaceCapabilitiesKHR caps{};
+    if (ctx_.offscreen) {
+        // Nothing to present to: frames are only paced (present_image).
+        std::fprintf(stderr, "ttt2: GPU: offscreen, no window: frames are rendered, not shown\n");
+    } else {
+        if (ctx_.present_queue != VK_NULL_HANDLE) {
+            vkGetPhysicalDeviceSurfaceSupportKHR(ctx_.physical, ctx_.present_family, surface_, &supported);
+        }
+        VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx_.physical, surface_, &caps));
     }
-    VkSurfaceCapabilitiesKHR caps;
-    VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx_.physical, surface_, &caps));
     compute_present_ = supported && ctx_.storage_without_format && (caps.supportedUsageFlags & VK_IMAGE_USAGE_STORAGE_BIT) &&
                        !std::getenv("TTT2_PRESENT_BLIT");
-    if (!compute_present_) {
+    if (!compute_present_ && !ctx_.offscreen) {
         const char* why = std::getenv("TTT2_PRESENT_BLIT")      ? "TTT2_PRESENT_BLIT"
                           : ctx_.present_queue == VK_NULL_HANDLE ? "no compute-only queue"
                           : !supported                           ? "the compute queue cannot present to the window"
@@ -101,7 +106,7 @@ void Renderer::start_presenter() {
     // Whether the surface tells when presents reach the screen (needed to
     // present every refresh; the mode itself is chosen by the presentation
     // thread, for the display the window is on).
-    if (ctx_.present_wait) {
+    if (ctx_.present_wait && !ctx_.offscreen) {
         const auto get_caps2 = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilities2KHR>(
             vkGetInstanceProcAddr(ctx_.instance, "vkGetPhysicalDeviceSurfaceCapabilities2KHR"));
         VkSurfaceCapabilitiesPresentWait2KHR wait2{VK_STRUCTURE_TYPE_SURFACE_CAPABILITIES_PRESENT_WAIT_2_KHR};
@@ -114,7 +119,7 @@ void Renderer::start_presenter() {
         present_waits_ = get_caps2 != nullptr && get_caps2(ctx_.physical, &info, &caps2) == VK_SUCCESS &&
                          id2.presentId2Supported && wait2.presentWait2Supported;
     }
-    early_copy_ = !compute_present_ && !std::getenv("TTT2_PRESENT_LATE_COPY");
+    early_copy_ = !compute_present_ && !ctx_.offscreen && !std::getenv("TTT2_PRESENT_LATE_COPY");
     screen_trace_ = present_waits_ && std::getenv("TTT2_TRACE_SCREEN") != nullptr;
     if (screen_trace_) std::thread([this] { watch_screen(); }).detach();
     if (early_copy_) std::fprintf(stderr, "ttt2: GPU: images copied for the screen right after their frame's work\n");
@@ -140,7 +145,7 @@ void Renderer::start_presenter() {
         bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         bindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
         VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        dli.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+        dli.flags = set_layout_flags();
         dli.bindingCount = 2;
         dli.pBindings = bindings;
         VkDescriptorSetLayout set_layout;
@@ -152,6 +157,7 @@ void Renderer::start_presenter() {
         pli.pushConstantRangeCount = 1;
         pli.pPushConstantRanges = &range;
         VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &scale_layout_));
+        note_set_layout(scale_layout_, set_layout);
         VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main",
                      nullptr};
@@ -1246,6 +1252,7 @@ void Renderer::record_present_blit(VkCommandBuffer cb, const Image& src, VkImage
 }
 
 bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
+    if (ctx_.offscreen) return true; // (finished: present_timed waited for it)
     std::unique_lock swap(swap_mutex_);
     const Image& src = present_images_[i];
     uint32_t width, height;
@@ -1328,7 +1335,7 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
         writes[1].descriptorCount = 1;
         writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
         writes[1].pImageInfo = &target;
-        ctx_.cmd_push_descriptor_set(present_cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, scale_layout_, 0, 2, writes);
+        bind_descriptors(present_cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, scale_layout_, 2, writes, &present_descriptors_);
         // Texel centres: 1:1 is an exact copy, whatever the offset.
         const int32_t rect[6] = {x, y, w, h, extent_w, extent_h};
         vkCmdPushConstants(present_cmd_, scale_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof rect, rect);
@@ -1381,6 +1388,7 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     VK_CHECK(vkWaitForFences(ctx_.device, 1, &present_fence_, VK_TRUE, UINT64_MAX));
     VK_CHECK(vkResetFences(ctx_.device, 1, &present_fence_));
     VK_CHECK(vkResetCommandPool(ctx_.device, present_pool_, 0));
+    if (!ctx_.push_descriptors) reset_descriptor_pools(present_descriptors_);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
         swap.lock();
         create_swapchain(src.format,

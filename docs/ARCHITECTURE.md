@@ -259,6 +259,50 @@ attachment formats and blend state.
   from vertex shaders (skinned fighters, text); the first draw after a run
   of stream-out draws ends the rendering pass for a barrier, which a pass
   cannot hold, so the draws reading the output see all of it.
+- Ways around what a driver lacks (phones, the Android emulator), each
+  taken only then and named in a `ttt2: GPU: ways around` line; a PC's
+  GPU has everything and takes none (`TTT2_GPU_FORCE=sets,mremap,bc,streamout`
+  forces them for tests). Without push descriptors, descriptor sets from
+  pools per command-buffer slot, reset when its submission is done.
+  Without host import and placed mapping (VK_EXT_map_memory_placed;
+  ARM64 Linux uses it), host-visible device memory whose mapping is moved
+  onto the guest addresses with `mremap`, from the first page boundary in
+  it (gfxstream maps 3840 or 8192 bytes into a page: guest memory then
+  starts that far into the allocation), the old range kept inaccessible,
+  in pieces where the driver has no 1 GiB allocation, checked both ways
+  at start (`GuestMemory::move_here`). Without textureCompressionBC, BC1-5
+  decoded by a compute shader of our own on upload into RGBA8, R8 or RG8
+  (the hardware interpolates in more than 8 bits: up to 1/255 apart).
+  Without vertexPipelineStoresAndAtomics (no store from a vertex shader),
+  a stream-out draw's writes are a compute pass before it
+  (`stream_out.cpp`): its vertex shader translated as a compute shader
+  (`compute_stream_out`: the built-ins become variables), one invocation
+  per vertex (the draw's 32-bit indices read by device address, the
+  restart index skipped) and instance; a bare stream-out draw is that
+  pass alone, one that also rasterises is drawn after it by the vertex
+  shader without its stores. Latte writes each vertex at its index, so
+  the order does not matter; the values are the vertex shader's to
+  rounding (compiled apart: up to 4 ulp). SwiftShader (the Android
+  emulator's `-gpu swiftshader_indirect`) crashes making a pipeline whose
+  pixel shader leaves most of its register array unwritten (relative
+  addressing clears only the registers it names and the clause
+  temporaries, not the rest of 128): there every register is cleared
+  (`clear_all_registers`). On gfxstream (the emulator's `-gpu host`),
+  host-visible memory allocated with a device address is coherent with
+  the processor only where it is cached (uncached kinds lose words both
+  ways): every buffer the processor shares is taken cached
+  (`cached_host_memory`). On an AMD Linux host the emulator offers cached
+  kinds only with `-feature -VulkanAllocateDeviceMemoryOnly`; without
+  them guest memory lives in video memory and the title crawls.
+  `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
+  a frame again natively and each way around (`bench.cpp`) and saves the
+  TV images, `ab_<round>_<n>_<way>.png`, to compare. Stream-out written
+  again ("so", "so-compute") is first filled with ones ("so-filled-only",
+  filled and not written: the control); as a replay reads the title's
+  data as it is by then (fighters a little further on), those frames are
+  compared with each other, not with the native one, and "so-check"
+  (`TTT2_SHADOWS=0`) compares compute's data with the vertex shaders',
+  word by word.
 - Guest memory is system memory, which a discrete GPU reads over the bus,
   4 bytes at a time (uncached on some: NVIDIA documents pinned host memory
   so). On RADV a fight frame takes about 3.3 ms at any resolution; slower
@@ -2920,7 +2964,10 @@ file renamed over it, through a link, keeping its mode); when that fails
 it shows why and puts the control back, and a file that is there but
 cannot be read gets a note saying the game uses the defaults.
 
-`TTT2_GPU=null` runs headless without a window. Sound plays on the
+`TTT2_GPU=null` runs headless without a window. `TTT2_GPU=offscreen`
+renders with Vulkan without a window, surface or swapchain (frames timed
+as if shown at 60 Hz; `TTT2_CAPTURE` works), as on Android under `adb
+shell`. Sound plays on the
 default output device; `TTT2_AUDIO=0` disables it and
 `TTT2_AUDIO_VOLUME=<percent>` scales it.
 
