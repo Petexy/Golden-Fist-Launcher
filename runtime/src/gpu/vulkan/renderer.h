@@ -101,6 +101,14 @@ struct Target {
     bool start_copied = false;  // start_copy holds this frame's start
     bool rewrites = false;      // was rewritten after being carried before: copy its start
     Image start_copy, end_copy;
+    // Views of it for the textures that show it (Renderer::view_target), by
+    // their component selects.
+    std::vector<std::pair<uint32_t, VkImageView>> views;
+    // Aspects cleared but not yet in the image: the next pass into it
+    // begins with the clear, anything else does it first (do_clear).
+    VkImageAspectFlags clear_aspect = 0;
+    VkClearColorValue clear_color{};
+    VkClearDepthStencilValue clear_depth{};
     Image view_copy; // its content before the view window's replay, put back after it
     // Its last use (rendered into, copied, found for a texture): the title
     // frame and the submission recording it (Renderer::evict_unused).
@@ -126,6 +134,10 @@ struct Texture {
     uint64_t hash = 0;       // of the guest data last loaded
     bool dirty = true;       // the CPU wrote its memory since it was loaded
     const Target* source = nullptr; // render target the contents came from
+    // The render target sampled itself in place of `image`, which keeps
+    // what it held (set at every use, Renderer::view_target).
+    const Target* viewed = nullptr;
+    VkImageView target_view = VK_NULL_HANDLE;
     float scale = 1;        // image size over the resource's size (copied from upscaled targets)
     // A replacement (gpu/replacements.h) matched the contents: its index,
     // the generation of replacement contents loaded, whether the image is
@@ -186,6 +198,7 @@ public:
     void begin_replay(uint32_t n) override;
     void end_replay() override;
     void frame_shown() override;
+    bool bench_next() override;
     void retired(uint64_t value) override;
 
 private:
@@ -217,6 +230,17 @@ private:
     void copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
                             uint32_t width, uint32_t height);
     bool upscaled_size(uint32_t width, uint32_t height) const;
+    uint32_t image_rows(uint32_t height, float scale) const;
+    // A clear is kept with its target until something uses the image: a
+    // pass into it begins with the clear (free on a tile-based GPU, which
+    // else fills its tiles from an image just cleared); before anything
+    // else the image is cleared.
+    void do_clear(const Target& t);
+    // A target the next commands change: the TV or GamePad image still in
+    // it is kept first.
+    void change_target(const Target& t) {
+        if (scan_source_[0].target == &t || scan_source_[1].target == &t) release_scan(t);
+    }
     // Write-back: on the console the GPU renders into guest memory, and the
     // title reads some targets with the CPU (the exposure of some stages:
     // the scene's average colour, rendered to one element of a 64x64
@@ -245,6 +269,11 @@ private:
     void load_texture(Texture& t);
     void mark_textures_dirty(uint32_t address, uint64_t end);
     bool load_texture_from_targets(Texture& t);
+    // Shows a render target as the texture itself, without a copy of it:
+    // when the texture is its one level, at its size and in its format, and
+    // the draw does not render into it.
+    bool view_target(Texture& t, Target& src, uint32_t width, uint32_t height, const uint32_t sel[4]);
+    std::array<const Target*, 9> attached_{}; // what the draw being recorded renders into
     void copy_depth_to_texture(const Target& src, Texture& t, uint32_t width, uint32_t height);
     VkSampler sampler(const uint32_t words[3], const float border[4], bool compare);
     Buffer depth_staging_; // video memory for depth -> texture copies
@@ -642,7 +671,9 @@ private:
     UploadRing ring_;
     // Command buffers in turn, each reused once the GPU finished it; a
     // timeline semaphore counts finished submissions.
-    static constexpr uint32_t kSlots = 8;
+    static constexpr uint32_t kSlots = 16;
+    static constexpr uint32_t kDrawsPerSubmission = 48;
+    uint32_t recorded_draws_ = 0; // in the command buffer being recorded
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         uint64_t value = 0; // timeline value of its last submission
@@ -724,8 +755,21 @@ private:
     void trace_shader_frame();
 
     // Scan-out: the last frame copied to each scan buffer (TV, DRC).
+    // The TV's and the GamePad's images. They stay in the target the title
+    // copied them from until something needs them apart (scan_image) or the
+    // target changes (release_scan): shown straight from the target, the TV
+    // image saves a copy a frame, and the GamePad's is rarely looked at.
+    struct ScanSource {
+        const Target* target = nullptr;
+        uint32_t width = 0, height = 0;
+        bool shown = false; // its frame went out: not kept when the target changes
+    };
+    ScanSource scan_source_[2];
     Image scan_[2];
     bool scan_valid_[2] = {};
+    const Image& scan_image(int index);
+    void release_scan(const Target& t);
+    void scans_shown() { scan_source_[0].shown = scan_source_[1].shown = true; }
 
     // Window presentation.
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -752,6 +796,34 @@ private:
         uint32_t a, b, c;
     };
     std::vector<ProfileMark> profile_marks_;
+
+    // TTT2_GPU_BENCH (bench.cpp).
+    struct Bench {
+        enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
+                          kSkipPass = 64, kSkipShader = 128, kOldWays = 256, kPresentCopy = 512,
+                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096 };
+        Image present_copy;
+        struct Variant {
+            std::string name;
+            uint32_t flags = 0, pass = 0;
+            uint64_t shader = 0;
+        };
+        struct Pass {
+            uint32_t address = 0, width = 0, height = 0, draws = 0, vertices = 0;
+            bool depth = false;
+            uint64_t vs = 0, ps = 0;
+        };
+        bool on = false, done = false;
+        uint32_t flags = 0, pass = UINT32_MAX, repeat = 1;
+        size_t index = 0;
+        uint64_t replay_start = 0;
+        double started = 0, whole = 0;
+        std::vector<Variant> variants;
+        std::vector<Pass> passes;
+        std::map<uint64_t, Pass> shaders;
+    };
+    Bench bench_;
+    void bench_finish();
 
     // Statistics, printed every ten seconds.
     uint64_t frames_ = 0, draws_ = 0, skipped_draws_ = 0, waits_ = 0;

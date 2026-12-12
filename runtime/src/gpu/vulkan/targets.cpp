@@ -53,6 +53,19 @@ bool Renderer::upscaled_size(uint32_t width, uint32_t height) const {
     return false;
 }
 
+// The rows of an upscaled target's image: of those halvings, the rows the
+// title sees, 720 >> k (its textures over them are as high). Rows the
+// rounding added never show (a texture copied from one stopped short of
+// them); without them a texture samples the image itself (view_target).
+uint32_t Renderer::image_rows(uint32_t height, float scale) const {
+    if (scale != 1) {
+        for (uint32_t k = 0; k < 4; ++k) {
+            if (height == ((720u >> k) + 15) / 16 * 16) return scaled(720u >> k, scale);
+        }
+    }
+    return scaled(height, scale);
+}
+
 Target* Renderer::find_target(uint32_t address, uint32_t format, bool depth) {
     Target* best = nullptr;
     for (auto& t : targets_) {
@@ -103,7 +116,7 @@ Target* Renderer::color_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
         t->write_back_bytes = static_cast<uint32_t>(bytes);
         t->write_back = bytes <= kWriteBackBytes;
     }
-    const uint32_t width = scaled(pitch, t->scale), rows = scaled(height, t->scale);
+    const uint32_t width = scaled(pitch, t->scale), rows = image_rows(height, t->scale);
     t->image = create_image(f.format, VK_IMAGE_ASPECT_COLOR_BIT, width, rows, 1, 1,
                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
@@ -153,7 +166,7 @@ Target* Renderer::depth_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
         std::fprintf(stderr, "ttt2: gpu: new depth target 0x%08X fmt 0x%03X %ux%u tile %u scale %g (size 0x%08X info 0x%08X)\n",
                      address, format, pitch, height, tile_mode, static_cast<double>(t->scale), size_reg, info_reg);
     }
-    t->image = create_image(f.format, f.aspect, scaled(pitch, t->scale), scaled(height, t->scale), 1, 1,
+    t->image = create_image(f.format, f.aspect, scaled(pitch, t->scale), image_rows(height, t->scale), 1, 1,
                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                             VK_IMAGE_VIEW_TYPE_2D);
@@ -174,19 +187,17 @@ Target* Renderer::depth_target(const gx2::DepthBuffer& buffer) {
 void Renderer::clear_color(const Registers&, const gx2::ColorBuffer& buffer, const float rgba[4]) {
     Target* t = color_target(buffer);
     if (t == nullptr) return;
-    end_rendering();
-    barrier();
-    VkClearColorValue value{};
+    if (bench_.flags & Bench::kNoClears) return;
+    if (std::find(pass_colors_.begin(), pass_colors_.end(), t) != pass_colors_.end()) end_rendering();
+    change_target(*t);
     const uint32_t type = (t->format >> 8) & 0xF;
     for (int i = 0; i < 4; ++i) {
-        if (type == gx2::surface_format::kTypeUint) value.uint32[i] = static_cast<uint32_t>(rgba[i]);
-        else if (type == gx2::surface_format::kTypeSint) value.int32[i] = static_cast<int32_t>(rgba[i]);
-        else value.float32[i] = rgba[i];
+        if (type == gx2::surface_format::kTypeUint) t->clear_color.uint32[i] = static_cast<uint32_t>(rgba[i]);
+        else if (type == gx2::surface_format::kTypeSint) t->clear_color.int32[i] = static_cast<int32_t>(rgba[i]);
+        else t->clear_color.float32[i] = rgba[i];
     }
-    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    vkCmdClearColorImage(cmd(), t->image.image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
-    barrier();
-    profile_mark("clear color", t->address, t->image.width, t->image.height);
+    t->clear_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    if (bench_.flags & Bench::kOldWays) do_clear(*t);
     t->written = stamp();
     note_target_written(t);
     if (tracing()) {
@@ -204,13 +215,12 @@ void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buf
     if (flags & 2) aspect |= VK_IMAGE_ASPECT_STENCIL_BIT;
     aspect &= t->image.aspect;
     if (aspect == 0) return;
-    end_rendering();
-    barrier();
-    VkClearDepthStencilValue value{std::clamp(depth, 0.0f, 1.0f), stencil & 0xFF};
-    VkImageSubresourceRange range{aspect, 0, 1, 0, 1};
-    vkCmdClearDepthStencilImage(cmd(), t->image.image, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
-    barrier();
-    profile_mark("clear depth", t->address, t->image.width, t->image.height);
+    if (bench_.flags & Bench::kNoClears) return;
+    if (pass_depth_ == t) end_rendering();
+    if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) t->clear_depth.depth = std::clamp(depth, 0.0f, 1.0f);
+    if (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) t->clear_depth.stencil = stencil & 0xFF;
+    t->clear_aspect |= aspect;
+    if (bench_.flags & Bench::kOldWays) do_clear(*t);
     t->written = stamp();
     note_target_written(t);
     if (tracing()) {
@@ -219,11 +229,30 @@ void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buf
     }
 }
 
+// The clear a target still waits for, where no pass begins with it.
+void Renderer::do_clear(const Target& target) {
+    if (target.clear_aspect == 0) return;
+    Target& t = const_cast<Target&>(target);
+    end_rendering();
+    barrier();
+    const VkImageSubresourceRange range{t.clear_aspect, 0, 1, 0, 1};
+    if (t.depth) {
+        vkCmdClearDepthStencilImage(cmd(), t.image.image, VK_IMAGE_LAYOUT_GENERAL, &t.clear_depth, 1, &range);
+    } else {
+        vkCmdClearColorImage(cmd(), t.image.image, VK_IMAGE_LAYOUT_GENERAL, &t.clear_color, 1, &range);
+    }
+    barrier();
+    t.clear_aspect = 0;
+    profile_mark(t.depth ? "clear depth" : "clear color", t.address, t.image.width, t.image.height);
+}
+
 // ----------------------------------------------------------------- copies
 
 void Renderer::copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
                                   uint32_t width, uint32_t height) {
     note_target_read(&src);
+    if (bench_.flags & Bench::kNoCopies) return;
+    do_clear(src);
     end_rendering();
     barrier();
     const VkImageAspectFlags aspect = dst.aspect & src.image.aspect;
@@ -337,6 +366,8 @@ void Renderer::copy_surface(const gx2::Surface& src, uint32_t src_level, uint32_
     if (src_depth) {
         Target* to = depth_target(db, ds, db_format_of(dst.format) | field(gx2::surface_info(dst, dst_level).tile_mode, 15, 4));
         if (to == nullptr) return;
+        do_clear(*to);
+        change_target(*to);
         copy_target_region(*from, to->image, to->scale, 0, from->pitch, from->height);
         to->written = stamp();
         note_target_written(to);
@@ -344,6 +375,8 @@ void Renderer::copy_surface(const gx2::Surface& src, uint32_t src_level, uint32_
     }
     Target* to = color_target(db, ds, di);
     if (to == nullptr) return;
+    do_clear(*to);
+    change_target(*to);
     copy_target_region(*from, to->image, to->scale, 0, std::max(1u, src.width >> src_level),
                        std::max(1u, src.height >> src_level));
     to->written = stamp();
@@ -360,6 +393,8 @@ void Renderer::resolve_color(const gx2::ColorBuffer& src, const gx2::Surface& ds
     if (dst_slice != 0) std::fprintf(stderr, "ttt2: gpu: resolve to slice %u not supported\n", dst_slice);
     Target* to = color_target(db, ds, di);
     if (to == nullptr) return;
+    do_clear(*to);
+    change_target(*to);
     copy_target_region(*from, to->image, to->scale, 0, src.surface.width, src.surface.height);
     to->written = stamp();
     note_target_written(to);
@@ -379,6 +414,8 @@ void Renderer::convert_depth(const gx2::DepthBuffer& src, const gx2::Surface& ds
     if (dst_slice != 0) std::fprintf(stderr, "ttt2: gpu: depth conversion to slice %u not supported\n", dst_slice);
     Target* to = depth_target(base, size, db_format | field(li.tile_mode, 15, 4));
     if (to == nullptr) return;
+    do_clear(*to);
+    change_target(*to);
     copy_target_region(*from, to->image, to->scale, 0, src.surface.width, src.surface.height);
     to->written = stamp();
     note_target_written(to);
@@ -400,6 +437,7 @@ void Renderer::copy_write_backs() {
     if (write_back_targets_.empty()) return;
     end_rendering();
     barrier();
+    for (Target* t : write_back_targets_) do_clear(*t);
     const uint64_t value = submitted_ + 1; // this submission's
     std::lock_guard lock(write_back_mutex_);
     for (Target* t : write_back_targets_) {

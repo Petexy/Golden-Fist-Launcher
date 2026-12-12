@@ -496,10 +496,12 @@ void Renderer::note_target_read(const Target* c) {
         t->end_copy = create_image(t->image.format, t->image.aspect, t->image.width, t->image.height, 1, 1, usage,
                                    VK_IMAGE_VIEW_TYPE_2D);
     }
+    do_clear(*t);
     copy_image(t->image, t->start_copy);
 }
 
 void Renderer::copy_image(const Image& src, const Image& dst) {
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     VkImageCopy region{};
@@ -530,6 +532,8 @@ void Renderer::begin_replay(uint32_t n) {
         }
         for (Target* t : carried_) {
             if (t->written_frame + 1 != frame_number_ || !t->start_copied) continue;
+            do_clear(*t);
+            change_target(*t);
             if (!replayed_) copy_image(t->image, t->end_copy);
             copy_image(t->start_copy, t->image);
             t->written = stamp();
@@ -553,6 +557,7 @@ void Renderer::begin_replay(uint32_t n) {
                                                 VK_IMAGE_USAGE_SAMPLED_BIT,
                                             VK_IMAGE_VIEW_TYPE_2D);
             }
+            do_clear(*t);
             copy_image(t->image, t->view_copy);
             view_kept_.push_back(t);
         }
@@ -568,6 +573,8 @@ void Renderer::begin_replay(uint32_t n) {
     // frame: it is frame_number_ - 1.)
     for (Target* t : carried_) {
         if (t->written_frame + 1 != frame_number_ || !t->start_copied) continue;
+        do_clear(*t);
+        change_target(*t);
         if (n == 1) copy_image(t->image, t->end_copy);
         copy_image(t->start_copy, t->image);
         t->written = stamp();
@@ -744,7 +751,7 @@ void Renderer::end_replay() {
         // from another camera (the pause menu's, as it closes) would show
         // that camera's view.
         if (scan_valid_[0] && view_replaced_ > 0) {
-            const Image& scan = scan_[0];
+            const Image& scan = scan_image(0);
             if (view_image_.image == VK_NULL_HANDLE || view_image_.width != scan.width ||
                 view_image_.height != scan.height || view_image_.format != scan.format) {
                 if (view_image_.image != VK_NULL_HANDLE) {
@@ -759,16 +766,24 @@ void Renderer::end_replay() {
             view_image_valid_ = true;
         }
         for (Target* t : view_kept_) {
+            do_clear(*t);
+            change_target(*t);
             copy_image(t->view_copy, t->image);
             t->written = stamp();
         }
         view_kept_.clear();
+        scans_shown();
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replay_started_).count();
         replay_seconds_ += seconds;
         frame_replay_seconds_ += seconds;
         return;
     }
+    if (bench_.on) {
+        bench_finish();
+        return;
+    }
     show_extra_frame();
+    scans_shown();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replay_started_).count();
     replay_seconds_ += seconds;
     frame_replay_seconds_ += seconds;
@@ -783,6 +798,8 @@ void Renderer::frame_shown() {
             const bool rewritten = t->written_frame + 1 == frame_number_;
             // (Without replays the target still holds the frame's result.)
             if (rewritten && t->start_copied && replayed_) {
+                do_clear(*t);
+                change_target(*t);
                 copy_image(t->end_copy, t->image);
                 t->written = stamp();
                 ++swapped;

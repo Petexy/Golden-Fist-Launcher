@@ -877,7 +877,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // A replay drops stream-out writes (below), so a stream-out draw that
     // rasterises nothing (the fighters' skinning) is left with no effect; its
     // index is taken, so the draws after it still match the frame's.
-    if (replaying_ && stream_out && (rasterizer_discard || (color_count == 0 && depth == nullptr))) return;
+    if (replaying_ && !(bench_.flags & Bench::kStreamOut) && stream_out && (rasterizer_discard || (color_count == 0 && depth == nullptr))) return;
 
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
@@ -957,6 +957,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         bool scaled;
     };
     bool samples_target = false; // a texture that a render target's content came from
+    std::copy(colors.begin(), colors.end(), attached_.begin());
+    attached_[8] = depth;
     Bound vs_textures[abi::kTextureSlots]{}, ps_textures[abi::kTextureSlots]{};
     const auto bind_textures = [&](const ShaderModule* s, uint32_t resource_base, uint32_t sampler_base,
                                    uint32_t border_base, Bound* out) {
@@ -982,8 +984,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
             }
-            out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
-            samples_target = samples_target || t->source != nullptr;
+            if (t->viewed) {
+                out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
+                             t->viewed->scale > 1};
+            } else {
+                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+            }
+            samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
         return true;
     };
@@ -1077,7 +1084,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // its rasterised output, its stream-out buffers are empty. With
     // shadows, some write video memory instead (shadows.cpp).
     StreamWrites so_writes;
-    if (stream_out && !replaying_) {
+    if (stream_out && (!replaying_ || bench_.flags & Bench::kStreamOut)) {
         for (uint32_t i = 0; i < 4; ++i) {
             const uint32_t base = r(reg::VGT_STRMOUT_BUFFER_BASE_0 + i * 16) << 8;
             const uint32_t offset = r(reg::VGT_STRMOUT_BUFFER_OFFSET_0 + i * 16) * 4;
@@ -1340,36 +1347,74 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (!rendering_ || pass_depth_ != depth ||
             !std::equal(colors.begin(), colors.end(), pass_colors_.begin())) {
             end_rendering();
+            // Work recorded goes to the GPU as passes end, a few dozen draws
+            // at a time, as the console's GPU takes commands as they come:
+            // sent at the frame's end alone, the GPU waited for the whole
+            // frame to be recorded, and the title (which times its frames
+            // by the GPU's clock samples) took the recording for GPU time
+            // and lowered the scene's resolution (to half on an M1).
+            if (recorded_draws_ >= kDrawsPerSubmission && !bench_.on) submit(false);
             uint32_t width = UINT32_MAX, height = UINT32_MAX;
-            VkRenderingAttachmentInfo ca[8]{};
             for (uint32_t i = 0; i < color_count; ++i) {
-                ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
                 if (colors[i] == nullptr) continue;
-                ca[i].imageView = colors[i]->image.view;
-                ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-                ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 width = std::min(width, colors[i]->image.width);
                 height = std::min(height, colors[i]->image.height);
             }
-            VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
             if (depth) {
-                da.imageView = depth->image.view;
-                da.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-                da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-                da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 width = std::min(width, depth->image.width);
                 height = std::min(height, depth->image.height);
             }
             if (width == UINT32_MAX) width = height = 1;
+            // A clear waiting in a target the pass covers whole is its load.
+            const auto load = [&](const Target* t, VkImageAspectFlags aspect) {
+                if (!(t->clear_aspect & aspect)) return VK_ATTACHMENT_LOAD_OP_LOAD;
+                if (t->image.width != width || t->image.height != height) {
+                    do_clear(*t);
+                    return VK_ATTACHMENT_LOAD_OP_LOAD;
+                }
+                const_cast<Target*>(t)->clear_aspect &= ~aspect;
+                return VK_ATTACHMENT_LOAD_OP_CLEAR;
+            };
+            VkRenderingAttachmentInfo ca[8]{};
+            for (uint32_t i = 0; i < color_count; ++i) {
+                ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                if (colors[i] == nullptr) continue;
+                change_target(*colors[i]);
+                ca[i].imageView = colors[i]->image.view;
+                ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                ca[i].loadOp = load(colors[i], VK_IMAGE_ASPECT_COLOR_BIT);
+                ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                if (bench_.flags & Bench::kNoLoads && ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) ca[i].loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                if (bench_.flags & Bench::kNoStores) ca[i].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                ca[i].clearValue.color = colors[i]->clear_color;
+            }
+            VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, sa{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            if (depth) {
+                change_target(*depth);
+                da.imageView = depth->image.view;
+                da.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+                da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                da.clearValue.depthStencil = depth->clear_depth;
+                sa = da;
+                da.loadOp = load(depth, VK_IMAGE_ASPECT_DEPTH_BIT);
+                sa.loadOp = has_stencil(depth->image.format) ? load(depth, VK_IMAGE_ASPECT_STENCIL_BIT)
+                                                             : VK_ATTACHMENT_LOAD_OP_LOAD;
+                for (VkRenderingAttachmentInfo* a : {&da, &sa}) {
+                    if (bench_.flags & Bench::kNoLoads && a->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) a->loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+                    if (bench_.flags & (Bench::kNoStores | Bench::kNoDepthStores)) a->storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+                }
+            }
+            // (Clears done here end any pass: begun below, after them.)
+            end_rendering();
             VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
             info.renderArea = {{0, 0}, {width, height}};
             info.layerCount = 1;
             info.colorAttachmentCount = color_count;
             info.pColorAttachments = ca;
             info.pDepthAttachment = depth ? &da : nullptr;
-            info.pStencilAttachment = depth && has_stencil(depth->image.format) ? &da : nullptr;
+            info.pStencilAttachment = depth && has_stencil(depth->image.format) ? &sa : nullptr;
             vkCmdBeginRendering(cmd(), &info);
+            ++bench_.pass;
             rendering_ = true;
             pass_colors_ = colors;
             pass_depth_ = depth;
@@ -1408,6 +1453,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             if (!(s->info.texture_mask & (1u << slot))) continue;
             VkDescriptorImageInfo& ii = images[image_count++];
             ii = {bound[slot].sampler, bound[slot].view, VK_IMAGE_LAYOUT_GENERAL};
+            if (bench_.flags & Bench::kNullTextures) ii.imageView = null_texture().view;
             VkWriteDescriptorSet& w = writes[write_count++];
             w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             w.dstBinding = binding_base + slot;
@@ -1463,6 +1509,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     x1 = std::min<int32_t>(x1, static_cast<int32_t>(pass_width_));
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));
     VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(std::max(x1 - x0, 0)), static_cast<uint32_t>(std::max(y1 - y0, 0))}};
+    if (bench_.flags & Bench::kOnePixel) scissor = {{0, 0}, {1, 1}};
     vkCmdSetScissor(c, 0, 1, &scissor);
 
     const uint32_t mode = r(reg::PA_SU_SC_MODE_CNTL);
@@ -1548,7 +1595,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                              stage, slot, w[2] << 8, texture_surface_format(w[1], w[4]), ((w[0] >> 19) & 0x1FFF) + 1,
                              (w[1] & 0x1FFF) + 1, ((w[1] >> 13) & 0x1FFF) + 1, w[0] & 7, (w[0] >> 3) & 0xF,
                              ((w[0] >> 8) & 0x7FF) * 8 + 8, (w[5] & 0xF) + 1, (w[4] >> 16) & 0xFFF,
-                             t && t->source ? "(render target)" : "(memory)");
+                             t && (t->source || t->viewed) ? "(render target)" : "(memory)");
             }
         };
         trace_textures(vs, resource::kVsTexture, "vs");
@@ -1556,6 +1603,30 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         std::fprintf(stderr, "trace:   viewport %g,%g %gx%g depth %g-%g scissor %d,%d %ux%u cull 0x%X\n", viewport.x,
                      viewport.y, viewport.width, viewport.height, viewport.minDepth, viewport.maxDepth, scissor.offset.x,
                      scissor.offset.y, scissor.extent.width, scissor.extent.height, mode & 7);
+    }
+    if (bench_.on) {
+        const uint64_t pair = vs->glsl_hash * 31 + ps->glsl_hash;
+        const uint32_t vertices = d.count * instances;
+        if (bench_.index == 0) {
+            if (bench_.passes.size() <= bench_.pass) bench_.passes.resize(bench_.pass + 1);
+            Bench::Pass& p = bench_.passes[bench_.pass];
+            p.address = colors[0] ? colors[0]->address : depth ? depth->address : 0;
+            p.width = pass_width_;
+            p.height = pass_height_;
+            p.depth = depth != nullptr;
+            ++p.draws;
+            p.vertices += vertices;
+            Bench::Pass& s = bench_.shaders[pair];
+            s.vs = vs->glsl_hash;
+            s.ps = ps->glsl_hash;
+            ++s.draws;
+            s.vertices += vertices;
+        }
+        const Bench::Variant& v = bench_.variants[bench_.index];
+        if (v.flags & Bench::kNoDraws || (v.flags & Bench::kSkipPass && v.pass == bench_.pass) ||
+            (v.flags & Bench::kSkipShader && v.shader == pair)) {
+            return;
+        }
     }
     const auto record_draw = [&] {
         if (indexed) {
@@ -1579,6 +1650,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
     }
     record_draw();
+    ++recorded_draws_;
     if (writes_stream_out) {
         stream_out_pending_ = true;
         note_stream_writes(so_writes);

@@ -175,14 +175,17 @@ void Renderer::start_presenter() {
 
 // A free presentation image the size and format of the TV scan buffer.
 uint32_t Renderer::take_present_image() {
-    const Image& scan = scan_[0];
+    const ScanSource& source = scan_source_[0];
+    const VkFormat scan_format = source.target ? source.target->image.format : scan_[0].format;
+    const uint32_t width = source.target ? source.width : scan_[0].width;
+    const uint32_t height = source.target ? source.height : scan_[0].height;
     std::unique_lock lock(present_mutex_);
     // Display-ready values: kept as they are (sRGB data in a UNORM image).
-    const VkFormat format = scan.format == VK_FORMAT_R8G8B8A8_SRGB   ? VK_FORMAT_R8G8B8A8_UNORM
-                            : scan.format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM
-                                                                     : scan.format;
-    const bool fits = !present_images_.empty() && present_images_[0].width == scan.width &&
-                      present_images_[0].height == scan.height && present_images_[0].format == format;
+    const VkFormat format = scan_format == VK_FORMAT_R8G8B8A8_SRGB   ? VK_FORMAT_R8G8B8A8_UNORM
+                            : scan_format == VK_FORMAT_B8G8R8A8_SRGB ? VK_FORMAT_B8G8R8A8_UNORM
+                                                                     : scan_format;
+    const bool fits = !present_images_.empty() && present_images_[0].width == width &&
+                      present_images_[0].height == height && present_images_[0].format == format;
     if (!fits) {
         // Wait until the presentation thread has let go of the old images
         // (presenting every refresh, it keeps showing one until told).
@@ -196,7 +199,7 @@ uint32_t Renderer::take_present_image() {
         for (Image& img : present_images_) destroy_image(img);
         present_images_.clear();
         for (uint32_t i = 0; i < kPresentImages; ++i) {
-            present_images_.push_back(create_image(format, VK_IMAGE_ASPECT_COLOR_BIT, scan.width, scan.height, 1, 1,
+            present_images_.push_back(create_image(format, VK_IMAGE_ASPECT_COLOR_BIT, width, height, 1, 1,
                                                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                                        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
                                                    VK_IMAGE_VIEW_TYPE_2D, compute_present_));
@@ -218,17 +221,18 @@ uint32_t Renderer::take_present_image() {
     return i;
 }
 
-// Copies the TV scan buffer into a presentation image, with the overlay
+// Copies the TV image into a presentation image, with the overlay
 // over it; `ready` is the timeline value at which the copy has finished.
 uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready) {
     const uint32_t i = take_present_image();
+    const Image& scan = scan_source_[0].target ? scan_source_[0].target->image : scan_[0];
     end_rendering();
     barrier();
     VkImageCopy region{};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.extent = {scan_[0].width, scan_[0].height, 1};
-    vkCmdCopyImage(cmd(), scan_[0].image, VK_IMAGE_LAYOUT_GENERAL, present_images_[i].image, VK_IMAGE_LAYOUT_GENERAL, 1,
+    region.extent = {present_images_[i].width, present_images_[i].height, 1};
+    vkCmdCopyImage(cmd(), scan.image, VK_IMAGE_LAYOUT_GENERAL, present_images_[i].image, VK_IMAGE_LAYOUT_GENERAL, 1,
                    &region);
     draw_overlay(present_images_[i]);
     if (overlay_capture_ >= 0) { // the TV capture again, as shown
@@ -343,7 +347,7 @@ void Renderer::show_extra_frame() {
         if (const char* dir = std::getenv("TTT2_CAPTURE")) {
             char name[64];
             std::snprintf(name, sizeof(name), "/tvx_%04u_%u.png", captured_index_, extra_frames_ + 1);
-            save_image(scan_[0], std::string(dir) + name);
+            save_image(scan_image(0), std::string(dir) + name);
         }
     }
     if (sequence_saving_) save_sequence_image(extra_frames_ + 1);

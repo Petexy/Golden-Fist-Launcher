@@ -83,6 +83,8 @@ public:
     virtual void begin_replay(uint32_t) {}
     virtual void end_replay() {}
     virtual void frame_shown() {}
+    // TTT2_GPU_BENCH: whether to replay the frame once more to measure it.
+    virtual bool bench_next() { return false; }
     // Whether the frame starting now is to be logged for replays (asked at
     // each swap): for the extra frames, or for a view from another camera.
     virtual bool logs_frames() { return frames_per_frame() > 1; }

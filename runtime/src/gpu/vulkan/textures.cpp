@@ -205,6 +205,7 @@ void Renderer::create_texture_image(Texture& t, float scale) {
 
 void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t width, uint32_t height) {
     note_target_read(&src);
+    do_clear(src);
     const uint32_t bytes = src.image.format == VK_FORMAT_D16_UNORM ? 2 : 4;
     if (t.scale != src.scale) create_texture_image(t, src.scale);
     width = std::min({scaled(width, src.scale), src.image.width, t.image.width});
@@ -221,6 +222,7 @@ void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t wid
                                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     }
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     VkBufferImageCopy region{};
@@ -232,6 +234,43 @@ void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t wid
     vkCmdCopyBufferToImage(cmd(), depth_staging_.buffer, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
     barrier();
     profile_mark("depth to texture", src.address, width, height);
+}
+
+bool Renderer::view_target(Texture& t, Target& src, uint32_t width, uint32_t height, const uint32_t sel[4]) {
+    if (bench_.flags & Bench::kOldWays || scaled(width, src.scale) != src.image.width ||
+        scaled(height, src.scale) != src.image.height ||
+        std::find(attached_.begin(), attached_.end(), &src) != attached_.end()) {
+        return false;
+    }
+    // Depth sampled through a depth view, filtered if it may be.
+    const bool depth = src.depth;
+    if (depth && !(ctx_.format_features(src.image.format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) return false;
+    const uint32_t key = sel[0] | sel[1] << 3 | sel[2] << 6 | sel[3] << 9;
+    VkImageView view = VK_NULL_HANDLE;
+    for (const auto& [k, v] : src.views) {
+        if (k == key) view = v;
+    }
+    if (view == VK_NULL_HANDLE) {
+        const FormatInfo f = depth ? FormatInfo{} : color_format(src.format);
+        const auto select = [&](uint32_t s) {
+            // (A depth view's other components read as 0, 0, 1; its ONE
+            // need not be supported.)
+            if (depth) return s == 0 ? VK_COMPONENT_SWIZZLE_R : s == 3 || s == 5 ? VK_COMPONENT_SWIZZLE_A : VK_COMPONENT_SWIZZLE_ZERO;
+            return component(f, s);
+        };
+        VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vci.image = src.image.image;
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.format = src.image.format;
+        vci.components = {select(sel[0]), select(sel[1]), select(sel[2]), select(sel[3])};
+        vci.subresourceRange = {depth ? VkImageAspectFlags{VK_IMAGE_ASPECT_DEPTH_BIT} : src.image.aspect, 0, 1, 0, 1};
+        VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &view));
+        src.views.emplace_back(key, view);
+    }
+    do_clear(src);
+    t.viewed = &src;
+    t.target_view = view;
+    return true;
 }
 
 static void report_target_texture_once(uint32_t format, float scale) {
@@ -277,6 +316,11 @@ bool Renderer::load_texture_from_targets(Texture& t) {
         note_target_read(src);
         newest = std::max(newest, src->written);
     }
+    if (levels == 1 && r.depth == 1 && (r.dim == gx2::kDim2D || r.dim == gx2::kDim2DMsaa) &&
+        color_format(sources[0]->format).format == f.format &&
+        view_target(t, *const_cast<Target*>(sources[0]), r.width, r.height, r.sel)) {
+        return true;
+    }
     if (t.source == sources[0] && t.loaded >= newest && t.scale == sources[0]->scale) return true;
     // An upscaled target gives an upscaled texture; levels of another scale
     // than level 0 are left out.
@@ -286,7 +330,11 @@ bool Renderer::load_texture_from_targets(Texture& t) {
         return false;
     }
     if (t.scale != scale) create_texture_image(t, scale);
+    if (bench_.flags & Bench::kNoCopies) return true;
     const uint32_t block = f.compressed ? 4 : 1;
+    for (uint32_t level = 0; level < levels; ++level) {
+        if (sources[level]) do_clear(*sources[level]);
+    }
     end_rendering();
     barrier();
     for (uint32_t level = 0; level < levels; ++level) {
@@ -316,6 +364,7 @@ bool Renderer::load_texture_from_targets(Texture& t) {
 }
 
 void Renderer::load_texture(Texture& t) {
+    t.viewed = nullptr;
     const Resource r = decode(t.words.data());
     const FormatInfo f = color_format(r.format);
     // A depth buffer read as a texture.
@@ -323,13 +372,17 @@ void Renderer::load_texture(Texture& t) {
     if (hw == fmt::k8_24 || hw == fmt::k8_24Float || hw == fmt::k32Float || hw == fmt::k16 ||
         hw == fmt::kX24_8_32Float) {
         const uint32_t depth_address = gx2::is_macro_tiled(r.tile_mode) ? r.base & ~0x700u : r.base;
-        if (const Target* src = find_target(depth_address, 0, true); src && src->written > src->overwritten) {
+        if (Target* src = find_target(depth_address, 0, true); src && src->written > src->overwritten) {
             const bool compatible = (hw == fmt::k16) == (src->image.format == VK_FORMAT_D16_UNORM) &&
                                     hw != fmt::kX24_8_32Float;
             if (!compatible) {
                 std::fprintf(stderr, "ttt2: gpu: texture format 0x%03X over a depth buffer of format 0x%03X\n",
                              r.format, src->format);
                 return;
+            }
+            if (r.last_level == 0 && r.depth == 1 && r.dim == gx2::kDim2D) {
+                note_target_read(src);
+                if (view_target(t, *src, r.width, r.height, r.sel)) return;
             }
             if (t.source != src || t.loaded < src->written) {
                 copy_depth_to_texture(*src, t, r.width, r.height);
@@ -629,6 +682,8 @@ void Renderer::drop_target(Target* t) {
     std::erase(write_back_targets_, t);
     std::erase(carried_, t);
     std::erase(view_kept_, t);
+    change_target(*t);
+    for (const auto& [key, view] : t->views) vkDestroyImageView(ctx_.device, view, nullptr);
     destroy_image(t->image);
     destroy_image(t->start_copy);
     destroy_image(t->end_copy);

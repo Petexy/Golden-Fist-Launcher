@@ -48,6 +48,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/draw.cpp
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/interpolate.cpp
+    src/gpu/vulkan/bench.cpp
     src/gpu/vulkan/overlay.cpp
     src/gpu/vulkan/present.cpp
     src/gpu/vulkan/png.cpp

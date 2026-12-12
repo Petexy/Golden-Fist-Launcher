@@ -9,6 +9,7 @@
 #include "gpu/backend.h"
 
 #include "host/audio.h"
+#include "host/fast_cores.h"
 #include "host/game_settings.h"
 #include "host/memory_order.h"
 #include "host/window.h"
@@ -103,6 +104,7 @@ bool order_memory() {
 int main(int argc, char** argv) {
     using namespace cafe;
     const bool ordered = order_memory(); // (before any other thread)
+    if (host::prefer_fast_cores()) std::fprintf(stderr, "ttt2: CPU: fast and slow cores: the game asks for fast ones\n");
     if (argc >= 2 && (std::strcmp(argv[1], "--install") == 0 || std::strcmp(argv[1], "--update") == 0)) {
         return install::run(std::vector<std::string>(argv + 1, argv + argc));
     }
