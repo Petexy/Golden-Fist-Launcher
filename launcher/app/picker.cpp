@@ -33,7 +33,6 @@ Box fit(Box b, SeamFit f) {
 }
 
 const Color kValue = rgb(0xdbe3f1);
-constexpr double kDoubleClickSeconds = 0.4; // (the desktops' double-click time is 400-500 ms)
 constexpr float kPlacesWidth = 176, kPlacesMaxWidth = 224; // (wider for a language's longer place names)
 constexpr float kRowGap = 6; // between the rows of a list
 
@@ -68,11 +67,12 @@ std::string folder_title(const std::string& key) {
 }
 
 // A file the browser's purpose takes: the game's .wua ("game"), Tekken 3's disc image ("tekken3": .cue, .bin,
-// .iso) or the 3DS game's image ("3ds": .3ds, .cci, .cxi).
+// .iso), the 3DS game's image ("3ds": .3ds, .cci, .cxi) or fighters exported to a file (m::kFightersFile: .fighters).
 bool wanted(const std::string& purpose, const Entry& e) {
     if (e.kind != Entry::Kind::kFile) return false;
     if (purpose == "tekken3") return e.ext == ".cue" || e.ext == ".bin" || e.ext == ".iso";
     if (purpose == "3ds") return e.ext == ".3ds" || e.ext == ".cci" || e.ext == ".cxi";
+    if (purpose == m::kFightersFile) return e.ext == ".fighters";
     return e.wua;
 }
 
@@ -86,6 +86,10 @@ std::pair<std::string, std::string> not_wanted(const std::string& purpose) {
         return {tr("picker.not_3ds", "Not a 3DS game image"),
                 tr("picker.needs_3ds", "Gon's 3DS look needs a decrypted image of his 3DS game: a .3ds, .cci or "
                                        ".cxi.")};
+    if (purpose == m::kFightersFile)
+        return {tr("picker.not_fighters", "Not a file of fighters"),
+                tr("picker.needs_fighters", "Fighters are imported from a file Golden Fist Launcher exported on "
+                                            "another computer: its name ends in .fighters.")};
     return {tr("picker.not_archive", "Not a Wii U game archive"),
             tr("picker.needs_wua", "The launcher needs a .wua archive of the European game with update 16.")};
 }
@@ -139,6 +143,9 @@ void App::open_picker(bool folder, const std::string& purpose) {
         const fs::path& other = purpose == "tekken3" ? f.look3ds_copy : f.tekken3_copy;
         from = !was.empty() ? was.parent_path() : !other.empty() ? other.parent_path().parent_path() : home / "Downloads";
     }
+    // (Fighters in a file: the folder used last while the launcher runs, else Downloads.)
+    if (purpose == m::kFightersFile || purpose == m::kExportFolder)
+        from = fighters_folder_.empty() ? home / "Downloads" : fighters_folder_;
     if (purpose.starts_with("folder:") || purpose == "setup-folder") {
         const auto it = f.windows.folders.find(purpose == "setup-folder" ? "install" : purpose.substr(7));
         // (The folders are UTF-8: as a wide path, so that a José in one is kept.)
@@ -318,6 +325,14 @@ void App::picker_chosen(fs::path path) {
         if (!picker_) ui_->focus("slot:game", true);
     } else if (p.purpose == "tekken3" || p.purpose == "3ds") {
         handle(model_->chosen_copy(p.purpose, path, now()));
+    } else if (p.purpose == m::kFightersFile) {
+        // (Its page opens, or another file's in its place: on its first row, what Accept starts.)
+        fighters_folder_ = path.parent_path();
+        handle(model_->chosen_copy(p.purpose, path, now()));
+        ui_->focus(kTransferStart, true);
+    } else if (p.purpose == m::kExportFolder) {
+        fighters_folder_ = path;
+        handle(model_->chosen_export(path, now()));
     } else if (p.purpose == "setup-folder") {
         handle(model_->chosen_folder(path, now()));
     } else if (p.purpose.starts_with("folder:")) {
@@ -447,11 +462,13 @@ bool App::picker_activate(const std::string& id) {
             const bool install = purpose == "folder" || purpose == "setup-folder";
             const std::string title =
                 install ? tr("picker.where_title", "Choose where to install {game}", {{"game", "Tekken Tag Tournament 2"}})
-                        : tr("picker.choose_the", "Choose the {folder}", {{"folder", folder_title(purpose.substr(7))}});
+                : purpose == m::kExportFolder
+                    ? tr("picker.choose_export", "Choose where the file goes")
+                    : tr("picker.choose_the", "Choose the {folder}", {{"folder", folder_title(purpose.substr(7))}});
             const std::string accept =
                 install ? tr("picker.install_here", "Install Here") : tr("picker.choose_this", "Choose This Folder");
             system_pick_folder(window_.sdl(), start, title, accept, mailbox_poster(), done);
-        } else if (purpose == "tekken3" || purpose == "3ds") {
+        } else if (purpose == "tekken3" || purpose == "3ds" || purpose == m::kFightersFile) {
             system_pick_copy(window_.sdl(), purpose, start, mailbox_poster(), done);
         } else {
             system_pick_game(window_.sdl(), start, mailbox_poster(), done);
@@ -544,6 +561,9 @@ void App::picker_screen(const Box& crimson, const Box& blue) {
     Picker& p = *picker_;
     const std::string title = p.purpose == "tekken3" ? tr("picker.choose_disc_title", "Choose your Tekken 3 disc image")
                               : p.purpose == "3ds"   ? tr("picker.choose_3ds_title", "Choose the 3DS game's image")
+                              : p.purpose == m::kFightersFile
+                                  ? tr("picker.choose_fighters_title", "Choose a file of fighters")
+                              : p.purpose == m::kExportFolder ? tr("picker.choose_export", "Choose where the file goes")
                               : !p.folder ? tr("picker.choose_wua_title", "Choose the game's .wua")
                               : p.purpose.starts_with("folder:")
                                   ? tr("picker.choose_the", "Choose the {folder}", {{"folder", folder_title(p.purpose.substr(7))}})
@@ -703,6 +723,7 @@ void App::picker_screen(const Box& crimson, const Box& blue) {
                 const bool take = wanted(p.purpose, e);
                 const std::string kind = p.purpose == "tekken3" ? tr("picker.disc", "A disc image")
                                          : p.purpose == "3ds"   ? tr("picker.image_3ds", "A 3DS game image")
+                                         : p.purpose == m::kFightersFile ? tr("picker.fighters", "A file of fighters")
                                                                 : tr("picker.archive", "A Wii U game archive");
                 pill(ui, "pk/b-pill", take ? kind : not_wanted(p.purpose).first, take ? Tone::Ok : Tone::Dim, false,
                      fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
@@ -719,6 +740,9 @@ void App::picker_screen(const Box& crimson, const Box& blue) {
                         ? tr("picker.3ds_about", "Gon's 3DS look is read from your own decrypted image of his 3DS game: "
                                                  "the launcher checks it once it is chosen. Encrypted images cannot "
                                                  "be read.")
+                    : p.purpose == m::kFightersFile
+                        ? tr("picker.fighters_about", "Fighters exported on another computer: the launcher shows who is "
+                                                      "in it once it is chosen. Nothing is imported before you say so.")
                         : tr("picker.wua_about", "The launcher needs the European game with update 16 as a .wua: the "
                                                  "install checks it fully before it builds anything.");
                 text(ui, "pk/b-para", TextSpec{.text = why, .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
@@ -759,6 +783,13 @@ void App::picker_screen(const Box& crimson, const Box& blue) {
             para = tr("picker.choose_3ds_para", "Choose your decrypted image of Gon's 3DS game in the list on the "
                                                 "left: a .3ds, .cci or .cxi. The launcher marks the files that can be "
                                                 "one.");
+        } else if (p.purpose == m::kFightersFile) {
+            para = tr("picker.choose_fighters_para", "Choose the file you exported on the other computer in the list "
+                                                     "on the left: its name ends in .fighters. The launcher marks the "
+                                                     "files that can be one.");
+        } else if (p.purpose == m::kExportFolder) {
+            para = tr("picker.export_para", "The file is made in this folder, with today's date in its name. Choose "
+                                            "one you can take to the other computer: a USB drive, a shared folder.");
         } else if (p.purpose.starts_with("folder:")) {
             para = tr("picker.folder_choose_para", "Choose This Folder takes it as the {folder}; New Folder makes an "
                                                    "empty one in it.",

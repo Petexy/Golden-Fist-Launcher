@@ -116,7 +116,7 @@ jobs:
         # is packed: its --version, and the kit and importer it finds)
         shell: bash
         run: launcher/appimage/make_tarball.sh build-appimage/AppDir build-release/Golden_Fist_Launcher-x86_64.tar.gz
-      - name: The release's three files, for testers and the release job
+      - name: The release's three files for x86-64, for testers and the release job
         # (on every run, as a zip: unpacked by hand, the AppImage may lose its executable bit, so chmod +x it. A
         # test build's .exe (a branch other than main) follows its branch: make_launcher_exe.py)
         uses: actions/upload-artifact@v7
@@ -127,15 +127,68 @@ jobs:
             build-release/Golden_Fist_Launcher-x86_64.AppImage
             build-release/Golden_Fist_Launcher-x86_64.tar.gz
           if-no-files-found: error
+  linux-arm64:
+    # Linux on ARM64: what the two jobs above do for x86-64, in one: the game program's runtime, the launcher, the
+    # kit and their tests, then the launcher's release programs made and checked there. (Fedora: Arch Linux has no
+    # ARM64 image, and older distributions' SDL and Vulkan headers are too old.)
+    name: Linux ARM64 (clang), its release programs
+    runs-on: ubuntu-24.04-arm
+    container: fedora:43
+    steps:
+      - name: Install build dependencies
+        # (mingw64-gcc: the kit's t7helper.exe and t8helper.exe, Windows programs as on x86-64)
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build clang lld llvm gcc-c++ python3
+          python3-numpy python3-pillow libzstd-devel zlib-ng-compat-devel openssl-devel vulkan-headers
+          vulkan-loader-devel SDL3-devel libshaderc-devel mingw64-gcc squashfs-tools curl librsvg2-tools
+          libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel libXi-devel
+          libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols-devel libdecor-devel
+          pulseaudio-libs-devel pipewire-devel alsa-lib-devel systemd-devel dbus-devel dbus-daemon mesa-libGL-devel
+          mesa-libEGL-devel mesa-libgbm-devel which file diffutils findutils procps-ng binutils
+      - uses: actions/checkout@v6
+      - run: python3 tools/setup_deps.py --launcher
+      - name: Configure Linux build
+        # (-fPIE, -pie: the kit's objects must be position-independent, and Fedora's Clang makes such ones only when
+        # told to; without them the kit is left out)
+        run: >-
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_FLAGS=-fPIE -DCMAKE_CXX_FLAGS=-fPIE -DCMAKE_EXE_LINKER_FLAGS=-pie
+      - run: cmake --build build-linux --parallel 4
+      - run: ctest --test-dir build-linux --output-on-failure --timeout 180
+      - name: AppImage of the launcher
+        # (Git refuses a repository another user owns: the checkout's, here in a container run as root.)
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p build-release
+          launcher/appimage/make_appimage.sh build-release/Golden_Fist_Launcher-aarch64.AppImage build-appimage
+          launcher/appimage/release_checks.sh --launcher build-appimage/AppDir/usr/bin/ttt2-launcher
+          # What an older launcher asks the new AppImage before it switches to it (here without FUSE).
+          version=$(sed -n 's/^set(TTT2_LAUNCHER_VERSION \([0-9.]*\))$/\1/p' launcher/builder/CMakeLists.txt)
+          said=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS APPIMAGE_EXTRACT_AND_RUN=1 \
+            build-release/Golden_Fist_Launcher-aarch64.AppImage --version)
+          test "$said" = "ttt2-launcher $version"
+      - name: Launcher as a folder (tar.gz, for systems where AppImages don't start)
+        shell: bash
+        run: launcher/appimage/make_tarball.sh build-appimage/AppDir build-release/Golden_Fist_Launcher-aarch64.tar.gz
+      - name: The release's two files for ARM64, for testers and the release job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files-arm64
+          path: |
+            build-release/Golden_Fist_Launcher-aarch64.AppImage
+            build-release/Golden_Fist_Launcher-aarch64.tar.gz
+          if-no-files-found: error
   release:
     # A push to main (or a run started by hand on main) with every job green makes the release's DRAFT, or brings
     # it up to date: tag v<version> (TTT2_LAUNCHER_VERSION in launcher/builder/CMakeLists.txt), title "Golden Fist
     # Launcher <version>", target this commit, notes = CHANGELOG.md's section of that version and
     # .github/release/footer.md with the files' checksums (tools/release_notes.py), and the launcher job's three
-    # files, nothing else (old launchers take the first .exe or .AppImage they find). The tag is made when the
-    # draft is published, by hand; once v<version> is published, nothing is changed.
+    # files and the linux-arm64 job's two, nothing else (a launcher takes the file named for its processor: another
+    # x86_64 .exe or .AppImage could be taken in its place). The tag is made when the draft is published, by hand;
+    # once v<version> is published, nothing is changed.
     name: Draft release (main)
-    needs: [linux, launcher, windows]
+    needs: [linux, launcher, linux-arm64, windows]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
@@ -149,7 +202,11 @@ jobs:
         with:
           name: release-files
           path: ${{ runner.temp }}/release-files
-      - name: Draft release v<version> with the three files
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files-arm64
+          path: ${{ runner.temp }}/release-files
+      - name: Draft release v<version> with the five files
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,10 +217,11 @@ jobs:
           version=$(sed -n 's/^set(TTT2_LAUNCHER_VERSION \([0-9.]*\))$/\1/p' launcher/builder/CMakeLists.txt)
           [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::no TTT2_LAUNCHER_VERSION in launcher/builder/CMakeLists.txt"; exit 1; }
           tag=v$version
-          names=(Golden_Fist_Launcher-x86_64.exe Golden_Fist_Launcher-x86_64.AppImage Golden_Fist_Launcher-x86_64.tar.gz)
+          names=(Golden_Fist_Launcher-x86_64.exe Golden_Fist_Launcher-x86_64.AppImage Golden_Fist_Launcher-x86_64.tar.gz
+            Golden_Fist_Launcher-aarch64.AppImage Golden_Fist_Launcher-aarch64.tar.gz)
           files=()
           for name in "${names[@]}"; do
-            [ -s "$FILES/$name" ] || { echo "::error::the artifact release-files has no $name"; exit 1; }
+            [ -s "$FILES/$name" ] || { echo "::error::the artifacts release-files and release-files-arm64 have no $name"; exit 1; }
             files+=("$FILES/$name")
           done
           # The AppImage is this version (as an old launcher asks it; here on the runner's Ubuntu, without FUSE).
@@ -171,6 +229,9 @@ jobs:
           said=$(cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY APPIMAGE_EXTRACT_AND_RUN=1 \
             "$FILES/Golden_Fist_Launcher-x86_64.AppImage" --version)
           [ "$said" = "ttt2-launcher $version" ] || { echo "::error::the AppImage says \"$said\", not \"ttt2-launcher $version\""; exit 1; }
+          # The other is ARM64's (its ELF header's e_machine: 183); its job asked it its version, this runner cannot.
+          machine=$(od -An -tx1 -j18 -N2 "$FILES/Golden_Fist_Launcher-aarch64.AppImage" | tr -d ' \n')
+          [ "$machine" = b700 ] || { echo "::error::Golden_Fist_Launcher-aarch64.AppImage is not an ARM64 program"; exit 1; }
 
           # The releases with that tag (drafts too: this token may see them), as "id draft" lines.
           found=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
@@ -200,7 +261,7 @@ jobs:
               '{name: $name, target_commitish: $target, body: $body, draft: true}' > "$RUNNER_TEMP/edit.json"
             gh api -X PATCH "repos/$GH_REPO/releases/$id" --input "$RUNNER_TEMP/edit.json" > /dev/null
             gh release upload "$tag" "${files[@]}" --clobber
-            # Nothing but the three files (an old name's .exe or .AppImage would be taken by old launchers).
+            # Nothing but the five files (a launcher could take another .exe or .AppImage for the one it needs).
             gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" -q '.[] | "\(.id) \(.name)"' |
               while read -r asset name; do
                 case " ${names[*]} " in
@@ -211,7 +272,7 @@ jobs:
             echo "::notice::updated the draft release $tag ($title) to $GITHUB_SHA"
           fi
 
-          # GitHub's digest of each asset is the file's SHA-256 (the notes' table), and there are only those three.
+          # GitHub's digest of each asset is the file's SHA-256 (the notes' table), and there are only those five.
           want=$(for f in "${files[@]}"; do echo "$(basename "$f") sha256:$(sha256sum "$f" | cut -d ' ' -f 1)"; done | sort)
           for _ in 1 2 3 4 5 6; do
             assets=$(gh api "repos/$GH_REPO/releases/$id" -q '.assets[] | "\(.name) \(.digest)"' | sort)
@@ -220,7 +281,7 @@ jobs:
           done
           echo "$assets"
           if [ "$assets" != "$want" ]; then
-            printf '::error::the draft'\''s assets are not the three files:\n%s\nexpected:\n%s\n' "$assets" "$want"
+            printf '::error::the draft'\''s assets are not the five files:\n%s\nexpected:\n%s\n' "$assets" "$want"
             exit 1
           fi
   windows:

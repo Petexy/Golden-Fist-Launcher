@@ -4,9 +4,12 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -90,6 +93,18 @@ private:
         return format("rel_store(%u + %s, %d, %s);", index, index_register(index_mode).c_str(),
                       static_cast<int>(std::string_view("xyzw").find(chan)), value.c_str());
     }
+#if !defined(__x86_64__) && !defined(_M_X64)
+    static std::string clear_registers_named(const std::string& text) {
+        std::set<int> named;
+        for (size_t at = text.find("R["); at != std::string::npos; at = text.find("R[", at + 2)) {
+            const bool whole = at == 0 || (!std::isalnum(static_cast<unsigned char>(text[at - 1])) && text[at - 1] != '_');
+            if (whole && std::isdigit(static_cast<unsigned char>(text[at + 2]))) named.insert(std::atoi(text.c_str() + at + 2));
+        }
+        std::string clears;
+        for (int k : named) clears += format("    R[%d] = ivec4(0);\n", k);
+        return clears;
+    }
+#endif
     // TEX/VTX/export relative registers add the loop index aL (ALU
     // operands choose with their INDEX_MODE).
     static constexpr uint32_t kLoopIndex = 4;
@@ -1592,6 +1607,14 @@ bool Translator::run(std::string& error) {
         store += "    }\n}\n";
         globals += load + store;
     }
+#if !defined(__x86_64__) && !defined(_M_X64)
+    // Where the driver does not unroll that loop (Mesa's for Apple's GPUs),
+    // it too indexes the array: all of it in memory, written for each pixel
+    // (a logo film of 10 draws took 18 ms at 720p). There each register
+    // named is cleared by itself. On x86-64 no driver needs it, and the
+    // same text keeps the players' shader caches valid.
+    if (!relative_) init = clear_registers_named(functions + main_body);
+#endif
     out_.glsl = header() + globals + "\n" + functions + "void main() {\n" + init + main_vars + main_body + "}\n";
     if (!error_.empty()) {
         error = error_;

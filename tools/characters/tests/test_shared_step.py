@@ -278,6 +278,8 @@ class Status(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=os.path.join(d, 'packs')), \
                 mock.patch.object(autodump, 'FILES', os.path.join(d, 'files')), \
+                mock.patch.object(launcher, 'tekken7', return_value={'found': True, 'path': d, 'error': None,
+                                                                     'readable': True}), \
                 mock.patch.object(source, 'find_tekken8', return_value=None):
             packs = os.path.join(d, 'packs')
             current_kazumi(packs)

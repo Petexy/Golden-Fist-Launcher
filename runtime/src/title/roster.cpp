@@ -1793,6 +1793,15 @@ void prepare_roster() {
                          pack.directory.string().c_str(), pack.code.c_str());
             continue;
         }
+        // (Its files are made for the place it names: the ids of its models, textures, moves and sounds, its cell.)
+        if (pack.slot >= 0 && static_cast<size_t>(pack.slot) != k) {
+            const Pack* other = static_cast<size_t>(pack.slot) < at.size() ? at[pack.slot] : nullptr;
+            std::fprintf(stderr,
+                         "ttt2: warning: %s is made for place %d, which %s: it gets place %zu, where its model, "
+                         "pictures and sounds can be wrong; remove the fighter and add it again\n",
+                         pack.directory.string().c_str(), pack.slot,
+                         other ? (other->directory.string() + " has").c_str() : "the game does not have", k);
+        }
         Added& added = g_added[k];
         added.id = kFirstAddedId + static_cast<uint32_t>(k);
         added.records[0] = kFirstAddedRecord + 2 * static_cast<uint32_t>(k);

@@ -5,16 +5,18 @@
                                                 [--tekken3 PATH] [--3ds PATH] [--look 3ds|tekken3]
     python3 tools/characters/launcher.py owned
     python3 tools/characters/launcher.py main --commit SHA
+    python3 tools/characters/launcher.py file FILE
 
 status: what is there, quickly (nothing is started): this Python and whether it has numpy and Pillow (the import
 needs them; this does not) and whether the launcher can get them for it ("packages": their folder, the bytes to
 download, or the "error" why not: get_python_packages.py), the tools running Tekken 7 or Tekken 8 hidden needs (each
 game's helper: "helper" Tekken 7's, "tekken8_helper" Tekken 8's) and the C compiler a Tekken 8 import builds two small
-parts with ("cc"; "prebuilt" when the launcher names both built: native.py), Steam (its
+parts with ("cc"; "prebuilt" when the launcher names them built: native.py), Steam (its
 folder, and "flatpak" or "snap" for a sandboxed one), Tekken 7 (found through Steam as the importer finds it, or why it
 is not usable; "readable": its files are there, which what the packs share needs even when it cannot run), Tekken 8
 (found through Steam's files; "build_known": whether it is the build the helper knows, so that a moveset not saved yet
-can be saved, null when no fighter needs one; "run_error": why it cannot run hidden to save one), the characters
+can be saved, null when no fighter needs one; "run_error": why it cannot run hidden to save one; "unpack_error": why
+its files cannot be unpacked on this computer's processor, null when they can), the characters
 folder (as the game finds it) and every fighter the importer knows: its name, whether it is a DLC fighter (the DLC's
 Steam app id), whether its pack is there ("installed"), whether that pack is
 an older importer's ("outdated": the game does not load it; adding the fighter again replaces it) or a newer one's
@@ -52,8 +54,17 @@ title} as "tekken3"; without --3ds, found false, path null and kind "none"); his
 with ("3ds", "tekken3", or null: none there, or a pack made before packs said) and "look_update" whether adding him
 again changes it to the look wanted (--look: the launcher's look switch; without it, the 3DS look whenever --3ds is
 given): to the 3DS look once that image is found, to Tekken 3's once none is chosen or --look tekken3 is given (a 3DS
-look wanted from an image chosen but not found changes nothing); "update" is true then too. With --game: whether that
-folder is an installed game the importer can read.
+look wanted from an image chosen but not found changes nothing, nor does one when no Tekken 3 copy is chosen, which making
+him again needs); "update" is true then too. With --game: whether that folder is an installed game the importer can
+read.
+
+"reexport": the pack is to be made again (its version is older than this importer's: "outdated", or a lower revision;
+or it lacks its subtitles or its own moves), but the game it is made from cannot be used on this computer (not
+installed, its files not readable, or Tekken 8's not to be unpacked by this processor; no Tekken 3 copy was chosen). Its update is then no update
+to offer here ("update_pack" is false): the fighter is updated on the computer with the games, exported there again
+(import_character.py --export) and imported here; until then it works as it is (an "outdated" one: not at all).
+"game_here": whether that game can be used here, for a fighter up to date too (a later version's update needs it).
+"export": whether a file can hold its pack as it is now, and "export_error" why not (null when it is not added).
 
 owned: which DLC fighters the player's Steam account owns, as Steam tells the game ({"owned": {name: true|false}}):
 each game's helper runs hidden in that game's Proton prefix while Proton starts it and it asks (not the game): Tekken
@@ -69,6 +80,14 @@ commit, "page": GitHub's page comparing them, "changes": the newest commits' tit
 gives a newer pack revision than this importer (pack.revision), "new": [{"name", "display"}] the fighters only main
 has}, or {"error": "<why>"} (GitHub cannot be asked, or does not know the commit: a build of commits never pushed).
 Only GitHub is asked ($TTT2_LAUNCHER_GITHUB instead, for tests); nothing is downloaded but the definitions that changed.
+
+file: what is in a file of fighters that import_character.py --export wrote: {"path", "error": why it is none, or none
+for this importer (null: it is in order), "kind": the reason's key, "size": its bytes, "launcher", "date", "free": the
+bytes free where the characters go, "shared_room": what making shared/ again needs of them beside the fighters,
+"fighters": [{"name", "display", "code", "size": its pack's bytes, "outfits", "can": whether it can be imported here,
+"kind" and "why": why not, "older": it is an older revision than this importer makes, "without_subtitles", "stand_in",
+"installed": it is added here already, "same": that pack is this one, "better": it can be imported and is not added
+here, or is newer or more complete than the pack here}]} (fighterfile.describe). Nothing is written.
 
 The exit code is 0 whenever the object is printed; adding and removing fighters is import_character.py's (--progress).
 Needs only Python 3; works from a read-only copy (nothing is written next to it).
@@ -88,7 +107,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from ttt2char import native, pack, python_packages, signals, source   # noqa: E402  (these need no numpy)
+from ttt2char import fighterfile, native, pack, python_packages, signals, source   # noqa: E402  (no numpy needed)
 from ttt2char.characters import CHARACTERS, definition, game_of, tekken8_parts  # noqa: E402
 from ttt2char.tekken7 import autodump                          # noqa: E402
 from ttt2char.tekken7 import subtitles as subtitles7            # noqa: E402
@@ -136,23 +155,24 @@ def tekken8():
     """{found, path, error, run_error}: Tekken 8 as the importer finds it without --tekken8 (source.find_tekken8:
     through Steam's files), or why it is not usable; run_error: why it cannot run hidden to save movesets
     (tekken8/autodump.find_tekken8: Steam from Flatpak or Snap, no Proton prefix yet, ...), None when it can.
-    (status adds build_known.)"""
+    unpack_error: why its files cannot be unpacked by this computer's processor. (status adds build_known.)"""
     path = source.find_tekken8()
     if path is None:
         return {'found': False, 'path': None,
                 'error': tr('worker.tekken8_absent', 'Tekken 8 is not installed in any Steam library'),
-                'run_error': None}
+                'run_error': None, 'unpack_error': source.tekken8_unpack_error()}
     if not os.path.isdir(os.path.join(path, 'Polaris', 'Content', 'Paks')):
         return {'found': False, 'path': path,
                 'error': tr('worker.tekken8_no_paks', 'Tekken 8 has no Polaris/Content/Paks in {folder}: verify its '
                                                       'files in Steam', folder=path),
-                'run_error': None}
+                'run_error': None, 'unpack_error': source.tekken8_unpack_error()}
     try:
         dump8.find_tekken8()
         run_error = None
     except dump8.DumpError as e:
         run_error = str(e)
-    return {'found': True, 'path': path, 'error': None, 'run_error': run_error}
+    return {'found': True, 'path': path, 'error': None, 'run_error': run_error,
+            'unpack_error': source.tekken8_unpack_error()}
 
 
 def tekken3(path=None):
@@ -269,14 +289,16 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
     saved = saved_movesets(movesets)
     helper = 'prebuilt' if autodump.ready_helper(autodump.CACHE) else 'mingw' if shutil.which(MINGW) else None
     helper8 = 'prebuilt' if dump8.ready_helper(dump8.CACHE) else 'mingw' if shutil.which(MINGW) else None
-    cc = native.compiler() or ('prebuilt' if all(map(native.prebuilt, ('decimate', 'oodle'))) else None)
+    cc = native.compiler() or ('prebuilt' if native.all_prebuilt() else None)
     found8 = tekken8()
     found7 = tekken7()
     found3 = tekken3(tekken3_path)
     found3ds = look3ds(look3ds_path)
     # (a fighter with a 3DS look: the look adding him gives now; None: an image chosen but not found changes nothing)
     wanted_look = wanted(look, found3ds)
-    readable = {'tekken7': found7['readable'], 'tekken8': found8['found'], 'tekken3': found3['found']}
+    readable = {'tekken7': found7['readable'], 'tekken8': found8['found'] and not found8['unpack_error'],
+                'tekken3': found3['found']}
+    exportable, not_exportable = fighterfile.exportable(folder, installed)
     copyless = {d.CODE: d for d in map(definition, CHARACTERS)
                 if d.CODE in loaded and not pack.carries_source(loaded[d.CODE]['path'], d)}
     # (of those, the ones whose game cannot be read keep what the shared/ there has of them, if it has them)
@@ -317,11 +339,18 @@ def status(game=None, movesets=None, movesets8=None, tekken3_path=None, look3ds_
             if getattr(d, 'LOOK_3DS', None):
                 fighter['look'] = loaded[d.CODE]['look'] if d.CODE in loaded else None
                 fighter['look_update'] = (fighter['look'] is not None and wanted_look is not None
-                                          and fighter['look'] != wanted_look)
-                fighter['update'] = fighter['update'] or fighter['look_update']
+                                          and fighter['look'] != wanted_look
+                                          and (found3['found'] or found3['kind'] != 'none'))
         else:
             fighter['subtitles_saved'] = subtitles7.all_saved(d.TEKKEN7_CODE)
-        fighter['update_pack'] = bool(fighter['update'])
+        # (an update whose game cannot be used here is none to offer here: the fighter is exported again elsewhere.
+        # A Tekken 3 copy chosen here that has moved is asked for again instead, as ever.)
+        here = readable[game_of(d)] or tekken3_fighter and found3['kind'] != 'none'
+        fighter['game_here'] = bool(here)
+        fighter['reexport'] = bool(fighter['update'] or fighter['outdated']) and not here
+        fighter['update_pack'] = bool(fighter['update'] or fighter.get('look_update')) and not fighter['reexport']
+        fighter['export'] = name in exportable
+        fighter['export_error'] = not_exportable.get(name)
         fighter['unshared'] = d.CODE in loaded and d.CODE in unshared
         fighter['update'] = fighter['update_pack'] or fighter['unshared']
         fighters.append(fighter)
@@ -462,6 +491,8 @@ def main():
     asked = commands.add_parser('main', help='what the main branch has that the build of a commit lacks (GitHub)')
     asked.add_argument('--commit', required=True, help='the launcher\'s build commit')
     asked.add_argument('--branch', default='main', help=argparse.SUPPRESS)
+    asked = commands.add_parser('file', help='what is in a file of fighters (import_character.py --export)')
+    asked.add_argument('file', metavar='FILE')
     args = parser.parse_args()
     signals.stop_on_signals()               # (owned: the launcher's Cancel ends the hidden helper too)
     # (What runs meanwhile prints to stderr: the launchers read stdout whole as the answer, and the hidden helpers'
@@ -469,7 +500,9 @@ def main():
     with contextlib.redirect_stdout(sys.stderr):
         answer = (status(args.game, args.movesets, args.tekken8_movesets, args.tekken3, args.look3ds, args.look)
                   if args.command == 'status' else
-                  main_news(args.commit, args.branch) if args.command == 'main' else owned())
+                  main_news(args.commit, args.branch) if args.command == 'main' else
+                  fighterfile.describe(args.file, os.path.abspath(pack.default_folder())) if args.command == 'file'
+                  else owned())
     print(json.dumps(answer), flush=True)
 
 

@@ -147,6 +147,16 @@ class Settings:
                 *(['--remove'] if remove else ['--only-shared', *self.copy_args()] if only_shared
                   else ['--outfits', outfits, *self.copy_args()])]
 
+    def file_command(self, names, file, importing):
+        """Fighters from a file exported on another computer put into the packs folder, or packs of this one written
+        into a file in the folder `file`."""
+        if not names: raise ValueError(tr('backend.select_fighters', 'Select one or more fighters.'))
+        import self_update
+        return [sys.executable, '-u', str(self.root / 'tools/characters/import_character.py'), *names,
+                *(['--import', file, '--game', str(self.title()), *self.copy_args()] if importing
+                  else ['--export', file, '--launcher-version', self_update.version()]),
+                '--out', self.values['packs'], '--progress']
+
     def copy_args(self):
         """The copies the player chose for a Tekken 3 fighter and the look wanted (main.py --tekken3 / --3ds / --look,
         from the launcher's settings) as the importer and launcher.py status take them."""
@@ -292,10 +302,10 @@ def importer_needs(settings, action, names):
     """(the C compiler, numpy and Pillow): what of Set Up Game's tools the importer needs for this task, as
     setup_game.ensure_importer takes it. An add needs both (the games' helpers and C code are built on this PC). A
     remove needs numpy and Pillow only when what the packs left share is made again (import_character.py remove():
-    a pack the game loads goes and another stays); finishing ('shared') always makes it again. Making it needs the
-    compiler only for a Tekken 8 fighter whose pack has no copy of what it takes from its game (made before packs
-    kept one): Tekken 8's own files are read then, whose decompressor is built here. When the packs cannot be read,
-    both (the importer says what is wrong)."""
+    a pack the game loads goes and another stays); finishing ('shared') and fighters from a file ('import-file')
+    always make it again. Making it needs the compiler only for a Tekken 8 fighter whose pack has no copy of what it
+    takes from its game (made before packs kept one): Tekken 8's own files are read then, whose decompressor is built
+    here. When the packs cannot be read, both (the importer says what is wrong)."""
     if action == 'import': return True, True
     try:
         from ttt2char import pack
@@ -308,7 +318,7 @@ def importer_needs(settings, action, names):
         stays = [p for p in loaded if p['code'] in known and p['code'] not in gone]
         # (a pack whose replacing was stopped between its two renames: the importer puts it back first, pack.recover)
         stopped = folder.is_dir() and any(n.startswith('.') and n.endswith('.old') for n in os.listdir(folder))
-        remake = action == 'shared' or stopped or (
+        remake = action in ('shared', 'import-file') or stopped or (
             bool(stays) and any(p['code'] in gone for p in loaded if p['code'] in known))
     except Exception as error:                  # (never in the way of a remove: everything is got then)
         print('Cannot tell what the importer needs (%s): getting all of it' % error, flush=True)
@@ -330,7 +340,15 @@ def tekken8_saves(t8, game, ids, references):
         return True
 
 
-def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
+def run_script(command):
+    """A Python script's command line ([python, '-u', script, arguments...]) run in this process: a cancel reaches it
+    as Ctrl+C would."""
+    import runpy
+    sys.argv = command[2:]
+    runpy.run_path(command[2], run_name='__main__')
+
+
+def worker(settings, action, names, cancelled=lambda: False, outfits='none', file=''):
     os.environ.update(settings.environment())
     sys.path[:0] = [str(settings.root / 'local/windows-python'), str(settings.root / 'tools/characters'), str(Path(settings.values['tools']) / 'python')]
     if action == 'setup':
@@ -405,9 +423,13 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none'):
                         raise RuntimeError(tr('backend.extraction_incomplete', '{name} extraction is incomplete; '
                                                                                'existing packs were not changed.',
                                               name=d.NAME))
-        import runpy
-        sys.argv = command[2:]
-        runpy.run_path(command[2], run_name='__main__')
+        run_script(command)
+    elif action in ('export', 'import-file'):
+        # (An export copies packs: it needs none of Set Up Game's tools. An import makes what they share again.)
+        if action == 'import-file':
+            from setup_game import ensure_importer
+            ensure_importer(settings, run_command, *importer_needs(settings, action, names))
+        run_script(settings.file_command(names, file, action == 'import-file'))
     else: raise ValueError('Unknown task: ' + action)
     import self_update
     if action in ('setup', 'build', 'upgrade'):

@@ -178,10 +178,35 @@ Dump flatten_into(const View& v, std::vector<Action>* all) {
             o.pill(g.pill);
             for (const Line& l : g.body) o.line(l);
             for (const Action& a : g.actions) o.action(a);
+            if (g.reexport) {
+                o.label(g.reexport->title, Tone::kHeading);
+                o.label(g.reexport->text);
+            }
         }
         {
             Out o{d["characters"], true, all};
             const CharactersView& c = v.characters;
+            if (c.transfer) {
+                // (Export / Import's page, in place of the rest.)
+                const TransferView& t = *c.transfer;
+                o.action(t.close);
+                o.label(t.title, Tone::kHeading);
+                if (!t.file.empty()) o.label(t.file);
+                if (!t.error.empty()) o.label(t.error, Tone::kError);
+                for (const Line& l : t.lines) o.line(l);
+                o.action(t.start);
+                if (t.other) o.action(*t.other);
+                if (t.all) o.action(*t.all);
+                for (const TransferRow& r : t.rows) {
+                    o.action(r.tick);
+                    if (r.pill) o.pill(*r.pill);
+                }
+            }
+            if (c.reexport && !c.transfer) {
+                o.label(c.reexport->title, Tone::kHeading);
+                o.label(c.reexport->text);
+            }
+            if (c.import_file && c.file_first && !c.transfer) o.action(*c.import_file);
             for (const Line& l : c.lines) o.line(l);
             for (const Fact& f : c.facts) {
                 o.label(f.name, Tone::kDim);
@@ -189,6 +214,8 @@ Dump flatten_into(const View& v, std::vector<Action>* all) {
             }
             for (const Line& l : c.news) o.line(l);
             if (c.add_all_owned) o.action(*c.add_all_owned);
+            if (c.import_file && !c.file_first && !c.transfer) o.action(*c.import_file);
+            if (c.export_file && !c.transfer) o.action(*c.export_file);
             if (c.outfits_all) o.action(*c.outfits_all);
             for (const Line& l : c.outfits_notes) o.line(l);
             for (const GameGroup& g : c.games) {

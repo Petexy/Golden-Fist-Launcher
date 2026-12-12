@@ -1,5 +1,6 @@
 #include "cafe/export.h"
 #include "cafe/generated.h"
+#include "cafe/guest.h"
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "cafe/sysmem.h"
@@ -9,6 +10,7 @@
 
 #include "host/audio.h"
 #include "host/game_settings.h"
+#include "host/memory_order.h"
 #include "host/window.h"
 #include "install.h"
 #include "title/controllers.h"
@@ -79,10 +81,28 @@ uint32_t guest_strdup(const char* text) {
     return address;
 }
 
+// Sees to it that the game's threads find each other's data in order: the
+// processor does it, or the generated code was compiled to (slower). False
+// if neither. TTT2_MEMORY_ORDER=software leaves it to the generated code.
+bool order_memory() {
+    const char* asked = std::getenv("TTT2_MEMORY_ORDER");
+    const bool software = cafe_program_info.ordered_memory;
+    if (software && asked != nullptr && std::strcmp(asked, "software") == 0) {
+        cafe::host::set_x86_memory_order(false);
+    } else if (cafe::host::set_x86_memory_order(true)) {
+        return true;
+    }
+#if defined(__aarch64__)
+    cafe::guest_barriers = software; // (the runtime's part: cafe/guest.h)
+#endif
+    return software;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     using namespace cafe;
+    const bool ordered = order_memory(); // (before any other thread)
     if (argc >= 2 && (std::strcmp(argv[1], "--install") == 0 || std::strcmp(argv[1], "--update") == 0)) {
         return install::run(std::vector<std::string>(argv + 1, argv + argc));
     }
@@ -99,6 +119,10 @@ int main(int argc, char** argv) {
     } else {
         usage(argv[0]);
         return 2;
+    }
+    if (!ordered) {
+        fatal("this processor does not order memory as x86-64 does, and the game program was built for one that does:\n"
+              "  build it again on this computer");
     }
     install::configure_user_paths();
     install_fault_handler();
@@ -118,6 +142,7 @@ int main(int argc, char** argv) {
     const auto rpx = vfs::read_whole("/vol/code/Tekken.rpx");
     if (!rpx) fatal("the game source has no code/Tekken.rpx");
     reserve_guest_memory();
+    gpu::prepare_guest_memory();
     init_system_heap();
     const LoadedImage image = load_image(*rpx);
     build_dispatch_table();

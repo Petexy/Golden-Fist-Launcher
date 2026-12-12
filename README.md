@@ -118,6 +118,8 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
   or a controller.
 - **Linux, Windows and the Steam Deck**: an AppImage and a Windows `.exe`, both updating themselves.
 - **One button to update**: the launcher, the game program and your added fighters, in one go.
+- **Fighters on your other computers**: export the added fighters to a file and import them where Tekken 7 and 8 are
+  not installed ([how](docs/LAUNCHER.md#fighters-on-another-computer)).
 - **In your language**: the launcher in English, French, German, Italian, Spanish, Russian or Polish (Settings >
   Launcher > Language; your system's by default).
 
@@ -128,6 +130,7 @@ Get the newest version from the **[latest release](https://github.com/Petexy/Gol
 | System | File | How |
 | --- | --- | --- |
 | Linux | `Golden_Fist_Launcher-x86_64.AppImage` | Make it executable and start it. The launcher runs on glibc 2.39 or newer; the game it builds needs the libraries under [What you need](#what-you-need). |
+| Linux on 64-bit ARM | `Golden_Fist_Launcher-aarch64.AppImage` | The same for ARM64 PCs, such as Apple silicon Macs with Asahi Linux (`uname -m` says `aarch64`). |
 | Windows 10/11 (x64) | `Golden_Fist_Launcher-x86_64.exe` | Put it in a folder of your own (not Program Files: it replaces itself when it updates) and double-click it. |
 | Steam Deck | `Golden_Fist_Launcher-x86_64.AppImage` | In Desktop Mode, as on Linux. SteamOS can't install packages, so the launcher tells you which tools must come from a toolbox or distrobox container. |
 
@@ -140,8 +143,8 @@ The `.exe` is not code-signed, so Windows Defender may flag a new release by gue
   console as a `.wua` archive, which is what the launcher installs from (Cemu can create one from an installed
   title). Other versions have different code and are not supported
   ([how to check yours](docs/PLAYING.md#your-copy-of-the-game)).
-- **A PC** with an x86-64-v3 processor (AVX2 and FMA: Intel Haswell, AMD Excavator or newer), a Vulkan 1.3 graphics
-  driver, and room for the installed game (16 GB) and its build (on Windows, with the tools, plan about 30 GB).
+- **A PC** with an x86-64-v3 processor (AVX2 and FMA: Intel Haswell, AMD Excavator or newer) or, on Linux, a 64-bit
+  ARM one, a Vulkan 1.3 graphics driver, and room for the installed game (16 GB) and its build (on Windows, with the tools, plan about 30 GB).
   - **Linux**: Clang (or GCC 15+) and the SDL 3.2+, shaderc, Vulkan, OpenSSL 3, zstd and zlib libraries, to build
     the game program on your PC. The launcher checks for them and shows the command that installs what's missing.
     (Ubuntu 24.04 has no SDL 3.2 yet.)

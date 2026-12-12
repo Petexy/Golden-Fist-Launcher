@@ -65,7 +65,7 @@ if(EXISTS "${DOLPHIN_CORE}/Core/PowerPC/Interpreter/Interpreter_Tables.cpp"
     target_include_directories(semantics_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include)
     target_link_libraries(semantics_test PRIVATE dolphin_oracle cafe_recomp)
     target_compile_features(semantics_test PRIVATE cxx_std_20)
-    target_compile_options(semantics_test PRIVATE -O2 -march=x86-64-v3 -Wno-unused-label)
+    target_compile_options(semantics_test PRIVATE -O2 ${TTT2_PROCESSOR_OPTIONS} -Wno-unused-label)
     add_test(NAME semantics_test COMMAND semantics_test)
 
     add_executable(cafe-cfgen oracle/cfgen_main.cpp)
@@ -81,7 +81,7 @@ if(EXISTS "${DOLPHIN_CORE}/Core/PowerPC/Interpreter/Interpreter_Tables.cpp"
         ${CMAKE_SOURCE_DIR}/runtime/include ${CMAKE_CURRENT_SOURCE_DIR}/oracle)
     target_link_libraries(control_flow_test PRIVATE dolphin_oracle)
     target_compile_features(control_flow_test PRIVATE cxx_std_20)
-    target_compile_options(control_flow_test PRIVATE -O2 -march=x86-64-v3 -Wno-unused-label)
+    target_compile_options(control_flow_test PRIVATE -O2 ${TTT2_PROCESSOR_OPTIONS} -Wno-unused-label)
     add_test(NAME control_flow_test COMMAND control_flow_test)
 else()
     message(STATUS "semantics_test disabled: needs third_party/ref/dolphin, fmt and TTT2_RPX")
@@ -163,11 +163,20 @@ add_test(NAME game_settings_test
 
 # Guest polling loops must see other threads' stores (no Dolphin needed).
 add_executable(memory_model_test memory_model_test.cpp)
-target_include_directories(memory_model_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include)
+target_include_directories(memory_model_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(memory_model_test PRIVATE cxx_std_20)
 # The flags the port compiles generated code with.
-target_compile_options(memory_model_test PRIVATE -O2 -march=x86-64-v3 -Wno-unused-label)
+target_compile_options(memory_model_test PRIVATE -O2 ${TTT2_PROCESSOR_OPTIONS} -Wno-unused-label)
 add_test(NAME memory_model_test COMMAND memory_model_test)
+# The same compiled for ARM64 processors that cannot be asked for x86-64's
+# order (elsewhere that option changes nothing).
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    add_executable(memory_model_ordered_test memory_model_test.cpp)
+    target_include_directories(memory_model_ordered_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_compile_features(memory_model_ordered_test PRIVATE cxx_std_20)
+    target_compile_options(memory_model_ordered_test PRIVATE -O2 ${TTT2_PROCESSOR_OPTIONS} -DCAFE_ORDERED_MEMORY=1 -Wno-unused-label)
+    add_test(NAME memory_model_ordered_test COMMAND memory_model_ordered_test)
+endif()
 
 # The thread keeping the memory the GPU reads on huge pages leaves its
 # contents alone (Linux: the memory module's own program, six seconds).

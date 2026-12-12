@@ -45,6 +45,7 @@ int main(int argc, char** argv) {
     uint8_t* ours = reserve_space();
     uint8_t* theirs = reserve_space();
     long runs = 0, failures = 0;
+    Digest digest;
 
     for (size_t c = 0; c < kControlFlowCaseCount; ++c) {
         const ControlFlowCase& test = kControlFlowCases[c];
@@ -84,6 +85,8 @@ int main(int argc, char** argv) {
             const auto exit = static_cast<Exit>(exit_code);
             OracleState actual;
             to_oracle(ctx, actual);
+            digest.add(actual);
+            digest.add_memory(ours);
             std::string diff;
             const bool oracle_trapped = oracle == OracleRun::trapped;
             if (exit == Exit::bad_return) {
@@ -101,6 +104,6 @@ int main(int argc, char** argv) {
             }
         }
     }
-    std::printf("%zu programs, %ld runs, %ld failures\n", kControlFlowCaseCount, runs, failures);
+    std::printf("%zu programs, %ld runs, %ld failures, results %016llX\n", kControlFlowCaseCount, runs, failures, digest.value());
     return failures == 0 ? 0 : 1;
 }

@@ -100,6 +100,12 @@ std::unique_ptr<Backend> make_null_backend();
 // The Vulkan renderer, presenting in the window (host/window.h).
 std::unique_ptr<Backend> make_vulkan_backend();
 
+// Before anything is in guest memory (vulkan/context.cpp): where the GPU
+// may be unable to import it, the Vulkan device is made here, and if it is,
+// MEM1 and MEM2 become memory of that device, mapped in their place. Does
+// nothing on x86-64, where every driver with what the renderer needs can.
+void prepare_guest_memory();
+
 // `ttt2 --precompile` (vulkan/draw.cpp): makes every pipeline the game
 // has needed on this computer, ahead of the game. The process's result.
 int precompile_shaders();

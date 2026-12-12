@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I13 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I14 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -93,6 +93,11 @@ they differ in just that.
 - **I13 Tekken 3's disc image is named** where the characters' sources are:
   "Install the game first: the characters are made from it and from your
   Tekken 7, Tekken 8 or Tekken 3 disc image." (and Set up ... on Windows).
+- **I14 Fighters in a file** (to have them on a computer without Tekken 7 or
+  8): Import from a File (`import-file`, also while the launcher cannot tell
+  what the PC has) and Export to a File (`export-file`) after Add All Owned.
+  The comparison takes the model's elements as they are (units.cpp
+  `fighters_in_a_file` checks what they do).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -133,6 +138,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I7** as above: Home's UPDATE, and the notice's sentence ("Update
   replaces this launcher with it and opens it." on Windows).
 - **I8** as above: Add All Owned for every game.
+- **I14** as above: Import from a File and Export to a File.
 - **I9** as above: Settings' Game section with Player name and Language;
   the display section called Display.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the

@@ -4,7 +4,10 @@
 // and the small allocation helpers the renderer uses.
 //
 // Guest memory (MEM1, MEM2) is imported with VK_EXT_external_memory_host,
-// so shaders and transfers read the title's buffers in place. It is system
+// so shaders and transfers read the title's buffers in place. Where a driver
+// cannot (Mesa's for Apple's and other ARM64 GPUs), it is the device's own
+// memory instead, mapped at the guest addresses before the title is loaded
+// (VK_EXT_map_memory_placed; prepare_guest_memory()). It is system
 // memory: on a discrete GPU the renderer keeps what the GPU reads most
 // (stream-out output, the constants of stream-out draws) in video memory as
 // well (shadows.cpp), and copies stream-out output back.
@@ -54,10 +57,13 @@ struct Context {
     bool surface_capabilities2 = false; // VK_KHR_get_surface_capabilities2
     bool pipeline_cache_control = false; // pipelineCreationCacheControl: a creation can ask "only if cached"
     bool memory_budget = false;         // VK_EXT_memory_budget
+    uint32_t max_push_descriptors = 32;
+    bool placed_memory = false;         // guest memory must be the device's own, mapped in place
     PFN_vkWaitForPresent2KHR wait_for_present = nullptr;
 
     PFN_vkGetMemoryHostPointerPropertiesEXT get_memory_host_pointer_properties = nullptr;
     PFN_vkCmdPushDescriptorSetKHR cmd_push_descriptor_set = nullptr;
+    PFN_vkMapMemory2KHR map_memory2 = nullptr;
 
     // Creates the instance (with the window's surface extensions) and device.
     void init(const std::vector<const char*>& instance_extensions);
@@ -82,10 +88,14 @@ struct Context {
     }
 };
 
-// Guest memory regions imported as buffers.
+// Guest memory regions as buffers.
 class GuestMemory {
 public:
+    // Imports what is committed (VK_EXT_external_memory_host).
     void init(Context& context);
+    // Puts memory of the device in their place (Context::placed_memory):
+    // before anything is in guest memory.
+    void place(Context& context);
     // The buffer and offset holding guest bytes [address, address + size), or
     // false if the range is not in an imported region.
     bool locate(uint32_t address, uint32_t size, VkBuffer& buffer, VkDeviceSize& offset) const;
@@ -104,6 +114,9 @@ private:
     };
     std::vector<Region> regions_;
 };
+
+// What prepare_guest_memory() made, for the renderer; false if it made nothing.
+bool take_prepared(Context& context, GuestMemory& memory);
 
 // Host-visible memory the renderer writes per draw and per transfer
 // (constants, indices, staging), in chunks used in turn: the renderer moves

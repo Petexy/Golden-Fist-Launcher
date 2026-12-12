@@ -7,6 +7,7 @@
 
 #include "json.h"
 #include "paths.h"
+#include "processor.h"
 
 #include <cstdint>
 #include <optional>
@@ -58,14 +59,15 @@ struct Release {
     std::string sha256;     // its digest (lowercase hex), when GitHub gives one
 };
 
-// GitHub's answer about the newest release: the release with its AppImage,
-// `none` when no release is published, else why it cannot be updated to.
+// GitHub's answer about the newest release: the release with its AppImage
+// for `processor`, `none` when no release is published, else why it cannot be
+// updated to.
 struct ReleaseAnswer {
     std::optional<Release> release;
     bool none = false;
     std::string error;
 };
-ReleaseAnswer parse_release(std::string_view json);
+ReleaseAnswer parse_release(std::string_view json, Processor processor = kProcessor);
 // The release .exe's files' answer (`main.py --query release`, launcher/windows/query.py): {"newer": {...} | null,
 // "none": bool, "error": raw}, the release only when it is newer than those files (a test build's own version's
 // release too); none when it is not such an answer (no "none": a failure's {"error": reason}).
@@ -97,9 +99,9 @@ std::vector<std::string> download_command(const Downloader& downloader, const st
 // system, so that it can be renamed over it), hidden.
 fs::path update_file(const fs::path& appimage);
 
-// Whether `file` is an x86-64 AppImage of type 2 (as make_appimage.sh makes
-// them): an ELF program with "AI" 2 at byte 8.
-bool is_appimage(const fs::path& file);
+// Whether `file` is an AppImage of type 2 for `processor` (as
+// make_appimage.sh makes them): an ELF program with "AI" 2 at byte 8.
+bool is_appimage(const fs::path& file, Processor processor = kProcessor);
 
 // The version a launcher's --version names ("ttt2-launcher 0.2.0"), or empty.
 std::string version_in(std::string_view output);

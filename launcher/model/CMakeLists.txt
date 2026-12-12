@@ -7,6 +7,7 @@ add_library(launcher_model STATIC
     rules.cpp
     game_view.cpp
     characters_view.cpp
+    transfer.cpp
     settings.cpp
     task.cpp
     preflight.cpp

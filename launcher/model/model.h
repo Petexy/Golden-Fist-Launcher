@@ -40,6 +40,15 @@ struct Commands {
     virtual Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
                            bool only_shared = false) = 0;
     virtual Command remove(const Facts& facts, const std::vector<std::string>& names) = 0;
+    // A file of fighters: what is in it (launcher.py file, parse_fighter_file), fighters written into a new one in
+    // `folder`, and taken from `file` (import_character.py --export, --import).
+    virtual std::optional<Command> file(const Facts&, const fs::path&) { return std::nullopt; }
+    virtual std::optional<Command> export_file(const Facts&, const std::vector<std::string>&, const fs::path&) {
+        return std::nullopt;
+    }
+    virtual std::optional<Command> import_file(const Facts&, const std::vector<std::string>&, const fs::path&) {
+        return std::nullopt;
+    }
     virtual Command packages(const Facts& facts) = 0;
     virtual Command install(const Facts& facts, const fs::path& game, const fs::path& folder) = 0;
     virtual Command update(const Facts& facts) = 0;
@@ -67,6 +76,11 @@ struct LinuxCommands : Commands {
     Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
                    bool only_shared = false) override;
     Command remove(const Facts& facts, const std::vector<std::string>& names) override;
+    std::optional<Command> file(const Facts& facts, const fs::path& path) override;
+    std::optional<Command> export_file(const Facts& facts, const std::vector<std::string>& names,
+                                       const fs::path& folder) override;
+    std::optional<Command> import_file(const Facts& facts, const std::vector<std::string>& names,
+                                       const fs::path& file) override;
     Command packages(const Facts& facts) override;
     Command install(const Facts& facts, const fs::path& game, const fs::path& folder) override;
     Command update(const Facts& facts) override;
@@ -84,8 +98,9 @@ struct WindowsCommands : Commands {
     std::function<std::string()> stamp;
 
     Command query(const Facts& facts, const std::string& name) const;
+    // `file`: the file of fighters an import reads, the folder an export writes into (--file).
     Command worker_command(const Facts& facts, const std::string& action, const std::vector<std::string>& names,
-                           const std::string& outfits) const;
+                           const std::string& outfits, const fs::path& file = {}) const;
     // `--query release`: GitHub's newest release, for the release .exe (none from a project ZIP or a build).
     std::optional<Command> release(const Facts& facts) override;
     // `--query check --action ACTION [names]`: what refuses a task before it starts (SetupProblem).
@@ -99,6 +114,11 @@ struct WindowsCommands : Commands {
     Command import(const Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
                    bool only_shared = false) override;
     Command remove(const Facts& facts, const std::vector<std::string>& names) override;
+    std::optional<Command> file(const Facts& facts, const fs::path& path) override;
+    std::optional<Command> export_file(const Facts& facts, const std::vector<std::string>& names,
+                                       const fs::path& folder) override;
+    std::optional<Command> import_file(const Facts& facts, const std::vector<std::string>& names,
+                                       const fs::path& file) override;
     Command packages(const Facts&) override { return {}; }                                  // (Linux only)
     Command install(const Facts&, const fs::path&, const fs::path&) override { return {}; } // (Linux only)
     Command update(const Facts& facts) override;
@@ -113,17 +133,23 @@ struct WindowsCommands : Commands {
 bool of_this_os(const Caps& caps, const std::string& id);
 
 // The worker action of a task kind ("setup", "build", "install", "update", "upgrade", "launcher", "files",
-// "shaders", "import", "remove"), "" for one Windows has none for.
+// "shaders", "import", "remove", "export", "import-file"), "" for one Windows has none for.
 const char* worker_action(TaskKind kind);
 
 std::map<std::string, std::string> importer_environment(const fs::path& kit,
                                                         const std::function<bool(const fs::path&)>& exists);
 
+// What Effect::kChooseCopy's and kChooseFolder's text says for a file of fighters: the one to import, the folder a
+// new one goes into.
+inline constexpr const char* kFightersFile = "fighters";
+inline constexpr const char* kExportFolder = "export";
+
 // What the app does for the model.
 struct Effect {
     enum class Kind {
         kChooseGame,   // a .wua (Install…; Windows: Set Up Game's archive): then chosen_game()
-        kChooseFolder, // where to install (then chosen_folder()); Windows: folder:<key> (text = the key)
+        kChooseFolder, // where to install (then chosen_folder()); text kExportFolder: where a file of fighters goes
+                       // (then chosen_export()); Windows: folder:<key> (text = the key)
         kRunPreflight, // run_checks(path, path2, work) off the UI thread: then preflight_done(..., generation)
         kUninstall,    // uninstall(places, path, uninstall) off the UI thread: then uninstall_done()
         kOpenUrl,      // text
@@ -134,7 +160,7 @@ struct Effect {
         kSaveFolders,  // Windows: Settings > Folders saved (main.py --query save-settings)
         kOpenUpdated,  // Windows: the updated launcher opened (then opened_updated()); go_on: Home's UPDATE goes on there
         kChooseCopy,   // a copy for Tekken 3's characters (text: "tekken3", the disc image; "3ds", the 3DS game's
-                       // image): then chosen_copy()
+                       // image), or a file of fighters (kFightersFile): then chosen_copy()
         kSaveLauncher, // launcher_settings() changed by the model (a copy chosen or forgotten): saved in launcher.ini
         kQuit,
     };
@@ -217,7 +243,10 @@ public:
     std::vector<Effect> chosen_game(const fs::path& game, double now);
     std::vector<Effect> chosen_folder(const fs::path& folder, double now);
     // kChooseCopy's answer ("tekken3" / "3ds"): kept in the launcher's settings, then the status asked again.
+    // A file of fighters (kFightersFile): its page opens, and the file is looked at.
     std::vector<Effect> chosen_copy(const std::string& what, const fs::path& copy, double now);
+    // The folder a new file of fighters goes into: the export of the ones ticked starts.
+    std::vector<Effect> chosen_export(const fs::path& folder, double now);
     // The checks' answer to kRunPreflight `generation`: an answer to an earlier request (another folder, or checked
     // again since) is dropped; the install starts only when they pass and no task runs.
     std::vector<Effect> preflight_done(const std::vector<Check>& checks, double now, uint64_t generation);
@@ -295,6 +324,11 @@ private:
     bool remove_refused(double now);
     // Gon's look switch (look:tekken3 / look:3ds): the look kept, and an added one updated to it at once.
     std::vector<Effect> chosen_look(const std::string& look, double now);
+    // Fighters taken from a file (importing) or written into one in folder `file`; older: those of them whose pack
+    // an older version made (its result says so). What refuses it refuses here.
+    void start_file_task(bool importing, const std::vector<std::string>& names, const fs::path& file,
+                         const std::vector<std::string>& older, double now);
+    void look_at_file(const fs::path& file, double now);
     void start_update(double now);
     void start_worker(TaskKind kind, std::string title, double now);
     std::vector<Effect> play(double now);
@@ -330,6 +364,10 @@ private:
     fs::path setup_source_;
 
     std::unique_ptr<Job> status_job_, owned_job_, main_job_, release_job_, game_job_, done_job_;
+    std::unique_ptr<Job> file_job_; // a file of fighters looked at: its answer goes with file_serial_
+    std::string file_out_, file_err_;
+    int file_serial_ = 0;
+    fs::path last_file_; // the file chosen last: the browser starts there
     std::string status_out_, status_err_, owned_out_, main_out_, release_out_, release_err_;
     bool status_again_ = false, release_checking_ = false, main_checking_ = false;
     double status_time_ = -1e9, release_time_ = -1e9, now_ = 0;

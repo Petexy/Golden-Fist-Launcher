@@ -257,6 +257,62 @@ void test_status() {
           "status: numpy and Pillow the launcher cannot get, and why");
     check(!parse_status("[1]") && !parse_status("not json"), "status: not an object");
 
+    // Fighters whose game cannot be used on this PC: their update is an export elsewhere. (An older importer says
+    // nothing of it: none, and their games taken as here.) Tekken 8 whose files this processor cannot unpack: an
+    // error like any other.
+    const auto elsewhere = parse_status(R"({
+        "tekken8": {"found": true, "path": "/l/TEKKEN 8", "error": null, "run_error": null,
+                    "unpack_error": "its files are unpacked by x86-64 code"},
+        "fighters": [{"name": "kazumi", "installed": true, "update": false, "outdated": false, "reexport": true,
+                      "game_here": false, "export": true, "export_error": null},
+                     {"name": "geese", "installed": true, "outdated": true, "reexport": true, "game_here": false,
+                      "export": false, "export_error": "an older format"},
+                     {"name": "chloe", "installed": true, "update": false, "game_here": false, "export": true},
+                     {"name": "gon", "installed": true},
+                     {"name": "lidia", "installed": false, "reexport": true, "export": true, "export_error": "x"}]})");
+    check(elsewhere && elsewhere->fighters.size() == 5, "status elsewhere: fighters");
+    if (elsewhere && elsewhere->fighters.size() == 5) {
+        const std::vector<Fighter>& f = elsewhere->fighters;
+        check(f[0].reexport && !f[0].update && !f[0].update_pack && f[0].exportable && !f[0].game_here &&
+                  f[1].reexport && !f[1].added() && !f[1].exportable && f[1].export_error == "an older format" &&
+                  !f[2].reexport && !f[2].game_here && f[2].exportable,
+              "status elsewhere: what is to be exported again, and what can be exported");
+        check(!f[3].reexport && f[3].game_here && !f[3].exportable && !f[4].reexport && !f[4].exportable &&
+                  f[4].export_error.empty(),
+              "status elsewhere: an older importer's answer, and a fighter not added");
+        check(!elsewhere->tekken8_usable() && elsewhere->tekken8_error == "its files are unpacked by x86-64 code",
+              "status elsewhere: Tekken 8 that this processor cannot unpack");
+    }
+
+    // A file of fighters (launcher.py file).
+    const auto file = parse_fighter_file(R"({"path": "/d/f.fighters", "error": null, "kind": null, "size": 1000,
+        "launcher": "0.11.0", "date": "2026-12-11", "free": 5000, "shared_room": 300, "fighters": [
+        {"name": "kazumi", "display": "Kazumi Mishima", "code": "kzm", "size": 400, "outfits": true, "can": true,
+         "kind": null, "why": null, "older": true, "installed": true, "same": false, "better": true},
+        {"name": "chloe", "display": "Lucky Chloe", "code": "dnc", "size": 300, "can": false, "kind": "place",
+         "why": "its place is taken", "older": false, "installed": false, "same": true, "better": true},
+        {"name": "", "display": "", "code": "zzz", "size": 1, "can": true},
+        {"name": "gon", "can": true, "installed": true, "same": true}]})");
+    check(file && file->error.empty() && file->path == "/d/f.fighters" && file->size == 1000 &&
+              file->launcher == "0.11.0" && file->date == "2026-12-11" && file->free == 5000 &&
+              file->shared_room == 300 && file->fighters.size() == 4,
+          "file: what it is");
+    if (file && file->fighters.size() == 4) {
+        const std::vector<FileFighter>& f = file->fighters;
+        check(f[0].can && f[0].why.empty() && f[0].older && f[0].outfits && f[0].size == 400 && f[0].installed &&
+                  !f[0].same && f[0].better,
+              "file: a fighter better than the one here");
+        check(!f[1].can && f[1].kind == "place" && f[1].why == "its place is taken" && !f[1].same && !f[1].better,
+              "file: one that cannot be imported, and why");
+        check(!f[2].can && f[2].display == "zzz" && f[3].can && f[3].same && !f[3].better && f[3].display == "gon",
+              "file: one without a name cannot, one added already is not better");
+    }
+    const auto none = parse_fighter_file(R"({"path": "/d/x", "error": "not such a file", "kind": "not_ours",
+        "size": null, "launcher": null, "date": null, "free": null, "fighters": []})");
+    check(none && none->error == "not such a file" && none->kind == "not_ours" && !none->free && none->size == 0 &&
+              !parse_fighter_file("[]") && !parse_fighter_file("no"),
+          "file: none, and why");
+
     const Ownership owned = parse_owned(R"({"owned": {"eliza": true, "geese": false}})");
     check(owned.error.empty() && owned.owned.size() == 2 && owned.owned.at("eliza") && !owned.owned.at("geese"),
           "owned: answer");
@@ -550,6 +606,42 @@ void test_protocol() {
     finish.feed(parse_line("@progress 6 24"));
     check(std::fabs(finish.fraction() - 0.25) < 1e-9 && finish.detail() == "6 of 24", "progress: shared alone moves");
 
+    // Fighters written into a file: they are the whole bar, then the file is completed; one left out moves it too.
+    {
+        Progress out(Progress::Kind::kExport);
+        out.set_names({{"kazumi", "Kazumi Mishima"}});
+        out.feed(parse_line("@step fighter kazumi 1 2"));
+        check(out.step() == "Exporting Kazumi Mishima" && out.detail() == "1 of 2" && out.fraction() == 0,
+              "progress: an export starts");
+        out.feed(parse_line("@progress 512 1024 packing"));
+        check(std::fabs(out.fraction() - 0.25) < 1e-9 && out.detail() == "1 of 2 · Writing into the file",
+              "progress: an export's part (" + out.detail() + ")");
+        out.feed(parse_line("@added kazumi"));
+        out.feed(parse_line("@step fighter chloe 2 2"));
+        out.feed(parse_line("@skipped chloe an older format"));
+        check(std::fabs(out.fraction() - 1) < 1e-9, "progress: an export's fighter left out");
+        out.feed(parse_line("@step finish"));
+        check(out.step() == "Finishing the file" && out.step_id() == "finish" && std::fabs(out.fraction() - 1) < 1e-9 &&
+                  out.detail().empty(),
+              "progress: an export's end");
+        const Line made = parse_line("@folder /x/my fighters.fighters");
+        check(made.kind == Line::Kind::kFolder && made.text == "/x/my fighters.fighters", "line: the file made");
+
+        // Taken from one: unpacking them, then what they share, as much of the bar as nineteen of them.
+        Progress in(Progress::Kind::kFileImport);
+        in.set_names({{"kazumi", "Kazumi Mishima"}});
+        in.feed(parse_line("@step fighter kazumi 1 19"));
+        in.feed(parse_line("@progress 100 200 unpacking"));
+        check(in.step() == "Importing Kazumi Mishima" && in.detail() == "1 of 19 · Reading from the file" &&
+                  std::fabs(in.fraction() - 0.5 / 38) < 1e-9,
+              "progress: a file's fighter (" + in.detail() + ")");
+        in.feed(parse_line("@added kazumi"));
+        in.feed(parse_line("@step shared"));
+        check(std::fabs(in.fraction() - 0.5) < 1e-9, "progress: what they share after them");
+        in.feed(parse_line("@progress 5 10"));
+        check(std::fabs(in.fraction() - 0.75) < 1e-9 && in.detail() == "5 of 10", "progress: what they share moves");
+    }
+
     // A remove: what they share made first, without the ones going (most of the bar); then their packs go.
     Progress remove(Progress::Kind::kRemove);
     remove.feed(parse_line("@step shared"));
@@ -747,11 +839,16 @@ void test_running(const fs::path& root) {
 
 void test_system() {
     const auto none = missing_cpu_features("processor : 0\nflags : fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 "
-                                           "sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave\n");
+                                           "sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave\n",
+                                           Processor::x86_64);
     check(none.empty(), "cpu: x86-64-v3");
-    const auto some = missing_cpu_features("flags\t\t: fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx\n");
+    const auto some = missing_cpu_features("flags\t\t: fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx\n",
+                                           Processor::x86_64);
     check(some.size() == 8 && some[0] == "AVX2", "cpu: x86-64-v2 lacks AVX2 and more");
-    check(missing_cpu_features("Features : fp asimd\n").size() == 16, "cpu: not x86");
+    check(missing_cpu_features("Features : fp asimd\n", Processor::x86_64).size() == 16, "cpu: not x86");
+    check(missing_cpu_features("Features : fp asimd\n", Processor::aarch64).empty() &&
+              missing_cpu_features("", Processor::aarch64).empty(),
+          "cpu: ARM64 lacks nothing");
 
     Distro d = parse_os_release("NAME=\"Example Linux\"\nID=example\nID_LIKE=arch\n");
     check(d.name == "Example Linux" && d.like.size() == 2 && d.like[1] == "arch", "os-release: like arch");
@@ -1607,20 +1704,51 @@ void test_release(const fs::path& root) {
                R"(", "html_url": "https://github.com/o/r/releases/tag/v0.2.0", "draft": false, "assets": [)" + assets +
                "]}";
     };
-    ReleaseAnswer a = parse_release(release_json({"x.AppImage.zsync", "TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"}));
+    const auto x86 = Processor::x86_64, arm64 = Processor::aarch64;
+    ReleaseAnswer a =
+        parse_release(release_json({"x.AppImage.zsync", "TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"}), x86);
     check(a.release && a.release->version == "0.2.0" && a.release->tag == "v0.2.0" &&
               a.release->page == "https://github.com/o/r/releases/tag/v0.2.0" &&
               a.release->asset == "TTT2-x86_64.AppImage" && a.release->size == 2652664 &&
               a.release->url == "https://github.com/o/r/releases/download/v0.2.0/TTT2-x86_64.AppImage" &&
               a.release->sha256 == "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
           "release: its x86-64 AppImage");
-    a = parse_release(release_json({"Tekken.AppImage"}, "0.3"));
+    a = parse_release(release_json({"Tekken.AppImage"}, "0.3"), x86);
     check(a.release && a.release->version == "0.3" && a.release->asset == "Tekken.AppImage", "release: the only one");
-    a = parse_release(release_json({"a.AppImage", "b.AppImage"}));
+    a = parse_release(release_json({"a.AppImage", "b.AppImage"}), x86);
     check(!a.release && !a.none && a.error == "version 0.2.0 has no AppImage to download", "release: which one");
-    a = parse_release(release_json({"notes.txt", "TTT2-aarch64.AppImage"}));
+    a = parse_release(release_json({"notes.txt", "TTT2-aarch64.AppImage"}), x86);
     check(!a.release && a.error == "version 0.2.0 has no AppImage to download", "release: none for this PC");
-    a = parse_release(release_json({"TTT2-x86_64.AppImage"}, "nightly"));
+    // On ARM64 only the one named for it: never x86-64's, nor one named for no processor (releases before ARM64's
+    // had one AppImage, x86-64's).
+    for (const auto& names : {std::initializer_list<const char*>{"TTT2-x86_64.AppImage", "TTT2-aarch64.AppImage",
+                                                                 "TTT2-aarch64.tar.gz", "TTT2-x86_64.exe"},
+                              {"TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"},
+                              {"TTT2-aarch64.AppImage"}}) {
+        a = parse_release(release_json(names), arm64);
+        check(a.release && a.release->asset == "TTT2-aarch64.AppImage" &&
+                  a.release->url == "https://github.com/o/r/releases/download/v0.2.0/TTT2-aarch64.AppImage",
+              "release: its ARM64 AppImage");
+    }
+    a = parse_release(release_json({"TTT2-arm64.AppImage", "TTT2-amd64.AppImage"}), arm64);
+    check(a.release && a.release->asset == "TTT2-arm64.AppImage", "release: named arm64");
+    for (const auto& names : {std::initializer_list<const char*>{"TTT2-x86_64.AppImage"},
+                              {"Tekken.AppImage"},
+                              {"TTT2-aarch64.tar.gz", "TTT2-armhf.AppImage"}}) {
+        a = parse_release(release_json(names), arm64);
+        check(!a.release && !a.none && a.error == "version 0.2.0 has no AppImage to download",
+              "release: none for ARM64");
+    }
+    // The release's five files: each gets its own.
+    const auto five = release_json({"Golden_Fist_Launcher-aarch64.AppImage", "Golden_Fist_Launcher-aarch64.tar.gz",
+                                    "Golden_Fist_Launcher-x86_64.AppImage", "Golden_Fist_Launcher-x86_64.exe",
+                                    "Golden_Fist_Launcher-x86_64.tar.gz"});
+    for (const auto& [processor, name] : {std::pair{x86, "Golden_Fist_Launcher-x86_64.AppImage"},
+                                          {arm64, "Golden_Fist_Launcher-aarch64.AppImage"}}) {
+        a = parse_release(five, processor);
+        check(a.release && a.release->asset == name, std::string("release: of its five files ") + name);
+    }
+    a = parse_release(release_json({"TTT2-x86_64.AppImage", "TTT2-aarch64.AppImage"}, "nightly"));
     check(!a.release && a.error.find("is not named as a version") != std::string::npos, "release: tag not a version");
     a = parse_release(R"({"message": "Not Found", "documentation_url": "https://docs.github.com", "status": "404"})");
     check(a.none && !a.release && a.error.empty(), "release: none published");
@@ -1652,10 +1780,18 @@ void test_release(const fs::path& root) {
     head[8] = 'A', head[9] = 'I', head[10] = 2, head[18] = 0x3e;
     const std::string written = head + "new";
     write(update, written);
-    check(is_appimage(update) && !is_appimage(image) && !is_appimage(root / "missing"), "release: is an AppImage");
+    check(is_appimage(update, x86) && !is_appimage(image, x86) && !is_appimage(root / "missing", x86),
+          "release: is an AppImage");
+    check(!is_appimage(update, arm64), "release: x86-64's is not one for ARM64");
+    head[18] = static_cast<char>(0xb7);
+    write(root / "arm64", head);
+    check(is_appimage(root / "arm64", arm64) && !is_appimage(root / "arm64", x86), "release: an AppImage for ARM64");
     head[10] = 1;
     write(root / "type1", head);
-    check(!is_appimage(root / "type1"), "release: type 1 is not");
+    check(!is_appimage(root / "type1", arm64), "release: ARM64's type 1 is not");
+    head[18] = 0x3e;
+    write(root / "type1", head);
+    check(!is_appimage(root / "type1", x86), "release: type 1 is not");
     ::chmod(image.c_str(), 0750);
     check(make_executable(update, image).empty(), "release: made executable");
     struct stat st = {};

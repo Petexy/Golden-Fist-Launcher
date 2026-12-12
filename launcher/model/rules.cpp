@@ -42,6 +42,8 @@ std::string joined_most(const std::vector<std::string>& items, size_t most) {
     return out;
 }
 
+std::string listed(const std::vector<std::string>& names) { return names.size() <= 4 ? joined(names) : joined_most(names, 3); }
+
 const Fighter* fighter(const Facts& facts, std::string_view name) {
     if (!facts.status) return nullptr;
     for (const Fighter& f : facts.status->fighters) {
@@ -398,7 +400,7 @@ bool wants_outfits(const Facts& facts, const Fighter& f) {
 }
 
 bool outfits_choosable(const Fighter& f, std::optional<bool> owned) {
-    return f.outfits > 0 && owned != false && !f.newer;
+    return f.outfits > 0 && owned != false && !f.newer && !f.reexport;
 }
 
 std::vector<const Fighter*> outfit_choices(const Facts& facts) {

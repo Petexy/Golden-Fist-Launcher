@@ -6,6 +6,7 @@
 #include "children.h"
 #include "host.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -107,14 +108,15 @@ void test_libraries(const fs::path& scratch) {
     // with the ldconfig first in PATH).
     fs::create_directories(scratch / "bin", ec);
     fs::copy_file("/proc/self/exe", debian / "libshaderc.so.1", ec);
-    std::ofstream(scratch / "bin/ldconfig") << "#!/bin/sh\necho '\tlibshaderc.so.1 (libc6,x86-64) => "
+    std::ofstream(scratch / "bin/ldconfig") << "#!/bin/sh\necho '\tlibshaderc.so.1 (libc6,"
+                                            << (kProcessor == Processor::aarch64 ? "AArch64" : "x86-64") << ") => "
                                             << (debian / "libshaderc.so.1").string() << "'\n";
     fs::permissions(scratch / "bin/ldconfig", fs::perms::owner_all, ec);
     const char* path = std::getenv("PATH");
     const std::string saved_path = path ? path : "";
     ::setenv("PATH", ((scratch / "bin").string() + ":" + saved_path).c_str(), 1);
 
-    // An x86-64 file by a soname no system has, and one that is no library.
+    // A file for this processor by a soname no system has, and one that is no library.
     fs::copy_file("/proc/self/exe", folder / "libttt2-host-test.so.9", ec);
     std::ofstream(other / "libttt2-host-test.so.9") << "not a library";
     check(!find_library("libttt2-host-test.so.9", {}), "library: not in the usual folders");
@@ -147,6 +149,59 @@ void test_libraries(const fs::path& scratch) {
     fs::remove_all(scratch, ec);
 }
 
+// What depends on the processor, as on both.
+void test_processors(const fs::path& scratch) {
+    check(missing_processor_features(Processor::aarch64).empty(), "processor: ARM64 lacks nothing");
+
+    const std::string x86 = "\tlibSDL3.so.0 (libc6,x86-64) => /usr/lib/libSDL3.so.0",
+                      i386 = "\tlibSDL3.so.0 (libc6) => /usr/lib32/libSDL3.so.0",
+                      arm64 = "\tlibSDL3.so.0 (libc6,AArch64) => /lib64/libSDL3.so.0";
+    auto found = cached_library(x86, Processor::x86_64);
+    check(found && found->first == "libSDL3.so.0" && found->second == "/usr/lib/libSDL3.so.0", "cache: x86-64's");
+    check(!cached_library(i386, Processor::x86_64) && !cached_library(arm64, Processor::x86_64),
+          "cache: another processor's, on x86-64");
+    found = cached_library(arm64, Processor::aarch64);
+    check(found && found->first == "libSDL3.so.0" && found->second == "/lib64/libSDL3.so.0", "cache: ARM64's");
+    check(!cached_library(x86, Processor::aarch64) && !cached_library(i386, Processor::aarch64),
+          "cache: another processor's, on ARM64");
+    check(!cached_library("2110 libs found in cache `/etc/ld.so.cache'", Processor::aarch64), "cache: no library");
+
+    const auto has_folder = [](Processor processor, const char* folder) {
+        const std::vector<fs::path> folders = usual_library_folders(processor);
+        return std::find(folders.begin(), folders.end(), folder) != folders.end();
+    };
+    check(has_folder(Processor::x86_64, "/usr/lib/x86_64-linux-gnu") &&
+              !has_folder(Processor::x86_64, "/usr/lib/aarch64-linux-gnu"),
+          "folders: Debian's x86-64 one");
+    check(has_folder(Processor::aarch64, "/usr/lib/aarch64-linux-gnu") &&
+              !has_folder(Processor::aarch64, "/usr/lib/x86_64-linux-gnu"),
+          "folders: Debian's ARM64 one");
+    for (const Processor processor : {Processor::x86_64, Processor::aarch64}) {
+        check(has_folder(processor, "/usr/lib64") && has_folder(processor, "/usr/lib"), "folders: everyone's");
+    }
+
+    std::error_code ec;
+    fs::create_directories(scratch, ec);
+    const auto elf = [&](char machine) {
+        std::string head = std::string("\x7f" "ELF\x02\x01\x01", 7) + std::string(13, '\0');
+        head[18] = machine;
+        std::ofstream(scratch / "elf", std::ios::binary) << head;
+        return scratch / "elf";
+    };
+    check(elf_for(elf(62), Processor::x86_64) && !elf_for(elf(62), Processor::aarch64), "elf: x86-64");
+    check(elf_for(elf(static_cast<char>(183)), Processor::aarch64) &&
+              !elf_for(elf(static_cast<char>(183)), Processor::x86_64),
+          "elf: ARM64");
+    check(elf_for("/proc/self/exe") && !elf_for("/proc/self/maps") && !elf_for(scratch / "none"), "elf: this program");
+    fs::remove_all(scratch, ec);
+
+    // (What an ARM64 kernel can do is up to it; asking changes nothing, so it says the same again.)
+    const bool ordered = x86_memory_order();
+    check(ordered || kProcessor == Processor::aarch64, "memory order: x86-64's own");
+    check(x86_memory_order() == ordered, "memory order: asked again");
+    std::printf("memory order: %s\n", ordered ? "x86-64's" : "ARM64's only");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -157,6 +212,7 @@ int main(int argc, char** argv) {
     watch_signals(); // (as ttt2-build does before it runs anything)
     test_systems();
     test_texts();
+    test_processors(argv[1]);
     test_libraries(argv[1]);
     std::printf(g_failures ? "%d failed\n" : "all passed\n", g_failures);
     return g_failures ? 1 : 0;

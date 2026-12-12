@@ -139,7 +139,8 @@ class Status(unittest.TestCase):
         found = {'found': bool(chosen), 'path': None if chosen is None else '/g.3ds', 'error': None if chosen else 'no',
                  'kind': None if chosen else 'none' if chosen is None else 'missing', 'title': 't', 'why': None}
         with mock.patch.object(image3ds, 'check', return_value=found):
-            s = launcher.status(None, os.path.join(d, 'movesets'), None, None, None if chosen is None else '/g.3ds',
+            # (a Tekken 3 copy chosen, as every player who added him has: without one he cannot be made again here)
+            s = launcher.status(None, os.path.join(d, 'movesets'), None, '/t3.cue', None if chosen is None else '/g.3ds',
                                 wanted)
         return next(f for f in s['fighters'] if f['name'] == 'gon')
 

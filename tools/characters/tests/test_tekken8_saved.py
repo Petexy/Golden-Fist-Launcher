@@ -438,6 +438,7 @@ class LauncherStatus(unittest.TestCase):
             shared_made(packs)                          # (an add's end: shared/ made for her pack as it is)
             with mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=packs), \
                     mock.patch.object(source, 'find_tekken8', return_value=game if tekken8 else None), \
+                    mock.patch.object(source, 'tekken8_unpack_error', return_value=None), \
                     mock.patch.object(dump8, 'known_build', return_value=known) as checked:
                 s = launcher.status(None, os.path.join(d, 'movesets'), movesets8)
                 json.dumps(s)
@@ -448,7 +449,8 @@ class LauncherStatus(unittest.TestCase):
     def test_update_once_her_moveset_can_be_had(self):
         self.assertEqual(self.status()[0], (True, False, False))
         self.assertEqual(self.status(saved=True)[0], (True, False, False))        # (a reference's motbin alone)
-        self.assertEqual(self.status(saved=False)[0], (True, True, True))         # (another version's: it is used)
+        self.assertEqual(self.status(saved=False, tekken8=True)[0], (True, True, True))   # (another version's: used)
+        self.assertEqual(self.status(saved=False)[0], (True, False, True))        # (no Tekken 8: "reexport")
         self.assertEqual(self.status(tekken8=True)[0], (True, False, False))      # (a build the helper refuses)
         got, checked = self.status(tekken8=True, known=True)
         self.assertEqual(got, (True, True, False))                                # (Steam running saves it)

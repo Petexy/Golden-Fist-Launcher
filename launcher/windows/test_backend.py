@@ -13,6 +13,11 @@ from backend import Settings, write_json
 # T8Extraction patches ttt2char before worker() puts tools/characters on the path.
 sys.path.append(str(Path(__file__).resolve().parents[2] / 'tools/characters'))
 
+def backend_version():
+    import self_update
+    return self_update.version()
+
+
 class LauncherBackend(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
@@ -105,6 +110,23 @@ class LauncherBackend(unittest.TestCase):
         status=run.call_args.args[0]
         self.assertEqual(status[status.index('--look')+1],'tekken3')
         self.assertEqual(status[status.index('--3ds')+1],'D:/3ds/gon.3ds')
+    def test_fighters_go_into_a_file_and_come_from_one(self):
+        self.settings.copies={'tekken3':'D:/ps1/Tekken 3.cue','3ds':''}
+        # (an export copies packs: no game is needed for it, and it says which launcher made the file)
+        cmd=self.settings.file_command(['akuma','reina'],'E:/Backup',False)
+        self.assertEqual(cmd[3:5],['akuma','reina'])
+        self.assertEqual(cmd[cmd.index('--export')+1],'E:/Backup')
+        self.assertEqual(cmd[cmd.index('--launcher-version')+1],backend_version())
+        self.assertEqual(cmd[cmd.index('--out')+1],str(self.root/'packs'))
+        for key in ('--game','--tekken3','--import','--outfits'):self.assertNotIn(key,cmd)
+        with self.assertRaises(ValueError):self.settings.file_command(['reina'],'E:/pc.fighters',True)
+        title=self.root/'title';self.make_title(title);self.settings.values['title']=str(title)
+        cmd=self.settings.file_command(['reina'],'E:/pc.fighters',True)
+        self.assertEqual(cmd[cmd.index('--import')+1],'E:/pc.fighters')
+        self.assertEqual(cmd[cmd.index('--game')+1],str(title))
+        self.assertEqual(cmd[cmd.index('--tekken3')+1],'D:/ps1/Tekken 3.cue')
+        self.assertIn('--progress',cmd);self.assertNotIn('--export',cmd);self.assertNotIn('--outfits',cmd)
+        with self.assertRaises(ValueError):self.settings.file_command([],'E:/pc.fighters',True)
     def test_incomplete_title_and_empty_selection_are_rejected(self):
         with self.assertRaises(ValueError):self.settings.import_command(['reina'])
         with self.assertRaises(ValueError):self.settings.import_command([])
@@ -438,6 +460,7 @@ class ImporterNeeds(unittest.TestCase):
         self.assertEqual(self.needs('remove', ['gon']), (False, False))
     def test_finishing_makes_it_again(self):
         self.assertEqual(self.needs('shared', ['gon']), (False, True))
+        self.assertEqual(self.needs('import-file', ['gon']), (False, True), 'fighters from a file too')
         make_pack(self.packs, 'gon'); make_pack(self.packs, 'reina')
         self.assertEqual(self.needs('shared', ['gon']), (False, True))
     def test_a_tekken8_pack_without_its_copy_needs_the_compiler(self):
@@ -545,6 +568,37 @@ class LauncherArguments(unittest.TestCase):
         self.assertEqual(given[given.index('--outfits') + 1], 'gon'); self.assertNotIn('--only-shared', given)
         for key, value in zip(self.COPIES[::2], self.COPIES[1::2]):
             self.assertEqual(given[given.index(key) + 1], value, key)
+    def test_an_export_gets_its_folder_and_none_of_the_tools(self):
+        # (WindowsCommands::export_file: --file, no copies)
+        fake = FakeImporter(self)
+        argv = self.worker_argv(fake, 'export', ['gon', 'reina'], copies=False)
+        argv[argv.index('gon'):argv.index('gon')] = ['--file', 'E:/My files']
+        with mock.patch('backend.importer_needs', side_effect=AssertionError('an export needs no tools')):
+            self.assertEqual(fake.main(argv)[0], 0)
+        given = fake.given()
+        self.assertEqual(given[:2], ['gon', 'reina'])
+        self.assertEqual(given[given.index('--export') + 1], 'E:/My files')
+        for key in ('--import', '--game', '--tekken3'): self.assertNotIn(key, given)
+    def test_an_import_from_a_file_gets_it_and_the_copies(self):
+        # (WindowsCommands::import_file: --file, then the copies as an import's)
+        fake = FakeImporter(self)
+        argv = self.worker_argv(fake, 'import-file', ['gon'])
+        argv[argv.index('--tekken3'):argv.index('--tekken3')] = ['--file', 'E:/pc.fighters']
+        self.assertEqual(fake.main(argv)[0], 0)
+        given = fake.given()
+        self.assertEqual(given[0], 'gon')
+        self.assertEqual(given[given.index('--import') + 1], 'E:/pc.fighters')
+        self.assertEqual(given[given.index('--game') + 1], str(fake.title))
+        for key, value in zip(self.COPIES[::2], self.COPIES[1::2]):
+            self.assertEqual(given[given.index(key) + 1], value, key)
+        for key in ('--export', '--only-shared', '--outfits'): self.assertNotIn(key, given)
+    def test_a_question_about_a_file_reaches_launcher_py(self):
+        import json
+        fake = FakeImporter(self)
+        code, lines = fake.main(['--build-dir', str(fake.root / 'build'), '--config', str(fake.config), '--query',
+                                 'file', '--file', 'E:/pc.fighters'])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(lines[-1])['argv'], ['file', 'E:/pc.fighters'])
     def test_a_remove_passes_none(self):
         # (as on Linux: the remove's shared step reads no disc for packs that carry their copy)
         fake = FakeImporter(self)

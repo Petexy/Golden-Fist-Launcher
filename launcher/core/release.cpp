@@ -84,7 +84,7 @@ std::optional<ReleaseAnswer> release_query_answer(const json::Value& v) {
     return answer;
 }
 
-ReleaseAnswer parse_release(std::string_view text) {
+ReleaseAnswer parse_release(std::string_view text, Processor processor) {
     ReleaseAnswer answer;
     std::string why;
     const auto json = json::parse(text, &why);
@@ -117,8 +117,9 @@ ReleaseAnswer parse_release(std::string_view text) {
                                 {{"tag", r.tag}});
         return answer;
     }
-    // Its AppImage for this kind of PC: one named for x86-64, else the only
-    // one named for no processor.
+    // Its AppImage for this kind of PC. On x86-64 one named for it, else the
+    // only one named for no processor (releases before ARM64's had one
+    // AppImage); on ARM64 only one named for it.
     const json::Value* named = nullptr;
     std::vector<const json::Value*> plain;
     for (const json::Value& asset : root["assets"].items()) {
@@ -127,7 +128,9 @@ ReleaseAnswer parse_release(std::string_view text) {
             asset["browser_download_url"].string().empty()) {
             continue;
         }
-        if (has(name, "x86_64") || has(name, "x86-64") || has(name, "amd64")) {
+        if (processor == Processor::aarch64) {
+            if (!named && (has(name, "aarch64") || has(name, "arm64"))) named = &asset;
+        } else if (has(name, "x86_64") || has(name, "x86-64") || has(name, "amd64")) {
             if (!named) named = &asset;
         } else if (!has(name, "aarch64") && !has(name, "arm") && !has(name, "i686") && !has(name, "i386")) {
             plain.push_back(&asset);
@@ -195,12 +198,12 @@ std::vector<std::string> open_with_rollback(const fs::path& appimage, const std:
             version};
 }
 
-bool is_appimage(const fs::path& file) {
+bool is_appimage(const fs::path& file, Processor processor) {
     unsigned char head[20] = {};
     std::ifstream in(file, std::ios::binary);
     if (!in.read(reinterpret_cast<char*>(head), sizeof head)) return false;
     return std::memcmp(head, "\177ELF", 4) == 0 && head[8] == 'A' && head[9] == 'I' && head[10] == 2 &&
-           head[18] == 0x3e && head[19] == 0;
+           static_cast<unsigned>(head[18] | head[19] << 8) == elf_machine(processor);
 }
 
 std::string version_in(std::string_view output) {

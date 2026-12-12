@@ -228,6 +228,10 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
             bindings.push_back({abi::kPsTextureBinding + slot, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
         }
     }
+    // (39 at most, the title's draws use far fewer; Vulkan promises 32.)
+    if (bindings.size() > ctx.max_push_descriptors) {
+        fatal("Vulkan: a draw uses %zu textures and buffers, the GPU takes %u", bindings.size(), ctx.max_push_descriptors);
+    }
     VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     dci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
     dci.bindingCount = static_cast<uint32_t>(bindings.size());

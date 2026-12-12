@@ -80,6 +80,13 @@ struct Options {
 #endif
 };
 
+// Import's and Export's page: its first row, what Accept starts.
+inline constexpr const char* kTransferStart = "transfer-start";
+
+// How long what took the place of something clicked ignores the pointer (the desktops' double-click time is
+// 400-500 ms).
+inline constexpr double kDoubleClickSeconds = 0.4;
+
 // Wakes the loop (an event of its own): posted work or a program's lines are waiting.
 void wake_loop();
 
@@ -211,6 +218,7 @@ private:
     void game_head(const std::string& kick);
     void home_readout(const std::string& key);
     void notice_card();
+    void reexport_note();
     void placeholder(const ui::Box& crimson, const ui::Box& blue);
     std::string slot_target() const;
     // A preflight check row's command to copy (its action id "copy:..."), "" when it has none.
@@ -252,6 +260,15 @@ private:
     void outfits_view();
     void add_all_view();
     void needs_view();
+    // Fighters in a file: the page that ticks them (m::TransferView), and what Import, Export and the fighters that
+    // need a new export say on the blue side.
+    void transfer_page(const ui::Box& crimson, const ui::Box& blue);
+    void transfer_blue(const ui::Box& blue, const m::TransferView& page);
+    void file_action_row(const m::Action& action, bool first, const ui::Box& box);
+    void file_action_view(const m::Action& action);
+    void reexport_view();
+    // Their page opened or closed since the last frame: the focus goes to its first row, or back to what opened it.
+    void transfer_focus();
     bool fighters_activate(const std::string& id);
     bool fx_has_options(const std::string& id) const;
 
@@ -451,6 +468,9 @@ private:
     bool portraits_loading_ = false;
     ui::Readout fighters_ro_, settings_ro_;
     std::map<std::string, std::string> group_of_button_;  // a group action's id -> its group's key
+    bool transfer_shown_ = false;                    // Import's or Export's page is open
+    std::string transfer_opener_;                    // what it was opened from ("import-file", "export-file")
+    fs::path fighters_folder_;                       // where a file of fighters was chosen or made last
     // Settings
     std::string settings_section_ = "game";    // game / display / keyboard / launcher / folders
     std::string settings_key_;                 // the row the blue side shows

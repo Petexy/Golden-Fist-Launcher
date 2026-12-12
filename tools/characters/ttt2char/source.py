@@ -34,10 +34,13 @@ itself (the launcher asks where the games are): each source loads its readers wh
 Written for this project (no third-party code).
 """
 import os
+import platform
 import re
+import sysconfig
 
 from . import InputError
 from .characters import GAMES, game_of
+from .texts import tr
 
 # the languages an import reads the subtitles in: those the port shows (game.ini's language) and Japanese
 SUBTITLE_LANGUAGES = ('en', 'fr', 'de', 'it', 'es', 'ru', 'pl', 'ja')
@@ -290,6 +293,35 @@ def find_tekken8():
         if os.path.isdir(folder):
             return folder
     return None
+
+
+def _machine():
+    """This computer's processor. (On Windows what counts is what this Python runs as: an x86-64 one runs x86-64 code,
+    also where Windows itself is another.)"""
+    return {'win-arm64': 'ARM64'}.get(sysconfig.get_platform(), 'x86_64') if os.name == 'nt' else platform.machine()
+
+
+def runs_x86_64():
+    """Whether x86-64 code can be called in this process."""
+    return _machine().lower() in ('x86_64', 'amd64')
+
+
+def tekken8_unpack_error():
+    """Why Tekken 8's files cannot be unpacked on this computer, or None: the code that does it is the game's own, taken
+    from its x86-64 program (tekken8/oodle.c). On Linux another processor runs it in the translator Steam's games need
+    there too, when the computer has one (tekken8/translated.py)."""
+    machine = _machine()
+    if runs_x86_64():
+        return None
+    if os.name != 'nt':
+        from .tekken8 import translated
+        if translated.available():
+            return None
+    return tr('worker.tekken8_translator',
+              'Tekken 8\'s files are unpacked by its own x86-64 code, and this {machine} computer has no translator for '
+              'x86-64 programs (FEX, with muvm where the system needs it). Add its fighters on an x86-64 PC, export '
+              'them there and import the file here.',
+              machine='ARM64' if machine.lower() in ('aarch64', 'arm64') else machine)
 
 
 def tekken8_folder(folder):

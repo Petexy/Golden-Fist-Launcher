@@ -50,6 +50,8 @@ struct TaskSpec {
     std::vector<std::string> names; // import, remove: the characters (Windows' result names them)
     std::vector<std::string> updating; // import: those of them that are updated (their pack made again)
     bool started_record = false;    // install: whether the folder's started record is there at the end (Resume)
+    fs::path file;                  // an import from a file: the file; an export: the folder it goes into
+    std::vector<std::string> older; // an import from a file: those whose pack an older version made
 };
 
 // What a task's end says.
@@ -59,6 +61,7 @@ struct TaskResult {
     std::string title, detail;
     std::vector<std::string> added; // @added / @removed names
     std::string updated;            // Windows launcher tasks: the version updated to ("" when none)
+    std::string file;               // an export: the file made
 };
 
 // The texts of a task's end from what it said (task.cpp's task_exited and,
@@ -72,6 +75,7 @@ struct TaskEnd {
     std::vector<std::pair<std::string, std::string>> stand_ins;
     std::string last_step; // Windows launcher tasks: the last step said
     std::string updated;   // Windows: @launcher-updated <version>
+    std::string file;      // an export: @folder <the file made>
 };
 TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& end,
                        const std::function<std::string(const std::string&)>& display);
@@ -89,9 +93,10 @@ struct FighterTaskView {
     int index = 0, count = 0;
     int state = 0; // 0: waiting for their turn; 1: their part runs; 2: their part is done, the rest of the task runs
     bool removing = false;
+    bool exporting = false; // their pack goes into a file: nothing changes for them
     bool finished = false;  // the bar in the colour of done (a remove's last moments: their pack is gone)
     double fraction = 0;    // the bar (below 0: moving, how far not known)
-    std::string verb;       // "Adding", "Updating", "Removing"
+    std::string verb;       // "Adding", "Updating", "Removing", "Exporting", "Importing"
     std::string sentence;   // "Their pack is being made now."
     std::string line;       // under the bar: "Now · 1 of 2 · Voice"
 };

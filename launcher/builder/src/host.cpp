@@ -3,11 +3,14 @@
 #include "children.h"
 
 #include <sched.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -35,10 +38,6 @@ fs::path existing(fs::path folder) {
     }
     return folder;
 }
-
-// Where distributions keep their x86-64 libraries.
-constexpr const char* kLibraryFolders[] = {"/usr/lib/x86_64-linux-gnu", "/lib/x86_64-linux-gnu", "/usr/lib64", "/lib64",
-                                           "/usr/lib", "/lib", "/usr/local/lib64", "/usr/local/lib"};
 
 // The kit's libraries by other names on some distributions: Debian and
 // Ubuntu name shaderc's libshaderc.so.1 (its soname too, so the game program
@@ -134,16 +133,8 @@ std::string install_text(const std::string& what, const std::vector<const Packag
 
 // ---------------------------------------------------------------- libraries
 
-bool x86_64_elf(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    unsigned char header[20] = {};
-    if (!in.read(reinterpret_cast<char*>(header), sizeof header)) return false;
-    // ELF, 64-bit, little-endian, machine 62 (x86-64).
-    return std::memcmp(header, "\x7f" "ELF", 4) == 0 && header[4] == 2 && header[5] == 1 && header[18] == 62 &&
-           header[19] == 0;
-}
-
-// The dynamic loader's cache (ldconfig -p): soname -> file, x86-64 only.
+// The dynamic loader's cache (ldconfig -p): soname -> file, this processor's
+// only.
 const std::map<std::string, fs::path>& loader_cache() {
     static const std::map<std::string, fs::path> cache = [] {
         std::map<std::string, fs::path> entries;
@@ -152,34 +143,28 @@ const std::map<std::string, fs::path>& loader_cache() {
             if (!ldconfig && ::access(path, X_OK) == 0) ldconfig = path;
         }
         if (!ldconfig) return entries;
-        // "\tlibSDL3.so.0 (libc6,x86-64) => /usr/lib/libSDL3.so.0"
         run({{ldconfig->string(), "-p"}}, [&](std::string_view line) {
-            const size_t arrow = line.find(" => ");
-            const size_t flags = line.find(" (");
-            if (arrow == std::string_view::npos || flags == std::string_view::npos || flags > arrow) return;
-            if (line.substr(flags, arrow - flags).find("x86-64") == std::string_view::npos) return;
-            std::string_view name = line.substr(0, flags);
-            name.remove_prefix(std::min(name.find_first_not_of(" \t"), name.size()));
-            entries.emplace(std::string(name), fs::path(line.substr(arrow + 4)));
+            if (auto library = cached_library(line)) entries.insert(std::move(*library));
         });
         return entries;
     }();
     return cache;
 }
 
-// The first of the names that is an x86-64 file in the folder.
+// The first of the names that is a file for this processor in the folder.
 std::optional<fs::path> in_folder(const fs::path& folder, const std::vector<std::string>& names) {
     std::error_code ec;
     for (const std::string& name : names) {
         const fs::path path = folder / name;
-        if (fs::exists(path, ec) && x86_64_elf(path)) return path;
+        if (fs::exists(path, ec) && elf_for(path)) return path;
     }
     return std::nullopt;
 }
 
 } // namespace
 
-std::vector<std::string> missing_processor_features() {
+std::vector<std::string> missing_processor_features(Processor processor) {
+    if (processor == Processor::aarch64) return {};
     // x86-64-v2 and v3 as the x86-64 psABI defines them (/proc/cpuinfo calls
     // LZCNT abm, and lists XSAVE, not OSXSAVE).
     static constexpr std::pair<const char*, const char*> kFeatures[] = {
@@ -202,6 +187,25 @@ std::vector<std::string> missing_processor_features() {
         if (std::find(present.begin(), present.end(), flag) == present.end()) missing.emplace_back(name);
     }
     return missing;
+}
+
+bool x86_memory_order() {
+    if constexpr (kProcessor == Processor::x86_64) return true;
+    // <linux/prctl.h> in Asahi Linux, not in the kernel's own headers.
+    constexpr int kGetMemoryModel = 0x6d4d444c, kSetMemoryModel = 0x4d4d444c;
+    constexpr unsigned long kTso = 1; // ("total store order": x86-64's)
+    const pid_t pid = ::fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        const bool on = ::prctl(kSetMemoryModel, kTso, 0UL, 0UL, 0UL) == 0 &&
+                        ::prctl(kGetMemoryModel, 0UL, 0UL, 0UL, 0UL) == static_cast<int>(kTso);
+        ::_exit(on ? 0 : 1);
+    }
+    int status = 0;
+    while (::waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
 unsigned processors() {
@@ -288,6 +292,33 @@ std::vector<std::string> compiler_candidates() {
     return candidates;
 }
 
+bool elf_for(const fs::path& file, Processor processor) {
+    std::ifstream in(file, std::ios::binary);
+    unsigned char header[20] = {};
+    if (!in.read(reinterpret_cast<char*>(header), sizeof header)) return false;
+    // ELF, 64-bit, little-endian, the processor's machine.
+    return std::memcmp(header, "\x7f" "ELF", 4) == 0 && header[4] == 2 && header[5] == 1 &&
+           static_cast<unsigned>(header[18] | header[19] << 8) == launcher::elf_machine(processor);
+}
+
+std::optional<std::pair<std::string, fs::path>> cached_library(std::string_view line, Processor processor) {
+    // "\tlibSDL3.so.0 (libc6,x86-64) => /usr/lib/libSDL3.so.0" ("libc6,AArch64" on ARM64)
+    const std::string_view flag = processor == Processor::aarch64 ? "AArch64" : "x86-64";
+    const size_t arrow = line.find(" => ");
+    const size_t flags = line.find(" (");
+    if (arrow == std::string_view::npos || flags == std::string_view::npos || flags > arrow) return std::nullopt;
+    if (line.substr(flags, arrow - flags).find(flag) == std::string_view::npos) return std::nullopt;
+    std::string_view name = line.substr(0, flags);
+    name.remove_prefix(std::min(name.find_first_not_of(" \t"), name.size()));
+    return std::pair{std::string(name), fs::path(line.substr(arrow + 4))};
+}
+
+std::vector<fs::path> usual_library_folders(Processor processor) {
+    const std::string debian = processor == Processor::aarch64 ? "aarch64-linux-gnu" : "x86_64-linux-gnu";
+    return {"/usr/lib/" + debian, "/lib/" + debian, "/usr/lib64",       "/lib64",
+            "/usr/lib",           "/lib",           "/usr/local/lib64", "/usr/local/lib"};
+}
+
 std::optional<Library> find_library(const std::string& soname, const std::vector<fs::path>& folders) {
     std::vector<std::string> names{soname};
     for (const auto& [name, other] : kOtherNames) {
@@ -296,14 +327,14 @@ std::optional<Library> find_library(const std::string& soname, const std::vector
     // (Either name in the loader's cache before either in a folder: then the
     // game program needs no run path.)
     for (const std::string& name : names) {
-        if (const auto it = loader_cache().find(name); it != loader_cache().end() && x86_64_elf(it->second)) {
+        if (const auto it = loader_cache().find(name); it != loader_cache().end() && elf_for(it->second)) {
             return Library{it->second, true};
         }
     }
     for (const fs::path& folder : folders) {
         if (const auto path = in_folder(folder, names)) return Library{*path, false};
     }
-    for (const char* folder : kLibraryFolders) {
+    for (const fs::path& folder : usual_library_folders()) {
         if (const auto path = in_folder(folder, names)) return Library{*path, false};
     }
     return std::nullopt;
@@ -385,9 +416,11 @@ const System& this_system() {
             break;
         }
         std::error_code ec;
+        const std::vector<fs::path> folders = usual_library_folders();
         const bool usual = loader_cache().contains("libc.so.6") ||
-                           std::any_of(std::begin(kLibraryFolders), std::end(kLibraryFolders),
-                                       [](const char* folder) { return in_folder(folder, {"libc.so.6"}).has_value(); });
+                           std::any_of(folders.begin(), folders.end(), [](const fs::path& folder) {
+                               return in_folder(folder, {"libc.so.6"}).has_value();
+                           });
         return parse_system(text, fs::exists("/run/ostree-booted", ec), usual);
     }();
     return system;

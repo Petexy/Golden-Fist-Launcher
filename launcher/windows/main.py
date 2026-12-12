@@ -24,11 +24,14 @@ def main():
     parser.add_argument('--build-dir', type=Path)
     parser.add_argument('--config', type=Path)
     parser.add_argument('--worker', choices=('setup', 'build', 'install', 'update', 'upgrade', 'import', 'shared',
-                                                 'remove', 'launcher', 'files', 'shaders'))
+                                                 'remove', 'export', 'import-file', 'launcher', 'files',
+                                                 'shaders'))
     parser.add_argument('--cancel-file', type=Path)
     parser.add_argument('--ui-smoke-test', type=Path)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--outfits', default='none')     # (an import: whose outfits, as import_character.py)
+    # (fighters in a file: the folder --worker export makes it in, the one import-file and --query file read)
+    parser.add_argument('--file', default='')
     parser.add_argument('--query', choices=query.NAMES)
     parser.add_argument('--action', choices=query.ACTIONS) # (--query check: before which task)
     # (the copies the player chose for a Tekken 3 fighter: the status asks about them, an import reads them)
@@ -39,7 +42,7 @@ def main():
     args = parser.parse_args()
     settings = Settings(args.build_dir, args.config)
     settings.copies = {'tekken3': args.tekken3, '3ds': args.look3ds, 'look': args.look}
-    if args.query: return query.main(args.query, settings, args.fighters, args.action)
+    if args.query: return query.main(args.query, settings, args.fighters, args.action, args.file)
     if args.worker:
         cancelled = lambda: bool(args.cancel_file and args.cancel_file.exists())
         # (The launcher's update stops only where it can: never half-way through replacing the .exe or its files.)
@@ -51,7 +54,7 @@ def main():
                 _thread.interrupt_main()
             threading.Thread(target=watch_cancel, daemon=True).start()
         try:
-            worker(settings, args.worker, args.fighters, cancelled, args.outfits)
+            worker(settings, args.worker, args.fighters, cancelled, args.outfits, args.file)
         except KeyboardInterrupt:
             print('Cancelled. Completed extraction data is kept.', flush=True)
             return 130

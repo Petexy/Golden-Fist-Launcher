@@ -8,6 +8,8 @@ const char* task_kind_name(TaskKind kind) {
     case TaskKind::kUpdate: return "upgrade";
     case TaskKind::kImport: return "import";
     case TaskKind::kRemove: return "remove";
+    case TaskKind::kExportFile: return "export";
+    case TaskKind::kFileImport: return "import-file";
     case TaskKind::kUninstall: return "uninstall";
     case TaskKind::kLauncherUpdate: return "launcher";
     case TaskKind::kLauncherFiles: return "files";
@@ -31,8 +33,12 @@ Caps Caps::linux_caps() {
     c.packages_download = true;
     c.game_error_report = true;
     c.game_outside = true;
-    c.cancellable = {TaskKind::kInstall,  TaskKind::kUpdate,  TaskKind::kImport,        TaskKind::kRemove,
-                     TaskKind::kPackages, TaskKind::kShaders, TaskKind::kLauncherUpdate};
+    c.cancellable = {TaskKind::kInstall,  TaskKind::kUpdate,  TaskKind::kImport,         TaskKind::kRemove,
+                     TaskKind::kPackages, TaskKind::kShaders, TaskKind::kLauncherUpdate, TaskKind::kExportFile,
+                     TaskKind::kFileImport};
+#if defined(__aarch64__)
+    c.file_first = true;
+#endif
     c.close_policy = ClosePolicy::kAskStopAndQuit;
     c.platform_name = "Linux";
     return c;
@@ -48,7 +54,8 @@ Caps Caps::windows_caps() {
     c.task_log_file = true;
     c.branch_updates = true;
     // (As window.py today: the workers that stop at a cancel file. OPEN: the long builds could too.)
-    c.cancellable = {TaskKind::kImport, TaskKind::kRemove, TaskKind::kLauncherUpdate, TaskKind::kLauncherFiles};
+    c.cancellable = {TaskKind::kImport,        TaskKind::kRemove,     TaskKind::kLauncherUpdate,
+                     TaskKind::kLauncherFiles, TaskKind::kExportFile, TaskKind::kFileImport};
     c.close_policy = ClosePolicy::kRefuse;
     c.platform_name = "Windows";
     return c;

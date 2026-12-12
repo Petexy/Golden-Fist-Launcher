@@ -23,6 +23,7 @@ std::map<std::string, std::string> importer_environment(const fs::path& kit,
     // (The importer's C parts, so that no C compiler is needed: ttt2char/native.py.)
     if (exists(kit / "native/decimate.so")) env["TTT2_NATIVE_DECIMATE"] = path_utf8(kit / "native/decimate.so");
     if (exists(kit / "native/oodle.so")) env["TTT2_NATIVE_OODLE"] = path_utf8(kit / "native/oodle.so");
+    if (exists(kit / "native/oodle_helper")) env["TTT2_NATIVE_OODLE_HELPER"] = path_utf8(kit / "native/oodle_helper");
     return env;
 }
 
@@ -71,6 +72,8 @@ const char* worker_action(TaskKind kind) {
     case TaskKind::kShaders: return "shaders";
     case TaskKind::kImport: return "import";
     case TaskKind::kRemove: return "remove";
+    case TaskKind::kExportFile: return "export";
+    case TaskKind::kFileImport: return "import-file";
     default: return "";
     }
 }
@@ -92,7 +95,8 @@ Command WindowsCommands::query(const Facts& facts, const std::string& name) cons
 }
 
 Command WindowsCommands::worker_command(const Facts& facts, const std::string& action,
-                                        const std::vector<std::string>& names, const std::string& outfits) const {
+                                        const std::vector<std::string>& names, const std::string& outfits,
+                                        const fs::path& file) const {
     const WindowsState& w = facts.windows;
     static int serial = 0;
     const std::string stamp_text = stamp ? stamp() : std::to_string(++serial);
@@ -112,7 +116,8 @@ Command WindowsCommands::worker_command(const Facts& facts, const std::string& a
               path_utf8(c.cancel_file),
               "--outfits",
               outfits.empty() ? "none" : outfits};
-    if (action == "import" || action == "shared") {
+    if (!file.empty()) c.argv.insert(c.argv.end(), {"--file", path_utf8(file)});
+    if (action == "import" || action == "shared" || action == "import-file") {
         const auto copies = copy_args(facts);
         c.argv.insert(c.argv.end(), copies.begin(), copies.end());
     }
@@ -175,6 +180,25 @@ Command WindowsCommands::remove(const Facts& facts, const std::vector<std::strin
     return worker_command(facts, "remove", names, {});
 }
 
+std::optional<Command> WindowsCommands::file(const Facts& facts, const fs::path& path) {
+    if (facts.python.empty() || facts.windows.root.empty()) return std::nullopt;
+    Command c = query(facts, "file");
+    c.argv.insert(c.argv.end(), {"--file", path_utf8(path)});
+    return c;
+}
+
+std::optional<Command> WindowsCommands::export_file(const Facts& facts, const std::vector<std::string>& names,
+                                                    const fs::path& folder) {
+    if (facts.python.empty() || facts.windows.root.empty()) return std::nullopt;
+    return worker_command(facts, "export", names, {}, folder);
+}
+
+std::optional<Command> WindowsCommands::import_file(const Facts& facts, const std::vector<std::string>& names,
+                                                    const fs::path& file) {
+    if (facts.python.empty() || facts.windows.root.empty()) return std::nullopt;
+    return worker_command(facts, "import-file", names, {}, file);
+}
+
 Command WindowsCommands::update(const Facts& facts) { return worker_command(facts, "upgrade", {}, {}); }
 
 Command WindowsCommands::shaders(const Facts& facts) { return worker_command(facts, "shaders", {}, {}); }
@@ -187,7 +211,8 @@ std::optional<Command> WindowsCommands::presave(const Facts& facts, TaskKind kin
 std::optional<Command> WindowsCommands::precheck(const Facts& facts, TaskKind kind,
                                                  const std::vector<std::string>& names) {
     static const std::set<std::string> kChecked = {"setup",   "build",  "install", "update",
-                                                   "upgrade", "import", "remove",  "shaders"};
+                                                   "upgrade", "import", "remove",  "shaders",
+                                                   "export",  "import-file"};
     const std::string action = worker_action(kind);
     if (!kChecked.count(action) || facts.python.empty() || facts.windows.root.empty()) return std::nullopt;
     return check(facts, action, names);
@@ -246,6 +271,35 @@ Command LinuxCommands::remove(const Facts& facts, const std::vector<std::string>
     return c;
 }
 
+std::optional<Command> LinuxCommands::file(const Facts& facts, const fs::path& path) {
+    if (facts.importer.empty() || facts.python.empty()) return std::nullopt;
+    Command c = script(facts, importer_env, "launcher.py");
+    c.argv.insert(c.argv.end(), {"file", path_utf8(path)});
+    return c;
+}
+
+std::optional<Command> LinuxCommands::export_file(const Facts& facts, const std::vector<std::string>& names,
+                                                  const fs::path& folder) {
+    if (facts.importer.empty() || facts.python.empty()) return std::nullopt;
+    Command c = script(facts, importer_env, "import_character.py");
+    c.argv.insert(c.argv.end(), names.begin(), names.end());
+    c.argv.insert(c.argv.end(), {"--export", path_utf8(folder), "--launcher-version", facts.launcher_version,
+                                 "--progress"});
+    return c;
+}
+
+std::optional<Command> LinuxCommands::import_file(const Facts& facts, const std::vector<std::string>& names,
+                                                  const fs::path& file) {
+    if (facts.importer.empty() || facts.python.empty()) return std::nullopt;
+    Command c = script(facts, importer_env, "import_character.py");
+    c.argv.insert(c.argv.end(), names.begin(), names.end());
+    c.argv.insert(c.argv.end(),
+                  {"--import", path_utf8(file), "--game", path_utf8(facts.install.folder), "--progress"});
+    const auto copies = copy_args(facts);
+    c.argv.insert(c.argv.end(), copies.begin(), copies.end());
+    return c;
+}
+
 Command LinuxCommands::packages(const Facts& facts) {
     Command c = script(facts, importer_env, "get_python_packages.py");
     c.argv.push_back("--progress");
@@ -297,7 +351,8 @@ LauncherModel::LauncherModel(Facts facts, Parts parts)
 
 bool LauncherModel::busy() const {
     return runner_.running() || before_.has_value() || facts_.status_loading || facts_.owned.state == OwnedState::kChecking ||
-           (facts_.preflight && facts_.preflight->running) || release_checking_ || main_checking_;
+           (facts_.preflight && facts_.preflight->running) || release_checking_ || main_checking_ ||
+           (facts_.transfer && facts_.transfer->loading);
 }
 
 void LauncherModel::sync() {
@@ -351,7 +406,7 @@ void LauncherModel::tick(double now) {
                                   {{"version", facts_.launcher_version}}),
                                tr("model.done", "Done.")});
             for (UpdatePart& p : update_parts(without, plan))
-                if (p.kind != "later") c.parts.push_back(std::move(p));
+                if (p.done_by_update()) c.parts.push_back(std::move(p));
             c.at = 1;
             c.launcher_to = facts_.launcher_version;
             c.results.push_back(tr("model.result_launcher", "launcher {version}", {{"version", facts_.launcher_version}}));
@@ -393,7 +448,7 @@ void LauncherModel::start_update_all(double now) {
     }
     Chain c;
     for (UpdatePart& p : update_parts(facts_, plan))
-        if (p.kind != "later") c.parts.push_back(std::move(p));
+        if (p.done_by_update()) c.parts.push_back(std::move(p));
     c.launcher_to = plan.launcher_to;
     c.later = plan.later;
     chain_ = std::move(c);
@@ -632,7 +687,7 @@ void LauncherModel::check_release(double now) {
                          facts_.newer.reset(); // (none published, or none newer than this one)
                  }
              } else if (code == 0 || json::parse(release_out_)) {
-                 const ReleaseAnswer answer = parse_release(answer_of(release_out_));
+                 const ReleaseAnswer answer = parse_release(answer_of(release_out_), parts_.update.processor);
                  if (self_update_->on_release) self_update_->on_release(answer);
              }
              done_job_ = std::move(release_job_);
@@ -804,6 +859,105 @@ void LauncherModel::start_import(const std::vector<std::string>& asked, double n
                   : tekken7          ? "Tekken 7"
                                      : "";
     start_task(std::move(spec), now);
+}
+
+void LauncherModel::start_file_task(bool importing, const std::vector<std::string>& names, const fs::path& file,
+                                    const std::vector<std::string>& older, double now) {
+    const std::string refusal = importing ? tr("file.cannot_import", "Cannot import fighters")
+                                          : tr("file.cannot_export_any", "Cannot export fighters");
+    if (const std::string why = importing ? file_import_why(facts_) : file_export_why(facts_); !why.empty())
+        return refuse(refusal, why, now);
+    if (names.empty()) return refuse(refusal, tr("file.tick_one", "Tick at least one fighter first."), now);
+    TaskSpec spec;
+    spec.kind = importing ? TaskKind::kFileImport : TaskKind::kExportFile;
+    spec.names = names;
+    spec.file = file;
+    spec.older = older;
+    // (A file's fighters by the file's names, when this PC's status is not known.)
+    std::map<std::string, std::string> displays;
+    if (facts_.transfer && facts_.transfer->contents)
+        for (const FileFighter& f : facts_.transfer->contents->fighters) displays[f.name] = f.display;
+    if (facts_.status)
+        for (const Fighter& f : facts_.status->fighters) displays[f.name] = f.display;
+    if (!displays.empty()) runner_.set_names(displays);
+    const auto display = displays.find(names[0]);
+    spec.subject = names.size() > 1 ? trn("common.fighters", static_cast<long long>(names.size()), "{n} fighter",
+                                          "{n} fighters")
+                   : display != displays.end() ? display->second
+                                               : names[0];
+    spec.title = importing ? tr("model.importing", "Importing {what}", {{"what", spec.subject}})
+                           : tr("model.exporting", "Exporting {what}", {{"what", spec.subject}});
+    const auto command = importing ? parts_.commands.import_file(facts_, names, file)
+                                   : parts_.commands.export_file(facts_, names, file);
+    if (!command) return refuse(refusal, tr("model.files_incomplete", "The launcher's files are incomplete."), now);
+    spec.command = *command;
+    facts_.transfer.reset(); // (its page is done: the task's result follows)
+    start_task(std::move(spec), now);
+}
+
+// A file of fighters chosen: its page opens while launcher.py reads what is in it.
+void LauncherModel::look_at_file(const fs::path& file, double now) {
+    (void)now;
+    last_file_ = file;
+    facts_.transfer = Transfer{};
+    Transfer& t = *facts_.transfer;
+    t.importing = true;
+    t.file = file;
+    if (file_job_) { // (another file was still looked at: its answer is not waited for)
+        file_job_->terminate();
+        done_job_ = std::move(file_job_);
+    }
+    const int serial = ++file_serial_;
+    const auto command = parts_.commands.file(facts_, file);
+    if (!command) {
+        t.error = tr("model.files_incomplete", "The launcher's files are incomplete.");
+        return;
+    }
+    file_out_.clear();
+    file_err_.clear();
+    t.loading = true;
+    std::string error;
+    auto job = parts_.starter.start(
+        *command,
+        {[this, serial](const std::string& line, bool is_error) {
+             if (serial == file_serial_) (is_error ? file_err_ : file_out_) += line + "\n";
+         },
+         [this, serial](int) {
+             if (serial != file_serial_) return;
+             done_job_ = std::move(file_job_);
+             if (!facts_.transfer || !facts_.transfer->importing) return;
+             Transfer& asked = *facts_.transfer;
+             asked.loading = false;
+             std::string why;
+             asked.contents = parse_fighter_file(answer_of(file_out_), &why);
+             if (!asked.contents) {
+                 std::string last = file_err_;
+                 while (!last.empty() && last.back() == '\n') last.pop_back();
+                 if (const size_t at = last.rfind('\n'); at != std::string::npos) last.erase(0, at + 1);
+                 asked.error = tr("file.no_answer", "The file could not be looked at: {why}.",
+                                  {{"why", last.empty() ? why : last}});
+             }
+             for (const std::string& name : transfer_preselected(facts_)) asked.picked.insert(name);
+         }},
+        &error);
+    if (!job) {
+        t.loading = false;
+        t.error = tr("model.python_cannot_start", "Python cannot start: {error}", {{"error", error}});
+    } else if (t.loading) {
+        file_job_ = std::move(job);
+    } else {
+        done_job_ = std::move(job); // (it ended before start() returned)
+    }
+}
+
+std::vector<Effect> LauncherModel::chosen_export(const fs::path& folder, double now) {
+    now_ = now;
+    if (folder.empty() || !facts_.transfer || facts_.transfer->importing) return {};
+    std::vector<std::string> names;
+    for (const std::string& name : transfer_choices(facts_))
+        if (facts_.transfer->picked.count(name)) names.push_back(name);
+    start_file_task(false, names, folder, {}, now);
+    return {};
 }
 
 bool LauncherModel::remove_refused(double now) {
@@ -1050,6 +1204,11 @@ void LauncherModel::set_launcher_settings(LauncherSettings s) {
 }
 
 std::vector<Effect> LauncherModel::chosen_copy(const std::string& what, const fs::path& copy, double now) {
+    if (what == kFightersFile) {
+        now_ = now;
+        if (!copy.empty()) look_at_file(copy, now);
+        return {};
+    }
     if (what != kTekken3 && what != kLook3ds) return {};
     LauncherSettings s = launcher_;
     (what == kTekken3 ? s.tekken3_copy : s.look3ds_copy) = copy.empty() ? std::string() : path_utf8(copy);
@@ -1456,7 +1615,55 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         auto saved = chosen_copy(kLook3ds, {}, now);
         effects.insert(effects.end(), saved.begin(), saved.end());
     }
-    else if (id == "dlc" || id == "dlc:tekken8") // (both games' open together)
+    else if (id == "import-file" || id == "transfer-file") {
+        if (const std::string why = file_import_why(facts_); !why.empty())
+            refuse(tr("file.cannot_import", "Cannot import fighters"), why, now);
+        else
+            effects.push_back({Effect::Kind::kChooseCopy, kFightersFile, last_file_, {}, {}});
+    } else if (id == "export-file") {
+        if (const std::string why = file_export_why(facts_); !why.empty())
+            refuse(tr("file.cannot_export_any", "Cannot export fighters"), why, now);
+        else {
+            facts_.transfer = Transfer{};
+            for (const std::string& name : transfer_preselected(facts_)) facts_.transfer->picked.insert(name);
+        }
+    } else if (id == "transfer-close") {
+        facts_.transfer.reset();
+        if (file_job_) file_job_->terminate();
+    } else if (id == "transfer-all") {
+        const auto choices = transfer_choices(facts_);
+        if (!task && !choices.empty()) {
+            std::set<std::string>& picked = facts_.transfer->picked;
+            const bool all = std::all_of(choices.begin(), choices.end(),
+                                         [&](const std::string& n) { return picked.count(n) > 0; });
+            picked.clear();
+            if (!all) picked.insert(choices.begin(), choices.end());
+        }
+    } else if (const auto name = rest("transfer:")) {
+        const auto choices = transfer_choices(facts_);
+        if (!task && std::find(choices.begin(), choices.end(), *name) != choices.end()) {
+            std::set<std::string>& picked = facts_.transfer->picked;
+            if (!picked.erase(*name)) picked.insert(*name);
+        }
+    } else if (id == "transfer-start") {
+        if (!facts_.transfer) {
+            said_ = "no file of fighters is open";
+        } else if (const TransferView page = transfer_view(facts_); !page.start.enabled) {
+            refuse(facts_.transfer->importing ? tr("file.cannot_import", "Cannot import fighters")
+                                              : tr("file.cannot_export_any", "Cannot export fighters"),
+                   page.start.why, now);
+        } else if (!facts_.transfer->importing) {
+            effects.push_back({Effect::Kind::kChooseFolder, kExportFolder, {}, {}, {}});
+        } else {
+            std::vector<std::string> names, older;
+            for (const FileFighter& f : facts_.transfer->contents->fighters) {
+                if (!f.can || !facts_.transfer->picked.count(f.name)) continue;
+                names.push_back(f.name);
+                if (f.older) older.push_back(f.name);
+            }
+            start_file_task(true, names, facts_.transfer->file, older, now);
+        }
+    } else if (id == "dlc" || id == "dlc:tekken8") // (both games' open together)
         facts_.dlc_expanded = !facts_.dlc_expanded;
     else if (id == "task") {
         if (task)
@@ -1479,6 +1686,19 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             runner_.close();
             if (spec.kind == TaskKind::kRemove) start_remove(spec.names, now);
             else start_import(spec.names, now);
+        } else if ((spec.kind == TaskKind::kExportFile || spec.kind == TaskKind::kFileImport) && !spec.names.empty()) {
+            // (Those an import brought already are here: only the rest again, or, with all of them here, what they
+            // share.)
+            std::vector<std::string> names = spec.names;
+            const std::vector<std::string> here = runner_.last().added;
+            if (spec.kind == TaskKind::kFileImport)
+                std::erase_if(names, [&](const std::string& n) {
+                    return std::find(here.begin(), here.end(), n) != here.end();
+                });
+            runner_.close();
+            if (names.empty() && finishes_shared(facts_, spec.names)) start_import(spec.names, now);
+            else start_file_task(spec.kind == TaskKind::kFileImport, names.empty() ? spec.names : names, spec.file,
+                                 spec.older, now);
         }
     } else if (id == "details")
         runner_.set_details(!runner_.view().details.checked);
@@ -1682,6 +1902,11 @@ View LauncherModel::view() const {
             later += (later.empty() ? "" : "; ") + tr("update.later_item", "{name} ({why})", {{"name", name}, {"why", w}});
         }
         if (!later.empty()) ch.later = tr("model.left_for_later", "Left for later: {list}.", {{"list", later}});
+        // (Every part done, and fighters this PC cannot update: told with the result, as Home says it from now on.)
+        if (const auto notice = reexport_notice(facts_); notice && c.done)
+            ch.later = ch.later.empty() ? notice->text
+                                        : tr("common.two_sentences", "{first} {second}",
+                                             {{"first", ch.later}, {"second", notice->text}});
     }
     v.dialog = dialog_;
     if (dialog_ && dialog_->id == "uninstall")

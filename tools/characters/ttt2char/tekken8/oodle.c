@@ -36,6 +36,9 @@
  * Written for this project (no third-party code).
  */
 #define _GNU_SOURCE
+#ifdef OODLE8_ALONE
+#include "oodle_alone.h"
+#else
 #ifdef _WIN32
 #include "oodle_windows.h"
 #else
@@ -54,6 +57,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000

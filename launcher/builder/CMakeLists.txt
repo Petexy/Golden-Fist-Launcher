@@ -17,7 +17,7 @@
 # kit/VERSION            the launcher's version and this build's commit
 # kit/t7helper.exe       the Tekken 7 helper, when MinGW is there to build it
 # kit/t8helper.exe       the Tekken 8 helper, likewise
-# kit/native/*.so        the importer's C parts (ttt2char/native.py)
+# kit/native/*           the importer's C parts (ttt2char/native.py)
 #
 # The same layout is installed to <prefix>/lib/ttt2/kit.
 
@@ -174,6 +174,14 @@ add_custom_command(OUTPUT ${stub_source}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake ttt2_kit_runtime ${kit_archive_files} VERBATIM)
 
+# The generated code's option for ARM64 processors that cannot order memory
+# as x86-64 does (cafe/generated.h); ttt2-build asks the player's. The
+# archives are the same for both.
+set(ordered)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(ordered -DCAFE_ORDERED_MEMORY=1)
+endif()
+
 # The libraries' files as this build links them; kit_ini.cmake reads their
 # sonames once they are known. It also compiles the stub into the kit, and
 # links it with the kit into kit_check (not part of the kit) to prove the
@@ -181,7 +189,7 @@ add_custom_command(OUTPUT ${stub_source}
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt CONTENT "$<JOIN:${libraries},\n>\n")
 add_custom_command(OUTPUT ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o
     COMMAND ${CMAKE_COMMAND} -DKIT_INI=${TTT2_KIT_DIR}/kit.ini -DVERSION=${TTT2_KIT_VERSION}
-        "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
+        "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DORDERED=${ordered}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
         -DLIBRARIES=${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt -DREADELF=${readelf}
         -DCXX=${CMAKE_CXX_COMPILER} -DSTUB_SOURCE=${stub_source} -DSTUB_OBJECT=${TTT2_KIT_DIR}/lib/generated_stub.o
         -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -DRECOMP=${TTT2_KIT_DIR}/bin/cafe-recomp
@@ -210,14 +218,43 @@ endif()
 
 # Nor a C compiler (SteamOS has none): the importer's C parts, which
 # ttt2char/native.py otherwise builds on the player's PC (Tekken 8's imports,
-# a decimated model such as Noctis's), built here with its options; the
-# launcher names them ($TTT2_NATIVE_DECIMATE, $TTT2_NATIVE_OODLE).
+# a decimated model such as Noctis's), built here with its options (on ARM64
+# TTT2_PROCESSOR_OPTIONS of the repository's CMakeLists.txt among them); the
+# launcher names them ($TTT2_NATIVE_DECIMATE, $TTT2_NATIVE_OODLE) when the kit
+# has them. oodle.so is x86-64's only: it runs Tekken 8's own x86-64 code. ARM64
+# has oodle_helper instead ($TTT2_NATIVE_OODLE_HELPER), the same as an x86-64
+# program for the translator such a computer runs Steam's games with
+# (ttt2char/tekken8/translated.py). It needs no C library, so Clang and LLD
+# make it on any processor; the options are native.py's (KINDS, 'x86-64').
 set(native_source ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char)
+set(native_parts decimate)
 add_library(ttt2_native_decimate MODULE ${native_source}/convert/decimate.c)
 target_link_libraries(ttt2_native_decimate PRIVATE m)
-add_library(ttt2_native_oodle MODULE ${native_source}/tekken8/oodle.c)
-target_link_libraries(ttt2_native_oodle PRIVATE pthread)
-foreach(part decimate oodle)
+if(NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    list(APPEND native_parts oodle)
+    add_library(ttt2_native_oodle MODULE ${native_source}/tekken8/oodle.c)
+    target_link_libraries(ttt2_native_oodle PRIVATE pthread)
+else()
+    find_program(TTT2_CLANG clang)
+    find_program(TTT2_LLD ld.lld)
+    if(TTT2_CLANG AND TTT2_LLD)
+        set(helper ${TTT2_KIT_DIR}/native/oodle_helper)
+        set(helper_sources ${native_source}/tekken8/oodle_helper.c ${native_source}/tekken8/oodle.c
+            ${native_source}/tekken8/oodle_alone.h)
+        add_custom_command(OUTPUT ${helper}
+            COMMAND ${CMAKE_COMMAND} -E make_directory ${TTT2_KIT_DIR}/native
+            COMMAND ${TTT2_CLANG} -O2 -std=gnu11 -Wall --target=x86_64-linux-gnu -ffreestanding -nostdlibinc -fno-pie
+                -fno-stack-protector -nostdlib -static -fuse-ld=lld -Wl,-z,noexecstack,-z,max-page-size=65536,-s
+                -o ${helper} ${native_source}/tekken8/oodle_helper.c
+            DEPENDS ${helper_sources} VERBATIM)
+        list(APPEND kit_files ${helper})
+    else()
+        message(STATUS "No Clang with LLD: the launcher's kit has no oodle_helper (the importer builds it)")
+    endif()
+endif()
+set(native_targets)
+foreach(part IN LISTS native_parts)
+    list(APPEND native_targets ttt2_native_${part})
     set_target_properties(ttt2_native_${part} PROPERTIES PREFIX "" OUTPUT_NAME ${part}
         LIBRARY_OUTPUT_DIRECTORY ${TTT2_KIT_DIR}/native C_STANDARD 11 C_EXTENSIONS ON)
     target_compile_options(ttt2_native_${part} PRIVATE -O2 -Wall)
@@ -236,8 +273,7 @@ target_link_libraries(ttt2-build PRIVATE ZArchive::zarchive OpenSSL::Crypto)
 target_compile_options(ttt2-build PRIVATE -Wall -Wextra -Wpedantic)
 set_target_properties(ttt2-build PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${TTT2_KIT_DIR}/bin)
 
-add_custom_target(ttt2_kit ALL DEPENDS ${kit_files} ttt2_kit_runtime ttt2-build ttt2_native_decimate
-    ttt2_native_oodle)
+add_custom_target(ttt2_kit ALL DEPENDS ${kit_files} ttt2_kit_runtime ttt2-build ${native_targets})
 
 install(DIRECTORY ${TTT2_KIT_DIR}/ DESTINATION lib/ttt2/kit USE_SOURCE_PERMISSIONS)
 
@@ -254,7 +290,11 @@ set_tests_properties(ttt2_build_system_test PROPERTIES PASS_REGULAR_EXPRESSION "
 add_test(NAME ttt2_build_compiler_test COMMAND ttt2-build check --compiler /bin/false --work ${check_work}/compiler)
 set_tests_properties(ttt2_build_compiler_test PROPERTIES
     PASS_REGULAR_EXPRESSION "@error cannot use the compiler /bin/false: it does not run")
-foreach(case masquerade broken_kit)
+set(check_cases masquerade other_processor broken_kit)
+if(ordered)
+    list(APPEND check_cases memory_order)
+endif()
+foreach(case IN LISTS check_cases)
     add_test(NAME ttt2_build_${case}_test
         COMMAND ${CMAKE_COMMAND} -DCASE=${case} -DBUILD=$<TARGET_FILE:ttt2-build> -DCXX=${CMAKE_CXX_COMPILER}
             -DAR=${CMAKE_AR} -DWORK=${check_work}/${case} -P ${CMAKE_CURRENT_SOURCE_DIR}/check_test.cmake)

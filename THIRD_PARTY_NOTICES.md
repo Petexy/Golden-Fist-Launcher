@@ -46,17 +46,18 @@ licenses of their own:
 | ZArchive (Exzap) | the kit: the builder, and the game program built with it | MIT-0 (its sha_256.c, from amosnier/sha-2: Unlicense or 0BSD) | `licenses/ZArchive.txt` |
 | AMD's address library (Advanced Micro Devices; decaf-emu/addrlib) | the kit: the game program built with it | MIT | `licenses/addrlib.txt` |
 | MinGW-w64's runtime | the kit's `t7helper.exe` and `t8helper.exe` | its own and others it lists | `licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt` |
-| AppImage type 2 runtime (probonopd), built from commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef` (the runtime names it) | the AppImage's first part (`runtime_sha256` in `launcher/appimage/make_appimage.sh`) | MIT | `licenses/appimage-runtime/type2-runtime.txt` |
+| AppImage type 2 runtime (probonopd), built from commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, the ARM64 AppImage's from `dd6cebedcbddde9c82f89b011e8e1d40b6e43868` (each runtime names its own) | the AppImage's first part (`runtime_sha256` in `launcher/appimage/make_appimage.sh`) | MIT | `licenses/appimage-runtime/type2-runtime.txt` |
 | libfuse 3.15.0, changed by the runtime's `patches/libfuse/mount.c.diff` | in that runtime | LGPL 2.1 | `licenses/appimage-runtime/libfuse-LGPL2.txt` |
 | squashfuse 0.5.2 (Dave Vasilevsky, Phillip Lougher) | in that runtime | BSD 2-Clause | `licenses/appimage-runtime/squashfuse.txt` |
 | zstd 1.5.6 (Meta Platforms) | in that runtime | BSD 3-Clause (or GPL 2) | `licenses/appimage-runtime/zstd.txt` |
-| zlib 1.3.2 (Jean-loup Gailly and Mark Adler) | in that runtime | zlib | `licenses/appimage-runtime/zlib.txt` |
+| zlib 1.3.2, in the ARM64 one 1.3.1 (Jean-loup Gailly and Mark Adler) | in that runtime | zlib | `licenses/appimage-runtime/zlib.txt` |
 | mimalloc (Microsoft, Daan Leijen) | in that runtime | MIT | `licenses/appimage-runtime/mimalloc.txt` |
 | musl (Rich Felker and contributors) | in that runtime | MIT | `licenses/appimage-runtime/musl.txt` |
 
 The runtime is used as its project publishes it. Its source, the libfuse patch and the scripts that build it with these
 libraries (zstd, zlib, mimalloc and musl are Alpine Linux 3.21's):
-https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef
+https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef, for the ARM64 one
+https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b6e43868
 
 ## Also in Golden_Fist_Launcher-x86_64.exe
 

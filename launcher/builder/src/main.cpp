@@ -63,10 +63,10 @@ constexpr const char* kStub = "lib/generated_stub.o";
 // Measured on the v16 code (2026-10-22, Clang 23 and GCC 16): the work folder
 // holds 0.54 GB of C++ and 0.1 GB of objects at most, then the 0.13 GB
 // program. One compile takes up to 1.08 GB with Clang (most 0.2-0.3 GB) and
-// 1.31 GB with GCC (most 0.5 GB).
+// 1.31 GB with GCC (most 0.5 GB). On ARM64 Clang 22 takes up to 0.55 GB.
 constexpr uint64_t kWorkBytes = 1'100'000'000;
 constexpr uint64_t kProgramBytes = 200'000'000;
-constexpr uint64_t kClangCompileBytes = 1'100'000'000;
+constexpr uint64_t kClangCompileBytes = kProcessor == Processor::aarch64 ? 600'000'000 : 1'100'000'000;
 constexpr uint64_t kGccCompileBytes = 1'350'000'000;
 
 struct Failure : std::runtime_error {
@@ -141,6 +141,7 @@ struct Kit {
     std::string version;
     std::string needs; // of the C and C++ libraries, in words ("glibc 2.38 and ...")
     std::vector<std::string> compile, link, libraries, flags;
+    std::vector<std::string> ordered; // ARM64: for compile too where the computer lacks x86-64's memory order
 };
 
 Kit read_kit() {
@@ -154,7 +155,8 @@ Kit read_kit() {
         fail("the launcher is incomplete: " + kit.folder.string() + " has no kit.ini or VERSION");
     }
     std::map<std::string, std::vector<std::string>*> lists = {
-        {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags}};
+        {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags},
+        {"ordered", &kit.ordered}};
     for (std::string line; std::getline(ini, line);) {
         const size_t equals = line.find('=');
         if (line.starts_with('#') || equals == std::string::npos) continue;
@@ -370,6 +372,7 @@ struct Build {
     std::unique_ptr<Work> work;
     Compiler compiler;
     std::vector<std::string> libraries; // their files, and run paths to the folders of those not in the loader's cache
+    bool x86_memory_order = true; // as host.h says; false: the code is compiled with the kit's `ordered`
     unsigned jobs = 1;
     uint64_t compile_bytes = 0; // one compile's memory, at most
 };
@@ -435,7 +438,8 @@ Ran run_logged(const Command& command, bool quiet = false) {
 }
 
 // What the compiler is, from the macros it defines: none when it is a Clang
-// or GCC that makes x86-64 programs (and fills in its id), else why not.
+// or GCC that makes programs for the kit's processor (and fills in its id),
+// else why not.
 std::optional<std::string> identify(Compiler& compiler) {
     std::map<std::string, std::string> macros;
     std::set<std::string> listing;
@@ -451,7 +455,11 @@ std::optional<std::string> identify(Compiler& compiler) {
     compiler.fingerprint = fs::canonical(compiler.command[0], ec).string();
     for (size_t i = 1; i < compiler.command.size(); ++i) compiler.fingerprint += " " + compiler.command[i];
     for (const std::string& line : listing) compiler.fingerprint += "\n" + line;
-    if (!macros.contains("__x86_64__")) return "it does not make x86-64 programs";
+    if (kProcessor == Processor::aarch64) {
+        if (!macros.contains("__aarch64__")) return "it does not make ARM64 programs";
+    } else if (!macros.contains("__x86_64__")) {
+        return "it does not make x86-64 programs";
+    }
     compiler.clang = macros.contains("__clang__");
     const auto part = [&](const char* clang, const char* gcc) { return macros[compiler.clang ? clang : gcc]; };
     compiler.id = (compiler.clang ? "clang " : "gcc ") + part("__clang_major__", "__GNUC__") + "." +
@@ -678,6 +686,21 @@ Build prepare(const Options& options) {
     Build build;
     build.kit = read_kit();
     log("kit %s in %s", build.kit.version.c_str(), build.kit.folder.c_str());
+    // The game needs x86-64's memory order: the kernel gives it to the game
+    // program, or else the code compiled here keeps it itself (as asked with
+    // TTT2_MEMORY_ORDER=software too, which the game program also knows).
+    if (kProcessor == Processor::aarch64) {
+        const char* asked = std::getenv("TTT2_MEMORY_ORDER");
+        const bool software = asked && std::strcmp(asked, "software") == 0;
+        build.x86_memory_order = !software && x86_memory_order();
+        if (build.x86_memory_order) {
+            log("memory order: x86-64's, which this computer gives the game program");
+        } else {
+            log("memory order: ARM64's%s; the game's code is compiled to keep x86-64's",
+                software ? " (TTT2_MEMORY_ORDER=software)" : ", and this computer cannot give x86-64's");
+            build.kit.compile.insert(build.kit.compile.end(), build.kit.ordered.begin(), build.kit.ordered.end());
+        }
+    }
     check_tools(build.kit);
     build.work = std::make_unique<Work>(work_root(options), !options.work, options.keep);
     check_space(build.work->folder(), kWorkBytes, "building the game program");
@@ -829,6 +852,9 @@ void write_stamp(const fs::path& folder, const Build& build) {
     {
         std::ofstream out(part);
         out << "kit " << build.kit.version << "\ncompiler " << build.compiler.id << '\n';
+        if (kProcessor == Processor::aarch64) {
+            out << "memory_order " << (build.x86_memory_order ? "x86-64" : "arm64") << '\n';
+        }
         if (!out) fail("cannot write " + part.string());
     }
     std::error_code ec;

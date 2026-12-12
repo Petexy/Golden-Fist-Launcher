@@ -2,14 +2,15 @@
 
 Goal: a native Linux x86-64 Tekken Tag Tournament 2 (Wii U, EU v16) that runs
 **without CPU emulation, without Cemu**, and whose code can be freely modified
-afterwards. Decided 2026-10-01.
+afterwards. Decided 2026-10-01. (Since then also for Windows, and for Linux on
+64-bit ARM.)
 
 ```
 Tekken.rpx ──► cafe-recomp ──► generated/*.cpp  (one C++ function per guest function)
                                       │
                  runtime/ (native Cafe OS: coreinit, gx2→Vulkan, snd, vpad, fs)
                                       │
-                 PPC_FUNC(sub_...) overrides of guest functions ──► ttt2 (ELF x86-64)
+                 PPC_FUNC(sub_...) overrides of guest functions ──► ttt2 (ELF x86-64 or ARM64)
 ```
 
 ## Why our own recompiler
@@ -2429,14 +2430,24 @@ Game builds the project itself with a pinned LLVM-MinGW,
   through the loader's cache, so no development packages are needed (else
   in `LD_LIBRARY_PATH`, `LIBRARY_PATH` or the compiler's library path, with
   a run path to their folder). `needs` is the newest glibc and libstdc++
-  versions the kit's programs need, for the messages. The stub
+  versions the kit's programs need, for the messages. A kit is for the
+  processor it was built on (`launcher/core/processor.h`): ARM64's has
+  `native/oodle_helper`, an x86-64 program for the computer's translator
+  (`ttt2char/tekken8/translated.py`), in place of `native/oodle.so`, and its
+  `kit.ini` has `ordered`, the option the generated code is compiled with
+  where the kernel cannot give the game program x86-64's memory order
+  (`CAFE_ORDERED_MEMORY=1`; the archives are the same, and the runtime in
+  them keeps the order for its own part: `cafe/guest.h`). The stub
   (`kit_stub.cmake`) defines empty what the runtime uses of the generated
   code (the tables of `cafe/generated.h`, no entries, and the `sub_*`
   functions it calls or hooks, by name only): the kit build links it with
   `kit.ini`'s lines and starts it before it writes them.
 - **`ttt2-build check|install|update`** checks the game's
   `code/Tekken.rpx` (the v16 hash; the update over the base game, as
-  `wua.cpp` reads it), the processor (x86-64-v3), that cafe-recomp starts,
+  `wua.cpp` reads it), the processor (x86-64-v3; on ARM64 any, and whether
+  the kernel can switch x86-64's memory order on, asked in a child process
+  with `PR_SET_MEM_MODEL`; `TTT2_MEMORY_ORDER=software` builds as if it
+  could not), that cafe-recomp starts,
   a compiler (`--compiler`, `$CXX`, else `clang++`, `clang++-N`, `g++`,
   `g++-N`; one that says it is a compiler tried already is skipped, so each
   of ccache's links counts; each tried on a file that needs guaranteed tail
@@ -2455,7 +2466,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   with Clang on 12 threads, 5 with GCC. It works in
   `$XDG_CACHE_HOME/ttt2/build/run-XXXXXX`, deleted afterwards (one left by
   a killed build is deleted by the next); SIGTERM stops the compilers and
-  cleans up. `<folder>/.ttt2-build` names the kit version and the compiler:
+  cleans up. `<folder>/.ttt2-build` names the kit version and the compiler
+  (on ARM64 also the memory order it was built for):
   the launcher offers Update when its kit's version differs.
 - **Progress**, one line each on stdout (anything else is log text):
   `@step <id> <text>` (check, extract, recompile, compile, link, copy,
@@ -2466,8 +2478,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
 - **The importer's side** (`tools/characters/launcher.py`): `status` is one
   JSON object, in about 0.1 s and without numpy, with what adding fighters
   needs (numpy and Pillow, and whether the launcher can download them for
-  this Python: `get_python_packages.py`, PyPI's wheels pinned per Python
-  version in `ttt2char/python_packages.lock.json`, unpacked into
+  this Python: `get_python_packages.py`, PyPI's wheels pinned per processor
+  and Python version in `ttt2char/python_packages.lock.json`, unpacked into
   `~/.local/share/ttt2/python/cp3XY`, which `ttt2char` puts on its path
   before site-packages; gamescope, pactl, each game's helper, a C
   compiler or the kit's prebuilt `native/*.so`, Steam, Tekken 7's folder or why it cannot be used and whether
@@ -2500,7 +2512,20 @@ Game builds the project itself with a pinned LLVM-MinGW,
   that is a link is replaced where it leads only when that is empty or that
   fighter's pack, and an earlier pack left as `.<code>.old` by a write killed
   between its two renames is put back before anything is placed.
-  `--no-shared` still remakes `shared/` for a fighter that was not in it. Steam from Flatpak or Snap is reported
+  `--no-shared` still remakes `shared/` for a fighter that was not in it.
+  `--export FILE` and `--import FILE` (`ttt2char/fighterfile.py`, standard
+  library only) write finished packs into one zip archive and put them in
+  from it: `packs/<code>/<file>` and, last, `manifest.json` with each
+  fighter's place, format, revision and every file's size and SHA-256. A
+  file is refused before anything is written unless it holds exactly what
+  its manifest lists, under names that stay in their pack's folder on every
+  system; `keys/` and `shared/` are never in it, and `shared/` is made once
+  at the end of an import. A fighter's step has the part `packing` or
+  `unpacking`; an export ends with the step `finish` and `@folder <the file>`. `launcher.py file
+  FILE` says who is in a file and who of them can be imported here. A fighter
+  whose newer pack needs a game that cannot be used on this computer (gone,
+  not readable, or Tekken 8 where its own x86-64 unpacking code cannot run)
+  has `reexport` in `status`, never `update`. Steam from Flatpak or Snap is reported
   (`steam.sandbox`) with Tekken 7's folder, as not supported yet.
 - **The program** (C++20 on SDL 3, the same on Linux and Windows; the GTK
   and the Tk window of 0.8.0 are gone) is made of layers:
@@ -2632,14 +2657,14 @@ Game builds the project itself with a pinned LLVM-MinGW,
   and put back when that one crashes or cannot open its window before.
 - **Windows' side** (`launcher/windows`): Python run by the launcher, hidden,
   from the files folder's private Python. `main.py --worker
-  setup|build|install|update|upgrade|import|remove|launcher|files|shaders` is
-  one task, its lines the protocol above (Set Up Game's and the game's
+  setup|build|install|update|upgrade|import|remove|export|import-file|launcher|files|shaders` is
+  one task (`--file` names the file of fighters of the two in the middle), its lines the protocol above (Set Up Game's and the game's
   Update's steps `tools`, `dependencies`, `tools` again, `source`,
   `generate`, `build` and `install`, More > Build's only `build`: each its
   share of the bar, the build most of it; the tools are got part by part,
   in bytes, and pip's and Ninja's counts are `@progress` lines; the bar
   never goes back, and an add's or remove's tools got first take a tenth
-  of it), its log in the data folder's `logs`; `--query state|status|owned|main|release|check|save-settings`
+  of it), its log in the data folder's `logs`; `--query state|status|owned|main|file|release|check|save-settings`
   (`query.py`) answers one JSON line of facts with its `protocol`, which the
   model words (another protocol: the `.exe` puts its own files back, once). A
   task runs in a job that ends with the launcher; Cancel makes the worker's
@@ -2654,7 +2679,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   when its inputs changed, and starts it (`build_launcher.py`).
 - **What launchers up to 0.8.0 rely on** when they update to a newer one, so
   it stays: a release tagged `v<version>` with one `x86_64` `.AppImage` and one
-  `x86_64` `.exe`; `--version` printing exactly `ttt2-launcher <version>`
+  `x86_64` `.exe` (they pass over the `aarch64` `.AppImage` beside them; an
+  ARM64 launcher takes only that one); `--version` printing exactly `ttt2-launcher <version>`
   without a display; `TTT2_LAUNCHER_AFTER`; the `.exe` a 64-bit program with
   its files in the `TTT2PAY1` format (`core/payload.h`: the paths and bytes,
   then their size, count and SHA-256), `launcher/builder/CMakeLists.txt` among
@@ -2678,8 +2704,9 @@ Python caches; each text `release_checks.sh` lists must be there), adds `AppRun`
 it starts must not load anything of the AppImage), the desktop entry, the
 icon and `.DirIcon` at the AppDir's root, and packs it as zstd squashfs
 behind the AppImage type 2 runtime (downloaded once to `--runtime-cache DIR`,
-`$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked to be an
-x86-64 ELF program; the runtime reads a file back before the image is put
+`$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked by its
+SHA-256 and to be an ELF program for the processor; the runtime reads a
+file back before the image is put
 in place). Its programs are linked with LLD: GNU ld copies the ISA level the
 system's `Scrt1.o` is marked with into every program, and on a system built
 for its own processor (CachyOS's znver4 packages) that is x86-64-v4, which
@@ -2690,7 +2717,10 @@ file hold an AVX-512 instruction: such a system's own static libraries are
 compiled for its processor (the kit's programs once linked CachyOS's
 x86-64-v4 `libstdc++.a` and `libgcc_eh.a`, and a Steam Deck stopped them at
 start-up with SIGILL, "exit code 132"), so the kit's programs use the
-system's libstdc++, like the launcher. cafe-recomp is C++23: GCC 16's
+system's libstdc++, like the launcher. On ARM64 the check is instead that
+every segment is aligned to 64 KiB, the largest page a kernel there may
+have: a program linked for 4 KiB pages does not start on Asahi Linux's
+16 KiB ones. cafe-recomp is C++23: GCC 16's
 libstdc++ declares `std::format`'s code an extern template only in C++20,
 which made C++20 programs need GCC 16's libstdc++. The launcher has SDL 3
 built in (`TTT2_LAUNCHER_SDL=static`: `third_party/SDL` at its pinned

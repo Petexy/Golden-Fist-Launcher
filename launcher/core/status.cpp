@@ -43,6 +43,9 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         s.tekken8_build_known = known.boolean();
     }
     s.tekken8_run_error = d["tekken8"]["run_error"].string();
+    // (Found, but its files cannot be unpacked by this processor: as one that cannot be used for another reason.)
+    s.tekken8_unpack_error = d["tekken8"]["unpack_error"].string();
+    if (s.tekken8_found && s.tekken8_error.empty()) s.tekken8_error = s.tekken8_unpack_error;
     for (auto [copy, key] : {std::pair{&s.tekken3, "tekken3"}, std::pair{&s.look3ds, "look3ds"}}) {
         const json::Value& c = d[key];
         copy->found = c["found"].boolean();
@@ -82,9 +85,54 @@ std::optional<ImporterStatus> parse_status(std::string_view text, std::string* e
         // (An importer before "unshared": its "update" is the pack's.)
         fighter.unshared = fighter.added() && f["unshared"].boolean();
         fighter.update_pack = fighter.added() && f["update_pack"].boolean(fighter.update);
+        fighter.reexport = fighter.installed && !fighter.newer && f["reexport"].boolean();
+        fighter.game_here = f["game_here"].boolean(true);
+        fighter.exportable = fighter.installed && f["export"].boolean();
+        fighter.export_error = fighter.installed ? f["export_error"].string() : std::string();
         s.fighters.push_back(std::move(fighter));
     }
     return s;
+}
+
+std::optional<FighterFile> parse_fighter_file(std::string_view text, std::string* error) {
+    const auto doc = json::parse(text, error);
+    if (!doc) return std::nullopt;
+    if (!doc->is_object()) {
+        if (error) *error = "the answer is not a JSON object";
+        return std::nullopt;
+    }
+    const json::Value& d = *doc;
+    FighterFile out;
+    out.path = d["path"].string();
+    out.error = d["error"].string();
+    out.kind = d["kind"].string();
+    out.size = static_cast<uint64_t>(d["size"].number(0));
+    out.launcher = d["launcher"].string();
+    out.date = d["date"].string();
+    if (const json::Value& free = d["free"]; free.type() == json::Value::Type::kNumber)
+        out.free = static_cast<uint64_t>(free.number());
+    out.shared_room = static_cast<uint64_t>(d["shared_room"].number(0));
+    for (const json::Value& f : d["fighters"].items()) {
+        FileFighter x;
+        x.name = f["name"].string();
+        x.code = f["code"].string();
+        x.display = f["display"].string();
+        if (x.display.empty()) x.display = x.name.empty() ? x.code : x.name;
+        x.size = static_cast<uint64_t>(f["size"].number(0));
+        x.outfits = f["outfits"].boolean();
+        // (One without a name cannot be asked for: only a newer importer knows them.)
+        x.can = !x.name.empty() && f["can"].boolean();
+        x.kind = x.can ? std::string() : f["kind"].string();
+        x.why = x.can ? std::string() : f["why"].string();
+        x.older = f["older"].boolean();
+        x.without_subtitles = f["without_subtitles"].boolean();
+        x.stand_in = f["stand_in"].boolean();
+        x.installed = f["installed"].boolean();
+        x.same = x.installed && f["same"].boolean();
+        x.better = x.can && f["better"].boolean(!x.installed);
+        out.fighters.push_back(std::move(x));
+    }
+    return out;
 }
 
 MainNews parse_main_news(std::string_view text) {

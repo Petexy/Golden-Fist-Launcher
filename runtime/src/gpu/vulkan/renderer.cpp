@@ -35,9 +35,9 @@ constexpr VkDeviceSize kRingSize = 256ull << 20;
 } // namespace
 
 Renderer::Renderer() {
-    ctx_.init(host::vulkan_instance_extensions());
+    if (!take_prepared(ctx_, guest_)) ctx_.init(host::vulkan_instance_extensions());
     init_formats(ctx_.physical);
-    guest_.init(ctx_);
+    if (!ctx_.placed_memory) guest_.init(ctx_);
     ring_.init(ctx_, kRingSize);
     init_shadows();
     if (const char* e = std::getenv("TTT2_EVICT")) evict_ = *e != '0';
