@@ -3,6 +3,9 @@
 #include "children.h"
 
 #include <sched.h>
+#if defined(__aarch64__)
+#include <sys/auxv.h>
+#endif
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -207,6 +210,13 @@ bool x86_memory_order() {
     }
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
+
+#if defined(__aarch64__)
+bool load_acquire_pc() {
+    constexpr unsigned long kLrcpc = 1ul << 15; // HWCAP_LRCPC, <asm/hwcap.h>
+    return (getauxval(AT_HWCAP) & kLrcpc) != 0;
+}
+#endif
 
 unsigned processors() {
     cpu_set_t set;

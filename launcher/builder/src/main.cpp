@@ -142,6 +142,9 @@ struct Kit {
     std::string needs; // of the C and C++ libraries, in words ("glibc 2.38 and ...")
     std::vector<std::string> compile, link, libraries, flags;
     std::vector<std::string> ordered; // ARM64: for compile too where the computer lacks x86-64's memory order
+#if defined(__aarch64__)
+    std::vector<std::string> ordered_ldapr; // ... in its place where the processor has LDAPR (older kits: none)
+#endif
 };
 
 Kit read_kit() {
@@ -156,7 +159,11 @@ Kit read_kit() {
     }
     std::map<std::string, std::vector<std::string>*> lists = {
         {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags},
-        {"ordered", &kit.ordered}};
+        {"ordered", &kit.ordered}
+#if defined(__aarch64__)
+        , {"ordered_ldapr", &kit.ordered_ldapr}
+#endif
+    };
     for (std::string line; std::getline(ini, line);) {
         const size_t equals = line.find('=');
         if (line.starts_with('#') || equals == std::string::npos) continue;
@@ -696,9 +703,18 @@ Build prepare(const Options& options) {
         if (build.x86_memory_order) {
             log("memory order: x86-64's, which this computer gives the game program");
         } else {
+#if defined(__aarch64__)
+            const bool ldapr = !build.kit.ordered_ldapr.empty() && load_acquire_pc();
+            log("memory order: ARM64's%s; the game's code is compiled to keep x86-64's%s",
+                software ? " (TTT2_MEMORY_ORDER=software)" : ", and this computer cannot give x86-64's",
+                ldapr ? " with LDAPR (this processor has LRCPC)" : "");
+            const std::vector<std::string>& ordered = ldapr ? build.kit.ordered_ldapr : build.kit.ordered;
+            build.kit.compile.insert(build.kit.compile.end(), ordered.begin(), ordered.end());
+#else
             log("memory order: ARM64's%s; the game's code is compiled to keep x86-64's",
                 software ? " (TTT2_MEMORY_ORDER=software)" : ", and this computer cannot give x86-64's");
             build.kit.compile.insert(build.kit.compile.end(), build.kit.ordered.begin(), build.kit.ordered.end());
+#endif
         }
     }
     check_tools(build.kit);
