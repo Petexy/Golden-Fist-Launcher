@@ -287,7 +287,13 @@ attachment formats and blend state.
   pixel shader leaves most of its register array unwritten (relative
   addressing clears only the registers it names and the clause
   temporaries, not the rest of 128): there every register is cleared
-  (`clear_all_registers`).
+  (`clear_all_registers`). On gfxstream (the emulator's `-gpu host`),
+  host-visible memory allocated with a device address is coherent with
+  the processor only where it is cached (uncached kinds lose words both
+  ways): every buffer the processor shares is taken cached
+  (`cached_host_memory`). On an AMD Linux host the emulator offers cached
+  kinds only with `-feature -VulkanAllocateDeviceMemoryOnly`; without
+  them guest memory lives in video memory and the title crawls.
   `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
   a frame again natively and each way around (`bench.cpp`) and saves the
   TV images, `ab_<round>_<n>_<way>.png`, to compare. Stream-out written

@@ -236,6 +236,15 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
     std::fprintf(stderr, "ttt2: GPU: %s\n", properties.deviceName);
     swiftshader = std::strstr(properties.deviceName, "SwiftShader") != nullptr;
+    // (Measured on the emulator over RADV: of buffers with a device address,
+    // only those in cached memory always showed the GPU what the processor
+    // wrote and the processor what the GPU wrote; uncached ones lost words
+    // both ways, and stale addresses read from them faulted the GPU.)
+    cached_host_memory = std::strstr(properties.deviceName, "GFXStream") != nullptr;
+    if (cached_host_memory) {
+        std::fprintf(stderr, "ttt2: GPU: gfxstream: memory shared with the processor taken cached where the driver "
+                             "has it (its uncached kind is not coherent)\n");
+    }
     if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
         std::fprintf(stderr, "ttt2: GPU: this is the processor drawing, no graphics chip: far too slow to play\n");
     }
@@ -466,6 +475,14 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
 }
 
 uint32_t Context::memory_type(uint32_t type_bits, VkMemoryPropertyFlags flags, VkMemoryPropertyFlags preferred) const {
+    if (cached_host_memory && (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+        for (const VkMemoryPropertyFlags extra : {preferred, VkMemoryPropertyFlags{0}}) {
+            const VkMemoryPropertyFlags wanted = flags | extra | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+            for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+                if ((type_bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
+            }
+        }
+    }
     for (uint32_t i = 0; i < memory.memoryTypeCount && preferred != 0; ++i) {
         const VkMemoryPropertyFlags wanted = flags | preferred;
         if ((type_bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
@@ -516,10 +533,13 @@ Buffer Context::try_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, V
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(device, b.buffer, &req);
     int type = -1;
-    for (int pass = 0; pass < 2 && type < 0; ++pass) {
+    // (pass 0: also cached, for cached_host_memory; 1: without `avoid`; 2: any)
+    const bool cached_first = cached_host_memory && (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    for (int pass = cached_first ? 0 : 1; pass < 3 && type < 0; ++pass) {
+        const VkMemoryPropertyFlags wanted = flags | (pass == 0 ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
         for (uint32_t i = 0; i < memory.memoryTypeCount && type < 0; ++i) {
             const VkMemoryPropertyFlags f = memory.memoryTypes[i].propertyFlags;
-            if ((req.memoryTypeBits & (1u << i)) && (f & flags) == flags && (pass == 1 || !(f & avoid))) {
+            if ((req.memoryTypeBits & (1u << i)) && (f & wanted) == wanted && (pass == 2 || !(f & avoid))) {
                 type = static_cast<int>(i);
             }
         }

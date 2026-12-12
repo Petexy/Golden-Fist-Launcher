@@ -85,6 +85,10 @@ struct Context {
     bool bc_textures = true;            // false: BC decoded on upload ("bc")
     bool vertex_stores = true;          // false: stream-out by a compute pass ("streamout")
     bool swiftshader = false;           // SwiftShader (the Android emulator's -gpu swiftshader_indirect)
+    // gfxstream (the Android emulator's GPU): host-visible memory allocated
+    // with a device address is coherent with the processor only where it is
+    // cached: buffers the processor shares are taken cached where it can.
+    bool cached_host_memory = false;
     // Asked for before init(), true after it if the GPU has it:
     // VK_KHR_pipeline_executable_properties (TTT2_PIPELINE_STATS).
     bool pipeline_statistics = false;
@@ -97,12 +101,14 @@ struct Context {
     // Creates the instance (with the window's surface extensions) and device.
     void init(const std::vector<const char*>& instance_extensions);
 
-    // The first memory type with `flags` and `preferred`, else with `flags`.
+    // The first memory type with `flags` and `preferred`, else with `flags`
+    // (host-visible: a cached one first where cached_host_memory).
     uint32_t memory_type(uint32_t type_bits, VkMemoryPropertyFlags flags, VkMemoryPropertyFlags preferred = 0) const;
     Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
                          VkMemoryPropertyFlags preferred = 0);
     // The same, but an empty Buffer if no memory type has `flags` or the
-    // allocation fails; types without `avoid` first.
+    // allocation fails; types without `avoid` first (host-visible: cached
+    // ones before them where cached_host_memory).
     Buffer try_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
                              VkMemoryPropertyFlags avoid = 0);
     // Video memory the driver says is left for this process (its budget
