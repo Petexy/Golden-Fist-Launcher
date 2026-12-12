@@ -40,11 +40,14 @@ bool Renderer::bench_next() {
                            {"without draws, clears, copies (passes alone)", B::kNoDraws | B::kNoClears | B::kNoCopies},
                            {"without copies", B::kNoCopies}, {"without clears", B::kNoClears},
                            {"one pixel (vertices alone)", B::kOnePixel},
-                           {"null textures", B::kNullTextures},
                            {"with stream-out draws", B::kStreamOut},
                            {"whole frame", 0},
                            {"as before (copies of targets sampled and shown, clears apart)", B::kOldWays},
                            {"whole frame", 0}};
+        // (TTT2_GPU_BENCH_NULL: textures replaced by a null descriptor; Turnip faults on it)
+        if (std::getenv("TTT2_GPU_BENCH_NULL")) {
+            bench_.variants.insert(bench_.variants.end() - 4, {"null textures", B::kNullTextures});
+        }
     } else if (bench_.index == 0 && std::getenv("TTT2_GPU_BENCH_SHORT")) {
         // (TTT2_GPU_BENCH_SHORT: the frame as it is and as before, by turns.)
         bench_.variants.resize(2);
