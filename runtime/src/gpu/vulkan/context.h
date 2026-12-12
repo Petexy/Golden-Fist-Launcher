@@ -59,6 +59,9 @@ struct Context {
     bool memory_budget = false;         // VK_EXT_memory_budget
     uint32_t max_push_descriptors = 32;
     bool placed_memory = false;         // guest memory must be the device's own, mapped in place
+    // Asked for before init(), true after it if the GPU has it:
+    // VK_KHR_pipeline_executable_properties (TTT2_PIPELINE_STATS).
+    bool pipeline_statistics = false;
     PFN_vkWaitForPresent2KHR wait_for_present = nullptr;
 
     PFN_vkGetMemoryHostPointerPropertiesEXT get_memory_host_pointer_properties = nullptr;

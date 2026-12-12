@@ -669,6 +669,9 @@ private:
     Context ctx_;
     GuestMemory guest_;
     UploadRing ring_;
+    // Zeros, the address of an empty buffer in a draw's constants: shaders
+    // read buffers without branching on their size (latte/translate.cpp).
+    Buffer zeros_;
     // Command buffers in turn, each reused once the GPU finished it; a
     // timeline semaphore counts finished submissions.
     static constexpr uint32_t kSlots = 16;
@@ -801,7 +804,7 @@ private:
     struct Bench {
         enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
                           kSkipPass = 64, kSkipShader = 128, kOldWays = 256, kPresentCopy = 512,
-                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096 };
+                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192 };
         Image present_copy;
         struct Variant {
             std::string name;

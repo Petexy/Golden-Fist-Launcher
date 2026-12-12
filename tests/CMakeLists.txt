@@ -220,6 +220,15 @@ target_compile_features(outfit_menu_test PRIVATE cxx_std_20)
 target_compile_options(outfit_menu_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME outfit_menu_test COMMAND outfit_menu_test)
 
+# How translated shaders read guest memory (latte/translate.cpp), on a shader
+# made in the test; its GLSL compiled with shaderc.
+if(NOT WIN32)
+    add_executable(shader_translate_test shader_translate_test.cpp)
+    target_compile_options(shader_translate_test PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(shader_translate_test PRIVATE cafe_latte ${SHADERC_LIBRARY})
+    add_test(NAME shader_translate_test COMMAND shader_translate_test)
+endif()
+
 # Which draws may be left out while their shader is made in the background (gpu/vulkan/leave_out.h).
 add_executable(leave_out_test leave_out_test.cpp)
 target_include_directories(leave_out_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

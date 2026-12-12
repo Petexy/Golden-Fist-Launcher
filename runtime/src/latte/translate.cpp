@@ -19,6 +19,8 @@ namespace {
 using namespace isa;
 
 constexpr char kChan[] = "xyzw";
+// A fetch from a buffer id outside the tables: an empty buffer.
+constexpr const char* kNoBuffer = "uvec4(0)";
 
 std::string format(const char* fmt, ...) {
     char buffer[1024];
@@ -137,7 +139,7 @@ private:
     std::string alu_result(const AluInstruction& in, const AluGroup& group, const CfInstruction& cf);
 
     // ------------------------------------------------------------ fetches
-    std::string fetch_value(const std::string& buffer, const std::string& offset, uint32_t data_format,
+    std::string fetch_value(const std::string& buffer, const std::string& index, uint32_t offset, uint32_t data_format,
                             uint32_t num_format, bool is_signed, uint32_t endian, bool raw32);
     void emit_vertex_fetch(const VtxInstruction& v);
     void emit_buffer_fetch(const TexInstruction& t);
@@ -572,17 +574,19 @@ void Translator::emit_alu_clause(const Program& program, const CfInstruction& cf
 
 // ----------------------------------------------------------------- fetches
 
-// Emits `uvec4 w`, the raw words of an element at `offset` (a uint byte
-// offset) in `buffer` (a uvec4 buffer descriptor), into the current block
-// and returns an ivec4 expression for the element's four components.
-std::string Translator::fetch_value(const std::string& buffer, const std::string& offset, uint32_t data_format,
-                                    uint32_t num_format, bool is_signed, uint32_t endian, bool raw32) {
+// Emits `uvec4 w`, the raw words of element `index` (a uint expression)
+// at byte `offset` of its stride in `buffer` (a uvec4 buffer descriptor),
+// into the current block and returns an ivec4 expression for the element's
+// four components.
+std::string Translator::fetch_value(const std::string& buffer, const std::string& index, uint32_t offset,
+                                    uint32_t data_format, uint32_t num_format, bool is_signed, uint32_t endian,
+                                    bool raw32) {
     const uint32_t bytes = fetch_format_bytes(data_format);
     if (bytes == 0) {
         fail(format("unsupported fetch data format 0x%X", data_format));
         return "ivec4(0)";
     }
-    line("uint off = " + offset + ";");
+    line(format("uint off = %s * %s.w + %uu;", index.c_str(), buffer.c_str(), offset));
     std::string words;
     const uint32_t count = (bytes + 3) / 4;
     for (uint32_t i = 0; i < 4; ++i) {
@@ -590,14 +594,33 @@ std::string Translator::fetch_value(const std::string& buffer, const std::string
         words += i < count ? format("gload(%s, off + %uu, %uu)", buffer.c_str(), i * 4, std::min(4u, bytes - i * 4))
                            : std::string("0u");
     }
-    std::string w = "uvec4(" + words + ")";
+    line("uvec4 w;");
+    if (buffer == kNoBuffer) {
+        line("w = uvec4(0u);"); // (as gload reads an empty buffer, without an address to read)
+    } else if (offset % 4 == 0) {
+        // An element inside a buffer whose start and stride are whole words
+        // (all of the title's): its words read at once, one load of them
+        // all, which the GPU waits for once.
+        open(format("if (((%s.x | %s.w) & 3u) == 0u && off + %uu <= %s.z)", buffer.c_str(), buffer.c_str(), bytes,
+                    buffer.c_str()));
+        line(format("GuestWords p = GuestWords(%s.xy);", buffer.c_str()));
+        line("uint i = off >> 2u;");
+        std::string direct;
+        for (uint32_t i = 0; i < 4; ++i) direct += i == 0 ? "p.w[i]" : i < count ? format(", p.w[i + %uu]", i) : ", 0u";
+        line("w = uvec4(" + direct + ");");
+        close(" else {");
+        ++indent_;
+        line("w = uvec4(" + words + ");");
+        close();
+    } else {
+        line("w = uvec4(" + words + ");");
+    }
     switch (endian) { // SQ_ENDIAN
-    case 1: w = "swap16(" + w + ")"; break;
-    case 2: w = "swap32(" + w + ")"; break;
-    case 3: w = "swap64(" + w + ")"; break;
+    case 1: line("w = swap16(w);"); break;
+    case 2: line("w = swap32(w);"); break;
+    case 3: line("w = swap64(w);"); break;
     default: break;
     }
-    line("uvec4 w = " + w + ";");
     // Components (uvec4), their count and bit width.
     std::string c;
     int bits = 32;
@@ -683,7 +706,7 @@ void Translator::emit_vertex_fetch(const VtxInstruction& v) {
         return;
     }
     const int buffer = static_cast<int>(v.buffer_id) - 160;
-    const std::string b = (buffer >= 0 && buffer < 16) ? format("dc.vb[%d]", buffer) : std::string("uvec4(0)");
+    const std::string b = (buffer >= 0 && buffer < 16) ? format("dc.vb[%d]", buffer) : std::string(kNoBuffer);
     if (buffer >= 0 && buffer < 16) {
         // Bytes read from the vertex's start: the words of the element at
         // `offset`, and the next word when they are not aligned (gload).
@@ -710,8 +733,7 @@ void Translator::emit_vertex_fetch(const VtxInstruction& v) {
         if (v.fetch_type != vtx::kNoIndexOffset) index = "(" + index + " + dc.vtx.x)";
     }
     open("");
-    const std::string value = fetch_value(b, index + " * " + b + ".w + " + format("%uu", v.offset), v.data_format,
-                                          v.num_format, v.format_signed, v.endian, false);
+    const std::string value = fetch_value(b, index, v.offset, v.data_format, v.num_format, v.format_signed, v.endian, false);
     line("ivec4 f = " + value + ";");
     const char* one = v.num_format == 1 ? "1" : "0x3F800000";
     for (int i = 0; i < 4; ++i) {
@@ -727,13 +749,13 @@ void Translator::emit_buffer_fetch(const TexInstruction& t) {
     const VtxInstruction& v = t.vtx;
     const int slot = static_cast<int>(v.buffer_id) - 128;
     const char* stage = vs_ ? "vs" : "ps";
-    const std::string b = (slot >= 0 && slot < 16) ? format("dc.%s_buf[%d]", stage, slot) : "uvec4(0)";
+    const std::string b = (slot >= 0 && slot < 16) ? format("dc.%s_buf[%d]", stage, slot) : kNoBuffer;
     if (slot >= 0 && slot < 16) buffer_mask_ |= 1u << slot;
     const std::string index = format("uint(%s.%c)", gpr(v.src_gpr, v.src_rel, kLoopIndex).c_str(), kChan[v.src_sel_x & 3]);
     // Uniform blocks GX2 binds as buffers hold raw 32-bit words (32_32_32_32).
     const uint32_t data_format = v.use_const_fields ? 0x22 : v.data_format;
     open("");
-    const std::string value = fetch_value(b, index + " * " + b + ".w + " + format("%uu", v.offset), data_format,
+    const std::string value = fetch_value(b, index, v.offset, data_format,
                                           v.num_format, v.format_signed, v.use_const_fields ? 0 : v.endian,
                                           v.use_const_fields);
     line("ivec4 f = " + value + ";");
@@ -1388,15 +1410,20 @@ std::string Translator::header() const {
     h += "uvec4 swap16(uvec4 x) { return ((x & 0x00FF00FFu) << 8) | ((x >> 8) & 0x00FF00FFu); }\n";
     h += "uvec4 swap32(uvec4 x) { return uvec4(bswap(x.x), bswap(x.y), bswap(x.z), bswap(x.w)); }\n";
     h += "uvec4 swap64(uvec4 x) { return uvec4(bswap(x.y), bswap(x.x), bswap(x.w), bswap(x.z)); }\n";
-    // A little-endian load of `n` (1-4) bytes at byte `off` of buffer `b`.
+    // A little-endian load of `n` (1-4) bytes at byte `off` of buffer `b`,
+    // zero outside it. Its loads do not depend on a branch, so that the GPU
+    // can have them in flight with the others rather than wait for each
+    // (Apple's waits for every load in a branch of its own): outside the
+    // buffer it reads the buffer's first word, which every buffer has (an
+    // empty one is given the address of zeros).
     h += "uint gload(uvec4 b, uint off, uint n) {\n"
-         "    if (off + n > b.z) return 0u;\n"
-         "    uint a = off + (b.x & 3u);\n"
+         "    bool inside = off + n <= b.z;\n"
+         "    uint a = inside ? off + (b.x & 3u) : 0u;\n"
          "    GuestWords p = GuestWords(uvec2(b.x & ~3u, b.y));\n"
          "    uint i = a >> 2u, s = (a & 3u) * 8u;\n"
-         "    uint v = p.w[i];\n"
-         "    if (s != 0u) v = (v >> s) | (p.w[i + 1u] << (32u - s));\n"
-         "    return v;\n"
+         "    uint lo = p.w[i], hi = p.w[s != 0u ? i + 1u : i];\n"
+         "    uint v = s != 0u ? (lo >> s) | (hi << (32u - s)) : lo;\n"
+         "    return inside ? v : 0u;\n"
          "}\n";
     if (env_.stream_out_mask) {
         h += "void gstore(uvec4 b, uint off, uint v) {\n"
@@ -1404,10 +1431,12 @@ std::string Translator::header() const {
              "    GuestOut(uvec2(b.x & ~3u, b.y)).w[(off + (b.x & 3u)) >> 2u] = v;\n"
              "}\n";
     }
+    // A constant of a uniform block, zero outside it (without a branch, as gload).
     h += format("ivec4 kc(uint bank, uint index) {\n"
                 "    uvec4 b = dc.%s_cb[bank];\n"
-                "    if (index * 16u + 16u > b.z) return ivec4(0);\n"
-                "    return ivec4(GuestVec4s(uvec2(b.x & ~15u, b.y)).v[index]);\n"
+                "    bool inside = index * 16u + 16u <= b.z;\n"
+                "    ivec4 v = ivec4(GuestVec4s(uvec2(b.x & ~15u, b.y)).v[inside ? index : 0u]);\n"
+                "    return inside ? v : ivec4(0);\n"
                 "}\n",
                 vs_ ? "vs" : "ps");
     if (!vs_ && env_.fighter_look) {
