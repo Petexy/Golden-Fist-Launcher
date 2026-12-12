@@ -726,6 +726,7 @@ void run_once(Context& c, Record record) {
     vkDestroyCommandPool(c.device, pool, nullptr);
 }
 
+#if !defined(_WIN32)
 void host_barrier(VkCommandBuffer cb) {
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -733,6 +734,7 @@ void host_barrier(VkCommandBuffer cb) {
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                          VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
 }
+#endif
 
 } // namespace
 
@@ -747,6 +749,7 @@ void host_barrier(VkCommandBuffer cb) {
 // gave) is found by a check of both directions.
 void GuestMemory::move_here(Context& c) {
 #if defined(_WIN32)
+    (void)c;
     fatal("Vulkan: guest memory cannot be moved into place on Windows");
 #else
     const auto page = static_cast<VkDeviceSize>(sysconf(_SC_PAGESIZE));
