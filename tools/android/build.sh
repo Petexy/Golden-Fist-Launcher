@@ -59,9 +59,10 @@ sources=(
     "SDL3 3.4.18 https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz 9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
 )
 
-# The source folder of NAME, downloaded and unpacked once.
-source_of() {
-    local entry name version url sha folder archive
+# fetch NAME: its source folder, downloaded and unpacked once, into $fetched. Called directly (never inside $(...),
+# where a failure would not stop this script): any failure stops it here, saying what to do.
+fetch() {
+    local entry name version url sha folder archive got
     for entry in "${sources[@]}"; do
         read -r name version url sha <<<"$entry"
         [ "$name" = "$1" ] || continue
@@ -70,18 +71,31 @@ source_of() {
             archive=$deps/download/$name-$version.tar.gz
             if [ ! -f "$archive" ] || ! echo "$sha  $archive" | sha256sum -c --status; then
                 echo "== downloading $name $version" >&2
-                curl -fL --retry 3 -o "$archive.part" "$url" >&2
-                echo "$sha  $archive.part" | sha256sum -c --status || { echo "$url: wrong SHA-256" >&2; exit 1; }
+                rm -f "$archive.part"
+                if ! curl -fL --retry 3 -o "$archive.part" "$url" >&2; then
+                    rm -f "$archive.part"
+                    echo "error: downloading $name $version failed ($url): check the network, then run this again" >&2
+                    exit 1
+                fi
+                got=$(sha256sum "$archive.part" | cut -d' ' -f1)
+                if [ "$got" != "$sha" ]; then
+                    mv -f "$archive.part" "$archive.wrong"
+                    echo "error: the download of $name $version ($url) is not the pinned one:" >&2
+                    echo "  its SHA-256 is $got, the pin is $sha" >&2
+                    echo "  (kept as $archive.wrong, not used; nothing was built from it)" >&2
+                    exit 1
+                fi
                 mv "$archive.part" "$archive"
             fi
             rm -rf "$folder" && mkdir -p "$folder"
-            tar -xf "$archive" -C "$folder" --strip-components=1
+            tar -xf "$archive" -C "$folder" --strip-components=1 ||
+                { echo "error: unpacking $archive failed" >&2; exit 1; }
             touch "$folder/.unpacked"
         fi
-        echo "$folder"
-        return
+        fetched=$folder
+        return 0
     done
-    echo "no source $1" >&2
+    echo "error: no source '$1' in this script" >&2
     exit 1
 }
 
@@ -91,7 +105,8 @@ cmake_android=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolcha
 # zstd (ZArchive reads the .wua with it): static.
 if [ ! -f "$prefix/lib/libzstd.a" ]; then
     echo "== zstd for $abi" >&2
-    cmake -S "$(source_of zstd)/build/cmake" -B "$deps/$abi/build/zstd" "${cmake_android[@]}" \
+    fetch zstd
+    cmake -S "$fetched/build/cmake" -B "$deps/$abi/build/zstd" "${cmake_android[@]}" \
         -DCMAKE_INSTALL_PREFIX="$prefix" -DZSTD_BUILD_PROGRAMS=OFF -DZSTD_BUILD_TESTS=OFF -DZSTD_BUILD_SHARED=OFF \
         -DZSTD_BUILD_STATIC=ON >/dev/null
     cmake --build "$deps/$abi/build/zstd" -j "$jobs"
@@ -101,7 +116,8 @@ fi
 # OpenSSL's libcrypto (hashes): static, no programs.
 if [ ! -f "$prefix/lib/libcrypto.a" ]; then
     echo "== OpenSSL for $abi" >&2
-    openssl_source=$(source_of openssl)
+    fetch openssl
+    openssl_source=$fetched
     rm -rf "$deps/$abi/build/openssl" && mkdir -p "$deps/$abi/build/openssl"
     (
         cd "$deps/$abi/build/openssl"
@@ -116,7 +132,8 @@ fi
 # SDL 3: static (the program is linked whole; an APK will load it as its own library later).
 if [ ! -f "$prefix/lib/libSDL3.a" ]; then
     echo "== SDL 3 for $abi" >&2
-    cmake -S "$(source_of SDL3)" -B "$deps/$abi/build/SDL3" "${cmake_android[@]}" -DCMAKE_INSTALL_PREFIX="$prefix" \
+    fetch SDL3
+    cmake -S "$fetched" -B "$deps/$abi/build/SDL3" "${cmake_android[@]}" -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF >/dev/null
     cmake --build "$deps/$abi/build/SDL3" -j "$jobs"
     cmake --install "$deps/$abi/build/SDL3" >/dev/null
