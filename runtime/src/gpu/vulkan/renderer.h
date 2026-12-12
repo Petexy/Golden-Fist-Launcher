@@ -602,6 +602,10 @@ private:
         int64_t due = 0, tick = 0;
         int32_t offset = 0;
         bool first = false, seen_ready = false, counted_late = false;
+        // Copied into a swapchain image already (early_copy_): which, of
+        // which swapchain.
+        uint32_t swap_index = UINT32_MAX;
+        uint64_t swap_generation = 0;
     };
     void queue_present(const QueuedFrame& f);
     std::deque<QueuedFrame> present_queue_;
@@ -637,6 +641,52 @@ private:
     // images and waits for the presentation thread to let go of them.
     bool present_release_ = false;
     std::atomic<uint32_t> stolen_images_{0}; // taken back from the queue unshown (statistics)
+    // Without a compute queue the images are presented from the rendering
+    // queue, at times. Each is copied into a swapchain image by the GPU
+    // thread right after its frame's own work, in the queue's order, and
+    // only presented at its time: copied at its time, the copy waited on
+    // the GPU behind the next frame's work already sent and could miss its
+    // refresh (on a Thor's 120 Hz screen one image in ten or more showed a
+    // refresh late). An image that cannot be copied early (no swapchain
+    // image free at once, the window resized) is copied at its time as
+    // before; TTT2_PRESENT_LATE_COPY copies them all then.
+    bool early_copy_ = false;
+    std::timed_mutex swap_mutex_; // the swapchain: made, acquired from, presented to (either thread)
+    // Swapchain images held by images copied early, and images waiting to
+    // be copied at their time: early copies leave a swapchain image for
+    // each of those and three for the compositor (a nested KWin holds
+    // three), so that none takes the image an earlier one needs.
+    std::atomic<uint32_t> early_held_{0}, late_copies_{0};
+    std::atomic<uint32_t> missed_budget_{0}, missed_acquire_{0}, missed_busy_{0}, missed_other_{0}; // statistics
+    std::vector<uint8_t> rendered_signalled_; // per swapchain image: an early copy's semaphore not yet presented
+    uint32_t shown_early_ = 0, shown_late_ = 0, dropped_late_ = 0; // presentation thread (statistics)
+    struct EarlyCopy {
+        uint32_t index = UINT32_MAX; // swapchain image
+        uint64_t generation = 0;     // of swapchain_generation_
+    };
+    std::vector<EarlyCopy> early_copies_;     // per presentation image (GPU thread, read under present_mutex_)
+    std::vector<VkSemaphore> early_acquired_; // acquire semaphores, each free again once its copy's submit is done
+    std::vector<uint64_t> early_acquired_value_;
+    uint32_t early_next_ = 0;
+    std::atomic<bool> swapchain_stale_{false}; // an early copy was taken back unshown: make the swapchain again
+    VkSemaphore submit_wait_ = VK_NULL_HANDLE, submit_signal_ = VK_NULL_HANDLE; // binary, for the next submit
+    bool copy_into_swapchain(uint32_t image, uint64_t& ready);
+    bool present_early_copy(const QueuedFrame& f, uint64_t present_id);
+    // TTT2_TRACE_SCREEN (presenting at times, a surface with present
+    // waits): when each image reached the screen, as refreshes between
+    // them, every 10 s. A thread watches the presents.
+    bool screen_trace_ = false;
+    struct ScreenTrace {
+        uint64_t id = 0, generation = 0;
+        double time = 0; // the time it was meant for
+    };
+    std::mutex trace_mutex_;
+    std::condition_variable trace_cv_;
+    std::deque<ScreenTrace> traced_;
+    void watch_screen();
+    // Records the copy of a presentation image into a swapchain image
+    // (letterboxed, scaled by a blit; from the rendering queue).
+    void record_present_blit(VkCommandBuffer cb, const Image& src, VkImage target);
     std::atomic<uint32_t> refreshes_per_frame_{1};
     double refresh_period_ = 1.0 / 60.0;          // seconds
     std::atomic<int64_t> tick_refresh_{0};        // refresh of the last title vblank
