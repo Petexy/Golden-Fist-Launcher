@@ -1052,6 +1052,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     } else {
         build_environment(regs.value, Stage::kVertex, vs_env);
         build_environment(regs.value, Stage::kPixel, ps_env);
+        vs_env.clear_all_registers = ps_env.clear_all_registers = ctx_.swiftshader; // (translate.h)
         const auto vertex_shader = [&](const ShaderEnvironment& env) {
             return shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
                           r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, env);

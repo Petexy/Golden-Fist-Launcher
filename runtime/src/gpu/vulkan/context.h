@@ -84,6 +84,7 @@ struct Context {
     bool moved_memory = false;          // placed_memory by mremap ("mremap")
     bool bc_textures = true;            // false: BC decoded on upload ("bc")
     bool vertex_stores = true;          // false: stream-out by a compute pass ("streamout")
+    bool swiftshader = false;           // SwiftShader (the Android emulator's -gpu swiftshader_indirect)
     // Asked for before init(), true after it if the GPU has it:
     // VK_KHR_pipeline_executable_properties (TTT2_PIPELINE_STATS).
     bool pipeline_statistics = false;

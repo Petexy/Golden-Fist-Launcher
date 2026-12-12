@@ -282,7 +282,12 @@ attachment formats and blend state.
   pass alone, one that also rasterises is drawn after it by the vertex
   shader without its stores. Latte writes each vertex at its index, so
   the order does not matter; the values are the vertex shader's to
-  rounding (compiled apart: up to 4 ulp).
+  rounding (compiled apart: up to 4 ulp). SwiftShader (the Android
+  emulator's `-gpu swiftshader_indirect`) crashes making a pipeline whose
+  pixel shader leaves most of its register array unwritten (relative
+  addressing clears only the registers it names and the clause
+  temporaries, not the rest of 128): there every register is cleared
+  (`clear_all_registers`).
   `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
   a frame again natively and each way around (`bench.cpp`) and saves the
   TV images, `ab_<round>_<n>_<way>.png`, to compare. Stream-out written

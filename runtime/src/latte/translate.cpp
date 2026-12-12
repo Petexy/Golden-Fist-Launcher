@@ -1660,6 +1660,7 @@ bool Translator::run(std::string& error) {
         load += "    }\n    return ivec4(0);\n}\n";
         store += "    }\n}\n";
         globals += load + store;
+        if (env_.clear_all_registers) init = format("    for (int i = 0; i < %d; ++i) R[i] = ivec4(0);\n", gpr_count_);
     }
 #if !defined(__x86_64__) && !defined(_M_X64)
     // Where the driver does not unroll that loop (Mesa's for Apple's GPUs),

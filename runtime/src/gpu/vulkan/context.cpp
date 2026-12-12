@@ -235,6 +235,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     physical = devices[best];
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
     std::fprintf(stderr, "ttt2: GPU: %s\n", properties.deviceName);
+    swiftshader = std::strstr(properties.deviceName, "SwiftShader") != nullptr;
     if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
         std::fprintf(stderr, "ttt2: GPU: this is the processor drawing, no graphics chip: far too slow to play\n");
     }
