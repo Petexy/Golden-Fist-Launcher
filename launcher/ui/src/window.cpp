@@ -11,6 +11,8 @@
 #include "ttt2ui/icons.h"
 #include "ttt2ui/theme.h"
 
+#include "host/valve_hid.h"
+
 namespace ttt2::ui {
 
 namespace {
@@ -234,6 +236,8 @@ SDL_HitTestResult SDLCALL Window::hit_test(SDL_Window* window, const SDL_Point* 
 }
 
 Glyphs Window::pad_kind(SDL_JoystickID id) const {
+    // (A Steam Deck's buttons, as the game shows them: Xbox's.)
+    if (std::any_of(hid_pads_.begin(), hid_pads_.end(), [&](const HidPad& p) { return p.id == id; })) return Glyphs::Xbox;
     switch (SDL_GetGamepadTypeForID(id)) {
     case SDL_GAMEPAD_TYPE_PS3:
     case SDL_GAMEPAD_TYPE_PS4:
@@ -265,6 +269,92 @@ void Window::close_pads() {
     pads_.clear();
 }
 
+void Window::hid_pads_tick() {
+    namespace hid = cafe::host::valve_hid;
+    const std::vector<hid::Pad> found = hid::poll([](std::uint16_t vendor, std::uint16_t product) {
+        std::vector<std::pair<std::uint16_t, std::uint16_t>> sdl;
+        int count = 0;
+        SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+        for (int i = 0; ids && i < count; ++i)
+            if (!SDL_IsJoystickVirtual(ids[i]))
+                sdl.emplace_back(SDL_GetJoystickVendorForID(ids[i]), SDL_GetJoystickProductForID(ids[i]));
+        SDL_free(ids);
+        return hid::leave(vendor, product, sdl, SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES),
+                          SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT));
+    });
+    for (auto it = hid_pads_.begin(); it != hid_pads_.end();) {  // gone: their gamepads too
+        if (std::none_of(found.begin(), found.end(), [&](const hid::Pad& p) { return p.number == it->number; })) {
+            SDL_CloseJoystick(it->joystick);
+            SDL_DetachVirtualJoystick(it->id);
+            it = hid_pads_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const hid::Pad& p : found) {
+        auto it = std::find_if(hid_pads_.begin(), hid_pads_.end(), [&](const HidPad& h) { return h.number == p.number; });
+        if (it == hid_pads_.end()) {
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.name = "Steam Deck Controller";
+            const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+            SDL_Joystick* joystick = id ? SDL_OpenJoystick(id) : nullptr;
+            if (joystick == nullptr) {
+                if (!hid_failed_) std::fprintf(stderr, "ttt2-launcher: no virtual gamepad: %s\n", SDL_GetError());
+                hid_failed_ = true;
+                if (id) SDL_DetachVirtualJoystick(id);
+                continue;
+            }
+            it = hid_pads_.insert(hid_pads_.end(), {p.number, id, joystick});
+        }
+        SDL_Joystick* j = it->joystick;
+        const hid::State& s = p.state;
+        const auto button = [&](SDL_GamepadButton b, std::uint32_t bit) {
+            SDL_SetJoystickVirtualButton(j, b, (s.buttons & bit) != 0);
+        };
+        button(SDL_GAMEPAD_BUTTON_SOUTH, hid::button::kA);
+        button(SDL_GAMEPAD_BUTTON_EAST, hid::button::kB);
+        button(SDL_GAMEPAD_BUTTON_WEST, hid::button::kX);
+        button(SDL_GAMEPAD_BUTTON_NORTH, hid::button::kY);
+        button(SDL_GAMEPAD_BUTTON_BACK, hid::button::kView);
+        button(SDL_GAMEPAD_BUTTON_GUIDE, hid::button::kSteam);
+        button(SDL_GAMEPAD_BUTTON_START, hid::button::kMenu);
+        button(SDL_GAMEPAD_BUTTON_LEFT_STICK, hid::button::kL3);
+        button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, hid::button::kR3);
+        button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, hid::button::kL);
+        button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, hid::button::kR);
+        button(SDL_GAMEPAD_BUTTON_DPAD_UP, hid::button::kUp);
+        button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, hid::button::kDown);
+        button(SDL_GAMEPAD_BUTTON_DPAD_LEFT, hid::button::kLeft);
+        button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, hid::button::kRight);
+        // Sticks down positive; triggers over the whole range, at rest at its minimum (SDL_SetJoystickVirtualAxis).
+        const auto down = [](std::int16_t up) { return static_cast<Sint16>(std::clamp(-int{up}, -32768, 32767)); };
+        const auto trigger = [](std::uint16_t raw, bool click) {
+            return static_cast<Sint16>(click ? 32767 : std::clamp(int{raw} * 2 - 32768, -32768, 32767));
+        };
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, s.left_x);
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTY, down(s.left_y));
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTX, s.right_x);
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTY, down(s.right_y));
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                                   trigger(s.trigger_left, (s.buttons & hid::button::kL2) != 0));
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                                   trigger(s.trigger_right, (s.buttons & hid::button::kR2) != 0));
+    }
+}
+
+void Window::close_hid_pads() {
+    for (HidPad& p : hid_pads_) {
+        SDL_CloseJoystick(p.joystick);
+        SDL_DetachVirtualJoystick(p.id);
+    }
+    hid_pads_.clear();
+    cafe::host::valve_hid::close_all();
+}
+
 void Window::pads_tick(double now, bool game_running) {
     game_running_ = game_running;
     const bool want = focused_ && visible_ && !game_running && now - focus_since_ >= theme::input::kPadInitDelay;
@@ -277,10 +367,12 @@ void Window::pads_tick(double now, bool game_running) {
         }
     } else if (!want && pads_on_) {
         close_pads();
+        close_hid_pads();
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
         pads_on_ = false;
     }
     if (pads_on_ && now >= next_pad_poll()) {
+        hid_pads_tick();
         SDL_UpdateJoysticks();
         last_poll_ = now;
     }
