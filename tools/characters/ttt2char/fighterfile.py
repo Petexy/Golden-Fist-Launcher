@@ -312,6 +312,8 @@ class FighterFile:
                 raise self.bad('a file name no pack has')
             if info.filename in self.members:
                 raise self.bad('a file is in it twice')
+            if not 0 <= info.header_offset <= self.size - 30:       # (30: a member's own header)
+                raise self.bad('a file in it starts outside it')     # (a damaged end record; the seek would fail)
             kind = stat.S_IFMT(info.external_attr >> 16)
             if info.is_dir() or kind not in (0, stat.S_IFREG) or info.flag_bits & 1 or \
                     info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
