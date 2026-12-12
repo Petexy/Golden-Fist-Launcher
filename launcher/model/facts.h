@@ -91,7 +91,8 @@ struct Caps {
     // The banner's note: "native Linux program" / "native Windows program".
     const char* platform_name = "Linux";
 
-    static Caps linux_caps();
+    // processor: whose launcher it is (file_first on ARM64); tests that replay recordings give it.
+    static Caps linux_caps(Processor processor = kProcessor);
     static Caps windows_caps();
 };
 

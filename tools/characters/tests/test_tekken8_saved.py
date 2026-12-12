@@ -362,6 +362,13 @@ class OnlyTekken8(unittest.TestCase):
     """--all with Tekken 8 there and no Tekken 7: its fighters are skipped, Reina is imported (as the other way
     round)."""
 
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def add(self, folder, fighters):
         runs = []
         args = mock.Mock(tekken7=None, tekken8=None, movesets=None, files=None, game='g', out=folder, no_shared=False,

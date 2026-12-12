@@ -30,7 +30,7 @@ from test_movement import moveset_of  # noqa: E402
 from test_tagsystem import Tables  # noqa: E402
 from test_tekken8_anim import bank, clip, sample  # noqa: E402
 from test_tekken8_convert import Source8  # noqa: E402
-from ttt2char import importer  # noqa: E402
+from ttt2char import importer, source  # noqa: E402
 from ttt2char.characters import definition  # noqa: E402
 from ttt2char.convert import idmaps as M, moveset, voice, weapons  # noqa: E402
 from ttt2char.tekken8 import anim, anmbin, autodump as dump8, movenames, panm, voice as voice8  # noqa: E402
@@ -388,6 +388,13 @@ class ConvertStep(unittest.TestCase):
 class ImportTekken8(unittest.TestCase):
     """import_character.py: her moveset saved first when it is not saved for this version (with every other fighter
     as a reference); nothing runs when it is saved or Tekken 8 cannot run; the folder reaches importer.run."""
+
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def ready(self, saved_files, dump=None, find=None):
         progress = import_character.Progress(False)

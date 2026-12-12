@@ -537,6 +537,13 @@ class ImportTekken8(unittest.TestCase):
     """import_character.py reina --tekken8 DIR: Tekken 7 is never asked for (unless a Tekken 7 pack is installed and
     what the packs share is made again)."""
 
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def add(self, folder, fighters, tekken7=None, steam_tekken7=None, tekken8='/games/TEKKEN 8'):
         runs, shared = [], []
         args = mock.Mock(tekken7=tekken7, tekken8=tekken8, movesets=os.path.join(folder, '.m'),

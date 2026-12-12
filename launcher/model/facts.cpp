@@ -25,7 +25,7 @@ const char* task_kind_name(TaskKind kind) {
     return "";
 }
 
-Caps Caps::linux_caps() {
+Caps Caps::linux_caps(Processor processor) {
     Caps c;
     c.install_flow = true;
     c.uninstall = true;
@@ -36,9 +36,7 @@ Caps Caps::linux_caps() {
     c.cancellable = {TaskKind::kInstall,  TaskKind::kUpdate,  TaskKind::kImport,         TaskKind::kRemove,
                      TaskKind::kPackages, TaskKind::kShaders, TaskKind::kLauncherUpdate, TaskKind::kExportFile,
                      TaskKind::kFileImport};
-#if defined(__aarch64__)
-    c.file_first = true;
-#endif
+    c.file_first = processor == Processor::aarch64;
     c.close_policy = ClosePolicy::kAskStopAndQuit;
     c.platform_name = "Linux";
     return c;

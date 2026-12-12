@@ -400,6 +400,13 @@ class Owned(unittest.TestCase):
 
 
 class Progress(unittest.TestCase):
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def main(self, args):
         """import_character.main(args) -> (exit code, its @ lines)."""
         out = io.StringIO()
@@ -933,6 +940,13 @@ class Places(unittest.TestCase):
 # ---------------------------------------------------------------- removing, and a pack written halfway
 
 class Remove(unittest.TestCase):
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_only_tekken7s_files_are_needed(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home):
             write(os.path.join(home, '.local', 'share', 'Steam', 'steamapps', 'appmanifest_389730.acf'), '')
