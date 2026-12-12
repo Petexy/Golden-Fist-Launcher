@@ -162,15 +162,29 @@ uint64_t Renderer::submit(bool wait) {
         vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, busy_pool_, 2 * slot_ + 1);
         VK_CHECK(vkEndCommandBuffer(cmd_));
         const uint64_t value = ++submitted_;
+        // (A copy into a swapchain image: after its acquire, telling the present.)
+        const VkSemaphore signals[2] = {timeline_, submit_signal_};
+        const VkSemaphore wait = submit_wait_;
+        const uint64_t signal_values[2] = {value, 0};
+        const uint64_t wait_value = 0;
+        const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
         VkTimelineSemaphoreSubmitInfo ti{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
-        ti.signalSemaphoreValueCount = 1;
-        ti.pSignalSemaphoreValues = &value;
+        ti.signalSemaphoreValueCount = submit_signal_ != VK_NULL_HANDLE ? 2 : 1;
+        ti.pSignalSemaphoreValues = signal_values;
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.pNext = &ti;
         si.commandBufferCount = 1;
         si.pCommandBuffers = &cmd_;
-        si.signalSemaphoreCount = 1;
-        si.pSignalSemaphores = &timeline_;
+        si.signalSemaphoreCount = ti.signalSemaphoreValueCount;
+        si.pSignalSemaphores = signals;
+        if (submit_wait_ != VK_NULL_HANDLE) {
+            ti.waitSemaphoreValueCount = 1;
+            ti.pWaitSemaphoreValues = &wait_value;
+            si.waitSemaphoreCount = 1;
+            si.pWaitSemaphores = &wait;
+            si.pWaitDstStageMask = &wait_stage;
+        }
+        submit_wait_ = submit_signal_ = VK_NULL_HANDLE;
         {
             std::lock_guard lock(queue_mutex_);
             for (uint32_t i = 1; i < bench_.repeat; ++i) {

@@ -114,6 +114,10 @@ void Renderer::start_presenter() {
         present_waits_ = get_caps2 != nullptr && get_caps2(ctx_.physical, &info, &caps2) == VK_SUCCESS &&
                          id2.presentId2Supported && wait2.presentWait2Supported;
     }
+    early_copy_ = !compute_present_ && !std::getenv("TTT2_PRESENT_LATE_COPY");
+    screen_trace_ = present_waits_ && std::getenv("TTT2_TRACE_SCREEN") != nullptr;
+    if (screen_trace_) std::thread([this] { watch_screen(); }).detach();
+    if (early_copy_) std::fprintf(stderr, "ttt2: GPU: images copied for the screen right after their frame's work\n");
     present_family_ = compute_present_ ? ctx_.present_family : ctx_.queue_family;
     present_queue_handle_ = compute_present_ ? ctx_.present_queue : ctx_.queue;
     choose_presentation(host::window_refresh_rate());
@@ -205,12 +209,19 @@ uint32_t Renderer::take_present_image() {
                                                    VK_IMAGE_VIEW_TYPE_2D, compute_present_));
         }
         present_free_.assign(kPresentImages, 1);
+        early_copies_.assign(kPresentImages, EarlyCopy{});
     }
     // None free (the display stalled: a hidden window): the oldest image
     // still waiting to be shown, which a newer one supersedes anyway.
     const auto free = [&] { return std::find(present_free_.begin(), present_free_.end(), 1) != present_free_.end(); };
     if (!host::timed_wait(present_cv_, lock, std::chrono::milliseconds(20), free) && !present_queue_.empty()) {
         const uint32_t i = present_queue_.front().image;
+        if (present_queue_.front().swap_index != UINT32_MAX) {
+            swapchain_stale_ = true; // its swapchain image stays taken
+            early_held_.fetch_sub(1);
+        } else if (early_copy_) {
+            late_copies_.fetch_sub(1);
+        }
         present_queue_.pop_front();
         stolen_images_.fetch_add(1, std::memory_order_relaxed);
         return i;
@@ -242,8 +253,160 @@ uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready) {
         overlay_capture_ = -1;
     }
     ready = submit(false);
+    if (early_copy_ && !copy_into_swapchain(i, ready)) late_copies_.fetch_add(1);
     last_image_ready_ = ready;
     return i;
+}
+
+// The copy into a swapchain image, sent right after the image's own (GPU
+// thread). Left to the presentation thread when the swapchain is busy
+// there, not made yet or not the window's, or no image is free at once.
+bool Renderer::copy_into_swapchain(uint32_t i, uint64_t& ready) {
+    early_copies_[i] = EarlyCopy{};
+    // (Held by the presentation thread while it presents: briefly.)
+    std::unique_lock swap(swap_mutex_, std::chrono::milliseconds(2));
+    if (!swap.owns_lock()) {
+        ++missed_busy_;
+        return false;
+    }
+    if (swapchain_ == VK_NULL_HANDLE || swapchain_stale_) {
+        ++missed_other_;
+        return false;
+    }
+    if (early_held_.load() + late_copies_.load() + 3 >= swapchain_images_.size()) {
+        ++missed_budget_;
+        return false;
+    }
+    const Image& src = present_images_[i];
+    uint32_t width, height;
+    host::drawable_size(width, height);
+    const bool srgb_image = src.format == VK_FORMAT_R8G8B8A8_SRGB || src.format == VK_FORMAT_B8G8R8A8_SRGB;
+    const bool srgb_chain = swapchain_format_ == VK_FORMAT_B8G8R8A8_SRGB || swapchain_format_ == VK_FORMAT_R8G8B8A8_SRGB;
+    if (width != swapchain_extent_.width || height != swapchain_extent_.height || srgb_image != srgb_chain) {
+        ++missed_other_;
+        return false;
+    }
+    if (early_acquired_.empty()) {
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        early_acquired_.resize(8);
+        early_acquired_value_.assign(8, 0);
+        for (VkSemaphore& s : early_acquired_) VK_CHECK(vkCreateSemaphore(ctx_.device, &semaphore, nullptr, &s));
+    }
+    const uint32_t k = early_next_;
+    uint64_t done = 0;
+    VK_CHECK(vkGetSemaphoreCounterValue(ctx_.device, timeline_, &done));
+    if (done < early_acquired_value_[k]) { // its last wait not done yet
+        ++missed_other_;
+        return false;
+    }
+    uint32_t index = 0;
+    const VkResult r = vkAcquireNextImageKHR(ctx_.device, swapchain_, 0, early_acquired_[k], VK_NULL_HANDLE, &index);
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { // none free at once, or out of date
+        ++missed_acquire_;
+        return false;
+    }
+    early_next_ = (k + 1) % static_cast<uint32_t>(early_acquired_.size());
+    early_held_.fetch_add(1);
+    record_present_blit(cmd(), src, swapchain_images_[index]);
+    submit_wait_ = early_acquired_[k];
+    submit_signal_ = rendered_[index];
+    if (rendered_signalled_.size() < rendered_.size()) rendered_signalled_.resize(rendered_.size());
+    rendered_signalled_[index] = 1;
+    ready = submit(false);
+    early_acquired_value_[k] = ready;
+    early_copies_[i] = EarlyCopy{index, swapchain_generation_};
+    return true;
+}
+
+// TTT2_TRACE_SCREEN: when presents reach the screen. Polled under the
+// swapchain's lock (it may be made again meanwhile), a quarter of a
+// millisecond apart.
+void Renderer::watch_screen() {
+    std::vector<double> gaps, after;
+    double last = 0, window = 0;
+    uint32_t lost = 0;
+    for (;;) {
+        ScreenTrace t;
+        {
+            std::unique_lock lock(trace_mutex_);
+            trace_cv_.wait(lock, [&] { return !traced_.empty(); });
+            t = traced_.front();
+            traced_.pop_front();
+        }
+        double seen = 0;
+        for (int tries = 0; tries < 800 && seen == 0; ++tries) {
+            {
+                std::unique_lock swap(swap_mutex_, std::chrono::milliseconds(5));
+                if (!swap.owns_lock()) continue;
+                if (t.generation != swapchain_generation_) break;
+                VkPresentWait2InfoKHR wi{VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
+                wi.presentId = t.id;
+                wi.timeout = 0;
+                const VkResult r = ctx_.wait_for_present(ctx_.device, swapchain_, &wi);
+                if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) seen = now_seconds();
+                else if (r != VK_TIMEOUT) break;
+            }
+            if (seen == 0) std::this_thread::sleep_for(std::chrono::microseconds(250));
+        }
+        if (seen == 0) {
+            ++lost;
+            last = 0;
+            continue;
+        }
+        if (window == 0) window = seen;
+        if (last != 0) gaps.push_back((seen - last) * 1000.0);
+        after.push_back((seen - t.time) * 1000.0);
+        last = seen;
+        if (seen - window < 10.0 || gaps.empty()) continue;
+        const double period = 1000.0 / std::max(1.0f, host::window_refresh_rate());
+        uint32_t by_refreshes[5] = {};
+        for (double g : gaps) by_refreshes[std::min<int>(4, static_cast<int>(g / period + 0.5))]++;
+        std::sort(gaps.begin(), gaps.end());
+        const double gap5 = gaps[gaps.size() * 5 / 100], gap95 = gaps[std::min(gaps.size() - 1, gaps.size() * 95 / 100)];
+        std::sort(after.begin(), after.end());
+        const auto pct = [&](double p) { return after[std::min(after.size() - 1, static_cast<size_t>(p * after.size()))]; };
+        std::fprintf(stderr,
+                     "ttt2: screen: %zu images in %.1f s, %.0f Hz refreshes apart 0:%u 1:%u 2:%u 3:%u 4+:%u (5%% %.1f, 95%% %.1f ms); "
+                     "seen after their time 50%% %.1f 95%% %.1f max %.1f ms; %u not seen\n",
+                     after.size(), seen - window, 1000.0 / period, by_refreshes[0], by_refreshes[1], by_refreshes[2],
+                     by_refreshes[3], by_refreshes[4], gap5, gap95, pct(0.5), pct(0.95), after.back(), lost);
+        gaps.clear();
+        after.clear();
+        lost = 0;
+        window = seen;
+    }
+}
+
+// Presents an image copied early (presentation thread); false when its
+// swapchain is gone (copied again at its time).
+bool Renderer::present_early_copy(const QueuedFrame& f, uint64_t present_id) {
+    std::lock_guard swap(swap_mutex_);
+    if (f.swap_generation != swapchain_generation_ || swapchain_stale_) return false;
+    VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    pi.waitSemaphoreCount = 1;
+    pi.pWaitSemaphores = &rendered_[f.swap_index];
+    pi.swapchainCount = 1;
+    pi.pSwapchains = &swapchain_;
+    pi.pImageIndices = &f.swap_index;
+    VkPresentId2KHR id{VK_STRUCTURE_TYPE_PRESENT_ID_2_KHR};
+    if (present_id != 0) {
+        id.swapchainCount = 1;
+        id.pPresentIds = &present_id;
+        pi.pNext = &id;
+    }
+    VkResult r;
+    {
+        std::lock_guard lock(queue_mutex_);
+        r = vkQueuePresentKHR(present_queue_handle_, &pi);
+    }
+    rendered_signalled_[f.swap_index] = 0; // (waited on even when the present is refused)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+        create_swapchain(present_images_[f.image].format,
+                         r == VK_SUBOPTIMAL_KHR ? "suboptimal when presented" : "out of date when presented");
+    } else if (r != VK_SUCCESS) {
+        check_failed("vkQueuePresentKHR", r, __FILE__, __LINE__);
+    }
+    return true;
 }
 
 void Renderer::queue_present(const QueuedFrame& f) {
@@ -258,6 +421,11 @@ void Renderer::queue_present(uint32_t image, double time, uint64_t ready) {
     f.time = time;
     f.ready = ready;
     f.reference = slot_reference_;
+    if (image < early_copies_.size()) {
+        f.swap_index = early_copies_[image].index;
+        f.swap_generation = early_copies_[image].generation;
+        early_copies_[image] = EarlyCopy{};
+    }
     queue_present(f);
 }
 
@@ -401,9 +569,17 @@ void Renderer::note_presentation(double scheduled, double presented) {
     const auto pct = [&](double p) { return sorted[std::min(sorted.size() - 1, static_cast<size_t>(p * sorted.size()))]; };
     std::fprintf(stderr,
                  "ttt2: present: %.1f/s, interval mean %.2f ms, 5%% %.2f, 50%% %.2f, 95%% %.2f, max %.2f; "
-                 "%u more than 2 ms late, %.2f ms late on average; lead %.1f ms\n",
+                 "%u more than 2 ms late, %.2f ms late on average; lead %.1f ms",
                  sorted.size() / (presented - window), mean, pct(0.05), pct(0.5), pct(0.95), sorted.back(), late,
                  late_total / (sorted.size() + 1), present_lead_.load() * 1000.0);
+    if (early_copy_) {
+        std::fprintf(stderr, "; %u copied early, %u at their time (%u no swapchain image left, %u none free, %u busy, %u other), %u left out",
+                     shown_early_, shown_late_, missed_budget_.exchange(0), missed_acquire_.exchange(0),
+                     missed_busy_.exchange(0), missed_other_.exchange(0), dropped_late_);
+        dropped_late_ = 0;
+    }
+    std::fprintf(stderr, "\n");
+    shown_early_ = shown_late_ = 0;
     intervals.clear();
     late = 0;
     late_total = 0;
@@ -506,7 +682,22 @@ void Renderer::present_timed(float reported_hz) {
         if (f.time == 0) f.time = now_seconds(); // queued while presenting every refresh: now
         const double wait = f.time - now_seconds();
         if (wait > 0) std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.1)));
-        present_image(f.image, f.ready);
+        const uint64_t id = screen_trace_ ? ++present_id_ : 0;
+        bool shown;
+        if (f.swap_index != UINT32_MAX) early_held_.fetch_sub(1); // shown, or its swapchain gone
+        if (f.swap_index != UINT32_MAX && present_early_copy(f, id)) {
+            shown = true;
+            ++shown_early_;
+        } else {
+            shown = present_image(f.image, f.ready, id);
+            ++shown_late_;
+            if (early_copy_ && f.swap_index == UINT32_MAX) late_copies_.fetch_sub(1);
+        }
+        if (id != 0 && shown) {
+            std::lock_guard lock(trace_mutex_);
+            traced_.push_back(ScreenTrace{id, swapchain_generation_, f.time});
+            trace_cv_.notify_all();
+        }
         note_presentation(f.time, now_seconds());
         {
             std::lock_guard lock(present_mutex_);
@@ -896,12 +1087,14 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
 
     VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-    if (swapchain_every_refresh_) {
+    if (swapchain_every_refresh_ || screen_trace_) {
         sci.flags = VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
     }
     sci.surface = surface_;
     // Every refresh: two queued, one on screen, one being written.
-    sci.minImageCount = std::max(caps.minImageCount, swapchain_every_refresh_ ? 5u : 3u);
+    // Copied early: images wait copied for their time too (two frames'
+    // worth at 120 fps, besides the compositor's).
+    sci.minImageCount = std::max(caps.minImageCount, early_copy_ ? 8u : swapchain_every_refresh_ ? 5u : 3u);
     if (caps.maxImageCount) sci.minImageCount = std::min(sci.minImageCount, caps.maxImageCount);
     sci.imageFormat = chosen.format;
     sci.imageColorSpace = chosen.colorSpace;
@@ -927,7 +1120,17 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
         for (VkImageView v : swapchain_views_) vkDestroyImageView(ctx_.device, v, nullptr);
         swapchain_views_.clear();
         vkDestroySwapchainKHR(ctx_.device, swapchain_, nullptr);
+        // An early copy never presented left its semaphore signalled: a new
+        // one (its signal is done now; nothing waits on it).
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        for (size_t k = 0; k < rendered_signalled_.size(); ++k) {
+            if (!rendered_signalled_[k]) continue;
+            vkDestroySemaphore(ctx_.device, rendered_[k], nullptr);
+            VK_CHECK(vkCreateSemaphore(ctx_.device, &semaphore, nullptr, &rendered_[k]));
+            rendered_signalled_[k] = 0;
+        }
     }
+    swapchain_stale_ = false;
     swapchain_ = swapchain;
     ++swapchain_generation_;
     swapchain_format_ = chosen.format;
@@ -981,7 +1184,69 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     }
 }
 
+void Renderer::record_present_blit(VkCommandBuffer cb, const Image& src, VkImage image) {
+    const auto transition = [&](VkImageLayout from, VkImageLayout to) {
+        VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        ib.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        ib.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        ib.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        ib.oldLayout = from;
+        ib.newLayout = to;
+        ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        ib.image = image;
+        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.imageMemoryBarrierCount = 1;
+        di.pImageMemoryBarriers = &ib;
+        vkCmdPipelineBarrier2(cb, &di);
+    };
+    // The presentation image's writes (earlier in the queue: in the same
+    // queue, sent right before, an early copy has no semaphore for them).
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cb, &di);
+    // Letterboxed to the TV image's aspect ratio, as in present_image.
+    const int32_t extent_w = static_cast<int32_t>(swapchain_extent_.width);
+    const int32_t extent_h = static_cast<int32_t>(swapchain_extent_.height);
+    bool one_to_one = false;
+    const host::touch::Rect shown = host::touch::letterbox(extent_w, extent_h, static_cast<int32_t>(src.width),
+                                                           static_cast<int32_t>(src.height), &one_to_one);
+    const int32_t x = shown.x, y = shown.y, w = shown.w, h = shown.h;
+    host::note_picture(shown, extent_w, extent_h);
+    transition(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkClearColorValue black{};
+    VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cb, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
+    transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit blit{};
+    blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.srcOffsets[1] = {static_cast<int32_t>(src.width), static_cast<int32_t>(src.height), 1};
+    blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    blit.dstOffsets[0] = {x, y, 0};
+    blit.dstOffsets[1] = {x + w, y + h, 1};
+    if (one_to_one) {
+        // A blit's offsets must lie inside both images: the part of the
+        // image the window shows, to the same size (nothing filtered).
+        const int32_t copy_w = std::min(w, extent_w), copy_h = std::min(h, extent_h);
+        blit.srcOffsets[0] = {std::max(0, -x), std::max(0, -y), 0};
+        blit.srcOffsets[1] = {blit.srcOffsets[0].x + copy_w, blit.srcOffsets[0].y + copy_h, 1};
+        blit.dstOffsets[0] = {std::max(0, x), std::max(0, y), 0};
+        blit.dstOffsets[1] = {blit.dstOffsets[0].x + copy_w, blit.dstOffsets[0].y + copy_h, 1};
+    }
+    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                   one_to_one ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+}
+
 bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
+    std::unique_lock swap(swap_mutex_);
     const Image& src = present_images_[i];
     uint32_t width, height;
     host::drawable_size(width, height);
@@ -996,17 +1261,27 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
                       swapchain_extent_.height);
     } else if (!compute_present_ && srgb_image != srgb_chain) {
         std::snprintf(why, sizeof why, "the image's format");
+    } else if (swapchain_stale_) {
+        std::snprintf(why, sizeof why, "an image copied early left unshown");
     } else if (swapchain_every_refresh_ != every_refresh_.load()) {
         std::snprintf(why, sizeof why, "presenting %s", every_refresh_.load() ? "every refresh" : "at times");
     }
     if (why[0] != '\0') create_swapchain(src.format, why);
     uint32_t index = 0;
-    VkResult r = vkAcquireNextImageKHR(ctx_.device, swapchain_, 100'000'000, acquired_, VK_NULL_HANDLE, &index);
+    // Images copied early behind this one hold swapchain images until it is
+    // shown: when the compositor gives none back soon, this image is left
+    // out (one refresh) rather than all of them held up.
+    const bool behind = early_held_.load() != 0;
+    VkResult r = vkAcquireNextImageKHR(ctx_.device, swapchain_, behind ? 4'000'000 : 100'000'000, acquired_,
+                                       VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         create_swapchain(src.format, "out of date when acquired");
         return false;
     }
-    if (r == VK_TIMEOUT || r == VK_NOT_READY) return false;
+    if (r == VK_TIMEOUT || r == VK_NOT_READY) {
+        ++dropped_late_;
+        return false;
+    }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) check_failed("vkAcquireNextImageKHR", r, __FILE__, __LINE__);
     VkImage image = swapchain_images_[index];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1060,29 +1335,7 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
         vkCmdDispatch(present_cmd_, (swapchain_extent_.width + 15) / 16, (swapchain_extent_.height + 15) / 16, 1);
         transition(VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     } else {
-        transition(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkClearColorValue black{};
-        VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(present_cmd_, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
-        transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        VkImageBlit blit{};
-        blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.srcOffsets[1] = {static_cast<int32_t>(src.width), static_cast<int32_t>(src.height), 1};
-        blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.dstOffsets[0] = {x, y, 0};
-        blit.dstOffsets[1] = {x + w, y + h, 1};
-        if (one_to_one) {
-            // A blit's offsets must lie inside both images: the part of the
-            // image the window shows, to the same size (nothing filtered).
-            const int32_t copy_w = std::min(w, extent_w), copy_h = std::min(h, extent_h);
-            blit.srcOffsets[0] = {std::max(0, -x), std::max(0, -y), 0};
-            blit.srcOffsets[1] = {blit.srcOffsets[0].x + copy_w, blit.srcOffsets[0].y + copy_h, 1};
-            blit.dstOffsets[0] = {std::max(0, x), std::max(0, y), 0};
-            blit.dstOffsets[1] = {blit.dstOffsets[0].x + copy_w, blit.dstOffsets[0].y + copy_h, 1};
-        }
-        vkCmdBlitImage(present_cmd_, src.image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                       &blit, one_to_one ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
-        transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        record_present_blit(present_cmd_, src, image);
     }
     VK_CHECK(vkEndCommandBuffer(present_cmd_));
 
@@ -1122,10 +1375,14 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
         VK_CHECK(vkQueueSubmit(present_queue_handle_, 1, &si, present_fence_));
         r = vkQueuePresentKHR(present_queue_handle_, &pi);
     }
+    // (The copy may wait behind work sent since: early copies go on
+    // meanwhile. Only this thread makes the swapchain.)
+    swap.unlock();
     VK_CHECK(vkWaitForFences(ctx_.device, 1, &present_fence_, VK_TRUE, UINT64_MAX));
     VK_CHECK(vkResetFences(ctx_.device, 1, &present_fence_));
     VK_CHECK(vkResetCommandPool(ctx_.device, present_pool_, 0));
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
+        swap.lock();
         create_swapchain(src.format,
                          r == VK_SUBOPTIMAL_KHR ? "suboptimal when presented" : "out of date when presented");
         return r == VK_SUBOPTIMAL_KHR; // (presented; an id on the old swapchain is gone with it)
