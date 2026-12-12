@@ -565,6 +565,7 @@ void Renderer::begin_replay(uint32_t n) {
         return;
     }
     replayed_ = true;
+    ++gpu_window_replays_; // (every extra frame: their GPU time is gathered for each)
     replay_draw_ = 0;
     blended_.clear();
     replay_t_ = static_cast<float>(n) / static_cast<float>(frames_per_frame_);
@@ -735,10 +736,85 @@ bool Renderer::want_replays() {
     const double left = spare_seconds_ - replay_ratio_ * work_seconds_;
     busy_skipping_ = left < (busy_skipping_ ? 0.003 : 0.001);
 
+    // The GPU's share, over 16 frames (a command buffer's time is known only
+    // when its slot comes round again): the frame's own work, the replays'
+    // time for each second of it while there are some, and with them what a
+    // frame of the title's would need. Kept within 1/60 s less a millisecond,
+    // taken up again with 2.5 to spare; left out at once when the GPU fell
+    // behind in half a window's frames and the window itself did not fit.
+    // (Only with extra frames: at 60 the view window alone logs frames.)
+    if (frames_per_frame_ > 1) {
+        // (A test: begin with them left out, and only a try takes them up again.)
+        static const bool start_off = std::getenv("TTT2_TEST_EXTRA_FRAMES_OFF") != nullptr;
+        static bool started = false;
+        if (!started) {
+            started = true;
+            gpu_skipping_ = gpu_logged_skipping_ = start_off;
+        }
+        if (++gpu_window_frames_ >= 16) {
+            const double budget = 1.0 / 60;
+            const double work = gpu_work_window_ / gpu_window_frames_;
+            double ratio = gpu_replay_ratio_;
+            if (gpu_window_replays_ >= 2 && work > 0.0005) {
+                ratio = std::clamp(gpu_replay_window_ / gpu_window_replays_ / work, 0.1, 2.0);
+                gpu_replay_ratio_ += (ratio - gpu_replay_ratio_) * 0.25;
+            }
+            gpu_work_ = gpu_work_ == 0 ? work : gpu_work_ + (work - gpu_work_) * 0.25;
+            const double extra = frames_per_frame_ - 1;
+            const double need = gpu_work_ * (1.0 + extra * gpu_replay_ratio_);
+            const double window_need = work * (1.0 + extra * ratio);
+            const bool behind = gpu_window_behind_ * 2 >= gpu_window_frames_;
+            bool skipping = gpu_skipping_, by_window = false; // (by_window: this window's own figures decided)
+            if (gpu_trying_ > 0) {
+                // Trying again: the second window decides on what it measured.
+                if (--gpu_trying_ == 0) {
+                    skipping = window_need > budget - 0.001;
+                    by_window = true;
+                    if (skipping) {
+                        gpu_retry_every_ = std::min(gpu_retry_every_ * 2, 7200u);
+                    } else {
+                        gpu_work_ = work;
+                        gpu_replay_ratio_ = ratio;
+                        gpu_retry_every_ = 600;
+                    }
+                    gpu_retry_in_ = gpu_retry_every_;
+                }
+            } else if (!gpu_skipping_) {
+                by_window = need <= budget - 0.001 && behind && window_need > budget - 0.001;
+                skipping = need > budget - 0.001 || by_window;
+                if (by_window) gpu_work_ = std::max(gpu_work_, work);
+            } else {
+                skipping = need > budget - 0.0025 || start_off;
+                if (skipping && (gpu_retry_in_ -= std::min(gpu_retry_in_, gpu_window_frames_)) == 0) {
+                    gpu_trying_ = 2; // (drawn for two windows; not logged)
+                    gpu_skipping_ = false;
+                }
+            }
+            gpu_work_window_ = gpu_replay_window_ = 0;
+            gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+            if (gpu_trying_ == 0) {
+                if (skipping != gpu_logged_skipping_) { // (a try that did not fit is not news)
+                    gpu_logged_skipping_ = skipping;
+                    std::fprintf(stderr, "ttt2: gpu: extra frames %s: a frame takes the GPU %.1f ms, with its extra frames %.1f ms\n",
+                                 skipping ? "left out (the GPU is too slow for them)" : "drawn again",
+                                 (by_window ? work : gpu_work_) * 1000.0, (by_window ? window_need : need) * 1000.0);
+                }
+                gpu_skipping_ = skipping;
+            }
+        }
+    } else {
+        gpu_skipping_ = false;
+    }
+    if (gpu_skipping_) {
+        ++slow_skipped_replays_;
+        return false;
+    }
+
     uint64_t done = 0;
     VK_CHECK(vkGetSemaphoreCounterValue(ctx_.device, timeline_, &done));
     if (done < previous_frame_ready_) {
         ++skipped_replays_;
+        ++gpu_window_behind_;
         return false;
     }
     if (busy_skipping_) {

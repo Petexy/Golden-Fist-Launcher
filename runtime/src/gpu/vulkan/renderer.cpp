@@ -121,9 +121,12 @@ VkCommandBuffer Renderer::cmd() {
             if (vkGetQueryPoolResults(ctx_.device, busy_pool_, 2 * slot_, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) ==
                     VK_SUCCESS &&
                 ts[1] >= ts[0]) {
-                busy_seconds_ += (ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-9;
+                const double seconds = (ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-9;
+                busy_seconds_ += seconds;
+                (slot.replay ? gpu_replay_window_ : gpu_work_window_) += seconds;
             }
         }
+        slot.replay = replaying_ && !view_replay_; // (the view window's replay is drawn regardless: the frame's work)
         cmd_ = slot.cmd;
         recording_time_ = now_seconds();
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -598,7 +601,7 @@ void Renderer::swap() {
     if (t - window_start_ >= 10.0) {
         save_pipeline_cache();
         std::fprintf(stderr, "ttt2: gpu: %.1f frames/s, %.0f draws per frame (%.0f skipped), %zu targets, %zu textures, "
-                             "%zu shaders, %zu pipelines (%llu targets, %llu textures evicted); %.1f GPU waits, %.1f ms waiting (%.1f ms GPU busy) per frame; %llu/%llu extra frames blended (%llu skipped: GPU behind, %llu: command processor busy), %.1f MB recorded; replay %.1f ms (matching %.1f); command processor busy %.0f%%\n",
+                             "%zu shaders, %zu pipelines (%llu targets, %llu textures evicted); %.1f GPU waits, %.1f ms waiting (%.1f ms GPU busy) per frame; %llu/%llu extra frames blended (%llu skipped: GPU behind, %llu: command processor busy, %llu: GPU too slow for them), %.1f MB recorded; replay %.1f ms (matching %.1f); command processor busy %.0f%%\n",
                      frames_ / (t - window_start_), double(draws_) / std::max<uint64_t>(frames_, 1),
                      double(skipped_draws_) / std::max<uint64_t>(frames_, 1), targets_.size(), textures_.size(),
                      modules_.size(), pipelines_.size(), static_cast<unsigned long long>(evicted_targets_),
@@ -607,6 +610,7 @@ void Renderer::swap() {
                      static_cast<unsigned long long>(blended_replays_),
                      static_cast<unsigned long long>(replays_), static_cast<unsigned long long>(skipped_replays_),
                      static_cast<unsigned long long>(busy_skipped_replays_),
+                     static_cast<unsigned long long>(slow_skipped_replays_),
                      frame_records_[current_record_ ^ 1].used / 1e6,
                      replay_seconds_ * 1000.0 / std::max<uint64_t>(frames_, 1), match_seconds_ * 1000.0 / std::max<uint64_t>(frames_, 1),
                      100.0 * std::max(0.0, 1.0 - idle_seconds_ / (t - window_start_)));
@@ -624,7 +628,7 @@ void Renderer::swap() {
             swap_delays_.clear();
         }
         replay_seconds_ = match_seconds_ = 0;
-        replays_ = blended_replays_ = skipped_replays_ = busy_skipped_replays_ = 0;
+        replays_ = blended_replays_ = skipped_replays_ = busy_skipped_replays_ = slow_skipped_replays_ = 0;
         evicted_targets_ = evicted_textures_ = 0;
         window_start_ = t;
         frames_ = draws_ = skipped_draws_ = waits_ = 0;

@@ -538,7 +538,7 @@ private:
     void note_target_read(const Target* t);
     void copy_image(const Image& src, const Image& dst);
     std::vector<Target*> carried_; // this frame's carried targets
-    uint64_t replays_ = 0, blended_replays_ = 0, skipped_replays_ = 0, busy_skipped_replays_ = 0;
+    uint64_t replays_ = 0, blended_replays_ = 0, skipped_replays_ = 0, busy_skipped_replays_ = 0, slow_skipped_replays_ = 0;
     double match_seconds_ = 0, replay_seconds_ = 0;
     // The command processor's time without commands: in the statistics'
     // window, and in the frame just swapped (and that frame's time).
@@ -551,6 +551,20 @@ private:
     // whether they are left out.
     double spare_seconds_ = 1.0 / 60, work_seconds_ = 0, replay_ratio_ = 1.0, frame_replay_seconds_ = 0;
     bool busy_skipping_ = false;
+    // The same for the GPU: its time for a frame's own work and for the
+    // replays (from the command buffers' timestamps, gathered over some
+    // frames), the replays' time for each second of that work, and whether
+    // they are left out because frame and replays would not fit in a frame
+    // of the title's (a GPU that cannot draw them would otherwise slow the
+    // title down, drawing every other one).
+    // While they are left out they are tried again now and then (a GPU
+    // whose clock follows its load measures its frame slower without
+    // them): for two windows, the second deciding, every 10 s at first and
+    // less often after each try that did not fit.
+    double gpu_work_window_ = 0, gpu_replay_window_ = 0, gpu_work_ = 0, gpu_replay_ratio_ = 0.9;
+    uint32_t gpu_window_frames_ = 0, gpu_window_replays_ = 0, gpu_window_behind_ = 0;
+    uint32_t gpu_retry_in_ = 600, gpu_retry_every_ = 600, gpu_trying_ = 0;
+    bool gpu_skipping_ = false, gpu_logged_skipping_ = false;
     std::chrono::steady_clock::time_point replay_started_;
 
     // ----------------------------------------------- presentation (present.cpp)
@@ -696,6 +710,7 @@ private:
     struct Slot {
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         uint64_t value = 0; // timeline value of its last submission
+        bool replay = false; // begun while a replay was recorded (its GPU time is the replays')
     };
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Slot slots_[kSlots];
