@@ -109,6 +109,15 @@ target_compile_features(touch_screen_test PRIVATE cxx_std_20)
 target_compile_options(touch_screen_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME touch_screen_test COMMAND touch_screen_test)
 
+# Valve controllers in the Steam Deck's report format SDL leaves out (an
+# InputPlumber handheld's own): reports as the title's buttons and sticks,
+# other formats refused, SDL's device lists (host/valve_hid.h; no devices).
+add_executable(valve_hid_test valve_hid_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/valve_hid.cpp)
+target_include_directories(valve_hid_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${CMAKE_SOURCE_DIR}/runtime/include)
+target_compile_features(valve_hid_test PRIVATE cxx_std_20)
+target_compile_options(valve_hid_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME valve_hid_test COMMAND valve_hid_test)
+
 # Exported Cafe OS functions' arguments past r10 come from the caller's stack (cafe/export.h).
 add_executable(export_abi_test export_abi_test.cpp)
 target_include_directories(export_abi_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include)
