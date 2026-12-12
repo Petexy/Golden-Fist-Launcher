@@ -1,6 +1,10 @@
 #include "host/audio.h"
 
 #include <SDL3/SDL.h>
+#ifdef __ANDROID__
+#define SDL_MAIN_HANDLED // (for SDL_SetMainReady only: main stays this program's own)
+#include <SDL3/SDL_main.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -79,6 +83,16 @@ void open_audio() {
     // Without a window there is no event loop to act on SDL's quit event:
     // leave SIGINT/SIGTERM to their default action.
     if (SDL_WasInit(0) == 0) SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#ifdef __ANDROID__
+    // SDL starts only once told the program's main runs, which an app's
+    // SDLActivity says itself; a program `adb shell` starts has none, and no
+    // Java either, which SDL would ask for the app's name (the window names
+    // it otherwise, host/window.cpp).
+    SDL_SetMainReady();
+    if (!SDL_GetStringProperty(SDL_GetGlobalProperties(), SDL_PROP_APP_METADATA_NAME_STRING, nullptr)) {
+        SDL_SetAppMetadata("Tekken Tag Tournament 2", nullptr, "ttt2");
+    }
+#endif
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "ttt2: audio: %s; no sound\n", SDL_GetError());
         return;
