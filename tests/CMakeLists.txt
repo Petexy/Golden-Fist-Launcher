@@ -176,6 +176,18 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
     target_compile_features(memory_model_ordered_test PRIVATE cxx_std_20)
     target_compile_options(memory_model_ordered_test PRIVATE -O2 ${TTT2_PROCESSOR_OPTIONS} -DCAFE_ORDERED_MEMORY=1 -Wno-unused-label)
     add_test(NAME memory_model_ordered_test COMMAND memory_model_ordered_test)
+    # x86-64's order as the code keeps it, both ways (cafe/ppc_ops.h), in
+    # litmus tests: 1 with barriers, 2 with LDAPR loads (skipped without them).
+    find_package(Threads REQUIRED)
+    foreach(way 1 2)
+        add_executable(memory_order_litmus_test_${way} memory_order_litmus_test.cpp)
+        target_include_directories(memory_order_litmus_test_${way} PRIVATE ${CMAKE_SOURCE_DIR}/runtime/include ${CMAKE_SOURCE_DIR}/runtime/src)
+        target_compile_features(memory_order_litmus_test_${way} PRIVATE cxx_std_20)
+        target_compile_options(memory_order_litmus_test_${way} PRIVATE -O2 ${TTT2_PROCESSOR_OPTIONS} -DCAFE_ORDERED_MEMORY=${way} -Wno-unused-label)
+        target_link_libraries(memory_order_litmus_test_${way} PRIVATE Threads::Threads)
+        add_test(NAME memory_order_litmus_test_${way} COMMAND memory_order_litmus_test_${way})
+        set_tests_properties(memory_order_litmus_test_${way} PROPERTIES SKIP_RETURN_CODE 77)
+    endforeach()
 endif()
 
 # The thread keeping the memory the GPU reads on huge pages leaves its
