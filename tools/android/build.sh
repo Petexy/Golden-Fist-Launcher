@@ -19,6 +19,12 @@ if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
 The generated code, from the player's .wua, with a Linux build of this repository (cmake -B build-host; ninja):
   build-host/wua_extract extract-analysis GAME.wua work/
   build-host/recomp/cafe-recomp work/*/code/Tekken.rpx GENERATED
+Running it headless on a device or the emulator (x86_64: start the emulator with -qemu -cpu host, whose
+processor has x86-64-v3; its data partition needs room for the .wua):
+  adb push GAME.wua BUILD/ttt2-stripped /data/local/tmp/
+  adb shell 'cd /data/local/tmp && mkdir -p home && HOME=$PWD/home XDG_CONFIG_HOME=$PWD/home/config \
+      XDG_DATA_HOME=$PWD/home/data XDG_CACHE_HOME=$PWD/home/cache TTT2_GPU=null SDL_AUDIO_DRIVER=dummy \
+      ./ttt2-stripped GAME.wua'
 EOF
     exit 2
 fi
@@ -33,9 +39,12 @@ ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/$ndk_version}
 [ -f "$ndk/build/cmake/android.toolchain.cmake" ] || { echo "no NDK at '$ndk' (set ANDROID_NDK_HOME)" >&2; exit 1; }
 # Android 13: the port's lowest (Vulkan 1.3 on new devices, backtrace() in the C library).
 api=33
+# Phones' ARM64 processors cannot order memory as x86-64 does (Apple's can, under Asahi Linux): the generated code
+# keeps x86-64's order itself (TTT2_ORDERED_MEMORY, runtime/src/host/memory_order.h).
+ordered=OFF
 case $abi in
     x86_64) openssl_target=android-x86_64 ;;
-    arm64-v8a) openssl_target=android-arm64 ;;
+    arm64-v8a) openssl_target=android-arm64 ordered=ON ;;
     *) echo "unknown ABI '$abi' (x86_64 or arm64-v8a)" >&2; exit 1 ;;
 esac
 jobs=${JOBS:-$(nproc)}
@@ -136,7 +145,7 @@ echo "== the runtime${generated:+ and the game program} for $abi" >&2
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH= \
 cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$prefix" \
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
-    -DTTT2_GENERATED_DIR="$generated" >/dev/null
+    -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered >/dev/null
 if [ -n "$generated" ]; then
     cmake --build "$build" -j "$jobs" --target ttt2
     # (A copy without the debug information, a sixth of the size, for adb push.)
