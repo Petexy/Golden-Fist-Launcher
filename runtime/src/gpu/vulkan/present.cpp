@@ -369,9 +369,11 @@ void Renderer::finish_frame_presentation() {
         if (extra_frames_ == 0) frame_base_due_ = frame_due();
         queue_frame_image(pending_real_, pending_ready_, frames_per_frame_ - 1, extra_frames_ == 0);
     } else {
-        // (Without extra frames the real image still comes last in its slot.)
+        // (Without extra frames the real image still comes last in its slot,
+        // unless they are left out for a while: then at once, as at 60.)
         const double start = extra_frames_ ? frame_base_time_ : frame_slot();
-        const double time = start + (frames_per_frame_ - 1) * kFramePeriod / frames_per_frame_;
+        const double time = extra_frames_ == 0 && gpu_skipping_ ? start
+                                                                 : start + (frames_per_frame_ - 1) * kFramePeriod / frames_per_frame_;
         queue_present(pending_real_, time, pending_ready_);
     }
     pending_real_ = UINT32_MAX;
