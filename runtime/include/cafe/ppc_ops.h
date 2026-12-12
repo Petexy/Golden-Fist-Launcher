@@ -61,7 +61,28 @@ uint64_t cafe_ppc_timebase(void);
 #ifndef PPC_CHECK_RETURNS
 #define PPC_CHECK_RETURNS 1
 #endif
+//
+// With CAFE_ORDERED_MEMORY=2 (below) a call also ends with a barrier: the
+// callee may have been the runtime's (an import, a title's replacement), whose
+// own accesses to guest memory are plain (memcpy, the runtime's ppc ops), and
+// its loads are then ordered before what follows, as the first way's barrier
+// after the caller's next load would have done.
+#if CAFE_ORDERED_MEMORY == 2 && defined(__aarch64__)
+#define PPC_AFTER_CALL_ __asm__ volatile("dmb ishld" ::: "memory");
 #if PPC_CHECK_RETURNS
+#define PPC_CHECK_RETURN(expected)                                             \
+    do {                                                                       \
+        PPC_AFTER_CALL_                                                        \
+        if (__builtin_expect(ctx.lr != (expected), 0))                         \
+            cafe_ppc_bad_return(ctx, (expected));                              \
+    } while (0)
+#else
+#define PPC_CHECK_RETURN(expected)                                             \
+    do {                                                                       \
+        PPC_AFTER_CALL_                                                        \
+    } while (0)
+#endif
+#elif PPC_CHECK_RETURNS
 #define PPC_CHECK_RETURN(expected)                                             \
     do {                                                                       \
         if (__builtin_expect(ctx.lr != (expected), 0))                         \
@@ -91,12 +112,26 @@ namespace cafe::ppc {
 //
 // Other threads see those accesses in program order too: the processor does
 // that on x86-64, and on ARM64 where it is asked to (Apple's processors:
-// runtime/src/host/memory_order.h). CAFE_ORDERED_MEMORY=1 (cafe/generated.h)
-// is for other ARM64 processors: a barrier after each load and before each
-// store, which together keep every order x86-64 does. All of it then has names
-// of its own: the runtime, compiled without it, has the same inline functions,
-// and the linker keeps one of each name.
-#if CAFE_ORDERED_MEMORY && defined(__aarch64__)
+// runtime/src/host/memory_order.h). For other ARM64 processors the code is
+// compiled to keep every order x86-64 does itself (CAFE_ORDERED_MEMORY,
+// cafe/generated.h), one of two ways:
+//   1: a barrier after each load (DMB ISHLD: the loads so far before any later
+//      access) and before each store (DMB ISHST: the stores so far before it);
+//   2: each load a load-acquire (LDAPR: before any later access), for
+//      processors with ARMv8.3's LRCPC (Cortex-A55, A75, A76 and later), and
+//      each store as in the first way. The same orders, and a store may still
+//      be passed by a later load, as on x86-64, without the loads' barriers,
+//      the costly ones. LDAPR needs its natural alignment (an unaligned one
+//      faults), so an unaligned load goes the first way: each access keeps
+//      its orders whichever way the others go. (Store-release, STLR, for the
+//      stores: no faster on a Cortex-A76, slower on an A55, more code.)
+// Every access is an `asm volatile` or next to one: the compiler keeps them
+// all in program order. All of it then has names of its own: the runtime,
+// compiled without it, has the same inline functions, and the linker keeps one
+// of each name.
+#if CAFE_ORDERED_MEMORY == 2 && defined(__aarch64__)
+inline namespace load_acquire {
+#elif CAFE_ORDERED_MEMORY && defined(__aarch64__)
 inline namespace ordered {
 #endif
 namespace mem {
@@ -110,8 +145,29 @@ inline void storing() {}
 using u16 = uint16_t __attribute__((aligned(1), may_alias));
 using u32 = uint32_t __attribute__((aligned(1), may_alias));
 using u64 = uint64_t __attribute__((aligned(1), may_alias));
+#if CAFE_ORDERED_MEMORY == 2 && defined(__aarch64__)
+template <size_t N>
+inline bool aligned(const uint8_t* p) {
+    return N == 1 || (reinterpret_cast<uintptr_t>(p) & (N - 1)) == 0;
+}
+#endif
 template <typename T>
 inline T load(const uint8_t* p) {
+#if CAFE_ORDERED_MEMORY == 2 && defined(__aarch64__)
+    if (aligned<sizeof(T)>(p)) [[likely]] {
+        std::conditional_t<sizeof(T) == 8, uint64_t, uint32_t> v;
+        if constexpr (sizeof(T) == 1) {
+            __asm__ volatile(".arch_extension rcpc\n\tldaprb %w0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        } else if constexpr (sizeof(T) == 2) {
+            __asm__ volatile(".arch_extension rcpc\n\tldaprh %w0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        } else if constexpr (sizeof(T) == 4) {
+            __asm__ volatile(".arch_extension rcpc\n\tldapr %w0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        } else {
+            __asm__ volatile(".arch_extension rcpc\n\tldapr %x0, [%1]" : "=r"(v) : "r"(p) : "memory");
+        }
+        return static_cast<T>(v);
+    }
+#endif
     const T v = *reinterpret_cast<const volatile T*>(p);
     loaded();
     return v;
@@ -612,7 +668,7 @@ inline void psq_store(const PPCContext& ctx, uint8_t* base, uint32_t frs,
 }
 
 #if CAFE_ORDERED_MEMORY && defined(__aarch64__)
-} // namespace ordered
+} // namespace ordered / load_acquire
 #endif
 } // namespace cafe::ppc
 

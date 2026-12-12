@@ -57,6 +57,7 @@ uint32_t call_guest(PPCContext& ctx, uint32_t function, std::initializer_list<ui
         ctx.r[reg++] = arg;
     }
     ctx.lr = 0;
+    guest_loaded(); // (the runtime's loads before the guest's: cafe/ppc_ops.h, PPC_CHECK_RETURN)
     cafe_ppc_lookup(function)(ctx, guest_base());
     const uint32_t result = ctx.r[3];
     ctx.r[1] = saved_sp;

@@ -147,6 +147,12 @@ int main(int argc, char** argv) {
         fatal("this processor does not order memory as x86-64 does, and the game program was built for one that does:\n"
               "  build it again on this computer");
     }
+#if defined(__aarch64__)
+    if (cafe_program_info.ordered_memory_way == 2 && !host::load_acquire_pc()) {
+        fatal("the game program was built for processors with LDAPR (ARMv8.3's LRCPC), and this one has none:\n"
+              "  build it again on this computer");
+    }
+#endif
     install::configure_user_paths();
     install_fault_handler();
     vfs::open_game(game);

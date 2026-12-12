@@ -34,6 +34,12 @@ std::vector<std::string> missing_processor_features(Processor processor = kProce
 // Linux, whose processors have it). A child process tries it, so this one
 // stays as it is.
 bool x86_memory_order();
+#if defined(__aarch64__)
+// Whether the processor has LDAPR (ARMv8.3's LRCPC: Cortex-A55, A75, A76 and
+// later), with which the code keeps x86-64's order far more cheaply (the
+// kit's `ordered_ldapr`).
+bool load_acquire_pc();
+#endif
 
 unsigned processors(); // the ones this process may run on
 uint64_t memory_available(); // MemAvailable, in bytes
