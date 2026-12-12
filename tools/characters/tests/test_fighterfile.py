@@ -542,6 +542,25 @@ class Stopped(Folders):
                 with open(self.file, 'rb') as f:
                     self.assertEqual(f.read(), before)                      # (the earlier file as it was)
 
+    def test_a_stop_while_a_packed_file_closes(self):
+        # The stop lands in the zip's own code as a file in it closes (a
+        # cancel at the end of a file): still a stop, never an error about
+        # the archive left half written, and no part file left.
+        made_pack(self.a, 'kazumi', 0)
+        real, stops = zipfile._ZipWriteFile.close, [1]
+
+        def close(member):
+            if stops[0]:
+                stops[0] -= 1
+                signals._handler(signal.SIGTERM if hasattr(signal, 'SIGTERM') else signal.SIGINT, None)
+            real(member)
+        self.addCleanup(signals._state.update, dict(signals._state))
+        with warnings.catch_warnings(), contextlib.redirect_stderr(io.StringIO()):
+            warnings.simplefilter('ignore')
+            with mock.patch.object(zipfile._ZipWriteFile, 'close', close), self.assertRaises(SystemExit):
+                self.export('kazumi')
+        self.assertEqual(sorted(os.listdir(self.home)), ['a'])
+
     def test_an_import(self):
         made_pack(self.a, 'kazumi', 0, b'new')
         made_pack(self.b, 'kazumi', 0, b'old')

@@ -205,7 +205,7 @@ def export(folder, names, path, launcher=None, step=lambda *words: None, log=pri
     part = path + '.part'
     try:
         with _writing(where), open(part, 'wb') as out:
-            with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6) as archive:
+            with _zip_writing(out) as archive:
                 for i, (name, place, p) in enumerate(chosen):
                     step('fighter', name, i + 1, len(chosen))
                     d, done, files = definition(name), 0, {}
@@ -242,6 +242,22 @@ def export(folder, names, path, launcher=None, step=lambda *words: None, log=pri
         with contextlib.suppress(OSError):
             os.remove(part)
     return os.path.getsize(path)
+
+
+@contextlib.contextmanager
+def _zip_writing(out):
+    """A zip written into `out`. Stopped half way (a stop can land in the zip's
+    own code, as a file in it closes), the archive is left as it is: the part
+    file is removed anyway, and a close that fails on the file left open must
+    not hide why it stopped."""
+    archive = zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=6)
+    try:
+        yield archive
+    except BaseException:
+        with contextlib.suppress(Exception):
+            archive.close()
+        raise
+    archive.close()
 
 
 def _info(name):
