@@ -3,6 +3,9 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "gpu/backend.h"
+#if defined(__ANDROID__)
+#include "gpu/vulkan/loader.h"
+#endif
 
 #include <algorithm>
 #include <cerrno>
@@ -175,6 +178,9 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     };
     int best = -1, best_rank = -1;
     std::vector<uint32_t> usable;
+#if defined(__ANDROID__)
+    bool adreno = false; // (a GPU of Qualcomm's left out: Mesa's Turnip would run the game on it)
+#endif
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t n = 0;
         vkEnumerateDeviceExtensionProperties(devices[i], nullptr, &n, nullptr);
@@ -217,6 +223,32 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             std::fprintf(stderr, "ttt2: GPU: %s left out: Vulkan %u.%u%s%s\n", p.deviceName,
                          VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion),
                          missing.empty() ? "" : ", without", missing.c_str());
+#if defined(__ANDROID__)
+            // (What of Vulkan 1.2 and 1.3 the renderer needs, by the extensions that bring it to older drivers.)
+            struct Need {
+                const char* extension;
+                uint32_t core; // (the version that has it)
+                const char* what;
+            };
+            const Need needs[] = {{VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME, VK_API_VERSION_1_3, "dynamic rendering"},
+                                  {VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, VK_API_VERSION_1_3, "synchronization2"},
+                                  {VK_EXT_SHADER_DEMOTE_TO_HELPER_INVOCATION_EXTENSION_NAME, VK_API_VERSION_1_3,
+                                   "demote to helper invocation"},
+                                  {VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME, VK_API_VERSION_1_2, "timeline semaphores"},
+                                  {VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, VK_API_VERSION_1_2, "buffer device addresses"}};
+            std::string lacks;
+            for (const Need& need : needs) {
+                if (p.apiVersion < need.core && !has_extension(exts, need.extension)) {
+                    lacks += std::string(lacks.empty() ? "" : ", ") + need.what;
+                }
+            }
+            if (p.apiVersion < VK_API_VERSION_1_3) {
+                std::fprintf(stderr, "ttt2: GPU: %s: its driver has Vulkan %u.%u, the game needs 1.3%s%s\n", p.deviceName,
+                             VK_API_VERSION_MAJOR(p.apiVersion), VK_API_VERSION_MINOR(p.apiVersion),
+                             lacks.empty() ? "" : "; it lacks ", lacks.c_str());
+            }
+            adreno |= p.vendorID == 0x5143; // (Qualcomm's)
+#endif
             continue;
         }
         usable.push_back(i);
@@ -233,6 +265,13 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
     if (best < 0) {
+#if defined(__ANDROID__)
+        if (adreno && vulkan_driver_name() == nullptr) {
+            fatal("Vulkan: the phone's own GPU driver cannot run the game (above: what it lacks). On this Adreno GPU "
+                  "Mesa's Turnip driver can: the app loads it in place of the phone's (without the app: "
+                  "TTT2_VULKAN_DRIVER=<path of Turnip's libvulkan_freedreno.so>)");
+        }
+#endif
         fatal("Vulkan: no GPU supports Vulkan 1.3 with%s a way for guest memory (external host memory, placed or "
               "host-visible memory)", offscreen ? "" : " swapchain and");
     }
