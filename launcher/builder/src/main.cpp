@@ -611,10 +611,14 @@ std::optional<std::string> probe_kit(const Build& build) {
                (about_c_library(said) ? older_system(build.kit)
                                       : "A library it uses is older here than the launcher needs: update the system.");
     }
+#if defined(__ANDROID__)
+    return std::nullopt; // (the app's shared object, which only the app can start: kit.ini's link line says so)
+#else
     const Ran ran = run_logged({{program.string(), "--help"}}, true);
     if (ran.ok()) return std::nullopt;
     ran.log();
     return not_starting("The game program", ran.reason(), build.kit);
+#endif
 }
 
 // --compiler, else $CXX, else the first of clang++ and g++ (any version) that
@@ -829,7 +833,11 @@ fs::path build_program(const Build& build, const std::vector<uint8_t>& rpx) {
     if (!build.work->keep()) fs::remove_all(generated, ec);
 
     step("link", "Linking the game program");
+#if defined(__ANDROID__)
+    const fs::path program = work / "libttt2.so"; // (the app loads it: kit.ini links it so on a phone)
+#else
     const fs::path program = work / "ttt2";
+#endif
     if (const Ran ran = link(build, objects, program); !ran.ok()) {
         fail("linking the game program failed: " + ran.reason());
     }

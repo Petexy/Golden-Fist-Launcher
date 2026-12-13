@@ -189,16 +189,28 @@ endif()
 # links it with the kit into kit_check (not part of the kit) to prove the
 # kit's lines before they are written.
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt CONTENT "$<JOIN:${libraries},\n>\n")
+# The phone's kit: the game is linked as the app's shared object, with the
+# list of what it exports (kit_ini.cmake). Nothing changes for a PC's kit.
+set(kit_android)
+set(kit_android_files)
+if(ANDROID)
+    set(kit_android -DANDROID=1 -DANDROID_API=${ANDROID_PLATFORM_LEVEL})
+    add_custom_command(OUTPUT ${TTT2_KIT_DIR}/lib/app.map
+        COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/runtime/src/android/app.map ${TTT2_KIT_DIR}/lib/app.map
+        DEPENDS ${CMAKE_SOURCE_DIR}/runtime/src/android/app.map VERBATIM)
+    list(APPEND kit_files ${TTT2_KIT_DIR}/lib/app.map)
+    set(kit_android_files ${TTT2_KIT_DIR}/lib/app.map)
+endif()
 add_custom_command(OUTPUT ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o
     COMMAND ${CMAKE_COMMAND} -DKIT_INI=${TTT2_KIT_DIR}/kit.ini -DVERSION=${TTT2_KIT_VERSION}
         "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DORDERED=${ordered}" "-DORDERED_LDAPR=${ordered_ldapr}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
         -DLIBRARIES=${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt -DREADELF=${readelf}
         -DCXX=${CMAKE_CXX_COMPILER} -DSTUB_SOURCE=${stub_source} -DSTUB_OBJECT=${TTT2_KIT_DIR}/lib/generated_stub.o
-        -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -DRECOMP=${TTT2_KIT_DIR}/bin/cafe-recomp
+        -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -DRECOMP=${TTT2_KIT_DIR}/bin/cafe-recomp ${kit_android}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/kit_ini.cmake
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kit_ini.cmake ${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt
         ${TTT2_KIT_DIR}/VERSION ${stub_source} ${kit_headers} ttt2_kit_runtime ${kit_archive_files}
-        ${TTT2_KIT_DIR}/bin/cafe-recomp VERBATIM)
+        ${kit_android_files} ${TTT2_KIT_DIR}/bin/cafe-recomp VERBATIM)
 list(APPEND kit_files ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o)
 
 # Players need no MinGW: the helpers the character importer runs inside
