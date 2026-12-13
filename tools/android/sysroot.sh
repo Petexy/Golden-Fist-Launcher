@@ -5,25 +5,28 @@
 #                 libc++_static.a, libc++abi.a): the NDK's own, which the kit's runtime archives were compiled against
 #   KIT/clang/    the compiler's own headers (from tools/android/toolchain.sh's clang: they belong to the compiler)
 #                 and runtime (compiler-rt's builtins, libunwind: the NDK's, as for every NDK program)
-#   KIT/NOTICE    where each piece comes from, its license, and the license texts
+#   KIT/NOTICE    where each piece of the kit comes from (these and the game's libraries in KIT/lib), its license,
+#                 and the license texts
 # The headers are those that compiling the generated code (it includes only cafe/generated.h and cafe/ppc_ops.h)
 # and ttt2-build's probe opens, with the kit's own compile lines (kit.ini, each memory order): the compiler lists them.
 # The libraries are those kit.ini's link lines name (-l...), the C library and the C++ library.
 #
-# usage: tools/android/sysroot.sh ABI KIT TOOLCHAIN
+# usage: tools/android/sysroot.sh ABI KIT TOOLCHAIN DEPS
 #   ABI        arm64-v8a or x86_64, as the kit's
 #   KIT        the kit (BUILD/launcher/kit)
 #   TOOLCHAIN  tools/android/toolchain.sh's OUT for this ABI (its clang/include)
+#   DEPS       folder for the license texts it downloads (pinned, each checked by its SHA-256), e.g. toolchain.sh's
 # Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370).
 set -euo pipefail
 
-if [ $# -ne 3 ] || [ "${1:-}" = --help ]; then
+if [ $# -ne 4 ] || [ "${1:-}" = --help ]; then
     sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
     exit 2
 fi
 abi=$1
 kit=$(cd "$2" && pwd)
 toolchain=$(cd "$3" && pwd)
+deps=$(mkdir -p "$4" && cd "$4" && pwd)
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 ndk_version=30.0.16248370
 ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:-}/ndk/$ndk_version}
@@ -132,12 +135,65 @@ done
 strip_debug "$resource/lib/linux/libclang_rt.builtins-$arch-android.a" "$kit/clang/lib/linux"
 strip_debug "$resource/lib/linux/$arch/libunwind.a" "$kit/clang/lib/linux/$arch"
 
+# The license texts of the game's libraries the kit holds (KIT/lib) that are not in the repository's licenses/: each
+# project's own file at the version tools/android/build.sh builds (OpenSSL, zstd) or the NDK's shaderc is (its
+# CHANGES files name them; a newer NDK stops here until these pins follow it).
+shaderc_source=$ndk/sources/third_party/shaderc
+pin() { sed -n "s/^ *\"$1 \([0-9.]*\) .*/\1/p" "$repo/tools/android/build.sh"; }
+openssl_version=$(pin openssl) zstd_version=$(pin zstd) sdl_version=$(pin SDL3)
+shaderc_version=v2022.3 glslang_version=11.11.0 spirv_tools_version=v2022.4
+spirv_headers_revision=85a1ed200d50660786c1a88d9166e871123cce39 # (SPIRV-Tools v2022.4's DEPS)
+grep -q "^$shaderc_version " "$shaderc_source/CHANGES" &&
+    grep -q "^## $glslang_version " "$shaderc_source/third_party/glslang/CHANGES.md" &&
+    grep -q "^$spirv_tools_version " "$shaderc_source/third_party/spirv-tools/CHANGES" ||
+    { echo "error: the NDK's shaderc is not shaderc $shaderc_version, glslang $glslang_version, SPIRV-Tools $spirv_tools_version: update the license pins" >&2; exit 1; }
+[ "$openssl_version" = 3.5.10 ] && [ "$zstd_version" = 1.5.7 ] ||
+    { echo "error: build.sh builds OpenSSL $openssl_version and zstd $zstd_version: update the license pins" >&2; exit 1; }
+mkdir -p "$deps/download/licenses"
+fetch() { # NAME URL SHA-256
+    local file=$deps/download/licenses/$1
+    if [ ! -f "$file" ] || ! echo "$3  $file" | sha256sum -c --status; then
+        rm -f "$file.part"
+        curl -fsSL --retry 3 -o "$file.part" "$2" || { rm -f "$file.part"; echo "error: cannot download $2" >&2; exit 1; }
+        echo "$3  $file.part" | sha256sum -c --status || { rm -f "$file.part"; echo "error: $2 is not the file pinned" >&2; exit 1; }
+        mv "$file.part" "$file"
+    fi
+}
+fetch openssl-LICENSE.txt https://raw.githubusercontent.com/openssl/openssl/openssl-$openssl_version/LICENSE.txt \
+    7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a
+fetch zstd-LICENSE https://raw.githubusercontent.com/facebook/zstd/v$zstd_version/LICENSE \
+    7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8
+fetch shaderc-LICENSE https://raw.githubusercontent.com/google/shaderc/$shaderc_version/LICENSE \
+    c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4
+fetch glslang-LICENSE.txt https://raw.githubusercontent.com/KhronosGroup/glslang/$glslang_version/LICENSE.txt \
+    adb783e734e906d1f46db5df29991dbde84bdb0ceab502ac2febb44fe3c2b5f4
+fetch SPIRV-Tools-LICENSE https://raw.githubusercontent.com/KhronosGroup/SPIRV-Tools/$spirv_tools_version/LICENSE \
+    cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+fetch SPIRV-Headers-LICENSE https://raw.githubusercontent.com/KhronosGroup/SPIRV-Headers/$spirv_headers_revision/LICENSE \
+    9b243f6f0bf44e295ff411a0f7b7642d1d0dff7cdc42507e9f7206f439e51b5a
+# Every archive in KIT/lib must be one this NOTICE names.
+for archive in "$kit"/lib/*.a; do
+    case $(basename "$archive") in
+        libttt2_runtime.a|libcafe_latte.a|libcafe_rpx.a|libcafe_title.a|libSDL3.a|libcrypto.a|libzstd.a|libzarchive.a|\
+        libamd_addrlib.a|libshaderc_combined.a) ;;
+        *) echo "error: the kit holds $(basename "$archive"), which its NOTICE does not name: add it" >&2; exit 1 ;;
+    esac
+done
+section() { # TITLE FILE...
+    printf '\n================================================================================\n%s\n' "$1"
+    printf '================================================================================\n'
+    shift
+    cat "$@"
+}
+
 # NOTICE.
 {
     cat <<EOF
-The kit with which this app builds the game program on the device holds these pieces of other projects.
-None is under the GPL. Nothing of them is changed but that the archives (.a) are without their debug
-information (llvm-strip --strip-debug).
+The kit with which this app builds the game on the device holds these pieces of other projects. Nothing of
+them is changed but that the archives (.a) are without their debug information (llvm-strip --strip-debug).
+None is under the GPL, but for one file in glslang (in lib/libshaderc_combined.a): its parser made by GNU
+Bison, which the Bison exception (in glslang's LICENSE.txt below) lets any program carry under the program's
+own terms.
 
 clang and lld (the program libclang-ld-lld.so beside the app's other programs)
   Built from LLVM's release source (tools/android/toolchain.sh: llvm-project, its version and SHA-256 there).
@@ -155,18 +211,44 @@ of the system's libraries the program links (sysroot/usr/lib/$triple/$api/*.so: 
   are generated by bionic from the kernel's and hold only constants, structures and macros (bionic's
   libc/kernel/README.md).
 
-================================================================================
-Apache License 2.0 with LLVM Exceptions (LLVM's LICENSE.TXT)
-================================================================================
+The game's libraries (lib/: the game is linked with them on the device)
+lib/libttt2_runtime.a, libcafe_latte.a, libcafe_rpx.a, libcafe_title.a, lib/app.map, lib/generated_stub.o,
+include/cafe/
+  This project's own (Golden Fist Launcher). License: MIT (text below).
+lib/libSDL3.a
+  SDL $sdl_version (Sam Lantinga and contributors). License: zlib (text below); parts others wrote for it under
+  their own: HIDAPI (its original license, one of the three its user chooses from), yuv2rgb (BSD 3-Clause),
+  stb_image (public domain or MIT, the reader's choice), and public-domain parts (miniz and others); texts below.
+lib/libcrypto.a
+  OpenSSL $openssl_version's libcrypto (The OpenSSL Project Authors). License: Apache License 2.0 (text below).
+lib/libzstd.a
+  zstd $zstd_version (Meta Platforms). License: BSD 3-Clause (zstd is offered under BSD or GPL 2: used under
+  the BSD license; text below).
+lib/libzarchive.a
+  ZArchive (Exzap). License: MIT-0; its sha_256.c (amosnier/sha-2): Unlicense or 0BSD (text below).
+lib/libamd_addrlib.a
+  AMD's address library (Advanced Micro Devices; decaf-emu/addrlib). License: MIT (text below).
+lib/libshaderc_combined.a
+  The Android NDK $ndk_version's shaderc $shaderc_version (Apache License 2.0) with SPIRV-Tools
+  $spirv_tools_version (Apache License 2.0), SPIRV-Headers (Khronos, MIT-style) and glslang $glslang_version (BSD
+  3-Clause and the other licenses its LICENSE.txt lists; its Bison-made parser: GPL 3 with the Bison exception).
+  Texts below (each project's own file at that version).
 EOF
-    cat "$toolchain/LICENSE.TXT"
-    cat <<'EOF'
-
-================================================================================
-The Android NDK sysroot's NOTICE (bionic and the system libraries' stubs)
-================================================================================
-EOF
-    cat "$sysroot/NOTICE"
+    section "Apache License 2.0 with LLVM Exceptions (LLVM's LICENSE.TXT)" "$toolchain/LICENSE.TXT"
+    section "The Android NDK sysroot's NOTICE (bionic and the system libraries' stubs)" "$sysroot/NOTICE"
+    section "MIT License (this project's LICENSE)" "$repo/LICENSE"
+    section "SDL: zlib license (LICENSE.txt)" "$repo/licenses/SDL/LICENSE.txt"
+    section "SDL's HIDAPI" "$repo/licenses/SDL/hidapi.txt"
+    section "SDL's yuv2rgb" "$repo/licenses/SDL/yuv2rgb.txt"
+    section "SDL's stb_image (stb)" "$repo/licenses/stb.txt"
+    section "OpenSSL: Apache License 2.0 (LICENSE.txt)" "$deps/download/licenses/openssl-LICENSE.txt"
+    section "zstd: BSD 3-Clause (LICENSE)" "$deps/download/licenses/zstd-LICENSE"
+    section "ZArchive" "$repo/licenses/ZArchive.txt"
+    section "AMD's address library" "$repo/licenses/addrlib.txt"
+    section "shaderc (LICENSE)" "$deps/download/licenses/shaderc-LICENSE"
+    section "SPIRV-Tools (LICENSE)" "$deps/download/licenses/SPIRV-Tools-LICENSE"
+    section "SPIRV-Headers (LICENSE)" "$deps/download/licenses/SPIRV-Headers-LICENSE"
+    section "glslang (LICENSE.txt)" "$deps/download/licenses/glslang-LICENSE.txt"
 } >"$kit/NOTICE"
 
 echo "== $kit: $copied headers, $(find "$kit/sysroot/usr/lib" "$kit/clang/lib" -type f | wc -l) library files, NOTICE" >&2
