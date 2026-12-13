@@ -58,4 +58,10 @@ void stop(const std::vector<pid_t>& children);
 // Runs one child to its end; with `line`, its stdout line by line.
 Ended run(const Command& command, const std::function<void(std::string_view)>& line = {});
 
+#if defined(__ANDROID__)
+// The argv[0] that the program at `path` is started with from now on, in place of its path: the kit's clang and
+// lld are one program, which is what argv[0] names ("clang++"; by its own file name it is lld).
+void name_program(const std::string& path, const std::string& name);
+#endif
+
 } // namespace build
