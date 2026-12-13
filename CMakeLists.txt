@@ -177,9 +177,16 @@ if(TTT2_GENERATED_DIR)
     target_compile_features(ttt2_generated PRIVATE cxx_std_20)
     target_compile_options(ttt2_generated PRIVATE ${TTT2_GENERATED_OPTIONS})
     # For ARM64 processors that cannot order memory as x86-64 does when asked
-    # (runtime/src/host/memory_order.h; Apple's can): slower, so off.
+    # (runtime/src/host/memory_order.h; Apple's can): slower, so off. With
+    # TTT2_ORDERED_MEMORY_LDAPR the code's loads are load-acquires in place of
+    # loads and barriers (cafe/ppc_ops.h), cheaper; only for processors with
+    # ARMv8.3's LRCPC (Cortex-A55, A75, A76 and later): the game program
+    # refuses to run on others.
     option(TTT2_ORDERED_MEMORY "The generated code keeps x86-64's order of memory accesses itself" OFF)
-    if(TTT2_ORDERED_MEMORY)
+    option(TTT2_ORDERED_MEMORY_LDAPR "... with LDAPR for its loads (processors with LRCPC only)" OFF)
+    if(TTT2_ORDERED_MEMORY AND TTT2_ORDERED_MEMORY_LDAPR)
+        target_compile_definitions(ttt2_generated PRIVATE CAFE_ORDERED_MEMORY=2)
+    elseif(TTT2_ORDERED_MEMORY)
         target_compile_definitions(ttt2_generated PRIVATE CAFE_ORDERED_MEMORY=1)
     endif()
 

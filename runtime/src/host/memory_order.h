@@ -14,6 +14,7 @@
 // program switches it on first thing in main(), for all its threads.
 
 #if defined(__aarch64__) && defined(__linux__)
+#include <sys/auxv.h>
 #include <sys/prctl.h>
 #endif
 
@@ -31,9 +32,19 @@ inline bool x86_memory_order() { return prctl(kGetMemoryModel, 0, 0, 0, 0) == st
 inline bool set_x86_memory_order(bool on) {
     return prctl(kSetMemoryModel, on ? kMemoryModelTso : kMemoryModelDefault, 0, 0, 0) == 0 && x86_memory_order() == on;
 }
+// Whether the processor has LDAPR (ARMv8.3's LRCPC), which code compiled with
+// CAFE_ORDERED_MEMORY=2 uses for every load (the kernel reports what all of
+// its processors have).
+inline bool load_acquire_pc() {
+    constexpr unsigned long kLrcpc = 1ul << 15; // HWCAP_LRCPC, <asm/hwcap.h>
+    return (getauxval(AT_HWCAP) & kLrcpc) != 0;
+}
 #else
 inline bool x86_memory_order() { return true; }
 inline bool set_x86_memory_order(bool on) { return on; }
+#endif
+#if defined(__aarch64__) && !defined(__linux__)
+inline bool load_acquire_pc() { return false; } // (not known here: such code is refused)
 #endif
 
 } // namespace cafe::host

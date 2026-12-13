@@ -7,9 +7,11 @@
 #include <cstddef>
 #include <cstdint>
 
-// 1: the generated code keeps the order of its memory accesses itself
-// (cafe/ppc_ops.h), for processors that cannot be asked for x86-64's order.
-// A compile option of the generated code; it is slower.
+// Nonzero: the generated code keeps the order of its memory accesses itself
+// (cafe/ppc_ops.h), for processors that cannot be asked for x86-64's order:
+// 1 with barriers, 2 with load-acquire in place of the loads' barriers
+// (ARMv8.3's LRCPC, which the processor must have). A compile option of the
+// generated code; it is slower (2 less so).
 #ifndef CAFE_ORDERED_MEMORY
 #define CAFE_ORDERED_MEMORY 0
 #endif
@@ -40,6 +42,9 @@ struct ProgramInfo {
     size_t compiled_entries;
     size_t total_entries;
     bool ordered_memory = CAFE_ORDERED_MEMORY; // how the generated code was compiled
+#if defined(__aarch64__)
+    uint8_t ordered_memory_way = CAFE_ORDERED_MEMORY; // (1 or 2, as above)
+#endif
 };
 
 } // namespace cafe

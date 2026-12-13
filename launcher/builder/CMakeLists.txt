@@ -175,11 +175,13 @@ add_custom_command(OUTPUT ${stub_source}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake ttt2_kit_runtime ${kit_archive_files} VERBATIM)
 
 # The generated code's option for ARM64 processors that cannot order memory
-# as x86-64 does (cafe/generated.h); ttt2-build asks the player's. The
-# archives are the same for both.
+# as x86-64 does (cafe/generated.h), and its faster way for those with LDAPR
+# (LRCPC); ttt2-build asks the player's. The archives are the same for all.
 set(ordered)
+set(ordered_ldapr)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
     set(ordered -DCAFE_ORDERED_MEMORY=1)
+    set(ordered_ldapr -DCAFE_ORDERED_MEMORY=2)
 endif()
 
 # The libraries' files as this build links them; kit_ini.cmake reads their
@@ -189,7 +191,7 @@ endif()
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt CONTENT "$<JOIN:${libraries},\n>\n")
 add_custom_command(OUTPUT ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o
     COMMAND ${CMAKE_COMMAND} -DKIT_INI=${TTT2_KIT_DIR}/kit.ini -DVERSION=${TTT2_KIT_VERSION}
-        "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DORDERED=${ordered}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
+        "-DCOMPILE=${TTT2_GENERATED_OPTIONS}" "-DORDERED=${ordered}" "-DORDERED_LDAPR=${ordered_ldapr}" "-DARCHIVES=${kit_archives}" "-DFLAGS=${link_flags}"
         -DLIBRARIES=${CMAKE_CURRENT_BINARY_DIR}/kit_libraries.txt -DREADELF=${readelf}
         -DCXX=${CMAKE_CXX_COMPILER} -DSTUB_SOURCE=${stub_source} -DSTUB_OBJECT=${TTT2_KIT_DIR}/lib/generated_stub.o
         -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -DRECOMP=${TTT2_KIT_DIR}/bin/cafe-recomp
