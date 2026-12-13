@@ -856,9 +856,10 @@ ShaderCheck check_by_shader(Context& c, uint32_t* host, VkDeviceAddress device, 
 
 // Without VK_EXT_map_memory_placed the device's memory is mapped where the
 // driver likes: the mapping is moved onto the guest addresses with mremap,
-// whole pages from the first page boundary in it (a driver that maps many
-// allocations from one large mapping, gfxstream's, may start this one inside
-// a page: guest memory then begins that far into the allocation). The range
+// whole (kgsl's moves only so), or whole pages from the first page boundary
+// in it (a driver that maps many allocations from one large mapping,
+// gfxstream's, may start this one inside a page: guest memory then begins
+// that far into the allocation). The range
 // it leaves is mapped again inaccessible, so that nothing else is put where
 // the driver believes its mapping is. A driver whose GPU does not use the
 // mapping's pages themselves (a CPU driver drawing through the pointer it
@@ -877,32 +878,44 @@ void GuestMemory::move_here(Context& c) {
     const auto move_piece = [&](const uint32_t base, const uint32_t bytes) -> bool {
         const Range r{base, bytes};
         Region region{r.base, r.size, {}};
-        // Room for the first page boundary and a whole page after the range:
-        // the pages moved are the allocation's alone.
-        const VkDeviceSize size = r.size + 2 * page;
-        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = size;
-        bci.usage = kGuestUsage;
-        VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
-        const int type = guest_memory_type(c.memory, req.memoryTypeBits);
-        if (type < 0) fatal("Vulkan: no host-visible coherent memory for guest memory 0x%08X", r.base);
-        VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
-        flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        // First an allocation of the range's size, moved whole where the
+        // driver maps it from a page boundary (kgsl, the Adreno kernel driver
+        // under Qualcomm's and Turnip's, moves only whole mappings: a part
+        // fails with ERANGE). Where the mapping starts inside a page
+        // (gfxstream), room for the first page boundary and a whole page
+        // after the range: the pages moved are the allocation's alone.
+        VkDeviceSize size = 0;
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        mai.pNext = &flags;
-        mai.allocationSize = req.size;
-        mai.memoryTypeIndex = static_cast<uint32_t>(type);
-        const VkResult allocated = vkAllocateMemory(c.device, &mai, nullptr, &region.buffer.memory);
-        if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY || allocated == VK_ERROR_OUT_OF_HOST_MEMORY) {
-            vkDestroyBuffer(c.device, region.buffer.buffer, nullptr);
-            return false;
-        }
-        VK_CHECK(allocated);
-        VK_CHECK(vkBindBufferMemory(c.device, region.buffer.buffer, region.buffer.memory, 0));
         void* mapped = nullptr;
-        VK_CHECK(vkMapMemory(c.device, region.buffer.memory, 0, VK_WHOLE_SIZE, 0, &mapped));
+        for (const VkDeviceSize room : {VkDeviceSize{0}, 2 * page}) {
+            size = r.size + room;
+            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bci.size = size;
+            bci.usage = kGuestUsage;
+            VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
+            VkMemoryRequirements req;
+            vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
+            const int type = guest_memory_type(c.memory, req.memoryTypeBits);
+            if (type < 0) fatal("Vulkan: no host-visible coherent memory for guest memory 0x%08X", r.base);
+            VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+            flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+            mai.pNext = &flags;
+            mai.allocationSize = req.size;
+            mai.memoryTypeIndex = static_cast<uint32_t>(type);
+            const VkResult allocated = vkAllocateMemory(c.device, &mai, nullptr, &region.buffer.memory);
+            if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY || allocated == VK_ERROR_OUT_OF_HOST_MEMORY) {
+                vkDestroyBuffer(c.device, region.buffer.buffer, nullptr);
+                return false;
+            }
+            VK_CHECK(allocated);
+            mai.pNext = nullptr;
+            VK_CHECK(vkBindBufferMemory(c.device, region.buffer.buffer, region.buffer.memory, 0));
+            VK_CHECK(vkMapMemory(c.device, region.buffer.memory, 0, VK_WHOLE_SIZE, 0, &mapped));
+            if (room != 0 || (req.size == r.size && reinterpret_cast<uintptr_t>(mapped) % page == 0)) break;
+            vkUnmapMemory(c.device, region.buffer.memory);
+            vkDestroyBuffer(c.device, region.buffer.buffer, nullptr);
+            vkFreeMemory(c.device, region.buffer.memory, nullptr);
+        }
         const auto at = reinterpret_cast<uintptr_t>(mapped);
         const VkDeviceSize first = (page - at % page) % page;
         // (Guest memory is read 16 bytes at a time at 16-byte addresses.)
