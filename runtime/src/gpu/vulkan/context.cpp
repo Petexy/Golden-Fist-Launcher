@@ -988,8 +988,8 @@ void GuestMemory::move_here(Context& c) {
             vkCmdFillBuffer(cb, region.buffer.buffer, first, kChecked, 0x5A5A1234u);
             host_barrier(cb);
         });
-        bool works = true;
-        for (VkDeviceSize i = 0; i < kChecked / 4; i += 61) works = works && words[i] == 0x5A5A1234u;
+        uint32_t fill_unseen = 0, copied_otherwise = 0;
+        for (VkDeviceSize i = 0; i < kChecked / 4; i += 61) fill_unseen += words[i] != 0x5A5A1234u;
         for (VkDeviceSize i = 0; i < kChecked / 4; ++i) words[i] = static_cast<uint32_t>(i * 2654435761u);
         run_once(c, [&](VkCommandBuffer cb) {
             host_barrier(cb);
@@ -998,21 +998,21 @@ void GuestMemory::move_here(Context& c) {
             host_barrier(cb);
         });
         const auto* copied = reinterpret_cast<const uint32_t*>(copy.mapped);
-        for (VkDeviceSize i = 0; i < kChecked / 4; ++i) works = works && copied[i] == static_cast<uint32_t>(i * 2654435761u);
+        for (VkDeviceSize i = 0; i < kChecked / 4; ++i) copied_otherwise += copied[i] != static_cast<uint32_t>(i * 2654435761u);
         c.destroy_buffer(copy);
-        if (!works) {
-            fatal("Vulkan: guest memory 0x%08X moved into place is not what the GPU uses (the driver draws through its "
-                  "own mapping)", r.base);
-        }
-        // And by device address, as shaders reach it, on the first MiB.
+        // And by device address, as shaders reach it, on the first MiB (both
+        // checks always run, so that a refusal says what each of them saw).
         const auto checked_words = static_cast<uint32_t>(std::min<VkDeviceSize>(r.size, 1u << 20) / 4);
         const ShaderCheck shader = check_by_shader(c, words, region.buffer.address + first, checked_words);
-        if (shader.written_unseen != 0 || shader.read_otherwise != 0) {
-            fatal("Vulkan: guest memory 0x%08X moved into place loses what shaders read and write there by device "
-                  "address (memory type %u, flags 0x%X): of %u words, %u written by a shader were not seen by the "
-                  "processor and %u of the processor's were read otherwise by a shader",
-                  r.base, mai.memoryTypeIndex, c.memory.memoryTypes[mai.memoryTypeIndex].propertyFlags, shader.words,
-                  shader.written_unseen, shader.read_otherwise);
+        if (fill_unseen != 0 || copied_otherwise != 0 || shader.written_unseen != 0 || shader.read_otherwise != 0) {
+            fatal("Vulkan: guest memory 0x%08X moved into place is not what the GPU uses (memory type %u, flags 0x%X). "
+                  "By transfers: %u of %llu words filled by the GPU not seen by the processor, %u of %llu of the "
+                  "processor's copied otherwise. By a shader through the device address: of %u words, %u written "
+                  "not seen by the processor, %u of the processor's read otherwise",
+                  r.base, mai.memoryTypeIndex, c.memory.memoryTypes[mai.memoryTypeIndex].propertyFlags, fill_unseen,
+                  static_cast<unsigned long long>((kChecked / 4 + 60) / 61), copied_otherwise,
+                  static_cast<unsigned long long>(kChecked / 4), shader.words, shader.written_unseen,
+                  shader.read_otherwise);
         }
         std::memset(target, 0, r.size); // (the title's .bss and heaps start as zeros; Vulkan promises nothing)
         std::fprintf(stderr,
