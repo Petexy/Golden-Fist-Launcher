@@ -162,8 +162,9 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     }
 
     // A discrete GPU with everything the renderer needs, else the first that
-    // has it, the processor drawing (llvmpipe) last; one that needs a way
-    // around something it lacks only when no GPU needs none.
+    // has it; one that needs a way around something it lacks only when no GPU
+    // needs none; the processor drawing (llvmpipe, SwiftShader) only when
+    // there is no GPU at all, whatever it has.
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
@@ -219,7 +220,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             continue;
         }
         usable.push_back(i);
-        const int r = rank(p) + (pushes && (imports || places) && bc && features.vertexPipelineStoresAndAtomics ? 3 : 0);
+        const bool complete = pushes && (imports || places) && bc && features.vertexPipelineStoresAndAtomics;
+        const int r = (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU ? 0 : 6) + (complete ? 3 : 0) + rank(p);
         if (best < 0 || r > best_rank) {
             best = static_cast<int>(i);
             best_rank = r;
