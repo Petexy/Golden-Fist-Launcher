@@ -544,7 +544,7 @@ Buffer Context::try_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, V
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(device, b.buffer, &req);
     int type = -1;
-    // (pass 0: also cached, for cached_host_memory; 1: without `avoid`; 2: any)
+    // (pass 0: a cached type, for cached_host_memory; 1: any; both without `avoid`; 2: any type at all)
     const bool cached_first = cached_host_memory && (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
     for (int pass = cached_first ? 0 : 1; pass < 3 && type < 0; ++pass) {
         const VkMemoryPropertyFlags wanted = flags | (pass == 0 ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0);
