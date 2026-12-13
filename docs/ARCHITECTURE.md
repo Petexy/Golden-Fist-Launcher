@@ -275,7 +275,9 @@ attachment formats and blend state.
   in pieces where the driver has no 1 GiB allocation, checked both ways
   at start (`GuestMemory::move_here`) by transfer commands and by a
   compute shader reading and writing through the device address, as
-  draws do (memory that loses those words stops the game there).
+  draws do (memory that loses those words stops the game there, with
+  what each check saw; `TTT2_GPU_FORCE=noncoherent` puts guest memory in
+  a type the processor does not see coherently, to test that it does).
   Without textureCompressionBC, BC1-5
   decoded by a compute shader of our own on upload into RGBA8, R8 or RG8
   (the hardware interpolates in more than 8 bits: up to 1/255 apart).
