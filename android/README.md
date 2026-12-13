@@ -46,10 +46,14 @@ Both scripts print their usage with `--help`.
   always the game's. In the background the game keeps no surface; back in front it makes a new one.
 - **GPU check** (`runtime/src/android/gpu_check.cpp`, its own process so that a driver crash ends only it): the
   driver, its Vulkan version, each feature the renderer needs, the ways around what is missing, and a verdict. The
-  game's own log says which ways it took.
-- **Logs the player can share:** the game writes `files/logs/game.log` (the one before is `game-previous.log`); the
-  launcher shows the last run's last lines and shares the log through the system's share sheet or saves it into a
-  folder the player picks.
+  game's own log says which ways it took. It ends with the game's first system calls (the memory-order `prctl`,
+  the fast-cores `sched_setattr`), made the game's way: every process of an app runs under Android's system-call
+  filter, so the check shows they are allowed. It is exported (it only shows a report), so
+  `adb shell am start -n io.github.petexy.goldenfist/.GpuCheckActivity` runs it even on a locked phone; its lines go
+  to logcat (tag `GoldenFist`).
+- **Logs the player can share:** the game writes `files/logs/game.log` (the one before is `game-previous.log`),
+  naming among other things each controller and whether SDL knows its buttons; the launcher shows the last run's
+  last lines and shares the log through the system's share sheet or saves it into a folder the player picks.
 
 ## What the APK holds, and its licences
 
