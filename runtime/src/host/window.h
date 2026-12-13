@@ -104,5 +104,14 @@ float display_refresh_rate();
 // The refresh rate of the display the window is on, in Hz (it follows the
 // window to other displays; the primary's before the window opens).
 float window_refresh_rate();
+#if defined(__ANDROID__)
+// Android takes the window's surface away while the app is in the background
+// and gives a new one when it comes back: which surface the window has now,
+// counted from 1; 0 while it has none (nothing can be shown then).
+uint64_t window_surface();
+// The app is in the background (window_surface() is 0): the game is held
+// still meanwhile, picture and sound (gpu/display.cpp, os/ax.cpp).
+bool app_in_background();
+#endif
 
 } // namespace cafe::host

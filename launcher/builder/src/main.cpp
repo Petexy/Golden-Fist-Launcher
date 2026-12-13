@@ -707,7 +707,8 @@ std::optional<std::string> probe_kit(const Build& build) {
                                       : "A library it uses is older here than the launcher needs: update the system.");
     }
 #if defined(__ANDROID__)
-    // (Not started: an app may not start a program it has made.)
+    // (Not started: the game is the app's shared object, which only the app loads (kit.ini's link line says so),
+    // and an app may not start a program it has made.)
     return std::nullopt;
 #else
     const Ran ran = run_logged({{program.string(), "--help"}}, true);
@@ -965,7 +966,7 @@ fs::path build_program(const Build& build, const std::vector<uint8_t>& rpx) {
     if (!keep) fs::remove_all(generated, ec);
 
     step("link", "Linking the game program");
-    const fs::path program = work / "ttt2";
+    const fs::path program = work / "libttt2.so"; // (the app loads it: kit.ini links it so on a phone)
     if (const Ran ran = link(build, objects, program); !ran.ok()) {
         fail("linking the game program failed: " + ran.reason());
     }

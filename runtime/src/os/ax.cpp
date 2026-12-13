@@ -29,6 +29,9 @@
 #include "cafe/export.h"
 #include "cafe/sysmem.h"
 #include "host/audio.h"
+#if defined(__ANDROID__)
+#include "host/window.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -319,6 +322,16 @@ void* ax_main(void*) {
     float output[2 * kOutputSamples];
     for (;;) {
         wait_for_frame(next);
+#if defined(__ANDROID__)
+        // The app in the background (its sound device paused by SDL): no
+        // frames, the title's sound holds still with its picture
+        // (gpu/display.cpp); the frames' pace starts afresh when it is back.
+        if (host::app_in_background()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            next = std::chrono::steady_clock::now();
+            continue;
+        }
+#endif
         uint32_t callback, callback2, final_mix[2];
         {
             std::lock_guard lock(g_ax_mutex);

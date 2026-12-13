@@ -7,6 +7,9 @@
 
 #include "gpu/gpu.h"
 #include "os/kernel.h"
+#if defined(__ANDROID__)
+#include "host/window.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -62,6 +65,12 @@ void display_main() {
     for (;;) {
         next += kRefreshPeriod;
         std::this_thread::sleep_until(next);
+#if defined(__ANDROID__)
+        // The app in the background: no blanks, so the title's main loop,
+        // which waits for them, holds still (no processor or GPU time spent
+        // on pictures nobody sees) until the app is back in front.
+        if (host::app_in_background()) continue;
+#endif
         // The host display's blanks stand in while they come.
         if (steady_ns() - g_last_host_vsync.load() < 2 * kRefreshPeriod.count()) {
             next = std::chrono::steady_clock::now();

@@ -89,6 +89,20 @@ add_library(cafe_runtime OBJECT
     src/title/warp.cpp)
 target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
+if(ANDROID)
+    # The game's ways in on Android (main for adb shell, SDL_main for the app), and the app's GPU check.
+    target_sources(cafe_runtime PRIVATE src/android/app.cpp)
+    target_link_libraries(cafe_runtime PUBLIC log)
+    add_library(ttt2check SHARED src/android/gpu_check.cpp)
+    target_compile_features(ttt2check PRIVATE cxx_std_20)
+    target_include_directories(ttt2check PRIVATE src)
+    target_compile_options(ttt2check PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
+    target_link_libraries(ttt2check PRIVATE vulkan log)
+    target_link_options(ttt2check PRIVATE -Wl,--no-undefined
+        -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+    set_target_properties(ttt2check PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+        LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+endif()
 find_package(Vulkan REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)
 # GLSL -> SPIR-V at run time.

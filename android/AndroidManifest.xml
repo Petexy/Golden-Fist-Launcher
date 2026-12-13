@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Android app (tools/android/apk.sh builds it): the launcher, the game in a process of its own (SDL's Java
+     part, from the pinned SDL 3 source, around the game the player built: files/game/libttt2.so) and the GPU check
+     in another. Version numbers and the debuggable flag come from apk.sh. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.petexy.goldenfist">
+
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- Controllers' rumble (SDL). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Launcher"
+        android:allowBackup="false"
+        android:extractNativeLibs="false"
+        android:appCategory="game"
+        android:isGame="true"
+        android:enableOnBackInvokedCallback="false"
+        android:hardwareAccelerated="true">
+
+        <!-- (Standard launch mode: the app's icon brings back the task as it was, the game on top; singleTask
+             would end the game to show the launcher.) -->
+        <activity android:name=".LauncherActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The game: its own process, which ends with it (the runtime starts once per process). -->
+        <activity android:name=".GameActivity"
+            android:process=":game"
+            android:label="@string/game_name"
+            android:theme="@style/Game"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="false"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+        </activity>
+
+        <!-- What the phone's Vulkan driver offers: a process of its own, so that a driver's crash ends only it.
+             Exported (it only shows a report): adb can run it on a locked test phone. -->
+        <activity android:name=".GpuCheckActivity"
+            android:process=":check"
+            android:label="@string/gpu_check"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+
+        <!-- The logs, shared through the system's share sheet (read only, by a grant per share). -->
+        <provider android:name=".FileShareProvider"
+            android:authorities="io.github.petexy.goldenfist.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

@@ -95,6 +95,16 @@ void Renderer::start_presenter() {
     }
     compute_present_ = supported && ctx_.storage_without_format && (caps.supportedUsageFlags & VK_IMAGE_USAGE_STORAGE_BIT) &&
                        !std::getenv("TTT2_PRESENT_BLIT");
+#if defined(__ANDROID__)
+    // The emulator's gfxstream says its swapchain takes storage writes, but
+    // its host cannot make such images: the whole emulator ends (seen on
+    // RADV's, 2026-12-13). Phones' drivers keep the compute queue.
+    if (compute_present_ && std::strstr(ctx_.properties.deviceName, "GFXStream") != nullptr) {
+        compute_present_ = false;
+        std::fprintf(stderr, "ttt2: GPU: not presenting from a compute queue: gfxstream's host cannot make swapchain "
+                             "images for storage writes\n");
+    } else
+#endif
     if (!compute_present_ && !ctx_.offscreen) {
         const char* why = std::getenv("TTT2_PRESENT_BLIT")      ? "TTT2_PRESENT_BLIT"
                           : ctx_.present_queue == VK_NULL_HANDLE ? "no compute-only queue"
@@ -406,9 +416,16 @@ bool Renderer::present_early_copy(const QueuedFrame& f, uint64_t present_id) {
         r = vkQueuePresentKHR(present_queue_handle_, &pi);
     }
     rendered_signalled_[f.swap_index] = 0; // (waited on even when the present is refused)
+#if defined(__ANDROID__)
+    if (r == VK_SUBOPTIMAL_KHR && system_turns_) r = VK_SUCCESS; // (the system turns the image: create_swapchain)
+#endif
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
         create_swapchain(present_images_[f.image].format,
                          r == VK_SUBOPTIMAL_KHR ? "suboptimal when presented" : "out of date when presented");
+#if defined(__ANDROID__)
+    } else if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        lose_surface("lost when presented");
+#endif
     } else if (r != VK_SUCCESS) {
         check_failed("vkQueuePresentKHR", r, __FILE__, __LINE__);
     }
@@ -1046,7 +1063,15 @@ void Renderer::present_every_refresh(float reported_hz) {
 
 void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     VkSurfaceCapabilitiesKHR caps;
+#if defined(__ANDROID__)
+    // (The surface may be gone already: the app is going to the background.)
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx_.physical, surface_, &caps) != VK_SUCCESS) {
+        lose_surface("no longer there");
+        return;
+    }
+#else
     VK_CHECK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(ctx_.physical, surface_, &caps));
+#endif
     uint32_t count = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(ctx_.physical, surface_, &count, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(count);
@@ -1109,13 +1134,38 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     sci.imageUsage = compute_present_ ? VK_IMAGE_USAGE_STORAGE_BIT
                                       : VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+#if defined(__ANDROID__)
+    // A phone held across while its screen's own way is upright: the surface
+    // has the window's size and asks for the image turned (currentTransform).
+    // The system turns it instead (the image as the window is: identity);
+    // Android then calls each present suboptimal, which needs no new
+    // swapchain (system_turns_).
+    sci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                                                                                          : caps.currentTransform;
+    system_turns_ = sci.preTransform != caps.currentTransform;
+    if (static VkSurfaceTransformFlagBitsKHR logged{}; caps.currentTransform != logged) {
+        std::fprintf(stderr, "ttt2: GPU: the surface is %ux%u, turned 0x%X (0x%X possible): %s\n", caps.currentExtent.width,
+                     caps.currentExtent.height, caps.currentTransform, caps.supportedTransforms,
+                     system_turns_ ? "the system turns the image" : "as the window is");
+        logged = caps.currentTransform;
+    }
+#else
     sci.preTransform = caps.currentTransform;
+#endif
     sci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     sci.presentMode = mode;
     sci.clipped = VK_TRUE;
     sci.oldSwapchain = swapchain_;
     VkSwapchainKHR swapchain;
+#if defined(__ANDROID__)
+    if (const VkResult r = vkCreateSwapchainKHR(ctx_.device, &sci, nullptr, &swapchain); r != VK_SUCCESS) {
+        std::fprintf(stderr, "ttt2: GPU: no swapchain %ux%u (VkResult %d)\n", width, height, static_cast<int>(r));
+        lose_surface("no swapchain for it");
+        return;
+    }
+#else
     VK_CHECK(vkCreateSwapchainKHR(ctx_.device, &sci, nullptr, &swapchain));
+#endif
     if (swapchain_) {
         if (compute_present_) {
             vkQueueWaitIdle(present_queue_handle_);
@@ -1254,6 +1304,9 @@ void Renderer::record_present_blit(VkCommandBuffer cb, const Image& src, VkImage
 bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     if (ctx_.offscreen) return true; // (finished: present_timed waited for it)
     std::unique_lock swap(swap_mutex_);
+#if defined(__ANDROID__)
+    if (!android_surface()) return false; // (the app in the background)
+#endif
     const Image& src = present_images_[i];
     uint32_t width, height;
     host::drawable_size(width, height);
@@ -1274,6 +1327,9 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
         std::snprintf(why, sizeof why, "presenting %s", every_refresh_.load() ? "every refresh" : "at times");
     }
     if (why[0] != '\0') create_swapchain(src.format, why);
+#if defined(__ANDROID__)
+    if (swapchain_ == VK_NULL_HANDLE) return false; // (none could be made: the surface is gone)
+#endif
     uint32_t index = 0;
     // Images copied early behind this one hold swapchain images until it is
     // shown: when the compositor gives none back soon, this image is left
@@ -1289,6 +1345,12 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
         ++dropped_late_;
         return false;
     }
+#if defined(__ANDROID__)
+    if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        lose_surface("lost when acquiring");
+        return false;
+    }
+#endif
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) check_failed("vkAcquireNextImageKHR", r, __FILE__, __LINE__);
     VkImage image = swapchain_images_[index];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -1353,6 +1415,14 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     VkTimelineSemaphoreSubmitInfo ti{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     ti.waitSemaphoreValueCount = 2;
     ti.pWaitSemaphoreValues = wait_values;
+#if defined(__ANDROID__)
+    // A value for the binary semaphore signalled too (ignored, as the spec
+    // allows leaving it out): the emulator's gfxstream host reads one for
+    // each semaphore signalled, and the whole emulator ends without it.
+    const uint64_t signal_value = 0;
+    ti.signalSemaphoreValueCount = 1;
+    ti.pSignalSemaphoreValues = &signal_value;
+#endif
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.pNext = &ti;
     si.waitSemaphoreCount = 2;
@@ -1389,14 +1459,68 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     VK_CHECK(vkResetFences(ctx_.device, 1, &present_fence_));
     VK_CHECK(vkResetCommandPool(ctx_.device, present_pool_, 0));
     if (!ctx_.push_descriptors) reset_descriptor_pools(present_descriptors_);
+#if defined(__ANDROID__)
+    if (r == VK_SUBOPTIMAL_KHR && system_turns_) r = VK_SUCCESS; // (the system turns the image: create_swapchain)
+#endif
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
         swap.lock();
         create_swapchain(src.format,
                          r == VK_SUBOPTIMAL_KHR ? "suboptimal when presented" : "out of date when presented");
         return r == VK_SUBOPTIMAL_KHR; // (presented; an id on the old swapchain is gone with it)
     }
+#if defined(__ANDROID__)
+    if (r == VK_ERROR_SURFACE_LOST_KHR) {
+        swap.lock();
+        lose_surface("lost when presented");
+        return false;
+    }
+#endif
     if (r != VK_SUCCESS) check_failed("vkQueuePresentKHR", r, __FILE__, __LINE__);
     return true;
 }
+
+#if defined(__ANDROID__)
+// The surface the window has now; false while there is none (the app in the
+// background) or no swapchain could be made for it. When the app came back,
+// its new surface, for which present_image makes the swapchain anew. The
+// swapchain on the old one goes first: copies into its images may still be
+// on their way (both queues waited for).
+bool Renderer::android_surface() {
+    const uint64_t now = host::window_surface();
+    if (now == 0) return false;
+    if (now == surface_made_) return !surface_lost_;
+    if (swapchain_ != VK_NULL_HANDLE) {
+        {
+            std::lock_guard lock(queue_mutex_);
+            vkQueueWaitIdle(ctx_.queue);
+            vkQueueWaitIdle(present_queue_handle_);
+        }
+        for (VkImageView v : swapchain_views_) vkDestroyImageView(ctx_.device, v, nullptr);
+        swapchain_views_.clear();
+        vkDestroySwapchainKHR(ctx_.device, swapchain_, nullptr);
+        swapchain_ = VK_NULL_HANDLE;
+        ++swapchain_generation_; // (copies queued for its images are copied again)
+        VkSemaphoreCreateInfo semaphore{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        for (size_t k = 0; k < rendered_signalled_.size(); ++k) {
+            if (!rendered_signalled_[k]) continue;
+            vkDestroySemaphore(ctx_.device, rendered_[k], nullptr);
+            VK_CHECK(vkCreateSemaphore(ctx_.device, &semaphore, nullptr, &rendered_[k]));
+            rendered_signalled_[k] = 0;
+        }
+    }
+    vkDestroySurfaceKHR(ctx_.instance, surface_, nullptr);
+    surface_ = host::create_vulkan_surface(ctx_.instance);
+    surface_made_ = now;
+    surface_lost_ = false;
+    std::fprintf(stderr, "ttt2: GPU: the window's new surface (the app is back)\n");
+    return true;
+}
+
+// No swapchain on this surface until the window has another.
+void Renderer::lose_surface(const char* why) {
+    if (!surface_lost_) std::fprintf(stderr, "ttt2: GPU: the window's surface is %s: nothing shown until it is back\n", why);
+    surface_lost_ = true;
+}
+#endif
 
 } // namespace cafe::gpu::vk

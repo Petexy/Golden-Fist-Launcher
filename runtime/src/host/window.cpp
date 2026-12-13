@@ -543,15 +543,60 @@ void activate_display_settings() {
 
 bool g_offscreen = false;
 
+#if defined(__ANDROID__)
+// The window's surface (window_surface): gone once the app is about to go to
+// the background, a new one once it is back in the foreground (SDL sends
+// these from the thread that takes the events, while the app's Java part
+// waits for them).
+std::atomic<uint64_t> g_surface{1}, g_surfaces{1};
+// (For a player's log: which controllers the game sees, and whether SDL knows their buttons.)
+void note_joystick(SDL_JoystickID id) {
+    const char* name = SDL_GetJoystickNameForID(id);
+    std::fprintf(stderr, "ttt2: controller %u: %s (%04x:%04x), %s\n", static_cast<unsigned>(id), name ? name : "no name",
+                 SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id),
+                 SDL_IsGamepad(id) ? "a gamepad" : "not a gamepad (its buttons are not known)");
+}
+
+bool SDLCALL note_lifecycle(void*, SDL_Event* event) {
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
+        g_surface = 0;
+        std::fprintf(stderr, "ttt2: window: the app went to the background\n");
+    } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+        update_size();
+        g_surface = ++g_surfaces;
+        std::fprintf(stderr, "ttt2: window: the app is back in the foreground (%ux%u pixels)\n", g_width.load(),
+                     g_height.load());
+    } else if (event->type == SDL_EVENT_JOYSTICK_ADDED) {
+        note_joystick(event->jdevice.which);
+    } else if (event->type == SDL_EVENT_JOYSTICK_REMOVED) {
+        std::fprintf(stderr, "ttt2: controller %u: gone\n", static_cast<unsigned>(event->jdevice.which));
+    }
+    return true;
+}
+#endif
+
 } // namespace
 
 bool open_window(const char* title) {
     // The identifier is the Wayland app id: ttt2.desktop's (ttt2 --install).
     SDL_SetAppMetadata(title, nullptr, "ttt2");
+#if defined(__ANDROID__)
+    // A phone shows the game across, either way up (it turns with the phone).
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "ttt2: no window: %s\n", SDL_GetError());
         return false;
     }
+#if defined(__ANDROID__)
+    SDL_AddEventWatch(note_lifecycle, nullptr);
+    int joysticks = 0;
+    if (SDL_JoystickID* ids = SDL_GetJoysticks(&joysticks)) {
+        for (int i = 0; i < joysticks; ++i) note_joystick(ids[i]);
+        SDL_free(ids);
+    }
+    std::fprintf(stderr, "ttt2: controllers at the start: %d\n", joysticks);
+#endif
     activate_display_settings();
     const display::Active& active = display::active();
     // The window starts at the render size when that fits on the desktop
@@ -714,6 +759,10 @@ VkSurfaceKHR create_vulkan_surface(VkInstance instance) {
 }
 
 float display_refresh_rate() { return g_display_refresh; }
+#if defined(__ANDROID__)
+uint64_t window_surface() { return g_surface; }
+bool app_in_background() { return g_surface == 0; }
+#endif
 float window_refresh_rate() {
     // TTT2_DISPLAY_HZ: report another rate (testing how presentation copes
     // with a display that refreshes otherwise than reported).

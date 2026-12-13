@@ -1,17 +1,19 @@
 #!/bin/bash
-# The game program for Android, for one ABI: for now a plain executable that `adb shell` runs (no APK yet). First the
-# libraries it needs, from pinned sources each checked by its SHA-256, then the runtime and, when given, the code
-# cafe-recomp generated from the player's own game. Nothing of the game is in this repository: the generated code
-# is made on the PC from the player's .wua (a host build's wua_extract and recomp/cafe-recomp, see --help).
+# The game for Android, for one ABI: a plain executable that `adb shell` runs, and the same game as the app loads it
+# (libttt2.so; the app itself: tools/android/apk.sh). First the libraries it needs, from pinned sources each checked
+# by its SHA-256, then the runtime and, when given, the code cafe-recomp generated from the player's own game.
+# Nothing of the game is in this repository: the generated code is made on the PC from the player's .wua (a host
+# build's wua_extract and recomp/cafe-recomp, see --help).
 #
 # usage: tools/android/build.sh ABI DEPS BUILD [GENERATED]
 #   ABI        x86_64 (the emulator) or arm64-v8a (devices)
 #   DEPS       folder for the downloads and the libraries built for each ABI (outside the repository)
-#   BUILD      the CMake build folder of this ABI
-#   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 (and BUILD/ttt2-stripped, without debug
-#              information) is built from it; without it only the runtime is
+#   BUILD      the CMake build folder of this ABI: always BUILD/libttt2check.so (the app's GPU check)
+#   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 and the app's game BUILD/libttt2.so (and
+#              BUILD/ttt2-stripped, BUILD/libttt2-stripped.so without debug information) are built from it;
+#              without it only the runtime is
 # Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors),
-# KIT=1: also the kit with which the device builds the game program itself (BUILD/launcher/kit and
+# KIT=1: also the kit with which the device builds the game itself (BUILD/launcher/kit and
 # BUILD/launcher/kit-tools: launcher/builder/android_kit.cmake; tools/android/sysroot.sh completes it).
 set -euo pipefail
 
@@ -179,10 +181,13 @@ if [ "${KIT:-0}" = 1 ]; then
     echo "== the kit: $build/launcher/kit and $build/launcher/kit-tools" >&2
 fi
 if [ -n "$generated" ]; then
-    cmake --build "$build" -j "$jobs" --target ttt2
-    # (A copy without the debug information, a sixth of the size, for adb push.)
+    cmake --build "$build" -j "$jobs" --target ttt2 ttt2_app ttt2check
+    # (Copies without the debug information, a sixth of the size, for adb push.)
     "$toolchain/bin/llvm-strip" --strip-debug -o "$build/ttt2-stripped" "$build/ttt2"
-    echo "== $build/ttt2 (and ttt2-stripped)" >&2
+    "$toolchain/bin/llvm-strip" --strip-debug -o "$build/libttt2-stripped.so" "$build/libttt2.so"
+    echo "== $build/ttt2, $build/libttt2.so (and the -stripped copies), $build/libttt2check.so" >&2
 else
-    cmake --build "$build" -j "$jobs" --target cafe_runtime
+    cmake --build "$build" -j "$jobs" --target cafe_runtime ttt2check
+    echo "== $build/libttt2check.so" >&2
 fi
+"$toolchain/bin/llvm-strip" --strip-unneeded "$build/libttt2check.so"
