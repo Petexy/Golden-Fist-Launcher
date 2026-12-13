@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/uinput.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,19 @@ static double now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+// A line of padtool's log, after the time of day (to the millisecond: to match screen recordings and the game's log).
+static void say(const char* format, ...) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    struct tm day;
+    localtime_r(&t.tv_sec, &day);
+    fprintf(stderr, "%02d:%02d:%02d.%03ld padtool: ", day.tm_hour, day.tm_min, day.tm_sec, t.tv_nsec / 1000000);
+    va_list args;
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
 }
 
 static void emit(int fd, int type, int code, int value) {
@@ -147,7 +161,7 @@ int main(int argc, char** argv) {
         }
     }
     const int pad = make_pad();
-    fprintf(stderr, "padtool: the pad is there (%zu items), waiting for the game in %s\n", count, log_path);
+    say("the pad is there (%zu items), waiting for the game in %s\n", count, log_path);
 
     // The game's start: a log begun after this tool started ("-": no log, no anchors: at once).
     const time_t started = time(NULL);
@@ -163,7 +177,7 @@ int main(int argc, char** argv) {
         }
         if (!log) usleep(200000);
     }
-    fprintf(stderr, "padtool: the game started\n");
+    say("the game started\n");
 
     double segment_start = now();
     double game_time = 0, last_look = segment_start; // seconds of the game's (at 60 frames/s) since the segment began
@@ -193,11 +207,11 @@ int main(int argc, char** argv) {
             // The next anchor that names it (presses of the segments before it that did not come yet: dropped).
             for (size_t k = next; k < count; ++k) {
                 if (items[k].at < 0 && items[k].hash == hash) {
-                    if (k != next) fprintf(stderr, "padtool: anchor %08x came early: %zu items dropped\n", hash, k - next);
+                    if (k != next) say("anchor %08x came early: %zu items dropped\n", hash, k - next);
                     next = k + 1;
                     segment_start = last_look = now();
                     game_time = 0;
-                    fprintf(stderr, "padtool: anchor %08x\n", hash);
+                    say("anchor %08x\n", hash);
                     break;
                 }
             }
@@ -219,8 +233,8 @@ int main(int argc, char** argv) {
         size_t last = next;
         while (last + 1 < count && items[last + 1].at >= 0 && items[last + 1].at <= i->at + 0.05) ++last;
         for (size_t k = next; k <= last; ++k) {
-            if (!set_button(pad, items[k].name, 1)) fprintf(stderr, "padtool: no button '%s'\n", items[k].name);
-            fprintf(stderr, "padtool: %.2f %s (%.0f frames/s)\n", items[k].at, items[k].name, rate);
+            if (!set_button(pad, items[k].name, 1)) say("no button '%s'\n", items[k].name);
+            say("%.2f %s (%.0f frames/s)\n", items[k].at, items[k].name, rate);
         }
         sync_pad(pad);
         usleep((useconds_t)(hold * 1e6));
@@ -228,7 +242,7 @@ int main(int argc, char** argv) {
         sync_pad(pad);
         next = last + 1;
     }
-    fprintf(stderr, "padtool: the route is done\n");
+    say("the route is done\n");
     sleep(2);
     ioctl(pad, UI_DEV_DESTROY);
     return 0;

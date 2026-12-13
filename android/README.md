@@ -83,4 +83,7 @@ Vulkan loader. `THIRD_PARTY_NOTICES.md` lists them with the rest of the project'
 
 `tools/android/padtool.c` is a controller made with Linux's uinput (an Xbox 360 pad to the system) that presses a
 route's buttons, waiting for the game's log to reach each anchor (`TTT2_TRACE_ENTRIES=1` in `files/env.txt`). It
-runs as root (the emulator's `adb root`); build it with the NDK's clang, as its header says.
+runs as root (the emulator's `adb root`); build it with the NDK's clang, as its header says. Each line of its log
+starts with the time of day, to match a screen recording (`adb shell screenrecord`). A route written for a run
+without a controller needs one menu step more with one: the title offers VS Battle once a second device (the
+keyboard counts) is there, and the Offline menu's cursor stops on it.
