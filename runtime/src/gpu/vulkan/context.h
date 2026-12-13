@@ -85,9 +85,10 @@ struct Context {
     bool bc_textures = true;            // false: BC decoded on upload ("bc")
     bool vertex_stores = true;          // false: stream-out by a compute pass ("streamout")
     bool swiftshader = false;           // SwiftShader (the Android emulator's -gpu swiftshader_indirect)
-    // gfxstream (the Android emulator's GPU): host-visible memory allocated
-    // with a device address is coherent with the processor only where it is
-    // cached: buffers the processor shares are taken cached where it can.
+    // gfxstream (the Android emulator's GPU): what shaders read and write by
+    // device address in host-visible memory was coherent with the processor
+    // only in cached kinds: buffers the processor shares are taken cached
+    // where it can.
     bool cached_host_memory = false;
     // Asked for before init(), true after it if the GPU has it:
     // VK_KHR_pipeline_executable_properties (TTT2_PIPELINE_STATS).
