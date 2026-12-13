@@ -10,7 +10,8 @@
 # needs          what the device needs, in words
 #
 # It is written once the PC's NDK has compiled the generated code's stub (STUB_SOURCE) with these lines and linked
-# it with the kit (CHECK), with the NDK's own sysroot, resource directory and lld in place of the device's.
+# it with the kit (CHECK), with the NDK's own sysroot, resource directory and lld in place of the device's; when
+# the game is the app's shared object (EXPORTS: what it must export), the check exports those.
 
 include(${LINES})
 get_filename_component(kit ${KIT_INI} DIRECTORY)
@@ -31,6 +32,14 @@ endif()
 execute_process(COMMAND ${CXX} -o ${CHECK} ${STUB_OBJECT} ${link_check} ${FLAGS} RESULT_VARIABLE failed)
 if(failed)
     message(FATAL_ERROR "kit.ini: the kit does not link with the generated code's stub (kit_stub.cmake)")
+endif()
+if(EXPORTS)
+    execute_process(COMMAND ${READELF} --dyn-syms -W ${CHECK} OUTPUT_VARIABLE symbols RESULT_VARIABLE failed)
+    foreach(symbol IN LISTS EXPORTS)
+        if(failed OR NOT symbols MATCHES " ${symbol}\n")
+            message(FATAL_ERROR "kit.ini: the game linked with the generated code's stub does not export ${symbol}")
+        endif()
+    endforeach()
 endif()
 
 foreach(name COMPILE LINK FLAGS ORDERED ORDERED_LDAPR)

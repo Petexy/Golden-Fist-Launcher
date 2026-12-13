@@ -153,17 +153,36 @@ add_custom_command(OUTPUT ${stub_source}
         -P ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake ttt2_kit_runtime ${kit_archive_files} VERBATIM)
 
+# What the game is linked as: the app's shared object libttt2.so, exporting only what its export list names
+# (runtime/src/android/app.map, which comes with the APK's code: the app loads the library, as it may not start
+# programs it made), else a program (as adb shell runs it).
+set(app_map ${CMAKE_SOURCE_DIR}/runtime/src/android/app.map)
+if(EXISTS ${app_map})
+    add_custom_command(OUTPUT ${TTT2_KIT_DIR}/lib/app.map
+        COMMAND ${CMAKE_COMMAND} -E copy ${app_map} ${TTT2_KIT_DIR}/lib/app.map DEPENDS ${app_map} VERBATIM)
+    list(APPEND kit_files ${TTT2_KIT_DIR}/lib/app.map)
+    set(app_map_copy ${TTT2_KIT_DIR}/lib/app.map)
+    set(link_mode -shared -Wl,-soname,libttt2.so -Wl,--version-script=\${KIT}/lib/app.map)
+    set(ndk_link_flags "${CMAKE_SHARED_LINKER_FLAGS} ${CMAKE_SHARED_LINKER_FLAGS_RELEASE}")
+    set(exports SDL_main JNI_OnLoad)
+else()
+    set(app_map_copy)
+    set(link_mode -pie)
+    set(ndk_link_flags "${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
+    set(exports)
+endif()
+
 # The lines of kit.ini. The NDK's flags for C++ in a Release build (without -g: the device needs no debug
 # information), its target, and the generated code's options; linking: the NDK's link flags, those the libraries
 # ask for, the runtime as a whole, then the archives, then the libraries.
 string(REGEX REPLACE "(^| )-g( |$)" " " ndk_flags "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_RELEASE}")
 separate_arguments(ndk_flags UNIX_COMMAND "${ndk_flags}")
-separate_arguments(ndk_link_flags UNIX_COMMAND "${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
+separate_arguments(ndk_link_flags UNIX_COMMAND "${ndk_link_flags}")
 separate_arguments(ndk_libraries UNIX_COMMAND "${CMAKE_CXX_STANDARD_LIBRARIES}")
 set(device --target=${CMAKE_CXX_COMPILER_TARGET} --sysroot=\${KIT}/sysroot -resource-dir \${KIT}/clang)
 set(compile ${device} ${ndk_flags} -std=gnu++20 -fPIC ${TTT2_GENERATED_OPTIONS} -I\${KIT}/include)
-set(link ${device} -fuse-ld=lld --ld-path=\${TOOLS}/libclang-ld-lld.so -pie -static-libstdc++ ${ndk_link_flags}
-    ${link_options})
+set(link ${device} -fuse-ld=lld --ld-path=\${TOOLS}/libclang-ld-lld.so ${link_mode} -static-libstdc++
+    ${ndk_link_flags} ${link_options})
 list(POP_FRONT kit_archives runtime)
 list(APPEND link -Wl,--whole-archive \${KIT}/lib/${runtime} -Wl,--no-whole-archive -Wl,--start-group)
 foreach(archive IN LISTS kit_archives)
@@ -191,6 +210,8 @@ set(ORDERED_LDAPR [==[${ordered_ldapr}]==])
 set(CHECK_SYSROOT [==[${CMAKE_SYSROOT}]==])
 set(CHECK_RESOURCE_DIR [==[${resource_dir}]==])
 set(CHECK_LINKER [==[${ndk_bin}/ld.lld]==])
+set(READELF [==[${ndk_bin}/llvm-readelf]==])
+set(EXPORTS [==[${exports}]==])
 ")
 
 # kit.ini, once the PC's NDK has compiled the stub with its lines and linked it with the kit into a program (not
@@ -201,7 +222,8 @@ add_custom_command(OUTPUT ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_
         -DSTUB_SOURCE=${stub_source} -DSTUB_OBJECT=${TTT2_KIT_DIR}/lib/generated_stub.o
         -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -P ${CMAKE_CURRENT_SOURCE_DIR}/android_kit_ini.cmake
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/android_kit_ini.cmake ${CMAKE_CURRENT_BINARY_DIR}/android_kit_lines.cmake
-        ${TTT2_KIT_DIR}/VERSION ${stub_source} ${kit_headers} ttt2_kit_runtime ${kit_archive_files} VERBATIM)
+        ${TTT2_KIT_DIR}/VERSION ${stub_source} ${kit_headers} ttt2_kit_runtime ${kit_archive_files}
+        ${app_map_copy} VERBATIM)
 list(APPEND kit_files ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o)
 
 add_custom_target(ttt2_kit ALL DEPENDS ${kit_files} ttt2_kit_runtime)
