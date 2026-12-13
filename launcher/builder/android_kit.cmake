@@ -30,9 +30,13 @@ target_compile_options(ttt2_kit_main PRIVATE -Wall -Wextra -Wpedantic)
 add_library(ttt2_kit_runtime STATIC $<TARGET_OBJECTS:cafe_runtime> $<TARGET_OBJECTS:ttt2_kit_main>)
 set_target_properties(ttt2_kit_runtime PROPERTIES
     OUTPUT_NAME ttt2_runtime ARCHIVE_OUTPUT_DIRECTORY ${TTT2_KIT_DIR}/lib LINKER_LANGUAGE CXX)
+# (The kit's archives are without their debug information, which the NDK's flags add (-g): a quarter of the size
+# for the device to hold; the code is the same.)
+add_custom_command(TARGET ttt2_kit_runtime POST_BUILD
+    COMMAND ${CMAKE_STRIP} --strip-debug $<TARGET_FILE:ttt2_kit_runtime> VERBATIM)
 
 # What linking cafe_runtime brings in: archives (targets built here, or files of the dependencies' prefix) go into
-# the kit; the system's libraries become -l names, whose stubs the device's sysroot has (sysroot.sh); link options
+# the kit (without debug information); the system's libraries become -l names, whose stubs the device's sysroot has (sysroot.sh); link options
 # are kept.
 function(ttt2_android_closure item)
     string(REGEX REPLACE "^\\$<LINK_ONLY:(.*)>$" "\\1" item "${item}")
@@ -105,7 +109,7 @@ foreach(file IN LISTS archive_files)
         message(FATAL_ERROR "the Android kit has two archives named ${name}")
     endif()
     add_custom_command(OUTPUT ${TTT2_KIT_DIR}/lib/${name}
-        COMMAND ${CMAKE_COMMAND} -E copy ${file} ${TTT2_KIT_DIR}/lib/${name}
+        COMMAND ${CMAKE_STRIP} --strip-debug -o ${TTT2_KIT_DIR}/lib/${name} ${file}
         DEPENDS ${dependency} VERBATIM)
     list(APPEND kit_files ${TTT2_KIT_DIR}/lib/${name})
     list(APPEND kit_archives ${name})

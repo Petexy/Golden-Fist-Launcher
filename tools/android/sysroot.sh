@@ -98,13 +98,23 @@ while :; do
 done
 
 # Libraries: the start files, the stubs of the libraries the link lines name, the C library, LLVM's C++ library
-# (libc++.a is a linker script naming libc++_static.a and libc++abi.a), compiler-rt's builtins and libunwind.
+# (libc++.a is a linker script naming libc++_static.a and libc++abi.a), compiler-rt's builtins and libunwind; the
+# archives without their debug information (a fifth of libc++_static.a's size; the code is the same).
 lib=$kit/sysroot/usr/lib/$triple
 mkdir -p "$lib/$api" "$kit/clang/lib/linux/$arch"
 for file in crtbegin_dynamic.o crtend_android.o crtbegin_so.o crtend_so.o libc.so libdl.so libm.so libc++.a; do
     cp "$sysroot/usr/lib/$triple/$api/$file" "$lib/$api/"
 done
-cp "$sysroot/usr/lib/$triple/libc++_static.a" "$sysroot/usr/lib/$triple/libc++abi.a" "$lib/"
+# (Archives only: some .a are linker scripts, as libatomic.a.)
+strip_debug() {
+    if [ "$(head -c 7 "$1")" = '!<arch>' ]; then
+        "$prebuilt/bin/llvm-strip" --strip-debug -o "$2/$(basename "$1")" "$1"
+    else
+        cp "$1" "$2/"
+    fi
+}
+strip_debug "$sysroot/usr/lib/$triple/libc++_static.a" "$lib"
+strip_debug "$sysroot/usr/lib/$triple/libc++abi.a" "$lib"
 for name in $(ini link; ini flags); do
     case $name in
         -l*) name=${name#-l} ;;
@@ -113,20 +123,21 @@ for name in $(ini link; ini flags); do
     if [ -f "$sysroot/usr/lib/$triple/$api/lib$name.so" ]; then
         cp "$sysroot/usr/lib/$triple/$api/lib$name.so" "$lib/$api/"
     elif [ -f "$resource/lib/linux/$arch/lib$name.a" ]; then
-        cp "$resource/lib/linux/$arch/lib$name.a" "$kit/clang/lib/linux/$arch/"
+        strip_debug "$resource/lib/linux/$arch/lib$name.a" "$kit/clang/lib/linux/$arch"
     elif [ ! -f "$lib/$api/lib$name.so" ]; then
         echo "error: the kit links -l$name, which neither the NDK's sysroot nor its compiler has" >&2
         exit 1
     fi
 done
-cp "$resource/lib/linux/libclang_rt.builtins-$arch-android.a" "$kit/clang/lib/linux/"
-cp "$resource/lib/linux/$arch/libunwind.a" "$kit/clang/lib/linux/$arch/"
+strip_debug "$resource/lib/linux/libclang_rt.builtins-$arch-android.a" "$kit/clang/lib/linux"
+strip_debug "$resource/lib/linux/$arch/libunwind.a" "$kit/clang/lib/linux/$arch"
 
 # NOTICE.
 {
     cat <<EOF
 The kit with which this app builds the game program on the device holds these pieces of other projects.
-Nothing of them is changed; none is under the GPL.
+None is under the GPL. Nothing of them is changed but that the archives (.a) are without their debug
+information (llvm-strip --strip-debug).
 
 clang and lld (the program libclang-ld-lld.so beside the app's other programs)
   Built from LLVM's release source (tools/android/toolchain.sh: llvm-project, its version and SHA-256 there).

@@ -6,7 +6,7 @@
 #
 # usage: tools/android/toolchain.sh ABI DEPS OUT
 #   ABI   arm64-v8a (devices: AArch64 target) or x86_64 (the emulator: X86 target)
-#   DEPS  folder for the download, the source and the build folders (outside the repository; ~4 GB per ABI)
+#   DEPS  folder for the download, the source and the build folders (outside the repository; ~9 GB per ABI)
 #   OUT   where the result goes:
 #           OUT/libclang-ld-lld.so   clang and lld in one program (an APK may run programs only from its native
 #                                    library folder, under such names). Which one it is depends on argv[0]: run it
