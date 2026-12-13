@@ -1,0 +1,71 @@
+# The Android app
+
+Golden Fist Launcher for Android: a launcher page, the game in a process of its own, and a GPU check. Android 13
+(API level 33) or newer, arm64-v8a (phones) and x86_64 (the emulator). Played with a controller; the launcher also
+works by touch.
+
+The app carries no part of the game and no fighters. The player chooses their own `.wua` in the app, and the game
+program (`libttt2.so`) is built from it: for now on a PC (`tools/android/build.sh`) and imported in the launcher
+("Import a game program built on a PC"), later on the phone itself.
+
+## Building
+
+```
+tools/android/build.sh arm64-v8a DEPS BUILD-arm64 [GENERATED]   # and/or x86_64
+tools/android/apk.sh DEPS OUT arm64-v8a=BUILD-arm64 [x86_64=BUILD-x86_64]
+```
+
+`build.sh` fetches the pinned libraries (each checked by its SHA-256) and builds the GPU check
+(`BUILD/libttt2check.so`) and, with `GENERATED`, the game (`BUILD/libttt2.so`). `apk.sh` makes
+`OUT/golden-fist-launcher-debug.apk`, signed with a debug key it makes once in `OUT` (never in the repository).
+Both scripts print their usage with `--help`.
+
+## How it is made, and why
+
+- **A script, no Gradle.** The app has no dependencies beyond SDL's Java part, so the SDK's own tools are enough
+  (aapt2, javac, d8, zipalign, apksigner): nothing more to download and pin, and the entries go in a fixed order with
+  fixed times, so the same inputs make the same unsigned APK.
+- **SDL 3's Java part from the pinned SDL source** (the one `build.sh` fetches): the Java and native halves of SDL
+  must be the same version, and the native half is in `libttt2.so`.
+- **The game in its own process** (`android:process=":game"`). The runtime starts once per process (its threads,
+  guest memory, statics), so the process ends when the game does; a crash there leaves the launcher standing.
+- **The game as a shared object loaded from the app's storage.** An app may not start programs from its own files,
+  but it may load a library from them: `GameActivity` makes `files/game/libttt2.so` read-only first (Android 14
+  refuses code an app could still change) and `System.load`s it; SDL then calls its `SDL_main`. The library exports
+  only `SDL_main`, `JNI_OnLoad` and SDL's `Java_*` functions (`runtime/src/android/app.map`). On Android the
+  builder's kit links the same way (`launcher/builder/kit_ini.cmake`); a PC's link is unchanged.
+- **The `.wua` is never copied.** The system's document picker (`ACTION_OPEN_DOCUMENT`) gives the app a lasting
+  read permission; the game gets the open file as `/proc/self/fd/N` and reads it in place
+  (`runtime/src/android/descriptor_stream.h`). No storage permission, no 15 GB copy.
+- **Paths:** `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` in the app's files, `XDG_CACHE_HOME` in its cache: the
+  game's `game.ini`, saves and shader cache stay inside the app. `files/env.txt` (lines `NAME=value`) adds
+  variables for tests.
+- **Sound, controllers, window:** SDL 3 (AAudio; Android's controllers). Landscape either way up, turning with the
+  phone (the system turns the image: the swapchain keeps the window's way); immersive fullscreen into the cut-outs;
+  the screen kept on. Back once shows a hint, twice within two seconds leaves the game; a controller's buttons are
+  always the game's. In the background the game keeps no surface; back in front it makes a new one.
+- **GPU check** (`runtime/src/android/gpu_check.cpp`, its own process so that a driver crash ends only it): the
+  driver, its Vulkan version, each feature the renderer needs, the ways around what is missing, and a verdict. The
+  game's own log says which ways it took.
+- **Logs the player can share:** the game writes `files/logs/game.log` (the one before is `game-previous.log`); the
+  launcher shows the last run's last lines and shares the log through the system's share sheet or saves it into a
+  folder the player picks.
+
+## What the APK holds, and its licences
+
+| Piece | Licence |
+|---|---|
+| Our Java, resources, icon and the GPU check (`libttt2check.so`) | MIT (this repository) |
+| SDL 3's Java part (`org.libsdl.app`, compiled into `classes.dex`) | zlib |
+| LLVM's libc++ in `libttt2check.so` (static, from the NDK) | Apache-2.0 WITH LLVM-exception |
+
+The game program the player builds (never in the APK) also holds SDL 3 (zlib), zstd (BSD-3-Clause), OpenSSL's
+libcrypto (Apache-2.0), shaderc with glslang and SPIRV-Tools (Apache-2.0, BSD-3-Clause and others), ZArchive (MIT-0),
+AMD's address library (MIT) and the NDK's libc++ (Apache-2.0 WITH LLVM-exception); it uses the system's zlib and
+Vulkan loader. `THIRD_PARTY_NOTICES.md` lists them with the rest of the project's.
+
+## Tests without hands
+
+`tools/android/padtool.c` is a controller made with Linux's uinput (an Xbox 360 pad to the system) that presses a
+route's buttons, waiting for the game's log to reach each anchor (`TTT2_TRACE_ENTRIES=1` in `files/env.txt`). It
+runs as root (the emulator's `adb root`); build it with the NDK's clang, as its header says.
