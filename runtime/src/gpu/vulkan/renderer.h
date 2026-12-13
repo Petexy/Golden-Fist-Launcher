@@ -953,6 +953,16 @@ private:
     std::vector<VkImage> swapchain_images_;
     VkSemaphore acquired_ = VK_NULL_HANDLE;
     std::vector<VkSemaphore> rendered_;
+#if defined(__ANDROID__)
+    // Android takes the window's surface away while the app is in the
+    // background (host::window_surface): nothing is shown then, and the new
+    // surface it gives afterwards gets a swapchain of its own (present.cpp).
+    uint64_t surface_made_ = 1;  // host::window_surface() surface_ was made for
+    bool surface_lost_ = false;  // no swapchain could be made or presented to on it
+    bool system_turns_ = false;  // the swapchain is the window's way, the system turns it for the screen
+    bool android_surface();      // whether there is one to present to now (swap_mutex_ held)
+    void lose_surface(const char* why);
+#endif
 
     // TTT2_TRACE_FRAME=n: log every command of frame n (counted from 0).
     bool tracing() const { return frame_number_ == trace_frame_; }
