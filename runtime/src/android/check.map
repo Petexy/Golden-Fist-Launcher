@@ -1,0 +1,7 @@
+/* What the GPU check (libttt2check.so) shows the app: its Java methods. */
+{
+  global:
+    Java_*;
+  local:
+    *;
+};

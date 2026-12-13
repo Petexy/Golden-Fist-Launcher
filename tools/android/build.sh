@@ -8,7 +8,7 @@
 # usage: tools/android/build.sh ABI DEPS BUILD [GENERATED]
 #   ABI        x86_64 (the emulator) or arm64-v8a (devices)
 #   DEPS       folder for the downloads and the libraries built for each ABI (outside the repository)
-#   BUILD      the CMake build folder of this ABI
+#   BUILD      the CMake build folder of this ABI: always BUILD/libttt2check.so (the app's GPU check)
 #   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 and the app's game BUILD/libttt2.so (and
 #              BUILD/ttt2-stripped, BUILD/libttt2-stripped.so without debug information) are built from it;
 #              without it only the runtime is
@@ -175,11 +175,13 @@ cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$pref
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
     -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered >/dev/null
 if [ -n "$generated" ]; then
-    cmake --build "$build" -j "$jobs" --target ttt2 ttt2_app
+    cmake --build "$build" -j "$jobs" --target ttt2 ttt2_app ttt2check
     # (Copies without the debug information, a sixth of the size, for adb push.)
     "$toolchain/bin/llvm-strip" --strip-debug -o "$build/ttt2-stripped" "$build/ttt2"
     "$toolchain/bin/llvm-strip" --strip-debug -o "$build/libttt2-stripped.so" "$build/libttt2.so"
-    echo "== $build/ttt2, $build/libttt2.so (and the -stripped copies)" >&2
+    echo "== $build/ttt2, $build/libttt2.so (and the -stripped copies), $build/libttt2check.so" >&2
 else
-    cmake --build "$build" -j "$jobs" --target cafe_runtime
+    cmake --build "$build" -j "$jobs" --target cafe_runtime ttt2check
+    echo "== $build/libttt2check.so" >&2
 fi
+"$toolchain/bin/llvm-strip" --strip-unneeded "$build/libttt2check.so"
