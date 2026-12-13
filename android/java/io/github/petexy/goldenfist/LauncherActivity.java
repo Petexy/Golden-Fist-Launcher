@@ -6,6 +6,8 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.text.format.DateFormat;
 import android.util.Log;
@@ -17,6 +19,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.ArrayList;
@@ -72,10 +75,51 @@ public class LauncherActivity extends Activity {
         play.requestFocus();
     }
 
+    // (A game program pushed while the launcher is on screen: looked for every two seconds meanwhile.)
+    private final Handler looker = new Handler(Looper.getMainLooper());
+    private final Runnable look = new Runnable() {
+        @Override
+        public void run() {
+            takeDroppedProgram();
+            looker.postDelayed(this, 2000);
+        }
+    };
+
     @Override
     protected void onResume() {
         super.onResume();
         refresh();
+        look.run();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        looker.removeCallbacks(look);
+    }
+
+    /**
+     * A game program a PC put into the app's own folder on the shared storage, where adb may write without root or
+     * run-as (some phones' systems refuse run-as): `adb push libttt2.so /sdcard/Android/data/PACKAGE/files/`. Taken in
+     * as an import is, then removed from there.
+     */
+    private long droppedSize = -1, droppedTime = -1;
+
+    private void takeDroppedProgram() {
+        final File folder = getExternalFilesDir(null); // (made if missing: adb can then push into it)
+        if (folder == null || importing) return;
+        final File dropped = new File(folder, "libttt2.so");
+        if (!dropped.isFile()) return;
+        // (Taken once it is the same at two looks: adb writes it in place, over a phone's Wi-Fi for a while.)
+        final long size = dropped.length(), time = dropped.lastModified();
+        if (size != droppedSize || time != droppedTime) {
+            droppedSize = size;
+            droppedTime = time;
+            return;
+        }
+        droppedSize = droppedTime = -1;
+        Log.i(TAG, "a game program in " + dropped + ": taking it in");
+        importProgram(() -> new FileInputStream(dropped), dropped);
     }
 
     private void refresh() {
@@ -101,7 +145,8 @@ public class LauncherActivity extends Activity {
         programText.setText(lib.isFile()
                 ? String.format("Game program: libttt2.so, %.0f MB, from %s", lib.length() / 1e6,
                                 DateFormat.format("yyyy-MM-dd HH:mm", lib.lastModified()))
-                : "Game program: none yet. Build it on a PC from your .wua (tools/android/build.sh) and import it.");
+                : "Game program: none yet. Build it on a PC from your .wua (tools/android/build.sh) and import it, or put it"
+                  + " into Android/data/" + getPackageName() + "/files/ (adb push): the launcher takes it from there.");
         play.setEnabled(game != null && lib.isFile());
         lastRunText.setText(lastRun());
     }
@@ -148,7 +193,7 @@ public class LauncherActivity extends Activity {
             Log.i(TAG, "game chosen: " + uri);
             refresh();
         } else if (request == IMPORT_PROGRAM) {
-            importProgram(uri);
+            if (!importing) importProgram(() -> getContentResolver().openInputStream(uri), null);
         } else if (request == SAVE_LOG) {
             try (InputStream in = new FileInputStream(Storage.gameLog(this));
                  OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
@@ -160,8 +205,17 @@ public class LauncherActivity extends Activity {
         }
     }
 
-    /** A game program from elsewhere into the app's storage, if it is one for this phone's processor. */
-    private void importProgram(Uri uri) {
+    private interface Source {
+        InputStream open() throws IOException;
+    }
+    private boolean importing;
+
+    /**
+     * A game program from elsewhere into the app's storage, if it is one for this phone's processor; `dropped`: the
+     * file it came from in the app's shared-storage folder, removed afterwards (also when refused: not taken again).
+     */
+    private void importProgram(Source source, File dropped) {
+        importing = true;
         programText.setText("Game program: importing...");
         new Thread(() -> {
             String said;
@@ -169,20 +223,26 @@ public class LauncherActivity extends Activity {
             try {
                 lib.getParentFile().mkdirs();
                 long size;
-                try (InputStream in = getContentResolver().openInputStream(uri); OutputStream out = new FileOutputStream(part)) {
+                try (InputStream in = source.open(); OutputStream out = new FileOutputStream(part)) {
+                    if (in == null) throw new IOException("the file cannot be read");
                     size = Storage.copy(in, out);
                 }
-                final byte[] head = new byte[20];
+                // Its ELF header (64-bit, little-endian): a shared object for this phone's processor, and whole:
+                // the section table, which the linker writes last, ends within the file (a copy cut short does not).
+                final java.nio.ByteBuffer head = java.nio.ByteBuffer.allocate(64).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 try (InputStream in = new FileInputStream(part)) {
-                    if (in.read(head) != head.length) throw new IllegalArgumentException("too short");
+                    if (in.read(head.array()) != 64) throw new IllegalArgumentException("too short");
                 }
-                final int machine = (head[18] & 0xFF) | (head[19] & 0xFF) << 8;
                 final boolean arm = Build.SUPPORTED_ABIS[0].equals("arm64-v8a");
-                if (head[0] != 0x7F || head[1] != 'E' || head[2] != 'L' || head[3] != 'F' || head[16] != 3) {
+                if (head.getInt(0) != 0x464C457F || head.get(4) != 2 || head.get(5) != 1 || head.getShort(16) != 3) {
                     throw new IllegalArgumentException("not a shared object (libttt2.so)");
                 }
-                if (machine != (arm ? 183 : 62)) {
+                if (head.getShort(18) != (arm ? 183 : 62)) {
                     throw new IllegalArgumentException("built for another processor than this phone's " + Build.SUPPORTED_ABIS[0]);
+                }
+                final long end = head.getLong(0x28) + (long) (head.getShort(0x3C) & 0xFFFF) * (head.getShort(0x3A) & 0xFFFF);
+                if (end > size) {
+                    throw new IllegalArgumentException(String.format("incomplete (%.0f of %.0f MB)", size / 1e6, end / 1e6));
                 }
                 if (lib.exists() && !lib.delete()) throw new IllegalStateException("the old one cannot be replaced");
                 if (!part.renameTo(lib)) throw new IllegalStateException("cannot be put in place");
@@ -192,9 +252,11 @@ public class LauncherActivity extends Activity {
                 part.delete();
                 said = "Not imported: " + e.getMessage();
             }
+            if (dropped != null && !dropped.delete()) Log.w(TAG, "cannot remove " + dropped);
             final String shown = said;
             Log.i(TAG, "import: " + shown);
             runOnUiThread(() -> {
+                importing = false;
                 Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
                 refresh();
             });

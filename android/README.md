@@ -6,7 +6,13 @@ works by touch.
 
 The app carries no part of the game and no fighters. The player chooses their own `.wua` in the app, and the game
 program (`libttt2.so`) is built from it: for now on a PC (`tools/android/build.sh`) and imported in the launcher
-("Import a game program built on a PC"), later on the phone itself.
+("Import a game program built on a PC"), later on the phone itself. From a PC with adb it can also be put into the
+app's own folder on the phone's shared storage, which the launcher takes it from (no root, no `run-as`, which some
+phones' systems refuse):
+
+```
+adb push libttt2.so /sdcard/Android/data/io.github.petexy.goldenfist/files/libttt2.so
+```
 
 ## Building
 
@@ -51,6 +57,10 @@ Both scripts print their usage with `--help`.
   filter, so the check shows they are allowed. It is exported (it only shows a report), so
   `adb shell am start -n io.github.petexy.goldenfist/.GpuCheckActivity` runs it even on a locked phone; its lines go
   to logcat (tag `GoldenFist`).
+- **A game program from elsewhere** (the Import button's picker, or the shared-storage folder above) is checked
+  before it replaces the one there: a 64-bit shared object for this phone's processor, and whole (its section table
+  ends within the file: a copy cut short is refused). The folder is looked at while the launcher is shown, and a file
+  only taken once it has stayed the same for two seconds (adb writes it in place).
 - **Logs the player can share:** the game writes `files/logs/game.log` (the one before is `game-previous.log`),
   naming among other things each controller and whether SDL knows its buttons; the launcher shows the last run's
   last lines and shares the log through the system's share sheet or saves it into a folder the player picks.
