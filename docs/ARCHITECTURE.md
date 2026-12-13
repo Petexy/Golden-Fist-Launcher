@@ -341,7 +341,10 @@ attachment formats and blend state.
   itself (no loader in between). A driver library on its own has no
   window surfaces (no loader): `adb shell` runs are offscreen.
   `tools/android/turnip.sh` builds Turnip from a pinned Mesa release
-  (SHA-256 checked) with the NDK; nothing of Mesa is in the repository.
+  (SHA-256 checked) with the NDK, without Mesa's android-strict filter
+  (it hides VK_EXT_map_memory_placed: with it Turnip maps guest memory in
+  place itself, no way around at all on the Adreno 618, as fast as the
+  moved mapping); nothing of Mesa is in the repository.
   When no GPU qualifies on Android the program says, for each, what its
   driver lacks of 1.2 and 1.3 and, on an Adreno GPU with its own
   driver, that Turnip would run the game.

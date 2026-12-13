@@ -87,9 +87,14 @@ EOF
 # own stand-ins for Android's platform libraries (android-stub: the real ones are on the phone), with the C++ library
 # inside (no libc++_shared.so to ship beside it). Nothing is downloaded by Meson itself (--wrap-mode=nodownload).
 # Like every Android Vulkan driver it shows the system's loader one symbol, HMI (Android's driver interface).
+# Without android-strict: that option only hides extensions Android's conformance tests do not list (Mesa's
+# vk_instance.c, vk_physical_device.c, vk_device.c; Turnip has no other use of it), and one of them is
+# VK_EXT_map_memory_placed, with which the driver maps guest memory in place itself (as on ARM64 Linux) where the
+# strict build has the game move the mapping (measured on an Adreno 618). The game loads the driver itself: the
+# system's conformance rules are not in play.
 options=(--cross-file "$cross" --wrap-mode=nodownload
          -Dbuildtype=release -Db_ndebug=true
-         -Dplatforms=android -Dplatform-sdk-version=$api -Dandroid-stub=true
+         -Dplatforms=android -Dplatform-sdk-version=$api -Dandroid-stub=true -Dandroid-strict=false
          -Dandroid-libbacktrace=disabled -Dandroid-libperfetto=disabled
          -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=kgsl -Dvulkan-layers= -Dtools=
          -Dopengl=false -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Dgbm=disabled
