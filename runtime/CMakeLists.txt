@@ -91,6 +91,7 @@ target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
 find_package(Vulkan REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)
+set(TTT2_VULKAN Vulkan::Vulkan)
 # GLSL -> SPIR-V at run time.
 if(WIN32)
     target_include_directories(cafe_runtime PRIVATE ${CMAKE_SOURCE_DIR}/third_party/shaderc/libshaderc/include)
@@ -101,12 +102,24 @@ elseif(ANDROID)
     find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.h REQUIRED)
     target_include_directories(cafe_runtime PRIVATE ${SHADERC_INCLUDE_DIR})
     target_link_libraries(cafe_runtime PUBLIC OpenSSL::Crypto)
+    # Vulkan by function pointers, from the system's loader or a driver of its own (gpu/vulkan/loader.h): volk (MIT,
+    # pinned), its header only (compiled in loader.cpp; not its CMake project); not linked to libvulkan.so.
+    include(FetchContent)
+    FetchContent_Declare(volk URL https://github.com/zeux/volk/archive/refs/tags/vulkan-sdk-1.4.335.0.tar.gz
+        URL_HASH SHA256=ca2beb1ab9bf272895bc0152ef29b437d178d837bae4a76d0022b7bbafb3c483
+        SOURCE_SUBDIR sources-only)
+    FetchContent_MakeAvailable(volk)
+    target_sources(cafe_runtime PRIVATE src/gpu/vulkan/loader.cpp)
+    target_include_directories(cafe_runtime PRIVATE ${volk_SOURCE_DIR})
+    target_compile_definitions(cafe_runtime PRIVATE VK_NO_PROTOTYPES VK_USE_PLATFORM_ANDROID_KHR)
+    target_compile_options(cafe_runtime PRIVATE "SHELL:-include volk.h")
+    set(TTT2_VULKAN Vulkan::Headers)
 else()
     find_library(SHADERC_LIBRARY NAMES shaderc_shared REQUIRED)
     target_link_libraries(cafe_runtime PUBLIC OpenSSL::Crypto)
 endif()
 target_link_libraries(cafe_runtime PUBLIC cafe_rpx cafe_title ZArchive::zarchive amd_addrlib cafe_latte
-    Vulkan::Vulkan SDL3::SDL3 ${SHADERC_LIBRARY})
+    ${TTT2_VULKAN} SDL3::SDL3 ${SHADERC_LIBRARY})
 # Vulkan structures are initialised with only their sType.
 target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
