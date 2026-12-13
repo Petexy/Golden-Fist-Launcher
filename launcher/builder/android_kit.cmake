@@ -154,23 +154,14 @@ add_custom_command(OUTPUT ${stub_source}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kit_stub.cmake ttt2_kit_runtime ${kit_archive_files} VERBATIM)
 
 # What the game is linked as: the app's shared object libttt2.so, exporting only what its export list names
-# (runtime/src/android/app.map, which comes with the APK's code: the app loads the library, as it may not start
-# programs it made), else a program (as adb shell runs it).
+# (runtime/src/android/app.map: the app loads the library, as it may not start programs it made).
 set(app_map ${CMAKE_SOURCE_DIR}/runtime/src/android/app.map)
-if(EXISTS ${app_map})
-    add_custom_command(OUTPUT ${TTT2_KIT_DIR}/lib/app.map
-        COMMAND ${CMAKE_COMMAND} -E copy ${app_map} ${TTT2_KIT_DIR}/lib/app.map DEPENDS ${app_map} VERBATIM)
-    list(APPEND kit_files ${TTT2_KIT_DIR}/lib/app.map)
-    set(app_map_copy ${TTT2_KIT_DIR}/lib/app.map)
-    set(link_mode -shared -Wl,-soname,libttt2.so -Wl,--version-script=\${KIT}/lib/app.map)
-    set(ndk_link_flags "${CMAKE_SHARED_LINKER_FLAGS} ${CMAKE_SHARED_LINKER_FLAGS_RELEASE}")
-    set(exports SDL_main JNI_OnLoad)
-else()
-    set(app_map_copy)
-    set(link_mode -pie)
-    set(ndk_link_flags "${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
-    set(exports)
-endif()
+add_custom_command(OUTPUT ${TTT2_KIT_DIR}/lib/app.map
+    COMMAND ${CMAKE_COMMAND} -E copy ${app_map} ${TTT2_KIT_DIR}/lib/app.map DEPENDS ${app_map} VERBATIM)
+list(APPEND kit_files ${TTT2_KIT_DIR}/lib/app.map)
+set(link_mode -shared -Wl,-soname,libttt2.so -Wl,--version-script=\${KIT}/lib/app.map)
+set(ndk_link_flags "${CMAKE_SHARED_LINKER_FLAGS} ${CMAKE_SHARED_LINKER_FLAGS_RELEASE}")
+set(exports SDL_main JNI_OnLoad)
 
 # The lines of kit.ini. The NDK's flags for C++ in a Release build (without -g: the device needs no debug
 # information), its target, and the generated code's options; linking: the NDK's link flags, those the libraries
@@ -223,7 +214,7 @@ add_custom_command(OUTPUT ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_
         -DCHECK=${CMAKE_CURRENT_BINARY_DIR}/kit_check -P ${CMAKE_CURRENT_SOURCE_DIR}/android_kit_ini.cmake
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/android_kit_ini.cmake ${CMAKE_CURRENT_BINARY_DIR}/android_kit_lines.cmake
         ${TTT2_KIT_DIR}/VERSION ${stub_source} ${kit_headers} ttt2_kit_runtime ${kit_archive_files}
-        ${app_map_copy} VERBATIM)
+        ${TTT2_KIT_DIR}/lib/app.map VERBATIM)
 list(APPEND kit_files ${TTT2_KIT_DIR}/kit.ini ${TTT2_KIT_DIR}/lib/generated_stub.o)
 
 add_custom_target(ttt2_kit ALL DEPENDS ${kit_files} ttt2_kit_runtime)
