@@ -549,6 +549,14 @@ bool g_offscreen = false;
 // these from the thread that takes the events, while the app's Java part
 // waits for them).
 std::atomic<uint64_t> g_surface{1}, g_surfaces{1};
+// (For a player's log: which controllers the game sees, and whether SDL knows their buttons.)
+void note_joystick(SDL_JoystickID id) {
+    const char* name = SDL_GetJoystickNameForID(id);
+    std::fprintf(stderr, "ttt2: controller %u: %s (%04x:%04x), %s\n", static_cast<unsigned>(id), name ? name : "no name",
+                 SDL_GetJoystickVendorForID(id), SDL_GetJoystickProductForID(id),
+                 SDL_IsGamepad(id) ? "a gamepad" : "not a gamepad (its buttons are not known)");
+}
+
 bool SDLCALL note_lifecycle(void*, SDL_Event* event) {
     if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
         g_surface = 0;
@@ -558,6 +566,10 @@ bool SDLCALL note_lifecycle(void*, SDL_Event* event) {
         g_surface = ++g_surfaces;
         std::fprintf(stderr, "ttt2: window: the app is back in the foreground (%ux%u pixels)\n", g_width.load(),
                      g_height.load());
+    } else if (event->type == SDL_EVENT_JOYSTICK_ADDED) {
+        note_joystick(event->jdevice.which);
+    } else if (event->type == SDL_EVENT_JOYSTICK_REMOVED) {
+        std::fprintf(stderr, "ttt2: controller %u: gone\n", static_cast<unsigned>(event->jdevice.which));
     }
     return true;
 }
@@ -578,6 +590,12 @@ bool open_window(const char* title) {
     }
 #if defined(__ANDROID__)
     SDL_AddEventWatch(note_lifecycle, nullptr);
+    int joysticks = 0;
+    if (SDL_JoystickID* ids = SDL_GetJoysticks(&joysticks)) {
+        for (int i = 0; i < joysticks; ++i) note_joystick(ids[i]);
+        SDL_free(ids);
+    }
+    std::fprintf(stderr, "ttt2: controllers at the start: %d\n", joysticks);
 #endif
     activate_display_settings();
     const display::Active& active = display::active();
