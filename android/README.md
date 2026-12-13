@@ -49,7 +49,8 @@ Both scripts print their usage with `--help`.
 - **Sound, controllers, window:** SDL 3 (AAudio; Android's controllers). Landscape either way up, turning with the
   phone (the system turns the image: the swapchain keeps the window's way); immersive fullscreen into the cut-outs;
   the screen kept on. Back once shows a hint, twice within two seconds leaves the game; a controller's buttons are
-  always the game's. In the background the game keeps no surface; back in front it makes a new one.
+  always the game's. In the background the game keeps no surface and holds still (no vertical blanks for its main
+  loop, no sound frames: it costs no processor time there); back in front it makes a new surface and goes on.
 - **GPU check** (`runtime/src/android/gpu_check.cpp`, its own process so that a driver crash ends only it): the
   driver, its Vulkan version, each feature the renderer needs, the ways around what is missing, and a verdict. The
   game's own log says which ways it took. It ends with the game's first system calls (the memory-order `prctl`,

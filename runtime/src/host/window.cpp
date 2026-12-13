@@ -761,6 +761,7 @@ VkSurfaceKHR create_vulkan_surface(VkInstance instance) {
 float display_refresh_rate() { return g_display_refresh; }
 #if defined(__ANDROID__)
 uint64_t window_surface() { return g_surface; }
+bool app_in_background() { return g_surface == 0; }
 #endif
 float window_refresh_rate() {
     // TTT2_DISPLAY_HZ: report another rate (testing how presentation copes

@@ -109,6 +109,9 @@ float window_refresh_rate();
 // and gives a new one when it comes back: which surface the window has now,
 // counted from 1; 0 while it has none (nothing can be shown then).
 uint64_t window_surface();
+// The app is in the background (window_surface() is 0): the game is held
+// still meanwhile, picture and sound (gpu/display.cpp, os/ax.cpp).
+bool app_in_background();
 #endif
 
 } // namespace cafe::host
