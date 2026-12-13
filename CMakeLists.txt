@@ -197,6 +197,18 @@ if(TTT2_GENERATED_DIR)
     add_executable(ttt2 runtime/src/main.cpp)
     target_link_libraries(ttt2 PRIVATE cafe_runtime ttt2_generated)
     target_compile_options(ttt2 PRIVATE -Wall -Wextra -Wpedantic)
+    # Android: the game as the app loads it (libttt2.so, System.load from the app's own storage: an app may not
+    # run programs from there), the same objects as the program for adb shell. Only the ways in are exported
+    # (runtime/src/android/app.map): calls inside stay direct, as in a program.
+    if(ANDROID)
+        add_library(ttt2_app SHARED runtime/src/main.cpp)
+        set_target_properties(ttt2_app PROPERTIES OUTPUT_NAME ttt2
+            LINK_DEPENDS ${CMAKE_SOURCE_DIR}/runtime/src/android/app.map)
+        target_link_libraries(ttt2_app PRIVATE cafe_runtime ttt2_generated)
+        target_compile_options(ttt2_app PRIVATE -Wall -Wextra -Wpedantic)
+        target_link_options(ttt2_app PRIVATE -Wl,--no-undefined -Wl,-soname,libttt2.so
+            -Wl,--version-script=${CMAKE_SOURCE_DIR}/runtime/src/android/app.map)
+    endif()
 endif()
 
 # The players' launcher (launcher/): builds the game program on the player's

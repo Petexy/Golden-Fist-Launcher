@@ -1,15 +1,17 @@
 #!/bin/bash
-# The game program for Android, for one ABI: for now a plain executable that `adb shell` runs (no APK yet). First the
-# libraries it needs, from pinned sources each checked by its SHA-256, then the runtime and, when given, the code
-# cafe-recomp generated from the player's own game. Nothing of the game is in this repository: the generated code
-# is made on the PC from the player's .wua (a host build's wua_extract and recomp/cafe-recomp, see --help).
+# The game for Android, for one ABI: a plain executable that `adb shell` runs, and the same game as the app loads it
+# (libttt2.so; the app itself: tools/android/apk.sh). First the libraries it needs, from pinned sources each checked
+# by its SHA-256, then the runtime and, when given, the code cafe-recomp generated from the player's own game.
+# Nothing of the game is in this repository: the generated code is made on the PC from the player's .wua (a host
+# build's wua_extract and recomp/cafe-recomp, see --help).
 #
 # usage: tools/android/build.sh ABI DEPS BUILD [GENERATED]
 #   ABI        x86_64 (the emulator) or arm64-v8a (devices)
 #   DEPS       folder for the downloads and the libraries built for each ABI (outside the repository)
 #   BUILD      the CMake build folder of this ABI
-#   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 (and BUILD/ttt2-stripped, without debug
-#              information) is built from it; without it only the runtime is
+#   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 and the app's game BUILD/libttt2.so (and
+#              BUILD/ttt2-stripped, BUILD/libttt2-stripped.so without debug information) are built from it;
+#              without it only the runtime is
 # Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors).
 set -euo pipefail
 
@@ -173,10 +175,11 @@ cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$pref
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
     -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered >/dev/null
 if [ -n "$generated" ]; then
-    cmake --build "$build" -j "$jobs" --target ttt2
-    # (A copy without the debug information, a sixth of the size, for adb push.)
+    cmake --build "$build" -j "$jobs" --target ttt2 ttt2_app
+    # (Copies without the debug information, a sixth of the size, for adb push.)
     "$toolchain/bin/llvm-strip" --strip-debug -o "$build/ttt2-stripped" "$build/ttt2"
-    echo "== $build/ttt2 (and ttt2-stripped)" >&2
+    "$toolchain/bin/llvm-strip" --strip-debug -o "$build/libttt2-stripped.so" "$build/libttt2.so"
+    echo "== $build/ttt2, $build/libttt2.so (and the -stripped copies)" >&2
 else
     cmake --build "$build" -j "$jobs" --target cafe_runtime
 fi

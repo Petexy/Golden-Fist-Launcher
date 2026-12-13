@@ -1,0 +1,10 @@
+/* What the game's shared object (libttt2.so) shows the app: SDL's ways in from its Java part, and SDL_main.
+   Nothing else: the game's own calls stay direct, as in a program. */
+{
+  global:
+    SDL_main;
+    JNI_OnLoad;
+    Java_*;
+  local:
+    *;
+};

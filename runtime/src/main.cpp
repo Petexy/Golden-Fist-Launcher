@@ -119,6 +119,11 @@ void check_processor() {
 
 } // namespace
 
+#if defined(__ANDROID__)
+// Android: android/app.cpp runs this, from the program's main (adb shell)
+// or from the app's SDL_main (the game as the app's shared object).
+#define main ttt2_main
+#endif
 int main(int argc, char** argv) {
     using namespace cafe;
 #if defined(__ANDROID__) && defined(__x86_64__)

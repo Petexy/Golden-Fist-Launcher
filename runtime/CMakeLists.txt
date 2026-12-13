@@ -89,6 +89,11 @@ add_library(cafe_runtime OBJECT
     src/title/warp.cpp)
 target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
+if(ANDROID)
+    # The game's ways in on Android (main for adb shell, SDL_main for the app).
+    target_sources(cafe_runtime PRIVATE src/android/app.cpp)
+    target_link_libraries(cafe_runtime PUBLIC log)
+endif()
 find_package(Vulkan REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)
 # GLSL -> SPIR-V at run time.
