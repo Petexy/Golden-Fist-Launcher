@@ -95,6 +95,7 @@ if(ANDROID)
     target_link_libraries(cafe_runtime PUBLIC log)
     add_library(ttt2check SHARED src/android/gpu_check.cpp)
     target_compile_features(ttt2check PRIVATE cxx_std_20)
+    target_include_directories(ttt2check PRIVATE src)
     target_compile_options(ttt2check PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
     target_link_libraries(ttt2check PRIVATE vulkan log)
     target_link_options(ttt2check PRIVATE -Wl,--no-undefined

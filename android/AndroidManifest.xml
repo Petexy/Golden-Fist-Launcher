@@ -51,11 +51,12 @@
             </intent-filter>
         </activity>
 
-        <!-- What the phone's Vulkan driver offers: a process of its own, so that a driver's crash ends only it. -->
+        <!-- What the phone's Vulkan driver offers: a process of its own, so that a driver's crash ends only it.
+             Exported (it only shows a report): adb can run it on a locked test phone. -->
         <activity android:name=".GpuCheckActivity"
             android:process=":check"
             android:label="@string/gpu_check"
-            android:exported="false"
+            android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
 
         <!-- The logs, shared through the system's share sheet (read only, by a grant per share). -->

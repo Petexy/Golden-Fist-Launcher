@@ -5,12 +5,19 @@
 // phone later; keep the two alike): what is needed, what has a way around it
 // and which way the game would take. The game's own log names what it took.
 
+#include "host/fast_cores.h"
+#include "host/memory_order.h"
+
 #include <jni.h>
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -126,6 +133,36 @@ bool check_device(VkPhysicalDevice physical, std::string& out) {
     return missing.empty();
 }
 
+// The processor, as the game's main() asks it first (host/memory_order.h,
+// host/fast_cores.h): the same calls, so that the app's system-call filter
+// is tried on them here (a call it forbids would end this process).
+void check_processor(std::string& out) {
+    out += "\nThe processor (the game's own calls, as an app may make them):\n";
+#if defined(__aarch64__)
+    errno = 0;
+    const bool tso = cafe::host::set_x86_memory_order(true);
+    add(out, "  %s  x86-64's memory order (prctl PR_SET_MEM_MODEL)%s%s\n", tso ? "yes" : "no ",
+        tso ? "" : ": not offered, the game's code orders memory itself; ", tso ? "" : std::strerror(errno));
+    if (tso) cafe::host::set_x86_memory_order(false);
+#endif
+    uint32_t smallest = UINT32_MAX, largest = 0, cores = 0;
+    for (;; ++cores) {
+        std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cores) + "/cpu_capacity");
+        uint32_t capacity = 0;
+        if (!(f >> capacity)) break;
+        smallest = std::min(smallest, capacity);
+        largest = std::max(largest, capacity);
+    }
+    if (largest == 0 || smallest == largest) {
+        add(out, "  -    fast and slow cores: not told apart (%u cores with a capacity)\n", cores);
+        return;
+    }
+    errno = 0;
+    const bool fast = cafe::host::prefer_fast_cores();
+    add(out, "  %s  the fast cores asked for (sched_setattr; capacities %u to %u)%s%s\n", fast ? "yes" : "no ",
+        smallest, largest, fast ? "" : ": ", fast ? "" : std::strerror(errno));
+}
+
 std::string report() {
     std::string out;
     uint32_t loader = VK_API_VERSION_1_0;
@@ -154,6 +191,7 @@ std::string report() {
         check_device(devices[i], out);
     }
     vkDestroyInstance(instance, nullptr);
+    check_processor(out);
     return out;
 }
 
