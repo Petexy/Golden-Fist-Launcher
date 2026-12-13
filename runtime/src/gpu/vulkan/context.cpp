@@ -77,8 +77,19 @@ MemoryWays memory_ways() {
 // A memory type for guest memory the device maps (placed or moved): cached
 // by the processor where the device has it (the title runs in it, and its
 // atomic and unaligned accesses are not sure to work on ARM64 otherwise).
+// (TTT2_GPU_FORCE=noncoherent, a test of the check in move_here: a type
+// the processor does not see coherently, where the device has one, so
+// that words written on one side are lost to the other; the check must
+// refuse it.)
 int guest_memory_type(const VkPhysicalDeviceMemoryProperties& memory, uint32_t bits) {
     const VkMemoryPropertyFlags coherent = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    if (forced("noncoherent")) {
+        for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
+            if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & coherent) == VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
+                return static_cast<int>(i);
+            }
+        }
+    }
     for (const VkMemoryPropertyFlags flags : {coherent | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, coherent}) {
         for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
             if ((bits & (1u << i)) && (memory.memoryTypes[i].propertyFlags & flags) == flags) return static_cast<int>(i);
