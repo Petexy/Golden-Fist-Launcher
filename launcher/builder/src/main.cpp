@@ -18,6 +18,9 @@
 #include "children.h"
 #include "host.h"
 #include "wua.h"
+#if defined(__ANDROID__)
+#include "android/descriptor_stream.h"
+#endif
 
 #include <openssl/evp.h>
 
@@ -246,13 +249,25 @@ class Game {
 public:
     explicit Game(const fs::path& path) : path_(path) {
         std::error_code ec;
+#if defined(__ANDROID__)
+        // The app passes the player's .wua as one of the open files this program inherits (/proc/self/fd/N, from
+        // the system's document picker): it is read through that descriptor, as the game reads it.
+        const bool inherited = path.string().starts_with("/proc/self/fd/");
+        if (!inherited && fs::is_directory(path, ec)) {
+#else
         if (fs::is_directory(path, ec)) {
+#endif
             folder_ = fs::exists(path / "code/Tekken.rpx", ec) ? path : path / "game";
             if (!fs::exists(folder_ / "code/Tekken.rpx", ec)) fail(path.string() + " holds no " + kName + " (no code/Tekken.rpx)");
             return;
         }
+#if defined(__ANDROID__)
+        if (!inherited && !fs::exists(path, ec)) fail(path.string() + " does not exist");
+        archive_.reset(cafe::android::open_archive(path));
+#else
         if (!fs::exists(path, ec)) fail(path.string() + " does not exist");
         archive_.reset(ZArchiveReader::OpenFromFile(path));
+#endif
         if (!archive_) fail(path.filename().string() + " is not a .wua archive");
         layers_ = wua::game_layers(*archive_);
         if (layers_.empty()) fail(path.filename().string() + " holds no " + kName + " (no code/Tekken.rpx)");
