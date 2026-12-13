@@ -12,6 +12,8 @@
 #include <memory>
 #include <string>
 
+#include <shaderc/shaderc.h>
+
 #ifndef _WIN32
 #include <sys/mman.h>
 #include <unistd.h>
@@ -756,10 +758,95 @@ void run_once(Context& c, Record record) {
 #if !defined(_WIN32)
 void host_barrier(VkCommandBuffer cb) {
     VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                       VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    const VkPipelineStageFlags stages =
+        VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    vkCmdPipelineBarrier(cb, stages, stages, 0, 1, &mb, 0, nullptr, 0, nullptr);
+}
+
+// Shaders reach guest memory by device address, which transfer commands do
+// not: memory a fill and a copy see right may still lose what a shader reads
+// or writes there (on the emulator's gfxstream, its uncached kinds lost a few
+// words in a hundred that way and passed a check by transfers). So a shader
+// reads the processor's words of the first half, 16 bytes at a time as draws
+// read guest memory, and writes each plus one into the second half.
+constexpr const char* kCheckShader = R"(#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer Quads { uvec4 q[]; };
+layout(push_constant) uniform Check { uvec2 address; uint quads; } check;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i < check.quads) Quads(check.address).q[check.quads + i] = Quads(check.address).q[i] + uvec4(1u);
+}
+)";
+
+struct ShaderCheck {
+    uint32_t words = 0;
+    uint32_t written_unseen = 0; // the shader's write not seen by the processor
+    uint32_t read_otherwise = 0; // the processor's word read otherwise by the shader
+};
+
+// `words` words at `host` (device address `device`): the first half the
+// processor's, the second the shader's.
+ShaderCheck check_by_shader(Context& c, uint32_t* host, VkDeviceAddress device, uint32_t words) {
+    shaderc_compiler_t compiler = shaderc_compiler_initialize();
+    shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+    shaderc_compilation_result_t result = shaderc_compile_into_spv(compiler, kCheckShader, std::strlen(kCheckShader),
+                                                                   shaderc_compute_shader, "check", "main", options);
+    shaderc_compile_options_release(options);
+    if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
+        fatal("Vulkan: the guest memory check shader does not compile: %s", shaderc_result_get_error_message(result));
+    }
+    VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mci.codeSize = shaderc_result_get_length(result);
+    mci.pCode = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+    VkShaderModule module;
+    VK_CHECK(vkCreateShaderModule(c.device, &mci, nullptr, &module));
+    shaderc_result_release(result);
+    shaderc_compiler_release(compiler);
+    const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 16};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &range;
+    VkPipelineLayout layout;
+    VK_CHECK(vkCreatePipelineLayout(c.device, &pli, nullptr, &layout));
+    VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main",
+                 nullptr};
+    cpi.layout = layout;
+    VkPipeline pipeline;
+    VK_CHECK(vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cpi, nullptr, &pipeline));
+    vkDestroyShaderModule(c.device, module, nullptr);
+
+    const uint32_t half = words / 2 / 4 * 4;
+    constexpr uint32_t kUnwritten = 0x5A5A1234u;
+    for (uint32_t i = 0; i < half; ++i) {
+        host[i] = static_cast<uint32_t>(i * 2654435761u);
+        host[half + i] = kUnwritten;
+    }
+    run_once(c, [&](VkCommandBuffer cb) {
+        host_barrier(cb);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        const uint32_t job[4] = {static_cast<uint32_t>(device), static_cast<uint32_t>(device >> 32), half / 4, 0};
+        vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof job, job);
+        vkCmdDispatch(cb, (half / 4 + 63) / 64, 1, 1);
+        host_barrier(cb);
+    });
+    ShaderCheck check;
+    check.words = half;
+    for (uint32_t i = 0; i < half; ++i) {
+        const uint32_t got = host[half + i];
+        if (got == static_cast<uint32_t>(i * 2654435761u) + 1u) continue;
+        ++(got == kUnwritten ? check.written_unseen : check.read_otherwise);
+    }
+    vkDestroyPipeline(c.device, pipeline, nullptr);
+    vkDestroyPipelineLayout(c.device, layout, nullptr);
+    return check;
 }
 #endif
 
@@ -773,7 +860,8 @@ void host_barrier(VkCommandBuffer cb) {
 // it leaves is mapped again inaccessible, so that nothing else is put where
 // the driver believes its mapping is. A driver whose GPU does not use the
 // mapping's pages themselves (a CPU driver drawing through the pointer it
-// gave) is found by a check of both directions.
+// gave) is found by a check of both directions, by transfers and by a
+// shader through the device address.
 void GuestMemory::move_here(Context& c) {
 #if defined(_WIN32)
     (void)c;
@@ -861,6 +949,16 @@ void GuestMemory::move_here(Context& c) {
         if (!works) {
             fatal("Vulkan: guest memory 0x%08X moved into place is not what the GPU uses (the driver draws through its "
                   "own mapping)", r.base);
+        }
+        // And by device address, as shaders reach it, on the first MiB.
+        const auto checked_words = static_cast<uint32_t>(std::min<VkDeviceSize>(r.size, 1u << 20) / 4);
+        const ShaderCheck shader = check_by_shader(c, words, region.buffer.address + first, checked_words);
+        if (shader.written_unseen != 0 || shader.read_otherwise != 0) {
+            fatal("Vulkan: guest memory 0x%08X moved into place loses what shaders read and write there by device "
+                  "address (memory type %u, flags 0x%X): of %u words, %u written by a shader were not seen by the "
+                  "processor and %u of the processor's were read otherwise by a shader",
+                  r.base, mai.memoryTypeIndex, c.memory.memoryTypes[mai.memoryTypeIndex].propertyFlags, shader.words,
+                  shader.written_unseen, shader.read_otherwise);
         }
         std::memset(target, 0, r.size); // (the title's .bss and heaps start as zeros; Vulkan promises nothing)
         std::fprintf(stderr,
