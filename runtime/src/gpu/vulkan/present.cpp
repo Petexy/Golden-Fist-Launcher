@@ -95,6 +95,16 @@ void Renderer::start_presenter() {
     }
     compute_present_ = supported && ctx_.storage_without_format && (caps.supportedUsageFlags & VK_IMAGE_USAGE_STORAGE_BIT) &&
                        !std::getenv("TTT2_PRESENT_BLIT");
+#if defined(__ANDROID__)
+    // The emulator's gfxstream says its swapchain takes storage writes, but
+    // its host cannot make such images: the whole emulator ends (seen on
+    // RADV's, 2026-12-13). Phones' drivers keep the compute queue.
+    if (compute_present_ && std::strstr(ctx_.properties.deviceName, "GFXStream") != nullptr) {
+        compute_present_ = false;
+        std::fprintf(stderr, "ttt2: GPU: not presenting from a compute queue: gfxstream's host cannot make swapchain "
+                             "images for storage writes\n");
+    } else
+#endif
     if (!compute_present_ && !ctx_.offscreen) {
         const char* why = std::getenv("TTT2_PRESENT_BLIT")      ? "TTT2_PRESENT_BLIT"
                           : ctx_.present_queue == VK_NULL_HANDLE ? "no compute-only queue"
@@ -1405,6 +1415,14 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     VkTimelineSemaphoreSubmitInfo ti{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
     ti.waitSemaphoreValueCount = 2;
     ti.pWaitSemaphoreValues = wait_values;
+#if defined(__ANDROID__)
+    // A value for the binary semaphore signalled too (ignored, as the spec
+    // allows leaving it out): the emulator's gfxstream host reads one for
+    // each semaphore signalled, and the whole emulator ends without it.
+    const uint64_t signal_value = 0;
+    ti.signalSemaphoreValueCount = 1;
+    ti.pSignalSemaphoreValues = &signal_value;
+#endif
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     si.pNext = &ti;
     si.waitSemaphoreCount = 2;
