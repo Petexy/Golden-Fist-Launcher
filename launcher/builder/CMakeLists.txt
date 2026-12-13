@@ -67,6 +67,13 @@ if(GIT_FOUND)
 endif()
 file(CONFIGURE OUTPUT ${TTT2_KIT_DIR}/VERSION CONTENT "${TTT2_KIT_VERSION}\n")
 
+# Android: the kit with which the device itself builds the game program
+# (android_kit.cmake) in place of the PC's below.
+if(ANDROID)
+    include(${CMAKE_CURRENT_SOURCE_DIR}/android_kit.cmake)
+    return()
+endif()
+
 # What linking cafe_runtime brings into ttt2, as CMake resolves it: the
 # archives built here (copied into the kit) and the system's libraries
 # (named in kit.ini by their sonames, found on the player's PC). The

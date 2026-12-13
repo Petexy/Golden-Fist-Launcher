@@ -10,7 +10,9 @@
 #   BUILD      the CMake build folder of this ABI
 #   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 (and BUILD/ttt2-stripped, without debug
 #              information) is built from it; without it only the runtime is
-# Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors).
+# Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors),
+# KIT=1: also the kit with which the device builds the game program itself (BUILD/launcher/kit and
+# BUILD/launcher/kit-tools: launcher/builder/android_kit.cmake; tools/android/sysroot.sh completes it).
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
@@ -171,7 +173,11 @@ echo "== the runtime${generated:+ and the game program} for $abi" >&2
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH= \
 cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$prefix" \
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
-    -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered >/dev/null
+    -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered -DTTT2_ANDROID_KIT=${KIT:-0} >/dev/null
+if [ "${KIT:-0}" = 1 ]; then
+    cmake --build "$build" -j "$jobs" --target ttt2_kit
+    echo "== the kit: $build/launcher/kit and $build/launcher/kit-tools" >&2
+fi
 if [ -n "$generated" ]; then
     cmake --build "$build" -j "$jobs" --target ttt2
     # (A copy without the debug information, a sixth of the size, for adb push.)
