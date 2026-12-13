@@ -707,9 +707,20 @@ std::vector<const char*> vulkan_instance_extensions() {
 
 VkSurfaceKHR create_vulkan_surface(VkInstance instance) {
     VkSurfaceKHR surface = VK_NULL_HANDLE;
+#if defined(__ANDROID__)
+    // By the renderer's own Vulkan, which may be a driver of its own (gpu/vulkan/loader.h), not SDL's.
+    VkAndroidSurfaceCreateInfoKHR info{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
+    info.window = static_cast<ANativeWindow*>(
+        SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
+    if (info.window == nullptr) fatal("cannot create a Vulkan surface: the window has no Android window");
+    const VkResult made = vkCreateAndroidSurfaceKHR != nullptr ? vkCreateAndroidSurfaceKHR(instance, &info, nullptr, &surface)
+                                                                : VK_ERROR_EXTENSION_NOT_PRESENT;
+    if (made != VK_SUCCESS) fatal("cannot create a Vulkan surface for the window (%d)", static_cast<int>(made));
+#else
     if (!SDL_Vulkan_CreateSurface(g_window, instance, nullptr, &surface)) {
         fatal("cannot create a Vulkan surface for the window: %s", SDL_GetError());
     }
+#endif
     return surface;
 }
 
