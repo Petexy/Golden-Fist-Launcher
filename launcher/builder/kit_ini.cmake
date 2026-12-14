@@ -19,27 +19,12 @@
 # stub (STUB_SOURCE) compiled and linked with these lines by this build's
 # compiler (CXX) into a program (CHECK) that starts. The stub's object
 # (STUB_OBJECT) is the kit's, for the same check on the player's PC.
-#
-# ANDROID (the phone's kit): the game is the app's shared object
-# (libttt2.so, which the app loads: an app may not start programs from its
-# own storage), exporting only its ways in (${KIT}/lib/app.map); it is
-# linked as the check, never started (a shared object cannot be), and needs
-# Android's own libraries, no glibc.
 
-if(ANDROID)
-    set(compile_arguments -std=gnu++20 ${COMPILE} -fPIC -I\${KIT}/include)
-else()
-    set(compile_arguments -std=gnu++20 ${COMPILE} -fPIE -I\${KIT}/include)
-endif()
+set(compile_arguments -std=gnu++20 ${COMPILE} -fPIE -I\${KIT}/include)
 list(JOIN compile_arguments " " compile)
 
 list(POP_FRONT ARCHIVES runtime)
-if(ANDROID)
-    set(link_arguments -shared -Wl,-soname,libttt2.so -Wl,--no-undefined -Wl,--version-script=\${KIT}/lib/app.map
-        -Wl,--whole-archive \${KIT}/lib/${runtime} -Wl,--no-whole-archive -Wl,--start-group)
-else()
-    set(link_arguments -pie -Wl,--whole-archive \${KIT}/lib/${runtime} -Wl,--no-whole-archive -Wl,--start-group)
-endif()
+set(link_arguments -pie -Wl,--whole-archive \${KIT}/lib/${runtime} -Wl,--no-whole-archive -Wl,--start-group)
 foreach(archive IN LISTS ARCHIVES)
     list(APPEND link_arguments \${KIT}/lib/${archive})
 endforeach()
@@ -75,16 +60,9 @@ execute_process(COMMAND ${CXX} -o ${CHECK} ${STUB_OBJECT} ${link_arguments} ${fi
 if(failed)
     message(FATAL_ERROR "kit.ini: the kit does not link with the generated code's stub (kit_stub.cmake)")
 endif()
-if(ANDROID)
-    execute_process(COMMAND ${READELF} --dyn-syms -W ${CHECK} OUTPUT_VARIABLE symbols RESULT_VARIABLE failed ERROR_QUIET)
-    if(failed OR NOT symbols MATCHES " SDL_main\n" OR NOT symbols MATCHES " JNI_OnLoad\n")
-        message(FATAL_ERROR "kit.ini: the game linked with the generated code's stub has no SDL_main and JNI_OnLoad")
-    endif()
-else()
-    execute_process(COMMAND ${CHECK} --help RESULT_VARIABLE failed OUTPUT_QUIET ERROR_QUIET)
-    if(failed)
-        message(FATAL_ERROR "kit.ini: the program linked with the generated code's stub does not start (${CHECK} --help)")
-    endif()
+execute_process(COMMAND ${CHECK} --help RESULT_VARIABLE failed OUTPUT_QUIET ERROR_QUIET)
+if(failed)
+    message(FATAL_ERROR "kit.ini: the program linked with the generated code's stub does not start (${CHECK} --help)")
 endif()
 
 # The newest versions of glibc's and libstdc++'s symbols that cafe-recomp
@@ -112,9 +90,7 @@ endforeach()
 # documentation); a later one is named by its version alone.
 set(gcc_releases 3.4.29 11 3.4.30 12 3.4.31 13 3.4.32 13 3.4.33 14 3.4.34 15 3.4.35 16)
 set(needs "glibc ${glibc}")
-if(ANDROID)
-    set(needs "Android ${ANDROID_API} (API level) or newer")
-elseif(NOT glibcxx VERSION_EQUAL 0)
+if(NOT glibcxx VERSION_EQUAL 0)
     list(FIND gcc_releases ${glibcxx} at)
     if(at GREATER_EQUAL 0)
         math(EXPR at "${at} + 1")

@@ -215,4 +215,10 @@ endif()
 # PC from their .wua, installs it and adds Tekken 7's characters.
 if(NOT ANDROID)
     add_subdirectory(launcher)
+else()
+    # Android: only the kit with which the device builds the game program itself (launcher/builder/android_kit.cmake).
+    option(TTT2_ANDROID_KIT "Build the kit for building the game program on the device" OFF)
+    if(TTT2_ANDROID_KIT)
+        add_subdirectory(launcher/builder)
+    endif()
 endif()

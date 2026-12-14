@@ -69,10 +69,24 @@ std::string describe(const Ended& ended) {
     return "status " + std::to_string(ended.status);
 }
 
+#if defined(__ANDROID__)
+namespace {
+std::vector<std::pair<std::string, std::string>> g_names; // path, argv[0]
+} // namespace
+
+void name_program(const std::string& path, const std::string& name) { g_names.emplace_back(path, name); }
+#endif
+
 pid_t start(const Command& command, int* output) {
     std::vector<char*> argv;
     for (const std::string& arg : command.argv) argv.push_back(const_cast<char*>(arg.c_str()));
     argv.push_back(nullptr);
+#if defined(__ANDROID__)
+    const char* file = argv[0];
+    for (const auto& [path, name] : g_names) {
+        if (command.argv[0] == path) argv[0] = const_cast<char*>(name.c_str());
+    }
+#endif
     std::vector<std::string> environment;
     for (char** entry = environ; *entry; ++entry) {
         const std::string_view name(*entry, std::strcspn(*entry, "="));
@@ -101,8 +115,13 @@ pid_t start(const Command& command, int* output) {
         if (const int null = ::open("/dev/null", O_RDONLY); null >= 0) ::dup2(null, STDIN_FILENO);
         ::dup2(command.capture ? pipe_fds[1] : STDERR_FILENO, STDOUT_FILENO);
         if (command.capture && command.capture_errors) ::dup2(pipe_fds[1], STDERR_FILENO);
+#if defined(__ANDROID__)
+        ::execvpe(file, argv.data(), envp.data());
+        ::dprintf(STDERR_FILENO, "ttt2-build: cannot start %s: %s\n", file, std::strerror(errno));
+#else
         ::execvpe(argv[0], argv.data(), envp.data());
         ::dprintf(STDERR_FILENO, "ttt2-build: cannot start %s: %s\n", argv[0], std::strerror(errno));
+#endif
         ::_exit(127);
     }
     ::setpgid(pid, pid); // (whichever of the two runs first)
