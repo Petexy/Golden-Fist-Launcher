@@ -198,6 +198,26 @@ std::vector<App::FighterGroup> App::fighter_groups() const {
     return out;
 }
 
+#if defined(__ANDROID__)
+void App::note_top_row_tiles() {
+    top_row_tiles_.clear();
+    for (const FighterGroup& g : fighter_groups()) {
+        float top = 0;
+        bool any = false;
+        for (const m::FighterRow* r : g.rows) {
+            const Rect t = ui_->rect("tile:" + r->name);
+            if (t.h <= 0) continue;
+            top = any ? std::min(top, t.y) : t.y;
+            any = true;
+        }
+        for (const m::FighterRow* r : g.rows) {
+            const Rect t = ui_->rect("tile:" + r->name);
+            if (t.h > 0 && t.y < top + 1) top_row_tiles_[r->name] = true;
+        }
+    }
+}
+#endif
+
 const Fighter* App::status_fighter(const std::string& name) const {
     if (!model_->facts().status) return nullptr;
     for (const Fighter& f : model_->facts().status->fighters)
@@ -451,10 +471,16 @@ void App::fighters(const Box& crimson, const Box& blue) {
                 h.sub = trn("home.to_export_again", reexport, "{n} to export again", "{n} to export again");
                 h.sub_tone = Tone::Warn;
             }
+#if defined(__ANDROID__)
+            std::string header_last;
+#endif
             for (const m::Action& a : group_actions(fg)) {
                 h.buttons.push_back({a.id, a.label, !a.enabled});
                 group_of_button_[a.id] = fg.key;
                 screen_actions_[a.id] = a;
+#if defined(__ANDROID__)
+                header_last = a.id;
+#endif
             }
             group_header(ui, "fi/" + fg.key + "/h", h, fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::CrimsonRect));
             auto tiles = ui.open("fi/" + fg.key + "/tiles",
@@ -491,7 +517,16 @@ void App::fighters(const Box& crimson, const Box& blue) {
                     t.portrait = portrait_of(f->display);
                     t.portrait_uv = portrait_uv(theme::metric::kTileWidth, theme::metric::kTileHeight, 210, .36f);
                 }
+#if defined(__ANDROID__)
+                // (A phone's header has Remove All alone, at the far right above no tile: the nearest thing above
+                // the tiles was the row over the header, it could not be reached but by touch. Up from the group's
+                // top row goes to it, as the PC's wider row of header buttons is reached from the tiles below.)
+                Focus tf = crimson_focus(first_tile);
+                if (!header_last.empty() && top_row_tiles_.count(r->name)) tf.up = header_last;
+                fighter_tile(ui, "tile:" + r->name, t, tf);
+#else
                 fighter_tile(ui, "tile:" + r->name, t, crimson_focus(first_tile));
+#endif
                 first_tile = false;
             }
         }

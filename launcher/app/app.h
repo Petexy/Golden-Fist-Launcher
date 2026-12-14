@@ -474,6 +474,11 @@ private:
     bool portraits_loading_ = false;
     ui::Readout fighters_ro_, settings_ro_;
     std::map<std::string, std::string> group_of_button_;  // a group action's id -> its group's key
+#if defined(__ANDROID__)
+    // The fighters in the top row of their group's tiles, as the last frame laid them out (their Up: the header's).
+    std::map<std::string, bool> top_row_tiles_;
+    void note_top_row_tiles();
+#endif
     bool transfer_shown_ = false;                    // Import's or Export's page is open
     std::string transfer_opener_;                    // what it was opened from ("import-file", "export-file")
     fs::path fighters_folder_;                       // where a file of fighters was chosen or made last

@@ -700,6 +700,9 @@ void App::frame(double t) {
     ui_->begin(in);
     declare();
     ui_->end();
+#if defined(__ANDROID__)
+    note_top_row_tiles();
+#endif
     const std::vector<Event> events = ui_->take_events();
     painted_focus_ = ui_->focused();
     painted_highlight_ = ui_->highlight_rect();
