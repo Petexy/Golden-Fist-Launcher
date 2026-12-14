@@ -91,10 +91,14 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
             detail = spec.started_record
 #if defined(__ANDROID__)
                          ? tr("task.install_resume_android", "Resume it any time: what was built so far is kept.")
+                         // (A phone copies no game: the program is written whole at the end. What was built is kept:
+                         // Home offers Resume then.)
+                         : tr("task.install_nothing_android",
+                              "It stopped before the game program was whole: nothing is installed yet.");
 #else
                          ? tr("task.install_resume", "Resume it any time: the game's files copied so far are kept.")
-#endif
                          : tr("task.install_nothing", "It stopped before copying the game: nothing was installed.");
+#endif
         } else {
             title = tr("task.install_failed", "Install failed");
             detail = why;
