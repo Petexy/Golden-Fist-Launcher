@@ -9,6 +9,7 @@
 //   fullscreen    = yes | no     start fullscreen (F11 still switches); no
 //   resolution    = auto | 1280x720 | 1920x1080 | 2560x1440 | 3840x2160 |
 //                   5120x2880    the size the game draws at; auto
+//                   (Android: also 640x360 and 960x540)
 //   interpolation = yes | no     120 frames per second on displays of 100 Hz
 //                                and more (60 below); yes
 //   input_delay   = yes | no     the Wii U game's two frames between a button
@@ -38,9 +39,18 @@
 namespace cafe::host::display {
 
 // The render resolution: the title's 1280x720 times a scale.
+#if !defined(__ANDROID__)
 enum class Resolution : uint8_t { kAuto, k720, k1080, k1440, k2160, k2880 };
 inline constexpr Resolution kResolutions[] = {Resolution::kAuto,  Resolution::k720,  Resolution::k1080,
                                               Resolution::k1440, Resolution::k2160, Resolution::k2880};
+#else
+// Phones also draw at less than the title's size, where most of their GPUs
+// spend 20 ms or more on a fight's frame at 1280x720 (the picture is
+// scaled up to the screen), and never at more than a phone's screen has.
+enum class Resolution : uint8_t { kAuto, k720, k1080, k1440, k2160, k2880, k360, k540 };
+inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k360,  Resolution::k540,
+                                              Resolution::k720,  Resolution::k1080, Resolution::k1440};
+#endif
 
 struct Settings {
     bool fullscreen = false;
@@ -52,17 +62,20 @@ struct Settings {
     bool operator==(const Settings&) const = default;
 };
 
-// 0 for kAuto, else 1, 1.5, 2, 3 or 4.
+// 0 for kAuto, else 1, 1.5, 2, 3 or 4 (Android: also 0.5 and 0.75).
 float scale_of(Resolution resolution);
 // Its value in the file: "auto", "1280x720", ...
 std::string_view name_of(Resolution resolution);
 // A value of the file (letters in either case), nullopt for none.
 std::optional<Resolution> resolution_named(std::string_view name);
-// TTT2_SCALE's value: 1, 1.5, 2, 3 or 4 ("2.0" too); nullopt otherwise.
+// TTT2_SCALE's value: 1, 1.5, 2, 3 or 4 ("2.0" too; Android: also 0.5 and
+// 0.75); nullopt otherwise.
 std::optional<Resolution> resolution_of_scale(std::string_view text);
 
 // Automatic: enough to cover a display that many pixels high (2 on 1080p
-// and 1440p, 3 on 4K), at most 4.
+// and 1440p, 3 on 4K), at most 4. Android: the screen's size at most (1.5
+// on a screen 1080 pixels high or more, else 1): a phone's GPU is far
+// slower than a PC's, and its screen is small.
 float auto_scale(uint32_t display_height);
 
 // Interpolation (120 frames per second) needs a display that refreshes at

@@ -982,7 +982,11 @@ void Translator::emit_texture(const TexInstruction& t) {
         // Texel coordinates scale with the texture; an array layer does not.
         // floor(c * scale + 0.5) is c * scale at the whole scales, and at
         // 1.5 an image texel inside the title's texel c.
+#if !defined(__ANDROID__)
         constexpr const char* kScaled = "int(floor(float(%s.%c) * tex_scale(%uu) + 0.5))";
+#else // (below 1 the image texel under the title's texel's middle: tex_texel)
+        constexpr const char* kScaled = "tex_texel(float(%s.%c), %uu)";
+#endif
         for (int i = 0; i < coords; ++i) {
             const bool texel = i < spatial;
             args += (i ? ", " : "") + format(texel ? kScaled : "%s.%c", gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(),
@@ -997,7 +1001,11 @@ void Translator::emit_texture(const TexInstruction& t) {
     }
     case kGetTextureInfo: {
         const std::string lod = format("%s.%c", gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(), kChan[t.src_sel[0] & 3]);
+#if !defined(__ANDROID__)
         const std::string ts = format("int(tex_scale(%uu))", slot);
+#else // (below 1 the fractional case below gives the size; never a division by 0 first)
+        const std::string ts = format("max(1, int(tex_scale(%uu)))", slot);
+#endif
         if (coords == 1) call = format("ivec4(textureSize(%s, %s) / %s, 0, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), sampler.c_str());
         else if (coords == 2) call = format("ivec4(textureSize(%s, %s) / %s, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), sampler.c_str());
         else if (array) call = format("ivec4(textureSize(%s, %s) / ivec3(%s, %s, 1), textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), ts.c_str(), sampler.c_str());
@@ -1429,6 +1437,12 @@ std::string Translator::header() const {
     // title knows of: texel coordinates, sizes and offsets are scaled.
     h += format("float tex_scale(uint slot) { return ((dc.scaled.%c >> slot) & 1u) != 0u ? dc.params.w : 1.0; }\n",
                 vs_ ? 'x' : 'y');
+#if defined(__ANDROID__)
+    // An image texel inside the title's texel c: floor(c * s + 0.5) at the
+    // scales of 1 and more (as on the PC), floor((c + 0.5) * s) below 1,
+    // where an image texel covers more than one of the title's.
+    h += "int tex_texel(float c, uint slot) { float s = tex_scale(slot); return int(floor(c * s + min(0.5, 0.5 * s))); }\n";
+#endif
     h += "uint bswap(uint x) { return (x << 24) | ((x << 8) & 0xFF0000u) | ((x >> 8) & 0xFF00u) | (x >> 24); }\n";
     h += "uvec4 swap16(uvec4 x) { return ((x & 0x00FF00FFu) << 8) | ((x >> 8) & 0x00FF00FFu); }\n";
     h += "uvec4 swap32(uvec4 x) { return uvec4(bswap(x.x), bswap(x.y), bswap(x.z), bswap(x.w)); }\n";

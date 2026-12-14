@@ -62,6 +62,7 @@ struct Named {
     std::string_view name;
     float scale;
 };
+#if !defined(__ANDROID__)
 constexpr std::array<Named, 6> kNamed{{
     {Resolution::kAuto, "auto", 0.0f},
     {Resolution::k720, "1280x720", 1.0f},
@@ -70,6 +71,18 @@ constexpr std::array<Named, 6> kNamed{{
     {Resolution::k2160, "3840x2160", 3.0f},
     {Resolution::k2880, "5120x2880", 4.0f},
 }};
+#else
+constexpr std::array<Named, 8> kNamed{{
+    {Resolution::kAuto, "auto", 0.0f},
+    {Resolution::k720, "1280x720", 1.0f},
+    {Resolution::k1080, "1920x1080", 1.5f},
+    {Resolution::k1440, "2560x1440", 2.0f},
+    {Resolution::k2160, "3840x2160", 3.0f},
+    {Resolution::k2880, "5120x2880", 4.0f},
+    {Resolution::k360, "640x360", 0.5f},
+    {Resolution::k540, "960x540", 0.75f},
+}};
+#endif
 
 const Named& named(Resolution resolution) {
     for (const Named& n : kNamed) {
@@ -120,7 +133,11 @@ std::optional<Resolution> resolution_of_scale(std::string_view text) {
 }
 
 float auto_scale(uint32_t display_height) {
+#if !defined(__ANDROID__)
     return static_cast<float>(std::clamp<uint64_t>((uint64_t{display_height} + 719) / 720, 1, 4));
+#else
+    return display_height >= 1080 ? 1.5f : 1.0f;
+#endif
 }
 
 std::pair<int, int> window_size(int desktop_width, int desktop_height, float density, float scale) {
@@ -166,9 +183,15 @@ Parsed parse(std::string_view text) {
         if (which == kResolution) {
             const std::optional<Resolution> resolution = resolution_named(value);
             if (!resolution) {
+#if !defined(__ANDROID__)
                 parsed.warnings.push_back({number, "resolution: " + quoted(value) +
                                                        " is not auto, 1280x720, 1920x1080, 2560x1440, "
                                                        "3840x2160 or 5120x2880"});
+#else
+                parsed.warnings.push_back({number, "resolution: " + quoted(value) +
+                                                       " is not auto, 640x360, 960x540, 1280x720, 1920x1080, "
+                                                       "2560x1440, 3840x2160 or 5120x2880"});
+#endif
                 continue;
             }
             parsed.settings.resolution = *resolution;
@@ -282,7 +305,11 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
             active.scale = scale_of(*resolution);
             log.push_back(std::string("display: TTT2_SCALE=") + scale + ": " + std::string(name_of(*resolution)));
         } else {
+#if !defined(__ANDROID__)
             log.push_back(std::string("display: TTT2_SCALE=") + scale + " is not 1, 1.5, 2, 3 or 4, ignored");
+#else
+            log.push_back(std::string("display: TTT2_SCALE=") + scale + " is not 0.5, 0.75, 1, 1.5, 2, 3 or 4, ignored");
+#endif
         }
     }
     if (set(fps)) {

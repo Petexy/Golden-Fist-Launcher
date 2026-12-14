@@ -1137,6 +1137,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
             }
+#if !defined(__ANDROID__)
             if (t->viewed) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
                              t->viewed->scale > 1};
@@ -1144,6 +1145,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
                              sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
             }
+#else // (also the smaller images of scales 0.5 and 0.75)
+            if (t->viewed) {
+                out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
+                             t->viewed->scale != 1};
+            } else {
+                out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale != 1};
+            }
+#endif
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
         return true;
