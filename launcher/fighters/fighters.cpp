@@ -8,6 +8,7 @@
 #include "shared_build.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <set>
 
@@ -50,6 +51,25 @@ private:
 };
 
 std::string n(uint64_t v) { return std::to_string(v); }
+
+// The name of the OSError subclass Python raises for errno `err` (PEP 3151).
+const char* os_error_name(int err) {
+    static const std::pair<int, const char*> names[] = {
+        {EAGAIN, "BlockingIOError"}, {EALREADY, "BlockingIOError"}, {EINPROGRESS, "BlockingIOError"},
+        {ECHILD, "ChildProcessError"}, {EPIPE, "BrokenPipeError"},
+#ifdef ESHUTDOWN
+        {ESHUTDOWN, "BrokenPipeError"},
+#endif
+        {ECONNABORTED, "ConnectionAbortedError"}, {ECONNREFUSED, "ConnectionRefusedError"},
+        {ECONNRESET, "ConnectionResetError"}, {EEXIST, "FileExistsError"}, {ENOENT, "FileNotFoundError"},
+        {EINTR, "InterruptedError"}, {EISDIR, "IsADirectoryError"}, {ENOTDIR, "NotADirectoryError"},
+        {EACCES, "PermissionError"}, {EPERM, "PermissionError"}, {ESRCH, "ProcessLookupError"},
+        {ETIMEDOUT, "TimeoutError"}};
+    for (const auto& [e, name] : names)
+        if (e == err) return name;
+    return "OSError";
+}
+
 
 void run(const ImportOptions& o, const Progress& progress) {
     std::vector<std::string> fighters;
@@ -182,6 +202,10 @@ int import_file(const ImportOptions& options) {
         return f.code;
     } catch (const Stopped& s) {
         return 128 + s.signal;
+    } catch (const OsError& e) {
+        // (the disk or the system failed: 'the importer failed: %s: %s' % (type(error).__name__, error))
+        progress({"error", std::string("the importer failed: ") + os_error_name(e.error_number()) + ": " + e.what()});
+        return 1;
     } catch (const std::exception& e) {
         // (a bug: the launcher shows what it was, as the Python importer's last line says it)
         progress({"error", std::string("the importer failed: ") + e.what()});

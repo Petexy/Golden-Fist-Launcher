@@ -1800,12 +1800,9 @@ std::string key_name(uint32_t key, const char* ext) {
 
 }  // namespace
 
-std::map<std::string, std::string> shared_files(game::Archives& archives, const game::Rpx&,
-                                                const std::vector<Fighter>& fighters_in, bool new_row,
-                                                const std::set<std::string>& closed,
-                                                const std::function<void(const std::string&)>& log,
-                                                const std::function<void(int done, int total)>& went_cb,
-                                                const std::function<void()>& stop) {
+Files shared_files(game::Archives& archives, const game::Rpx&, const std::vector<Fighter>& fighters_in, bool new_row,
+                   const std::set<std::string>& closed, const std::function<void(const std::string&)>& log,
+                   const std::function<void(int done, int total)>& went_cb, const std::function<void()>& stop) {
     std::vector<Fighter> fighters = fighters_in;
     std::stable_sort(fighters.begin(), fighters.end(), [](const Fighter& a, const Fighter& b) { return a.slot < b.slot; });
     size_t entries = archives.count(LAYOUTS) ? archives.count(LAYOUTS) - 1 : 0;
@@ -1881,7 +1878,7 @@ std::map<std::string, std::string> shared_files(game::Archives& archives, const 
     }
 
     Encoder encoder(stop);
-    std::map<std::string, std::string> files;
+    Files files;            // (a name whose pictures are still being encoded is in it, empty, where the Python has it)
     std::map<std::string, std::vector<Encoder::Texture>> pending;
     int count = 0;
     for (size_t n = 0; n < entries; ++n) {
@@ -1922,7 +1919,11 @@ std::map<std::string, std::string> shared_files(game::Archives& archives, const 
         if (!changed) continue;
         if (new_row) four_rows(lm);
         files[key_name(archives.key_at(LAYOUTS, n), "bin")] = lm.write();
-        if (!pages.empty()) pending[key_name(archives.key_at(LAYOUTS, n + 1), "add")] = pages;
+        if (!pages.empty()) {
+            std::string name = key_name(archives.key_at(LAYOUTS, n + 1), "add");
+            files[name];
+            pending[name] = pages;
+        }
         ++count;
     }
     if (entries) went();
@@ -1955,6 +1956,7 @@ std::map<std::string, std::string> shared_files(game::Archives& archives, const 
             portraits.emplace_back(encoder.texture(image::to_uint8(compose(b->second, mine, &fades[p])), 0));
         }
     }
+    files[key_name(PORTRAITS, "bin")];
     went();
 
     // the HUD's names and faces: three per place up to the last one with a fighter
@@ -1993,6 +1995,7 @@ std::map<std::string, std::string> shared_files(game::Archives& archives, const 
     std::vector<Encoder::Texture> hud_textures;
     for (size_t i = 0; i < hud_pictures.size(); ++i)
         hud_textures.push_back(encoder.texture(image::to_uint8(hud_pictures[i]), static_cast<int64_t>(hud.size() + 1 + i)));
+    files[key_name(HUD, "add")];
     pending[key_name(HUD, "add")] = hud_textures;
     went();
 
@@ -2053,6 +2056,7 @@ std::map<std::string, std::string> shared_files(game::Archives& archives, const 
         team_pages.push_back(encoder.texture(image::to_uint8(page), static_cast<int64_t>(team.size() + 1 + team_pages.size())));
     }
     files[key_name(TEAM_ITEMS, "bin")] = with_team_items(text, rows);
+    files[key_name(TEAM_FACES, "add")];
     pending[key_name(TEAM_FACES, "add")] = team_pages;
 
     // (written once encoded)

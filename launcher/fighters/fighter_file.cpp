@@ -116,14 +116,16 @@ bool read_kind(const zip::Error& e) {       // fighterfile.READ_ERRORS
     return e.type() != "OSError";
 }
 
+bool disk_full(int err) {
+#ifdef EDQUOT
+    if (err == EDQUOT) return true;
+#endif
+    return err == ENOSPC;
+}
+
 // _writing(folder): a full disk said in plain words.
 [[noreturn]] void write_failed(int err, const fs::path& path, const fs::path& folder) {
-    if (err == ENOSPC
-#ifdef EDQUOT
-        || err == EDQUOT
-#endif
-    )
-        throw InputError(full_text(folder));
+    if (disk_full(err)) throw InputError(full_text(folder));
     throw os_error(err, path);
 }
 
@@ -528,11 +530,17 @@ void put(const FighterFile& file, const fs::path& folder, const std::vector<cons
     for (const FileFighter* f : group) targets.push_back(packs::target_of(folder, *f->definition));
     for (size_t i = 0; i < group.size(); ++i) parts.push_back(packs::make_room(targets[i], group[i]->display));
     try {
-        for (size_t i = 0; i < group.size(); ++i)
-            file.unpack_into(*group[i], parts[i], [&](uint64_t n) {
-                done += n;
-                tick(done, total);
-            }, stop);
+        try {
+            for (size_t i = 0; i < group.size(); ++i)
+                file.unpack_into(*group[i], parts[i], [&](uint64_t n) {
+                    done += n;
+                    tick(done, total);
+                }, stop);
+        } catch (const OsError& e) {
+            // (_writing(folder) around all of it: a full disk while a folder or file is made, too)
+            if (disk_full(e.error_number())) throw InputError(full_text(folder));
+            throw;
+        }
     } catch (...) {
         for (const fs::path& part : parts) {
             std::error_code ec;

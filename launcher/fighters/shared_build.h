@@ -5,6 +5,8 @@
 // takes from its game (source/) and the installed game's own entries. Every pack must carry that copy (packs made
 // before they did need their games, which only the Python importer reads).
 
+#include "art.h"
+
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -22,8 +24,7 @@ void make(const std::filesystem::path& game, const std::filesystem::path& folder
           const std::function<void(long long, long long)>& progress, const std::function<void()>& stop);
 
 // (tests) shared.build's files but the pictures (art.shared_files): {name in shared/: bytes}
-std::map<std::string, std::string> files_but_pictures(const std::filesystem::path& game,
-                                                      const std::filesystem::path& folder,
-                                                      const std::function<void(const std::string&)>& log);
+art::Files files_but_pictures(const std::filesystem::path& game, const std::filesystem::path& folder,
+                              const std::function<void(const std::string&)>& log);
 
 } // namespace fighters::shared

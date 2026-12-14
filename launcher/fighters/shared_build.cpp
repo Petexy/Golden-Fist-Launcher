@@ -151,7 +151,7 @@ std::string palette_xml(const std::string& text, int select_id, const std::map<l
 }
 
 void palettes(game::Archives& archives, const std::vector<art::Fighter>& fighters,
-              std::map<std::string, std::string>& files) {
+              art::Files& files) {
     std::vector<std::string> texts = {archives.read(kKey1P), archives.read(kKey2P)};
     Palette grid(archives.read(kKeyGrid), texts);
     bool placed = false;
@@ -190,7 +190,7 @@ void palettes(game::Archives& archives, const std::vector<art::Fighter>& fighter
 // ---------------------------------------------------------------------------------------------------- name calls
 
 void name_calls(game::Archives& archives, const std::vector<art::Fighter>& fighters,
-                std::map<std::string, std::string>& files, const std::function<void(const std::string&)>& log) {
+                art::Files& files, const std::function<void(const std::string&)>& log) {
     uint32_t key = game::key_of(voice::kSelectBank);
     std::string bank = archives.raw(key);
     bool changed = false;
@@ -220,7 +220,7 @@ void name_calls(game::Archives& archives, const std::vector<art::Fighter>& fight
 // ---------------------------------------------------------------------------------------------------- subtitles
 
 void subtitle_file(game::Archives& archives, const std::vector<art::Fighter>& fighters,
-                   std::map<std::string, std::string>& files, const std::function<void(const std::string&)>& log) {
+                   art::Files& files, const std::function<void(const std::string&)>& log) {
     std::map<int, std::map<int, pyjson::Value>> lines;
     for (const art::Fighter& f : fighters) {
         std::map<int, pyjson::Value> mine;
@@ -246,12 +246,10 @@ void subtitle_file(game::Archives& archives, const std::vector<art::Fighter>& fi
 }
 
 // The files of shared/: the pictures (art.shared_files) unless `pictures` is false, then the rest.
-std::map<std::string, std::string> files_of(game::Archives& archives, const game::Rpx* rpx,
-                                            const std::vector<art::Fighter>& fighters, bool pictures,
-                                            const std::function<void(const std::string&)>& log,
-                                            const std::function<void(int, int)>& went,
-                                            const std::function<void()>& stop) {
-    std::map<std::string, std::string> files;
+art::Files files_of(game::Archives& archives, const game::Rpx* rpx, const std::vector<art::Fighter>& fighters,
+                    bool pictures, const std::function<void(const std::string&)>& log,
+                    const std::function<void(int, int)>& went, const std::function<void()>& stop) {
+    art::Files files;
     std::vector<int> slots;
     for (const art::Fighter& f : fighters) slots.push_back(f.slot);
     bool new_row = packs::needs_new_row(slots);
@@ -288,8 +286,8 @@ fs::path title_folder(const fs::path& folder) {
                      "the folder the game is installed in");
 }
 
-std::map<std::string, std::string> files_but_pictures(const fs::path& game, const fs::path& folder,
-                                                      const std::function<void(const std::string&)>& log) {
+art::Files files_but_pictures(const fs::path& game, const fs::path& folder,
+                              const std::function<void(const std::string&)>& log) {
     game::Archives archives(title_folder(game));
     return files_of(archives, nullptr, fighters_of(folder), false, log, [](int, int) {}, [] {});
 }
@@ -336,7 +334,7 @@ void make(const fs::path& game_folder, const fs::path& folder, const std::functi
     fs::path target = folder / packs::kShared, part = folder / "shared.part", old = folder / "shared.old";
     std::error_code ec;
     if (!packs::lexists(target) && fs::is_directory(old, ec)) fs::rename(old, target);
-    std::map<std::string, std::string> files;
+    art::Files files;
     if (!fighters.empty()) {
         files = files_of(*archives, rpx.get(), fighters, true, indented, went, stop);
         progress(art_total + 1, art_total + 2);
@@ -350,12 +348,11 @@ void make(const fs::path& game_folder, const fs::path& folder, const std::functi
             fs::create_directories(path.parent_path());
             std::FILE* f = std::fopen(path.c_str(), "wb");
             if (!f) throw os_error(errno, path);
+            // (a write that fails: OSError without a file name, as Python's f.write and close raise it)
             size_t n = std::fwrite(data.data(), 1, data.size(), f);
-            int err = errno;
-            if (std::fclose(f) != 0 || n != data.size()) {
-                if (err == ENOSPC) throw InputError("There is no room left in " + folder.string());
-                throw os_error(err, path);
-            }
+            int err = n == data.size() ? 0 : errno;
+            if (std::fclose(f) != 0 && !err) err = errno;
+            if (err) throw os_error(err, {});
         }
     } catch (...) {
         fs::remove_all(part, ec);
