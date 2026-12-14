@@ -259,5 +259,31 @@ class CutOut(unittest.TestCase):
         np.testing.assert_allclose(out[0, 0, :3], np.array([200, 30, 30]) / 255.0, atol=1e-6)
 
 
+class ComposeBase(unittest.TestCase):
+    """compose_base's background (per pixel, the mean of the darkest quarter of the pictures) takes, of pictures tied
+    in weight, the first ones: the same on every processor (numpy's default sort orders ties as the processor's SIMD
+    sort does), as the C++ importer (launcher/fighters/art.cpp) takes them."""
+
+    def test_ties_take_the_first(self):
+        rng = np.random.default_rng(7)
+        n, h, w = 64, 3, 5
+        others = rng.random((n, h, w, 4), dtype=np.float32)
+        # transparent (weight 0, all tied) in a random half of the pictures at each pixel, else opaque
+        others[..., 3] = (rng.random((n, h, w)) < 0.5).astype(np.float32)
+        _, _, background, _ = art.compose_base(others)
+        for y in range(h):
+            for x in range(w):
+                clear = [i for i in range(n) if others[i, y, x, 3] == 0.0][:n // 4]
+                self.assertEqual(len(clear), n // 4)
+                np.testing.assert_array_equal(background[y, x], others[clear, y, x].mean(0))
+
+    def test_darkest_quarter(self):
+        others = np.zeros((8, 1, 1, 4), np.float32)
+        others[..., 3] = 1.0
+        others[:, 0, 0, 0] = [0.9, 0.1, 0.8, 0.2, 0.7, 0.3, 0.6, 0.4]
+        _, _, background, _ = art.compose_base(others)
+        self.assertAlmostEqual(float(background[0, 0, 0]), 0.15, places=6)   # (0.1 and 0.2)
+
+
 if __name__ == '__main__':
     unittest.main()
