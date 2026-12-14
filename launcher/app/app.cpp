@@ -8,6 +8,9 @@
 #ifdef _WIN32
 #include "win32.h"
 #endif
+#if defined(__ANDROID__)
+#include "backend_android.h"
+#endif
 
 #define SDL_MAIN_NOIMPL
 #include <SDL3/SDL_main.h>
@@ -228,6 +231,15 @@ void App::make_model() {
     banner_ = std::string("ttt2-launcher ") + TTT2_LAUNCHER_VERSION + " (Windows): files " +
               path_utf8(win_files_->root) + ", python " + path_utf8(facts.python);
     folders_from_state(facts.windows);
+#elif defined(__ANDROID__)
+    // (Android: the app's own folders, install, game and jobs: backend_android.h.)
+    env_ = std::make_unique<android::AndroidEnvironment>();
+    m::Facts facts = android::start_facts(places_, o_.game, &banner_);
+    android_starter_ = std::make_unique<android::AndroidStarter>(*starter_, mailbox_poster());
+    commands_ = std::make_unique<android::AndroidCommands>();
+    display_file_ = places_.display();
+    keyboard_file_ = places_.keyboard();
+    owned_cache_.clear();
 #else
     env_ = std::make_unique<LinuxEnvironment>(places_);
     m::Facts facts = start_facts(places_, program_file().parent_path(), o_.game, &appimage_, &banner_);
@@ -248,7 +260,11 @@ void App::make_model() {
     }
     std::fprintf(stderr, "%s\n", banner_.c_str());
     keys_ = std::make_unique<m::KeyFile>(keyboard_file_);
+#if defined(__ANDROID__)
+    m::LauncherModel::Parts parts{*commands_, *android_starter_, *env_, *keys_, nullptr, {}, {}, sdl_key_label, {}, {}};
+#else
     m::LauncherModel::Parts parts{*commands_, *starter_, *env_, *keys_, nullptr, {}, {}, sdl_key_label, {}, {}};
+#endif
     parts.display_file = display_file_;
     parts.key_label = sdl_key_label;
 #ifdef _WIN32

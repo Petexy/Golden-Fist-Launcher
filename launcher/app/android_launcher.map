@@ -1,0 +1,10 @@
+/* What the launcher's shared object (libttt2launcher.so) shows the app: SDL's ways in from its Java part, and
+   SDL_main. */
+{
+  global:
+    SDL_main;
+    JNI_OnLoad;
+    Java_*;
+  local:
+    *;
+};

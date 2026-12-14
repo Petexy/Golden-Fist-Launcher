@@ -15,6 +15,7 @@
 # Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors),
 # KIT=1: also the kit with which the device builds the game itself (BUILD/launcher/kit and
 # BUILD/launcher/kit-tools: launcher/builder/android_kit.cmake; tools/android/sysroot.sh completes it).
+# LAUNCHER=1: also the launcher as the app loads it (BUILD/libttt2launcher.so: launcher/app/android.cmake).
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
@@ -175,10 +176,16 @@ echo "== the runtime${generated:+ and the game program} for $abi" >&2
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH= \
 cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$prefix" \
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
-    -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered -DTTT2_ANDROID_KIT=${KIT:-0} >/dev/null
+    -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered -DTTT2_ANDROID_KIT=${KIT:-0} \
+    -DTTT2_ANDROID_LAUNCHER=${LAUNCHER:-0} >/dev/null
 if [ "${KIT:-0}" = 1 ]; then
     cmake --build "$build" -j "$jobs" --target ttt2_kit
     echo "== the kit: $build/launcher/kit and $build/launcher/kit-tools" >&2
+fi
+if [ "${LAUNCHER:-0}" = 1 ]; then
+    cmake --build "$build" -j "$jobs" --target ttt2launcher
+    "$toolchain/bin/llvm-strip" --strip-unneeded -o "$build/libttt2launcher-stripped.so" "$build/libttt2launcher.so"
+    echo "== the launcher: $build/libttt2launcher.so (and -stripped)" >&2
 fi
 if [ -n "$generated" ]; then
     cmake --build "$build" -j "$jobs" --target ttt2 ttt2_app ttt2check

@@ -221,4 +221,12 @@ else()
     if(TTT2_ANDROID_KIT)
         add_subdirectory(launcher/builder)
     endif()
+    # The app's launcher: the PC's own (launcher/: the same screens, look, translations and sounds), as the shared
+    # object the app's main activity loads (libttt2launcher.so, launcher/app/android.cmake); its tests are the PC's.
+    option(TTT2_ANDROID_LAUNCHER "Build the launcher as the app's shared object" OFF)
+    if(TTT2_ANDROID_LAUNCHER)
+        foreach(part core model backend ui app)
+            add_subdirectory(launcher/${part})
+        endforeach()
+    endif()
 endif()

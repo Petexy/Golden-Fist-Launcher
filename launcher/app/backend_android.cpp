@@ -1,0 +1,571 @@
+// What the launcher asks of Android (backend_android.h): JNI calls into the running LauncherActivity (its methods
+// are the glue), the app's folders, the install's checks, and the app's own commands (the build, Play, a file of
+// fighters) as model Jobs.
+
+#include "backend_android.h"
+#include "backend_linux.h"
+#include "status.h"
+
+#include "i18n.h"
+#include "utf8_path.h"
+
+#include <SDL3/SDL.h>
+#include <jni.h>
+#include <sys/statvfs.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <sstream>
+#include <thread>
+
+namespace launcher {
+extern const char* const kBuildCommit; // (build_commit.cpp, made by CMake)
+}
+
+namespace launcher::app {
+
+// (backend.h: what Linux's backend has. The process is Android's app_process: its own file says nothing.)
+fs::path program_file() { return {}; }
+
+fs::path home_folder() {
+    const char* h = std::getenv("HOME");
+    return h && *h ? fs::path(h) : fs::path("/");
+}
+
+namespace android {
+
+using i18n::tr;
+
+namespace {
+
+std::string variable(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? v : "";
+}
+
+bool there(const fs::path& p) {
+    std::error_code ec;
+    return !p.empty() && fs::exists(p, ec);
+}
+
+std::string read_file(const fs::path& file, size_t at_most = 1 << 20) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return {};
+    std::string text(at_most, '\0');
+    in.read(text.data(), static_cast<std::streamsize>(at_most));
+    text.resize(static_cast<size_t>(std::max<std::streamsize>(0, in.gcount())));
+    return text;
+}
+
+// One call into the running LauncherActivity (on any thread: SDL attaches it to Java).
+struct Jni {
+    JNIEnv* env = nullptr;
+    jobject activity = nullptr;
+    jclass cls = nullptr;
+
+    Jni() {
+        env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+        if (!env) return;
+        activity = static_cast<jobject>(SDL_GetAndroidActivity());
+        if (activity) cls = env->GetObjectClass(activity);
+    }
+    ~Jni() {
+        if (!env) return;
+        if (cls) env->DeleteLocalRef(cls);
+        if (activity) env->DeleteLocalRef(activity);
+    }
+    Jni(const Jni&) = delete;
+    Jni& operator=(const Jni&) = delete;
+    explicit operator bool() const { return env && activity && cls; }
+
+    jmethodID method(const char* name, const char* signature) {
+        jmethodID m = env->GetMethodID(cls, name, signature);
+        if (!m) {
+            env->ExceptionClear();
+            std::fprintf(stderr, "ttt2-launcher: the app has no method %s%s\n", name, signature);
+        }
+        return m;
+    }
+    // A Java exception is the call's failure (said in the launcher's log), never left pending.
+    bool failed() {
+        if (!env->ExceptionCheck()) return false;
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        return true;
+    }
+    jstring string(const std::string& s) { return env->NewStringUTF(s.c_str()); }
+    std::string text(jstring s) {
+        if (!s) return {};
+        const char* chars = env->GetStringUTFChars(s, nullptr);
+        std::string out = chars ? chars : "";
+        if (chars) env->ReleaseStringUTFChars(s, chars);
+        env->DeleteLocalRef(s);
+        return out;
+    }
+
+    bool call_bool(const char* name, const char* signature, std::initializer_list<jvalue> args = {}) {
+        if (!*this) return false;
+        jmethodID m = method(name, signature);
+        if (!m) return false;
+        const jboolean r = env->CallBooleanMethodA(activity, m, args.size() ? args.begin() : nullptr);
+        return !failed() && r == JNI_TRUE;
+    }
+    void call_void(const char* name, const char* signature, std::initializer_list<jvalue> args = {}) {
+        if (!*this) return;
+        if (jmethodID m = method(name, signature)) {
+            env->CallVoidMethodA(activity, m, args.size() ? args.begin() : nullptr);
+            failed();
+        }
+    }
+    std::string call_string(const char* name, const char* signature, std::initializer_list<jvalue> args = {}) {
+        if (!*this) return {};
+        jmethodID m = method(name, signature);
+        if (!m) return {};
+        auto r = static_cast<jstring>(env->CallObjectMethodA(activity, m, args.size() ? args.begin() : nullptr));
+        if (failed()) return {};
+        return text(r);
+    }
+};
+
+jvalue jv(jobject o) {
+    jvalue v;
+    v.l = o;
+    return v;
+}
+jvalue jv(bool b) {
+    jvalue v;
+    v.z = b ? JNI_TRUE : JNI_FALSE;
+    return v;
+}
+
+bool game_running_now() {
+    Jni j;
+    return j.call_bool("gameRunning", "()Z");
+}
+
+// The game's end as its log and the activity's mark say (the game's process may end by _Exit: no code reaches the
+// app). 0: it ended as it should (the player left it, or its main returned 0); else its own code, else 1.
+int game_end_code(const AppPlaces& a) {
+    if (there(a.game_left())) return 0;
+    const std::string log = read_file(a.game_log(), 64 << 20);
+    const size_t at = log.rfind("ttt2: the game ended (");
+    if (at != std::string::npos) return std::atoi(log.c_str() + at + 22);
+    return 1;
+}
+
+// A job whose lines and end come from a thread (the build's log, the game's process): they reach the model on the
+// UI thread by `post`, never after the job is gone.
+struct Followed final : model::Job {
+    std::shared_ptr<std::atomic<bool>> gone = std::make_shared<std::atomic<bool>>(false);
+    std::function<void()> stop;
+    ~Followed() override { gone->store(true); }
+    void terminate() override {
+        if (stop) stop();
+    }
+};
+
+std::unique_ptr<model::Job> refused(const Post& post, model::JobEvents events, const std::string& error) {
+    auto job = std::make_unique<Followed>();
+    post([gone = job->gone, events, error] {
+        if (gone->load()) return;
+        if (events.line) events.line("@error " + error, false);
+        if (events.exited) events.exited(1);
+    });
+    return job;
+}
+
+} // namespace
+
+fs::path AppPlaces::settings() const { return files / "home" / "config" / "ttt2" / "android.ini"; }
+
+const AppPlaces& app_places() {
+    static const AppPlaces places = [] {
+        AppPlaces a;
+        a.files = variable("TTT2_ANDROID_FILES");
+        if (a.files.empty()) a.files = home_folder().parent_path(); // (HOME is files/home)
+        a.game = a.files / "game";
+        a.program = a.game / "libttt2.so";
+        a.logs = a.files / "logs";
+        a.work = a.files / "build";
+        a.kit = a.files / "kit";
+        a.tools = variable("TTT2_ANDROID_TOOLS");
+        a.abi = variable("TTT2_ANDROID_ABI");
+        a.app_version = variable("TTT2_ANDROID_APP_VERSION");
+        std::error_code ec;
+        fs::create_directories(a.logs, ec);
+        return a;
+    }();
+    return places;
+}
+
+bool is_document(const fs::path& path) { return path.native().starts_with("content://"); }
+
+std::optional<Document> describe(const std::string& uri) {
+    Jni j;
+    if (!j) return std::nullopt;
+    jstring u = j.string(uri);
+    const std::string answer = j.call_string("describeDocument", "(Ljava/lang/String;)Ljava/lang/String;", {jv(u)});
+    j.env->DeleteLocalRef(u);
+    const size_t tab = answer.find('\n');
+    if (answer.empty() || tab == std::string::npos) return std::nullopt;
+    return Document{answer.substr(0, tab), std::strtoull(answer.c_str() + tab + 1, nullptr, 10)};
+}
+
+bool keep_document(const std::string& uri, const std::string& what) {
+    Jni j;
+    jstring u = j ? j.string(uri) : nullptr;
+    jstring w = j ? j.string(what) : nullptr;
+    const bool kept = j.call_bool("keepDocument", "(Ljava/lang/String;Ljava/lang/String;)Z", {jv(u), jv(w)});
+    if (u) j.env->DeleteLocalRef(u);
+    if (w) j.env->DeleteLocalRef(w);
+    return kept;
+}
+
+std::vector<model::Check> install_checks(const fs::path& game) {
+    const AppPlaces& a = app_places();
+    std::vector<model::Check> checks;
+    model::Check g;
+    g.title = tr("check.game", "The game");
+    if (const auto d = describe(path_utf8(game))) {
+        char size[32];
+        std::snprintf(size, sizeof size, "%.1f GB", static_cast<double>(d->size) / 1e9);
+        g.detail = d->name + " (" + size + ")";
+        g.ok = d->size > 0;
+    } else {
+        g.ok = false;
+        g.detail = tr("check.android_game_gone", "The chosen .wua cannot be opened any more: choose it again.");
+    }
+    checks.push_back(g);
+    model::Check t;
+    t.title = tr("check.android_tools", "The build's tools");
+    t.ok = there(a.tools / "libttt2-build.so") && there(a.tools / "libclang-ld-lld.so") &&
+           there(a.tools / "libcafe-recomp.so");
+    t.detail = t.ok ? tr("check.android_tools_ok", "In the app") : tr("check.android_tools_missing",
+                                                                         "This app was built without them.");
+    checks.push_back(t);
+    // (The kit unpacked, ~70 MB; the build's work, ~1 GB at most, kept until done; the game program, ~180 MB.)
+    constexpr uint64_t kNeeded = 1'500'000'000;
+    model::Check s;
+    s.title = tr("check.space", "Free space");
+    struct statvfs v {};
+    if (statvfs(a.files.c_str(), &v) == 0) {
+        const uint64_t free = static_cast<uint64_t>(v.f_bavail) * v.f_frsize;
+        char text[64];
+        std::snprintf(text, sizeof text, "%.1f GB free, %.1f GB needed", free / 1e9, kNeeded / 1e9);
+        s.ok = free >= kNeeded;
+        s.detail = text;
+    } else {
+        s.ok = false;
+        s.detail = "statvfs failed";
+    }
+    checks.push_back(s);
+    return checks;
+}
+
+void start_gpu_check() {
+    Jni j;
+    j.call_void("startGpuCheck", "()V");
+}
+
+std::string gpu_report(double* written) {
+    const fs::path f = app_places().gpu_report();
+    std::error_code ec;
+    if (written) {
+        const auto t = fs::last_write_time(f, ec);
+        *written = ec ? 0 : static_cast<double>(t.time_since_epoch().count());
+    }
+    return read_file(f);
+}
+
+bool share_file(const fs::path& file, std::string* error) {
+    if (!there(file)) {
+        if (error) *error = tr("app.android_no_file", "There is nothing to share yet.");
+        return false;
+    }
+    Jni j;
+    jstring p = j ? j.string(path_utf8(file)) : nullptr;
+    const bool shared = j.call_bool("shareFile", "(Ljava/lang/String;)Z", {jv(p)});
+    if (p) j.env->DeleteLocalRef(p);
+    if (!shared && error) *error = tr("app.android_share_failed", "The system's share sheet did not open.");
+    return shared;
+}
+
+void leave_app() {
+    Jni j;
+    j.call_void("leaveApp", "()V");
+}
+
+std::string vulkan_driver() {
+    std::istringstream in(read_file(app_places().settings()));
+    for (std::string line; std::getline(in, line);) {
+        if (line.starts_with("vulkan_driver")) {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            std::string v = line.substr(eq + 1);
+            v.erase(0, v.find_first_not_of(" \t"));
+            v.erase(v.find_last_not_of(" \t\r") + 1);
+            if (v == "system" || v == "auto") return v;
+        }
+    }
+    return "auto";
+}
+
+void set_vulkan_driver(const std::string& choice) {
+    const fs::path f = app_places().settings();
+    std::error_code ec;
+    fs::create_directories(f.parent_path(), ec);
+    std::ofstream out(f, std::ios::binary | std::ios::trunc);
+    out << "# The app's own settings (the launcher writes them; the game's activity reads them).\n"
+        << "# vulkan_driver: auto (Turnip on Adreno GPUs it runs, else the phone's own) or system (the phone's own)\n"
+        << "vulkan_driver = " << (choice == "system" ? "system" : "auto") << "\n";
+}
+
+model::Facts start_facts(const Places& places, const fs::path& chosen_game, std::string* banner) {
+    const AppPlaces& a = app_places();
+    model::Facts f;
+    f.caps = model::Caps::linux_caps();
+    f.caps.uninstall = false;            // (the app's storage: Android's app settings clear it)
+    f.caps.prerequisites_listed = false; // (nothing to install on a phone: the tools are in the app)
+    f.caps.packages_download = false;
+    f.caps.game_outside = false;         // (only the app starts the game)
+    f.caps.file_first = true;            // (no Tekken 7/8 on a phone: a file of fighters made on a PC)
+    f.caps.cancellable = {model::TaskKind::kInstall, model::TaskKind::kUpdate, model::TaskKind::kFileImport};
+    f.caps.platform_name = "Android";
+    f.launcher_version = TTT2_LAUNCHER_VERSION;
+    f.kit = a.kit;
+    f.builder = there(a.tools / "libttt2-build.so");
+    f.this_build = variable("TTT2_ANDROID_KIT_VERSION"); // (the kit in the app's assets: unpacked at the build)
+    f.build_commit = *kBuildCommit ? kBuildCommit : build_commit(f.this_build);
+    f.chosen_game = !chosen_game.empty() ? chosen_game : fs::path(variable("TTT2_ANDROID_GAME"));
+    f.saves = places.saves;
+    if (banner) {
+        *banner = std::string("ttt2-launcher ") + TTT2_LAUNCHER_VERSION + " (Android " + a.abi + ", app " +
+                  a.app_version + "): files " + path_utf8(a.files) + ", tools " + path_utf8(a.tools) + ", kit " +
+                  (f.this_build.empty() ? "(none)" : f.this_build);
+    }
+    return f;
+}
+
+// ---------------------------------------------------------------- the environment
+
+namespace {
+fs::path started_file() { return app_places().files / "install-started"; }
+} // namespace
+
+void AndroidEnvironment::look(model::Facts& facts) {
+    const AppPlaces& a = app_places();
+    Install in;
+    if (there(a.program) && there(a.game / kBuildRecord)) {
+        in.state = InstallState::kInstalled;
+        in.folder = a.game;
+    } else if (there(started_file())) {
+        in.state = InstallState::kUnfinished;
+        in.folder = a.game;
+        in.game = read_file(started_file());
+    }
+    facts.install = in;
+    facts.game_built = in.state == InstallState::kInstalled ? built_version(a.game) : std::string();
+    facts.icon = false;
+    if (!facts.game_started_here) facts.game_running = game_runs(facts);
+}
+
+bool AndroidEnvironment::game_runs(const model::Facts& facts) {
+    return facts.install.state == InstallState::kInstalled && game_running_now();
+}
+
+std::optional<fs::path> AndroidEnvironment::install_target(const fs::path&, std::string*) { return app_places().game; }
+
+void AndroidEnvironment::write_started_record(const fs::path&, const fs::path& game) {
+    std::ofstream(started_file(), std::ios::binary | std::ios::trunc) << path_utf8(game);
+}
+
+// (The program is written whole at the build's end: an install stopped before that left nothing in files/game.)
+bool AndroidEnvironment::started(const fs::path&) { return there(started_file()) && there(app_places().work); }
+
+void AndroidEnvironment::forget_started_record() {
+    std::error_code ec;
+    fs::remove(started_file(), ec);
+}
+
+std::string AndroidEnvironment::log_end(const fs::path& file) {
+    const std::string all = read_file(file, 64 << 20);
+    return all.size() > 65536 ? all.substr(all.size() - 65536) : all;
+}
+
+bool AndroidEnvironment::exists(const fs::path& path) { return is_document(path) ? describe(path_utf8(path)).has_value() : there(path); }
+
+// ---------------------------------------------------------------- commands
+
+model::Command AndroidCommands::install(const model::Facts& facts, const fs::path& game, const fs::path&) {
+    const bool resume = facts.install.state == InstallState::kUnfinished && facts.install.game == game;
+    return model::Command{{"android:build", path_utf8(game), resume ? "resume" : "fresh"}, {}, {}, {}, {}};
+}
+
+model::Command AndroidCommands::update(const model::Facts& facts) {
+    return model::Command{{"android:build", path_utf8(facts.chosen_game), "fresh"}, {}, {}, {}, {}};
+}
+
+model::Command AndroidCommands::shaders(const model::Facts&) {
+    // (The game makes its shaders in the background as it plays: nothing before Play on a phone.)
+    return model::Command{{"android:shaders"}, {}, {}, {}, {}};
+}
+
+std::optional<model::Command> AndroidCommands::play(const model::Facts&) {
+    return model::Command{{"android:play"}, {}, {}, app_places().game_log(), {}, model::Command::Mode::kDetached};
+}
+
+std::optional<model::Command> AndroidCommands::file(const model::Facts&, const fs::path& path) {
+    return model::Command{{"android:fighters-file", path_utf8(path)}, {}, {}, {}, {}};
+}
+
+std::optional<model::Command> AndroidCommands::import_file(const model::Facts&, const std::vector<std::string>& names,
+                                                           const fs::path& file) {
+    model::Command c{{"android:fighters-import", path_utf8(file)}, {}, {}, {}, {}};
+    c.argv.insert(c.argv.end(), names.begin(), names.end());
+    return c;
+}
+
+// ---------------------------------------------------------------- the app's own jobs
+
+namespace {
+
+// The build, in the app's ":build" process (BuildService): its lines from build.log, its end from build.status
+// ("running", then "exit N"). The launcher may close and open again meanwhile: the log is read from its start.
+std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents events) {
+    auto job = std::make_unique<Followed>();
+    job->stop = [] {
+        Jni j;
+        j.call_void("stopBuild", "()V");
+    };
+    std::thread([gone = job->gone, post, events] {
+        const AppPlaces& a = app_places();
+        std::ifstream log;
+        std::string partial;
+        const auto started = std::chrono::steady_clock::now();
+        bool running_seen = false;
+        while (!gone->load()) {
+            if (!log.is_open()) log.open(a.build_log(), std::ios::binary);
+            std::vector<std::string> lines;
+            if (log.is_open()) {
+                log.clear();
+                char buf[4096];
+                while (log.read(buf, sizeof buf) || log.gcount() > 0) {
+                    partial.append(buf, static_cast<size_t>(log.gcount()));
+                    if (log.eof()) break;
+                }
+                for (size_t nl; (nl = partial.find('\n')) != std::string::npos;) {
+                    lines.push_back(partial.substr(0, nl));
+                    partial.erase(0, nl + 1);
+                }
+            }
+            const std::string status = read_file(a.build_status(), 256);
+            running_seen = running_seen || !status.empty();
+            int code = -1;
+            if (status.starts_with("exit ")) code = std::atoi(status.c_str() + 5);
+            if (!running_seen && std::chrono::steady_clock::now() - started > std::chrono::seconds(30)) {
+                lines.push_back("@error the build's process did not start (Android refused its service)");
+                code = 1;
+            }
+            if (!lines.empty() || code >= 0) {
+                post([gone, events, lines = std::move(lines), code] {
+                    if (gone->load()) return;
+                    for (const std::string& l : lines)
+                        if (events.line) events.line(l, false);
+                    if (code >= 0 && events.exited) events.exited(code);
+                });
+            }
+            if (code >= 0) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+    }).detach();
+    return job;
+}
+
+// The game's activity, in the app's ":game" process: followed until that process ends.
+std::unique_ptr<model::Job> follow_game(const Post& post, model::JobEvents events) {
+    auto job = std::make_unique<Followed>();
+    job->stop = [] {
+        Jni j;
+        j.call_void("stopGame", "()V");
+    };
+    std::thread([gone = job->gone, post, events] {
+        const auto started = std::chrono::steady_clock::now();
+        bool seen = false;
+        while (!gone->load()) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            const bool runs = game_running_now();
+            seen = seen || runs;
+            // (Its process starts within seconds; one that never showed is over too.)
+            if (runs || (!seen && std::chrono::steady_clock::now() - started < std::chrono::seconds(15))) continue;
+            const int code = game_end_code(app_places());
+            post([gone, events, code] {
+                if (!gone->load() && events.exited) events.exited(code);
+            });
+            return;
+        }
+    }).detach();
+    return job;
+}
+
+} // namespace
+
+std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command, model::JobEvents events,
+                                                  std::string* error) {
+    const std::vector<std::string>& argv = command.argv;
+    const std::string what = argv.empty() ? std::string() : argv[0];
+    if (!what.starts_with("android:")) return other_.start(command, std::move(events), error);
+    if (what == "android:build") {
+        if (argv.size() < 3 || argv[1].empty())
+            return refused(post_, std::move(events), tr("app.android_choose_game", "Choose the game's .wua first."));
+        Jni j;
+        jstring u = j ? j.string(argv[1]) : nullptr;
+        const bool started = j.call_bool("startBuild", "(Ljava/lang/String;Z)Z", {jv(u), jv(argv[2] == "resume")});
+        if (u) j.env->DeleteLocalRef(u);
+        if (!started) {
+            if (error) *error = tr("app.android_build_refused", "Android did not start the build's process.");
+            return nullptr;
+        }
+        return follow_build(post_, std::move(events));
+    }
+    if (what == "android:play") {
+        Jni j;
+        if (!j.call_bool("startGame", "()Z")) {
+            if (error) *error = tr("app.android_game_refused", "Android did not start the game's activity.");
+            return nullptr;
+        }
+        return follow_game(post_, std::move(events));
+    }
+    if (what == "android:shaders") {
+        auto job = std::make_unique<Followed>();
+        post_([gone = job->gone, events] {
+            if (!gone->load() && events.exited) events.exited(0);
+        });
+        return job;
+    }
+    if (what == "android:fighters-file" || what == "android:fighters-import") {
+        // HOOK: the .fighters import in C++ (branch fighters-import-cpp) is run here once it lands: the file is a
+        // document URI (open it with describe()/the activity's descriptor), the packs go to Places::packs.
+        return refused(post_, std::move(events),
+                       tr("app.android_fighters_later",
+                          "Fighters from a file cannot be imported on Android yet: this version of the app has no "
+                          "importer."));
+    }
+    if (error) *error = "unknown command " + what;
+    return nullptr;
+}
+
+} // namespace android
+} // namespace launcher::app
+
+namespace launcher::app {
+
+// (Linux's AppImage and its self-update: an APK is updated by Android, so there is none of either.)
+void appimage_first_frame() {}
+std::string appimage_no_window() { return {}; }
+std::string LinuxUpdateFiles::sha256(const fs::path&) { return {}; }
+
+} // namespace launcher::app

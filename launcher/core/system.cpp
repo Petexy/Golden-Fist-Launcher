@@ -164,6 +164,8 @@ std::optional<std::string> run_output(const std::vector<std::string>& argv) {
     // execve in the child); the probe is waited for here, so no PR_SET_PDEATHSIG is needed.)
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
     posix_spawn_file_actions_addclosefrom_np(&actions, 3);
+#elif defined(__ANDROID__)
+    // (Android's C library has no closefrom action; nothing calls this there: a phone has no compiler to ask.)
 #else
 #error "run_output needs posix_spawn_file_actions_addclosefrom_np (glibc 2.34)"
 #endif

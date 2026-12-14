@@ -383,6 +383,9 @@ private:
     // model
     std::unique_ptr<ProcessHost> host_;
     std::unique_ptr<backend::ProcessStarter> starter_;
+#if defined(__ANDROID__)
+    std::unique_ptr<m::Starter> android_starter_; // (the app's own jobs, else starter_'s: backend_android.h)
+#endif
     std::unique_ptr<m::Environment> env_;
     std::unique_ptr<m::Commands> commands_;
     std::unique_ptr<m::KeyFile> keys_;
