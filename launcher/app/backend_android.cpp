@@ -324,6 +324,101 @@ void set_vulkan_driver(const std::string& choice) {
         << "vulkan_driver = " << (choice == "system" ? "system" : "auto") << "\n";
 }
 
+namespace {
+// What the rows show, looked at again once a second (the view is made every frame).
+struct SettingsLook {
+    uint64_t at = 0;
+    std::string driver, report;
+    bool log = false;
+} g_look;
+
+const SettingsLook& settings_look() {
+    const uint64_t now = SDL_GetTicks();
+    if (g_look.at == 0 || now - g_look.at >= 1000) {
+        g_look.at = now;
+        g_look.driver = vulkan_driver();
+        g_look.report = gpu_report();
+        g_look.log = there(app_places().game_log());
+    }
+    return g_look;
+}
+} // namespace
+
+void add_settings_rows(model::SettingsView& view) {
+    using model::ActionKind;
+    const SettingsLook& look = settings_look();
+    model::SettingRow driver;
+    driver.control.id = "android:driver";
+    driver.control.kind = ActionKind::kChoice;
+    driver.control.choices = {tr("android.driver_auto", "Automatic"), tr("android.driver_system", "The phone's own")};
+    driver.control.chosen = look.driver == "system" ? 1 : 0;
+    driver.control.label = driver.control.choices[static_cast<size_t>(driver.control.chosen)];
+    driver.name = tr("android.driver", "Vulkan driver");
+    driver.about = tr("android.driver_about",
+                      "What draws the game. Automatic: Mesa's Turnip, which comes with the app, on the Adreno GPUs it "
+                      "runs, else the phone's own driver. The phone's own: always the phone's driver. The game takes "
+                      "it when it starts.");
+    view.launcher.push_back(driver);
+
+    model::SettingRow check;
+    check.control.id = "android:gpu-check";
+    check.control.kind = ActionKind::kButton;
+    check.name = tr("android.gpu_check", "GPU check");
+    check.about = tr("android.gpu_check_about",
+                     "What this phone's Vulkan driver offers of what the game needs, and which driver the game takes. "
+                     "Enter runs it again.");
+    const std::string& report = look.report;
+    if (report.empty()) {
+        check.notes.push_back(model::text_line(tr("android.gpu_check_none", "Not run yet: Enter runs it."), model::Tone::kNormal, true));
+    } else {
+        // (Its main lines: the ones not indented; the whole report goes out with Share.)
+        std::istringstream in(report);
+        int shown = 0;
+        for (std::string line; std::getline(in, line) && shown < 14;) {
+            if (line.empty() || line.starts_with(" ") || line.starts_with("==")) continue;
+            check.notes.push_back(model::text_line(line, model::Tone::kNormal, true));
+            ++shown;
+        }
+    }
+    view.launcher.push_back(check);
+
+    model::SettingRow share_check;
+    share_check.control.id = "android:share-gpu-check";
+    share_check.control.kind = ActionKind::kButton;
+    share_check.control.enabled = !report.empty();
+    share_check.name = tr("android.share_gpu_check", "Share the GPU check");
+    share_check.about = tr("android.share_gpu_check_about", "The whole report, through Android's share sheet.");
+    view.launcher.push_back(share_check);
+
+    model::SettingRow share_log;
+    share_log.control.id = "android:share-log";
+    share_log.control.kind = ActionKind::kButton;
+    share_log.control.enabled = look.log;
+    share_log.name = tr("android.share_log", "Share the game's log");
+    share_log.about = tr("android.share_log_about",
+                         "The last game's log, through Android's share sheet: send it with a report of a problem.");
+    view.launcher.push_back(share_log);
+}
+
+std::string settings_action(const std::string& id, int delta) {
+    std::string error;
+    g_look.at = 0; // (what it changed, shown at once)
+    if (id == "android:driver") {
+        // (Two choices: any step, or Accept, takes the other.)
+        (void)delta;
+        set_vulkan_driver(vulkan_driver() == "system" ? "auto" : "system");
+    } else if (id == "android:gpu-check") {
+        std::error_code ec;
+        fs::remove(app_places().gpu_report(), ec);
+        start_gpu_check();
+    } else if (id == "android:share-gpu-check") {
+        share_file(app_places().gpu_report(), &error);
+    } else if (id == "android:share-log") {
+        share_file(app_places().game_log(), &error);
+    }
+    return error;
+}
+
 model::Facts start_facts(const Places& places, const fs::path& chosen_game, std::string* banner) {
     const AppPlaces& a = app_places();
     model::Facts f;
@@ -347,6 +442,8 @@ model::Facts start_facts(const Places& places, const fs::path& chosen_game, std:
                   a.app_version + "): files " + path_utf8(a.files) + ", tools " + path_utf8(a.tools) + ", kit " +
                   (f.this_build.empty() ? "(none)" : f.this_build);
     }
+    // (The GPU check once, for Settings: in its own process, written when it is done.)
+    if (!there(a.gpu_report())) start_gpu_check();
     return f;
 }
 

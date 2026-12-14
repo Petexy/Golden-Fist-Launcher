@@ -11,6 +11,9 @@
 #include "builders.h"
 #include "game_ini.h"
 #include "rules.h"
+#if defined(__ANDROID__)
+#include "backend_android.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -703,6 +706,15 @@ void App::folder_view(const m::SettingsView& sv, const std::string& key) {
 void App::settings_change(const std::string& id, int delta) {
     const m::Action* a = action(id);
     if (!a || !a->enabled) return;
+#if defined(__ANDROID__)
+    if (id.starts_with("android:")) {
+        if (a->kind != m::ActionKind::kChoice) return;
+        settings_slide_ = delta < 0 ? -1 : 1;
+        android::settings_action(id, delta);
+        cue(ttt2::app::Cue::Toggle);
+        return;
+    }
+#endif
     settings_slide_ = delta < 0 ? -1 : 1;
     if (a->kind == m::ActionKind::kSwitch) handle(model_->activate(id, now()));
     else if (a->kind == m::ActionKind::kChoice && !a->choices.empty()) {
@@ -717,6 +729,14 @@ void App::settings_change(const std::string& id, int delta) {
 
 // Accept on a Settings item.
 bool App::settings_activate(const std::string& id, ttt2::ui::Device device) {
+#if defined(__ANDROID__)
+    if (id.starts_with("android:")) {
+        if (const std::string error = android::settings_action(id, 0); !error.empty())
+            toast(tr("app.cannot_open", "Cannot open it"), error, true);
+        settings_slide_ = 1;
+        return true;
+    }
+#endif
     if (id.starts_with("sec:")) {
         settings_switch(0, id.substr(4));
         return true;

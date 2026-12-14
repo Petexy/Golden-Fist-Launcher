@@ -51,6 +51,9 @@ Action InputRouter::key_action(const RawEvent& e) const {
     case kRight: case kD: return Action::Right;
     case kReturn: case kSpace: case kKeypadEnter: return Action::Accept;
     case kEscape: case kBackspace: return Action::Back;
+#if defined(__ANDROID__)
+    case 270: return Action::Back; // (SDL_SCANCODE_AC_BACK: Android's back, the navigation bar's button or gesture)
+#endif
     case kQ: return Action::TabPrev;
     case kE: return Action::TabNext;
     case kZ: return Action::SectionPrev;

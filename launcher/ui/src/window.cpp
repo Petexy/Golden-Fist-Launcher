@@ -385,11 +385,48 @@ double Window::next_pad_poll() const {
     return 1e18;
 }
 
+#if defined(__ANDROID__)
+namespace {
+// A finger on Android (SDL's mouse made from touch): a tap is a click; a drag scrolls the page under it, its
+// points as the wheel's, and the click it began is not made (released away from everything).
+struct TouchDrag {
+    bool down = false, dragging = false;
+    float travel = 0;
+} g_touch;
+constexpr float kDragStart = 12; // points the finger moves before it scrolls instead of tapping
+} // namespace
+#endif
+
 bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
     out = RawEvent{};
     out.time = now;
     const float density = window_ ? SDL_GetWindowPixelDensity(window_) : 1;
     auto to_points = [&](float x, float y) { return Vec2{x * density / scale_, y * density / scale_}; };
+#if defined(__ANDROID__)
+    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == 1) {
+        g_touch = {true, false, 0};
+    } else if (e.type == SDL_EVENT_MOUSE_MOTION && e.motion.which == SDL_TOUCH_MOUSEID && g_touch.down) {
+        const Vec2 d = to_points(e.motion.xrel, e.motion.yrel);
+        g_touch.travel += std::fabs(d.x) + std::fabs(d.y);
+        if (g_touch.dragging || g_touch.travel > kDragStart) {
+            g_touch.dragging = true;
+            out.kind = RawEvent::Wheel;
+            out.device = Device::Mouse;
+            out.value = d.y / theme::input::kWheelStep;
+            return true;
+        }
+    } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.which == SDL_TOUCH_MOUSEID && e.button.button == 1) {
+        const bool dragged = g_touch.dragging;
+        g_touch = {};
+        if (dragged) {
+            out.kind = RawEvent::MouseUp;
+            out.device = Device::Mouse;
+            out.code = 1;
+            out.pos = {-1e6f, -1e6f};
+            return true;
+        }
+    }
+#endif
     switch (e.type) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         // (The first one usually comes after the start, which already counted as focused: the pads stay open.)

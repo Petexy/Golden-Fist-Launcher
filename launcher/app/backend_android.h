@@ -71,6 +71,12 @@ void leave_app();
 std::string vulkan_driver();
 void set_vulkan_driver(const std::string& choice);
 
+// Settings > Launcher's rows of the phone's (after the model's): the Vulkan driver (a choice), the GPU check (its
+// report's main lines on the blue side; Enter runs it again), sharing that report and the game's last log.
+void add_settings_rows(model::SettingsView& view);
+// Accept (delta 0) or Left/Right on one of them ("android:..."): an error to show, or "".
+std::string settings_action(const std::string& id, int delta);
+
 model::Facts start_facts(const Places& places, const fs::path& chosen_game, std::string* banner);
 
 class AndroidEnvironment final : public model::Environment {

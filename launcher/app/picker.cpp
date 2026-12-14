@@ -11,6 +11,9 @@
 #include "utf8_path.h"
 
 #include "system.h"
+#if defined(__ANDROID__)
+#include "backend_android.h"
+#endif
 
 #include <SDL3/SDL_scancode.h>
 
@@ -154,6 +157,14 @@ void App::open_picker(bool folder, const std::string& purpose) {
                    : fs::path(std::u8string(it->second.begin(), it->second.end()));
     }
     picker_ = std::move(p);
+#if defined(__ANDROID__)
+    // Android: a file only from the system's document picker (scoped storage: the launcher's own browser would see
+    // none of the phone's folders); this browser stays closed behind it, for its answer.
+    if (!folder) {
+        picker_activate("pk/system");
+        return;
+    }
+#endif
     // The places (drives, Steam's and Wine's folders: disks are looked at), off the UI thread.
     const char* user = std::getenv("USER");
     run_detached([this, session = picker_->session, home, user = std::string(user ? user : "")](const Poster& post) {
@@ -432,6 +443,32 @@ bool App::picker_activate(const std::string& id) {
         // purpose. A file is taken as the browser takes it; a dialog that could not be shown says why.)
         Picked done = [this, purpose, session = p.session](fs::path chosen, std::string error) {
             if (!picker_ || picker_->session != session) return;
+#if defined(__ANDROID__)
+            // (Android: nothing behind the system's picker to go back to; a document's extension is in the name its
+            // provider gives, not in its content:// URI. Its grant is kept: the build and the game open it later.)
+            if (!error.empty() || chosen.empty()) {
+                close_picker();
+                if (!error.empty()) toast(tr("picker.system_failed", "The system's file picker did not open"), error, true);
+                return;
+            }
+            const std::string uri = path_utf8(chosen);
+            Entry doc;
+            doc.kind = Entry::Kind::kFile;
+            doc.path = chosen;
+            if (const auto d = android::describe(uri)) doc.ext = path_utf8(utf8_path(d->name).extension());
+            std::transform(doc.ext.begin(), doc.ext.end(), doc.ext.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            doc.wua = doc.ext == ".wua";
+            if (!wanted(purpose, doc)) {
+                const auto [title, needs] = not_wanted(purpose);
+                close_picker();
+                toast(title, needs, true);
+                return;
+            }
+            android::keep_document(uri, purpose);
+            picker_chosen(chosen);
+            return;
+#endif
             if (!error.empty()) {
                 toast(tr("picker.system_failed", "The system's file picker did not open"),
                       tr("picker.system_failed_about", "{error}. Choose in the launcher's own list instead.",
