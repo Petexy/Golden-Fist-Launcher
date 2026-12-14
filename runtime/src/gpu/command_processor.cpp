@@ -13,6 +13,9 @@
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
 #include "host/window.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#endif
 #include "os/kernel.h"
 
 #include "cafe/guest.h"
@@ -211,6 +214,9 @@ void retire_later(const Retirement& r) {
 void retire(uint64_t timestamp);
 void retirement_main() {
     pthread_setname_np(pthread_self(), "gpu retire");
+#if defined(__ANDROID__)
+    host::keep_to_fast_cores(); // (the title waits for what it says)
+#endif
     track_thread_cpu("gpu retire");
     for (;;) {
         Retirement r;
@@ -564,6 +570,9 @@ std::chrono::steady_clock::duration g_idle{};
 
 void command_processor_main() {
     pthread_setname_np(pthread_self(), "gpu");
+#if defined(__ANDROID__)
+    if (host::keep_to_fast_cores()) std::fprintf(stderr, "ttt2: CPU: the renderer's threads keep to the fast cores\n");
+#endif
     track_thread_cpu("gpu");
     for (;;) {
         Submission s;
