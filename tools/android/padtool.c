@@ -14,6 +14,9 @@
 //   SCALE  the times after an anchor multiplied by it (1): a route written at 60 frames/s for a device that runs the
 //          game slower (the game counts frames, so at 30 frames/s a menu is ready after twice the time: 2);
 //          "auto": the times are the game's, at the frame rate its log last gave ("ttt2: gpu: N frames/s")
+//   ROUTE "follow:FILE": presses as they are written into FILE (emptied first), one line each: buttons together
+//          joined by + ("down+right"), optionally the seconds to hold them ("a 1.5"); "quit" ends. For a device whose
+//          app files the shell cannot read (no root: LOG "-"): adb shell "echo a >> FILE" presses a.
 // It waits for the game to start (LOG's first line "ttt2: started"), then follows ROUTE; every press is logged.
 // Build (not part of the app): $NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android33-clang -O2 -static
 //   -o padtool tools/android/padtool.c (aarch64-linux-android33-clang for a phone).
@@ -135,6 +138,54 @@ static int make_pad(void) {
     return fd;
 }
 
+// ROUTE "follow:FILE": each line written into FILE pressed when it comes (see the usage).
+static int follow(const char* path, double hold) {
+    FILE* in = fopen(path, "w+");
+    if (!in) {
+        say("cannot make %s\n", path);
+        return 1;
+    }
+    const int pad = make_pad();
+    say("the pad is there, following %s\n", path);
+    char line[256];
+    size_t used = 0;
+    for (;;) {
+        if (!fgets(line + used, (int)(sizeof line - used), in)) {
+            clearerr(in);
+            usleep(20000);
+            continue;
+        }
+        used = strlen(line);
+        if (line[used - 1] != '\n' && used < sizeof line - 1) continue; // (the rest is not written yet)
+        used = 0;
+        line[strcspn(line, "\r\n")] = 0;
+        if (strcmp(line, "quit") == 0) break;
+        char* seconds = strchr(line, ' ');
+        double held = hold;
+        if (seconds) {
+            *seconds++ = 0;
+            held = atof(seconds);
+        }
+        char names[16][32];
+        int n = 0;
+        for (char* save = NULL, *it = strtok_r(line, "+", &save); it && n < 16; it = strtok_r(NULL, "+", &save)) {
+            snprintf(names[n], sizeof names[n], "%s", it);
+            if (!set_button(pad, names[n], 1)) say("no button '%s'\n", names[n]);
+            else say("%s (%.2f s)\n", names[n], held);
+            ++n;
+        }
+        sync_pad(pad);
+        usleep((useconds_t)(held * 1e6));
+        for (int k = 0; k < n; ++k) set_button(pad, names[k], 0);
+        sync_pad(pad);
+    }
+    say("quit\n");
+    sleep(1);
+    ioctl(pad, UI_DEV_DESTROY);
+    fclose(in);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr, "usage: padtool LOG ROUTE [HOLD_SECONDS [SCALE]]\n");
@@ -160,6 +211,7 @@ int main(int argc, char** argv) {
             ++count;
         }
     }
+    if (strncmp(argv[2], "follow:", 7) == 0) return follow(argv[2] + 7, hold);
     const int pad = make_pad();
     say("the pad is there (%zu items), waiting for the game in %s\n", count, log_path);
 
