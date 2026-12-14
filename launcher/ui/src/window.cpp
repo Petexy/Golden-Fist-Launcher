@@ -77,6 +77,13 @@ bool Window::try_open(const WindowOptions& o, const char* video, const char* ren
         why = SDL_GetError();
         return false;
     }
+#if defined(__ANDROID__)
+    // (SDL 3.4's wait on Android pumps with a new poll sentinel on every pass, and adding an event wakes the wait: it
+    // never slept, an idle launcher spun a whole core until its timeout, again and again. Without the sentinel,
+    // SDL_WaitEventTimeout sleeps until news comes or its time is up; SDL_PollEvent still ends when the queue is
+    // empty.)
+    SDL_SetEventEnabled(SDL_EVENT_POLL_SENTINEL, false);
+#endif
     gamescope_ = !o.offscreen && running_under_gamescope();
     float content = 1;
     if (!o.offscreen) {
