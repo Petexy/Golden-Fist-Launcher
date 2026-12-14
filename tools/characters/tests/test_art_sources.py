@@ -285,5 +285,33 @@ class ComposeBase(unittest.TestCase):
         self.assertAlmostEqual(float(background[0, 0, 0]), 0.15, places=6)   # (0.1 and 0.2)
 
 
+class CostumeRoom(unittest.TestCase):
+    """costume_room (the costume chooser's room: per pixel, the mean of the darkest twentieth of the title's
+    pictures) takes, of pictures tied in darkness, the first ones: the same on every processor."""
+
+    def test_ties_take_the_first(self):
+        rng = np.random.default_rng(11)
+        n, h, w = 80, 3, 5
+        pics = 0.5 + 0.5 * rng.random((n, h, w, 4), dtype=np.float32)
+        # in a random half of the pictures at each pixel, a dark colour of the same darkness (0, 0.25, 0.5 in some
+        # order: tied) but not the same colour
+        dark = rng.random((n, h, w)) < 0.5
+        colours = np.array([rng.permutation([0.0, 0.25, 0.5]) for _ in range(n * h * w)], np.float32)
+        pics[..., :3][dark] = colours.reshape(n, h, w, 3)[dark]
+        out = art.costume_room(pics)
+        for y in range(h):
+            for x in range(w):
+                first = [i for i in range(n) if dark[i, y, x]][:n // 20]
+                self.assertEqual(len(first), n // 20)
+                np.testing.assert_array_equal(out[y, x, :3], pics[first, y, x, :3].mean(0))
+        np.testing.assert_array_equal(out[..., 3], 1.0)
+
+    def test_darkest_twentieth(self):
+        pics = np.zeros((40, 1, 1, 4), np.float32)
+        pics[:, 0, 0, :3] = (np.arange(40, dtype=np.float32)[::-1] / 40.0)[:, None]
+        out = art.costume_room(pics)
+        self.assertAlmostEqual(float(out[0, 0, 0]), 0.5 / 40.0, places=6)   # (0 and 1/40)
+
+
 if __name__ == '__main__':
     unittest.main()
