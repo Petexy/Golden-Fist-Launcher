@@ -542,6 +542,7 @@ void TaskRunner::cancel() {
 
 void TaskRunner::exited(int code, double now) {
     end_.code = code;
+    if (spec_.kind == TaskKind::kInstall && install_started) spec_.started_record = install_started();
     const std::map<std::string, std::string>& names = names_;
     TaskResult r = task_result(caps_, spec_, end_, [&](const std::string& name) {
         const auto it = names.find(name);

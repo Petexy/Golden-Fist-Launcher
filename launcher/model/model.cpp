@@ -345,6 +345,7 @@ LauncherModel::LauncherModel(Facts facts, Parts parts)
         };
     }
     runner_.on_end = [this](const TaskResult& r) { task_ended(r); };
+    runner_.install_started = [this] { return parts_.environment.started(facts_.installing); };
     display_.load();
     game_.load();
 }

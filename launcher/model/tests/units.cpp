@@ -1371,6 +1371,34 @@ void model_rules(const fs::path& golden, const fs::path& scratch) {
                 const auto& argv = h.model.task().spec().command.argv;
                 CHECK(argv.size() == 4 && argv[1] == "install" && argv[2] == "/home/player/TTT2.wua");
             }});
+    // A stopped install says what Home then offers: Resume once the folder's started record is there (ttt2 --install
+    // began copying: the record stays), nothing kept before that (the program was still being built: it goes).
+    for (const bool begun : {false, true}) {
+        current = begun ? "a stopped install that began copying says Resume" : "a stopped install says nothing is kept";
+        const json::Value none = fixture(golden, "not-installed");
+        replay(none, Caps::linux_caps(), scratch / "h",
+               {0, [&none, begun](Harness& h) {
+                    h.starter.set_script([&none](Run& r) {
+                        fixture_answer(none, r);
+                        if (r.command.argv.size() > 1 && r.command.argv[1] == "install") r.held = true;
+                    });
+                    h.model.chosen_game("/home/player/TTT2.wua", h.now);
+                    const auto e = h.model.chosen_folder("/home/player/Games", h.now);
+                    h.model.preflight_done({{true, "Game", "TTT2.wua", {}}}, h.now, e[0].generation);
+                    CHECK(h.model.task().running() && h.model.task().spec().kind == TaskKind::kInstall);
+                    h.env.started_flag = begun;
+                    const int forgot = h.env.forgot;
+                    h.model.task().cancel();
+                    h.settle();
+                    CHECK(!h.model.task().running());
+                    const TaskResult& r = h.model.task().last();
+                    CHECK(r.kind == TaskKind::kInstall && r.cancelled && !r.ok);
+                    CHECK_EQ(r.title, std::string("Install cancelled"));
+                    CHECK_EQ(r.detail, std::string(begun ? "Resume it any time: the game's files copied so far are kept."
+                                                         : "It stopped before copying the game: nothing was installed."));
+                    CHECK_EQ(h.env.forgot - forgot, begun ? 0 : 1);
+                }});
+    }
 
     // An answer goes with its request only.
     current = "a preflight's answer for another folder is dropped";

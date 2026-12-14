@@ -138,6 +138,9 @@ public:
     // Called once a task ended (after the panel says so; also a refusal's, kind kRefusal): the model
     // refreshes, launches after shaders ...
     std::function<void(const TaskResult&)> on_end;
+    // Asked when an install's program ended: whether the folder's started record is there (what it did so far is
+    // kept: Home offers Resume). Its answer is the spec's started_record, which the stopped install's text says.
+    std::function<bool()> install_started;
 
     TaskView view() const;
     std::optional<TaskFacts> facts() const;
