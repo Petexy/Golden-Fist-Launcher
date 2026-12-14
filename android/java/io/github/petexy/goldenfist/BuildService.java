@@ -34,7 +34,8 @@ import java.util.zip.ZipInputStream;
  * build.status ("running", then "exit N"): the launcher follows both, also after it was closed and opened again.
  * A stopped build (Cancel, Android's limit, the process killed) goes on from where it was at the next Install or
  * Update of the same game with the same kit (ttt2-build --resume, its work folder kept until it is done; the folder
- * says which game and kit it is for). The process ends with the build.
+ * says which game and kit it is for). The process ends with the build. Its texts are the launcher's, in its language
+ * (Texts: handed over with the start).
  */
 public class BuildService extends Service {
     private static final String TAG = "GoldenFist";
@@ -56,6 +57,7 @@ public class BuildService extends Service {
     private Thread worker;
     private PowerManager.WakeLock wake;
     private Notification.Builder note;
+    private Texts texts = new Texts(null);
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -72,6 +74,7 @@ public class BuildService extends Service {
         if (worker != null) return START_NOT_STICKY; // (one build at a time: the launcher follows the one that runs)
         final String game = intent == null ? null : intent.getStringExtra("game");
         final boolean resume = intent != null && intent.getBooleanExtra("resume", false);
+        texts = Texts.of(intent);
         foreground();
         wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "goldenfist:build");
         wake.acquire(4 * 3600 * 1000L);
@@ -95,13 +98,15 @@ public class BuildService extends Service {
 
     private void foreground() {
         final NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Building the game", NotificationManager.IMPORTANCE_LOW));
+        // (its name in Android's settings of the app's notifications: in the language of the build that made it last)
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,
+                texts.get("android.note_build_channel", "Building the game"), NotificationManager.IMPORTANCE_LOW));
         final PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, LauncherActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         note = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(getString(R.string.building))
-                .setContentText(getString(R.string.building_starts))
+                .setContentTitle(texts.get("android.note_building", "Building Tekken Tag Tournament 2"))
+                .setContentText(texts.get("android.note_starting", "Starting"))
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -154,19 +159,27 @@ public class BuildService extends Service {
 
     private int run(String game, boolean resume, java.util.function.Consumer<String> say) throws Exception {
         if (game == null || game.isEmpty()) {
-            say.accept("@error no game chosen");
+            say.accept("@error " + texts.get("app.android_choose_game", "Choose the game's .wua first."));
             return 1;
         }
-        progress(getString(R.string.building_kit), 0, 0);
+        progress(texts.get("android.note_kit", "Unpacking the build kit"), 0, 0);
         final String version = Storage.kitVersion(this);
         if (version.isEmpty()) {
-            say.accept("@error this app has no kit to build the game with");
+            say.accept("@error " + texts.get("android.build_no_kit", "This app has no kit to build the game with."));
             return 1;
         }
         unpackKit(version, say);
-        final ParcelFileDescriptor file = getContentResolver().openFileDescriptor(Uri.parse(game), "r");
+        ParcelFileDescriptor file;
+        try {
+            file = getContentResolver().openFileDescriptor(Uri.parse(game), "r");
+        } catch (Exception e) {
+            // (the document moved or deleted, or its grant gone: the provider throws)
+            Log.w(TAG, "build: open " + game + ": " + e);
+            file = null;
+        }
         if (file == null) {
-            say.accept("@error the chosen game cannot be opened: choose it again");
+            say.accept("@error " + texts.get("check.android_game_gone",
+                                             "The chosen .wua cannot be opened any more: choose it again."));
             return 1;
         }
         final int fd = file.detachFd();
@@ -197,7 +210,8 @@ public class BuildService extends Service {
         final int[] fds = new int[1];
         final int pid = spawn(argv, envp, fd, fds);
         if (pid <= 0) {
-            say.accept("@error ttt2-build did not start (" + -pid + ")");
+            say.accept("@error " + texts.get("android.build_not_started", "The build's program did not start ({code}).",
+                                             "code", Integer.toString(-pid)));
             return 1;
         }
         child = pid;
@@ -208,8 +222,10 @@ public class BuildService extends Service {
             for (String line; (line = lines.readLine()) != null;) {
                 say.accept(line);
                 if (line.startsWith("@step ")) {
+                    // ("@step ID WORDS": the step as the launcher names it, else ttt2-build's words)
                     final int space = line.indexOf(' ', 6);
-                    step = space > 0 ? line.substring(space + 1) : line.substring(6);
+                    final String id = space > 0 ? line.substring(6, space) : line.substring(6);
+                    step = texts.get("step." + id, space > 0 ? line.substring(space + 1) : id);
                     progress(step, 0, 0);
                 } else if (line.startsWith("@progress ")) {
                     final String[] p = line.split(" ");

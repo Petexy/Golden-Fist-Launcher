@@ -35,7 +35,7 @@ import java.util.List;
  *
  * The launcher gives the arguments with two words in place of files only this process may open: "@file" (the
  * .fighters document) and "@game" (the player's .wua), each opened here from its URI and inherited as
- * /proc/self/fd/N.
+ * /proc/self/fd/N. Its texts are the launcher's, in its language (Texts: handed over with the start).
  */
 public class FightersService extends Service {
     private static final String TAG = "GoldenFist";
@@ -56,6 +56,7 @@ public class FightersService extends Service {
     private Thread worker;
     private PowerManager.WakeLock wake;
     private Notification.Builder note;
+    private Texts texts = new Texts(null);
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -74,7 +75,11 @@ public class FightersService extends Service {
         final String file = intent == null ? null : intent.getStringExtra("file");
         final String game = intent == null ? null : intent.getStringExtra("game");
         final String language = intent == null ? null : intent.getStringExtra("language");
-        foreground();
+        texts = Texts.of(intent);
+        final String verb = args == null || args.length == 0 ? "" : args[0];
+        foreground(verb.equals("remove") ? texts.get("android.note_removing", "Removing fighters")
+                 : verb.equals("only-shared") ? texts.get("step.shared", "Updating what the added characters share")
+                 : texts.get("android.note_importing", "Importing fighters"));
         wake = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,
                 "goldenfist:fighters");
         wake.acquire(2 * 3600 * 1000L);
@@ -95,16 +100,17 @@ public class FightersService extends Service {
         if (pid > 0) signal(pid, 15); // (the importer stops between pieces, leaves no half pack, ends with 143)
     }
 
-    private void foreground() {
+    private void foreground(String title) {
         final NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, getString(R.string.fighters),
-                NotificationManager.IMPORTANCE_LOW));
+        // (its name in Android's settings of the app's notifications: in the language of the run that made it last)
+        nm.createNotificationChannel(new NotificationChannel(CHANNEL,
+                texts.get("android.note_fighters_channel", "Fighters"), NotificationManager.IMPORTANCE_LOW));
         final PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, LauncherActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         note = new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(getString(R.string.fighters))
-                .setContentText(getString(R.string.fighters_starts))
+                .setContentTitle(title)
+                .setContentText(texts.get("android.note_starting", "Starting"))
                 .setContentIntent(open)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -182,8 +188,10 @@ public class FightersService extends Service {
                 final boolean isFile = a.equals("@file");
                 final int fd = open(isFile ? file : game);
                 if (fd < 0) {
-                    say.accept("@error " + (isFile ? "the file cannot be opened any more: choose it again"
-                                                   : "the chosen game cannot be opened: choose it again"));
+                    say.accept("@error " + (isFile
+                            ? texts.get("app.android_file_gone", "The file cannot be opened any more: choose it again.")
+                            : texts.get("check.android_game_gone",
+                                        "The chosen .wua cannot be opened any more: choose it again.")));
                     for (int k : kept) ParcelFileDescriptor.adoptFd(k).close();
                     return 1;
                 }
@@ -203,7 +211,8 @@ public class FightersService extends Service {
         final int[] fds = new int[1];
         final int pid = spawn(argv, env.toArray(new String[0]), keep, fds);
         if (pid <= 0) {
-            say.accept("@error the importer did not start (" + -pid + ")");
+            say.accept("@error " + texts.get("android.fighters_not_started", "The importer did not start ({code}).",
+                                             "code", Integer.toString(-pid)));
             for (int k : keep) ParcelFileDescriptor.adoptFd(k).close();
             return 1;
         }
@@ -215,10 +224,13 @@ public class FightersService extends Service {
             for (String line; (line = lines.readLine()) != null;) {
                 say.accept(line);
                 if (line.startsWith("@step ")) {
-                    // ("fighter NAME I N": NAME I/N; "shared": what all added fighters share)
+                    // ("fighter NAME I N": the fighter's name, I of N; "shared": what all added fighters share)
                     final String[] w = line.substring(6).split(" ");
-                    step = w[0].equals("fighter") && w.length >= 4 ? w[1] + " " + w[2] + "/" + w[3]
-                         : w[0].equals("shared") ? getString(R.string.fighters_shared) : w[0];
+                    step = w[0].equals("fighter") && w.length >= 4
+                         ? texts.get("android.note_fighter", "{name} · {i} of {n}", "name",
+                                     texts.get("name." + w[1], w[1]), "i", w[2], "n", w[3])
+                         : w[0].equals("shared") ? texts.get("step.shared", "Updating what the added characters share")
+                         : w[0];
                     progress(step, 0, 0);
                 } else if (line.startsWith("@progress ")) {
                     final String[] p = line.split(" ");

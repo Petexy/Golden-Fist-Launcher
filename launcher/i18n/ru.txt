@@ -1,17 +1,34 @@
 # Golden Fist Launcher: its texts in Russian. Format: launcher/core/i18n.h; how to change or add a text:
+android.back_again = Нажмите «Назад» еще раз, чтобы выйти из игры
+android.build_no_kit = В этом приложении нет набора для сборки игры.
+android.build_not_started = Программа сборки не запустилась ({code}).
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Драйвер Vulkan
 android.driver_about = Что рисует игру. Автоматически: Turnip из Mesa, который идёт вместе с приложением, на поддерживаемых им GPU Adreno, иначе собственный драйвер телефона. Драйвер телефона: всегда драйвер телефона. Игра берёт его при запуске.
 android.driver_auto = Автоматически
 android.driver_system = Драйвер телефона
+android.fighters_not_started = Импортер не запустился ({code}).
+android.game_cannot_open = Выбранную игру не удается открыть ({error}): выберите ее снова в лаунчере.
+android.game_folders = Не удается подготовить папки игры: {error}
+android.game_no_program = Программы игры нет: сначала установите игру в лаунчере.
 android.gpu_check = Проверка GPU
 android.gpu_check_about = Что из нужного игре даёт драйвер Vulkan этого телефона и какой драйвер берёт игра. Enter запускает её снова.
 android.gpu_check_none = Ещё не запускалась: Enter запускает её.
+android.note_build_channel = Сборка игры
+android.note_building = Сборка Tekken Tag Tournament 2
+android.note_fighter = {name} · {i} из {n}
+android.note_fighters_channel = Бойцы
+android.note_importing = Импорт бойцов
+android.note_kit = Распаковка набора для сборки
+android.note_removing = Удаление бойцов
+android.note_starting = Запуск
 android.share_gpu_check = Поделиться проверкой GPU
 android.share_gpu_check_about = Весь отчёт, через меню «Поделиться» Android.
 android.share_log = Поделиться журналом игры
 android.share_log_about = Журнал последней игры, через меню «Поделиться» Android: отправьте его вместе с сообщением о проблеме.
+app.android_build_ended = Процесс сборки завершился раньше самой сборки: его остановил Android. Установка продолжится с того места, где остановилась.
+app.android_build_not_started = Процесс сборки не запустился: Android отказал его службе.
 app.android_build_refused = Android не запустил процесс сборки.
 app.android_choose_game = Сначала выберите .wua игры.
 app.android_fighters_ended = Android завершил импортёр раньше, чем тот закончил: скорее всего, телефону не хватило памяти. Наполовину сделанных пакетов не осталось: закройте другие приложения и повторите (в разделе «Бойцы» сказано, что осталось завершить).

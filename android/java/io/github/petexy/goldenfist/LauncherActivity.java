@@ -52,6 +52,18 @@ public class LauncherActivity extends SDLActivity {
             Os.setenv("XDG_CONFIG_HOME", new File(home, "config").getAbsolutePath(), true);
             Os.setenv("XDG_DATA_HOME", new File(home, "data").getAbsolutePath(), true);
             Os.setenv("XDG_CACHE_HOME", getCacheDir().getAbsolutePath(), true);
+            // The launcher's "System" language is the phone's: its list as gettext's LANGUAGE ("pl_PL:en_US"; an
+            // app's process has no LANG), which the launcher reads as on Linux.
+            final android.os.LocaleList locales = getResources().getConfiguration().getLocales();
+            final StringBuilder list = new StringBuilder();
+            for (int i = 0; i < locales.size(); ++i) {
+                final java.util.Locale l = locales.get(i);
+                if (l.getLanguage().isEmpty()) continue;
+                if (list.length() > 0) list.append(':');
+                list.append(l.getLanguage());
+                if (!l.getCountry().isEmpty()) list.append('_').append(l.getCountry());
+            }
+            Os.setenv("LANGUAGE", list.toString(), true);
             Os.setenv("TTT2_ANDROID_FILES", getFilesDir().getAbsolutePath(), true);
             Os.setenv("TTT2_ANDROID_TOOLS", getApplicationInfo().nativeLibraryDir, true);
             Os.setenv("TTT2_ANDROID_ABI", Build.SUPPORTED_ABIS[0], true);
@@ -142,9 +154,10 @@ public class LauncherActivity extends SDLActivity {
         return pidOf(":build") > 0;
     }
 
-    public boolean startGame() {
+    /** The game's activity; texts: its own in the launcher's language (Texts). */
+    public boolean startGame(String[] texts) {
         try {
-            startActivity(new Intent(this, GameActivity.class));
+            startActivity(new Intent(this, GameActivity.class).putExtra("texts", texts));
             return true;
         } catch (Exception e) {
             Log.e(TAG, "the game's activity: " + e);
@@ -157,8 +170,11 @@ public class LauncherActivity extends SDLActivity {
         if (pid > 0) android.os.Process.killProcess(pid);
     }
 
-    /** The build of the game program, in the ":build" process; its log and end are files the launcher follows. */
-    public boolean startBuild(String game, boolean resume) {
+    /**
+     * The build of the game program, in the ":build" process; its log and end are files the launcher follows. texts:
+     * its notification's and error lines' texts in the launcher's language (Texts).
+     */
+    public boolean startBuild(String game, boolean resume, String[] texts) {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             // (The build's notification: asked once; the build runs either way.)
@@ -169,7 +185,8 @@ public class LauncherActivity extends SDLActivity {
             Storage.buildStatus(this).delete();
         }
         try {
-            final Intent start = new Intent(this, BuildService.class).putExtra("game", game).putExtra("resume", resume);
+            final Intent start = new Intent(this, BuildService.class).putExtra("game", game).putExtra("resume", resume)
+                    .putExtra("texts", texts);
             startForegroundService(start);
             return true;
         } catch (Exception e) {
@@ -204,9 +221,9 @@ public class LauncherActivity extends SDLActivity {
     /**
      * The importer in the ":fighters" process (FightersService): args are its arguments, with "@file" and "@game" in
      * place of the documents `file` and `game`, which that process opens; its log and end are files the launcher
-     * follows.
+     * follows. language: the importer's (its own lines); texts: the service's (Texts), both the launcher's.
      */
-    public boolean startFighters(String[] args, String file, String game, String language) {
+    public boolean startFighters(String[] args, String file, String game, String language, String[] texts) {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
@@ -216,7 +233,8 @@ public class LauncherActivity extends SDLActivity {
         Storage.fightersStatus(this).delete();
         try {
             final Intent start = new Intent(this, FightersService.class).putExtra("args", args)
-                    .putExtra("file", file).putExtra("game", game).putExtra("language", language);
+                    .putExtra("file", file).putExtra("game", game).putExtra("language", language)
+                    .putExtra("texts", texts);
             startForegroundService(start);
             return true;
         } catch (Exception e) {

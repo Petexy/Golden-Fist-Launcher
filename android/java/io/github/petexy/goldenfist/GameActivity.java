@@ -28,6 +28,7 @@ public class GameActivity extends SDLActivity {
     private String[] arguments = new String[0];
     private String problem;
     private long backPressed;
+    private Texts texts = new Texts(null);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -37,9 +38,11 @@ public class GameActivity extends SDLActivity {
 
     /** The game's file, its .wua as an open file and its environment, before SDL loads anything. */
     private void prepare() {
+        texts = Texts.of(getIntent()); // (the launcher's, in its language)
         final File lib = Storage.library(this);
         if (!lib.isFile()) {
-            problem = "There is no game program: build it (or import one) in the launcher first.";
+            problem = texts.get("android.game_no_program",
+                                "There is no game program: install the game in the launcher first.");
             return;
         }
         // (Android 14 and newer refuse to load code from a file the app can write.)
@@ -47,7 +50,7 @@ public class GameActivity extends SDLActivity {
         library = lib.getAbsolutePath();
         final Uri game = Storage.game(this);
         if (game == null) {
-            problem = "No game chosen: choose your .wua in the launcher first.";
+            problem = texts.get("app.android_choose_game", "Choose the game's .wua first.");
             return;
         }
         try {
@@ -56,7 +59,9 @@ public class GameActivity extends SDLActivity {
             // (Kept open for the game's whole run: the runtime reads through it.)
             arguments = new String[] {"/proc/self/fd/" + file.detachFd()};
         } catch (Exception e) {
-            problem = "The chosen game cannot be opened (" + e.getMessage() + "): choose it again in the launcher.";
+            problem = texts.get("android.game_cannot_open",
+                                "The chosen game cannot be opened ({error}): choose it again in the launcher.",
+                                "error", String.valueOf(e.getMessage()));
             return;
         }
         try {
@@ -80,7 +85,8 @@ public class GameActivity extends SDLActivity {
                 }
             }
         } catch (Exception e) {
-            problem = "The game's folders cannot be made ready: " + e.getMessage();
+            problem = texts.get("android.game_folders", "The game's folders cannot be made ready: {error}",
+                                "error", String.valueOf(e.getMessage()));
         }
         Log.i(TAG, "game " + library + " " + String.join(" ", arguments));
     }
@@ -180,7 +186,8 @@ public class GameActivity extends SDLActivity {
             finish();
         } else {
             backPressed = now;
-            Toast.makeText(this, "Press back again to leave the game", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, texts.get("android.back_again", "Press back again to leave the game"),
+                           Toast.LENGTH_SHORT).show();
         }
     }
 

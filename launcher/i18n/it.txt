@@ -1,17 +1,34 @@
 # Golden Fist Launcher: its texts in Italian. Format: launcher/core/i18n.h; how to change or add a text:
+android.back_again = Premi di nuovo Indietro per uscire dal gioco
+android.build_no_kit = Questa app non ha un kit per compilare il gioco.
+android.build_not_started = Il programma della compilazione non si è avviato ({code}).
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Driver Vulkan
 android.driver_about = Cosa disegna il gioco. Automatico: Turnip di Mesa, incluso nell'app, sulle GPU Adreno che supporta, altrimenti il driver del telefono. Quello del telefono: sempre il driver del telefono. Il gioco lo usa all'avvio.
 android.driver_auto = Automatico
 android.driver_system = Quello del telefono
+android.fighters_not_started = L'importatore non si è avviato ({code}).
+android.game_cannot_open = Il gioco scelto non si può aprire ({error}): sceglilo di nuovo nel launcher.
+android.game_folders = Le cartelle del gioco non si possono preparare: {error}
+android.game_no_program = Non c'è il programma del gioco: installa prima il gioco nel launcher.
 android.gpu_check = Controllo GPU
 android.gpu_check_about = Cosa offre il driver Vulkan di questo telefono di ciò che serve al gioco, e quale driver usa il gioco. Invio lo ripete.
 android.gpu_check_none = Non ancora eseguito: Invio lo avvia.
+android.note_build_channel = Compilazione del gioco
+android.note_building = Compilazione di Tekken Tag Tournament 2
+android.note_fighter = {name} · {i} di {n}
+android.note_fighters_channel = Lottatori
+android.note_importing = Importazione dei lottatori
+android.note_kit = Estrazione del kit di compilazione
+android.note_removing = Rimozione dei lottatori
+android.note_starting = Avvio
 android.share_gpu_check = Condividi il controllo GPU
 android.share_gpu_check_about = Il rapporto completo, tramite il menu di condivisione di Android.
 android.share_log = Condividi il log del gioco
 android.share_log_about = Il log dell'ultima partita, tramite il menu di condivisione di Android: invialo con la segnalazione di un problema.
+app.android_build_ended = Il processo della compilazione è terminato prima di essa: Android l'ha fermato. L'installazione riprende da dove era rimasta.
+app.android_build_not_started = Il processo della compilazione non si è avviato: Android ha rifiutato il suo servizio.
 app.android_build_refused = Android non ha avviato il processo della compilazione.
 app.android_choose_game = Scegli prima il .wua del gioco.
 app.android_fighters_ended = Android ha chiuso l'importatore prima che finisse: molto probabilmente il telefono ha esaurito la memoria. Non è rimasto nessun pacchetto a metà: chiudi altre app, poi rifallo (Lottatori dice cosa resta da completare).

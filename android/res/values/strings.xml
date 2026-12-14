@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- (Names only: every text the app's Java shows is the launcher's, in its language: Texts.java.) -->
     <string name="app_name">Golden Fist Launcher</string>
     <string name="game_name">Tekken Tag Tournament 2</string>
-    <string name="building">Building Tekken Tag Tournament 2</string>
-    <string name="building_starts">Starting</string>
-    <string name="building_kit">Unpacking the build kit</string>
-    <string name="fighters">Fighters for Tekken Tag Tournament 2</string>
-    <string name="fighters_starts">Starting</string>
-    <string name="fighters_shared">What the added fighters share</string>
 </resources>

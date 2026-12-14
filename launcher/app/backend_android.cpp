@@ -4,9 +4,11 @@
 
 #include "backend_android.h"
 #include "backend_linux.h"
+#include "definitions.h"
 #include "fighters.h"
 #include "fighters_status.h"
 #include "status.h"
+#include "steps.h"
 
 #include "i18n.h"
 #include "utf8_path.h"
@@ -143,6 +145,52 @@ jvalue jv(bool b) {
     jvalue v;
     v.z = b ? JNI_TRUE : JNI_FALSE;
     return v;
+}
+
+// The texts the app's Java shows (Texts.java: the build's and the importer's notifications and error lines, the game's
+// "back again" and its problems at start), in the launcher's language, as KEY, TEXT pairs handed over with each start:
+// the catalogs are here, Java has none. The keys are the catalogs'; "name.<fighter>" the fighters' names.
+jobjectArray java_texts(Jni& j) {
+    std::vector<std::pair<std::string, std::string>> t = {
+        {"android.note_build_channel", tr("android.note_build_channel", "Building the game")},
+        {"android.note_building", tr("android.note_building", "Building Tekken Tag Tournament 2")},
+        {"android.note_starting", tr("android.note_starting", "Starting")},
+        {"android.note_kit", tr("android.note_kit", "Unpacking the build kit")},
+        {"android.note_fighters_channel", tr("android.note_fighters_channel", "Fighters")},
+        {"android.note_importing", tr("android.note_importing", "Importing fighters")},
+        {"android.note_removing", tr("android.note_removing", "Removing fighters")},
+        {"android.note_fighter", tr("android.note_fighter", "{name} · {i} of {n}")},
+        {"step.shared", tr("step.shared", "Updating what the added characters share")},
+        {"app.android_choose_game", tr("app.android_choose_game", "Choose the game's .wua first.")},
+        {"check.android_game_gone",
+         tr("check.android_game_gone", "The chosen .wua cannot be opened any more: choose it again.")},
+        {"app.android_file_gone", tr("app.android_file_gone", "The file cannot be opened any more: choose it again.")},
+        {"android.build_no_kit", tr("android.build_no_kit", "This app has no kit to build the game with.")},
+        {"android.build_not_started", tr("android.build_not_started", "The build's program did not start ({code}).")},
+        {"android.fighters_not_started", tr("android.fighters_not_started", "The importer did not start ({code}).")},
+        {"android.back_again", tr("android.back_again", "Press back again to leave the game")},
+        {"android.game_no_program",
+         tr("android.game_no_program", "There is no game program: install the game in the launcher first.")},
+        {"android.game_cannot_open",
+         tr("android.game_cannot_open", "The chosen game cannot be opened ({error}): choose it again in the launcher.")},
+        {"android.game_folders", tr("android.game_folders", "The game's folders cannot be made ready: {error}")},
+    };
+    // (the builder's steps by their ids, "@step compile ...": as the launcher's own list names them)
+    for (const StepLine& step : build_steps({}, false, false)) t.emplace_back("step." + step.id, step.text);
+    for (const fighters::Definition& d : fighters::definitions())
+        t.emplace_back(std::string("name.") + d.name, fighters::display_of(d));
+    jclass string_class = j.env->FindClass("java/lang/String");
+    jobjectArray out = j.env->NewObjectArray(static_cast<jsize>(2 * t.size()), string_class, nullptr);
+    j.env->DeleteLocalRef(string_class);
+    jsize at = 0;
+    for (const auto& [key, text] : t) {
+        for (const std::string* s : {&key, &text}) {
+            jstring js = j.string(*s);
+            j.env->SetObjectArrayElement(out, at++, js);
+            j.env->DeleteLocalRef(js);
+        }
+    }
+    return out;
 }
 
 // A document opened for reading in this process (the activity's openDocument): its descriptor, which the caller
@@ -663,9 +711,10 @@ std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents even
     const AppPlaces& a = app_places();
     auto job = follow_service(post, std::move(events),
                               {a.build_log(), a.build_status(), "buildRunning",
-                               "the build's process did not start (Android refused its service)",
-                               "the build's process ended before the build did (Android stopped it); Install goes on "
-                               "from where it was"});
+                               tr("app.android_build_not_started",
+                                  "The build's process did not start: Android refused its service."),
+                               tr("app.android_build_ended", "The build's process ended before the build did: "
+                                                             "Android stopped it. Install goes on from where it was.")});
     static_cast<Followed&>(*job).stop = [] {
         Jni j;
         j.call_void("stopBuild", "()V");
@@ -760,8 +809,11 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
             return refused(post_, std::move(events), tr("app.android_choose_game", "Choose the game's .wua first."));
         Jni j;
         jstring u = j ? j.string(argv[1]) : nullptr;
-        const bool started = j.call_bool("startBuild", "(Ljava/lang/String;Z)Z", {jv(u), jv(argv[2] == "resume")});
+        jobjectArray texts = j ? java_texts(j) : nullptr;
+        const bool started = j.call_bool("startBuild", "(Ljava/lang/String;Z[Ljava/lang/String;)Z",
+                                         {jv(u), jv(argv[2] == "resume"), jv(static_cast<jobject>(texts))});
         if (u) j.env->DeleteLocalRef(u);
+        if (texts) j.env->DeleteLocalRef(texts);
         if (!started) {
             if (error) *error = tr("app.android_build_refused", "Android did not start the build's process.");
             return nullptr;
@@ -770,7 +822,10 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
     }
     if (what == "android:play") {
         Jni j;
-        if (!j.call_bool("startGame", "()Z")) {
+        jobjectArray texts = j ? java_texts(j) : nullptr;
+        const bool started = j.call_bool("startGame", "([Ljava/lang/String;)Z", {jv(static_cast<jobject>(texts))});
+        if (texts) j.env->DeleteLocalRef(texts);
+        if (!started) {
             if (error) *error = tr("app.android_game_refused", "Android did not start the game's activity.");
             return nullptr;
         }
@@ -838,12 +893,15 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
             j.env->DeleteLocalRef(a);
         }
         jstring file = j.string(argv[1]), game = j.string(argv[2]), language = j.string(i18n::language());
-        const bool started =
-            j.call_bool("startFighters", "([Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
-                        {jv(static_cast<jobject>(args)), jv(static_cast<jobject>(file)),
-                         jv(static_cast<jobject>(game)), jv(static_cast<jobject>(language))});
+        jobjectArray texts = java_texts(j);
+        const bool started = j.call_bool(
+            "startFighters",
+            "([Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)Z",
+            {jv(static_cast<jobject>(args)), jv(static_cast<jobject>(file)), jv(static_cast<jobject>(game)),
+             jv(static_cast<jobject>(language)), jv(static_cast<jobject>(texts))});
         for (jobject o : {static_cast<jobject>(args), static_cast<jobject>(file), static_cast<jobject>(game),
-                          static_cast<jobject>(language), static_cast<jobject>(string_class)})
+                          static_cast<jobject>(language), static_cast<jobject>(string_class),
+                          static_cast<jobject>(texts)})
             j.env->DeleteLocalRef(o);
         if (!started) {
             if (error) *error = tr("app.android_fighters_refused", "Android did not start the importer's process.");

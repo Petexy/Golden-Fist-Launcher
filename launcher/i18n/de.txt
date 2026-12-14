@@ -1,17 +1,34 @@
 # Golden Fist Launcher: its texts in German. Format: launcher/core/i18n.h; how to change or add a text:
+android.back_again = Drücke noch einmal Zurück, um das Spiel zu verlassen
+android.build_no_kit = Diese App hat kein Kit, um das Spiel zu erstellen.
+android.build_not_started = Das Programm des Builds ist nicht gestartet ({code}).
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Vulkan-Treiber
 android.driver_about = Was das Spiel zeichnet. Automatisch: Mesas Turnip, das mit der App kommt, auf den Adreno-GPUs, auf denen es läuft, sonst der eigene Treiber des Telefons. Der des Telefons: immer der Treiber des Telefons. Das Spiel übernimmt ihn beim Start.
 android.driver_auto = Automatisch
 android.driver_system = Der des Telefons
+android.fighters_not_started = Der Importer ist nicht gestartet ({code}).
+android.game_cannot_open = Das gewählte Spiel lässt sich nicht öffnen ({error}): Wähle es im Launcher erneut.
+android.game_folders = Die Ordner des Spiels lassen sich nicht vorbereiten: {error}
+android.game_no_program = Es gibt kein Spielprogramm: Installiere das Spiel zuerst im Launcher.
 android.gpu_check = GPU-Prüfung
 android.gpu_check_about = Was der Vulkan-Treiber dieses Telefons von dem bietet, was das Spiel braucht, und welchen Treiber das Spiel nimmt. Enter führt sie erneut aus.
 android.gpu_check_none = Noch nicht ausgeführt: Enter führt sie aus.
+android.note_build_channel = Das Spiel wird erstellt
+android.note_building = Tekken Tag Tournament 2 wird erstellt
+android.note_fighter = {name} · {i} von {n}
+android.note_fighters_channel = Kämpfer
+android.note_importing = Kämpfer werden importiert
+android.note_kit = Das Build-Kit wird entpackt
+android.note_removing = Kämpfer werden entfernt
+android.note_starting = Startet
 android.share_gpu_check = GPU-Prüfung teilen
 android.share_gpu_check_about = Der ganze Bericht, über das Teilen-Menü von Android.
 android.share_log = Protokoll des Spiels teilen
 android.share_log_about = Das Protokoll des letzten Spiels, über das Teilen-Menü von Android: schick es mit einer Fehlermeldung.
+app.android_build_ended = Der Prozess des Builds endete vor dem Build: Android hat ihn gestoppt. Die Installation macht dort weiter, wo sie war.
+app.android_build_not_started = Der Prozess des Builds ist nicht gestartet: Android hat seinen Dienst abgelehnt.
 app.android_build_refused = Android hat den Prozess des Builds nicht gestartet.
 app.android_choose_game = Wähle zuerst die .wua des Spiels.
 app.android_fighters_ended = Android hat den Importer beendet, bevor er fertig war: Dem Telefon ging sehr wahrscheinlich der Arbeitsspeicher aus. Kein halb fertiges Paket ist geblieben: Schließe andere Apps und mach es dann noch einmal (Kämpfer sagt, was noch abzuschließen ist).

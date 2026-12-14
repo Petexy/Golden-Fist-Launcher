@@ -2,17 +2,34 @@
 # launcher/i18n/extract.py: do not edit (change the English where it is used). Format and how to add a
 # language: docs/LAUNCHER.md#languages.
 
+android.back_again = Press back again to leave the game
+android.build_no_kit = This app has no kit to build the game with.
+android.build_not_started = The build's program did not start ({code}).
 android.driver = Vulkan driver
 android.driver_about = What draws the game. Automatic: Mesa's Turnip, which comes with the app, on the Adreno GPUs it runs, else the phone's own driver. The phone's own: always the phone's driver. The game takes it when it starts.
 android.driver_auto = Automatic
 android.driver_system = The phone's own
+android.fighters_not_started = The importer did not start ({code}).
+android.game_cannot_open = The chosen game cannot be opened ({error}): choose it again in the launcher.
+android.game_folders = The game's folders cannot be made ready: {error}
+android.game_no_program = There is no game program: install the game in the launcher first.
 android.gpu_check = GPU check
 android.gpu_check_about = What this phone's Vulkan driver offers of what the game needs, and which driver the game takes. Enter runs it again.
 android.gpu_check_none = Not run yet: Enter runs it.
+android.note_build_channel = Building the game
+android.note_building = Building Tekken Tag Tournament 2
+android.note_fighter = {name} · {i} of {n}
+android.note_fighters_channel = Fighters
+android.note_importing = Importing fighters
+android.note_kit = Unpacking the build kit
+android.note_removing = Removing fighters
+android.note_starting = Starting
 android.share_gpu_check = Share the GPU check
 android.share_gpu_check_about = The whole report, through Android's share sheet.
 android.share_log = Share the game's log
 android.share_log_about = The last game's log, through Android's share sheet: send it with a report of a problem.
+app.android_build_ended = The build's process ended before the build did: Android stopped it. Install goes on from where it was.
+app.android_build_not_started = The build's process did not start: Android refused its service.
 app.android_build_refused = Android did not start the build's process.
 app.android_choose_game = Choose the game's .wua first.
 app.android_fighters_ended = Android ended the importer before it was done: the phone most likely ran short of memory. No half-made pack is left: close other apps, then do it again (Fighters says what is left to finish).
