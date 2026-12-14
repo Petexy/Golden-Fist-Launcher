@@ -14,10 +14,12 @@ endif()
 add_library(ttt2_fighters STATIC
     archive.cpp
     art.cpp
+    bc.cpp
     definitions.cpp
     fighter_file.cpp
     fighters.cpp
     image.cpp
+    nut.cpp
     packs.cpp
     pyjson.cpp
     shared_build.cpp
