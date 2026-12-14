@@ -17,6 +17,7 @@ add_library(ttt2_fighters STATIC
     definitions.cpp
     fighter_file.cpp
     fighters.cpp
+    image.cpp
     packs.cpp
     pyjson.cpp
     shared_build.cpp
