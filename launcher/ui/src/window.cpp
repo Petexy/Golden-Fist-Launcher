@@ -92,6 +92,9 @@ bool Window::try_open(const WindowOptions& o, const char* video, const char* ren
     SDL_WindowFlags flags =
         SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
     if (gamescope_ || o.start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+#if defined(__ANDROID__)
+    flags |= SDL_WINDOW_FULLSCREEN; // (a phone's screen, the system's bars hidden: the launcher draws to its edges)
+#endif
     window_ = SDL_CreateWindow(o.title.c_str(), w, h, flags);
     if (!window_) {
         why = SDL_GetError();

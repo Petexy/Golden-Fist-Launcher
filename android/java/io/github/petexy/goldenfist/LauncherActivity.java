@@ -14,9 +14,11 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.system.Os;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -65,6 +67,24 @@ public class LauncherActivity extends SDLActivity {
     @Override
     protected String[] getLibraries() {
         return new String[] {"ttt2launcher"}; // (SDL is built into it)
+    }
+
+    /**
+     * Android's back (the navigation bar's button or gesture, a keyboard's key) reaches the launcher as Escape, its
+     * Back (SDL would send it as AC_BACK, which did not arrive in SDL 3.4.18 on the emulator); a controller's buttons
+     * stay SDL's.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+            } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
+            }
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
