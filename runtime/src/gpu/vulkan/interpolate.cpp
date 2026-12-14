@@ -382,8 +382,22 @@ bool near(float a, float b) { return std::abs(a - b) <= 1e-4f + 1e-5f * std::abs
 } // namespace
 
 bool Renderer::logs_frames() {
-    const bool on = frames_per_frame_ > 1 || overlay::current().window != nullptr;
+    const bool view = overlay::current().window != nullptr;
+    // (A bench or A/B renders the logged frame again, whatever the GPU's speed.)
+    static const bool bench = std::getenv("TTT2_GPU_BENCH") != nullptr || std::getenv("TTT2_GPU_AB") != nullptr;
+    bool on = frames_per_frame_ > 1 || view;
+    if (frames_per_frame_ > 1 && !view && !bench) {
+        on = !extra_frames_unlogged();
+    } else if (gpu_unlogged_) {
+        gpu_unlogged_ = false; // (the view window logs: the windows' own figures decide again)
+        gpu_work_window_ = gpu_replay_window_ = 0;
+        gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+    }
     if (on && !logging_) {
+        // A target's start is kept only if it was rewritten after being
+        // carried the frame before, which the frames not logged did not
+        // note: kept the first time.
+        for (const auto& t : targets_) t->rewrites = true;
         create_records();
         frame_records_[current_record_].clear();
     }
@@ -761,6 +775,7 @@ bool Renderer::want_replays() {
                 gpu_replay_ratio_ += (ratio - gpu_replay_ratio_) * 0.25;
             }
             gpu_work_ = gpu_work_ == 0 ? work : gpu_work_ + (work - gpu_work_) * 0.25;
+            gpu_last_window_work_ = work;
             const double extra = frames_per_frame_ - 1;
             const double need = gpu_work_ * (1.0 + extra * gpu_replay_ratio_);
             const double window_need = work * (1.0 + extra * ratio);
@@ -823,6 +838,58 @@ bool Renderer::want_replays() {
         return false;
     }
     return true;
+}
+
+// Each frame while there are extra frames to show and nothing else needs the
+// log: whether the next frame goes unlogged (their GPU too slow for them).
+bool Renderer::extra_frames_unlogged() {
+    static const bool trace = std::getenv("TTT2_TRACE_INTERP") != nullptr;
+    if (!gpu_unlogged_) {
+        if (!gpu_skipping_ || gpu_trying_ > 0) return false;
+        // Left out just now (want_replays): the log stops too.
+        gpu_unlogged_ = true;
+        gpu_unlogged_windows_ = 0;
+        gpu_logged_work_ = gpu_last_window_work_;
+        gpu_work_window_ = gpu_replay_window_ = 0;
+        gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+        if (trace) {
+            std::fprintf(stderr, "interp: frames no longer logged (logged frame %.1f ms of GPU), a try in %u frames\n",
+                         gpu_logged_work_ * 1000.0, gpu_retry_in_);
+        }
+        return true;
+    }
+    ++slow_skipped_replays_;
+    if (++gpu_window_frames_ < 16) return true;
+    const double work = gpu_work_window_ / gpu_window_frames_;
+    const uint32_t frames = gpu_window_frames_;
+    gpu_work_window_ = gpu_replay_window_ = 0;
+    gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+    ++gpu_unlogged_windows_;
+    if (gpu_unlogged_windows_ == 1) return true; // (still logged command buffers in it)
+    if (gpu_unlogged_windows_ == 2) {
+        gpu_plain_work_ = work;
+        if (work > 0.0005 && gpu_logged_work_ > 0) gpu_log_ratio_ = std::clamp(gpu_logged_work_ / work, 1.0, 2.0);
+    } else {
+        gpu_plain_work_ += (work - gpu_plain_work_) * 0.25;
+    }
+    const double budget = 1.0 / 60;
+    const double need = gpu_plain_work_ * gpu_log_ratio_ * (1.0 + (frames_per_frame_ - 1) * gpu_replay_ratio_);
+    const bool fits = need <= budget - 0.0025;
+    gpu_retry_in_ -= std::min(gpu_retry_in_, frames);
+    if (trace && gpu_unlogged_windows_ == 2) {
+        std::fprintf(stderr, "interp: unlogged frame %.1f ms of GPU, the log adds %.0f%%, with extra frames %.1f ms\n",
+                     work * 1000.0, (gpu_log_ratio_ - 1.0) * 100.0, need * 1000.0);
+    }
+    if (!fits && gpu_retry_in_ > 0) return true;
+    // A try (want_replays: two windows logged and drawn, the second deciding).
+    if (trace) {
+        std::fprintf(stderr, "interp: a try (%s): unlogged frame %.1f ms of GPU, with log and extra frames %.1f ms\n",
+                     fits ? "they would fit" : "its time", gpu_plain_work_ * 1000.0, need * 1000.0);
+    }
+    gpu_unlogged_ = false;
+    gpu_trying_ = 2;
+    gpu_skipping_ = false;
+    return false;
 }
 
 void Renderer::end_replay() {

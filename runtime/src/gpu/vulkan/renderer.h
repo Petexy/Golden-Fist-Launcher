@@ -637,6 +637,22 @@ private:
     uint32_t gpu_window_frames_ = 0, gpu_window_replays_ = 0, gpu_window_behind_ = 0;
     uint32_t gpu_retry_in_ = 600, gpu_retry_every_ = 600, gpu_trying_ = 0;
     bool gpu_skipping_ = false, gpu_logged_skipping_ = false;
+    // While they are left out (and no view window or bench needs the log)
+    // the frames are not logged either: the log costs the frame itself
+    // (the constants' copies and the carried targets', on the command
+    // processor's thread, which shares a phone's fast cores with the title,
+    // and on the GPU, where a copy splits a tiling GPU's render pass:
+    // Snapdragon 732G at 960x540, 120 fps that showed no extra frame ran
+    // 43.5 fps, unlogged 50.3, 60 fps 50.7). Unlogged, the GPU's frame is
+    // the frame's own work; what the
+    // log adds to it (the last logged window's work to the second unlogged
+    // one's: the first still holds logged command buffers) scales it into
+    // what a frame with its extra frames would need, which may take them up
+    // again before the next try. A try that does not fit measures it anew.
+    bool gpu_unlogged_ = false;
+    uint32_t gpu_unlogged_windows_ = 0;
+    double gpu_last_window_work_ = 0, gpu_logged_work_ = 0, gpu_plain_work_ = 0, gpu_log_ratio_ = 1.0;
+    bool extra_frames_unlogged(); // logs_frames(), each frame: whether the next one stays unlogged
     std::chrono::steady_clock::time_point replay_started_;
 
     // ----------------------------------------------- presentation (present.cpp)
