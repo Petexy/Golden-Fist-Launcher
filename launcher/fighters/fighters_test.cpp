@@ -1,8 +1,12 @@
 // The C++ file import on MADE-UP files written here (no game data in the repository): a file of fighters built as
 // import_character.py --export builds one (a zip with packs/<code>/... and manifest.json), imported into a scratch
 // characters folder (--no-shared: what all packs share needs the game), and the files it refuses.
+#include "bc.h"
 #include "fighter_file.h"
 #include "fighters.h"
+#include "image.h"
+#include "lmb.h"
+#include "nut.h"
 #include "packs.h"
 #include "pyjson.h"
 #include "sha256.h"
@@ -18,6 +22,10 @@
 #include <vector>
 
 namespace fs = std::filesystem;
+namespace bc = fighters::bc;
+namespace image = fighters::image;
+namespace lmb = fighters::lmb;
+namespace nut = fighters::nut;
 
 namespace {
 
@@ -307,6 +315,123 @@ void test_refused(const fs::path& root) {
     CHECK(r.code == 1 && r.starts("@error There is no file "));
 }
 
+// ------------------------------------------------------------------------------------------- pictures and layouts
+// Made-up pictures and a made-up layout; the digests are what the Python the C++ is ported from (bc.py, nut.py,
+// Pillow's LANCZOS and GaussianBlur, art._resize, lmb.py) makes of the same input, byte for byte.
+
+image::Bytes made_up_picture() {
+    image::Bytes b;
+    b.h = 8, b.w = 16;
+    for (int y = 0; y < b.h; ++y)
+        for (int x = 0; x < b.w; ++x) {
+            b.px.push_back(static_cast<uint8_t>((x * 37 + y * 11) % 256));
+            b.px.push_back(static_cast<uint8_t>((x * 5 + y * 71) % 256));
+            b.px.push_back(static_cast<uint8_t>((x * y * 13) % 256));
+            b.px.push_back(static_cast<uint8_t>(x < 12 ? 255 : (x * 40 + y * 9) % 256));
+        }
+    return b;
+}
+
+template <typename T> std::string bytes_of(const std::vector<T>& v) {
+    return std::string(reinterpret_cast<const char*>(v.data()), v.size() * sizeof(T));
+}
+
+void test_pictures() {
+    using launcher::sha256_hex;
+    image::Bytes img = made_up_picture();
+    auto png = image::read_png(image::write_png(img));
+    CHECK(png && png->w == 16 && png->h == 8 && png->px == img.px);
+    std::string enc = bc::encode_bc3(img);
+    CHECK(sha256_hex(enc) == "e743802824ae8d8bbb0d5240311157d9aa744b2eda4fae3e56b71e77113483ce");
+    CHECK(sha256_hex(bytes_of(bc::decode(2, enc, 16, 8).px)) ==
+          "5e66c2449072683b7a69207d5014ce2d60bb3d725e2f7b9d57ce0f466a0c08ee");
+    std::string file = nut::write(std::vector<nut::Texture>{nut::make_bc3(img, 0x12345678)});
+    CHECK(sha256_hex(file) == "315c28d78aaf3c4e5791f3544883f0890847e32b342e73e3c2b9a701739fe8a2");
+    CHECK(nut::write(nut::read(file)) == file);
+    std::vector<float> plane;
+    std::vector<uint8_t> grey;
+    for (int y = 0; y < 7; ++y)
+        for (int x = 0; x < 9; ++x) {
+            plane.push_back(static_cast<float>((x * 53 + y * 29) % 256) / 255.0f);
+            grey.push_back(static_cast<uint8_t>((x * 53 + y * 29) % 256));
+        }
+    const std::pair<std::pair<int, int>, const char*> sizes[] = {
+        {{4, 5}, "589dc1c35070a5d359989c066c4d57e5f3806f50e2c13896bba3574202d75946"},
+        {{13, 3}, "ccb438210994450e7f5941d3ed1a2100ab24b8b90ab4e7ad534ed21e10dedaf4"},
+        {{8, 2}, "a8535e878b42011671b3187197cf97adcc8302067033f1f1da325db665ce229d"},     // (the vertical pass first)
+        {{9, 12}, "19e365b92d011960be71b4caaa78127c7e8ecd29a7219290d590e6147062ecbf"}};
+    for (const auto& [wh, digest] : sizes)
+        CHECK(sha256_hex(bytes_of(image::lanczos(plane, 9, 7, wh.first, wh.second))) == digest);
+    CHECK(sha256_hex(bytes_of(image::gaussian_blur(grey, 9, 7, 1.0f))) ==
+          "3b7c5395006ab0198f6527cfa7bd413bd1527f97a97f9799bc7a016d92d85049");
+    CHECK(sha256_hex(bytes_of(image::gaussian_blur(grey, 9, 7, 2.5f))) ==
+          "c26255d291b88375f0fdb05ba0103c1167586f377ff7b9fb269ec52b18c12cdb");
+    CHECK(sha256_hex(bytes_of(image::resized(image::to_float(img), 5, 3).px)) ==
+          "897c8b22650e38db18145491ba62d1cd587252e6fa1a0372e33341631f961674");
+}
+
+void test_layout() {
+    const char kLayout[] =
+        "\x4c\x4d\x42\x00\x00\x00\x00\x10\x10\x01\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x78"
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        "\x00\x00\xf0\x01\x00\x00\x00\x0c\x00\x00\x00\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x06\x66\x61\x63\x65\x5f\x61\x00\x00"
+        "\x00\x00\x00\x06\x61\x74\x6c\x61\x73\x30\x00\x00\x00\x00\x00\x04\x68\x65\x61\x64\x00\x00\x00\x00\x00\x00\xf0\x02\x00\x00\x00\x03"
+        "\x00\x00\x00\x01\x01\x00\x00\x80\x00\x40\x01\x00\x00\x00\xf0\x03\x00\x00\x00\x07\x00\x00\x00\x01\x3f\x80\x00\x00\x00\x00\x00\x00"
+        "\x00\x00\x00\x00\x3f\x80\x00\x00\x41\x48\x00\x00\xc0\x40\x00\x00\x00\x00\xf1\x03\x00\x00\x00\x03\x00\x00\x00\x01\x41\x28\x00\x00"
+        "\xc0\x00\x00\x00\x00\x00\xf0\x04\x00\x00\x00\x05\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x42\x00\x00\x00\x41\x80\x00\x00"
+        "\x00\x00\xf0\x05\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\xf0\x07\x00\x00\x00\x05\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02"
+        "\x42\x80\x00\x00\x42\x80\x00\x00\x00\x00\xf0\x0c\x00\x00\x00\x0c\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x05"
+        "\xff\xff\xff\xff\x00\x00\x00\x05\x00\x01\x00\x00\x42\x70\x00\x00\x44\xa0\x00\x00\x44\x34\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        "\x00\x00\xf0\x0d\x00\x00\x00\x04\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\xf0\x22\x00\x00\x00\x05"
+        "\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\xf0\x24\x00\x00\x00\x16\x00\x00\x00\x00"
+        "\x00\x41\x00\x04\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x42\x00\x00\x00\x00\x00\x00\x00"
+        "\x3f\x00\x00\x00\x00\x00\x00\x00\x42\x00\x00\x00\x41\x80\x00\x00\x3f\x00\x00\x00\x3e\x80\x00\x00\x00\x00\x00\x00\x41\x80\x00\x00"
+        "\x00\x00\x00\x00\x3e\x80\x00\x00\x00\x00\x00\x01\x00\x02\x00\x00\x00\x02\x00\x03\x00\x00\x00\x27\x00\x00\x00\x07\x00\x00\x00\x02"
+        "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x01\x00\x01\x00\x00\x00\x00\x00\x2b\x00\x00\x00\x03"
+        "\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04"
+        "\x00\x00\x00\x0c\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x01"
+        "\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00\x0c\x00\x00\x00\x01\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00"
+        "\x00\x00\x00\x00\x00\x01\x00\x00\x80\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xf1\x05"
+        "\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00\x0c\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00"
+        "\x00\x00\x00\x03\x00\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x80\x00\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00"
+        "\x00\x00\x00\x00\x00\x00\x00\x27\x00\x00\x00\x07\x00\x00\x00\x05\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02"
+        "\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x04\x00\x00\x00\x0c"
+        "\x00\x00\x00\x02\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+        "\xff\xff\xff\xff\xff\xff\xff\xff\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x02\x00\x00\x00\x01\x00\x00\x00\x01"
+        "\x00\x00\x00\x05\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\x00\x00\x00\x00\x00"
+    ;
+    std::string d(kLayout, sizeof kLayout - 1);
+    lmb::Lmb lm = lmb::Lmb::read(d);
+    CHECK(lm.write() == d);
+    lmb::Sprite* sprite = lm.sprite(2);
+    CHECK(sprite && lm.sprite(5) && lm.shape(1) && !lm.sprite(1));
+    if (!sprite || !lm.sprite(5)) return;
+    lmb::Labels labels = lm.labels_of(*sprite);
+    CHECK(labels.has("face_a") && labels["face_a"] == 1 && lm.next_placement_id() == 3);
+    CHECK((lm.free_ids() == std::vector<int64_t>{3, 4}));
+    // the edits art.py makes, as lmbvec.py made them with lmb.py
+    CHECK(lm.symbol("face_b") == 4);
+    int64_t atlas = lm.add_atlas(32, 32, "atlas_b");
+    int64_t cid = lm.take_id(5);
+    CHECK(atlas == 1 && cid == 3);
+    lmb::Graphic g;
+    g.atlas = atlas;
+    g.verts = {{0, 0, 0, 0}, {8, 0, 1, 0}, {8, 8, 1, 1}, {0, 8, 0, 1}};
+    g.indices = {0, 1, 2, 0, 2, 3};
+    lm.add_shape(cid, {g});
+    CHECK(lm.add_label_like(*lm.sprite(2), "face_a", "face_b", {{1, cid}}) == 2);
+    size_t added = lm.clone_depth(*lm.sprite(5), 0, 1, std::nullopt, "copy", [](std::vector<double> m) {
+        return std::vector<double>{m[0] * 2, m[1], m[2], m[3] * 2, m[4] + 1, m[5]};
+    }, nullptr);
+    CHECK(added == 2);
+    lm.fix_depths();
+    std::string e = lm.write();
+    CHECK(e.size() == 1340 &&
+          launcher::sha256_hex(e) == "d722c4cd3501c89e19f40ce23bea626f6c565c5b7b3458f29dd13bdee8646941");
+    CHECK((lm.label_span(*lm.sprite(2), "face_b") == std::pair<int64_t, int64_t>{2, 3}));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -315,6 +440,8 @@ int main(int argc, char** argv) {
     fs::create_directories(root);
     test_json();
     test_unicode();
+    test_pictures();
+    test_layout();
     test_import(root);
     test_refused(root);
     fs::remove_all(root);

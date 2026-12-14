@@ -81,6 +81,10 @@ int main(int argc, char** argv) {
         std::fputs("ttt2-fighters: the following arguments are required: --game\n", stderr);
         return 2;
     }
+    if (!o.all && o.names.empty()) {     // (an argument error, as the Python's argparse gives it: no @error line)
+        std::fputs("ttt2-fighters: error: name the fighters to import, or --all\n", stderr);
+        return 2;
+    }
     for (int s : {SIGTERM, SIGHUP, SIGINT}) std::signal(s, on_signal);
     o.stop = &g_stop;
     std::string last_error;
