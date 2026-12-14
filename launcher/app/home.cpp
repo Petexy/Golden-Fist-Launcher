@@ -1024,7 +1024,11 @@ void App::home_task(const Box& crimson, const Box& blue) {
     {
         auto row = ui.open("task/numbers", fit(Box{.layout = Layout::Row, .gap = 22, .align = Align::Center},
                                                SeamFit::BlueRect));
-        text(ui, "task/pct", TextSpec{.text = pct, .style = tx::kPercent, .chroma = 3});
+        // (A window under the PC's smallest 600 points - a phone, the Steam Deck at 150 %: 533 - gets a smaller
+        // number, down to two thirds: what the task said under it stays in view.)
+        theme::TextStyle number = tx::kPercent;
+        number.size *= std::clamp(1 - (600 - ui.frame().size.y) / 150, 2 / 3.f, 1.f);
+        text(ui, "task/pct", TextSpec{.text = pct, .style = number, .chroma = 3});
         auto col = ui.open("task/where-col", Box{.w = Size::grow(), .gap = 4});
         if (!where.empty())
             text(ui, "task/where", TextSpec{where, tx::kLabelEm, ok ? c::kOk : failed ? c::kBad : c::kCyan});
