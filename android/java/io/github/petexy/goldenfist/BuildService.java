@@ -32,8 +32,9 @@ import java.util.zip.ZipInputStream;
  * open file it inherits. A foreground service with a notification and a wake lock, so that Android lets it run on
  * while the screen is off or the launcher is closed. Its output goes to files/logs/build.log and its end to
  * build.status ("running", then "exit N"): the launcher follows both, also after it was closed and opened again.
- * A stopped build (Cancel, Android's limit, the process killed) goes on from where it was at the next Install
- * (ttt2-build --resume, its work folder kept until it is done). The process ends with the build.
+ * A stopped build (Cancel, Android's limit, the process killed) goes on from where it was at the next Install or
+ * Update of the same game with the same kit (ttt2-build --resume, its work folder kept until it is done; the folder
+ * says which game and kit it is for). The process ends with the build.
  */
 public class BuildService extends Service {
     private static final String TAG = "GoldenFist";
@@ -170,7 +171,20 @@ public class BuildService extends Service {
         }
         final int fd = file.detachFd();
         final File work = Storage.buildWork(this);
-        if (!resume) deleteTree(work);
+        // What a stopped build made is used again only by the same game with the same kit (ttt2-build --resume
+        // trusts its work folder): else it starts afresh.
+        final File stamp = new File(work, ".for");
+        final String key = game + "\n" + version + "\n";
+        final String was = Storage.read(stamp, 4096);
+        if (!key.equals(was)) {
+            deleteTree(work);
+            work.mkdirs();
+            try (OutputStream out = new FileOutputStream(stamp)) {
+                out.write(key.getBytes(StandardCharsets.UTF_8));
+            }
+        } else {
+            say.accept("ttt2-build: going on from the stopped build's work (same game, kit " + version + ")");
+        }
         final String tools = getApplicationInfo().nativeLibraryDir;
         final File home = Storage.home(this);
         final String[] argv = {tools + "/libttt2-build.so", "build", "/proc/self/fd/" + fd,
