@@ -2,5 +2,7 @@
 <resources>
     <string name="app_name">Golden Fist Launcher</string>
     <string name="game_name">Tekken Tag Tournament 2</string>
-    <string name="gpu_check">GPU check</string>
+    <string name="building">Building Tekken Tag Tournament 2</string>
+    <string name="building_starts">Starting</string>
+    <string name="building_kit">Unpacking the build kit</string>
 </resources>

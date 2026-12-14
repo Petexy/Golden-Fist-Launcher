@@ -1,4 +1,5 @@
-/* What the GPU check (libttt2check.so) shows the app: its Java methods. */
+/* What the app's own native helpers show it: their Java methods (the GPU check libttt2check.so, the build's spawn
+   libttt2spawn.so, the driver choice libttt2driver.so). */
 {
   global:
     Java_*;

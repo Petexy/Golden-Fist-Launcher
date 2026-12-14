@@ -1,7 +1,10 @@
 package io.github.petexy.goldenfist;
 
-import android.app.Activity;
+import android.Manifest;
+import android.app.ActivityManager;
+import android.content.ClipData;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -9,12 +12,11 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
-import android.text.format.DateFormat;
+import android.system.Os;
 import android.util.Log;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import android.widget.Toast;
+
+import org.libsdl.app.SDLActivity;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -22,74 +24,53 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.ArrayList;
-import java.util.List;
 
 /**
- * The launcher: the player's own .wua (chosen once through the system's picker, read in place, never copied), the
- * game program built from it, Play, the GPU check and the logs to share. Touch or a controller's D-pad and A.
+ * The launcher: the PC's own Golden Fist Launcher (launcher/ in the repository, the same screens, look, texts and
+ * sounds) as SDL's activity around libttt2launcher.so. This class is only what Android needs of Java: the app's
+ * folders handed to the launcher before it starts, and the methods the launcher calls (JNI, from
+ * launcher/app/backend_android.cpp) for what only Java can do: the document picker's grants, the build's process,
+ * the game's activity, the GPU check, the share sheet, going to the background.
  */
-public class LauncherActivity extends Activity {
+public class LauncherActivity extends SDLActivity {
     private static final String TAG = "GoldenFist";
-    private static final int CHOOSE_GAME = 1, IMPORT_PROGRAM = 2, SAVE_LOG = 3;
-
-    private TextView gameText, programText, lastRunText;
-    private Button play;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        prepare();
         super.onCreate(savedInstanceState);
-        final LinearLayout page = Ui.page(this, getString(R.string.app_name));
-        play = Ui.button(this, "Play " + getString(R.string.game_name), v -> play());
-        page.addView(play);
-        gameText = Ui.text(this, "");
-        page.addView(gameText);
-        page.addView(Ui.button(this, "Choose your game (.wua)", v -> {
-            final Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            pick.setType("*/*");
-            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            startActivityForResult(pick, CHOOSE_GAME);
-        }));
-        programText = Ui.text(this, "");
-        page.addView(programText);
-        page.addView(Ui.button(this, "Import a game program built on a PC (libttt2.so)", v -> {
-            final Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            pick.setType("*/*");
-            startActivityForResult(pick, IMPORT_PROGRAM);
-        }));
-        page.addView(Ui.button(this, "GPU check", v -> startActivity(new Intent(this, GpuCheckActivity.class))));
-        lastRunText = Ui.text(this, "");
-        page.addView(lastRunText);
-        page.addView(Ui.button(this, "Share the game's log", v -> Ui.share(this, Storage.gameLog(this), "game log")));
-        page.addView(Ui.button(this, "Save the game's log in a folder", v -> {
-            final Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-            save.addCategory(Intent.CATEGORY_OPENABLE);
-            save.setType("text/plain");
-            save.putExtra(Intent.EXTRA_TITLE, "game.log");
-            startActivityForResult(save, SAVE_LOG);
-        }));
-        page.addView(Ui.button(this, "Share the GPU check's report", v -> Ui.share(this, Storage.gpuReport(this), "GPU check")));
-        setContentView(Ui.scroll(this, page));
-        play.requestFocus();
     }
 
-    // (A game program pushed while the launcher is on screen: looked for every two seconds meanwhile.)
-    private final Handler looker = new Handler(Looper.getMainLooper());
-    private final Runnable look = new Runnable() {
-        @Override
-        public void run() {
-            takeDroppedProgram();
-            looker.postDelayed(this, 2000);
+    /** The launcher's environment, before SDL loads it: Linux's variables, pointed into the app's own storage. */
+    private void prepare() {
+        try {
+            final File home = Storage.home(this), logs = Storage.logs(this);
+            for (File f : new File[] {home, new File(home, "config"), new File(home, "data"), logs}) f.mkdirs();
+            Os.setenv("HOME", home.getAbsolutePath(), true);
+            Os.setenv("XDG_CONFIG_HOME", new File(home, "config").getAbsolutePath(), true);
+            Os.setenv("XDG_DATA_HOME", new File(home, "data").getAbsolutePath(), true);
+            Os.setenv("XDG_CACHE_HOME", getCacheDir().getAbsolutePath(), true);
+            Os.setenv("TTT2_ANDROID_FILES", getFilesDir().getAbsolutePath(), true);
+            Os.setenv("TTT2_ANDROID_TOOLS", getApplicationInfo().nativeLibraryDir, true);
+            Os.setenv("TTT2_ANDROID_ABI", Build.SUPPORTED_ABIS[0], true);
+            Os.setenv("TTT2_ANDROID_APP_VERSION", Storage.appVersion(this), true);
+            Os.setenv("TTT2_ANDROID_KIT_VERSION", Storage.kitVersion(this), true);
+            final Uri game = Storage.game(this);
+            Os.setenv("TTT2_ANDROID_GAME", game == null ? "" : game.toString(), true);
+        } catch (Exception e) {
+            Log.e(TAG, "the launcher's environment: " + e);
         }
-    };
+    }
+
+    @Override
+    protected String[] getLibraries() {
+        return new String[] {"ttt2launcher"}; // (SDL is built into it)
+    }
 
     @Override
     protected void onResume() {
         super.onResume();
-        refresh();
-        look.run();
+        looker.post(look);
     }
 
     @Override
@@ -98,12 +79,149 @@ public class LauncherActivity extends Activity {
         looker.removeCallbacks(look);
     }
 
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        // (The launcher starts once per process, as on a PC; the build and the game have processes of their own.)
+        if (isFinishing()) System.exit(0);
+    }
+
+    // ---------------------------------------------------------------- called by the launcher (JNI, any thread)
+
+    /** A document's name and size, "NAME\nSIZE", or null when it cannot be read (any more). */
+    public String describeDocument(String uri) {
+        try (Cursor c = getContentResolver().query(Uri.parse(uri),
+                new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                return c.getString(0) + "\n" + (c.isNull(1) ? 0 : c.getLong(1));
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "describe " + uri + ": " + e);
+        }
+        return null;
+    }
+
+    /** The picker's grant kept for good (the build and the game read the file later, from their own processes). */
+    public boolean keepDocument(String uri, String what) {
+        try {
+            getContentResolver().takePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException e) {
+            Log.w(TAG, "no lasting grant for " + uri + ": " + e);
+            return false;
+        }
+        if (what.equals("game")) Storage.settings(this).edit().putString("game", uri).apply();
+        Log.i(TAG, "kept " + what + ": " + uri);
+        return true;
+    }
+
+    public boolean gameRunning() {
+        return pidOf(":game") > 0;
+    }
+
+    public boolean startGame() {
+        try {
+            startActivity(new Intent(this, GameActivity.class));
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "the game's activity: " + e);
+            return false;
+        }
+    }
+
+    public void stopGame() {
+        final int pid = pidOf(":game");
+        if (pid > 0) android.os.Process.killProcess(pid);
+    }
+
+    /** The build of the game program, in the ":build" process; its log and end are files the launcher follows. */
+    public boolean startBuild(String game, boolean resume) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            // (The build's notification: asked once; the build runs either way.)
+            runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
+        }
+        if (pidOf(":build") <= 0) {
+            Storage.buildLog(this).delete();
+            Storage.buildStatus(this).delete();
+        }
+        try {
+            final Intent start = new Intent(this, BuildService.class).putExtra("game", game).putExtra("resume", resume);
+            startForegroundService(start);
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "the build's service: " + e);
+            return false;
+        }
+    }
+
+    public void stopBuild() {
+        try {
+            startService(new Intent(this, BuildService.class).setAction(BuildService.STOP));
+        } catch (Exception e) {
+            Log.e(TAG, "stopping the build: " + e);
+        }
+    }
+
+    /** The GPU check in its own process: it writes files/logs/gpu-check.txt, which the launcher shows. */
+    public void startGpuCheck() {
+        try {
+            startService(new Intent(this, GpuCheckService.class));
+        } catch (Exception e) {
+            Log.e(TAG, "the GPU check: " + e);
+        }
+    }
+
+    /** A log of the app's (files/logs) through the system's share sheet. */
+    public boolean shareFile(String path) {
+        final File file = new File(path);
+        if (!file.isFile()) return false;
+        final Uri uri = FileShareProvider.uri(file);
+        final Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, getString(R.string.app_name) + ": " + file.getName());
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.setClipData(ClipData.newRawUri(file.getName(), uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(Intent.createChooser(send, file.getName()));
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "share: " + e);
+            return false;
+        }
+    }
+
+    /** Back on the launcher's first screen: the app goes to the background, as any app's back does. */
+    public void leaveApp() {
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    private int pidOf(String suffix) {
+        final ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am.getRunningAppProcesses() == null) return -1;
+        for (ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses()) {
+            if (p.processName.equals(getPackageName() + suffix)) return p.pid;
+        }
+        return -1;
+    }
+
+    // ---------------------------------------------------------------- a game program built on a PC (tests)
+
     /**
-     * A game program a PC put into the app's own folder on the shared storage, where adb may write without root or
-     * run-as (some phones' systems refuse run-as): `adb push libttt2.so /sdcard/Android/data/PACKAGE/files/`. Taken in
-     * as an import is, then removed from there.
+     * A test route only (the app builds the game itself): a game program a PC put into the app's folder on the
+     * shared storage, where adb may write without root or run-as (`adb push libttt2.so
+     * /sdcard/Android/data/PACKAGE/files/`), is taken in once it is whole and for this processor, then removed there.
      */
+    private final Handler looker = new Handler(Looper.getMainLooper());
+    private final Runnable look = new Runnable() {
+        @Override
+        public void run() {
+            takeDroppedProgram();
+            looker.postDelayed(this, 2000);
+        }
+    };
     private long droppedSize = -1, droppedTime = -1;
+    private boolean importing;
 
     private void takeDroppedProgram() {
         final File folder = getExternalFilesDir(null); // (made if missing: adb can then push into it)
@@ -118,147 +236,21 @@ public class LauncherActivity extends Activity {
             return;
         }
         droppedSize = droppedTime = -1;
-        Log.i(TAG, "a game program in " + dropped + ": taking it in");
-        importProgram(() -> new FileInputStream(dropped), dropped);
-    }
-
-    private void refresh() {
-        final Uri game = Storage.game(this);
-        if (game == null) {
-            gameText.setText("Game: not chosen yet. Choose your own copy's .wua (the app reads it where it is).");
-        } else {
-            String name = null;
-            long size = -1;
-            try (Cursor c = getContentResolver().query(game, new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE},
-                                                       null, null, null)) {
-                if (c != null && c.moveToFirst()) {
-                    name = c.getString(0);
-                    size = c.isNull(1) ? -1 : c.getLong(1);
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "the chosen game: " + e);
-            }
-            gameText.setText(name == null ? "Game: the chosen file can no longer be read: choose it again."
-                                          : "Game: " + name + (size >= 0 ? String.format(" (%.1f GB)", size / 1e9) : ""));
-        }
-        final File lib = Storage.library(this);
-        programText.setText(lib.isFile()
-                ? String.format("Game program: libttt2.so, %.0f MB, from %s", lib.length() / 1e6,
-                                DateFormat.format("yyyy-MM-dd HH:mm", lib.lastModified()))
-                : "Game program: none yet. Build it on a PC from your .wua (tools/android/build.sh) and import it, or put it"
-                  + " into Android/data/" + getPackageName() + "/files/ (adb push): the launcher takes it from there.");
-        play.setEnabled(game != null && lib.isFile());
-        lastRunText.setText(lastRun());
-    }
-
-    /** The end of the last run's log: how it ended (the runtime's own last lines, without its regular reports). */
-    private String lastRun() {
-        final File log = Storage.gameLog(this);
-        final String text = log.isFile() ? Storage.read(log, 64 * 1024) : null;
-        if (text == null) return "Last run: none yet.";
-        final String[] lines = text.split("\n");
-        final List<String> last = new ArrayList<>();
-        for (int i = lines.length - 1; i >= 0 && last.size() < 6; --i) {
-            final String line = lines[i];
-            if (line.trim().isEmpty() || line.startsWith("entry:") || line.startsWith("ttt2: gpu: ")
-                    || line.startsWith("ttt2: cpu: ") || line.startsWith("ttt2: present: ")
-                    || line.startsWith("ttt2: audio: output backlog")) continue;
-            last.add(0, line);
-        }
-        final boolean ended = text.contains("ttt2: the game ended (0)") || Storage.leftMark(this).isFile();
-        return (ended ? "Last run: ended normally. " : "Last run (" + DateFormat.format("yyyy-MM-dd HH:mm", log.lastModified()) +
-                "), its last lines:\n") + (ended ? "" : String.join("\n", last));
-    }
-
-    private void play() {
-        if (Storage.game(this) == null || !Storage.library(this).isFile()) {
-            refresh();
-            return;
-        }
-        startActivity(new Intent(this, GameActivity.class));
-    }
-
-    @Override
-    protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null || data.getData() == null) return;
-        final Uri uri = data.getData();
-        if (request == CHOOSE_GAME) {
-            try {
-                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException e) {
-                Log.w(TAG, "no lasting permission for " + uri + ": " + e);
-            }
-            Storage.settings(this).edit().putString("game", uri.toString()).apply();
-            Log.i(TAG, "game chosen: " + uri);
-            refresh();
-        } else if (request == IMPORT_PROGRAM) {
-            if (!importing) importProgram(() -> getContentResolver().openInputStream(uri), null);
-        } else if (request == SAVE_LOG) {
-            try (InputStream in = new FileInputStream(Storage.gameLog(this));
-                 OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                Storage.copy(in, out);
-                Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
-            } catch (Exception e) {
-                Toast.makeText(this, "Not saved: " + e.getMessage(), Toast.LENGTH_LONG).show();
-            }
-        }
-    }
-
-    private interface Source {
-        InputStream open() throws IOException;
-    }
-    private boolean importing;
-
-    /**
-     * A game program from elsewhere into the app's storage, if it is one for this phone's processor; `dropped`: the
-     * file it came from in the app's shared-storage folder, removed afterwards (also when refused: not taken again).
-     */
-    private void importProgram(Source source, File dropped) {
         importing = true;
-        programText.setText("Game program: importing...");
+        Log.i(TAG, "a game program in " + dropped + ": taking it in");
         new Thread(() -> {
             String said;
-            final File lib = Storage.library(this), part = new File(lib.getParentFile(), "libttt2.so.part");
             try {
-                lib.getParentFile().mkdirs();
-                long size;
-                try (InputStream in = source.open(); OutputStream out = new FileOutputStream(part)) {
-                    if (in == null) throw new IOException("the file cannot be read");
-                    size = Storage.copy(in, out);
-                }
-                // Its ELF header (64-bit, little-endian): a shared object for this phone's processor, and whole:
-                // the section table, which the linker writes last, ends within the file (a copy cut short does not).
-                final java.nio.ByteBuffer head = java.nio.ByteBuffer.allocate(64).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-                try (InputStream in = new FileInputStream(part)) {
-                    if (in.read(head.array()) != 64) throw new IllegalArgumentException("too short");
-                }
-                final boolean arm = Build.SUPPORTED_ABIS[0].equals("arm64-v8a");
-                if (head.getInt(0) != 0x464C457F || head.get(4) != 2 || head.get(5) != 1 || head.getShort(16) != 3) {
-                    throw new IllegalArgumentException("not a shared object (libttt2.so)");
-                }
-                if (head.getShort(18) != (arm ? 183 : 62)) {
-                    throw new IllegalArgumentException("built for another processor than this phone's " + Build.SUPPORTED_ABIS[0]);
-                }
-                final long end = head.getLong(0x28) + (long) (head.getShort(0x3C) & 0xFFFF) * (head.getShort(0x3A) & 0xFFFF);
-                if (end > size) {
-                    throw new IllegalArgumentException(String.format("incomplete (%.0f of %.0f MB)", size / 1e6, end / 1e6));
-                }
-                if (lib.exists() && !lib.delete()) throw new IllegalStateException("the old one cannot be replaced");
-                if (!part.renameTo(lib)) throw new IllegalStateException("cannot be put in place");
-                lib.setReadOnly();
-                said = String.format("Imported (%.0f MB)", size / 1e6);
+                said = String.format("Imported (%.0f MB)", Storage.importProgram(this, dropped) / 1e6);
             } catch (Exception e) {
-                part.delete();
                 said = "Not imported: " + e.getMessage();
             }
-            if (dropped != null && !dropped.delete()) Log.w(TAG, "cannot remove " + dropped);
+            if (!dropped.delete()) Log.w(TAG, "cannot remove " + dropped);
             final String shown = said;
             Log.i(TAG, "import: " + shown);
             runOnUiThread(() -> {
                 importing = false;
                 Toast.makeText(this, shown, Toast.LENGTH_LONG).show();
-                refresh();
             });
         }, "import").start();
     }

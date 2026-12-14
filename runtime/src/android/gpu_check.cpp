@@ -8,7 +8,9 @@
 #include "host/fast_cores.h"
 #include "host/memory_order.h"
 
+#include <dlfcn.h>
 #include <jni.h>
+#define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
@@ -22,6 +24,22 @@
 #include <vector>
 
 namespace {
+
+// The driver's functions, by vkGetInstanceProcAddr as the game's renderer takes them (gpu/vulkan/loader.h): the
+// phone's own (the system's loader), or a loader the app gives (libadrenotools': Turnip hooked into it).
+PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
+PFN_vkCreateInstance vkCreateInstance;
+PFN_vkDestroyInstance vkDestroyInstance;
+PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices;
+PFN_vkEnumerateDeviceExtensionProperties vkEnumerateDeviceExtensionProperties;
+PFN_vkGetPhysicalDeviceFeatures2 vkGetPhysicalDeviceFeatures2;
+PFN_vkGetPhysicalDeviceMemoryProperties vkGetPhysicalDeviceMemoryProperties;
+PFN_vkGetPhysicalDeviceProperties vkGetPhysicalDeviceProperties;
+PFN_vkGetPhysicalDeviceProperties2 vkGetPhysicalDeviceProperties2;
+
+template <typename F> void load(F& f, VkInstance instance, const char* name) {
+    f = reinterpret_cast<F>(vkGetInstanceProcAddr(instance, name));
+}
 
 bool has(const std::vector<VkExtensionProperties>& list, const char* name) {
     for (const auto& e : list)
@@ -163,8 +181,17 @@ void check_processor(std::string& out) {
         smallest, largest, fast ? "" : ": ", fast ? "" : std::strerror(errno));
 }
 
-std::string report() {
+std::string report(void* driver, const std::string& name) {
     std::string out;
+    void* library = driver ? driver : dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+    vkGetInstanceProcAddr =
+        library ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr")) : nullptr;
+    if (!vkGetInstanceProcAddr) {
+        add(out, "No Vulkan (%s): the game cannot run with it.\n", driver ? name.c_str() : "libvulkan.so");
+        return out;
+    }
+    add(out, "Driver: %s\n", driver ? name.c_str() : "the phone's own (libvulkan.so)");
+    load(vkCreateInstance, nullptr, "vkCreateInstance");
     uint32_t loader = VK_API_VERSION_1_0;
     if (auto enumerate = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
             vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"))) {
@@ -181,6 +208,16 @@ std::string report() {
         add(out, "No Vulkan instance (VkResult %d): the game cannot run on this phone.\n", static_cast<int>(r));
         return out;
     }
+    load(vkDestroyInstance, instance, "vkDestroyInstance");
+    load(vkEnumeratePhysicalDevices, instance, "vkEnumeratePhysicalDevices");
+    load(vkEnumerateDeviceExtensionProperties, instance, "vkEnumerateDeviceExtensionProperties");
+    load(vkGetPhysicalDeviceFeatures2, instance, "vkGetPhysicalDeviceFeatures2");
+    load(vkGetPhysicalDeviceMemoryProperties, instance, "vkGetPhysicalDeviceMemoryProperties");
+    load(vkGetPhysicalDeviceProperties, instance, "vkGetPhysicalDeviceProperties");
+    load(vkGetPhysicalDeviceProperties2, instance, "vkGetPhysicalDeviceProperties2");
+    if (!vkGetPhysicalDeviceFeatures2) load(vkGetPhysicalDeviceFeatures2, instance, "vkGetPhysicalDeviceFeatures2KHR");
+    if (!vkGetPhysicalDeviceProperties2)
+        load(vkGetPhysicalDeviceProperties2, instance, "vkGetPhysicalDeviceProperties2KHR");
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
@@ -197,7 +234,10 @@ std::string report() {
 
 } // namespace
 
-extern "C" JNIEXPORT jstring JNICALL Java_io_github_petexy_goldenfist_GpuCheckActivity_report(JNIEnv* env, jclass) {
-    const std::string text = report();
+extern "C" JNIEXPORT jstring JNICALL Java_io_github_petexy_goldenfist_GpuCheckService_report(JNIEnv* env, jclass,
+                                                                                            jlong driver, jstring name) {
+    const char* chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    const std::string text = report(reinterpret_cast<void*>(static_cast<intptr_t>(driver)), chars ? chars : "");
+    if (chars) env->ReleaseStringUTFChars(name, chars);
     return env->NewStringUTF(text.c_str());
 }

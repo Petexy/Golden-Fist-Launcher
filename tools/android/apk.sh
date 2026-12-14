@@ -1,17 +1,20 @@
 #!/bin/bash
-# The Android app (APK), debug-signed: the launcher, the game's activity (SDL 3's Java part from the pinned SDL
-# source tools/android/build.sh fetched) and the GPU check (BUILD/libttt2check.so of each ABI). The game itself is
-# never in it: the player builds it from their own .wua (BUILD/libttt2.so for now, imported in the launcher).
+# The Android app (APK), debug-signed: the launcher (the PC's, BUILD/libttt2launcher-stripped.so), the game's
+# activity (SDL 3's Java part from the pinned SDL source tools/android/build.sh fetched), the GPU check, the build of
+# the game on the device (the toolchain stage's programs and kit) and, on ARM64, Turnip with libadrenotools. The game
+# itself is never in it: the player builds it on the device from their own .wua.
 # The Android SDK's own tools only, no Gradle: aapt2, javac (the JDK's, against the platform's android.jar), d8,
 # zipalign, apksigner; the entries in a fixed order with fixed times, so the same inputs make the same unsigned APK.
 #
-# usage: tools/android/apk.sh DEPS OUT ABI=BUILD...
-#   DEPS       tools/android/build.sh's DEPS folder (SDL 3's source in it)
+# usage: tools/android/apk.sh DEPS OUT ABI=BUILD[,STAGE]...
+#   DEPS       tools/android/build.sh's DEPS folder (SDL 3's source in it, and libadrenotools' for the NOTICE)
 #   OUT        folder for the APK (OUT/golden-fist-launcher-debug.apk), its intermediate files and the debug key
 #              (OUT/debug.keystore, made once; never in the repository)
-#   ABI=BUILD  an ABI (x86_64, arm64-v8a) and its build.sh BUILD folder, once or more
+#   ABI=BUILD  an ABI (x86_64, arm64-v8a) and its build.sh BUILD folder (made with LAUNCHER=1), once or more
+#   STAGE      the ABI's toolchain stage (STAGE/tools: libttt2-build.so, libcafe-recomp.so, libclang-ld-lld.so;
+#              STAGE/kit: the kit; tools/android/toolchain.sh + sysroot.sh): without it the app cannot build the game
 # Environment: ANDROID_HOME (the SDK, with build-tools 37.0.0 and platforms/android-37.0), JAVA_HOME (a JDK with
-# javac and keytool, 17 or newer).
+# javac and keytool, 17 or newer); TURNIP: tools/android/turnip.sh's WORK folder (arm64-v8a: Turnip in the app).
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
@@ -85,16 +88,71 @@ find "$work/classes" -name '*.class' | sort > "$work/classes.txt"
 "$tools/d8" --release --min-api $min_sdk --lib "$android_jar" --output "$work/dex" @"$work/classes.txt"
 
 echo "== the APK" >&2
-libs=()
+entries=()
+notice=$work/NOTICE.txt
+{
+    echo "Golden Fist Launcher $version ($commit): the licences of what this app holds."
+    echo; echo "== The Golden Fist Launcher (MIT)"; cat "$repo/LICENSE"
+} > "$notice"
+add_notice() { # TITLE FILE
+    [ -f "$2" ] || { echo "error: no licence file $2 for $1" >&2; exit 1; }
+    { echo; echo "== $1"; cat "$2"; } >> "$notice"
+}
+kit_noticed=
 for pair in "$@"; do
-    abi=${pair%%=*} build=${pair#*=}
+    abi=${pair%%=*} rest=${pair#*=}
+    build=${rest%%,*} stage=
+    [ "$rest" != "$build" ] && stage=${rest#*,}
     case $abi in x86_64|arm64-v8a) ;; *) echo "error: unknown ABI '$abi'" >&2; exit 1 ;; esac
-    [ -f "$build/libttt2check.so" ] || { echo "error: no $build/libttt2check.so (tools/android/build.sh $abi)" >&2; exit 1; }
-    libs+=("lib/$abi/libttt2check.so=$build/libttt2check.so")
+    for lib in libttt2launcher-stripped.so libttt2check.so libttt2spawn.so; do
+        [ -f "$build/$lib" ] || { echo "error: no $build/$lib (LAUNCHER=1 tools/android/build.sh $abi)" >&2; exit 1; }
+    done
+    entries+=("lib/$abi/libttt2launcher.so=$build/libttt2launcher-stripped.so"
+              "lib/$abi/libttt2check.so=$build/libttt2check.so" "lib/$abi/libttt2spawn.so=$build/libttt2spawn.so")
+    if [ "$abi" = arm64-v8a ] && [ -n "${TURNIP:-}" ]; then
+        for lib in libttt2driver.so libmain_hook.so libhook_impl.so libfile_redirect_hook.so libgsl_alloc_hook.so; do
+            [ -f "$build/$lib" ] || { echo "error: no $build/$lib (tools/android/build.sh arm64-v8a)" >&2; exit 1; }
+            entries+=("lib/$abi/$lib=$build/$lib")
+        done
+        entries+=("lib/$abi/libvulkan_freedreno.so=$TURNIP/libvulkan_freedreno.so")
+        mesa=$(ls -d "$TURNIP"/source/mesa-* | head -1)
+        add_notice "Mesa's Turnip, libvulkan_freedreno.so ($(basename "$mesa"); MIT and others: its docs/license.rst)" \
+            "$mesa/docs/license.rst"
+        add_notice "libadrenotools (BSD-2-Clause)" "$(ls -d "$deps"/source/adrenotools-* | head -1)/LICENSE"
+        add_notice "liblinkernsbypass (BSD-2-Clause)" "$(ls -d "$deps"/source/linkernsbypass-* | head -1)/LICENSE"
+    fi
+    if [ -n "$stage" ]; then
+        for tool in libttt2-build.so libcafe-recomp.so libclang-ld-lld.so; do
+            [ -f "$stage/tools/$tool" ] || { echo "error: no $stage/tools/$tool" >&2; exit 1; }
+            entries+=("lib/$abi/$tool=$stage/tools/$tool")
+        done
+        kit_version=$(tr -d '\n' < "$stage/kit/VERSION")
+        echo "== the kit for $abi: $kit_version" >&2
+        (cd "$stage/kit" && find . -type f | LC_ALL=C sort | sed 's|^\./||') > "$work/kit-$abi.list"
+        python3 -c '
+import sys, zipfile
+root, names, target = sys.argv[1:]
+with zipfile.ZipFile(target, "w") as z:
+    for name in open(names).read().split("\n"):
+        if name:
+            info = zipfile.ZipInfo(name, date_time=(1981, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, open(root + "/" + name, "rb").read(), compresslevel=9)
+' "$stage/kit" "$work/kit-$abi.list" "$work/kit-$abi.zip"
+        printf '%s\n' "$kit_version" > "$work/kit-$abi.version"
+        entries+=("assets/kit/$abi.zip=$work/kit-$abi.zip" "assets/kit/$abi.version=$work/kit-$abi.version")
+        if [ -z "$kit_noticed" ]; then
+            add_notice "The build kit and its toolchain (LLVM's clang and lld, the libraries the game is linked with)" \
+                "$stage/kit/NOTICE"
+            kit_noticed=1
+        fi
+    fi
 done
-# Every entry in name order with one fixed time; the libraries stored (loaded from the APK in place, page-aligned
-# by zipalign), the rest compressed.
-python3 - "$work/base.apk" "$work/unaligned.apk" "classes.dex=$work/dex/classes.dex" "${libs[@]}" <<'EOF'
+entries+=("assets/NOTICE.txt=$notice")
+# Every entry in name order with one fixed time, compressed (the libraries are unpacked at installation:
+# extractNativeLibs); the kit's zip stored as it is.
+python3 - "$work/base.apk" "$work/unaligned.apk" "classes.dex=$work/dex/classes.dex" "${entries[@]}" <<'EOF'
 import sys, zipfile
 base, target, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
 entries = {}
@@ -103,7 +161,7 @@ with zipfile.ZipFile(base) as z:
         entries[info.filename] = (z.read(info), info.compress_type)
 for pair in extra:
     name, path = pair.split("=", 1)
-    entries[name] = (open(path, "rb").read(), zipfile.ZIP_STORED if name.endswith(".so") else zipfile.ZIP_DEFLATED)
+    entries[name] = (open(path, "rb").read(), zipfile.ZIP_STORED if name.endswith(".zip") else zipfile.ZIP_DEFLATED)
 with zipfile.ZipFile(target, "w") as z:
     for name in sorted(entries):
         data, kind = entries[name]

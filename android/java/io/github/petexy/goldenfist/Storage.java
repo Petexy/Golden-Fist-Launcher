@@ -26,6 +26,15 @@ final class Storage {
     /** Made when the player leaves the game (back twice), removed when it starts: the run ended as it should. */
     static File leftMark(Context c) { return new File(logs(c), "game-left"); }
     static File gpuReport(Context c) { return new File(logs(c), "gpu-check.txt"); }
+    /** The build's output (the launcher follows it) and its state: "running", then "exit N". */
+    static File buildLog(Context c) { return new File(logs(c), "build.log"); }
+    static File buildStatus(Context c) { return new File(logs(c), "build.status"); }
+    /** ttt2-build's work folder (kept until the build is done: a stopped build goes on from it). */
+    static File buildWork(Context c) { return new File(c.getFilesDir(), "build"); }
+    /** The kit the device builds the game with, unpacked from the app's assets (kit/ABI.zip) once per version. */
+    static File kit(Context c) { return new File(c.getFilesDir(), "kit"); }
+    /** The app's own settings (written by the launcher): vulkan_driver = auto | system. */
+    static File appSettings(Context c) { return new File(new File(new File(home(c), "config"), "ttt2"), "android.ini"); }
     /** KEY=VALUE lines put into the game's environment (tests); none by default. */
     static File extraEnvironment(Context c) { return new File(c.getFilesDir(), "env.txt"); }
 
@@ -38,15 +47,83 @@ final class Storage {
         return s == null ? null : Uri.parse(s);
     }
 
-    static String appInfo(Context c) {
-        String version = "?";
+    static String appVersion(Context c) {
         try {
-            version = c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
         } catch (Exception e) {
-            // (the app's own package: always there)
+            return "?"; // (the app's own package: always there)
         }
-        return "app " + version + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE +
-               " (API " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0];
+    }
+
+    static String appInfo(Context c) {
+        return "app " + appVersion(c) + ", " + Build.MANUFACTURER + " " + Build.MODEL + ", Android " +
+               Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + "), " + Build.SUPPORTED_ABIS[0];
+    }
+
+    /** The version of the kit in the app's assets for this device's ABI ("" when the app has none). */
+    static String kitVersion(Context c) {
+        try (InputStream in = c.getAssets().open("kit/" + Build.SUPPORTED_ABIS[0] + ".version")) {
+            final byte[] data = new byte[256];
+            final int n = in.read(data);
+            return n <= 0 ? "" : new String(data, 0, n, StandardCharsets.UTF_8).trim();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /** One setting of the app's own (android.ini), or `otherwise`. */
+    static String appSetting(Context c, String key, String otherwise) {
+        final String text = read(appSettings(c), 4096);
+        if (text == null) return otherwise;
+        for (String line : text.split("\n")) {
+            final int eq = line.indexOf('=');
+            if (eq > 0 && !line.startsWith("#") && line.substring(0, eq).trim().equals(key)) {
+                return line.substring(eq + 1).trim();
+            }
+        }
+        return otherwise;
+    }
+
+    /**
+     * A game program from elsewhere (tests: one built on a PC) into the app's storage, if it is one for this
+     * device's processor and whole; its record says the app's kit version (the launcher then sees it installed).
+     * Returns its size.
+     */
+    static long importProgram(Context c, File from) throws Exception {
+        final File lib = library(c), part = new File(lib.getParentFile(), "libttt2.so.part");
+        try {
+            lib.getParentFile().mkdirs();
+            long size;
+            try (InputStream in = new FileInputStream(from); OutputStream out = new java.io.FileOutputStream(part)) {
+                size = copy(in, out);
+            }
+            // Its ELF header (64-bit, little-endian): a shared object for this processor, and whole: the section
+            // table, which the linker writes last, ends within the file (a copy cut short does not).
+            final java.nio.ByteBuffer head = java.nio.ByteBuffer.allocate(64).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            try (InputStream in = new FileInputStream(part)) {
+                if (in.read(head.array()) != 64) throw new IllegalArgumentException("too short");
+            }
+            final boolean arm = Build.SUPPORTED_ABIS[0].equals("arm64-v8a");
+            if (head.getInt(0) != 0x464C457F || head.get(4) != 2 || head.get(5) != 1 || head.getShort(16) != 3) {
+                throw new IllegalArgumentException("not a shared object (libttt2.so)");
+            }
+            if (head.getShort(18) != (arm ? 183 : 62)) {
+                throw new IllegalArgumentException("built for another processor than this device's " + Build.SUPPORTED_ABIS[0]);
+            }
+            final long end = head.getLong(0x28) + (long) (head.getShort(0x3C) & 0xFFFF) * (head.getShort(0x3A) & 0xFFFF);
+            if (end > size) {
+                throw new IllegalArgumentException(String.format("incomplete (%.0f of %.0f MB)", size / 1e6, end / 1e6));
+            }
+            if (lib.exists() && !lib.delete()) throw new IllegalStateException("the old one cannot be replaced");
+            if (!part.renameTo(lib)) throw new IllegalStateException("cannot be put in place");
+            lib.setReadOnly();
+            try (OutputStream out = new java.io.FileOutputStream(new File(lib.getParentFile(), ".ttt2-build"))) {
+                out.write(("kit " + kitVersion(c) + "\ncompiler imported\n").getBytes(StandardCharsets.UTF_8));
+            }
+            return size;
+        } finally {
+            part.delete();
+        }
     }
 
     static String read(File f, int maxBytes) {

@@ -88,7 +88,59 @@ public class GameActivity extends SDLActivity {
     @Override
     public void loadLibraries() {
         if (problem != null) throw new UnsatisfiedLinkError(problem);
+        final Driver driver = chooseDriver(this);
+        Log.i(TAG, "Vulkan: " + driver.said);
         System.load(library);
+        if (driver.handle != 0) {
+            try {
+                useVulkanDriver(driver.handle, driver.name);
+            } catch (UnsatisfiedLinkError e) {
+                Log.w(TAG, "the game program cannot take another driver (built before it could): the phone's own");
+            }
+        }
+    }
+
+    /** The Vulkan driver the game takes on this phone: handle 0 for the phone's own; `said` for the logs. */
+    static final class Driver {
+        final long handle;
+        final String name, said;
+
+        Driver(long handle, String name, String said) {
+            this.handle = handle;
+            this.name = name;
+            this.said = said;
+        }
+    }
+
+    // libttt2driver.so (ARM64): Turnip through libadrenotools, see runtime/src/android/driver.cpp.
+    private static native String openTurnip(String folder, long[] handle);
+    // libttt2.so (runtime/src/android/app.cpp): the driver handed to the game before it starts.
+    private static native void useVulkanDriver(long handle, String name);
+
+    /**
+     * Turnip (Mesa's driver for Adreno GPUs, in the app) where it runs this GPU and the setting allows it (android.ini
+     * vulkan_driver = auto, the default; system = always the phone's own); else the phone's own driver, whose gaps the
+     * game's renderer works around where it can.
+     */
+    static Driver chooseDriver(android.content.Context c) {
+        final String setting = Storage.appSetting(c, "vulkan_driver", "auto");
+        if (setting.equals("system")) return new Driver(0, "", "the phone's own driver (chosen in Settings)");
+        final String folder = c.getApplicationInfo().nativeLibraryDir;
+        if (!new File(folder, "libvulkan_freedreno.so").isFile()) {
+            return new Driver(0, "", "the phone's own driver (this app has no Turnip for " + android.os.Build.SUPPORTED_ABIS[0] + ")");
+        }
+        if (!new File("/dev/kgsl-3d0").exists()) {
+            return new Driver(0, "", "the phone's own driver (no Adreno GPU: Turnip runs only those)");
+        }
+        try {
+            System.loadLibrary("ttt2driver");
+            final long[] handle = new long[1];
+            final String found = openTurnip(folder, handle);
+            if (handle[0] != 0) return new Driver(handle[0], "Turnip (libadrenotools)", "Turnip through libadrenotools: " + found);
+            return new Driver(0, "", "the phone's own driver (Turnip: " + found + ")");
+        } catch (Throwable e) {
+            return new Driver(0, "", "the phone's own driver (Turnip could not be tried: " + e + ")");
+        }
     }
 
     @Override

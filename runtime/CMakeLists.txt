@@ -97,11 +97,33 @@ if(ANDROID)
     target_compile_features(ttt2check PRIVATE cxx_std_20)
     target_include_directories(ttt2check PRIVATE src)
     target_compile_options(ttt2check PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
-    target_link_libraries(ttt2check PRIVATE vulkan log)
+    target_link_libraries(ttt2check PRIVATE log ${CMAKE_DL_LIBS})
     target_link_options(ttt2check PRIVATE -Wl,--no-undefined
         -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
     set_target_properties(ttt2check PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
         LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+    # The app's build process starts ttt2-build through it (the .wua's open file inherited: src/android/spawn.c).
+    add_library(ttt2spawn SHARED src/android/spawn.c)
+    target_compile_options(ttt2spawn PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_options(ttt2spawn PRIVATE -Wl,--no-undefined
+        -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+    set_target_properties(ttt2spawn PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
+        LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+    # Turnip on Adreno GPUs (src/android/driver.cpp, ARM64): libadrenotools (BSD-2-Clause), its source fetched
+    # pinned by tools/android/build.sh; its hook libraries go into the app with libttt2driver.so.
+    set(TTT2_ADRENOTOOLS_DIR "" CACHE PATH "libadrenotools' source (with lib/linkernsbypass), ARM64 only")
+    if(TTT2_ADRENOTOOLS_DIR)
+        add_subdirectory(${TTT2_ADRENOTOOLS_DIR} ${CMAKE_BINARY_DIR}/adrenotools EXCLUDE_FROM_ALL)
+        add_library(ttt2driver SHARED src/android/driver.cpp)
+        target_compile_features(ttt2driver PRIVATE cxx_std_20)
+        target_compile_options(ttt2driver PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+        target_link_libraries(ttt2driver PRIVATE adrenotools log ${CMAKE_DL_LIBS})
+        target_link_options(ttt2driver PRIVATE -Wl,--no-undefined
+            -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+        set_target_properties(ttt2driver main_hook file_redirect_hook gsl_alloc_hook hook_impl PROPERTIES
+            LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+        set_target_properties(ttt2driver PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/android/check.map)
+    endif()
 endif()
 find_package(Vulkan REQUIRED)
 find_package(SDL3 REQUIRED CONFIG)

@@ -6,12 +6,18 @@
 //   part runs on a thread of its own, with the .wua as an open file
 //   (/proc/self/fd/N, see android/descriptor_stream.h).
 // The app's process has no terminal: TTT2_LOG_FILE names the file the game's
-// messages go to (the launcher shows and shares it).
+// messages go to (the launcher shows and shares it). The app hands over the
+// Vulkan driver it chose (Turnip through libadrenotools on Adreno GPUs) by
+// GameActivity.useVulkanDriver, before SDL_main.
+
+#include "gpu/vulkan/loader.h"
 
 #include <android/log.h>
+#include <jni.h>
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -51,4 +57,14 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** 
     std::fprintf(stderr, "ttt2: the game ended (%d)\n", result);
     std::fflush(stdout);
     return result;
+}
+
+// The driver GameActivity chose (a Vulkan loader's dlopen handle), before the
+// game starts.
+extern "C" JNIEXPORT void JNICALL Java_io_github_petexy_goldenfist_GameActivity_useVulkanDriver(JNIEnv* env, jclass,
+                                                                                               jlong handle,
+                                                                                               jstring name) {
+    const char* chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+    cafe::gpu::vk::use_vulkan_driver(reinterpret_cast<void*>(static_cast<intptr_t>(handle)), chars ? chars : "");
+    if (chars) env->ReleaseStringUTFChars(name, chars);
 }

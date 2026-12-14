@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Android app (tools/android/apk.sh builds it): the launcher, the game in a process of its own (SDL's Java
-     part, from the pinned SDL 3 source, around the game the player built: files/game/libttt2.so) and the GPU check
-     in another. Version numbers and the debuggable flag come from apk.sh. -->
+<!-- The Android app (tools/android/apk.sh builds it): the launcher (the PC's, libttt2launcher.so in SDL's activity),
+     the build of the game on the device, the game in a process of its own (SDL's Java part, from the pinned SDL 3
+     source, around the game the player built: files/game/libttt2.so) and the GPU check in another. Version numbers
+     and the debuggable flag come from apk.sh. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.petexy.goldenfist">
 
@@ -12,17 +13,26 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- Controllers' rumble (SDL). -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The build of the game on the device: a foreground service (with its notification) that keeps the processor
+         awake while the screen is off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Launcher"
         android:allowBackup="false"
-        android:extractNativeLibs="false"
+        android:extractNativeLibs="true"
         android:appCategory="game"
         android:isGame="true"
         android:enableOnBackInvokedCallback="false"
         android:hardwareAccelerated="true">
+        <!-- (extractNativeLibs: the build's programs, libttt2-build.so and the compiler, are run from the native
+             library folder, the only place an app may run programs from: Android puts files there only when it
+             unpacks the libraries at installation.) -->
 
         <!-- (Standard launch mode: the app's icon brings back the task as it was, the game on top; singleTask
              would end the game to show the launcher.) -->
@@ -51,13 +61,18 @@
             </intent-filter>
         </activity>
 
-        <!-- What the phone's Vulkan driver offers: a process of its own, so that a driver's crash ends only it.
-             Exported (it only shows a report): adb can run it on a locked test phone. -->
-        <activity android:name=".GpuCheckActivity"
+        <!-- The game program built on the device from the player's .wua: its own process, which ends with the build
+             (the launcher follows its log). -->
+        <service android:name=".BuildService"
+            android:process=":build"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- What the phone's Vulkan drivers offer: a process of its own, so that a driver's crash ends only it; the
+             launcher shows its report. Exported (it only writes that report): adb can run it on a test phone. -->
+        <service android:name=".GpuCheckService"
             android:process=":check"
-            android:label="@string/gpu_check"
-            android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation" />
+            android:exported="true" />
 
         <!-- The logs, shared through the system's share sheet (read only, by a grant per share). -->
         <provider android:name=".FileShareProvider"

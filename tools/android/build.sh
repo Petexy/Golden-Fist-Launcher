@@ -8,7 +8,10 @@
 # usage: tools/android/build.sh ABI DEPS BUILD [GENERATED]
 #   ABI        x86_64 (the emulator) or arm64-v8a (devices)
 #   DEPS       folder for the downloads and the libraries built for each ABI (outside the repository)
-#   BUILD      the CMake build folder of this ABI: always BUILD/libttt2check.so (the app's GPU check)
+#   BUILD      the CMake build folder of this ABI: always the app's helpers BUILD/libttt2check.so (the GPU check),
+#              libttt2spawn.so (the build's start), on arm64-v8a libttt2driver.so (Turnip through libadrenotools)
+#              and libadrenotools' hooks (libmain_hook.so, libhook_impl.so, libfile_redirect_hook.so,
+#              libgsl_alloc_hook.so)
 #   GENERATED  cafe-recomp's output folder: the game program BUILD/ttt2 and the app's game BUILD/libttt2.so (and
 #              BUILD/ttt2-stripped, BUILD/libttt2-stripped.so without debug information) are built from it;
 #              without it only the runtime is
@@ -71,6 +74,9 @@ sources=(
     "zstd 1.5.7 https://github.com/facebook/zstd/archive/refs/tags/v1.5.7.tar.gz 37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3"
     "openssl 3.5.10 https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03"
     "SDL3 3.4.18 https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz 9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3"
+    # (ARM64: Turnip for the app on Adreno GPUs, BSD-2-Clause; commits, as these have no releases.)
+    "adrenotools 8fae8ce254df https://github.com/bylaws/libadrenotools/archive/8fae8ce254dfc1344527e05301e43f37dea2df80.tar.gz ceffce971676d4cfdf348a082df06fc92a1dca6d95bea892a480d63f200961cb"
+    "linkernsbypass aa3975893d83 https://github.com/bylaws/liblinkernsbypass/archive/aa3975893d83ef1bc84c321ec60c65fbf1287887.tar.gz da1128c8aa771c4d24766b53a47822d0717baa5c536ca8491220402942b80638"
 )
 
 # fetch NAME: its source folder, downloaded and unpacked once, into $fetched. Called directly (never inside $(...),
@@ -170,6 +176,18 @@ if [ ! -f "$prefix/lib/libshaderc_combined.a" ]; then
     cp "$out/libs/c++_static/$abi/libshaderc.a" "$prefix/lib/libshaderc_combined.a"
 fi
 
+# libadrenotools with its submodule liblinkernsbypass in place (the app's Turnip on Adreno GPUs: ARM64 only).
+adrenotools=
+if [ "$abi" = arm64-v8a ]; then
+    fetch linkernsbypass
+    linkernsbypass=$fetched
+    fetch adrenotools
+    adrenotools=$fetched
+    if [ ! -f "$adrenotools/lib/linkernsbypass/CMakeLists.txt" ]; then
+        rm -rf "$adrenotools/lib/linkernsbypass" && cp -a "$linkernsbypass" "$adrenotools/lib/linkernsbypass"
+    fi
+fi
+
 # The runtime (and the game program when GENERATED is given). zlib and Vulkan are the NDK's.
 echo "== the runtime${generated:+ and the game program} for $abi" >&2
 # (pkg-config, which CMake's FindOpenSSL asks, must see only these libraries, never the PC's own.)
@@ -177,7 +195,7 @@ PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH= \
 cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$prefix" \
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
     -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered -DTTT2_ANDROID_KIT=${KIT:-0} \
-    -DTTT2_ANDROID_LAUNCHER=${LAUNCHER:-0} >/dev/null
+    -DTTT2_ANDROID_LAUNCHER=${LAUNCHER:-0} -DTTT2_ADRENOTOOLS_DIR="$adrenotools" >/dev/null
 if [ "${KIT:-0}" = 1 ]; then
     cmake --build "$build" -j "$jobs" --target ttt2_kit
     echo "== the kit: $build/launcher/kit and $build/launcher/kit-tools" >&2
@@ -197,4 +215,10 @@ else
     cmake --build "$build" -j "$jobs" --target cafe_runtime ttt2check
     echo "== $build/libttt2check.so" >&2
 fi
-"$toolchain/bin/llvm-strip" --strip-unneeded "$build/libttt2check.so"
+# The app's own helpers: the build's spawn, and on ARM64 the driver choice with libadrenotools' hooks.
+helpers=(ttt2spawn)
+[ -n "$adrenotools" ] && helpers+=(ttt2driver main_hook file_redirect_hook gsl_alloc_hook hook_impl)
+cmake --build "$build" -j "$jobs" --target "${helpers[@]}"
+for helper in ttt2check "${helpers[@]}"; do
+    "$toolchain/bin/llvm-strip" --strip-unneeded "$build/lib$helper.so"
+done
