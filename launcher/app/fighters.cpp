@@ -693,9 +693,20 @@ void App::fighter_view(const std::string& name) {
     if (!r || !f) return;
     const m::Facts& facts = model_->facts();
     const ImporterStatus& s = *facts.status;
+#if defined(__ANDROID__)
+    // (Of the fighters on this device, the only ones a phone lists, in the page's order: 3/24 with 24 here, never of
+    // all there are.)
+    int index = 0, total = 0;
+    for (const FighterGroup& g : fighter_groups())
+        for (const m::FighterRow* row : g.rows) {
+            ++total;
+            if (row->name == name) index = total;
+        }
+#else
     int index = 0, total = static_cast<int>(s.fighters.size());
     for (int i = 0; i < total; ++i)
         if (s.fighters[static_cast<size_t>(i)].name == name) index = i + 1;
+#endif
     section_label(ui, "fv/label", tr("fighters.fighter", "Fighter"), Half::Blue, std::to_string(index) + "/" + std::to_string(total),
                   fit({}, SeamFit::BlueRect));
     const bool t8 = f->of(kTekken8), t3 = f->of(kTekken3);
@@ -900,7 +911,12 @@ void App::group_view(const std::string& group, const std::string& action_id,
     section_label(ui, "gv/label", tr("fighters.group", "Group"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
     {
         auto row = ui.open("gv/count", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 8}}, SeamFit::BlueRect));
+#if defined(__ANDROID__)
+        // (as the group's header says it: of all of the game's, the rows being only the ones here)
+        pill(ui, "gv/pill", tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg->total}}));
+#else
         pill(ui, "gv/pill", tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg->rows.size()}}));
+#endif
     }
     text(ui, "gv/title", TextSpec{.text = fg->title, .style = tx::kBig, .chroma = 3, .autofit_min = 28},
          fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
