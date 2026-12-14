@@ -2,6 +2,28 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.10.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.0) - unreleased
+
+**Golden Fist Launcher and the game now run on ARM64 Linux computers**, such as Apple Silicon Macs with Asahi Linux and ARM handhelds running Linux, and **your added fighters can move between your computers in a file**. **Angel Jin from Tekken 8** joins the added fighters, **Jin, Devil Jin and Angel Jin can transform instead of tagging**, and **every Tekken 8 fighter now hits as far as in Tekken 8**. Gon's missing moves and endless combos are fixed.
+
+### The game
+
+- **ARM64 Linux.** The new Golden_Fist_Launcher-aarch64 AppImage and .tar.gz build the game from your own .wua on that computer, as on an x86-64 PC. Tekken 7 and Tekken 8 don't run there: add their fighters on your PC and move them over with a file (see below).
+- **Less work for the graphics card.** The game asks less of the graphics card in each frame, which helps most on weaker ones. With 120 fps interpolation, the in-between frames are left out at the heaviest moments so the game holds 60. On graphics chips with a single queue, each frame now reaches the screen as soon as it is drawn, so motion stays even.
+- **Built-in controllers of Linux handhelds** that show up as an emulated Steam Deck controller now work in the game and in the launcher. A built-in controller nobody presses no longer counts as a second player.
+- **Transform instead of tagging** (Settings > Game, off by default). With two of Jin, Devil Jin and Angel Jin in a team, Tag transforms one into the other, as quickly as a tag and open to a hit for as long. Off, they tag like every team, as on the Wii U.
+
+### Golden Fist Launcher
+
+- **Export to a File and Import from a File** on the Fighters page move your added fighters to another computer of yours, for example from a PC with Tekken 7 and Tekken 8 to an ARM64 computer. Importing needs neither Tekken 7, Tekken 8 nor Steam. If a fighter in the file was made by an older version, the launcher says so and how to get the newest one. A damaged file is refused before anything is added.
+- **On ARM64 computers, Import from a File comes first** on the Fighters page.
+
+### The added fighters
+
+- **Angel Jin from Tekken 8** joins the added fighters, made from your own Tekken 8.
+- **Every Tekken 8 fighter now hits as far as in Tekken 8.** Hits that reach past a limb (a chain, a blade, the zone under a fist) were left out before. Reina, Azucena, Miary Zo, Victor and Clive need an update for it; one of Miary Zo's moves also gets the right reaction from the opponent.
+- **Gon:** his command list shows his ground throws and the moves it left out again. His jab string, repeats through his stance and attacks repeated by mashing no longer hold an opponent in an endless combo, and his inputs no longer play other fighters' attacks. Gon needs an update for it.
+
 ## [0.9.1](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.9.1) - 2026-12-03
 
 **A fix for the game crashing right after the title screen on Linux with an AMD graphics card**, which started with version 26.3 of the Mesa graphics drivers. To get it, update the launcher and then let it update the game program. **The Windows launcher has its icon again.**

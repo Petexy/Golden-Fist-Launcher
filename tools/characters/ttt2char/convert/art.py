@@ -531,9 +531,11 @@ def compose_base(others, backdrop=None):
     spread = others.std(0).max(-1)
     shared = spread < 0.04
     mean = others.mean(0)
-    # the background: per pixel, the mean of the quarter of the pictures darkest there (transparent is darkest)
+    # the background: per pixel, the mean of the quarter of the pictures darkest there (transparent is darkest). A
+    # stable order: of pictures tied in weight the first ones count (numpy's default sort orders ties as the
+    # processor's SIMD sort does, so the background differed between computers; the C++ importer orders so too)
     weight = others[..., 3] * (0.25 + others[..., :3].mean(-1))
-    order = np.argsort(weight, axis=0)[:max(1, n // 4)]
+    order = np.argsort(weight, axis=0, kind='stable')[:max(1, n // 4)]
     background = np.take_along_axis(others, order[..., None], 0).mean(0)
     if backdrop == 'clear':
         clear = others[..., 3] < 0.05
