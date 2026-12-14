@@ -19,7 +19,6 @@ namespace fs = std::filesystem;
 using game::be32;
 using game::put_be32;
 
-constexpr int kWinLine = 10;
 constexpr int kLanguages = 16;
 constexpr int kEnglish = 1;
 constexpr size_t kBankHeader = 0x70;
