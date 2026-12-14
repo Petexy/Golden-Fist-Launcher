@@ -32,7 +32,11 @@ std::vector<Monitor> sdl_monitors() {
         Monitor m;
         if (mode) {
             const float density = mode->pixel_density > 0 ? mode->pixel_density : 1;
+#if !defined(__ANDROID__)
             m.height = static_cast<uint32_t>(std::lround(mode->h * density));
+#else // (the game turns the phone on its side: the screen's height then is its shorter side)
+            m.height = static_cast<uint32_t>(std::lround(std::min(mode->w, mode->h) * density));
+#endif
             if (mode->refresh_rate_denominator > 0)
                 m.refresh = static_cast<int>(std::llround(1000.0 * mode->refresh_rate_numerator /
                                                           mode->refresh_rate_denominator));

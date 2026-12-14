@@ -67,6 +67,10 @@ std::string gpu_report(double* written = nullptr);
 bool share_file(const fs::path& file, std::string* error);
 // The app goes to the background (Back on the launcher's first screen: what Android's back does in any app).
 void leave_app();
+// The first graphics settings: once the GPU check has named the GPU, while `display_file` (display.ini) does not exist
+// yet, it is written with Low, Medium or High for that GPU (gpu_tier, with_graphics). True when it was (looked at
+// once a second at most, never again once the file exists).
+bool first_graphics(const fs::path& display_file);
 // The Vulkan driver the game takes ("auto": Turnip where it runs, else the phone's own; "system": the phone's own).
 std::string vulkan_driver();
 void set_vulkan_driver(const std::string& choice);

@@ -134,6 +134,10 @@ public:
     bool set(std::string_view id, int value);
     // Windows' Performance "Use": 1280 x 720 without 120 fps.
     bool performance();
+#if defined(__ANDROID__)
+    // Android's Graphics: Low, Medium or High (with_graphics).
+    bool graphics(GpuTier tier);
+#endif
     // What Play reads (precompile_shaders read when Play is pressed, not when Settings last opened).
     display::Settings read() const;
 

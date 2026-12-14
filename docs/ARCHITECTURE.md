@@ -448,6 +448,22 @@ attachment formats and blend state.
   query gives level 0's size divided by 1.5, rounded, then halved to the
   level. At the whole scales each of these is the exact product (or
   quotient).
+- Android also draws below the title's size, at 0.5 (640x360) and 0.75
+  (960x540), by the same means; a texel fetch there reads image texel
+  floor(s·c + s/2), the one under the title texel's middle. Its Automatic
+  is the screen's size at most, 1920x1080 at most (1.5 on screens 1080
+  pixels high or more, else 1). The launcher's Settings > Display >
+  Graphics sets the resolution and 120 fps together (Low 960x540, Medium
+  1280x720, both at 60 fps; High Automatic with 120 fps) and the first
+  start picks one by the GPU its GPU check names. On a Snapdragon 732G
+  (Adreno 618, Turnip) a fight runs at 50 fps at 960x540, 42 at 1280x720.
+- Android: the command processor and the retirement thread keep to the
+  cores that are not the slowest (`host::keep_to_fast_cores`,
+  sched_setaffinity; phones' kernels mostly lack the uclamp that
+  `prefer_fast_cores` asks for). Left to the scheduler, the command
+  processor ran on a Cortex-A55 and took 14 ms to record a frame while
+  the GPU waited for it; on the A76s a fight went from 34 to 42 fps at
+  1280x720.
 - Validated 2026-10-02 with the Khronos layer (core, synchronization,
   object lifetime, thread safety) through boot, menus and a match: no
   errors or hazards. One warning remains by design,

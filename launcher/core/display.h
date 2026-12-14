@@ -10,7 +10,9 @@
 #include "host/display_settings.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace launcher {
@@ -51,6 +53,26 @@ std::string refresh_note(const std::vector<Monitor>& monitors);
 // decimals where the whole number would read as kInterpolationHz or more
 // although the rate is below it ("99.98").
 std::string hertz_text(int millihertz);
+
+// How much a phone's GPU can draw, from the device its GPU check names
+// ("Device: Adreno (TM) 618", Turnip's "Turnip Adreno (TM) 618"): Android
+// chooses its first graphics settings by it (Low, Medium, High). Measured on
+// an Adreno 618, a fight at 1280 x 720 takes its GPU 22 ms a frame; the
+// Adreno numbers (5xx, 6xx, 7xx, 8xx: generation, then rank) place the
+// others by it. Unknown GPUs are Medium.
+enum class GpuTier : uint8_t { kLow, kMedium, kHigh };
+GpuTier gpu_tier(std::string_view gpu_check_report);
+#if defined(__ANDROID__)
+// Android's Graphics: Low = 960 x 540 and Medium = 1280 x 720, both at 60
+// fps; High = Automatic (the screen's size, 1920 x 1080 at most) with 120
+// fps. The other settings stay. (On an Adreno 618 a fight ran at 50 fps at
+// 960 x 540, 52 at 640 x 360, 42 at 1280 x 720: below 1280 x 720 the
+// title's own thread is the limit, so Low keeps the sharper of the two;
+// 640 x 360 stays in Resolution's list.)
+display::Settings with_graphics(display::Settings settings, GpuTier tier);
+// The one `settings` are, if any.
+std::optional<GpuTier> graphics_of(const display::Settings& settings);
+#endif
 
 // Why display::load could not read `file` (its Loaded::error), said without
 // the file's path, which the page names: "Permission denied", "it is not a

@@ -1359,6 +1359,11 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
     said_.clear(); // (as activate: what is said is about this choice)
     if (id == "resolution") {
         if (!display_.set(id, index)) said_ = display_.error();
+#if defined(__ANDROID__)
+    } else if (id == "graphics") {
+        if (index < 0 || index > static_cast<int>(GpuTier::kHigh)) said_ = "no such graphics";
+        else if (!display_.graphics(static_cast<GpuTier>(index))) said_ = display_.error();
+#endif
     } else if (id == "language") {
         // (Only while Settings > Game has the row to use: not before the install on Linux, nor while Windows' data
         // folder is misnamed.)
@@ -1737,6 +1742,11 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
     } else if (id == "performance") {
         if (!display_.performance()) said_ = display_.error();
+#if defined(__ANDROID__)
+    } else if (id == "graphics") {
+        const std::optional<GpuTier> now_is = graphics_of(display_.settings());
+        return choose(id, now_is ? (static_cast<int>(*now_is) + 1) % 3 : 0, now);
+#endif
     } else if (const auto input = rest("key:")) {
         keys_.pick(input_index(*input), Device::kKeyboard, now);
     } else if (id == "restore-keys") {

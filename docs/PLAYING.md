@@ -270,7 +270,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 
 | Environment variable | Effect |
 | --- | --- |
-| `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display) |
+| `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display; Android also 0.5 and 0.75) |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (default 120 on displays of 100 Hz and more, unless `display.ini` turns it off) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |

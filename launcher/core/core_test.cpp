@@ -1158,6 +1158,19 @@ void test_display(const fs::path& root) {
               automatic_size(0) == "1280 \u00d7 720" && automatic_size(4320) == "5120 \u00d7 2880",
           "display: automatic sizes");
 
+    // Android's first graphics settings, by the GPU its GPU check names.
+    check(gpu_tier("gpu check: Device: Adreno (TM) 618 (graphics chip)\n") == GpuTier::kLow &&
+              gpu_tier("x\nDevice: Turnip Adreno (TM) 618\nDevice: Adreno (TM) 618\n") == GpuTier::kLow &&
+              gpu_tier("Device: Adreno (TM) 610") == GpuTier::kLow && gpu_tier("Device: Adreno (TM) 702") == GpuTier::kLow &&
+              gpu_tier("Device: Adreno (TM) 640") == GpuTier::kMedium &&
+              gpu_tier("Device: Turnip Adreno (TM) 660") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 720") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 740") == GpuTier::kHigh && gpu_tier("Device: Adreno (TM) 830") == GpuTier::kHigh &&
+              gpu_tier("Device: Mali-G57 MC2") == GpuTier::kLow && gpu_tier("Device: Mali-G710 MC10") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 6") == GpuTier::kMedium && gpu_tier("no device line") == GpuTier::kMedium &&
+              gpu_tier("") == GpuTier::kMedium,
+          "display: a phone's GPU tier");
+
     // What the page says of the monitors: figures only when the game surely
     // goes by them (one monitor; with more, every one below 100 Hz).
     check(automatic_note({{1080, 60000}}) == "Automatic: enough to cover the display (2560 \u00d7 1440 on this one)." &&

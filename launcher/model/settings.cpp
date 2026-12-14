@@ -328,6 +328,10 @@ bool DisplayController::performance() {
     return change(wanted);
 }
 
+#if defined(__ANDROID__)
+bool DisplayController::graphics(GpuTier tier) { return change(with_graphics(settings_, tier)); }
+#endif
+
 display::Settings DisplayController::read() const { return display::load(file_).settings; }
 
 std::string display_summary(const display::Settings& s) {
@@ -662,6 +666,26 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                     tr("settings.fullscreen_about", "Start the game fullscreen. F11 switches it in the "
                                                                     "game."),
                                     s.fullscreen));
+#else
+        // Android: the resolution and 120 fps together, as measured on phones (a fight on an Adreno 618: 22 ms of
+        // GPU time a frame at 1280 x 720, 17 at 960 x 540); chosen for the GPU at the first start (with_graphics).
+        SettingRow graphics = setting("graphics", ActionKind::kChoice, tr("settings.graphics", "Graphics"),
+                                      tr("settings.graphics_about",
+                                         "Low: 960 × 540 at 60 fps, for the slowest phones. Medium: 1280 × 720 at 60 "
+                                         "fps. High: the screen's size, up to 1920 × 1080, with 120 fps. The first "
+                                         "start chooses one for this phone's GPU."),
+                                      false);
+        graphics.control.choices = {tr("settings.graphics_low", "Low"), tr("settings.graphics_medium", "Medium"),
+                                    tr("settings.graphics_high", "High")};
+        if (const std::optional<GpuTier> tier = graphics_of(s)) {
+            graphics.control.chosen = static_cast<int>(*tier);
+            graphics.control.describe.state = graphics.control.choices[static_cast<size_t>(*tier)];
+        } else {
+            graphics.control.chosen = -1; // (the resolution or 120 fps changed on its own)
+            graphics.control.label = tr("settings.graphics_own", "Your own");
+            graphics.control.describe.state = graphics.control.label;
+        }
+        v.display.push_back(graphics);
 #endif
         SettingRow resolution = setting("resolution", ActionKind::kChoice, tr("settings.resolution", "Resolution"),
                                         tr("settings.resolution_about", "The size the game draws at; the picture is "
