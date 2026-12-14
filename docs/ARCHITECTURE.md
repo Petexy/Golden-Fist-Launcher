@@ -266,11 +266,19 @@ attachment formats and blend state.
   pools per command-buffer slot, reset when its submission is done.
   Without host import and placed mapping (VK_EXT_map_memory_placed;
   ARM64 Linux uses it), host-visible device memory whose mapping is moved
-  onto the guest addresses with `mremap`, from the first page boundary in
-  it (gfxstream maps 3840 or 8192 bytes into a page: guest memory then
+  onto the guest addresses with `mremap`: whole where the driver maps it
+  from a page boundary (kgsl, the Adreno kernel driver, moves no part of
+  a mapping: ERANGE), else from the first page boundary in it
+  (gfxstream's mappings start inside a page: 3840 bytes before one with
+  SwiftShader, 4096 or 8192 with 16 KiB pages, seen; guest memory then
   starts that far into the allocation), the old range kept inaccessible,
   in pieces where the driver has no 1 GiB allocation, checked both ways
-  at start (`GuestMemory::move_here`). Without textureCompressionBC, BC1-5
+  at start (`GuestMemory::move_here`) by transfer commands and by a
+  compute shader reading and writing through the device address, as
+  draws do (memory that loses those words stops the game there, with
+  what each check saw; `TTT2_GPU_FORCE=noncoherent` puts guest memory in
+  a type the processor does not see coherently, to test that it does).
+  Without textureCompressionBC, BC1-5
   decoded by a compute shader of our own on upload into RGBA8, R8 or RG8
   (the hardware interpolates in more than 8 bits: up to 1/255 apart).
   Without vertexPipelineStoresAndAtomics (no store from a vertex shader),
@@ -282,18 +290,30 @@ attachment formats and blend state.
   pass alone, one that also rasterises is drawn after it by the vertex
   shader without its stores. Latte writes each vertex at its index, so
   the order does not matter; the values are the vertex shader's to
-  rounding (compiled apart: up to 4 ulp). SwiftShader (the Android
+  rounding (compiled apart; measured in fights on RADV and the emulator:
+  88-90 % of the words bit-identical, of the rest about 83 % 1 ulp, 14 %
+  2-4 ulp, 2 % 5-64 ulp, and 58 to 1731 words a run more than 64 ulp
+  (1731 of 8.0 million in one, relative difference at most 7.2e-6), the
+  largest difference of any word 0.0039; frames 0.014-0.18 % of pixels
+  apart, at edges). SwiftShader (the Android
   emulator's `-gpu swiftshader_indirect`) crashes making a pipeline whose
   pixel shader leaves most of its register array unwritten (relative
   addressing clears only the registers it names and the clause
   temporaries, not the rest of 128): there every register is cleared
   (`clear_all_registers`). On gfxstream (the emulator's `-gpu host`),
-  host-visible memory allocated with a device address is coherent with
-  the processor only where it is cached (uncached kinds lose words both
-  ways): every buffer the processor shares is taken cached
+  what shaders read and write by device address in host-visible memory
+  was coherent with the processor only in its cached kinds (uncached
+  ones lost 1-4 % of the words both ways; transfer commands did not):
+  every buffer the processor shares is taken cached
   (`cached_host_memory`). On an AMD Linux host the emulator offers cached
   kinds only with `-feature -VulkanAllocateDeviceMemoryOnly`; without
-  them guest memory lives in video memory and the title crawls.
+  them the program says so (a `gfxstream offers no cached memory` line
+  naming the flag) and guest memory lands in an uncached video-memory
+  kind: measured with the earlier transfer-only check, the start-up
+  check stopped the game (exit 70) for one range in some runs and passed
+  in others (then the title ran at 0.1 frames/s, the GPU faulting on
+  addresses lost that way); the check by shader is meant to stop it
+  every time (not yet run on the emulator).
   `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
   a frame again natively and each way around (`bench.cpp`) and saves the
   TV images, `ab_<round>_<n>_<way>.png`, to compare. Stream-out written
@@ -303,6 +323,31 @@ attachment formats and blend state.
   compared with each other, not with the native one, and "so-check"
   (`TTT2_SHADOWS=0`) compares compute's data with the vertex shaders',
   word by word.
+- Which Vulkan driver (Android only; PCs link the system's Vulkan loader
+  as before). Android's own loader opens only the phone's driver, and
+  Adreno phones' drivers (Qualcomm's) often have Vulkan 1.1 or 1.2, which
+  the renderer cannot use, where Mesa's Turnip driver has 1.3 (the test
+  phone's Adreno 618: Qualcomm's 1.1.128, Turnip 26.3.2 1.3.363 with BC
+  textures and push descriptors). So on Android the renderer calls
+  Vulkan through function pointers (volk, MIT, fetched pinned when
+  building) that `loader.cpp`
+  fills from the first Vulkan call on: from a driver library the app
+  opened (`use_vulkan_driver`, a `dlopen` handle such as
+  libadrenotools' or a `vkGetInstanceProcAddr`), else from the library
+  named by `TTT2_VULKAN_DRIVER` (a loader's `vkGetInstanceProcAddr`, a
+  desktop driver's `vk_icdGetInstanceProcAddr` or an Android driver's
+  `HMI` module, as Turnip built for Android has only that), else from
+  the system's `libvulkan.so`. Device functions come from the driver
+  itself (no loader in between). A driver library on its own has no
+  window surfaces (no loader): `adb shell` runs are offscreen.
+  `tools/android/turnip.sh` builds Turnip from a pinned Mesa release
+  (SHA-256 checked) with the NDK, without Mesa's android-strict filter
+  (it hides VK_EXT_map_memory_placed: with it Turnip maps guest memory in
+  place itself, no way around at all on the Adreno 618, as fast as the
+  moved mapping); nothing of Mesa is in the repository.
+  When no GPU qualifies on Android the program says, for each, what its
+  driver lacks of 1.2 and 1.3 and, on an Adreno GPU with its own
+  driver, that Turnip would run the game.
 - Guest memory is system memory, which a discrete GPU reads over the bus,
   4 bytes at a time (uncached on some: NVIDIA documents pinned host memory
   so). On RADV a fight frame takes about 3.3 ms at any resolution; slower
