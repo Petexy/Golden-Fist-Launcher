@@ -378,10 +378,17 @@ void App::home_installed(const Box& crimson, const Box& blue) {
         }
     }
     auto g = ui.open("home/blue", blue);
+#if defined(__ANDROID__)
+    const std::string kick = f.game_built.empty()
+                                 ? tr("home.not_built_here", "Not built by this launcher")
+                                 : tr("home.built_here_phone", "Game {version} · built on this phone",
+                                      {{"version", launcher_version(f.game_built)}});
+#else
     const std::string kick = f.game_built.empty()
                                  ? tr("home.not_built_here", "Not built by this launcher")
                                  : tr("home.built_here", "Game {version} · built on this PC",
                                       {{"version", launcher_version(f.game_built)}});
+#endif
     game_head(kick);
     std::vector<Run> fighters_runs;
     if (f.status) {
@@ -455,7 +462,11 @@ void App::home_setup(const Box& crimson, const Box& blue) {
         }
     }
     auto g = ui.open("home/blue", blue);
+#if defined(__ANDROID__)
+    game_head(tr("home.port_kick_android", "Native Android port · built from your own copy"));
+#else
     game_head(tr("home.port_kick", "Native PC port · built from your own copy"));
+#endif
     const auto folder = [&](const char* key) {
         const auto it = f.windows.folders.find(key);
         return it == f.windows.folders.end() ? std::string() : it->second;
@@ -569,7 +580,11 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
         menu_row(ui, "settings", {"stroke:gear", tr("home.settings", "Settings")}, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
     }
     auto g = ui.open("home/blue", blue);
+#if defined(__ANDROID__)
+    game_head(tr("home.port_kick_android", "Native Android port · built from your own copy"));
+#else
     game_head(tr("home.port_kick", "Native PC port · built from your own copy"));
+#endif
     section_label(ui, "home/needs-label", tr("home.install_needs", "What the install needs"), Half::Blue, {},
                   fit(Box{.margin = {0, 4, 0, 0}}, SeamFit::BlueRect));
     const Fact list[] = {
