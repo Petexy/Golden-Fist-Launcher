@@ -26,6 +26,7 @@ struct Definition {
     Picture bust, body, select; // ART (select: a Tekken 3 fighter's own framing for the big portrait, or none)
     const char* name_picture;   // ART['name']
     const char* sex;
+    bool name_call_join;        // NAME_CALL_JOIN: its name call joined from TTT2's (namecall.made_call)
 };
 
 const std::vector<Definition>& definitions();          // in CHARACTERS' order

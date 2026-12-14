@@ -10,12 +10,15 @@
 
 #include "fighters.h"
 #include "i18n.h"
+#include "shared_build.h"
 
 #include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -54,6 +57,17 @@ int main(int argc, char** argv) {
     }
     if (command == "file") {
         std::printf("%s\n", fighters::describe_file(o.file, o.out).c_str());
+        return 0;
+    }
+    if (command == "shared-but-pictures") {     // (tests: shared/'s files but the pictures, into FILE's folder)
+        auto files = fighters::shared::files_but_pictures(o.game, o.out, [](const std::string& l) {
+            std::printf("%s\n", l.c_str());
+        });
+        for (const auto& [name, data] : files) {
+            std::filesystem::path p = std::filesystem::path(argv[2]) / name;
+            std::filesystem::create_directories(p.parent_path());
+            std::ofstream(p, std::ios::binary) << data;
+        }
         return 0;
     }
     if (command != "import") return usage();

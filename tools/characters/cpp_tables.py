@@ -48,7 +48,7 @@ def definitions():
     from ttt2char import pack
     from ttt2char.characters import CHARACTERS, definition, game_of
     lines = [HEAD % 'ttt2char/characters', '// {name, code, NAME, SHORT_NAME, donor, game, revision, bust, body, select, '
-             'name picture, sex}\n']
+             'name picture, sex, joined name call}\n']
     for name in CHARACTERS:
         d = definition(name)
         art = d.ART
@@ -59,9 +59,10 @@ def definitions():
             path, (x, y, c) = art[kind]
             return '{%s, %s, %s, %s}' % (_c(path), _num(x), _num(y), _num(c))
         short = getattr(d, 'SHORT_NAME', d.NAME.split()[0].upper())
-        lines.append('{%s, %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s},\n' % (
+        lines.append('{%s, %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s, %s},\n' % (
             _c(name), _c(d.CODE), _c(d.NAME), _c(short), _c(d.DONOR), _c(game_of(d)), pack.revision(d),
-            picture('bust'), picture('body'), picture('select'), _c(art['name']), _c(d.SEX)))
+            picture('bust'), picture('body'), picture('select'), _c(art['name']), _c(d.SEX),
+            'true' if getattr(d, 'NAME_CALL_JOIN', None) else 'false'))
     return ''.join(lines)
 
 

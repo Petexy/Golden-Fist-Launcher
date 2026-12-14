@@ -12,13 +12,17 @@ if(NOT TARGET ZLIB::ZLIB)
 endif()
 
 add_library(ttt2_fighters STATIC
+    archive.cpp
+    art.cpp
     definitions.cpp
     fighter_file.cpp
     fighters.cpp
     packs.cpp
     pyjson.cpp
     shared_build.cpp
+    subtitles.cpp
     unicode.cpp
+    voice.cpp
     zip.cpp)
 target_include_directories(ttt2_fighters PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_features(ttt2_fighters PUBLIC cxx_std_20)
