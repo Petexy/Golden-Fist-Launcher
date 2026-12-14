@@ -7,7 +7,6 @@ android.driver_auto = Automatycznie
 android.driver_system = Sterownik telefonu
 android.gpu_check = Sprawdzenie GPU
 android.gpu_check_about = Co z tego, czego potrzebuje gra, oferuje sterownik Vulkan tego telefonu i który sterownik bierze gra. Enter uruchamia je ponownie.
-android.gpu_check_again = Enter uruchamia je ponownie.
 android.gpu_check_none = Jeszcze nie uruchomione: Enter je uruchamia.
 android.share_gpu_check = Udostępnij sprawdzenie GPU
 android.share_gpu_check_about = Cały raport, przez menu udostępniania Androida.

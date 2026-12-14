@@ -381,8 +381,7 @@ void add_settings_rows(model::SettingsView& view) {
             else if (line.starts_with("Verdict: ")) verdict = line.substr(9);
         }
         check.about = verdict.empty() ? report.substr(0, report.find('\n')) : verdict;
-        if (!takes.empty()) check.about += "\n" + takes;
-        check.about += " " + tr("android.gpu_check_again", "Enter runs it again.");
+        if (!takes.empty()) check.about += "\n" + takes + ".";
     }
     view.launcher.push_back(check);
 

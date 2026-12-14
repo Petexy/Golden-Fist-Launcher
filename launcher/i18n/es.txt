@@ -7,7 +7,6 @@ android.driver_auto = Automático
 android.driver_system = El del teléfono
 android.gpu_check = Comprobación de la GPU
 android.gpu_check_about = Lo que ofrece el controlador Vulkan de este teléfono de lo que necesita el juego, y qué controlador toma el juego. Enter la repite.
-android.gpu_check_again = Enter la repite.
 android.gpu_check_none = Aún no se ha hecho: Enter la hace.
 android.share_gpu_check = Compartir la comprobación de la GPU
 android.share_gpu_check_about = El informe completo, con el menú de compartir de Android.

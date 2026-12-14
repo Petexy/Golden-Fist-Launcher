@@ -7,7 +7,6 @@ android.driver_auto = Automatisch
 android.driver_system = Der des Telefons
 android.gpu_check = GPU-Prüfung
 android.gpu_check_about = Was der Vulkan-Treiber dieses Telefons von dem bietet, was das Spiel braucht, und welchen Treiber das Spiel nimmt. Enter führt sie erneut aus.
-android.gpu_check_again = Enter führt sie erneut aus.
 android.gpu_check_none = Noch nicht ausgeführt: Enter führt sie aus.
 android.share_gpu_check = GPU-Prüfung teilen
 android.share_gpu_check_about = Der ganze Bericht, über das Teilen-Menü von Android.

@@ -7,7 +7,6 @@ android.driver_auto = Automatico
 android.driver_system = Quello del telefono
 android.gpu_check = Controllo GPU
 android.gpu_check_about = Cosa offre il driver Vulkan di questo telefono di ciò che serve al gioco, e quale driver usa il gioco. Invio lo ripete.
-android.gpu_check_again = Invio lo ripete.
 android.gpu_check_none = Non ancora eseguito: Invio lo avvia.
 android.share_gpu_check = Condividi il controllo GPU
 android.share_gpu_check_about = Il rapporto completo, tramite il menu di condivisione di Android.

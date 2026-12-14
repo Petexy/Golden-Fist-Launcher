@@ -193,6 +193,14 @@ void Window::update_scale() {
     }
     float display = window_ ? SDL_GetWindowDisplayScale(window_) : 1;
     scale_ = ui_scale(pixels(), display, user_scale_);
+#if defined(__ANDROID__)
+    // (A phone's screen is short: at its density the layout would get fewer points than every screen is laid out
+    // for, the Steam Deck's at 150 % (a 6.7" 2400x1080 phone: 914x411). The letters give way to the layout there,
+    // unless the player asks for larger text: Text size above 100 % gives them the phone's own size again.)
+    const Vec2 px = pixels();
+    if (px.x > 0 && px.y > 0 && user_scale_ <= 1)
+        scale_ = std::min(scale_, std::min(px.x / theme::kTextLayoutWidth, px.y / theme::kTextLayoutHeight));
+#endif
 }
 
 bool Window::fullscreen() const { return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN); }

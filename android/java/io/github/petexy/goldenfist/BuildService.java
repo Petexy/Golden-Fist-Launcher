@@ -226,7 +226,10 @@ public class BuildService extends Service {
             // (closed with the process anyway)
         }
         // (Android refuses to load code from a file the app can still write: ttt2-build writes the program whole.)
-        if (code == 0) Storage.library(this).setReadOnly();
+        if (code == 0) {
+            Storage.library(this).setReadOnly();
+            deleteTree(work); // (ttt2-build removed its run-resume: nothing is left to go on from)
+        }
         return code;
     }
 
