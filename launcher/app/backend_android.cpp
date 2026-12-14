@@ -369,16 +369,20 @@ void add_settings_rows(model::SettingsView& view) {
                      "Enter runs it again.");
     const std::string& report = look.report;
     if (report.empty()) {
-        check.notes.push_back(model::text_line(tr("android.gpu_check_none", "Not run yet: Enter runs it."), model::Tone::kNormal, true));
+        check.notes.push_back(model::text_line(tr("android.gpu_check_none", "Not run yet: Enter runs it."),
+                                               model::Tone::kNormal, true));
     } else {
-        // (Its main lines: the ones not indented; the whole report goes out with Share.)
+        // (What it found, in short: the driver the game takes and its verdict; the whole report goes out with
+        // Share. The verdict is the last one of the report: the taken driver's, when it is not the phone's own.)
         std::istringstream in(report);
-        int shown = 0;
-        for (std::string line; std::getline(in, line) && shown < 14;) {
-            if (line.empty() || line.starts_with(" ") || line.starts_with("==")) continue;
-            check.notes.push_back(model::text_line(line, model::Tone::kNormal, true));
-            ++shown;
+        std::string takes, verdict;
+        for (std::string line; std::getline(in, line);) {
+            if (line.starts_with("The game takes: ")) takes = line;
+            else if (line.starts_with("Verdict: ")) verdict = line.substr(9);
         }
+        check.about = verdict.empty() ? report.substr(0, report.find('\n')) : verdict;
+        if (!takes.empty()) check.about += "\n" + takes;
+        check.about += " " + tr("android.gpu_check_again", "Enter runs it again.");
     }
     view.launcher.push_back(check);
 
@@ -544,6 +548,7 @@ std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents even
         std::string partial;
         const auto started = std::chrono::steady_clock::now();
         bool running_seen = false;
+        int missing = 0; // (checks in a row that found no build process while its status says running)
         while (!gone->load()) {
             if (!log.is_open()) log.open(a.build_log(), std::ios::binary);
             std::vector<std::string> lines;
@@ -566,6 +571,17 @@ std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents even
             if (!running_seen && std::chrono::steady_clock::now() - started > std::chrono::seconds(30)) {
                 lines.push_back("@error the build's process did not start (Android refused its service)");
                 code = 1;
+            }
+            // A process Android ended (memory, an update of the app, a force stop) writes no end: once it is gone
+            // for a second and its status still says running, the build stopped. Install goes on from there.
+            if (code < 0 && running_seen) {
+                Jni j;
+                missing = j.call_bool("buildRunning", "()Z") ? 0 : missing + 1;
+                if (missing >= 4 && !read_file(a.build_status(), 256).starts_with("exit ")) {
+                    lines.push_back("@error the build's process ended before the build did (Android stopped it); "
+                                    "Install goes on from where it was");
+                    code = 1;
+                }
             }
             if (!lines.empty() || code >= 0) {
                 post([gone, events, lines = std::move(lines), code] {

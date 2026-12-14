@@ -138,6 +138,10 @@ public class LauncherActivity extends SDLActivity {
         return pidOf(":game") > 0;
     }
 
+    public boolean buildRunning() {
+        return pidOf(":build") > 0;
+    }
+
     public boolean startGame() {
         try {
             startActivity(new Intent(this, GameActivity.class));
