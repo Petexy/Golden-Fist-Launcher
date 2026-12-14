@@ -1384,6 +1384,7 @@ task.install_resume = Продолжите в любое время: уже ск
 task.install_resume_android = Продолжите в любое время: уже собранное сохраняется.
 task.installed = Установлено
 task.installed_about = Играйте отсюда или через Tekken Tag Tournament 2 в меню приложений.
+task.installed_about_android = Играйте отсюда или в любой момент кнопкой «Играть» на «Главной».
 task.installed_updated = Установленная игра обновлена
 task.last_part = Последняя часть · {steps}
 task.launcher_as_it_was = Лаунчер остался как был.

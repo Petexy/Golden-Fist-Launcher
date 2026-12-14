@@ -85,7 +85,12 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
     case TaskKind::kInstall:
         if (ok) {
             title = tr("task.installed", "Installed");
+#if defined(__ANDROID__)
+            // (A phone's app menu has the launcher only: the game starts from it.)
+            detail = tr("task.installed_about_android", "Play it from here, or any time with Play on Home.");
+#else
             detail = tr("task.installed_about", "Play it from here, or as Tekken Tag Tournament 2 in your application menu.");
+#endif
         } else if (cancelled) {
             title = tr("task.install_cancelled", "Install cancelled");
             detail = spec.started_record

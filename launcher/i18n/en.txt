@@ -1299,6 +1299,7 @@ task.install_resume = Resume it any time: the game's files copied so far are kep
 task.install_resume_android = Resume it any time: what was built so far is kept.
 task.installed = Installed
 task.installed_about = Play it from here, or as Tekken Tag Tournament 2 in your application menu.
+task.installed_about_android = Play it from here, or any time with Play on Home.
 task.installed_updated = The installed game is updated
 task.last_part = Last part · {steps}
 task.launcher_as_it_was = The launcher is as it was.

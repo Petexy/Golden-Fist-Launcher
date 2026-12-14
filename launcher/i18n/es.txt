@@ -1341,6 +1341,7 @@ task.install_resume = Reanúdala cuando quieras: se conservan los archivos del j
 task.install_resume_android = Reanúdala cuando quieras: se conserva lo compilado hasta ahora.
 task.installed = Instalado
 task.installed_about = Juega desde aquí, o como Tekken Tag Tournament 2 en el menú de aplicaciones.
+task.installed_about_android = Juega desde aquí, o cuando quieras con Jugar en Inicio.
 task.installed_updated = El juego instalado está actualizado
 task.last_part = Última parte · {steps}
 task.launcher_as_it_was = El launcher sigue como estaba.
