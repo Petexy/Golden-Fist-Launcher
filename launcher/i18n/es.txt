@@ -132,6 +132,7 @@ chars.newer_on_explain = {branch} tiene una actualización para ellos: actualiza
 chars.newer_one = {name} se creó con una versión más nueva de Golden Fist Launcher y no está en el juego: actualiza el launcher y después el juego para que aparezca.
 chars.no_game_usable3 = Ahora no se puede usar ni Tekken 7, ni Tekken 8, ni una imagen de disco de Tekken 3 para añadir personajes.
 chars.no_importer = A este launcher le falta el importador de personajes.
+chars.no_importer_android = Los luchadores de un archivo .fighters llegan con el importador de la app, en una versión posterior: esta aún no lo tiene.
 chars.no_owned_addable = Ahora no se puede añadir ningún personaje DLC comprado.
 chars.no_python = Se necesita Python 3 para añadir personajes.
 chars.no_steam = No se sabe qué DLC tienes: Steam, que lo indica, no está instalado.

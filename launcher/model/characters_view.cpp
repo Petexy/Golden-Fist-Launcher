@@ -733,8 +733,17 @@ CharactersView characters_view(const Facts& facts) {
     v.reexport = reexport_notice(facts);
     if (facts.importer.empty()) {
         v.early = true;
+#if defined(__ANDROID__)
+        // (HOOK: once the app has its importer (C++, branch fighters-import-cpp), the Android backend names it in
+        // facts.importer and the page offers "Import fighters from a file"; the command goes to AndroidStarter.)
+        v.lines.push_back(text_line(tr("chars.no_importer_android",
+                                       "Fighters from a .fighters file come with the app's importer, in a later "
+                                       "version: this one has none yet."),
+                                    Tone::kWarning));
+#else
         v.lines.push_back(text_line(tr("chars.no_importer", "The character importer is missing from this launcher."),
                                     Tone::kError));
+#endif
         return v;
     }
     if (facts.python.empty()) {
