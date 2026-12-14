@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <thread>
 
@@ -395,6 +396,65 @@ void set_vulkan_driver(const std::string& choice) {
 }
 
 namespace {
+// The GPU check in short, in the launcher's language: the verdict of the driver the game takes (the report's last
+// one) and which driver that is. The report stays English: a diagnostic to send. Its lines come from
+// runtime/src/android/gpu_check.cpp (the verdicts), GpuCheckService.java and GameActivity.chooseDriver (the driver
+// taken); a line of another form is shown as it is.
+std::string gpu_summary(const std::string& report) {
+    std::istringstream in(report);
+    std::string verdict, takes, none;
+    for (std::string line; std::getline(in, line);) {
+        if (line.starts_with("Verdict: ")) verdict = line.substr(9);
+        else if (line.starts_with("The game takes: ")) takes = line.substr(16);
+        else if (line.starts_with("No Vulkan ") || line.starts_with("The check could not run")) none = line;
+    }
+    // (The part between a known start and end; nullopt when the line is not of that form.)
+    auto part = [](const std::string& line, std::string_view head, std::string_view tail) -> std::optional<std::string> {
+        if (!line.starts_with(head) || !line.ends_with(tail) || line.size() < head.size() + tail.size()) return {};
+        return line.substr(head.size(), line.size() - head.size() - tail.size());
+    };
+    auto capital = [](std::string s) {
+        if (!s.empty() && s[0] >= 'a' && s[0] <= 'z') s[0] = static_cast<char>(s[0] - 'a' + 'A');
+        return s;
+    };
+    std::string out;
+    if (const auto gpu = part(verdict, "the game can run on ", "."))
+        out = tr("android.gpu_can_run", "The game can run on {gpu}.", {{"gpu", *gpu}});
+    else if (const auto lacks = part(verdict, "the game cannot run on this driver: it lacks ", "."))
+        out = tr("android.gpu_cannot_run", "The game cannot run on this driver: it lacks {missing}.",
+                 {{"missing", *lacks}});
+    else if (!verdict.empty()) out = capital(verdict);
+    else if (none.starts_with("No Vulkan "))
+        out = tr("android.gpu_no_vulkan", "No Vulkan driver answered: the game cannot run on this phone.");
+    else if (!none.empty())
+        out = tr("android.gpu_check_failed", "The check could not run: Share the GPU check sends why.");
+    else out = capital(report.substr(0, report.find('\n')));
+    std::string driver;
+    if (takes.empty()) {
+    } else if (takes == "the phone's own driver (chosen in Settings)") {
+        driver = tr("android.gpu_takes_own_chosen", "The game takes the phone's own driver, chosen in Vulkan driver "
+                                                    "above.");
+    } else if (const auto abi = part(takes, "the phone's own driver (this app has no Turnip for ", ")")) {
+        driver = tr("android.gpu_takes_own_no_turnip", "The game takes the phone's own driver: this app has no Turnip "
+                                                       "for {abi}.",
+                    {{"abi", *abi}});
+    } else if (takes == "the phone's own driver (no Adreno GPU: Turnip runs only those)") {
+        driver = tr("android.gpu_takes_own_no_adreno", "The game takes the phone's own driver: Turnip runs only on "
+                                                       "Adreno GPUs.");
+    } else if (takes.starts_with("Turnip through libadrenotools: ")) {
+        driver = tr("android.gpu_takes_turnip", "The game takes Turnip, which comes with the app: {driver}.",
+                    {{"driver", takes.substr(31)}});
+    } else if (auto why = part(takes, "the phone's own driver (Turnip: ", ")");
+               why || (why = part(takes, "the phone's own driver (Turnip could not be tried: ", ")"))) {
+        driver = tr("android.gpu_takes_own_turnip_failed", "The game takes the phone's own driver: Turnip did not "
+                                                           "start ({why}).",
+                    {{"why", *why}});
+    } else {
+        driver = "The game takes: " + takes + ".";
+    }
+    return driver.empty() ? out : out + "\n" + driver;
+}
+
 // What the rows show, looked at again once a second (the view is made every frame).
 struct SettingsLook {
     uint64_t at = 0;
@@ -443,15 +503,8 @@ void add_settings_rows(model::SettingsView& view) {
                                                model::Tone::kNormal, true));
     } else {
         // (What it found, in short: the driver the game takes and its verdict; the whole report goes out with
-        // Share. The verdict is the last one of the report: the taken driver's, when it is not the phone's own.)
-        std::istringstream in(report);
-        std::string takes, verdict;
-        for (std::string line; std::getline(in, line);) {
-            if (line.starts_with("The game takes: ")) takes = line;
-            else if (line.starts_with("Verdict: ")) verdict = line.substr(9);
-        }
-        check.about = verdict.empty() ? report.substr(0, report.find('\n')) : verdict;
-        if (!takes.empty()) check.about += "\n" + takes + ".";
+        // Share.)
+        check.about = gpu_summary(report);
     }
     view.launcher.push_back(check);
 
