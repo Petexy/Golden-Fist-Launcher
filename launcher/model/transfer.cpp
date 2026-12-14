@@ -47,8 +47,14 @@ std::string file_export_why(const Facts& facts) {
         return tr("rules.no_importer", "The character importer or Python 3 is missing.");
     if (!facts.status)
         return facts.status_loading ? tr("file.still_looking", "The fighters added here are still being looked at.")
+#if defined(__ANDROID__)
+                                    : tr("rules.status_failed_android",
+                                         "The importer cannot tell what this phone has: {error}",
+                                         {{"error", facts.status_error}});
+#else
                                     : tr("rules.status_failed", "The importer cannot tell what this PC has: {error}",
                                          {{"error", facts.status_error}});
+#endif
     if (exportable(facts).empty()) {
         for (const Fighter& f : facts.status->fighters)
             if (!f.export_error.empty()) return sentence(f.export_error);
@@ -80,6 +86,16 @@ std::string reexport_explain(const Fighter& f) {
     const i18n::Args args = {{"game", game_name(f.game)}};
     const std::string how = tr("reexport.how", "Update them on the computer with the games, export them to a file again "
                                                "there, then import that file here.");
+#if defined(__ANDROID__)
+    const std::string what =
+        f.outdated ? tr("reexport.one_outdated_android", "Their pack is too old for this version: the game leaves them "
+                                                         "out. {game}, which they are made from, cannot be used on "
+                                                         "this phone.",
+                        args)
+                   : tr("reexport.one_android", "An update is ready for them, but {game}, which they are made from, "
+                                                "cannot be used on this phone. They stay in the game as they are.",
+                        args);
+#else
     const std::string what =
         f.outdated ? tr("reexport.one_outdated", "Their pack is too old for this version: the game leaves them out. "
                                                  "{game}, which they are made from, cannot be used on this PC.",
@@ -87,6 +103,7 @@ std::string reexport_explain(const Fighter& f) {
                    : tr("reexport.one", "An update is ready for them, but {game}, which they are made from, cannot be "
                                         "used on this PC. They stay in the game as they are.",
                         args);
+#endif
     return tr("common.two_sentences", "{first} {second}", {{"first", what}, {"second", how}});
 }
 
@@ -123,8 +140,13 @@ std::string pack_size(uint64_t bytes) {
 }
 
 std::string own_computers_only() {
+#if defined(__ANDROID__)
+    return tr("file.own_only_android", "The file holds files made from your own games: it is for your own computers "
+                                       "and phones only, never share it.");
+#else
     return tr("file.own_only", "The file holds files made from your own games: it is for your own computers only, "
                                "never share it.");
+#endif
 }
 
 std::optional<ReexportNotice> reexport_notice(const Facts& facts) {
@@ -138,6 +160,16 @@ std::optional<ReexportNotice> reexport_notice(const Facts& facts) {
     }
     const long long count = static_cast<long long>(fighters.size());
     n.title = trn("reexport.title", count, "{n} fighter needs a new export", "{n} fighters need a new export");
+#if defined(__ANDROID__)
+    std::string text = trn("reexport.text_android", count,
+                           "An update is ready for {names}, but the game they are made from cannot be used on this "
+                           "phone. Update them on the computer with the games, export them to a file again there, then "
+                           "import that file here.",
+                           "An update is ready for {names}, but the games they are made from cannot be used on this "
+                           "phone. Update them on the computer with the games, export them to a file again there, then "
+                           "import that file here.",
+                           {{"names", listed(n.names)}});
+#else
     std::string text = trn("reexport.text", count,
                            "An update is ready for {names}, but the game they are made from cannot be used on this PC. "
                            "Update them on the computer with the games, export them to a file again there, then import "
@@ -146,6 +178,7 @@ std::optional<ReexportNotice> reexport_notice(const Facts& facts) {
                            "Update them on the computer with the games, export them to a file again there, then import "
                            "that file here.",
                            {{"names", listed(n.names)}});
+#endif
     const std::string until =
         out.empty()                     ? tr("reexport.stay", "Until then they stay in the game as they are.")
         : out.size() == fighters.size() ? tr("reexport.left_out", "Until then the game leaves them out.")

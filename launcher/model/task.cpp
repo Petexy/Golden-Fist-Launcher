@@ -89,7 +89,11 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
         } else if (cancelled) {
             title = tr("task.install_cancelled", "Install cancelled");
             detail = spec.started_record
+#if defined(__ANDROID__)
+                         ? tr("task.install_resume_android", "Resume it any time: what was built so far is kept.")
+#else
                          ? tr("task.install_resume", "Resume it any time: the game's files copied so far are kept.")
+#endif
                          : tr("task.install_nothing", "It stopped before copying the game: nothing was installed.");
         } else {
             title = tr("task.install_failed", "Install failed");
@@ -100,7 +104,11 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
         title = ok          ? tr("task.updated", "Updated")
                 : cancelled ? tr("task.update_cancelled", "Update cancelled")
                             : tr("task.update_failed", "Update failed");
+#if defined(__ANDROID__)
+        detail = ok          ? tr("task.updated_about_android", "The game program is built again on this phone.")
+#else
         detail = ok          ? tr("task.updated_about", "The game program is built again for this PC.")
+#endif
                  : cancelled ? tr("task.game_as_it_was", "The game is as it was.")
                              : why;
         break;

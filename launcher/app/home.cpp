@@ -714,7 +714,11 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
                       fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonRect));
         auto rows = ui.open("pre/rows", Box{.gap = 8});
         if (running) {
+#if defined(__ANDROID__)
+            MenuRowSpec s{"stroke:dots", tr("game.checking_phone", "Checking this phone…")};
+#else
             MenuRowSpec s{"stroke:dots", tr("pre.checking_pc", "Checking this PC…")};
+#endif
             s.compact = true;
             menu_row(ui, "check:0", s, crimson_focus(true), fit({}, SeamFit::CrimsonSkewed));
         }
@@ -769,6 +773,16 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
     readout_.build(ui, "pre/ro", Box{}, [&](const std::string& k) {
         if (k == "running" || checks.empty()) {
             section_label(ui, "pre/c-label", tr("pre.checking", "Checking"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
+#if defined(__ANDROID__)
+            text(ui, "pre/c-title",
+                 TextSpec{.text = tr("home.this_phone", "This phone"), .style = tx::kBig, .chroma = 3, .autofit_min = 30},
+                 fit({}, SeamFit::BlueRect));
+            text(ui, "pre/c-text",
+                 TextSpec{.text = tr("pre.checking_about_android", "The game file, the build's tools and the free space "
+                                                                   "are checked before the install starts."),
+                          .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
+                 fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect));
+#else
             text(ui, "pre/c-title",
                  TextSpec{.text = tr("home.this_pc", "This PC"), .style = tx::kBig, .chroma = 3, .autofit_min = 30},
                  fit({}, SeamFit::BlueRect));
@@ -777,6 +791,7 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
                                                            "space are checked before the install starts."),
                           .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
                  fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect));
+#endif
             return;
         }
         const size_t i = std::min(checks.size() - 1, static_cast<size_t>(std::max(0, std::atoi(k.c_str() + 6))));
@@ -1078,16 +1093,33 @@ void App::home_task(const Box& crimson, const Box& blue) {
                        fit({}, SeamFit::BlueSkewed));
     } else if (update) {
     } else if (running && task_kind_ == m::TaskKind::kInstall) {
+#if defined(__ANDROID__)
+        describe_panel(ui, "task/xpl", tr("task.while_it_runs", "While it runs"),
+                       tr("game.installing_android", "The game program is built on this phone from your .wua: up to an "
+                                                     "hour. Stopping keeps what is built: the install resumes from "
+                                                     "there."),
+                       fit({}, SeamFit::BlueSkewed));
+#else
         describe_panel(ui, "task/xpl", tr("task.while_it_runs", "While it runs"),
                        tr("task.while_install", "The game program is built for this PC from your game, then the game is "
                                                 "copied into this folder. Stopping keeps what is copied: the install "
                                                 "resumes from there."),
                        fit({}, SeamFit::BlueSkewed));
+#endif
     } else if (ok && (task_kind_ == m::TaskKind::kInstall || task_kind_ == m::TaskKind::kUpdate)) {
+#if defined(__ANDROID__)
+        // (A phone adds no fighter from the games: a file exported on a computer with them brings them.)
+        describe_panel(ui, "task/xpl", tr("task.next", "Next"),
+                       tr("task.next_install_about_android", "Fighters imports characters from a file exported on a "
+                                                             "computer with the games; Settings has the display and "
+                                                             "the keys."),
+                       fit({}, SeamFit::BlueSkewed));
+#else
         describe_panel(ui, "task/xpl", tr("task.next", "Next"),
                        tr("task.next_install_about3", "Fighters adds Tekken 3's, Tekken 7's and Tekken 8's characters "
                                                       "from your own games; Settings has the display and the keys."),
                        fit({}, SeamFit::BlueSkewed));
+#endif
     } else if (failed) {
         describe_panel(ui, "task/xpl", tr("task.what_now", "What now"),
                        can_try_again() ? tr("task.what_now_about", "Details has the task's own words. Try Again starts "

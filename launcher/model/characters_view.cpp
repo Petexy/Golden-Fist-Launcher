@@ -778,9 +778,16 @@ CharactersView characters_view(const Facts& facts) {
             l.tone = Tone::kDim;
             v.lines.push_back(l);
         } else {
+#if defined(__ANDROID__)
+            v.lines.push_back(text_line(tr("rules.status_failed_android",
+                                           "The importer cannot tell what this phone has: {error}",
+                                           {{"error", facts.status_error}}),
+                                        Tone::kError));
+#else
             v.lines.push_back(text_line(tr("rules.status_failed", "The importer cannot tell what this PC has: {error}",
                                            {{"error", facts.status_error}}),
                                         Tone::kError));
+#endif
         }
         return v;
     }

@@ -252,9 +252,15 @@ void FighterFile::read_manifest() {
         !pack_format->count_below(int64_t(1) << 31))
         throw bad("its list names no version");
     if (version->as_int() > kVersion || pack_format->as_int() > packs::kPackFormat)
+#if defined(__ANDROID__)
+        throw Refused("newer", tr("worker.file_newer_android", "{file} was exported by a newer Golden Fist Launcher: "
+                                                               "update the app on this phone first.",
+                                  {{"file", name_}}));
+#else
         throw Refused("newer", tr("worker.file_newer", "{file} was exported by a newer Golden Fist Launcher: update "
                                                        "the launcher on this computer first.",
                                   {{"file", name_}}));
+#endif
     if (pack_format->as_int() < packs::kPackFormat)
         throw Refused("older", tr("worker.file_older", "{file} was exported by an older Golden Fist Launcher, and "
                                                        "its fighters no longer work. On the computer with the "
@@ -452,10 +458,17 @@ Plan plan(const FighterFile& file, const fs::path& folder, const std::vector<std
                 if (!f.file(std::string(packs::kSource) + "/" + source_name(p))) has_sources = false;
         auto here_rev = here.count(f.code) ? here[f.code] : 0;
         if (!d || f.revision > d->revision) {
+#if defined(__ANDROID__)
+            out.refused[f.code] = {"launcher_older",
+                                   tr("worker.file_launcher_older_android", "This launcher does not know this version "
+                                                                            "of {name} yet: update the app on this "
+                                                                            "phone first.", {{"name", f.display}})};
+#else
             out.refused[f.code] = {"launcher_older",
                                    tr("worker.file_launcher_older", "This launcher does not know this version of {name} "
                                                                     "yet: update Golden Fist Launcher on this computer "
                                                                     "first.", {{"name", f.display}})};
+#endif
         } else if (!has_sources) {
             out.refused[f.code] = {"older", tr("worker.file_fighter_older", "{name} in this file is too old. On the "
                                                                             "computer with the games, update it and "

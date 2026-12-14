@@ -95,6 +95,11 @@ std::vector<UpdatePart> update_parts(const Facts& facts, const UpdatePlan& plan)
                                            "Built again by the new launcher, from the game in its folder: a few "
                                            "minutes. Saves and settings stay.");
         else
+#if defined(__ANDROID__)
+            text = tr("update.game_for_android",
+                      "Built again for {version}, on this phone from your .wua: up to an hour. Saves and settings stay.",
+                      {{"version", plan.game_for}});
+#else
             text = facts.caps.windows ? tr("update.game_for_windows",
                                            "Built again for {version}, on this PC from your game: a few minutes. Saves "
                                            "and settings stay.",
@@ -103,6 +108,7 @@ std::vector<UpdatePart> update_parts(const Facts& facts, const UpdatePlan& plan)
                                            "Built again for {version}, from the game in its folder: a few minutes. "
                                            "Saves and settings stay.",
                                            {{"version", plan.game_for}});
+#endif
         parts.push_back({"game", tr("update.game_title", "The game program"), text});
     }
     if (!plan.fighters.empty()) {
@@ -189,12 +195,18 @@ void installed(const Facts& facts, GameView& v) {
     }
     const bool update = update_ready(facts);
     const std::string older = older_game(facts);
+#if defined(__ANDROID__)
+    // (A phone builds it from the .wua it plays from: up to an hour on a slower one.)
+    const std::string again = tr("game.again_android", "Update builds it again on this phone from your .wua: up to an "
+                                                       "hour.");
+#else
     // (Windows builds it from the .wua chosen in Folders: the Tk window's words.)
     const std::string again = facts.caps.windows
                                   ? tr("game.again_windows", "Update builds it again on this PC from your game: a few "
                                                              "minutes.")
                                   : tr("game.again", "Update builds it again from the game in its folder: a few "
                                                      "minutes.");
+#endif
     const auto with_again = [&](const std::string& text) {
         return tr("common.two_sentences", "{first} {second}", {{"first", text}, {"second", again}});
     };
@@ -275,11 +287,13 @@ void installed(const Facts& facts, GameView& v) {
     v.actions.push_back(settings);
     if (update && older.empty() && plan.empty()) update_button(false);
     v.spacer = v.actions.size();
+#if !defined(__ANDROID__) // (the app's own folder: no file manager of a phone may open it)
     Action open = button("open-folder", "", true, {}, tr("game.open_folder", "Open the install folder"));
     open.icon = Icon::kFolder;
     open.describe.title = tr("game.open_folder", "Open the install folder");
     open.describe.path = path_utf8(facts.install.folder);
     v.actions.push_back(open);
+#endif
     if (facts.caps.uninstall) {
         Action u = button("uninstall", tr("game.uninstall", "Uninstall…"), !playing && !task,
                           playing ? game_runs(tr("game.quit_uninstall", "Quit it, then uninstall."))
@@ -295,9 +309,15 @@ void unfinished(const Facts& facts, GameView& v) {
     v.state = GameState::kNotFinished;
     v.folder = path_utf8(facts.install.folder);
     v.pill = {tr("game.pill_not_finished", "Not finished"), PillKind::kWarn, {}};
+#if defined(__ANDROID__)
+    v.body.push_back(text_line(tr("game.unfinished_android", "The install stopped before it was complete. Resume it to "
+                                                             "finish: what was built so far is kept."),
+                               Tone::kDim));
+#else
     v.body.push_back(text_line(tr("game.unfinished", "The install stopped before it was complete. Resume it to "
                                                      "finish: the files copied so far are kept."),
                                Tone::kDim));
+#endif
     if (!facts.game_error.empty()) v.body.push_back(text_line(facts.game_error, Tone::kError));
     const std::string wait_install = tr("game.wait_install", "Wait for it to end, then install.");
     Action resume = button("resume", tr("game.resume", "Resume"), !task && facts.builder,
@@ -332,11 +352,20 @@ void not_installed(const Facts& facts, GameView& v) {
         v.actions.push_back(setup);
         return;
     }
+#if defined(__ANDROID__)
+    // (The game stays in its .wua, where the player keeps it: only its program is built, into the app's own files.)
+    v.body.push_back(text_line(tr("game.install_about_android",
+                                  "Install it from your own copy of TEKKEN TAG TOURNAMENT 2 Wii U EDITION (European, "
+                                  "with update 16) as a .wua archive. The app builds the game program on this phone "
+                                  "from it; the game then plays from the .wua where it is: nothing is copied."),
+                               Tone::kDim));
+#else
     v.body.push_back(text_line(tr("game.install_about",
                                   "Install it from your own copy of TEKKEN TAG TOURNAMENT 2 Wii U EDITION (European, "
                                   "with update 16) as a .wua archive. The launcher builds the game program for this PC "
                                   "from it, then copies the game into a folder you choose (about 16 GB)."),
                                Tone::kDim));
+#endif
     if (!facts.chosen_game.empty()) {
         Line file;
         file.kind = Line::Kind::kFile;
@@ -374,10 +403,17 @@ void installing(const Facts& facts, GameView& v) {
     v.state = GameState::kInstalling;
     v.folder = path_utf8(facts.installing);
     v.pill = {tr("game.pill_installing", "Installing"), PillKind::kNeutral, {}};
+#if defined(__ANDROID__)
+    v.body.push_back(text_line(tr("game.installing_android",
+                                  "The game program is built on this phone from your .wua: up to an hour. Stopping "
+                                  "keeps what is built: the install resumes from there."),
+                               Tone::kDim));
+#else
     v.body.push_back(text_line(tr("game.installing",
                                   "The game program is built for this PC from your game, then the game is copied into "
                                   "this folder. Stopping keeps what is copied: the install resumes from there."),
                                Tone::kDim));
+#endif
 }
 
 void preflight(const Facts& facts, GameView& v) {
@@ -389,7 +425,11 @@ void preflight(const Facts& facts, GameView& v) {
     if (p.running) {
         Line l;
         l.kind = Line::Kind::kSpinner;
+#if defined(__ANDROID__)
+        l.text = tr("game.checking_phone", "Checking this phone…");
+#else
         l.text = tr("game.checking_pc", "Checking this PC…");
+#endif
         l.tone = Tone::kDim;
         v.body.push_back(l);
         return;
@@ -484,6 +524,18 @@ void explain(const Facts& facts, GameView& v) {
             else if (task)
                 x = tr("common.two_sentences", "{first} {second}",
                        {{"first", x}, {"second", tr("game.not_while_task", "Not while a task is running.")}});
+#if defined(__ANDROID__)
+        } else if (a.id == "resume") {
+            x = tr("game.resume_explain_android", "Finishes the install on this phone: what was built so far is kept.");
+        } else if (a.id == "install") {
+            x = facts.chosen_game.empty()
+                    ? tr("game.install_explain_android", "Asks for your .wua first, then checks this phone and installs.")
+                    : tr("game.install_explain_file_android", "Checks this phone, then builds the game program from {file}.",
+                         {{"file", shown_file_name(facts.chosen_game)}});
+        } else if (a.id == "check-again") {
+            x = tr("game.check_again_explain_android",
+                   "Checks this phone again: the install starts once everything is ready.");
+#else
         } else if (a.id == "resume") {
             x = tr("game.resume_explain", "Finishes the install into {folder}: the files copied so far are kept.",
                    {{"folder", shown(facts.install.folder)}});
@@ -493,13 +545,10 @@ void explain(const Facts& facts, GameView& v) {
                     : tr("game.install_explain_file",
                          "Checks this PC, then builds the game program from {file} and copies the game into the folder "
                          "chosen.",
-#if defined(__ANDROID__)
-                         {{"file", shown_file_name(facts.chosen_game)}});
-#else
                          {{"file", path_utf8(facts.chosen_game.filename())}});
-#endif
         } else if (a.id == "check-again") {
             x = tr("game.check_again_explain", "Checks this PC again: the install starts once everything is ready.");
+#endif
         } else if (a.id == "preflight-cancel") {
             x = tr("game.preflight_cancel_explain", "Goes back without installing.");
         }
