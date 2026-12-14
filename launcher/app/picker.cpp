@@ -455,7 +455,10 @@ bool App::picker_activate(const std::string& id) {
             Entry doc;
             doc.kind = Entry::Kind::kFile;
             doc.path = chosen;
-            if (const auto d = android::describe(uri)) doc.ext = path_utf8(utf8_path(d->name).extension());
+            if (const auto d = android::describe(uri)) {
+                doc.ext = path_utf8(utf8_path(d->name).extension());
+                m::remember_document_name(uri, d->name);
+            }
             std::transform(doc.ext.begin(), doc.ext.end(), doc.ext.begin(),
                            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             doc.wua = doc.ext == ".wua";

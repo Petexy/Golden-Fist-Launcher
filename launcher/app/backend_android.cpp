@@ -439,6 +439,8 @@ model::Facts start_facts(const Places& places, const fs::path& chosen_game, std:
     f.this_build = variable("TTT2_ANDROID_KIT_VERSION"); // (the kit in the app's assets: unpacked at the build)
     f.build_commit = *kBuildCommit ? kBuildCommit : build_commit(f.this_build);
     f.chosen_game = !chosen_game.empty() ? chosen_game : fs::path(variable("TTT2_ANDROID_GAME"));
+    if (!f.chosen_game.empty())
+        if (const auto d = describe(path_utf8(f.chosen_game))) model::remember_document_name(path_utf8(f.chosen_game), d->name);
     f.saves = places.saves;
     if (banner) {
         *banner = std::string("ttt2-launcher ") + TTT2_LAUNCHER_VERSION + " (Android " + a.abi + ", app " +

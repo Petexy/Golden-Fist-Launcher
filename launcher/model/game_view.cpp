@@ -342,8 +342,12 @@ void not_installed(const Facts& facts, GameView& v) {
         file.kind = Line::Kind::kFile;
         file.icon = Icon::kDocument;
         file.icon_tone = Tone::kDim;
+#if defined(__ANDROID__)
+        file.title = shown_file_name(facts.chosen_game);
+#else
         file.title = path_utf8(facts.chosen_game.filename());
         file.text = path_utf8(facts.chosen_game.parent_path());
+#endif
         v.body.push_back(file);
     }
     if (!facts.builder) {
@@ -489,7 +493,11 @@ void explain(const Facts& facts, GameView& v) {
                     : tr("game.install_explain_file",
                          "Checks this PC, then builds the game program from {file} and copies the game into the folder "
                          "chosen.",
+#if defined(__ANDROID__)
+                         {{"file", shown_file_name(facts.chosen_game)}});
+#else
                          {{"file", path_utf8(facts.chosen_game.filename())}});
+#endif
         } else if (a.id == "check-again") {
             x = tr("game.check_again_explain", "Checks this PC again: the install starts once everything is ready.");
         } else if (a.id == "preflight-cancel") {

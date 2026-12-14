@@ -181,9 +181,14 @@ void App::home_readout(const std::string& key) {
             title = tr("home.game_file", "Game file");
             body = f.chosen_game.empty()
                        ? tr("home.choose_wua_about", "Choose your .wua with the file browser: it works with a controller too.")
+#if defined(__ANDROID__)
+                       : tr("home.chosen_wua_about_android", "{file}, chosen with Android's file picker. Choose another one with it.",
+                            {{"file", m::shown_file_name(f.chosen_game)}});
+#else
                        : tr("home.chosen_wua_about", "{file}, in {folder}. Choose another one with the file browser.",
                             {{"file", path_utf8(f.chosen_game.filename())},
                              {"folder", m::shown_path(f.chosen_game.parent_path())}});
+#endif
         } else if (k == "slot:folder") {
             title = tr("home.install_folder", "Install folder");
             body = tr("home.folder_about", "The game goes into {folder}. Choose another place with the folder browser.",
@@ -565,10 +570,15 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
         MenuRowSpec one;
         one.number = 1;
         one.caption = tr("home.game_file", "Game file");
+#if defined(__ANDROID__)
+        one.title = f.chosen_game.empty() ? tr("home.choose_wua", "Choose your .wua") : m::shown_file_name(f.chosen_game);
+#else
         one.title = f.chosen_game.empty() ? tr("home.choose_wua", "Choose your .wua") : path_utf8(f.chosen_game.filename());
+#endif
         one.ok = !f.chosen_game.empty();
         one.mono_title = !f.chosen_game.empty();
         menu_row(ui, "slot:game", one, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#if !defined(__ANDROID__) // (Android: the game goes in the app's own files, no folder to choose)
         MenuRowSpec two;
         two.number = 2;
         two.caption = tr("home.install_folder", "Install folder");
@@ -576,6 +586,7 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
         two.mono_title = true;
         two.ok = true;
         menu_row(ui, "slot:folder", two, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#endif
         menu_row(ui, "fighters", {"stroke:users", tr("home.fighters", "Fighters")}, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
         menu_row(ui, "settings", {"stroke:gear", tr("home.settings", "Settings")}, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
     }
@@ -594,9 +605,22 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
            kValue}},
          false},
         {tr("home.game_file", "Game file"),
+#if defined(__ANDROID__)
+         {{f.chosen_game.empty() ? tr("home.not_chosen", "Not chosen yet") : m::shown_file_name(f.chosen_game),
+#else
          {{f.chosen_game.empty() ? tr("home.not_chosen", "Not chosen yet") : path_utf8(f.chosen_game.filename()),
+#endif
            f.chosen_game.empty() ? c::kWarn : kValue}},
          !f.chosen_game.empty()},
+#if defined(__ANDROID__)
+        // (The game stays in its .wua; the app builds its program from it, with the compiler it brings.)
+        {tr("home.space", "Space"), {{tr("home.install_space_android", "About 1.5 GB while building, 0.2 GB after"), kValue}},
+         false},
+        {tr("home.this_phone", "This phone"),
+         {{tr("home.this_phone_value", "The compiler comes with the app; the GPU: Settings > Launcher > GPU check"),
+           kValue}},
+         false}};
+#else
         {tr("home.space", "Space"), {{tr("home.install_space", "About 16 GB, plus 3 GB while building"), kValue}}, false},
         {tr("home.this_pc", "This PC"),
          {{kProcessor == Processor::aarch64
@@ -604,6 +628,7 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
                : tr("home.this_pc_value", "A C++ compiler and an x86-64-v3 processor: checked first"),
            kValue}},
          false}};
+#endif
     facts(ui, "home/facts", list, fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
     for (const m::Line& l : view_.game.body) {
         if (l.tone != m::Tone::kError) continue;
