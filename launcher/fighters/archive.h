@@ -29,6 +29,7 @@ public:
     std::string entry(const std::string& archive, size_t index);
     std::string stored(const std::string& archive, size_t index);
     size_t count(const std::string& archive) const;
+    uint32_t key_at(const std::string& archive, size_t index) const;    // (archive.indices[archive][index][0])
 
 private:
     struct Entry {

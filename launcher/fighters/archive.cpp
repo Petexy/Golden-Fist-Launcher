@@ -152,6 +152,10 @@ std::string Archives::stored(const std::string& archive, size_t index) {
     return out;
 }
 
+uint32_t Archives::key_at(const std::string& archive, size_t index) const {
+    return indices_.at(archive).at(index).key;
+}
+
 std::string Archives::entry(const std::string& archive, size_t index) {
     return unpack(stored(archive, index), indices_.at(archive).at(index).key);
 }
