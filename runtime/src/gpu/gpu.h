@@ -40,6 +40,15 @@ void cpu_wrote(uint32_t address, uint32_t size);
 void set_cpu_read_targets(uint32_t bytes);
 uint32_t cpu_read_targets();
 
+// The Wii U GamePad's own picture (its touch-screen panels in a fight, at
+// the select screens and in CUSTOMIZE's menus) is not drawn: nothing shows
+// it. Where the GamePad shows the TV's picture (the main menus, CUSTOMIZE >
+// PAINT) that picture is the TV's anyway. set_gamepad_view(true) draws it all the same (title/paint.cpp
+// while PAINT is open, where the title takes the touches; TTT2_GAMEPAD_VIEW=1
+// always, for captures of it). Any thread.
+void set_gamepad_view(bool wanted);
+bool gamepad_view();
+
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).
 uint64_t clock();

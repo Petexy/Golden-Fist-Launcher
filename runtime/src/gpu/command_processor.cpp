@@ -13,6 +13,9 @@
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
 #include "host/window.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#endif
 #include "os/kernel.h"
 
 #include "cafe/guest.h"
@@ -211,6 +214,9 @@ void retire_later(const Retirement& r) {
 void retire(uint64_t timestamp);
 void retirement_main() {
     pthread_setname_np(pthread_self(), "gpu retire");
+#if defined(__ANDROID__)
+    host::keep_to_fast_cores(); // (the title waits for what it says)
+#endif
     track_thread_cpu("gpu retire");
     for (;;) {
         Retirement r;
@@ -564,6 +570,9 @@ std::chrono::steady_clock::duration g_idle{};
 
 void command_processor_main() {
     pthread_setname_np(pthread_self(), "gpu");
+#if defined(__ANDROID__)
+    if (host::keep_to_fast_cores()) std::fprintf(stderr, "ttt2: CPU: the renderer's threads keep to the fast cores\n");
+#endif
     track_thread_cpu("gpu");
     for (;;) {
         Submission s;
@@ -651,6 +660,20 @@ std::atomic<uint32_t> g_cpu_read_targets{0};
 void set_cpu_read_targets(uint32_t bytes) { g_cpu_read_targets.store(bytes, std::memory_order_relaxed); }
 
 uint32_t cpu_read_targets() { return g_cpu_read_targets.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_gamepad_view{false};
+} // namespace
+
+void set_gamepad_view(bool wanted) { g_gamepad_view.store(wanted, std::memory_order_relaxed); }
+
+bool gamepad_view() {
+    static const bool always = [] {
+        const char* v = std::getenv("TTT2_GAMEPAD_VIEW");
+        return v != nullptr && *v == '1';
+    }();
+    return always || g_gamepad_view.load(std::memory_order_relaxed);
+}
 
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;

@@ -316,7 +316,8 @@ attachment formats and blend state.
   every time (not yet run on the emulator).
   `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
   a frame again natively and each way around (`bench.cpp`) and saves the
-  TV images, `ab_<round>_<n>_<way>.png`, to compare. Stream-out written
+  TV images, `ab_<round>_<n>_<way>.png`, to compare ("gamepad-view": with
+  the GamePad's own picture drawn, which must not change it). Stream-out written
   again ("so", "so-compute") is first filled with ones ("so-filled-only",
   filled and not written: the control); as a replay reads the title's
   data as it is by then (fighters a little further on), those frames are
@@ -430,6 +431,22 @@ attachment formats and blend state.
   (verified against per-element addrlib, `TTT2_CHECK_TILING=1`).
 - The TV scan buffer is blitted, letterboxed, to an SDL3 window
   (`runtime/src/host/window.cpp`, on the process's main thread).
+- The Wii U GamePad's own picture is not drawn (`gpu::gamepad_view`):
+  nothing shows it. In a fight (the touch screen's command panels: 18
+  draws a frame), at the select screens (about 80) and in CUSTOMIZE's
+  menus (about 150) the title renders it into a target of its own (854 x
+  480); the renderer leaves out the draws into that target alone (no
+  depth, no stream-out) and the copy to the GamePad's scan buffer, and
+  logs how many it left out. The target is the GamePad's own when the
+  title copies it to the GamePad but not to the TV, in that frame or the
+  one before. In the main menus and in CUSTOMIZE > PAINT the GamePad gets
+  the TV's own picture, so nothing more is drawn there; `title/paint.cpp` turns
+  the view on while PAINT is open all the same (where the GamePad's touch
+  screen is used), and `TTT2_GAMEPAD_VIEW=1` always (captures of it). Nothing
+  the title reads comes from that target (no CPU read-back, no texture or
+  copy from it: checked over menus, select, fight, customization), and
+  `TTT2_GPU_AB`'s "gamepad-view" renders a frame again with it drawn: the
+  TV's picture is the same to the bit.
 - Upscaling: targets the size of the screen and its halvings (heights 720,
   368, 192, 96) get images 1, 1.5, 2, 3 or 4 times larger (display.ini's
   resolution or `TTT2_SCALE`, else enough to cover the display, 2 on 1080p
@@ -448,6 +465,22 @@ attachment formats and blend state.
   query gives level 0's size divided by 1.5, rounded, then halved to the
   level. At the whole scales each of these is the exact product (or
   quotient).
+- Android also draws below the title's size, at 0.5 (640x360) and 0.75
+  (960x540), by the same means; a texel fetch there reads image texel
+  floor(s·c + s/2), the one under the title texel's middle. Its Automatic
+  is the screen's size at most, 1920x1080 at most (1.5 on screens 1080
+  pixels high or more, else 1). The launcher's Settings > Display >
+  Graphics sets the resolution and 120 fps together (Low 960x540, Medium
+  1280x720, both at 60 fps; High Automatic with 120 fps) and the first
+  start picks one by the GPU its GPU check names. On a Snapdragon 732G
+  (Adreno 618, Turnip) a fight runs at 50 fps at 960x540, 42 at 1280x720.
+- Android: the command processor and the retirement thread keep to the
+  cores that are not the slowest (`host::keep_to_fast_cores`,
+  sched_setaffinity; phones' kernels mostly lack the uclamp that
+  `prefer_fast_cores` asks for). Left to the scheduler, the command
+  processor ran on a Cortex-A55 and took 14 ms to record a frame while
+  the GPU waited for it; on the A76s a fight went from 34 to 42 fps at
+  1280x720.
 - Validated 2026-10-02 with the Khronos layer (core, synchronization,
   object lifetime, thread safety) through boot, menus and a match: no
   errors or hazards. One warning remains by design,
@@ -3052,7 +3085,8 @@ debugging:
 
 | Variable | Effect |
 | --- | --- |
-| `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5) |
+| `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5); the GamePad's only where its picture is drawn (CUSTOMIZE > PAINT, or `TTT2_GAMEPAD_VIEW=1`) |
+| `TTT2_GAMEPAD_VIEW=1` | draw the Wii U GamePad's own picture (not drawn by default: nothing shows it) |
 | `TTT2_CAPTURE_SEQUENCE=<n>` | with `TTT2_CAPTURE`, also every image shown for the next n frames after each capture, in order (`seq_<capture>_<frame>_<n>.png`, the real image last) |
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |

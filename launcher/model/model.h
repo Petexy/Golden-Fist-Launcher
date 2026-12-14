@@ -262,6 +262,10 @@ public:
     // name:right, name:home, name:end, name:shift, name:clear, name:cancel, name:done): the keyboard's text.
     void type_name(std::string_view text, double now);
     void set_monitors(std::vector<Monitor> monitors) { monitors_ = std::move(monitors); }
+#if defined(__ANDROID__)
+    // display.ini written by the app (the first graphics settings): read again.
+    void display_written() { display_.load(); }
+#endif
     void set_launcher_settings(LauncherSettings s); // (its copies into the facts too)
     // Windows: what --query state answered (after each task too).
     void set_windows_state(WindowsState state);

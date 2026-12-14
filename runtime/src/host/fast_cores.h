@@ -24,6 +24,12 @@
 #include <fstream>
 #include <string>
 #endif
+#if defined(__ANDROID__)
+#include <sched.h>
+
+#include <algorithm>
+#include <cstdlib>
+#endif
 
 namespace cafe::host {
 
@@ -56,5 +62,40 @@ inline bool prefer_fast_cores() {
     return false;
 #endif
 }
+
+#if defined(__ANDROID__)
+// Phones' kernels mostly lack uclamp (prefer_fast_cores fails), and their
+// scheduler leaves a thread that is busy half of the time on a slow core:
+// the renderer's command processor, which turns the title's commands into
+// the GPU's, ran 47 % of a fight on a Snapdragon 732G's slow cores
+// (Cortex-A55) and 1 % on its two fast ones (A76), taking 14 ms a frame,
+// while the GPU waited for it twice a frame; the title waits for the GPU
+// before it gives the next frame. On the fast cores: 34 -> 42 frames a
+// second at 1280x720, the GPU's time unchanged. So the renderer's threads
+// that the GPU and the title wait for keep to the cores that are not the
+// slowest (sched_setaffinity, which an app may call on its own threads:
+// the fast cluster, or the middle and prime ones of three); where all cores
+// are alike, or with TTT2_FAST_CORES=0, nothing changes. Returns whether
+// the thread now keeps to them.
+inline bool keep_to_fast_cores() {
+    if (const char* v = std::getenv("TTT2_FAST_CORES"); v != nullptr && *v == '0') return false;
+    uint32_t capacity[CPU_SETSIZE] = {};
+    uint32_t smallest = UINT32_MAX, largest = 0;
+    int cores = 0;
+    for (; cores < CPU_SETSIZE; ++cores) {
+        std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cores) + "/cpu_capacity");
+        if (!(f >> capacity[cores])) break;
+        smallest = std::min(smallest, capacity[cores]);
+        largest = std::max(largest, capacity[cores]);
+    }
+    if (largest == 0 || smallest == largest) return false;
+    cpu_set_t fast;
+    CPU_ZERO(&fast);
+    for (int cpu = 0; cpu < cores; ++cpu) {
+        if (capacity[cpu] > smallest) CPU_SET(cpu, &fast);
+    }
+    return sched_setaffinity(0, sizeof(fast), &fast) == 0;
+}
+#endif
 
 } // namespace cafe::host

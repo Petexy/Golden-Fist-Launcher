@@ -652,6 +652,10 @@ void App::frame(double t) {
 #endif
     task_was_running_ = running;
     sync_log();
+#if defined(__ANDROID__)
+    // (The first graphics settings, once the GPU check has named the GPU.)
+    if (android::first_graphics(display_file_)) model_->display_written();
+#endif
     view_ = model_->view();
 #if defined(__ANDROID__)
     if (view_.settings) android::add_settings_rows(*view_.settings);

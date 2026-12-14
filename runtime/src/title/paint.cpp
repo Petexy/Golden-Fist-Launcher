@@ -133,7 +133,10 @@ host::TouchScreen touch_screen() {
     }
     const bool open = state && *state > 1; // 0 none, 1 CUSTOMIZE's menus
     static bool reading = false;
-    if (open != reading) gpu::set_cpu_read_targets(open ? kPaintTileBytes : 0);
+    if (open != reading) {
+        gpu::set_cpu_read_targets(open ? kPaintTileBytes : 0);
+        gpu::set_gamepad_view(open); // (the GamePad shows the TV's picture here: nothing more is drawn)
+    }
     reading = open;
     if (state != kPaintScreen && state != kPositionTaken) return host::TouchScreen::kOff;
     return tool == kCameraTool ? host::TouchScreen::kMouse : host::TouchScreen::kCursor;

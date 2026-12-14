@@ -3,6 +3,7 @@
 
 #include "gpu/vulkan/renderer.h"
 
+#include "gpu/gpu.h"
 #include "gpu/overlay.h"
 #include "gpu/vulkan/png.h"
 #include "host/display_settings.h"
@@ -435,6 +436,19 @@ void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan
     const int index = scan_target == gx2::kScanDrc ? 1 : 0;
     Target* t = color_target(buffer);
     if (t == nullptr) return;
+    // (The GamePad's copy comes first: its picture is its own when it is
+    // neither the TV's of the frame before nor of this frame.)
+    if (index == 0) {
+        tv_target_ = t;
+        if (gamepad_target_ == t) gamepad_target_ = nullptr;
+    } else {
+        gamepad_target_ = t != tv_target_ ? t : nullptr;
+    }
+    if (index == 1 && !gamepad_view()) {
+        scan_source_[1] = {};
+        scan_valid_[1] = false;
+        return;
+    }
     end_rendering(); // (a draw into it from here on begins a pass: change_target)
     do_clear(*t);
     scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale), t->image.width),
@@ -702,6 +716,11 @@ void Renderer::swap() {
         // (CPU-bound or GPU-bound: the threads' CPU over the same time)
         std::fprintf(stderr, "ttt2: cpu: %s\n", thread_cpu_report().c_str());
         if (shadows_on_) print_shadow_statistics(frames_);
+        if (gamepad_draws_ != 0) {
+            std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",
+                         double(gamepad_draws_) / std::max<uint64_t>(frames_, 1));
+            gamepad_draws_ = 0;
+        }
         if (!swap_delays_.empty()) {
             std::sort(swap_delays_.begin(), swap_delays_.end());
             const auto pct = [&](size_t p) { return swap_delays_[std::min(swap_delays_.size() - 1, swap_delays_.size() * p / 100)]; };

@@ -31,6 +31,13 @@ std::string automatic_size(uint32_t display_height) { return size_text(display::
 
 std::string automatic_note(const std::vector<Monitor>& monitors) {
     using i18n::tr;
+#if defined(__ANDROID__)
+    // (A phone: the screen's size at most.)
+    if (monitors.empty() || !monitors[0].height)
+        return tr("display.auto_phone", "Automatic: the screen's size, up to 1920 × 1080.");
+    return tr("display.auto_phone_size", "Automatic: the screen's size, up to 1920 × 1080 ({size} on this phone).",
+              {{"size", automatic_size(monitors[0].height)}});
+#endif
     if (monitors.size() > 1) return tr("display.auto_main", "Automatic: enough to cover the main display.");
     if (monitors.empty() || !monitors[0].height) return tr("display.auto", "Automatic: enough to cover the display.");
     return tr("display.auto_size", "Automatic: enough to cover the display ({size} on this one).",
@@ -69,6 +76,55 @@ std::string hertz_text(int millihertz) {
     if (text.back() == '.') text.pop_back();
     return text;
 }
+
+GpuTier gpu_tier(std::string_view report) {
+    const size_t line = report.find("Device: ");
+    if (line == std::string_view::npos) return GpuTier::kMedium;
+    std::string_view device = report.substr(line + 8);
+    device = device.substr(0, device.find('\n'));
+    // Adreno: the first number after its name.
+    if (const size_t at = device.find("Adreno"); at != std::string_view::npos) {
+        int number = 0, digits = 0;
+        for (size_t i = at + 6; i < device.size() && digits < 3; ++i) {
+            const char c = device[i];
+            if (c >= '0' && c <= '9') {
+                number = number * 10 + (c - '0');
+                ++digits;
+            } else if (digits > 0) {
+                break;
+            }
+        }
+        if (digits != 3) return GpuTier::kMedium;
+        // 618 (Snapdragon 732G): 22 ms at 1280 x 720. 630 (845) and 640 (855) on draw about one and a half to two
+        // times as fast; 7xx below 725 are mid-range chips of the 640's class; 725, 730 (8 Gen 1) and up are
+        // flagships.
+        if (number < 630) return GpuTier::kLow;
+        if (number >= 700 && number < 710) return GpuTier::kLow;
+        if (number < 725) return GpuTier::kMedium;
+        return GpuTier::kHigh;
+    }
+    // Mali: the G5x and older are slow; others are not known here.
+    if (device.find("Mali-G5") != std::string_view::npos || device.find("Mali-T") != std::string_view::npos)
+        return GpuTier::kLow;
+    return GpuTier::kMedium;
+}
+
+#if defined(__ANDROID__)
+display::Settings with_graphics(display::Settings settings, GpuTier tier) {
+    settings.resolution = tier == GpuTier::kLow      ? display::Resolution::k540
+                          : tier == GpuTier::kMedium ? display::Resolution::k720
+                                                     : display::Resolution::kAuto;
+    settings.interpolation = tier == GpuTier::kHigh;
+    return settings;
+}
+
+std::optional<GpuTier> graphics_of(const display::Settings& settings) {
+    for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
+        if (with_graphics(settings, tier) == settings) return tier;
+    }
+    return std::nullopt;
+}
+#endif
 
 std::string unreadable_reason(const std::string& error, const fs::path& file) {
     const std::string name = path_utf8(file), unread = "cannot read " + name + ": ";

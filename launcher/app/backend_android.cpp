@@ -352,6 +352,29 @@ std::string gpu_report(double* written) {
     return read_file(f);
 }
 
+bool first_graphics(const fs::path& display_file) {
+    static bool done = false;
+    static uint64_t at = 0;
+    const uint64_t now = SDL_GetTicks();
+    if (done || (at != 0 && now - at < 1000)) return false;
+    at = now;
+    std::error_code ec;
+    if (display_file.empty() || fs::exists(display_file, ec)) {
+        done = !display_file.empty();
+        return false;
+    }
+    const std::string report = gpu_report();
+    if (report.empty()) return false;
+    done = true;
+    const GpuTier tier = gpu_tier(report);
+    std::string error;
+    const bool saved = save_display(display_file, with_graphics(display::Settings{}, tier), &error);
+    std::fprintf(stderr, "ttt2-launcher: first graphics settings for this GPU: %s%s%s\n",
+                 tier == GpuTier::kLow ? "Low" : tier == GpuTier::kMedium ? "Medium" : "High",
+                 saved ? "" : ", not saved: ", error.c_str());
+    return saved;
+}
+
 bool share_file(const fs::path& file, std::string* error) {
     if (!there(file)) {
         if (error) *error = tr("app.android_no_file", "There is nothing to share yet.");
