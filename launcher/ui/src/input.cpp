@@ -128,8 +128,15 @@ void InputRouter::feed(const RawEvent& e) {
         }
         if (e.os_repeat) return;
         if (std::find(keys_down_.begin(), keys_down_.end(), e.code) == keys_down_.end()) keys_down_.push_back(e.code);
+#if defined(__ANDROID__)
+        if (e.device_id != kAndroidBack) {
+            last_device_ = Device::Keyboard;
+            last_glyphs_ = Glyphs::Keyboard;
+        }
+#else
         last_device_ = Device::Keyboard;
         last_glyphs_ = Glyphs::Keyboard;
+#endif
         if (texting_) {
             if (e.code == kF11 && !e.ctrl && !e.alt && !e.gui) {
                 press(Action::Fullscreen, Device::Keyboard, e.device_id, e.code, e.time);
@@ -262,6 +269,9 @@ void InputRouter::feed(const RawEvent& e) {
     case RawEvent::MouseDown:
         mouse_.pos = e.pos;
         last_device_ = Device::Mouse;
+#if defined(__ANDROID__)
+        last_glyphs_ = Glyphs::Touch;
+#endif
         if (capturing_) {
             capture_.push_back({CaptureEvent::CancelByMouse, 0, false, false, false, false, e.time});
             return;

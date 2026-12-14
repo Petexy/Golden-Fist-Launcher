@@ -210,6 +210,9 @@ std::string& any_key_label() {
 
 std::vector<GlyphPart> glyph_parts(Glyphs g, Prompt p) {
     using P = Prompt;
+#if defined(__ANDROID__)
+    if (g == Glyphs::Touch) return {}; // (a finger: no key to show)
+#endif
     if (p == P::Tabs || p == P::Sections) {
         auto a = glyph_parts(g, p == P::Tabs ? P::TabPrev : P::SectionPrev);
         const auto b = glyph_parts(g, p == P::Tabs ? P::TabNext : P::SectionNext);
@@ -1788,6 +1791,14 @@ void describe_panel(Ui& ui, const std::string& id, const std::string& title, con
 }
 
 void button(Ui& ui, const std::string& id, const ButtonSpec& spec, Focus focus, const Box& box) {
+#if defined(__ANDROID__)
+    // (A finger: no glyph, and no room kept for one.)
+    if (spec.prompt && ui.glyphs() == Glyphs::Touch) {
+        ButtonSpec bare = spec;
+        bare.prompt.reset();
+        return button(ui, id, bare, focus, box);
+    }
+#endif
     const float h = spec.size == ButtonSize::Tiny    ? m::kButtonTinyHeight
                     : spec.size == ButtonSize::Small ? m::kButtonSmallHeight
                                                      : m::kButtonHeight;

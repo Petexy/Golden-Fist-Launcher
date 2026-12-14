@@ -443,6 +443,14 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
             out.pos = {-1e6f, -1e6f};
             return true;
         }
+    } else if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.scancode == SDL_SCANCODE_AC_BACK) {
+        // Android's back (LauncherActivity sends it as KEYCODE_BACK: SDL's AC_BACK): the PC's Esc, from no keyboard.
+        out.kind = e.type == SDL_EVENT_KEY_DOWN ? RawEvent::KeyDown : RawEvent::KeyUp;
+        out.device = Device::Keyboard;
+        out.device_id = kAndroidBack;
+        out.code = SDL_SCANCODE_ESCAPE;
+        out.os_repeat = e.key.repeat;
+        return true;
     }
 #endif
     switch (e.type) {

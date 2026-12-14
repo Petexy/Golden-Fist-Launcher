@@ -82,17 +82,18 @@ public class LauncherActivity extends SDLActivity {
     }
 
     /**
-     * Android's back (the navigation bar's button or gesture, a keyboard's key) reaches the launcher as Escape, its
-     * Back (SDL would send it as AC_BACK, which did not arrive in SDL 3.4.18 on the emulator); a controller's buttons
-     * stay SDL's.
+     * Android's back (the navigation bar's button or gesture) reaches the launcher as the PC's Esc, its Back: sent here
+     * as KEYCODE_BACK, which SDL gives as AC_BACK (Android takes the key before SDL's view would see it, so SDL 3.4.18
+     * sent nothing by itself), and the launcher's window makes Escape of it without counting it as a keyboard (the
+     * prompts stay those of the finger or the controller in use). A controller's buttons stay SDL's.
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && !SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+                onNativeKeyDown(KeyEvent.KEYCODE_BACK);
             } else if (event.getAction() == KeyEvent.ACTION_UP) {
-                onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
+                onNativeKeyUp(KeyEvent.KEYCODE_BACK);
             }
             return true;
         }

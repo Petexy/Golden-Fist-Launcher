@@ -51,7 +51,15 @@ enum class Action : std::uint8_t {
 const char* action_name(Action a);
 
 // The prompt glyphs to show.
+#if defined(__ANDROID__)
+// (Android: Touch, a finger used last - none at all: a tap needs no key.)
+enum class Glyphs : std::uint8_t { Keyboard, Xbox, PlayStation, Nintendo, Generic, Touch };
+// Android's back (the navigation bar's button or gesture) as the window gives it: Escape from this keyboard id. It
+// is the PC's Esc, from no keyboard: the prompts stay those of the input in use.
+inline constexpr std::uint32_t kAndroidBack = 0xB4C4u;
+#else
 enum class Glyphs : std::uint8_t { Keyboard, Xbox, PlayStation, Nintendo, Generic };
+#endif
 
 // Gamepad buttons by position (SDL_GamepadButton values) and kinds of pads.
 namespace pad {
@@ -200,7 +208,11 @@ private:
     double capture_start_ = 0;
     std::vector<int> keys_down_before_capture_;
     std::vector<int> keys_down_;
+#if defined(__ANDROID__)
+    Glyphs last_glyphs_ = Glyphs::Touch, forced_glyphs_ = Glyphs::Keyboard; // (a phone: a finger until a key or pad)
+#else
     Glyphs last_glyphs_ = Glyphs::Keyboard, forced_glyphs_ = Glyphs::Keyboard;
+#endif
     bool forced_ = false;
     Device last_device_ = Device::None;
     double last_nav_ = -1e9;
