@@ -1536,12 +1536,20 @@ void App::on_events(const std::vector<Event>& events) {
             } else if (screen_ != Screen::kHome) {
                 go(Screen::kHome);
             } else if (task_screen_) {
+#if defined(__ANDROID__)
+                // (Android: Back leaves a running build to its service and the app to the background, as any app's
+                // Back; Cancel is the task's own button.)
+                if (model_->task().running()) {
+                    android::leave_app();
+                } else {
+#else
                 if (model_->task().running()) {
                     if (model_->task().cancellable()) {
                         cue(ttt2::app::Cue::Back);
                         activate("task");
                     }
                 } else {
+#endif
                     cue(ttt2::app::Cue::Back);
                     activate("task/close");
                 }

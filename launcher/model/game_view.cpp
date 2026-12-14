@@ -511,6 +511,9 @@ void explain(const Facts& facts, GameView& v) {
 // A path as the window shows it: the home folder as ~.
 std::string shown_path(const fs::path& path) {
     const std::string p = path_utf8(path);
+#if defined(__ANDROID__)
+    if (p.starts_with("content://")) return shown_file_name(path); // (a document: the name its provider gave)
+#endif
     const char* home = std::getenv("HOME");
     if (home && *home) {
         const std::string h = std::string(home);
