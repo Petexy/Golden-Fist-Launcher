@@ -657,10 +657,12 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         const display::Settings& s = d.settings();
         if (!d.error().empty()) v.display_notes.push_back(text_line(d.error(), Tone::kError));
         if (!d.note().empty()) v.display_notes.push_back(warning_note(d.note()));
+#if !defined(__ANDROID__) // (Android: the game's activity has the whole screen always)
         v.display.push_back(setting("fullscreen", ActionKind::kSwitch, tr("settings.fullscreen", "Fullscreen"),
                                     tr("settings.fullscreen_about", "Start the game fullscreen. F11 switches it in the "
                                                                     "game."),
                                     s.fullscreen));
+#endif
         SettingRow resolution = setting("resolution", ActionKind::kChoice, tr("settings.resolution", "Resolution"),
                                         tr("settings.resolution_about", "The size the game draws at; the picture is "
                                                                         "scaled to the window or the screen."),
@@ -693,6 +695,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                        "The first time something is shown, it may appear a few frames late instead of "
                                        "the game stopping for a moment while its shader is made."),
                                     s.async_shaders));
+#if !defined(__ANDROID__) // (Android: Play does not prepare shaders first; the game makes them as it goes)
         v.display.push_back(setting("precompile-shaders", ActionKind::kSwitch,
                                     tr("settings.precompile", "Prepare shaders before playing"),
                                     tr("settings.precompile_about",
@@ -700,6 +703,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                        "that it does not stop for them again, for instance after a graphics driver "
                                        "update. What it has never shown yet is still made the first time."),
                                     s.precompile_shaders));
+#endif
         if (facts.caps.performance_preset) {
             SettingRow p = setting("performance", ActionKind::kButton, tr("settings.performance", "Performance"),
                                    tr("settings.performance_about", "1280 × 720 without 120 fps: for a slower graphics "
