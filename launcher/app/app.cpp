@@ -661,12 +661,14 @@ void App::frame(double t) {
     // (A dialog over a drill-in keeps it: closed with Keep Running, Cancel or Keep, the panel is drilled into as it was
     // and B goes back to its opener; drilled() is false while the dialog shows.)
     if (drill_ && (drill_->screen != screen_ || picker_)) drill_.reset();
+#if defined(__ANDROID__)
     if (name_edit_sync(t)) {
         view_ = model_->view();
-#if defined(__ANDROID__)
         if (view_.settings) android::add_settings_rows(*view_.settings);
-#endif
     }
+#else
+    if (name_edit_sync(t)) view_ = model_->view();
+#endif
 
     // The seam first: this frame is laid out for the split as it is DRAWN now (springing), never for a target or
     // an old split. It leans toward the half that had the focus.
@@ -887,9 +889,12 @@ void App::top_band() {
                 {sounds_ ? "stroke:sound-on" : "stroke:sound-off",
                  sounds_ ? tr("app.sound_on", "Sound on") : tr("app.sound_off", "Sound off"), sounds_},
                 Box{.margin = {0, 0, 18, 0}});
+#if !defined(__ANDROID__)
     // Quit is the window's close button (X) in the top-right corner, where Windows puts it.
     caption_buttons(ui, "frame", window_.can_minimise(), window_.can_toggle_fullscreen(), window_.fullscreen(), true,
                     Box{.h = Size::fixed(theme::kTopBand)});
+#endif
+    // (Android: no caption buttons; the app's screen is the phone's, and Android's back or home leave it.)
 }
 
 std::string App::focused_label() const {
@@ -1755,11 +1760,10 @@ void App::handle(std::vector<m::Effect> effects) {
             std::error_code ec;
 #if defined(__ANDROID__)
             // (A document the system's picker gave, still readable: content://..., no file of the launcher's.)
-            const bool there = !chosen.empty() && android::describe(path_utf8(chosen)).has_value();
+            if (e.text != "resume" && !chosen.empty() && android::describe(path_utf8(chosen)).has_value()) {
 #else
-            const bool there = !chosen.empty() && fs::is_regular_file(chosen, ec);
+            if (e.text != "resume" && !chosen.empty() && fs::is_regular_file(chosen, ec)) {
 #endif
-            if (e.text != "resume" && there) {
                 answer_game(chosen);
             } else {
                 open_picker(false, "game");
