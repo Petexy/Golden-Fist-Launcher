@@ -36,8 +36,13 @@
 
         <!-- (Standard launch mode: the app's icon brings back the task as it was, the game on top; singleTask
              would end the game to show the launcher.) -->
+        <!-- (Landscape from its first frame, as its screens are made: the one SDL asks for at run time (the hint in
+             main.cpp gives USER_LANDSCAPE), so it never changes during the start. Asked for only at run time, a start
+             right after the game, from a display Android had already turned, kept the portrait window it was opened
+             with and showed the launcher sideways.) -->
         <activity android:name=".LauncherActivity"
             android:exported="true"
+            android:screenOrientation="userLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
