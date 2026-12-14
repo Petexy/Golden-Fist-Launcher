@@ -324,6 +324,7 @@ dialog.quit = Salir
 dialog.remove_all = Quitar todos
 dialog.remove_all_label = Quitar todos
 dialog.remove_all_text = {game} no está instalado, así que no se podrán volver a añadir hasta que lo esté.
+dialog.remove_all_text_file = Sus paquetes se borran: dejan la pantalla de selección. Importar un archivo que los tenga los añade de nuevo.
 dialog.remove_all_title[many] = ¿Quitar los {n} personajes de {game}?
 dialog.remove_all_title[one] = ¿Quitar el único personaje de {game}?
 dialog.remove_all_title[other] = ¿Quitar los {n} personajes de {game}?

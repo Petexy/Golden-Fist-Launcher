@@ -306,6 +306,7 @@ dialog.quit = Quit
 dialog.remove_all = Remove All
 dialog.remove_all_label = Remove all
 dialog.remove_all_text = {game} is not installed, so they cannot be added again until it is.
+dialog.remove_all_text_file = Their packs are deleted: they leave the select screen. Importing a file with them adds them again.
 dialog.remove_all_title[one] = Remove all {n} {game} characters?
 dialog.remove_all_title[other] = Remove all {n} {game} characters?
 dialog.remove_later = Add makes their pack again whenever you want.

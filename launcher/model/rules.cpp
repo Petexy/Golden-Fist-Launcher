@@ -392,6 +392,14 @@ std::vector<std::string> to_update(const Facts& facts, const std::string& game, 
 
 std::vector<std::string> to_remove_all(const Facts& facts, const std::string& game) {
     std::vector<std::string> names;
+#if defined(__ANDROID__)
+    // (A phone reads none of the games and makes no fighter: every one of a game's on it, when two or more are; a
+    // file of them brings them back.)
+    if (!facts.status) return names;
+    for (const Fighter& f : facts.status->fighters)
+        if (f.of(game) && f.installed) names.push_back(f.name);
+    if (names.size() < 2) names.clear();
+#else
     if (!facts.status || facts.status->readable(game)) return names;
     int added = 0;
     bool needed = false;
@@ -402,6 +410,7 @@ std::vector<std::string> to_remove_all(const Facts& facts, const std::string& ga
         needed = needed || f.needs_game;
     }
     if (added < 2 || !needed) names.clear();
+#endif
     return names;
 }
 

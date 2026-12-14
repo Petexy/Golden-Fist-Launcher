@@ -343,6 +343,7 @@ dialog.quit = Выход
 dialog.remove_all = Удалить всех
 dialog.remove_all_label = Удалить всех
 dialog.remove_all_text = {game} не установлен, поэтому их нельзя будет добавить снова, пока его не установят.
+dialog.remove_all_text_file = Их пакеты удаляются: бойцы пропадают с экрана выбора. Импорт файла с ними добавит их снова.
 dialog.remove_all_title[few] = Удалить всех персонажей {game} ({n})?
 dialog.remove_all_title[many] = Удалить всех персонажей {game} ({n})?
 dialog.remove_all_title[one] = Удалить всех персонажей {game} ({n})?

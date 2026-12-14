@@ -343,6 +343,7 @@ dialog.quit = Wyjdź
 dialog.remove_all = Usuń wszystkie
 dialog.remove_all_label = Usuń wszystkie
 dialog.remove_all_text = {game} nie jest zainstalowany, więc nie da się ich ponownie dodać, dopóki nie będzie.
+dialog.remove_all_text_file = Ich paczki zostają usunięte: znikają z ekranu wyboru. Zaimportowanie pliku z nimi doda ich z powrotem.
 dialog.remove_all_title[few] = Usunąć wszystkie postacie z {game} ({n})?
 dialog.remove_all_title[many] = Usunąć wszystkie postacie z {game} ({n})?
 dialog.remove_all_title[one] = Usunąć wszystkie postacie z {game} ({n})?

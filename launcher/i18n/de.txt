@@ -305,6 +305,7 @@ dialog.quit = Beenden
 dialog.remove_all = Alle entfernen
 dialog.remove_all_label = Alle entfernen
 dialog.remove_all_text = {game} ist nicht installiert, daher können sie erst wieder hinzugefügt werden, wenn es installiert ist.
+dialog.remove_all_text_file = Ihre Pakete werden gelöscht: Sie verschwinden vom Auswahlbildschirm. Eine Datei mit ihnen zu importieren fügt sie wieder hinzu.
 dialog.remove_all_title[one] = {n} Charakter aus {game} entfernen?
 dialog.remove_all_title[other] = Alle {n} Charaktere aus {game} entfernen?
 dialog.remove_later = „Hinzufügen“ erstellt das Paket wieder, wann immer du willst.

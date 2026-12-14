@@ -764,8 +764,14 @@ Dialog remove_all_view(const Facts& facts, const std::string& game) {
     const std::string name = game_name(game);
     d.title = trn("dialog.remove_all_title", static_cast<long long>(names.size()), "Remove all {n} {game} characters?",
                   "Remove all {n} {game} characters?", {{"game", name}});
+#if defined(__ANDROID__)
+    // (A phone adds no fighter itself: a file of them brings them back, as the one fighter's Remove says.)
+    d.text = tr("dialog.remove_all_text_file", "Their packs are deleted: they leave the select screen. Importing a file "
+                                               "with them adds them again.");
+#else
     d.text = tr("dialog.remove_all_text", "{game} is not installed, so they cannot be added again until it is.",
                 {{"game", name}});
+#endif
     d.buttons.push_back(button("remove-all-cancel", tr("common.cancel", "Cancel")));
     Action r = button("remove-all-confirm", tr("dialog.remove_all", "Remove All"));
     r.destructive = true;

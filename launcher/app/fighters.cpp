@@ -522,6 +522,15 @@ std::vector<m::Action> App::group_actions(const FighterGroup& fg) const {
     if (fg.dlc) {
 #if !defined(__ANDROID__) // (a phone adds none: no Steam to ask, no game to make them from)
         out.push_back(g.dlc->add_owned);
+#else
+        // (Remove All is the game's: on its first group, this one when none of the game's base fighters is here.)
+        const bool base_here = std::any_of(g.rows.begin(), g.rows.end(), [&](const m::FighterRow& r) {
+            const Fighter* f = status_fighter(r.name);
+            return f && f->installed;
+        });
+        if (!base_here)
+            for (const m::Action& a : g.head)
+                if (a.id.starts_with("remove-all")) out.push_back(a);
 #endif
         return out;
     }

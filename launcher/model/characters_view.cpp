@@ -470,9 +470,15 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
                                    task ? task_why(wait_remove()) : blocked);
         remove_all.flat = true;
         remove_all.describe.title = tr("chars.remove_all_title", "Remove All: {what}", {{"what", g.heading}});
+#if defined(__ANDROID__)
+        remove_all.describe.explain = tr("dialog.remove_all_text_file", "Their packs are deleted: they leave the select "
+                                                                        "screen. Importing a file with them adds them "
+                                                                        "again.");
+#else
         remove_all.describe.explain =
             tr("dialog.remove_all_text", "{game} is not installed, so they cannot be added again until it is.",
                {{"game", game_name(game)}});
+#endif
         g.head.push_back(remove_all);
     }
     if (const std::string other = shared_blocker(facts, game); !other.empty() && installed_game) {
