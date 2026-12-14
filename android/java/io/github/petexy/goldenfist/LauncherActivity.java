@@ -186,6 +186,53 @@ public class LauncherActivity extends SDLActivity {
         }
     }
 
+    /** A document opened for reading in this process: its descriptor (the caller closes it), -1 when it cannot be. */
+    public int openDocument(String uri) {
+        try {
+            final android.os.ParcelFileDescriptor f = getContentResolver().openFileDescriptor(Uri.parse(uri), "r");
+            return f == null ? -1 : f.detachFd();
+        } catch (Exception e) {
+            Log.w(TAG, "open " + uri + ": " + e);
+            return -1;
+        }
+    }
+
+    public boolean fightersRunning() {
+        return pidOf(":fighters") > 0;
+    }
+
+    /**
+     * The importer in the ":fighters" process (FightersService): args are its arguments, with "@file" and "@game" in
+     * place of the documents `file` and `game`, which that process opens; its log and end are files the launcher
+     * follows.
+     */
+    public boolean startFighters(String[] args, String file, String game, String language) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            runOnUiThread(() -> requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
+        }
+        if (pidOf(":fighters") > 0) return false; // (one at a time)
+        Storage.fightersLog(this).delete();
+        Storage.fightersStatus(this).delete();
+        try {
+            final Intent start = new Intent(this, FightersService.class).putExtra("args", args)
+                    .putExtra("file", file).putExtra("game", game).putExtra("language", language);
+            startForegroundService(start);
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "the importer's service: " + e);
+            return false;
+        }
+    }
+
+    public void stopFighters() {
+        try {
+            startService(new Intent(this, FightersService.class).setAction(FightersService.STOP));
+        } catch (Exception e) {
+            Log.e(TAG, "stopping the importer: " + e);
+        }
+    }
+
     /** The GPU check in its own process: it writes files/logs/gpu-check.txt, which the launcher shows. */
     public void startGpuCheck() {
         try {

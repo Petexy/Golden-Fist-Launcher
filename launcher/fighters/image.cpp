@@ -307,19 +307,19 @@ float blur_radius(float radius, int passes) {
 void line_blur(uint8_t* out, const uint8_t* in, int lastx, int radius, int edgeA, int edgeB, uint32_t ww, uint32_t fw) {
     uint32_t acc, bulk;
     auto move = [&](int sub, int add) { acc += in[add] - in[sub]; };
-    auto far = [&](int l, int r) { bulk = acc * ww + (in[l] + in[r]) * fw; };
+    auto tails = [&](int l, int r) { bulk = acc * ww + (in[l] + in[r]) * fw; };
     auto save = [&](int x) { out[x] = static_cast<uint8_t>((bulk + (1u << 23)) >> 24); };
     acc = in[0] * (radius + 1);
     for (int x = 0; x < edgeA - 1; ++x) acc += in[x];
     acc += in[lastx] * (radius - edgeA + 1);
     if (edgeA <= edgeB) {
-        for (int x = 0; x < edgeA; ++x) move(0, x + radius), far(0, x + radius + 1), save(x);
-        for (int x = edgeA; x < edgeB; ++x) move(x - radius - 1, x + radius), far(x - radius - 1, x + radius + 1), save(x);
-        for (int x = edgeB; x <= lastx; ++x) move(x - radius - 1, lastx), far(x - radius - 1, lastx), save(x);
+        for (int x = 0; x < edgeA; ++x) move(0, x + radius), tails(0, x + radius + 1), save(x);
+        for (int x = edgeA; x < edgeB; ++x) move(x - radius - 1, x + radius), tails(x - radius - 1, x + radius + 1), save(x);
+        for (int x = edgeB; x <= lastx; ++x) move(x - radius - 1, lastx), tails(x - radius - 1, lastx), save(x);
     } else {
-        for (int x = 0; x < edgeB; ++x) move(0, x + radius), far(0, x + radius + 1), save(x);
-        for (int x = edgeB; x < edgeA; ++x) move(0, lastx), far(0, lastx), save(x);
-        for (int x = edgeA; x <= lastx; ++x) move(x - radius - 1, lastx), far(x - radius - 1, lastx), save(x);
+        for (int x = 0; x < edgeB; ++x) move(0, x + radius), tails(0, x + radius + 1), save(x);
+        for (int x = edgeB; x < edgeA; ++x) move(0, lastx), tails(0, lastx), save(x);
+        for (int x = edgeA; x <= lastx; ++x) move(x - radius - 1, lastx), tails(x - radius - 1, lastx), save(x);
     }
 }
 

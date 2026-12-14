@@ -1,7 +1,8 @@
-/* The app's build process starts ttt2-build with this (android/java/.../BuildService.java): Java's ProcessBuilder
-   closes every file but 0-2 in the child, and ttt2-build must inherit the open .wua the document picker gave
-   (/proc/self/fd/N). posix_spawn with that one descriptor's close-on-exec cleared; the child's stdout and stderr
-   into one pipe the service reads; the child in a process group of its own. */
+/* The app's build process starts ttt2-build with this (android/java/.../BuildService.java), and its fighters process
+   the importer (FightersService.java): Java's ProcessBuilder closes every file but 0-2 in the child, and they must
+   inherit the open files the document picker gave (the .wua; a .fighters file: /proc/self/fd/N). posix_spawn with
+   those descriptors' close-on-exec cleared; the child's stdout and stderr into one pipe the service reads; the child
+   in a process group of its own. */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,9 +33,8 @@ static void release(char** list) {
     free(list);
 }
 
-JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_BuildService_spawn(JNIEnv* env, jclass cls, jobjectArray argv,
-                                                                           jobjectArray envp, jint keep, jintArray fds) {
-    (void)cls;
+static jint spawn_keeping(JNIEnv* env, jobjectArray argv, jobjectArray envp, const jint* keep, jsize kept,
+                          jintArray fds) {
     int out[2];
     if (pipe2(out, O_CLOEXEC) != 0) return -errno;
     char** args = strings(env, argv);
@@ -54,11 +54,16 @@ JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_BuildService_spawn(JNIEn
     posix_spawnattr_setsigdefault(&attr, &defaults);
     posix_spawnattr_setpgroup(&attr, 0);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETPGROUP);
-    const int flags = keep >= 0 ? fcntl(keep, F_GETFD) : -1;
-    if (flags >= 0) fcntl(keep, F_SETFD, flags & ~FD_CLOEXEC);
+    int flags[8];
+    if (kept > 8) kept = 8;
+    for (jsize i = 0; i < kept; ++i) {
+        flags[i] = keep[i] >= 0 ? fcntl(keep[i], F_GETFD) : -1;
+        if (flags[i] >= 0) fcntl(keep[i], F_SETFD, flags[i] & ~FD_CLOEXEC);
+    }
     pid_t pid = 0;
     const int failed = args && vars ? posix_spawn(&pid, args[0], &actions, &attr, args, vars) : ENOMEM;
-    if (flags >= 0) fcntl(keep, F_SETFD, flags);
+    for (jsize i = 0; i < kept; ++i)
+        if (flags[i] >= 0) fcntl(keep[i], F_SETFD, flags[i]);
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
     release(args);
@@ -71,6 +76,41 @@ JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_BuildService_spawn(JNIEn
     const jint read_end = out[0];
     (*env)->SetIntArrayRegion(env, fds, 0, 1, &read_end);
     return pid;
+}
+
+JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_BuildService_spawn(JNIEnv* env, jclass cls, jobjectArray argv,
+                                                                           jobjectArray envp, jint keep, jintArray fds) {
+    (void)cls;
+    return spawn_keeping(env, argv, envp, &keep, 1, fds);
+}
+
+/* The importer: every descriptor of `keep` inherited. */
+JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_FightersService_spawn(JNIEnv* env, jclass cls,
+                                                                              jobjectArray argv, jobjectArray envp,
+                                                                              jintArray keep, jintArray fds) {
+    (void)cls;
+    const jsize n = (*env)->GetArrayLength(env, keep);
+    jint* list = (*env)->GetIntArrayElements(env, keep, NULL);
+    const jint pid = spawn_keeping(env, argv, envp, list, n, fds);
+    if (list) (*env)->ReleaseIntArrayElements(env, keep, list, JNI_ABORT);
+    return pid;
+}
+
+JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_FightersService_waitFor(JNIEnv* env, jclass cls, jint pid) {
+    (void)env;
+    (void)cls;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return 1;
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+
+JNIEXPORT void JNICALL Java_io_github_petexy_goldenfist_FightersService_signal(JNIEnv* env, jclass cls, jint pid,
+                                                                               jint sig) {
+    (void)env;
+    (void)cls;
+    kill(pid, sig);
 }
 
 JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_BuildService_waitFor(JNIEnv* env, jclass cls, jint pid) {

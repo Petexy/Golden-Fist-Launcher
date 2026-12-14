@@ -18,7 +18,8 @@
 # Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors),
 # KIT=1: also the kit with which the device builds the game itself (BUILD/launcher/kit and
 # BUILD/launcher/kit-tools: launcher/builder/android_kit.cmake; tools/android/sysroot.sh completes it).
-# LAUNCHER=1: also the launcher as the app loads it (BUILD/libttt2launcher.so: launcher/app/android.cmake).
+# LAUNCHER=1: also the launcher as the app loads it (BUILD/libttt2launcher.so: launcher/app/android.cmake) and the
+# fighters' importer it starts (BUILD/libttt2-fighters.so: launcher/fighters).
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
@@ -201,9 +202,10 @@ if [ "${KIT:-0}" = 1 ]; then
     echo "== the kit: $build/launcher/kit and $build/launcher/kit-tools" >&2
 fi
 if [ "${LAUNCHER:-0}" = 1 ]; then
-    cmake --build "$build" -j "$jobs" --target ttt2launcher
+    cmake --build "$build" -j "$jobs" --target ttt2launcher ttt2-fighters
     "$toolchain/bin/llvm-strip" --strip-unneeded -o "$build/libttt2launcher-stripped.so" "$build/libttt2launcher.so"
-    echo "== the launcher: $build/libttt2launcher.so (and -stripped)" >&2
+    "$toolchain/bin/llvm-strip" --strip-unneeded "$build/libttt2-fighters.so"
+    echo "== the launcher: $build/libttt2launcher.so (and -stripped), the fighters' importer $build/libttt2-fighters.so" >&2
 fi
 if [ -n "$generated" ]; then
     cmake --build "$build" -j "$jobs" --target ttt2 ttt2_app ttt2check

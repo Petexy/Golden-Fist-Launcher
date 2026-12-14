@@ -17,6 +17,13 @@ class CppTablesTest(unittest.TestCase):
             self.assertEqual(f.read(), cpp_tables.definitions(),
                              'run tools/characters/cpp_tables.py: launcher/fighters/generated/definitions.inc is old')
 
+    def test_languages_current(self):
+        sys.path.insert(0, os.path.join(HERE, '..'))
+        import cpp_tables
+        with open(os.path.join(cpp_tables.OUT, 'languages.inc'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), cpp_tables.languages(),
+                             'run tools/characters/cpp_tables.py: launcher/fighters/generated/languages.inc is old')
+
     def test_unicode_tables_read(self):
         # (another Python's Unicode version writes other tables: only their form is checked here)
         sys.path.insert(0, os.path.join(HERE, '..'))

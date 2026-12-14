@@ -27,6 +27,11 @@ struct Definition {
     const char* name_picture;   // ART['name']
     const char* sex;
     bool name_call_join;        // NAME_CALL_JOIN: its name call joined from TTT2's (namecall.made_call)
+    // What launcher.py status says of them (status.h):
+    long long dlc;              // the Steam app id of the DLC that has them (0: their game's own)
+    int outfits;                // len(PRESETS): the outfits adding them can make
+    bool own_moveset8;          // MOVESET_SOURCE 'tekken8': a Tekken 8 moveset of their own (importer.converts_tekken8)
+    const char* look3ds_game;   // LOOK_3DS['game']: the 3DS game another look of theirs comes from; nullptr: none
 };
 
 const std::vector<Definition>& definitions();          // in CHARACTERS' order

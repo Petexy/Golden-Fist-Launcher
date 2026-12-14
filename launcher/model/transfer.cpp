@@ -294,10 +294,18 @@ TransferView transfer_view(const Facts& facts) {
     v.close = button("transfer-close", tr("common.back", "Back"));
     v.close.icon = Icon::kBack;
     if (t.importing) {
+#if defined(__ANDROID__)
+        v.file = shown_file_name(t.file); // (a document: the name its provider gives)
+#else
         v.file = path_utf8(t.file.filename());
+#endif
         v.other = button("transfer-file", tr("file.another", "Choose Another File"));
         v.other->icon = Icon::kDocument;
+#if defined(__ANDROID__)
+        v.other->describe.path = shown_file_name(t.file);
+#else
         v.other->describe.path = path_utf8(t.file);
+#endif
     }
     std::string why = t.importing ? file_import_why(facts) : file_export_why(facts);
     if (t.loading) {
@@ -396,12 +404,18 @@ TransferView transfer_view(const Facts& facts) {
     v.start.primary = true;
     v.start.describe.title = v.title;
     if (t.importing && size > 0) v.start.describe.state = pack_size(size);
+#if defined(__ANDROID__)
+    v.start.describe.explain = tr("file.start_import_device", "Puts the fighters ticked into this device's characters. "
+                                                              "A fighter here already is replaced only once the new "
+                                                              "pack is whole.");
+#else
     v.start.describe.explain = t.importing
                                    ? tr("file.start_import", "Puts the fighters ticked into this PC's characters. A "
                                                              "fighter here already is replaced only once the new pack "
                                                              "is whole.")
                                    : tr("file.start_export", "Asks for a folder, then writes the fighters ticked into "
                                                              "one file there.");
+#endif
     return v;
 }
 

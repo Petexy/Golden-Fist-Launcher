@@ -15,7 +15,13 @@
 //   is read from the .wua where it is;
 // - the build runs in a process of the app's own with a notification (Android stops an app's work in the
 //   background otherwise), so a build goes on while the launcher is closed and is followed again when it opens;
-// - Tekken 7/8 (games on a PC), Python's importer and the launcher's own updates (the APK is updated) are not here.
+// - Tekken 7/8 (games on a PC), Python's importer and the launcher's own updates (the APK is updated) are not here:
+//   fighters come from a file another computer exported, imported by the launcher's C++ importer (launcher/fighters),
+//   which also removes them and makes what they share again, from the .wua where it is. What is in a file and the
+//   state of the packs (launcher.py's `file` and `status`) are asked in the launcher's process; an import, a removal
+//   and what they share made again run in the app's ":fighters" process (FightersService: a foreground service like
+//   the build's, which goes on while the screen is off; a process of its own, so that Android ending it for memory
+//   ends only it), and the launcher follows its log.
 
 #include "backend.h"
 #include "paths.h"
@@ -42,6 +48,8 @@ struct AppPlaces {
     fs::path game_log() const { return logs / "game.log"; }
     fs::path game_left() const { return logs / "game-left"; }
     fs::path gpu_report() const { return logs / "gpu-check.txt"; }
+    fs::path fighters_log() const { return logs / "fighters.log"; }
+    fs::path fighters_status() const { return logs / "fighters.status"; }
     fs::path settings() const; // files/home/config/ttt2/android.ini (the app's own settings: the Vulkan driver)
 };
 const AppPlaces& app_places();
@@ -92,9 +100,15 @@ public:
     fs::path build_work() override { return app_places().work; }
 };
 
-// The commands of Linux's launcher where they apply; the install, Play and a file of fighters are the app's own
+// The commands of Linux's launcher where they apply; the install, Play and the fighters' are the app's own
 // ("android:..." commands, run by AndroidStarter).
 struct AndroidCommands final : model::LinuxCommands {
+    std::optional<model::Command> status(const model::Facts& facts) override;
+    std::optional<model::Command> owned(const model::Facts&) override { return std::nullopt; }     // (no Steam)
+    std::optional<model::Command> main_news(const model::Facts&) override { return std::nullopt; } // (no Python)
+    model::Command import(const model::Facts& facts, const std::vector<std::string>& names, const std::string& outfits,
+                          bool only_shared) override;
+    model::Command remove(const model::Facts& facts, const std::vector<std::string>& names) override;
     model::Command install(const model::Facts& facts, const fs::path& game, const fs::path& folder) override;
     model::Command update(const model::Facts& facts) override;
     model::Command shaders(const model::Facts& facts) override;
@@ -109,8 +123,10 @@ struct AndroidCommands final : model::LinuxCommands {
 };
 
 // Runs the app's own commands: "android:build GAME_URI fresh|resume" (the build's process, followed through its
-// log), "android:play" (the game's activity, followed until its process ends), "android:fighters-file ..." (the
-// .fighters import: a hook until the C++ import lands); anything else by `other` (core's programs).
+// log), "android:play" (the game's activity, followed until its process ends), "android:status [GAME_URI]" and
+// "android:fighters-file FILE_URI" (the C++ importer's answers, in this process), "android:fighters FILE_URI GAME_URI
+// ARGS..." (the importer in the fighters' process, followed through its log); anything else by `other` (core's
+// programs).
 class AndroidStarter final : public model::Starter {
 public:
     AndroidStarter(model::Starter& other, Post post) : other_(other), post_(std::move(post)) {}

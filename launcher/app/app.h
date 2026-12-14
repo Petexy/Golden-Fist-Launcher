@@ -231,6 +231,9 @@ private:
         const m::GameGroup* group = nullptr;
         bool dlc = false;
         std::vector<const m::FighterRow*> rows;
+#if defined(__ANDROID__)
+        size_t total = 0; // (the game's fighters: rows are the ones on this device, a file's)
+#endif
     };
     // A fighter in the task that runs: their turn (0 waiting, 1 now, 2 done), their share of the bar.
     // (A character's part of the task that runs: model/task.h.)

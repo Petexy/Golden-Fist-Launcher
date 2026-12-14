@@ -3,7 +3,11 @@
 from the importer's Python, so that both say the same:
 
     launcher/fighters/generated/definitions.inc   each fighter's definition as an import from a file needs it
-                                                  (ttt2char/characters: code, names, donor, game, revision, ART)
+                                                  (ttt2char/characters: code, names, donor, game, revision, ART), and
+                                                  what launcher.py status says of them on a device without their games
+                                                  (the Steam DLC that has them, their outfits, a Tekken 8 moveset of
+                                                  their own, the 3DS game of another look)
+    launcher/fighters/generated/languages.inc     the languages an import reads subtitles in (source.py)
     launcher/fighters/generated/unicode.inc       the Unicode properties the importer's checks and texts use, as this
                                                   Python's unicodedata has them (str.isprintable, str.isspace, the
                                                   categories Cc Cf Co Cs, combining marks, NFKD without them)
@@ -47,8 +51,11 @@ def definitions():
     sys.path.insert(0, HERE)
     from ttt2char import pack
     from ttt2char.characters import CHARACTERS, definition, game_of
+    from ttt2char.tekken7 import autodump
+    from ttt2char.tekken8 import autodump as dump8
     lines = [HEAD % 'ttt2char/characters', '// {name, code, NAME, SHORT_NAME, donor, game, revision, bust, body, select, '
-             'name picture, sex, joined name call}\n']
+             'name picture, sex, joined name call, Steam DLC app (0: none), outfits, own Tekken 8 moveset, 3DS look\'s '
+             'game}\n']
     for name in CHARACTERS:
         d = definition(name)
         art = d.ART
@@ -59,11 +66,28 @@ def definitions():
             path, (x, y, c) = art[kind]
             return '{%s, %s, %s, %s}' % (_c(path), _num(x), _num(y), _num(c))
         short = getattr(d, 'SHORT_NAME', d.NAME.split()[0].upper())
-        lines.append('{%s, %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s, %s},\n' % (
-            _c(name), _c(d.CODE), _c(d.NAME), _c(short), _c(d.DONOR), _c(game_of(d)), pack.revision(d),
+        game = game_of(d)
+        # (launcher.py status: 'dlc', 'outfits', importer.converts_tekken8, 'look')
+        dlc = (dump8.DLC.get(d.TEKKEN8_ID) if game == 'tekken8' else None if game == 'tekken3'
+               else autodump.DLC.get(d.TEKKEN7_ID))
+        look = getattr(d, 'LOOK_3DS', None)
+        lines.append('{%s, %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s, %s, %d, %d, %s, %s},\n' % (
+            _c(name), _c(d.CODE), _c(d.NAME), _c(short), _c(d.DONOR), _c(game), pack.revision(d),
             picture('bust'), picture('body'), picture('select'), _c(art['name']), _c(d.SEX),
-            'true' if getattr(d, 'NAME_CALL_JOIN', None) else 'false'))
+            'true' if getattr(d, 'NAME_CALL_JOIN', None) else 'false', dlc or 0, len(getattr(d, 'PRESETS', ())),
+            'true' if getattr(d, 'MOVESET_SOURCE', None) == 'tekken8' else 'false',
+            'nullptr' if not look else _c(look.get('game') or '')))
     return ''.join(lines)
+
+
+def languages():
+    sys.path.insert(0, HERE)
+    from ttt2char import source
+    return (HEAD % 'ttt2char/source.py' +
+            '// source.SUBTITLE_LANGUAGES, and Tekken7Source.OWN_LANGUAGES (ours: made without the game)\n'
+            'inline constexpr const char* kSubtitleLanguages[] = {%s};\n'
+            'inline constexpr const char* kTekken7OwnLanguages[] = {%s};\n'
+            % (', '.join(map(_c, source.SUBTITLE_LANGUAGES)), ', '.join(map(_c, source.Tekken7Source.OWN_LANGUAGES))))
 
 
 def _ranges(test, top=0x110000):
@@ -110,7 +134,7 @@ def unicode_tables():
     return ''.join(out)
 
 
-FILES = {'definitions.inc': definitions, 'unicode.inc': unicode_tables}
+FILES = {'definitions.inc': definitions, 'languages.inc': languages, 'unicode.inc': unicode_tables}
 
 
 def main():

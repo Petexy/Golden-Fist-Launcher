@@ -1,9 +1,11 @@
 // What the launcher asks of Android (backend_android.h): JNI calls into the running LauncherActivity (its methods
-// are the glue), the app's folders, the install's checks, and the app's own commands (the build, Play, a file of
-// fighters) as model Jobs.
+// are the glue), the app's folders, the install's checks, and the app's own commands (the build, Play, the fighters'
+// importer) as model Jobs.
 
 #include "backend_android.h"
 #include "backend_linux.h"
+#include "fighters.h"
+#include "fighters_status.h"
 #include "status.h"
 
 #include "i18n.h"
@@ -12,6 +14,7 @@
 #include <SDL3/SDL.h>
 #include <jni.h>
 #include <sys/statvfs.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
@@ -141,6 +144,25 @@ jvalue jv(bool b) {
     v.z = b ? JNI_TRUE : JNI_FALSE;
     return v;
 }
+
+// A document opened for reading in this process (the activity's openDocument): its descriptor, which the caller
+// closes; -1 when it cannot be opened.
+int open_document(const std::string& uri) {
+    Jni j;
+    if (!j) return -1;
+    jstring u = j.string(uri);
+    jint fd = -1;
+    if (jmethodID m = j.method("openDocument", "(Ljava/lang/String;)I")) {
+        jvalue a = jv(static_cast<jobject>(u));
+        fd = j.env->CallIntMethodA(j.activity, m, &a);
+        if (j.failed()) fd = -1;
+    }
+    j.env->DeleteLocalRef(u);
+    return fd;
+}
+
+// The characters folder the game reads (Places::packs: XDG_DATA_HOME/ttt2/characters in the app's files).
+fs::path g_packs;
 
 bool game_running_now() {
     Jni j;
@@ -442,6 +464,12 @@ model::Facts start_facts(const Places& places, const fs::path& chosen_game, std:
     if (!f.chosen_game.empty())
         if (const auto d = describe(path_utf8(f.chosen_game))) model::remember_document_name(path_utf8(f.chosen_game), d->name);
     f.saves = places.saves;
+    g_packs = places.packs;
+    // The fighters' importer is the C++ one (launcher/fighters): in this library for what a file holds and the packs'
+    // state, and the app's libttt2-fighters.so for the rest. The model asks for "the importer and Python" before it
+    // offers fighters: both name it (Python's part is in it).
+    if (there(a.tools / "libttt2-fighters.so")) f.importer = f.python = a.tools / "libttt2-fighters.so";
+    f.caps.cancellable.insert({model::TaskKind::kImport, model::TaskKind::kRemove});
     if (banner) {
         *banner = std::string("ttt2-launcher ") + TTT2_LAUNCHER_VERSION + " (Android " + a.abi + ", app " +
                   a.app_version + "): files " + path_utf8(a.files) + ", tools " + path_utf8(a.tools) + ", kit " +
@@ -520,38 +548,70 @@ std::optional<model::Command> AndroidCommands::play(const model::Facts&) {
     return model::Command{{"android:play"}, {}, {}, app_places().game_log(), {}, model::Command::Mode::kDetached};
 }
 
+namespace {
+// The importer in the fighters' process: "android:fighters FILE_URI GAME_URI ARGS...", its arguments with "@file"
+// and "@game" for the documents that process opens; the packs go where the game reads them.
+model::Command fighters_command(const model::Facts& facts, const fs::path& file, const std::string& verb,
+                                const std::vector<std::string>& names) {
+    model::Command c{{"android:fighters", path_utf8(file), path_utf8(facts.chosen_game), verb}, {}, {}, {}, {}};
+    if (!file.empty()) c.argv.insert(c.argv.end(), {"@file", "--name", model::shown_file_name(file)});
+    c.argv.insert(c.argv.end(), names.begin(), names.end());
+    c.argv.insert(c.argv.end(), {"--game", "@game", "--out", path_utf8(g_packs)});
+    return c;
+}
+} // namespace
+
+std::optional<model::Command> AndroidCommands::status(const model::Facts& facts) {
+    model::Command c{{"android:status"}, {}, {}, {}, {}};
+    if (facts.install.state == InstallState::kInstalled && !facts.chosen_game.empty())
+        c.argv.push_back(path_utf8(facts.chosen_game));
+    return c;
+}
+
+model::Command AndroidCommands::import(const model::Facts& facts, const std::vector<std::string>& names,
+                                       const std::string&, bool only_shared) {
+    // (Only finishing an import: fighters come from a file here, never from their games.)
+    if (!only_shared) return model::Command{{"android:fighters-add"}, {}, {}, {}, {}};
+    return fighters_command(facts, {}, "only-shared", names);
+}
+
+model::Command AndroidCommands::remove(const model::Facts& facts, const std::vector<std::string>& names) {
+    return fighters_command(facts, {}, "remove", names);
+}
+
 std::optional<model::Command> AndroidCommands::file(const model::Facts&, const fs::path& path) {
     return model::Command{{"android:fighters-file", path_utf8(path)}, {}, {}, {}, {}};
 }
 
-std::optional<model::Command> AndroidCommands::import_file(const model::Facts&, const std::vector<std::string>& names,
+std::optional<model::Command> AndroidCommands::import_file(const model::Facts& facts,
+                                                           const std::vector<std::string>& names,
                                                            const fs::path& file) {
-    model::Command c{{"android:fighters-import", path_utf8(file)}, {}, {}, {}, {}};
-    c.argv.insert(c.argv.end(), names.begin(), names.end());
-    return c;
+    return fighters_command(facts, file, "import", names);
 }
 
 // ---------------------------------------------------------------- the app's own jobs
 
 namespace {
 
-// The build, in the app's ":build" process (BuildService): its lines from build.log, its end from build.status
-// ("running", then "exit N"). The launcher may close and open again meanwhile: the log is read from its start.
-std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents events) {
+// A service's run in a process of the app's own (the build's BuildService, the importer's FightersService): its
+// lines from its log, its end from its status file ("running", then "exit N"). The launcher may close and open
+// again meanwhile: the log is read from its start.
+struct Service {
+    fs::path log, status;
+    const char* running; // the activity's method that says whether its process runs
+    std::string not_started, ended; // (@error lines: Android did not start it; its process ended before it did)
+};
+
+std::unique_ptr<model::Job> follow_service(const Post& post, model::JobEvents events, Service service) {
     auto job = std::make_unique<Followed>();
-    job->stop = [] {
-        Jni j;
-        j.call_void("stopBuild", "()V");
-    };
-    std::thread([gone = job->gone, post, events] {
-        const AppPlaces& a = app_places();
+    std::thread([gone = job->gone, post, events, service = std::move(service)] {
         std::ifstream log;
         std::string partial;
         const auto started = std::chrono::steady_clock::now();
         bool running_seen = false;
-        int missing = 0; // (checks in a row that found no build process while its status says running)
+        int missing = 0; // (checks in a row that found no process while its status says running)
         while (!gone->load()) {
-            if (!log.is_open()) log.open(a.build_log(), std::ios::binary);
+            if (!log.is_open()) log.open(service.log, std::ios::binary);
             std::vector<std::string> lines;
             if (log.is_open()) {
                 log.clear();
@@ -565,22 +625,21 @@ std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents even
                     partial.erase(0, nl + 1);
                 }
             }
-            const std::string status = read_file(a.build_status(), 256);
+            const std::string status = read_file(service.status, 256);
             running_seen = running_seen || !status.empty();
             int code = -1;
             if (status.starts_with("exit ")) code = std::atoi(status.c_str() + 5);
             if (!running_seen && std::chrono::steady_clock::now() - started > std::chrono::seconds(30)) {
-                lines.push_back("@error the build's process did not start (Android refused its service)");
+                lines.push_back("@error " + service.not_started);
                 code = 1;
             }
             // A process Android ended (memory, an update of the app, a force stop) writes no end: once it is gone
-            // for a second and its status still says running, the build stopped. Install goes on from there.
+            // for a second and its status still says running, the run stopped.
             if (code < 0 && running_seen) {
                 Jni j;
-                missing = j.call_bool("buildRunning", "()Z") ? 0 : missing + 1;
-                if (missing >= 4 && !read_file(a.build_status(), 256).starts_with("exit ")) {
-                    lines.push_back("@error the build's process ended before the build did (Android stopped it); "
-                                    "Install goes on from where it was");
+                missing = j.call_bool(service.running, "()Z") ? 0 : missing + 1;
+                if (missing >= 4 && !read_file(service.status, 256).starts_with("exit ")) {
+                    lines.push_back("@error " + service.ended);
                     code = 1;
                 }
             }
@@ -597,6 +656,70 @@ std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents even
         }
     }).detach();
     return job;
+}
+
+// The build, in the app's ":build" process (BuildService). A stopped build goes on at the next Install.
+std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents events) {
+    const AppPlaces& a = app_places();
+    auto job = follow_service(post, std::move(events),
+                              {a.build_log(), a.build_status(), "buildRunning",
+                               "the build's process did not start (Android refused its service)",
+                               "the build's process ended before the build did (Android stopped it); Install goes on "
+                               "from where it was"});
+    static_cast<Followed&>(*job).stop = [] {
+        Jni j;
+        j.call_void("stopBuild", "()V");
+    };
+    return job;
+}
+
+// The importer, in the app's ":fighters" process (FightersService).
+std::unique_ptr<model::Job> follow_fighters(const Post& post, model::JobEvents events) {
+    const AppPlaces& a = app_places();
+    auto job = follow_service(
+        post, std::move(events),
+        {a.fighters_log(), a.fighters_status(), "fightersRunning",
+         tr("app.android_fighters_refused", "Android did not start the importer's process."),
+         tr("app.android_fighters_ended",
+            "Android ended the importer before it was done: the phone most likely ran short of memory. No half-made "
+            "pack is left: close other apps, then do it again (Fighters says what is left to finish).")});
+    static_cast<Followed&>(*job).stop = [] {
+        Jni j;
+        j.call_void("stopFighters", "()V");
+    };
+    return job;
+}
+
+// An answer of the C++ importer worked out in this process, on a thread of its own: its lines (stdout) and its end.
+std::unique_ptr<model::Job> answer(const Post& post, model::JobEvents events,
+                                   std::function<std::string(std::string* error)> work) {
+    auto job = std::make_unique<Followed>();
+    std::thread([gone = job->gone, post, events, work = std::move(work)] {
+        std::string error, out;
+        try {
+            out = work(&error);
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        post([gone, events, out = std::move(out), error = std::move(error)] {
+            if (gone->load()) return;
+            if (events.line && !out.empty()) events.line(out, false);
+            if (events.line && !error.empty()) events.line(error, true);
+            if (events.exited) events.exited(error.empty() ? 0 : 1);
+        });
+    }).detach();
+    return job;
+}
+
+// A JSON string's text for `s` (a document's name put into an answer in place of /proc/self/fd/N).
+std::string json_inner(const std::string& s) {
+    std::string out;
+    for (const char c : s) {
+        if (c == '"' || c == '\\') out += '\\';
+        if (static_cast<unsigned char>(c) < 0x20) continue;
+        out += c;
+    }
+    return out;
 }
 
 // The game's activity, in the app's ":game" process: followed until that process ends.
@@ -660,13 +783,79 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
         });
         return job;
     }
-    if (what == "android:fighters-file" || what == "android:fighters-import") {
-        // HOOK: the .fighters import in C++ (branch fighters-import-cpp) is run here once it lands: the file is a
-        // document URI (open it with describe()/the activity's descriptor), the packs go to Places::packs.
+    if (what == "android:status") {
+        // (launcher.py status: the packs' state, and whether the importer reads the game, the .wua where it is)
+        const std::string game = argv.size() > 1 ? argv[1] : std::string();
+        return answer(post_, std::move(events), [game](std::string*) {
+            const int fd = game.empty() ? -1 : open_document(game);
+            const std::string path = fd >= 0 ? "/proc/self/fd/" + std::to_string(fd) : game;
+            std::string json = fighters::status_json(g_packs, path);
+            if (fd >= 0) close(fd);
+            if (!game.empty()) {
+                // (the game as the player knows it: the document's name)
+                const auto d = describe(game);
+                const std::string name = json_inner(d ? d->name : game);
+                for (size_t at; (at = json.find(json_inner(path))) != std::string::npos;)
+                    json.replace(at, json_inner(path).size(), name);
+            }
+            return json;
+        });
+    }
+    if (what == "android:fighters-file") {
+        // (launcher.py file: what the file holds, read through the open document)
+        const std::string uri = argv.size() > 1 ? argv[1] : std::string();
+        return answer(post_, std::move(events), [uri](std::string* error) {
+            const int fd = open_document(uri);
+            if (fd < 0) {
+                *error = tr("app.android_file_gone", "The file cannot be opened any more: choose it again.");
+                return std::string();
+            }
+            std::string json;
+            try {
+                json = fighters::describe_file("/proc/self/fd/" + std::to_string(fd), g_packs,
+                                               model::shown_file_name(utf8_path(uri)));
+            } catch (...) {
+                close(fd);
+                throw;
+            }
+            close(fd);
+            return json;
+        });
+    }
+    if (what == "android:fighters") {
+        if (argv.size() < 4 || argv[2].empty())
+            return refused(post_, std::move(events), tr("app.android_choose_game", "Choose the game's .wua first."));
+        Jni j;
+        if (!j) {
+            if (error) *error = tr("app.android_fighters_refused", "Android did not start the importer's process.");
+            return nullptr;
+        }
+        jclass string_class = j.env->FindClass("java/lang/String");
+        jobjectArray args = j.env->NewObjectArray(static_cast<jsize>(argv.size() - 3), string_class, nullptr);
+        for (size_t i = 3; i < argv.size(); ++i) {
+            jstring a = j.string(argv[i]);
+            j.env->SetObjectArrayElement(args, static_cast<jsize>(i - 3), a);
+            j.env->DeleteLocalRef(a);
+        }
+        jstring file = j.string(argv[1]), game = j.string(argv[2]), language = j.string(i18n::language());
+        const bool started =
+            j.call_bool("startFighters", "([Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z",
+                        {jv(static_cast<jobject>(args)), jv(static_cast<jobject>(file)),
+                         jv(static_cast<jobject>(game)), jv(static_cast<jobject>(language))});
+        for (jobject o : {static_cast<jobject>(args), static_cast<jobject>(file), static_cast<jobject>(game),
+                          static_cast<jobject>(language), static_cast<jobject>(string_class)})
+            j.env->DeleteLocalRef(o);
+        if (!started) {
+            if (error) *error = tr("app.android_fighters_refused", "Android did not start the importer's process.");
+            return nullptr;
+        }
+        return follow_fighters(post_, std::move(events));
+    }
+    if (what == "android:fighters-add") {
         return refused(post_, std::move(events),
-                       tr("app.android_fighters_later",
-                          "Fighters from a file cannot be imported on Android yet: this version of the app has no "
-                          "importer."));
+                       tr("app.android_fighters_from_file",
+                          "Fighters come from a file here: add them on a computer with their game, export them to a "
+                          "file there, then import that file."));
     }
     if (error) *error = "unknown command " + what;
     return nullptr;

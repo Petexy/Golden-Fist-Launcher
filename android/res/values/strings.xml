@@ -5,4 +5,7 @@
     <string name="building">Building Tekken Tag Tournament 2</string>
     <string name="building_starts">Starting</string>
     <string name="building_kit">Unpacking the build kit</string>
+    <string name="fighters">Fighters for Tekken Tag Tournament 2</string>
+    <string name="fighters_starts">Starting</string>
+    <string name="fighters_shared">What the added fighters share</string>
 </resources>

@@ -19,6 +19,7 @@ namespace fighters {
 
 struct ImportOptions {
     std::filesystem::path file;          // the file of fighters
+    std::string file_name;               // the file as the player knows it (empty: its file name; --name)
     std::filesystem::path game;          // the installed game (--game): its archives, which shared/ is made from
     std::filesystem::path out;           // the characters folder; empty: packs::default_folder()
     std::vector<std::string> names;      // the importer's names of the fighters to import (lower case) ...
@@ -35,8 +36,18 @@ struct ImportOptions {
 // 128 + 15 when stopped.
 int import_file(const ImportOptions& options);
 
+// import_character.py --remove [names | --all] --game G --progress: the fighters' packs removed, what the packs left
+// share made again first (without them: stopped or failing, everything stays as it was), or shared/ removed when none
+// is left. options.file is not used. -> the exit code, as import_file's.
+int remove_fighters(const ImportOptions& options);
+
+// import_character.py --only-shared [names] --game G --progress: what the packs share made again (an add, update or
+// import stopped in its last step left it); the fighters named whose packs the game loads are said added after it.
+int only_shared(const ImportOptions& options);
+
 // launcher.py file FILE: what is in the file and what of it can go into the characters folder (empty:
 // packs::default_folder()), as the JSON line it prints (status.h parse_fighter_file reads it).
-std::string describe_file(const std::filesystem::path& file, const std::filesystem::path& folder = {});
+std::string describe_file(const std::filesystem::path& file, const std::filesystem::path& folder = {},
+                          const std::string& name = {});
 
 } // namespace fighters

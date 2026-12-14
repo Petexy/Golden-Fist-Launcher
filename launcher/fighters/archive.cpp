@@ -4,6 +4,12 @@
 
 #include <zlib.h>
 
+#if TTT2_FIGHTERS_WUA
+#include "wua.h" // (first: it includes ZArchive's header without this project's warnings)
+
+#include "android/descriptor_stream.h"
+#endif
+
 #include <algorithm>
 #include <regex>
 #include <stdexcept>
@@ -11,6 +17,66 @@
 namespace fighters::game {
 
 namespace fs = std::filesystem;
+
+// ---------------------------------------------------------------------------------------------------- the .wua
+
+#if TTT2_FIGHTERS_WUA
+struct Wua::Impl {
+    std::unique_ptr<ZArchiveReader> reader;
+    std::vector<std::string> layers;
+};
+
+Wua::Wua(const fs::path& file) : impl_(std::make_unique<Impl>()) {
+    // (through its descriptor when it is an inherited file, the Android app's document: as the game reads it)
+    impl_->reader.reset(cafe::android::open_archive(file));
+    if (!impl_->reader) throw std::runtime_error(file.filename().string() + " is not a .wua archive");
+    impl_->layers = cafe::wua::game_layers(*impl_->reader);
+    if (impl_->layers.empty()) throw std::runtime_error(file.filename().string() + " holds no game (no title with code/Tekken.rpx)");
+}
+
+std::vector<std::string> Wua::names(const std::string& folder) {
+    std::vector<cafe::wua::Entry> entries;
+    if (!cafe::wua::list(*impl_->reader, impl_->layers, folder, entries))
+        throw std::runtime_error("the .wua's folder " + folder + " is damaged");
+    std::vector<std::string> out;
+    for (const cafe::wua::Entry& e : entries)
+        if (!e.directory) out.push_back(e.name);
+    return out;
+}
+
+std::optional<std::string> Wua::read(const std::string& path, uint64_t offset, uint64_t size) {
+    ZArchiveReader& z = *impl_->reader;
+    const ZArchiveNodeHandle node = cafe::wua::find(z, impl_->layers, path);
+    if (node == ZARCHIVE_INVALID_NODE || !z.IsFile(node)) return std::nullopt;
+    const uint64_t total = z.GetFileSize(node);
+    if (offset >= total) return std::string();
+    const uint64_t n = std::min(size, total - offset);
+    std::string out(n, '\0');
+    if (z.ReadFromFile(node, offset, n, out.data()) != n) throw std::runtime_error("the .wua cannot be read (" + path + ")");
+    return out;
+}
+
+bool Wua::holds_title(const fs::path& file) {
+    try {
+        Wua wua(file);
+        return cafe::wua::find(*wua.impl_->reader, wua.impl_->layers, "content/hdd/data000.ofs") != ZARCHIVE_INVALID_NODE;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+#else
+struct Wua::Impl {};
+Wua::Wua(const fs::path& file) {
+    throw std::runtime_error(file.filename().string() + ": this importer reads no .wua (built without ZArchive)");
+}
+std::vector<std::string> Wua::names(const std::string&) { return {}; }
+std::optional<std::string> Wua::read(const std::string&, uint64_t, uint64_t) { return std::nullopt; }
+bool Wua::holds_title(const fs::path&) { return false; }
+#endif
+
+Wua::~Wua() = default;
+
+// ---------------------------------------------------------------------------------------------------- bytes
 
 uint32_t be32(const std::string& d, size_t at) {
     if (at + 4 > d.size()) throw std::out_of_range("unpack requires a buffer of 4 bytes");
@@ -107,28 +173,47 @@ Archives::Archives(const fs::path& title) {
         size_t got;
         while ((got = std::fread(buf, 1, sizeof buf, f)) > 0) ofs.append(buf, got);
         std::fclose(f);
-        // chunks {u32 size, tag, payload}: ofsi {key, word} per entry, ofsd an offset per entry plus the end
-        std::map<std::string, std::pair<size_t, size_t>> chunks;
-        size_t pos = 0;
-        while (pos + 8 <= ofs.size()) {
-            uint32_t size = be32(ofs, pos);
-            if (size < 8 || pos + size > ofs.size()) break;
-            chunks.emplace(ofs.substr(pos + 4, 4), std::make_pair(pos + 8, size - 8));
-            pos += size;
-        }
-        if (!chunks.count("ofsi") || !chunks.count("ofsd")) throw std::runtime_error("not an archive index");
-        auto [pi, si] = chunks["ofsi"];
-        auto [po, so] = chunks["ofsd"];
-        size_t count = si / 8;
-        if (so / 4 != count + 1) throw std::runtime_error("archive index tables disagree");
-        std::vector<Entry>& list = indices_[n];
-        for (size_t i = 0; i < count; ++i) {
-            uint32_t a = be32(ofs, po + 4 * i), b = be32(ofs, po + 4 * i + 4);
-            uint64_t start = a & ~0xFu, end = b & ~0xFu, tail = a & 0xF;
-            uint64_t size = tail == 0 ? end - start : std::max<uint64_t>(end - start, 16) - 16 + tail;
-            list.push_back({be32(ofs, pi + 8 * i), start, size});
-            where_[list.back().key] = {n, i};
-        }
+        index(n, ofs);
+    }
+}
+
+Archives::Archives(std::shared_ptr<Wua> wua) : wua_(std::move(wua)) {
+    static const std::regex kName("data[0-9]{3}\\.ofs");
+    std::vector<std::string> names;
+    for (const std::string& n : wua_->names("content/hdd"))
+        if (std::regex_match(n, kName)) names.push_back(n.substr(0, n.size() - 4));
+    std::sort(names.begin(), names.end());
+    if (std::find(names.begin(), names.end(), "data000") == names.end())
+        throw std::runtime_error("the .wua's game has no content/hdd/data000.ofs");
+    for (const std::string& n : names) {
+        auto ofs = wua_->read("content/hdd/" + n + ".ofs");
+        if (!ofs) throw std::runtime_error("cannot open " + n + ".ofs");
+        index(n, *ofs);
+    }
+}
+
+void Archives::index(const std::string& n, const std::string& ofs) {
+    // chunks {u32 size, tag, payload}: ofsi {key, word} per entry, ofsd an offset per entry plus the end
+    std::map<std::string, std::pair<size_t, size_t>> chunks;
+    size_t pos = 0;
+    while (pos + 8 <= ofs.size()) {
+        uint32_t size = be32(ofs, pos);
+        if (size < 8 || pos + size > ofs.size()) break;
+        chunks.emplace(ofs.substr(pos + 4, 4), std::make_pair(pos + 8, size - 8));
+        pos += size;
+    }
+    if (!chunks.count("ofsi") || !chunks.count("ofsd")) throw std::runtime_error("not an archive index");
+    auto [pi, si] = chunks["ofsi"];
+    auto [po, so] = chunks["ofsd"];
+    size_t count = si / 8;
+    if (so / 4 != count + 1) throw std::runtime_error("archive index tables disagree");
+    std::vector<Entry>& list = indices_[n];
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t a = be32(ofs, po + 4 * i), b = be32(ofs, po + 4 * i + 4);
+        uint64_t start = a & ~0xFu, end = b & ~0xFu, tail = a & 0xF;
+        uint64_t size = tail == 0 ? end - start : std::max<uint64_t>(end - start, 16) - 16 + tail;
+        list.push_back({be32(ofs, pi + 8 * i), start, size});
+        where_[list.back().key] = {n, i};
     }
 }
 
@@ -143,6 +228,11 @@ size_t Archives::count(const std::string& archive) const {
 
 std::string Archives::stored(const std::string& archive, size_t index) {
     const Entry& e = indices_.at(archive).at(index);
+    if (wua_) {
+        auto data = wua_->read("content/hdd/" + archive + ".bin", 0x100 + e.start, e.size);
+        if (!data) throw std::runtime_error("cannot open " + archive + ".bin");
+        return std::move(*data);
+    }
     std::FILE*& f = files_[archive];
     if (!f) f = std::fopen((hdd_ / (archive + ".bin")).c_str(), "rb");
     if (!f) throw std::runtime_error("cannot open " + archive + ".bin");
@@ -191,7 +281,17 @@ Rpx::Rpx(const fs::path& title) {
     size_t got;
     while ((got = std::fread(buf, 1, sizeof buf, f)) > 0) raw.append(buf, got);
     std::fclose(f);
-    if (raw.compare(0, 4, "\x7f" "ELF") != 0) throw std::runtime_error(path.string() + " is not an RPX file");
+    sections(raw, path.string());
+}
+
+Rpx::Rpx(Wua& wua) {
+    auto raw = wua.read("code/Tekken.rpx");
+    if (!raw) throw std::runtime_error("the .wua's game has no code/Tekken.rpx");
+    sections(*raw, "the .wua's code/Tekken.rpx");
+}
+
+void Rpx::sections(const std::string& raw, const std::string& path) {
+    if (raw.compare(0, 4, "\x7f" "ELF") != 0) throw std::runtime_error(path + " is not an RPX file");
     uint32_t shoff = be32(raw, 32);
     uint16_t shnum = be16(raw, 48);
     for (uint32_t i = 0; i < shnum; ++i) {

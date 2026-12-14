@@ -156,6 +156,31 @@ std::vector<App::FighterGroup> App::fighter_groups() const {
         base.title = g.game == kTekken3 ? "Tekken 3" : kGroupTitles[t8][0];
         base.game = g.game;
         base.group = &g;
+#if defined(__ANDROID__)
+        // (A phone makes no fighter, it gets them from a file: a game's group shows the ones here, none when none is.)
+        const auto here = [&](const m::FighterRow& r) {
+            const Fighter* f = status_fighter(r.name);
+            return f && f->installed;
+        };
+        for (const m::FighterRow& r : g.rows) {
+            base.total++;
+            if (here(r)) base.rows.push_back(&r);
+        }
+        if (!base.rows.empty()) out.push_back(base);
+        if (g.dlc && !g.dlc->rows.empty()) {
+            FighterGroup dlc;
+            dlc.key = t8 ? "dlc8" : "dlc";
+            dlc.title = kGroupTitles[t8][1];
+            dlc.game = g.game;
+            dlc.group = &g;
+            dlc.dlc = true;
+            for (const m::FighterRow& r : g.dlc->rows) {
+                dlc.total++;
+                if (here(r)) dlc.rows.push_back(&r);
+            }
+            if (!dlc.rows.empty()) out.push_back(dlc);
+        }
+#else
         for (const m::FighterRow& r : g.rows) base.rows.push_back(&r);
         out.push_back(base);
         if (g.dlc && !g.dlc->rows.empty()) {
@@ -168,6 +193,7 @@ std::vector<App::FighterGroup> App::fighter_groups() const {
             for (const m::FighterRow& r : g.dlc->rows) dlc.rows.push_back(&r);
             out.push_back(dlc);
         }
+#endif
     }
     return out;
 }
@@ -399,9 +425,15 @@ void App::fighters(const Box& crimson, const Box& blue) {
             }
             GroupHeaderSpec h;
             h.title = fg.title;
+#if defined(__ANDROID__)
+            h.count = tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg.total}});
+            h.focus_group = -1;
+            if (false) { // (no Steam to ask on a phone: whether the account owns a DLC is not known, nor needed)
+#else
             h.count = tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg.rows.size()}});
             h.focus_group = -1;
             if (fg.dlc) {
+#endif
                 if (model_->facts().owned.state == m::OwnedState::kChecking) {
                     h.sub = tr("fighters.asking_steam", "Asking Steam…");
                     h.sub_tone = Tone::Dim;
@@ -488,7 +520,9 @@ std::vector<m::Action> App::group_actions(const FighterGroup& fg) const {
     std::vector<m::Action> out;
     const m::GameGroup& g = *fg.group;
     if (fg.dlc) {
+#if !defined(__ANDROID__) // (a phone adds none: no Steam to ask, no game to make them from)
         out.push_back(g.dlc->add_owned);
+#endif
         return out;
     }
     if (fg.game == kTekken3) {
@@ -513,7 +547,11 @@ std::vector<m::Action> App::group_actions(const FighterGroup& fg) const {
         m::Action u = *update;
         u.label = tr("fighters.update_all", "Update All");
         out.push_back(u);
+#if defined(__ANDROID__)
+    } else if (false) { // (a phone updates none: a newer file does; the button is there only to finish one)
+#else
     } else {
+#endif
         m::Action u;
         u.id = fg.key == "t8" ? "update-all:tekken8" : "update-all";
         u.label = tr("fighters.update_all", "Update All");
@@ -691,6 +729,9 @@ void App::fighter_view(const std::string& name) {
                     : present ? tr("fighters.game_unusable", "{game} cannot be used", game)
                               : tr("fighters.game_absent", "{game} not installed", game);
         }
+#if defined(__ANDROID__)
+        found.clear(); // (a phone has none of the games, nor Steam: nothing to say of them beside the pill)
+#endif
         text(ui, "fv/found", TextSpec{found, tx::kKick, c::kBlueDim}, Box{.shrink_order = 1});
     }
     // An added fighter: their portrait on a card at the seam, the rest of what is said of them right-aligned beside it.

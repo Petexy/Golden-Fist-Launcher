@@ -85,6 +85,23 @@ std::pair<fs::path, fs::path> working(const fs::path& target);
 void delete_path(const fs::path& path);
 void delete_pack(const fs::path& path);
 
+// An open file this process inherited, given as /proc/self/fd/N (the Android app's documents: the .wua, a .fighters
+// file): its descriptor N, else -1. Opening that path again would ask the document's provider anew, which refuses the
+// app there: it is read through the descriptor itself.
+int inherited(const fs::path& path);
+// fs::is_regular_file, or for an inherited file what its descriptor is.
+bool regular_file(const fs::path& path);
+
+// pack.remove: a pack folder deleted (its character.ini first; a link goes, not what it leads to), and what a stopped
+// write left beside it (one that cannot be deleted is only reported, on stderr).
+void remove(const fs::path& path);
+// pack.remove_shared: <folder>/shared/ (and shared.part, shared.old) deleted.
+void remove_shared(const fs::path& folder);
+// pack.read_made_for: {code: (place, stamp)} of shared/'s made_for.json, none when it has none or it is not readable.
+std::optional<std::map<std::string, std::pair<long long, std::string>>> read_made_for(const fs::path& folder);
+// pack.unshared: the codes of the packs the port loads that shared/ was not made for as they are now.
+std::set<std::string> unshared(const fs::path& folder, const std::vector<Pack>& packs);
+
 // pack.carries_source: whether the pack keeps its copy of every picture shared/ takes from d's game.
 bool carries_source(const fs::path& path, const Definition& d);
 // pack.shared_stamp of a pack folder (hex).

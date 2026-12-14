@@ -104,10 +104,11 @@ for pair in "$@"; do
     build=${rest%%,*} stage=
     [ "$rest" != "$build" ] && stage=${rest#*,}
     case $abi in x86_64|arm64-v8a) ;; *) echo "error: unknown ABI '$abi'" >&2; exit 1 ;; esac
-    for lib in libttt2launcher-stripped.so libttt2check.so libttt2spawn.so; do
+    for lib in libttt2launcher-stripped.so libttt2-fighters.so libttt2check.so libttt2spawn.so; do
         [ -f "$build/$lib" ] || { echo "error: no $build/$lib (LAUNCHER=1 tools/android/build.sh $abi)" >&2; exit 1; }
     done
     entries+=("lib/$abi/libttt2launcher.so=$build/libttt2launcher-stripped.so"
+              "lib/$abi/libttt2-fighters.so=$build/libttt2-fighters.so"
               "lib/$abi/libttt2check.so=$build/libttt2check.so" "lib/$abi/libttt2spawn.so=$build/libttt2spawn.so")
     if [ "$abi" = arm64-v8a ] && [ -n "${TURNIP:-}" ]; then
         for lib in libttt2driver.so libmain_hook.so libhook_impl.so libfile_redirect_hook.so libgsl_alloc_hook.so; do

@@ -730,6 +730,20 @@ Dialog remove_view(const Facts& facts, const Fighter& f) {
     d.id = "remove";
     const std::string name = f.display.empty() ? f.name : f.display;
     d.title = tr("dialog.remove_title", "Remove {name}?", {{"name", name}});
+#if defined(__ANDROID__)
+    // (A phone adds no fighter itself: a file of them brings them back.)
+    (void)facts;
+    d.text = tr("dialog.remove_text_file", "Their pack is deleted: they leave the select screen. Importing a file "
+                                           "with them adds them again.");
+    d.buttons.push_back(button("remove-keep", tr("hint.keep", "Keep")));
+    Action r = button("remove-confirm", tr("chars.remove", "Remove"));
+    r.destructive = true;
+    d.buttons.push_back(r);
+    d.cancel = d.default_id = "remove-keep";
+    d.lines.push_back(text_line(tr("dialog.removed_pack", "{name}: their pack, from the game.", {{"name", name}})));
+    d.lines.push_back(text_line(tr("dialog.remove_later_file", "Import from a File adds them again whenever you want.")));
+    return d;
+#else
     const std::string back = add_back_why(facts, f);
     d.text = back.empty()
                  ? tr("dialog.remove_text", "Their pack is deleted: they leave the select screen. You can add them "
@@ -749,6 +763,7 @@ Dialog remove_view(const Facts& facts, const Fighter& f) {
                                              : full_sentence(back),
                                 back.empty() ? Tone::kNormal : Tone::kWarning));
     return d;
+#endif
 }
 
 Dialog stop_and_quit_view(const std::string& task_title) {

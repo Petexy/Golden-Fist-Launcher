@@ -11,6 +11,7 @@
 #include <sys/statvfs.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -347,6 +348,95 @@ void delete_pack(const fs::path& path) {
         }
     }
     delete_path(path);
+}
+
+int inherited(const fs::path& path) {
+    constexpr std::string_view kPrefix = "/proc/self/fd/";
+    const std::string text = path.string();
+    if (text.rfind(kPrefix, 0) != 0 || text.size() == kPrefix.size()) return -1;
+    char* end = nullptr;
+    const long fd = std::strtol(text.c_str() + kPrefix.size(), &end, 10);
+    if (end == nullptr || *end != '\0' || fd < 0 || fd > 1 << 20) return -1;
+    return static_cast<int>(fd);
+}
+
+bool regular_file(const fs::path& path) {
+    if (const int fd = inherited(path); fd >= 0) {
+        struct stat st {};
+        return ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+    }
+    std::error_code ec;
+    return fs::is_regular_file(path, ec);
+}
+
+void remove(const fs::path& path) {
+    if (is_link(path)) {
+        std::error_code ec;
+        if (!fs::remove(path, ec) && ec) throw os_error(ec, path);
+    } else {
+        delete_pack(path);
+    }
+    for (const fs::path& left : {working(path).first, working(path).second}) try {
+            delete_pack(left);
+        } catch (const OsError& e) {
+            std::fprintf(stderr, "import_character: warning: cannot delete %s (%s): delete it yourself (it may need "
+                         "root); the game and the importer ignore it until then, but a new pack of that fighter "
+                         "cannot be written\n", left.c_str(), e.strerror().c_str());
+        }
+}
+
+void remove_shared(const fs::path& folder) {
+    for (const char* end : {"", ".part", ".old"}) delete_path(folder / (std::string(kShared) + end));
+}
+
+std::optional<std::map<std::string, std::pair<long long, std::string>>> read_made_for(const fs::path& folder) {
+    bool ok = false;
+    std::string text = read_file(folder / kShared / kMadeFor, &ok);
+    if (!ok) return std::nullopt;
+    // (json.load of UTF-8 text: undecodable text is a ValueError, as is anything but {"fighters": [{code, place,
+    // stamp}, ...]} that Python's f['code'] etc. would fail on: KeyError, TypeError)
+    auto doc = pyjson::loads(text);
+    if (!doc || !doc->is_object()) return std::nullopt;
+    const pyjson::Value* listed = doc->get("fighters");
+    if (!listed || !listed->is_array()) return std::nullopt;
+    std::map<std::string, std::pair<long long, std::string>> out;
+    for (const pyjson::Value& f : listed->items()) {
+        if (!f.is_object()) return std::nullopt;
+        const pyjson::Value *code = f.get("code"), *place = f.get("place"), *stamp = f.get("stamp");
+        if (!code || !place || !stamp || !code->is_string()) return std::nullopt;
+        // (a place that is no whole number, a stamp that is no string: never equal to a pack's (place, stamp))
+        out[code->str()] = {place->is_int() ? place->as_int() : -1, stamp->is_string() ? stamp->str() : std::string("\n")};
+    }
+    return out;
+}
+
+std::set<std::string> unshared(const fs::path& folder, const std::vector<Pack>& packs) {
+    auto current = loaded(packs);
+    std::set<std::string> out;
+    if (auto listed = read_made_for(folder)) {
+        for (auto [k, p] : current) {
+            auto it = listed->find(p->code);
+            if (it == listed->end() || it->second != std::make_pair<long long, std::string>(k, shared_stamp(p->path)))
+                out.insert(p->code);
+        }
+        return out;
+    }
+    std::optional<std::filesystem::file_time_type> oldest;
+    std::error_code ec;
+    if (is_dir(folder / kShared))
+        for (fs::recursive_directory_iterator it(folder / kShared, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code e2;
+            if (it->is_directory(e2)) continue;
+            auto when = fs::last_write_time(it->path(), e2);
+            if (e2) continue;
+            if (!oldest || when < *oldest) oldest = when;
+        }
+    for (auto [k, p] : current) {
+        std::error_code e3;
+        auto when = fs::last_write_time(p->path / "character.ini", e3);
+        if (!oldest || e3 || when > *oldest) out.insert(p->code);
+    }
+    return out;
 }
 
 void recover(const fs::path& folder) {

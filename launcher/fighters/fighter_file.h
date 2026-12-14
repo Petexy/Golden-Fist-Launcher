@@ -52,7 +52,9 @@ struct FileFighter {
 class FighterFile {
 public:
     // fighterfile.open_file: the file at `path`, checked (Refused).
-    static std::unique_ptr<FighterFile> open(const fs::path& path);
+    // name: the file as the player knows it, in what is said of it (the Android app's document, which is
+    // /proc/self/fd/N here); empty: its file name.
+    static std::unique_ptr<FighterFile> open(const fs::path& path, const std::string& name = {});
     ~FighterFile();
 
     const fs::path& path() const { return path_; }
@@ -78,6 +80,7 @@ private:
     void check_ini(const FileFighter& f) const;
 
     fs::path path_;
+    std::string name_;
     std::FILE* file_ = nullptr;
     uint64_t size_ = 0;
     std::unique_ptr<zip::Archive> archive_;
@@ -107,6 +110,6 @@ bool same(const FileFighter& f, const fs::path& path);
 
 // launcher.py file: what is in the file at `path` and what of it can go into characters folder `folder`, as the JSON
 // it prints.
-std::string describe(const fs::path& path, const fs::path& folder);
+std::string describe(const fs::path& path, const fs::path& folder, const std::string& name = {});
 
 } // namespace fighters

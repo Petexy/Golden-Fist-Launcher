@@ -9,6 +9,7 @@
 #include "unicode.h"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -145,12 +146,12 @@ FighterFile::~FighterFile() {
 Refused FighterFile::bad(const std::string& why) const {
     return Refused("bad", tr("worker.file_bad", "{file} is damaged, or was not made by Golden Fist Launcher ({why}). "
                                                 "Copy it again, or export it again.",
-                             {{"file", base_name(path_)}, {"why", why}}));
+                             {{"file", name_}, {"why", why}}));
 }
 
 Refused FighterFile::not_ours() const {
     return Refused("not_ours", tr("worker.file_not_ours", "{file} is no file of fighters that Golden Fist Launcher "
-                                                          "exported.", {{"file", base_name(path_)}}));
+                                                          "exported.", {{"file", name_}}));
 }
 
 Refused FighterFile::unreadable(const zip::Error& error) const {
@@ -159,17 +160,22 @@ Refused FighterFile::unreadable(const zip::Error& error) const {
     return not_ours();
 }
 
-std::unique_ptr<FighterFile> FighterFile::open(const fs::path& given) {
+std::unique_ptr<FighterFile> FighterFile::open(const fs::path& given, const std::string& name) {
     fs::path path = packs::absolute(given);
-    std::error_code ec;
-    if (!fs::is_regular_file(path, ec))
-        throw Refused("missing", tr("worker.file_missing", "There is no file {path}.", {{"path", path.string()}}));
+    const std::string shown = name.empty() ? path.string() : name;
+    if (!packs::regular_file(path))
+        throw Refused("missing", tr("worker.file_missing", "There is no file {path}.", {{"path", shown}}));
     std::unique_ptr<FighterFile> f(new FighterFile);
     f->path_ = path;
-    f->file_ = std::fopen(path.c_str(), "rb");
+    f->name_ = name.empty() ? base_name(path) : name;
+    // (an inherited file, the Android app's document, through its descriptor: packs::inherited)
+    const int fd = packs::inherited(path);
+    const int copy = fd >= 0 ? ::dup(fd) : -1;
+    f->file_ = fd >= 0 ? (copy >= 0 ? ::fdopen(copy, "rb") : nullptr) : std::fopen(path.c_str(), "rb");
+    if (fd >= 0 && !f->file_ && copy >= 0) ::close(copy);
     if (!f->file_)
         throw Refused("missing", tr("worker.file_unreadable", "{path} cannot be read ({why}).",
-                                    {{"path", path.string()}, {"why", std::strerror(errno)}}));
+                                    {{"path", shown}, {"why", std::strerror(errno)}}));
     struct stat st;
     if (::fstat(fileno(f->file_), &st) != 0) throw os_error(errno, path);
     f->size_ = static_cast<uint64_t>(st.st_size);
@@ -248,12 +254,12 @@ void FighterFile::read_manifest() {
     if (version->as_int() > kVersion || pack_format->as_int() > packs::kPackFormat)
         throw Refused("newer", tr("worker.file_newer", "{file} was exported by a newer Golden Fist Launcher: update "
                                                        "the launcher on this computer first.",
-                                  {{"file", base_name(path_)}}));
+                                  {{"file", name_}}));
     if (pack_format->as_int() < packs::kPackFormat)
         throw Refused("older", tr("worker.file_older", "{file} was exported by an older Golden Fist Launcher, and "
                                                        "its fighters no longer work. On the computer with the "
                                                        "games, update the launcher and the fighters and export "
-                                                       "them again.", {{"file", base_name(path_)}}));
+                                                       "them again.", {{"file", name_}}));
     if (word(m.get("launcher"))) launcher_ = m.get("launcher")->str();
     if (word(m.get("date"))) date_ = m.get("date")->str();
     const pyjson::Value* listed = m.get("fighters");
@@ -626,7 +632,7 @@ bool same(const FileFighter& f, const fs::path& path) {
     return true;
 }
 
-std::string describe(const fs::path& path, const fs::path& folder) {
+std::string describe(const fs::path& path, const fs::path& folder, const std::string& name) {
     using pyjson::Value;
     Value out = Value::object();
     out.set("path", Value::string(packs::absolute(path).string()));
@@ -640,7 +646,7 @@ std::string describe(const fs::path& path, const fs::path& folder) {
     out.set("shared_room", Value::integer(static_cast<int64_t>(kSharedRoom)));
     out.set("fighters", Value::array());
     try {
-        auto file = FighterFile::open(path);
+        auto file = FighterFile::open(path, name);
         out.set("size", Value::integer(static_cast<int64_t>(file->size())));
         out.set("launcher", file->launcher() ? Value::string(*file->launcher()) : Value());
         out.set("date", file->date() ? Value::string(*file->date()) : Value());

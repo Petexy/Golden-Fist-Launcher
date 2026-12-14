@@ -16,6 +16,7 @@
 #include <cstring>
 #include <fstream>
 #include <regex>
+#include <set>
 #include <sstream>
 
 namespace fighters::shared {
@@ -41,10 +42,12 @@ std::string read_file(const fs::path& path) {
     return s.str();
 }
 
-// shared.fighters_of: the packs the port loads whose fighter the importer knows, by place.
-std::vector<art::Fighter> fighters_of(const fs::path& folder) {
+// shared.fighters_of: the packs the port loads whose fighter the importer knows, by place, but those of codes
+// `leaving` (about to be removed: as if they were gone).
+std::vector<art::Fighter> fighters_of(const fs::path& folder, const std::set<std::string>& leaving = {}) {
     std::vector<art::Fighter> out;
     auto all = packs::installed(folder);
+    std::erase_if(all, [&](const packs::Pack& p) { return leaving.count(p.code) != 0; });
     for (auto [k, p] : packs::loaded(all))
         if (const Definition* d = by_code(p->code)) out.push_back({k, d, p->path});
     return out;
@@ -275,7 +278,9 @@ art::Files files_of(game::Archives& archives, const game::Rpx* rpx, const std::v
 
 fs::path title_folder(const fs::path& folder) {
     std::error_code ec;
-    if (!folder.empty() && fs::is_regular_file(folder, ec))
+    // (the player's .wua, read where it is, as the game on a phone reads it: the Android app's)
+    if (!folder.empty() && packs::regular_file(folder) && game::Wua::holds_title(folder)) return folder;
+    if (!folder.empty() && packs::regular_file(folder))
         throw InputError("--game must be the folder Tekken Tag Tournament 2 is installed in, not the file " +
                          folder.filename().string());
     if (!folder.empty())
@@ -288,12 +293,16 @@ fs::path title_folder(const fs::path& folder) {
 
 art::Files files_but_pictures(const fs::path& game, const fs::path& folder,
                               const std::function<void(const std::string&)>& log) {
-    game::Archives archives(title_folder(game));
-    return files_of(archives, nullptr, fighters_of(folder), false, log, [](int, int) {}, [] {});
+    fs::path title = title_folder(game);
+    std::unique_ptr<game::Archives> archives = packs::regular_file(title)
+                                                   ? std::make_unique<game::Archives>(std::make_shared<game::Wua>(title))
+                                                   : std::make_unique<game::Archives>(title);
+    return files_of(*archives, nullptr, fighters_of(folder), false, log, [](int, int) {}, [] {});
 }
 
 void make(const fs::path& game_folder, const fs::path& folder, const std::function<void(const std::string&)>& log,
-          const std::function<void(long long, long long)>& progress, const std::function<void()>& stop) {
+          const std::function<void(long long, long long)>& progress, const std::function<void()>& stop,
+          const std::set<std::string>& leaving) {
     fs::path title = title_folder(game_folder);
     auto start = std::chrono::steady_clock::now();
     auto step = [&](const std::string& text) {
@@ -302,7 +311,7 @@ void make(const fs::path& game_folder, const fs::path& folder, const std::functi
         std::snprintf(buf, sizeof buf, "%5.1f s  ", s);
         log(buf + text);
     };
-    auto fighters = fighters_of(folder);
+    auto fighters = fighters_of(folder, leaving);
     for (const art::Fighter& f : fighters)
         if (!packs::carries_source(f.pack, *f.definition))
             throw InputError(std::string(f.definition->full_name) + "'s pack (made by an older version) holds no "
@@ -311,14 +320,16 @@ void make(const fs::path& game_folder, const fs::path& folder, const std::functi
     step("reading the packs' copies and Tekken Tag Tournament 2 (" + title.string() + ")");
     std::unique_ptr<game::Archives> archives;
     std::unique_ptr<game::Rpx> rpx;
+    std::shared_ptr<game::Wua> wua;
     try {
-        archives = std::make_unique<game::Archives>(title);
+        if (packs::regular_file(title)) wua = std::make_shared<game::Wua>(title);
+        archives = wua ? std::make_unique<game::Archives>(wua) : std::make_unique<game::Archives>(title);
     } catch (const std::exception& e) {
         throw InputError("cannot read the archives in " + title.string() + " (" + e.what() +
                          "): install Tekken Tag Tournament 2 again");
     }
     try {
-        rpx = std::make_unique<game::Rpx>(title);
+        rpx = wua ? std::make_unique<game::Rpx>(*wua) : std::make_unique<game::Rpx>(title);
     } catch (const std::exception& e) {
         throw InputError("cannot read the game's executable in " + title.string() + " (" + e.what() +
                          "): install Tekken Tag Tournament 2 again");
