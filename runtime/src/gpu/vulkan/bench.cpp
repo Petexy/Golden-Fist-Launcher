@@ -49,6 +49,8 @@ bool Renderer::bench_next() {
                            {"with stream-out draws", B::kStreamOut},
                            {"whole frame", 0},
                            {"as before (copies of targets sampled and shown, clears apart)", B::kOldWays},
+                           {"whole frame", 0},
+                           {"with the GamePad's own picture", B::kGamepadView},
                            {"whole frame", 0}};
         // (TTT2_GPU_BENCH_NULL: textures replaced by a null descriptor; Turnip faults on it)
         if (std::getenv("TTT2_GPU_BENCH_NULL")) {
@@ -149,7 +151,8 @@ void Renderer::bench_finish() {
 // TTT2_GPU_AB=start[,interval[,rounds]]: from `start` seconds on, every
 // `interval` (default 10) seconds, `rounds` times (default: to the end), the
 // frame is rendered again (as its extra frames are: interpolation must be
-// on, TTT2_FPS=120) the native way, then with each way around a missing
+// on, TTT2_FPS=120) the native way, with the GamePad's own picture drawn
+// (gpu::gamepad_view: it must not change the TV's), then with each way around a missing
 // feature that the device does not need (descriptor sets for pushed ones,
 // BC textures decoded by our shader; the stream-out written again, by the
 // vertex shaders and by compute, what it writes filled with ones before),
@@ -175,7 +178,7 @@ bool Renderer::ab_next() {
         if (ab_round_ >= rounds || now_ms() - start < ab_at_) return false;
         bench_ = {};
         bench_.on = true;
-        bench_.variants = {{"native", 0}};
+        bench_.variants = {{"native", 0}, {"gamepad-view", B::kGamepadView}};
         if (ctx_.push_descriptors) bench_.variants.push_back({"sets", B::kSets});
         if (ab_bc_) bench_.variants.push_back({"bc", B::kDecoded});
         if (ctx_.push_descriptors && ab_bc_) bench_.variants.push_back({"sets+bc", B::kSets | B::kDecoded});

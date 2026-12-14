@@ -661,6 +661,20 @@ void set_cpu_read_targets(uint32_t bytes) { g_cpu_read_targets.store(bytes, std:
 
 uint32_t cpu_read_targets() { return g_cpu_read_targets.load(std::memory_order_relaxed); }
 
+namespace {
+std::atomic<bool> g_gamepad_view{false};
+} // namespace
+
+void set_gamepad_view(bool wanted) { g_gamepad_view.store(wanted, std::memory_order_relaxed); }
+
+bool gamepad_view() {
+    static const bool always = [] {
+        const char* v = std::getenv("TTT2_GAMEPAD_VIEW");
+        return v != nullptr && *v == '1';
+    }();
+    return always || g_gamepad_view.load(std::memory_order_relaxed);
+}
+
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;
     std::lock_guard lock(g_written_mutex);

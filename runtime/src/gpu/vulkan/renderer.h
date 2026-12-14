@@ -941,6 +941,13 @@ private:
     ScanSource scan_source_[2];
     Image scan_[2];
     bool scan_valid_[2] = {};
+    // The GamePad's own picture (gpu::gamepad_view): the target the title
+    // copies to the GamePad when it is not the one it copies to the TV.
+    // While nothing wants it, the draws into it alone are left out and it is
+    // not copied.
+    const Target* tv_target_ = nullptr;
+    const Target* gamepad_target_ = nullptr;
+    uint64_t gamepad_draws_ = 0; // draws left out since the last report
     const Image& scan_image(int index);
     void release_scan(const Target& t);
     void scans_shown() { scan_source_[0].shown = scan_source_[1].shown = true; }
@@ -986,7 +993,8 @@ private:
         enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
                           kSkipPass = 64, kSkipShader = 128, kOldWays = 256, kPresentCopy = 512,
                           kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192,
-                          kSets = 16384, kDecoded = 32768, kSoCompute = 65536, kPoison = 131072, kPoisonOnly = 262144, kSoCheck = 524288 }; // (the last six: TTT2_GPU_AB's)
+                          kSets = 16384, kDecoded = 32768, kSoCompute = 65536, kPoison = 131072, kPoisonOnly = 262144, kSoCheck = 524288, // (the last six: TTT2_GPU_AB's)
+                          kGamepadView = 1048576 }; // (the GamePad's own picture drawn: gpu::gamepad_view)
         Image present_copy;
         struct Variant {
             std::string name;

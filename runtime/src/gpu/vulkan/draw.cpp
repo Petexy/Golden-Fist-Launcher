@@ -956,6 +956,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         // Nothing to write (every target masked off): no effect, nothing lost.
         return;
     }
+    // Into the GamePad's own picture alone, which nothing shows (copy_to_scan_buffer).
+    if (color_count == 1 && colors[0] != nullptr && colors[0] == gamepad_target_ && depth == nullptr && !stream_out &&
+        !(bench_.flags & Bench::kGamepadView) && !gamepad_view()) {
+        if (!replaying_) ++gamepad_draws_;
+        return;
+    }
     // A replay drops stream-out writes (below), so a stream-out draw that
     // rasterises nothing (the fighters' skinning) is left with no effect; its
     // index is taken, so the draws after it still match the frame's.
