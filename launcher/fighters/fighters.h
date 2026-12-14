@@ -30,8 +30,9 @@ struct ImportOptions {
     const std::atomic<bool>* stop = nullptr;
 };
 
-// The import. -> the exit code import_character.py ends with: 0; 1 when it failed (an @error line said why; 2 for
-// a fighter name it does not know, as argparse); 128 + 15 when stopped.
+// The import. -> the exit code import_character.py ends with: 0; 1 when it failed (an @error line said why); 2 when
+// no fighter is named and `all` is not set (an @error line too: the Python's argparse says it on stderr alone);
+// 128 + 15 when stopped.
 int import_file(const ImportOptions& options);
 
 // launcher.py file FILE: what is in the file and what of it can go into the characters folder (empty:
