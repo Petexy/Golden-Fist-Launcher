@@ -70,6 +70,12 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    if (command == "shared") {     // (tests: importer.make_shared: FILE = the characters folder whose shared/ is made)
+        fighters::shared::make(
+            o.game, argv[2], [](const std::string& l) { std::printf("%s\n", l.c_str()), std::fflush(stdout); },
+            [](long long d, long long t) { std::printf("@progress %lld %lld\n", d, t), std::fflush(stdout); }, [] {});
+        return 0;
+    }
     if (command != "import") return usage();
     if (o.game.empty() && !o.no_shared) {
         std::fputs("ttt2-fighters: the following arguments are required: --game\n", stderr);

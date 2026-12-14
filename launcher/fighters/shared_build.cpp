@@ -249,7 +249,8 @@ void subtitle_file(game::Archives& archives, const std::vector<art::Fighter>& fi
 std::map<std::string, std::string> files_of(game::Archives& archives, const game::Rpx* rpx,
                                             const std::vector<art::Fighter>& fighters, bool pictures,
                                             const std::function<void(const std::string&)>& log,
-                                            const std::function<void(int, int)>& went) {
+                                            const std::function<void(int, int)>& went,
+                                            const std::function<void()>& stop) {
     std::map<std::string, std::string> files;
     std::vector<int> slots;
     for (const art::Fighter& f : fighters) slots.push_back(f.slot);
@@ -260,7 +261,7 @@ std::map<std::string, std::string> files_of(game::Archives& archives, const game
             std::error_code ec;
             if (!fs::is_regular_file(f.pack / packs::kShop, ec)) closed.insert(f.definition->code);
         }
-        files = art::shared_files(archives, *rpx, fighters, new_row, closed, log, went);
+        files = art::shared_files(archives, *rpx, fighters, new_row, closed, log, went, stop);
     }
     if (new_row) files["grid.ini"] = "grid = rows\n";
     palettes(archives, fighters, files);
@@ -290,7 +291,7 @@ fs::path title_folder(const fs::path& folder) {
 std::map<std::string, std::string> files_but_pictures(const fs::path& game, const fs::path& folder,
                                                       const std::function<void(const std::string&)>& log) {
     game::Archives archives(title_folder(game));
-    return files_of(archives, nullptr, fighters_of(folder), false, log, [](int, int) {});
+    return files_of(archives, nullptr, fighters_of(folder), false, log, [](int, int) {}, [] {});
 }
 
 void make(const fs::path& game_folder, const fs::path& folder, const std::function<void(const std::string&)>& log,
@@ -337,7 +338,7 @@ void make(const fs::path& game_folder, const fs::path& folder, const std::functi
     if (!packs::lexists(target) && fs::is_directory(old, ec)) fs::rename(old, target);
     std::map<std::string, std::string> files;
     if (!fighters.empty()) {
-        files = files_of(*archives, rpx.get(), fighters, true, indented, went);
+        files = files_of(*archives, rpx.get(), fighters, true, indented, went, stop);
         progress(art_total + 1, art_total + 2);
     }
     stop();
