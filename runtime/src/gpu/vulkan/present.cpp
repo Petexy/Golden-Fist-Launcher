@@ -263,6 +263,15 @@ uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready) {
 // there, not made yet or not the window's, or no image is free at once.
 bool Renderer::copy_into_swapchain(uint32_t i, uint64_t& ready) {
     early_copies_[i] = EarlyCopy{};
+    // The presentation thread behind: a newer image may replace this one before it is shown, which an image
+    // holding a swapchain image cannot do (present_timed).
+    {
+        std::lock_guard lock(present_mutex_);
+        if (compositor_behind_.load() || presentation_behind(now_seconds())) {
+            ++missed_behind_;
+            return false;
+        }
+    }
     // (Held by the presentation thread while it presents: briefly.)
     std::unique_lock swap(swap_mutex_, std::chrono::milliseconds(2));
     if (!swap.owns_lock()) {
@@ -573,11 +582,13 @@ void Renderer::note_presentation(double scheduled, double presented) {
                  sorted.size() / (presented - window), mean, pct(0.05), pct(0.5), pct(0.95), sorted.back(), late,
                  late_total / (sorted.size() + 1), present_lead_.load() * 1000.0);
     if (early_copy_) {
-        std::fprintf(stderr, "; %u copied early, %u at their time (%u no swapchain image left, %u none free, %u busy, %u other), %u left out",
+        std::fprintf(stderr, "; %u copied early, %u at their time (%u no swapchain image left, %u none free, %u busy, %u behind, %u other), %u left out",
                      shown_early_, shown_late_, missed_budget_.exchange(0), missed_acquire_.exchange(0),
-                     missed_busy_.exchange(0), missed_other_.exchange(0), dropped_late_);
+                     missed_busy_.exchange(0), missed_behind_.exchange(0), missed_other_.exchange(0), dropped_late_);
         dropped_late_ = 0;
     }
+    std::fprintf(stderr, "; %u passed over for a newer one, %u left out for the compositor", passed_over_, dropped_behind_);
+    passed_over_ = dropped_behind_ = 0;
     std::fprintf(stderr, "\n");
     shown_early_ = shown_late_ = 0;
     intervals.clear();
@@ -633,6 +644,37 @@ void Renderer::presenter_main() {
     }
 }
 
+bool Renderer::presentation_behind(double now) const {
+    return !present_queue_.empty() && present_queue_.front().time != 0 &&
+           present_queue_.front().time + kFramePeriod < now;
+}
+
+// Whether the compositor is behind the title: two presents or more not on screen yet, the oldest more than one
+// and a half images' time ago. (Presents not seen for 100 ms, such as a hidden window's, are forgotten: not a
+// compositor behind.)
+bool Renderer::compositor_backlog(double now) {
+    {
+        std::lock_guard swap(swap_mutex_);
+        while (!pending_presents_.empty()) {
+            const PendingPresent& p = pending_presents_.front();
+            if (p.generation == swapchain_generation_ && !swapchain_stale_) {
+                VkPresentWait2InfoKHR wi{VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR};
+                wi.presentId = p.id;
+                wi.timeout = 0;
+                if (ctx_.wait_for_present(ctx_.device, swapchain_, &wi) == VK_TIMEOUT) break;
+            }
+            pending_presents_.pop_front(); // on screen (or its swapchain gone)
+        }
+    }
+    if (pending_presents_.empty()) return false;
+    const double age = now - pending_presents_.front().time;
+    if (age > 0.1) {
+        pending_presents_.clear();
+        return false;
+    }
+    return pending_presents_.size() >= 2 && age > 1.5 * kFramePeriod / frames_per_frame_;
+}
+
 void Renderer::present_timed(float reported_hz) {
     while (host::window_refresh_rate() == reported_hz) {
         QueuedFrame f;
@@ -680,9 +722,48 @@ void Renderer::present_timed(float reported_hz) {
             }
         }
         if (f.time == 0) f.time = now_seconds(); // queued while presenting every refresh: now
+        // A newer image complete and due already replaces this one, as a mailbox would on the screen. Shown, it
+        // would put every later image back too where the display takes no more images than the title makes (a
+        // FIFO swapchain, such as gamescope's under its frame limiter, at 60 per second): the delay from a
+        // button to the screen would grow with each one and never shrink. (One copied early holds a swapchain
+        // image: shown; early copies stop while the thread is behind.)
+        if (f.swap_index == UINT32_MAX) {
+            uint64_t done = 0;
+            VK_CHECK(vkGetSemaphoreCounterValue(ctx_.device, timeline_, &done));
+            const double now = now_seconds();
+            std::lock_guard lock(present_mutex_);
+            if (std::any_of(present_queue_.begin(), present_queue_.end(), [&](const QueuedFrame& g) {
+                    return g.time <= now && done >= g.ready;
+                })) {
+                if (early_copy_) late_copies_.fetch_sub(1);
+                present_free_[f.image] = 1;
+                ++passed_over_;
+                present_cv_.notify_all();
+                continue;
+            }
+        }
         const double wait = f.time - now_seconds();
         if (wait > 0) std::this_thread::sleep_for(std::chrono::duration<double>(std::min(wait, 0.1)));
-        const uint64_t id = screen_trace_ ? ++present_id_ : 0;
+        // The compositor holding the title's images back (gamescope under Steam's frame limiter shows a FIFO
+        // swapchain's images one by one, and takes fewer than the title's 59.94 a second once one waits): early
+        // copies stop, and an image is left out (one copied early is shown), so that the screen catches up
+        // instead of every later image waiting longer. (Behind at two images in a row: some compositors tell
+        // of two presents at once.)
+        if (present_waits_) {
+            const bool behind = compositor_backlog(now_seconds());
+            behind_checks_ = behind ? behind_checks_ + 1 : 0;
+            compositor_behind_.store(behind);
+            if (behind_checks_ >= 2 && f.swap_index == UINT32_MAX) {
+                if (early_copy_) late_copies_.fetch_sub(1);
+                std::lock_guard lock(present_mutex_);
+                present_free_[f.image] = 1;
+                ++dropped_behind_;
+                present_cv_.notify_all();
+                continue;
+            }
+        }
+        const uint64_t id = present_waits_ ? ++present_id_ : 0;
+        const uint64_t generation = swapchain_generation_;
         bool shown;
         if (f.swap_index != UINT32_MAX) early_held_.fetch_sub(1); // shown, or its swapchain gone
         if (f.swap_index != UINT32_MAX && present_early_copy(f, id)) {
@@ -693,7 +774,10 @@ void Renderer::present_timed(float reported_hz) {
             ++shown_late_;
             if (early_copy_ && f.swap_index == UINT32_MAX) late_copies_.fetch_sub(1);
         }
-        if (id != 0 && shown) {
+        if (id != 0 && shown && generation == swapchain_generation_) {
+            pending_presents_.push_back(PendingPresent{id, generation, now_seconds()});
+        }
+        if (screen_trace_ && id != 0 && shown) {
             std::lock_guard lock(trace_mutex_);
             traced_.push_back(ScreenTrace{id, swapchain_generation_, f.time});
             trace_cv_.notify_all();
@@ -1087,7 +1171,7 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
 
     VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-    if (swapchain_every_refresh_ || screen_trace_) {
+    if (present_waits_) {
         sci.flags = VK_SWAPCHAIN_CREATE_PRESENT_ID_2_BIT_KHR | VK_SWAPCHAIN_CREATE_PRESENT_WAIT_2_BIT_KHR;
     }
     sci.surface = surface_;
