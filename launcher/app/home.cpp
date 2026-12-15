@@ -998,7 +998,9 @@ void App::home_task(const Box& crimson, const Box& blue) {
             std::string kick = tr("task.update_kick", "Update · {i} of {n} · {part}",
                                   {{"i", chain.at}, {"n", chain.count},
                                    {"part", chain.waiting && !chain.next.empty() ? chain.next[0].title : chain.part}});
-            if (chain.done) kick = tr("task.update_kick_all", "Update · all {n} parts", {{"n", chain.count}});
+            // (All done: "UPDATE · ALL 3 PARTS"; one part keeps its own words, never "all 1 parts".)
+            if (chain.done && chain.count > 1)
+                kick = tr("task.update_kick_all", "Update · all {n} parts", {{"n", chain.count}});
             kick = upper(kick);
             text(ui, "task/folder", TextSpec{kick, tx::kKick, c::kCyan}, Box{.w = Size::grow()});
         } else {
