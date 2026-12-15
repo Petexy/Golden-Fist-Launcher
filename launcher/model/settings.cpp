@@ -65,9 +65,16 @@ std::string input_full(const Input& input) { return input_text(input.full); }
 
 // Why a key cannot be chosen (keymap.cpp's Bound::why) in the launcher's language.
 std::string key_refusal(int usage, const std::string& why) {
+#if defined(__ANDROID__)
+    // (On a phone: F11 shows or hides the system bars in the game; Super's shortcuts are Android's.)
+    if (usage == 68) return tr("keys.f11_android", "F11 shows or hides the system bars in the game");
+    if (usage == kEscape) return tr("keys.esc", "Esc stops choosing a key");
+    if (usage == 227 || usage == 231) return tr("keys.super_android", "Super is Android's key");
+#else
     if (usage == 68) return tr("keys.f11", "F11 toggles full screen");
     if (usage == kEscape) return tr("keys.esc", "Esc stops choosing a key");
     if (usage == 227 || usage == 231) return tr("keys.super", "Super is the desktop's key");
+#endif
     if (why == "This key cannot be used") return tr("keys.unusable", "This key cannot be used");
     return why;
 }

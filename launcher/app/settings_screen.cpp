@@ -656,10 +656,20 @@ void App::key_view(const m::SettingsView& sv, const std::string& id) {
         note(ui, "kv/note", row->note_tone == m::Tone::kError ? Tone::Bad : Tone::Ok, row->note,
              fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect),
              row->note_tone == m::Tone::kError ? "stroke:warn" : "stroke:check");
+#if defined(__ANDROID__)
+    // (A keyboard on a phone: F11 in the game is SDL's full screen, which on Android shows or hides the system bars
+    // (status and navigation); the Super (Meta) key's shortcuts are Android's, Super + Enter its home screen.)
+    text(ui, "kv/f11",
+         TextSpec{.text = tr("keys.f11_super_android", "F11 and Super stay with the game and Android: in the game F11 "
+                                                       "shows or hides the system bars."),
+                  .style = tx::kParaSmall, .color = c::kBlueFaint, .wrap = true},
+         fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+#else
     text(ui, "kv/f11",
          TextSpec{.text = tr("keys.f11_super", "F11 and Super stay with the game and the desktop."), .style = tx::kParaSmall,
                   .color = c::kBlueFaint, .wrap = true},
          fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+#endif
     auto b = ui.open("kv/btns", fit(Box{.layout = Layout::Row, .gap = 12, .wrap = true}, SeamFit::BlueRect));
     for (const m::Action& a : sv.keys_actions) {
         ButtonSpec bs;
