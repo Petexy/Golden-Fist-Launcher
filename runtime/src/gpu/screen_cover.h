@@ -3,13 +3,16 @@
 // On a picture wider or higher than 16:9 the 2D layer (Lumen's HUD, menus,
 // texts) is drawn in a 16:9 box in its middle (gpu/vulkan/renderer.h,
 // Renderer::boxed). A quad over the whole screen is not part of that layout
-// but of the screen: a fade, a flash, a cut to black, which must cover the
-// whole picture or it shows as a dark or bright box with the scene beside
-// it. Renderer::whole_screen (draw.cpp) finds the quad's corners in guest
-// memory and asks these functions; they need no GPU, so tests can.
+// but of the screen: a 2D screen's background, which fills the picture, or
+// a fade, a flash, a cut to black, which must cover the whole picture or it
+// shows as a dark or bright box with the scene beside it; an effect flying
+// past the screen's edges must not end at the box's. Renderer::whole_screen
+// (draw.cpp) finds the quad's corners in guest memory and asks these
+// functions; they need no GPU, so tests can.
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -19,7 +22,8 @@ enum class Cover : uint8_t {
     kPart,    // part of the screen (or not known): the box
     kFill,    // the whole screen in one colour, no texture (a fade, a flash, a cut)
     kPicture, // the whole screen with a picture of its shape, all of it shown (a cross-fade, a zoom)
-    kOther,   // the whole screen with something else made big (a word zooming past)
+    kOther,   // something else made big over the whole screen or past its edge (a word or a streak flying past)
+    kCard,    // a kPicture whose border is dark all round (dark_border: a logo on black)
 };
 
 // Normalized device coordinates the quad reaches, both ways.
@@ -48,13 +52,32 @@ inline Bounds ndc_bounds(const float v[4][4], const float m[4][4]) {
 }
 
 // What a quad reaching `b` covers. `textured`: it shows a texture of
-// `width` x `height` texels, `uv_w` x `uv_h` of it (1 = all of it, once).
-inline Cover classify(const Bounds& b, bool textured, uint32_t width, uint32_t height, float uv_w, float uv_h) {
+// `width` x `height` texels, `uv_w` x `uv_h` of it (1 = all of it, once);
+// `adds_light`: it is blended by adding to what is under it (a glow).
+inline Cover classify(const Bounds& b, bool textured, uint32_t width, uint32_t height, float uv_w, float uv_h,
+                      bool adds_light = false) {
     // The screen's edges, give or take 3 of its 1280 x 720 pixels (Lumen sets
     // the select screen's background 0.9 pixels left of the middle).
     constexpr float kEdge[2] = {1.0f - 3.0f / 640.0f, 1.0f - 3.0f / 360.0f};
-    if (!b.valid || !(b.lo[0] <= -kEdge[0] && b.hi[0] >= kEdge[0] && b.lo[1] <= -kEdge[1] && b.hi[1] >= kEdge[1])) {
-        return Cover::kPart;
+    if (!b.valid) return Cover::kPart;
+    if (!(b.lo[0] <= -kEdge[0] && b.hi[0] >= kEdge[0] && b.lo[1] <= -kEdge[1] && b.hi[1] >= kEdge[1])) {
+        // Part of the screen, but for an effect past one of the screen's
+        // edges by a pixel: a texture made big as a whole (drawn at 1.25
+        // times its size or more both ways, the one no more than 3 times the
+        // other: a word or a glow zooming or flying in or out, GET READY's,
+        // FIGHT, K.O., YOU WIN's letters) or light stretched into a streak
+        // (blended by adding, 1.25 times its size or more one way: the VS
+        // and select screens' streaks). The layout keeps the box: drawn 1:1
+        // (panels, portraits and their glows sliding in or waiting off the
+        // screen) or a small texture stretched one way into a band.
+        const bool past = b.lo[0] < -1.0f - 1.0f / 640.0f || b.hi[0] > 1.0f + 1.0f / 640.0f ||
+                          b.lo[1] < -1.0f - 1.0f / 360.0f || b.hi[1] > 1.0f + 1.0f / 360.0f;
+        const float texels_w = static_cast<float>(width) * std::fabs(uv_w), texels_h = static_cast<float>(height) * std::fabs(uv_h);
+        if (!textured || !past || !(texels_w > 0.0f) || !(texels_h > 0.0f)) return Cover::kPart;
+        const float zoom_x = (b.hi[0] - b.lo[0]) * 640.0f / texels_w, zoom_y = (b.hi[1] - b.lo[1]) * 360.0f / texels_h;
+        const bool big = zoom_x >= 1.25f && zoom_y >= 1.25f && std::fmax(zoom_x, zoom_y) <= 3.0f * std::fmin(zoom_x, zoom_y);
+        const bool streak = adds_light && (zoom_x >= 1.25f || zoom_y >= 1.25f);
+        return big || streak ? Cover::kOther : Cover::kPart;
     }
     if (!textured) return Cover::kFill;
     // A picture of the screen's shape (16:9 give or take: 1280x720, 1024x576,
@@ -64,22 +87,71 @@ inline Cover classify(const Bounds& b, bool textured, uint32_t width, uint32_t h
     return Cover::kOther;
 }
 
-// Whether the quad is drawn over the whole picture rather than in the box:
-// a fill or a picture of the screen's shape when the TV image already holds
-// a picture as wide as the screen this frame (the scene's: `scene_under`),
-// which it would else leave showing beside the box. On a 2D-only screen it
-// keeps the box: there the bars are black and stay so (a white fill behind
-// the title screen's movie would show beside it as white bars), and a
-// picture is that screen's own background. Others always keep the box.
-inline bool over_whole_picture(Cover cover, bool scene_under) {
-    return scene_under && (cover == Cover::kFill || cover == Cover::kPicture);
+// Whether a picture's border is dark all round, black or see-through: a
+// logo or a card on black (the CRIWARE logo at boot), which stretched to a
+// wider picture would only be squashed, its sides black either way. `data`:
+// the picture's level 0 detiled, `ew` x `eh` elements (texels, or the BC
+// formats' 4 x 4 blocks) of the hardware format `hw` (the GX2 format's low
+// six bits: 8_8_8_8, BC1, BC2, BC3; others are not known: false). The ring
+// of elements at its edges is looked at.
+inline bool dark_border(uint32_t hw, const uint8_t* data, uint32_t ew, uint32_t eh) {
+    constexpr uint32_t k8_8_8_8 = 0x1A, kBc1 = 0x31, kBc2 = 0x32, kBc3 = 0x33;
+    constexpr uint32_t kDark = 24; // (of 255)
+    const uint32_t bytes = hw == k8_8_8_8 ? 4 : hw == kBc1 ? 8 : hw == kBc2 || hw == kBc3 ? 16 : 0;
+    if (bytes == 0 || data == nullptr || ew < 2 || eh < 2) return false;
+    const auto u16 = [](const uint8_t* p) { return uint32_t{p[0]} | uint32_t{p[1]} << 8; };
+    const auto dark565 = [&](uint32_t c) {
+        return (c >> 11) * 255 / 31 <= kDark && ((c >> 5) & 63) * 255 / 63 <= kDark && (c & 31) * 255 / 31 <= kDark;
+    };
+    // A BC colour block's texels lie between its two RGB565 ends (or are
+    // see-through black): dark if both ends are.
+    const auto dark_colours = [&](const uint8_t* p) { return dark565(u16(p)) && dark565(u16(p + 2)); };
+    const auto dark = [&](const uint8_t* p) {
+        if (hw == k8_8_8_8) return std::max({p[0], p[1], p[2]}) <= kDark || p[3] <= kDark;
+        if (hw == kBc1) return dark_colours(p);
+        bool clear = true; // (its 16 alphas all near 0)
+        if (hw == kBc2) {
+            for (int i = 0; i < 8; ++i) clear = clear && (p[i] & 0xF) * 17u <= kDark && (p[i] >> 4) * 17u <= kDark;
+        } else { // BC3: two alpha ends, 3-bit indices (with ends a0 <= a1, index 7 is 255)
+            uint64_t bits = 0;
+            for (int i = 0; i < 6; ++i) bits |= uint64_t{p[2 + i]} << (8 * i);
+            clear = std::max(p[0], p[1]) <= kDark;
+            for (int i = 0; clear && p[0] <= p[1] && i < 16; ++i) clear = ((bits >> (3 * i)) & 7) != 7;
+        }
+        return clear || dark_colours(p + 8);
+    };
+    const auto at = [&](uint32_t x, uint32_t y) { return data + (size_t{y} * ew + x) * bytes; };
+    for (uint32_t x = 0; x < ew; ++x) {
+        if (!dark(at(x, 0)) || !dark(at(x, eh - 1))) return false;
+    }
+    for (uint32_t y = 1; y + 1 < eh; ++y) {
+        if (!dark(at(0, y)) || !dark(at(ew - 1, y))) return false;
+    }
+    return true;
 }
 
-// Whether the quad spills out of the box: something made big over the
-// scene (a word zooming in past the screen's edges, as "K.O." does) is
-// drawn at the box's scale but not cut at its edges, which over a wider
-// picture showed as a word ending in two straight lines in mid-picture.
-inline bool spills(Cover cover, bool scene_under) { return scene_under && cover == Cover::kOther; }
+// Whether the quad is drawn over the whole picture rather than in the box.
+// A picture of the screen's shape always is, stretched to the picture's
+// shape: a 2D screen's background (the select screen's, the Offline menu's
+// stadium) fills the screen with no bars, and over the scene a cross-fade
+// or a zoom is not cut off at the box's edges. A fill is when the TV image
+// already holds a picture as wide as the screen this frame (`wide_under`:
+// the scene's, or such a background), which it would else leave showing
+// beside the box: a fade, a flash, a cut to black. Over nothing wide the
+// fill keeps the box and the bars stay black (a white fill behind the title
+// screen's movie would show beside it as white bars). So does a picture on
+// a dark border (kCard: a logo on black, not stretched), which over a wide
+// picture covers it as a fill would. Others keep the box.
+inline bool over_whole_picture(Cover cover, bool wide_under) {
+    return cover == Cover::kPicture || (wide_under && (cover == Cover::kFill || cover == Cover::kCard));
+}
+
+// Whether the quad spills out of the box: an effect past the screen's
+// edges over a wide picture (kOther: a word zooming in past them, as "K.O."
+// does, a streak of light flying in) is drawn at the box's scale but not
+// cut at its edges, which showed as a word or a streak ending in straight
+// lines in mid-picture.
+inline bool spills(Cover cover, bool wide_under) { return wide_under && cover == Cover::kOther; }
 
 // The matrix (4 x 4, row vectors) of such a quad, for a viewport over the
 // whole picture rather than the box: x (y) scaled by the box's share of the
