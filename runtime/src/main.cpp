@@ -1,3 +1,4 @@
+#include "title/fighter_detail.h"
 #include "cafe/export.h"
 #include "cafe/generated.h"
 #include "cafe/guest.h"
@@ -135,6 +136,7 @@ int main(int argc, char** argv) {
         return install::run(std::vector<std::string>(argv + 1, argv + argc));
     }
     if (argc == 2 && std::strcmp(argv[1], "--precompile") == 0) return cafe::gpu::precompile_shaders();
+    if (argc >= 2 && std::strcmp(argv[1], "--reduce-fighters") == 0) return cafe::title::fighter_detail::command_line(argc, argv);
     if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
         usage(argv[0]);
         return 0;

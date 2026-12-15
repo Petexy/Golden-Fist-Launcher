@@ -65,12 +65,15 @@ GpuTier gpu_tier(std::string_view gpu_check_report);
 #if defined(__ANDROID__)
 // Android's Graphics: Low = 960 x 540 and Medium = 1280 x 720, both at 60
 // fps; High = Automatic (the screen's size, 1920 x 1080 at most) with 120
-// fps. The other settings stay. (On an Adreno 618 a fight ran at 50 fps at
+// fps; each with added fighters reduced (title/fighter_detail.h: Kazumi and
+// Master Raven skin 3.5 times the vertices of Asuka and Law, Clive and Miary
+// Zo 5 times; a user's Galaxy S24 at High lost much of its frame rate with
+// them). The other settings stay. (On an Adreno 618 a fight ran at 50 fps at
 // 960 x 540, 52 at 640 x 360, 42 at 1280 x 720: below 1280 x 720 the
 // title's own thread is the limit, so Low keeps the sharper of the two;
 // 640 x 360 stays in Resolution's list.)
 display::Settings with_graphics(display::Settings settings, GpuTier tier);
-// The one `settings` are, if any.
+// The one `settings` are, if any (whatever their fighters' detail).
 std::optional<GpuTier> graphics_of(const display::Settings& settings);
 #endif
 

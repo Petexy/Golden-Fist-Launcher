@@ -101,7 +101,8 @@ std::string summary(const Settings& s) {
            std::string(name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
-           (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture));
+           (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
+           ", fighters' detail " + std::string(name_of(s.fighter_detail));
 }
 
 bool set(const char* value) { return value != nullptr && *value != '\0'; }
@@ -133,6 +134,23 @@ std::optional<Resolution> resolution_of_scale(std::string_view text) {
     if (text.empty() || error != std::errc{} || end != text.data() + text.size()) return std::nullopt;
     for (const Named& n : kNamed) {
         if (n.scale > 0 && n.scale == value) return n.resolution;
+    }
+    return std::nullopt;
+}
+
+constexpr std::array<std::pair<FighterDetail, std::string_view>, 2> kDetailNames{{
+    {FighterDetail::kFull, "full"}, {FighterDetail::kReduced, "reduced"}}};
+
+std::string_view name_of(FighterDetail detail) {
+    for (const auto& [d, name] : kDetailNames) {
+        if (d == detail) return name;
+    }
+    return kDetailNames[0].second;
+}
+
+std::optional<FighterDetail> fighter_detail_named(std::string_view name) {
+    for (const auto& [d, n] : kDetailNames) {
+        if (same(trim(name), n)) return d;
     }
     return std::nullopt;
 }
@@ -187,11 +205,12 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 
 Parsed parse(std::string_view text) {
     enum Name : size_t {
-        kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kNames
+        kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
+        kNames
     };
     static constexpr std::array<std::string_view, kNames> kIds{"fullscreen",    "resolution",    "interpolation",
                                                                "input_delay",   "async_shaders", "precompile_shaders",
-                                                               "picture"};
+                                                               "picture",       "fighter_detail"};
     Parsed parsed;
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
@@ -238,6 +257,13 @@ Parsed parse(std::string_view text) {
                 continue;
             }
             parsed.settings.picture = *picture;
+        } else if (which == kFighterDetail) {
+            const std::optional<FighterDetail> detail = fighter_detail_named(value);
+            if (!detail) {
+                parsed.warnings.push_back({number, "fighter_detail: " + quoted(value) + " is not full or reduced"});
+                continue;
+            }
+            parsed.settings.fighter_detail = *detail;
         } else {
             const std::optional<bool> on = yes_no(value);
             if (!on) {
@@ -281,6 +307,8 @@ std::string format(const Settings& settings) {
             "  # yes: the launcher prepares the shaders seen on this computer before the game starts\n";
     text += "picture = " + std::string(name_of(settings.picture)) +
             "  # fill: the game's picture fills a screen that is not 16:9 (HUD and menus stay 16:9); 16:9: black bars\n";
+    text += "fighter_detail = " + std::string(name_of(settings.fighter_detail)) +
+            "  # full, or reduced: added fighters drawn with about a stock fighter's vertices (for slower graphics chips)\n";
     return text;
 }
 

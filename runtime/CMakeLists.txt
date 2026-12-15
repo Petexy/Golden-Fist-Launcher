@@ -75,6 +75,7 @@ add_library(cafe_runtime OBJECT
     src/gx2/texture.cpp
     src/title/fight_camera.cpp
     src/title/fight_replay.cpp
+    src/title/fighter_detail.cpp
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp
@@ -91,6 +92,9 @@ add_library(cafe_runtime OBJECT
     src/title/wide_view.cpp)
 target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
+# The importer's mesh decimator (C, our own), for the fighters' detail (src/title/fighter_detail.h): the same file
+# the Python importer compiles on the player's computer.
+target_sources(cafe_runtime PRIVATE ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char/convert/decimate.c)
 if(ANDROID)
     # The game's ways in on Android (main for adb shell, SDL_main for the app), and the app's GPU check.
     target_sources(cafe_runtime PRIVATE src/android/app.cpp)

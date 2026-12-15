@@ -1358,7 +1358,7 @@ std::vector<Effect> LauncherModel::request_close(double now) {
 std::vector<Effect> LauncherModel::choose(const std::string& id, int index, double now) {
     (void)now;
     said_.clear(); // (as activate: what is said is about this choice)
-    if (id == "resolution" || id == "picture") {
+    if (id == "resolution" || id == "picture" || id == "fighter-detail") {
         if (!display_.set(id, index)) said_ = display_.error();
 #if defined(__ANDROID__)
     } else if (id == "graphics") {
@@ -1745,6 +1745,11 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         const auto& all = display::kPictures;
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().picture) -
                                         std::begin(all));
+        return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "fighter-detail") {
+        const auto& all = display::kFighterDetails;
+        const int at = static_cast<int>(
+            std::find(std::begin(all), std::end(all), display_.settings().fighter_detail) - std::begin(all));
         return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
     } else if (id == "performance") {
         if (!display_.performance()) said_ = display_.error();
