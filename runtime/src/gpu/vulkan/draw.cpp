@@ -953,9 +953,40 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
         for (uint32_t i = 0; i < 7; ++i) words[i] = r(t0 + 4 * i);
         if (dark_border(words)) cover = Cover::kCard;
     }
+    // A quad from edge to edge of the screen across the way the picture is
+    // wider (higher), no more than part of it the other way: a band
+    // (screen_cover::band). And a piece of a texture drawn as a tile of a
+    // fill (screen_cover::Spread):
+    // how far its quads reach in this frame, kept with the last frame's; a
+    // quad at the screen's edge across the way the picture is wider (higher)
+    // whose piece tiles the screen that way is a tile at the fill's edge.
+    const int axis = box_x_ != 0 ? 0 : 1; // (across the way the picture is wider, or higher)
+    if (cover == Cover::kPart && screen_cover::across(bounds, axis)) cover = screen_cover::band(bounds, axis, adds_light);
+    if (cover == Cover::kPart && textured && bounds.valid) {
+        if (frame_number_ != tiles_frame_) {
+            tiles_before_.swap(tiles_now_);
+            tiles_now_.clear();
+            tiles_frame_ = frame_number_;
+        }
+        uint64_t key = 0xCBF29CE484222325ull;
+        const auto mix = [&](uint32_t v) { key = (key ^ v) * 0x100000001B3ull; };
+        mix(r(t0 + 8));
+        for (uint32_t a = 0; a < 2; ++a) {
+            mix(std::bit_cast<uint32_t>(uv[0][a]));
+            mix(std::bit_cast<uint32_t>(uv[1][a]));
+            mix(static_cast<uint32_t>(std::lround((bounds.hi[a] - bounds.lo[a]) * 4096.0f)));
+        }
+        screen_cover::Spread& now = tiles_now_[key];
+        now.add(bounds);
+        if (screen_cover::at_edge(bounds, axis)) {
+            screen_cover::Spread both = now;
+            if (const auto it = tiles_before_.find(key); it != tiles_before_.end()) both.add(it->second);
+            if (screen_cover::tiles_across(both, axis)) cover = Cover::kTile;
+        }
+    }
     // An effect spills out of the box (spill_into_box) only drawn over the
     // whole screen: its viewport and scissors the 1280 x 720 screen.
-    if (cover == Cover::kOther) {
+    if (cover == Cover::kOther || cover == Cover::kTile || cover == Cover::kBand) {
         const auto f = [&](uint32_t at) { return std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + at)); };
         const uint32_t tl = r(reg::PA_SC_GENERIC_SCISSOR_TL), br = r(reg::PA_SC_GENERIC_SCISSOR_TL + 4);
         const uint32_t vtl = r(reg::PA_SC_VPORT_SCISSOR_0_TL), vbr = r(reg::PA_SC_VPORT_SCISSOR_0_TL + 4);
@@ -977,6 +1008,8 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
                          cover == Cover::kFill      ? "fill"
                          : cover == Cover::kPicture ? "picture"
                          : cover == Cover::kCard    ? "picture on a dark border"
+                         : cover == Cover::kTile    ? "tile at the edge of a fill of tiles"
+                         : cover == Cover::kBand    ? "band from edge to edge"
                                                     : "other",
                          static_cast<double>(bounds.lo[0]), static_cast<double>(bounds.hi[0]),
                          static_cast<double>(bounds.lo[1]), static_cast<double>(bounds.hi[1]), address, width, height,
@@ -1010,6 +1043,140 @@ void Renderer::spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule*
     chunks_touched_ |= 1u << ring_.chunk();
     const VkDeviceAddress a = ring_.address() + offset;
     b = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), bytes, b.stride};
+}
+
+// A tile at the edge of a fill of tiles or a band from edge to edge,
+// spilling out of the box (its matrix scaled into the box), drawn on out
+// to the picture's edges across the way it is wider (higher), as one strip
+// in the upload ring, quads joined by repeated vertices. A tile: its four
+// vertices (a strip, as Lumen draws a quad) and copies of them moved side
+// by side by the tile's own size (screen_cover::tile_copies). A band: as
+// the box shows it (screen_cover::band_ends), and beyond the box's edges
+// its texture coordinates and colour there, drawn again out to the
+// picture's edges. Read where the draw's vertices and constants are now
+// (guest memory, or the frame's record in a replay). A quad turned or not
+// flat keeps its own four.
+uint32_t Renderer::out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uint8_t how) {
+    abi::Buffer& vb = dc.vb[0];
+    const abi::Buffer& cb = dc.vs_cb[2];
+    const uint32_t stride = vb.stride;
+    const VkDeviceAddress vertices = (uint64_t{vb.address_hi} << 32 | vb.address_lo) + uint64_t{dc.base_vertex} * stride;
+    DeviceBytes from, block;
+    if (count != 4 || stride < 16 || stride > 256 || vb.size < (uint64_t{dc.base_vertex} + 4) * stride ||
+        cb.size < 12 * 16 || !locate_bytes(vertices, 4 * stride, from) ||
+        !locate_bytes(uint64_t{cb.address_hi} << 32 | cb.address_lo, 12 * 16, block)) {
+        return count;
+    }
+    // (A vertex: its position float4 at +0, then a sprite's colour float4
+    // at +16 and texture coordinates float2 at +32, big-endian; a plain
+    // colour quad's may end after its position.)
+    constexpr uint32_t kFloats = 10;
+    const uint32_t floats = std::min(stride / 4, kFloats);
+    float m[4][4], v[4][kFloats] = {};
+    std::memcpy(m, block.host + 8 * 16, sizeof(m));
+    for (uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t c = 0; c < floats; ++c) {
+            uint32_t word;
+            std::memcpy(&word, from.host + i * stride + 4 * c, 4);
+            v[i][c] = std::bit_cast<float>(__builtin_bswap32(word));
+        }
+    }
+    const int axis = box_x_ != 0 ? 0 : 1;
+    // (Flat and square to the screen: across moves only across.)
+    const float along = m[axis][axis];
+    if (!(std::fabs(along) > 0.0f) || m[axis][1 - axis] != 0.0f || m[axis][3] != 0.0f || m[1 - axis][axis] != 0.0f) {
+        return count;
+    }
+    float corners[4][4];
+    for (uint32_t i = 0; i < 4; ++i) std::memcpy(corners[i], v[i], sizeof(corners[i]));
+    const screen_cover::Bounds b = screen_cover::ndc_bounds(corners, m);
+    if (!b.valid) return count;
+    const float share = axis == 0 ? static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_)
+                                  : static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_);
+    // A vertex's place across in the picture's coordinates, and the place
+    // of its own units that lands at `n` there.
+    const auto rest = [&](const float* p) { return p[1 - axis] * m[1 - axis][axis] + p[2] * m[2][axis] + p[3] * m[3][axis]; };
+    const auto clip_w = [&](const float* p) { return p[0] * m[0][3] + p[1] * m[1][3] + p[2] * m[2][3] + p[3] * m[3][3]; };
+    const auto place_for = [&](const float* p, float n) { return (n * clip_w(p) - rest(p)) / along; };
+    // The quads to draw, each its four vertices' floats.
+    std::vector<std::array<std::array<float, kFloats>, 4>>& quads = extend_quads_;
+    quads.clear();
+    if (how == 1) {
+        uint32_t before = 0, after = 0;
+        screen_cover::tile_copies(b.lo[axis], b.hi[axis], share, axis, before, after);
+        if (before + after == 0) return count;
+        // (The tile's size in its vertices' units: its size on the screen.)
+        const float step = (b.hi[axis] - b.lo[axis]) * clip_w(v[0]) / along;
+        for (uint32_t q = 0; q < before + 1 + after; ++q) {
+            auto& quad = quads.emplace_back();
+            for (uint32_t i = 0; i < 4; ++i) {
+                std::copy(v[i], v[i] + kFloats, quad[i].begin());
+                quad[i][axis] += (static_cast<float>(q) - static_cast<float>(before)) * step;
+            }
+        }
+    } else {
+        float ends[2];
+        screen_cover::band_ends(b.lo[axis], b.hi[axis], share, ends);
+        // Each vertex's partner across (the other end of its edge), by
+        // which the colour and texture coordinates go across the band.
+        uint32_t partner[4];
+        for (uint32_t i = 0; i < 4; ++i) {
+            partner[i] = i;
+            float best = INFINITY;
+            for (uint32_t j = 0; j < 4; ++j) {
+                const float d = std::fabs(v[j][1 - axis] - v[i][1 - axis]);
+                if (v[j][axis] != v[i][axis] && d < best) best = d, partner[i] = j;
+            }
+            if (partner[i] == i) return count;
+        }
+        // A vertex moved across to `n` (the picture's coordinates), its
+        // colour and texture coordinates as the band has them at `at`.
+        const auto moved = [&](uint32_t i, float n, float at) {
+            std::array<float, kFloats> out;
+            std::copy(v[i], v[i] + kFloats, out.begin());
+            const uint32_t j = partner[i];
+            const float t = (place_for(v[i], at) - v[i][axis]) / (v[j][axis] - v[i][axis]);
+            for (uint32_t c = 4; c < floats; ++c) { // (the same at both ends: the same bits)
+                if (std::bit_cast<uint32_t>(v[i][c]) != std::bit_cast<uint32_t>(v[j][c])) out[c] = v[i][c] + (v[j][c] - v[i][c]) * t;
+            }
+            out[axis] = place_for(v[i], n);
+            return out;
+        };
+        // (Which of a vertex's ends: the low one across, in the picture.)
+        const auto low = [&](uint32_t i) {
+            return (v[i][axis] * along + rest(v[i])) / clip_w(v[i]) < (v[partner[i]][axis] * along + rest(v[partner[i]])) / clip_w(v[partner[i]]);
+        };
+        const float pieces[3][2] = {{-1.0f, ends[0]}, {ends[0], ends[1]}, {ends[1], 1.0f}};
+        for (uint32_t q = 0; q < 3; ++q) {
+            if (!(pieces[q][1] > pieces[q][0])) continue;
+            auto& quad = quads.emplace_back();
+            for (uint32_t i = 0; i < 4; ++i) {
+                const float n = low(i) ? pieces[q][0] : pieces[q][1];
+                quad[i] = moved(i, n, q == 0 ? ends[0] : q == 2 ? ends[1] : n);
+            }
+        }
+    }
+    const uint32_t strip = 6 * static_cast<uint32_t>(quads.size()) - 2;
+    VkDeviceSize offset = 0;
+    uint8_t* at = upload(VkDeviceSize{strip} * stride, 256, offset);
+    const auto put = [&](uint32_t q, uint32_t i) {
+        std::memcpy(at, from.host + i * stride, stride);
+        for (uint32_t c = 0; c < floats; ++c) {
+            const uint32_t word = __builtin_bswap32(std::bit_cast<uint32_t>(quads[q][i][c]));
+            std::memcpy(at + 4 * c, &word, 4);
+        }
+        at += stride;
+    };
+    for (uint32_t q = 0; q < quads.size(); ++q) {
+        if (q != 0) put(q, 0); // (joined to the last: its last vertex again, this one's first twice)
+        for (uint32_t i = 0; i < 4; ++i) put(q, i);
+        if (q + 1 != quads.size()) put(q, 3);
+    }
+    chunks_touched_ |= 1u << ring_.chunk();
+    const VkDeviceAddress a = ring_.address() + offset;
+    vb = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), strip * stride, stride};
+    dc.base_vertex = 0;
+    return strip;
 }
 
 void Renderer::draw(const Registers& regs, const Draw& d) {
@@ -1438,16 +1605,22 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // big, a streak of light: screen_cover::spills) is drawn at the box's
     // scale but over the whole picture, not cut at the box's edges (its
     // matrix scaled into the box below).
+    // A tile at the edge of a fill made of tiles, or a band from edge to
+    // edge, over a wide picture spills so, drawn on out to the picture's
+    // edges (out_of_box).
     bool whole = false, spill = false;
+    uint8_t extend = 0;
     if (!shows_picture && boxed(colors[0], depth)) {
         if (replaying_) {
             whole = frame_draw != nullptr && frame_draw->whole_screen;
             spill = frame_draw != nullptr && frame_draw->spill;
+            extend = frame_draw != nullptr ? frame_draw->extend : 0;
         } else {
             const screen_cover::Cover cover = whole_screen(regs, d, vb_address[0], ps);
             whole = screen_cover::over_whole_picture(cover, tv_wide_);
             spill = screen_cover::spills(cover, tv_wide_);
-            if (frame_draw != nullptr) frame_draw->whole_screen = whole, frame_draw->spill = spill;
+            extend = !spill ? 0 : cover == screen_cover::Cover::kTile ? 1 : cover == screen_cover::Cover::kBand ? 2 : 0;
+            if (frame_draw != nullptr) frame_draw->whole_screen = whole, frame_draw->spill = spill, frame_draw->extend = extend;
         }
         whole = whole || spill;
     }
@@ -1673,6 +1846,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             }
         }
     };
+    // (After the vertex buffers' redirection: the tile's vertices as drawn.)
+    const uint32_t vertex_count = extend != 0 ? out_of_box(dc, d.count, extend) : d.count;
     give_addresses(dc);
     if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
@@ -2160,7 +2335,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             vkCmdBindIndexBuffer(c, ring_.buffer(), index_offset, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(c, one ? std::min(index_count, 3u) : index_count, one ? 1 : instances, 0, 0, 0);
         } else {
-            vkCmdDraw(c, one ? std::min(d.count, 3u) : d.count, one ? 1 : instances, 0, 0);
+            vkCmdDraw(c, one ? std::min(vertex_count, 3u) : vertex_count, one ? 1 : instances, 0, 0);
         }
     };
     if (check_draw) {

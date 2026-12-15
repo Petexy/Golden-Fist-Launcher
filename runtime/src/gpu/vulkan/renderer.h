@@ -552,6 +552,7 @@ public: // record types, shared with interpolate.cpp's helpers
         bool skipped = false;   // left out while its shaders compiled: replays leave it out too
         bool whole_screen = false; // a draw of the 2D layer over the whole screen (Renderer::whole_screen)
         bool spill = false;        // an effect past the screen's edges over a wide picture (screen_cover::spills)
+        uint8_t extend = 0;        // ... drawn on out to the picture's edges: 1 a tile, 2 a band (out_of_box)
         // What the frame's draw found, for its replays (the same registers):
         // its shaders and pipeline, and its converted indices in the upload
         // ring while their chunk is not written again (ring_turns_).
@@ -901,6 +902,17 @@ private:
     // all round (screen_cover::dark_border; worked out once per contents).
     bool dark_border(const uint32_t words[7]);
     void spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs);
+    // A tile at the edge of a fill of tiles (`how` 1, screen_cover::Cover::
+    // kTile) or a band from edge to edge (2, kBand), spilling: drawn on out
+    // to the picture's edges, one strip in the upload ring; returns its
+    // vertex count (the draw's own when it cannot).
+    uint32_t out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uint8_t how);
+    std::vector<std::array<std::array<float, 10>, 4>> extend_quads_; // (out_of_box's, kept for their memory)
+    // How far the 2D layer's textured quads of each piece of a texture
+    // (texture, texture coordinates, size) reached in this and the last
+    // frame (screen_cover::Spread), for tiles_across.
+    std::unordered_map<uint64_t, screen_cover::Spread> tiles_now_, tiles_before_;
+    uint64_t tiles_frame_ = UINT64_MAX;
     // Whether the TV image has had a draw over its whole picture since it
     // was cleared (the scene's picture, a 2D screen's background): a fill
     // over the whole screen of the 2D layer then covers the whole picture

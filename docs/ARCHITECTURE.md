@@ -846,13 +846,20 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   GLSL `tex_scale2`, `dc.wide`). The game's own dynamic width (its scene at
   960 or 1024 of the 1280 columns when its GPU clock says it is slow) is
   scaled the same.
-- **The scene's view** (`title/wide_view.cpp`): the render camera's update
-  (`sub_0878CA8C`, every frame) makes its projection (+0xA0) and
-  view-projection (+0x60) from the camera's field of view and its shape
-  (+0x50, 16:9). After it the projection's x scale is the y one over the
-  picture's shape (Hor+: the 16:9 middle shows what the 16:9 picture
-  shows), or for a higher picture its y scale the x one times it (Vert+),
-  and the view-projection's column scaled the same. The scene's culling
+- **The scene's view** (`title/wide_view.cpp`): a camera's update
+  (`sub_0878CA8C`, r3 the camera + 0x10, every frame for each of the
+  title's cameras) makes its projection (+0xA0) and view-projection (+0x60)
+  from the camera's field of view and its shape (+0x50, 16:9). After it the
+  projection's x scale is the y one over the picture's shape (Hor+: the
+  16:9 middle shows what the 16:9 picture shows), or for a higher picture
+  its y scale the x one times it (Vert+), and the view-projection's column
+  scaled the same: for every camera the update makes for a 16:9 picture
+  (shadow and reflection cameras of other shapes are left alone), and the
+  fight's render camera (`*(*(*0x1084FEBC + 732) + 392)`). The intros, the
+  round call ("ROUND 1", "FIGHT") and the customization screens draw the
+  scene with other cameras than the fight's: widening only that one left
+  them stretched 1.25 times across a 20:9 picture, and the view snapped
+  wider as control was given. The scene's culling
   (`sub_050F54E4` reads both matrices), its draws and effects follow; the
   camera's logic, which places the camera, reads the field of view and
   +0x50, which stay: fights are frame for frame the same (the frame-locked
@@ -901,9 +908,11 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   straight lines in mid-picture: a texture made big (1.25 times its size
   or more both ways: "K.O.", "PERFECT", GET READY's words and glow, YOU
   WIN's letters flying in) or blended by adding light (the VS screen's and
-  the select screen's streaks). The layout (drawn 1:1 and blended over what
-  is under it: panels and portraits sliding in, bands of a small texture
-  stretched one way) stays in the box, cut at its edges. The quad's
+  the select screen's streaks, and light added past the screen's edges by
+  a band sweeping through: the streak behind "K.O."). The layout (drawn 1:1
+  and blended over what is under it: panels and portraits sliding in)
+  stays in the box, cut at its edges; bands from edge to edge go on
+  (below). The quad's
   viewport covers the whole picture and Lumen's matrix, in a copy of
   uniform block 2 in the upload ring, is scaled by the box's share of the
   picture (`spill_into_box`), so every point lands where the box put it;
@@ -911,6 +920,39 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   and scissors), else it keeps the box. A 120 fps replay keeps its frame's
   decisions (`DrawRecord`). The game's point sprites (the select and VS
   screens' sparkles) and other effect shaders stay in the box.
+- **Bands from edge to edge** (`screen_cover::across`, `Cover::kBand`,
+  `Renderer::out_of_box`): a quad of the 2D layer from edge to edge of the
+  screen across the way the picture is wider (higher), part of it the
+  other way: a bar or a line under a menu (the menus' bottom line, the
+  Gallery's "CHOOSE YOUR CHARACTER" line, the GET READY tip bar), a shade
+  along the bottom (one column of an atlas stretched across), a plain
+  colour strip. Boxed, it ended at the box's edges with the picture going
+  on beside it; stretched, its middle would stretch too (a title on a
+  line). Over a wide picture (and the whole screen as viewport) it spills,
+  drawn as one strip of three quads: the band as the box shows it, no
+  further than the box's edges (`band_ends`), and beyond them its colour
+  and texture coordinates at the box's edge, its texels there drawn again
+  out to the picture's edges (whatever the sampler's clamping).
+- **Fills made of tiles** (`screen_cover::tiles_across`, `Cover::kTile`,
+  `Renderer::out_of_box`): Lumen fills an area with a pattern by
+  drawing one piece of a texture again and again side by side (the PAINT
+  screens' fine dots over the room: some 900 quads of 32 x 32 pixels, all
+  one 32 x 32 cell of an atlas, which cannot repeat by itself as a texture
+  whose sampler wraps would). Each tile is layout-sized, so the box cut the
+  fill at its edges, the room going on undotted beside it. `whole_screen`
+  keeps, per piece (texture, texture coordinates, size), how far its quads
+  reached in this frame and the last (`Spread`; only boxed textured quads,
+  so only on a picture that is not 16:9). A quad at the screen's edge
+  across the way the picture is wider (higher), at least partly inside,
+  whose piece has 8 or more quads together from edge to edge, enough to
+  lie side by side all the way (not a row of icons with gaps), is a tile at
+  the fill's edge: over a wide picture (and the whole 1280 x 720 screen as
+  viewport) it spills as an effect does, and its four vertices are copied
+  into the upload ring with copies of them moved by the tile's own size,
+  side by side out to the picture's edges, joined into one strip by
+  repeated vertices: the fill goes on at its own density and on the
+  game's grid, not stretched. A 120 fps replay keeps the decision and makes
+  the copies again from its frame's vertices and constants.
 - **Overlay and touch**: the overlay's quads (Practice's panels, the added
   fighters' gauges, PAINT's pointer, the top view's window) go in the box,
   its solids across the picture through the widened camera. The

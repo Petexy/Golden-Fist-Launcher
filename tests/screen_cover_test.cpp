@@ -219,6 +219,128 @@ void spilling() {
     }
 }
 
+// A fill made of tiles (the PAINT screens' dots: 32 x 32 pixel quads of one
+// cell of an atlas side by side over the screen): its tiles at the screen's
+// edges are found, and their copies go on to a wider (higher) picture's
+// edges at the fill's own size, on its grid.
+void tiles() {
+    float m[4][4], v[4][4];
+    matrix(m);
+    Spread grid, band, middle;
+    for (int y = 0; y < 736; y += 32) {
+        for (int x = 0; x < 1280; x += 32) {
+            quad(v, x, y, x + 32, y + 32);
+            grid.add(ndc_bounds(v, m));
+            if (y == 320) band.add(ndc_bounds(v, m));
+        }
+    }
+    for (int i = 0; i < 20; ++i) {
+        quad(v, 400 + 16 * i, 300, 432 + 16 * i, 332);
+        middle.add(ndc_bounds(v, m));
+    }
+    check(grid.count == 920 && tiles_across(grid, 0) && tiles_across(grid, 1), "a grid of tiles over the screen");
+    check(tiles_across(band, 0) && !tiles_across(band, 1), "a row of tiles across the screen");
+    check(!tiles_across(middle, 0) && !tiles_across(middle, 1), "a piece drawn 20 times in the middle");
+    Spread few;
+    for (int x = 0; x < 1280; x += 200) {
+        quad(v, x, 0, x + 32, 32);
+        few.add(ndc_bounds(v, m));
+    }
+    check(few.count == 7 && !tiles_across(few, 0), "7 copies: not a fill");
+    Spread icons; // (12 icons of 64 pixels, 112 apart: gaps between them)
+    for (int x = 0; x < 1280; x += 112) {
+        quad(v, x > 1216 ? 1216 : x, 600, (x > 1216 ? 1216 : x) + 64, 664);
+        icons.add(ndc_bounds(v, m));
+    }
+    check(icons.count == 12 && !tiles_across(icons, 0), "a row of icons with gaps: not a fill");
+    Spread parts[2]; // (a fill drawn over two frames' counts: put together)
+    for (int x = 0; x < 1280; x += 32) {
+        quad(v, x, 0, x + 32, 32);
+        parts[x < 640].add(ndc_bounds(v, m));
+    }
+    check(!tiles_across(parts[0], 0) && !tiles_across(parts[1], 0), "half a row each");
+    parts[0].add(parts[1]);
+    check(tiles_across(parts[0], 0), "the halves together");
+
+    quad(v, 0, 64, 32, 96);
+    check(at_edge(ndc_bounds(v, m), 0) && !at_edge(ndc_bounds(v, m), 1), "a tile at the left edge");
+    quad(v, 1248, 64, 1280, 96);
+    check(at_edge(ndc_bounds(v, m), 0), "a tile at the right edge");
+    quad(v, 1260, 64, 1292, 96);
+    check(at_edge(ndc_bounds(v, m), 0), "a tile across the right edge");
+    quad(v, 64, 688, 96, 720);
+    check(at_edge(ndc_bounds(v, m), 1) && !at_edge(ndc_bounds(v, m), 0), "a tile at the bottom edge");
+    quad(v, 640, 64, 672, 96);
+    check(!at_edge(ndc_bounds(v, m), 0), "a tile in the middle");
+    quad(v, -64, 64, -32, 96);
+    check(!at_edge(ndc_bounds(v, m), 0), "a tile wholly past the left edge");
+    quad(v, 0, 64, 700, 96);
+    check(!at_edge(ndc_bounds(v, m), 0), "more than half the screen: not a tile");
+
+    // Copies, in the picture's coordinates (the box spans -share..share):
+    // they reach the picture's edges and lie on the fill's grid.
+    const auto picture = [&](float x0, float x1, float share, uint32_t& before, uint32_t& after) {
+        tile_copies((x0 / 640.0f - 1.0f) * share, (x1 / 640.0f - 1.0f) * share, share, 0, before, after);
+    };
+    for (const float pic_w : {1600.0f, 1706.0f, 2560.0f, 1280.0f * 1.25f}) {
+        const float share = 1280.0f / pic_w, side = (pic_w - 1280.0f) / 2; // (pixels beside the box)
+        uint32_t before = 0, after = 0;
+        picture(0, 32, share, before, after);
+        check(after == 0 && before * 32.0f >= side && (before - 1) * 32.0f < side, "the left edge's tile: copies to the left edge");
+        picture(1248, 1280, share, before, after);
+        check(before == 0 && after * 32.0f >= side && (after - 1) * 32.0f < side, "the right edge's tile: to the right edge");
+        picture(1260, 1292, share, before, after);
+        check(before == 0 && after * 32.0f >= side - 12 && (after - 1) * 32.0f < side - 12, "a tile across the edge");
+        picture(640, 672, share, before, after);
+        check(before == 0 && after == 0, "a tile in the middle: none");
+    }
+    uint32_t before = 0, after = 0;
+    tile_copies(0.5f * 0.9f, (0.5f + 64.0f / 360.0f) * 0.9f, 0.9f, 1, before, after); // (16:10: not at an edge)
+    check(before == 0 && after == 0, "16:10, a tile inside: none");
+    tile_copies((1.0f - 32.0f / 360.0f) * 0.9f, 0.9f, 0.9f, 1, before, after); // (16:10, at the top: 40 rows beside)
+    check(before == 0 && after == 2, "16:10, a tile at the edge: two rows of 32 cover the 40 beside the box");
+    tile_copies(-0.5f, -0.5f + 1e-6f, 0.5f, 0, before, after);
+    check(before == kMaxCopies, "a tiny tile: at most kMaxCopies");
+    tile_copies(-1.0f, -0.95f, 1.0f, 0, before, after);
+    check(before == 0 && after == 0, "a 16:9 picture: none");
+
+    check(spills(Cover::kTile, true) && !spills(Cover::kTile, false), "a tile at the fill's edge spills over a wide picture");
+}
+
+// A band from edge to edge of the screen (a line under a menu, a shade along
+// the bottom): found, and drawn as the box shows it, its ends going on.
+void bands() {
+    float m[4][4], v[4][4];
+    matrix(m);
+    quad(v, 0, 660, 1280, 712); // (the Gallery's line, 1280 x 52 at 1:1)
+    const Bounds line = ndc_bounds(v, m);
+    check(across(line, 0) && !across(line, 1), "a line from edge to edge");
+    check(classify(line, true, 1280, 52, 1, 1) == Cover::kPart, "... is part of the screen (classify)");
+    quad(v, -44, 640, 1324, 662); // (the main menu's band: 64 x 22 texels drawn 1368 x 22)
+    check(across(ndc_bounds(v, m), 0) && classify(ndc_bounds(v, m), true, 256, 256, 0.25f, 0.086f) == Cover::kPart,
+          "a band past both edges, stretched one way");
+    quad(v, 0.1f, 600, 1279.9f, 712); // (a tenth of a pixel short of each edge)
+    check(across(ndc_bounds(v, m), 0), "a band a tenth of a pixel short");
+    quad(v, 6, 600, 1280, 712);
+    check(!across(ndc_bounds(v, m), 0), "6 pixels short at the left: not from edge to edge");
+    quad(v, 600, 0, 680, 720);
+    check(across(ndc_bounds(v, m), 1) && !across(ndc_bounds(v, m), 0), "a column from top to bottom (16:10's way)");
+    float ends[2];
+    band_ends(-1.0f * 0.5f, 1.0f * 0.5f, 0.5f, ends);
+    check(near(ends[0], -0.5f) && near(ends[1], 0.5f), "32:9: the band in the box, its ends on from the box's edges");
+    band_ends(-1.069f * 0.8f, 1.069f * 0.8f, 0.8f, ends);
+    check(near(ends[0], -0.8f) && near(ends[1], 0.8f), "a band past the screen's edges: cut at the box's edges, then on");
+    band_ends(-0.9998f * 0.8f, 0.9998f * 0.8f, 0.8f, ends);
+    check(ends[0] > -0.8f && ends[1] < 0.8f, "a band short of the edges: its own ends");
+    quad(v, -256, 310, 1344, 410); // (the streak behind K.O.: 1280 x 100 at 1.25 times, sliding, adding light)
+    check(band(ndc_bounds(v, m), 0, true) == Cover::kOther, "added light past the edges: an effect, spills as it is");
+    check(band(ndc_bounds(v, m), 0, false) == Cover::kBand, "blended over, past the edges: a band");
+    check(band(line, 0, true) == Cover::kBand && band(line, 0, false) == Cover::kBand, "at the edges: a band either way");
+    check(spills(Cover::kBand, true) && !spills(Cover::kBand, false), "a band spills over a wide picture");
+    check(!over_whole_picture(Cover::kBand, true), "... at the box's scale");
+    check(!over_whole_picture(Cover::kTile, true) && !over_whole_picture(Cover::kTile, false), "... at the box's scale");
+}
+
 } // namespace
 
 int main() {
@@ -227,6 +349,8 @@ int main() {
     kinds();
     decisions();
     spilling();
+    tiles();
+    bands();
     if (g_failures) return 1;
     std::printf("screen_cover_test: all passed\n");
     return 0;
