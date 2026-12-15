@@ -27,9 +27,14 @@
 //                                picture across it (the HUD and menus stay
 //                                16:9 in its middle), 16:9 shows the 16:9
 //                                picture with black bars; fill
+//   fighter_detail = full | reduced  added fighters drawn with all their
+//                                vertices, or with about half of them
+//                                (title/fighter_detail.h: a GPU's work for
+//                                them nearer a stock fighter's); full
+//                                (Android: reduced)
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_FPS, TTT2_INPUT_DELAY,
-// TTT2_ASYNC_SHADERS and TTT2_PICTURE still win.
+// TTT2_ASYNC_SHADERS, TTT2_PICTURE and TTT2_FIGHTER_DETAIL still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
 
@@ -61,6 +66,17 @@ inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k36
 enum class Picture : uint8_t { kFill, k16x9 };
 inline constexpr Picture kPictures[] = {Picture::kFill, Picture::k16x9};
 
+// How added fighters are drawn: with all their vertices, or reduced. Phones
+// reduce them unless told otherwise: an added fighter's 2-4 times a stock
+// fighter's vertices cost a phone's GPU most (title/fighter_detail.h).
+enum class FighterDetail : uint8_t { kFull, kReduced };
+inline constexpr FighterDetail kFighterDetails[] = {FighterDetail::kFull, FighterDetail::kReduced};
+#if defined(__ANDROID__)
+inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kReduced;
+#else
+inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kFull;
+#endif
+
 struct Settings {
     bool fullscreen = false;
     Resolution resolution = Resolution::kAuto;
@@ -69,6 +85,7 @@ struct Settings {
     bool async_shaders = false;
     bool precompile_shaders = true; // (the launcher's: it runs `ttt2 --precompile` before the game)
     Picture picture = Picture::kFill;
+    FighterDetail fighter_detail = kDefaultFighterDetail;
     bool operator==(const Settings&) const = default;
 };
 
@@ -85,6 +102,9 @@ std::optional<Resolution> resolution_of_scale(std::string_view text);
 // nullopt for none).
 std::string_view name_of(Picture picture);
 std::optional<Picture> picture_named(std::string_view name);
+// The fighters' detail's value in the file: "full", "reduced"; and back (either case; nullopt for none).
+std::string_view name_of(FighterDetail detail);
+std::optional<FighterDetail> fighter_detail_named(std::string_view name);
 
 // TTT2_ASPECT's value, a screen's shape: "20:9", "2400x1080" or "2.222"
 // (width over height, more than 0); nullopt otherwise.

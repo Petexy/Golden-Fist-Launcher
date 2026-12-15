@@ -1,4 +1,6 @@
 #include "title/roster.h"
+
+#include "title/fighter_detail.h"
 #include "title/record_store.h"
 #include "title/solo_ghost.h"
 #include "title/eliza_assist.h"
@@ -675,6 +677,39 @@ vfs::ArchiveEntry raw_file_entry(const fs::path& path, uint64_t size) {
     return entry;
 }
 
+// A body's drawn model file with fewer vertices when the player chose reduced fighters' detail
+// (title/fighter_detail.h): the archive's index needs every entry's size when it is made, so the entry keeps the
+// file's own size, the lighter model padded with zeros to it (the title reads a model by the offsets in its
+// header, never past its end), and it is made when the title first reads it (the first match with the fighter;
+// cached after that in $XDG_CACHE_HOME/ttt2/fighters). The file as it is where nothing could be reduced.
+vfs::ArchiveEntry reduced_entry(const fs::path& pack, const std::string& body, bool own, const std::string& name,
+                                uint64_t size, uint32_t key, const Flags& flags) {
+    vfs::ArchiveEntry entry;
+    entry.size = archive::stored_size(size);
+    entry.make = [pack, body, own, name, size, key, flags]() -> std::optional<std::vector<uint8_t>> {
+        auto contents = fighter_detail::reduced_file(pack, body, own, name);
+        if (contents && contents->size() <= size) contents->resize(size, 0);
+        else contents = read_file(pack / name);
+        if (!contents || contents->size() != size) return std::nullopt;
+        uint8_t raw[8];
+        std::copy(flags.begin(), flags.end(), raw);
+        return archive::store(*contents, key, raw);
+    };
+    return entry;
+}
+
+// The drawn model files of a pack's bodies (its own code's and each outfit's) by their path in the pack -> (body,
+// its own code), when the player chose reduced fighters' detail; none otherwise.
+std::map<std::string, std::pair<std::string, bool>> drawn_models(const fs::path& directory, const std::string& code,
+                                                                  const std::vector<std::string>& outfits) {
+    std::map<std::string, std::pair<std::string, bool>> out;
+    if (!fighter_detail::on()) return out;
+    for (const std::string& f : fighter_detail::drawn_files(directory, code, true)) out[f] = {code, true};
+    for (const std::string& o : outfits)
+        for (const std::string& f : fighter_detail::drawn_files(directory, o, false)) out[f] = {o, false};
+    return out;
+}
+
 // The size of a regular file, if it is one.
 std::optional<uint64_t> pack_file_size(const fs::path& path) {
     std::error_code ec;
@@ -903,13 +938,17 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
     files.push_back({pack.code + kMovesetName, key_of(pack.code + kMovesetName), load(kMotionRows + 12 * donor_row + 4)});
 
     std::map<uint32_t, vfs::ArchiveEntry> entries;
+    const auto drawn = drawn_models(pack.directory, pack.code, pack.outfits);
     size_t own = 0;
     for (const File& f : files) {
         const auto donor = describe_entry(located, f.donor_key);
         const uint32_t key = f.key;
         const Flags flags = donor ? donor->flags : Flags{};
         if (const auto size = pack_file_size(pack.directory / f.name)) {
-            entries[key] = file_entry(pack.directory / f.name, *size, key, flags);
+            const auto d = drawn.find(f.name);
+            entries[key] = d == drawn.end()
+                               ? file_entry(pack.directory / f.name, *size, key, flags)
+                               : reduced_entry(pack.directory, d->second.first, d->second.second, f.name, *size, key, flags);
             ++own;
         } else if (donor) {
             const std::string from = located.at(f.donor_key).archive;
@@ -980,7 +1019,10 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
         const bool own = name.compare(0, 4, "art/") == 0 || name.compare(0, 4, "alo/") == 0;
         const std::string entry = own ? pack.code + "/" + name : name;
         const uint32_t key = part_key(name, pack.code).value_or(key_of(entry));
-        entries[key] = file_entry(item.path(), *size, key, Flags{});
+        const auto d = drawn.find(name);
+        entries[key] = d == drawn.end()
+                           ? file_entry(item.path(), *size, key, Flags{})
+                           : reduced_entry(pack.directory, d->second.first, d->second.second, name, *size, key, Flags{});
         if (name.compare(0, 4, "alo/") == 0) {
             for (const auto& outfit : pack.outfits) {
                 const uint32_t alias_key = key_of(outfit + "/" + name);
@@ -1889,6 +1931,15 @@ void prepare_roster() {
         add_shared(armor);
     }
     if (!g_active) return;
+    if (fighter_detail::on()) { // (the lighter models made while the title starts, so no match waits for its own)
+        std::vector<fighter_detail::Body> bodies;
+        for (const Added& a : g_added) {
+            if (!a.active) continue;
+            bodies.push_back({a.pack, a.code, true});
+            for (const Outfit& o : a.outfits) bodies.push_back({a.pack, o.code, false});
+        }
+        fighter_detail::prepare_in_background(std::move(bodies));
+    }
     find_team_items(directory / "shared", add_shared(directory / "shared"));
     patch_sounds();
     place_cells();
@@ -5234,7 +5285,11 @@ void cafe::title::install_unblurred() {
         for (const Outfit& outfit : a.outfits) codes.push_back(outfit.code);
         for (const std::string& code : codes) {
             std::ifstream in(a.pack / (code + ".nud"), std::ios::binary);
-            const std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
+            std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
+            if (fighter_detail::on()) { // (its polygons' indices as the reduced model draws them)
+                if (auto reduced = fighter_detail::reduced_file(a.pack, code, code == a.code, code + ".nud"))
+                    nud = std::move(*reduced);
+            }
             const size_t found = g_unblurred.add(nud, a.unblurred);
             std::fprintf(stderr, "ttt2: %s: %zu polygons of %zu meshes drawn without motion blur\n", code.c_str(), found,
                          a.unblurred.size());

@@ -1937,6 +1937,47 @@ pushbacks were null and the fight crashed (`sub_0414EDCC`), so the getters
 are asked the donor's row for an added fighter's (its moveset keeps the
 donor's reaction moves at the donor's numbers).
 
+**Its detail** (`title/fighter_detail.*`; display.ini `fighter_detail`, the
+launcher's Settings > Display > Added fighters' detail; reduced is Android's
+default, which each of its Graphics presets sets). What an added fighter
+costs is its vertices: measured in a Practice fight, Kazumi and Master Raven
+skin 73,000 a frame (5.8 MB of stream-out), Clive and Miary Zo 108,000,
+Asuka and Law 21,000; the shadow, 256 x 256, scene and velocity passes then
+read every one again (and on a PC the command processor copies them back to
+guest memory: 40 % more of its time); their draws, textures and the logic
+thread's share stay near a stock pair's. An added fighter's outfit, face and
+hair are 2-4 times a stock fighter's visible model, and its summoned
+weapons, creatures and Kazumi's tiger are skinned while collapsed. With
+`reduced` the drawn model files of each body (`<code>.nud` without the
+donor's bare-body cuts `*_O_OBJ`, which a default costume never draws, and
+the default costume's parts `parts/model/900.nud` and `901.nud`; an outfit's
+`<code>.nud`) are served with fewer vertices: decimated together (the seams
+between head, upper and lower body stay closed) by the importer's own
+`convert/decimate.c` (compiled into the runtime) after decimate.py's
+generic preparation in C++ (points, a polygon's wedges, cards, the TTT2
+skeleton's bent elbows, knees, shoulders, hips, wrists, ankles, waist and
+neck for the folds), each part keeping at least its own share (the body
+half, the face 85 %, the hair 65 %, a beard 90 %: a part that cannot give,
+such as Noctis's weapons with a hard edge at almost every point, does not
+make the face pay), the folds' and cards' rules never relaxed. A collapse
+keeps a vertex whole, so every vertex written is one of the file's own. A 2P
+colour layer (a polygon 1 mm over another's surface, its own UVs) is a wedge
+of its own on the triangles it covers, so its border stays a seam, and is
+rebuilt over them. Bodies under 12,000 drawn vertices are left alone. The
+24 imported fighters keep 62 % of their drawn vertices (Tekken 7's about
+55 %, Tekken 8's 60-70 %: their bodies were decimated to the folds' limit
+on import already). The index needs every entry's size when it is made, so
+such an entry keeps the file's size, the lighter model padded with zeros
+(the title reads a model by its header's offsets); a thread of low priority
+makes every body's at start (0.2-1 s a fighter on a PC), the title's first
+read of one it has not reached yet makes it there, and both keep it in
+`$XDG_CACHE_HOME/ttt2/fighters` (a folder per body named by its files'
+names, sizes and times). Clive's `unblurred` meshes are found in his
+reduced model at start. Only how many vertices draw a mesh changes: bones,
+animations, moves, hit lines and hurt spheres are the skeleton's and the
+moveset's. `ttt2 --reduce-fighters PACKS [OUT]` reduces every pack and says
+how it went.
+
 **Its voice.** A fighter has sound banks (raw NUS3BANKs in the sound
 archives): shouts, damage voices, KO screams and the announcer's call of its
 name (`se_Chr_<code>`), win quotes (`se_Dwi_<code>`), intro lines
@@ -3239,6 +3280,7 @@ debugging:
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
 | `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
+| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or about half (over display.ini's fighter_detail; "Its detail" under Added fighters) |
 | `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
 | `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |

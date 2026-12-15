@@ -349,10 +349,10 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 9, "a header of two lines and seven settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 10, "a header of two lines and eight settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 9) {
+    if (lines.size() == 10) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
@@ -363,6 +363,7 @@ void test_format() {
         check(lines[6].starts_with("async_shaders = no  # "), "shaders line: " + lines[6]);
         check(lines[7].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[7]);
         check(lines[8].starts_with("picture = fill  # "), "picture line: " + lines[8]);
+        check(lines[9].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[9]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -371,17 +372,43 @@ void test_format() {
             for (const bool interpolation : {false, true}) {
                 for (const bool input_delay : {false, true}) {
                     for (const display::Picture picture : display::kPictures) {
-                        display::Settings settings{fullscreen, resolution, interpolation, input_delay};
-                        settings.picture = picture;
-                        const display::Parsed parsed = display::parse(display::format(settings));
-                        check(parsed.settings == settings && parsed.given == 7 && parsed.warnings.empty(),
-                              "round trip of " + text_of(settings) + ", picture " +
-                                  std::string(display::name_of(picture)));
+                        for (const display::FighterDetail detail : display::kFighterDetails) {
+                            display::Settings settings{fullscreen, resolution, interpolation, input_delay};
+                            settings.picture = picture;
+                            settings.fighter_detail = detail;
+                            const display::Parsed parsed = display::parse(display::format(settings));
+                            check(parsed.settings == settings && parsed.given == 8 && parsed.warnings.empty(),
+                                  "round trip of " + text_of(settings) + ", picture " +
+                                      std::string(display::name_of(picture)) + ", fighters' detail " +
+                                      std::string(display::name_of(detail)));
+                        }
                     }
                 }
             }
         }
     }
+}
+
+// How added fighters are drawn (display.ini's fighter_detail; title/fighter_detail.h).
+void test_fighter_detail() {
+    check(display::Settings{}.fighter_detail == display::FighterDetail::kFull,
+          "added fighters drawn in full unless the player chooses otherwise");
+    check(display::name_of(display::FighterDetail::kFull) == "full" &&
+              display::name_of(display::FighterDetail::kReduced) == "reduced",
+          "fighters' detail names");
+    check(display::fighter_detail_named("Reduced") == display::FighterDetail::kReduced &&
+              display::fighter_detail_named(" full ") == display::FighterDetail::kFull,
+          "fighters' detail named, either case");
+    for (const char* name : {"", "low", "half", "reduce", "yes"}) {
+        check(!display::fighter_detail_named(name), std::string("no fighters' detail named \"") + name + "\"");
+    }
+    const display::Parsed p = display::parse("fighter_detail = reduced  # lighter\n");
+    check(p.settings.fighter_detail == display::FighterDetail::kReduced && p.given == 1 && p.warnings.empty(),
+          "fighter_detail = reduced read");
+    const display::Parsed bad = display::parse("fighter_detail = low\n");
+    check(bad.settings.fighter_detail == display::FighterDetail::kFull && bad.warnings.size() == 1 &&
+              bad.warnings[0].text.find("is not full or reduced") != std::string::npos,
+          "fighter_detail = low left out with a warning");
 }
 
 // The picture's shape (display.ini's picture, TTT2_PICTURE) and TTT2_ASPECT's screen shapes.
@@ -450,7 +477,8 @@ void test_load(const fs::path& scratch) {
     const fs::path file = scratch / "display.ini";
     const std::string name = file.string();
     const std::string defaults = "fullscreen no, resolution auto, interpolation yes, input delay no, "
-                                 "shaders in the background no, shaders prepared by the launcher yes, picture fill";
+                                 "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
+                                 "detail full";
     fs::remove(file);
     const display::Loaded missing = display::load(file);
     check(missing.settings == display::Settings{} && missing.error.empty(), "missing file: defaults, no error");
@@ -471,7 +499,7 @@ void test_load(const fs::path& scratch) {
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
         "display: fullscreen yes, resolution 2560x1440, interpolation yes, input delay no, shaders in the background no, "
-        "shaders prepared by the launcher yes, picture fill (from " + name + ")"};
+        "shaders prepared by the launcher yes, picture fill, fighters' detail full (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     const display::Settings written{true, Resolution::k1080, false, true, true, true};
@@ -480,7 +508,7 @@ void test_load(const fs::path& scratch) {
     check(launcher.settings == written && launcher.error.empty() &&
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, "
                                                        "interpolation no, input delay yes, shaders in the background yes, "
-                                                       "shaders prepared by the launcher yes, picture fill (from " +
+                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail full (from " +
                                                            name + ")"},
           "the launcher's file: " + joined(launcher.log));
 
@@ -712,6 +740,7 @@ int main(int argc, char** argv) {
     test_duplicates();
     test_format();
     test_picture();
+    test_fighter_detail();
     test_path(scratch);
     test_load(scratch);
     test_resolve();
