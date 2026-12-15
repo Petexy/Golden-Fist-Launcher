@@ -204,7 +204,8 @@ struct StepRowSpec {
     StepState state = StepState::Pending;
     int number = 1;
     // The name column: the widest name of the list's rows (step_name_width), so that their bars line up; the bar
-    // keeps 30 points at least (a name longer than that leaves is cut).
+    // keeps 30 points at least (a name longer than that leaves is cut). A row too narrow for that (the smallest
+    // window) keeps the count whole: the name is cut sooner and the bar gets what is left, or is left out.
     float name_width = kStepNameWidth;
     static constexpr float kStepNameWidth = 118;
 };

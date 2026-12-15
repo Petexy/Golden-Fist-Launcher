@@ -1559,23 +1559,34 @@ void step_row(Ui& ui, const std::string& id, const StepRowSpec& spec, const Box&
                     ctx.text.draw(cv, kNum, n, {ib.center().x - w / 2, centred_y(ctx.text, kNum, ib)}, icon_col);
                 }
                 const float nx = ib.right() + 14;
+                // The count is whole, right-aligned in a column of 96 points (a longer one widens it: the compile's
+                // "1,705 / 2,310", a language's "Stopped"). Nothing is drawn over it: on a narrow row (the smallest
+                // window) the name is cut sooner and the bar takes what is left between them.
+                constexpr TextStyle kCount = tx::kStepCount;
+                const float cw = ctx.text.width(kCount, spec.count), count_x = r.right() - 20 - cw;
+                const float column = r.right() - 20 - std::max(96.f, cw);
                 // (The column the list gives, as far as the row leaves the bar its 30 points.)
-                const float room = std::max(StepRowSpec::kStepNameWidth,
-                                            std::min(name_w, r.right() - 20 - 96 - 14 - 30 - 14 - nx));
+                const float room = std::max(0.f, std::min(std::max(StepRowSpec::kStepNameWidth,
+                                                                   std::min(name_w, column - 14 - 30 - 14 - nx)),
+                                                          count_x - 14 - nx));
                 ctx.text.draw(cv, tx::kStepName, ctx.text.ellipsize(tx::kStepName, spec.name, room),
                               {nx, centred_y(ctx.text, tx::kStepName, r)}, name_col);
-                const float bx = nx + room + 14, bw = std::max(30.f, r.right() - 20 - 96 - 14 - bx);
-                const Rect bar{bx, cy - 3, bw, 6};
-                cv.fill(skewed(bar, kSeamTan), rgba(255, 255, 255, .08f));
-                const float fr = std::clamp(st == StepState::Done ? 1 : spec.fraction, 0.f, 1.f);
-                if (fr > 0) {
-                    const Quad fq = sk_rect(bar, {bar.x, bar.y, bar.w * fr, bar.h});
-                    if (st == StepState::Done) cv.fill(fq, c::kOk);
-                    else cv.fill(fq, Gradient::linear({bar.x, 0}, {bar.x + bar.w * fr, 0}, c::kRed, rgb(0xff8aa2)));
+                // (Its end lines up with the other rows' where it has its 30 points; else it ends before this row's
+                // count, and a bar under 12 points is left out.)
+                const float bx = nx + room + 14;
+                float bw = column - 14 - bx;
+                if (bw < 30) bw = std::min(30.f, count_x - 14 - bx);
+                if (bw >= 12) {
+                    const Rect bar{bx, cy - 3, bw, 6};
+                    cv.fill(skewed(bar, kSeamTan), rgba(255, 255, 255, .08f));
+                    const float fr = std::clamp(st == StepState::Done ? 1 : spec.fraction, 0.f, 1.f);
+                    if (fr > 0) {
+                        const Quad fq = sk_rect(bar, {bar.x, bar.y, bar.w * fr, bar.h});
+                        if (st == StepState::Done) cv.fill(fq, c::kOk);
+                        else cv.fill(fq, Gradient::linear({bar.x, 0}, {bar.x + bar.w * fr, 0}, c::kRed, rgb(0xff8aa2)));
+                    }
                 }
-                constexpr TextStyle kCount = tx::kStepCount;
-                const float cw = ctx.text.width(kCount, spec.count);
-                ctx.text.draw(cv, kCount, spec.count, {r.right() - 20 - cw, centred_y(ctx.text, kCount, r)}, count_col);
+                ctx.text.draw(cv, kCount, spec.count, {count_x, centred_y(ctx.text, kCount, r)}, count_col);
             });
 }
 
