@@ -451,6 +451,13 @@ private:
     std::string toast_title_, toast_text_;
     bool toast_bad_ = true;
     double toast_until_ = -1;
+#if defined(__ANDROID__)
+    // (The screen's size changed - wm size, split screen, a fold: frames for a moment, until the window's surface has
+    // the new size. The first frame after the news may still go to a buffer of the old size, and an idle launcher
+    // draws no other one: the old picture would stay, cut or moved, until the next touch.)
+    static constexpr double kSizeSettle = .5;
+    double size_settle_until_ = -1;
+#endif
     bool sounds_ = false;
     ttt2::app::SoundHook sound_;
     struct Drill {

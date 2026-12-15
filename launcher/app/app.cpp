@@ -423,6 +423,9 @@ int App::run() {
 // A real animation runs (springs, the wipe, the readouts, a held key's repeats): frames at the display's rate.
 // Decorative loops (PaintContext::loop) and the stage's ambient layer are not: they wait for ambient frames.
 bool App::animating(double t) const {
+#if defined(__ANDROID__)
+    if (t < size_settle_until_) return true;
+#endif
     return ui_->animating() || stage_->animating() || wipe_->active(t) || router_.holding() || first_ ||
            readouts_animating(t);
 }
@@ -494,6 +497,25 @@ static bool quiet_event(Uint32 type) {
     }
 }
 
+#if defined(__ANDROID__)
+// News that the window's or the screen's size, scale or safe area changed.
+static bool size_news(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+    case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+    case SDL_EVENT_DISPLAY_ORIENTATION:
+    case SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED:
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED:
+        return true;
+    default:
+        return false;
+    }
+}
+#endif
+
 bool App::pump_input(double t, double draw_at) {
     SDL_Event ev;
     bool got;
@@ -532,6 +554,12 @@ bool App::pump_input(double t, double draw_at) {
                    ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             model_->set_monitors(sdl_monitors());
         }
+#if defined(__ANDROID__)
+        if (size_news(ev.type)) {
+            window_.update_scale();
+            size_settle_until_ = now() + kSizeSettle;
+        }
+#endif
         RawEvent raw;
         if (!o_.testing && window_.translate(ev, raw, now()) && !raw.filtered) {
             // (A stick's small motion moves nothing: no frame for it, and it is not the player's input.)
