@@ -6,9 +6,9 @@
 // but of the screen: a 2D screen's background, which fills the picture, or
 // a fade, a flash, a cut to black, which must cover the whole picture or it
 // shows as a dark or bright box with the scene beside it; an effect flying
-// past the screen's edges must not end at the box's. Renderer::whole_screen
-// (draw.cpp) finds the quad's corners in guest memory and asks these
-// functions; they need no GPU, so tests can.
+// past the screen's edges must not end at the box's, nor a fill made of
+// tiles. Renderer::whole_screen (draw.cpp) finds the quad's corners in
+// guest memory and asks these functions; they need no GPU, so tests can.
 
 #pragma once
 
@@ -24,7 +24,13 @@ enum class Cover : uint8_t {
     kPicture, // the whole screen with a picture of its shape, all of it shown (a cross-fade, a zoom)
     kOther,   // something else made big over the whole screen or past its edge (a word or a streak flying past)
     kCard,    // a kPicture whose border is dark all round (dark_border: a logo on black)
+    kTile,    // a tile at the screen's edge of a fill made of tiles (tiles_across: the PAINT screens' dots)
+    kBand,    // a band from edge to edge of the screen (across: a bar under a menu), part of it the other way
 };
+
+// The screen's edges, give or take 3 of its 1280 x 720 pixels (Lumen sets
+// the select screen's background 0.9 pixels left of the middle).
+constexpr float kEdge[2] = {1.0f - 3.0f / 640.0f, 1.0f - 3.0f / 360.0f};
 
 // Normalized device coordinates the quad reaches, both ways.
 struct Bounds {
@@ -56,9 +62,6 @@ inline Bounds ndc_bounds(const float v[4][4], const float m[4][4]) {
 // `adds_light`: it is blended by adding to what is under it (a glow).
 inline Cover classify(const Bounds& b, bool textured, uint32_t width, uint32_t height, float uv_w, float uv_h,
                       bool adds_light = false) {
-    // The screen's edges, give or take 3 of its 1280 x 720 pixels (Lumen sets
-    // the select screen's background 0.9 pixels left of the middle).
-    constexpr float kEdge[2] = {1.0f - 3.0f / 640.0f, 1.0f - 3.0f / 360.0f};
     if (!b.valid) return Cover::kPart;
     if (!(b.lo[0] <= -kEdge[0] && b.hi[0] >= kEdge[0] && b.lo[1] <= -kEdge[1] && b.hi[1] >= kEdge[1])) {
         // Part of the screen, but for an effect past one of the screen's
@@ -85,6 +88,98 @@ inline Cover classify(const Bounds& b, bool textured, uint32_t width, uint32_t h
     const float shape = height ? static_cast<float>(width) / static_cast<float>(height) : 0.0f;
     if (width >= 960 && shape > 1.6f && shape < 1.95f && uv_w > 0.9f && uv_h > 0.9f) return Cover::kPicture;
     return Cover::kOther;
+}
+
+// A fill made of tiles: one piece of a texture drawn again and again side
+// by side, as quads of the 2D layer (the PAINT screens' fine dots over the
+// room are some 900 quads of 32 x 32 pixels, each one 32 x 32 cell of an
+// atlas, which cannot repeat by itself as a texture whose sampler wraps
+// would). Boxed, the fill ends at the box's edges with the picture going on
+// beside it. `Spread`: how far the quads of one piece (all of one size)
+// reached, how many there were and their size.
+struct Spread {
+    float lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY}, size[2] = {0, 0};
+    uint32_t count = 0;
+    void add(const Bounds& b) {
+        for (int a = 0; a < 2; ++a) {
+            lo[a] = std::fmin(lo[a], b.lo[a]), hi[a] = std::fmax(hi[a], b.hi[a]);
+            size[a] = std::fmax(size[a], b.hi[a] - b.lo[a]);
+        }
+        ++count;
+    }
+    void add(const Spread& s) {
+        for (int a = 0; a < 2; ++a) {
+            lo[a] = std::fmin(lo[a], s.lo[a]), hi[a] = std::fmax(hi[a], s.hi[a]);
+            size[a] = std::fmax(size[a], s.size[a]);
+        }
+        count += s.count;
+    }
+};
+
+// Whether the quads of one piece `s` tile the screen from edge to edge
+// across `axis` (0: x, 1: y): 8 of them or more, and enough to lie side by
+// side all the way (a row of icons with gaps between them is not a fill).
+inline bool tiles_across(const Spread& s, int axis) {
+    return s.count >= 8 && s.lo[axis] <= -kEdge[axis] && s.hi[axis] >= kEdge[axis] &&
+           static_cast<float>(s.count) * s.size[axis] >= 0.99f * (s.hi[axis] - s.lo[axis]);
+}
+
+// Whether a quad reaching `b` lies at the screen's edge across `axis`, at
+// least partly inside, and is no more than half the screen that way: a
+// tile at the edge of such a fill.
+inline bool at_edge(const Bounds& b, int axis) {
+    if (!b.valid || !(b.hi[axis] - b.lo[axis] <= 1.0f)) return false;
+    return (b.lo[axis] <= -kEdge[axis] && b.hi[axis] > -1.0f) || (b.hi[axis] >= kEdge[axis] && b.lo[axis] < 1.0f);
+}
+
+// How many copies of a tile at the edge go on the fill out to the
+// picture's edges, side by side at its own size: `lo`..`hi` where it is
+// drawn across `axis` (the picture's normalized device coordinates; the
+// box spans -`share`..`share` of them), `before` towards -1 (from the box's
+// lower edge), `after` towards 1. At most kMaxCopies each way.
+constexpr uint32_t kMaxCopies = 64;
+inline void tile_copies(float lo, float hi, float share, int axis, uint32_t& before, uint32_t& after) {
+    before = after = 0;
+    const float size = hi - lo, edge = share * kEdge[axis];
+    if (!(size > 0.0f) || !(share > 0.0f) || !(share < 1.0f)) return;
+    const auto copies = [&](float room) {
+        // (A thousandth of a tile short counts as there: a fit to the pixel
+        // takes no copy past the edge.)
+        return room > 0.0f ? static_cast<uint32_t>(std::fmin(std::ceil(room / size - 1e-3f), static_cast<float>(kMaxCopies)))
+                           : 0u;
+    };
+    if (lo <= -edge && hi > -share) before = copies(lo + 1.0f);
+    if (hi >= edge && lo < share) after = copies(1.0f - hi);
+}
+
+// A band of the 2D layer from edge to edge of the screen (a bar or a line
+// under a menu, a shade along the bottom, a plain colour strip), drawn 1:1
+// or stretched one way, ended at the box's edges with the picture going on
+// beside it; stretched to the picture its middle would stretch too (a
+// title on a line). Whether a quad reaching `b` goes from edge to edge
+// across `axis`.
+inline bool across(const Bounds& b, int axis) {
+    return b.valid && b.lo[axis] <= -kEdge[axis] && b.hi[axis] >= kEdge[axis];
+}
+
+// What such a band is: light added past the screen's edges is an effect
+// sweeping through (the streak behind "K.O.", sliding), which spills as it
+// is (kOther), its parts past the screen's edges showing beside the box;
+// anything else is a band whose ends go on (kBand).
+inline Cover band(const Bounds& b, int axis, bool adds_light) {
+    const float pixel = axis == 0 ? 1.0f / 640.0f : 1.0f / 360.0f;
+    const bool past = b.lo[axis] < -1.0f - pixel || b.hi[axis] > 1.0f + pixel;
+    return adds_light && past ? Cover::kOther : Cover::kBand;
+}
+
+// Where a band reaching `lo`..`hi` across the way the picture is wider
+// (higher) is drawn as the box shows it, in the picture's normalized device
+// coordinates (the box spans -`share`..`share`): `ends`, no further than
+// the box's edges. Beyond them, out to the picture's edges, its ends go on
+// as the texture is there (its texels at the box's edge, drawn again).
+inline void band_ends(float lo, float hi, float share, float ends[2]) {
+    ends[0] = std::fmax(lo, -share);
+    ends[1] = std::fmin(hi, share);
 }
 
 // Whether a picture's border is dark all round, black or see-through: a
@@ -151,7 +246,13 @@ inline bool over_whole_picture(Cover cover, bool wide_under) {
 // does, a streak of light flying in) is drawn at the box's scale but not
 // cut at its edges, which showed as a word or a streak ending in straight
 // lines in mid-picture.
-inline bool spills(Cover cover, bool wide_under) { return wide_under && cover == Cover::kOther; }
+// A tile at the edge of a fill of tiles (kTile) spills too, with copies of
+// itself out to the picture's edges, and a band (kBand) with its ends drawn
+// on to them (Renderer::out_of_box): the fill goes on at its own density,
+// the band at its own size, neither stretched.
+inline bool spills(Cover cover, bool wide_under) {
+    return wide_under && (cover == Cover::kOther || cover == Cover::kTile || cover == Cover::kBand);
+}
 
 // The matrix (4 x 4, row vectors) of such a quad, for a viewport over the
 // whole picture rather than the box: x (y) scaled by the box's share of the
