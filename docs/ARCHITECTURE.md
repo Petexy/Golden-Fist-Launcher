@@ -710,13 +710,20 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   GLSL `tex_scale2`, `dc.wide`). The game's own dynamic width (its scene at
   960 or 1024 of the 1280 columns when its GPU clock says it is slow) is
   scaled the same.
-- **The scene's view** (`title/wide_view.cpp`): the render camera's update
-  (`sub_0878CA8C`, every frame) makes its projection (+0xA0) and
-  view-projection (+0x60) from the camera's field of view and its shape
-  (+0x50, 16:9). After it the projection's x scale is the y one over the
-  picture's shape (Hor+: the 16:9 middle shows what the 16:9 picture
-  shows), or for a higher picture its y scale the x one times it (Vert+),
-  and the view-projection's column scaled the same. The scene's culling
+- **The scene's view** (`title/wide_view.cpp`): a camera's update
+  (`sub_0878CA8C`, r3 the camera + 0x10, every frame for each of the
+  title's cameras) makes its projection (+0xA0) and view-projection (+0x60)
+  from the camera's field of view and its shape (+0x50, 16:9). After it the
+  projection's x scale is the y one over the picture's shape (Hor+: the
+  16:9 middle shows what the 16:9 picture shows), or for a higher picture
+  its y scale the x one times it (Vert+), and the view-projection's column
+  scaled the same: for every camera the update makes for a 16:9 picture
+  (shadow and reflection cameras of other shapes are left alone), and the
+  fight's render camera (`*(*(*0x1084FEBC + 732) + 392)`). The intros, the
+  round call ("ROUND 1", "FIGHT") and the customization screens draw the
+  scene with other cameras than the fight's: widening only that one left
+  them stretched 1.25 times across a 20:9 picture, and the view snapped
+  wider as control was given. The scene's culling
   (`sub_050F54E4` reads both matrices), its draws and effects follow; the
   camera's logic, which places the camera, reads the field of view and
   +0x50, which stay: fights are frame for frame the same (the frame-locked
