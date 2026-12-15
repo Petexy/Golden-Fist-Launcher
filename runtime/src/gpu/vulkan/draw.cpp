@@ -1076,9 +1076,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             }
             if (t->viewed) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
-                             t->viewed->scale > 1};
+                             t->viewed->scale.upscaled()};
             } else {
-                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
+                             t->scale.upscaled()};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
@@ -1207,24 +1208,42 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     dc.step_rate[0] = r(reg::VGT_INSTANCE_STEP_RATE_0);
     dc.step_rate[1] = r(reg::VGT_INSTANCE_STEP_RATE_0 + 4);
     // The pass's scale: its attachments are all upscaled or none is.
-    float pass_scale = 0;
-    bool mixed_scales = false;
+    Scale pass_scale;
+    bool scale_taken = false, mixed_scales = false;
     const auto take_scale = [&](const Target* t) {
         if (t == nullptr) return;
-        if (pass_scale != 0 && pass_scale != t->scale) mixed_scales = true;
-        pass_scale = std::max(pass_scale, t->scale);
+        if (scale_taken && pass_scale != t->scale) mixed_scales = true;
+        if (!scale_taken || t->scale.upscaled()) pass_scale = t->scale;
+        scale_taken = true;
     };
     for (uint32_t i = 0; i < color_count; ++i) take_scale(colors[i]);
     take_scale(depth);
-    if (pass_scale == 0) pass_scale = 1;
     if (mixed_scales) {
         report_once("draw into upscaled and title-sized targets at once, twice the scale",
-                    static_cast<uint32_t>(2 * pass_scale));
+                    static_cast<uint32_t>(2 * pass_scale.y));
+    }
+    // The 2D layer of a picture that is not 16:9 (Lumen's HUD and menus):
+    // drawn into the 16:9 box in the middle of the TV image, at scale_ by
+    // both axes, rather than across the whole picture (Renderer::boxed).
+    // But for a picture of the scene it shows (a texture copied from or
+    // showing a screen-sized target: the pause menu's background, the last
+    // frame of the fight behind it), which is as wide as the picture.
+    int32_t pixel_offset[2] = {0, 0};
+    bool shows_picture = false;
+    for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) shows_picture = shows_picture || ps_textures[slot].scaled;
+    if (!shows_picture && boxed(colors[0], depth)) {
+        pass_scale = {scale_, scale_};
+        pixel_offset[0] = box_x_;
+        pixel_offset[1] = box_y_;
     }
     dc.alpha_ref = std::bit_cast<float>(r(reg::SX_ALPHA_REF));
-    dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale;
-    dc.pixel_scale = pass_scale;
-    dc.texture_scale = scale_;
+    dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale.y;
+    dc.pixel_scale = pass_scale.y;
+    dc.texture_scale = screen_scale_.y;
+    dc.pixel_scale_x = pass_scale.x;
+    dc.texture_scale_x = screen_scale_.x;
+    dc.pixel_offset_x = static_cast<float>(pixel_offset[0]);
+    dc.pixel_offset_y = static_cast<float>(pixel_offset[1]);
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
         if (vs_textures[slot].scaled) dc.vs_scaled_textures |= 1u << slot;
         if (ps_textures[slot].scaled) dc.ps_scaled_textures |= 1u << slot;
@@ -1669,11 +1688,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const float zscale = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + 16));
     const float zoffset = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + 20));
     VkViewport viewport{};
-    const float vscale = pass_scale;
-    viewport.x = (xoffset - xscale) * vscale;
-    viewport.width = 2.0f * xscale * vscale;
-    viewport.y = (yoffset - yscale) * vscale;
-    viewport.height = 2.0f * yscale * vscale;
+    const float ox = dc.pixel_offset_x, oy = dc.pixel_offset_y; // (0 but in the 16:9 box of a wider picture)
+    viewport.x = (xoffset - xscale) * pass_scale.x + ox;
+    viewport.width = 2.0f * xscale * pass_scale.x;
+    viewport.y = (yoffset - yscale) * pass_scale.y + oy;
+    viewport.height = 2.0f * yscale * pass_scale.y;
     if (viewport.width <= 0.0f) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
@@ -1695,11 +1714,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // An edge takes the image pixels whose centres are inside it: e * scale
     // at the whole scales; at 1.5 the pixels a title pixel covers more than
     // half of (as the rasteriser's coverage of the scaled viewport).
-    const auto edge = [&](int32_t e) { return static_cast<int32_t>(std::ceil(e * pass_scale - 0.5f)); };
-    x0 = edge(x0);
-    y0 = edge(y0);
-    x1 = edge(x1);
-    y1 = edge(y1);
+    const auto edge = [&](int32_t e, float scale) { return static_cast<int32_t>(std::ceil(e * scale - 0.5f)); };
+    x0 = edge(x0, pass_scale.x) + pixel_offset[0];
+    y0 = edge(y0, pass_scale.y) + pixel_offset[1];
+    x1 = edge(x1, pass_scale.x) + pixel_offset[0];
+    y1 = edge(y1, pass_scale.y) + pixel_offset[1];
+    if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
+        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(scaled(1280, scale_)));
+        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(scaled(720, scale_)));
+    }
     x1 = std::min<int32_t>(x1, static_cast<int32_t>(pass_width_));
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));
     VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(std::max(x1 - x0, 0)), static_cast<uint32_t>(std::max(y1 - y0, 0))}};
@@ -1880,8 +1903,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     video_chunks_touched_ |= draw_video_chunks_; // (an upload may have submitted since the copies)
     if (profiling_) {
         profile_mark("draw", colors[0] ? colors[0]->address : depth ? depth->address : 0,
-                     (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale) : 0) << 16 |
-                         (colors[0] ? scaled(colors[0]->height, colors[0]->scale) : 0),
+                     (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale.x) : 0) << 16 |
+                         (colors[0] ? scaled(colors[0]->height, colors[0]->scale.y) : 0),
                      d.count * std::max(instances, 1u));
     }
 

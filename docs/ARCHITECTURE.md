@@ -687,6 +687,67 @@ the stills differ; chroma moves by a * the stills' difference. The copyright
 lines (700x32 textures) lose the three words before the last seven ("Wii U
 EDITION" before "& (C) 2012 …") and are centred again.
 
+## The picture's shape: no black bars
+
+On a screen that is not 16:9 (ultrawide 21:9 or 32:9, 16:10 laptops and the
+Steam Deck, 20:9 phones) the game draws a picture of the screen's shape:
+the scene sees more of the world, the 2D layer (HUD, menus, Lumen's
+screens) stays a 16:9 box in the middle. display.ini's `picture = fill`
+(the default; the launcher's Settings > Display > Picture: Fill the screen
+or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
+
+- **Shape and size** (`Renderer::set_picture`, renderer.cpp): the shape is
+  the window's (the screen's when fullscreen; `host::picture_aspect`),
+  clamped to 4:3..32:9; within 0.3 % of 16:9 it is 16:9 and nothing below
+  changes. Wider: as high as the 16:9 picture at the render scale, wider
+  (1280x720 at scale 1 becomes 1600x720 at 20:9, 2560x720 at 32:9; the
+  scene's width costs that much more per pixel pass); higher: as wide,
+  higher (1280x800 at 16:10). Screen-sized targets then have a scale by
+  axis (`Scale{x, y}` in `Target`/`Texture`; x = y = the render scale on a
+  16:9 picture): every place that scaled a size, a copy, a viewport or a
+  scissor does it by axis, and the translated shaders get the x scale
+  beside the y one (`DrawConstants::pixel_scale_x`, `texture_scale_x`;
+  GLSL `tex_scale2`, `dc.wide`). The game's own dynamic width (its scene at
+  960 or 1024 of the 1280 columns when its GPU clock says it is slow) is
+  scaled the same.
+- **The scene's view** (`title/wide_view.cpp`): the render camera's update
+  (`sub_0878CA8C`, every frame) makes its projection (+0xA0) and
+  view-projection (+0x60) from the camera's field of view and its shape
+  (+0x50, 16:9). After it the projection's x scale is the y one over the
+  picture's shape (Hor+: the 16:9 middle shows what the 16:9 picture
+  shows), or for a higher picture its y scale the x one times it (Vert+),
+  and the view-projection's column scaled the same. The scene's culling
+  (`sub_050F54E4` reads both matrices), its draws and effects follow; the
+  camera's logic, which places the camera, reads the field of view and
+  +0x50, which stay: fights are frame for frame the same (the frame-locked
+  fight log: places, health, moves, frames, hit events, buttons and the
+  camera's eye, target, field of view and shape; 4380 battle frames).
+- **The 16:9 box** (`Renderer::boxed`, draw.cpp): a draw into the TV image
+  (the target the title copies to the TV's scan buffer) with a depth
+  buffer bound is Lumen's 2D layer: its viewport and scissor go into the
+  box in the middle at the render scale, `gl_FragCoord` counted from the
+  box's corner. The scene reaches the TV image in a draw without a depth
+  buffer (the upscale from its own target) and stays across the whole
+  picture, as does a draw showing a picture of the scene (a texture of a
+  screen-sized target: the pause menu's frozen fight behind it). 2D-only
+  screens (most menus, character select, VS, loading) show the box with
+  bars; screens with a 3D scene behind (the main menu's stadium, Arcade's
+  intros, fights, win poses) fill.
+- **Overlay and touch**: the overlay's quads (Practice's panels, the added
+  fighters' gauges, PAINT's pointer, the top view's window) go in the box,
+  its solids across the picture through the widened camera. The
+  presentation fills a swapchain whose shape is within 1 % of the
+  picture's (`touch::fill`: no bars of a pixel or two), and the GamePad's
+  touch screen is the box (`touch::box_in`, `host::note_picture`), so the
+  mouse and PAINT's strokes land where they are drawn.
+- **The shape changing** (F11, the window resized): once the window has
+  kept a new shape for 0.3 s, between two frames, the screen-sized targets
+  are made again at the new size with their content scaled into them
+  (`check_picture`, `rescale_target`) and the copies made from them are
+  copied again. `TTT2_ASPECT=20:9` (or `2400x1080`, `2.22`; `32:9,16:10@118`
+  changes it after 118 s) gives tests a shape; `TTT2_PICTURE=fill|16:9`
+  wins over display.ini; `TTT2_TRACE_WIDE=1` logs the projection changes.
+
 ## Practice: position reset
 
 In Practice, 3 and − (Select) pressed together put both fighters back
@@ -2882,7 +2943,8 @@ U game does; see [Input delay](#input-delay)), `async_shaders = yes` or
 `no` (default no; yes: shaders compile in the background and what is seen
 for the first time may appear a few frames late) and `precompile_shaders =
 yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
-before it starts the game).
+before it starts the game) and `picture = fill` or `16:9` (default fill:
+[the picture fills a screen of another shape](#the-pictures-shape-no-black-bars)).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
@@ -2985,6 +3047,9 @@ debugging:
 | `TTT2_KEEP_MEMORY=0` | leave the memory the GPU reads to the kernel (no "memory" thread) |
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
+| `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
+| `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
+| `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |
 | `TTT2_LATE_PIPELINES=<n>` | new pipelines a frame may leave to the workers (4) |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |

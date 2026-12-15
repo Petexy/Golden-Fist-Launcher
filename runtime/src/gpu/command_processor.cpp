@@ -648,6 +648,12 @@ void set_cpu_read_targets(uint32_t bytes) { g_cpu_read_targets.store(bytes, std:
 
 uint32_t cpu_read_targets() { return g_cpu_read_targets.load(std::memory_order_relaxed); }
 
+namespace {
+std::atomic<float> g_picture_aspect{16.0f / 9.0f};
+}
+void set_picture_aspect(float aspect) { g_picture_aspect.store(aspect, std::memory_order_relaxed); }
+float picture_aspect() { return g_picture_aspect.load(std::memory_order_relaxed); }
+
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;
     std::lock_guard lock(g_written_mutex);

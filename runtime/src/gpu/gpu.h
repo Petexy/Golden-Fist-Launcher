@@ -40,6 +40,13 @@ void cpu_wrote(uint32_t address, uint32_t size);
 void set_cpu_read_targets(uint32_t bytes);
 uint32_t cpu_read_targets();
 
+// The shape of the picture the renderer draws, width over height: 16:9, or
+// the screen's when display.ini's `picture` fills a screen that is not
+// 16:9 (the title's camera is then widened to it: title/wide_view.cpp).
+// Set by the renderer, read on any thread.
+void set_picture_aspect(float aspect);
+float picture_aspect();
+
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).
 uint64_t clock();

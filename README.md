@@ -74,6 +74,8 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 - **120 frames per second** on displays of 100 Hz and more, with the game's logic still at 60, and **even frame
   pacing** on 120 Hz and 240 Hz displays.
 - **Higher resolutions**: up to 4x the original 720p (5120x2880), chosen for your display by default.
+- **No black bars** on ultrawide, 16:10 and phone screens: the fights fill the screen, the HUD stays 16:9 in the
+  middle.
 - **No forced input delay**: the two frames the Wii U game waits after each button press are gone (a setting puts
   them back).
 

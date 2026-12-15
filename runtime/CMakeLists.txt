@@ -85,7 +85,8 @@ add_library(cafe_runtime OBJECT
     src/title/roster.cpp
     src/title/solo_ghost.cpp
     src/title/transformation.cpp
-    src/title/warp.cpp)
+    src/title/warp.cpp
+    src/title/wide_view.cpp)
 target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
 find_package(Vulkan REQUIRED)

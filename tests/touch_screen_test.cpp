@@ -121,8 +121,32 @@ void cursor() {
 
 } // namespace
 
+// A picture of another shape than 16:9 (display.ini's picture = fill): it
+// fills a swapchain of nearly its shape; the touch screen is its 16:9 box.
+void filling() {
+    bool one = true;
+    // 20:9 picture (1600x720) on a 2400x1080 phone: the whole screen.
+    check(same(fill(2400, 1080, 1600, 720, &one), {0, 0, 2400, 1080}) && !one, "20:9 picture on a 20:9 screen");
+    // A swapchain a few pixels off the picture's shape (under 1 %): stretched over it, no bars of a pixel.
+    check(same(fill(2408, 1080, 1600, 720, &one), {0, 0, 2408, 1080}) && !one, "2408x1080: within 1 %, filled");
+    // Within 2 pixels of the picture: 1:1 as letterbox() shows it.
+    check(same(fill(1601, 720, 1600, 720, &one), {0, 0, 1600, 720}) && one, "a pixel larger: 1:1");
+    // Another shape (a window resized, the picture not made again yet): letterboxed.
+    check(same(fill(1920, 1080, 1600, 720), letterbox(1920, 1080, 1600, 720)), "16:9 window, 20:9 picture: bars");
+    // The box: 1280x720 in the middle of 1600x720, shown at 2400x1080: 1920x1080 from x 240.
+    check(same(box_in({0, 0, 2400, 1080}, 1600, 720, 160, 0, 1280, 720), {240, 0, 1920, 1080}), "box of 20:9");
+    // 16:10 (1280x800, the box 40 rows down) shown at 1920x1200: 1920x1080 from y 60.
+    check(same(box_in({0, 0, 1920, 1200}, 1280, 800, 0, 40, 1280, 720), {0, 60, 1920, 1080}), "box of 16:10");
+    // A touch in the box's middle is the picture's middle for the touch screen.
+    const std::optional<Point> p = picture_point(1200, 540, 2400, 1080, 2400, 1080, box_in({0, 0, 2400, 1080}, 1600, 720, 160, 0, 1280, 720));
+    check(p && near(p->x, 0.5f) && near(p->y, 0.5f), "middle of the 20:9 screen: middle of the touch screen");
+    check(!picture_point(100, 540, 2400, 1080, 2400, 1080, box_in({0, 0, 2400, 1080}, 1600, 720, 160, 0, 1280, 720)),
+          "left of the box: no touch");
+}
+
 int main() {
     letterboxing();
+    filling();
     points();
     cursor();
     if (g_failures) return EXIT_FAILURE;

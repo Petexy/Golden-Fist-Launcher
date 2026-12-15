@@ -90,6 +90,10 @@ bool run_event_loop(const std::function<bool()>& finished);
 std::vector<const char*> vulkan_instance_extensions();
 VkSurfaceKHR create_vulkan_surface(VkInstance instance);
 void drawable_size(uint32_t& width, uint32_t& height);
+// The shape of the picture the renderer draws, width over height: the
+// window's (the screen's when fullscreen) with display.ini's `picture =
+// fill`, 16:9 with `16:9`; TTT2_ASPECT says another (tests: "20:9").
+float picture_aspect();
 // Where the last image was shown: its rectangle in a swapchain of extent_w x
 // extent_h pixels (letterboxed, host/touch_screen.h).
 void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h);

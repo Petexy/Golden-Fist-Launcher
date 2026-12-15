@@ -422,13 +422,16 @@ VkPipeline Renderer::overlay_solid_pipeline(VkFormat format, int pass) {
 }
 
 void Renderer::draw_overlay_solids(const Image& target, const void* scene_pointer, const float* view_projection,
-                                   const float* view) {
+                                   const float* view, const float* area) {
     const overlay::Scene& scene = *static_cast<const overlay::Scene*>(scene_pointer);
     SolidPush push{};
     if (!invert(view_projection, push.inverse_view_projection)) return;
-    // The view (TV pixels) in the image.
-    const float sx = static_cast<float>(target.width) / overlay::kWidth, sy = static_cast<float>(target.height) / overlay::kHeight;
-    push.origin[0] = view[0] * sx, push.origin[1] = view[1] * sy;
+    // The view (TV pixels) in the image (in `area` of it: the 16:9 box of a
+    // wider picture).
+    const float whole[4] = {0, 0, static_cast<float>(target.width), static_cast<float>(target.height)};
+    if (area == nullptr) area = whole;
+    const float sx = area[2] / overlay::kWidth, sy = area[3] / overlay::kHeight;
+    push.origin[0] = area[0] + view[0] * sx, push.origin[1] = area[1] + view[1] * sy;
     push.size[0] = (view[2] - view[0]) * sx, push.size[1] = (view[3] - view[1]) * sy;
     end_rendering();
     if (overlay_depth_.image == VK_NULL_HANDLE || overlay_depth_.width != target.width ||
@@ -486,7 +489,7 @@ void Renderer::draw_overlay_solids(const Image& target, const void* scene_pointe
     info.pColorAttachments = &attachment;
     info.pDepthAttachment = &depth;
     vkCmdBeginRendering(c, &info);
-    const VkViewport viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    const VkViewport viewport{area[0], area[1], area[2], area[3], 0, 1};
     const int32_t x0 = std::max(0, static_cast<int32_t>(push.origin[0])), y0 = std::max(0, static_cast<int32_t>(push.origin[1]));
     const VkRect2D scissor{{x0, y0},
                            {std::min(target.width - static_cast<uint32_t>(x0), static_cast<uint32_t>(std::ceil(push.size[0]))),
@@ -507,26 +510,48 @@ void Renderer::draw_overlay_solids(const Image& target, const void* scene_pointe
     dynamic_valid_ = false;
 }
 
+// The 16:9 box of the TV image's 2D layer in `target` (an image of the TV
+// picture's size, or another's: scaled to it), x, y, width, height in its
+// pixels: the whole of a 16:9 picture.
+void Renderer::overlay_box(const Image& target, float box[4]) const {
+    const float sx = static_cast<float>(target.width) / static_cast<float>(picture_w_);
+    const float sy = static_cast<float>(target.height) / static_cast<float>(picture_h_);
+    box[0] = static_cast<float>(box_x_) * sx, box[1] = static_cast<float>(box_y_) * sy;
+    box[2] = static_cast<float>(scaled(1280, scale_)) * sx, box[3] = static_cast<float>(scaled(720, scale_)) * sy;
+    if (box_x_ == 0 && box_y_ == 0) box[0] = box[1] = 0, box[2] = static_cast<float>(target.width), box[3] = static_cast<float>(target.height);
+}
+
 void Renderer::draw_overlay(const Image& target) {
     const overlay::State state = overlay::current();
     static constexpr float kWhole[4] = {0, 0, overlay::kWidth, overlay::kHeight};
-    draw_overlay_quads(target, overlay_hud_atlas_, state.hud_atlas, state.hud_quads);
+    // The quads are 2D (Practice's panels, gauges, the pointer): in the 16:9
+    // box of a wider picture, as the title's HUD. The scene's solids are in
+    // the world: over the whole picture, through the title's (widened)
+    // camera.
+    float box[4];
+    overlay_box(target, box);
+    draw_overlay_quads(target, overlay_hud_atlas_, state.hud_atlas, state.hud_quads, box);
     if (state.scene) draw_overlay_solids(target, state.scene.get(), state.scene->view_projection, kWhole);
-    draw_overlay_quads(target, overlay_atlas_, state.atlas, state.quads);
+    draw_overlay_quads(target, overlay_atlas_, state.atlas, state.quads, box);
     if (state.window && view_image_valid_) {
+        // (The window shows a part of the box of the frame drawn again.)
         const overlay::Window& w = *state.window;
-        const overlay::Quad q{w.rect[0], w.rect[1], w.rect[2], w.rect[3], w.crop[0] / overlay::kWidth,
-                              w.crop[1] / overlay::kHeight, w.crop[2] / overlay::kWidth, w.crop[3] / overlay::kHeight,
-                              0xFFFFFFFF, 0xFFFFFFFF};
-        draw_overlay_image(target, view_image_, {q}, true);
-        if (state.scene) draw_overlay_solids(target, state.scene.get(), w.view_projection, w.rect);
+        float v[4];
+        overlay_box(view_image_, v);
+        const float u0 = v[0] / static_cast<float>(view_image_.width), du = v[2] / static_cast<float>(view_image_.width);
+        const float v0 = v[1] / static_cast<float>(view_image_.height), dv = v[3] / static_cast<float>(view_image_.height);
+        const overlay::Quad q{w.rect[0], w.rect[1], w.rect[2], w.rect[3], u0 + w.crop[0] / overlay::kWidth * du,
+                              v0 + w.crop[1] / overlay::kHeight * dv, u0 + w.crop[2] / overlay::kWidth * du,
+                              v0 + w.crop[3] / overlay::kHeight * dv, 0xFFFFFFFF, 0xFFFFFFFF};
+        draw_overlay_image(target, view_image_, {q}, true, box);
+        if (state.scene) draw_overlay_solids(target, state.scene.get(), w.view_projection, w.rect, box);
     }
-    draw_overlay_quads(target, overlay_pointer_atlas_, state.pointer_atlas, state.pointer_quads);
+    draw_overlay_quads(target, overlay_pointer_atlas_, state.pointer_atlas, state.pointer_quads, box);
 }
 
 void Renderer::draw_overlay_quads(const Image& target, OverlayAtlas& cached,
                                   const std::shared_ptr<const overlay::Atlas>& atlas,
-                                  const std::shared_ptr<const std::vector<overlay::Quad>>& quads) {
+                                  const std::shared_ptr<const std::vector<overlay::Quad>>& quads, const float* area) {
     if (!quads || !atlas || atlas->width == 0) return;
     end_rendering();
     if (atlas.get() != cached.source) {
@@ -549,12 +574,12 @@ void Renderer::draw_overlay_quads(const Image& target, OverlayAtlas& cached,
         cached.source = atlas.get();
         cached.keep = atlas;
     }
-    draw_overlay_image(target, cached.image, *quads);
+    draw_overlay_image(target, cached.image, *quads, false, area);
 }
 
 // Quads sampling `image`.
 void Renderer::draw_overlay_image(const Image& target, const Image& image_source, const std::vector<overlay::Quad>& quads,
-                                  bool opaque) {
+                                  bool opaque, const float* area) {
     VkDeviceSize offset = 0;
     auto* instances = reinterpret_cast<Instance*>(upload(quads.size() * sizeof(Instance), 16, offset));
     for (size_t i = 0; i < quads.size(); ++i) {
@@ -579,7 +604,8 @@ void Renderer::draw_overlay_image(const Image& target, const Image& image_source
     info.colorAttachmentCount = 1;
     info.pColorAttachments = &attachment;
     vkCmdBeginRendering(c, &info);
-    const VkViewport viewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    const VkViewport viewport = area ? VkViewport{area[0], area[1], area[2], area[3], 0, 1}
+                                     : VkViewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
     const VkRect2D scissor{{0, 0}, {target.width, target.height}};
     vkCmdSetViewport(c, 0, 1, &viewport);
     vkCmdSetScissor(c, 0, 1, &scissor);

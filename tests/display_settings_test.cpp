@@ -9,6 +9,8 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cmath>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -347,10 +349,10 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 8, "a header of two lines and six settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 9, "a header of two lines and seven settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 8) {
+    if (lines.size() == 9) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
@@ -360,6 +362,7 @@ void test_format() {
         check(lines[5].starts_with("input_delay = no  # "), "input delay line: " + lines[5]);
         check(lines[6].starts_with("async_shaders = no  # "), "shaders line: " + lines[6]);
         check(lines[7].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[7]);
+        check(lines[8].starts_with("picture = fill  # "), "picture line: " + lines[8]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -367,13 +370,58 @@ void test_format() {
         for (const Resolution resolution : display::kResolutions) {
             for (const bool interpolation : {false, true}) {
                 for (const bool input_delay : {false, true}) {
-                    const display::Settings settings{fullscreen, resolution, interpolation, input_delay};
-                    const display::Parsed parsed = display::parse(display::format(settings));
-                    check(parsed.settings == settings && parsed.given == 6 && parsed.warnings.empty(),
-                          "round trip of " + text_of(settings));
+                    for (const display::Picture picture : display::kPictures) {
+                        display::Settings settings{fullscreen, resolution, interpolation, input_delay};
+                        settings.picture = picture;
+                        const display::Parsed parsed = display::parse(display::format(settings));
+                        check(parsed.settings == settings && parsed.given == 7 && parsed.warnings.empty(),
+                              "round trip of " + text_of(settings) + ", picture " +
+                                  std::string(display::name_of(picture)));
+                    }
                 }
             }
         }
+    }
+}
+
+// The picture's shape (display.ini's picture, TTT2_PICTURE) and TTT2_ASPECT's screen shapes.
+void test_picture() {
+    check(display::Settings{}.picture == display::Picture::kFill, "the picture fills a screen of another shape unless told not to");
+    check(display::name_of(display::Picture::kFill) == "fill" && display::name_of(display::Picture::k16x9) == "16:9",
+          "picture names");
+    check(display::picture_named("FILL") == display::Picture::kFill && display::picture_named("16:9") ==
+                                                                          display::Picture::k16x9,
+          "picture named, either case");
+    for (const char* name : {"", "16x9", "full", "16:10", "fill please"}) {
+        check(!display::picture_named(name), std::string("no picture named \"") + name + "\"");
+    }
+    const display::Parsed p = display::parse("picture = 16:9  # bars\n");
+    check(p.settings.picture == display::Picture::k16x9 && p.given == 1 && p.warnings.empty(), "picture = 16:9 read");
+    const display::Parsed bad = display::parse("picture = 21:9\n");
+    check(bad.settings.picture == display::Picture::kFill && bad.warnings.size() == 1 &&
+              bad.warnings[0].text.find("is not fill or 16:9") != std::string::npos,
+          "picture = 21:9 left out with a warning");
+    std::vector<std::string> log;
+    display::Settings bars;
+    bars.picture = display::Picture::k16x9;
+    check(display::resolve(display::Settings{}, nullptr, nullptr, nullptr, nullptr, nullptr, log).fill,
+          "fill from the file's default");
+    check(!display::resolve(bars, nullptr, nullptr, nullptr, nullptr, nullptr, log).fill, "16:9 from the file");
+    log.clear();
+    check(display::resolve(bars, nullptr, nullptr, nullptr, nullptr, nullptr, log, "fill").fill &&
+              log.size() == 1 && log[0] == "display: TTT2_PICTURE=fill",
+          "TTT2_PICTURE=fill wins");
+    log.clear();
+    check(!display::resolve(bars, nullptr, nullptr, nullptr, nullptr, nullptr, log, "wide").fill && log.size() == 1 &&
+              log[0].find("is not fill or 16:9, ignored") != std::string::npos,
+          "TTT2_PICTURE=wide ignored");
+    // Screen shapes: W:H, WxH or a number.
+    const auto near = [](std::optional<float> a, double b) { return a && std::abs(*a - b) < 1e-5; };
+    check(near(display::aspect_of("20:9"), 20.0 / 9), "aspect 20:9");
+    check(near(display::aspect_of("2560x1080"), 2560.0 / 1080), "aspect 2560x1080");
+    check(near(display::aspect_of(" 1.6 "), 1.6), "aspect 1.6");
+    for (const char* text : {"", "x", "16:", ":9", "0:9", "16:0", "-2", "abc", "16:9:1"}) {
+        check(!display::aspect_of(text), std::string("no aspect \"") + text + "\"");
     }
 }
 
@@ -402,7 +450,7 @@ void test_load(const fs::path& scratch) {
     const fs::path file = scratch / "display.ini";
     const std::string name = file.string();
     const std::string defaults = "fullscreen no, resolution auto, interpolation yes, input delay no, "
-                                 "shaders in the background no, shaders prepared by the launcher yes";
+                                 "shaders in the background no, shaders prepared by the launcher yes, picture fill";
     fs::remove(file);
     const display::Loaded missing = display::load(file);
     check(missing.settings == display::Settings{} && missing.error.empty(), "missing file: defaults, no error");
@@ -423,7 +471,7 @@ void test_load(const fs::path& scratch) {
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
         "display: fullscreen yes, resolution 2560x1440, interpolation yes, input delay no, shaders in the background no, "
-        "shaders prepared by the launcher yes (from " + name + ")"};
+        "shaders prepared by the launcher yes, picture fill (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     const display::Settings written{true, Resolution::k1080, false, true, true, true};
@@ -432,7 +480,8 @@ void test_load(const fs::path& scratch) {
     check(launcher.settings == written && launcher.error.empty() &&
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, "
                                                        "interpolation no, input delay yes, shaders in the background yes, "
-                                                       "shaders prepared by the launcher yes (from " + name + ")"},
+                                                       "shaders prepared by the launcher yes, picture fill (from " +
+                                                           name + ")"},
           "the launcher's file: " + joined(launcher.log));
 
     const fs::path link = scratch / "link.ini";
@@ -662,6 +711,7 @@ int main(int argc, char** argv) {
     test_bad();
     test_duplicates();
     test_format();
+    test_picture();
     test_path(scratch);
     test_load(scratch);
     test_resolve();

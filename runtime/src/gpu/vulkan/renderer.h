@@ -25,9 +25,18 @@
 // coordinates and sizes). At 1.5 a title pixel covers one or two image
 // pixels: sizes round up (scaled()), and edges take the image pixels whose
 // centres fall inside them.
+//
+// The picture's shape (display.ini's `picture`): on a screen that is not
+// 16:9 the screen-sized targets are also wider (or higher) than 16:9, by
+// axis: `screen_scale_` x and y (Scale), the scene drawn with the title's
+// camera widened (title/wide_view.cpp), and the 2D layer (the HUD, menus:
+// Lumen's draws into the TV image) kept in the 16:9 box in its middle
+// (Renderer::box_, draw.cpp). On a 16:9 screen, or with `picture = 16:9`,
+// x = y = scale_: everything as before.
 
 #include "gpu/backend.h"
 #include "gpu/overlay.h"
+#include "host/touch_screen.h"
 #include "gpu/vulkan/context.h"
 #include "gpu/vulkan/formats.h"
 #include "gpu/vulkan/jobs.h"
@@ -66,6 +75,13 @@ inline uint32_t unscaled(uint32_t pixels, float scale) {
     return static_cast<uint32_t>(std::floor(static_cast<double>(pixels) / scale));
 }
 
+// An image's size over the title's, by axis (both 1: the title's size).
+struct Scale {
+    float x = 1, y = 1;
+    bool operator==(const Scale&) const = default;
+    bool upscaled() const { return x != 1 || y != 1; }
+};
+
 struct Image {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -85,7 +101,7 @@ struct Target {
     uint32_t tile_mode = 0;
     uint32_t base_reg = 0;  // its address register (address >> 8, the bank/pipe swizzle included)
     bool depth = false;
-    float scale = 1;        // image size over the title's size
+    Scale scale;            // image size over the title's size
     bool write_back = false; // copied to guest memory after the GPU writes it (see Renderer::retired)
     uint32_t write_back_bytes = 0; // its size if it could be (gpu::cpu_read_targets), else 0
     bool write_back_queued = false;
@@ -138,7 +154,7 @@ struct Texture {
     // what it held (set at every use, Renderer::view_target).
     const Target* viewed = nullptr;
     VkImageView target_view = VK_NULL_HANDLE;
-    float scale = 1;        // image size over the resource's size (copied from upscaled targets)
+    Scale scale;            // image size over the resource's size (copied from upscaled targets)
     // A replacement (gpu/replacements.h) matched the contents: its index,
     // the generation of replacement contents loaded, whether the image is
     // RGBA8 for them.
@@ -227,10 +243,10 @@ private:
     // Copies the top-left width x height (in the title's pixels) of a target
     // into `dst` (an image `dst_scale` times the title's size); filtered
     // when the scales differ.
-    void copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
+    void copy_target_region(const Target& src, const Image& dst, Scale dst_scale, uint32_t dst_layer,
                             uint32_t width, uint32_t height);
     bool upscaled_size(uint32_t width, uint32_t height) const;
-    uint32_t image_rows(uint32_t height, float scale) const;
+    uint32_t image_rows(uint32_t height, Scale scale) const;
     // A clear is kept with its target until something uses the image: a
     // pass into it begins with the clear (free on a tile-based GPU, which
     // else fills its tiles from an image just cleared); before anything
@@ -265,7 +281,7 @@ private:
 
     // ----------------------------------------------- textures (textures.cpp)
     Texture* texture(const uint32_t words[7]);
-    void create_texture_image(Texture& t, float scale);
+    void create_texture_image(Texture& t, Scale scale);
     void load_texture(Texture& t);
     void mark_textures_dirty(uint32_t address, uint64_t end);
     bool load_texture_from_targets(Texture& t);
@@ -687,6 +703,7 @@ private:
     // Records the copy of a presentation image into a swapchain image
     // (letterboxed, scaled by a blit; from the rendering queue).
     void record_present_blit(VkCommandBuffer cb, const Image& src, VkImage target);
+    host::touch::Rect shown_picture(int32_t extent_w, int32_t extent_h, const Image& src, bool* one_to_one);
     std::atomic<uint32_t> refreshes_per_frame_{1};
     double refresh_period_ = 1.0 / 60.0;          // seconds
     std::atomic<int64_t> tick_refresh_{0};        // refresh of the last title vblank
@@ -714,7 +731,11 @@ private:
     // there, 2 those in front.
     VkPipeline overlay_solid_pipeline(VkFormat format, int pass);
     // (view: the part of the TV image they are seen in, in its pixels)
-    void draw_overlay_solids(const Image& target, const void* scene, const float* view_projection, const float* view);
+    // (area: the part of the image that the TV's 1280 x 720 covers, x, y,
+    // width, height; null: all of it)
+    void draw_overlay_solids(const Image& target, const void* scene, const float* view_projection, const float* view,
+                             const float* area = nullptr);
+    void overlay_box(const Image& target, float box[4]) const;
     // An overlay atlas as an image, uploaded when the layer's atlas changes.
     struct OverlayAtlas {
         Image image;
@@ -723,9 +744,10 @@ private:
     };
     void draw_overlay_quads(const Image& target, OverlayAtlas& cached,
                             const std::shared_ptr<const overlay::Atlas>& atlas,
-                            const std::shared_ptr<const std::vector<overlay::Quad>>& quads);
+                            const std::shared_ptr<const std::vector<overlay::Quad>>& quads,
+                            const float* area = nullptr);
     void draw_overlay_image(const Image& target, const Image& image, const std::vector<overlay::Quad>& quads,
-                            bool opaque = false);
+                            bool opaque = false, const float* area = nullptr);
     VkPipelineLayout overlay_solid_layout_ = VK_NULL_HANDLE;
     std::map<std::pair<VkFormat, int>, VkPipeline> overlay_solid_pipelines_;
     Image overlay_depth_; // the solids' depths, at the presentation images' size
@@ -748,6 +770,34 @@ private:
     void save_sequence_image(uint32_t n);
 
     float scale_ = 1; // upscaling factor of screen-sized targets: 1, 1.5, 2, 3 or 4
+    // The screen-sized targets' scale by axis: scale_ both on a 16:9
+    // picture; x larger for a wider one, y for a higher one (set_picture).
+    Scale screen_scale_;
+    // The 16:9 box of the 2D layer in the TV image, in image pixels (its
+    // top left; scale_ times the title's 1280 x 720), and the picture
+    // (1280 x 720 times screen_scale_, rounded up).
+    int32_t box_x_ = 0, box_y_ = 0;
+    uint32_t picture_w_ = 1280, picture_h_ = 720;
+    void set_picture(float aspect); // (0 or 16/9: the 16:9 picture)
+    // The screen's shape changed (the window resized, F11): once it has
+    // kept its new shape for a moment, the screen-sized targets and what
+    // was copied from them are made again at the new picture's size, their
+    // content scaled into them (between frames: renderer.cpp).
+    void check_picture();
+    void rescale_target(Target& t, Scale scale);
+    float picture_aspect_ = 0;      // the shape set_picture was given
+    float pending_aspect_ = 0;      // another the screen has had since pending_since_
+    double pending_since_ = 0;
+    // The TV image's target (the one the title copies to the TV's scan
+    // buffer: its address), and whether a draw into `color` with `depth`
+    // belongs to the 2D layer kept in the 16:9 box: a draw into the TV
+    // image with a depth buffer (Lumen's draws: the HUD, the menus; the
+    // scene's picture is drawn into it without one).
+    uint32_t tv_address_ = 0;
+    bool boxed(const Target* color, const Target* depth) const {
+        return (box_x_ != 0 || box_y_ != 0) && color != nullptr && depth != nullptr && color->address == tv_address_ &&
+               color->scale.upscaled();
+    }
     Context ctx_;
     GuestMemory guest_;
     UploadRing ring_;
@@ -863,6 +913,7 @@ private:
     struct ScanSource {
         const Target* target = nullptr;
         uint32_t width = 0, height = 0;
+        uint32_t title_width = 0, title_height = 0; // (its size in the title's pixels)
         bool shown = false; // its frame went out: not kept when the target changes
     };
     ScanSource scan_source_[2];

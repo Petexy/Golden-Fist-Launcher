@@ -71,6 +71,11 @@ constexpr std::array<Named, 6> kNamed{{
     {Resolution::k2880, "5120x2880", 4.0f},
 }};
 
+constexpr std::array<std::pair<Picture, std::string_view>, 2> kPictureNames{{
+    {Picture::kFill, "fill"},
+    {Picture::k16x9, "16:9"},
+}};
+
 const Named& named(Resolution resolution) {
     for (const Named& n : kNamed) {
         if (n.resolution == resolution) return n;
@@ -83,7 +88,7 @@ std::string summary(const Settings& s) {
            std::string(name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
-           (s.precompile_shaders ? "yes" : "no");
+           (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture));
 }
 
 bool set(const char* value) { return value != nullptr && *value != '\0'; }
@@ -119,6 +124,35 @@ std::optional<Resolution> resolution_of_scale(std::string_view text) {
     return std::nullopt;
 }
 
+std::string_view name_of(Picture picture) {
+    for (const auto& [p, name] : kPictureNames) {
+        if (p == picture) return name;
+    }
+    return kPictureNames[0].second;
+}
+
+std::optional<Picture> picture_named(std::string_view name) {
+    for (const auto& [p, n] : kPictureNames) {
+        if (same(trim(name), n)) return p;
+    }
+    return std::nullopt;
+}
+
+std::optional<float> aspect_of(std::string_view text) {
+    text = trim(text);
+    const auto number = [](std::string_view t, double& v) {
+        const auto [end, error] = std::from_chars(t.data(), t.data() + t.size(), v);
+        return !t.empty() && error == std::errc{} && end == t.data() + t.size() && v > 0 && std::isfinite(v);
+    };
+    double w = 0, h = 1;
+    const size_t split = text.find_first_of(":xX");
+    if (split == std::string_view::npos ? !number(text, w)
+                                        : !number(text.substr(0, split), w) || !number(text.substr(split + 1), h)) {
+        return std::nullopt;
+    }
+    return static_cast<float>(w / h);
+}
+
 float auto_scale(uint32_t display_height) {
     return static_cast<float>(std::clamp<uint64_t>((uint64_t{display_height} + 719) / 720, 1, 4));
 }
@@ -135,10 +169,12 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 }
 
 Parsed parse(std::string_view text) {
-    enum Name : size_t { kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kNames };
-    static constexpr std::array<std::string_view, kNames> kIds{"fullscreen", "resolution", "interpolation",
-                                                               "input_delay", "async_shaders",
-                                                               "precompile_shaders"};
+    enum Name : size_t {
+        kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kNames
+    };
+    static constexpr std::array<std::string_view, kNames> kIds{"fullscreen",    "resolution",    "interpolation",
+                                                               "input_delay",   "async_shaders", "precompile_shaders",
+                                                               "picture"};
     Parsed parsed;
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
@@ -172,6 +208,13 @@ Parsed parse(std::string_view text) {
                 continue;
             }
             parsed.settings.resolution = *resolution;
+        } else if (which == kPicture) {
+            const std::optional<Picture> picture = picture_named(value);
+            if (!picture) {
+                parsed.warnings.push_back({number, "picture: " + quoted(value) + " is not fill or 16:9"});
+                continue;
+            }
+            parsed.settings.picture = *picture;
         } else {
             const std::optional<bool> on = yes_no(value);
             if (!on) {
@@ -213,6 +256,8 @@ std::string format(const Settings& settings) {
             "  # yes: shaders compile in the background; new things may appear a few frames late\n";
     text += std::string("precompile_shaders = ") + (settings.precompile_shaders ? "yes" : "no") +
             "  # yes: the launcher prepares the shaders seen on this computer before the game starts\n";
+    text += "picture = " + std::string(name_of(settings.picture)) +
+            "  # fill: the game's picture fills a screen that is not 16:9 (HUD and menus stay 16:9); 16:9: black bars\n";
     return text;
 }
 
@@ -269,9 +314,19 @@ Loaded load(const fs::path& file) {
 }
 
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
-               const char* input_delay, const char* async_shaders, std::vector<std::string>& log) {
+               const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
+               const char* picture) {
     Active active{settings.fullscreen, scale_of(settings.resolution), settings.interpolation ? 0u : 60u,
-                  settings.input_delay ? std::nullopt : std::optional<uint32_t>(0), settings.async_shaders};
+                  settings.input_delay ? std::nullopt : std::optional<uint32_t>(0), settings.async_shaders,
+                  settings.picture == Picture::kFill};
+    if (set(picture)) {
+        if (const std::optional<Picture> p = picture_named(picture)) {
+            active.fill = *p == Picture::kFill;
+            log.push_back(std::string("display: TTT2_PICTURE=") + picture);
+        } else {
+            log.push_back(std::string("display: TTT2_PICTURE=") + picture + " is not fill or 16:9, ignored");
+        }
+    }
     if (set(fullscreen)) {
         active.fullscreen = std::string_view(fullscreen) == "1";
         log.push_back(std::string("display: TTT2_FULLSCREEN=") + fullscreen + ": " +

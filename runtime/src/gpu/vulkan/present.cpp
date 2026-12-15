@@ -177,6 +177,29 @@ void Renderer::start_presenter() {
     std::thread([this] { presenter_main(); }).detach();
 }
 
+// Where the TV image `src` is shown in a swapchain of extent_w x extent_h:
+// letterboxed to its shape, as always for a 16:9 picture; one of another
+// shape fills a swapchain of nearly its shape (host/touch_screen.h). The
+// window's mouse finds the GamePad's touch screen, the picture's 16:9 box,
+// where it was shown last (host::note_picture).
+host::touch::Rect Renderer::shown_picture(int32_t extent_w, int32_t extent_h, const Image& src, bool* one_to_one) {
+    const int32_t iw = static_cast<int32_t>(src.width), ih = static_cast<int32_t>(src.height);
+    if (box_x_ == 0 && box_y_ == 0) {
+        const host::touch::Rect shown = host::touch::letterbox(extent_w, extent_h, iw, ih, one_to_one);
+        host::note_picture(shown, extent_w, extent_h);
+        return shown;
+    }
+    const host::touch::Rect shown = host::touch::fill(extent_w, extent_h, iw, ih, one_to_one);
+    const float sx = static_cast<float>(iw) / static_cast<float>(picture_w_);
+    const float sy = static_cast<float>(ih) / static_cast<float>(picture_h_);
+    host::note_picture(host::touch::box_in(shown, iw, ih, static_cast<int32_t>(std::lround(box_x_ * sx)),
+                                           static_cast<int32_t>(std::lround(box_y_ * sy)),
+                                           static_cast<int32_t>(std::lround(scaled(1280, scale_) * sx)),
+                                           static_cast<int32_t>(std::lround(scaled(720, scale_) * sy))),
+                       extent_w, extent_h);
+    return shown;
+}
+
 // A free presentation image the size and format of the TV scan buffer.
 uint32_t Renderer::take_present_image() {
     const ScanSource& source = scan_source_[0];
@@ -1216,10 +1239,8 @@ void Renderer::record_present_blit(VkCommandBuffer cb, const Image& src, VkImage
     const int32_t extent_w = static_cast<int32_t>(swapchain_extent_.width);
     const int32_t extent_h = static_cast<int32_t>(swapchain_extent_.height);
     bool one_to_one = false;
-    const host::touch::Rect shown = host::touch::letterbox(extent_w, extent_h, static_cast<int32_t>(src.width),
-                                                           static_cast<int32_t>(src.height), &one_to_one);
+    const host::touch::Rect shown = shown_picture(extent_w, extent_h, src, &one_to_one);
     const int32_t x = shown.x, y = shown.y, w = shown.w, h = shown.h;
-    host::note_picture(shown, extent_w, extent_h);
     transition(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearColorValue black{};
     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -1309,10 +1330,8 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     const int32_t extent_w = static_cast<int32_t>(swapchain_extent_.width);
     const int32_t extent_h = static_cast<int32_t>(swapchain_extent_.height);
     bool one_to_one = false;
-    const host::touch::Rect shown = host::touch::letterbox(extent_w, extent_h, static_cast<int32_t>(src.width),
-                                                           static_cast<int32_t>(src.height), &one_to_one);
+    const host::touch::Rect shown = shown_picture(extent_w, extent_h, src, &one_to_one);
     const int32_t x = shown.x, y = shown.y, w = shown.w, h = shown.h; // x, y -1 to 1 when 1:1
-    host::note_picture(shown, extent_w, extent_h);
     if (compute_present_) {
         transition(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         vkCmdBindPipeline(present_cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, scale_pipeline_);
