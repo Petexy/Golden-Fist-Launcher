@@ -87,7 +87,11 @@ starts fullscreen is a [setting](#display-settings)).
   16:9 in the middle. Screens that are only 2D (most menus, character
   select) keep their bars. The fight itself is exactly the same. The
   launcher's Settings > Display > Picture (Fill the screen or 16:9) turns
-  it off.
+  it off. The game stages its scenes for 16:9, so a very wide screen
+  (32:9) sometimes shows what 16:9 leaves out at the sides: after a Tag
+  Throw the partner going out backflips away and is taken off the stage
+  while still in sight there (on 21:9, only for a frame or two at the
+  edge).
 - **Even frame pacing** on 120 Hz and 240 Hz displays (with
   `VK_KHR_present_wait2`): the game's clock follows the display's
   refreshes, so every image stays on screen equally long.

@@ -766,6 +766,13 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   changes it after 118 s) gives tests a shape; `TTT2_PICTURE=fill|16:9`
   wins over display.ini; `TTT2_TRACE_WIDE=1` logs the projection changes
   and each kind of 2D draw over the whole screen once.
+- **What stays as on 16:9**: the game's staging. A partner tagged out by a
+  Tag Throw backflips away and, when his move ends, is put away inside the
+  fighter who came in (a fixed move length, not a test of what is in
+  sight): on 16:9 he is out of the picture by then, at 32:9 he vanishes at
+  the side. Changing that would change the tag's timing, so it stays.
+  The throws' cinematic cameras pick their angle at random each time, on
+  any shape alike.
 
 ## Practice: position reset
 
