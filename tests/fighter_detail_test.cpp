@@ -1,10 +1,11 @@
 // Added fighters' reduced detail (runtime/src/title/fighter_detail.h) on a made-up fighter: a body cylinder in
 // two files (its upper half in <code>.nud, its lower in parts/model/900.nud, sharing the ring between them), a 2P
-// colour layer 1 mm over part of the upper half (UVs of its own), a face patch and a donor's bare-body cut. What
-// must hold: a small body is left as it is; the reduction keeps about half the drawn vertices,
-// every polygon, every material, every index in range; every vertex written is one of the file's own (the layer's
-// of the layer's); the cut is not touched; the seam between the files stays closed; the layer covers what its
-// polygon still has there.
+// colour layer 1 mm over part of the upper half (UVs of its own), a face patch, a donor's bare-body cut and a summon
+// (skinned to a summon's bone alone). What must hold: a body within its budget is left as it is; with a budget of half
+// the vertices drawn at rest the reduction keeps about half of them (the summon reduced too, not counted), the face
+// (smaller than a stock face) whole, every polygon, every material, every index in range; every vertex written is
+// one of the file's own (the layer's of the layer's); the cut is not touched; the seam between the files stays
+// closed; the layer covers what its polygon still has there.
 
 #include "title/fighter_detail.h"
 
@@ -200,8 +201,8 @@ std::vector<uint8_t> nud(const std::vector<M>& meshes) {
 // A BONE skeleton (little-endian): a spine with TTT2's names, upright.
 std::vector<uint8_t> bone() {
     const char* names[] = {"cha:HARA_ROT1", "cha:KOSHI_jnt", "cha:MUNE1_jnt", "cha:MUNE2_jnt", "cha:KUBI_jnt",
-                           "cha:ATAMA_jnt"};
-    const int n = 6;
+                           "cha:ATAMA_jnt", "cha:OPT800_summon"};
+    const int n = 7;
     std::vector<uint8_t> d(0x40, 0);
     std::memcpy(d.data(), "BONE", 4);
     const auto le = [&](size_t at, uint32_t x) {
@@ -332,18 +333,25 @@ int main() {
     P lower = cylinder(150.0f, 250.0f, 750.0f, 60, 100, 1.0f);
     P face = cylinder(80.0f, 1300.0f, 1450.0f, 12, 32, 1.0f);
     P cut = cylinder(60.0f, 0.0f, 200.0f, 6, 16, 1.0f);
+    P summon = cylinder(100.0f, 1500.0f, 2000.0f, 30, 60, 1.0f); // skinned to the summon's bone alone
+    for (V& v : summon.v) v.bone = 6;
     const std::vector<uint8_t> body = nud({{"cha:tst_bdu", {upper, layer}}, {"cha:tst_fac", {face}},
-                                           {"ude_A_O_OBJ", {cut}}});
+                                           {"ude_A_O_OBJ", {cut}}, {"cha:tst_smn", {summon}}});
     const std::vector<uint8_t> part = nud({{"cha:tst_bdl", {lower}}});
     const std::map<std::string, std::vector<uint8_t>> files = {{"tst.nud", body}, {"parts/model/900.nud", part}};
 
-    // a body this small is left as it is (kLeaveBelow)
+    // a body within its budget is left as it is
     std::string log;
-    check(fd::reduce({{"tst.nud", nud({{"cha:tst_fac", {face}}})}}, bone(), "tst", 0.5, &log).empty(),
+    check(fd::reduce({{"tst.nud", nud({{"cha:tst_fac", {face}}})}}, bone(), "tst", fd::Options{}, &log).empty(),
           "a small body left as it is");
 
+    // the budget: half the vertices drawn at rest (the summon's not counted)
+    const size_t at_rest = upper.v.size() + layer.v.size() + lower.v.size() + face.v.size();
+    fd::Options options;
+    options.budget = at_rest / 2;
+    options.summon_bones = {6};
     log.clear();
-    const auto out = fd::reduce(files, bone(), "tst", 0.5, &log);
+    const auto out = fd::reduce(files, bone(), "tst", options, &log);
     std::fprintf(stderr, "%s", log.c_str());
     check(out.size() == 2 && out.count("tst.nud") && out.count("parts/model/900.nud"), "both files reduced");
     if (out.size() != 2) return 1;
@@ -361,8 +369,11 @@ int main() {
     after += pb.vertices.at("cha:tst_bdl")[0];
     check(after < before * 0.7 && after > before * 0.3, "about half the vertices: " + std::to_string(before) + " -> " +
                                                             std::to_string(after));
-    check(b.vertices.at("cha:tst_fac")[0] > a.vertices.at("cha:tst_fac")[0] * 0.7,
-          "the face keeps more than the body (part weight 0.3)");
+    check(b.vertices.at("cha:tst_fac")[0] == a.vertices.at("cha:tst_fac")[0],
+          "the face whole (fewer than 3,000 vertices: a stock face's)");
+    check(b.vertices.at("cha:tst_smn")[0] < a.vertices.at("cha:tst_smn")[0] * 0.8,
+          "the summon reduced as well: " + std::to_string(a.vertices.at("cha:tst_smn")[0]) + " -> " +
+              std::to_string(b.vertices.at("cha:tst_smn")[0]));
     // every vertex written is one of the file's own (the layer's of the layer's)
     const auto own_records = [](const Read& from, const Read& to, const std::string& m, size_t poly) {
         const std::set<std::vector<uint8_t>> had(from.records.at(m)[poly].begin(), from.records.at(m)[poly].end());

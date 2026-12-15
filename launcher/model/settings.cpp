@@ -747,9 +747,9 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                     tr("settings.fighter_detail", "Added fighters' detail"),
                                     tr("settings.fighter_detail_about",
                                        "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) "
-                                       "with about half their polygons, nearer the game's own fighters: faster on "
-                                       "phones and slower graphics chips, a little less detail up close. Moves and "
-                                       "hits stay exactly the same."),
+                                       "with about as many polygons as the game's own fighters: faster on phones "
+                                       "and slower graphics chips, a little less detail up close. Moves and hits "
+                                       "stay exactly the same."),
                                     false);
         detail.control.choices = {tr("settings.fighter_detail_full", "Full"),
                                   tr("settings.fighter_detail_reduced", "Reduced")};

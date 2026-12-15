@@ -286,9 +286,9 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         const Section detail = {
             {"label", {{"t", "Added fighters' detail"}}, {}},
             {"label",
-             {{"t", "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) with about half their "
-                    "polygons, nearer the game's own fighters: faster on phones and slower graphics chips, a little "
-                    "less detail up close. Moves and hits stay exactly the same."},
+             {{"t", "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) with about as many "
+                    "polygons as the game's own fighters: faster on phones and slower graphics chips, a little less "
+                    "detail up close. Moves and hits stay exactly the same."},
               {"tone", "dim"}},
              {}},
             {"choice", {{"id", "fighter-detail"}, {"t", "Full"}}, {{"s", selectable}}}};
@@ -580,8 +580,8 @@ const TkDifference kTkDifferences[] = {
     // I16 Display's Added fighters' detail.
     {false, "settings",
      "Added fighters' detail|Reduced draws the fighters you added \\(from Tekken 7, Tekken 8 and others\\) with about "
-     "half their polygons, nearer the game's own fighters: faster on phones and slower graphics chips, a little less "
-     "detail up close\\. Moves and hits stay exactly the same\\.|Full",
+     "as many polygons as the game's own fighters: faster on phones and slower graphics chips, a little less detail "
+     "up close\\. Moves and hits stay exactly the same\\.|Full",
      "I16"},
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},

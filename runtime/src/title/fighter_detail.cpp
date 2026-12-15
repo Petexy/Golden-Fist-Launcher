@@ -50,15 +50,26 @@ constexpr double kWeld = 0.01, kFeatureWeight = 10.0, kFlipCos = 0.2, kNormalCos
                  kCardBoundary = 0.5, kMostRelative = 100.0, kFoldStep = 0.25, kFoldBend = 90.0, kPoseWeight = 1.0,
                  kMostRemoved = 0.95;
 constexpr int kRelative = 4, kPasses = 6, kInfluences = 8, kStats = 5, kAttr = 5;
-// model.PART_WEIGHTS: the face keeps 0.3 of the share the body gives up, the hair 0.7, a beard 0.2
-const std::map<std::string, double> kPartWeights = {{"fac", 0.3}, {"har", 0.7}, {"fah", 0.2}};
+// What each part gives up against the body (1): the face 0.7 (and never below kFaceKeep or kFaceShare of its own),
+// the hair 0.85, a beard 0.7, the fingers 0.5, the eyelids and eyes nothing (their wedges: any weight on a lid or
+// eye joint; the fingers': most weight on a finger joint; both pseudo-parts of the face's and the body's meshes).
+// Summons and parked meshes (out of sight at rest: their own pseudo-part, 'away') give up twice the body's share,
+// down to kAwayShare of the body's.
+const std::map<std::string, double> kPartWeights = {{"fac", 0.7}, {"har", 0.85}, {"fah", 0.7}, {"lid", 0.0},
+                                                    {"hand", 0.5}, {"away", 2.0}};
+constexpr double kAwayShare = 0.5;
+constexpr double kFaceKeep = 3000, kFaceShare = 0.5; // a stock face (kao_O_OBJ) has about 2,400 vertices
+constexpr double kParkedBelow = -1000.0; // mm: a polygon wholly below this in the bind pose waits out of sight (the
+                                         // tiger) and is not counted in the budget
+constexpr int kRelaxations = 2;          // the folds' step doubled at most this often to reach the budget
+constexpr double kLastNormalCos = -1.0;  // the corners' normals test in the last relaxation (-1: none)
 // model.py's LAYER_OFFSET (mm): a 2P colour layer lies this far along its polygon's vertex normals
 constexpr float kLayerOffset = 1.0f;
-constexpr double kLayerNear = 0.02;
+constexpr double kLayerNear = 0.02; // mm: a layer vertex this close to its polygon's vertex moved by the offset
 constexpr double kPi = 3.14159265358979323846;
-constexpr size_t kWholeBody = 20000; // vertices: a part this large is a body whatever its name (Azazel's 'fac') // mm: a layer vertex this close to its polygon's vertex moved by the offset
+constexpr size_t kWholeBody = 20000; // vertices: a part this large is a body whatever its name (Azazel's 'fac')
 // What a cached reduction is made with (a change here makes the cache's files new ones).
-constexpr const char* kVersion = "fighter-detail 1";
+constexpr const char* kVersion = "fighter-detail 2";
 
 // ------------------------------------------------------------------------------------------------ bytes
 uint32_t be32(const uint8_t* p) { return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3]; }
@@ -713,7 +724,7 @@ std::vector<std::string> drawn_files(const fs::path& pack, const std::string& bo
 
 std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, std::vector<uint8_t>>& files,
                                                    const std::vector<uint8_t>& bon, const std::string& body,
-                                                   double share, std::string* log) {
+                                                   const Options& options, std::string* log) {
     const auto say = [&](const std::string& s) {
         if (log) *log += s + "\n";
     };
@@ -917,10 +928,41 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         for (const auto& x : t) used.insert(x.begin(), x.end());
         before += used.size();
     }
-    if (before <= kLeaveBelow) {
-        say(body + ": " + std::to_string(before) + " vertices drawn: left as it is");
+    // ---- the budget: the vertices drawn (layers' included) of the polygons out at rest; a polygon skinned to
+    // summons' bones alone, or wholly below kParkedBelow, waits out of sight: not counted ('away' below)
+    std::vector<char> summoned(skeleton->names.size(), 0);
+    for (int b : options.summon_bones)
+        if (b >= 0 && static_cast<size_t>(b) < summoned.size()) summoned[static_cast<size_t>(b)] = 1;
+    for (size_t b = 0; b < summoned.size(); ++b) // (parents first)
+        if (const int up = skeleton->parents[b]; up >= 0 && summoned[static_cast<size_t>(up)]) summoned[b] = 1;
+    std::vector<char> hidden(sources.size(), 0);
+    size_t visible = 0, waiting = 0;
+    for (size_t si = 0; si < sources.size(); ++si) {
+        const Source& src = sources[si];
+        const Poly& p = nuds.at(src.file).meshes[src.mesh].polys[src.poly];
+        std::set<uint32_t> used;
+        for (const auto& t : prim_tris[si])
+            for (uint32_t x : t) used.insert(verts[x].base);
+        bool by_skin = p.l.skin != 0 && !used.empty(), parked = !used.empty();
+        for (uint32_t v : used) {
+            int j[4];
+            double w[4];
+            p.skin(v, j, w);
+            for (int c = 0; c < 4; ++c)
+                if (w[c] > 0 && (j[c] < 0 || static_cast<size_t>(j[c]) >= summoned.size() || !summoned[static_cast<size_t>(j[c])]))
+                    by_skin = false;
+            parked = parked && p.pos(v)[1] < kParkedBelow;
+        }
+        hidden[si] = by_skin || parked;
+        const size_t drawn = used.size() + (src.layer >= 0 ? nuds.at(src.file).meshes[src.mesh].polys[static_cast<size_t>(src.layer)].nv : 0);
+        (hidden[si] ? waiting : visible) += drawn;
+    }
+    if (visible <= options.budget) {
+        say(body + ": " + std::to_string(visible) + " vertices drawn at rest (" + std::to_string(waiting) +
+            " more waiting): left as it is");
         return {};
     }
+    const double share = static_cast<double>(options.budget) / static_cast<double>(visible);
     const int64_t target = static_cast<int64_t>(static_cast<double>(before) * share);
 
     // ---- points: vertices within kWeld (sorted as numpy.unique sorts the rounded rows)
@@ -1054,11 +1096,19 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         prim_material[si] = short_name(m.name) + "#" + std::to_string(sources[si].poly);
         tag_set.insert(prim_part[si]);
     }
-    const std::vector<std::string> tags(tag_set.begin(), tag_set.end());
+    for (const char* pseudo : {"lid", "hand", "away"}) tag_set.erase(pseudo);
+    std::vector<std::string> tags(tag_set.begin(), tag_set.end());
+    tags.push_back("lid");  // (pseudo-parts: wedges taken from the meshes' parts below)
+    tags.push_back("hand");
+    tags.push_back("away");
+    const int lid_tag = static_cast<int>(tags.size()) - 3, hand_tag = static_cast<int>(tags.size()) - 2,
+              away_tag = static_cast<int>(tags.size()) - 1;
     std::vector<double> share_of(tags.size());
+    std::vector<char> face(tags.size(), 0);
     for (size_t t = 0; t < tags.size(); ++t) {
         const auto it = kPartWeights.find(tags[t]);
         share_of[t] = it == kPartWeights.end() ? 1.0 : it->second;
+        face[t] = tags[t] == "fac";
     }
     {   // (a 'face' that is a whole body, Azazel's one mesh, gives up as a body does)
         std::vector<size_t> part_vertices(tags.size(), 0);
@@ -1066,7 +1116,7 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
             part_vertices[static_cast<size_t>(std::find(tags.begin(), tags.end(), prim_part[si]) - tags.begin())] +=
                 nuds.at(sources[si].file).meshes[sources[si].mesh].polys[sources[si].poly].nv;
         for (size_t t = 0; t < tags.size(); ++t)
-            if (part_vertices[t] > kWholeBody) share_of[t] = 1.0;
+            if (part_vertices[t] > kWholeBody) share_of[t] = 1.0, face[t] = 0;
     }
     std::vector<int> wpart(static_cast<size_t>(nw));
     std::vector<unsigned char> lock(static_cast<size_t>(npos), 0);
@@ -1108,6 +1158,40 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
             attr[static_cast<size_t>(w) * kAttr] = uv[2 * wvert[static_cast<size_t>(w)]] * k;
             attr[static_cast<size_t>(w) * kAttr + 1] = uv[2 * wvert[static_cast<size_t>(w)] + 1] * k;
             wpart[static_cast<size_t>(w)] = tag;
+        }
+    }
+    // the eyelids and eyes, the fingers: pseudo-parts by the skin; the summons and parked meshes: 'away'
+    {
+        std::vector<char> lid_joint(skeleton->names.size(), 0), finger(skeleton->names.size(), 0);
+        for (size_t b = 0; b < skeleton->names.size(); ++b) {
+            std::string nm = skeleton->names[b];
+            if (nm.compare(0, 4, "cha:") == 0) nm = nm.substr(4);
+            lid_joint[b] = nm.find("Mabuta") != std::string::npos || nm == "L_Eye_Joint" || nm == "R_Eye_Joint";
+            for (const char* f : {"OYA", "HITO", "NAKA", "KUSU", "KO"}) {
+                const size_t l = std::strlen(f);
+                if (nm.size() == l + 3 && nm.compare(0, l, f) == 0 && nm[l] >= '1' && nm[l] <= '3' && nm[l + 1] == '_' &&
+                    (nm[l + 2] == 'R' || nm[l + 2] == 'L'))
+                    finger[b] = 1;
+            }
+        }
+        for (int w = 0; w < nw; ++w) {
+            if (hidden[static_cast<size_t>(wprim[static_cast<size_t>(w)])]) {
+                wpart[static_cast<size_t>(w)] = away_tag;
+                continue;
+            }
+            const size_t i = wvert[static_cast<size_t>(w)];
+            bool lid = false;
+            int most = -1;
+            double best = 0;
+            for (int c = 0; c < 4; ++c) {
+                const int j = joints[4 * i + static_cast<size_t>(c)];
+                const double x = weights[4 * i + static_cast<size_t>(c)];
+                if (j < 0 || static_cast<size_t>(j) >= lid_joint.size() || x <= 0) continue;
+                lid = lid || lid_joint[static_cast<size_t>(j)];
+                if (x > best) best = x, most = j;
+            }
+            if (lid) wpart[static_cast<size_t>(w)] = lid_tag;
+            else if (most >= 0 && finger[static_cast<size_t>(most)]) wpart[static_cast<size_t>(w)] = hand_tag;
         }
     }
     // exactly doubled triangles (the same three points) stay as they are
@@ -1189,16 +1273,25 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
     // a missed target only means a model a little heavier).
     std::vector<char> stuck(tags.size(), 0);
     for (size_t t = 0; t < tags.size(); ++t) stuck[t] = share_of[t] <= 0;
-    const double corner = kCornerCos, flip = kFlipCos;
+    double corner = kCornerCos, flip = kFlipCos, normal_cos = kNormalCos;
+    std::vector<char> frozen(tags.size(), 0); // (parts kept as they are in the last relaxation: face, hair, ...)
     std::vector<double> step(tags.size(), poses.empty() ? 1e300 : kFoldStep);
     double stats[kStats] = {};
     long collapses = 0;
     const auto first_sizes = live_by_part(tri, wpart, tags.size());
     std::vector<int64_t> floors(tags.size());
-    for (size_t t = 0; t < tags.size(); ++t)
-        floors[t] = static_cast<int64_t>(std::ceil(static_cast<double>(first_sizes[t]) * (1.0 - (1.0 - share) * std::min(share_of[t], 1.0))));
+    for (size_t t = 0; t < tags.size(); ++t) {
+        const double first = static_cast<double>(first_sizes[t]);
+        double keep = first * (1.0 - (1.0 - share) * std::min(share_of[t], 1.0));
+        if (face[t]) keep = std::max(keep, std::min(first, std::max(kFaceKeep, kFaceShare * first)));
+        if (static_cast<int>(t) == away_tag) keep = first * share * kAwayShare;
+        floors[t] = static_cast<int64_t>(std::ceil(keep));
+    }
     int64_t got = static_cast<int64_t>(before);
-    for (int pass = 0; pass < kPasses + 4; ++pass) {
+    int relaxed = 0;
+    long first_locked = 0, first_doubled = 0, first_feature = 0, first_nonmanifold = 0;
+    for (unsigned char x : lock) first_doubled += x;
+    for (int pass = 0; pass < 3 * kPasses; ++pass) {
         const auto sizes = live_by_part(tri, wpart, tags.size());
         int64_t total = 0;
         for (int64_t s : sizes) total += s;
@@ -1206,7 +1299,7 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         std::vector<int64_t> floor(tags.size());
         for (size_t t = 0; t < tags.size(); ++t) floor[t] = std::min(floors[t], sizes[t]);
         const auto quota = quotas(sizes, share_of, target, stuck, floor);
-        const double params[8] = {kFeatureWeight, flip, corner, kSkinWeight, kRegular, 1e300, kNormalCos, kPoseWeight};
+        const double params[8] = {kFeatureWeight, flip, corner, kSkinWeight, kRegular, 1e300, normal_cos, kPoseWeight};
         got = ttt2_decimate(npos, ppos.data(), nw, wpos.data(), kAttr, attr.data(), sj.data(), sw.data(), wnrm.data(),
                             pfactor.data(), lock.data(), static_cast<int>(tri.size() / 3), tri.data(), wpart.data(),
                             static_cast<int>(tags.size()), quota.data(), params, target, stats,
@@ -1217,6 +1310,8 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
             return {};
         }
         collapses += static_cast<long>(stats[0]);
+        if (pass == 0) first_locked = static_cast<long>(stats[2]), first_feature = static_cast<long>(stats[3]),
+                       first_nonmanifold = static_cast<long>(stats[4]);
         std::vector<int> t2, p2;
         for (size_t t = 0; t < tri.size() / 3; ++t) {
             if (tri[3 * t] < 0) continue;
@@ -1227,9 +1322,41 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         tprim.swap(p2);
         const auto now = live_by_part(tri, wpart, tags.size());
         bool all = true;
+        int64_t left = 0;
         for (size_t t = 0; t < tags.size(); ++t) {
             stuck[t] = stuck[t] || now[t] > quota[t] || now[t] <= floors[t];
             all = all && stuck[t];
+            left += now[t];
+        }
+        if (all && left > target && relaxed < kRelaxations && !poses.empty()) {
+            // every part stuck above the budget: the folds' rule in a step twice as wide (the floors stay)
+            ++relaxed;
+            for (size_t t = 0; t < tags.size(); ++t) {
+                step[t] *= 2.0;
+                stuck[t] = share_of[t] <= 0 || now[t] <= floors[t];
+            }
+            continue;
+        }
+        if (all && left > target && corner != kCornerCos && normal_cos == kNormalCos) {
+            // and still: the corners' normals test off for the same parts (Tekken 8 bodies: hard edges at most of
+            // their points stopped them at 60-65 %)
+            normal_cos = kLastNormalCos;
+            ++relaxed;
+            for (size_t t = 0; t < tags.size(); ++t) stuck[t] = frozen[t] || now[t] <= floors[t];
+            continue;
+        }
+        if (all && left > target && corner == kCornerCos) {
+            // still above: decimate.py's last step (the features' corners free, flips up to 90 degrees) for the
+            // parts that give up as the body does; the face, hair, beard, eyelids, fingers and the summons kept as
+            // they are (a summon's feathers are cards: without their corners the phoenix's wings thinned out)
+            corner = 1.0;
+            flip = 0.0;
+            ++relaxed;
+            for (size_t t = 0; t < tags.size(); ++t) {
+                frozen[t] = share_of[t] != 1.0;
+                stuck[t] = frozen[t] || now[t] <= floors[t];
+            }
+            continue;
         }
         if (all) break;
     }
@@ -1323,17 +1450,65 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
     {
         const auto last = live_by_part(tri, wpart, tags.size());
         for (size_t t = 0; t < tags.size(); ++t)
-            parts += (parts.empty() ? "" : ", ") + tags[t] + " " + std::to_string(first_sizes[t]) + " -> " +
-                     std::to_string(last[t]);
+            if (first_sizes[t] > 0)
+                parts += (parts.empty() ? "" : ", ") + tags[t] + " " + std::to_string(first_sizes[t]) + " -> " +
+                         std::to_string(last[t]);
     }
-    say(body + ": wedges by part: " + parts);
-    char line[256];
+    say(body + ": wedges by part: " + parts + "; " + std::to_string(first_locked) + " of " + std::to_string(npos) +
+        " points locked (" + std::to_string(first_doubled) + " by doubled triangles; " + std::to_string(first_feature) +
+        " on features, " + std::to_string(first_nonmanifold) + " non-manifold edges)");
+    size_t after_visible = 0;
+    {
+        // (the drawn vertices of the polygons out at rest, as the budget counts them)
+        for (size_t si = 0; si < sources.size(); ++si) {
+            if (hidden[si]) continue;
+            const Source& src = sources[si];
+            after_visible += nuds.at(src.file).meshes[src.mesh].polys[src.poly].nv;
+            if (src.layer >= 0) after_visible += nuds.at(src.file).meshes[src.mesh].polys[static_cast<size_t>(src.layer)].nv;
+        }
+    }
+    char line[400];
     std::snprintf(line, sizeof line,
-                  "%s: %zu -> %zu vertices drawn (2P colour layers' included; target %lld before them), %ld "
+                  "%s: %zu -> %zu vertices drawn at rest (budget %zu; %zu -> %zu with the %zu waiting: summons, "
+                  "parked; 2P colour layers' included; target %lld before them; rules relaxed %d times: the folds' step doubled twice, the corners free, the normals test off), %ld "
                   "collapses, %zu triangles covered by layers, %zu polygons kept whole%s%s",
-                  body.c_str(), before, after, static_cast<long long>(target), collapses, layered, kept_whole,
+                  body.c_str(), visible, after_visible, options.budget, visible + waiting, after, waiting,
+                  static_cast<long long>(target), relaxed, collapses, layered, kept_whole,
                   cards.empty() ? "" : "; cards: ", cards.size() > 120 ? (cards.substr(0, 117) + "...").c_str() : cards.c_str());
     say(line);
+    return out;
+}
+
+std::vector<int> summon_bones(const fs::path& pack, const std::vector<uint8_t>& bon) {
+    const auto skeleton = parse_bone(bon);
+    std::ifstream ini(pack / "character.ini");
+    if (!skeleton || !ini) return {};
+    std::vector<std::string> weapons;
+    std::set<int> rest;
+    for (std::string line; std::getline(ini, line);) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || line.empty() || line[0] == '#') continue;
+        std::string key = line.substr(0, eq);
+        key.erase(key.find_last_not_of(" \t") + 1);
+        std::istringstream words(line.substr(eq + 1));
+        if (key == "weapons") {
+            for (std::string w; words >> w;) weapons.push_back(w);
+        } else if (key == "rest_summons") {
+            for (int n; words >> n;) rest.insert(n);
+        }
+    }
+    std::vector<int> out;
+    for (const std::string& w : weapons) { // k:parent:points[:summon[:...]]: the bone OPT<800 + k>, out with its summon
+        std::vector<std::string> f;
+        std::stringstream ss(w);
+        for (std::string x; std::getline(ss, x, ':');) f.push_back(x);
+        if (f.size() < 4 || f[3].empty()) continue;
+        const int k = std::atoi(f[0].c_str()), summon = std::atoi(f[3].c_str());
+        if (rest.count(summon)) continue;
+        const std::string prefix = "cha:OPT" + std::to_string(800 + k) + "_";
+        for (size_t b = 0; b < skeleton->names.size(); ++b)
+            if (skeleton->names[b].compare(0, prefix.size(), prefix) == 0) out.push_back(static_cast<int>(b));
+    }
     return out;
 }
 
@@ -1384,7 +1559,8 @@ fs::path prepare(const fs::path& pack, const std::string& body, bool own) {
         const std::vector<std::string> names = drawn_files(pack, body, own);
         uint64_t h = 0xCBF29CE484222325ull;
         h = fnv(h, kVersion, std::strlen(kVersion));
-        h = fnv(h, &kShare, sizeof kShare);
+        h = fnv(h, &kBudget, sizeof kBudget);
+        if (const auto ini_size = fs::file_size(pack / "character.ini", ec); !ec) h = fnv(h, &ini_size, sizeof ini_size);
         for (const std::string& name : names) {
             const uint64_t size = fs::file_size(pack / name, ec);
             const auto time = fs::last_write_time(pack / name, ec).time_since_epoch().count();
@@ -1414,7 +1590,9 @@ fs::path prepare(const fs::path& pack, const std::string& body, bool own) {
         if (!bon) return;
         const auto t0 = std::chrono::steady_clock::now();
         std::string log;
-        auto made = reduce(files, *bon, body, kShare, &log);
+        Options options;
+        options.summon_bones = summon_bones(pack, *bon);
+        auto made = reduce(files, *bon, body, options, &log);
         std::fprintf(stderr, "ttt2: fighter detail (%.2f s): %s",
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), log.c_str());
         bool ok = !dir.empty();
@@ -1515,7 +1693,9 @@ int command_line(int argc, char** argv) {
             }
             const auto t0 = std::chrono::steady_clock::now();
             std::string log;
-            const auto made = reduce(files, *bon, body, kShare, &log);
+            Options options;
+            options.summon_bones = summon_bones(dir, *bon);
+            const auto made = reduce(files, *bon, body, options, &log);
             const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
             std::printf("%s(%.2f s) %s", made.empty() ? "" : "", secs, log.c_str());
             std::fflush(stdout);

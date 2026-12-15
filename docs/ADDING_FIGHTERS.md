@@ -191,8 +191,8 @@ tubes.
 
 They are drawn with more polygons than the game's own fighters (two to four times
 as many: a Tekken 8 fighter the most), which a phone or a slower graphics chip
-feels: Settings > Display > **Added fighters' detail** draws them with about half
-of them (Reduced, a phone's default; moves and hits stay exactly the same).
+feels: Settings > Display > **Added fighters' detail** draws them with about as many
+as the game's own (Reduced, a phone's default; moves and hits stay exactly the same).
 
 How the importer converts them: [ARCHITECTURE.md](ARCHITECTURE.md#added-fighters).
 

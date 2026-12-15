@@ -1947,26 +1947,43 @@ read every one again (and on a PC the command processor copies them back to
 guest memory: 40 % more of its time); their draws, textures and the logic
 thread's share stay near a stock pair's. An added fighter's outfit, face and
 hair are 2-4 times a stock fighter's visible model, and its summoned
-weapons, creatures and Kazumi's tiger are skinned while collapsed. With
+weapons and creatures are skinned while out of sight (collapsed, or Kazumi's
+tiger below the floor; the title has no test that would skip them: its
+skinning loop takes every polygon of a model's groups). With
 `reduced` the drawn model files of each body (`<code>.nud` without the
 donor's bare-body cuts `*_O_OBJ`, which a default costume never draws, and
 the default costume's parts `parts/model/900.nud` and `901.nud`; an outfit's
-`<code>.nud`) are served with fewer vertices: decimated together (the seams
-between head, upper and lower body stay closed) by the importer's own
+`<code>.nud`) are served with about a stock fighter's vertices: 13,000
+drawn (2P colour layers included; stock fighters measured 7,900-15,400 in
+Practice mirror matches, Asuka 12,000), counted without the meshes out only
+while summoned (skinned to a summon's bones alone, from character.ini's
+`weapons` and `rest_summons`) or parked below the floor (Kazumi's tiger),
+which give up twice the body's share. They are decimated together (the
+seams between head, upper and lower body stay closed) by the importer's own
 `convert/decimate.c` (compiled into the runtime) after decimate.py's
 generic preparation in C++ (points, a polygon's wedges, cards, the TTT2
 skeleton's bent elbows, knees, shoulders, hips, wrists, ankles, waist and
-neck for the folds), each part keeping at least its own share (the body
-half, the face 85 %, the hair 65 %, a beard 90 %: a part that cannot give,
-such as Noctis's weapons with a hard edge at almost every point, does not
-make the face pay), the folds' and cards' rules never relaxed. A collapse
-keeps a vertex whole, so every vertex written is one of the file's own. A 2P
-colour layer (a polygon 1 mm over another's surface, its own UVs) is a wedge
-of its own on the triangles it covers, so its border stays a seam, and is
-rebuilt over them. Bodies under 12,000 drawn vertices are left alone. The
-24 imported fighters keep 62 % of their drawn vertices (Tekken 7's about
-55 %, Tekken 8's 60-70 %: their bodies were decimated to the folds' limit
-on import already). The index needs every entry's size when it is made, so
+neck for the folds). Each part gives up a share of the body's: the face 0.7
+but never below 3,000 vertices or half its own (a stock face has about
+2,400, so a Tekken 7 face stays whole), the hair 0.85, a beard 0.7, the
+fingers 0.5 (wedges whose most weight is on a finger joint), the eyelids and
+eyes nothing (any weight on a lid or eye joint: the blink and the look stay).
+Where every part is stuck above the budget the rules relax in steps: the
+folds' step twice as wide, twice, then decimate.py's last step (the
+features' corners free, flips up to 90 degrees) and the corners' normals
+test off, these two only for the body's parts (a Tekken 8 body, open card
+edges and hard edges at most of its points, stopped at 58 % with that test;
+a summon's feathers are cards, and without their corners Clive's phoenix
+thinned out). A collapse keeps a vertex whole, so every vertex written is
+one of the file's own. A 2P colour layer (a polygon 1 mm over another's
+surface, its own UVs) is a wedge of its own on the triangles it covers, so
+its border stays a seam, and is rebuilt over them. Bodies within the budget
+are left alone (Gon). The 24 imported fighters come to 13,800-20,200
+vertices drawn at rest (Tekken 7's 14-19k: their faces, hair and eyelids
+kept; Clive 41,900 -> 19,000, Miary Zo 48,200 -> 25,100, Azazel 55,900 ->
+14,000; all 24 875,000 -> 446,000 with their summons), the summons to
+16-73 % of what they were (Noctis's weapons, a hard edge at every point,
+stay whole). The index needs every entry's size when it is made, so
 such an entry keeps the file's size, the lighter model padded with zeros
 (the title reads a model by its header's offsets); a thread of low priority
 makes every body's at start (0.2-1 s a fighter on a PC), the title's first
@@ -3280,7 +3297,7 @@ debugging:
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
 | `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
-| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or about half (over display.ini's fighter_detail; "Its detail" under Added fighters) |
+| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or about a stock fighter's (over display.ini's fighter_detail; "Its detail" under Added fighters) |
 | `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
 | `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |

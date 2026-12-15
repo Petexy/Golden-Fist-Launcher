@@ -238,7 +238,7 @@ whether the picture fills a screen that is not 16:9 (Picture: Fill the
 screen, the default, or 16:9 with black bars), and how much detail the
 [fighters you added](ADDING_FIGHTERS.md) are drawn with (Added fighters'
 detail: Full, the default on a PC, or Reduced, the default on a phone:
-about half their polygons, nearer the game's own fighters, for phones and
+about as many polygons as the game's own fighters, for phones and
 slower graphics chips; their moves and hits stay exactly the same). Two
 more are about the short stops the first time something is shown, while
 its shader is made for your graphics card (once per PC, and again after a
@@ -258,7 +258,7 @@ input_delay = no            # yes: two frames between a button press and the gam
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
 precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
-fighter_detail = full       # full, or reduced: added fighters drawn with about half their polygons (phones: reduced)
+fighter_detail = full       # full, or reduced: added fighters drawn with about a stock fighter's polygons (phones: reduced)
 ```
 
 The game reads it when it starts, so a change applies the next time. The
@@ -296,7 +296,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | `TTT2_FPS=60/120/180/240` | frames shown per second (default 120 on displays of 100 Hz and more, unless `display.ini` turns it off) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
 | `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
-| `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or about half (default from `display.ini`: full) |
+| `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or about a stock fighter's (default from `display.ini`: full) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |
 | `TTT2_AUDIO=0` | no sound |
 | `TTT2_AUDIO_VOLUME=0..100` | volume in percent (default 100) |
