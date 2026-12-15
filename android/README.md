@@ -2,7 +2,7 @@
 
 Golden Fist Launcher for Android: a launcher page, the game in a process of its own, and a GPU check. Android 13
 (API level 33) or newer, arm64-v8a (phones) and x86_64 (the emulator). Played with a controller; the launcher also
-works by touch.
+works by touch ([By touch](../docs/LAUNCHER.md#by-touch): a tap on a setting's row picks it, its choices change it).
 
 The app carries no part of the game and no fighters. The player chooses their own `.wua` in the app, and the game
 program (`libttt2.so`) is built from it: for now on a PC (`tools/android/build.sh`) and imported in the launcher

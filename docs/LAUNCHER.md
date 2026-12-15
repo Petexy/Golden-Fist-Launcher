@@ -8,6 +8,7 @@ source](BUILDING.md#building-the-launcher).
 ## Contents
 
 - [The three screens](#the-three-screens)
+  - [By touch](#by-touch)
 - [On Linux](#on-linux)
   - [Home](#home)
   - [Settings](#settings)
@@ -37,6 +38,19 @@ mouse or a controller, on three screens: **Home**, **Fighters** and **Settings**
 Nothing of the game is in the launcher: the game program is built on your PC
 by the launcher's kit (`build/launcher/kit`: `ttt2-build`, `cafe-recomp` and
 the runtime) with your C++ compiler, in a few minutes.
+
+### By touch
+
+On a phone, or on any touch screen (a Steam Deck's, a laptop's), a tap on a button, a tab, a fighter or a check box
+does what a click does. One thing differs from the mouse: **a tap on a setting's row only picks it**, so that the blue
+side says what it does and shows its choices; tap a choice there, or an arrow on the row, to change it. (A click on the
+row takes its next choice, as Enter does.) A key's row in Settings > Keyboard is the same: choosing its key needs a
+keyboard, whose Enter starts it. The choices on the blue side take mouse clicks too.
+
+A finger that moves scrolls the page under it and never presses what it began on. A second tap right after a first
+one, at the same place, only counts on what the first one tapped: it never presses what the first tap brought there (a
+new screen's fighter, a dialog's button). By touch, Home, Fighters and Settings open as they did the first time, at their top; with keys
+or a controller they come back to where you left them.
 
 ## On Linux
 

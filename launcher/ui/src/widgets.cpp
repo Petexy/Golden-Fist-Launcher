@@ -1269,10 +1269,13 @@ void setting_row(Ui& ui, const std::string& id, const SettingRowSpec& spec, Focu
     const bool two = !spec.detail.empty();
     Box b = with_height(box, two ? 52 : m::kSettingRowHeight);
     TextEngine& te = ui.text();
-    const float vw = spec.chevron ? 0 : std::max(m::kValueBoxMin, te.width(tx::kSettingValue, spec.value) + 24);
+    float vw = spec.chevron ? 0 : std::max(m::kValueBoxMin, te.width(tx::kSettingValue, spec.value) + 24);
+    if (!spec.chevron)
+        for (const std::string& v : spec.values) vw = std::max(vw, te.width(tx::kSettingValue, v) + 24);
     focus.disabled = focus.disabled || spec.disabled;
     if (!spec.chevron) {
         focus.adjust = true;
+        focus.tap_selects = true;
         // Clicks on the arrows: right arrow 22..38 points from the right edge, left one after the value box.
         focus.zones[0] = {22 - 6, 38 + 5, 1};
         focus.zones[1] = {38 + 10 + vw + 10 - 5, 38 + 10 + vw + 10 + 16 + 6, -1};
@@ -1697,7 +1700,8 @@ void pill(Ui& ui, const std::string& id, const std::string& label, Tone tone, bo
         });
 }
 
-void chips(Ui& ui, const std::string& id, std::span<const std::string> options, int current, const Box& box) {
+void chips(Ui& ui, const std::string& id, std::span<const std::string> options, int current, const Box& box,
+           bool clicks, bool disabled) {
     Box b = box;
     b.layout = Layout::Row;
     b.wrap = true;
@@ -1709,17 +1713,26 @@ void chips(Ui& ui, const std::string& id, std::span<const std::string> options, 
     for (std::size_t i = 0; i < options.size(); ++i) {
         const std::string o = options[i];
         const bool on = static_cast<int>(i) == current;
+        // (Clicks only: the focus stays on the row they are the choices of.)
+        Focus click;
+        click.nav = false;
+        click.disabled = disabled;
         ui.leaf(id + "/" + std::to_string(i), Box{.h = Size::fixed(m::kChipHeight)},
                 [&te, o](float) { return Vec2{24 + te.width(tx::kChip, o), m::kChipHeight}; },
-                [o, on](PaintContext& ctx) {
+                [o, on, clicks, disabled](PaintContext& ctx) {
                     const Rect r = ctx.rect;
+                    // (One that takes clicks lights up under the pointer, and while pressed.)
+                    const float lit = clicks && !disabled ? std::max(ctx.hover_t, ctx.state.pressed ? 1.f : 0.f) : 0;
                     if (on)
                         surface(ctx.canvas, r, Gradient::css(r, 100, {{0, rgb(0x3b8cff)}, {1, rgb(0x1452d6)}}),
                                 rgba(160, 205, 255, .8f));
-                    else surface(ctx.canvas, r, rgba(255, 255, 255, .04f), rgba(255, 255, 255, .14f));
+                    else
+                        surface(ctx.canvas, r, mix(rgba(255, 255, 255, .04f), rgba(45, 128, 255, .35f), lit),
+                                mix(rgba(255, 255, 255, .14f), rgba(160, 205, 255, .8f), lit));
                     ctx.text.draw(ctx.canvas, tx::kChip, o, {r.x + 12, centred_y(ctx.text, tx::kChip, r)},
-                                  on ? rgb(0xffffff) : c::kBlueFaint);
-                });
+                                  on ? rgb(0xffffff) : mix(c::kBlueFaint, rgb(0xffffff), lit));
+                },
+                clicks ? &click : nullptr);
     }
 }
 

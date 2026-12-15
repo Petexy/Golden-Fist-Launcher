@@ -18,6 +18,10 @@
 // view of its half: not scrolled away, not cut),
 // ids (the SDL launcher: "@ids a b c", what can take the focus now, and with its
 // browser open "@picker <what it chooses>": game, folder, tekken3, 3ds),
+// tap:<id>[@<points>] (the SDL launcher: a finger's tap on an item's centre, or that many points left of its right
+// edge: a selector's arrows), double-tap:<id>[@<points>] (two such taps 0.15 s apart, at the same place) and
+// drag:<id>@<points> (a finger landing on an item's centre, moving that far down,
+// negative up, and lifted: a drag that scrolls, never a tap),
 // focus:<id> (the keyboard focus on a button: "play",
 // "add:kazumi", ...), toggle:<id> (a check box clicked: "outfits:kazumi",
 // "outfits-all"), add-all:<game> and remove-all:<game> (a game's section's

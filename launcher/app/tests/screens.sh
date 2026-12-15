@@ -166,6 +166,86 @@ clean "$h" 7
 has "$h" '@frames idle ok (focus outfits:kazumi,'
 hasnt "$h" '@cue drill-out'
 
+# A finger (a touch screen's, as SDL gives it: tap:, double-tap:, drag:). A tap on a Settings selector's row reads
+# about it (the focus, its blue side) and never changes it; its choices on the blue side and the row's arrows do; the
+# mouse's click is as ever (the next choice). The choices take mouse clicks too.
+picture_of() { sed -n 's/^picture = \([^ ]*\).*/\1/p' "$1/.config/ttt2/display.ini" 2>/dev/null; }
+h=$(home touch-row)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;tap:picture;tap:picture;wait:0.5;focused;quit"
+clean "$h"
+has "$h" '@test focused ok focus picture'
+hasnt "$h" '@cue toggle'
+[ "$(picture_of "$h")" != 16:9 ] || fail "touch-row: a tap on Picture's row changed it"
+for way in "touch-chip tap:sv/chips/1" "touch-arrow tap:picture@30" "mouse-chip click:sv/chips/1" \
+    "mouse-row click:picture"; do
+    read -r name step <<< "$way"
+    h=$(home "$name")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:picture;wait:0.4;$step;wait:0.5;quit"
+    clean "$h"
+    has "$h" '@cue toggle'
+    [ "$(picture_of "$h")" = 16:9 ] || fail "$name: Picture is '$(picture_of "$h")' after $step, not 16:9"
+done
+# The choice it has already: nothing changes.
+h=$(home touch-chip-same)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:picture;wait:0.4;tap:sv/chips/0;wait:0.5;quit"
+clean "$h"
+hasnt "$h" '@cue toggle'
+# Its arrows stay where they are whatever it shows: the right one tapped twice, Fill -> 16:9 -> Fill.
+h=$(home touch-arrow-twice)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:picture;wait:0.4;tap:picture@30;wait:0.5;tap:picture@30;wait:0.5;quit"
+clean "$h"
+[ "$(grep -c '@cue toggle' "$h/out.txt")" = 2 ] || fail "touch-arrow-twice: $(grep -c '@cue toggle' "$h/out.txt") changes"
+[ "$(picture_of "$h")" = fill ] || fail "touch-arrow-twice: Picture is '$(picture_of "$h")'"
+# A key row: a tap reads about it (choosing its key takes a keyboard, whose Enter starts it); the mouse's click starts it.
+h=$(home touch-key)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:keyboard;tap:key:face_right;wait:0.5;focused;quit"
+clean "$h"
+has "$h" '@test focused ok focus key:face_right'
+hasnt "$h" '@capture start'
+h=$(home mouse-key)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:keyboard;click:key:face_right;wait:0.5;quit"
+clean "$h"
+has "$h" '@capture start key:face_right'
+# Typing the name (the crimson side locked): a tap on Language leaves the typing onto it, and does not change it.
+h=$(home touch-unlock)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:player-name;wait:0.5;tap:language;wait:0.5;focused;quit"
+clean "$h"
+has "$h" '@cue drill-out'
+has "$h" '@test focused ok focus language'
+hasnt "$h" '@cue toggle'
+grep -q '^language' "$h/.config/ttt2/game.ini" 2>/dev/null && fail "touch-unlock: the tap changed Language"
+# Settings by touch opens at its top (the section tabs where they were: a key's focus far down the list once
+# scrolled them away and put a row under the finger); keys come back to where they were.
+for how in touch keys; do
+    h=$(home "reopen-$how")
+    printf 'text_size=150\n' > "$h/.config/ttt2/launcher.ini"
+    back="tap:tab:home;tap:tab:settings"
+    [ "$how" = keys ] && back="press:e;press:q"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
+    clean_but_view() { grep -q '@audit failed' "$1/out.txt" && fail "$1: $(grep -m 3 '@audit failed' "$1/out.txt")"; }
+    clean_but_view "$h"
+    if [ "$how" = touch ]; then
+        has "$h" '@test focused ok focus fullscreen'
+        has "$h" '@test in-view:sec:display ok'
+    else
+        has "$h" '@test focused ok focus precompile-shaders'
+    fi
+done
+# A drag scrolls: it never taps the tile it began on, never toggles the box it began on; a tap does.
+h=$(home touch-drag)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;drag:tile:josie@-80;wait:0.5;tap:tile:kazumi;wait:0.6;drag:outfits:kazumi@60;wait:0.5;focused;tap:outfits:kazumi;wait:0.5;quit"
+clean "$h"
+[ "$(grep -c '@cue drill-in' "$h/out.txt")" = 1 ] || fail "touch-drag: a drag opened a tile"
+[ "$(grep -c '@cue toggle' "$h/out.txt")" = 1 ] || fail "touch-drag: $(grep -c '@cue toggle' "$h/out.txt") toggles, not the tap's one"
+has "$h" '@test focused ok focus fighter:kazumi'
+# A double tap's second tap is only for what the first one tapped: Home's Fighters row tapped twice opens Fighters,
+# and the tile now under the finger is not opened.
+h=$(home touch-double)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=double-tap:fighters;wait:0.6;quit"
+clean "$h"
+has "$h" '@cue tab'
+hasnt "$h" '@cue drill-in'
+
 # The Steam Controller's A and B, each a pad button AND a key Steam types, in either order (the key first: the pad's
 # report comes at the next poll, after the key's frame): one Accept or Back wherever it lands, never a second one on
 # what the first opened.

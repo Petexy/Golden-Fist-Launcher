@@ -163,10 +163,14 @@ struct GroupHeaderSpec {
     int focus_group = 0;  // the buttons' Focus::group (a list's: -1, so up/down from its items reach them)
 };
 void group_header(Ui& ui, const std::string& id, const GroupHeaderSpec& spec, const Box& box = {});
-// A settings row with its value in place: Left/Right (or a click on an arrow) give Change -1/+1, Accept Activate.
-// `slide`: the direction of the last change (-1/+1), the new value slides in from that side.
+// A settings row with its value in place: Left/Right (or a click on an arrow) give Change -1/+1, Accept Activate;
+// a finger's tap off the arrows only focuses it (Focus::tap_selects). `slide`: the direction of the last change
+// (-1/+1), the new value slides in from that side.
 struct SettingRowSpec {
     std::string title{}, value{}, detail{};  // detail: a mono line under the title (folders)
+    // Every value it can show: its value box as wide as the widest, so that its arrows stay where they are when the
+    // value changes (empty: as wide as this value).
+    std::vector<std::string> values{};
     bool value_on = false;             // value shown as "on" (blue)
     bool chevron = false;              // a chevron instead of the selector (opens something)
     bool value_as_typed = false;       // the value in its own case (a name), not in capitals
@@ -242,8 +246,10 @@ void progress_bar(Ui& ui, const std::string& id, float fraction, Tone tone = Ton
 // `as_typed`: the label in its own case (a name), not in capitals.
 void pill(Ui& ui, const std::string& id, const std::string& label, Tone tone = Tone::Neutral, bool dot = false,
           const Box& box = {}, bool as_typed = false);
-// Choices shown as chips, the current one lit (a picture of a setting's options, not focusable).
-void chips(Ui& ui, const std::string& id, std::span<const std::string> options, int current, const Box& box = {});
+// Choices shown as chips, the current one lit (a picture of a setting's options, not focusable). `clicks`: each chip
+// takes clicks and taps ("<id>/<index>": Activate, or Refused when `disabled`), never the focus.
+void chips(Ui& ui, const std::string& id, std::span<const std::string> options, int current, const Box& box = {},
+           bool clicks = false, bool disabled = false);
 // A described thing: a title in cyan and its text (.xpl).
 void describe_panel(Ui& ui, const std::string& id, const std::string& title, const std::string& body,
                     const Box& box = {});

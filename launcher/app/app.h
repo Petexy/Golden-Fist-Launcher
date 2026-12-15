@@ -181,6 +181,9 @@ private:
     void answer_game(const fs::path& game);
     void sync_log();
     std::string focused_label() const;
+    // The launcher is used by touch: the last device used is a finger (Android: also before any input, a phone's
+    // start). Its words then say tap where they say keys.
+    bool by_touch() const;
     const m::Action* action(const std::string& id) const;
     double now() const;
     bool readouts_animating(double t) const {
@@ -291,6 +294,7 @@ private:
     void key_view(const m::SettingsView& view, const std::string& id);
     void folder_view(const m::SettingsView& view, const std::string& key);
     void settings_change(const std::string& id, int delta);
+    void settings_choose(int index);
     bool settings_activate(const std::string& id, ttt2::ui::Device device);
     void key_capture_tick(double now);
     std::string folder_default(const std::string& key) const;

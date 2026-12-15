@@ -949,6 +949,13 @@ void App::top_band() {
     // (Android: no caption buttons; the app's screen is the phone's, and Android's back or home leave it.)
 }
 
+bool App::by_touch() const {
+#if defined(__ANDROID__)
+    if (router_.last_device() == ttt2::ui::Device::None) return true;
+#endif
+    return router_.finger();
+}
+
 std::string App::focused_label() const {
     const std::string& f = ui_->focused();
     if (const m::Action* a = action(f)) return a->label.empty() ? a->describe.title : a->label;
@@ -1421,8 +1428,11 @@ void App::go(Screen to) {
     screen_ = to;
     wipe_->start(now(), dir, model_->launcher_settings().reduce_motion);
     stage_->note_input(now());
+    // (By touch, a screen opens at its top as it did the first time: the row a key or pad left the focus on may be
+    // further down, and keeping it in view would scroll the page - the section tabs away and a row in their place,
+    // under a finger that meant them. Keys and pads come back to where they were.)
     const auto it = saved_focus_.find(static_cast<int>(to));
-    ui_->focus(it != saved_focus_.end() ? it->second : std::string(), true);
+    ui_->focus(it != saved_focus_.end() && !by_touch() ? it->second : std::string(), true);
 }
 
 // The launcher's texts in the language of launcher.ini's setting, at once (every frame's view is built anew); the
@@ -1540,7 +1550,10 @@ void App::drill_out(const std::string& to, bool quiet) {
     if (!quiet) cue(ttt2::app::Cue::DrillOut);
 }
 
-bool App::unlock_acts(const Event& e) const { return e.delta && !opens_blue_side(e.id); }
+// (A finger's tap on an item whose tap only selects it, a Settings selector: back onto it, nothing done.)
+bool App::unlock_acts(const Event& e) const {
+    return e.delta && !opens_blue_side(e.id) && !(e.touch && ui_->tap_selects(e.id));
+}
 
 void App::unlock_act(const Event& e) {
     const m::Action* a = action(e.id);
@@ -1675,6 +1688,7 @@ void App::on_events(const std::vector<Event>& events) {
                 // (Sound: its cue after the switch, so turning it on is heard.)
             } else if (!tab && !(e.id.starts_with("check:") && (check_has_copy(e.id) || e.device == ttt2::ui::Device::Mouse)) &&
                        !e.id.starts_with("fx:") && !(e.id == "task/log" && !log_opens(e.device)) &&
+                       !e.id.starts_with("sv/chips/") && // (a choice taken: its own sound, as the row's arrows)
                        !(a && (a->kind == m::ActionKind::kSwitch || a->kind == m::ActionKind::kChoice)) &&
                        !e.id.starts_with("sec:") && !e.id.starts_with("tile:") && !e.id.starts_with("fold:") &&
                        e.id != "more" && e.id != "player-name" && // (they drill in: their own sound, as a tile's)
@@ -1691,7 +1705,9 @@ void App::on_events(const std::vector<Event>& events) {
     }
 }
 
-void App::refused(const std::string& id) {
+void App::refused(const std::string& chosen) {
+    // (A choice chip of a setting that cannot change now: the setting's why.)
+    const std::string id = chosen.starts_with("sv/chips/") ? settings_key_ : chosen;
     if (const m::Action* a = action(id); a && !a->why.empty()) {
         toast(a->describe.title.empty() ? a->label : a->describe.title, a->why);
         return;

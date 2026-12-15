@@ -126,6 +126,18 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             ok = !rest.empty();
             if (a.name == "tab")
                 ok = rest == "next" || rest == "prev" || rest == "home" || rest == "fighters" || rest == "settings";
+        } else if (a.name == "tap" || a.name == "drag" || a.name == "double-tap") {
+            // A finger (the SDL launcher, as a touch screen's): tap:<id>[@<points>] lifts where it landed, on the
+            // item's centre or that many points left of its right edge (a selector's arrows); double-tap:<id>[@...]
+            // two such taps 0.15 s apart; drag:<id>@<points> lands on its centre and moves that far down (up:
+            // negative) before it lifts.
+            a.args = {rest};
+            const size_t at = rest.rfind('@');
+            const std::string number = at == std::string::npos ? "" : rest.substr(at + 1);
+            char* end = nullptr;
+            std::strtod(number.c_str(), &end);
+            ok = !rest.empty() && at != 0 && (a.name != "drag" ? at == std::string::npos || (!number.empty() && end && *end == '\0')
+                                                              : at != std::string::npos && !number.empty() && end && *end == '\0');
         } else if (a.name == "same-line") {
             // same-line:<id>,<id>: two items laid out on one line (their tops level), both in view.
             a.args = split(rest, ',');
