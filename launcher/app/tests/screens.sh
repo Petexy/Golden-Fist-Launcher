@@ -28,7 +28,8 @@
 #   browser for it, by pointer, Enter and the pad;
 # - a click on the locked crimson side (a fighter's tile drilled in) on a button: it does what it says at once;
 # - Settings > Keyboard with both its notes; Enter on the task's details log (things that once did nothing);
-# - adding and removing a character with the stub importer, and Cancel while it runs;
+# - adding and removing a character with the stub importer, and Cancel while it runs; an add begun while Home keeps
+#   an update's end closes that end (Home's own page after it);
 # - "Stop and quit?" while an add runs (its percent the strip's), the focus after an add or remove ends (never on
 #   Remove), a failed remove's Details (its whole reason and log) by every route;
 # - Remove asks first (Keep focused; Escape, B and Keep keep them; Remove removes them once), by pointer, Enter and
@@ -391,6 +392,19 @@ run "$h" installed TTT2_STUB_STEP_SECONDS=0.3 "TTT2_LAUNCHER_TEST_SHOTS=$h/shots
 clean "$h"
 has "$h" '@test add:kazumi ok'
 has "$h" '@test remove:lucky_chloe ok'
+# An add that begins while Home keeps an update's end (not closed: Fighters reached by a tab): that end's screen
+# closes, and back on Home its own page shows, its first item focused (it once showed the add's end in the update's
+# frame: the builder's steps with the add's, Play and Next).
+h=$(home kept-end)
+echo "kit $(head -n1 "$STUB/kit/VERSION" | sed 's/-.*//')-111111111111" > "$h/Games/Tekken Tag Tournament 2/.ttt2-build"
+run "$h" installed \
+    "TTT2_LAUNCHER_TEST_ACTIONS=update;in-view:task/close;tab:fighters;add:kazumi;tab:home;in-view:play;focused;quit"
+clean "$h"
+has "$h" '@test update ok'
+has "$h" '@test in-view:task/close ok'
+has "$h" '@test add:kazumi ok'
+has "$h" '@test in-view:play ok'
+hasnt "$h" '@test focused ok focus task'
 h=$(home add-cancel)
 run "$h" installed TTT2_STUB_STEP_SECONDS=1 TTT2_LAUNCHER_TEST_CANCEL=0 \
     "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;add-all:tekken7;quit"

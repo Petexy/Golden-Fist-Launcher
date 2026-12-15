@@ -645,6 +645,23 @@ void App::frame(double t) {
             else wipe_->start(t, 1, model_->launcher_settings().reduce_motion);
             ui_->focus("task", true);
         }
+    } else if (began && task_screen_) {
+        // Another task (an add, an import from a file, a removal) began while Home kept an ended one's screen: that
+        // result is gone from the runner, and the screen would show the new task's end in the old one's frame (an
+        // import's "Imported" under the install's steps, Play and Next). It closes as Close closes it; the new task
+        // shows in its strip, whose Details opens Home's task screen for it.
+        task_screen_ = false;
+        task_back_.reset();
+        if (task_details_opened_ && view_.task.details.checked) handle(model_->activate("details", t));
+        task_details_opened_ = false;
+        // (Back on Home, its own page has the focus where it starts (Play), not on a task button that is gone.)
+        if (const auto kept = saved_focus_.find(static_cast<int>(Screen::kHome));
+            kept != saved_focus_.end() && kept->second.starts_with("task"))
+            saved_focus_.erase(kept);
+        if (screen_ == Screen::kHome) {
+            wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
+            ui_->focus("", true);
+        }
     }
     if (ended && !runner.last().cancelled) {
         // (The shaders prepared before the game are Play's own: the game starts, no chime over Play's sound. A part
