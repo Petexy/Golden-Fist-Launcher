@@ -555,7 +555,21 @@ attachment formats and blend state.
   of its time without commands and of the replays' time per second of the
   frame's own work (which holds when a scene changes), keeping them while a
   millisecond would be left and taking them up again at three; the
-  statistics line shows how busy it is.
+  statistics line shows how busy it is. Nor while the GPU is too slow for
+  them: over windows of 16 frames the GPU's own work per frame and the
+  replays' time per second of it give what a frame with its extra frames
+  needs; above 1/60 s less a millisecond they are left out (`extra frames
+  left out (the GPU is too slow for them)`), taken up again with 2.5 ms to
+  spare, and tried again after 600 frames, waiting twice as long after each
+  try that does not fit (at most 7200). While they are left out the frames
+  are not logged either, unless the view window or a GPU bench needs the
+  log: the log costs the frame itself (the constants' and the carried
+  targets' copies take the command processor's thread, which on a phone
+  shares the fast cores with the title; a Snapdragon 732G fight at 960x540
+  showing no extra frame ran 43.5 title frames a second at 120 fps logged,
+  50.3 unlogged, 50.7 at 60). The unlogged frame's GPU time, scaled by what
+  the log added to it, takes them up before the next try when they would
+  fit (`TTT2_TRACE_INTERP=1` logs it).
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not
