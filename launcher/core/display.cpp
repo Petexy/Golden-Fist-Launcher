@@ -115,12 +115,15 @@ display::Settings with_graphics(display::Settings settings, GpuTier tier) {
                           : tier == GpuTier::kMedium ? display::Resolution::k720
                                                      : display::Resolution::kAuto;
     settings.interpolation = tier == GpuTier::kHigh;
+    settings.fighter_detail = display::FighterDetail::kReduced;
     return settings;
 }
 
 std::optional<GpuTier> graphics_of(const display::Settings& settings) {
     for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
-        if (with_graphics(settings, tier) == settings) return tier;
+        display::Settings preset = with_graphics(settings, tier);
+        preset.fighter_detail = settings.fighter_detail; // (a preset sets it; Full chosen after it stays the preset)
+        if (preset == settings) return tier;
     }
     return std::nullopt;
 }

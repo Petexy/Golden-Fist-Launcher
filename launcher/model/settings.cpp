@@ -324,6 +324,9 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.resolution = display::kResolutions[value];
     } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
         wanted.picture = display::kPictures[value];
+    } else if (id == "fighter-detail" && value >= 0 &&
+               static_cast<size_t>(value) < std::size(display::kFighterDetails)) {
+        wanted.fighter_detail = display::kFighterDetails[value];
     } else {
         return false;
     }
@@ -348,7 +351,8 @@ std::string display_summary(const display::Settings& s) {
            std::string(display::name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
-           ", picture " + std::string(display::name_of(s.picture));
+           ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
+           std::string(display::name_of(s.fighter_detail));
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -682,8 +686,8 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         SettingRow graphics = setting("graphics", ActionKind::kChoice, tr("settings.graphics", "Graphics"),
                                       tr("settings.graphics_about",
                                          "Low: 960 × 540 at 60 fps, for the slowest phones. Medium: 1280 × 720 at 60 "
-                                         "fps. High: the screen's size, up to 1920 × 1080, with 120 fps. The first "
-                                         "start chooses one for this phone's GPU."),
+                                         "fps. High: the screen's size, up to 1920 × 1080, with 120 fps. Each draws "
+                                         "added fighters reduced. The first start chooses one for this phone's GPU."),
                                       false);
         graphics.control.choices = {tr("settings.graphics_low", "Low"), tr("settings.graphics_medium", "Medium"),
                                     tr("settings.graphics_high", "High")};
@@ -738,6 +742,24 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             fps.control.describe.more.push_back(note);
         }
         v.display.push_back(fps);
+        // (Added fighters draw 2-4 times a stock fighter's vertices: title/fighter_detail.h.)
+        SettingRow detail = setting("fighter-detail", ActionKind::kChoice,
+                                    tr("settings.fighter_detail", "Added fighters' detail"),
+                                    tr("settings.fighter_detail_about",
+                                       "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) "
+                                       "with about half their polygons, nearer the game's own fighters: faster on "
+                                       "phones and slower graphics chips, a little less detail up close. Moves and "
+                                       "hits stay exactly the same."),
+                                    false);
+        detail.control.choices = {tr("settings.fighter_detail_full", "Full"),
+                                  tr("settings.fighter_detail_reduced", "Reduced")};
+        detail.control.chosen = static_cast<int>(
+            std::find(std::begin(display::kFighterDetails), std::end(display::kFighterDetails), s.fighter_detail) -
+            std::begin(display::kFighterDetails));
+        if (detail.control.chosen < static_cast<int>(detail.control.choices.size())) {
+            detail.control.describe.state = detail.control.choices[static_cast<size_t>(detail.control.chosen)];
+        }
+        v.display.push_back(detail);
         v.display.push_back(setting("async-shaders", ActionKind::kSwitch,
                                     tr("settings.async_shaders", "Shaders in the background"),
                                     tr("settings.async_shaders_about",

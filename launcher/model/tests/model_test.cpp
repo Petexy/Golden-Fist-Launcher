@@ -277,6 +277,24 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, picture.begin(), picture.end());
         break;
     }
+    // I16 Display's Added fighters' detail (display.ini's fighter_detail: Full or Reduced) after 120 fps. (No case's
+    // display.ini has one: Full.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "interpolation") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section detail = {
+            {"label", {{"t", "Added fighters' detail"}}, {}},
+            {"label",
+             {{"t", "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) with about half their "
+                    "polygons, nearer the game's own fighters: faster on phones and slower graphics chips, a little "
+                    "less detail up close. Moves and hits stay exactly the same."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "fighter-detail"}, {"t", "Full"}}, {{"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, detail.begin(), detail.end());
+        break;
+    }
     // I2 Settings has the launcher's own section after Keyboard.
     if (!settings.empty()) {
         const auto add = [&](Element e) { settings.push_back(std::move(e)); };
@@ -559,6 +577,12 @@ const TkDifference kTkDifferences[] = {
      "Picture|On a screen that is not 16:9 \\(ultrawide, 16:10, a phone\\): Fill the screen draws the game across all "
      "of it, with the HUD and menus staying 16:9 in the middle; 16:9 keeps black bars\\.|Fill the screen",
      "I15"},
+    // I16 Display's Added fighters' detail.
+    {false, "settings",
+     "Added fighters' detail|Reduced draws the fighters you added \\(from Tekken 7, Tekken 8 and others\\) with about "
+     "half their polygons, nearer the game's own fighters: faster on phones and slower graphics chips, a little less "
+     "detail up close\\. Moves and hits stay exactly the same\\.|Full",
+     "I16"},
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},
     {false, "characters",
