@@ -8,11 +8,12 @@
 // The render camera (*(*(*0x1084FEBC + 732) + 392)) keeps its projection at
 // +0xA0 and its view-projection at +0x60 (4 x 4, row vectors: clip = (x, y,
 // z, 1) x M), the picture's shape it was made for at +0x50 (16:9). The
-// camera's update (sub_0878CA8C, every frame) makes the view-projection
-// from the view and the projection, and the projection only when that
-// changes. After it, the projection's x scale (Vert+: y) is set for the
-// picture's shape, and the view-projection's x column (y) scaled the same;
-// from the next frame on the update makes it from that projection itself.
+// camera's update (sub_0878CA8C) makes both every frame: the projection
+// from the field of view and +0x50, the view-projection from it and the
+// view. After it, the projection's x scale (Vert+: y) is set for the
+// picture's shape, and the view-projection's x column (y) scaled the same
+// (unless the update left the projection as it was set, and made the
+// view-projection from it already).
 // Everything after it sees the wider camera: the scene's culling (sub_050F54E4
 // reads both), its draws, the effects. The camera's logic, which places it,
 // goes by its field of view and +0x50, which stay as they are (sub_05F3BF98,

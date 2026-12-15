@@ -751,8 +751,12 @@ float picture_aspect() {
         return aspect;
     }
     if (!display::active().fill) return 16.0f / 9.0f;
+    // (A window shrunk to almost nothing, as some desktops report a
+    // minimised one, keeps the shape it had.)
+    static std::atomic<float> last{16.0f / 9.0f};
     const uint32_t w = g_width, h = g_height;
-    return w && h ? static_cast<float>(w) / static_cast<float>(h) : 16.0f / 9.0f;
+    if (w >= 64 && h >= 64) last = static_cast<float>(w) / static_cast<float>(h);
+    return last;
 }
 
 } // namespace cafe::host
