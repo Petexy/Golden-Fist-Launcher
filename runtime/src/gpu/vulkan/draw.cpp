@@ -27,6 +27,14 @@
 #include <thread>
 #include <unordered_set>
 #include <type_traits>
+#include <functional>
+#include <iterator>
+#if defined(__ANDROID__)
+#include "host/display_settings.h"
+#include "host/fast_cores.h"
+
+#include <sys/resource.h>
+#endif
 
 namespace cafe::gpu::vk {
 namespace {
@@ -290,39 +298,14 @@ void write_pipeline_cache(VkDevice device, VkPipelineCache cache) {
     std::filesystem::rename(path.string() + ".tmp", path, ec);
 }
 
-// The pipelines the game has needed on this computer, one a line in the
-// cache directory's pipelines.list: what it takes to make each again
-// without the game running (its shaders by the names of their SPIR-V in
-// the cache, the layout's bindings, the state it bakes in), so that
-// precompile_shaders() can make them all ahead. After a graphics driver
-// update the SPIR-V is still good and the driver's part is not: the list
-// is what brings that back before a fight needs it.
+// pipelines.list, in the cache directory: where versions before the
+// shaders' record (below) noted each pipeline the game needed, a line of what
+// it takes to make it again from the SPIR-V in the cache (its shaders by the
+// names of their SPIR-V, the layout's bindings, the state it bakes in).
+// Nothing adds to it now; precompile_shaders() still makes what an existing
+// list names, after the record's.
 constexpr size_t kListNumbers = 28;
 constexpr const char* kListTag = "p1";
-
-std::string list_line(const PipelineKey& k) {
-    std::string line = kListTag;
-    const auto put = [&](uint64_t v) {
-        char text[20];
-        std::snprintf(text, sizeof(text), " %llx", static_cast<unsigned long long>(v));
-        line += text;
-    };
-    put(k.vs->glsl_hash);
-    put(k.ps->glsl_hash);
-    put(k.vs->info.texture_mask | uint64_t{k.vs->info.block_mask} << 18); // (blocks above the slots)
-    put(k.ps->info.texture_mask | uint64_t{k.ps->info.block_mask} << 18);
-    put(k.vs->info.uses_registers);
-    put(k.ps->info.uses_registers);
-    put(k.color_count);
-    put(k.depth);
-    for (const VkFormat f : k.colors) put(f);
-    for (const uint32_t b : k.blend) put(b);
-    put(k.write_mask);
-    put(k.polygon_mode);
-    put(k.topology_class);
-    put(k.depth_clamp);
-    return line;
-}
 
 bool parse_list_line(const std::string& line, uint64_t numbers[kListNumbers]) {
     const char* p = line.c_str();
@@ -346,23 +329,6 @@ std::vector<std::string> read_pipeline_list() {
         if (!line.empty()) lines.push_back(std::move(line));
     }
     return lines;
-}
-
-// (The gpu thread's: a pipeline not in the list yet is added to it.)
-void note_pipeline(const PipelineKey& k) {
-    static std::unordered_set<std::string> seen = [] {
-        const std::vector<std::string> lines = read_pipeline_list();
-        return std::unordered_set<std::string>(lines.begin(), lines.end());
-    }();
-    if (cache_directory().empty() || k.vs->glsl_hash == 0 || k.ps->glsl_hash == 0) return;
-    std::string line = list_line(k);
-    if (!seen.insert(line).second) return;
-    line += '\n';
-    // (One write of a whole line, at once: the game ends without notice.)
-    if (std::FILE* f = std::fopen((cache_directory() / "pipelines.list").string().c_str(), "ab")) {
-        std::fwrite(line.data(), 1, line.size(), f);
-        std::fclose(f);
-    }
 }
 
 // `flags`: VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT asks
@@ -493,6 +459,394 @@ std::string pipeline_statistics(VkDevice device, VkPipeline pipeline) {
     return text;
 }
 
+// ------------------------------------------------------- the shaders' record
+//
+// The pipelines the game has needed on this computer or phone, each kept as
+// what it takes to make it again from the title's own shader programs: their
+// microcode (and a vertex shader's fetch shader), the environment the
+// renderer translated them in, and the state the pipeline bakes in. Kept with
+// the game's data (record_path(): on Android the app's files, which "Clear
+// cache" leaves), not as GLSL or SPIR-V, so that an update of the game whose
+// translation differs (every shader's SPIR-V is new then) can still make
+// them, as can a graphics driver update. `ttt2 --precompile` (the launchers'
+// "Prepare shaders before playing") makes them all into the disk and
+// pipeline caches before the game starts; on Android with that setting off,
+// the game itself does it in the background at its start
+// (Renderer::prepare_recorded_shaders). Without them, on a Snapdragon 732G,
+// the first play after an update or with an emptied cache stopped ~7 s in
+// the menus and ~9 s while the first stage loaded, each new pipeline made on
+// the renderer's thread when its draw came. Only caches are filled: what a
+// draw uses is still what the renderer translates for it, so a stale or wrong
+// record costs time, never a picture. TTT2_SHADER_RECORD=0: the game neither
+// adds to it nor uses it.
+
+constexpr char kRecordMagic[8] = {'T', 'T', 'T', '2', 'S', 'R', 'E', 'C'};
+constexpr uint32_t kRecordVersion = 1;
+static_assert(std::is_trivially_copyable_v<ShaderEnvironment>);
+
+struct RecordedShader {
+    uint64_t program = 0, fetch = 0; // the programs' words by their hash ('W' entries); fetch 0: none
+    uint32_t stage = 0;
+    ShaderEnvironment env;
+};
+
+// A pipeline: its shaders by their keys, and PipelineKey's state.
+struct RecordedPipeline {
+    uint64_t vs = 0, ps = 0;
+    uint32_t colors[8] = {};
+    uint32_t depth = 0, color_count = 0;
+    uint32_t blend[8] = {};
+    uint32_t write_mask = 0, polygon_mode = 0, topology_class = 0, depth_clamp = 0;
+};
+static_assert(sizeof(RecordedPipeline) == 104); // (no padding: its bytes name it)
+
+struct RecordHeader {
+    char magic[8];
+    uint32_t version, environment_size, shader_size, pipeline_size;
+};
+
+struct ShaderRecord {
+    std::unordered_map<uint64_t, std::vector<uint32_t>> programs;
+    std::unordered_map<uint64_t, RecordedShader> shaders;
+    std::vector<RecordedPipeline> pipelines;
+};
+
+bool shader_record_off() {
+    static const bool off = [] {
+        const char* v = std::getenv("TTT2_SHADER_RECORD");
+        return v != nullptr && *v == '0';
+    }();
+    return off;
+}
+
+// $XDG_DATA_HOME/ttt2/shaders.rec (~/.local/share/ttt2; Android: the app's
+// files/home/data/ttt2), %LOCALAPPDATA%\TTT2Ultimate\shaders.rec on Windows.
+std::filesystem::path record_path() {
+    std::filesystem::path d;
+#ifdef _WIN32
+    if (const char* x = std::getenv("LOCALAPPDATA"); x && *x) return std::filesystem::path(x) / "TTT2Ultimate" / "shaders.rec";
+    return d;
+#else
+    if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x) d = x;
+    else if (const char* h = std::getenv("HOME"); h && *h) d = std::filesystem::path(h) / ".local/share";
+    else return d;
+    return d / "ttt2" / "shaders.rec";
+#endif
+}
+
+RecordHeader record_header() {
+    RecordHeader h{};
+    std::memcpy(h.magic, kRecordMagic, sizeof h.magic);
+    h.version = kRecordVersion;
+    h.environment_size = sizeof(ShaderEnvironment);
+    h.shader_size = sizeof(RecordedShader);
+    h.pipeline_size = sizeof(RecordedPipeline);
+    return h;
+}
+
+// Entries: a type ('W' a program's words, 'S' a shader, 'P' a pipeline), three
+// zero bytes, the payload's length, the payload. A record of another layout
+// is not read (the game starts it again); a last entry cut short (the game
+// ended in its write) ends the reading.
+ShaderRecord read_record(bool& usable) {
+    ShaderRecord r;
+    usable = false;
+    const std::filesystem::path path = record_path();
+    if (path.empty()) return r;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return r;
+    const std::vector<char> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const RecordHeader want = record_header();
+    if (data.size() < sizeof want || std::memcmp(data.data(), &want, sizeof want) != 0) return r;
+    usable = true;
+    for (size_t at = sizeof want; at + 8 <= data.size();) {
+        uint32_t length;
+        std::memcpy(&length, data.data() + at + 4, 4);
+        if (length > data.size() - at - 8) break;
+        const char type = data[at];
+        const char* p = data.data() + at + 8;
+        if (type == 'W' && length >= 8 && length % 4 == 0) {
+            uint64_t hash;
+            std::memcpy(&hash, p, 8);
+            std::vector<uint32_t> words((length - 8) / 4);
+            std::memcpy(words.data(), p + 8, length - 8);
+            r.programs[hash] = std::move(words);
+        } else if (type == 'S' && length == 8 + sizeof(RecordedShader)) {
+            uint64_t key;
+            std::memcpy(&key, p, 8);
+            RecordedShader s;
+            std::memcpy(&s, p + 8, sizeof s);
+            r.shaders[key] = s;
+        } else if (type == 'P' && length == sizeof(RecordedPipeline)) {
+            RecordedPipeline q;
+            std::memcpy(&q, p, sizeof q);
+            r.pipelines.push_back(q);
+        }
+        at += 8 + length;
+    }
+    return r;
+}
+
+// The gpu thread's side: what the record holds already (filled at the
+// renderer's start, open_shader_record) and the file it is appended to
+// (opened at the first new entry: started again unless `append`).
+struct RecordWriter {
+    std::unordered_set<uint64_t> programs, shaders, pipelines;
+    bool append = false, failed = false;
+    std::FILE* file = nullptr;
+
+    void put(char type, const void* a, size_t na, const void* b = nullptr, size_t nb = 0) {
+        if (failed || shader_record_off()) return;
+        if (file == nullptr) {
+            const std::filesystem::path path = record_path();
+            std::error_code ec;
+            if (path.empty() || (std::filesystem::create_directories(path.parent_path(), ec), ec)) {
+                failed = true;
+                return;
+            }
+            file = std::fopen(path.string().c_str(), append ? "ab" : "wb");
+            if (file == nullptr) {
+                failed = true;
+                return;
+            }
+            if (!append) {
+                const RecordHeader h = record_header();
+                std::fwrite(&h, sizeof h, 1, file);
+            }
+        }
+        std::vector<char> entry(8 + na + nb, 0);
+        entry[0] = type;
+        const uint32_t length = static_cast<uint32_t>(na + nb);
+        std::memcpy(entry.data() + 4, &length, 4);
+        std::memcpy(entry.data() + 8, a, na);
+        if (nb != 0) std::memcpy(entry.data() + 8 + na, b, nb);
+        // (One write of a whole entry, at once: the game ends without notice.)
+        std::fwrite(entry.data(), 1, entry.size(), file);
+        std::fflush(file);
+    }
+};
+
+RecordWriter& record_writer() {
+    static RecordWriter writer;
+    return writer;
+}
+
+// The record as the game starts: what it holds becomes the writer's (only
+// new shaders and pipelines are added); returned for the background job.
+std::shared_ptr<ShaderRecord> open_shader_record() {
+    if (shader_record_off()) return nullptr;
+    bool usable = false;
+    auto record = std::make_shared<ShaderRecord>(read_record(usable));
+    RecordWriter& w = record_writer();
+    w.append = usable;
+    for (const auto& [hash, words] : record->programs) w.programs.insert(hash);
+    for (const auto& [key, shader] : record->shaders) w.shaders.insert(key);
+    for (const RecordedPipeline& q : record->pipelines) w.pipelines.insert(fnv(&q, sizeof q));
+    return record;
+}
+
+// A new shader of the gpu thread's (its key: program, fetch shader and
+// environment), with its programs' words from guest memory as translated.
+void record_shader(uint64_t key, Stage stage, uint32_t address, uint32_t size, uint64_t program_hash,
+                   uint32_t fetch_address, uint32_t fetch_size, uint64_t fetch_hash, const ShaderEnvironment& env) {
+    RecordWriter& w = record_writer();
+    if (w.failed || shader_record_off() || w.shaders.count(key) || env.compute_stream_out) return;
+    const auto words = [&](uint32_t at, uint32_t bytes, uint64_t hash) {
+        if (at == 0 || bytes < 4 || !guest_memory_committed(at, bytes)) return false;
+        if (w.programs.insert(hash).second) w.put('W', &hash, 8, guest_pointer(at), bytes / 4 * 4);
+        return true;
+    };
+    if (!words(address, size, program_hash)) return;
+    RecordedShader s;
+    s.program = program_hash;
+    s.fetch = fetch_address != 0 && words(fetch_address, fetch_size, fetch_hash) ? fetch_hash : 0;
+    s.stage = static_cast<uint32_t>(stage);
+    s.env = env;
+    w.put('S', &key, 8, &s, sizeof s);
+    w.shaders.insert(key);
+}
+
+void record_pipeline(const PipelineKey& k, uint64_t vs_key, uint64_t ps_key) {
+    if (vs_key == 0 || ps_key == 0) return;
+    RecordedPipeline q;
+    q.vs = vs_key;
+    q.ps = ps_key;
+    for (int i = 0; i < 8; ++i) {
+        q.colors[i] = static_cast<uint32_t>(k.colors[i]);
+        q.blend[i] = k.blend[i];
+    }
+    q.depth = static_cast<uint32_t>(k.depth);
+    q.color_count = k.color_count;
+    q.write_mask = k.write_mask;
+    q.polygon_mode = k.polygon_mode;
+    q.topology_class = k.topology_class;
+    q.depth_clamp = k.depth_clamp;
+    RecordWriter& w = record_writer();
+    if (w.failed || shader_record_off() || !w.pipelines.insert(fnv(&q, sizeof q)).second) return;
+    w.put('P', &q, sizeof q);
+}
+
+// SPIR-V for the disk cache from a thread of the record's: another thread
+// (the gpu thread, a worker) may write the same file at the same time, so
+// this one's temporary file has a name of its own (each rename puts a whole,
+// identical file in place).
+std::vector<uint32_t> record_spirv(shaderc_compiler* compiler, shaderc_shader_kind stage, const std::string& glsl,
+                                   uint64_t glsl_hash) {
+    std::vector<uint32_t> spirv = load_cached_spirv(glsl_hash);
+    if (!spirv.empty()) return spirv;
+    shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+    shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero); // (as compile_module)
+    shaderc_compilation_result_t result = shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), stage,
+                                                                   stage == shaderc_vertex_shader ? "vs" : "ps", "main",
+                                                                   options);
+    shaderc_compile_options_release(options);
+    if (shaderc_result_get_compilation_status(result) == shaderc_compilation_status_success) {
+        const auto* bytes = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+        spirv.assign(bytes, bytes + shaderc_result_get_length(result) / 4);
+    }
+    shaderc_result_release(result);
+    if (spirv.empty() || cache_directory().empty()) return spirv;
+    char name[64];
+    std::snprintf(name, sizeof(name), "%016llx.spv", static_cast<unsigned long long>(glsl_hash));
+    const std::filesystem::path path = cache_directory() / "spirv" / name;
+    const std::string temporary =
+        path.string() + ".record" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";
+    std::ofstream(temporary, std::ios::binary)
+        .write(reinterpret_cast<const char*>(spirv.data()), static_cast<std::streamsize>(spirv.size() * 4));
+    std::error_code ec;
+    std::filesystem::rename(temporary, path, ec);
+    return spirv;
+}
+
+struct RecordRun {
+    size_t done = 0, made = 0, there = 0, left_out = 0, shaders = 0;
+};
+
+// The record's pipelines made into `cache` on `threads` threads (each runs
+// `start` first), in the order the game first needed them, each shader once
+// for all its pipelines: what the pipeline cache answers it has costs
+// nothing (or, where the device cannot say, the driver finds it there).
+// `progress` after each pipeline; `stop` ends it early.
+RecordRun make_recorded_pipelines(const Context& ctx, VkPipelineCache cache, shaderc_compiler* compiler,
+                                  const ShaderRecord& record, unsigned threads, const std::atomic<bool>& stop,
+                                  const std::function<void()>& start, const std::function<void(bool made)>& progress) {
+    struct Made {
+        int state = 0; // 0 not yet, 1 being made, 2 made (its module null: it failed)
+        ShaderModule module;
+    };
+    std::mutex mutex;
+    std::condition_variable made_one;
+    std::unordered_map<uint64_t, Made> shaders;
+    std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> layouts;
+    std::atomic<size_t> next{0}, done{0}, made{0}, there{0}, left_out{0};
+
+    // A shader by its key: made by the first thread that needs it, waited for by the others.
+    const auto shader_of = [&](uint64_t key) -> const ShaderModule* {
+        std::unique_lock lock(mutex);
+        Made& m = shaders[key];
+        made_one.wait(lock, [&] { return m.state != 1; });
+        if (m.state == 2) return m.module.module != VK_NULL_HANDLE ? &m.module : nullptr;
+        m.state = 1;
+        lock.unlock();
+        ShaderModule module;
+        const auto it = record.shaders.find(key);
+        const auto decoded = [&](uint64_t hash, Program& program) {
+            const auto w = record.programs.find(hash);
+            std::string error;
+            return w != record.programs.end() && fnv(w->second.data(), w->second.size() * 4) == hash &&
+                   decode(w->second, program, error);
+        };
+        Program program, fetch;
+        if (it != record.shaders.end() && decoded(it->second.program, program) &&
+            (it->second.fetch == 0 || decoded(it->second.fetch, fetch))) {
+            const RecordedShader& s = it->second;
+            std::string error;
+            if (translate(program, s.fetch != 0 ? &fetch : nullptr, s.env, module.info, error)) {
+                module.glsl_hash = fnv(module.info.glsl.data(), module.info.glsl.size());
+                const std::vector<uint32_t> spirv =
+                    record_spirv(compiler, static_cast<Stage>(s.stage) == Stage::kPixel ? shaderc_fragment_shader : shaderc_vertex_shader,
+                                 module.info.glsl, module.glsl_hash);
+                if (!spirv.empty()) module.module = create_module(ctx.device, spirv);
+                module.info.glsl.clear(); // (the pipelines need its masks, not its text)
+            }
+        }
+        lock.lock();
+        m.module = std::move(module);
+        m.state = 2;
+        made_one.notify_all();
+        return m.module.module != VK_NULL_HANDLE ? &m.module : nullptr;
+    };
+    // (Layouts as the renderer makes them: the pipeline cache knows them by what they hold.)
+    const auto layout_of = [&](const ShaderModule& vs, const ShaderModule& ps) {
+        const std::pair<uint64_t, uint32_t> key{uint64_t{vs.info.texture_mask} | (uint64_t{ps.info.texture_mask} << 18) |
+                                                    (uint64_t{vs.info.uses_registers} << 36) |
+                                                    (uint64_t{ps.info.uses_registers} << 37),
+                                                vs.info.block_mask | (ps.info.block_mask << 16)};
+        std::lock_guard lock(mutex);
+        VkPipelineLayout& layout = layouts[key];
+        if (layout == VK_NULL_HANDLE) {
+            layout = create_layout(ctx, vs.info.texture_mask, ps.info.texture_mask, vs.info.uses_registers,
+                                   ps.info.uses_registers, vs.info.block_mask, ps.info.block_mask, ctx.push_descriptors);
+        }
+        return layout;
+    };
+    const auto work = [&] {
+        if (start) start();
+        for (size_t i = next++; i < record.pipelines.size() && !stop; i = next++) {
+            const RecordedPipeline& q = record.pipelines[i];
+            const ShaderModule* vs = shader_of(q.vs);
+            const ShaderModule* ps = shader_of(q.ps);
+            bool made_now = false;
+            if (vs == nullptr || ps == nullptr) {
+                ++left_out;
+            } else {
+                PipelineKey k;
+                std::memset(&k, 0, sizeof(k));
+                k.vs = vs;
+                k.ps = ps;
+                for (int c = 0; c < 8; ++c) {
+                    k.colors[c] = static_cast<VkFormat>(q.colors[c]);
+                    k.blend[c] = q.blend[c];
+                }
+                k.depth = static_cast<VkFormat>(q.depth);
+                k.color_count = q.color_count;
+                k.write_mask = q.write_mask;
+                k.polygon_mode = q.polygon_mode;
+                k.topology_class = q.topology_class;
+                k.depth_clamp = q.depth_clamp;
+                const VkPipelineLayout layout = layout_of(*vs, *ps);
+                VkPipeline pipeline = VK_NULL_HANDLE;
+                VkResult r = VK_PIPELINE_COMPILE_REQUIRED;
+                if (ctx.pipeline_cache_control) {
+                    r = create_pipeline(ctx.device, cache, k, layout, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT,
+                                        &pipeline);
+                    if (r == VK_SUCCESS) ++there;
+                }
+                if (r == VK_PIPELINE_COMPILE_REQUIRED) {
+                    r = create_pipeline(ctx.device, cache, k, layout, 0, &pipeline);
+                    made_now = r == VK_SUCCESS;
+                    if (made_now) ++made;
+                }
+                if (r == VK_SUCCESS) vkDestroyPipeline(ctx.device, pipeline, nullptr);
+                else ++left_out;
+            }
+            ++done;
+            if (progress) progress(made_now);
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0; i < std::max(threads, 1u); ++i) pool.emplace_back(work);
+    for (std::thread& t : pool) t.join();
+    for (auto& [key, m] : shaders) {
+        if (m.module.module != VK_NULL_HANDLE) vkDestroyShaderModule(ctx.device, m.module.module, nullptr);
+    }
+    for (auto& [key, layout] : layouts) {
+        if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(ctx.device, layout, nullptr);
+    }
+    return {done.load(), made.load(), there.load(), left_out.load(), shaders.size()};
+}
+
 } // namespace
 
 // ------------------------------------------------------- pipeline cache
@@ -502,6 +856,48 @@ void Renderer::load_pipeline_cache() { pipeline_cache_ = open_pipeline_cache(ctx
 void Renderer::save_pipeline_cache() {
     if (cache_directory().empty() || new_pipelines_.exchange(0) == 0) return;
     write_pipeline_cache(ctx_.device, pipeline_cache_);
+}
+
+// The record as the game starts (what it holds becomes the writer's); on
+// Android with "Prepare shaders before playing" off (nothing made them before
+// the start: display.ini's precompile_shaders, the launcher's), its pipelines
+// made into the caches in the background, on the slow cores
+// (host::keep_to_slow_cores) at a low priority, while the intro plays. A
+// draw that comes before its pipeline is made makes it itself.
+void Renderer::prepare_recorded_shaders() {
+    std::shared_ptr<ShaderRecord> record = open_shader_record();
+#if defined(__ANDROID__)
+    // (TTT2_SHADER_WARMUP=1 or 0 in place of the setting, for tests.)
+    const char* warmup = std::getenv("TTT2_SHADER_WARMUP");
+    const bool prepared = warmup != nullptr && *warmup != '\0' ? *warmup == '0'
+                                                              : host::display::load(host::display::file_path()).settings.precompile_shaders;
+    if (record == nullptr || record->pipelines.empty() || cache_directory().empty() || prepared) return;
+    unsigned threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+    if (const char* n = std::getenv("TTT2_RECORD_THREADS")) threads = static_cast<unsigned>(std::clamp(std::atoi(n), 1, 16));
+    std::fprintf(stderr, "ttt2: GPU: the shaders' record: %zu pipelines of %zu shaders, made in the background (%u threads)\n",
+                 record->pipelines.size(), record->shaders.size(), threads);
+    recorded_shaders_ = std::thread([this, record, threads] {
+        const double begin = now_ms();
+        const RecordRun run = make_recorded_pipelines(
+            ctx_, pipeline_cache_, compiler_, *record, threads, recorded_shaders_stop_,
+            [] {
+                host::keep_to_slow_cores();
+                setpriority(PRIO_PROCESS, 0, 10); // (this thread only)
+            },
+            [this](bool made) {
+                if (made) ++new_pipelines_; // (the cache is saved with the next statistics)
+            });
+        std::fprintf(stderr, "ttt2: GPU: the shaders' record: %zu of %zu pipelines ready in %.1f s (%zu made now, %zu were "
+                             "there%s, %zu left out), %zu shaders\n",
+                     run.done, record->pipelines.size(), (now_ms() - begin) / 1000.0, run.made, run.there,
+                     ctx_.pipeline_cache_control ? "" : ": the device cannot tell", run.left_out, run.shaders);
+    });
+#endif
+}
+
+void Renderer::stop_recorded_shaders() {
+    recorded_shaders_stop_ = true;
+    if (recorded_shaders_.joinable()) recorded_shaders_.join();
 }
 
 // ---------------------------------------------------------------- shaders
@@ -626,6 +1022,11 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         }
         if (m->module == VK_NULL_HANDLE) return nullptr;
     }
+    m->record_key = key;
+    if (stage != Stage::kVertex || !env.compute_stream_out) {
+        record_shader(key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size,
+                      fetch_hash, env);
+    }
     entry = m;
     modules_.emplace(code, std::move(module));
     return entry;
@@ -710,7 +1111,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     entry->layout = pipeline_layout(vs->info.texture_mask, ps->info.texture_mask, vs->info.uses_registers,
                                     ps->info.uses_registers, vs->info.block_mask, ps->info.block_mask);
     Pipeline* const p = entry.get();
-    if (!draw_sets_) note_pipeline(k);
+    if (!draw_sets_) record_pipeline(k, vs->record_key, ps->record_key);
     const double start = trace_shaders_ ? now_ms() : 0;
     if (compile_inline_) {
         // (Shaders an earlier draw left to the workers: needed now.)
@@ -2184,8 +2585,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
 
 } // namespace cafe::gpu::vk
 
-// `ttt2 --precompile`: every pipeline of the cache directory's list made
-// into the pipeline cache, on all processors but one, with no window and
+// `ttt2 --precompile`: every pipeline of the shaders' record (translated
+// again, compiled, made) and then of an older pipelines.list made into the
+// disk and pipeline caches, on all processors but one, with no window and
 // no game: what the game then asks for is there already. On standard
 // output, the launchers' task lines (`@step`, `@progress done total`,
 // `@done`) and a summary.
@@ -2196,9 +2598,11 @@ int cafe::gpu::precompile_shaders() {
         std::printf("@error There is no cache folder to keep shaders in\n");
         return 1;
     }
+    bool usable = false;
+    const ShaderRecord record = read_record(usable);
     const std::vector<std::string> lines = read_pipeline_list();
-    if (lines.empty()) {
-        std::printf("Nothing to prepare yet: the game notes the shaders it uses as it is played on this computer.\n@done\n");
+    if (lines.empty() && record.pipelines.empty()) {
+        std::printf("Nothing to prepare yet: the game notes the shaders it uses as it is played here.\n@done\n");
         return 0;
     }
     std::printf("@step shaders Preparing shaders\n");
@@ -2216,6 +2620,9 @@ int cafe::gpu::precompile_shaders() {
             if (std::strcmp(e.extensionName, VK_KHR_SURFACE_EXTENSION_NAME) == 0) extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         }
         ctx.pipeline_statistics = std::getenv("TTT2_PIPELINE_STATS") != nullptr;
+        // (TTT2_GPU=offscreen: the device an offscreen game makes, without the swapchain extension.)
+        const char* gpu = std::getenv("TTT2_GPU");
+        ctx.offscreen = gpu != nullptr && std::strcmp(gpu, "offscreen") == 0;
         ctx.init(extensions);
     }
     const VkPipelineCache cache = open_pipeline_cache(ctx.device);
@@ -2319,15 +2726,39 @@ int cafe::gpu::precompile_shaders() {
     };
     unsigned count = std::max(std::thread::hardware_concurrency(), 2u) - 1;
     if (const char* n = std::getenv("TTT2_SHADER_THREADS")) count = static_cast<unsigned>(std::clamp(std::atoi(n), 1, 64));
-    std::vector<std::thread> threads;
-    for (unsigned i = 0; i < count; ++i) threads.emplace_back(worker);
-    for (size_t shown = SIZE_MAX; done < work.size();) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        if (const size_t now = done; now != shown) {
-            std::printf("@progress %zu %zu\n", now, work.size());
+    // The record's first (the list's then find most of theirs there), one count for both.
+    const size_t total = record.pipelines.size() + work.size();
+    std::atomic<size_t> record_done{0};
+    size_t shown = SIZE_MAX;
+    const auto show = [&] {
+        if (const size_t now = record_done + done; now != shown) {
+            std::printf("@progress %zu %zu\n", now, total);
             std::fflush(stdout);
             shown = now;
         }
+    };
+    RecordRun recorded;
+    if (!record.pipelines.empty()) {
+        shaderc_compiler_t compiler = shaderc_compiler_initialize();
+        const std::atomic<bool> never{false};
+        std::atomic<bool> finished{false};
+        std::thread run([&] {
+            recorded = make_recorded_pipelines(ctx, cache, compiler, record, count, never, {},
+                                               [&](bool) { ++record_done; });
+            finished = true;
+        });
+        while (!finished) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            show();
+        }
+        run.join();
+        shaderc_compiler_release(compiler);
+    }
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < count && !work.empty(); ++i) threads.emplace_back(worker);
+    while (done < work.size()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        show();
     }
     for (std::thread& t : threads) t.join();
     for (const std::string& line : statistics) {
@@ -2335,12 +2766,19 @@ int cafe::gpu::precompile_shaders() {
     }
     size_t holds = 0;
     vkGetPipelineCacheData(ctx.device, cache, &holds, nullptr);
-    if (made != 0 || holds > held) write_pipeline_cache(ctx.device, cache);
-    std::printf("@progress %zu %zu\n", work.size(), work.size());
-    std::printf("Prepared in %.1f s on %u threads: %zu pipelines of %zu shaders (%zu made now, %zu were there%s); "
-                "left out: %zu whose shaders are not in the cache, %zu lines not understood, %zu the driver refused\n@done\n",
-                (now_ms() - begin) / 1000.0, count, work.size(), modules.size(), made.load(), there.load(),
-                ctx.pipeline_cache_control ? "" : ": the device cannot tell", without_shaders, unusable, failed.load());
+    if (made != 0 || recorded.made != 0 || holds > held) write_pipeline_cache(ctx.device, cache);
+    std::printf("@progress %zu %zu\n", total, total);
+    if (!record.pipelines.empty()) {
+        std::printf("The shaders' record: %zu pipelines of %zu shaders (%zu made now, %zu were there%s, %zu left out)\n",
+                    record.pipelines.size(), recorded.shaders, recorded.made, recorded.there,
+                    ctx.pipeline_cache_control ? "" : ": the device cannot tell", recorded.left_out);
+    }
+    std::printf("Prepared in %.1f s on %u threads: %zu pipelines of the record, %zu of an older list of %zu shaders (%zu "
+                "made now, %zu were there%s; left out: %zu whose shaders are not in the cache, %zu lines not understood, "
+                "%zu the driver refused)\n@done\n",
+                (now_ms() - begin) / 1000.0, count, record.pipelines.size(), work.size(), modules.size(), made.load(),
+                there.load(), ctx.pipeline_cache_control ? "" : ": the device cannot tell", without_shaders, unusable,
+                failed.load());
     std::fflush(stdout);
     return 0;
 }

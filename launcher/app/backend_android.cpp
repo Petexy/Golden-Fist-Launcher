@@ -664,7 +664,7 @@ model::Command AndroidCommands::update(const model::Facts& facts) {
 }
 
 model::Command AndroidCommands::shaders(const model::Facts&) {
-    // (The game makes its shaders in the background as it plays: nothing before Play on a phone.)
+    // (The game program's --precompile in the app's ":shaders" process: AndroidStarter.)
     return model::Command{{"android:shaders"}, {}, {}, {}, {}};
 }
 
@@ -815,6 +815,23 @@ std::unique_ptr<model::Job> follow_fighters(const Post& post, model::JobEvents e
     return job;
 }
 
+// "Prepare shaders before playing", in the app's ":shaders" process (ShadersService): the game program's
+// --precompile; stopped, its process ends (what it made stays in the caches).
+std::unique_ptr<model::Job> follow_shaders(const Post& post, model::JobEvents events) {
+    const AppPlaces& a = app_places();
+    auto job = follow_service(post, std::move(events),
+                              {a.shaders_log(), a.shaders_status(), "shadersRunning",
+                               tr("app.android_shaders_refused", "Android did not start the shaders' process."),
+                               tr("app.android_shaders_ended",
+                                  "The shaders' process ended before it was done: Android stopped it. Play makes "
+                                  "the rest as the game needs them.")});
+    static_cast<Followed&>(*job).stop = [] {
+        Jni j;
+        j.call_void("stopShaders", "()V");
+    };
+    return job;
+}
+
 // An answer of the C++ importer worked out in this process, on a thread of its own: its lines (stdout) and its end.
 std::unique_ptr<model::Job> answer(const Post& post, model::JobEvents events,
                                    std::function<std::string(std::string* error)> work) {
@@ -908,11 +925,12 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
         return follow_game(post_, std::move(events));
     }
     if (what == "android:shaders") {
-        auto job = std::make_unique<Followed>();
-        post_([gone = job->gone, events] {
-            if (!gone->load() && events.exited) events.exited(0);
-        });
-        return job;
+        Jni j;
+        if (!j.call_bool("startShaders", "()Z")) {
+            if (error) *error = tr("app.android_shaders_refused", "Android did not start the shaders' process.");
+            return nullptr;
+        }
+        return follow_shaders(post_, std::move(events));
     }
     if (what == "android:status") {
         // (launcher.py status: the packs' state, and whether the importer reads the game, the .wua where it is)

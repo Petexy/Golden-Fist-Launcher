@@ -252,6 +252,36 @@ public class LauncherActivity extends SDLActivity {
         }
     }
 
+    public boolean shadersRunning() {
+        return pidOf(":shaders") > 0;
+    }
+
+    /** "Prepare shaders before playing" in the ":shaders" process (ShadersService); its log and end are files. */
+    public boolean startShaders() {
+        if (pidOf(":shaders") > 0) return true; // (the one that runs is followed)
+        Storage.shadersLog(this).delete();
+        Storage.shadersStatus(this).delete();
+        try {
+            startService(new Intent(this, ShadersService.class));
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "the shaders' service: " + e);
+            return false;
+        }
+    }
+
+    /** Stopped (the launcher's Stop): its process ends; the shaders it made so far stay in the caches. */
+    public void stopShaders() {
+        final int pid = pidOf(":shaders");
+        if (pid <= 0) return;
+        try (java.io.FileOutputStream f = new java.io.FileOutputStream(Storage.shadersStatus(this))) {
+            f.write("exit 143".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Log.w(TAG, "shaders: no status: " + e);
+        }
+        android.os.Process.killProcess(pid);
+    }
+
     /** The GPU check in its own process: it writes files/logs/gpu-check.txt, which the launcher shows. */
     public void startGpuCheck() {
         try {

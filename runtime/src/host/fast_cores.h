@@ -96,6 +96,29 @@ inline bool keep_to_fast_cores() {
     }
     return sched_setaffinity(0, sizeof(fast), &fast) == 0;
 }
+
+// Background work that nothing waits for (the shaders' record, gpu/vulkan/
+// draw.cpp) keeps to the slowest cores, away from the threads the frame waits
+// for. Where all cores are alike nothing changes. Returns whether it keeps to
+// them.
+inline bool keep_to_slow_cores() {
+    uint32_t capacity[CPU_SETSIZE] = {};
+    uint32_t smallest = UINT32_MAX, largest = 0;
+    int cores = 0;
+    for (; cores < CPU_SETSIZE; ++cores) {
+        std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cores) + "/cpu_capacity");
+        if (!(f >> capacity[cores])) break;
+        smallest = std::min(smallest, capacity[cores]);
+        largest = std::max(largest, capacity[cores]);
+    }
+    if (largest == 0 || smallest == largest) return false;
+    cpu_set_t slow;
+    CPU_ZERO(&slow);
+    for (int cpu = 0; cpu < cores; ++cpu) {
+        if (capacity[cpu] == smallest) CPU_SET(cpu, &slow);
+    }
+    return sched_setaffinity(0, sizeof(slow), &slow) == 0;
+}
 #endif
 
 } // namespace cafe::host

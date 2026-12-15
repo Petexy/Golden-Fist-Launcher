@@ -50,6 +50,8 @@ struct AppPlaces {
     fs::path gpu_report() const { return logs / "gpu-check.txt"; }
     fs::path fighters_log() const { return logs / "fighters.log"; }
     fs::path fighters_status() const { return logs / "fighters.status"; }
+    fs::path shaders_log() const { return logs / "shaders.log"; }
+    fs::path shaders_status() const { return logs / "shaders.status"; }
     fs::path settings() const; // files/home/config/ttt2/android.ini (the app's own settings: the Vulkan driver)
 };
 const AppPlaces& app_places();
@@ -129,8 +131,8 @@ struct AndroidCommands final : model::LinuxCommands {
 // Runs the app's own commands: "android:build GAME_URI fresh|resume" (the build's process, followed through its
 // log), "android:play" (the game's activity, followed until its process ends), "android:status [GAME_URI]" and
 // "android:fighters-file FILE_URI" (the C++ importer's answers, in this process), "android:fighters FILE_URI GAME_URI
-// ARGS..." (the importer in the fighters' process, followed through its log); anything else by `other` (core's
-// programs).
+// ARGS..." (the importer in the fighters' process, followed through its log), "android:shaders" (the game program's
+// --precompile in the shaders' process, followed through its log); anything else by `other` (core's programs).
 class AndroidStarter final : public model::Starter {
 public:
     AndroidStarter(model::Starter& other, Post post) : other_(other), post_(std::move(post)) {}

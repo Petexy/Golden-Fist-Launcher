@@ -252,7 +252,7 @@ resolution = auto           # auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or
 interpolation = yes         # yes or no (no: 60 frames per second)
 input_delay = no            # yes: two frames between a button press and the game acting on it, as on the Wii U
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
-precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts
+precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
 ```
 

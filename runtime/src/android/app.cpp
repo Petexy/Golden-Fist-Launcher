@@ -4,7 +4,9 @@
 // - SDL_main: the game as the app's shared object (libttt2.so), which the
 //   app's GameActivity (android/) loads from its own storage and SDL's Java
 //   part runs on a thread of its own, with the .wua as an open file
-//   (/proc/self/fd/N, see android/descriptor_stream.h).
+//   (/proc/self/fd/N, see android/descriptor_stream.h);
+// - ShadersService_precompile: `--precompile`, the launcher's step before
+//   Play, in a process of its own.
 // The app's process has no terminal: TTT2_LOG_FILE names the file the game's
 // messages go to (the launcher shows and shares it); its lines also go to
 // logcat (tag ttt2). The app hands over the
@@ -98,6 +100,27 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** 
     const int result = ttt2_main(argc, argv);
     std::fprintf(stderr, "ttt2: the game ended (%d)\n", result);
     std::fflush(stdout);
+    return result;
+}
+
+// The launcher's "Prepare shaders before playing" (its step before Play):
+// `ttt2 --precompile` in the app's ":shaders" process (ShadersService), the
+// game program loaded there with the Vulkan driver the game takes (its
+// pipeline cache is that driver's). Its lines (@step, @progress, @done) go
+// to TTT2_LOG_FILE, which the launcher follows.
+extern "C" JNIEXPORT jint JNICALL Java_io_github_petexy_goldenfist_ShadersService_precompile(JNIEnv* env, jclass,
+                                                                                         jlong handle, jstring name) {
+    open_log();
+    if (handle != 0) {
+        const char* chars = name ? env->GetStringUTFChars(name, nullptr) : nullptr;
+        cafe::gpu::vk::use_vulkan_driver(reinterpret_cast<void*>(static_cast<intptr_t>(handle)), chars ? chars : "");
+        if (chars) env->ReleaseStringUTFChars(name, chars);
+    }
+    char program[] = "ttt2", option[] = "--precompile";
+    char* argv[] = {program, option, nullptr};
+    const int result = ttt2_main(2, argv);
+    std::fflush(stdout);
+    std::fflush(stderr);
     return result;
 }
 

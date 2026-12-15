@@ -665,18 +665,39 @@ attachment formats and blend state.
   setting gained nothing that could be told from run-to-run noise there.
   `TTT2_TRACE_SHADERS=1` logs each first use with its class and what it
   cost, every frame over 25 ms, and totals every ten seconds.
-- Every pipeline made is also noted in the cache directory's
-  `pipelines.list`, a line of what it takes to make it again without the
-  game (its shaders by the names of their SPIR-V files, the layout's
-  bindings, formats, blending and the other baked state). `ttt2
-  --precompile` makes all of them into the pipeline cache on every
-  processor thread but one, with no window and without starting the
-  title, and prints the launchers' task lines; the launchers run it
-  before the game when Settings' "Prepare shaders before playing" is on
-  (display.ini's `precompile_shaders`, which the game itself does not
-  use). It knows only what the game has shown on that computer: no list
-  comes with the port. Its use is after a graphics driver update, when the
-  SPIR-V is still good and the driver's compiled pipelines are not.
+- **The shaders' record** (`shaders.rec` with the game's data:
+  `$XDG_DATA_HOME/ttt2`, `%LOCALAPPDATA%\TTT2Ultimate`, on Android the app's
+  files, which "Clear cache" leaves): every shader the renderer makes is
+  appended as the title's own microcode (and a vertex shader's fetch
+  shader) with the environment it was translated in, every pipeline as its
+  two shaders and the state it bakes in, each once. Not GLSL or SPIR-V: an
+  update of the game whose translation differs (every SPIR-V is new then)
+  can still make them all, as can a graphics driver update. `ttt2
+  --precompile` translates, compiles and makes all of them into the disk
+  and pipeline caches on every processor thread but one, with no window
+  and without starting the title (what the pipeline cache answers it has
+  costs nothing), then what an older `pipelines.list` names (where versions
+  before the record noted pipelines by their SPIR-V; nothing adds to it
+  now), and prints the launchers' task lines; the launchers run it before
+  the game when Settings' "Prepare shaders before playing" is on
+  (display.ini's `precompile_shaders`, default on). On Android it runs in
+  the app's `:shaders` process (`ShadersService`: the game program loaded
+  there with the Vulkan driver the game takes, its lines followed by the
+  launcher as the build's are); with the setting off, the game itself makes
+  the record's pipelines in the background at its start (four threads on
+  the slow cores at a low priority, while the intro plays). Only caches are
+  filled: a draw still uses what the renderer translates for it, so a stale
+  record costs time, never a picture. It knows only what the game has shown
+  on that device: nothing comes with the port. On a Snapdragon 732G
+  (Turnip: 141 ms a pipeline, 22 ms a GLSL compile on the renderer's
+  thread) the first play with an emptied cache stopped ~7 s in the menus
+  and ~9 s while the first stage loaded; after Android's "Clear cache" and
+  51 s of "Preparing shaders" (211 pipelines of the record) the same route
+  found all 100 of its pipelines in the cache (6.6 ms in all) and stopped
+  only where a warm start does. On a desktop (an emptied cache, the record
+  of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
+  neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
+  Android's background making regardless of the setting.
 
 ## Presentation on a computer
 
@@ -3243,6 +3264,9 @@ debugging:
 | `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |
 | `TTT2_LATE_PIPELINES=<n>` | new pipelines a frame may leave to the workers (4) |
+| `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
+| `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
+| `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
 | `TTT2_PROFILE_AT=<s>` | GPU time of every operation of one frame |

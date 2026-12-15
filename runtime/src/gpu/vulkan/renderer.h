@@ -58,6 +58,7 @@
 #include <mutex>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -183,6 +184,7 @@ struct ShaderModule {
     bool cached = false; // its SPIR-V came from the disk cache
     uint64_t glsl_hash = 0; // of its GLSL: the name of its SPIR-V in the disk cache
     mutable JobPool::Ref job;
+    uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
 };
 
 struct Pipeline {
@@ -994,6 +996,12 @@ private:
     bool async_shaders_ = false;
     JobPool jobs_;
     std::atomic<uint32_t> pipeline_jobs_{0}; // pipelines being made on workers
+    // The shaders' record (draw.cpp): read at the start; on Android without "Prepare shaders before playing" its
+    // pipelines made into the caches in the background.
+    void prepare_recorded_shaders();
+    void stop_recorded_shaders();
+    std::thread recorded_shaders_;
+    std::atomic<bool> recorded_shaders_stop_{false};
     uint32_t max_late_pipelines_ = 0;        // new ones go to the workers only while there are fewer
     uint32_t frame_late_pipelines_ = 0, max_frame_late_pipelines_ = 4; // and so many a title frame
     // This draw's shaders and pipeline are made on the gpu thread, at once
