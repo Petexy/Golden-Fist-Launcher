@@ -197,6 +197,7 @@ void Renderer::clear_color(const Registers&, const gx2::ColorBuffer& buffer, con
         else t->clear_color.float32[i] = rgba[i];
     }
     t->clear_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    if (t->address == tv_address_) tv_wide_ = false;
     if (bench_.flags & Bench::kOldWays) do_clear(*t);
     t->written = stamp();
     note_target_written(t);

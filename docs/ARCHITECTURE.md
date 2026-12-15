@@ -733,6 +733,24 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   screens (most menus, character select, VS, loading) show the box with
   bars; screens with a 3D scene behind (the main menu's stadium, Arcade's
   intros, fights, win poses) fill.
+- **Over the whole screen** (`Renderer::whole_screen`, draw.cpp;
+  `gpu/screen_cover.h`): a quad of the 2D layer whose corners reach the
+  screen's edges (within 3 of its 1280 x 720 pixels) is part of the screen,
+  not of the layout. Lumen draws with two vertex shaders (known by their
+  microcode's hash: sprites and plain colour quads), both placing a vertex
+  at its float4 at +0 times rows 8-11 of uniform block 2, so its corners are
+  read from guest memory. When the TV image already holds the scene's
+  picture this frame (`tv_wide_`, reset by the TV image's clear), a plain
+  colour quad (fades, cuts to black, the dimmed backdrop of a dialog) and a
+  picture of the screen's shape (a texture of about 16:9, all of it shown,
+  as big as the screen or zoomed past it: cross-fades, zooms) cover the
+  whole picture: in a box they showed as a dark box with the scene at full
+  brightness beside it (the Arcade's VS screen -> Promotion Match fade, the
+  cut between the two Promotion screens). On a 2D-only screen they stay in
+  the box, the bars black (the title screen's movie has a white fill behind
+  it; a picture there is the screen's own background). Anything else made
+  big (a word zooming past the screen) stays in the box. A 120 fps replay
+  keeps its frame's decision (`DrawRecord`).
 - **Overlay and touch**: the overlay's quads (Practice's panels, the added
   fighters' gauges, PAINT's pointer, the top view's window) go in the box,
   its solids across the picture through the widened camera. The
@@ -746,7 +764,8 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   (`check_picture`, `rescale_target`) and the copies made from them are
   copied again. `TTT2_ASPECT=20:9` (or `2400x1080`, `2.22`; `32:9,16:10@118`
   changes it after 118 s) gives tests a shape; `TTT2_PICTURE=fill|16:9`
-  wins over display.ini; `TTT2_TRACE_WIDE=1` logs the projection changes.
+  wins over display.ini; `TTT2_TRACE_WIDE=1` logs the projection changes
+  and each kind of 2D draw over the whole screen once.
 
 ## Practice: position reset
 
