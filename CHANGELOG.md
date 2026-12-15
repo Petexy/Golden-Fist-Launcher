@@ -19,6 +19,7 @@ What changed for players in each release: the game program, the added fighters a
 - **Export to a File and Import from a File** on the Fighters page move your added fighters to another computer of yours, for example from a PC with Tekken 7 and Tekken 8 to an ARM64 computer. Importing needs neither Tekken 7, Tekken 8 nor Steam. If a fighter in the file was made by an older version, the launcher says so and how to get the newest one. A damaged file is refused before anything is added.
 - **On ARM64 computers, Import from a File comes first** on the Fighters page.
 - **On a touch screen, a tap on a setting only picks it**, so you can read about it first: tap one of its choices on the right, or an arrow on its row, to change it. The choices on the right also take mouse clicks. Dragging a finger scrolls without pressing what it started on, a quick second tap never presses what the first one brought up, and by touch every screen opens at its top. A setting's arrows no longer move when its value changes.
+- **"Prepare shaders before playing" now also works after a game update.** The game keeps a list of the shaders it has used on your computer that a new version can still use, so the first fight after an update no longer stops while they are made. The list starts with your first play of this version.
 
 ### The added fighters
 

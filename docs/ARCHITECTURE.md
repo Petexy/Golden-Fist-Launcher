@@ -481,6 +481,18 @@ attachment formats and blend state.
   processor ran on a Cortex-A55 and took 14 ms to record a frame while
   the GPU waited for it; on the A76s a fight went from 34 to 42 fps at
   1280x720.
+- Android, few fast cores: where the cores above the slowest are fewer
+  than three (a Snapdragon 732G: two A76 beside six A55), the title's
+  render threads (its core 0) and the presenter's, display's and window's
+  threads keep to the slowest cores, and the title's other threads may run
+  anywhere (`host::place_thread`, by cpu_capacity). Left to the scheduler
+  they shared the A76s with the three threads a frame waits for most (the
+  title's game thread, its sound, the command processor); aside, a fight
+  pre-rotated as played went from 44.6 to 46.8 fps on the screen (three
+  runs each, interleaved), the game and sound threads as busy as before.
+  With three or more cores above the slowest (a Snapdragon 8 Gen 3 has six
+  above its two), fewer than four slowest, all alike, or
+  `TTT2_FAST_CORES=0`, nothing changes.
 - Validated 2026-10-02 with the Khronos layer (core, synchronization,
   object lifetime, thread safety) through boot, menus and a match: no
   errors or hazards. One warning remains by design,
@@ -570,6 +582,21 @@ attachment formats and blend state.
   50.3 unlogged, 50.7 at 60). The unlogged frame's GPU time, scaled by what
   the log added to it, takes them up before the next try when they would
   fit (`TTT2_TRACE_INTERP=1` logs it).
+- Android, a phone held across (its screen upright the other way): the
+  surface asks for the image turned a quarter (currentTransform). Left to
+  the system, SurfaceFlinger turns it on the GPU at every frame (client
+  composition, on the GPU the game needs), so the renderer turns it itself
+  (pre-rotation): the swapchain in the screen's own way, preTransform =
+  currentTransform, written by a compute shader on the rendering queue that
+  takes each texel from the picture turned back (texel centres: 1:1 stays
+  exact); the display hardware then shows the layer as it is (DEVICE).
+  Touch keeps the window's way round. And the swapchain is no larger than
+  the picture (its height; the display hardware scales it to the screen,
+  for free, where our copy to 2400x1080 cost the GPU ~3 ms). On a
+  Snapdragon 732G (Low, 1200x540, a Practice fight as played, two pairs):
+  the GPU 23.0 -> 19.2 ms a frame, the screen 39.4 -> 43.4 fps. Without storage writes to the swapchain
+  the system turns it as before; `TTT2_SYSTEM_TURNS=1` and
+  `TTT2_FULL_SWAPCHAIN=1` ask for the old ways.
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not
@@ -665,18 +692,47 @@ attachment formats and blend state.
   setting gained nothing that could be told from run-to-run noise there.
   `TTT2_TRACE_SHADERS=1` logs each first use with its class and what it
   cost, every frame over 25 ms, and totals every ten seconds.
-- Every pipeline made is also noted in the cache directory's
-  `pipelines.list`, a line of what it takes to make it again without the
-  game (its shaders by the names of their SPIR-V files, the layout's
-  bindings, formats, blending and the other baked state). `ttt2
-  --precompile` makes all of them into the pipeline cache on every
-  processor thread but one, with no window and without starting the
-  title, and prints the launchers' task lines; the launchers run it
-  before the game when Settings' "Prepare shaders before playing" is on
-  (display.ini's `precompile_shaders`, which the game itself does not
-  use). It knows only what the game has shown on that computer: no list
-  comes with the port. Its use is after a graphics driver update, when the
-  SPIR-V is still good and the driver's compiled pipelines are not.
+- **The shaders' record** (`shaders.rec` with the game's data:
+  `$XDG_DATA_HOME/ttt2`, `%LOCALAPPDATA%\TTT2Ultimate`, on Android the app's
+  files, which "Clear cache" leaves): every shader the renderer makes is
+  appended as the title's own microcode (and a vertex shader's fetch
+  shader) with the environment it was translated in, every pipeline as its
+  two shaders and the state it bakes in, each once. Not GLSL or SPIR-V: an
+  update of the game whose translation differs (every SPIR-V is new then)
+  can still make them all, as can a graphics driver update. `ttt2
+  --precompile` translates, compiles and makes all of them into the disk
+  and pipeline caches on every processor thread but one, with no window
+  and without starting the title (what the pipeline cache answers it has
+  costs nothing), then what an older `pipelines.list` names (where versions
+  before the record noted pipelines by their SPIR-V; nothing adds to it
+  now), and prints the launchers' task lines; the launchers run it before
+  the game when Settings' "Prepare shaders before playing" is on
+  (display.ini's `precompile_shaders`, default on). On Android it runs in
+  the app's `:shaders` process (`ShadersService`: the game program loaded
+  there with the Vulkan driver the game takes, its lines followed by the
+  launcher as the build's are), which the launcher also binds with
+  BIND_IMPORTANT while it is in front: a started service's process alone
+  is put in the system's background groups, on a Snapdragon 732G two of
+  its slow cores, where 407 pipelines took 72 s; bound, it runs as the
+  launcher does, on all eight, in 25 s (its threads share one pipeline
+  cache, so each finds what another made: with one cache each, merged at
+  the end, 141 pipelines were made twice, 32 s); with the setting off, the
+  game itself makes the record's pipelines in the background at its start
+  (four threads on the slow cores at a low priority, while the intro
+  plays). Only caches are filled: a draw still uses what the renderer
+  translates for it, so a stale
+  record costs time, never a picture. It knows only what the game has shown
+  on that device: nothing comes with the port. On a Snapdragon 732G
+  (Turnip: 141 ms a pipeline, 22 ms a GLSL compile on the renderer's
+  thread) the first play with an emptied cache stopped ~7 s in the menus
+  and ~9 s while the first stage loaded; after Android's "Clear cache" and
+  "Preparing shaders" (211 pipelines of the record: 51 s then, unbound)
+  the same route found all 100 of its pipelines in the cache (6.6 ms in
+  all) and stopped
+  only where a warm start does. On a desktop (an emptied cache, the record
+  of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
+  neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
+  Android's background making regardless of the setting.
 
 ## Presentation on a computer
 
@@ -3285,6 +3341,9 @@ debugging:
 | `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |
 | `TTT2_LATE_PIPELINES=<n>` | new pipelines a frame may leave to the workers (4) |
+| `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
+| `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
+| `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
 | `TTT2_PROFILE_AT=<s>` | GPU time of every operation of one frame |

@@ -32,6 +32,9 @@ final class Storage {
     /** The importer's output (the launcher follows it: an import, a removal, shared/ made again) and its state. */
     static File fightersLog(Context c) { return new File(logs(c), "fighters.log"); }
     static File fightersStatus(Context c) { return new File(logs(c), "fighters.status"); }
+    /** "Prepare shaders before playing" (ShadersService): its output and its state, which the launcher follows. */
+    static File shadersLog(Context c) { return new File(logs(c), "shaders.log"); }
+    static File shadersStatus(Context c) { return new File(logs(c), "shaders.status"); }
     /** ttt2-build's work folder (kept until the build is done: a stopped build goes on from it). */
     static File buildWork(Context c) { return new File(c.getFilesDir(), "build"); }
     /** The kit the device builds the game with, unpacked from the app's assets (kit/ABI.zip) once per version. */

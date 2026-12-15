@@ -744,15 +744,21 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                        "The first time something is shown, it may appear a few frames late instead of "
                                        "the game stopping for a moment while its shader is made."),
                                     s.async_shaders));
-#if !defined(__ANDROID__) // (Android: Play does not prepare shaders first; the game makes them as it goes)
         v.display.push_back(setting("precompile-shaders", ActionKind::kSwitch,
                                     tr("settings.precompile", "Prepare shaders before playing"),
+#if !defined(__ANDROID__)
                                     tr("settings.precompile_about",
                                        "Play first makes ready the shaders the game has used on this PC so far, so "
                                        "that it does not stop for them again, for instance after a graphics driver "
-                                       "update. What it has never shown yet is still made the first time."),
-                                    s.precompile_shaders));
+                                       "or game update. What it has never shown yet is still made the first time."),
+#else
+                                    tr("settings.precompile_about_phone",
+                                       "Play first makes ready the shaders the game has used on this phone so far, "
+                                       "so that it does not stop for them again, for instance after a game update. "
+                                       "Off: the game makes them in the background as it starts. What it has never "
+                                       "shown yet is still made the first time."),
 #endif
+                                    s.precompile_shaders));
         if (facts.caps.performance_preset) {
             SettingRow p = setting("performance", ActionKind::kButton, tr("settings.performance", "Performance"),
                                    tr("settings.performance_about", "1280 × 720 without 120 fps: for a slower graphics "

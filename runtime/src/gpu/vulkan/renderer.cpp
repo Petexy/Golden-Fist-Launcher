@@ -108,6 +108,7 @@ Renderer::Renderer() {
         std::fprintf(stderr, "ttt2: GPU: shaders compile in the background (%u threads%s)\n", workers,
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
+    prepare_recorded_shaders();
     if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
     start_presenter();
@@ -118,6 +119,7 @@ Renderer::Renderer() {
 // (The game ends with the process: this is for a renderer that is taken
 // down before that. The workers stop before anything they use goes.)
 Renderer::~Renderer() {
+    stop_recorded_shaders();
     jobs_.stop();
     save_pipeline_cache();
 }

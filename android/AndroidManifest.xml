@@ -81,6 +81,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- "Prepare shaders before playing", the launcher's step before Play: the game program's precompile in a
+             process of its own (the game's runtime starts once per process), which ends with it. -->
+        <service android:name=".ShadersService"
+            android:process=":shaders"
+            android:exported="false" />
+
         <!-- What the phone's Vulkan drivers offer: a process of its own, so that a driver's crash ends only it; the
              launcher shows its report. Exported (it only writes that report): adb can run it on a test phone. -->
         <service android:name=".GpuCheckService"

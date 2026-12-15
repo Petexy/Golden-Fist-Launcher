@@ -8,6 +8,7 @@
 #include "gpu/gpu.h"
 #include "os/kernel.h"
 #if defined(__ANDROID__)
+#include "host/fast_cores.h"
 #include "host/window.h"
 #endif
 
@@ -60,6 +61,9 @@ void vsync_locked() {
 
 void display_main() {
     pthread_setname_np(pthread_self(), "display");
+#if defined(__ANDROID__)
+    host::place_thread(host::Placed::kAside);
+#endif
     track_thread_cpu("display");
     auto next = std::chrono::steady_clock::now();
     for (;;) {

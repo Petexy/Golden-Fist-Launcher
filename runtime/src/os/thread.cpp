@@ -3,6 +3,9 @@
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
 #include "cafe/sysmem.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -113,6 +116,10 @@ void finish(Thread* t, uint32_t exit_value) {
 
 void* host_main(void* argument) {
     Thread* t = static_cast<Thread*>(argument);
+#if defined(__ANDROID__)
+    // (Its render threads, on its core 0, aside where the fast cores are few: host/fast_cores.h.)
+    host::place_thread(t->core == 0 ? host::Placed::kAside : host::Placed::kFree);
+#endif
     // "OSThread address/core", for debuggers and profilers.
     char name[16];
     std::snprintf(name, sizeof(name), "%08X/%d", t->guest, t->core);

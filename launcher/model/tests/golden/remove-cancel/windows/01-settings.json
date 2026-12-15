@@ -29,7 +29,7 @@
     {"k": "label", "t": "The first time something is shown, it may appear a few frames late instead of the game stopping for a moment while its shader is made.", "tone": "dim"},
     {"k": "switch", "t": "", "on": false, "s": true},
     {"k": "label", "t": "Prepare shaders before playing"},
-    {"k": "label", "t": "Play first makes ready the shaders the game has used on this PC so far, so that it does not stop for them again, for instance after a graphics driver update. What it has never shown yet is still made the first time.", "tone": "dim"},
+    {"k": "label", "t": "Play first makes ready the shaders the game has used on this PC so far, so that it does not stop for them again, for instance after a graphics driver or game update. What it has never shown yet is still made the first time.", "tone": "dim"},
     {"k": "button", "t": "Use", "s": true},
     {"k": "label", "t": "Performance"},
     {"k": "label", "t": "1280 × 720 without 120 fps: for a slower graphics card.", "tone": "dim"},

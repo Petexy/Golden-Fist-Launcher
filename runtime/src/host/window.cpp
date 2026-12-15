@@ -1,4 +1,7 @@
 #include "host/window.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#endif
 
 #include "cafe/input.h"
 #include "cafe/runtime.h"
@@ -708,6 +711,9 @@ void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h) {
 bool run_event_loop(const std::function<bool()>& finished) {
     using namespace std::chrono_literals;
     track_thread_cpu("window");
+#if defined(__ANDROID__)
+    place_thread(Placed::kAside);
+#endif
     auto keymap_check = std::chrono::steady_clock::now();
     while (!finished()) {
         // A stat about once a second; the file is read only when it changed.

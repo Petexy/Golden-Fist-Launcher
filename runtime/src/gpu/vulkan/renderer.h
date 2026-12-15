@@ -58,6 +58,7 @@
 #include <mutex>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -183,6 +184,7 @@ struct ShaderModule {
     bool cached = false; // its SPIR-V came from the disk cache
     uint64_t glsl_hash = 0; // of its GLSL: the name of its SPIR-V in the disk cache
     mutable JobPool::Ref job;
+    uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
 };
 
 struct Pipeline {
@@ -798,7 +800,11 @@ private:
     void watch_screen();
     // Records the copy of a presentation image into a swapchain image
     // (letterboxed, scaled by a blit; from the rendering queue).
-    void record_present_blit(VkCommandBuffer cb, const Image& src, VkImage target);
+    void record_present_blit(VkCommandBuffer cb, const Image& src, uint32_t index);
+#if defined(__ANDROID__)
+    void make_turn_pipeline();
+    void record_present_turned(VkCommandBuffer cb, const Image& src, uint32_t index, DescriptorPools* pools);
+#endif
     host::touch::Rect shown_picture(int32_t extent_w, int32_t extent_h, const Image& src, bool* one_to_one);
     std::atomic<uint32_t> refreshes_per_frame_{1};
     double refresh_period_ = 1.0 / 60.0;          // seconds
@@ -1006,6 +1012,12 @@ private:
     bool async_shaders_ = false;
     JobPool jobs_;
     std::atomic<uint32_t> pipeline_jobs_{0}; // pipelines being made on workers
+    // The shaders' record (draw.cpp): read at the start; on Android without "Prepare shaders before playing" its
+    // pipelines made into the caches in the background.
+    void prepare_recorded_shaders();
+    void stop_recorded_shaders();
+    std::thread recorded_shaders_;
+    std::atomic<bool> recorded_shaders_stop_{false};
     uint32_t max_late_pipelines_ = 0;        // new ones go to the workers only while there are fewer
     uint32_t frame_late_pipelines_ = 0, max_frame_late_pipelines_ = 4; // and so many a title frame
     // This draw's shaders and pipeline are made on the gpu thread, at once
@@ -1056,6 +1068,13 @@ private:
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D swapchain_extent_{};
+#if defined(__ANDROID__)
+    VkExtent2D swapchain_window_{};  // the window's size it was made for
+    VkExtent2D swapchain_logical_{}; // its picture's size the window's way round (the extent, unless turned a quarter)
+    VkSurfaceTransformFlagBitsKHR turn_ = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; // turned for the screen here
+    VkPipelineLayout turn_layout_ = VK_NULL_HANDLE;
+    VkPipeline turn_pipeline_ = VK_NULL_HANDLE;
+#endif
     std::vector<VkImage> swapchain_images_;
     VkSemaphore acquired_ = VK_NULL_HANDLE;
     std::vector<VkSemaphore> rendered_;
