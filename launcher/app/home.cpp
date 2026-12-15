@@ -353,10 +353,20 @@ void App::home_installed(const Box& crimson, const Box& blue) {
             p.disabled = !play->enabled;
             menu_row(ui, "play", p, crimson_focus(false, !play->enabled), fit({}, SeamFit::CrimsonSkewed));
         }
+#if defined(__ANDROID__)
+        // (A phone counts the fighters in its game, "24": it adds none itself (a file brings them), lists only those
+        // it has and counts them so in a fighter's panel ("3/24"). "24 of 25" asked which one is missing, which it
+        // cannot show; each game's own total stays on Fighters' group headers ("4 of 5 added").)
+        (void)total;
+        menu_row(ui, "fighters",
+                 {"stroke:users", tr("home.fighters", "Fighters"), f.status ? std::to_string(added) : std::string()},
+                 crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#else
         menu_row(ui, "fighters",
                  {"stroke:users", tr("home.fighters", "Fighters"),
                   f.status ? tr("progress.of", "{done} of {total}", {{"done", added}, {"total", total}}) : ""},
                  crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#endif
         menu_row(ui, "settings", {"stroke:gear", tr("home.settings", "Settings")}, crimson_focus(),
                  fit({}, SeamFit::CrimsonSkewed));
         for (const m::Action& a : view_.game.actions) {
@@ -397,7 +407,11 @@ void App::home_installed(const Box& crimson, const Box& blue) {
     game_head(kick);
     std::vector<Run> fighters_runs;
     if (f.status) {
+#if defined(__ANDROID__)
+        fighters_runs.push_back({trn("home.added_n", added, "{n} added", "{n} added"), kValue});
+#else
         fighters_runs.push_back({tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", total}}), kValue});
+#endif
         if (update) {
             fighters_runs.push_back({" · ", kValue});
             fighters_runs.push_back({trn("home.to_update", update, "{n} to update", "{n} to update"), c::kWarn});
