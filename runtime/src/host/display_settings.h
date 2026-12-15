@@ -22,9 +22,14 @@
 //                                makes ready the shaders the game has used on
 //                                this computer (`ttt2 --precompile`); yes.
 //                                The game itself does not use it.
+//   picture       = fill | 16:9  on a screen that is not 16:9 (ultrawide,
+//                                16:10, a phone): fill draws the game's 3D
+//                                picture across it (the HUD and menus stay
+//                                16:9 in its middle), 16:9 shows the 16:9
+//                                picture with black bars; fill
 //
-// The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_FPS, TTT2_INPUT_DELAY
-// and TTT2_ASYNC_SHADERS still win.
+// The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_FPS, TTT2_INPUT_DELAY,
+// TTT2_ASYNC_SHADERS and TTT2_PICTURE still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
 
@@ -52,6 +57,10 @@ inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k36
                                               Resolution::k720,  Resolution::k1080, Resolution::k1440};
 #endif
 
+// The picture's shape on a screen that is not 16:9.
+enum class Picture : uint8_t { kFill, k16x9 };
+inline constexpr Picture kPictures[] = {Picture::kFill, Picture::k16x9};
+
 struct Settings {
     bool fullscreen = false;
     Resolution resolution = Resolution::kAuto;
@@ -59,6 +68,7 @@ struct Settings {
     bool input_delay = false;
     bool async_shaders = false;
     bool precompile_shaders = true; // (the launcher's: it runs `ttt2 --precompile` before the game)
+    Picture picture = Picture::kFill;
     bool operator==(const Settings&) const = default;
 };
 
@@ -71,6 +81,14 @@ std::optional<Resolution> resolution_named(std::string_view name);
 // TTT2_SCALE's value: 1, 1.5, 2, 3 or 4 ("2.0" too; Android: also 0.5 and
 // 0.75); nullopt otherwise.
 std::optional<Resolution> resolution_of_scale(std::string_view text);
+// The picture's value in the file: "fill", "16:9"; and back (either case;
+// nullopt for none).
+std::string_view name_of(Picture picture);
+std::optional<Picture> picture_named(std::string_view name);
+
+// TTT2_ASPECT's value, a screen's shape: "20:9", "2400x1080" or "2.222"
+// (width over height, more than 0); nullopt otherwise.
+std::optional<float> aspect_of(std::string_view text);
 
 // Automatic: enough to cover a display that many pixels high (2 on 1080p
 // and 1440p, 3 on 4K), at most 4. Android: the screen's size at most (1.5
@@ -130,6 +148,7 @@ struct Active {
     uint32_t fps = 0; // 0: 120 on displays of 100 Hz and more, else 60
     std::optional<uint32_t> input_delay = 0; // frames in place of the title's own 2; nullopt: its own
     bool async_shaders = false;              // shaders compile in the background
+    bool fill = true;                        // the picture fills a screen that is not 16:9
     bool operator==(const Active&) const = default;
 };
 
@@ -140,10 +159,11 @@ inline constexpr uint32_t kMaxInputDelay = 15;
 // `settings` with the environment's values (nullptr or empty: not set):
 // TTT2_FULLSCREEN=1 fullscreen (another value windowed), TTT2_SCALE=1, 1.5,
 // 2, 3 or 4, TTT2_FPS a frame rate (60, 120, 180, 240), TTT2_INPUT_DELAY
-// frames (0 to kMaxInputDelay), TTT2_ASYNC_SHADERS=1 or 0. Values that are
-// not used get a line in `log`.
+// frames (0 to kMaxInputDelay), TTT2_ASYNC_SHADERS=1 or 0, TTT2_PICTURE=fill
+// or 16:9. Values that are not used get a line in `log`.
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
-               const char* input_delay, const char* async_shaders, std::vector<std::string>& log);
+               const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
+               const char* picture = nullptr);
 
 // The window sets these before the renderer starts (defaults until then).
 const Active& active();

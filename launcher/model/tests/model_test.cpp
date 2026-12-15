@@ -260,6 +260,23 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         }
         settings.insert(settings.begin(), game.begin(), game.end());
     }
+    // I15 Display's Picture (display.ini's picture: Fill the screen or 16:9) after Resolution. (No case's display.ini
+    // has one: Fill the screen.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "resolution") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section picture = {
+            {"label", {{"t", "Picture"}}, {}},
+            {"label",
+             {{"t", "On a screen that is not 16:9 (ultrawide, 16:10, a phone): Fill the screen draws the game across all "
+                    "of it, with the HUD and menus staying 16:9 in the middle; 16:9 keeps black bars."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "picture"}, {"t", "Fill the screen"}}, {{"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, picture.begin(), picture.end());
+        break;
+    }
     // I2 Settings has the launcher's own section after Keyboard.
     if (!settings.empty()) {
         const auto add = [&](Element e) { settings.push_back(std::move(e)); };
@@ -537,6 +554,11 @@ const TkDifference kTkDifferences[] = {
      "name in the game, the language of its texts, and how it takes your presses\\. The game uses these when it "
      "starts\\.|Transform instead of tagging|Jin, Devil Jin and Angel Jin are one man: .*",
      "I9"},
+    // I15 Display's Picture.
+    {false, "settings",
+     "Picture|On a screen that is not 16:9 \\(ultrawide, 16:10, a phone\\): Fill the screen draws the game across all "
+     "of it, with the HUD and menus staying 16:9 in the middle; 16:9 keeps black bars\\.|Fill the screen",
+     "I15"},
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},
     {false, "characters",

@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <vector>
@@ -537,7 +538,7 @@ void activate_display_settings() {
     std::vector<std::string> log = loaded.log;
     display::set_active(display::resolve(loaded.settings, std::getenv("TTT2_FULLSCREEN"), std::getenv("TTT2_SCALE"),
                                          std::getenv("TTT2_FPS"), std::getenv("TTT2_INPUT_DELAY"),
-                                         std::getenv("TTT2_ASYNC_SHADERS"), log));
+                                         std::getenv("TTT2_ASYNC_SHADERS"), log, std::getenv("TTT2_PICTURE")));
     for (const std::string& line : log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
 }
 
@@ -792,6 +793,45 @@ void display_size(uint32_t& width, uint32_t& height) {
 void drawable_size(uint32_t& width, uint32_t& height) {
     width = g_width;
     height = g_height;
+}
+
+float picture_aspect() {
+    // TTT2_ASPECT=shape[@seconds],...: the screen's shape for tests, from
+    // that many seconds after the start on (the shape changing in a run).
+    struct Shape {
+        float aspect;
+        double from;
+    };
+    static const auto start = std::chrono::steady_clock::now();
+    static const std::vector<Shape> forced = [] {
+        std::vector<Shape> list;
+        const char* v = std::getenv("TTT2_ASPECT");
+        for (std::string_view rest = v ? v : ""; !rest.empty();) {
+            const size_t comma = std::min(rest.find(','), rest.size());
+            const std::string_view item = rest.substr(0, comma);
+            rest.remove_prefix(std::min(comma + 1, rest.size()));
+            const size_t at = item.find('@');
+            const std::optional<float> aspect = display::aspect_of(item.substr(0, at));
+            if (!aspect) continue;
+            list.push_back({*aspect, at == std::string_view::npos ? 0.0 : std::atof(std::string(item.substr(at + 1)).c_str())});
+        }
+        return list;
+    }();
+    if (!forced.empty()) {
+        const double now = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        float aspect = forced.front().aspect;
+        for (const Shape& s : forced) {
+            if (now >= s.from) aspect = s.aspect;
+        }
+        return aspect;
+    }
+    if (!display::active().fill) return 16.0f / 9.0f;
+    // (A window shrunk to almost nothing, as some desktops report a
+    // minimised one, keeps the shape it had.)
+    static std::atomic<float> last{16.0f / 9.0f};
+    const uint32_t w = g_width, h = g_height;
+    if (w >= 64 && h >= 64) last = static_cast<float>(w) / static_cast<float>(h);
+    return last;
 }
 
 } // namespace cafe::host

@@ -80,6 +80,18 @@ starts fullscreen is a [setting](#display-settings)).
   smallest scale that covers your main display (2x, 2560x1440, on 1080p and
   1440p displays; 3x on 4K), or the one chosen in the launcher's Settings
   (1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880).
+- **No black bars** on screens that are not 16:9 (ultrawide 21:9 and 32:9,
+  16:10 laptops and the Steam Deck, phones): the fights and every screen
+  with a 3D scene behind it fill the screen, showing more of the stage to
+  the sides (or above and below on 16:10), while the HUD and the menus stay
+  16:9 in the middle. Screens that are only 2D (most menus, character
+  select) keep their bars. The fight itself is exactly the same. The
+  launcher's Settings > Display > Picture (Fill the screen or 16:9) turns
+  it off. The game stages its scenes for 16:9, so a very wide screen
+  (32:9) sometimes shows what 16:9 leaves out at the sides: after a Tag
+  Throw the partner going out backflips away and is taken off the stage
+  while still in sight there (on 21:9, only for a frame or two at the
+  edge).
 - **Even frame pacing** on 120 Hz and 240 Hz displays (with
   `VK_KHR_present_wait2`): the game's clock follows the display's
   refreshes, so every image stays on screen equally long.
@@ -219,7 +231,9 @@ The launcher's **Settings** also choose how the game starts: fullscreen or
 in a window, the resolution it draws at (Automatic, the default, is enough
 to cover your main display), whether it shows 120 frames per second on
 displays of 100 Hz and more (on by default) and whether fighters wait the
-Wii U game's two frames before acting on a button (off by default). Two
+Wii U game's two frames before acting on a button (off by default), and
+whether the picture fills a screen that is not 16:9 (Picture: Fill the
+screen, the default, or 16:9 with black bars). Two
 more are about the short stops the first time something is shown, while
 its shader is made for your graphics card (once per PC, and again after a
 graphics driver update): "Shaders in the background" lets the game go on
@@ -237,6 +251,7 @@ interpolation = yes         # yes or no (no: 60 frames per second)
 input_delay = no            # yes: two frames between a button press and the game acting on it, as on the Wii U
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
 precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts
+picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
 ```
 
 The game reads it when it starts, so a change applies the next time. The
@@ -273,6 +288,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display; Android also 0.5 and 0.75) |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (default 120 on displays of 100 Hz and more, unless `display.ini` turns it off) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
+| `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |
 | `TTT2_AUDIO=0` | no sound |
 | `TTT2_AUDIO_VOLUME=0..100` | volume in percent (default 100) |

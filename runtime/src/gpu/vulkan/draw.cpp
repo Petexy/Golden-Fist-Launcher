@@ -6,6 +6,7 @@
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
 #include "gpu/looks.h"
+#include "gpu/screen_cover.h"
 #include "gpu/still_draws.h"
 #include "gx2/types.h"
 
@@ -890,6 +891,105 @@ uint8_t Renderer::fighter_look(const Registers& regs, const ShaderModule* vs, ui
     return kind;
 }
 
+// The title's 2D layer (Lumen) draws with two vertex shaders, known by
+// their microcode's hash: sprites (a texture times a colour: the HUD, menus,
+// pictures, texts) and plain colour quads (fades, cuts to black, dimmed
+// backdrops). Both place a vertex at its float4 at +0 (big-endian) times
+// the 4 x 4 matrix in rows 8-11 of uniform block 2 (stored little-endian,
+// as the GPU reads it; row vectors); a sprite's texture coordinates are its
+// float2 at +32.
+constexpr uint64_t kLumenSprites = 0xECE48BCCDF801E16ull, kLumenColour = 0x38E58D2A85599C95ull;
+
+screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d, uint32_t vertices,
+                                           const ShaderModule* ps) {
+    using screen_cover::Cover;
+    const auto r = [&](uint32_t address) { return regs[address]; };
+    if (d.source != Draw::kAuto || d.count != 4 || r(reg::VGT_PRIMITIVE_TYPE) != 0x06 || vertices == 0) {
+        return Cover::kPart;
+    }
+    uint64_t hash = 0;
+    if (program(r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3, hash) == nullptr ||
+        (hash != kLumenSprites && hash != kLumenColour)) {
+        return Cover::kPart;
+    }
+    const uint32_t block = r(reg::SQ_ALU_CONST_CACHE_VS_0 + 2 * 4) << 8;
+    const uint32_t block_size = r(reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + 2 * 4) << 8;
+    const uint32_t vb = kResourceBase + resource::kVsAttrib * resource::kWords * 4;
+    const uint32_t stride = (r(vb + 8) >> 8) & 0x7FF, size = r(vb + 4) + 1;
+    const uint32_t first = r(reg::SQ_VTX_BASE_VTX_LOC);
+    const bool sprite = hash == kLumenSprites;
+    if (block == 0 || block_size < 12 * 16 || stride < (sprite ? 40u : 16u) || (uint64_t{first} + 4) * stride > size) {
+        return Cover::kPart;
+    }
+    const auto vertex_float = [&](uint32_t i, uint32_t at) {
+        uint32_t word;
+        std::memcpy(&word, guest_pointer(vertices + (first + i) * stride + at), 4);
+        return std::bit_cast<float>(__builtin_bswap32(word));
+    };
+    float m[4][4], v[4][4];
+    std::memcpy(m, guest_pointer(block + 8 * 16), sizeof(m));
+    for (uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t c = 0; c < 4; ++c) v[i][c] = vertex_float(i, 4 * c);
+    }
+    const screen_cover::Bounds bounds = screen_cover::ndc_bounds(v, m);
+    // (A sprite: its texture's size and how much of it the quad shows.)
+    const bool textured = sprite && ps != nullptr && ps->info.texture_mask != 0;
+    const uint32_t t0 = kResourceBase + resource::kPsTexture * resource::kWords * 4;
+    const uint32_t width = textured ? (r(t0) >> 19) + 1 : 0, height = textured ? (r(t0 + 4) & 0x1FFF) + 1 : 0;
+    float uv[2][2] = {{INFINITY, INFINITY}, {-INFINITY, -INFINITY}};
+    for (uint32_t i = 0; textured && i < 4; ++i) {
+        for (uint32_t c = 0; c < 2; ++c) {
+            uv[0][c] = std::min(uv[0][c], vertex_float(i, 32 + 4 * c));
+            uv[1][c] = std::max(uv[1][c], vertex_float(i, 32 + 4 * c));
+        }
+    }
+    const Cover cover =
+        screen_cover::classify(bounds, textured, width, height, uv[1][0] - uv[0][0], uv[1][1] - uv[0][1]);
+    static const bool trace = std::getenv("TTT2_TRACE_WIDE") != nullptr;
+    if (trace && cover != Cover::kPart) { // (once per texture and kind)
+        static std::unordered_set<uint64_t> said;
+        const uint32_t address = textured ? r(t0 + 8) << 8 : 0;
+        if (said.insert(uint64_t{address} << 24 ^ uint64_t{width} << 12 ^ height ^ uint64_t{static_cast<uint8_t>(cover)} << 56)
+                .second) {
+            std::fprintf(stderr,
+                         "ttt2: wide: a 2D draw over the whole screen (frame %llu): %s, x %g..%g y %g..%g, texture "
+                         "%08X %ux%u, uv %g x %g\n",
+                         static_cast<unsigned long long>(frame_number_),
+                         cover == Cover::kFill ? "fill" : cover == Cover::kPicture ? "picture" : "other",
+                         static_cast<double>(bounds.lo[0]), static_cast<double>(bounds.hi[0]),
+                         static_cast<double>(bounds.lo[1]), static_cast<double>(bounds.hi[1]), address, width, height,
+                         static_cast<double>(uv[1][0] - uv[0][0]), static_cast<double>(uv[1][1] - uv[0][1]));
+        }
+    }
+    return cover;
+}
+
+// A spilling quad's uniform block 2 (where Lumen's matrix is, rows 8-11) as
+// a copy with the matrix scaled into the box (screen_cover::into_box), for a
+// viewport over the whole picture. Read where the draw's constants are now
+// (guest memory, or the frame's record in a replay).
+void Renderer::spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs) {
+    abi::Buffer& b = dc.vs_cb[2];
+    const uint32_t extent = vs->info.constant_bank_extent[2];
+    const uint32_t bytes = std::min<uint32_t>(b.size, extent == UINT32_MAX ? b.size : std::max(extent, 12u * 16));
+    DeviceBytes from;
+    if (bytes < 12 * 16 || (b.address_lo & 3u) != 0 ||
+        !locate_bytes(uint64_t{b.address_hi} << 32 | b.address_lo, bytes, from)) {
+        return; // (cut at the box's edges as before)
+    }
+    VkDeviceSize offset = 0;
+    uint8_t* out = upload(bytes, 256, offset);
+    std::memcpy(out, from.host, bytes);
+    float m[4][4];
+    std::memcpy(m, out + 8 * 16, sizeof(m));
+    screen_cover::into_box(m, static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_),
+                           static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_));
+    std::memcpy(out + 8 * 16, m, sizeof(m));
+    chunks_touched_ |= 1u << ring_.chunk();
+    const VkDeviceAddress a = ring_.address() + offset;
+    b = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), bytes, b.stride};
+}
+
 void Renderer::draw(const Registers& regs, const Draw& d) {
     if (!replaying_) ++draws_;
     const auto r = [&](uint32_t address) { return regs[address]; };
@@ -1143,23 +1243,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
             }
-#if !defined(__ANDROID__)
+            // (Upscaled = any scale but 1: also the smaller images of Android's
+            // scales 0.5 and 0.75.)
             if (t->viewed) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
-                             t->viewed->scale > 1};
+                             t->viewed->scale.upscaled()};
             } else {
                 out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
-                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale.upscaled()};
             }
-#else // (also the smaller images of scales 0.5 and 0.75)
-            if (t->viewed) {
-                out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
-                             t->viewed->scale != 1};
-            } else {
-                out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
-                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale != 1};
-            }
-#endif
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
         return true;
@@ -1290,24 +1382,67 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     dc.step_rate[0] = r(reg::VGT_INSTANCE_STEP_RATE_0);
     dc.step_rate[1] = r(reg::VGT_INSTANCE_STEP_RATE_0 + 4);
     // The pass's scale: its attachments are all upscaled or none is.
-    float pass_scale = 0;
-    bool mixed_scales = false;
+    Scale pass_scale;
+    bool scale_taken = false, mixed_scales = false;
     const auto take_scale = [&](const Target* t) {
         if (t == nullptr) return;
-        if (pass_scale != 0 && pass_scale != t->scale) mixed_scales = true;
-        pass_scale = std::max(pass_scale, t->scale);
+        if (scale_taken && pass_scale != t->scale) mixed_scales = true;
+        if (!scale_taken || t->scale.upscaled()) pass_scale = t->scale;
+        scale_taken = true;
     };
     for (uint32_t i = 0; i < color_count; ++i) take_scale(colors[i]);
     take_scale(depth);
-    if (pass_scale == 0) pass_scale = 1;
     if (mixed_scales) {
         report_once("draw into upscaled and title-sized targets at once, twice the scale",
-                    static_cast<uint32_t>(2 * pass_scale));
+                    static_cast<uint32_t>(2 * pass_scale.y));
+    }
+    // The 2D layer of a picture that is not 16:9 (Lumen's HUD and menus):
+    // drawn into the 16:9 box in the middle of the TV image, at scale_ by
+    // both axes, rather than across the whole picture (Renderer::boxed).
+    // But for a picture of the scene it shows (a texture copied from or
+    // showing a screen-sized target: the pause menu's background, the last
+    // frame of the fight behind it), which is as wide as the picture.
+    // And for one over the whole screen (whole_screen) on a picture already
+    // as wide (the scene's: tv_wide_): a fade, a flash, a cut to black, a
+    // picture of the screen's shape (a cross-fade, a zoom) covers the whole
+    // picture, which a box would cut off at its edges. On a 2D-only screen
+    // it stays in the box, bars black.
+    int32_t pixel_offset[2] = {0, 0};
+    bool shows_picture = false;
+    for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) shows_picture = shows_picture || ps_textures[slot].scaled;
+    // A word made big over the scene (screen_cover::spills) is drawn at the
+    // box's scale but over the whole picture, not cut at the box's edges
+    // (its matrix scaled into the box below).
+    bool whole = false, spill = false;
+    if (!shows_picture && boxed(colors[0], depth)) {
+        if (replaying_) {
+            whole = frame_draw != nullptr && frame_draw->whole_screen;
+            spill = frame_draw != nullptr && frame_draw->spill;
+        } else {
+            const screen_cover::Cover cover = whole_screen(regs, d, vb_address[0], ps);
+            whole = screen_cover::over_whole_picture(cover, tv_wide_);
+            spill = screen_cover::spills(cover, tv_wide_);
+            if (frame_draw != nullptr) frame_draw->whole_screen = whole, frame_draw->spill = spill;
+        }
+        whole = whole || spill;
+    }
+    if (!shows_picture && !whole && boxed(colors[0], depth)) {
+        pass_scale = {scale_, scale_};
+        pixel_offset[0] = box_x_;
+        pixel_offset[1] = box_y_;
+    }
+    if (colors[0] != nullptr && colors[0]->address == tv_address_ && !whole && pixel_offset[0] == 0 &&
+        pixel_offset[1] == 0) {
+        tv_wide_ = true; // (the TV image holds a picture as wide as the screen: the scene's)
     }
     dc.alpha_ref = std::bit_cast<float>(r(reg::SX_ALPHA_REF));
-    dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale;
-    dc.pixel_scale = pass_scale;
-    dc.texture_scale = scale_;
+    dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale.y;
+    dc.pixel_scale = pass_scale.y;
+    dc.texture_scale = screen_scale_.y;
+    dc.pixel_scale_x = pass_scale.x;
+    dc.texture_scale_x = screen_scale_.x;
+    dc.pixel_offset_x = static_cast<float>(pixel_offset[0]);
+    dc.pixel_offset_y = static_cast<float>(pixel_offset[1]);
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
         if (vs_textures[slot].scaled) dc.vs_scaled_textures |= 1u << slot;
         if (ps_textures[slot].scaled) dc.ps_scaled_textures |= 1u << slot;
@@ -1315,6 +1450,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     dc.look = look;
     if (record) record_constants(draw_index, sources, dc);
     if (replaying_) replace_constants(draw_index, dc);
+    if (spill) spill_into_box(dc, vs);
     // TTT2_SHADOW_CHECK=2: the draw as it was, writing guest memory.
     const bool check_draw = shadow_check_ == 2 && so_writes.video_count != 0 && !so_compute;
     abi::DrawConstants reference{};
@@ -1772,8 +1908,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         video_chunks_touched_ |= draw_video_chunks_; // (an upload may have submitted since the copies)
         if (profiling_) {
             profile_mark("draw", colors[0] ? colors[0]->address : depth ? depth->address : 0,
-                         (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale) : 0) << 16 |
-                             (colors[0] ? scaled(colors[0]->height, colors[0]->scale) : 0),
+                         (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale.x) : 0) << 16 |
+                             (colors[0] ? scaled(colors[0]->height, colors[0]->scale.y) : 0),
                          d.count * std::max(instances, 1u));
         }
         const uint64_t now = stamp();
@@ -1810,11 +1946,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const float zscale = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + 16));
     const float zoffset = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + 20));
     VkViewport viewport{};
-    const float vscale = pass_scale;
-    viewport.x = (xoffset - xscale) * vscale;
-    viewport.width = 2.0f * xscale * vscale;
-    viewport.y = (yoffset - yscale) * vscale;
-    viewport.height = 2.0f * yscale * vscale;
+    const float ox = dc.pixel_offset_x, oy = dc.pixel_offset_y; // (0 but in the 16:9 box of a wider picture)
+    viewport.x = (xoffset - xscale) * pass_scale.x + ox;
+    viewport.width = 2.0f * xscale * pass_scale.x;
+    viewport.y = (yoffset - yscale) * pass_scale.y + oy;
+    viewport.height = 2.0f * yscale * pass_scale.y;
     if (viewport.width <= 0.0f) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
@@ -1836,11 +1972,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // An edge takes the image pixels whose centres are inside it: e * scale
     // at the whole scales; at 1.5 the pixels a title pixel covers more than
     // half of (as the rasteriser's coverage of the scaled viewport).
-    const auto edge = [&](int32_t e) { return static_cast<int32_t>(std::ceil(e * pass_scale - 0.5f)); };
-    x0 = edge(x0);
-    y0 = edge(y0);
-    x1 = edge(x1);
-    y1 = edge(y1);
+    const auto edge = [&](int32_t e, float scale) { return static_cast<int32_t>(std::ceil(e * scale - 0.5f)); };
+    x0 = edge(x0, pass_scale.x) + pixel_offset[0];
+    y0 = edge(y0, pass_scale.y) + pixel_offset[1];
+    x1 = edge(x1, pass_scale.x) + pixel_offset[0];
+    y1 = edge(y1, pass_scale.y) + pixel_offset[1];
+    if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
+        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(scaled(1280, scale_)));
+        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(scaled(720, scale_)));
+    }
     x1 = std::min<int32_t>(x1, static_cast<int32_t>(pass_width_));
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));
     VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(std::max(x1 - x0, 0)), static_cast<uint32_t>(std::max(y1 - y0, 0))}};

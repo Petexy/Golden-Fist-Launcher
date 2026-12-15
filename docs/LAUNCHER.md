@@ -60,7 +60,7 @@ its last lines are shown on Home: attach that file to a report.
 **Settings** has
 the name the game shows for you in place of Player (typed on the keyboard, or with a controller on keys the
 launcher shows), the language the game shows its texts and menus in (English, French, German, Italian, Spanish or
-Russian: those the European Wii U game has; or Polish, the port's own translation), whether the game starts fullscreen, the resolution it draws at, its 120
+Russian: those the European Wii U game has; or Polish, the port's own translation), whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen that is not 16:9 (Picture), its 120
 frames per second, whether fighters wait the Wii U version's two frames
 before acting on a button, whether its shaders are compiled in the background and prepared before it starts,
 its keyboard keys ([Playing](PLAYING.md#keyboard)), and the launcher's own language ([Languages](#languages)), sounds,

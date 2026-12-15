@@ -272,7 +272,7 @@ Texture* Renderer::texture(const uint32_t words[7]) {
         }
         auto t = std::make_unique<Texture>();
         std::copy(words, words + 7, t->words.begin());
-        create_texture_image(*t, 1);
+        create_texture_image(*t, Scale{});
         const gx2::Surface s = surface_of(r);
         t->memory[0][0] = s.image;
         t->memory[0][1] = s.image + s.image_size;
@@ -295,7 +295,7 @@ Texture* Renderer::texture(const uint32_t words[7]) {
 }
 
 // (Re)creates a texture's image and view, `scale` times the resource's size.
-void Renderer::create_texture_image(Texture& t, float scale) {
+void Renderer::create_texture_image(Texture& t, Scale scale) {
     if (t.image.image != VK_NULL_HANDLE) {
         submit(true); // recorded work may still use the old image
         vkDestroyImageView(ctx_.device, t.view, nullptr);
@@ -313,12 +313,12 @@ void Renderer::create_texture_image(Texture& t, float scale) {
     uint32_t texel_bytes = 0;
     const VkFormat decoded = is_bc(f.format) ? decoded_bc_format(f.format, texel_bytes) : f.format;
     const VkFormat format = decode_bc_ ? decoded : f.format;
-    t.image = create_image(format, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale), scaled(r.height, scale),
+    t.image = create_image(format, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale.x), scaled(r.height, scale.y),
                            layers, r.last_level + 1,
                            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                            view_type_of(r.dim));
     if (ab_bc_ && decoded != f.format) {
-        t.decoded = create_image(decoded, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale), scaled(r.height, scale),
+        t.decoded = create_image(decoded, VK_IMAGE_ASPECT_COLOR_BIT, scaled(r.width, scale.x), scaled(r.height, scale.y),
                                  layers, r.last_level + 1,
                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                                      VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
@@ -402,8 +402,8 @@ void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t wid
     do_clear(src);
     const uint32_t bytes = src.image.format == VK_FORMAT_D16_UNORM ? 2 : 4;
     if (t.scale != src.scale) create_texture_image(t, src.scale);
-    width = std::min({scaled(width, src.scale), src.image.width, t.image.width});
-    height = std::min({scaled(height, src.scale), src.image.height, t.image.height});
+    width = std::min({scaled(width, src.scale.x), src.image.width, t.image.width});
+    height = std::min({scaled(height, src.scale.y), src.image.height, t.image.height});
     // Through a buffer in video memory: depth and colour images do not
     // copy directly. (The barriers order reuse across submissions.)
     const VkDeviceSize size = VkDeviceSize{width} * height * bytes;
@@ -431,8 +431,8 @@ void Renderer::copy_depth_to_texture(const Target& src, Texture& t, uint32_t wid
 }
 
 bool Renderer::view_target(Texture& t, Target& src, uint32_t width, uint32_t height, const uint32_t sel[4]) {
-    if (bench_.flags & Bench::kOldWays || scaled(width, src.scale) != src.image.width ||
-        scaled(height, src.scale) != src.image.height ||
+    if (bench_.flags & Bench::kOldWays || scaled(width, src.scale.x) != src.image.width ||
+        scaled(height, src.scale.y) != src.image.height ||
         std::find(attached_.begin(), attached_.end(), &src) != attached_.end()) {
         return false;
     }
@@ -467,11 +467,11 @@ bool Renderer::view_target(Texture& t, Target& src, uint32_t width, uint32_t hei
     return true;
 }
 
-static void report_target_texture_once(uint32_t format, float scale) {
+static void report_target_texture_once(uint32_t format, Scale scale) {
     static bool reported = false;
     if (!reported) {
         std::fprintf(stderr, "ttt2: gpu: compressed texture (fmt 0x%03X) over an upscaled render target (x%g)\n", format,
-                     static_cast<double>(scale));
+                     static_cast<double>(scale.x));
     }
     reported = true;
 }
@@ -518,8 +518,8 @@ bool Renderer::load_texture_from_targets(Texture& t) {
     if (t.source == sources[0] && t.loaded >= newest && t.scale == sources[0]->scale) return true;
     // An upscaled target gives an upscaled texture; levels of another scale
     // than level 0 are left out.
-    const float scale = sources[0]->scale;
-    if (scale != 1 && f.compressed) {
+    const Scale scale = sources[0]->scale;
+    if (scale.upscaled() && f.compressed) {
         report_target_texture_once(r.format, scale);
         return false;
     }
@@ -537,9 +537,9 @@ bool Renderer::load_texture_from_targets(Texture& t) {
         // The level's size, within the destination's level: at 1.5 an odd
         // size rounds up, and the image's levels halve its rounded size.
         const uint32_t width =
-            std::min(scaled(std::max(1u, r.width >> level), scale), std::max(1u, t.image.width >> level));
+            std::min(scaled(std::max(1u, r.width >> level), scale.x), std::max(1u, t.image.width >> level));
         const uint32_t height =
-            std::min(scaled(std::max(1u, r.height >> level), scale), std::max(1u, t.image.height >> level));
+            std::min(scaled(std::max(1u, r.height >> level), scale.y), std::max(1u, t.image.height >> level));
         // In source texels, which are the destination's blocks.
         VkImageCopy region{};
         region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -577,7 +577,7 @@ bool Renderer::load_texture_from_targets(Texture& t) {
                        &region);
     }
     barrier();
-    profile_mark("texture from target", sources[0]->address, scaled(r.width, scale), scaled(r.height, scale));
+    profile_mark("texture from target", sources[0]->address, scaled(r.width, scale.x), scaled(r.height, scale.y));
     t.source = sources[0];
     t.loaded = stamp();
     t.dirty = false;
@@ -640,8 +640,8 @@ void Renderer::load_texture(Texture& t) {
     }
     if (s.mip_levels > 1) h ^= hash_bytes(guest_pointer(s.mipmaps), s.mipmap_size) * 31;
     t.dirty = false;
-    if (h == t.hash && t.source == nullptr && t.loaded != 0 && t.scale == 1) return;
-    if (t.scale != 1) create_texture_image(t, 1);
+    if (h == t.hash && t.source == nullptr && t.loaded != 0 && !t.scale.upscaled()) return;
+    if (t.scale.upscaled()) create_texture_image(t, Scale{});
     t.hash = h;
     t.source = nullptr;
     t.loaded = stamp();
@@ -702,7 +702,7 @@ void Renderer::load_texture(Texture& t) {
     }
     if ((replaced != nullptr) != t.rgba) {
         t.rgba = replaced != nullptr;
-        create_texture_image(t, 1);
+        create_texture_image(t, Scale{});
     }
     end_rendering();
     barrier();

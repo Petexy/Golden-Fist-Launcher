@@ -322,6 +322,8 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.precompile_shaders = value != 0;
     else if (id == "resolution" && value >= 0 && static_cast<size_t>(value) < std::size(display::kResolutions)) {
         wanted.resolution = display::kResolutions[value];
+    } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
+        wanted.picture = display::kPictures[value];
     } else {
         return false;
     }
@@ -345,7 +347,8 @@ std::string display_summary(const display::Settings& s) {
     return std::string("display.ini: fullscreen ") + (s.fullscreen ? "yes" : "no") + ", resolution " +
            std::string(display::name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
-           (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no");
+           (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
+           ", picture " + std::string(display::name_of(s.picture));
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -711,6 +714,21 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             resolution.control.describe.more.push_back(note);
         }
         v.display.push_back(resolution);
+        // (On a screen of another shape than 16:9: the game's picture fills it, the HUD 16:9 in its middle.)
+        SettingRow picture = setting("picture", ActionKind::kChoice, tr("settings.picture", "Picture"),
+                                     tr("settings.picture_about",
+                                        "On a screen that is not 16:9 (ultrawide, 16:10, a phone): Fill the screen "
+                                        "draws the game across all of it, with the HUD and menus staying 16:9 in the "
+                                        "middle; 16:9 keeps black bars."),
+                                     false);
+        picture.control.choices = {tr("settings.picture_fill", "Fill the screen"), tr("settings.picture_16x9", "16:9")};
+        picture.control.chosen = static_cast<int>(
+            std::find(std::begin(display::kPictures), std::end(display::kPictures), s.picture) -
+            std::begin(display::kPictures));
+        if (picture.control.chosen < static_cast<int>(picture.control.choices.size())) {
+            picture.control.describe.state = picture.control.choices[picture.control.chosen];
+        }
+        v.display.push_back(picture);
         SettingRow fps = setting("interpolation", ActionKind::kSwitch, tr("settings.fps", "120 fps"),
                                  tr("settings.fps_about", "A frame between each two of the game's 60 every second: "
                                                           "smoother motion on displays of 100 Hz and more."),

@@ -63,6 +63,17 @@ struct DrawConstants {
     // translated for one (ShaderEnvironment::fighter_look).
     uint32_t look;
     uint32_t pad;
+    // By axis, for a picture that is not 16:9 (screen-sized targets wider
+    // or higher than 16:9 times the scale): pixel_scale and texture_scale
+    // above are the y ones, these the x ones; the 2D layer drawn into the
+    // 16:9 box in the middle of the TV image has its corner at
+    // pixel_offset (image pixels): the title's pixel coordinates are
+    // (gl_FragCoord - pixel_offset) / pixel scale. 16:9: the same scales,
+    // offset 0.
+    float pixel_scale_x;
+    float texture_scale_x;
+    float pixel_offset_x;
+    float pixel_offset_y;
 };
 static_assert(sizeof(DrawConstants) % 16 == 0);
 

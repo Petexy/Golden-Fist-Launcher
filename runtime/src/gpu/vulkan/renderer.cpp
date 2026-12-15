@@ -85,8 +85,15 @@ Renderer::Renderer() {
         host::display_size(dw, dh);
         scale_ = host::display::auto_scale(dh);
     }
-    std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", scaled(1280, scale_), scaled(720, scale_),
-                 static_cast<double>(scale_));
+    picture_aspect_ = host::picture_aspect();
+    set_picture(picture_aspect_);
+    if (picture_w_ != scaled(1280, scale_) || picture_h_ != scaled(720, scale_)) {
+        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g; the 2D layer at %ux%u in its middle)\n",
+                     picture_w_, picture_h_, static_cast<double>(scale_), scaled(1280, scale_), scaled(720, scale_));
+    } else {
+        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", scaled(1280, scale_), scaled(720, scale_),
+                     static_cast<double>(scale_));
+    }
     compiler_ = shaderc_compiler_initialize();
     load_pipeline_cache();
     trace_shaders_ = std::getenv("TTT2_TRACE_SHADERS") != nullptr;
@@ -430,6 +437,131 @@ void Renderer::destroy_image(Image& img) {
     img = Image{};
 }
 
+// ------------------------------------------------------------- picture
+
+// The picture for a screen `aspect` wide over its height (0: 16:9). Wider
+// than 16:9: as high as the 16:9 one, wider (the scene's view widened, the
+// same height of the world); higher: as wide, higher. Between 4:3 and
+// 32:9, a whole number of pixels each way; within 0.3 % of 16:9, 16:9.
+void Renderer::set_picture(float aspect) {
+    constexpr double k169 = 16.0 / 9.0;
+    double a = aspect > 0 ? std::clamp<double>(aspect, 4.0 / 3.0, 32.0 / 9.0) : k169;
+    if (std::abs(a / k169 - 1.0) < 0.003) a = k169;
+    const uint32_t bw = scaled(1280, scale_), bh = scaled(720, scale_);
+    if (a == k169) {
+        screen_scale_ = {scale_, scale_};
+        picture_w_ = bw, picture_h_ = bh;
+        box_x_ = box_y_ = 0;
+        gpu::set_picture_aspect(16.0f / 9.0f);
+        return;
+    }
+    uint32_t w = bw, h = bh;
+    if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
+    else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
+    // The scale giving exactly that many pixels (scaled() rounds up).
+    const auto fit = [](uint32_t pixels, uint32_t title) {
+        float f = static_cast<float>(static_cast<double>(pixels) / title);
+        while (scaled(title, f) > pixels) f = std::nextafter(f, 0.0f);
+        while (scaled(title, f) < pixels) f = std::nextafter(f, 8.0f);
+        return f;
+    };
+    screen_scale_ = {fit(w, 1280), fit(h, 720)};
+    picture_w_ = scaled(1280, screen_scale_.x), picture_h_ = scaled(720, screen_scale_.y);
+    box_x_ = static_cast<int32_t>(picture_w_ - bw) / 2;
+    box_y_ = static_cast<int32_t>(picture_h_ - bh) / 2;
+    gpu::set_picture_aspect(static_cast<float>(picture_w_) / static_cast<float>(picture_h_));
+}
+
+// Between frames (swap, before the frame is shown: its targets keep their
+// content, scaled). A shape held for 0.3 s: not every size a window passes
+// through while it is dragged.
+void Renderer::check_picture() {
+    static uint32_t calls = 0;
+    if (++calls % 8 != 0) return; // (8 frames apart is soon enough)
+    const float aspect = host::picture_aspect();
+    if (aspect == picture_aspect_) {
+        pending_aspect_ = 0;
+        return;
+    }
+    const double now = now_seconds();
+    if (aspect != pending_aspect_) {
+        pending_aspect_ = aspect;
+        pending_since_ = now;
+        return;
+    }
+    if (now - pending_since_ < 0.3) return;
+    pending_aspect_ = 0;
+    picture_aspect_ = aspect;
+    const Scale before = screen_scale_;
+    const uint32_t w = picture_w_, h = picture_h_;
+    set_picture(aspect);
+    if (screen_scale_ == before) return;
+    std::fprintf(stderr, "ttt2: GPU: the screen's shape changed (%.3f): rendering at %ux%u, was %ux%u\n",
+                 static_cast<double>(aspect), picture_w_, picture_h_, w, h);
+    end_rendering();
+    submit(true); // nothing recorded uses the old images any more
+    for (const auto& owned : targets_) {
+        Target& t = *owned;
+        const Scale want = upscaled_size(t.pitch, t.height) ? screen_scale_ : Scale{};
+        if (want != t.scale) rescale_target(t, want);
+    }
+    // Textures shown from targets are found again at their next use;
+    // copies of a target's content are copied again at the new size.
+    for (auto& [key, x] : textures_) {
+        if (x->viewed) x->viewed = nullptr, x->target_view = VK_NULL_HANDLE;
+        if (x->source && x->source->scale != x->scale) {
+            x->source = nullptr;
+            x->dirty = true;
+            x->hash = 0;
+        }
+    }
+    for (ScanSource& source : scan_source_) {
+        if (source.target == nullptr) continue;
+        source.width = std::min(scaled(source.title_width, source.target->scale.x), source.target->image.width);
+        source.height = std::min(scaled(source.title_height, source.target->scale.y), source.target->image.height);
+    }
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
+}
+
+// A target's image made again `scale` times its size, its colour content
+// scaled into it (depth is not kept: the next frame draws it again).
+void Renderer::rescale_target(Target& t, Scale scale) {
+    const Image old = t.image;
+    const uint32_t width = scaled(t.pitch, scale.x), rows = image_rows(t.height, scale);
+    t.scale = scale;
+    t.image = create_image(old.format, old.aspect, width, rows, 1, 1,
+                           (t.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                               VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                           VK_IMAGE_VIEW_TYPE_2D);
+    if (!t.depth && (ctx_.format_features(old.format) & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
+        (ctx_.format_features(old.format) & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+        barrier();
+        VkImageBlit blit{};
+        blit.srcSubresource = blit.dstSubresource = {old.aspect, 0, 0, 1};
+        blit.srcOffsets[1] = {static_cast<int32_t>(old.width), static_cast<int32_t>(old.height), 1};
+        blit.dstOffsets[1] = {static_cast<int32_t>(width), static_cast<int32_t>(rows), 1};
+        const bool linear = ctx_.format_features(old.format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        vkCmdBlitImage(cmd(), old.image, VK_IMAGE_LAYOUT_GENERAL, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
+                       linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        barrier();
+        submit(true);
+    } else if (t.depth) {
+        t.clear_aspect |= t.image.aspect;
+        t.clear_depth = {1.0f, 0};
+    }
+    for (const auto& [key, view] : t.views) vkDestroyImageView(ctx_.device, view, nullptr);
+    t.views.clear();
+    Image gone = old;
+    destroy_image(gone);
+    destroy_image(t.start_copy);
+    destroy_image(t.end_copy);
+    destroy_image(t.view_copy);
+    t.start_copied = false;
+    t.written = stamp();
+}
+
 // ------------------------------------------------------------- scan-out
 
 void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan_target) {
@@ -451,8 +583,10 @@ void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan
     }
     end_rendering(); // (a draw into it from here on begins a pass: change_target)
     do_clear(*t);
-    scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale), t->image.width),
-                           std::min(scaled(buffer.surface.height, t->scale), t->image.height), false};
+    if (index == 0) tv_address_ = t->address;
+    scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale.x), t->image.width),
+                           std::min(scaled(buffer.surface.height, t->scale.y), t->image.height), buffer.surface.width,
+                           buffer.surface.height, false};
     scan_valid_[index] = true;
     if (bench_.flags & Bench::kOldWays) scan_image(index);
     if (tracing()) {
@@ -652,6 +786,7 @@ void Renderer::swap() {
     frame_idle_seconds_ = take_idle_seconds();
     idle_seconds_ += frame_idle_seconds_;
     copy_write_backs(); // the frame's, before its replays render into the same targets
+    check_picture();
     if (shadow_check_) check_shadows();
     capture();
     show_frame();
