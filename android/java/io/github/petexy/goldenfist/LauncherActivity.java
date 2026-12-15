@@ -3,13 +3,16 @@ package io.github.petexy.goldenfist;
 import android.Manifest;
 import android.app.ActivityManager;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.ServiceConnection;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.system.Os;
@@ -114,6 +117,7 @@ public class LauncherActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        unbindShaders();
         super.onDestroy();
         // (The launcher starts once per process, as on a PC; the build and the game have processes of their own.)
         if (isFinishing()) System.exit(0);
@@ -263,11 +267,51 @@ public class LauncherActivity extends SDLActivity {
         Storage.shadersStatus(this).delete();
         try {
             startService(new Intent(this, ShadersService.class));
-            return true;
         } catch (Exception e) {
             Log.e(TAG, "the shaders' service: " + e);
             return false;
         }
+        bindShaders();
+        return true;
+    }
+
+    // A started service's process is put in the system's background groups: on a Snapdragon 732G two of its slow
+    // cores (cpuset "background": 4-5), where the shaders took 73 s (407 pipelines on 7 threads, all waiting for those
+    // two cores). Bound by the activity in front with BIND_IMPORTANT, it runs as the launcher does, on all the cores,
+    // while the launcher is in front; started as well, it goes on (slower) when the player leaves.
+    private ServiceConnection shadersBinding;
+
+    private synchronized void bindShaders() {
+        unbindShaders();
+        final ServiceConnection binding = new ServiceConnection() {
+            @Override
+            public void onServiceConnected(ComponentName name, IBinder service) {}
+
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+                unbindShaders(this); // (its process ended: done or stopped)
+            }
+        };
+        try {
+            if (bindService(new Intent(this, ShadersService.class), binding, BIND_IMPORTANT)) shadersBinding = binding;
+            else unbindService(binding);
+        } catch (Exception e) {
+            Log.w(TAG, "shaders: not bound (it runs in the background): " + e);
+        }
+    }
+
+    private synchronized void unbindShaders() {
+        unbindShaders(shadersBinding);
+    }
+
+    private synchronized void unbindShaders(ServiceConnection binding) {
+        if (binding == null || binding != shadersBinding) return;
+        try {
+            unbindService(binding);
+        } catch (Exception e) {
+            Log.w(TAG, "shaders: " + e);
+        }
+        shadersBinding = null;
     }
 
     /** Stopped (the launcher's Stop): its process ends; the shaders it made so far stay in the caches. */
@@ -280,6 +324,7 @@ public class LauncherActivity extends SDLActivity {
             Log.w(TAG, "shaders: no status: " + e);
         }
         android.os.Process.killProcess(pid);
+        unbindShaders();
     }
 
     /** The GPU check in its own process: it writes files/logs/gpu-check.txt, which the launcher shows. */

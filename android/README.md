@@ -70,7 +70,9 @@ Both scripts print their usage with `--help`.
   cannot read (no root, `run-as` refused by the system).
 - **Prepare shaders before playing** (Settings > Display, on by default, as on the PC): Play first runs the game
   program's `--precompile` in the app's `:shaders` process (`ShadersService`, its lines in `files/logs/shaders.log`
-  and its end in `shaders.status`, followed by the launcher's "Preparing shaders" task), then the game. It makes the
+  and its end in `shaders.status`, followed by the launcher's "Preparing shaders" task; bound by the launcher while
+  it is in front, so that the system gives it the cores the launcher has, not a background process's), then the
+  game. It makes the
   pipelines of the shaders' record the game keeps in its data (`files/home/data/ttt2/shaders.rec`, which "Clear
   cache" leaves; docs/ARCHITECTURE.md) into the caches: after a game update or an emptied cache the first play does
   not stop for them. Off, the game makes them in the background as it starts.

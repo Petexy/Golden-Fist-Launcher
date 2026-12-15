@@ -2,6 +2,7 @@ package io.github.petexy.goldenfist;
 
 import android.app.Service;
 import android.content.Intent;
+import android.os.Binder;
 import android.os.IBinder;
 import android.system.Os;
 import android.util.Log;
@@ -26,9 +27,10 @@ public class ShadersService extends Service {
 
     private Thread worker;
 
+    // (The launcher binds it while in front, for the cores its process may use: LauncherActivity.bindShaders.)
     @Override
     public IBinder onBind(Intent intent) {
-        return null;
+        return new Binder();
     }
 
     @Override

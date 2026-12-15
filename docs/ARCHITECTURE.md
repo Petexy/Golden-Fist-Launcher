@@ -710,17 +710,25 @@ attachment formats and blend state.
   (display.ini's `precompile_shaders`, default on). On Android it runs in
   the app's `:shaders` process (`ShadersService`: the game program loaded
   there with the Vulkan driver the game takes, its lines followed by the
-  launcher as the build's are); with the setting off, the game itself makes
-  the record's pipelines in the background at its start (four threads on
-  the slow cores at a low priority, while the intro plays). Only caches are
-  filled: a draw still uses what the renderer translates for it, so a stale
+  launcher as the build's are), which the launcher also binds with
+  BIND_IMPORTANT while it is in front: a started service's process alone
+  is put in the system's background groups, on a Snapdragon 732G two of
+  its slow cores, where 407 pipelines took 72 s; bound, it runs as the
+  launcher does, on all eight, in 25 s (its threads share one pipeline
+  cache, so each finds what another made: with one cache each, merged at
+  the end, 141 pipelines were made twice, 32 s); with the setting off, the
+  game itself makes the record's pipelines in the background at its start
+  (four threads on the slow cores at a low priority, while the intro
+  plays). Only caches are filled: a draw still uses what the renderer
+  translates for it, so a stale
   record costs time, never a picture. It knows only what the game has shown
   on that device: nothing comes with the port. On a Snapdragon 732G
   (Turnip: 141 ms a pipeline, 22 ms a GLSL compile on the renderer's
   thread) the first play with an emptied cache stopped ~7 s in the menus
   and ~9 s while the first stage loaded; after Android's "Clear cache" and
-  51 s of "Preparing shaders" (211 pipelines of the record) the same route
-  found all 100 of its pipelines in the cache (6.6 ms in all) and stopped
+  "Preparing shaders" (211 pipelines of the record: 51 s then, unbound)
+  the same route found all 100 of its pipelines in the cache (6.6 ms in
+  all) and stopped
   only where a warm start does. On a desktop (an emptied cache, the record
   of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
   neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
