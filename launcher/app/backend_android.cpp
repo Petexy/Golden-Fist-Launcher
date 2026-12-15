@@ -935,11 +935,17 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
     if (what == "android:fighters-file") {
         // (launcher.py file: what the file holds, read through the open document)
         const std::string uri = argv.size() > 1 ? argv[1] : std::string();
-        return answer(post_, std::move(events), [uri](std::string* error) {
+        return answer(post_, std::move(events), [uri](std::string*) {
             const int fd = open_document(uri);
             if (fd < 0) {
-                *error = tr("app.android_file_gone", "The file cannot be opened any more: choose it again.");
-                return std::string();
+                // (A document Android still lists that is gone, or no longer the app's to read: answered as the
+                // importer answers a file that is not there, its sentence in the answer, shown as it is. As an
+                // error line it was put in "The file could not be looked at: {why}.", which is for the importer's
+                // own raw words.)
+                return "{\"path\": \"" + json_inner(model::shown_file_name(utf8_path(uri))) + "\", \"error\": \"" +
+                       json_inner(tr("app.android_file_gone", "The file cannot be opened any more: choose it again.")) +
+                       "\", \"kind\": \"missing\", \"size\": null, \"launcher\": null, \"date\": null, \"free\": null, "
+                       "\"shared_room\": 0, \"fighters\": []}";
             }
             std::string json;
             try {
