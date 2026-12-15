@@ -64,7 +64,9 @@ Both scripts print their usage with `--help`.
   only taken once it has stayed the same for two seconds (adb writes it in place).
 - **Logs the player can share:** the game writes `files/logs/game.log` (the one before is `game-previous.log`),
   naming among other things each controller and whether SDL knows its buttons; the launcher shows the last run's
-  last lines and shares the log through the system's share sheet or saves it into a folder the player picks.
+  last lines and shares the log through the system's share sheet or saves it into a folder the player picks. Its
+  lines also go to logcat as they are written (tag `ttt2`: `adb logcat -s ttt2`), for phones whose app storage adb
+  cannot read (no root, `run-as` refused by the system).
 
 ## What the APK holds, and its licences
 
