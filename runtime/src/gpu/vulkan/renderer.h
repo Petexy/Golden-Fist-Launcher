@@ -772,8 +772,24 @@ private:
     // three), so that none takes the image an earlier one needs.
     std::atomic<uint32_t> early_held_{0}, late_copies_{0};
     std::atomic<uint32_t> missed_budget_{0}, missed_acquire_{0}, missed_busy_{0}, missed_other_{0}; // statistics
+    std::atomic<uint32_t> missed_behind_{0}; // statistics: not copied early, the presentation thread being behind
     std::vector<uint8_t> rendered_signalled_; // per swapchain image: an early copy's semaphore not yet presented
     uint32_t shown_early_ = 0, shown_late_ = 0, dropped_late_ = 0; // presentation thread (statistics)
+    uint32_t passed_over_ = 0; // presentation thread (statistics): images a newer one due already replaced
+    // Presenting at times: whether the presentation thread is behind, an image waiting for it more than a title
+    // frame after its time (under present_mutex_).
+    bool presentation_behind(double now) const;
+    // Presenting at times on a surface that tells when presents reach the screen: the presents not seen there yet
+    // (presentation thread), and whether the compositor holds the title's images back (no early copies then).
+    struct PendingPresent {
+        uint64_t id = 0, generation = 0;
+        double time = 0; // when presented
+    };
+    std::deque<PendingPresent> pending_presents_;
+    std::atomic<bool> compositor_behind_{false};
+    uint32_t behind_checks_ = 0;  // presentation thread: images in a row at whose time the compositor was behind
+    uint32_t dropped_behind_ = 0; // presentation thread (statistics)
+    bool compositor_backlog(double now);
     struct EarlyCopy {
         uint32_t index = UINT32_MAX; // swapchain image
         uint64_t generation = 0;     // of swapchain_generation_
