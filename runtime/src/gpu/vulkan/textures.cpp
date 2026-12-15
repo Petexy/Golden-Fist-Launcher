@@ -815,6 +815,39 @@ void Renderer::load_texture(Texture& t) {
     }
 }
 
+bool Renderer::dark_border(const uint32_t words[7]) {
+    const auto it = textures_.find(hash_words(words, 7));
+    if (it == textures_.end() || !it->second) return false;
+    Texture& t = *it->second;
+    // (Loaded from memory as it is there, not from a render target.)
+    if (t.hash == 0 || t.source != nullptr || t.viewed != nullptr || t.replacement >= 0) return false;
+    if (t.border_of == t.hash) return t.dark_border;
+    t.border_of = t.hash;
+    t.dark_border = false;
+    const Resource r = decode(t.words.data());
+    const FormatInfo f = color_format(r.format);
+    const gx2::Surface s = surface_of(r);
+    if (r.dim != gx2::kDim2D || f.bytes == 0 || !guest_memory_committed(s.image, s.image_size)) return false;
+    const gx2::SurfaceInfo li = gx2::surface_info(s, 0);
+    TiledLevel level{};
+    level.data = guest_pointer(s.image);
+    level.base256b = (uint32_t{s.image} | (gx2::is_macro_tiled(li.tile_mode) && ((s.swizzle >> 16) & 0xFF) > 0
+                                              ? (s.swizzle & 0x700)
+                                              : 0u)) >> 8;
+    level.tile_mode = li.tile_mode;
+    level.bpp = li.bpp;
+    level.pitch = li.pitch;
+    level.height = li.height;
+    level.slices = 1;
+    level.samples = 1;
+    level.depth = r.depth_tiles;
+    const uint32_t block = f.compressed ? 4 : 1, ew = (r.width + block - 1) / block, eh = (r.height + block - 1) / block;
+    std::vector<uint8_t> level0(size_t{ew} * eh * f.bytes);
+    detile(level, ew, eh, 0, 1, level0.data());
+    t.dark_border = screen_cover::dark_border(r.format & 0x3F, level0.data(), ew, eh);
+    return t.dark_border;
+}
+
 void Renderer::mark_textures_dirty(uint32_t address, uint64_t end) {
     if (end - address > (64u << 20)) { // huge: every texture
         for (auto& [key, t] : textures_) {

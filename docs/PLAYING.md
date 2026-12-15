@@ -84,8 +84,10 @@ starts fullscreen is a [setting](#display-settings)).
   16:10 laptops and the Steam Deck, phones): the fights and every screen
   with a 3D scene behind it fill the screen, showing more of the stage to
   the sides (or above and below on 16:10), while the HUD and the menus stay
-  16:9 in the middle. Screens that are only 2D (most menus, character
-  select) keep their bars. The fight itself is exactly the same. The
+  16:9 in the middle. Screens that are only 2D (the Offline menu,
+  character select, VS) stretch their background picture across the
+  screen, their menus and texts 16:9 in the middle; movies keep their bars.
+  The fight itself is exactly the same. The
   launcher's Settings > Display > Picture (Fill the screen or 16:9) turns
   it off. The game stages its scenes for 16:9, so a very wide screen
   (32:9) sometimes shows what 16:9 leaves out at the sides: after a Tag

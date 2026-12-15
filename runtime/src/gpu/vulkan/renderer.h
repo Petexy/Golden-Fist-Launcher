@@ -162,6 +162,10 @@ struct Texture {
     int replacement = -1;
     uint64_t replacement_generation = 0;
     bool rgba = false;
+    // Whether its picture has a dark border all round (Renderer::dark_border),
+    // for the contents of hash `border_of` (0: not worked out).
+    uint64_t border_of = 0;
+    bool dark_border = false;
     uint64_t used_frame = 0, used_value = 0; // last bound: the title frame, the submission recording it
     // TTT2_GPU_AB with BC textures decoded: the contents decoded as well, for
     // the frames rendered with them (`image` keeps the device's BC format).
@@ -547,7 +551,7 @@ public: // record types, shared with interpolate.cpp's helpers
         uint8_t look_kind = 0;
         bool skipped = false;   // left out while its shaders compiled: replays leave it out too
         bool whole_screen = false; // a draw of the 2D layer over the whole screen (Renderer::whole_screen)
-        bool spill = false;        // a word made big over the scene (screen_cover::spills)
+        bool spill = false;        // an effect past the screen's edges over a wide picture (screen_cover::spills)
         // What the frame's draw found, for its replays (the same registers):
         // its shaders and pipeline, and its converted indices in the upload
         // ring while their chunk is not written again (ring_turns_).
@@ -893,10 +897,14 @@ private:
     // for quads (strips of four vertices) of Lumen's two vertex shaders
     // (draw.cpp); others: kPart. `vertices`: vertex buffer 0's guest address.
     screen_cover::Cover whole_screen(const Registers& regs, const Draw& d, uint32_t vertices, const ShaderModule* ps);
+    // Whether the texture of resource `words`, as loaded, has a dark border
+    // all round (screen_cover::dark_border; worked out once per contents).
+    bool dark_border(const uint32_t words[7]);
     void spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs);
     // Whether the TV image has had a draw over its whole picture since it
-    // was cleared (the scene's picture): what covers the whole screen of the
-    // 2D layer then covers the whole picture too.
+    // was cleared (the scene's picture, a 2D screen's background): a fill
+    // over the whole screen of the 2D layer then covers the whole picture
+    // too, and an effect past the screen's edges spills out of the box.
     bool tv_wide_ = false;
     Context ctx_;
     GuestMemory guest_;

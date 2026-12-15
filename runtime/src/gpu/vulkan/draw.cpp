@@ -943,8 +943,27 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
             uv[1][c] = std::max(uv[1][c], vertex_float(i, 32 + 4 * c));
         }
     }
-    const Cover cover =
-        screen_cover::classify(bounds, textured, width, height, uv[1][0] - uv[0][0], uv[1][1] - uv[0][1]);
+    // (Blended by adding: target 0's blending on, its colour's destination
+    // factor ONE.)
+    const bool adds_light = (r(reg::CB_COLOR_CONTROL) >> 8) & 1 && ((r(reg::CB_BLEND0_CONTROL) >> 8) & 0x1F) == 1;
+    Cover cover =
+        screen_cover::classify(bounds, textured, width, height, uv[1][0] - uv[0][0], uv[1][1] - uv[0][1], adds_light);
+    if (cover == Cover::kPicture) {
+        uint32_t words[7];
+        for (uint32_t i = 0; i < 7; ++i) words[i] = r(t0 + 4 * i);
+        if (dark_border(words)) cover = Cover::kCard;
+    }
+    // An effect spills out of the box (spill_into_box) only drawn over the
+    // whole screen: its viewport and scissors the 1280 x 720 screen.
+    if (cover == Cover::kOther) {
+        const auto f = [&](uint32_t at) { return std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + at)); };
+        const uint32_t tl = r(reg::PA_SC_GENERIC_SCISSOR_TL), br = r(reg::PA_SC_GENERIC_SCISSOR_TL + 4);
+        const uint32_t vtl = r(reg::PA_SC_VPORT_SCISSOR_0_TL), vbr = r(reg::PA_SC_VPORT_SCISSOR_0_TL + 4);
+        const bool screen = std::fabs(f(0)) == 640.0f && f(4) == 640.0f && std::fabs(f(8)) == 360.0f && f(12) == 360.0f &&
+                            (tl & 0x7FFF7FFF) == 0 && (vtl & 0x7FFF7FFF) == 0 && (br & 0x7FFF) >= 1280 &&
+                            ((br >> 16) & 0x7FFF) >= 720 && (vbr & 0x7FFF) >= 1280 && ((vbr >> 16) & 0x7FFF) >= 720;
+        if (!screen) cover = Cover::kPart;
+    }
     static const bool trace = std::getenv("TTT2_TRACE_WIDE") != nullptr;
     if (trace && cover != Cover::kPart) { // (once per texture and kind)
         static std::unordered_set<uint64_t> said;
@@ -955,7 +974,10 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
                          "ttt2: wide: a 2D draw over the whole screen (frame %llu): %s, x %g..%g y %g..%g, texture "
                          "%08X %ux%u, uv %g x %g\n",
                          static_cast<unsigned long long>(frame_number_),
-                         cover == Cover::kFill ? "fill" : cover == Cover::kPicture ? "picture" : "other",
+                         cover == Cover::kFill      ? "fill"
+                         : cover == Cover::kPicture ? "picture"
+                         : cover == Cover::kCard    ? "picture on a dark border"
+                                                    : "other",
                          static_cast<double>(bounds.lo[0]), static_cast<double>(bounds.hi[0]),
                          static_cast<double>(bounds.lo[1]), static_cast<double>(bounds.hi[1]), address, width, height,
                          static_cast<double>(uv[1][0] - uv[0][0]), static_cast<double>(uv[1][1] - uv[0][1]));
@@ -1402,17 +1424,20 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // But for a picture of the scene it shows (a texture copied from or
     // showing a screen-sized target: the pause menu's background, the last
     // frame of the fight behind it), which is as wide as the picture.
-    // And for one over the whole screen (whole_screen) on a picture already
-    // as wide (the scene's: tv_wide_): a fade, a flash, a cut to black, a
-    // picture of the screen's shape (a cross-fade, a zoom) covers the whole
-    // picture, which a box would cut off at its edges. On a 2D-only screen
-    // it stays in the box, bars black.
+    // And for one over the whole screen (whole_screen,
+    // screen_cover::over_whole_picture): a picture of the screen's shape (a
+    // 2D screen's background, a cross-fade, a zoom) covers the whole
+    // picture, stretched; a fade, a flash, a cut to black does on a picture
+    // already as wide (tv_wide_: the scene's or such a background), which a
+    // box would leave showing beside it; over nothing wide it stays in the
+    // box, bars black.
     int32_t pixel_offset[2] = {0, 0};
     bool shows_picture = false;
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) shows_picture = shows_picture || ps_textures[slot].scaled;
-    // A word made big over the scene (screen_cover::spills) is drawn at the
-    // box's scale but over the whole picture, not cut at the box's edges
-    // (its matrix scaled into the box below).
+    // An effect past the screen's edges over a wide picture (a word made
+    // big, a streak of light: screen_cover::spills) is drawn at the box's
+    // scale but over the whole picture, not cut at the box's edges (its
+    // matrix scaled into the box below).
     bool whole = false, spill = false;
     if (!shows_picture && boxed(colors[0], depth)) {
         if (replaying_) {
@@ -1431,9 +1456,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         pixel_offset[0] = box_x_;
         pixel_offset[1] = box_y_;
     }
-    if (colors[0] != nullptr && colors[0]->address == tv_address_ && !whole && pixel_offset[0] == 0 &&
-        pixel_offset[1] == 0) {
-        tv_wide_ = true; // (the TV image holds a picture as wide as the screen: the scene's)
+    if (colors[0] != nullptr && colors[0]->address == tv_address_ && pixel_offset[0] == 0 && pixel_offset[1] == 0) {
+        tv_wide_ = true; // (the TV image holds a picture as wide as the screen: the scene's, a background)
     }
     dc.alpha_ref = std::bit_cast<float>(r(reg::SX_ALPHA_REF));
     dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale.y;

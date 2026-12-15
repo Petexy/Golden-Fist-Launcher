@@ -865,33 +865,52 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   box's corner. The scene reaches the TV image in a draw without a depth
   buffer (the upscale from its own target) and stays across the whole
   picture, as does a draw showing a picture of the scene (a texture of a
-  screen-sized target: the pause menu's frozen fight behind it). 2D-only
-  screens (most menus, character select, VS, loading) show the box with
-  bars; screens with a 3D scene behind (the main menu's stadium, Arcade's
-  intros, fights, win poses) fill.
+  screen-sized target: the pause menu's frozen fight behind it). Screens
+  with a 3D scene behind (the main menu's stadium, Arcade's intros, fights,
+  win poses) fill; 2D-only screens (the Offline menu, character select, VS,
+  GET READY) fill with their background picture stretched to the picture's
+  shape (below), their menus and texts in the box; movies keep the box and
+  black bars.
 - **Over the whole screen** (`Renderer::whole_screen`, draw.cpp;
   `gpu/screen_cover.h`): a quad of the 2D layer whose corners reach the
   screen's edges (within 3 of its 1280 x 720 pixels) is part of the screen,
   not of the layout. Lumen draws with two vertex shaders (known by their
   microcode's hash: sprites and plain colour quads), both placing a vertex
   at its float4 at +0 times rows 8-11 of uniform block 2, so its corners are
-  read from guest memory. When the TV image already holds the scene's
-  picture this frame (`tv_wide_`, reset by the TV image's clear), a plain
-  colour quad (fades, cuts to black, the dimmed backdrop of a dialog) and a
-  picture of the screen's shape (a texture of about 16:9, all of it shown,
-  as big as the screen or zoomed past it: cross-fades, zooms) cover the
-  whole picture: in a box they showed as a dark box with the scene at full
-  brightness beside it (the Arcade's VS screen -> Promotion Match fade, the
-  cut between the two Promotion screens). On a 2D-only screen they stay in
-  the box, the bars black (the title screen's movie has a white fill behind
-  it; a picture there is the screen's own background). Anything else made
-  big over the scene (a word zooming in past the screen's edges: "K.O.",
-  "PERFECT") is drawn at the box's scale but not cut at its edges, where it
-  ended in two straight lines in mid-picture (`screen_cover::spills`): its
-  viewport covers the whole picture and Lumen's matrix, in a copy of uniform
-  block 2 in the upload ring, is scaled by the box's share of the picture
-  (`spill_into_box`), so every point lands where the box put it. A 120 fps
-  replay keeps its frame's decisions (`DrawRecord`).
+  read from guest memory. A picture of the screen's shape (a texture of
+  about 16:9, all of it shown, as big as the screen or zoomed past it: a 2D
+  screen's background, the select screen's zooming in, cross-fades) covers
+  the whole picture, stretched to its shape (2x as wide at 32:9, 1.11x as
+  high at 16:10), but for one whose border is black or see-through all
+  round (`screen_cover::dark_border`, the ring of texels or BC blocks at its
+  edges read once per contents, `Renderer::dark_border`): a logo on black
+  (CRIWARE's at boot) keeps the box, as stretched it would only be
+  squashed. After a stretched picture, as after the scene's, the TV image
+  holds a picture as wide as the screen this frame (`tv_wide_`, reset by
+  the TV image's clear). Over such a picture a plain colour quad (fades,
+  cuts to black, the dimmed backdrop of a dialog) covers the whole picture
+  too: in a box it showed as a dark box with the scene or the background
+  at full brightness beside it (the Arcade's VS screen -> Promotion Match
+  fade, the cut between the two Promotion screens). Over nothing wide it
+  stays in the box, the bars black (the title screen's and the namco
+  logo's movies have a white fill behind them). Movies (the Y/U/V quad)
+  keep the box.
+- **Effects past the box** (`screen_cover::spills`): over a wide picture,
+  an effect of the 2D layer reaching past the screen's edges is drawn at
+  the box's scale but not cut at the box's edges, where it ended in
+  straight lines in mid-picture: a texture made big (1.25 times its size
+  or more both ways: "K.O.", "PERFECT", GET READY's words and glow, YOU
+  WIN's letters flying in) or blended by adding light (the VS screen's and
+  the select screen's streaks). The layout (drawn 1:1 and blended over what
+  is under it: panels and portraits sliding in, bands of a small texture
+  stretched one way) stays in the box, cut at its edges. The quad's
+  viewport covers the whole picture and Lumen's matrix, in a copy of
+  uniform block 2 in the upload ring, is scaled by the box's share of the
+  picture (`spill_into_box`), so every point lands where the box put it;
+  only when the game draws it over the whole 1280 x 720 screen (viewport
+  and scissors), else it keeps the box. A 120 fps replay keeps its frame's
+  decisions (`DrawRecord`). The game's point sprites (the select and VS
+  screens' sparkles) and other effect shaders stay in the box.
 - **Overlay and touch**: the overlay's quads (Practice's panels, the added
   fighters' gauges, PAINT's pointer, the top view's window) go in the box,
   its solids across the picture through the widened camera. The
