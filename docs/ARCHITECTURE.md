@@ -555,7 +555,21 @@ attachment formats and blend state.
   of its time without commands and of the replays' time per second of the
   frame's own work (which holds when a scene changes), keeping them while a
   millisecond would be left and taking them up again at three; the
-  statistics line shows how busy it is.
+  statistics line shows how busy it is. Nor while the GPU is too slow for
+  them: over windows of 16 frames the GPU's own work per frame and the
+  replays' time per second of it give what a frame with its extra frames
+  needs; above 1/60 s less a millisecond they are left out (`extra frames
+  left out (the GPU is too slow for them)`), taken up again with 2.5 ms to
+  spare, and tried again after 600 frames, waiting twice as long after each
+  try that does not fit (at most 7200). While they are left out the frames
+  are not logged either, unless the view window or a GPU bench needs the
+  log: the log costs the frame itself (the constants' and the carried
+  targets' copies take the command processor's thread, which on a phone
+  shares the fast cores with the title; a Snapdragon 732G fight at 960x540
+  showing no extra frame ran 43.5 title frames a second at 120 fps logged,
+  50.3 unlogged, 50.7 at 60). The unlogged frame's GPU time, scaled by what
+  the log added to it, takes them up before the next try when they would
+  fit (`TTT2_TRACE_INTERP=1` logs it).
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not
@@ -3091,6 +3105,7 @@ debugging:
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |
+| `TTT2_FIGHT_INPUT="300:right/20,330:a"`, `TTT2_FIGHT_LOG=<file>` | presses locked to the battle's frames instead of seconds (`/n`: held n frames; from the battle's first frame on `TTT2_INPUT_SCRIPT`'s own presses are left out), and after each battle frame the fighters' state (place, health, move, frame, posture, hit events, buttons, a hash of the player struct without its heap addresses): two runs with the same presses write the same lines however fast each runs, so a setting that must not change a fight is checked by comparing the logs. `TTT2_FIGHT_DUMP=<frame>,...` also writes those frames' player structs |
 | `TTT2_TRACE_PAINT=1` | CUSTOMIZE > PAINT's state and tool as they change, with times |
 | `TTT2_TRACE_ENTRIES=1` | every archive entry the title reads, with times |
 | `TTT2_TRACE_ROSTER=1` | the added fighter's entries |

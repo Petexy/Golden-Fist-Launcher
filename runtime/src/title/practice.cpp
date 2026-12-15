@@ -21,6 +21,7 @@
 // stop while the pause menu is open; a - that is the chord's never reaches
 // the game.
 
+#include "title/fight_replay.h"
 #include "title/framedata.h"
 #include "title/gauge.h"
 #include "title/language.h"
@@ -690,6 +691,7 @@ PPC_FUNC(sub_05FBC0A4); // the camera (r3) of a side (r4 = 2: 2P; f1 = 1, r5 = 1
 // data panels follow the fighters.
 PPC_FUNC(sub_03ADB118_orig);
 bool g_fighters_ran = false; // in the battle frame that ran last
+bool g_in_battle_frame = false; // (the fighters' frame also runs outside battles: on select screens)
 
 PPC_FUNC(sub_03ADB118) {
     const bool in_practice = practice(base);
@@ -704,6 +706,7 @@ PPC_FUNC(sub_03ADB118) {
     title::transformation::fighters_frame(ctx, base);
     title::warp::fighters_frame(base);
     if (in_practice) title::framedata::fighters_frame(base, fighters);
+    if (g_in_battle_frame) title::fight_replay::fighters_frame(base, fighters);
 }
 
 // SLOW MOTION: while the fighters are in play, the battle's frame (the
@@ -740,7 +743,9 @@ PPC_FUNC(sub_0726DF8C) {
         if (reverse) call(ctx, base, sub_05FBC0A4, {camera, k2PCamera, 1}, 1.0);
         title::framedata::reset();
     }
+    g_in_battle_frame = true;
     sub_0726DF8C_orig(ctx, base);
+    g_in_battle_frame = false;
     title::gauge::battle_frame(base);
 }
 
