@@ -99,6 +99,10 @@ they differ in just that.
   The comparison takes the model's elements as they are (units.cpp
   `fighters_in_a_file` checks what they do).
 
+- **I15 Display's Picture** (the game's picture on a screen that is not 16:9):
+  after Resolution, "Picture" with Fill the screen (display.ini's default) or
+  16:9 (`picture`).
+
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
 greyed out, and nothing is said only in a tooltip (the blue side shows the
@@ -141,6 +145,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I14** as above: Import from a File and Export to a File.
 - **I9** as above: Settings' Game section with Player name and Language;
   the display section called Display.
+- **I15** as above: Display's Picture.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

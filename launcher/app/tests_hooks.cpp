@@ -677,7 +677,7 @@ void App::test_tick(double t) {
         handle(model_->activate("restore-keys", t));
         test_said(true, model_->said());
     } else if (n == "fullscreen" || n == "interpolation" || n == "input-delay" || n == "async-shaders" ||
-               n == "precompile-shaders" || n == "resolution") {
+               n == "precompile-shaders" || n == "resolution" || n == "picture") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
         if (n == "resolution") {
@@ -685,6 +685,11 @@ void App::test_tick(double t) {
             const auto& all = display::kResolutions;
             handle(model_->choose("resolution",
                                   static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)), t));
+        } else if (n == "picture") {
+            const auto p = display::picture_named(arg).value_or(display::Picture::kFill);
+            const auto& all = display::kPictures;
+            handle(model_->choose("picture",
+                                  static_cast<int>(std::find(std::begin(all), std::end(all), p) - std::begin(all)), t));
         } else {
             const bool on = n == "fullscreen"      ? s.fullscreen
                             : n == "interpolation" ? s.interpolation
