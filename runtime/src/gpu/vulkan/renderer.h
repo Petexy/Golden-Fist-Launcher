@@ -799,7 +799,11 @@ private:
     void watch_screen();
     // Records the copy of a presentation image into a swapchain image
     // (letterboxed, scaled by a blit; from the rendering queue).
-    void record_present_blit(VkCommandBuffer cb, const Image& src, VkImage target);
+    void record_present_blit(VkCommandBuffer cb, const Image& src, uint32_t index);
+#if defined(__ANDROID__)
+    void make_turn_pipeline();
+    void record_present_turned(VkCommandBuffer cb, const Image& src, uint32_t index, DescriptorPools* pools);
+#endif
     host::touch::Rect shown_picture(int32_t extent_w, int32_t extent_h, const Image& src, bool* one_to_one);
     std::atomic<uint32_t> refreshes_per_frame_{1};
     double refresh_period_ = 1.0 / 60.0;          // seconds
@@ -1052,6 +1056,13 @@ private:
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D swapchain_extent_{};
+#if defined(__ANDROID__)
+    VkExtent2D swapchain_window_{};  // the window's size it was made for
+    VkExtent2D swapchain_logical_{}; // its picture's size the window's way round (the extent, unless turned a quarter)
+    VkSurfaceTransformFlagBitsKHR turn_ = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; // turned for the screen here
+    VkPipelineLayout turn_layout_ = VK_NULL_HANDLE;
+    VkPipeline turn_pipeline_ = VK_NULL_HANDLE;
+#endif
     std::vector<VkImage> swapchain_images_;
     VkSemaphore acquired_ = VK_NULL_HANDLE;
     std::vector<VkSemaphore> rendered_;

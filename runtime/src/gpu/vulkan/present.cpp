@@ -79,6 +79,143 @@ void main() {
 }
 )";
 
+#if defined(__ANDROID__)
+// The compute shader that writes a presentation image into a swapchain image
+// turned for the screen (pre-rotation, create_swapchain): for each texel of
+// the swapchain image, the place it shows in the window's own orientation
+// (`logical` wide and high) is found by turning back by `turn` degrees
+// (clockwise: the image's content turned so, as VK_SURFACE_TRANSFORM_ROTATE_*
+// say), and the picture sampled there where it is shown (offset, size; black
+// around it). At texel centres: a picture shown 1:1 is copied exactly.
+constexpr const char* kTurnShader = R"(#version 460
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1) writeonly uniform image2D target;
+layout(push_constant) uniform Turn { ivec2 offset; ivec2 size; ivec2 logical; int turn; } t;
+void main() {
+    const ivec2 xy = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(xy, imageSize(target)))) return;
+    const vec2 c = vec2(xy) + 0.5;
+    vec2 l = c;
+    if (t.turn == 90) l = vec2(c.y, float(t.logical.y) - c.x);
+    else if (t.turn == 180) l = vec2(t.logical) - c;
+    else if (t.turn == 270) l = vec2(float(t.logical.x) - c.y, c.x);
+    const vec2 p = l - vec2(t.offset);
+    vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+    if (all(greaterThanEqual(p, vec2(0.0))) && all(lessThan(p, vec2(t.size)))) {
+        color = vec4(textureLod(source, p / vec2(t.size), 0.0).rgb, 1.0);
+    }
+    imageStore(target, xy, color);
+}
+)";
+
+// The turning shader's pipeline, made the first time a swapchain is turned.
+void Renderer::make_turn_pipeline() {
+    if (turn_pipeline_ != VK_NULL_HANDLE) return;
+    shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+    shaderc_compilation_result_t result =
+        shaderc_compile_into_spv(compiler_, kTurnShader, std::strlen(kTurnShader), shaderc_compute_shader, "turn", "main", options);
+    shaderc_compile_options_release(options);
+    if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
+        fatal("Vulkan: the turning shader does not compile: %s", shaderc_result_get_error_message(result));
+    }
+    VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mci.codeSize = shaderc_result_get_length(result);
+    mci.pCode = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+    VkShaderModule module;
+    VK_CHECK(vkCreateShaderModule(ctx_.device, &mci, nullptr, &module));
+    shaderc_result_release(result);
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    bindings[0] = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    bindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dli.flags = set_layout_flags();
+    dli.bindingCount = 2;
+    dli.pBindings = bindings;
+    VkDescriptorSetLayout set_layout;
+    VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device, &dli, nullptr, &set_layout));
+    const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 28};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &set_layout;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &range;
+    VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &turn_layout_));
+    note_set_layout(turn_layout_, set_layout);
+    VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main",
+                 nullptr};
+    cpi.layout = turn_layout_;
+    VK_CHECK(vkCreateComputePipelines(ctx_.device, VK_NULL_HANDLE, 1, &cpi, nullptr, &turn_pipeline_));
+    vkDestroyShaderModule(ctx_.device, module, nullptr);
+    if (scale_sampler_ == VK_NULL_HANDLE) {
+        VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
+        sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &scale_sampler_));
+    }
+}
+
+// The presentation image `src` written turned into swapchain image `index`
+// (a compute dispatch in `cb`, on the queue that presents). `pools`: the
+// descriptor sets' (the presentation thread's; null: the frame's).
+void Renderer::record_present_turned(VkCommandBuffer cb, const Image& src, uint32_t index, DescriptorPools* pools) {
+    const VkImage image = swapchain_images_[index];
+    const auto barrier = [&](VkImageLayout from, VkImageLayout to) {
+        VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        ib.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        ib.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        ib.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        ib.oldLayout = from;
+        ib.newLayout = to;
+        ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        ib.image = image;
+        ib.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        // (And the presentation image's writes, earlier in the queue.)
+        VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+        mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT;
+        VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        di.memoryBarrierCount = 1;
+        di.pMemoryBarriers = &mb;
+        di.imageMemoryBarrierCount = 1;
+        di.pImageMemoryBarriers = &ib;
+        vkCmdPipelineBarrier2(cb, &di);
+    };
+    const int32_t logical_w = static_cast<int32_t>(swapchain_logical_.width);
+    const int32_t logical_h = static_cast<int32_t>(swapchain_logical_.height);
+    bool one_to_one = false;
+    const host::touch::Rect shown = shown_picture(logical_w, logical_h, src, &one_to_one);
+    barrier(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, turn_pipeline_);
+    VkDescriptorImageInfo source{scale_sampler_, src.view, VK_IMAGE_LAYOUT_GENERAL};
+    VkDescriptorImageInfo target{VK_NULL_HANDLE, swapchain_views_[index], VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet writes[2]{};
+    writes[0].sType = writes[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[0].dstBinding = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[0].pImageInfo = &source;
+    writes[1].dstBinding = 1;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    writes[1].pImageInfo = &target;
+    bind_descriptors(cb, VK_PIPELINE_BIND_POINT_COMPUTE, turn_layout_, 2, writes, pools);
+    const int32_t degrees = turn_ == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR    ? 90
+                            : turn_ == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ? 180
+                            : turn_ == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR ? 270
+                                                                               : 0;
+    const int32_t constants[7] = {shown.x, shown.y, shown.w, shown.h, logical_w, logical_h, degrees};
+    vkCmdPushConstants(cb, turn_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof constants, constants);
+    vkCmdDispatch(cb, (swapchain_extent_.width + 15) / 16, (swapchain_extent_.height + 15) / 16, 1);
+    barrier(VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+}
+#endif
+
 void Renderer::start_presenter() {
     // The compute path needs a presenting compute queue and storage writes
     // to the swapchain.
@@ -321,7 +458,11 @@ bool Renderer::copy_into_swapchain(uint32_t i, uint64_t& ready) {
     host::drawable_size(width, height);
     const bool srgb_image = src.format == VK_FORMAT_R8G8B8A8_SRGB || src.format == VK_FORMAT_B8G8R8A8_SRGB;
     const bool srgb_chain = swapchain_format_ == VK_FORMAT_B8G8R8A8_SRGB || swapchain_format_ == VK_FORMAT_R8G8B8A8_SRGB;
+#if defined(__ANDROID__)
+    if (width != swapchain_window_.width || height != swapchain_window_.height || srgb_image != srgb_chain) {
+#else
     if (width != swapchain_extent_.width || height != swapchain_extent_.height || srgb_image != srgb_chain) {
+#endif
         ++missed_other_;
         return false;
     }
@@ -346,7 +487,7 @@ bool Renderer::copy_into_swapchain(uint32_t i, uint64_t& ready) {
     }
     early_next_ = (k + 1) % static_cast<uint32_t>(early_acquired_.size());
     early_held_.fetch_add(1);
-    record_present_blit(cmd(), src, swapchain_images_[index]);
+    record_present_blit(cmd(), src, index);
     submit_wait_ = early_acquired_[k];
     submit_signal_ = rendered_[index];
     if (rendered_signalled_.size() < rendered_.size()) rendered_signalled_.resize(rendered_.size());
@@ -1102,20 +1243,48 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     vkGetPhysicalDeviceSurfaceFormatsKHR(ctx_.physical, surface_, &count, nullptr);
     std::vector<VkSurfaceFormatKHR> formats(count);
     vkGetPhysicalDeviceSurfaceFormatsKHR(ctx_.physical, surface_, &count, formats.data());
+#if defined(__ANDROID__)
+    // A phone held across while its screen's own way is upright: the surface
+    // has the window's size and asks for the image turned (currentTransform).
+    // Left to the system, SurfaceFlinger turns it with the GPU at every frame
+    // (client composition: the display hardware does not turn it), on the GPU
+    // the game itself needs: on a Snapdragon 732G that composition missed
+    // refreshes and the screen showed ~35 of the game's ~41 frames a second.
+    // So the image is turned here (pre-rotation: the swapchain in the screen's
+    // own way, preTransform = currentTransform), by the turning shader, which
+    // writes the swapchain image as storage; the display hardware then shows
+    // the layer as it is. Where storage writes are not offered, or with
+    // TTT2_SYSTEM_TURNS=1, the system turns it as before.
+    const VkSurfaceTransformFlagBitsKHR turn_to = caps.currentTransform;
+    const bool turn_wanted = (turn_to == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+                              turn_to == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
+                              turn_to == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) &&
+                             (caps.supportedTransforms & turn_to) && (caps.supportedUsageFlags & VK_IMAGE_USAGE_STORAGE_BIT) &&
+                             ctx_.storage_without_format && !std::getenv("TTT2_SYSTEM_TURNS");
+    const bool storage_writes = compute_present_ || turn_wanted;
+#else
+    const bool storage_writes = compute_present_;
+#endif
     // The TV image holds display-ready values: present them unconverted
-    // (a UNORM swapchain written by the scaling shader, or for the blit one
-    // of the image's own kind).
-    const bool srgb = !compute_present_ && (image_format == VK_FORMAT_R8G8B8A8_SRGB || image_format == VK_FORMAT_B8G8R8A8_SRGB);
+    // (a UNORM swapchain written by a shader, or for the blit one of the
+    // image's own kind).
+    const bool srgb = !storage_writes && (image_format == VK_FORMAT_R8G8B8A8_SRGB || image_format == VK_FORMAT_B8G8R8A8_SRGB);
     VkSurfaceFormatKHR chosen = formats[0];
     for (const auto& f : formats) {
         const bool f_srgb = f.format == VK_FORMAT_B8G8R8A8_SRGB || f.format == VK_FORMAT_R8G8B8A8_SRGB;
         const bool f_unorm = f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM;
-        const bool storage = !compute_present_ || (ctx_.format_features(f.format) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+        const bool storage = !storage_writes || (ctx_.format_features(f.format) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
         if (((srgb && f_srgb) || (!srgb && f_unorm)) && storage) {
             chosen = f;
             break;
         }
     }
+#if defined(__ANDROID__)
+    turn_ = turn_wanted && (ctx_.format_features(chosen.format) & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)
+                ? turn_to
+                : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    if (turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) make_turn_pipeline();
+#endif
     uint32_t mode_count = 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(ctx_.physical, surface_, &mode_count, nullptr);
     std::vector<VkPresentModeKHR> modes(mode_count);
@@ -1140,8 +1309,28 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
         width = caps.currentExtent.width;
         height = caps.currentExtent.height;
     }
+#if defined(__ANDROID__)
+    // (The window's size: a later one that differs makes a new swapchain.)
+    swapchain_window_ = {width, height};
+    // No larger than the picture: the display hardware scales the image to
+    // the window (Android's surfaces take any size), which costs the GPU
+    // nothing, where our copy to the window's size cost it ~3 ms a frame on
+    // a Snapdragon 732G (1200x540 -> 2400x1080). TTT2_FULL_SWAPCHAIN=1: the
+    // window's size.
+    if (height > picture_h_ && !std::getenv("TTT2_FULL_SWAPCHAIN")) {
+        width = std::max<uint32_t>(1, static_cast<uint32_t>(std::lround(double(width) * picture_h_ / height)));
+        height = picture_h_;
+    }
+    // Turned a quarter: the image is the screen's way round.
+    if (turn_ == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || turn_ == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR) std::swap(width, height);
+#endif
     width = std::clamp(width, caps.minImageExtent.width, caps.maxImageExtent.width);
     height = std::clamp(height, caps.minImageExtent.height, caps.maxImageExtent.height);
+#if defined(__ANDROID__)
+    swapchain_logical_ = turn_ == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR || turn_ == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR
+                             ? VkExtent2D{height, width}
+                             : VkExtent2D{width, height};
+#endif
 
     VkSwapchainCreateInfoKHR sci{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     if (swapchain_every_refresh_ || screen_trace_) {
@@ -1161,18 +1350,20 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
                                       : VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     sci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 #if defined(__ANDROID__)
-    // A phone held across while its screen's own way is upright: the surface
-    // has the window's size and asks for the image turned (currentTransform).
-    // The system turns it instead (the image as the window is: identity);
-    // Android then calls each present suboptimal, which needs no new
-    // swapchain (system_turns_).
-    sci.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
-                                                                                          : caps.currentTransform;
+    if (turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) sci.imageUsage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    // Not turned here (see above): the system turns it (the image as the
+    // window is: identity); Android then calls each present suboptimal, which
+    // needs no new swapchain (system_turns_).
+    sci.preTransform = turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? turn_
+                       : (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR
+                                                                                            : caps.currentTransform;
     system_turns_ = sci.preTransform != caps.currentTransform;
     if (static VkSurfaceTransformFlagBitsKHR logged{}; caps.currentTransform != logged) {
         std::fprintf(stderr, "ttt2: GPU: the surface is %ux%u, turned 0x%X (0x%X possible): %s\n", caps.currentExtent.width,
                      caps.currentExtent.height, caps.currentTransform, caps.supportedTransforms,
-                     system_turns_ ? "the system turns the image" : "as the window is");
+                     turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ? "the image is turned for it (pre-rotation)"
+                     : system_turns_                                ? "the system turns the image"
+                                                                    : "as the window is");
         logged = caps.currentTransform;
     }
 #else
@@ -1245,7 +1436,11 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     }
     swapchain_images_.resize(count);
     vkGetSwapchainImagesKHR(ctx_.device, swapchain_, &count, swapchain_images_.data());
+#if defined(__ANDROID__)
+    if (compute_present_ || turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+#else
     if (compute_present_) {
+#endif
         for (VkImage image : swapchain_images_) {
             VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vci.image = image;
@@ -1266,7 +1461,14 @@ void Renderer::create_swapchain(VkFormat image_format, const char* why) {
     }
 }
 
-void Renderer::record_present_blit(VkCommandBuffer cb, const Image& src, VkImage image) {
+void Renderer::record_present_blit(VkCommandBuffer cb, const Image& src, uint32_t index) {
+#if defined(__ANDROID__)
+    if (turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+        record_present_turned(cb, src, index, cb == present_cmd_ ? &present_descriptors_ : nullptr);
+        return;
+    }
+#endif
+    const VkImage image = swapchain_images_[index];
     const auto transition = [&](VkImageLayout from, VkImageLayout to) {
         VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
         ib.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -1340,7 +1542,11 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     char why[80] = "";
     if (swapchain_ == VK_NULL_HANDLE) {
         std::snprintf(why, sizeof why, "the first");
+#if defined(__ANDROID__)
+    } else if (width != swapchain_window_.width || height != swapchain_window_.height) {
+#else
     } else if (width != swapchain_extent_.width || height != swapchain_extent_.height) {
+#endif
         std::snprintf(why, sizeof why, "window %ux%u, swapchain %ux%u", width, height, swapchain_extent_.width,
                       swapchain_extent_.height);
     } else if (!compute_present_ && srgb_image != srgb_chain) {
@@ -1399,11 +1605,21 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
     // Letterboxed to the TV image's aspect ratio (host/touch_screen.h: 1:1
     // within 2 pixels of the image). The window's mouse finds the picture
     // where it was shown last (host::note_picture).
+#if defined(__ANDROID__)
+    const int32_t extent_w = static_cast<int32_t>(swapchain_logical_.width); // (the window's way round)
+    const int32_t extent_h = static_cast<int32_t>(swapchain_logical_.height);
+#else
     const int32_t extent_w = static_cast<int32_t>(swapchain_extent_.width);
     const int32_t extent_h = static_cast<int32_t>(swapchain_extent_.height);
+#endif
     bool one_to_one = false;
     const host::touch::Rect shown = shown_picture(extent_w, extent_h, src, &one_to_one);
     const int32_t x = shown.x, y = shown.y, w = shown.w, h = shown.h; // x, y -1 to 1 when 1:1
+#if defined(__ANDROID__)
+    if (compute_present_ && turn_ != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+        record_present_turned(present_cmd_, src, index, &present_descriptors_);
+    } else
+#endif
     if (compute_present_) {
         transition(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
         vkCmdBindPipeline(present_cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, scale_pipeline_);
@@ -1426,7 +1642,7 @@ bool Renderer::present_image(uint32_t i, uint64_t ready, uint64_t present_id) {
         vkCmdDispatch(present_cmd_, (swapchain_extent_.width + 15) / 16, (swapchain_extent_.height + 15) / 16, 1);
         transition(VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     } else {
-        record_present_blit(present_cmd_, src, image);
+        record_present_blit(present_cmd_, src, index);
     }
     VK_CHECK(vkEndCommandBuffer(present_cmd_));
 

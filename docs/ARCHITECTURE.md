@@ -570,6 +570,21 @@ attachment formats and blend state.
   50.3 unlogged, 50.7 at 60). The unlogged frame's GPU time, scaled by what
   the log added to it, takes them up before the next try when they would
   fit (`TTT2_TRACE_INTERP=1` logs it).
+- Android, a phone held across (its screen upright the other way): the
+  surface asks for the image turned a quarter (currentTransform). Left to
+  the system, SurfaceFlinger turns it on the GPU at every frame (client
+  composition, on the GPU the game needs), so the renderer turns it itself
+  (pre-rotation): the swapchain in the screen's own way, preTransform =
+  currentTransform, written by a compute shader on the rendering queue that
+  takes each texel from the picture turned back (texel centres: 1:1 stays
+  exact); the display hardware then shows the layer as it is (DEVICE).
+  Touch keeps the window's way round. And the swapchain is no larger than
+  the picture (its height; the display hardware scales it to the screen,
+  for free, where our copy to 2400x1080 cost the GPU ~3 ms). On a
+  Snapdragon 732G (Low, 1200x540, a Practice fight as played, two pairs):
+  the GPU 23.0 -> 19.2 ms a frame, the screen 39.4 -> 43.4 fps. Without storage writes to the swapchain
+  the system turns it as before; `TTT2_SYSTEM_TURNS=1` and
+  `TTT2_FULL_SWAPCHAIN=1` ask for the old ways.
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not

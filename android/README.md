@@ -47,7 +47,8 @@ Both scripts print their usage with `--help`.
   game's `game.ini`, saves and shader cache stay inside the app. `files/env.txt` (lines `NAME=value`) adds
   variables for tests.
 - **Sound, controllers, window:** SDL 3 (AAudio; Android's controllers). Landscape either way up, turning with the
-  phone (the system turns the image: the swapchain keeps the window's way); immersive fullscreen into the cut-outs;
+  phone (the game turns its image for the screen itself, so the display hardware shows it without the GPU's help;
+  docs/ARCHITECTURE.md); immersive fullscreen into the cut-outs;
   the screen kept on. Back once shows a hint, twice within two seconds leaves the game; a controller's buttons are
   always the game's. In the background the game keeps no surface and holds still (no vertical blanks for its main
   loop, no sound frames: it costs no processor time there); back in front it makes a new surface and goes on.
