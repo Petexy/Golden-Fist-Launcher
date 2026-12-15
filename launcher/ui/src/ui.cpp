@@ -760,6 +760,12 @@ void Ui::handle_mouse() {
         st.scroll.target = std::clamp(st.scroll.target - m.wheel * theme::input::kWheelStep, 0.f, scroll_max(scroller));
         if (frame_.reduced_motion) st.scroll.snap();
         user_scrolled_ = true;
+#if defined(__ANDROID__)
+        // (A finger's drag: the page stays where the finger left it. The focus - the page's first item, or a key's -
+        // is often off where the finger began (between tiles), and keep_in_view would pull the page back to it on
+        // the next frame, as if the drag had never been; the next key or pad press brings the page to it again.)
+        focus_by_mouse_ = true;
+#endif
     }
     if (m.pressed && frame_.now < pointer_held_until_) {
         press_node_ = -1;
