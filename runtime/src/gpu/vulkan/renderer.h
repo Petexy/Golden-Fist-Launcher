@@ -475,6 +475,7 @@ public: // record types, shared with interpolate.cpp's helpers
         uint8_t look_kind = 0;
         bool skipped = false;   // left out while its shaders compiled: replays leave it out too
         bool whole_screen = false; // a draw of the 2D layer over the whole screen (Renderer::whole_screen)
+        bool spill = false;        // a word made big over the scene (screen_cover::spills)
         // What the frame's draw found, for its replays (the same registers):
         // its shaders and pipeline, and its converted indices in the upload
         // ring while their chunk is not written again (ring_turns_).
@@ -804,6 +805,7 @@ private:
     // for quads (strips of four vertices) of Lumen's two vertex shaders
     // (draw.cpp); others: kPart. `vertices`: vertex buffer 0's guest address.
     screen_cover::Cover whole_screen(const Registers& regs, const Draw& d, uint32_t vertices, const ShaderModule* ps);
+    void spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs);
     // Whether the TV image has had a draw over its whole picture since it
     // was cleared (the scene's picture): what covers the whole screen of the
     // 2D layer then covers the whole picture too.

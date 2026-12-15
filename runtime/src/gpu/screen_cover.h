@@ -75,4 +75,21 @@ inline bool over_whole_picture(Cover cover, bool scene_under) {
     return scene_under && (cover == Cover::kFill || cover == Cover::kPicture);
 }
 
+// Whether the quad spills out of the box: something made big over the
+// scene (a word zooming in past the screen's edges, as "K.O." does) is
+// drawn at the box's scale but not cut at its edges, which over a wider
+// picture showed as a word ending in two straight lines in mid-picture.
+inline bool spills(Cover cover, bool scene_under) { return scene_under && cover == Cover::kOther; }
+
+// The matrix (4 x 4, row vectors) of such a quad, for a viewport over the
+// whole picture rather than the box: x (y) scaled by the box's share of the
+// picture's width (height), `kx` (`ky`). A point lands where the box put it;
+// what is past the box's edges is drawn rather than cut off.
+inline void into_box(float m[4][4], float kx, float ky) {
+    for (int r = 0; r < 4; ++r) {
+        m[r][0] *= kx;
+        m[r][1] *= ky;
+    }
+}
+
 } // namespace cafe::gpu::screen_cover

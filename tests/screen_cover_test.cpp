@@ -92,12 +92,38 @@ void decisions() {
     check(!over_whole_picture(Cover::kOther, true) && !over_whole_picture(Cover::kPart, true), "the rest: the box");
 }
 
+// A word made big over the scene spills out of the box, at the box's scale:
+// with the matrix scaled into the box and a viewport over the whole picture,
+// every point lands where the box's viewport put it.
+void spilling() {
+    check(spills(Cover::kOther, true), "a word made big over the scene spills");
+    check(!spills(Cover::kOther, false) && !spills(Cover::kFill, true) && !spills(Cover::kPicture, true) &&
+              !spills(Cover::kPart, true),
+          "nothing else spills");
+    const float picture_w = 2560, box_w = 1280, picture_h = 800, box_h = 720; // (a box both ways, for the test)
+    float m[4][4], v[4][4];
+    matrix(m, 3.0f);
+    quad(v, 100, 50, 1200, 650);
+    const Bounds in_box = ndc_bounds(v, m);
+    into_box(m, box_w / picture_w, box_h / picture_h);
+    const Bounds whole = ndc_bounds(v, m);
+    for (int a = 0; a < 2; ++a) {
+        const float box = a == 0 ? box_w : box_h, pic = a == 0 ? picture_w : picture_h, at = (pic - box) / 2;
+        for (int end = 0; end < 2; ++end) {
+            const float n_box = end ? in_box.hi[a] : in_box.lo[a], n_whole = end ? whole.hi[a] : whole.lo[a];
+            const float by_box = at + (n_box + 1) / 2 * box, by_picture = (n_whole + 1) / 2 * pic;
+            check(std::fabs(by_box - by_picture) < 0.01f, "the same pixel by the box or by the whole picture");
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     bounds();
     kinds();
     decisions();
+    spilling();
     if (g_failures) return 1;
     std::printf("screen_cover_test: all passed\n");
     return 0;

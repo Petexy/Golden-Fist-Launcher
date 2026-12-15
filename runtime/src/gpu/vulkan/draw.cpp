@@ -954,6 +954,32 @@ screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d,
     return cover;
 }
 
+// A spilling quad's uniform block 2 (where Lumen's matrix is, rows 8-11) as
+// a copy with the matrix scaled into the box (screen_cover::into_box), for a
+// viewport over the whole picture. Read where the draw's constants are now
+// (guest memory, or the frame's record in a replay).
+void Renderer::spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs) {
+    abi::Buffer& b = dc.vs_cb[2];
+    const uint32_t extent = vs->info.constant_bank_extent[2];
+    const uint32_t bytes = std::min<uint32_t>(b.size, extent == UINT32_MAX ? b.size : std::max(extent, 12u * 16));
+    DeviceBytes from;
+    if (bytes < 12 * 16 || (b.address_lo & 3u) != 0 ||
+        !locate_bytes(uint64_t{b.address_hi} << 32 | b.address_lo, bytes, from)) {
+        return; // (cut at the box's edges as before)
+    }
+    VkDeviceSize offset = 0;
+    uint8_t* out = upload(bytes, 256, offset);
+    std::memcpy(out, from.host, bytes);
+    float m[4][4];
+    std::memcpy(m, out + 8 * 16, sizeof(m));
+    screen_cover::into_box(m, static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_),
+                           static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_));
+    std::memcpy(out + 8 * 16, m, sizeof(m));
+    chunks_touched_ |= 1u << ring_.chunk();
+    const VkDeviceAddress a = ring_.address() + offset;
+    b = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), bytes, b.stride};
+}
+
 void Renderer::draw(const Registers& regs, const Draw& d) {
     if (!replaying_) ++draws_;
     const auto r = [&](uint32_t address) { return regs[address]; };
@@ -1310,14 +1336,21 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     int32_t pixel_offset[2] = {0, 0};
     bool shows_picture = false;
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) shows_picture = shows_picture || ps_textures[slot].scaled;
-    bool whole = false;
+    // A word made big over the scene (screen_cover::spills) is drawn at the
+    // box's scale but over the whole picture, not cut at the box's edges
+    // (its matrix scaled into the box below).
+    bool whole = false, spill = false;
     if (!shows_picture && boxed(colors[0], depth)) {
         if (replaying_) {
             whole = frame_draw != nullptr && frame_draw->whole_screen;
+            spill = frame_draw != nullptr && frame_draw->spill;
         } else {
-            whole = screen_cover::over_whole_picture(whole_screen(regs, d, vb_address[0], ps), tv_wide_);
-            if (frame_draw != nullptr) frame_draw->whole_screen = whole;
+            const screen_cover::Cover cover = whole_screen(regs, d, vb_address[0], ps);
+            whole = screen_cover::over_whole_picture(cover, tv_wide_);
+            spill = screen_cover::spills(cover, tv_wide_);
+            if (frame_draw != nullptr) frame_draw->whole_screen = whole, frame_draw->spill = spill;
         }
+        whole = whole || spill;
     }
     if (!shows_picture && !whole && boxed(colors[0], depth)) {
         pass_scale = {scale_, scale_};
@@ -1343,6 +1376,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     dc.look = look;
     if (record) record_constants(draw_index, sources, dc);
     if (replaying_) replace_constants(draw_index, dc);
+    if (spill) spill_into_box(dc, vs);
     // TTT2_SHADOW_CHECK=2: the draw as it was, writing guest memory.
     const bool check_draw = shadow_check_ == 2 && so_writes.video_count != 0;
     abi::DrawConstants reference{};

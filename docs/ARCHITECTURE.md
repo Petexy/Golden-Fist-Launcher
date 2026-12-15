@@ -749,8 +749,13 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   cut between the two Promotion screens). On a 2D-only screen they stay in
   the box, the bars black (the title screen's movie has a white fill behind
   it; a picture there is the screen's own background). Anything else made
-  big (a word zooming past the screen) stays in the box. A 120 fps replay
-  keeps its frame's decision (`DrawRecord`).
+  big over the scene (a word zooming in past the screen's edges: "K.O.",
+  "PERFECT") is drawn at the box's scale but not cut at its edges, where it
+  ended in two straight lines in mid-picture (`screen_cover::spills`): its
+  viewport covers the whole picture and Lumen's matrix, in a copy of uniform
+  block 2 in the upload ring, is scaled by the box's share of the picture
+  (`spill_into_box`), so every point lands where the box put it. A 120 fps
+  replay keeps its frame's decisions (`DrawRecord`).
 - **Overlay and touch**: the overlay's quads (Practice's panels, the added
   fighters' gauges, PAINT's pointer, the top view's window) go in the box,
   its solids across the picture through the widened camera. The
