@@ -32,6 +32,9 @@
 #include "host/timed_wait.h"
 #include "host/touch_screen.h"
 #include "host/window.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#endif
 
 #include "cafe/runtime.h"
 
@@ -806,6 +809,9 @@ void Renderer::choose_presentation(double hz) {
 
 void Renderer::presenter_main() {
     pthread_setname_np(pthread_self(), "present");
+#if defined(__ANDROID__)
+    host::place_thread(host::Placed::kAside);
+#endif
     track_thread_cpu("present");
     // The mode follows the window's display: chosen again when the window
     // moves to another display or its mode changes, or when the display

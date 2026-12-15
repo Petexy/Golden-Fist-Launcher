@@ -481,6 +481,18 @@ attachment formats and blend state.
   processor ran on a Cortex-A55 and took 14 ms to record a frame while
   the GPU waited for it; on the A76s a fight went from 34 to 42 fps at
   1280x720.
+- Android, few fast cores: where the cores above the slowest are fewer
+  than three (a Snapdragon 732G: two A76 beside six A55), the title's
+  render threads (its core 0) and the presenter's, display's and window's
+  threads keep to the slowest cores, and the title's other threads may run
+  anywhere (`host::place_thread`, by cpu_capacity). Left to the scheduler
+  they shared the A76s with the three threads a frame waits for most (the
+  title's game thread, its sound, the command processor); aside, a fight
+  pre-rotated as played went from 44.6 to 46.8 fps on the screen (three
+  runs each, interleaved), the game and sound threads as busy as before.
+  With three or more cores above the slowest (a Snapdragon 8 Gen 3 has six
+  above its two), fewer than four slowest, all alike, or
+  `TTT2_FAST_CORES=0`, nothing changes.
 - Validated 2026-10-02 with the Khronos layer (core, synchronization,
   object lifetime, thread safety) through boot, menus and a match: no
   errors or hazards. One warning remains by design,
