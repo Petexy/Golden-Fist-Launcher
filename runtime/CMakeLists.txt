@@ -74,6 +74,7 @@ add_library(cafe_runtime OBJECT
     src/gx2/surface.cpp
     src/gx2/texture.cpp
     src/title/fight_camera.cpp
+    src/title/fight_replay.cpp
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp

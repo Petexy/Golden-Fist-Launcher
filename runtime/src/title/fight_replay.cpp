@@ -1,0 +1,123 @@
+// TTT2_FIGHT_INPUT and TTT2_FIGHT_LOG: does a setting change a fight?
+//
+// Two runs get the same presses on the same battle frames however fast
+// each runs (TTT2_FIGHT_INPUT, os/input.cpp: the GamePad's reads after n of
+// the fighters' frames take frame n's buttons; only the frames the battle
+// state runs count, title/practice.cpp, as the fighters' frame also runs on
+// select screens) and write, after each of those frames, what decides the
+// fight: per fighter in play its place
+// (+0, +4, +8: x, y, z in millimetres, as float bits), health (+96) and its
+// recoverable ceiling (+100), the move (+280: its hit level and active
+// frames) and its frame (+212), the posture (+872), the frame's hit events
+// (+1152), the buttons it took (+2032) and the pad's (+2052), and a hash of
+// its whole player struct (10592 bytes, title/framedata.cpp) but for the
+// heap addresses in it. A line starts with the frame's number, the
+// GamePad reads made for it and the buttons the last one gave: one read a
+// frame, with the buttons the presses name, shows the presses were frame
+// locked. Lines that differ between two runs show where the fights part.
+//
+//   TTT2_FIGHT_LOG=path TTT2_FIGHT_INPUT="300:right/20,330:a,..." (with
+//   TTT2_INPUT_SCRIPT's route into a fight; from the battle's first frame
+//   on the route's own timed presses are left out, so a press the route
+//   still needs there goes into TTT2_FIGHT_INPUT: the Practice routes'
+//   last a, "225:a/6")
+//   TTT2_FIGHT_DUMP=100,1000: the raw structs of those frames as well, to
+//   find what two runs disagree on.
+// Two runs with the same setting agree on every line (P1 Devil Jin's moves
+// against the Practice dummy, 1872 frames); what they disagree on is masked
+// in the hash (below).
+
+#include "title/fight_replay.h"
+
+#include "cafe/input.h"
+#include "cafe/ppc_ops.h"
+#include "cafe/runtime.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace cafe::title::fight_replay {
+namespace {
+
+constexpr uint32_t kPlayerSize = 10592;
+
+// The struct's words, those that hold an address in the heap the title
+// loads movesets and the like into (0x30000000-0x37FFFFFF) as 0: what is
+// loaded where differs from run to run (loads finish in another order),
+// not what the fight does (as floats those would be 5e-10 to 3e-5); and
+// +540, which two runs with the same presses disagree on from their first
+// frame (a count of the fighter's own, not of the fight).
+uint64_t hash(const uint8_t* base, uint32_t at, uint32_t size) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    for (uint32_t i = 0; i < size; i += 4) {
+        uint32_t word = ppc::ld32(base, at + i);
+        if ((word >= 0x30000000u && word < 0x38000000u) || i == 540) word = 0;
+        for (int b = 0; b < 4; ++b) h = (h ^ ((word >> (8 * b)) & 0xFF)) * 0x100000001B3ull;
+    }
+    return h;
+}
+
+} // namespace
+
+void fighters_frame(uint8_t* base, const uint32_t fighters[2]) {
+    static const bool input = std::getenv("TTT2_FIGHT_INPUT") != nullptr;
+    static std::FILE* log = [] {
+        const char* path = std::getenv("TTT2_FIGHT_LOG");
+        return path ? std::fopen(path, "w") : nullptr;
+    }();
+    if (!input && log == nullptr) return;
+    static uint64_t frame = 0;
+    ++frame; // (this one ran: the reads from now on are the next one's)
+    uint32_t hold = 0;
+    const uint32_t reads = os::set_fight_frame(frame, hold);
+    if (log == nullptr) return;
+    std::fprintf(log, "%llu reads %u hold %08X", static_cast<unsigned long long>(frame - 1), reads, hold);
+    for (int side = 0; side < 2; ++side) {
+        const uint32_t p = fighters[side];
+        if (p == 0 || !guest_memory_committed(p, kPlayerSize)) {
+            std::fprintf(log, " | -");
+            continue;
+        }
+        const auto w = [&](uint32_t at) { return ppc::ld32(base, p + at); };
+        // (The move by what it is, not where it was loaded: its hit level
+        // and active frames, title/framedata.cpp.)
+        const uint32_t move = w(280);
+        const bool known = move != 0 && guest_memory_committed(move, 0x6C);
+        const auto m = [&](uint32_t at) { return known ? ppc::ld32(base, move + at) : 0u; };
+        std::fprintf(log,
+                     " | %08X %08X %08X %08X hp %d/%d move %08X:%u-%u %u posture %u events %08X buttons %08X pad %08X "
+                     "all %016llx",
+                     p, w(0), w(4), w(8), static_cast<int16_t>(ppc::ld16(base, p + 96)),
+                     static_cast<int16_t>(ppc::ld16(base, p + 100)), m(0x10), m(0x64), m(0x68), w(212), w(872) & 0xFF,
+                     w(1152), w(2032), w(2052), static_cast<unsigned long long>(hash(base, p, kPlayerSize)));
+    }
+    std::fputc('\n', log);
+    if (frame % 60 == 0) std::fflush(log);
+    // TTT2_FIGHT_DUMP=frame,...: the player structs of those frames, raw, as
+    // TTT2_FIGHT_LOG.<frame>.<side> (which bytes two runs disagree on).
+    static const std::vector<uint64_t> dumps = [] {
+        std::vector<uint64_t> list;
+        for (const char* at = std::getenv("TTT2_FIGHT_DUMP"); at != nullptr && *at != '\0';) {
+            char* end = nullptr;
+            list.push_back(std::strtoull(at, &end, 10));
+            at = (end != nullptr && *end == ',') ? end + 1 : nullptr;
+        }
+        return list;
+    }();
+    if (std::find(dumps.begin(), dumps.end(), frame - 1) == dumps.end()) return;
+    for (int side = 0; side < 2; ++side) {
+        const uint32_t p = fighters[side];
+        if (p == 0 || !guest_memory_committed(p, kPlayerSize)) continue;
+        const std::string path = std::string(std::getenv("TTT2_FIGHT_LOG")) + "." + std::to_string(frame - 1) + "." +
+                                 std::to_string(side);
+        if (std::FILE* f = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(base + p, 1, kPlayerSize, f);
+            std::fclose(f);
+        }
+    }
+}
+
+} // namespace cafe::title::fight_replay

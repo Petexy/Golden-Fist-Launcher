@@ -77,4 +77,10 @@ bool take_select_chord();
 void set_input_step(uint32_t every);
 bool input_step_delivered();
 
+// TTT2_FIGHT_INPUT's frame-locked presses (tests, os/input.cpp): the battle
+// frames the fighters have run so far (title/fight_replay.cpp counts them).
+// Returns the GamePad reads made since the last call and, in `last_hold`, the
+// buttons the last one gave.
+uint32_t set_fight_frame(uint64_t frame, uint32_t& last_hold);
+
 } // namespace cafe::os

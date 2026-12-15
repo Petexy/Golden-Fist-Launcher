@@ -21,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cafe::os {
@@ -104,15 +105,17 @@ double seconds_since(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
+// The buttons' names in scripts.
+constexpr std::pair<const char*, uint32_t> kNames[] = {
+    {"a", vpad::kA}, {"b", vpad::kB}, {"x", vpad::kX}, {"y", vpad::kY}, {"left", vpad::kLeft},
+    {"right", vpad::kRight}, {"up", vpad::kUp}, {"down", vpad::kDown}, {"zl", vpad::kZL}, {"zr", vpad::kZR},
+    {"l", vpad::kL}, {"r", vpad::kR}, {"plus", vpad::kPlus}, {"minus", vpad::kMinus}, {"home", vpad::kHome},
+};
+
 Script& load_script() {
     static Script script;
     const char* text_env = std::getenv("TTT2_INPUT_SCRIPT");
     if (text_env == nullptr) return script;
-    static const std::pair<const char*, uint32_t> kNames[] = {
-        {"a", vpad::kA}, {"b", vpad::kB}, {"x", vpad::kX}, {"y", vpad::kY}, {"left", vpad::kLeft},
-        {"right", vpad::kRight}, {"up", vpad::kUp}, {"down", vpad::kDown}, {"zl", vpad::kZL}, {"zr", vpad::kZR},
-        {"l", vpad::kL}, {"r", vpad::kR}, {"plus", vpad::kPlus}, {"minus", vpad::kMinus}, {"home", vpad::kHome},
-    };
     std::string text(text_env);
     size_t pos = 0;
     while (pos < text.size()) {
@@ -212,6 +215,54 @@ uint32_t scripted_buttons(int port) {
     }
     for (auto& [b, n] : script.released) {
         if (b >> 32 == uint64_t(port) && !(buttons & uint32_t(b)) && n < kReleasedReads) ++n;
+    }
+    return buttons;
+}
+
+// TTT2_FIGHT_INPUT="60:right/30,90:a,92:x/2": presses locked to a fight's
+// frames rather than to the clock, so that two runs get the same buttons on
+// the same frames however fast each runs (tests: the same fight with a
+// setting on and off, compared by TTT2_FIGHT_LOG, title/fight_replay.cpp).
+// Each item holds a GamePad button (the script's names) from the battle
+// frame it names, for as many frames as it says (default kHeldReads).
+// Frames count the fighters' frames that ran (set_fight_frame); the reads
+// made after n of them take frame n's buttons; none before the first.
+// Meant to follow TTT2_INPUT_SCRIPT's route into the fight: from the
+// fighters' first frame on, the route's buttons are no longer pressed.
+struct FightPress {
+    uint64_t frame;
+    uint64_t frames;
+    uint32_t button;
+};
+std::vector<FightPress> g_fight_presses;
+bool g_fight_started = false;
+uint64_t g_fight_frame = 0;
+uint32_t g_fight_reads = 0, g_fight_hold = 0; // reads since the last frame, the last one's buttons
+
+void load_fight_input() {
+    static bool loaded = false;
+    if (loaded) return;
+    loaded = true;
+    const char* text = std::getenv("TTT2_FIGHT_INPUT");
+    for (const char* at = text; at != nullptr && *at != '\0';) {
+        const char* end = std::strchr(at, ',');
+        const std::string item(at, end ? end : at + std::strlen(at));
+        at = end ? end + 1 : nullptr;
+        unsigned long long frame = 0, frames = kHeldReads;
+        char name[16] = "";
+        if (std::sscanf(item.c_str(), "%llu:%15[a-z]/%llu", &frame, name, &frames) < 2) continue;
+        for (const auto& [n, bit] : kNames) {
+            if (std::string(name) == n) g_fight_presses.push_back({frame, frames, bit});
+        }
+    }
+}
+
+uint32_t fight_buttons() {
+    load_fight_input();
+    if (!g_fight_started) return 0;
+    uint32_t buttons = 0;
+    for (const FightPress& p : g_fight_presses) {
+        if (g_fight_frame >= p.frame && g_fight_frame < p.frame + p.frames) buttons |= p.button;
     }
     return buttons;
 }
@@ -375,7 +426,11 @@ int32_t VPADRead(int32_t channel, VPADStatus* status, uint32_t count, be<int32_t
     std::lock_guard lock(g_input_mutex);
     std::memset(status, 0, sizeof(VPADStatus));
     GamepadState state = g_gamepad;
-    state.buttons |= scripted_buttons(0);
+    const uint32_t fight = fight_buttons();
+    // (From the fighters' first frame on only these: the route's timed
+    // presses would land on other frames in each run.)
+    const bool fight_only = g_fight_started && !g_fight_presses.empty();
+    state.buttons |= (fight_only ? 0u : scripted_buttons(0)) | fight;
     state = movement_state(state);
     uint32_t hold = gate_select(state.buttons);
     if (g_step_every > 1 && std::chrono::steady_clock::now() > g_step_until) g_step_every = 1;
@@ -387,6 +442,8 @@ int32_t VPADRead(int32_t channel, VPADStatus* status, uint32_t count, be<int32_t
         hold |= g_step_pressed;
         g_step_pressed = 0;
     }
+    ++g_fight_reads;
+    g_fight_hold = hold;
     status->hold = hold;
     status->trigger = hold & ~g_previous_hold;
     status->release = g_previous_hold & ~hold;
@@ -589,6 +646,14 @@ void set_input_step(uint32_t every) {
 bool input_step_delivered() {
     std::lock_guard lock(g_input_mutex);
     return g_step_delivered;
+}
+
+uint32_t set_fight_frame(uint64_t frame, uint32_t& last_hold) {
+    std::lock_guard lock(g_input_mutex);
+    g_fight_started = true;
+    g_fight_frame = frame;
+    last_hold = g_fight_hold;
+    return std::exchange(g_fight_reads, 0u);
 }
 
 bool take_select_chord() {
