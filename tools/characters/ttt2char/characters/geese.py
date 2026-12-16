@@ -138,8 +138,9 @@ GAUGE = dict(max=1500, stock=500, gain=(21, 85, 63, 255),
 
 MOVESET = {
     'own_moves': r'^(My_.*|Co_R_(rp00L|lp00R|lk00L|rk00R|crp00L|clp00R|clk00L|crk00R))$',
-    # MAX mode's activation (1+2+3) also tests Tekken 7's variable 9 == 0, which none of his moves sets
-    'true_requirements': ((360, 9 << 16),),
+    # MAX mode's one-frame block of its own activation (Tekken 7's countdown variable 9, set by 1+2+3 in MAX mode just
+    # before the activation tests it): TTT2's variable 2, which nothing else of his uses (moveset.COUNTDOWN_TEST)
+    'countdown_variables': {9: 2},
     'buffered_special_cancels': True,
     'strict_special_cancel_gates': True,
     'buffered_normal_followups': True,

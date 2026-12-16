@@ -433,6 +433,20 @@ PROP_OVERRIDE['t8'].update(LATCH_PROPS['t8'])        # the latches' properties (
 # reaches its handler as value & 0xFFFF.) Variables 4..7 at +1548 + 4(k - 4) and 8..10 at +1564 + 4(k - 8): tests
 # >= 232 + k / 243..245, <= 261 + k / 272..274, == 290 + k / 301..303; set, add, subtract 0x806C + 3(k - 4) / 0x8081
 # + 3(k - 8) and the next two.
+# Tekken 7's countdown variables in their (variable, value) forms: 360 tests variable `param >> 16` == `param & 0xFFFF`,
+# 0x810c (in a requirement list: an action) sets it (value variable << 16 | value). They are the variables 251 + k /
+# 288 + k / 0x8076 + k name one by one (Akuma's side step tests (360, 1 << 16) beside 289 and sets (1, 40); the generic
+# CPU rows set variable 0 to 10..60 and test it 0 later: a cooldown the game counts down each frame). The id maps find
+# no TTT2 id for either (TTT2 has no such forms), so such lists were false and such actions left out. Geese's MAX mode
+# uses variable 9 as a one-frame block: in MAX mode 1+2+3 first meets the action-only row `[(176), (0x810c, 9 << 16 |
+# 1)]`, then MAX mode's activation `[(629, 500), (360, 9 << 16)]`, which the block makes false (with 360 made true and
+# the action left out, 1+2+3 started MAX mode again inside MAX mode, as often as the gauge allowed). A definition's
+# MOVESET['countdown_variables'] {Tekken 7 variable: TTT2 variable 1..3} names TTT2 variables the game counts down each
+# frame as well (sub_04336854), none its pack uses otherwise; their tests and sets convert to that variable's (== 0:
+# VAR_LE + k <= 0, == n: 290 + k; the set: VAR_SET[k]), conv_reqs
+COUNTDOWN_TEST, COUNTDOWN_SET = 360, 0x810c
+
+
 def var_ids(k):
     """TTT2's ids of moveset variable k (4..10): (>= test, <= test, == test, set, add, subtract); for 0..3 (1..3
     counted down each frame) the tests and the set: (>= test, <= test, == test, set)."""
@@ -1402,6 +1416,14 @@ class Converter:
         # (requirement, parameter) pairs the definition knows true for the fighter (Geese's MAX activation tests
         # Tekken 7's variable 9, which nothing he does sets)
         self.true_reqs = set(d.MOVESET.get('true_requirements', ()))
+        self.countdown = dict(d.MOVESET.get('countdown_variables', {}))     # (COUNTDOWN_TEST)
+        if any(not 1 <= v <= 3 for v in self.countdown.values()):
+            raise ValueError('countdown_variables: TTT2 counts down only its variables 1..3')
+        taken = {r['condition'] for r in donor.tables['requirements']} | {
+            x['id'] for t in ('extra_move_properties', 'move_begin_props', 'move_end_props') for x in donor.tables[t]}
+        for v in self.countdown.values():
+            if taken & set(var_ids(v)):
+                raise ValueError('countdown_variables: the donor\'s moves use TTT2 variable %d' % v)
         self.gated_damage8 = d.MOVESET.get('gated_damage8', False)
         self.flag_reqs, self.flag_props = state_flags(d.MOVESET)
         self.flag8 = self.flag8_slots()
@@ -2136,6 +2158,14 @@ class Converter:
                 on = p != 0 if kind == 'equals' else kind == 'set'
                 rows.append({'condition': VAR_GE + k, 'param': 1} if on else {'condition': VAR_LE + k, 'param': 0})
                 self.stats['state flag tests -> moveset variables'] += 1
+                continue
+            if g == 't7' and c in (COUNTDOWN_TEST, COUNTDOWN_SET) and (p >> 16) in getattr(self, 'countdown', {}):
+                k, v = self.countdown[p >> 16], p & 0xFFFF
+                if c == COUNTDOWN_SET:
+                    rows.append({'condition': VAR_SET[k], 'param': v})
+                else:               # (== v: the <= test for 0, as TTT2's own cooldowns test it)
+                    rows.append({'condition': VAR_LE + k, 'param': 0} if v == 0 else {'condition': 290 + k, 'param': v})
+                self.stats['Tekken 7 countdown variables (360 / 0x810c) -> TTT2 counted-down variables'] += 1
                 continue
             latch = self.latch_row(c, row)
             if latch is not None:                 # one of the latches TTT2 has too, in its (variable, value) form
