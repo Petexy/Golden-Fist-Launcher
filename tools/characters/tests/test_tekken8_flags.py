@@ -140,7 +140,7 @@ class Requirements(unittest.TestCase):
         self.assertIsNone(moveset.FLAG8_PROP['t7'])
         self.assertEqual(moveset.WALL8['t7'], {})
         self.assertNotIn(49, moveset.REQ_OVERRIDE['t7'])
-        self.assertEqual(moveset.REQ_OR['t7'], {43: (46, 49)})
+        self.assertEqual(moveset.REQ_OR['t7'], {43: (46, 49), 49: (46, 49)})      # (49: test_tekken7_contact_held)
 
 
 class Countdown(unittest.TestCase):

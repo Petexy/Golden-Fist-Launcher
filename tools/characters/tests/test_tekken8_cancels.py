@@ -96,7 +96,7 @@ class CancelRows(unittest.TestCase):
                          [(2, [(46, 0), (63, 0), (458, 0)], 0x80), (2, [(46, 0), (64, 0), (458, 0)], 0x80),
                           (1, [(46, 0)], 0x80)])
         self.assertEqual(self.c.stats['cancels made one row per alternative (REQ_OR)'], 1)
-        self.assertEqual(moveset.REQ_OR['t7'], {43: (46, 49)})
+        self.assertEqual(moveset.REQ_OR['t7'], {43: (46, 49), 49: (46, 49)})      # (49: test_tekken7_contact_held)
 
     def test_contact_rows(self):
         """43 (hit or block) in a cancel row: a row on 46 (the hit) and one on 49 (the block); outside one, 46."""
