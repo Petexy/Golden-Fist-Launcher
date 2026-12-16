@@ -22,7 +22,8 @@
 </p>
 
 Golden Fist Launcher (called Ultimate Launcher up to 0.8.0) builds, installs, updates and starts an unofficial native
-PC port of **Tekken Tag Tournament 2 Wii U Edition**, made from **your own copy** of the game, on Linux and Windows.
+PC port of **Tekken Tag Tournament 2 Wii U Edition**, made from **your own copy** of the game, on Linux (x86-64 and
+64-bit ARM) and Windows.
 It also adds the fighters of **Tekken 7** and **Tekken 8** to the roster, made from your own Steam games.
 
 The port is not an emulator: the game's code is translated to C++ ahead of time and runs as a native program, with
@@ -78,6 +79,8 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
   middle.
 - **No forced input delay**: the two frames the Wii U game waits after each button press are gone (a setting puts
   them back).
+- **Linux on 64-bit ARM** too, such as Apple silicon Macs with Asahi Linux: the launcher builds the game for that
+  processor, as on an x86-64 PC.
 
 ### 25 new fighters
 
@@ -97,11 +100,14 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 
 - **Frame data** panels in Practice: damage, hit level, startup, frame advantage, counter hits, punishes, distance.
 - **Input history**, a **position reset** (3 + Select), fighters coloured by frame advantage.
-- **3D hitboxes**, a **view from above** and **slow motion**, in the pause menu's ULTIMATE SETTINGS.
+- **3D hitboxes**, a **view from above**, **slow motion** and a **full gauge** for Akuma, Eliza and Geese, in the
+  pause menu's ULTIMATE SETTINGS.
 
 ### More to play
 
 - **Solo Ghost Battle**: a new Offline mode, Ghost Battle fought one on one.
+- **Jin, Devil Jin and Angel Jin transform** instead of tagging, as quickly as a tag, when two of them are a team
+  (an option, off by default).
 - **Local multiplayer**: every keyboard or gamepad that presses Start joins as a player of its own in VS Battle,
   Team Battle and Pair Play, up to five.
 - **PAINT without a Wii U GamePad**: with the mouse, a touch screen, or a controller's stick.
@@ -113,12 +119,15 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 - **Keyboard and any gamepad**: keys you choose in the launcher (they change at once, even while the game runs).
 - **Buttons as on a computer**: menus confirm with the bottom face button, and the button icons follow your
   controller (PlayStation-style or neutral). Nintendo controllers keep the Wii U's way.
+- **Handhelds' built-in controllers**, also those that Linux shows as an emulated Steam Deck controller, and an
+  **on-screen gamepad** for touch screens (an option).
 
 ### Golden Fist Launcher
 
 - **One window for everything**: install, play, update, add fighters and change settings, with the keyboard, the mouse
   or a controller.
-- **Linux, Windows and the Steam Deck**: an AppImage and a Windows `.exe`, both updating themselves.
+- **Linux, Windows and the Steam Deck**: an AppImage for x86-64 and one for 64-bit ARM, and a Windows `.exe`, all
+  updating themselves.
 - **One button to update**: the launcher, the game program and your added fighters, in one go.
 - **Fighters on your other computers**: export the added fighters to a file and import them where Tekken 7 and 8 are
   not installed ([how](docs/LAUNCHER.md#fighters-on-another-computer)).
@@ -153,7 +162,8 @@ The `.exe` is not code-signed, so Windows Defender may flag a new release by gue
   - **Windows**: nothing to install; the first setup downloads the tools it needs.
 - **For the added fighters (optional)**: Tekken 7 and/or Tekken 8 for PC on Steam, started once from Steam, with
   Steam running. Only fighters your Steam account owns are added. On Linux, also gamescope and Python 3
-  ([details](docs/ADDING_FIGHTERS.md#what-you-need)). For Gon: your Tekken 3 (Europe) disc image, and optionally a
+  ([details](docs/ADDING_FIGHTERS.md#what-you-need)); on a 64-bit ARM computer, import them from a file exported on
+  an x86-64 PC ([how](docs/LAUNCHER.md#fighters-on-another-computer)). For Gon: your Tekken 3 (Europe) disc image, and optionally a
   decrypted image of his 3DS game ([details](docs/ADDING_FIGHTERS.md#gon-from-tekken-3)).
 
 ## Quick start
@@ -173,7 +183,7 @@ added fighters up to date.
 ## Status
 
 Playable from boot through arcade mode; arcade mode has been played through by hand. Tested on Linux with an AMD
-GPU (RADV) under KDE Plasma (Wayland). Only the European version with update 16 is supported (other versions have
+GPU (RADV) under KDE Plasma (Wayland), and on 64-bit ARM on an Apple M1 with Asahi Linux. Only the European version with update 16 is supported (other versions have
 different code).
 
 Not done yet:
@@ -193,11 +203,11 @@ game files.
 
 | Page | What's in it |
 | --- | --- |
-| [Playing](docs/PLAYING.md) | Your copy of the game, starting it without the launcher, picture, controls, local multiplayer, settings files, environment variables |
-| [Practice](docs/PRACTICE.md) | Frame data panels, ULTIMATE SETTINGS (hitboxes, top camera, slow motion), command history, position reset |
-| [Golden Fist Launcher](docs/LAUNCHER.md) | The three screens, what the launcher needs, the AppImage, updates, the Windows launcher, folders and logs |
+| [Playing](docs/PLAYING.md) | Your copy of the game, starting it without the launcher, picture, controls, the on-screen gamepad, local multiplayer, Jin's transformation, settings files, environment variables |
+| [Practice](docs/PRACTICE.md) | Frame data panels, ULTIMATE SETTINGS (hitboxes, top camera, slow motion, full gauge), command history, position reset |
+| [Golden Fist Launcher](docs/LAUNCHER.md) | The three screens, moving fighters to another computer, what the launcher needs, the AppImage, updates, the Windows launcher, folders and logs |
 | [Adding fighters](docs/ADDING_FIGHTERS.md) | Who can join, what you need, the importer, character packs, every fighter's bound moves |
-| [Building from source](docs/BUILDING.md) | Requirements, building the game program and the launcher, release programs, tests |
+| [Building from source](docs/BUILDING.md) | Requirements (x86-64 and ARM64), building the game program and the launcher, release programs, tests |
 | [How it works](docs/HOW_IT_WORKS.md) | Static recompilation, the source tree, changing the game |
 | [Architecture](docs/ARCHITECTURE.md) | The full design notes, measurements and milestones |
 | [Azazel from Tekken 8](docs/azazel-tekken8-notes.md) | What porting a giant boss taught |

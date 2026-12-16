@@ -63,7 +63,8 @@ file browser, or the system's picker), checks the PC, builds the game program fo
 the archive and installs the game with its menu entry, as `ttt2 --install`
 does; then Home has **Play** and **Uninstall** (saves and added characters are kept unless you
 tick them; of a save folder you chose with `TTT2_SAVE_DIR`, only the game's
-own saves go). While anything can be updated, the big button is **UPDATE** in Play's
+own saves go). An install stopped once it has begun copying the game keeps the files copied so far: its end says
+so, and Home offers **Resume** to finish it. While anything can be updated, the big button is **UPDATE** in Play's
 place: it brings the launcher (the AppImage), the game program (when the launcher's version differs from
 the program's) and the added fighters up to date, one after another; Play stays below it, unless
 the game is of an older version than the launcher. While the game runs, however it was started, Play, UPDATE and
@@ -73,15 +74,22 @@ its last lines are shown on Home: attach that file to a report.
 
 ### Settings
 
-**Settings** has
-the name the game shows for you in place of Player (typed on the keyboard, or with a controller on keys the
-launcher shows), the language the game shows its texts and menus in (English, French, German, Italian, Spanish or
-Russian: those the European Wii U game has; or Polish, the port's own translation), whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen that is not 16:9 (Picture), its 120
-frames per second, whether fighters wait the Wii U version's two frames
-before acting on a button, whether buttons are drawn over the game to play by touch (On-screen gamepad: Automatic,
-Always or Off; [Playing](PLAYING.md#on-screen-gamepad)), whether its shaders are compiled in the background and prepared before it starts,
-its keyboard keys ([Playing](PLAYING.md#keyboard)), and the launcher's own language ([Languages](#languages)), sounds,
-motion, button prompts and text size.
+**Settings** has four pages (on Windows a fifth, **Folders**):
+
+- **Game**: the name the game shows for you in place of Player (typed on the keyboard, or with a controller on keys
+  the launcher shows), the language the game shows its texts and menus in (English, French, German, Italian, Spanish
+  or Russian: those the European Wii U game has; or Polish, the port's own translation), whether Jin, Devil Jin and
+  Angel Jin transform instead of tagging (off by default; [Playing](PLAYING.md#jin-devil-jin-and-angel-jin)),
+  whether fighters wait the Wii U version's two frames before acting on a button (Input delay), and whether buttons
+  are drawn over the game to play by touch (On-screen gamepad: Automatic, Always or Off;
+  [Playing](PLAYING.md#on-screen-gamepad)).
+- **Display**: whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen
+  that is not 16:9 (Picture), its 120 frames per second, how much detail the fighters you added are drawn with
+  (Added fighters' detail: Full or Reduced), and whether its shaders are compiled in the background and prepared
+  before it starts.
+- **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
+- **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
+
 Where the game keeps these settings: [Settings](PLAYING.md#settings).
 
 ### Fighters
@@ -199,8 +207,8 @@ three screens: **Home** (Play, or UPDATE while the launcher, the game program or
 an added fighter can be updated), **Fighters** (the characters as the shared
 importer finds them: Tekken 7, Tekken 8 and Steam; Add, Update and Remove per
 fighter, Add All, the DLC with what Steam says you own) and **Settings**
-(the name the game shows for you, the language of its texts, whether Jin, Devil Jin and Angel Jin transform instead of
-tagging, fullscreen, resolution, 120 fps, input delay, shaders, and the keyboard's keys chosen by pressing them, as the Linux launcher writes keyboard.ini). A task shows
+(the same Game, Display, Keyboard and Launcher pages as on Linux, the keys written to keyboard.ini as there, and
+**Folders**). A task shows
 its progress and Cancel at the bottom of the window, an update on Home; one that failed has Details there, which
 opens its whole reason and its log on Home (Try Again starts the same task again, Close goes back).
 

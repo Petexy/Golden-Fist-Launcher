@@ -651,7 +651,17 @@ attachment formats and blend state.
   frame apart (re-anchored when the title falls behind) at a lead after
   their swap and are presented at those times (mailbox). With
   interpolation the real image is shown half a frame later than
-  without.
+  without. Without a compute queue (an Apple M1, an Adreno) the GPU
+  thread copies each image into a swapchain image right after its own
+  work, in the queue's order, and the presentation thread only presents
+  it at its time (`TTT2_PRESENT_LATE_COPY=1`: the copy at that time, the
+  old way; `TTT2_TRACE_SCREEN` logs how many refreshes apart the images
+  reached the screen). Where the screen takes fewer images than the title
+  makes (Steam's frame limit in Game Mode: gamescope shows them FIFO, 59.0
+  a second on a panel of ~118 Hz), an image with a newer one complete and
+  due behind it is passed over, and when the presents the surface reports
+  not yet on screen pile up, early copies stop and an image is left out:
+  the delay from a press to the screen stays where it starts.
 - Compiled SPIR-V and the Vulkan pipeline cache persist in
   `~/.cache/ttt2` (`$XDG_CACHE_HOME/ttt2`). A shader's key covers state its
   translation may not depend on (textures the title left bound to slots it
@@ -2685,7 +2695,12 @@ definition lists only exceptions. The moveset keeps the donor's generic
 and tag moves and converts the fighter's own: body animations are the same
 in both games but for byte order; requirement and property ids, hitbox
 codes and reactions are mapped through tables derived at import time by
-aligning Heihachi's moveset in both games; projectiles (Kazumi's tiger
+aligning Heihachi's moveset in both games, and a Tekken 7 reaction whose
+name the donor has is the donor's move unless the definition lists it in
+`own_reactions` (the tailspins of Geese and twelve more, `sDw_screwR` /
+`sDw_screwL`: Tekken 7's run 95 frames, airborne to frame 39, TTT2's 85, to
+32; six fighters' side-hit launch, `c_y00L` / `c_y00L_move`: 49 frames
+against 50); projectiles (Kazumi's tiger
 strikes) become TTT2 projectiles, which the same five properties spawn in
 both games (limb, three offsets, the projectile); a summoned model (her
 tiger, an actor of its own in Tekken 7) joins the skeleton as extra bones
@@ -2793,6 +2808,15 @@ does): a power bar for the stock being filled with the stock count beside
 it (the count's clip baked once per number), MAXIMUM when every stock is
 full, the MAX timer's bar with MAXMODE while it runs; he is drawn in a
 pulsing light blue (his colour multiplied, as the flash) until it ends.
+While it runs it cannot be started again: Tekken 7 blocks 1+2+3 for a frame
+with its countdown variable 9, which a definition maps to one of TTT2's
+counted-down moveset variables (`MOVESET['countdown_variables']`, 9 -> 2
+for him), and empties the buffered special input in an action-only row
+before the MAX cancel dash's (`specialcancels.buffer_clear` keeps those
+rows). His MAX f,d,d/f+1+2's second hit takes Tekken 7's screw entry after
+its own lift, by Tekken 8's rule for a tornado after a lift (`MOVESET['lifted_screws']`:
+the follow-up tests "opponent airborne" and a variable the lifting hit's
+rows set), so it tailspins as there.
 A super stops time for the opponent as it starts (Tekken 7's 0x828c, slow
 motion: its value's low 16 bits the frames, with 0x828d, its fighter
 immune; Double Reppuken 70 frames from its 8th, its hit at the 80th): the
@@ -2867,13 +2891,44 @@ fighter's left to the projectile's path (atan2 of the row's up and forward
 speeds, -52 degrees for Akuma's): left level, its orbs and wind went
 straight up or straight back. Such a projectile ends where it meets the
 floor (its frames left set to 1 once its lowest point is at the floor's
-height, as Tekken 7's missiles end there; TTT2's flew on through it). An air
-move hangs at its height until it has thrown its projectile, then falls on
-(Tekken 7's air fireball: thrown right after the take-off it comes out just
-above the floor). Falling through its startup, one started late in the jump
-landed well before its throw, which then never came (the touchdown goes to
-the move's ground_fall frame) or came from the floor a sixth of a second
-later.
+height, as Tekken 7's missiles end there; TTT2's flew on through it).
+
+The 2D arcs (`convert/arcs.py`, `title/roster.cpp` "2D arcs"): Tekken 7
+moves Akuma, Eliza, Geese and Noctis through the air by physics. Property
+0x8226 starts an arc (take-off speed, gravity, horizontal speed), an air
+move cancelled out of it (0x8227) continues it, and such a move holds its
+last frame until the arc lands. The importer bakes the arcs of moves that
+start on the ground into their animations (marked 0x822D), keeps 0x8226 on
+air moves and turns 0x8227 into 0x822C; the runtime flies an air move with
+the player's own height and vertical speed under the arc's gravity, holds
+its ground_fall frame while airborne and goes to it at the touchdown. A
+move whose speed rows (0x812A) slow its frames flies the arc in game frames,
+as Tekken 7's does (Akuma's Demon Flip, 70 % from frame 5 to 25): its
+heights are baked at those game times (`arcs.time()`), and an air move
+cancelled out of it starts with that time's height and speed (`arc_time`).
+Tekken 7 holds an arc still with 0x822b (no gravity, no height change, no
+landing; the vertical speed kept): the importer writes it as 0x8252
+(`ARC_HOLD`, which TTT2's interpreter passes over), a property of Eliza's
+dive kicks, Akuma's jump d+3 and his Demon Flip's follow-ups (their first
+8 to 11 frames) and the action of the jump rows into the air fireballs and
+Shippukens. Those let go on their frame 17, after the throw at 16, by
+Tekken 7's two action-only rows, rising (630) and falling (631), which the
+importer joins into one row taking 0x8252 off and 0x8251 (`ARC_SCALE`:
+vertical speed and gravity by A % and B %, rising 130 / 100, falling
+100 / 80). A move's own 0x8226 keeps the hold while an arc is on (Geese's
+Shippuken from a jump: held, then up), and starts an arc from none without
+it; an arc a move starts out of a move with none starts where that move
+left the player (Geese's f+1+2 into Shippuken), not 1.2 m up, where TTT2's
+move change lifts a move of bitfield 0x40. An air special cancelled out of
+a jump (Eliza's dive kicks, Akuma's air Tatsumaki) scales the arc as
+Tekken 7's 0x822d does when its row is taken (rising 150 / 80, falling
+100 / 40, or 60 from the neutral jump): the row runs 0x8251 with both ways'
+scales (`specialcancels.restore_jump_specials`, for any fighter's moves with
+such rows), and the air move takes the pair for the way the arc goes. A
+jump attack lands quickly after a hit or a block and slowly after a whiff:
+Tekken 7's requirement 49 is the contact held to the move's end, which the
+importer keeps in a moveset variable that the hit's or the block's frame
+sets, as it does for Tekken 8's 49.
 
 ## The launcher
 
@@ -3333,6 +3388,17 @@ WPAD calls (`WPADRead`, `WPADProbe`) belong to an older library of the
 title's (core Wii Remote, Nunchuk and Classic Controller only) that
 nothing runs.
 
+**Handhelds' pads** (`host/valve_hid.*`, Linux). Some handheld systems
+(InputPlumber's controller type "Steam Deck") show their built-in pad only
+as an emulated Steam Deck HID device with a product id of their own, which
+SDL does not open. The port reads such Valve hidraw nodes itself (kept once
+they send the Deck's state report, none while Steam's virtual gamepad
+stands in or SDL's ignore lists name them): in the game each is a device of
+its own, buttons by position, and in the launcher a virtual gamepad of
+SDL's. It counts as a device from its first press on, so an idle built-in
+pad keeps no Pro Controller connected (VS Battle and Pair Play stay off for
+a player alone).
+
 How the game starts comes from `$XDG_CONFIG_HOME/ttt2/display.ini` (the
 same folder rule), read once by `open_window` before the window is made
 (`runtime/src/host/display_settings.cpp`, without SDL: the launcher builds
@@ -3352,14 +3418,17 @@ U game does; see [Input delay](#input-delay)), `async_shaders = yes` or
 for the first time may appear a few frames late) and `precompile_shaders =
 yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
 before it starts the game) and `picture = fill` or `16:9` (default fill:
-[the picture fills a screen of another shape](#the-pictures-shape-no-black-bars)).
+[the picture fills a screen of another shape](#the-pictures-shape-no-black-bars))
+and `fighter_detail = full` or `reduced` (default full, on Android reduced:
+the added fighters' detail, under [Added fighters](#added-fighters)).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
 later line counts. Only a regular file of at most 64 KiB is read; one that
 cannot be means the defaults. `TTT2_FULLSCREEN` (`1` fullscreen, another
-value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4), `TTT2_FPS` and
-`TTT2_INPUT_DELAY` (0 to 15 frames) win over the file when set and not
+value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4), `TTT2_FPS`,
+`TTT2_INPUT_DELAY` (0 to 15 frames), `TTT2_ASYNC_SHADERS`, `TTT2_PICTURE`
+and `TTT2_FIGHTER_DETAIL` win over the file when set and not
 empty, and a value they cannot use is left out with a line in the log.
 The window opens at the render size (in the
 desktop's units: pixels over its scale) when that leaves at least 64 units

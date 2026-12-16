@@ -183,11 +183,18 @@ his u/f+2 leaves him 20 frames behind when it is blocked, and he can be hit and 
 during his teleports (f+3+4 and b+3+4). Left out for now: Rage Arts and Rage Drives,
 power crush armour (those moves are there, without it), screws (a screw move
 juggles as it does in Tekken 7 once the screw is used; Noctis's WS 2,2 still
-screws, without using up the juggle's bound),
+screws, without using up the juggle's bound, and the second hit of Geese's MAX
+f,d,d/f+1+2, which follows its own lift, tailspins as in Tekken 7),
 the weapons they take in hand only for some moves (Kunimitsu II's blades,
 Master Raven's drawn sword, Leroy's folding staff, Negan's knife), the weapons
 of Noctis's Rage Art, Katarina's and Leroy's sunglasses, and Gigas's back
 tubes.
+
+Akuma, Eliza and Geese, Tekken 7's fighters from 2D games, bring Tekken 7's gauge with its HUD: EX moves and supers
+spend it, Geese's fills three stocks and has his MAX mode, and Practice's FULL GAUGE keeps it full
+([Practice](PRACTICE.md#ultimate-settings)). Their jumps and air moves fly Tekken 7's arcs, and a fireball or super
+that hits more than once deals every hit: Shakunetsu and the EX Hadouken 8 frames apart as in Tekken 7, the others
+one right after another.
 
 They are drawn with more polygons than the game's own fighters (two to four times
 as many: a Tekken 8 fighter the most), which a phone or a slower graphics chip
@@ -211,7 +218,8 @@ once per juggle, as Tekken Tag Tournament 2's own do. Screws are no bounds,
 and neither are Tekken 7's slams outside that list: they play the air hit
 Tekken Tag Tournament 2 plays once a juggle's bound is used. Tekken 8's
 fighters bound with their own lists alike (Tekken 8's tornados are no
-bounds). Inputs in Tekken 7's notation (WR while rising, WS while standing
+bounds), and Gon, from Tekken 3, which has no bound, with a list chosen for
+him. Inputs in Tekken 7's notation (WR while rising, WS while standing
 up, SS sidestep, BT back turned, FC full crouch):
 
 | Fighter | Bound moves |
@@ -240,3 +248,4 @@ up, SS sidestep, BT back turned, FC full crouch):
 | Clive Rosfield (Tekken 8) | f+3; f,F+2; f+2,2,2 (its last hit); jump 1 (straight up, forward or back); Burning Rain (jump 2,2, its last hit); Staff of Judgment (f,F+1+2) |
 | Azazel (Tekken 8) | 1; 3; 2,2 and f+2,1+2 (their second hits); d+1 or d/b+1; d+2; d+3; d+3,4; d+4 or d/b+4; d+4,3; d+4,3,4; d+4,3,4,3; d+1+2; d/f+1+2; u+3+4; jumping u+1, u/f+1, u/f+1+2, u+1+2, u/b+1, u/b+1+2, u+3 or u+4 |
 | Angel Jin (Tekken 8) | 1,2,3; 1,2,3,4; d/f+1,2; u/f+3; f,n,d,d/f+4,4; Fly (3+4) 3 |
+| Gon (Tekken 3) | f,f+1+2; f,f+1+2,1+2; d+4; u+3+4; u/f+1+2 |

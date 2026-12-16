@@ -1,7 +1,7 @@
 # Practice
 
 The port adds Tekken 8's training tools to Practice mode: frame data, input history, a position reset, plus 3D
-hitboxes, a view from above and slow motion. This page explains each one and where to switch it on. For everything
+hitboxes, a view from above, slow motion and a full gauge for the fighters that have one. This page explains each one and where to switch it on. For everything
 else about playing, see [Playing](PLAYING.md).
 
 ## Contents

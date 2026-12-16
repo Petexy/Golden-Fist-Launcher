@@ -146,7 +146,7 @@ as it is named here: each launcher takes its own file from a release
 ## Releases
 
 A release is tagged `v<version>` (`v0.1.1`) with
-the AppImages (x86-64 and ARM64) and the Windows launcher attached, all built with that version as `TTT2_LAUNCHER_VERSION` in
+the AppImages (x86-64 and ARM64), the Windows launcher and the Android app attached, all built with that version as `TTT2_LAUNCHER_VERSION` in
 `launcher/builder/CMakeLists.txt`: before it replaces anything each launcher
 checks that the new one is that version (the AppImage by its `--version`, the
 `.exe` by the files in it). How the launchers update themselves: [Updates](LAUNCHER.md#updates).
@@ -156,9 +156,12 @@ uploads three files as the artifact `release-files`: the `.exe`, the x86-64 AppI
 `Golden_Fist_Launcher-x86_64.tar.gz`, the AppImage's `usr/` as a folder with the start script
 `golden-fist-launcher` for systems where AppImages don't start (`launcher/appimage/make_tarball.sh AppDir OUTPUT`,
 which starts it as a player would before packing it). The `linux-arm64` job, on an ARM64 runner, uploads the AppImage
-and the folder for ARM64 (`Golden_Fist_Launcher-aarch64.AppImage` and `.tar.gz`) as `release-files-arm64`. On a push to
-`main` with every job green, the release job makes the draft release `v<version>`, or brings the draft up to date:
-those five files and nothing else, and as notes `CHANGELOG.md`'s section of that version (its sections under a "What's new" heading) followed by
+and the folder for ARM64 (`Golden_Fist_Launcher-aarch64.AppImage` and `.tar.gz`) as `release-files-arm64`. The
+`android-apk` job makes the Android app's APK, signed with a key made in that run; on `main` the `android-sign` job, in
+the protected environment `release` (each run waits for its reviewer's approval), signs it again with the app's own key
+as `Golden_Fist_Launcher-android-arm64.apk` ([the Android app](../android/README.md#release-signing)). On a push to
+`main` with every job green (the Android emulator tests too), the release job makes the draft release `v<version>`, or
+brings the draft up to date: those six files and nothing else, and as notes `CHANGELOG.md`'s section of that version (its sections under a "What's new" heading) followed by
 `.github/release/footer.md` with the files' SHA-256 (`tools/release_notes.py`, which stops when `CHANGELOG.md` has
 no section of that version). It checks that GitHub's digest of each file is its SHA-256. The tag is made when the
 draft is published by hand; once `v<version>` is published, later pushes change nothing.
@@ -170,8 +173,15 @@ cmake --build build      # also builds the tests
 ctest --test-dir build
 ```
 
-runs `memory_model_test`, `wua_layers_test`, `title_test` and, with Python 3,
-numpy and Pillow, `character_import_test` (the importer's formats). The
+runs the runtime's tests (`memory_model_test`, `wua_layers_test`, `title_test`
+and the rest), the launcher's (`launcher_*`) and, with Python 3, numpy and
+Pillow, `character_import_test` (the importer's unit tests:
+`python3 -m unittest discover -s tools/characters/tests`). On an ARM64
+computer it also runs `memory_model_ordered_test` and
+`memory_order_litmus_test_1` and `_2`, which check x86-64's memory order as
+the game's code keeps it by itself (`_2` is skipped on a processor without
+LDAPR loads). How the Android app is built and tested:
+[the Android app](../android/README.md). The
 differential tests (`semantics_test`, `control_flow_test`) also need `fmt`,
 the game's `Tekken.rpx` (by default
 `local/wua/000500001010f800_v16/code/Tekken.rpx`; otherwise configure with

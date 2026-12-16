@@ -43,11 +43,14 @@ can be replaced ([see below](#changing-the-game)).
   [`docs/ARCHITECTURE.md`](ARCHITECTURE.md#presentation-on-a-computer)),
   and the added fighters from their character packs.
 - `tools/characters/`: the importer that makes a character pack from the
-  player's own Tekken 7 or Tekken 8 and Tekken Tag Tournament 2
+  player's own Tekken 7, Tekken 8 or Tekken 3 and Tekken Tag Tournament 2
   ([`docs/ARCHITECTURE.md`](ARCHITECTURE.md#added-fighters); how to use it:
   [Adding fighters](ADDING_FIGHTERS.md)).
 - `launcher/`: Golden Fist Launcher ([what it does](LAUNCHER.md)).
-- `tests/`: a memory-model test, tests of reading split archives and of the
+- `android/` and `tools/android/`: the launcher and the game as an Android app, and the scripts that build it
+  ([the Android app](../android/README.md)).
+- `tests/`: a memory-model test (and on ARM64, litmus tests of the memory
+  order the game's code keeps by itself), tests of reading split archives and of the
   game's file formats and the icons and texts made from them, and
   differential tests that run every instruction form the game uses against
   Dolphin's PowerPC interpreter ([running them](BUILDING.md#tests)).
