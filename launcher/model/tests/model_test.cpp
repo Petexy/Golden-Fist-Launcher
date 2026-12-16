@@ -295,6 +295,23 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, detail.begin(), detail.end());
         break;
     }
+    // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
+    // (No case has a game.ini: Off, a computer's default.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "input-delay") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section touch = {
+            {"label", {{"t", "On-screen gamepad"}}, {}},
+            {"label",
+             {{"t", "Buttons drawn over the game, to play by touch. Automatic: shown while no controller is in use; a "
+                    "controller's press hides them, a touch brings them back. The game uses it when it starts."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "touch-gamepad"}, {"t", "Off"}}, {{"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, touch.begin(), touch.end());
+        break;
+    }
     // I2 Settings has the launcher's own section after Keyboard.
     if (!settings.empty()) {
         const auto add = [&](Element e) { settings.push_back(std::move(e)); };
@@ -583,6 +600,11 @@ const TkDifference kTkDifferences[] = {
      "as many polygons as the game's own fighters: faster on phones and slower graphics chips, a little less detail "
      "up close\\. Moves and hits stay exactly the same\\.|Full",
      "I16"},
+    // I17 Settings > Game's On-screen gamepad.
+    {false, "settings",
+     "On-screen gamepad|Buttons drawn over the game, to play by touch\\. Automatic: shown while no controller is in "
+     "use; a controller's press hides them, a touch brings them back\\. The game uses it when it starts\\.|Off",
+     "I17"},
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},
     {false, "characters",

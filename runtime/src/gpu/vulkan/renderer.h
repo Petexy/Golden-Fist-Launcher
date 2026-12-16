@@ -863,16 +863,16 @@ private:
     void draw_overlay_quads(const Image& target, OverlayAtlas& cached,
                             const std::shared_ptr<const overlay::Atlas>& atlas,
                             const std::shared_ptr<const std::vector<overlay::Quad>>& quads,
-                            const float* area = nullptr);
+                            const float* area = nullptr, bool bounded = false);
     void draw_overlay_image(const Image& target, const Image& image, const std::vector<overlay::Quad>& quads,
-                            bool opaque = false, const float* area = nullptr);
+                            bool opaque = false, const float* area = nullptr, bool bounded = false);
     VkPipelineLayout overlay_solid_layout_ = VK_NULL_HANDLE;
     std::map<std::pair<VkFormat, int>, VkPipeline> overlay_solid_pipelines_;
     Image overlay_depth_; // the solids' depths, at the presentation images' size
     VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
     VkSampler overlay_sampler_ = VK_NULL_HANDLE;
     std::map<std::pair<VkFormat, bool>, VkPipeline> overlay_pipelines_;
-    OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_;
+    OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_, overlay_pad_atlas_;
     int64_t overlay_capture_ = -1; // TTT2_CAPTURE: the TV capture to save again with the overlay
 
     // ------------------------------------------------------ misc (renderer.cpp)

@@ -6,6 +6,8 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.system.Os;
 import android.util.Log;
+import android.util.DisplayMetrics;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.widget.Toast;
 
@@ -77,6 +79,9 @@ public class GameActivity extends SDLActivity {
             Os.setenv("TTT2_LOG_FILE", log.getAbsolutePath(), true);
             Os.setenv("TTT2_APP_INFO", Storage.appInfo(this), true);
             Os.setenv("TTT2_FULLSCREEN", "1", true);
+            // The screen's own pixels an inch, for the on-screen gamepad's millimetres (host/touch_pad.h).
+            final DisplayMetrics metrics = getResources().getDisplayMetrics();
+            Os.setenv("TTT2_SCREEN_DPI", String.valueOf((metrics.xdpi + metrics.ydpi) / 2), true);
             final File extra = Storage.extraEnvironment(this);
             if (extra.isFile()) {
                 for (String line : new String(Files.readAllBytes(extra.toPath()), StandardCharsets.UTF_8).split("\n")) {
@@ -157,6 +162,19 @@ public class GameActivity extends SDLActivity {
     @Override
     protected String[] getArguments() {
         return arguments;
+    }
+
+    /**
+     * While the on-screen gamepad is shown (the game says, host/window.cpp): a finger's moves reach the game as they
+     * come, not bunched once a frame as Android hands them to views.
+     */
+    public void setUnbufferedTouch(final boolean on) {
+        runOnUiThread(() -> {
+            if (mSurface != null && android.os.Build.VERSION.SDK_INT >= 30) {
+                mSurface.requestUnbufferedDispatch(on ? InputDevice.SOURCE_CLASS_POINTER : 0);
+                Log.i(TAG, "touch: " + (on ? "unbuffered (the on-screen gamepad is shown)" : "buffered"));
+            }
+        });
     }
 
     /**

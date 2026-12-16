@@ -1377,6 +1377,9 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = "no language " + std::to_string(index);
         else if (!game_.set_language(cafe::host::game::kLanguages[index].code))
             said_ = game_.error();
+    } else if (id == "touch-gamepad") {
+        if (index < 0 || index > kTouchOff) said_ = "no such choice " + std::to_string(index);
+        else if (!game_.set_touch_gamepad(index)) said_ = game_.error();
     } else if (id == "launcher-language" && index >= 0 && static_cast<size_t>(index) <= std::size(i18n::kLanguages)) {
         // (0: the system's; then i18n::kLanguages in order. The app applies it: i18n::set_language.)
         launcher_.language = index == 0 ? std::string(i18n::kSystem) : std::string(i18n::kLanguages[index - 1].code);
@@ -1732,6 +1735,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         if (!display_.set(id, !on)) said_ = display_.error();
     } else if (id == "tag-transforms") {
         if (!game_.set_tag_transforms(!game_.tag_transforms())) said_ = game_.error();
+    } else if (id == "touch-gamepad") {
+        return choose(id, (game_.touch_gamepad() + 1) % 3, now);
     } else if (id == "language") {
         const cafe::host::game::Language* now_shown = cafe::host::game::find_language(game_.language());
         const int at = now_shown ? static_cast<int>(now_shown - std::begin(cafe::host::game::kLanguages)) : 0;

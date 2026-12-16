@@ -897,6 +897,26 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
     CHECK(game_ini::load(file).settings.tag_transforms == "yes");
     fs::remove(file, ec);
 
+    current = "game.ini: the on-screen gamepad";
+    std::ofstream(file) << "language = fr\n";
+    g.load();
+    CHECK_EQ(g.touch_gamepad(), kTouchGamepadDefault); // (none: the system's)
+    CHECK_EQ(touch_gamepad_summary(g.settings()), std::string("game.ini: no touch_gamepad"));
+    CHECK(g.set_touch_gamepad(kTouchAlways) && g.touch_gamepad() == kTouchAlways);
+    CHECK_EQ(read(file), std::string("language = fr\ntouch_gamepad = always\n"));
+    CHECK(g.set_touch_gamepad(kTouchAuto));
+    CHECK_EQ(read(file), std::string("language = fr\ntouch_gamepad = auto\n"));
+    CHECK_EQ(touch_gamepad_summary(g.settings()), std::string("game.ini: touch_gamepad auto"));
+    CHECK(!g.set_touch_gamepad(3));
+    // As the game reads it: any case; what is none of them is the system's default.
+    std::ofstream(file) << "touch_gamepad = OFF\n";
+    g.load();
+    CHECK_EQ(g.touch_gamepad(), int{kTouchOff});
+    std::ofstream(file) << "touch_gamepad = sometimes\n";
+    g.load();
+    CHECK_EQ(g.touch_gamepad(), kTouchGamepadDefault);
+    fs::remove(file, ec);
+
     current = "typing a name";
     NameEditor e;
     CHECK(!e.editing());
@@ -972,7 +992,24 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
         std::vector<std::string> game, display;
         for (const SettingRow& r : v.settings->game) game.push_back(r.control.id);
         for (const SettingRow& r : v.settings->display) display.push_back(r.control.id);
-        CHECK((game == std::vector<std::string>{"player-name", "language", "tag-transforms", "input-delay"}));
+        CHECK((game ==
+               std::vector<std::string>{"player-name", "language", "tag-transforms", "input-delay", "touch-gamepad"}));
+        // The on-screen gamepad: Automatic, Always, Off; none in game.ini: the system's (Off on a computer).
+        const Action& touch = v.settings->game.back().control;
+        CHECK(touch.kind == ActionKind::kChoice);
+        CHECK((touch.choices == std::vector<std::string>{"Automatic", "Always", "Off"}));
+        CHECK_EQ(touch.chosen, kTouchGamepadDefault);
+        h.model.activate("touch-gamepad", h.now); // (the next one)
+        CHECK(read(game_ini).ends_with("\ntouch_gamepad = " +
+                                       std::string(kTouchGamepadValues[(kTouchGamepadDefault + 1) % 3]) + "\n"));
+        h.model.choose("touch-gamepad", kTouchAlways, h.now);
+        CHECK(read(game_ini).ends_with("\ntouch_gamepad = always\n"));
+        CHECK_EQ(h.model.view().settings->game.back().control.describe.state, std::string("Always"));
+        h.model.choose("touch-gamepad", 7, h.now);
+        CHECK_EQ(h.model.said(), std::string("no such choice 7"));
+        h.model.choose("touch-gamepad", kTouchOff, h.now);
+        CHECK(read(game_ini).ends_with("\ntouch_gamepad = off\n"));
+        v = h.model.view();
         CHECK(std::find(display.begin(), display.end(), "input-delay") == display.end());
         CHECK(std::find(display.begin(), display.end(), "fullscreen") != display.end());
         CHECK(v.settings->game[0].control.kind == ActionKind::kEntry);

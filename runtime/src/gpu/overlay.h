@@ -72,6 +72,13 @@ void show_hud(std::vector<Quad> quads, double seconds);
 void set_pointer_atlas(std::shared_ptr<const Atlas> atlas);
 void show_pointer(std::vector<Quad> quads, double seconds);
 
+// The on-screen gamepad's layer (host/touch_pad.h): quads of their own
+// atlas over the WHOLE picture (its 1280 x 720 stretched over the picture
+// as shown, whatever its shape: not the 16:9 box of a wider one), drawn
+// under every other layer. Shown until shown again; none hides it.
+void set_pad_atlas(std::shared_ptr<const Atlas> atlas);
+void show_pad(std::vector<Quad> quads);
+
 // For the renderer.
 struct State {
     std::shared_ptr<const Atlas> atlas;
@@ -82,6 +89,8 @@ struct State {
     std::shared_ptr<const std::vector<Quad>> hud_quads; // null: nothing to draw
     std::shared_ptr<const Atlas> pointer_atlas;
     std::shared_ptr<const std::vector<Quad>> pointer_quads; // null: nothing to draw
+    std::shared_ptr<const Atlas> pad_atlas;
+    std::shared_ptr<const std::vector<Quad>> pad_quads; // null: nothing to draw
 };
 State current(); // the quads, solids and window only while they are to be drawn
 // The windows shown lately, newest first: the frame the renderer renders

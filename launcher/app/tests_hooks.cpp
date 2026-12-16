@@ -780,6 +780,14 @@ void App::test_tick(double t) {
         const game_ini::Loaded back = game_ini::load(game_ini::beside(display_file_));
         if (!back.error.empty()) test_said(false, back.error);
         else test_said(model_->game().tag_transforms() == (arg == "yes"), m::tag_transforms_summary(back.settings));
+    } else if (n == "touch-gamepad") {
+        if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
+        const int index = arg == "auto" ? m::kTouchAuto : arg == "always" ? m::kTouchAlways : m::kTouchOff;
+        handle(model_->choose(n, index, t));
+        if (!model_->said().empty()) return test_said(false, model_->said());
+        const game_ini::Loaded back = game_ini::load(game_ini::beside(display_file_));
+        if (!back.error.empty()) test_said(false, back.error);
+        else test_said(back.settings.touch_gamepad == arg, m::touch_gamepad_summary(back.settings));
     } else if (test_input(n, args, t)) {
     } else if (n == "tab") {
         // (As the shoulder buttons: Q / E.)

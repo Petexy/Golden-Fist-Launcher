@@ -102,6 +102,11 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const cafe::host::game::Language* language = cafe::host::game::find_language(rest);
             ok = language != nullptr;
             if (ok) a.args = {std::string(language->code)};
+        } else if (a.name == "touch-gamepad") {
+            // touch-gamepad:auto|always|off: Settings > Game's On-screen gamepad set, which saves game.ini, then read
+            // back.
+            a.args = {rest};
+            ok = rest == "auto" || rest == "always" || rest == "off";
         } else if (a.name == "type") {
             // type:<text>: typed as the keyboard's text input gives it (the name being edited).
             a.args = {rest};

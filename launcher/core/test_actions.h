@@ -46,7 +46,8 @@
 // (Settings > Game's Language set to that one of the game's languages, en, fr,
 // ... in any case, which saves game.ini, then the file read back),
 // tag-transforms:yes|no (Settings > Game's switch set, which saves game.ini,
-// then the file read back) and
+// then the file read back), touch-gamepad:auto|always|off (Settings > Game's
+// On-screen gamepad set, which saves game.ini, then the file read back) and
 // type:<text> (the SDL launcher: text as the keyboard's text input gives it,
 // to the name being edited).
 
@@ -62,7 +63,7 @@ struct TestAction {
     std::vector<std::string> args; // install: GAME, FOLDER; add: names; remove: the name; uninstall: keep/all;
                                    // wait: the seconds; focus, toggle: the widget's id; bind: the input, the keycode;
                                    // fullscreen, interpolation, input-delay, async-shaders, precompile-shaders,
-                                   // tag-transforms: yes/no;
+                                   // tag-transforms: yes/no; touch-gamepad: auto/always/off;
                                    // resolution, picture: as
                                    // display.ini names it; language: the code, as the game's list has it
     std::string text;              // as given

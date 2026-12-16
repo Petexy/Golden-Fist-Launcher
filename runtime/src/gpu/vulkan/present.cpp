@@ -342,7 +342,7 @@ host::touch::Rect Renderer::shown_picture(int32_t extent_w, int32_t extent_h, co
     const int32_t iw = static_cast<int32_t>(src.width), ih = static_cast<int32_t>(src.height);
     if (box_x_ == 0 && box_y_ == 0) {
         const host::touch::Rect shown = host::touch::letterbox(extent_w, extent_h, iw, ih, one_to_one);
-        host::note_picture(shown, extent_w, extent_h);
+        host::note_picture(shown, extent_w, extent_h, shown);
         return shown;
     }
     const host::touch::Rect shown = host::touch::fill(extent_w, extent_h, iw, ih, one_to_one);
@@ -352,7 +352,7 @@ host::touch::Rect Renderer::shown_picture(int32_t extent_w, int32_t extent_h, co
                                            static_cast<int32_t>(std::lround(box_y_ * sy)),
                                            static_cast<int32_t>(std::lround(scaled(1280, scale_) * sx)),
                                            static_cast<int32_t>(std::lround(scaled(720, scale_) * sy))),
-                       extent_w, extent_h);
+                       extent_w, extent_h, shown);
     return shown;
 }
 

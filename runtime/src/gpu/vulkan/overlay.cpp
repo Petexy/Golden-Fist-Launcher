@@ -531,6 +531,8 @@ void Renderer::draw_overlay(const Image& target) {
     // camera.
     float box[4];
     overlay_box(target, box);
+    // The on-screen gamepad: over the whole picture, under everything else.
+    draw_overlay_quads(target, overlay_pad_atlas_, state.pad_atlas, state.pad_quads, nullptr, true);
     draw_overlay_quads(target, overlay_hud_atlas_, state.hud_atlas, state.hud_quads, box);
     if (state.scene) draw_overlay_solids(target, state.scene.get(), state.scene->view_projection, kWhole);
     draw_overlay_quads(target, overlay_atlas_, state.atlas, state.quads, box);
@@ -552,7 +554,8 @@ void Renderer::draw_overlay(const Image& target) {
 
 void Renderer::draw_overlay_quads(const Image& target, OverlayAtlas& cached,
                                   const std::shared_ptr<const overlay::Atlas>& atlas,
-                                  const std::shared_ptr<const std::vector<overlay::Quad>>& quads, const float* area) {
+                                  const std::shared_ptr<const std::vector<overlay::Quad>>& quads, const float* area,
+                                  bool bounded) {
     if (!quads || !atlas || atlas->width == 0) return;
     end_rendering();
     if (atlas.get() != cached.source) {
@@ -575,12 +578,13 @@ void Renderer::draw_overlay_quads(const Image& target, OverlayAtlas& cached,
         cached.source = atlas.get();
         cached.keep = atlas;
     }
-    draw_overlay_image(target, cached.image, *quads, false, area);
+    draw_overlay_image(target, cached.image, *quads, false, area, bounded);
 }
 
 // Quads sampling `image`.
-void Renderer::draw_overlay_image(const Image& target, const Image& image_source, const std::vector<overlay::Quad>& quads,
-                                  bool opaque, const float* area) {
+void Renderer::draw_overlay_image(const Image& target, const Image& image_source,
+                                  const std::vector<overlay::Quad>& quads, bool opaque, const float* area,
+                                  bool bounded) {
     VkDeviceSize offset = 0;
     auto* instances = reinterpret_cast<Instance*>(upload(quads.size() * sizeof(Instance), 16, offset));
     for (size_t i = 0; i < quads.size(); ++i) {
@@ -601,13 +605,33 @@ void Renderer::draw_overlay_image(const Image& target, const Image& image_source
     attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
     info.renderArea = {{0, 0}, {target.width, target.height}};
+    const VkViewport viewport =
+        area ? VkViewport{area[0], area[1], area[2], area[3], 0, 1}
+             : VkViewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
+    if (bounded && !quads.empty()) {
+        // Only the quads' part of the image is rendered (on a tiled GPU the
+        // rest is neither loaded nor stored).
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (const overlay::Quad& q : quads) {
+            x0 = std::min({x0, q.x0, q.x1}), x1 = std::max({x1, q.x0, q.x1});
+            y0 = std::min({y0, q.y0, q.y1}), y1 = std::max({y1, q.y0, q.y1});
+        }
+        const float sx = viewport.width / overlay::kWidth, sy = viewport.height / overlay::kHeight;
+        const auto px = [](float v, uint32_t size) {
+            return static_cast<int32_t>(std::clamp(v, 0.0f, static_cast<float>(size)));
+        };
+        const int32_t l = px(std::floor(viewport.x + x0 * sx) - 1, target.width),
+                      r = px(std::ceil(viewport.x + x1 * sx) + 1, target.width);
+        const int32_t t = px(std::floor(viewport.y + y0 * sy) - 1, target.height),
+                      b = px(std::ceil(viewport.y + y1 * sy) + 1, target.height);
+        if (r <= l || b <= t) return;
+        info.renderArea = {{l, t}, {static_cast<uint32_t>(r - l), static_cast<uint32_t>(b - t)}};
+    }
     info.layerCount = 1;
     info.colorAttachmentCount = 1;
     info.pColorAttachments = &attachment;
     vkCmdBeginRendering(c, &info);
-    const VkViewport viewport = area ? VkViewport{area[0], area[1], area[2], area[3], 0, 1}
-                                     : VkViewport{0, 0, static_cast<float>(target.width), static_cast<float>(target.height), 0, 1};
-    const VkRect2D scissor{{0, 0}, {target.width, target.height}};
+    const VkRect2D scissor = info.renderArea;
     vkCmdSetViewport(c, 0, 1, &viewport);
     vkCmdSetScissor(c, 0, 1, &scissor);
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);

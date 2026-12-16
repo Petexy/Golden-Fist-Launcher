@@ -88,6 +88,7 @@ void GameController::load() {
     shown_.clear();
     language_ = std::string(cafe::host::game::kLanguages[0].code);
     tag_transforms_ = false;
+    touch_gamepad_ = kTouchGamepadDefault;
     error_.clear();
     note_.clear();
     language_note_.clear();
@@ -104,6 +105,11 @@ void GameController::load() {
     shown_ = game.player_name;
     language_ = std::string(cafe::host::game::language_of(game).code);
     tag_transforms_ = game.tag_transforms;
+    using cafe::host::game::TouchGamepad;
+    touch_gamepad_ = game.touch_gamepad == TouchGamepad::kAuto     ? kTouchAuto
+                     : game.touch_gamepad == TouchGamepad::kAlways ? kTouchAlways
+                     : game.touch_gamepad == TouchGamepad::kOff    ? kTouchOff
+                                                                   : kTouchGamepadDefault;
     if (!settings_.player_name.empty() && shown_ != settings_.player_name)
         note_ = shown_.empty()
                     ? tr("settings.name_shows_own", "game.ini's player name “{name}” shows in the game as its own "
@@ -186,6 +192,30 @@ bool GameController::set_tag_transforms(bool on) {
     return true;
 }
 
+bool GameController::set_touch_gamepad(int choice) {
+    if (choice < 0 || choice > kTouchOff) {
+        error_ = "no such choice";
+        return false;
+    }
+    std::string error;
+    if (!game_ini::save_touch_gamepad(file_, kTouchGamepadValues[choice], &error)) {
+        // (What is shown is what the game reads.)
+        error_ = tr("settings.tag_transforms_not_saved", "This setting cannot be saved: {error}", {{"error", error}});
+        return false;
+    }
+    if (unreadable_) {
+        // (Written anew: no name and no language in it now, as while unread.)
+        unreadable_ = false;
+        note_.clear();
+        settings_.player_name.clear();
+        settings_.language.clear();
+    }
+    settings_.touch_gamepad = kTouchGamepadValues[choice];
+    touch_gamepad_ = choice;
+    error_.clear();
+    return true;
+}
+
 std::string game_summary(const game_ini::Settings& s) {
     return s.player_name.empty() ? std::string("game.ini: no player name")
                                  : "game.ini: player name " + s.player_name;
@@ -193,6 +223,11 @@ std::string game_summary(const game_ini::Settings& s) {
 
 std::string language_summary(const game_ini::Settings& s) {
     return s.language.empty() ? std::string("game.ini: no language") : "game.ini: language " + s.language;
+}
+
+std::string touch_gamepad_summary(const game_ini::Settings& s) {
+    return s.touch_gamepad.empty() ? std::string("game.ini: no touch_gamepad")
+                                   : "game.ini: touch_gamepad " + s.touch_gamepad;
 }
 
 std::string tag_transforms_summary(const game_ini::Settings& s) {
@@ -655,6 +690,19 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                         "U. Practice's own Input Delay works either way."),
                                      d.settings().input_delay));
         }
+        // The on-screen gamepad (game.ini's touch_gamepad): Automatic, Always or Off.
+        SettingRow touch =
+            setting("touch-gamepad", ActionKind::kChoice, tr("settings.touch_gamepad", "On-screen gamepad"),
+                    tr("settings.touch_gamepad_about",
+                       "Buttons drawn over the game, to play by touch. Automatic: shown while no "
+                       "controller is in use; a controller's press hides them, a touch brings them "
+                       "back. The game uses it when it starts."),
+                    false);
+        touch.control.choices = {tr("settings.touch_gamepad_auto", "Automatic"),
+                                 tr("settings.touch_gamepad_always", "Always"), tr("settings.off", "Off")};
+        touch.control.chosen = g.touch_gamepad();
+        touch.control.describe.state = touch.control.choices[static_cast<size_t>(g.touch_gamepad())];
+        v.game.push_back(touch);
         if (in.name && in.name->editing()) {
             const NameEditor& e = *in.name;
             NameEditView edit;

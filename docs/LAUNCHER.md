@@ -76,7 +76,8 @@ the name the game shows for you in place of Player (typed on the keyboard, or wi
 launcher shows), the language the game shows its texts and menus in (English, French, German, Italian, Spanish or
 Russian: those the European Wii U game has; or Polish, the port's own translation), whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen that is not 16:9 (Picture), its 120
 frames per second, whether fighters wait the Wii U version's two frames
-before acting on a button, whether its shaders are compiled in the background and prepared before it starts,
+before acting on a button, whether buttons are drawn over the game to play by touch (On-screen gamepad: Automatic,
+Always or Off; [Playing](PLAYING.md#on-screen-gamepad)), whether its shaders are compiled in the background and prepared before it starts,
 its keyboard keys ([Playing](PLAYING.md#keyboard)), and the launcher's own language ([Languages](#languages)), sounds,
 motion, button prompts and text size.
 Where the game keeps these settings: [Settings](PLAYING.md#settings).

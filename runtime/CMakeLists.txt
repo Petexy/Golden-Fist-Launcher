@@ -61,6 +61,8 @@ add_library(cafe_runtime OBJECT
     src/host/display_settings.cpp
     src/host/game_settings.cpp
     src/host/keymap.cpp
+    src/host/touch_pad.cpp
+    src/host/touch_pad_look.cpp
     src/host/valve_hid.cpp
     src/host/window.cpp
     src/gx2/cbpool.cpp

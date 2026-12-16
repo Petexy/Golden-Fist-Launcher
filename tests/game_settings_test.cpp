@@ -152,6 +152,20 @@ void test_parse() {
           "a cleaned name is told on its line");
 }
 
+void test_touch_gamepad() {
+    using game::TouchGamepad;
+    check(game::parse("").settings.touch_gamepad == TouchGamepad::kDefault, "touch_gamepad: the system's without it");
+    check(game::parse("touch_gamepad = auto\n").settings.touch_gamepad == TouchGamepad::kAuto, "touch_gamepad = auto");
+    check(game::parse("touch_gamepad = Always # mine\n").settings.touch_gamepad == TouchGamepad::kAlways,
+          "touch_gamepad = Always (any case)");
+    check(game::parse("touch_gamepad = off\n").settings.touch_gamepad == TouchGamepad::kOff, "touch_gamepad = off");
+    const game::Parsed bad = game::parse("\ntouch_gamepad = sometimes\n");
+    check(bad.settings.touch_gamepad == TouchGamepad::kDefault && has_warning(bad, 2, "is not auto, always or off"),
+          "touch_gamepad = sometimes: told, the system's default");
+    check(game::parse("touch_gamepad = off\ntouch_gamepad = always\n").settings.touch_gamepad == TouchGamepad::kAlways,
+          "touch_gamepad: the later line counts");
+}
+
 void test_tag_transforms() {
     check(!game::parse("").settings.tag_transforms, "tag_transforms: no without it");
     for (const char* yes : {"yes", "YES", "on", "true", "1"})
@@ -249,23 +263,26 @@ void test_load(const fs::path& scratch) {
     check(loaded.settings.player_name == "Zorbax" && loaded.error.empty(),
           "file: \"" + loaded.settings.player_name + "\"");
     const std::vector<std::string> log{"game: " + name + ":3: unknown setting \"future_setting\", line ignored",
-                                       "game: player name \"Zorbax\", language English, Tag transforms Jin's teams no (from " +
+                                       "game: player name \"Zorbax\", language English, Tag transforms Jin's teams "
+                                       "no, on-screen gamepad the system's default (from " +
                                            name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     write(file, "language = de\n");
     const game::Loaded german = game::load(file);
     check(german.settings.language == "de" &&
-              german.log == std::vector<std::string>{"game: player name the game's own, language German, Tag "
-                                                     "transforms Jin's teams no (from " +
-                                                     name + ")"},
+              german.log ==
+                  std::vector<std::string>{"game: player name the game's own, language German, Tag "
+                                           "transforms Jin's teams no, on-screen gamepad the system's default (from " +
+                                           name + ")"},
           "a language: " + joined(german.log));
 
     write(file, "tag_transforms = yes\n");
     const game::Loaded transforms = game::load(file);
     check(transforms.settings.tag_transforms &&
               transforms.log == std::vector<std::string>{"game: player name the game's own, language English, Tag "
-                                                         "transforms Jin's teams yes (from " +
+                                                         "transforms Jin's teams yes, on-screen gamepad the "
+                                                         "system's default (from " +
                                                          name + ")"},
           "tag_transforms: " + joined(transforms.log));
 
@@ -273,8 +290,9 @@ void test_load(const fs::path& scratch) {
     const game::Loaded empty = game::load(file);
     check(empty.settings == game::Settings{} && empty.error.empty() &&
               empty.log == std::vector<std::string>{"game: player name the game's own, language English, Tag "
-                                                     "transforms Jin's teams no (from " +
-                                                     name + ")"},
+                                                    "transforms Jin's teams no, on-screen gamepad the system's "
+                                                    "default (from " +
+                                                    name + ")"},
           "empty file: " + joined(empty.log));
 
     const auto refused = [](const game::Loaded& l, const std::string& why, const std::string& what) {
@@ -302,6 +320,7 @@ int main(int argc, char** argv) {
 
     test_clean_name();
     test_parse();
+    test_touch_gamepad();
     test_tag_transforms();
     test_language();
     test_path(scratch);
