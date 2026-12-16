@@ -979,6 +979,33 @@ ODD_SPEED = {'t7': False, 't8': True}
 # team, 22 hits the other team, 23..33 a hit effect (on when 23 != 0 and 26 > 0). Tekken 7's are the same with
 # five more fields after the effect and 64-bit links (hit conditions at 24, cancels at 26).
 PROJ_FIELDS = [(1, 6, 3), (4, 9, 15), (21, 28, 13)]
+# A projectile's cancel list runs every frame of its life, in both games (TTT2: sub_041CEFA8, after the frame's hit
+# tests; its window by the projectile's age): a row whose requirements hold applies its ids >= 0x8000 to the owner, and
+# with option 0x40 the projectile turns into projectile move_id (TTT2 re-initialises the slot from that row the next
+# frame: its hits, life and delay; it stays where it is, at its speed, as in Tekken 7 (0x140757760): the links' own
+# speeds go unused). The requirements a projectile's list tests are its own contact with a fighter this frame: Tekken
+# 7's 784 hit or blocked, 785 hit, 786 blocked (its hit flag and the fighter's events, +0x754 0x28 / 0x20 / 0x08:
+# 0x1406f47b0), TTT2's 620 / 621 / 622 the same (the slot's +56 and the fighter's +1152 0x20800000 / 0x800000 /
+# 0x20000000: sub_04059EA0). Akuma's Shakunetsu turns 14 -> 15 -> 16 on 785 / 786, Geese's Double Reppuken 11 -> ... ->
+# 15 on 784; the links after the first wait 7 frames (their delay) where they hit, so the hits come 8 frames apart
+# (Shakunetsu 33, 41, 49), each with its own hit conditions (Shakunetsu's: the burn, the lift, the knock-back). Tekken
+# 7's 787 (the events' 0x80) and 788 (the projectile's +0x43) have no TTT2 test: their rows stay out
+# (conv_proj_cancels). So do the actions Tekken 7 takes on a contact (0x8001, 0x8002 on nearly every fighter's
+# projectiles; what they do in TTT2 is not known) and the contact rows that turn the projectile into nothing (only the
+# turns are converted: every other fighter's projectiles stay as they were).
+PROJ_CONTACT = {'t7': {784: 620, 785: 621, 786: 622}, 't8': {}}
+# Not every chain lands link by link in TTT2. A definition's MOVESET['projectile_chains_at_once'] names the moves whose
+# projectile chains are dealt as one projectile instead, its hits the chain's links on consecutive frames (as the
+# importer made every chain before: PROJ_HIT, Converter.projectile_chain / chain_hitconds), chosen by hand because no
+# property of the data tells them apart. Why: in both games a link meets the victim of the link before in an airborne
+# reaction (Tekken 7's burns are airborne moves, so its 614 / TTT2's 466 holds) and plays its air entry; TTT2's juggle
+# arc lifts that victim higher and carries it further than the held next link reaches (TTT2's victim is a TTT2
+# fighter, its body spheres the hit test's), and TTT2 picks a reaction by the victim's posture as well, so a standing
+# entry cannot keep a burning victim in place either. Measured in game: Messatsu Gou Hadou and Double Reppuken land 2
+# of 5 links 8 frames apart at 1.2 m and 2 m (the 3rd passes 141 mm under the victim; with unlimited height the 4th
+# and 5th are out of the radius), EX Shakunetsu's 3rd misses at 2 m by 13 mm, while Shakunetsu's three and EX
+# hadouken's two land at 1.2 m and 2 m (Tekken 7's 33, 41, 49).
+PROJ_HIT = {'t7': (784, 785), 't8': ()}     # the contact tests of a hit (a chain dealt at once follows these)
 # A weapon Tekken 7 throws by animation (Kunimitsu II's kunai: the hand's extra pairs carry it up to 7 m out, its hit
 # locations ride on it) misses in TTT2 at range: the lever multiplies any difference between the hand TTT2 poses and
 # the one the animation was made for (TTT2's hit test has no range limit: sub_03ADBD10 -> sub_039C006C is geometry
@@ -3492,6 +3519,14 @@ class Converter:
         table += rows + list(extra) + [dict(frame=0, id=0, value=0)]
         return out
 
+    def prop_rows(self, start):
+        """The rows of the new moveset's property list at `start` (None: none), to its end row."""
+        table, out = self.T['extra_move_properties'], []
+        while start is not None and start < len(table) and not (table[start]['id'] == 0 and table[start]['frame'] == 0):
+            out.append(table[start])
+            start += 1
+        return out
+
     def frames_left(self, move, f):
         """The frames of Tekken 7 move `move` left from frame f (0x8001 = the start), or None (not known); a Tekken 8
         move's (no length in its moveset) by its TTT2 animation with EFFECTS_END8."""
@@ -3561,7 +3596,8 @@ class Converter:
             a, g, _ = arcs.params(value)
             hold = mv['ground_fall'] or mv['airborne_end']
             off, name = (row['anim'], None) if t8 else (mv['anim'], k.anim_name(i))
-            key = (off, f0, a, g, hold)
+            speeds = tuple(arcs.speeds((x['frame'], x['id'], x['value']) for x in self.prop_rows(row['extraprops'])))
+            key = (off, f0, a, g, hold, speeds)
             if key not in baked:
                 dec = animation.decode(*self.animation_bytes(off)) if t8 else arcs.decode_t7(k, off)  # (its clip)
                 frames = dec['frames']
@@ -3571,7 +3607,9 @@ class Converter:
                 elif jump is not None and arcs.relative_hips(dec, f0):
                     dec, _, _ = arcs.absolute_sabun(dec, arcs.decode_t7(k, jump))
                     self.stats['2D arcs: relative animations made absolute'] += 1
-                desc, values, ext = arcs.bake(dec, f0, a, g, hold)
+                desc, values, ext = arcs.bake(dec, f0, a, g, hold, speeds)
+                if speeds:
+                    self.stats['2D arcs: baked in game frames through the move\'s speed rows'] += 1
                 baked[key] = (0x4000 | (self.pack0_count + len(self.new_anims)), ext, frames)
                 if t8 and (off & 0x3FFF) - self.pack0_count in self.converted8 and not off & ANIM_COMMON:
                     self.converted8.add(len(self.new_anims))                    # (handoffs8)
@@ -3658,7 +3696,8 @@ class Converter:
             AIR_MARK), from its baked ground arc or (an air move baked) its flight; past it, landed"""
             if fly is None:
                 f0, a, g = ground[src]
-                n = max(0, frame - f0)
+                n = max(0.0, arcs.time(arcs.speeds((x['frame'], x['id'], x['value']) for x in props(rows[src])), f0,
+                                       frame))      # (game frames: a slowed move's arc as well, roster.cpp arc_time)
                 return max(1.0, arcs.height(n, a, g)), a - g * n, g
             return fly[frame] if frame < len(fly) - 1 and frame <= frames[0] else (0.0, 0.0, fly[-1][2])
 
@@ -3919,8 +3958,12 @@ class Converter:
         if self.game == 't8' and out[6] in PROJ_SHAPE8:          # (Tekken 8's shape TTT2 has not: PROJ_SHAPE8)
             out[6] = PROJ_SHAPE8[out[6]]
             self.stats['Tekken 8 projectiles of a shape TTT2 has not made cylinders'] += 1
-        if self.gauge and out[4] and G.PROJECTILE_HIT[self.game]:     # its hits on one fighter (convert/gauge.py)
-            out[4] = G.projectile_hits(self.k, pi, self.game, M.cancels, M.reqs)
+        if self.gauge and out[4] and G.ONE_HIT[self.game]:     # one hit on a fighter (convert/gauge.py)
+            out[4] = 1
+        chain = self.projectile_chain(pi) if pi in self.chains_at_once() else [pi]
+        if out[4] and len(chain) > 1:                           # its links as its hits (PROJ_AT_ONCE)
+            out[4] = len(chain)
+            self.stats['projectile chains dealt at once (PROJ_AT_ONCE)'] += 1
         for f in PROJ_SOUNDS:
             if out[f] and out[f] not in self.known_sounds and not self.own_voice(out[f]):
                 out[f] = 0
@@ -3929,9 +3972,12 @@ class Converter:
             out[16] = self.effects.hit_value(v[2])
             self.stats['projectile hit sounds (item sounds of its own)'] += 1
         n0 = len(self.T['hit_conditions'])
-        hc = self.conv_hitconds(p['hit_condition'])
+        if len(chain) > 1:
+            hc = self.chain_hitconds(p['hit_condition'], t[chain[-1]]['hit_condition'])
+        else:
+            hc = self.conv_hitconds(p['hit_condition'])
         out[19] = hc if hc is not None and len(self.T['hit_conditions']) > n0 else 0
-        out[20] = self.conv_proj_cancels(p['cancel'])
+        out[20] = self.conv_proj_cancels(p['cancel'], turns=len(chain) == 1)
         idx = self.add('projectiles', {'raw': struct.pack('>34I', *out)})
         self.cache[key] = idx
         self.stats['projectiles converted'] += 1
@@ -4062,17 +4108,25 @@ class Converter:
                                         [c for n, c in enumerate(rows) if n not in first])
         self.stats['thrown moves ending on their projectile\'s hit (on-hit rows first)'] += 1
 
-    def conv_proj_cancels(self, i):
+    def conv_proj_cancels(self, i, turns=True):
         """A projectile's cancel list -> its new index, 0 if nothing but the end row is left. TTT2 runs it every
         frame of the projectile's life: a row whose window and requirements hold applies its properties (the
         requirement list's ids >= 0x8000) to the owner; with option 0x40 the projectile turns into projectile
-        move_id."""
+        move_id. turns False: the projectile deals its chain's links itself (PROJ_AT_ONCE), its contact rows stay
+        out."""
         if i is None:
             return 0
         rows = []
         for c in M.cancels(self.k, i):
             end = c['direction'] == M.LIST_END
-            r, ok = self.conv_reqs(c['req'])
+            contact = not end and self.tests_contact(c['req'])
+            if contact and not turns:
+                self.stats['projectile cancel dropped: a contact row of a chain dealt at once (PROJ_AT_ONCE)'] += 1
+                continue
+            if contact and not c['option'] & 0x40:          # (Tekken 7's actions on a hit / block: PROJ_CONTACT)
+                self.stats['projectile cancel dropped: a contact row turning into nothing'] += 1
+                continue
+            r, ok = self.conv_reqs(c['req'], PROJ_CONTACT[self.game] if contact else None)   # (cached apart)
             if not ok and not end:
                 self.stats['projectile cancel dropped: requirement'] += 1
                 continue
@@ -4082,6 +4136,9 @@ class Converter:
                 if m is None:
                     self.stats['projectile cancel dropped: target'] += 1
                     continue
+            if contact:
+                r = self.tests_only(r)
+                self.stats['projectile cancels into another projectile on its contact (PROJ_CONTACT)'] += 1
             rows.append(dict(direction=c['direction'], button=c['button'], req=r,
                              extradata=self.extradata(c['extradata']), win_start=c['win_start'],
                              win_end=c['win_end'], start_frame=c['start_frame'], move_id=m,
@@ -4092,6 +4149,51 @@ class Converter:
             return 0
         start = len(self.T['cancels'])
         self.T['cancels'] += rows
+        return start
+
+    def tests_contact(self, i):
+        """Tekken 7 requirement list i tests a projectile's contact (PROJ_CONTACT)."""
+        return any(a in PROJ_CONTACT[self.game] for a, _ in M.reqs(self.k, i))
+
+    def chains_at_once(self):
+        """The Tekken 7 projectiles spawned by the moves the definition's MOVESET['projectile_chains_at_once'] names:
+        their chains are dealt at once (PROJ_AT_ONCE)."""
+        key = ('projectile chains at once',)
+        if key not in self.cache:
+            names = set(self.defn.MOVESET.get('projectile_chains_at_once', ()))
+            spawn = {p for p, kind in VALUE_KIND[self.game].items() if kind == 'projectile'}
+            found, spawned = set(), set()
+            for n, mv in enumerate(self.k.tables['moves'] if names else ()):
+                if self.k.move_name(n) in names:
+                    found.add(self.k.move_name(n))
+                    spawned |= {v for _, p, v in M.xps(self.k, mv['extraprops']) if p in spawn}
+            if names - found:
+                raise ValueError('projectile_chains_at_once: no move %s' % ', '.join(sorted(names - found)))
+            self.cache[key] = frozenset(spawned)
+        return self.cache[key]
+
+    def projectile_chain(self, pi):
+        """Tekken 7 projectile pi and the projectiles it turns into on its hits (PROJ_HIT), in order."""
+        chain, t = [pi], self.k.tables['projectiles']
+        while True:
+            nxt = next((c['move_id'] for c in M.cancels(self.k, t[chain[-1]]['cancel'])
+                        if c['option'] & 0x40 and any(a in PROJ_HIT[self.game] for a, _ in M.reqs(self.k, c['req']))),
+                       None)
+            if nxt is None or not 0 < nxt < len(t) or nxt in chain:
+                return chain
+            chain.append(nxt)
+
+    def tests_only(self, r):
+        """Converted requirement list r without its actions (ids >= 0x8000): a new list when it had any."""
+        t, n = self.T['requirements'], r
+        while t[n]['condition'] != TT_END:
+            n += 1
+        rows = [row for row in t[r:n] if row['condition'] < 0x8000]
+        if len(rows) == n - r:
+            return r
+        self.stats['projectile contact rows: Tekken 7\'s actions left out (PROJ_CONTACT)'] += 1
+        start = len(t)
+        t += rows + [{'condition': TT_END, 'param': 0}]
         return start
 
     def lands_at_once(self, ri):
@@ -4139,17 +4241,22 @@ class Converter:
         self.stats['Tekken 8 strings that lift: cancel lists telling a standing opponent'] += 1
         return [dict(self.action_row(r, 1), win_end=lifters[i]) for r in self._lift_reqs]
 
-    def conv_hitconds(self, i):
+    def conv_hitconds(self, i, air_from=None):
+        """Tekken 7 / 8 hit-condition list i -> the new moveset's (the entries appended). air_from: another list whose
+        entries testing the opponent airborne (T7_AIR) take the place of list i's (the last link of a projectile chain
+        dealt at once: chain_hitconds)."""
         if i is None:
             return None
         g = self.game
         hcs, _, var = self.lifted()
         out = []
         t = self.k.tables['hit_conditions']
-        j = i
-        while j < len(t):
+        rows = self.hitcond_rows(i)
+        if air_from is not None:
+            aired = lambda j: T7_AIR[g] in [c for c, p in M.reqs(self.k, t[j]['req'])]
+            rows = [j for j in self.hitcond_rows(air_from) if aired(j)] + [j for j in rows if not aired(j)]
+        for n, j in enumerate(rows):
             h = t[j]
-            last = not M.reqs(self.k, h['req'])
             if i in hcs and SCREW[g] in [c for c, p in M.reqs(self.k, h['req'])]:      # (LIFTED_SCREW)
                 r, ok = self.conv_reqs(h['req'], {SCREW[g]: self.map_req(T7_AIR[g])})
                 if ok:                            # ... and the string began on an opponent on its feet
@@ -4168,19 +4275,49 @@ class Converter:
                                     (not self.own_air8 and self.lands_at_once(h['reactions']))):    # an air slam
                     # what TTT2's bound moves play on an air hit once the bound is used: the air entry after it, or
                     # the donor's (Negan's, Geese's, Noctis's slams have none)
-                    if j + 1 >= len(t) or [c for c, p in M.reqs(self.k, t[j + 1]['req'])] != [air]:
+                    if n + 1 >= len(rows) or [c for c, p in M.reqs(self.k, t[rows[n + 1]]['req'])] != [air]:
                         out.append(dict(entry, reactions=self.after_bound_reaction))
                     self.stats['air slams -> the air hit after a bound'] += 1
                 else:
                     out.append(entry)
             else:
                 self.stats['hit condition entry dropped'] += 1
-            if last:
-                break
-            j += 1
         start = len(self.T['hit_conditions'])
         self.T['hit_conditions'] += out
         return start
+
+    def chain_hitconds(self, first, last):
+        """The converted hit conditions of a projectile whose own list is `first` and that deals the links of its chain
+        at once (PROJ_AT_ONCE), the last link's list `last`: what Tekken 7's last hit plays. On an airborne opponent
+        the last link's entries; on one standing the first's when that reaction lifts the opponent (the later links
+        meet them airborne: Messatsu Gou Hadou, Double Reppuken, EX Shakunetsu), else the last link's (they meet them
+        standing)."""
+        if last is not None and last != first:
+            lifts = self.lifts(first)
+            self.stats['projectile chains: hit conditions of the last projectile (%s)' % (
+                'airborne' if lifts else 'all')] += 1
+            if not lifts:
+                first = last
+        return self.conv_hitconds(first, air_from=last)
+
+    def lifts(self, i):
+        """Hit-condition list i's last entry (no requirements: the opponent on their feet) plays a reaction whose move
+        lifts them (airborne frames)."""
+        h = self.k.tables['hit_conditions'][self.hitcond_rows(i)[-1]]
+        reactions, moves = self.k.tables['reactions'], self.k.tables['moves']
+        if h['reactions'] is None or h['reactions'] >= len(reactions):
+            return False
+        mid = self.k.resolve_alias(reactions[h['reactions']]['default'])
+        return mid is not None and mid < len(moves) and moves[mid]['airborne_end'] > 0
+
+    def hitcond_rows(self, i):
+        """The table rows of hit-condition list i: up to the entry with no requirements (its end), or the table's."""
+        t, rows = self.k.tables['hit_conditions'], []
+        for j in range(i, len(t)):
+            rows.append(j)
+            if not M.reqs(self.k, t[j]['req']):
+                break
+        return rows
 
     def anim(self, off):
         off = self.delta_anim.get(off, off)

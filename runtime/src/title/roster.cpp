@@ -5443,6 +5443,12 @@ PPC_FUNC(sub_069DF470) {
 // An air move that throws a projectile (Akuma's air fireball: frame 16)
 // hangs at its height until it has thrown it: falling on, one made late in
 // the jump touched down first, and going to ground_fall skipped the throw.
+// A baked move whose speed rows (0x812A, 1/4096ths from their frame on) slow
+// its frame count flies the arc in game frames all the same, as Tekken 7's
+// does (it slows only the animation; Akuma's Demon Flip plays at 70% from
+// frame 5 to 25): the importer bakes its heights at its frames' game times
+// (convert/arcs.py time()), and an air move cancelled out of it starts with
+// the height and speed of that time (arc_time: the same rows, the same sums).
 namespace {
 constexpr uint32_t kPlayerY = 4, kPlayerFrame = 212, kPlayerFrame2 = 240, kPlayerFrameF = 248,
                    kPlayerFrameF2 = 252, kPlayerFrameFixed = 256, kPlayerMove = 280, kPlayerVy = 360,
@@ -5453,13 +5459,15 @@ constexpr uint32_t kProjectileSpawnProp = 0x8168;
 constexpr uint32_t kSlowMotionScale = 0x1030CD80; // f32 (sub_04E1A410)
 constexpr float kTitleGravity = 6.0f;             // 0x102520E4
 constexpr uint32_t kArcProp = 0x8226, kArcBakedProp = 0x822D, kArcAirMoveProp = 0x822C;
+constexpr uint32_t kSpeedProp = 0x812A, kSpeedOne = 4096, kFromTheStart = 0x8001;
 constexpr uint32_t kHeld = 2;                     // player +424 while an air move waits for the touchdown
 
 struct Arc2D {
     enum Mode { kNone, kBaked, kPhysics } mode = kNone;
     float a = 0, g = 0;
     uint32_t move = 0;      // kBaked: the baked move; kPhysics: the air move
-    int32_t f0 = 0, n = 0;  // kBaked: the arc's first frame, the frame of the last step - f0
+    int32_t f0 = 0;         // kBaked: the arc's first frame
+    float n = 0;            // kBaked: the game frames from f0 to the frame of the last step (arc_time)
     float y = 0, vy = 0;    // kPhysics: after the last step
 };
 std::map<uint32_t, Arc2D> g_arcs; // by player
@@ -5501,9 +5509,35 @@ bool throws_after(uint32_t move, int32_t frame) {
     return false;
 }
 
-float arc_height(const Arc2D& s, int32_t n) {
-    const float f = static_cast<float>(n);
-    return f * s.a - s.g * f * (f + 1.0f) / 2.0f;
+float arc_height(const Arc2D& s, float n) {
+    return n * s.a - s.g * n * (n + 1.0f) / 2.0f;
+}
+
+// The game frames baked move `move` takes from its frame f0 to `frame`: its
+// frame count runs at the speed of its last speed row at or before it (from
+// the start: 1); convert/arcs.py time() (speeds(): rows at frame 0x8001 are
+// at frame 1, other frames from 0x4000 on are left out).
+float arc_time(uint32_t move, int32_t f0, int32_t frame) {
+    std::vector<std::pair<float, float>> speeds; // (frame, value)
+    uint32_t row = load(move + kMoveProperties);
+    for (int i = 0; row != 0 && i < 256; ++i, row += 12) {
+        const uint32_t at = load(row), id = load(row + 4), value = load(row + 8);
+        if (at == 0 && id == 0) break;
+        if (id == kSpeedProp && (at < 0x4000 || at == kFromTheStart))
+            speeds.emplace_back(at == kFromTheStart ? 1.0f : static_cast<float>(at), static_cast<float>(value));
+    }
+    std::sort(speeds.begin(), speeds.end());
+    const float start = static_cast<float>(f0), end = static_cast<float>(frame), one = kSpeedOne;
+    float t = 0.0f, f = start, v = one;
+    for (const auto& [at, value] : speeds)
+        if (at <= start && value > 0.0f) v = value;
+    for (const auto& [at, value] : speeds) {
+        if (at <= start || at >= end) continue;
+        t += (at - f) * one / v;
+        f = at;
+        if (value > 0.0f) v = value;
+    }
+    return t + std::max(0.0f, end - f) * one / v;
 }
 
 void arc_property(uint32_t player, uint32_t id, uint32_t value) {
@@ -5517,13 +5551,13 @@ void arc_property(uint32_t player, uint32_t id, uint32_t value) {
         s.g = g;
         s.move = move;
         s.f0 = static_cast<int32_t>(value & 0xFF);
-        s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
+        s.n = arc_time(move, s.f0, static_cast<int32_t>(load(player + kPlayerFrame)));
     } else if (id == kArcAirMoveProp) {
         if (s.move == move) return; // the property runs again
         if (s.mode == Arc2D::kBaked) {
-            const int32_t n = std::max(0, s.n);
+            const float n = std::max(0.0f, s.n);
             storef(player + kPlayerY, std::max(1.0f, arc_height(s, n)));
-            storef(player + kPlayerVy, s.a - s.g * static_cast<float>(n));
+            storef(player + kPlayerVy, s.a - s.g * n);
         } else if (s.mode == Arc2D::kPhysics) {
             storef(player + kPlayerY, s.y);
             storef(player + kPlayerVy, s.vy);
@@ -6165,7 +6199,7 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
     if (hangs && move == s.move) storef(player + kPlayerY, hang_y), storef(player + kPlayerVy, 0.0f);
     if (s.mode == Arc2D::kBaked) {
         if (move == s.move) {
-            s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
+            s.n = arc_time(move, s.f0, static_cast<int32_t>(load(player + kPlayerFrame)));
         } else {
             s.mode = Arc2D::kNone; // into a move that does not continue it (the landing, a hit)
         }
@@ -6242,7 +6276,12 @@ PPC_FUNC(sub_08BF4D44) {
 // from frame to frame (Akuma's air fireball, down and ahead), level
 // sideways; before the projectile has moved, the way its row gives (the
 // effect library gives a particle the emitter's frame when it is spawned,
-// and the look's bodies are spawned in its first frame).
+// and the look's bodies are spawned in its first frame). A projectile that
+// turns into the next on its hit (Tekken 7's projectile chains: Akuma's
+// Shakunetsu, Geese's Double Reppuken; convert/moveset.py PROJ_CONTACT) keeps
+// its slot: TTT2's cancel run (sub_041CEFA8) gives the slot the row its cancel
+// names (+60: the player's moveset +344's row move_id, re-initialised the
+// next frame where it is), so the look rides on with the next link.
 //
 // Tekken 7 places some emitters from the floor's height rather than the bone's
 // (ground smoke, a low wave): the converter puts them in a second file of the
@@ -6294,8 +6333,10 @@ struct ProjectileLook {
     float before[3]; // the slot's place when the look started (its last projectile's until the first update)
     bool moved;
     float last[3] = {}, way[3] = {}; // its place last seen and the way it went from there (none yet: 0)
+    uint32_t player = 0;             // the projectile's fighter (its slot's)
 };
 std::map<uint32_t, uint32_t> g_last_projectile;    // player -> the slot initialised last
+std::map<uint32_t, uint32_t> g_projectile_owner;   // slot -> the player that threw it (sub_041CE354)
 std::map<uint32_t, std::chrono::steady_clock::time_point> g_projectile_thrown; // player -> when
 std::map<uint32_t, ProjectileLook> g_projectile_looks; // effect object -> the projectile it rides
 
@@ -6500,8 +6541,52 @@ bool staying_place(PPCContext& ctx, uint8_t* base, uint32_t effect, uint32_t fil
 
 PPC_FUNC(sub_041CE354_orig);
 PPC_FUNC(sub_041CE354) {
-    if (g_active) g_last_projectile[ctx.r[5]] = ctx.r[3], g_projectile_thrown[ctx.r[5]] = std::chrono::steady_clock::now();
+    if (g_active) {
+        g_last_projectile[ctx.r[5]] = ctx.r[3], g_projectile_thrown[ctx.r[5]] = std::chrono::steady_clock::now();
+        g_projectile_owner[ctx.r[3]] = ctx.r[5];
+    }
     sub_041CE354_orig(ctx, base);
+}
+
+// A projectile turning into another (its cancel row with option 0x40, sub_041CEFA8: Tekken 7's projectile chains,
+// convert/moveset.py PROJ_CONTACT) loses its fighter: the cancel run clears the slot's +64 so that the next frame's
+// initialisation (sub_041CE5A8: with +64 0 it keeps the slot's place and speed, takes the new row's hits, life and
+// delay and spawns no effect) leaves it where it is, and +64 stays 0. Its hit and end sounds (the row's +64 / +72:
+// sub_041CF114, sub_041CED84) play a sound of the fighter's own (>= 172) through that fighter: 0 there was a guest
+// fault on the next link's hit (Akuma's Shakunetsu, whose links carry his own hit sound). Tekken 7 keeps the
+// owner (+0x60) and marks the turn apart (+0x42, set by 0x14075f8c0; its initialisation 0x140757760 then keeps
+// place and speed too), so an added fighter's projectile gets its fighter back once it is initialised in place;
+// TTT2's own fighters' stay as they were.
+constexpr uint32_t kProjectilePlayer = 64;
+PPC_FUNC(sub_041CE5A8_orig);
+PPC_FUNC(sub_041CE5A8) {
+    const uint32_t slot = ctx.r[3];
+    const auto owner = g_active && load(slot + kProjectilePlayer) == 0 ? g_projectile_owner.find(slot)
+                                                                        : g_projectile_owner.end();
+    sub_041CE5A8_orig(ctx, base);
+    if (owner != g_projectile_owner.end() && slot_of_id(load(owner->second + kPlayerSelectId)) >= 0 &&
+        load(slot + kProjectileFree) != 0xFFFFFFFF) {
+        store(slot + kProjectilePlayer, owner->second);
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: projectile %08X turned into row %08X in place (hits %u, delay %u), its fighter %08X\n",
+                         slot, load(slot + kProjectileRow), load(slot + 40), load(slot + 52), owner->second);
+    }
+}
+
+// Projectile row `from` of the player's own moveset turns into row `to` on a contact: a row of its cancel list
+// with option 0x40 names `to` (a cancel row: +0 its command, 0x8000 the list's end; +28 the projectile, +30 the
+// option; 32 bytes; the moveset's projectiles at +344, 136 bytes each).
+constexpr uint32_t kRowCancels = 80, kCancelSize = 32, kCancelEnd = 0x8000, kCancelTarget = 28, kCancelOption = 30;
+constexpr uint32_t kTurnsInto = 0x40, kMovesetProjectiles = 344, kProjectileRowSize = 136;
+bool turns_into(uint32_t player, uint32_t from, uint32_t to) {
+    const uint32_t moveset = player ? load(player + kPlayerMoveset) : 0;
+    const uint32_t table = moveset ? load(moveset + kMovesetProjectiles) : 0;
+    uint32_t c = from ? load(from + kRowCancels) : 0;
+    if (!table || !c) return false;
+    for (int n = 0; n < 64 && load(c) != kCancelEnd; ++n, c += kCancelSize)
+        if ((load16(c + kCancelOption) & kTurnsInto) && table + kProjectileRowSize * load16(c + kCancelTarget) == to)
+            return true;
+    return false;
 }
 
 // A projectile look's place: where its projectile is, or out of sight once it is gone. -> false for other effects.
@@ -6516,11 +6601,19 @@ bool projectile_look_place(PPCContext& ctx, uint8_t* base, uint32_t effect, uint
         const auto last = g_last_projectile.find(player); // a new look: the player's newest projectile
         const uint32_t slot = last == g_last_projectile.end() ? 0 : last->second;
         ProjectileLook started{file, owner, slot, slot ? load(slot + kProjectileRow) : 0, {}, false};
+        started.player = player;
         for (int i = 0; i < 3 && slot; ++i) started.before[i] = loadf(slot + 4 * i);
         look = g_projectile_looks.insert_or_assign(effect, started).first;
     }
     ProjectileLook& l = look->second;
     const uint32_t slot = l.slot;
+    if (slot && load(slot + kProjectileFree) != 0xFFFFFFFF && load(slot + kProjectileRow) != l.row &&
+        turns_into(l.player, l.row, load(slot + kProjectileRow))) { // the chain's next link
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: projectile look %08X: its projectile turned into row %08X\n", effect,
+                         load(slot + kProjectileRow));
+        l.row = load(slot + kProjectileRow);
+    }
     if (slot && load(slot + kProjectileFree) != 0xFFFFFFFF && load(slot + kProjectileRow) == l.row) {
         float at[3];
         for (int i = 0; i < 3; ++i) at[i] = loadf(slot + 4 * i);

@@ -22,6 +22,13 @@ hips channel, the fighter's own height stays 0), so:
   air height. So does an animation of no such name whose hips turn relative at the arc's frame (Akuma's Demon
   Flip: relative_hips). Such a move also gets 0x822D at frame 0x8001 (value A, B, C, f0) so the runtime knows the
   arc when an air move is cancelled out of it.
+* a move whose speed rows (TTT2's 0x812A, Tekken 7's 0x81d6: 1/4096ths from their frame on) slow its frame count
+  flies the arc in game frames all the same: Tekken 7 slows only the animation. Akuma's Demon Flip plays at 70% from
+  frame 5 to 25, and its 40-frame animation ends as the arc lands 48 game frames in (5 + 20 / 0.7 + 14.4: Tekken 7's
+  'DFLIP n' kick hits at 51); its throw's clip starts with the hips where the latest grab (frame 30) has them. Baked
+  by move frame, the flip flew 8 frames longer and its grab passed 0.5-0.8 m over a standing opponent's head. So the
+  heights are taken at the move frames' game times (time()), and the runtime gives an air move cancelled out of the
+  arc the height and speed of that time (roster.cpp, "2D arcs": the same rows, the same sums).
 * 0x8227 becomes 0x822C at frame 0x4001 (every frame from 1 on: a cancel may start a move past its frame 1), and an
   air move's 0x8226 stays as it is. The runtime (runtime/src/title/roster.cpp, "2D arcs") flies those moves with
   the fighter's own height and vertical speed, holds them on their ground_fall frame and lands them.
@@ -65,6 +72,30 @@ def touchdown(a, g):
     return n
 
 
+SPEED, SPEED_ONE = 0x812A, 4096           # TTT2: a move's playback speed in 1/4096ths, from the row's frame on
+START_FRAME = 0x8001                      # a property row's frame "from the start"
+
+
+def speeds(rows):
+    """A move's speed rows [(frame, value)] from its property rows [(frame, id, value)]: frame 0x8001 is frame 1, the
+    other special frames (0x4000 and above) are left out."""
+    return sorted((1 if f == START_FRAME else f, v) for f, i, v in rows if i == SPEED and (f < 0x4000 or f == START_FRAME))
+
+
+def time(rows, f0, frame):
+    """The game frames the move takes from its frame f0 to `frame` (speeds(); none: frame - f0). Its frame count runs
+    at the speed of the last row at or before it (from the start: 1)."""
+    t, f, v = 0.0, float(f0), float(SPEED_ONE)
+    for at, value in rows:
+        if at <= f0:
+            v = float(value) if value > 0 else v
+    for at, value in rows:
+        if f0 < at < frame:
+            t += (at - f) * SPEED_ONE / v
+            f, v = float(at), float(value) if value > 0 else v
+    return t + max(0.0, frame - f) * SPEED_ONE / v
+
+
 def params(value):
     """0x8226's value -> (A take-off speed, g gravity, C horizontal %)."""
     value &= 0xFFFFFFFF
@@ -100,17 +131,21 @@ def relative_hips(dec, f0):
     return 1 <= f0 < len(y) and y[f0 - 1] > 0 and abs(float(y[f0])) < 0.5 * float(y[f0 - 1])
 
 
-def bake(dec, f0, a, g, hold):
+def bake(dec, f0, a, g, hold, rows=()):
     """(descriptors, values (frames', nch, 3), frames added) of a raw animation: dec (decoded) with the arc from
-    frame f0 added to the hips height, the frame `hold` repeated until the arc lands."""
+    frame f0 added to the hips height at each frame's game time (rows: the move's speeds()), the frame `hold` repeated
+    until the arc lands."""
     values = A.to_raw(dec['descriptors'], dec['values'], dec['type'])
     desc = [7 if A.is_rotation(d) and dec['type'] != A.RAW else d for d in dec['descriptors']]
     frames = dec['frames']
     hold = min(hold, frames - 1)
-    ext = max(0, f0 + touchdown(a, g) - hold)
+    land = f0 + 1
+    while height(time(rows, f0, land), a, g) > 0:
+        land += 1
+    ext = max(0, land - hold)
     out = np.concatenate([values[:hold + 1]] + [values[hold:hold + 1]] * ext + [values[hold + 1:]], 0).copy()
     for f in range(f0, out.shape[0]):
-        out[f, 1, 1] += max(0.0, height(f - f0, a, g))
+        out[f, 1, 1] += max(0.0, height(time(rows, f0, f), a, g))
     return desc, out.astype(np.float32), ext
 
 

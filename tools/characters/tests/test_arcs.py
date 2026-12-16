@@ -66,6 +66,33 @@ class Arcs(unittest.TestCase):
             self.assertAlmostEqual(float(out[f, 1, 1]), 1000.0 + max(0.0, arcs.height(f - f0, a, g)), places=2)
         self.assertAlmostEqual(float(out[f0 + arcs.touchdown(a, g), 1, 1]), 1000.0, places=3)
 
+    def test_time_runs_in_game_frames_through_speed_rows(self):
+        """A move slowed to 70% from frame 5 to 25 (made-up rows like Akuma's Demon Flip's) takes 20 / 0.7 game frames
+        over them; rows at special frames are left out but 0x8001 (frame 1); no rows: move frames."""
+        rows = arcs.speeds([(5, arcs.SPEED, 2867), (25, arcs.SPEED, 4096), (0x8001, 0x822D, 7), (0x4008, arcs.SPEED, 1)])
+        self.assertEqual(rows, [(5, 2867), (25, 4096)])
+        self.assertAlmostEqual(arcs.time(rows, 5, 25), 20 * 4096 / 2867, places=4)
+        self.assertAlmostEqual(arcs.time(rows, 5, 30), 20 * 4096 / 2867 + 5, places=4)
+        self.assertAlmostEqual(arcs.time(rows, 10, 20), 10 * 4096 / 2867, places=4)
+        self.assertEqual(arcs.time((), 5, 30), 25)
+        self.assertEqual(arcs.speeds([(0x8001, arcs.SPEED, 2048)]), [(1, 2048)])
+        self.assertAlmostEqual(arcs.time([(1, 2048)], 5, 9), 8.0)
+
+    def test_bake_in_game_frames(self):
+        """Baked by game time the slowed arc lands within the 40 frames (Tekken 7's animation length), 8.6 move frames
+        sooner than by move frames, and is lower at every frame past the slow start."""
+        dec = made_up(41)
+        rows = [(5, 2867), (25, 4096)]
+        _, out, ext = arcs.bake(dec, 5, 130, 6.0, 40, rows)
+        self.assertEqual(ext, 0)
+        _, plain, plain_ext = arcs.bake(dec, 5, 130, 6.0, 40)
+        self.assertEqual(plain_ext, 5 + arcs.touchdown(130, 6.0) - 40)
+        for f in range(5, 41):
+            want = 1000.0 + max(0.0, arcs.height(arcs.time(rows, 5, f), 130, 6.0))
+            self.assertAlmostEqual(float(out[f, 1, 1]), want, places=2)
+        self.assertAlmostEqual(float(out[40, 1, 1]), 1000.0, places=3)
+        self.assertLess(float(out[30, 1, 1]), float(plain[30, 1, 1]) - 300.0)
+
     def test_bake_compressed_keeps_the_pose(self):
         dec = made_up(20, animation.COMPRESSED)
         desc, out, _ = arcs.bake(dec, 5, 30, 6.0, 19)

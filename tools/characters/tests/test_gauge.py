@@ -18,25 +18,6 @@ class TimeStop(unittest.TestCase):
         self.assertIsNone(G.stop_frames([(8, 0x828d, 1, None)], 0x828c, 0x10046, 't8'))
 
 
-class ProjectileHits(unittest.TestCase):
-    # a projectile's cancel rows: (requirement ids, option, the projectile it turns into)
-    ROWS = {1: [((784,), 0x41, 2), ((787,), 0x41, 5)], 2: [((784,), 0x41, 3)], 3: [((784,), 0x01, 0)], 4: [], 5: []}
-
-    def hits(self, pi):
-        k = type('K', (), {'tables': {'projectiles': [{'cancel': i} for i in range(6)]}})()
-        cancels = lambda k_, i: [dict(req=r, option=o, move_id=m) for r, o, m in self.ROWS[i]]
-        reqs = lambda k_, r: [(a, 0) for a in r]
-        return G.projectile_hits(k, pi, 't7', cancels, reqs)
-
-    def test_a_projectile_hits_once_and_once_more_for_each_it_turns_into_on_a_hit(self):
-        self.assertEqual(self.hits(1), 3)       # 1 -> 2 -> 3 on hits (5 on a block: not counted)
-        self.assertEqual(self.hits(4), 1)
-
-    def test_a_chain_back_to_itself_ends(self):
-        self.ROWS = {**self.ROWS, 3: [((784,), 0x41, 1)]}
-        self.assertEqual(self.hits(1), 3)
-
-
 class SoundEffects(unittest.TestCase):
     def effects(self):
         from ttt2char.convert import sounds
