@@ -123,7 +123,7 @@ phone and without anything of the game:
   with a key made in the run. `tools/android/check_apk.py` then checks it: the signature (v2 or newer, no v1), the
   package, its versionCode (the number of commits) and SDK levels, exactly the expected libraries and kit files and
   nothing of the game, zipalign, the 16 KB alignment of every library's LOAD segments, and its size. The APK is the
-  run's artifact `android-apk-arm64`. The LLVM build (about 2 hours there), Turnip and the downloads are kept in
+  run's artifact `android-apk-arm64`. The LLVM build (about 40 minutes there), Turnip and the downloads are kept in
   the Actions cache under their scripts' hash and the NDK's version, so warm runs reuse them.
 - **Android x86_64 (emulator tests)** builds the x86_64 app with `TESTS=1` and runs the tests (the PC's `tests/` and
   the launcher's, cross-built) on a headless KVM emulator of Android 17 (API 37) and of Android 13 (API 33):

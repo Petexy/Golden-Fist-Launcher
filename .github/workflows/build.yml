@@ -184,7 +184,7 @@ jobs:
     # README.md): the launcher, the GPU check, Turnip with libadrenotools, and the kit with the phone's own clang and
     # lld, with which the phone builds the game from the player's .wua. Nothing of the game is in it (check_apk.py
     # looks), and it is signed with a key apk.sh makes in this run: a test build (android-sign signs the release's).
-    # The phone's clang and lld (~2 h to build here), Turnip and the downloads are kept in the cache, each under its
+    # The phone's clang and lld (~40 min to build here), Turnip and the downloads are kept in the cache, each under its
     # scripts' hash and the NDK's version: warm runs take them from there.
     name: Android ARM64 (APK)
     runs-on: ubuntu-latest
