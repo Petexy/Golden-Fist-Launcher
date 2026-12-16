@@ -25,9 +25,10 @@
 //   find what two runs disagree on.
 //   TTT2_FIGHT_SEED=n: the seed of the game's random numbers (below;
 //   default 1), to try the fight with other draws.
-// Two runs with the same setting agree on every line (P1 Devil Jin's moves
-// against the Practice dummy, 1872 frames); what they disagree on is masked
-// in the hash (below).
+// Two runs with the same setting agree on every line's named fields (Asuka
+// against Law, Kazumi against Raven, Clive against Miary Zo, Lidia against
+// Reina: 1550-2558 frames, seed fixed, below); their hashes can still part
+// on an address the hash keeps (below).
 //
 // The game's random numbers: one generator (drand48's multiplier on 32
 // bits, its state at (*0x1084FEBC) + 16), seeded from the clock (OSGetTick
@@ -60,10 +61,14 @@ constexpr uint32_t kPlayerSize = 10592;
 // The struct's words, those that hold an address in the heap the title
 // loads movesets and the like into (0x30000000-0x37FFFFFF) as 0: what is
 // loaded where differs from run to run (loads finish in another order),
-// not what the fight does (as floats those would be 5e-10 to 3e-5). (+540,
-// which two runs used to disagree on from their first frame, is the random
-// number the fighter's move drew as it started: the same with the seed
-// fixed, below.)
+// not what the fight does (as floats those would be 5e-10 to 3e-5). Not
+// every address is in that window: an added fighter's data can be loaded
+// past it (Raven's and Miary Zo's moveset table, +3108 to +3272), and +392,
+// which each fighter sets at some point in the fight (both to the same
+// object), holds one at 0x13..: two runs' hashes then part on frames whose
+// named fields are the same. (+540, which two runs used to disagree on
+// from their first frame, is the random number the fighter's move drew as
+// it started: the same with the seed fixed, below.)
 uint64_t hash(const uint8_t* base, uint32_t at, uint32_t size) {
     uint64_t h = 0xCBF29CE484222325ull;
     for (uint32_t i = 0; i < size; i += 4) {
