@@ -1163,6 +1163,13 @@ private:
     double wait_seconds_ = 0, busy_seconds_ = 0;
     VkQueryPool busy_pool_ = VK_NULL_HANDLE; // two timestamps per slot
     double window_start_ = 0;
+#if defined(__ANDROID__)
+    // Android's performance hints: the frame's start and this thread's CPU
+    // time then, the GPU time already reported.
+    void hint_frame();
+    int64_t hint_start_ns_ = 0, hint_cpu_ns_ = 0;
+    double hint_busy_seconds_ = 0;
+#endif
 };
 
 } // namespace cafe::gpu::vk

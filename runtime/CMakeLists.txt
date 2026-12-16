@@ -97,7 +97,7 @@ target_compile_features(cafe_runtime PUBLIC cxx_std_20)
 target_sources(cafe_runtime PRIVATE ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char/convert/decimate.c)
 if(ANDROID)
     # The game's ways in on Android (main for adb shell, SDL_main for the app), and the app's GPU check.
-    target_sources(cafe_runtime PRIVATE src/android/app.cpp)
+    target_sources(cafe_runtime PRIVATE src/android/app.cpp src/android/perf_hint.cpp)
     target_link_libraries(cafe_runtime PUBLIC log)
     add_library(ttt2check SHARED src/android/gpu_check.cpp)
     target_compile_features(ttt2check PRIVATE cxx_std_20)
