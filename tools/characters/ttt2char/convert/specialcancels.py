@@ -176,6 +176,19 @@ SPECIAL_VAR, SPECIAL_SET = 307, 0x8093
 CONTACT_VAR, CONTACT_SET = 308, 0x80a5
 
 
+def buffer_clear(values, ids):
+    """The special the row empties the buffer of (a Tekken 7 dispatch-time row: `[(special, code), (special_set, 0)]`,
+    maybe with Geese's MAX mode `(176, 0)`, into the stance as an action only), or None for any other row. Geese's
+    normals have one before each MAX cancel dash (My_CCL_DASH): while MAX mode runs the dash's input is dropped, so
+    MAX mode is never started again from inside it."""
+    code = next((b for a, b in values if a == ids['special'] and b), None)
+    if code is None or (ids['special_set'], 0) not in values:
+        return None
+    if any(a not in (ids['special'], ids['special_set'], 176) or (a == 176 and b != 0) for a, b in values):
+        return None
+    return code
+
+
 def buffered_special(c, source, targets):
     """Retain T7's capture-then-contact-dispatch protocol using TTT2's word."""
     timing = c.defn.MOVESET.get('buffered_special_timing', {})
@@ -211,6 +224,11 @@ def buffered_special(c, source, targets):
             continue
         target = c.k.resolve_alias(row['move_id'])
         if c.k.move_name(target) not in targets:
+            # Tekken 7's rows that empty the buffer at dispatch time (buffer_clear) stay where they are among the
+            # dispatch rows, as actions: TTT2 then never sees the code they drop (kept for the codes dispatched)
+            code = buffer_clear(values, ids)
+            if code is not None and ((176, 0) not in values or (gauged and c.game == 't7')):
+                dispatch.append(('clear', code, row, (176, 0) in values))
             continue
         code = next((b for a, b in values if a == ids['special'] and b), None)
         contact = next((a for a, _ in values if a in ids['contact']), None)
@@ -241,6 +259,13 @@ def buffered_special(c, source, targets):
         dispatch.append(dict(row, req=req(checks),
                              extradata=extra(0x182), move_id=c.newidx[target],
                              win_end=min(32767, row['win_end'] + late), start_frame=1, option=0))
+    # the buffer-emptying rows of codes dispatched here, as actions only (the input-only rows' 0x2800, move 0x8001)
+    cleared = [dict(r[2], req=req([(SPECIAL_VAR, r[1])] + ([(G.MAX_ON, 0)] if r[3] else []) + [(SPECIAL_SET, 0)]),
+                    extradata=extra(0x2800), move_id=0x8001, win_end=min(32767, r[2]['win_end'] + late),
+                    start_frame=1, option=0) if isinstance(r, tuple) else r
+               for r in dispatch if not isinstance(r, tuple) or r[1] in codes]
+    clears = len(cleared) - sum(not isinstance(r, tuple) for r in dispatch)
+    dispatch, rows_out = [r for r in dispatch if not isinstance(r, tuple)], cleared
     captures, captured = [], set()
     for row in rows:
         values = M.reqs(c.k, row['req'])
@@ -291,7 +316,7 @@ def buffered_special(c, source, targets):
                   extradata=extra(0x2800), win_start=1, win_end=last,
                   start_frame=1, move_id=0x8001, option=0) for contact in (46, 47)
              if source not in c.defn.MOVESET.get('noncontact_special_cancels', ())]
-    c.T['cancels'] += latch + captures + dispatch + body[:end + 1]
+    c.T['cancels'] += latch + captures + rows_out + body[:end + 1]
     # Reset at move entry, including repeated normals and the next string hit.
     # TTT2 runs end_props every frame; clearing there destroys early captures.
     # Clone the entry list rather than changing shared data.
@@ -307,6 +332,8 @@ def buffered_special(c, source, targets):
                        dict(req=req([]), id=CONTACT_SET, value=0)] + kept + [dict(req=0, id=M.END_REQ['ttt2'], value=0)]
     c.stats['special input capture rows restored'] += len(captures)
     c.stats['buffered special dispatch rows restored'] += len(dispatch)
+    if clears:
+        c.stats['buffered special clears restored (Geese: no MAX cancel dash in MAX mode)'] += clears
 
 
 def restore_unbuffered_normal_strings(c):

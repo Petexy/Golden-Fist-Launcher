@@ -9,8 +9,8 @@ SHORT_NAME = 'NEGAN'
 TEKKEN7_ID = 50
 TEKKEN7_CODE = 'nsa'
 CODE = 'nsa'
-REVISION = 2                  # his moves' sound effects (Tekken 7's bank 15); effects at his bat's point; his knife;
-                              # his bat stance's low parries (2)
+REVISION = 3                  # his moves' sound effects (Tekken 7's bank 15); effects at his bat's point; his knife;
+                              # his bat stance's low parries (2); his own Tekken 7 tailspin (3)
 SEX = 'male'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -78,6 +78,9 @@ MOVESET = {
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('Na_2rp', 'Na_3lklprpkm', 'Na_4lrp', 'Na_4rprp', 'Na_Batrp', 'Na_Batrplk',
                              'Na_lprpwp'), True),
+    # his counter-hit tailspin (Na_3lplprp): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead of the donor's
+    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^Na_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['na_s%02d' % k for k in range(4)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['na_w%02d' % k for k in range(4)])],         # win poses

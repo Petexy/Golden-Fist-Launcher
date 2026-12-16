@@ -8,7 +8,7 @@ SHORT_NAME = 'CHLOE'          # her name on the 2D screens (TTT2 shows short nam
 TEKKEN7_ID = 22               # her id in Tekken 7's roster (TKMovesets2 writes it into the .tkmvst header)
 TEKKEN7_CODE = 'dnc'          # her code in Tekken 7's files (AkBankVoiceDNC.bnk, Item/Meshes/dnc/)
 CODE = 'dnc'                  # her three-letter code in the pack (not a code TTT2 already has)
-REVISION = 1                  # her moves' sound effects (Tekken 7's bank 15)
+REVISION = 2                  # her moves' sound effects (Tekken 7's bank 15); her own Tekken 7 side-hit launch (2)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -127,6 +127,10 @@ MOVESET = {
     'name': '[CHLOE]',
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('Dc_1lklk', 'Dc_3lkrp', 'Dc_4rp', 'Dc_8lrk2', 'Dc_R_lklrk', 'Dc_lprprp', 'Dc_rkrk'), True),
+    # Dc_23rk_EXHG's hit on the opponent's side (the reaction's left fields; Tekken 7's other user, Dc_23rk_EX, is not
+    # in her pack): Tekken 7's own c_y00L (49 frames) instead of the donor's namesake (TTT2's: 50 frames, airborne 1-38
+    # the same, the opponent down 1 frame later)
+    'own_reactions': ('c_y00L',),
     'drop_moves': r'^Dc_Direct$',
     'direct': [(r'^Ju_sKAM00_$', 'move', ['Dc_sKAM00_']),                       # Jun's stance -> hers
                (r'^(ju|mk)_s', 'anim', ['dc_s%02d' % k for k in range(3)]),     # intros

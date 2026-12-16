@@ -9,7 +9,8 @@ SHORT_NAME = 'LIDIA'
 TEKKEN7_ID = 56
 TEKKEN7_CODE = 'nsd'
 CODE = 'nsd'
-REVISION = 1                  # her moves' sound effects (Tekken 7's bank 15), her own crouching d/f+3
+REVISION = 2                  # her moves' sound effects (Tekken 7's bank 15), her own crouching d/f+3;
+                              # her own Tekken 7 tailspin (2)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -80,6 +81,9 @@ MOVESET = {
                              'Nd_yokorp'), True),
     # her crouching d/f+3 (Odd-tooth Snake, ndod_sya_3lk) has the generic name Co_syalkF: hers, not the donor's
     'own_moves': r'^Co_syalkF$',
+    # her counter-hit tailspin (Nd_6rklkrk): Tekken 7's own sDw_screwL (airborne 1-39, 95 frames) instead of the donor's
+    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwL',),
     'drop_moves': r'^Nd_Direct$',
     'direct': [(r'^(ju|mk)_s', 'anim', ['nd_s%02d' % k for k in range(3)]),     # the donor's intros -> her
                (r'^ju_w', 'anim', ['nd_w%02d' % k for k in range(3)])],         # win poses

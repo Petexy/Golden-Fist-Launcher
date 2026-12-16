@@ -200,6 +200,12 @@ T7_AIR = {'t7': 614, 't8': 723}
 # flag slots left free (it keeps its value until the next such attack). Without a free variable the entry stays false.
 # Tekken 7's screws stay false
 LIFTED_SCREW = {'t7': False, 't8': True}
+# A Tekken 7 definition's MOVESET['lifted_screws'] (True) does the same for its screw entries (615): Geese's MAX-mode
+# f,d,d/f+1+2 (My_623EX) lifts a standing opponent (sDw_JACKup) and its automatic second hit (My_623EX2) plays its
+# screw entry, sDw_AIR_SPINL, the tailspin his MAX mode launches with in Tekken 7; with the entry false the second hit
+# played its air entry (aDw_ym_y01L), a knock-away 1.5 m off. Its variable is one no other conversion rule of the
+# fighter's takes (countdown_variables, state_flags) and neither the donor's moveset nor his ids use (lift_vars):
+# LIFT_VAR, else one of FLAG8_VARS (not counted down: each such attack sets it afresh before its hit)
 LIFT_VAR, LIFT_FRAMES = 2, 120
 # A slam is also told by its standing reaction (lands_at_once): airborne and falling in its first frame only, then
 # down (Tekken 7's aDw_tataki). Tekken 8 has that move unnamed, which the reaction map can pair with an air hit:
@@ -455,6 +461,20 @@ PROP_OVERRIDE['t8'].update(LATCH_PROPS['t8'])        # the latches' properties (
 # reaches its handler as value & 0xFFFF.) Variables 4..7 at +1548 + 4(k - 4) and 8..10 at +1564 + 4(k - 8): tests
 # >= 232 + k / 243..245, <= 261 + k / 272..274, == 290 + k / 301..303; set, add, subtract 0x806C + 3(k - 4) / 0x8081
 # + 3(k - 8) and the next two.
+# Tekken 7's countdown variables in their (variable, value) forms: 360 tests variable `param >> 16` == `param & 0xFFFF`,
+# 0x810c (in a requirement list: an action) sets it (value variable << 16 | value). They are the variables 251 + k /
+# 288 + k / 0x8076 + k name one by one (Akuma's side step tests (360, 1 << 16) beside 289 and sets (1, 40); the generic
+# CPU rows set variable 0 to 10..60 and test it 0 later: a cooldown the game counts down each frame). The id maps find
+# no TTT2 id for either (TTT2 has no such forms), so such lists were false and such actions left out. Geese's MAX mode
+# uses variable 9 as a one-frame block: in MAX mode 1+2+3 first meets the action-only row `[(176), (0x810c, 9 << 16 |
+# 1)]`, then MAX mode's activation `[(629, 500), (360, 9 << 16)]`, which the block makes false (with 360 made true and
+# the action left out, 1+2+3 started MAX mode again inside MAX mode, as often as the gauge allowed). A definition's
+# MOVESET['countdown_variables'] {Tekken 7 variable: TTT2 variable 1..3} names TTT2 variables the game counts down each
+# frame as well (sub_04336854), none its pack uses otherwise; their tests and sets convert to that variable's (== 0:
+# VAR_LE + k <= 0, == n: 290 + k; the set: VAR_SET[k]), conv_reqs
+COUNTDOWN_TEST, COUNTDOWN_SET = 360, 0x810c
+
+
 def var_ids(k):
     """TTT2's ids of moveset variable k (4..10): (>= test, <= test, == test, set, add, subtract); for 0..3 (1..3
     counted down each frame) the tests and the set: (>= test, <= test, == test, set)."""
@@ -1314,8 +1334,10 @@ class Converter:
     true_reqs = frozenset()             # (requirement, parameter) pairs true by the definition, set by __init__
     gated_damage8 = False               # the definition's MOVESET['gated_damage8'] (GATED_DAMAGE8), set by __init__
     # reactions of the fighter's that keep their own move where the reaction evidence puts another of the same kind in
-    # their place (MOVESET['own_reactions']: source names, '#<index>' for unnamed Tekken 8 moves (resolve_keys);
-    # target()), by __init__
+    # their place, or the donor has a move of the same name (MOVESET['own_reactions']: source names, '#<index>' for
+    # unnamed Tekken 8 moves (resolve_keys); target()), by __init__. Geese's ws3 tailspin sDw_screwR: the donor's
+    # (TTT2's common one) is airborne 1-32 where Tekken 7's is 1-39, the opponent down 7 frames sooner, before he can
+    # follow up (his other five tailspins, which Lars has not, were his own already)
     own_reactions = frozenset()
     # MOVESET['own_air_reactions8'] (Tekken 8, opt-in: Angel Jin): the fighter's unnamed reactions of an opponent in
     # the air keep Tekken 8's own move (target()), and its air slams their own spike (conv_hitconds), in place of the
@@ -1488,9 +1510,20 @@ class Converter:
         # (requirement, parameter) pairs the definition knows true for the fighter (Geese's MAX activation tests
         # Tekken 7's variable 9, which nothing he does sets)
         self.true_reqs = set(d.MOVESET.get('true_requirements', ()))
+        self.countdown = dict(d.MOVESET.get('countdown_variables', {}))     # (COUNTDOWN_TEST)
+        if any(not 1 <= v <= 3 for v in self.countdown.values()):
+            raise ValueError('countdown_variables: TTT2 counts down only its variables 1..3')
+        taken = {r['condition'] for r in donor.tables['requirements']} | {
+            x['id'] for t in ('extra_move_properties', 'move_begin_props', 'move_end_props') for x in donor.tables[t]}
+        for v in self.countdown.values():
+            if taken & set(var_ids(v)):
+                raise ValueError('countdown_variables: the donor\'s moves use TTT2 variable %d' % v)
         self.gated_damage8 = d.MOVESET.get('gated_damage8', False)
         self.flag_reqs, self.flag_props = state_flags(d.MOVESET)
         self.flag8 = self.flag8_slots()
+        self.lift7 = self.game == 't7' and bool(d.MOVESET.get('lifted_screws'))     # (LIFTED_SCREW)
+        if self.lift7:
+            self.free_vars = self.lift_vars()
         self.flag8_moves = collections.defaultdict(list)   # Tekken 8 move -> [(frame, gate list, TTT2 rows)] (FLAG8)
         self.drop_moves = drop_moves(d)
         self.ground_arcs = {}           # fighter move -> (frame, value) of its ground arc to bake (convert/arcs.py)
@@ -1639,7 +1672,7 @@ class Converter:
             return self.delta_move[mid]
         n = self.name(mid)
         standing8 = reaction and self.game == 't8' and self.standing8(mid)       # (FLOAT8, GUARD_FROM8)
-        if n in self.dn:
+        if n in self.dn and n not in self.own_reactions:
             return self.guard_copy8(mid, self.dn[n]) if standing8 else self.dn[n]
         r = self.react_remap.get(n) if n not in PRESERVE_T7_REACTIONS and n not in self.own_reactions else None
         if r and r in self.dn and reaction and self.own_air8 and self.air8(mid, n):
@@ -1658,7 +1691,8 @@ class Converter:
             return self.guard_copy8(mid, self.dn[r]) if standing8 else self.dn[r]
         # Shared attacks (FC jabs/kicks, jump attacks, throw follow-ups) can be absent from the donor too.
         # Import them when a retained input/follow-up reaches them, not only when a reaction needs them.
-        if self.cls[mid] == 'T' and not DROP_T_RE.search(n) and (
+        own = self.cls[mid] == 'G' and n in self.own_reactions          # (a donor namesake refused: own_reactions)
+        if (self.cls[mid] == 'T' or own) and not DROP_T_RE.search(n) and (
                 self.alloc_ok or self.is_state(mid) or (input_target and self.shared_input_target(mid))):
             idx = len(self.T['moves'])
             self.newidx[mid] = idx
@@ -1963,6 +1997,27 @@ class Converter:
         self.free_vars = [LIFT_VAR] * lift + free
         return out
 
+    def lift_vars(self):
+        """The moveset variables a Tekken 7 definition's lifted screws can take (LIFTED_SCREW): LIFT_VAR, then
+        FLAG8_VARS, less the definition's countdown_variables and state_flags ones and those whose ids the donor's
+        moveset has or the fighter's ids map to (the id maps, the overrides)."""
+        k, d, g = self.k, self.d, self.game
+        taken = set(self.countdown.values()) | set(self.flag_props.values()) | {v for v, _ in self.flag_reqs.values()}
+        donor = {r['condition'] for r in d.tables['requirements']}
+        ids = {r['condition'] for r in k.tables['requirements']}
+        for t in ('extra_move_properties', 'move_begin_props', 'move_end_props'):
+            donor |= {x['id'] for x in d.tables[t]}
+            ids |= {x['id'] for x in k.tables[t]}
+        mapped = set()
+        for c in ids:
+            b, how = (self.req_map if c < 0x8000 else self.prop_map).lookup(c)
+            mapped |= {REQ_OVERRIDE[g].get(c), PROP_OVERRIDE[g].get(c), b if how in M.MAPPED else None}
+        out = []
+        for v in (LIFT_VAR,) + FLAG8_VARS:
+            if v not in out and v not in taken and not (donor | mapped) & set(var_ids(v)):
+                out.append(v)
+        return out
+
     def flag8_test(self, slot, value):
         """A test of flag slot `slot`'s value: TTT2's row for it, None (true: left out) or False."""
         k = self.flag8.get(slot)
@@ -2234,6 +2289,14 @@ class Converter:
                 on = p != 0 if kind == 'equals' else kind == 'set'
                 rows.append({'condition': VAR_GE + k, 'param': 1} if on else {'condition': VAR_LE + k, 'param': 0})
                 self.stats['state flag tests -> moveset variables'] += 1
+                continue
+            if g == 't7' and c in (COUNTDOWN_TEST, COUNTDOWN_SET) and (p >> 16) in getattr(self, 'countdown', {}):
+                k, v = self.countdown[p >> 16], p & 0xFFFF
+                if c == COUNTDOWN_SET:
+                    rows.append({'condition': VAR_SET[k], 'param': v})
+                else:               # (== v: the <= test for 0, as TTT2's own cooldowns test it)
+                    rows.append({'condition': VAR_LE + k, 'param': 0} if v == 0 else {'condition': 290 + k, 'param': v})
+                self.stats['Tekken 7 countdown variables (360 / 0x810c) -> TTT2 counted-down variables'] += 1
                 continue
             latch = self.latch_row(c, row)
             if latch is not None:                 # one of the latches TTT2 has too, in its (variable, value) form
@@ -4218,7 +4281,7 @@ class Converter:
         if self._lifted is None:
             g = self.game
             self._lifted = ((), {}, None)
-            if LIFTED_SCREW[g]:
+            if LIFTED_SCREW[g] or getattr(self, 'lift7', False):
                 hcs, lifters = lifted_screws(self.k, SCREW[g])
                 if hcs and not self.free_vars:
                     self.stats['Tekken 8 tornado entries of a string that lifts: no free moveset variable (false)'] += 1

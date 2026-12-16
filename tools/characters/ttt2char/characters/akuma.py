@@ -16,7 +16,9 @@ REVISION = 4                  # his gauge (1: packs made before have his EX move
                               # a standing opponent), his chained fireballs' every hit: Shakunetsu's and EX
                               # hadouken's link by link, 8 frames apart, each its own reaction; EX Shakunetsu's
                               # and Messatsu Gou Hadou's on consecutive frames, the last one's reaction
-                              # (moveset.PROJ_AT_ONCE) (4)
+                              # (moveset.PROJ_AT_ONCE); his jump attacks' quick landing after a hit or a block,
+                              # his air Tatsumaki, his air fireballs held as Tekken 7 holds them; his own Tekken 7
+                              # tailspin (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (
@@ -137,6 +139,10 @@ MOVESET = {
         'Ry_shoryuB2': ('Mx_saving_cn',),
     },
     'noncontact_special_cancels': ('Ry_hadohB', 'Ry_hadoh', 'Ry_Shadoh', 'Ry_ShadohB', 'Ry_ShadohB2'),
+    # his air Tatsumaki (jump, qcb+3 / 4 / 3+4): Tekken 7's jumps go on to it on a rising (630) and a falling (631)
+    # row, which TTT2 has no test for (specialcancels.restore_jump_specials)
+    'jump_special_inputs': ('Mx_tatumaki_air', 'Mx_tatumaki_airF', 'Mx_tatumaki_airB',
+                            'Mx_tatumaki_airEX', 'Mx_tatumaki_airEXF', 'Mx_tatumaki_airEXB'),
     # Preserve T7's early motion capture and contact-time dispatch.
     'buffered_special_cancels': True,
     'buffered_special_timing': {
@@ -149,6 +155,9 @@ MOVESET = {
         'Co_t_slp00': ('Co_syarp03',),
         'Co_syalp00': ('Co_syarp03',),
     },
+    # his counter-hit tailspin (Mx_rklk, Ry_EXtatumaki4, Ry_6lrk_EXtatumaki3): Tekken 7's own sDw_screwR (airborne 1-39,
+    # 95 frames) instead of the donor's namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwR',),
     # Messatsu Gou Hadou (5 x 20) and EX Shakunetsu (3 x 12) hit on consecutive frames, their links as the hits of
     # one projectile: in TTT2 a link's air reaction carries the victim out of the held next link's reach, so link
     # by link (Tekken 7's 8 frames apart) the super lands 2 of 5 and EX Shakunetsu 2 of 3 at 2 m; Shakunetsu and
