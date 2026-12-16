@@ -29,17 +29,19 @@ while read -r name reason; do
     pattern=${name%\*}
     [ "$pattern" = "$name" ] && pattern="$name\$" || pattern="$pattern.*"
     matched=$(grep -cx -- "$pattern" <<<"$all" || true)
-    [ "$matched" -gt 0 ] || { echo "run_tests.sh: tests-excluded.txt names $name, which no test of this build is" >&2; exit 1; }
+    # (A test the build has not, e.g. the importer's test without the PC's numpy and Pillow: nothing to leave out.)
+    [ "$matched" -gt 0 ] || { echo "  $name: not in this build"; continue; }
     echo "  $name ($matched): $reason"
     patterns+=("$pattern")
     excluded=$((excluded + matched))
 done <"$here/tests-excluded.txt"
 sed -n 's/^#   /  /p; s/^#     /    /p' "$here/tests-excluded.txt" | sed '1i\Cases left out inside tests on Android:' | head -c 4000
-regex="^($(IFS='|'; echo "${patterns[*]}"))"
+leave_out=()
+[ ${#patterns[@]} -gt 0 ] && leave_out=(-E "^($(IFS='|'; echo "${patterns[*]}"))")
 
 # (A clean folder for them on the device: a test's scratch from an earlier run is not this run's.)
 "$ADB" -s "$ANDROID_SERIAL" shell rm -rf "${TTT2_TEST_ROOT:-/data/local/tmp/ttt2-tests}"
 echo "Run on $ANDROID_SERIAL ($("$ADB" -s "$ANDROID_SERIAL" shell getprop ro.product.cpu.abi | tr -d '\r')," \
     "Android $("$ADB" -s "$ANDROID_SERIAL" shell getprop ro.build.version.release | tr -d '\r')):" \
     "$(($(wc -l <<<"$all") - excluded)) of $(wc -l <<<"$all") tests"
-ctest --test-dir "$build" -E "$regex" --output-on-failure --no-tests=error "$@"
+ctest --test-dir "$build" ${leave_out[@]+"${leave_out[@]}"} --output-on-failure --no-tests=error "$@"
