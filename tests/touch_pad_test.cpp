@@ -196,10 +196,18 @@ void screen() {
     pad.up(1);
     check(!pad.screen_finger(), "lifted: the screen untouched");
     pad.clear();
-    // A control left out (PAINT has no d-pad: its tools are under it): its place is the screen's.
-    l.controls[kDpad].enabled = false;
-    pad.set_layout(l);
-    check(!pad.down(5, l.controls[kDpad].x, l.controls[kDpad].y) && pad.screen_finger(), "no d-pad: the screen's");
+    // PAINT: no d-pad, L down in the - and + row (its tools are a column at the left, under both): their places
+    // are the screen's.
+    const Layout p = for_paint(l);
+    pad.set_layout(p);
+    check(!pad.down(5, l.controls[kDpad].x, l.controls[kDpad].y) && pad.screen_finger(), "PAINT: no d-pad");
+    pad.clear();
+    check(hit(p, at(l, kL).x, at(l, kL).y) == -1 && hit(p, at(p, kL).x, at(p, kL).y) == kL &&
+              at(p, kL).y == at(p, kMinus).y && at(p, kL).x == at(l, kL).x,
+          "PAINT: L in the - and + row");
+    // (Clear of the - button and of the screen's left edge.)
+    check(at(p, kMinus).x - at(p, kMinus).w / 2 - (at(p, kL).x + at(p, kL).w / 2) > 30 * kMm,
+          "PAINT: L well left of -");
 }
 
 } // namespace

@@ -93,6 +93,11 @@ constexpr float kClear = 1; // from a cut-out (the safe area's edge)
 // rounded corners (window pixels; empty: all of it).
 Layout layout(Rect area, float px_per_mm, Rect safe = {});
 
+// The layout for CUSTOMIZE's PAINT screen, whose tools are a column at the
+// left (picked by touch there): no d-pad, and L down in the - and + row,
+// off the tools.
+Layout for_paint(Layout layout);
+
 // The control a finger at x, y takes: -1 for none. A zone (a pair, 2+Tag)
 // first, then the control whose touch area it is deepest in (a pill's own
 // shape counts as its middle). `held`: the control the finger holds now,

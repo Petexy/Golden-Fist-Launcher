@@ -503,14 +503,14 @@ void layout_pad(bool paint) {
     if (same(area, laid_area) && same(safe, laid_safe) && paint == laid_paint) return;
     laid_area = area, laid_safe = safe, laid_paint = paint;
     touch_pad::Layout l = touch_pad::layout(area, pad_px_per_mm(), safe);
-    l.controls[touch_pad::kDpad].enabled = !paint;
+    if (paint) l = touch_pad::for_paint(l);
     g_pad.set_layout(l);
     std::fprintf(
         stderr,
         "ttt2: on-screen gamepad: laid out on %.0fx%.0f pixels at %.0f,%.0f (safe area %.0f,%.0f %.0fx%.0f)%s\n",
         static_cast<double>(area.w), static_cast<double>(area.h), static_cast<double>(area.x),
         static_cast<double>(area.y), static_cast<double>(safe.x), static_cast<double>(safe.y),
-        static_cast<double>(safe.w), static_cast<double>(safe.h), paint ? ", for PAINT: no d-pad" : "");
+        static_cast<double>(safe.w), static_cast<double>(safe.h), paint ? ", for PAINT: no d-pad, L lower" : "");
 }
 
 // The pad's picture, given to the renderer when it changes.

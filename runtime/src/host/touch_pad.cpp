@@ -79,6 +79,12 @@ Layout layout(Rect area, float px_per_mm, Rect safe) {
     return l;
 }
 
+Layout for_paint(Layout l) {
+    l.controls[kDpad].enabled = false;
+    l.controls[kL].y = l.controls[kMinus].y;
+    return l;
+}
+
 int hit(const Layout& layout, float x, float y, int held) {
     // The smallest (not a zone, not held, depth) wins.
     int best = -1;
