@@ -10,10 +10,14 @@
 #include "status.h"
 #include "steps.h"
 
+#include "display.h"
+#include "game_ini.h"
 #include "i18n.h"
+#include "settings.h"
 #include "utf8_path.h"
 
 #include <SDL3/SDL.h>
+#include <android/log.h>
 #include <jni.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -1478,7 +1482,22 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
 namespace launcher::app {
 
 // (Linux's AppImage and its self-update: an APK is updated by Android, so there is none of either.)
-void appimage_first_frame() {}
+// The launcher's first frame, said in logcat (tag GoldenFist) with the settings it starts with as Settings shows them:
+// display.ini's added fighters' detail, game.ini's on-screen gamepad and android.ini's Vulkan driver (a phone's own
+// defaults when the files have none). The app's storage is closed to adb on phones, logcat is not; CI's emulator
+// test reads this line (tools/android/smoke_apk.sh).
+void appimage_first_frame() {
+    const fs::path display_file = Places::from_environment().display();
+    model::DisplayController display(display_file);
+    display.load();
+    model::GameController game(game_ini::beside(display_file));
+    game.load();
+    const std::string detail(display::name_of(display.settings().fighter_detail));
+    const char* touch = model::kTouchGamepadValues[game.touch_gamepad()];
+    __android_log_print(ANDROID_LOG_INFO, "GoldenFist",
+                        "launcher: first frame drawn; fighters' detail %s, on-screen gamepad %s, Vulkan driver %s",
+                        detail.c_str(), touch, android::vulkan_driver().c_str());
+}
 std::string appimage_no_window() { return {}; }
 std::string LinuxUpdateFiles::sha256(const fs::path&) { return {}; }
 
