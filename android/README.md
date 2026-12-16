@@ -98,6 +98,10 @@ Both scripts print their usage with `--help`.
 | Our Java, resources, icon and the GPU check (`libttt2check.so`) | MIT (this repository) |
 | SDL 3's Java part (`org.libsdl.app`, compiled into `classes.dex`) | zlib |
 | LLVM's libc++ in `libttt2check.so` (static, from the NDK) | Apache-2.0 WITH LLVM-exception |
+| The build kit (`assets/kit`): LLVM's clang and lld (`libclang-ld-lld.so`) and the libraries the game is linked with | Apache-2.0 WITH LLVM-exception and others (the kit's `NOTICE`) |
+| Mesa's Turnip (`libvulkan_freedreno.so`) and libadrenotools, arm64 only | MIT and others (Mesa's `docs/license.rst`); BSD-2-Clause |
+
+The APK's `assets/NOTICE.txt` holds every licence text (`tools/android/apk.sh` writes it).
 
 The game program the player builds (never in the APK) also holds SDL 3 (zlib), zstd (BSD-3-Clause), OpenSSL's
 libcrypto (Apache-2.0), shaderc with glslang and SPIRV-Tools (Apache-2.0, BSD-3-Clause and others), ZArchive (MIT-0),
