@@ -926,6 +926,9 @@ THROW_LEVEL = 0xA00                  # a throw's hit level (its low half), in bo
 # Tekken 7's 2D arcs and Tekken 8's (Clive's; his air moves baked too: bake_air8) (convert/arcs.py; Tekken 8's 0x8226 /
 # 0x8227 are other properties)
 ARCS = {'t7': (arcs.ARC, arcs.AIR_MOVE), 't8': (arcs.ARC8, arcs.AIR_MOVE8)}
+# Tekken 7's arc hold (0x822b), as a property and as a requirement list's action: the runtime's ARC_HOLD (the jump
+# rows into the air fireballs / Shippukens, the dive kicks' first frames); its let-go pairs: arc_release
+REQ_OVERRIDE['t7'][arcs.HOLD['t7']] = PROP_OVERRIDE['t7'][arcs.HOLD['t7']] = arcs.ARC_HOLD
 JUGGLE_BIT = 0x40                    # a move's bitfield: TTT2 flies the fighter from its pose's height (bake_air8)
 # Tekken 8's 0x8339 (at frame 0x8001, value -n): the move goes on from frame n + 1 of its clip, where the move before it
 # left it (that one's cancel into it at its frame n; Clive's Burning Rain landing #1476 is the slam #1475's clip from
@@ -2085,12 +2088,16 @@ class Converter:
             move['cancel'] = tagsystem.write(self.T, 'cancels', cl[:-1] + [into, end])
             self.stats['Tekken 8 recovery on block: moves recovering later when blocked'] += 1
 
-    def conv_reqs(self, i, overrides=None):
-        """A Tekken 7 requirement list -> (the new list's index, ok); ok False: the list can never be true."""
+    def conv_reqs(self, i, overrides=None, arc_way=None):
+        """A Tekken 7 requirement list -> (the new list's index, ok); ok False: the list can never be true. arc_way: the
+        list is the rising one of a let-go pair (arc_release): its test of the arc's way left out, its scale ARC_SCALE
+        with this value (both ways')."""
         if i is None:
             return None, True
         g = self.game
         key = ('req', i, tuple(sorted(overrides.items()))) if overrides else ('req', i)
+        if arc_way is not None:
+            key += ('arc way', arc_way)
         counted = self.counted and self.counted & {p >> 16 for c, p, _ in self.req_rows(i) if c in COUNT_VAR[g]}
         if counted:                               # (the list names a counted hold's variable: converted for it)
             key += ('counted',) + tuple(sorted(counted))
@@ -2102,6 +2109,11 @@ class Converter:
             return self.cache[key]
         rows, res = [], None
         for c, p, row in self.req_rows(i):
+            if arc_way is not None and c in arcs.WAY[g]:          # (either way: the pair's other list is this one)
+                continue
+            if arc_way is not None and c == arcs.SCALE[g]:
+                rows.append({'condition': arcs.ARC_SCALE, 'param': arc_way})
+                continue
             if (c, p) in self.true_reqs:
                 self.stats['requirements true by the definition'] += 1
                 continue
@@ -2250,10 +2262,17 @@ class Converter:
         outer_hit, self.hit_latch = self.hit_latch, hit                       # (a group's stay 46: HIT_HELD)
         outer_whiff, self.whiff_list = self.whiff_list, table == 'cancels' and i in self.proj_whiffs
         rows = list(M.cancels(self.k, i, table, end))
+        released = None                          # (the second row of a let-go pair: arc_release)
         for n, c in enumerate(rows):
+            if n == released:
+                continue
             if n + 1 < len(rows) and self.same_either_way(c, rows[n + 1]):
                 self.stats['contact tests with the same row either way (left out)'] += 1
                 continue
+            way = self.arc_release(c, rows[n + 1]) if n + 1 < len(rows) else None
+            if way is not None:
+                released = n + 1
+                self.stats['arc let-go pairs (rising, falling) made one row'] += 1
             d = dict(direction=c['direction'], button=c['button'], req=None, extradata=None,
                      win_start=c['win_start'], win_end=c['win_end'], start_frame=c['start_frame'],
                      move_id=c['move_id'], option=0)
@@ -2277,7 +2296,7 @@ class Converter:
                     d['move_id'] = self.target(c['move_id'], input_target=True) or 0
                 out.append(d)
                 break
-            reqs = [r for r, ok in (self.conv_reqs(c['req'], o) for o in self.or_variants(c['req'])) if ok]
+            reqs = [r for r, ok in (self.conv_reqs(c['req'], o, way) for o in self.or_variants(c['req'])) if ok]
             if not reqs:
                 self.stats['cancel dropped: requirement'] += 1
                 continue
@@ -2324,6 +2343,24 @@ class Converter:
         extras = self.k.tables['cancel_extras']
         return extras[row['extradata']]['value'] == extras[after['extradata']]['value'] and \
             self.k.resolve_alias(row['move_id']) == self.k.resolve_alias(after['move_id'])
+
+    def arc_release(self, row, after):
+        """The ARC_SCALE value when a cancel row and the next are a 2D arc's let-go (convert/arcs.py: two rows that
+        only take actions, one on the arc rising and one falling, the hold let go and the arc scaled either way), else
+        None: they become one row (the first, its test of the way left out, its scale both ways')."""
+        if not arcs.WAY[self.game] or row['direction'] in (M.LIST_END, M.GROUP, M.GROUP_END) or \
+                any(row[x] != after[x] for x in ('direction', 'button', 'win_start', 'win_end', 'start_frame')):
+            return None
+        first, second = ([(c, p) for c, p, _ in self.req_rows(r['req'])] for r in (row, after))
+        value = arcs.release_scale(first, second, self.game)
+        if value is None or row['extradata'] is None or after['extradata'] is None:
+            return None
+        extras = self.k.tables['cancel_extras']
+        if extras[row['extradata']]['value'] != tagcombo.ACTION_ONLY or \
+                extras[after['extradata']]['value'] != tagcombo.ACTION_ONLY or \
+                self.k.resolve_alias(row['move_id']) != self.k.resolve_alias(after['move_id']):
+            return None
+        return value
 
     def or_variants(self, i):
         """The overrides requirement list i converts with: one {id: TTT2 id} per combination of its REQ_OR ids'
