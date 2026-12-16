@@ -13,7 +13,7 @@ CODE = 'mry'
 SEX = 'male'
 REVISION = 4                  # his gauge and MAX mode (packs made before have his EX moves and supers free);
                               # his cancel rows' sound effects, his own back-turned 3 and 4 (2); his counters (3);
-                              # EX Double Reppuken's last hit on an airborne opponent plays Tekken 7's (4)
+                              # Double Reppuken's five links one by one, 8 frames apart, each its own reaction (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (

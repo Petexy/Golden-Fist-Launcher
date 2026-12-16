@@ -550,38 +550,6 @@ class Slams(unittest.TestCase):
         i = self.t7_hits(([615], self.screw), ([614], self.slam), ([], self.ground))
         self.assertEqual(self.converted(i), [(self.r466, self.after), (self.r_none, self.ground)])
 
-    def test_a_projectile_chains_airborne_entries_are_its_last_links(self):
-        """A Tekken 7 projectile that turns into others on its hits (Akuma's hcb+2: a hold, a hold, a knock-back) is one
-        TTT2 projectile hitting on: its first hit's standing entry, every airborne entry the last link's (the holds lift
-        the opponent, so Tekken 7's later hits are airborne ones)."""
-        knock = self.T.reaction(15)
-        first = self.t7_hits(([614], self.air), ([], self.ground))
-        last = self.t7_hits(([614], knock), ([], self.screw))
-        hits = [(h['req'], h['reactions']) for h in TS.hits(self.c.T, self.c.conv_hitconds(first, air_from=last))]
-        self.assertEqual(hits, [(self.r466, knock), (self.r_none, self.ground)])
-        self.assertEqual(self.converted(first), [(self.r466, self.air), (self.r_none, self.ground)])   # (alone: as it is)
-
-    def test_a_projectile_chain_on_a_standing_opponent(self):
-        """chain_hitconds: the first link's standing entry when its reaction's move lifts the opponent (airborne
-        frames), else the last link's whole list (Akuma's EX hadouken: a stun, then the knock-down)."""
-        self.t7.tables.update(moves=[dict(airborne_end=0), dict(airborne_end=30)],
-                              reactions=[dict(default=0), dict(default=1)])
-        self.t7.resolve_alias = lambda m: m
-        knock = self.T.reaction(15)
-        conv = {0: self.ground, 1: self.air}            # Tekken 7 reaction -> the converted one
-        self.c.conv_reaction = lambda rx: conv.get(rx, rx)
-        last = self.t7_hits(([614], knock), ([], knock))
-        stun = self.t7_hits(([614], self.air), ([], 0))     # standing: reaction 0, its move never airborne
-        hits = [(h['req'], h['reactions']) for h in TS.hits(self.c.T, self.c.chain_hitconds(stun, last))]
-        self.assertEqual(hits, [(self.r466, knock), (self.r_none, knock)])
-        hold = self.t7_hits(([614], self.air), ([], 1))     # standing: reaction 1, airborne frames 1..30
-        hits = [(h['req'], h['reactions']) for h in TS.hits(self.c.T, self.c.chain_hitconds(hold, last))]
-        self.assertEqual(hits, [(self.r466, knock), (self.r_none, self.air)])
-        self.assertEqual(self.c.stats['projectile chains: hit conditions of the last projectile (all)'], 1)
-        self.assertEqual(self.c.stats['projectile chains: hit conditions of the last projectile (airborne)'], 1)
-        alone = [(h['req'], h['reactions']) for h in TS.hits(self.c.T, self.c.chain_hitconds(stun, None))]
-        self.assertEqual(alone, [(self.r466, self.air), (self.r_none, self.ground)])
-
     def test_slam_told_by_its_reaction(self):
         """A slam the reaction map pairs with an air hit (Tekken 8's unnamed aDw_tataki: Reina's d/f+1,2): its
         standing reaction lands at once (airborne and falling in frame 1 only, then down), so it is a slam too."""

@@ -13,7 +13,8 @@ SEX = 'male'
 REVISION = 4                  # his gauge (1: packs made before have his EX moves free); its full sound (2);
                               # his cancel rows' sound effects, his own back-turned kicks, Demon Flip in the air
                               # and its Hyakkigozan landing (3); Demon Flip's arc in game frames (its grab reaches
-                              # a standing opponent), his Shakunetsu / EX fireballs' every hit (4)
+                              # a standing opponent), his Shakunetsu / EX fireballs' every hit, link by link,
+                              # 8 frames apart, each its own reaction (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (

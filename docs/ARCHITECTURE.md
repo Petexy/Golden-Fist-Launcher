@@ -2243,19 +2243,29 @@ title draws from them), from the side the camera was on, turning and
 closing in, and lets the title's camera take over when the stop ends.
 A Tekken 7 projectile hits a fighter once: Raging Storm's, allowed 10
 hits, deals its 43 once, while TTT2's deals its hits on every frame it
-touches the opponent (six of them, 140 and more). A projectile that hits
-more turns into the next on its hit (a cancel row testing 784, the
-projectile hit, or 785, the projectile met a fighter, with option 0x40;
-787 blocked): Double Reppuken's and Messatsu Gou Hadou's five of 13 and
-20, Shakunetsu Hadouken's three of 9. TTT2's projectiles have such
-cancel lists but no test for their own hit, so a 2D fighter's projectile
-gets the chain's length as its hits (they come on consecutive frames,
-Tekken 7's 8 frames apart). TTT2's projectile has one hit-condition list
-for all its hits: its entries for an airborne opponent are the last
-link's (the first hit lifts the opponent, so Tekken 7's later hits are
-airborne ones, and the last one's reaction is the one seen: Shakunetsu's
-knock-back), its standing entry the first link's (the last link's when
-the first does not lift: EX hadouken's stun, then its knock-down).
+touches the opponent (six of them, 140 and more), so a 2D fighter's
+projectiles get one hit. A projectile that hits more turns into the next
+on its hit, link by link, in both games: its cancel list runs every
+frame of its life, tests its own contact with a fighter (Tekken 7's 784
+hit or blocked, 785 hit, 786 blocked; TTT2's 620, 621, 622: the
+projectile hit this frame and the fighter's hit events), and a row with
+option 0x40 turns it into another projectile (`moveset.PROJ_CONTACT`),
+re-initialised from that row the next frame where it is, at the speed it
+had: its hits, life and delay (both games; Tekken 7's links' own speeds
+go unused). The links after the first have a delay of 7 frames (held
+still, hitting no one), so the hits come 8 frames apart, each with its
+own hit conditions: Shakunetsu Hadouken's three of 9 at 33, 41, 49 (the
+burn, the lift, the knock-back), Double Reppuken's and Messatsu Gou
+Hadou's five of 13 and 20. Tekken 7's 787 and 788 have no TTT2 test:
+their rows (Double Reppuken's weaker chain, a clash) stay out. TTT2
+marks the turn by clearing the slot's fighter (+64), which its
+initialisation takes for "in place", and leaves it cleared: a link's hit
+sound of the fighter's own then faulted on a null fighter. Tekken 7
+keeps the owner, so `title/roster.cpp` gives an added fighter's
+projectile its fighter back after that initialisation (`sub_041CE5A8`),
+and the projectile's look (the effect riding on it,
+`projectile_look_place`) goes on with the slot's new row when the old
+row's cancel list names it.
 
 The 2D fighters' sound effects (`convert/sounds.py`): Tekken 7 plays a move's
 sound with 0x84c4 / 0x84c6 = bank << 24 | n, bank 15 being the common sound
