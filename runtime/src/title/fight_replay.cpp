@@ -23,9 +23,22 @@
 //   last a, "225:a/6")
 //   TTT2_FIGHT_DUMP=100,1000: the raw structs of those frames as well, to
 //   find what two runs disagree on.
+//   TTT2_FIGHT_SEED=n: the seed of the game's random numbers (below;
+//   default 1), to try the fight with other draws.
 // Two runs with the same setting agree on every line (P1 Devil Jin's moves
 // against the Practice dummy, 1872 frames); what they disagree on is masked
 // in the hash (below).
+//
+// The game's random numbers: one generator (drand48's multiplier on 32
+// bits, its state at (*0x1084FEBC) + 16), seeded from the clock (OSGetTick
+// through the title's stub sub_06ED650C) as a mode starts; each battle's
+// situation set-up (sub_039C2DB0) then takes the next of 64 seeds drawn
+// from it. The fighters draw from it as their moves start (sub_0414FA10:
+// +540, a move's variants), so with the clock's seed the same presses on the
+// same frames could end in another move (Asuka's d/f+1+2 against the
+// Practice dummy: either of two, run to run, in the same program), as they
+// can on the Wii U. With TTT2_FIGHT_INPUT the seed is fixed instead, so
+// that a replay repeats; players keep the clock's.
 
 #include "title/fight_replay.h"
 
@@ -47,14 +60,15 @@ constexpr uint32_t kPlayerSize = 10592;
 // The struct's words, those that hold an address in the heap the title
 // loads movesets and the like into (0x30000000-0x37FFFFFF) as 0: what is
 // loaded where differs from run to run (loads finish in another order),
-// not what the fight does (as floats those would be 5e-10 to 3e-5); and
-// +540, which two runs with the same presses disagree on from their first
-// frame (a count of the fighter's own, not of the fight).
+// not what the fight does (as floats those would be 5e-10 to 3e-5). (+540,
+// which two runs used to disagree on from their first frame, is the random
+// number the fighter's move drew as it started: the same with the seed
+// fixed, below.)
 uint64_t hash(const uint8_t* base, uint32_t at, uint32_t size) {
     uint64_t h = 0xCBF29CE484222325ull;
     for (uint32_t i = 0; i < size; i += 4) {
         uint32_t word = ppc::ld32(base, at + i);
-        if ((word >= 0x30000000u && word < 0x38000000u) || i == 540) word = 0;
+        if (word >= 0x30000000u && word < 0x38000000u) word = 0;
         for (int b = 0; b < 4; ++b) h = (h ^ ((word >> (8 * b)) & 0xFF)) * 0x100000001B3ull;
     }
     return h;
@@ -121,3 +135,19 @@ void fighters_frame(uint8_t* base, const uint32_t fighters[2]) {
 }
 
 } // namespace cafe::title::fight_replay
+
+// The title's OSGetTick stub: its only callers (0x06ED09D8, 0x06ED8804,
+// 0x06EDA0FC, 0x06EDD02C, the modes' starts) seed the random numbers with
+// it (the generator's state and the word after it).
+PPC_FUNC(sub_06ED650C_orig);
+PPC_FUNC(sub_06ED650C) {
+    sub_06ED650C_orig(ctx, base);
+    static const bool fixed = std::getenv("TTT2_FIGHT_INPUT") != nullptr;
+    if (!fixed) return;
+    static const uint32_t seed = [] {
+        const char* text = std::getenv("TTT2_FIGHT_SEED");
+        return text != nullptr ? static_cast<uint32_t>(std::strtoul(text, nullptr, 0)) : 1u;
+    }();
+    std::fprintf(stderr, "ttt2: fight replay: the random numbers seeded with %u (the clock's: %u)\n", seed, ctx.r[3]);
+    ctx.r[3] = seed;
+}
