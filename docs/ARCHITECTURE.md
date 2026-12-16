@@ -2255,15 +2255,23 @@ had: its hits, life and delay (both games; Tekken 7's links' own speeds
 go unused). The links after the first have a delay of 7 frames (held
 still, hitting no one), so the hits come 8 frames apart, each with its
 own hit conditions: Shakunetsu Hadouken's three of 9 at 33, 41, 49 (the
-burn, the lift, the knock-back), Double Reppuken's and Messatsu Gou
-Hadou's five of 13 and 20. Tekken 7's 787 and 788 have no TTT2 test:
-their rows (Double Reppuken's weaker chain, a clash) stay out. TTT2
-marks the turn by clearing the slot's fighter (+64), which its
-initialisation takes for "in place", and leaves it cleared: a link's hit
-sound of the fighter's own then faulted on a null fighter. Tekken 7
-keeps the owner, so `title/roster.cpp` gives an added fighter's
-projectile its fighter back after that initialisation (`sub_041CE5A8`),
-and the projectile's look (the effect riding on it,
+burn, the lift, the knock-back), EX hadouken's two of 10. Not every
+chain lands that way in TTT2: a link meets the victim of the one before
+in an airborne reaction (Tekken 7's burns are airborne moves) and plays
+its air entry, and TTT2's juggle arc carries that victim out of the held
+next link's reach (Double Reppuken's and Messatsu Gou Hadou's five of 13
+and 20 landed 2 of 5, EX Shakunetsu's third missed at 2 m). Their moves
+are listed in the definition (`MOVESET['projectile_chains_at_once']`,
+`moveset.PROJ_AT_ONCE`): such a chain is one projectile dealing its
+links' hits on consecutive frames, its airborne hit conditions the last
+link's (its last hit is what the opponent shows). Tekken 7's 787 and
+788 have no TTT2 test: their rows (Double Reppuken's weaker chain, a
+clash) stay out. TTT2 marks the turn by clearing the slot's fighter
+(+64), which its initialisation takes for "in place", and leaves it
+cleared: a link's hit sound of the fighter's own then faulted on a null
+fighter. Tekken 7 keeps the owner, so `title/roster.cpp` gives an added
+fighter's projectile its fighter back after that initialisation
+(`sub_041CE5A8`), and the projectile's look (the effect riding on it,
 `projectile_look_place`) goes on with the slot's new row when the old
 row's cancel list names it.
 

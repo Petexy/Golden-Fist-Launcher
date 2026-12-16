@@ -13,8 +13,10 @@ SEX = 'male'
 REVISION = 4                  # his gauge (1: packs made before have his EX moves free); its full sound (2);
                               # his cancel rows' sound effects, his own back-turned kicks, Demon Flip in the air
                               # and its Hyakkigozan landing (3); Demon Flip's arc in game frames (its grab reaches
-                              # a standing opponent), his Shakunetsu / EX fireballs' every hit, link by link,
-                              # 8 frames apart, each its own reaction (4)
+                              # a standing opponent), his chained fireballs' every hit: Shakunetsu's and EX
+                              # hadouken's link by link, 8 frames apart, each its own reaction; EX Shakunetsu's
+                              # and Messatsu Gou Hadou's on consecutive frames, the last one's reaction
+                              # (moveset.PROJ_AT_ONCE) (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (
@@ -147,6 +149,11 @@ MOVESET = {
         'Co_t_slp00': ('Co_syarp03',),
         'Co_syalp00': ('Co_syarp03',),
     },
+    # Messatsu Gou Hadou (5 x 20) and EX Shakunetsu (3 x 12) hit on consecutive frames, their links as the hits of
+    # one projectile: in TTT2 a link's air reaction carries the victim out of the held next link's reach, so link
+    # by link (Tekken 7's 8 frames apart) the super lands 2 of 5 and EX Shakunetsu 2 of 3 at 2 m; Shakunetsu and
+    # EX hadouken keep Tekken 7's spacing (convert/moveset.py PROJ_AT_ONCE)
+    'projectile_chains_at_once': ('Ry_shinhadouken', 'Ry_ShadohEX'),
     'drop_moves': r'^Mx_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['mx_s%02d' % k for k in range(6)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['mx_w%02d' % k for k in range(2)])],         # win poses

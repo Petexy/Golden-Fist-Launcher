@@ -1,6 +1,7 @@
-"""Unit tests of the converter's Tekken 7 projectile chains (convert/moveset.py PROJ_CONTACT, conv_projectile,
-conv_proj_cancels): a projectile turning into the next on its hit keeps its links, one hit each, joined by TTT2's own
-contact tests, on made-up tables.
+"""Unit tests of the converter's Tekken 7 projectile chains (convert/moveset.py PROJ_CONTACT, PROJ_AT_ONCE,
+conv_projectile, conv_proj_cancels): a projectile turning into the next on its hit keeps its links, one hit each, joined
+by TTT2's own contact tests, unless the definition names its move among the chains dealt at once (one projectile, the
+links as its hits), on made-up tables.
 
     python3 -m unittest -q tests/test_projectile_chains.py
 """
@@ -18,6 +19,7 @@ from ttt2char.convert import moveset  # noqa: E402
 from test_counted_holds import Source7, Map, Defn, reqs, END7  # noqa: E402
 
 HIT, CONTACT, BLOCKED, OTHER, CLASH = 785, 784, 786, 787, 788      # Tekken 7's projectile contact tests
+SPAWN = 0x820b                                                     # Tekken 7's projectile spawn
 SOUND = 0x8261                                                     # an action the made-up id map knows
 
 
@@ -39,8 +41,16 @@ class Projectiles(Source7):
                 win_start=1, win_end=32767, start_frame=1, move_id=to, option=option))
         return start
 
+    def spawner(self, *pis):
+        """A move spawning projectiles pis (Tekken 7's 0x820b): its name Mz_<index>."""
+        start = len(self.tables['extra_move_properties'])
+        self.tables['extra_move_properties'] += [dict(frame=18, id=SPAWN, value=pi) for pi in pis] + [
+            dict(frame=0, id=0, value=0)]
+        self.tables['moves'].append(dict(extraprops=start))
+        return self.move_name(len(self.tables['moves']) - 1)
 
-def converter(k, game='t7', gauge=True):
+
+def converter(k, game='t7', gauge=True, at_once=()):
     c = moveset.Converter.__new__(moveset.Converter)
     c.k, c.game, c.end, c.gauge = k, game, END7, gauge
     req, prop = {0: 0}, {SOUND: 0x81a0}
@@ -50,9 +60,12 @@ def converter(k, game='t7', gauge=True):
     c.T['cancels'].append(dict(direction=M.LIST_END))     # (a list before: 0 is no list in a projectile row)
     c.cache, c.stats, c.unmapped = {}, collections.Counter(), collections.Counter()
     c.defn, c.extra_index, c.hit_locations, c.opt_anims = Defn(), {}, {}, {}
+    if at_once:
+        c.defn = type('D', (), {'MOVESET': dict(Defn.MOVESET, projectile_chains_at_once=at_once)})()
     c.donor_sound = collections.defaultdict(set)
     c.known_sounds, c.effects, c.voice = set(), None, False
     c.conv_hitconds = lambda i: None if i is None else c.add('hit_conditions', dict(t7=i))
+    c.chain_hitconds = lambda first, last: c.add('hit_conditions', dict(t7=first, last=last))
     return c
 
 
@@ -128,6 +141,70 @@ class Chains(unittest.TestCase):
         self.assertEqual(words(c, c.conv_projectile(first))[4], 10)
         self.assertEqual(moveset.PROJ_CONTACT['t8'], {})
         self.assertEqual(sorted(moveset.PROJ_CONTACT['t7'].values()), [620, 621, 622])
+
+
+class AtOnce(unittest.TestCase):
+    """PROJ_AT_ONCE: the chains of the moves a definition names are one projectile dealing the links' hits (on
+    consecutive frames), with the last link's airborne hit conditions (chain_hitconds), and no turns."""
+
+    def two_chains(self):
+        """Shakunetsu's 3-link chain (spawned by one move) and a 5-link super (spawned by another)."""
+        k, shak = Chains.shakunetsu(None)
+        nxt = 0
+        for n in range(4):                     # the super's links, the last first, turning on 784 (787: no test)
+            nxt = k.projectile(k.links(((CONTACT,), 0x41, nxt), ((OTHER,), 0x41, nxt)) if nxt else None,
+                               delay=7, hc=50 + 10 * (4 - n))
+        super_ = k.projectile(k.links(((CONTACT,), 0x41, nxt), ((OTHER,), 0x41, nxt)), hits=10, hc=50)
+        return k, shak, super_, k.spawner(shak), k.spawner(super_)
+
+    def test_a_named_moves_chain_is_one_projectile_of_its_links_hits(self):
+        k, shak, super_, shak_move, super_move = self.two_chains()
+        c = converter(k, at_once=(super_move,))
+        i = c.conv_projectile(super_)
+        self.assertEqual(words(c, i)[4], 5)                     # the chain's five links (Tekken 7's 10: one each)
+        self.assertEqual(words(c, i)[1], 0)                     # its own delay: the hits come on consecutive frames
+        self.assertEqual(words(c, i)[20], 0)                    # no turn: its contact rows stay out (787: no test)
+        self.assertEqual(c.T['hit_conditions'][words(c, i)[19]], dict(t7=50, last=90))   # the last link's air entries
+        self.assertEqual(len(c.T['projectiles']), 1)             # (the links are not converted)
+        self.assertEqual(c.stats['projectile chains dealt at once (PROJ_AT_ONCE)'], 1)
+        self.assertEqual(c.stats['projectile cancel dropped: a contact row of a chain dealt at once (PROJ_AT_ONCE)'], 1)
+
+    def test_the_other_chains_stay_link_by_link(self):
+        """Akuma's Shakunetsu keeps Tekken 7's links 8 frames apart while his super is dealt at once."""
+        k, shak, super_, shak_move, super_move = self.two_chains()
+        c = converter(k, at_once=(super_move,))
+        i = c.conv_projectile(shak)
+        self.assertEqual(words(c, i)[4], 1)
+        self.assertEqual(rows(c, i), [([(621, 0)], 0x40, 20), ([(622, 0)], 0x40, 20)])
+        self.assertEqual(words(c, c.conv_projectile(super_))[4], 5)
+        c = converter(k)                                         # nothing named: every chain link by link
+        self.assertEqual(words(c, c.conv_projectile(super_))[4], 1)
+        self.assertEqual(rows(c, c.conv_projectile(super_)), [([(620, 0)], 0x40, 60)])
+
+    def test_the_chain_follows_hits_only(self):
+        """784 (hit or blocked) and 785 (hit) turns are the chain's links; 786 (blocked), 787 not; a loop ends."""
+        k = Projectiles()
+        k.tables['projectiles'].append(dict(raw=bytes(168), cancel=None, hit_condition=None))
+        a = k.projectile(None, hc=1)
+        b = k.projectile(k.links(((BLOCKED,), 0x41, a), ((OTHER,), 0x41, a)), hc=2)
+        first = k.projectile(k.links(((BLOCKED,), 0x41, a), ((HIT,), 0x41, b)), hc=3)
+        c = converter(k)
+        self.assertEqual(c.projectile_chain(first), [first, b])
+        k.tables['cancels'][k.tables['projectiles'][b]['cancel']].update(req=k.req((CONTACT, 0)), move_id=first)
+        self.assertEqual(c.projectile_chain(first), [first, b])  # (b back to the first: the chain ends)
+        self.assertEqual(moveset.PROJ_HIT, {'t7': (784, 785), 't8': ()})
+
+    def test_a_name_the_moveset_has_not_is_an_error(self):
+        k, shak, super_, shak_move, super_move = self.two_chains()
+        c = converter(k, at_once=(super_move, 'Mz_missing'))
+        with self.assertRaises(ValueError):
+            c.conv_projectile(super_)
+
+    def test_the_definitions_name_their_moves(self):
+        """Akuma's super and EX Shakunetsu, Geese's Double Reppuken (the moves spawning those chains)."""
+        from ttt2char.characters import akuma, geese
+        self.assertEqual(akuma.MOVESET['projectile_chains_at_once'], ('Ry_shinhadouken', 'Ry_ShadohEX'))
+        self.assertEqual(geese.MOVESET['projectile_chains_at_once'], ('My_EX_SPReppuu',))
 
 
 if __name__ == '__main__':
