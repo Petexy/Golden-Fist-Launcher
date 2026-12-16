@@ -10,7 +10,8 @@ TEKKEN7_ID = 25
 TEKKEN7_CODE = 'crz'
 CODE = 'crz'
 REVISION = 4                  # his moves' sound effects (Tekken 7's bank 15); his Overkill throw at his own frames (2);
-                              # his Claw Hammer deals 20 when it ends a juggle (3); his own Tekken 7 tailspin (4)
+                              # his Claw Hammer deals 20 when it ends a juggle (3); his own Tekken 7 tailspin and
+                              # side-hit launch (4)
 SEX = 'male'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -85,8 +86,10 @@ MOVESET = {
     # (TTT2 never scales a throw's damage in a combo); a jumping opponent still takes the 60
     'juggle_throw_damage': {'Cz_air_n': 20},
     # his tailspin (Cz_1lkrp, Cz_yoko_rp): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead of the donor's
-    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
-    'own_reactions': ('sDw_screwR',),
+    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner); Cz_WPunchip's hit on the
+    # opponent's side (the reaction's left fields): Tekken 7's own c_y00L_move (49 frames) instead of the donor's
+    # namesake (TTT2's: 50 frames, airborne 1-38 the same, the opponent down 1 frame later)
+    'own_reactions': ('sDw_screwR', 'c_y00L_move'),
     'drop_moves': r'^Cz_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['cz_s%02d' % k for k in range(3)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['cz_w%02d' % k for k in range(3)])],         # win poses

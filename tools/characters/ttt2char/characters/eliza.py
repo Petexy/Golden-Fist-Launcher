@@ -11,8 +11,8 @@ TEKKEN7_ID = 36               # her id in Tekken 7's roster (TKMovesets2 writes 
 TEKKEN7_CODE = 'elz'          # her code in Tekken 7's files (AkBankVoiceELZ.bnk, Item/Meshes/elz/)
 CODE = 'elz'                  # her three-letter code in the pack (not a code TTT2 already has)
 SEX = 'female'
-REVISION = 3                  # her gauge (1: packs made before have her EX moves free); its full sound (2); her own
-                              # crouching 2 and back-turned kicks (3)
+REVISION = 4                  # her gauge (1: packs made before have her EX moves free); its full sound (2); her own
+                              # crouching 2 and back-turned kicks (3); her own Tekken 7 side-hit launch (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (
@@ -178,6 +178,10 @@ MOVESET = {
         'motion_window': 24,
     },
     'normal_string_followups': {'Vp_lp00': ('Vp_lplp', 'Vp_lprp')},
+    # her projectiles' hit on the opponent's side (the ones Vp_energyA and Vp_energySP spawn: the reaction's left
+    # fields): Tekken 7's own c_y00L (49 frames) instead of the donor's namesake (TTT2's: 50 frames, airborne 1-38 the
+    # same, the opponent down 1 frame later)
+    'own_reactions': ('c_y00L',),
 
     'drop_moves': r'^Vp_Direct$',
     'direct': [(r'^Ju_sKAM00_$', 'move', ['Jn_sKAM00_']),                       # Jun's stance -> hers
