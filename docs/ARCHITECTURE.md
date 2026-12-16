@@ -1213,9 +1213,10 @@ r4 the menu); rows show and hide by `MenuSetVisible` and
 `MenuSetFocusable` (r3 0/1, r4 the entity's name). ULTIMATE SETTINGS is HUD
 Information's frame (`FramePracticeMenu01-09-04`, reached through ADVANCED
 SETTINGS) borrowed: TOUCH SELECT's switch goes there instead, and while it
-is ULTIMATE SETTINGS its header, first six rows' labels and descriptions
-(practice texts 1039, 669, 670, 674 to 677, 824 to 841) say its own, its
-other two rows are hidden, and its rows' values are its settings.
+is ULTIMATE SETTINGS its header, its eight rows' labels and descriptions
+(practice texts 1039, 669, 670, 674 to 679, 824 to 847; SLOW MOTION in
+ATTACK PROPERTIES' row, FULL GAUGE in HIT ANALYSIS') say its own, and its
+rows' values are its settings.
 (ADVANCED SETTINGS itself has no spare row: its frame holds its five.)
 Those values are
 select values (`SelectValuePracticeMenu01-09-04-NN`, names at `0x1031C9C8`
@@ -2756,7 +2757,14 @@ blocked attack's damage 37% / 50% and 75% / 100%; the gauge empties at a
 match's start and carries over between rounds (the title's situation
 set-up `sub_039C2DB0` keeps it for its round end, 26, its next round, 4
 and 6, and a match won, 7; a match's first round, 1 and 3, Practice's 12
-and 15 and the fighters' load, 23, empty it). As it reaches its most from
+and 15 and the fighters' load, 23, empty it). In Practice, ULTIMATE
+SETTINGS' FULL GAUGE (framedata's `kFullGauge`) fills every gauge at once
+and, after a spend (0x8220 with a negative value, noted with the move in
+play), again once the spender has been free (+1160 bit 0x100, latched: it
+lights as a move can be left and need not stay lit in the stance) in
+another move and its opponent is out of the reaction it was put in (+1152
+bits 12-15 clear): no full sound then.
+As it reaches its most from
 below, Akuma's and Eliza's play Tekken 7's `SE_battle_spgauge_full` (its
 gauge-full event's listener plays that common sound for them; no move
 does): the importer appends it as one more item sound and writes its

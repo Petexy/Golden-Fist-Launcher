@@ -29,6 +29,9 @@ else about playing, see [Playing](PLAYING.md).
   with the parts an attack reaches lit red; a window shows the fight from
   above as well, to see what a sidestep avoids; slow motion at half or a
   quarter speed.
+- **A full gauge in Practice** for the fighters with a 2D gauge (Akuma,
+  Eliza, Geese): ULTIMATE SETTINGS' FULL GAUGE keeps it full, through
+  position resets, refilled after each use.
 - **Input history in Practice**, as in Tekken 8: COMMAND HISTORY (on from
   the start of each Practice session) shows the player's inputs in a column
   on the left, newest on top, each with the frames it was held, in place of
@@ -71,6 +74,19 @@ with:
   the fight steps its frames at that rate (the same picture shown in
   between), and every button pressed meanwhile still counts. The pause
   menu keeps its speed.
+- FULL GAUGE: the gauge of every fighter that has one (Akuma's and
+  Eliza's Super Combo gauge, Geese's power gauge; Clive's ZAN gauge when
+  it is turned on in his character.ini), both players', is full from the
+  start of the session and after each position reset, so EX moves,
+  supers and Geese's MAX mode are there without building the gauge first.
+  A spend still plays as in a match (the cost, the flash, the bar emptying;
+  Geese's MAX mode runs its time) and the gauge fills up again once the
+  fighter can act again and the opponent is out of the hit: within one
+  move, its cancels or a combo the gauge holds what Tekken 7's would from
+  full, so an EX move still leaves too little for a super cancelled out of
+  it, and a combo practised here spends no more than a match allows.
+  OFF (to begin with) is the gauge as in a match: empty at the start and
+  after a position reset.
 
 ## Frame data panels
 
