@@ -59,6 +59,19 @@ Both scripts print their usage with `--help`.
   filter, so the check shows they are allowed. It is exported (it only shows a report), so
   `adb shell am start -n io.github.petexy.goldenfist/.GpuCheckActivity` runs it even on a locked phone; its lines go
   to logcat (tag `GoldenFist`).
+- **Vulkan drivers the player installs** (Settings > Launcher > Install a driver…; [Vulkan
+  driver](../docs/LAUNCHER.md#vulkan-driver)): `DriverStore.java` copies the picked package (libadrenotools'
+  format: a `.zip` with `meta.json` and the driver's `.so` files, or one `.so`) into `files/drivers/ID/` (ID: the
+  start of the library's SHA-256), its libraries read-only, and has the `:check` process open it through
+  libadrenotools (`DriverStore.openCustom`, `runtime/src/android/driver.cpp`) and run the GPU check on it; only a
+  driver that answered there with the game's verdict is offered (`driver.txt`, `state = ok`). As the game starts,
+  `GameActivity.chooseDriver` opens it again and makes a device with what the game needs. If that fails, or the
+  process ends there (a mark in `files/logs` left behind), or the game stops before its first frame (no swapchain
+  line in its log), the game takes Automatic, `android.ini` is set back to `auto`, and the game (a toast) and the
+  launcher say why (`files/drivers/fallback.txt`). A driver that made no swapchain, in a game the player left, only
+  sets the setting back. Each driver keeps its own pipeline cache (`pipelines-KEY.bin` beside `pipelines.bin`,
+  swapped as the driver changes), so Prepare shaders makes the pipelines for the driver the game will take. The
+  game's log names the driver (`ttt2: Vulkan: from custom driver "NAME" (...)`).
 - **A game program from elsewhere** (the Import button's picker, or the shared-storage folder above) is checked
   before it replaces the one there: a 64-bit shared object for this phone's processor, and whole (its section table
   ends within the file: a copy cut short is refused). The folder is looked at while the launcher is shown, and a file

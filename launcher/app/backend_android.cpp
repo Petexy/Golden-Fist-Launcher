@@ -18,15 +18,19 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <thread>
+#include <utility>
 
 namespace launcher {
 extern const char* const kBuildCommit; // (build_commit.cpp, made by CMake)
@@ -175,6 +179,9 @@ jobjectArray java_texts(Jni& j) {
         {"android.game_cannot_open",
          tr("android.game_cannot_open", "The chosen game cannot be opened ({error}): choose it again in the launcher.")},
         {"android.game_folders", tr("android.game_folders", "The game's folders cannot be made ready: {error}")},
+        {"android.driver_fell_back",
+         tr("android.driver_fell_back", "The custom driver {name} did not start ({why}). The game runs on Automatic, "
+                                        "and Vulkan driver is set back to it.")},
     };
     // (the builder's steps by their ids, "@step compile ...": as the launcher's own list names them)
     for (const StepLine& step : build_steps({}, false, false)) t.emplace_back("step." + step.id, step.text);
@@ -393,6 +400,76 @@ void leave_app() {
     j.call_void("leaveApp", "()V");
 }
 
+namespace {
+
+fs::path drivers_folder() { return app_places().files / "drivers"; }
+
+// A file of KEY = VALUE lines (DriverStore.java's).
+std::map<std::string, std::string> read_values(const fs::path& file) {
+    std::map<std::string, std::string> out;
+    std::istringstream in(read_file(file, 1 << 16));
+    for (std::string line; std::getline(in, line);) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || line.starts_with("#")) continue;
+        auto trim = [](std::string v) {
+            v.erase(0, v.find_first_not_of(" \t"));
+            v.erase(v.find_last_not_of(" \t\r") + 1);
+            return v;
+        };
+        out[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+    }
+    return out;
+}
+
+void write_values(const fs::path& file, const std::map<std::string, std::string>& values) {
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    const fs::path part = file.string() + ".part";
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        for (const auto& [k, v] : values) out << k << " = " << v << "\n";
+    }
+    fs::rename(part, file, ec);
+}
+
+std::string value(const std::map<std::string, std::string>& m, const std::string& key) {
+    const auto it = m.find(key);
+    return it == m.end() ? std::string() : it->second;
+}
+
+} // namespace
+
+std::vector<InstalledDriver> installed_drivers() {
+    std::vector<InstalledDriver> out;
+    std::error_code ec;
+    for (const fs::directory_entry& e : fs::directory_iterator(drivers_folder(), ec)) {
+        const std::string id = path_utf8(e.path().filename());
+        if (id.empty() || id[0] == '.' || !e.is_directory(ec)) continue;
+        const auto v = read_values(e.path() / "driver.txt");
+        if (value(v, "state") != "ok") continue;
+        InstalledDriver d;
+        d.id = id;
+        d.name = value(v, "name").empty() ? id : value(v, "name");
+        d.description = value(v, "description");
+        d.author = value(v, "author");
+        d.version = value(v, "version");
+        d.vendor = value(v, "vendor");
+        d.driver_version = value(v, "driver_version");
+        d.library = value(v, "library");
+        d.file = value(v, "file");
+        d.device = value(v, "device");
+        d.vulkan = value(v, "vulkan");
+        d.driver = value(v, "driver");
+        d.installed = std::strtoull(value(v, "installed").c_str(), nullptr, 10);
+        out.push_back(std::move(d));
+    }
+    // (In the order they were installed: a new one comes last, the list does not jump.)
+    std::sort(out.begin(), out.end(), [](const InstalledDriver& a, const InstalledDriver& b) {
+        return a.installed != b.installed ? a.installed < b.installed : a.id < b.id;
+    });
+    return out;
+}
+
 std::string vulkan_driver() {
     std::istringstream in(read_file(app_places().settings()));
     for (std::string line; std::getline(in, line);) {
@@ -402,7 +479,7 @@ std::string vulkan_driver() {
             std::string v = line.substr(eq + 1);
             v.erase(0, v.find_first_not_of(" \t"));
             v.erase(v.find_last_not_of(" \t\r") + 1);
-            if (v == "system" || v == "auto") return v;
+            if (v == "system" || v == "auto" || (v.starts_with("custom:") && v.size() > 7)) return v;
         }
     }
     return "auto";
@@ -412,10 +489,185 @@ void set_vulkan_driver(const std::string& choice) {
     const fs::path f = app_places().settings();
     std::error_code ec;
     fs::create_directories(f.parent_path(), ec);
+    const std::string v = choice == "system" || (choice.starts_with("custom:") && choice.size() > 7) ? choice : "auto";
     std::ofstream out(f, std::ios::binary | std::ios::trunc);
     out << "# The app's own settings (the launcher writes them; the game's activity reads them).\n"
-        << "# vulkan_driver: auto (Turnip on Adreno GPUs it runs, else the phone's own) or system (the phone's own)\n"
-        << "vulkan_driver = " << (choice == "system" ? "system" : "auto") << "\n";
+        << "# vulkan_driver: auto (Turnip on Adreno GPUs it runs, else the phone's own), system (the phone's own) or\n"
+        << "# custom:ID (a driver installed in Settings > Launcher: files/drivers/ID)\n"
+        << "vulkan_driver = " << v << "\n";
+}
+
+bool install_driver(const std::string& uri, const std::string& name, std::string* error) {
+    Jni j;
+    jstring u = j ? j.string(uri) : nullptr;
+    jstring n = j ? j.string(name) : nullptr;
+    const bool started = j.call_bool("installDriver", "(Ljava/lang/String;Ljava/lang/String;)Z", {jv(u), jv(n)});
+    if (u) j.env->DeleteLocalRef(u);
+    if (n) j.env->DeleteLocalRef(n);
+    if (!started && error)
+        *error = j.call_bool("driverInstalling", "()Z")
+                     ? tr("android.driver_install_busy", "A driver is being installed: wait for its check to end.")
+                     : tr("android.driver_install_not_started", "The app could not start the install.");
+    return started;
+}
+
+namespace {
+
+// Game jobs following the game now (their thread handles a custom driver's failed start; notice() only when none
+// does), and what one said when it started the game again (notice() shows it).
+std::atomic<int> g_following{0};
+std::string g_fell_back_now;
+
+// A custom driver that failed the game (DriverStore's marks: logs/driver-trying left by a :game process that died
+// trying it; logs/driver-taken with no swapchain in the game's log: the game stopped before it showed anything, or
+// its driver made no swapchain and the player left a game that showed nothing): its name, why, and whether to start
+// the game again on Automatic (not when the player left it). Once (the marks are taken away); never while the game
+// runs. Vulkan driver is set back to Automatic.
+struct StartFailed {
+    std::string name, why;
+    bool restart = true;
+};
+std::mutex g_start_marks;
+std::optional<StartFailed> custom_start_failed() {
+    std::lock_guard lock(g_start_marks);
+    const AppPlaces& a = app_places();
+    const fs::path trying = a.logs / "driver-trying", taken = a.logs / "driver-taken";
+    const std::string tried = read_file(trying, 256), took = read_file(taken, 4096);
+    if (tried.empty() && took.empty()) return std::nullopt;
+    std::error_code ec;
+    std::optional<StartFailed> failed;
+    const auto name_of = [](const std::string& id) {
+        const auto v = read_values(drivers_folder() / id / "driver.txt");
+        return value(v, "name").empty() ? id : value(v, "name");
+    };
+    // ("ID PROCESS": only the game's own process; the shaders' leaves its mark to the game's start, which then takes
+    // Automatic by itself.)
+    if (const size_t sp = tried.find(' '); sp != std::string::npos && tried.substr(sp + 1).starts_with("game")) {
+        failed = StartFailed{name_of(tried.substr(0, sp)), "it ended the game's process as it was tried"};
+        fs::remove(trying, ec);
+    }
+    if (took.starts_with("custom:")) {
+        const size_t sp = took.find(' ');
+        const std::string id = took.substr(7, sp == std::string::npos ? std::string::npos : sp - 7);
+        const bool left = there(a.game_left());
+        const std::string log = read_file(a.game_log(), 64 << 20);
+        const bool shown = log.find("ttt2: GPU: swapchain ") != std::string::npos;
+        const bool none = log.find("ttt2: GPU: no swapchain ") != std::string::npos;
+        if (!failed && !shown && none) failed = StartFailed{name_of(id), "it made no swapchain: the game showed nothing", !left};
+        else if (!failed && !shown && !left) failed = StartFailed{name_of(id), "the game stopped before it showed anything"};
+        fs::remove(taken, ec);
+    }
+    if (failed) {
+        set_vulkan_driver("auto");
+        // (Said over the game started again, and here: neither says it twice.)
+        write_values(drivers_folder() / "fallback.txt",
+                     {{"name", failed->name},
+                      {"why", failed->why},
+                      {"at", std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                std::chrono::system_clock::now().time_since_epoch())
+                                                .count())},
+                      {"shown", "yes"},
+                      {"launcher_shown", "yes"}});
+        std::fprintf(stderr, "ttt2-launcher: the custom driver %s failed the game (%s): Automatic%s\n",
+                     failed->name.c_str(), failed->why.c_str(), failed->restart ? ", the game again" : "");
+    }
+    return failed;
+}
+
+// What the player reads of it: the game started again on Automatic, or (they left it) the setting set back.
+std::string fell_back_text(const StartFailed& f) {
+    if (!f.restart)
+        return tr("android.driver_set_back", "The custom driver {name} did not work ({why}). Vulkan driver is set back "
+                                             "to Automatic.",
+                  {{"name", f.name}, {"why", f.why}});
+    return tr("android.driver_fell_back", "The custom driver {name} did not start ({why}). The game runs on Automatic, "
+                                          "and Vulkan driver is set back to it.",
+              {{"name", f.name}, {"why", f.why}});
+}
+
+// The game started again, on Automatic, after a custom driver ended its start: `message` over it.
+bool restart_game(const std::string& message) {
+    Jni j;
+    if (!j) return false;
+    jobjectArray texts = java_texts(j);
+    jstring m = j.string(message);
+    const bool started = j.call_bool("restartGame", "([Ljava/lang/String;Ljava/lang/String;)Z",
+                                     {jv(static_cast<jobject>(texts)), jv(static_cast<jobject>(m))});
+    j.env->DeleteLocalRef(texts);
+    j.env->DeleteLocalRef(m);
+    return started;
+}
+
+// What notice() said last of install.txt (its state and file) and when it last looked.
+struct Noticed {
+    bool first = true;
+    std::string install;
+    uint64_t at = 0;
+} g_noticed;
+
+} // namespace
+
+bool notice(std::string* title, std::string* text, bool* bad) {
+    const uint64_t now = SDL_GetTicks();
+    if (!g_noticed.first && now - g_noticed.at < 1000) return false;
+    g_noticed.at = now;
+    // A custom driver that ended the game's start while the launcher was not following it (Android ends the
+    // launcher's process while the game runs; the game's job follows it otherwise): the game again, on Automatic.
+    if (!g_fell_back_now.empty()) {
+        *title = tr("android.driver_fell_back_title", "Custom driver not used");
+        *text = std::exchange(g_fell_back_now, std::string());
+        *bad = true;
+        return true;
+    }
+    const AppPlaces& a = app_places();
+    if (g_following == 0 && (there(a.logs / "driver-trying") || there(a.logs / "driver-taken")) && !game_running_now()) {
+        if (const auto failed = custom_start_failed()) {
+            const std::string said = fell_back_text(*failed);
+            if (failed->restart) restart_game(said);
+            *title = tr("android.driver_fell_back_title", "Custom driver not used");
+            *text = said;
+            *bad = true;
+            return true;
+        }
+    }
+    // An install that ended since the last look.
+    const auto install = read_values(drivers_folder() / "install.txt");
+    const std::string state = value(install, "state");
+    const std::string key = state + "|" + value(install, "file") + "|" + value(install, "id") + "|" + value(install, "why");
+    const bool first = std::exchange(g_noticed.first, false);
+    if (key != g_noticed.install) {
+        g_noticed.install = key;
+        if (!first && state == "ok") {
+            const auto v = read_values(drivers_folder() / value(install, "id") / "driver.txt");
+            *title = tr("android.driver_installed", "Driver installed");
+            *text = tr("android.driver_install_ok", "{name}, checked on {device}: Vulkan {vulkan}, {driver}. Choose it in "
+                                                   "Vulkan driver.",
+                       {{"name", value(v, "name")},
+                        {"device", value(v, "device")},
+                        {"vulkan", value(v, "vulkan")},
+                        {"driver", value(v, "driver")}});
+            *bad = false;
+            return true;
+        }
+        if (!first && state == "refused") {
+            *title = tr("android.driver_refused", "Driver not installed");
+            *text = tr("android.driver_install_refused", "{file}: {why}.",
+                       {{"file", value(install, "file")}, {"why", value(install, "why")}});
+            *bad = true;
+            return true;
+        }
+    }
+    // A start that fell back to Automatic by itself (DriverStore.fellBack), not said here yet.
+    auto note = read_values(drivers_folder() / "fallback.txt");
+    if (!note.empty() && value(note, "launcher_shown") != "yes") {
+        note["launcher_shown"] = "yes";
+        write_values(drivers_folder() / "fallback.txt", note);
+        *title = tr("android.driver_fell_back_title", "Custom driver not used");
+        *text = fell_back_text(StartFailed{value(note, "name"), value(note, "why")});
+        *bad = true;
+        return true;
+    }
+    return false;
 }
 
 namespace {
@@ -452,8 +704,22 @@ std::string gpu_summary(const std::string& report) {
     else if (!none.empty())
         out = tr("android.gpu_check_failed", "The check could not run: Share the GPU check sends why.");
     else out = capital(report.substr(0, report.find('\n')));
+    // (A custom driver chosen that did not answer: what the game would take instead, then why.)
+    std::string custom_failed;
+    if (const size_t at = takes.find(" (the custom driver \""); at != std::string::npos && takes.ends_with(")")) {
+        const std::string inner = takes.substr(at + 2, takes.size() - at - 3); // the custom driver "X" did not start: Y
+        if (const size_t q = inner.find("\" did not start: "); q != std::string::npos) {
+            custom_failed = tr("android.gpu_custom_failed", "The custom driver {name} does not start ({why}): the game "
+                                                            "would take Automatic.",
+                               {{"name", inner.substr(18, q - 18)}, {"why", inner.substr(q + 17)}});
+        }
+        takes.resize(at);
+    }
     std::string driver;
     if (takes.empty()) {
+    } else if (takes.starts_with("the custom driver \"")) {
+        driver = tr("android.gpu_takes_custom", "The game takes the custom driver {driver}.",
+                    {{"driver", takes.substr(18)}});
     } else if (takes == "the phone's own driver (chosen in Settings)") {
         driver = tr("android.gpu_takes_own_chosen", "The game takes the phone's own driver, chosen in Vulkan driver "
                                                     "above.");
@@ -475,6 +741,7 @@ std::string gpu_summary(const std::string& report) {
     } else {
         driver = "The game takes: " + takes + ".";
     }
+    if (!custom_failed.empty()) driver = custom_failed + (driver.empty() ? "" : "\n" + driver);
     return driver.empty() ? out : out + "\n" + driver;
 }
 
@@ -483,6 +750,8 @@ struct SettingsLook {
     uint64_t at = 0;
     std::string driver, report;
     bool log = false;
+    std::vector<InstalledDriver> drivers;
+    std::map<std::string, std::string> install, fallback; // install.txt, fallback.txt
 } g_look;
 
 const SettingsLook& settings_look() {
@@ -492,9 +761,32 @@ const SettingsLook& settings_look() {
         g_look.driver = vulkan_driver();
         g_look.report = gpu_report();
         g_look.log = there(app_places().game_log());
+        g_look.drivers = installed_drivers();
+        g_look.install = read_values(drivers_folder() / "install.txt");
+        g_look.fallback = read_values(drivers_folder() / "fallback.txt");
     }
     return g_look;
 }
+
+// A driver's name for a choice (the blue side has it whole): at most about 24 letters.
+std::string short_name(const std::string& name) {
+    if (name.size() <= 26) return name;
+    size_t cut = 23;
+    while (cut > 0 && (static_cast<unsigned char>(name[cut]) & 0xC0) == 0x80) --cut; // (never inside a letter)
+    return name.substr(0, cut) + "…";
+}
+
+// What the check found of a driver, in a line: "Adreno (TM) 618 · Vulkan 1.4.335 · turnip Mesa driver Mesa 26.2.8".
+std::string checked_line(const InstalledDriver& d) {
+    std::string out = d.device;
+    if (!d.vulkan.empty()) out += " · Vulkan " + d.vulkan;
+    if (!d.driver.empty()) out += " · " + d.driver;
+    return out;
+}
+
+// (A Remove row's first Enter asks for a second within a few seconds: a tap on it by mistake removes nothing.)
+std::string g_remove_armed;
+uint64_t g_remove_armed_at = 0;
 } // namespace
 
 void add_settings_rows(model::SettingsView& view) {
@@ -505,13 +797,91 @@ void add_settings_rows(model::SettingsView& view) {
     driver.control.kind = ActionKind::kChoice;
     driver.control.choices = {tr("android.driver_auto", "Automatic"), tr("android.driver_system", "The phone's own")};
     driver.control.chosen = look.driver == "system" ? 1 : 0;
+    const InstalledDriver* chosen = nullptr;
+    for (size_t i = 0; i < look.drivers.size(); ++i) {
+        driver.control.choices.push_back(short_name(look.drivers[i].name));
+        if (look.driver == "custom:" + look.drivers[i].id) {
+            driver.control.chosen = static_cast<int>(i) + 2;
+            chosen = &look.drivers[i];
+        }
+    }
     driver.control.label = driver.control.choices[static_cast<size_t>(driver.control.chosen)];
     driver.name = tr("android.driver", "Vulkan driver");
     driver.about = tr("android.driver_about",
                       "What draws the game. Automatic: Mesa's Turnip, which comes with the app, on the Adreno GPUs it "
-                      "runs, else the phone's own driver. The phone's own: always the phone's driver. The game takes "
-                      "it when it starts.");
+                      "runs, else the phone's own driver. The phone's own: always the phone's driver. A driver you "
+                      "installed: someone else's code, which you choose to run; if it fails as the game starts, the "
+                      "game takes Automatic. The game takes it when it starts.");
+    if (chosen) {
+        driver.notes.push_back(model::text_line(
+            tr("android.driver_chosen", "{name}: checked on {checked}.",
+               {{"name", chosen->name}, {"checked", checked_line(*chosen)}}),
+            model::Tone::kNormal, true));
+    }
+    if (!look.fallback.empty()) {
+        driver.notes.push_back(model::text_line(
+            tr("android.driver_fell_back_note", "Last start: the custom driver {name} did not start ({why}). The game "
+                                                "took Automatic, and this was set back to it.",
+               {{"name", value(look.fallback, "name")}, {"why", value(look.fallback, "why")}}),
+            model::Tone::kError, true));
+    }
     view.launcher.push_back(driver);
+
+    model::SettingRow install;
+    install.control.id = "android:driver-install";
+    install.control.kind = ActionKind::kButton;
+    install.name = tr("android.driver_install", "Install a driver…");
+    install.about = tr("android.driver_install_about",
+                       "A Vulkan driver for Adreno GPUs, such as a newer Turnip: a .zip package as emulators take it "
+                       "(with meta.json), or a driver's .so. It is copied into the app and tried in a process of its "
+                       "own before you can choose it. It is someone else's code: install only drivers you trust.");
+    const std::string state = value(look.install, "state"), file = value(look.install, "file");
+    if (state == "copying" || state == "checking") {
+        install.control.enabled = false;
+        install.control.why = state == "copying"
+                                  ? tr("android.driver_install_copying", "Copying {file}…", {{"file", file}})
+                                  : tr("android.driver_install_checking", "Checking {file} in a process of its own…",
+                                       {{"file", file}});
+    } else if (state == "refused") {
+        install.notes.push_back(model::text_line(
+            tr("android.driver_install_refused", "{file}: {why}.", {{"file", file}, {"why", value(look.install, "why")}}),
+            model::Tone::kError, true));
+    } else if (state == "ok") {
+        for (const InstalledDriver& d : look.drivers)
+            if (d.id == value(look.install, "id"))
+                install.notes.push_back(model::text_line(
+                    tr("android.driver_install_ok", "{name}, checked on {device}: Vulkan {vulkan}, {driver}. Choose it "
+                                                    "in Vulkan driver.",
+                       {{"name", d.name}, {"device", d.device}, {"vulkan", d.vulkan}, {"driver", d.driver}}),
+                    model::Tone::kOk, true));
+    }
+    view.launcher.push_back(install);
+
+    for (const InstalledDriver& d : look.drivers) {
+        model::SettingRow remove;
+        remove.control.id = "android:driver-remove:" + d.id;
+        remove.control.kind = ActionKind::kButton;
+        remove.control.destructive = true;
+        const bool armed = g_remove_armed == d.id && SDL_GetTicks() - g_remove_armed_at < 5000;
+        remove.name = armed ? tr("android.driver_remove_again", "Again to remove {name}", {{"name", short_name(d.name)}})
+                            : tr("android.driver_remove", "Remove {name}", {{"name", short_name(d.name)}});
+        std::string about = d.name;
+        if (!d.version.empty()) about += " · " + tr("android.driver_version", "version {version}", {{"version", d.version}});
+        if (!d.author.empty()) about += " · " + tr("android.driver_author", "by {author}", {{"author", d.author}});
+        if (!d.description.empty()) about += "\n" + d.description;
+        remove.about = about;
+        remove.notes.push_back(model::text_line(
+            tr("android.driver_checked", "Checked on {checked}.", {{"checked", checked_line(d)}}), model::Tone::kNormal,
+            true));
+        if (!d.file.empty())
+            remove.notes.push_back(
+                model::text_line(tr("android.driver_from", "From {file}.", {{"file", d.file}}), model::Tone::kNormal, true));
+        remove.notes.push_back(model::text_line(
+            tr("android.driver_remove_about", "Press it twice to remove the driver. If the game takes it, Vulkan "
+                                              "driver goes back to Automatic."),
+            model::Tone::kNormal, true));
+        view.launcher.push_back(remove);
+    }
 
     model::SettingRow check;
     check.control.id = "android:gpu-check";
@@ -553,9 +923,42 @@ std::string settings_action(const std::string& id, int delta) {
     std::string error;
     g_look.at = 0; // (what it changed, shown at once)
     if (id == "android:driver") {
-        // (Two choices: any step, or Accept, takes the other.)
-        (void)delta;
-        set_vulkan_driver(vulkan_driver() == "system" ? "auto" : "system");
+        // (Automatic, the phone's own, then the drivers installed: Left/Right step through them, Accept takes the
+        // next; a choice's chip steps to it.)
+        const std::vector<InstalledDriver> drivers = installed_drivers();
+        std::vector<std::string> order = {"auto", "system"};
+        for (const InstalledDriver& d : drivers) order.push_back("custom:" + d.id);
+        const std::string now = vulkan_driver();
+        const int n = static_cast<int>(order.size());
+        int at = static_cast<int>(std::find(order.begin(), order.end(), now) - order.begin());
+        if (at >= n) at = 0;
+        const std::string next = order[static_cast<size_t>(((at + (delta == 0 ? 1 : delta)) % n + n) % n)];
+        set_vulkan_driver(next);
+        // (The player chose again: the last fall-back's note has done its work.)
+        std::error_code ec;
+        fs::remove(drivers_folder() / "fallback.txt", ec);
+    } else if (id.starts_with("android:driver-remove:")) {
+        const std::string drv = id.substr(22);
+        const uint64_t now = SDL_GetTicks();
+        if (g_remove_armed != drv || now - g_remove_armed_at >= 5000) {
+            g_remove_armed = drv;
+            g_remove_armed_at = now;
+            return error;
+        }
+        g_remove_armed.clear();
+        if (vulkan_driver() == "custom:" + drv) set_vulkan_driver("auto");
+        std::error_code ec;
+        // (Its pipelines, kept aside for it or in place: DriverStore.pipelinesFor.)
+        if (const char* cache = std::getenv("XDG_CACHE_HOME")) {
+            const fs::path dir = fs::path(cache) / "ttt2";
+            fs::remove(dir / ("pipelines-custom-" + drv + ".bin"), ec);
+            if (read_file(dir / "pipelines.driver", 256) == "custom-" + drv) {
+                fs::remove(dir / "pipelines.bin", ec);
+                fs::remove(dir / "pipelines.driver", ec);
+            }
+        }
+        if (fs::remove_all(drivers_folder() / drv, ec) == static_cast<std::uintmax_t>(-1) || ec)
+            error = tr("android.driver_not_removed", "The driver could not be removed: {error}", {{"error", ec.message()}});
     } else if (id == "android:gpu-check") {
         std::error_code ec;
         fs::remove(app_places().gpu_report(), ec);
@@ -864,7 +1267,9 @@ std::string json_inner(const std::string& s) {
     return out;
 }
 
-// The game's activity, in the app's ":game" process: followed until that process ends.
+// The game's activity, in the app's ":game" process: followed until that process ends. A custom driver that failed
+// the game (custom_start_failed) is left for Automatic and the game started again, followed on (unless the player
+// left it).
 std::unique_ptr<model::Job> follow_game(const Post& post, model::JobEvents events) {
     auto job = std::make_unique<Followed>();
     job->stop = [] {
@@ -872,20 +1277,35 @@ std::unique_ptr<model::Job> follow_game(const Post& post, model::JobEvents event
         j.call_void("stopGame", "()V");
     };
     std::thread([gone = job->gone, post, events] {
-        const auto started = std::chrono::steady_clock::now();
-        bool seen = false;
+        ++g_following;
+        auto started = std::chrono::steady_clock::now();
+        bool seen = false, again = false;
         while (!gone->load()) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             const bool runs = game_running_now();
             seen = seen || runs;
             // (Its process starts within seconds; one that never showed is over too.)
             if (runs || (!seen && std::chrono::steady_clock::now() - started < std::chrono::seconds(15))) continue;
+            if (!again) {
+                if (const auto failed = custom_start_failed()) {
+                    again = true; // (once: Automatic failing too is the game's own end)
+                    const std::string said = fell_back_text(*failed);
+                    post([said] { g_fell_back_now = said; });
+                    if (failed->restart && restart_game(said)) {
+                        started = std::chrono::steady_clock::now();
+                        seen = false;
+                        continue;
+                    }
+                }
+            }
             const int code = game_end_code(app_places());
             post([gone, events, code] {
                 if (!gone->load() && events.exited) events.exited(code);
             });
+            --g_following;
             return;
         }
+        --g_following;
     }).detach();
     return job;
 }

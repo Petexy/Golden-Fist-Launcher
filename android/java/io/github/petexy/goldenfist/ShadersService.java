@@ -58,7 +58,7 @@ public class ShadersService extends Service {
             Os.setenv("XDG_CACHE_HOME", getCacheDir().getAbsolutePath(), true);
             Os.setenv("TTT2_LOG_FILE", Storage.shadersLog(this).getAbsolutePath(), true);
             Os.setenv("TTT2_APP_INFO", Storage.appInfo(this), true);
-            final GameActivity.Driver driver = GameActivity.chooseDriver(this);
+            final GameActivity.Driver driver = GameActivity.chooseDriver(this, true);
             Log.i(TAG, "shaders: Vulkan: " + driver.said);
             System.load(lib.getAbsolutePath());
             code = precompile(driver.handle, driver.name);

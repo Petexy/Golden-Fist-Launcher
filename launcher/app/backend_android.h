@@ -81,12 +81,32 @@ void leave_app();
 // yet, it is written with Low, Medium or High for that GPU (gpu_tier, with_graphics). True when it was (looked at
 // once a second at most, never again once the file exists).
 bool first_graphics(const fs::path& display_file);
-// The Vulkan driver the game takes ("auto": Turnip where it runs, else the phone's own; "system": the phone's own).
+// The Vulkan driver the game takes ("auto": Turnip where it runs, else the phone's own; "system": the phone's own;
+// "custom:ID": a driver the player installed, files/drivers/ID).
 std::string vulkan_driver();
 void set_vulkan_driver(const std::string& choice);
 
-// Settings > Launcher's rows of the phone's (after the model's): the Vulkan driver (a choice), the GPU check (its
-// report's main lines on the blue side; Enter runs it again), sharing that report and the game's last log.
+// A Vulkan driver the player installed and the app's check passed (files/drivers/ID/driver.txt, written by
+// android/.../DriverStore.java): what its package says, and what the check found.
+struct InstalledDriver {
+    std::string id, name, description, author, version, vendor, driver_version, library, file;
+    std::string device, vulkan, driver; // as the check found them: the device, its Vulkan, the driver's name and info
+    uint64_t installed = 0;             // when (ms since 1970)
+};
+std::vector<InstalledDriver> installed_drivers();
+// A driver package (.zip) or library (.so) the system's picker gave (`uri`, named `name`): copied into the app and
+// checked in the ":check" process, in the background (the Install row follows it). False (and why) when it cannot
+// start.
+bool install_driver(const std::string& uri, const std::string& name, std::string* error);
+// Looked at once a second: a message for the player (a driver installed or refused, a custom driver that did not
+// start and the game took Automatic). True when there is one. It also starts the game again on Automatic when a
+// custom driver ended the game's start (the game's process gone, the start's marks left: DriverStore).
+bool notice(std::string* title, std::string* text, bool* bad);
+
+// Settings > Launcher's rows of the phone's (after the model's): the Vulkan driver (a choice: Automatic, the phone's
+// own, each driver installed), Install a driver... (the system's picker: App opens it for "android:driver-install"),
+// one Remove row per driver installed, the GPU check (its report's main lines on the blue side; Enter runs it
+// again), sharing that report and the game's last log.
 void add_settings_rows(model::SettingsView& view);
 // Accept (delta 0) or Left/Right on one of them ("android:..."): an error to show, or "".
 std::string settings_action(const std::string& id, int delta);

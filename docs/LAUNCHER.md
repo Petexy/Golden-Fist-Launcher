@@ -26,6 +26,8 @@ source](BUILDING.md#building-the-launcher).
   - [The launcher Set Up Game builds](#the-launcher-set-up-game-builds)
   - [Windows' own parts](#windows-own-parts)
   - [Folders and logs](#folders-and-logs)
+- [On Android](#on-android)
+  - [Vulkan driver](#vulkan-driver)
 - [Languages](#languages)
 - [Known limits](#known-limits)
 
@@ -334,6 +336,50 @@ Import cancellation requests cleanup and
 keeps completed extraction data. Only the release `.exe` updates itself (a
 project ZIP is updated as a whole); the Linux uninstall is not part of the
 Windows launcher.
+
+## On Android
+
+The Android app is the same launcher, its screens and their routes ([By touch](#by-touch) for a finger); how it is
+built and how its parts fit: [the Android app](../android/README.md). Its own rows are in Settings > Launcher.
+
+### Vulkan driver
+
+**Settings > Launcher > Vulkan driver** chooses what draws the game; the game takes it when it starts:
+
+- **Automatic** (the default): Mesa's Turnip, which comes with the app, on the Adreno GPUs it runs, else the phone's
+  own driver.
+- **The phone's own**: always the phone's driver.
+- **A driver you installed**, by its name: for a newer Turnip that came out after the app, or one made for your GPU.
+  It is someone else's code, which you choose to run.
+
+**Install a driver…** below it opens Android's file picker. It takes the package emulators take
+([libadrenotools](https://github.com/bylaws/libadrenotools)' custom drivers, as
+[AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases) and
+[freedreno_turnip-CI](https://github.com/whitebelyash/freedreno_turnip-CI) publish them): a `.zip` with the driver's
+`.so` (Qualcomm's packages have several) and a `meta.json`:
+
+```json
+{"schemaVersion": 1, "name": "Turnip (Mesa 26.2.8)", "description": "...", "author": "...", "packageVersion": "1",
+ "vendor": "Mesa", "driverVersion": "Mesa 26.2.8", "minApi": 28, "libraryName": "libvulkan_freedreno.so"}
+```
+
+`libraryName` is the library the app opens; `minApi` the oldest Android it needs (as an API level). A driver's `.so`
+alone is taken too. The app copies the package into its own files and refuses what is not a 64-bit ARM library, a
+package without the library it names, one for a newer Android, or one installed already. Then it tries the driver
+in a process of its own (a crash there ends only that process): it must open with a Vulkan device and pass the GPU
+check's verdict. The row then says the device, its Vulkan version and the driver's version
+("Turnip (Mesa 26.2.8), checked on Adreno (TM) 618: Vulkan 1.4.335, turnip Mesa driver Mesa 26.2.8"), and the
+driver is offered in Vulkan driver; a refused one is not kept, and the row says why. `tools/android/turnip.sh` builds
+Turnip from another Mesa release (`MESA_VERSION`, `MESA_SHA256`) and writes it as such a package.
+
+When the game starts with a driver you installed and it does not start there (it fails or ends the game's process),
+the game runs on Automatic, Vulkan driver is set back to Automatic, and both the game and the launcher say which
+driver failed and why. One that starts but makes no picture (no swapchain) is set back to Automatic when you leave
+the game. **Remove {name}** (one row per driver, pressed twice) takes a driver out of the app; if the
+game takes it, Vulkan driver goes back to Automatic. Pipelines are kept for each driver apart: Prepare shaders before
+playing makes them for the driver chosen (another driver's are of no use to it), and a driver chosen again finds its
+own. The GPU check (Check the GPU again) checks the driver chosen. On Linux and Windows the game uses the PC's own
+driver: there is no such row.
 
 ## Languages
 

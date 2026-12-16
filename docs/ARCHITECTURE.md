@@ -348,7 +348,15 @@ attachment formats and blend state.
   moved mapping); nothing of Mesa is in the repository.
   When no GPU qualifies on Android the program says, for each, what its
   driver lacks of 1.2 and 1.3 and, on an Adreno GPU with its own
-  driver, that Turnip would run the game.
+  driver, that Turnip would run the game. The player can also install
+  a driver (libadrenotools' package format: a `.zip` with `meta.json`,
+  or a `.so`; docs/LAUNCHER.md#vulkan-driver): it is opened the same
+  way, from its own folder, checked in the `:check` process before it
+  can be chosen, and tried again as the game starts (a device made with
+  the game's features); a driver that fails there, or ends the process,
+  leaves the game on Automatic. A driver libadrenotools could not hook
+  is caught by looking for its library in `/proc/self/maps` (the
+  phone's own driver answers in its place otherwise).
 - Guest memory is system memory, which a discrete GPU reads over the bus,
   4 bytes at a time (uncached on some: NVIDIA documents pinned host memory
   so). On RADV a fight frame takes about 3.3 ms at any resolution; slower

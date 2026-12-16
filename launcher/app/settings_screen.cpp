@@ -770,6 +770,11 @@ bool App::settings_activate(const std::string& id, ttt2::ui::Device device) {
         return true;
     }
 #if defined(__ANDROID__)
+    // (A driver to install: Android's file picker, then the app copies and checks it: picker_chosen.)
+    if (id == "android:driver-install") {
+        if (const m::Action* a = action(id); a && a->enabled) open_picker(false, "driver");
+        return true;
+    }
     if (id.starts_with("android:")) {
         if (const std::string error = android::settings_action(id, 0); !error.empty())
             toast(tr("app.cannot_open", "Cannot open it"), error, true);
