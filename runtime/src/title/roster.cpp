@@ -5378,6 +5378,14 @@ PPC_FUNC(sub_069DF470) {
 // list runs 0x8251 (value bytes rising A, B, falling A, B; the importer's
 // specialcancels.restore_jump_specials) as it is taken, and the air move
 // that continues the arc next takes the scales for the way the arc goes.
+// An air move that starts an arc of its own does not hang (Tekken 7 has no
+// hang: Geese's Shippuken rises as it throws, its 0x8226 vy 80; held, it
+// touched down at the throw, skipped its END's hop and slid with the recoil
+// on the floor). An arc a move starts as it comes out of a move with none
+// starts where that move left the player (Geese's f+1+2 into Shippuken: on
+// the floor), not where the move change put him: TTT2 lifts a move of
+// bitfield 0x40 to its pose's height as it starts (Tekken 7's bit 25: on the
+// heavy one, not on the light one, which Tekken 7 flies alike): 1.2 m up.
 namespace {
 constexpr uint32_t kPlayerY = 4, kPlayerFrame = 212, kPlayerFrame2 = 240, kPlayerFrameF = 248,
                    kPlayerFrameF2 = 252, kPlayerFrameFixed = 256, kPlayerMove = 280, kPlayerVy = 360,
@@ -5437,6 +5445,17 @@ constexpr uint32_t kContinueProp = 0x822A;
 
 void continue_move(uint32_t player, uint32_t frame) {
     if (static_cast<int32_t>(load(player + kPlayerFrame)) < static_cast<int32_t>(frame)) set_frame(player, frame);
+}
+
+// Whether the move starts an arc of its own (0x8226).
+bool own_arc(uint32_t move) {
+    uint32_t row = load(move + kMoveProperties);
+    for (int i = 0; row != 0 && i < 256; ++i, row += 12) {
+        const uint32_t at = load(row), id = load(row + 4);
+        if (at == 0 && id == 0) break;
+        if (id == kArcProp) return true;
+    }
+    return false;
 }
 
 // Whether the move throws a projectile after frame `frame`.
@@ -5504,7 +5523,10 @@ void arc_property(uint32_t player, uint32_t id, uint32_t value) {
         s.mode = Arc2D::kPhysics;
         s.move = move;
     } else { // kArcProp: an arc from where the player is
-        if (s.mode == Arc2D::kPhysics && s.move != move) { // a new move: undo the move change's height
+        if (s.mode != Arc2D::kBaked && s.move != 0 && s.move != move) { // a new move: undo the move change's height
+            if (s.mode == Arc2D::kNone && traces().projectiles)
+                std::fprintf(stderr, "ttt2: %08X arc from %.0f mm, where the move before left him (not %.0f)\n",
+                             player, s.y, loadf(player + kPlayerY));
             storef(player + kPlayerY, s.y);
             storef(player + kPlayerVy, s.vy);
         }
@@ -6105,19 +6127,24 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
     trace_noctis_air_step(player);
     const bool own = ctx.lr < 0x04336854 || ctx.lr >= 0x0433AF5C;
     if (own) trace_assist_follow(player);
-    const auto it = own ? g_arcs.find(player) : g_arcs.end();
+    auto it = own ? g_arcs.find(player) : g_arcs.end();
+    if (own && it == g_arcs.end() && slot_of_id(load(player + kPlayerSelectId)) >= 0)
+        it = g_arcs.emplace(player, Arc2D{}).first; // (an added fighter's height is kept from his first frame on)
     if (it == g_arcs.end() || it->second.mode == Arc2D::kNone) {
         sub_04336854_orig(ctx, base);
         if (own) correct_noctis_assault_exit(player);
+        if (it != g_arcs.end()) // where the player is, for an arc the next move starts (arc_property)
+            it->second.y = loadf(player + kPlayerY), it->second.move = load(player + kPlayerMove);
         return;
     }
     Arc2D& s = it->second;
-    // An air move hangs where it is until it has thrown its projectile, as Tekken 7's air fireball does (thrown
-    // right after the take-off it comes out just above the floor; falling on, one started late in the jump landed
-    // well before its throw): TTT2's gravity step leaves it still (vy = its gravity, which the step takes off).
+    // An air move that continues the arc hangs where it is until it has thrown its projectile, as Tekken 7's air
+    // fireball does (thrown right after the take-off it comes out just above the floor; falling on, one started late
+    // in the jump landed well before its throw): TTT2's gravity step leaves it still (vy = its gravity, which the
+    // step takes off). One with an arc of its own flies it (Geese's Shippuken rises as it throws).
     const float hang_y = loadf(player + kPlayerY);
     const bool hangs = s.mode == Arc2D::kPhysics && hang_y > 0.0f && load(player + kPlayerMove) == s.move &&
-                       throws_after(s.move, static_cast<int32_t>(load(player + kPlayerFrame)));
+                       !own_arc(s.move) && throws_after(s.move, static_cast<int32_t>(load(player + kPlayerFrame)));
     if (hangs) {
         storef(player + kPlayerVy, kTitleGravity * slow_motion(player));
         if (traces().projectiles)
@@ -6152,6 +6179,7 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
             set_frame(player, ground_fall);
         s.mode = Arc2D::kNone;
     }
+    if (s.mode == Arc2D::kNone) s.y = loadf(player + kPlayerY), s.move = move; // (as above)
 }
 
 // ------------------------------------------------------------------ effect room
