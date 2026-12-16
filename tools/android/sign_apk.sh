@@ -1,10 +1,10 @@
 #!/bin/bash
 # Signs an APK with a key of one's own, an existing keystore: the app's own key, with which every release and
 # hand-over is signed, so that each installs over the one before (Android keeps an app only with the same
-# certificate). APK signature schemes v2 and v3, no v1 (Android 13 is the app's lowest: v1 is never read there). An
-# APK that is signed already (tools/android/apk.sh's, with its debug key) is signed anew: apksigner replaces the
-# signature. Then it is checked: the signature, one signer, its certificate's SHA-256 when one is given, and the
-# 16 KB alignment of the libraries.
+# certificate). The signature schemes apksigner picks for the app's lowest Android (13: v3), as tools/android/
+# apk.sh's; no v1 (never read there). An APK that is signed already (apk.sh's, with its debug key) is signed anew:
+# apksigner replaces the signature. Then it is checked: the signature (v2 or v3, no v1), one signer, its
+# certificate's SHA-256 when one is given, and the alignment (zipalign -P 16: libraries on 16 KB pages).
 #
 # usage: tools/android/sign_apk.sh IN OUT [CERT_SHA256]
 #   IN           the APK (signed or not; zipaligned with -P 16 as tools/android/apk.sh makes it)
@@ -45,21 +45,26 @@ tools=${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}/build-tools/$build_to
 # (apksigner's JDK warns about its own native code at length: those lines only are left out.)
 apksigner() { "$tools/apksigner" "$@" 2> >(grep -v '^WARNING: \|^$' >&2); }
 
-rm -f "$out"
-# (No --key-pass: the key's password is the keystore's. stdin closed: a wrong password is an error, never a prompt.)
+rm -f "$out" "$out.idsig"
+# (No --key-pass: the key's password is the keystore's. stdin closed: a wrong password is an error, never a prompt.
+# No v4: its .idsig file beside the APK is for adb's incremental installs, not for players.)
 if ! apksigner sign --ks "$APK_KEYSTORE" --ks-pass "file:$APK_KEYSTORE_PASS_FILE" --ks-key-alias "$APK_KEY_ALIAS" \
-    --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --out "$out" "$in" </dev/null; then
-    rm -f "$out"
+    --v1-signing-enabled false --v4-signing-enabled false --out "$out" "$in" </dev/null; then
+    rm -f "$out" "$out.idsig"
     echo "error: apksigner could not sign $in with the key $APK_KEY_ALIAS of $APK_KEYSTORE" >&2
     exit 1
 fi
 printed=$(apksigner verify --print-certs -v "$out") || { rm -f "$out"; echo "error: $out does not verify" >&2; exit 1; }
-signers=$(grep -c '^Signer #[0-9]* certificate SHA-256 digest: ' <<<"$printed" || true)
-got=$(sed -n 's/^Signer #1 certificate SHA-256 digest: \([0-9a-f]*\)$/\1/p' <<<"$printed")
-fail() { rm -f "$out"; echo "error: $*" >&2; exit 1; }
-[ "$signers" = 1 ] || fail "$out has $signers signers, not one"
+fail() { rm -f "$out" "$out.idsig"; echo "error: $*" >&2; exit 1; }
+# ("Number of signers: 1", then for each scheme's signer "V3.0 Signer: certificate SHA-256 digest: ...", the same
+# certificate in each)
+signers=$(sed -n 's/^Number of signers: \([0-9]*\)$/\1/p' <<<"$printed")
+[ "$signers" = 1 ] || fail "$out has ${signers:-no} signers, not one"
+got=$(sed -n 's/^.*Signer[^:]*: certificate SHA-256 digest: \([0-9a-f]*\)$/\1/p' <<<"$printed" | sort -u)
+[[ $got =~ ^[0-9a-f]{64}$ ]] || fail "$out's signer has not one certificate: '$got'"
 grep -q '^Verified using v1 scheme (JAR signing): false$' <<<"$printed" || fail "$out has a v1 (JAR) signature"
-grep -q '^Verified using v2 scheme (APK Signature Scheme v2): true$' <<<"$printed" || fail "$out has no v2 signature"
+grep -Eq '^Verified using v(2|3) scheme \(APK Signature Scheme v(2|3)\): true$' <<<"$printed" ||
+    fail "$out has neither a v2 nor a v3 signature"
 if [ -n "$want" ] && [ "$got" != "$want" ]; then
     fail "the key $APK_KEY_ALIAS of $APK_KEYSTORE is not the app's: its certificate's SHA-256 is $got, not $want"
 fi
