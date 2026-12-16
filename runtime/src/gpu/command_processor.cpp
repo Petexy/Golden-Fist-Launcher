@@ -13,6 +13,9 @@
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
 #include "host/window.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#endif
 #include "os/kernel.h"
 
 #include "cafe/guest.h"
@@ -211,6 +214,9 @@ void retire_later(const Retirement& r) {
 void retire(uint64_t timestamp);
 void retirement_main() {
     pthread_setname_np(pthread_self(), "gpu retire");
+#if defined(__ANDROID__)
+    host::keep_to_fast_cores(); // (the title waits for what it says)
+#endif
     track_thread_cpu("gpu retire");
     for (;;) {
         Retirement r;
@@ -449,6 +455,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
     }
 
     case pm4::kHleSwapBuffers:
+        set_shown_fight_frame(arg(0));
         g_backend->swap();
         if (g_log.enabled) {
             // The replays read the frame's guest memory again: the title
@@ -564,6 +571,9 @@ std::chrono::steady_clock::duration g_idle{};
 
 void command_processor_main() {
     pthread_setname_np(pthread_self(), "gpu");
+#if defined(__ANDROID__)
+    if (host::keep_to_fast_cores()) std::fprintf(stderr, "ttt2: CPU: the renderer's threads keep to the fast cores\n");
+#endif
     track_thread_cpu("gpu");
     for (;;) {
         Submission s;
@@ -597,10 +607,14 @@ void start_display();
 void start() {
     std::call_once(g_started, [] {
         g_regs = new Registers{};
-        // TTT2_GPU=null renders nothing (headless); otherwise Vulkan in the window.
+        // TTT2_GPU=null renders nothing (headless); otherwise Vulkan in the
+        // window, or without one (TTT2_GPU=offscreen).
         const char* choice = std::getenv("TTT2_GPU");
-        if (host::window_open() && !(choice && std::strcmp(choice, "null") == 0)) g_backend = make_vulkan_backend();
-        else g_backend = make_null_backend();
+        if ((host::window_open() || host::offscreen()) && !(choice && std::strcmp(choice, "null") == 0)) {
+            g_backend = make_vulkan_backend();
+        } else {
+            g_backend = make_null_backend();
+        }
         std::fprintf(stderr, "ttt2: GPU backend: %s\n", g_backend->name());
         g_log.enabled = g_backend->frames_per_frame() > 1;
         std::thread(command_processor_main).detach();
@@ -647,6 +661,26 @@ std::atomic<uint32_t> g_cpu_read_targets{0};
 void set_cpu_read_targets(uint32_t bytes) { g_cpu_read_targets.store(bytes, std::memory_order_relaxed); }
 
 uint32_t cpu_read_targets() { return g_cpu_read_targets.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_gamepad_view{false};
+} // namespace
+
+void set_gamepad_view(bool wanted) { g_gamepad_view.store(wanted, std::memory_order_relaxed); }
+
+bool gamepad_view() {
+    static const bool always = [] {
+        const char* v = std::getenv("TTT2_GAMEPAD_VIEW");
+        return v != nullptr && *v == '1';
+    }();
+    return always || g_gamepad_view.load(std::memory_order_relaxed);
+}
+
+namespace {
+std::atomic<float> g_picture_aspect{16.0f / 9.0f};
+}
+void set_picture_aspect(float aspect) { g_picture_aspect.store(aspect, std::memory_order_relaxed); }
+float picture_aspect() { return g_picture_aspect.load(std::memory_order_relaxed); }
 
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;

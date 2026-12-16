@@ -25,9 +25,19 @@
 // coordinates and sizes). At 1.5 a title pixel covers one or two image
 // pixels: sizes round up (scaled()), and edges take the image pixels whose
 // centres fall inside them.
+//
+// The picture's shape (display.ini's `picture`): on a screen that is not
+// 16:9 the screen-sized targets are also wider (or higher) than 16:9, by
+// axis: `screen_scale_` x and y (Scale), the scene drawn with the title's
+// camera widened (title/wide_view.cpp), and the 2D layer (the HUD, menus:
+// Lumen's draws into the TV image) kept in the 16:9 box in its middle
+// (Renderer::box_, draw.cpp). On a 16:9 screen, or with `picture = 16:9`,
+// x = y = scale_: everything as before.
 
 #include "gpu/backend.h"
 #include "gpu/overlay.h"
+#include "gpu/screen_cover.h"
+#include "host/touch_screen.h"
 #include "gpu/vulkan/context.h"
 #include "gpu/vulkan/formats.h"
 #include "gpu/vulkan/jobs.h"
@@ -48,6 +58,7 @@
 #include <mutex>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -65,6 +76,13 @@ inline uint32_t scaled(uint32_t n, float scale) {
 inline uint32_t unscaled(uint32_t pixels, float scale) {
     return static_cast<uint32_t>(std::floor(static_cast<double>(pixels) / scale));
 }
+
+// An image's size over the title's, by axis (both 1: the title's size).
+struct Scale {
+    float x = 1, y = 1;
+    bool operator==(const Scale&) const = default;
+    bool upscaled() const { return x != 1 || y != 1; }
+};
 
 struct Image {
     VkImage image = VK_NULL_HANDLE;
@@ -85,7 +103,7 @@ struct Target {
     uint32_t tile_mode = 0;
     uint32_t base_reg = 0;  // its address register (address >> 8, the bank/pipe swizzle included)
     bool depth = false;
-    float scale = 1;        // image size over the title's size
+    Scale scale;            // image size over the title's size
     bool write_back = false; // copied to guest memory after the GPU writes it (see Renderer::retired)
     uint32_t write_back_bytes = 0; // its size if it could be (gpu::cpu_read_targets), else 0
     bool write_back_queued = false;
@@ -138,14 +156,22 @@ struct Texture {
     // what it held (set at every use, Renderer::view_target).
     const Target* viewed = nullptr;
     VkImageView target_view = VK_NULL_HANDLE;
-    float scale = 1;        // image size over the resource's size (copied from upscaled targets)
+    Scale scale;            // image size over the resource's size (copied from upscaled targets)
     // A replacement (gpu/replacements.h) matched the contents: its index,
     // the generation of replacement contents loaded, whether the image is
     // RGBA8 for them.
     int replacement = -1;
     uint64_t replacement_generation = 0;
     bool rgba = false;
+    // Whether its picture has a dark border all round (Renderer::dark_border),
+    // for the contents of hash `border_of` (0: not worked out).
+    uint64_t border_of = 0;
+    bool dark_border = false;
     uint64_t used_frame = 0, used_value = 0; // last bound: the title frame, the submission recording it
+    // TTT2_GPU_AB with BC textures decoded: the contents decoded as well, for
+    // the frames rendered with them (`image` keeps the device's BC format).
+    Image decoded;
+    VkImageView decoded_view = VK_NULL_HANDLE;
 };
 
 // With shaders compiled in the background, `job` is what is still making
@@ -158,6 +184,7 @@ struct ShaderModule {
     bool cached = false; // its SPIR-V came from the disk cache
     uint64_t glsl_hash = 0; // of its GLSL: the name of its SPIR-V in the disk cache
     mutable JobPool::Ref job;
+    uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
 };
 
 struct Pipeline {
@@ -218,6 +245,31 @@ private:
     void end_rendering();
     uint64_t stamp() { return ++events_; }
 
+    // Descriptors of a draw or dispatch: pushed (VK_KHR_push_descriptor), or
+    // without it written into a set of their own from pools (`pools`: the
+    // command buffer being recorded's, reset once the GPU finished it).
+    struct DescriptorPools {
+        std::vector<VkDescriptorPool> pools;
+        size_t current = 0; // the pool sets come from (those before it are full)
+    };
+    // (sets: a set although the device pushes, for TTT2_GPU_AB's "sets" frames.)
+    void bind_descriptors(VkCommandBuffer c, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t count,
+                          const VkWriteDescriptorSet* writes, DescriptorPools* pools = nullptr, bool sets = false);
+    void reset_descriptor_pools(DescriptorPools& pools);
+    // Set layouts are made for pushing when the device can; without that
+    // the set layout of each pipeline layout is noted, for its sets.
+    VkDescriptorSetLayoutCreateFlags set_layout_flags() const {
+        return ctx_.push_descriptors ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0;
+    }
+    void note_set_layout(VkPipelineLayout layout, VkDescriptorSetLayout set, bool sets = false);
+    // TTT2_GPU_AB (bench.cpp): draws of the frame rendered again with
+    // descriptor sets though the device pushes them (pipelines of their own),
+    // or with the BC textures our shader decoded.
+    bool draw_sets_ = false, draw_decoded_ = false, draw_fresh_ = false;
+    std::mutex set_layouts_mutex_;
+    std::unordered_map<VkPipelineLayout, VkDescriptorSetLayout> set_layouts_;
+    DescriptorPools present_descriptors_; // the presentation thread's (present_cmd_)
+
     // ------------------------------------------------- targets (targets.cpp)
     Target* color_target(uint32_t base_reg, uint32_t size_reg, uint32_t info_reg);
     Target* color_target(const gx2::ColorBuffer& buffer);
@@ -227,10 +279,10 @@ private:
     // Copies the top-left width x height (in the title's pixels) of a target
     // into `dst` (an image `dst_scale` times the title's size); filtered
     // when the scales differ.
-    void copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
+    void copy_target_region(const Target& src, const Image& dst, Scale dst_scale, uint32_t dst_layer,
                             uint32_t width, uint32_t height);
     bool upscaled_size(uint32_t width, uint32_t height) const;
-    uint32_t image_rows(uint32_t height, float scale) const;
+    uint32_t image_rows(uint32_t height, Scale scale) const;
     // A clear is kept with its target until something uses the image: a
     // pass into it begins with the clear (free on a tile-based GPU, which
     // else fills its tiles from an image just cleared); before anything
@@ -265,7 +317,7 @@ private:
 
     // ----------------------------------------------- textures (textures.cpp)
     Texture* texture(const uint32_t words[7]);
-    void create_texture_image(Texture& t, float scale);
+    void create_texture_image(Texture& t, Scale scale);
     void load_texture(Texture& t);
     void mark_textures_dirty(uint32_t address, uint64_t end);
     bool load_texture_from_targets(Texture& t);
@@ -276,6 +328,49 @@ private:
     std::array<const Target*, 9> attached_{}; // what the draw being recorded renders into
     void copy_depth_to_texture(const Target& src, Texture& t, uint32_t width, uint32_t height);
     VkSampler sampler(const uint32_t words[3], const float border[4], bool compare);
+    // BC1-5 without the device's support (ctx_.bc_textures false): textures
+    // in an uncompressed format, their blocks decoded on upload by a compute
+    // shader (decode_blocks: `rows` rows of `blocks_x` blocks at device
+    // address `src`, texels at `dst` in rows of blocks_x * 4).
+    bool decode_bc_ = false;
+    bool ab_bc_ = false; // TTT2_GPU_AB: both, the decoded ones for its "bc" frames
+    void decode_blocks(VkDeviceAddress src, VkDeviceAddress dst, uint32_t blocks_x, uint32_t rows, VkFormat bc);
+    VkPipelineLayout bc_layout_ = VK_NULL_HANDLE;
+    VkPipeline bc_pipeline_ = VK_NULL_HANDLE;
+    // Stream-out without vertexPipelineStoresAndAtomics (Context::vertex_stores
+    // false; stream_out.cpp): a draw's stream-out written by `cs`, its vertex
+    // shader translated as a compute shader, with the draw's descriptors
+    // (those of the vertex stage are taken), for `count` vertices (by the
+    // 32-bit indices at device address `indices`, if not 0) and `instances`.
+    void stream_out_dispatch(const ShaderModule* cs, uint32_t write_count, const VkWriteDescriptorSet* writes,
+                             VkDeviceAddress indices, uint32_t count, uint32_t instances);
+    // TTT2_GPU_AB's "so" frames: what a stream-out draw is to write (buffers
+    // `mask`, `vertices` of `strides` bytes) filled with ones first, so that
+    // what it leaves out shows (NaN for a float).
+    void poison_stream_out(const latte::abi::DrawConstants& dc, uint8_t mask, const uint16_t* strides, uint32_t vertices);
+    // TTT2_GPU_AB's "so-check" frames (TTT2_SHADOWS=0, vertex shaders
+    // that store): each stream-out draw's output made by compute as well,
+    // into the upload ring, and what the draw's vertex shader wrote copied
+    // next to it; compared word by word once the frame is done
+    // (stream_out_check_report). (Against the frame's own output it would
+    // not do: a replay reads the title's data as it is by then, and the
+    // title has moved on: fighters 0.2 units further.)
+    struct SoCheck {
+        uint32_t guest = 0, bytes = 0, stride = 0, draw = 0;
+        VkDeviceSize computed = 0, left = 0; // in the upload ring
+        uint64_t turns = 0;                  // the ring's turns when they were taken
+        bool copied = false;
+    };
+    std::vector<SoCheck> so_checks_;
+    void stream_out_check(const ShaderModule* cs, const latte::abi::DrawConstants& dc, uint8_t mask, const uint16_t* strides,
+                          uint32_t vertices, uint32_t write_count, const VkWriteDescriptorSet* writes,
+                          VkDeviceAddress indices, uint32_t count, uint32_t instances);
+    void stream_out_check_copy();
+    void stream_out_check_report();
+    std::unordered_map<uint64_t, VkPipelineLayout> so_layouts_;
+    std::unordered_map<const ShaderModule*, VkPipeline> so_pipelines_[2]; // [with descriptor sets]
+    VkPipelineLayout fill_layout_ = VK_NULL_HANDLE;
+    VkPipeline fill_pipeline_ = VK_NULL_HANDLE;
     Buffer depth_staging_; // video memory for depth -> texture copies
     // A 1x1 2D image of zeros, for texture slots with nothing bound.
     const Image& null_texture();
@@ -457,6 +552,9 @@ public: // record types, shared with interpolate.cpp's helpers
         uint32_t look = 0;      // a fighter's look (draw.cpp's fighter_look), for replays
         uint8_t look_kind = 0;
         bool skipped = false;   // left out while its shaders compiled: replays leave it out too
+        bool whole_screen = false; // a draw of the 2D layer over the whole screen (Renderer::whole_screen)
+        bool spill = false;        // an effect past the screen's edges over a wide picture (screen_cover::spills)
+        uint8_t extend = 0;        // ... drawn on out to the picture's edges: 1 a tile, 2 a band (out_of_box)
         // What the frame's draw found, for its replays (the same registers):
         // its shaders and pipeline, and its converted indices in the upload
         // ring while their chunk is not written again (ring_turns_).
@@ -565,6 +663,22 @@ private:
     uint32_t gpu_window_frames_ = 0, gpu_window_replays_ = 0, gpu_window_behind_ = 0;
     uint32_t gpu_retry_in_ = 600, gpu_retry_every_ = 600, gpu_trying_ = 0;
     bool gpu_skipping_ = false, gpu_logged_skipping_ = false;
+    // While they are left out (and no view window or bench needs the log)
+    // the frames are not logged either: the log costs the frame itself
+    // (the constants' copies and the carried targets', on the command
+    // processor's thread, which shares a phone's fast cores with the title,
+    // and on the GPU, where a copy splits a tiling GPU's render pass:
+    // Snapdragon 732G at 960x540, 120 fps that showed no extra frame ran
+    // 43.5 fps, unlogged 50.3, 60 fps 50.7). Unlogged, the GPU's frame is
+    // the frame's own work; what the
+    // log adds to it (the last logged window's work to the second unlogged
+    // one's: the first still holds logged command buffers) scales it into
+    // what a frame with its extra frames would need, which may take them up
+    // again before the next try. A try that does not fit measures it anew.
+    bool gpu_unlogged_ = false;
+    uint32_t gpu_unlogged_windows_ = 0;
+    double gpu_last_window_work_ = 0, gpu_logged_work_ = 0, gpu_plain_work_ = 0, gpu_log_ratio_ = 1.0;
+    bool extra_frames_unlogged(); // logs_frames(), each frame: whether the next one stays unlogged
     std::chrono::steady_clock::time_point replay_started_;
 
     // ----------------------------------------------- presentation (present.cpp)
@@ -702,7 +816,12 @@ private:
     void watch_screen();
     // Records the copy of a presentation image into a swapchain image
     // (letterboxed, scaled by a blit; from the rendering queue).
-    void record_present_blit(VkCommandBuffer cb, const Image& src, VkImage target);
+    void record_present_blit(VkCommandBuffer cb, const Image& src, uint32_t index);
+#if defined(__ANDROID__)
+    void make_turn_pipeline();
+    void record_present_turned(VkCommandBuffer cb, const Image& src, uint32_t index, DescriptorPools* pools);
+#endif
+    host::touch::Rect shown_picture(int32_t extent_w, int32_t extent_h, const Image& src, bool* one_to_one);
     std::atomic<uint32_t> refreshes_per_frame_{1};
     double refresh_period_ = 1.0 / 60.0;          // seconds
     std::atomic<int64_t> tick_refresh_{0};        // refresh of the last title vblank
@@ -730,7 +849,11 @@ private:
     // there, 2 those in front.
     VkPipeline overlay_solid_pipeline(VkFormat format, int pass);
     // (view: the part of the TV image they are seen in, in its pixels)
-    void draw_overlay_solids(const Image& target, const void* scene, const float* view_projection, const float* view);
+    // (area: the part of the image that the TV's 1280 x 720 covers, x, y,
+    // width, height; null: all of it)
+    void draw_overlay_solids(const Image& target, const void* scene, const float* view_projection, const float* view,
+                             const float* area = nullptr);
+    void overlay_box(const Image& target, float box[4]) const;
     // An overlay atlas as an image, uploaded when the layer's atlas changes.
     struct OverlayAtlas {
         Image image;
@@ -739,16 +862,17 @@ private:
     };
     void draw_overlay_quads(const Image& target, OverlayAtlas& cached,
                             const std::shared_ptr<const overlay::Atlas>& atlas,
-                            const std::shared_ptr<const std::vector<overlay::Quad>>& quads);
+                            const std::shared_ptr<const std::vector<overlay::Quad>>& quads,
+                            const float* area = nullptr, bool bounded = false);
     void draw_overlay_image(const Image& target, const Image& image, const std::vector<overlay::Quad>& quads,
-                            bool opaque = false);
+                            bool opaque = false, const float* area = nullptr, bool bounded = false);
     VkPipelineLayout overlay_solid_layout_ = VK_NULL_HANDLE;
     std::map<std::pair<VkFormat, int>, VkPipeline> overlay_solid_pipelines_;
     Image overlay_depth_; // the solids' depths, at the presentation images' size
     VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
     VkSampler overlay_sampler_ = VK_NULL_HANDLE;
     std::map<std::pair<VkFormat, bool>, VkPipeline> overlay_pipelines_;
-    OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_;
+    OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_, overlay_pad_atlas_;
     int64_t overlay_capture_ = -1; // TTT2_CAPTURE: the TV capture to save again with the overlay
 
     // ------------------------------------------------------ misc (renderer.cpp)
@@ -764,6 +888,58 @@ private:
     void save_sequence_image(uint32_t n);
 
     float scale_ = 1; // upscaling factor of screen-sized targets: 1, 1.5, 2, 3 or 4
+    // The screen-sized targets' scale by axis: scale_ both on a 16:9
+    // picture; x larger for a wider one, y for a higher one (set_picture).
+    Scale screen_scale_;
+    // The 16:9 box of the 2D layer in the TV image, in image pixels (its
+    // top left; scale_ times the title's 1280 x 720), and the picture
+    // (1280 x 720 times screen_scale_, rounded up).
+    int32_t box_x_ = 0, box_y_ = 0;
+    uint32_t picture_w_ = 1280, picture_h_ = 720;
+    void set_picture(float aspect); // (0 or 16/9: the 16:9 picture)
+    // The screen's shape changed (the window resized, F11): once it has
+    // kept its new shape for a moment, the screen-sized targets and what
+    // was copied from them are made again at the new picture's size, their
+    // content scaled into them (between frames: renderer.cpp).
+    void check_picture();
+    void rescale_target(Target& t, Scale scale);
+    float picture_aspect_ = 0;      // the shape set_picture was given
+    float pending_aspect_ = 0;      // another the screen has had since pending_since_
+    double pending_since_ = 0;
+    // The TV image's target (the one the title copies to the TV's scan
+    // buffer: its address), and whether a draw into `color` with `depth`
+    // belongs to the 2D layer kept in the 16:9 box: a draw into the TV
+    // image with a depth buffer (Lumen's draws: the HUD, the menus; the
+    // scene's picture is drawn into it without one).
+    uint32_t tv_address_ = 0;
+    bool boxed(const Target* color, const Target* depth) const {
+        return (box_x_ != 0 || box_y_ != 0) && color != nullptr && depth != nullptr && color->address == tv_address_ &&
+               color->scale.upscaled();
+    }
+    // What a draw of the 2D layer covers of the screen (gpu/screen_cover.h),
+    // for quads (strips of four vertices) of Lumen's two vertex shaders
+    // (draw.cpp); others: kPart. `vertices`: vertex buffer 0's guest address.
+    screen_cover::Cover whole_screen(const Registers& regs, const Draw& d, uint32_t vertices, const ShaderModule* ps);
+    // Whether the texture of resource `words`, as loaded, has a dark border
+    // all round (screen_cover::dark_border; worked out once per contents).
+    bool dark_border(const uint32_t words[7]);
+    void spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs);
+    // A tile at the edge of a fill of tiles (`how` 1, screen_cover::Cover::
+    // kTile) or a band from edge to edge (2, kBand), spilling: drawn on out
+    // to the picture's edges, one strip in the upload ring; returns its
+    // vertex count (the draw's own when it cannot).
+    uint32_t out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uint8_t how);
+    std::vector<std::array<std::array<float, 10>, 4>> extend_quads_; // (out_of_box's, kept for their memory)
+    // How far the 2D layer's textured quads of each piece of a texture
+    // (texture, texture coordinates, size) reached in this and the last
+    // frame (screen_cover::Spread), for tiles_across.
+    std::unordered_map<uint64_t, screen_cover::Spread> tiles_now_, tiles_before_;
+    uint64_t tiles_frame_ = UINT64_MAX;
+    // Whether the TV image has had a draw over its whole picture since it
+    // was cleared (the scene's picture, a 2D screen's background): a fill
+    // over the whole screen of the 2D layer then covers the whole picture
+    // too, and an effect past the screen's edges spills out of the box.
+    bool tv_wide_ = false;
     Context ctx_;
     GuestMemory guest_;
     UploadRing ring_;
@@ -777,6 +953,7 @@ private:
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         uint64_t value = 0; // timeline value of its last submission
         bool replay = false; // begun while a replay was recorded (its GPU time is the replays')
+        DescriptorPools descriptors; // without push descriptors: its sets' pools
     };
     VkCommandPool pool_ = VK_NULL_HANDLE;
     Slot slots_[kSlots];
@@ -851,6 +1028,12 @@ private:
     bool async_shaders_ = false;
     JobPool jobs_;
     std::atomic<uint32_t> pipeline_jobs_{0}; // pipelines being made on workers
+    // The shaders' record (draw.cpp): read at the start; on Android without "Prepare shaders before playing" its
+    // pipelines made into the caches in the background.
+    void prepare_recorded_shaders();
+    void stop_recorded_shaders();
+    std::thread recorded_shaders_;
+    std::atomic<bool> recorded_shaders_stop_{false};
     uint32_t max_late_pipelines_ = 0;        // new ones go to the workers only while there are fewer
     uint32_t frame_late_pipelines_ = 0, max_frame_late_pipelines_ = 4; // and so many a title frame
     // This draw's shaders and pipeline are made on the gpu thread, at once
@@ -879,11 +1062,19 @@ private:
     struct ScanSource {
         const Target* target = nullptr;
         uint32_t width = 0, height = 0;
+        uint32_t title_width = 0, title_height = 0; // (its size in the title's pixels)
         bool shown = false; // its frame went out: not kept when the target changes
     };
     ScanSource scan_source_[2];
     Image scan_[2];
     bool scan_valid_[2] = {};
+    // The GamePad's own picture (gpu::gamepad_view): the target the title
+    // copies to the GamePad when it is not the one it copies to the TV.
+    // While nothing wants it, the draws into it alone are left out and it is
+    // not copied.
+    const Target* tv_target_ = nullptr;
+    const Target* gamepad_target_ = nullptr;
+    uint64_t gamepad_draws_ = 0; // draws left out since the last report
     const Image& scan_image(int index);
     void release_scan(const Target& t);
     void scans_shown() { scan_source_[0].shown = scan_source_[1].shown = true; }
@@ -893,9 +1084,26 @@ private:
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;
     VkFormat swapchain_format_ = VK_FORMAT_UNDEFINED;
     VkExtent2D swapchain_extent_{};
+#if defined(__ANDROID__)
+    VkExtent2D swapchain_window_{};  // the window's size it was made for
+    VkExtent2D swapchain_logical_{}; // its picture's size the window's way round (the extent, unless turned a quarter)
+    VkSurfaceTransformFlagBitsKHR turn_ = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; // turned for the screen here
+    VkPipelineLayout turn_layout_ = VK_NULL_HANDLE;
+    VkPipeline turn_pipeline_ = VK_NULL_HANDLE;
+#endif
     std::vector<VkImage> swapchain_images_;
     VkSemaphore acquired_ = VK_NULL_HANDLE;
     std::vector<VkSemaphore> rendered_;
+#if defined(__ANDROID__)
+    // Android takes the window's surface away while the app is in the
+    // background (host::window_surface): nothing is shown then, and the new
+    // surface it gives afterwards gets a swapchain of its own (present.cpp).
+    uint64_t surface_made_ = 1;  // host::window_surface() surface_ was made for
+    bool surface_lost_ = false;  // no swapchain could be made or presented to on it
+    bool system_turns_ = false;  // the swapchain is the window's way, the system turns it for the screen
+    bool android_surface();      // whether there is one to present to now (swap_mutex_ held)
+    void lose_surface(const char* why);
+#endif
 
     // TTT2_TRACE_FRAME=n: log every command of frame n (counted from 0).
     bool tracing() const { return frame_number_ == trace_frame_; }
@@ -918,7 +1126,9 @@ private:
     struct Bench {
         enum : uint32_t { kNoDraws = 1, kNoClears = 2, kNoCopies = 4, kOnePixel = 8, kNullTextures = 16, kStreamOut = 32,
                           kSkipPass = 64, kSkipShader = 128, kOldWays = 256, kPresentCopy = 512,
-                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192 };
+                          kNoLoads = 1024, kNoStores = 2048, kNoDepthStores = 4096, kOneTriangle = 8192,
+                          kSets = 16384, kDecoded = 32768, kSoCompute = 65536, kPoison = 131072, kPoisonOnly = 262144, kSoCheck = 524288, // (the last six: TTT2_GPU_AB's)
+                          kGamepadView = 1048576 }; // (the GamePad's own picture drawn: gpu::gamepad_view)
         Image present_copy;
         struct Variant {
             std::string name;
@@ -941,12 +1151,25 @@ private:
     };
     Bench bench_;
     void bench_finish();
+    // TTT2_GPU_AB=start[,interval[,rounds]] (bench.cpp): frames rendered
+    // again the native way and each fallback's way, their TV images saved.
+    bool ab_next();
+    void ab_finish();
+    double ab_at_ = -1;
+    uint32_t ab_round_ = 0;
 
     // Statistics, printed every ten seconds.
     uint64_t frames_ = 0, draws_ = 0, skipped_draws_ = 0, waits_ = 0;
     double wait_seconds_ = 0, busy_seconds_ = 0;
     VkQueryPool busy_pool_ = VK_NULL_HANDLE; // two timestamps per slot
     double window_start_ = 0;
+#if defined(__ANDROID__)
+    // Android's performance hints: the frame's start and this thread's CPU
+    // time then, the GPU time already reported.
+    void hint_frame();
+    int64_t hint_start_ns_ = 0, hint_cpu_ns_ = 0;
+    double hint_busy_seconds_ = 0;
+#endif
 };
 
 } // namespace cafe::gpu::vk

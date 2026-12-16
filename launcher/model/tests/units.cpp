@@ -897,6 +897,26 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
     CHECK(game_ini::load(file).settings.tag_transforms == "yes");
     fs::remove(file, ec);
 
+    current = "game.ini: the on-screen gamepad";
+    std::ofstream(file) << "language = fr\n";
+    g.load();
+    CHECK_EQ(g.touch_gamepad(), kTouchGamepadDefault); // (none: the system's)
+    CHECK_EQ(touch_gamepad_summary(g.settings()), std::string("game.ini: no touch_gamepad"));
+    CHECK(g.set_touch_gamepad(kTouchAlways) && g.touch_gamepad() == kTouchAlways);
+    CHECK_EQ(read(file), std::string("language = fr\ntouch_gamepad = always\n"));
+    CHECK(g.set_touch_gamepad(kTouchAuto));
+    CHECK_EQ(read(file), std::string("language = fr\ntouch_gamepad = auto\n"));
+    CHECK_EQ(touch_gamepad_summary(g.settings()), std::string("game.ini: touch_gamepad auto"));
+    CHECK(!g.set_touch_gamepad(3));
+    // As the game reads it: any case; what is none of them is the system's default.
+    std::ofstream(file) << "touch_gamepad = OFF\n";
+    g.load();
+    CHECK_EQ(g.touch_gamepad(), int{kTouchOff});
+    std::ofstream(file) << "touch_gamepad = sometimes\n";
+    g.load();
+    CHECK_EQ(g.touch_gamepad(), kTouchGamepadDefault);
+    fs::remove(file, ec);
+
     current = "typing a name";
     NameEditor e;
     CHECK(!e.editing());
@@ -972,7 +992,24 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
         std::vector<std::string> game, display;
         for (const SettingRow& r : v.settings->game) game.push_back(r.control.id);
         for (const SettingRow& r : v.settings->display) display.push_back(r.control.id);
-        CHECK((game == std::vector<std::string>{"player-name", "language", "tag-transforms", "input-delay"}));
+        CHECK((game ==
+               std::vector<std::string>{"player-name", "language", "tag-transforms", "input-delay", "touch-gamepad"}));
+        // The on-screen gamepad: Automatic, Always, Off; none in game.ini: the system's (Off on a computer).
+        const Action& touch = v.settings->game.back().control;
+        CHECK(touch.kind == ActionKind::kChoice);
+        CHECK((touch.choices == std::vector<std::string>{"Automatic", "Always", "Off"}));
+        CHECK_EQ(touch.chosen, kTouchGamepadDefault);
+        h.model.activate("touch-gamepad", h.now); // (the next one)
+        CHECK(read(game_ini).ends_with("\ntouch_gamepad = " +
+                                       std::string(kTouchGamepadValues[(kTouchGamepadDefault + 1) % 3]) + "\n"));
+        h.model.choose("touch-gamepad", kTouchAlways, h.now);
+        CHECK(read(game_ini).ends_with("\ntouch_gamepad = always\n"));
+        CHECK_EQ(h.model.view().settings->game.back().control.describe.state, std::string("Always"));
+        h.model.choose("touch-gamepad", 7, h.now);
+        CHECK_EQ(h.model.said(), std::string("no such choice 7"));
+        h.model.choose("touch-gamepad", kTouchOff, h.now);
+        CHECK(read(game_ini).ends_with("\ntouch_gamepad = off\n"));
+        v = h.model.view();
         CHECK(std::find(display.begin(), display.end(), "input-delay") == display.end());
         CHECK(std::find(display.begin(), display.end(), "fullscreen") != display.end());
         CHECK(v.settings->game[0].control.kind == ActionKind::kEntry);
@@ -1371,6 +1408,34 @@ void model_rules(const fs::path& golden, const fs::path& scratch) {
                 const auto& argv = h.model.task().spec().command.argv;
                 CHECK(argv.size() == 4 && argv[1] == "install" && argv[2] == "/home/player/TTT2.wua");
             }});
+    // A stopped install says what Home then offers: Resume once the folder's started record is there (ttt2 --install
+    // began copying: the record stays), nothing kept before that (the program was still being built: it goes).
+    for (const bool begun : {false, true}) {
+        current = begun ? "a stopped install that began copying says Resume" : "a stopped install says nothing is kept";
+        const json::Value none = fixture(golden, "not-installed");
+        replay(none, Caps::linux_caps(), scratch / "h",
+               {0, [&none, begun](Harness& h) {
+                    h.starter.set_script([&none](Run& r) {
+                        fixture_answer(none, r);
+                        if (r.command.argv.size() > 1 && r.command.argv[1] == "install") r.held = true;
+                    });
+                    h.model.chosen_game("/home/player/TTT2.wua", h.now);
+                    const auto e = h.model.chosen_folder("/home/player/Games", h.now);
+                    h.model.preflight_done({{true, "Game", "TTT2.wua", {}}}, h.now, e[0].generation);
+                    CHECK(h.model.task().running() && h.model.task().spec().kind == TaskKind::kInstall);
+                    h.env.started_flag = begun;
+                    const int forgot = h.env.forgot;
+                    h.model.task().cancel();
+                    h.settle();
+                    CHECK(!h.model.task().running());
+                    const TaskResult& r = h.model.task().last();
+                    CHECK(r.kind == TaskKind::kInstall && r.cancelled && !r.ok);
+                    CHECK_EQ(r.title, std::string("Install cancelled"));
+                    CHECK_EQ(r.detail, std::string(begun ? "Resume it any time: the game's files copied so far are kept."
+                                                         : "It stopped before copying the game: nothing was installed."));
+                    CHECK_EQ(h.env.forgot - forgot, begun ? 0 : 1);
+                }});
+    }
 
     // An answer goes with its request only.
     current = "a preflight's answer for another folder is dropped";

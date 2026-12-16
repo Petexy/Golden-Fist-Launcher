@@ -26,7 +26,7 @@ PLURALS = {'en': ('one', 'other'), 'de': ('one', 'other'), 'fr': ('one', 'many',
            'it': ('one', 'many', 'other'), 'es': ('one', 'many', 'other'), 'ru': ('one', 'few', 'many', 'other'),
            'pl': ('one', 'few', 'many', 'other')}
 CPP_FOLDERS = ('launcher/app', 'launcher/model', 'launcher/ui/src', 'launcher/ui/include', 'launcher/core',
-               'launcher/backend')
+               'launcher/backend', 'launcher/fighters')
 PYTHON_FILES = ('tools/characters/launcher.py', 'tools/characters/import_character.py',
                 'tools/characters/ttt2char/fighterfile.py', 'tools/characters/ttt2char/source.py',
                 'tools/characters/ttt2char/python_packages.py', 'launcher/windows/backend.py', 'launcher/windows/main.py',

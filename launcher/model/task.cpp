@@ -85,12 +85,25 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
     case TaskKind::kInstall:
         if (ok) {
             title = tr("task.installed", "Installed");
+#if defined(__ANDROID__)
+            // (A phone's app menu has the launcher only: the game starts from it.)
+            detail = tr("task.installed_about_android", "Play it from here, or any time with Play on Home.");
+#else
             detail = tr("task.installed_about", "Play it from here, or as Tekken Tag Tournament 2 in your application menu.");
+#endif
         } else if (cancelled) {
             title = tr("task.install_cancelled", "Install cancelled");
             detail = spec.started_record
+#if defined(__ANDROID__)
+                         ? tr("task.install_resume_android", "Resume it any time: what was built so far is kept.")
+                         // (A phone copies no game: the program is written whole at the end. What was built is kept:
+                         // Home offers Resume then.)
+                         : tr("task.install_nothing_android",
+                              "It stopped before the game program was whole: nothing is installed yet.");
+#else
                          ? tr("task.install_resume", "Resume it any time: the game's files copied so far are kept.")
                          : tr("task.install_nothing", "It stopped before copying the game: nothing was installed.");
+#endif
         } else {
             title = tr("task.install_failed", "Install failed");
             detail = why;
@@ -100,7 +113,11 @@ TaskResult task_result(const Caps& caps, const TaskSpec& spec, const TaskEnd& en
         title = ok          ? tr("task.updated", "Updated")
                 : cancelled ? tr("task.update_cancelled", "Update cancelled")
                             : tr("task.update_failed", "Update failed");
+#if defined(__ANDROID__)
+        detail = ok          ? tr("task.updated_about_android", "The game program is built again on this phone.")
+#else
         detail = ok          ? tr("task.updated_about", "The game program is built again for this PC.")
+#endif
                  : cancelled ? tr("task.game_as_it_was", "The game is as it was.")
                              : why;
         break;
@@ -530,6 +547,7 @@ void TaskRunner::cancel() {
 
 void TaskRunner::exited(int code, double now) {
     end_.code = code;
+    if (spec_.kind == TaskKind::kInstall && install_started) spec_.started_record = install_started();
     const std::map<std::string, std::string>& names = names_;
     TaskResult r = task_result(caps_, spec_, end_, [&](const std::string& name) {
         const auto it = names.find(name);

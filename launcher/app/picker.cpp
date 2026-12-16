@@ -11,6 +11,9 @@
 #include "utf8_path.h"
 
 #include "system.h"
+#if defined(__ANDROID__)
+#include "backend_android.h"
+#endif
 
 #include <SDL3/SDL_scancode.h>
 
@@ -73,6 +76,9 @@ bool wanted(const std::string& purpose, const Entry& e) {
     if (purpose == "tekken3") return e.ext == ".cue" || e.ext == ".bin" || e.ext == ".iso";
     if (purpose == "3ds") return e.ext == ".3ds" || e.ext == ".cci" || e.ext == ".cxi";
     if (purpose == m::kFightersFile) return e.ext == ".fighters";
+#if defined(__ANDROID__)
+    if (purpose == "driver") return e.ext == ".zip" || e.ext == ".so"; // (a Vulkan driver: android::install_driver)
+#endif
     return e.wua;
 }
 
@@ -90,6 +96,11 @@ std::pair<std::string, std::string> not_wanted(const std::string& purpose) {
         return {tr("picker.not_fighters", "Not a file of fighters"),
                 tr("picker.needs_fighters", "Fighters are imported from a file Golden Fist Launcher exported on "
                                             "another computer: its name ends in .fighters.")};
+#if defined(__ANDROID__)
+    if (purpose == "driver")
+        return {tr("picker.not_driver", "Not a Vulkan driver"),
+                tr("picker.needs_driver", "Choose a driver package (.zip with meta.json) or a driver's library (.so).")};
+#endif
     return {tr("picker.not_archive", "Not a Wii U game archive"),
             tr("picker.needs_wua", "The launcher needs a .wua archive of the European game with update 16.")};
 }
@@ -154,6 +165,14 @@ void App::open_picker(bool folder, const std::string& purpose) {
                    : fs::path(std::u8string(it->second.begin(), it->second.end()));
     }
     picker_ = std::move(p);
+#if defined(__ANDROID__)
+    // Android: a file only from the system's document picker (scoped storage: the launcher's own browser would see
+    // none of the phone's folders); this browser stays closed behind it, for its answer.
+    if (!folder) {
+        picker_activate("pk/system");
+        return;
+    }
+#endif
     // The places (drives, Steam's and Wine's folders: disks are looked at), off the UI thread.
     const char* user = std::getenv("USER");
     run_detached([this, session = picker_->session, home, user = std::string(user ? user : "")](const Poster& post) {
@@ -432,6 +451,43 @@ bool App::picker_activate(const std::string& id) {
         // purpose. A file is taken as the browser takes it; a dialog that could not be shown says why.)
         Picked done = [this, purpose, session = p.session](fs::path chosen, std::string error) {
             if (!picker_ || picker_->session != session) return;
+#if defined(__ANDROID__)
+            // (Android: nothing behind the system's picker to go back to; a document's extension is in the name its
+            // provider gives, not in its content:// URI. Its grant is kept: the build and the game open it later.)
+            if (!error.empty() || chosen.empty()) {
+                close_picker();
+                if (!error.empty()) toast(tr("picker.system_failed", "The system's file picker did not open"), error, true);
+                return;
+            }
+            const std::string uri = path_utf8(chosen);
+            Entry doc;
+            doc.kind = Entry::Kind::kFile;
+            doc.path = chosen;
+            if (const auto d = android::describe(uri)) {
+                doc.ext = path_utf8(utf8_path(d->name).extension());
+                m::remember_document_name(uri, d->name);
+            }
+            std::transform(doc.ext.begin(), doc.ext.end(), doc.ext.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            doc.wua = doc.ext == ".wua";
+            if (!wanted(purpose, doc)) {
+                const auto [title, needs] = not_wanted(purpose);
+                close_picker();
+                toast(title, needs, true);
+                return;
+            }
+            // (A driver is copied into the app at once: no lasting grant.)
+            if (purpose == "driver") {
+                close_picker();
+                std::string error;
+                if (!android::install_driver(uri, m::shown_file_name(chosen), &error))
+                    toast(tr("android.driver_refused", "Driver not installed"), error, true);
+                return;
+            }
+            android::keep_document(uri, purpose);
+            picker_chosen(chosen);
+            return;
+#endif
             if (!error.empty()) {
                 toast(tr("picker.system_failed", "The system's file picker did not open"),
                       tr("picker.system_failed_about", "{error}. Choose in the launcher's own list instead.",
@@ -470,6 +526,10 @@ bool App::picker_activate(const std::string& id) {
             system_pick_folder(window_.sdl(), start, title, accept, mailbox_poster(), done);
         } else if (purpose == "tekken3" || purpose == "3ds" || purpose == m::kFightersFile) {
             system_pick_copy(window_.sdl(), purpose, start, mailbox_poster(), done);
+#if defined(__ANDROID__)
+        } else if (purpose == "driver") { // (Android's own picker, as the others: a Vulkan driver's .zip or .so)
+            system_pick_copy(window_.sdl(), purpose, start, mailbox_poster(), done);
+#endif
         } else {
             system_pick_game(window_.sdl(), start, mailbox_poster(), done);
         }

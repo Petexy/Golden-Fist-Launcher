@@ -87,6 +87,12 @@ std::string shown_build(const std::string& build) {
 }
 
 std::string set_up_first(const Facts& facts, bool long_form) {
+#if defined(__ANDROID__)
+    // (A phone makes no characters: they come finished in a file, and go into the installed game.)
+    (void)facts;
+    (void)long_form;
+    return tr("rules.install_first_android", "Install the game first: the fighters from a file go into it.");
+#else
     if (facts.caps.setup_game)
         return long_form ? tr("rules.setup_first_long3", "Set up the game first: the characters are made from it and "
                                                          "from your Tekken 7, Tekken 8 or Tekken 3 disc image.")
@@ -94,6 +100,7 @@ std::string set_up_first(const Facts& facts, bool long_form) {
     return long_form ? tr("rules.install_first_long3", "Install the game first: the characters are made from it and "
                                                        "from your Tekken 7, Tekken 8 or Tekken 3 disc image.")
                      : tr("rules.install_first", "Install the game first: characters are made from it.");
+#endif
 }
 
 MovesBlock moves_block(const Facts& facts) {
@@ -129,8 +136,13 @@ bool can_import(const Facts& facts, std::string* why) {
     }
     if (const std::string older = older_game(facts); !older.empty()) return no(older);
     if (!facts.status)
+#if defined(__ANDROID__)
+        return no(tr("rules.status_failed_android", "The importer cannot tell what this phone has: {error}",
+                     {{"error", facts.status_error}}));
+#else
         return no(tr("rules.status_failed", "The importer cannot tell what this PC has: {error}",
                      {{"error", facts.status_error}}));
+#endif
     // (Windows: the worker gets numpy and Pillow itself.)
     if (facts.caps.prerequisites_listed && (!facts.status->numpy || !facts.status->pillow)) {
         return no(tr("rules.no_packages", "Python needs numpy and Pillow to add characters."));
@@ -380,6 +392,14 @@ std::vector<std::string> to_update(const Facts& facts, const std::string& game, 
 
 std::vector<std::string> to_remove_all(const Facts& facts, const std::string& game) {
     std::vector<std::string> names;
+#if defined(__ANDROID__)
+    // (A phone reads none of the games and makes no fighter: every one of a game's on it, when two or more are; a
+    // file of them brings them back.)
+    if (!facts.status) return names;
+    for (const Fighter& f : facts.status->fighters)
+        if (f.of(game) && f.installed) names.push_back(f.name);
+    if (names.size() < 2) names.clear();
+#else
     if (!facts.status || facts.status->readable(game)) return names;
     int added = 0;
     bool needed = false;
@@ -390,6 +410,7 @@ std::vector<std::string> to_remove_all(const Facts& facts, const std::string& ga
         needed = needed || f.needs_game;
     }
     if (added < 2 || !needed) names.clear();
+#endif
     return names;
 }
 

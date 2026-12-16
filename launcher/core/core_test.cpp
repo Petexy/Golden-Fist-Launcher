@@ -999,6 +999,10 @@ void test_actions() {
     check(!parse_test_actions("player-name", &error) && !parse_test_actions("type:", &error) &&
               !parse_test_actions("type", &error),
           "actions: player-name needs its colon, type its text");
+    const auto touch = parse_test_actions("touch-gamepad:auto;touch-gamepad:off", &error);
+    check(touch && touch->size() == 2 && (*touch)[0].args == std::vector<std::string>{"auto"} &&
+              !parse_test_actions("touch-gamepad:sometimes", &error),
+          "actions: touch-gamepad (" + error + ")");
     const auto transforms = parse_test_actions("tag-transforms:yes;tag-transforms:no", &error);
     check(transforms && transforms->size() == 2 && (*transforms)[0].args == std::vector<std::string>{"yes"} &&
               (*transforms)[1].label() == "tag-transforms-no",
@@ -1158,6 +1162,19 @@ void test_display(const fs::path& root) {
               automatic_size(0) == "1280 \u00d7 720" && automatic_size(4320) == "5120 \u00d7 2880",
           "display: automatic sizes");
 
+    // Android's first graphics settings, by the GPU its GPU check names.
+    check(gpu_tier("gpu check: Device: Adreno (TM) 618 (graphics chip)\n") == GpuTier::kLow &&
+              gpu_tier("x\nDevice: Turnip Adreno (TM) 618\nDevice: Adreno (TM) 618\n") == GpuTier::kLow &&
+              gpu_tier("Device: Adreno (TM) 610") == GpuTier::kLow && gpu_tier("Device: Adreno (TM) 702") == GpuTier::kLow &&
+              gpu_tier("Device: Adreno (TM) 640") == GpuTier::kMedium &&
+              gpu_tier("Device: Turnip Adreno (TM) 660") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 720") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 740") == GpuTier::kHigh && gpu_tier("Device: Adreno (TM) 830") == GpuTier::kHigh &&
+              gpu_tier("Device: Mali-G57 MC2") == GpuTier::kLow && gpu_tier("Device: Mali-G710 MC10") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 6") == GpuTier::kMedium && gpu_tier("no device line") == GpuTier::kMedium &&
+              gpu_tier("") == GpuTier::kMedium,
+          "display: a phone's GPU tier");
+
     // What the page says of the monitors: figures only when the game surely
     // goes by them (one monitor; with more, every one below 100 Hz).
     check(automatic_note({{1080, 60000}}) == "Automatic: enough to cover the display (2560 \u00d7 1440 on this one)." &&
@@ -1305,6 +1322,12 @@ void test_game_ini(const fs::path& root) {
               "# b\ntag_transforms = yes\n",
           "game.ini: the tag_transforms line that counts replaced");
     check(game_ini::with_tag_transforms("", true).ends_with("\ntag_transforms = yes\n"), "game.ini: a new file with it");
+    // The on-screen gamepad: auto, always or off written, the line that counts replaced; the game reads it alike.
+    check(game_ini::with_touch_gamepad("touch_gamepad = off\n# b\ntouch_gamepad = auto\n", "always") ==
+                  "# b\ntouch_gamepad = always\n" &&
+              cafe::host::game::parse(game_ini::with_touch_gamepad("", "auto")).settings.touch_gamepad ==
+                  cafe::host::game::TouchGamepad::kAuto,
+          "game.ini: touch_gamepad written, the game reads it");
     write(file, "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n");
     // The name saved after: the language line kept, and the other way round.
     check(game_ini::save_name(file, "Zo", &error) &&

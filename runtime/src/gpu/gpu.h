@@ -40,6 +40,22 @@ void cpu_wrote(uint32_t address, uint32_t size);
 void set_cpu_read_targets(uint32_t bytes);
 uint32_t cpu_read_targets();
 
+// The Wii U GamePad's own picture (its touch-screen panels in a fight, at
+// the select screens and in CUSTOMIZE's menus) is not drawn: nothing shows
+// it. Where the GamePad shows the TV's picture (the main menus, CUSTOMIZE >
+// PAINT) that picture is the TV's anyway. set_gamepad_view(true) draws it all the same (title/paint.cpp
+// while PAINT is open, where the title takes the touches; TTT2_GAMEPAD_VIEW=1
+// always, for captures of it). Any thread.
+void set_gamepad_view(bool wanted);
+bool gamepad_view();
+
+// The shape of the picture the renderer draws, width over height: 16:9, or
+// the screen's when display.ini's `picture` fills a screen that is not
+// 16:9 (the title's camera is then widened to it: title/wide_view.cpp).
+// Set by the renderer, read on any thread.
+void set_picture_aspect(float aspect);
+float picture_aspect();
+
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).
 uint64_t clock();
@@ -53,6 +69,10 @@ struct SwapStatus {
 };
 SwapStatus swap_status();
 void note_swap_requested();
+// The battle frame (os::fight_frame) the title had run when it asked for the
+// swap the command processor carries out now (tests: TTT2_CAPTURE_FIGHT).
+void set_shown_fight_frame(uint32_t frame);
+uint32_t shown_fight_frame();
 // Called by the command processor when a swap command executes: the frame
 // is complete and waits for the next vertical blank (or flips now with a
 // swap interval of 0).

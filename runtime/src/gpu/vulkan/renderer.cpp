@@ -3,12 +3,19 @@
 
 #include "gpu/vulkan/renderer.h"
 
+#include "gpu/gpu.h"
 #include "gpu/overlay.h"
 #include "gpu/vulkan/png.h"
 #include "host/display_settings.h"
 #include "host/window.h"
 
 #include "cafe/runtime.h"
+
+#if defined(__ANDROID__)
+#include "android/perf_hint.h"
+
+#include <ctime>
+#endif
 
 #include <shaderc/shaderc.h>
 
@@ -18,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace cafe::gpu {
 
@@ -35,8 +43,13 @@ constexpr VkDeviceSize kRingSize = 256ull << 20;
 } // namespace
 
 Renderer::Renderer() {
-    if (!take_prepared(ctx_, guest_)) ctx_.init(host::vulkan_instance_extensions());
+    if (!take_prepared(ctx_, guest_)) {
+        ctx_.offscreen = offscreen_asked();
+        ctx_.init(ctx_.offscreen ? std::vector<const char*>{} : host::vulkan_instance_extensions());
+    }
     init_formats(ctx_.physical);
+    decode_bc_ = !ctx_.bc_textures;
+    ab_bc_ = !decode_bc_ && std::getenv("TTT2_GPU_AB") != nullptr; // (decoded as well, for its "bc" frames)
     if (!ctx_.placed_memory) guest_.init(ctx_);
     ring_.init(ctx_, kRingSize);
     zeros_ = ctx_.create_buffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -79,8 +92,15 @@ Renderer::Renderer() {
         host::display_size(dw, dh);
         scale_ = host::display::auto_scale(dh);
     }
-    std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", scaled(1280, scale_), scaled(720, scale_),
-                 static_cast<double>(scale_));
+    picture_aspect_ = host::picture_aspect();
+    set_picture(picture_aspect_);
+    if (picture_w_ != scaled(1280, scale_) || picture_h_ != scaled(720, scale_)) {
+        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g; the 2D layer at %ux%u in its middle)\n",
+                     picture_w_, picture_h_, static_cast<double>(scale_), scaled(1280, scale_), scaled(720, scale_));
+    } else {
+        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", scaled(1280, scale_), scaled(720, scale_),
+                     static_cast<double>(scale_));
+    }
     compiler_ = shaderc_compiler_initialize();
     load_pipeline_cache();
     trace_shaders_ = std::getenv("TTT2_TRACE_SHADERS") != nullptr;
@@ -95,7 +115,8 @@ Renderer::Renderer() {
         std::fprintf(stderr, "ttt2: GPU: shaders compile in the background (%u threads%s)\n", workers,
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
-    surface_ = host::create_vulkan_surface(ctx_.instance);
+    prepare_recorded_shaders();
+    if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
     start_presenter();
     window_start_ = now_seconds();
@@ -105,6 +126,7 @@ Renderer::Renderer() {
 // (The game ends with the process: this is for a renderer that is taken
 // down before that. The workers stop before anything they use goes.)
 Renderer::~Renderer() {
+    stop_recorded_shaders();
     jobs_.stop();
     save_pipeline_cache();
 }
@@ -116,6 +138,7 @@ VkCommandBuffer Renderer::cmd() {
         Slot& slot = slots_[slot_];
         if (slot.value != 0) {
             wait_value(slot.value);
+            if (!slot.descriptors.pools.empty()) reset_descriptor_pools(slot.descriptors);
             // Its GPU execution time, for the statistics.
             uint64_t ts[2];
             if (vkGetQueryPoolResults(ctx_.device, busy_pool_, 2 * slot_, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) ==
@@ -137,6 +160,71 @@ VkCommandBuffer Renderer::cmd() {
         vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, busy_pool_, 2 * slot_);
     }
     return cmd_;
+}
+
+void Renderer::bind_descriptors(VkCommandBuffer c, VkPipelineBindPoint point, VkPipelineLayout layout, uint32_t count,
+                                const VkWriteDescriptorSet* writes, DescriptorPools* pools, bool sets) {
+    if (ctx_.push_descriptors && !sets) {
+        ctx_.cmd_push_descriptor_set(c, point, layout, 0, count, writes);
+        return;
+    }
+    VkDescriptorSetLayout set_layout;
+    {
+        std::lock_guard lock(set_layouts_mutex_);
+        const auto it = set_layouts_.find(layout);
+        if (it == set_layouts_.end()) fatal("Vulkan: descriptors for a pipeline layout without a noted set layout");
+        set_layout = it->second;
+    }
+    if (pools == nullptr) pools = &slots_[slot_].descriptors; // (c is the command buffer being recorded)
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    for (;;) {
+        if (pools->current == pools->pools.size()) {
+            // (A draw has 39 at most; most far fewer.)
+            constexpr uint32_t kSets = 256;
+            const VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kSets * 12},
+                                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSets * 8},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSets},
+                                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSets}};
+            VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+            pci.maxSets = kSets;
+            pci.poolSizeCount = static_cast<uint32_t>(std::size(sizes));
+            pci.pPoolSizes = sizes;
+            VkDescriptorPool pool;
+            VK_CHECK(vkCreateDescriptorPool(ctx_.device, &pci, nullptr, &pool));
+            pools->pools.push_back(pool);
+        }
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = pools->pools[pools->current];
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &set_layout;
+        const VkResult r = vkAllocateDescriptorSets(ctx_.device, &ai, &set);
+        if (r == VK_SUCCESS) break;
+        if (r != VK_ERROR_OUT_OF_POOL_MEMORY && r != VK_ERROR_FRAGMENTED_POOL) {
+            check_failed("vkAllocateDescriptorSets", r, __FILE__, __LINE__);
+        }
+        ++pools->current; // full: the next one
+    }
+    VkWriteDescriptorSet local[64];
+    if (count > std::size(local)) fatal("Vulkan: %u descriptors in one set", count);
+    for (uint32_t i = 0; i < count; ++i) {
+        local[i] = writes[i];
+        local[i].dstSet = set;
+    }
+    vkUpdateDescriptorSets(ctx_.device, count, local, 0, nullptr);
+    vkCmdBindDescriptorSets(c, point, layout, 0, 1, &set, 0, nullptr);
+}
+
+void Renderer::reset_descriptor_pools(DescriptorPools& pools) {
+    for (size_t i = 0; i < pools.pools.size() && i <= pools.current; ++i) {
+        VK_CHECK(vkResetDescriptorPool(ctx_.device, pools.pools[i], 0));
+    }
+    pools.current = 0;
+}
+
+void Renderer::note_set_layout(VkPipelineLayout layout, VkDescriptorSetLayout set, bool sets) {
+    if (ctx_.push_descriptors && !sets) return;
+    std::lock_guard lock(set_layouts_mutex_);
+    set_layouts_[layout] = set;
 }
 
 void Renderer::wait_value(uint64_t value) {
@@ -358,16 +446,156 @@ void Renderer::destroy_image(Image& img) {
     img = Image{};
 }
 
+// ------------------------------------------------------------- picture
+
+// The picture for a screen `aspect` wide over its height (0: 16:9). Wider
+// than 16:9: as high as the 16:9 one, wider (the scene's view widened, the
+// same height of the world); higher: as wide, higher. Between 4:3 and
+// 32:9, a whole number of pixels each way; within 0.3 % of 16:9, 16:9.
+void Renderer::set_picture(float aspect) {
+    constexpr double k169 = 16.0 / 9.0;
+    double a = aspect > 0 ? std::clamp<double>(aspect, 4.0 / 3.0, 32.0 / 9.0) : k169;
+    if (std::abs(a / k169 - 1.0) < 0.003) a = k169;
+    const uint32_t bw = scaled(1280, scale_), bh = scaled(720, scale_);
+    if (a == k169) {
+        screen_scale_ = {scale_, scale_};
+        picture_w_ = bw, picture_h_ = bh;
+        box_x_ = box_y_ = 0;
+        gpu::set_picture_aspect(16.0f / 9.0f);
+        return;
+    }
+    uint32_t w = bw, h = bh;
+    if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
+    else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
+    // The scale giving exactly that many pixels (scaled() rounds up).
+    const auto fit = [](uint32_t pixels, uint32_t title) {
+        float f = static_cast<float>(static_cast<double>(pixels) / title);
+        while (scaled(title, f) > pixels) f = std::nextafter(f, 0.0f);
+        while (scaled(title, f) < pixels) f = std::nextafter(f, 8.0f);
+        return f;
+    };
+    screen_scale_ = {fit(w, 1280), fit(h, 720)};
+    picture_w_ = scaled(1280, screen_scale_.x), picture_h_ = scaled(720, screen_scale_.y);
+    box_x_ = static_cast<int32_t>(picture_w_ - bw) / 2;
+    box_y_ = static_cast<int32_t>(picture_h_ - bh) / 2;
+    gpu::set_picture_aspect(static_cast<float>(picture_w_) / static_cast<float>(picture_h_));
+}
+
+// Between frames (swap, before the frame is shown: its targets keep their
+// content, scaled). A shape held for 0.3 s: not every size a window passes
+// through while it is dragged.
+void Renderer::check_picture() {
+    static uint32_t calls = 0;
+    if (++calls % 8 != 0) return; // (8 frames apart is soon enough)
+    const float aspect = host::picture_aspect();
+    if (aspect == picture_aspect_) {
+        pending_aspect_ = 0;
+        return;
+    }
+    const double now = now_seconds();
+    if (aspect != pending_aspect_) {
+        pending_aspect_ = aspect;
+        pending_since_ = now;
+        return;
+    }
+    if (now - pending_since_ < 0.3) return;
+    pending_aspect_ = 0;
+    picture_aspect_ = aspect;
+    const Scale before = screen_scale_;
+    const uint32_t w = picture_w_, h = picture_h_;
+    set_picture(aspect);
+    if (screen_scale_ == before) return;
+    std::fprintf(stderr, "ttt2: GPU: the screen's shape changed (%.3f): rendering at %ux%u, was %ux%u\n",
+                 static_cast<double>(aspect), picture_w_, picture_h_, w, h);
+    end_rendering();
+    submit(true); // nothing recorded uses the old images any more
+    for (const auto& owned : targets_) {
+        Target& t = *owned;
+        const Scale want = upscaled_size(t.pitch, t.height) ? screen_scale_ : Scale{};
+        if (want != t.scale) rescale_target(t, want);
+    }
+    // Textures shown from targets are found again at their next use;
+    // copies of a target's content are copied again at the new size.
+    for (auto& [key, x] : textures_) {
+        if (x->viewed) x->viewed = nullptr, x->target_view = VK_NULL_HANDLE;
+        if (x->source && x->source->scale != x->scale) {
+            x->source = nullptr;
+            x->dirty = true;
+            x->hash = 0;
+        }
+    }
+    for (ScanSource& source : scan_source_) {
+        if (source.target == nullptr) continue;
+        source.width = std::min(scaled(source.title_width, source.target->scale.x), source.target->image.width);
+        source.height = std::min(scaled(source.title_height, source.target->scale.y), source.target->image.height);
+    }
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
+}
+
+// A target's image made again `scale` times its size, its colour content
+// scaled into it (depth is not kept: the next frame draws it again).
+void Renderer::rescale_target(Target& t, Scale scale) {
+    const Image old = t.image;
+    const uint32_t width = scaled(t.pitch, scale.x), rows = image_rows(t.height, scale);
+    t.scale = scale;
+    t.image = create_image(old.format, old.aspect, width, rows, 1, 1,
+                           (t.depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                               VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                           VK_IMAGE_VIEW_TYPE_2D);
+    if (!t.depth && (ctx_.format_features(old.format) & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
+        (ctx_.format_features(old.format) & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+        barrier();
+        VkImageBlit blit{};
+        blit.srcSubresource = blit.dstSubresource = {old.aspect, 0, 0, 1};
+        blit.srcOffsets[1] = {static_cast<int32_t>(old.width), static_cast<int32_t>(old.height), 1};
+        blit.dstOffsets[1] = {static_cast<int32_t>(width), static_cast<int32_t>(rows), 1};
+        const bool linear = ctx_.format_features(old.format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+        vkCmdBlitImage(cmd(), old.image, VK_IMAGE_LAYOUT_GENERAL, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
+                       linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+        barrier();
+        submit(true);
+    } else if (t.depth) {
+        t.clear_aspect |= t.image.aspect;
+        t.clear_depth = {1.0f, 0};
+    }
+    for (const auto& [key, view] : t.views) vkDestroyImageView(ctx_.device, view, nullptr);
+    t.views.clear();
+    Image gone = old;
+    destroy_image(gone);
+    destroy_image(t.start_copy);
+    destroy_image(t.end_copy);
+    destroy_image(t.view_copy);
+    t.start_copied = false;
+    t.written = stamp();
+}
+
 // ------------------------------------------------------------- scan-out
 
 void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan_target) {
     const int index = scan_target == gx2::kScanDrc ? 1 : 0;
     Target* t = color_target(buffer);
     if (t == nullptr) return;
+    // (The GamePad's copy comes first: its picture is its own when it is
+    // neither the TV's of the frame before nor of this frame.)
+    if (index == 0) {
+        tv_target_ = t;
+        if (gamepad_target_ == t) gamepad_target_ = nullptr;
+    } else {
+        gamepad_target_ = t != tv_target_ ? t : nullptr;
+    }
+    if (index == 1 && !gamepad_view()) {
+        scan_source_[1] = {};
+        scan_valid_[1] = false;
+        return;
+    }
     end_rendering(); // (a draw into it from here on begins a pass: change_target)
     do_clear(*t);
-    scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale), t->image.width),
-                           std::min(scaled(buffer.surface.height, t->scale), t->image.height), false};
+    if (index == 0) tv_address_ = t->address;
+    scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale.x), t->image.width),
+                           std::min(scaled(buffer.surface.height, t->scale.y), t->image.height), buffer.surface.width,
+                           buffer.surface.height, false};
     scan_valid_[index] = true;
     if (bench_.flags & Bench::kOldWays) scan_image(index);
     if (tracing()) {
@@ -481,6 +709,68 @@ void Renderer::capture() {
             save_image(t->image, std::string(dir) + name);
         }
     }
+    // TTT2_CAPTURE_FIGHT=<frame>,<frame>,... (with TTT2_FIGHT_INPUT or
+    // TTT2_FIGHT_LOG): instead of the seconds, the TV image of the frame
+    // the title showed after each of those battle frames (the swap carries
+    // the battle frame it was asked for in, gx2/display.cpp), as
+    // f<frame>.png; <frame>+<n>: once that frame or a later one is shown,
+    // the n-th image in a row showing the same battle frame (a win pose: the
+    // battle's frames stop at the match's end; a KO holds one for about 120
+    // images), as f<frame>_<n>.png, taken in their own order, so a match
+    // that ends before a plain frame does not hold them up;
+    // TTT2_CAPTURE_FIGHT_RUN=<n>: and the next n - 1 images (f<...>+<k>.png),
+    // to check two runs show the same.
+    static const std::vector<std::pair<uint32_t, uint32_t>> fight_frames = [] {
+        std::vector<std::pair<uint32_t, uint32_t>> v;
+        for (const char* at = std::getenv("TTT2_CAPTURE_FIGHT"); at != nullptr && *at != '\0';) {
+            char* end = nullptr;
+            const auto f = static_cast<uint32_t>(std::strtoul(at, &end, 10));
+            const auto after = end && *end == '+' ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 10)) : 0u;
+            v.emplace_back(f, after);
+            at = std::strchr(at, ',');
+            if (at) ++at;
+        }
+        std::sort(v.begin(), v.end());
+        return v;
+    }();
+    if (dir != nullptr && !fight_frames.empty()) {
+        static const uint32_t run = [] {
+            const char* v = std::getenv("TTT2_CAPTURE_FIGHT_RUN");
+            return v ? std::max(1u, static_cast<uint32_t>(std::atoi(v))) : 1u;
+        }();
+        static size_t next[2] = {0, 0}; // the next plain target, the next <frame>+<n> one
+        static uint32_t left = 0, k = 0, last_shown = ~0u, same = 0;
+        static std::pair<uint32_t, uint32_t> at;
+        const uint32_t shown = gpu::shown_fight_frame();
+        same = shown == last_shown ? same + 1 : 0;
+        last_shown = shown;
+        const auto reached = [&](const std::pair<uint32_t, uint32_t>& t) {
+            return shown >= t.first && same >= t.second;
+        };
+        for (int q = 0; q < 2 && left == 0; ++q) {
+            const auto in_queue = [&](size_t i) { return (fight_frames[i].second != 0) == (q == 1); };
+            auto& i = next[q];
+            while (i < fight_frames.size() && !in_queue(i)) ++i;
+            if (i == fight_frames.size() || !reached(fight_frames[i])) continue;
+            at = fight_frames[i];
+            while (i < fight_frames.size() && (!in_queue(i) || reached(fight_frames[i]))) ++i;
+            left = run;
+            k = 0;
+        }
+        if (left > 0 && scan_valid_[0]) {
+            char name[64];
+            const int n = at.second ? std::snprintf(name, sizeof(name), "/f%05u_%04u", at.first, at.second)
+                                    : std::snprintf(name, sizeof(name), "/f%05u", at.first);
+            if (k == 0) std::snprintf(name + n, sizeof(name) - size_t(n), ".png");
+            else std::snprintf(name + n, sizeof(name) - size_t(n), "+%u.png", k);
+            save_image(scan_image(0), std::string(dir) + name);
+            std::fprintf(stderr, "ttt2: capture %s (battle frame %u shown, %u images after its first)\n", name + 1,
+                         shown, same);
+            --left;
+            ++k;
+        }
+        return;
+    }
     if (dir == nullptr || now_seconds() < start || now_seconds() - last < interval) return;
     last = now_seconds();
     for (int s = 0; s < 2; ++s) {
@@ -491,7 +781,8 @@ void Renderer::capture() {
     }
     captured_frame_ = tv_only ? -1 : static_cast<int64_t>(frame_number_);
     captured_index_ = index;
-    if (const overlay::State s = overlay::current(); scan_valid_[0] && (s.quads || s.scene || s.hud_quads || s.pointer_quads))
+    if (const overlay::State s = overlay::current();
+        scan_valid_[0] && (s.quads || s.scene || s.hud_quads || s.pointer_quads || s.pad_quads))
         overlay_capture_ = index;
     ++index;
     // TTT2_CAPTURE_SEQUENCE=<frames>: also every image shown for the next
@@ -560,13 +851,40 @@ void Renderer::profile_report() {
     }
 }
 
+#if defined(__ANDROID__)
+// A title frame's work for Android's performance hints (android/perf_hint.h):
+// this thread's CPU time since the last swap, the GPU's time measured since
+// (its command buffers', each read when its slot comes round again) and the
+// title's 1/60 s.
+void Renderer::hint_frame() {
+    timespec cpu{}, now{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t cpu_ns = int64_t(cpu.tv_sec) * 1000000000 + cpu.tv_nsec;
+    const int64_t now_ns = int64_t(now.tv_sec) * 1000000000 + now.tv_nsec;
+    const double gpu = std::max(0.0, busy_seconds_ - hint_busy_seconds_);
+    hint_busy_seconds_ = busy_seconds_;
+    if (hint_cpu_ns_ != 0) {
+        cafe::android::frame_done(hint_start_ns_, cpu_ns - hint_cpu_ns_, static_cast<int64_t>(gpu * 1e9),
+                                  1000000000 / 60);
+    }
+    hint_cpu_ns_ = cpu_ns;
+    hint_start_ns_ = now_ns;
+    cafe::android::sample_gpu_clock();
+}
+#endif
+
 void Renderer::swap() {
     const auto swapped = std::chrono::steady_clock::now();
     frame_seconds_ = last_swap_ == decltype(last_swap_){} ? 0.0 : std::chrono::duration<double>(swapped - last_swap_).count();
     last_swap_ = swapped;
     frame_idle_seconds_ = take_idle_seconds();
     idle_seconds_ += frame_idle_seconds_;
+#if defined(__ANDROID__)
+    hint_frame();
+#endif
     copy_write_backs(); // the frame's, before its replays render into the same targets
+    check_picture();
     if (shadow_check_) check_shadows();
     capture();
     show_frame();
@@ -630,7 +948,16 @@ void Renderer::swap() {
                      100.0 * std::max(0.0, 1.0 - idle_seconds_ / (t - window_start_)));
         // (CPU-bound or GPU-bound: the threads' CPU over the same time)
         std::fprintf(stderr, "ttt2: cpu: %s\n", thread_cpu_report().c_str());
+#if defined(__ANDROID__)
+        std::fputs(cafe::android::statistics().c_str(), stderr);
+        hint_busy_seconds_ = 0; // (busy_seconds_ starts again below)
+#endif
         if (shadows_on_) print_shadow_statistics(frames_);
+        if (gamepad_draws_ != 0) {
+            std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",
+                         double(gamepad_draws_) / std::max<uint64_t>(frames_, 1));
+            gamepad_draws_ = 0;
+        }
         if (!swap_delays_.empty()) {
             std::sort(swap_delays_.begin(), swap_delays_.end());
             const auto pct = [&](size_t p) { return swap_delays_[std::min(swap_delays_.size() - 1, swap_delays_.size() * p / 100)]; };

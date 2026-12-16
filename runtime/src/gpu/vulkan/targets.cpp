@@ -45,8 +45,9 @@ uint32_t strip_swizzle(uint32_t address, uint32_t tile_mode) {
 // halving, up to three times: their heights, rounded up to 16 rows, are
 // 720, 368, 192 and 96 (widths vary with the viewport). Shadow maps,
 // texture-compression targets and the GamePad screen are other sizes.
+// (Android also draws them smaller: scales 0.5 and 0.75.)
 bool Renderer::upscaled_size(uint32_t width, uint32_t height) const {
-    if (scale_ <= 1 || width < 64) return false;
+    if (!screen_scale_.upscaled() || width < 64) return false;
     for (uint32_t k = 0; k < 4; ++k) {
         if (height == ((720u >> k) + 15) / 16 * 16) return true;
     }
@@ -57,13 +58,13 @@ bool Renderer::upscaled_size(uint32_t width, uint32_t height) const {
 // title sees, 720 >> k (its textures over them are as high). Rows the
 // rounding added never show (a texture copied from one stopped short of
 // them); without them a texture samples the image itself (view_target).
-uint32_t Renderer::image_rows(uint32_t height, float scale) const {
-    if (scale != 1) {
+uint32_t Renderer::image_rows(uint32_t height, Scale scale) const {
+    if (scale.upscaled()) {
         for (uint32_t k = 0; k < 4; ++k) {
-            if (height == ((720u >> k) + 15) / 16 * 16) return scaled(720u >> k, scale);
+            if (height == ((720u >> k) + 15) / 16 * 16) return scaled(720u >> k, scale.y);
         }
     }
-    return scaled(height, scale);
+    return scaled(height, scale.y);
 }
 
 Target* Renderer::find_target(uint32_t address, uint32_t format, bool depth) {
@@ -104,19 +105,19 @@ Target* Renderer::color_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
     t->height = height;
     t->tile_mode = tile_mode;
     t->base_reg = base_reg;
-    t->scale = upscaled_size(pitch, height) ? scale_ : 1;
+    t->scale = upscaled_size(pitch, height) ? screen_scale_ : Scale{};
     t->end = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{address} + uint64_t{pitch} * height * std::max(1u, f.bytes), 0xFFFFFFFFu));
     // Written back if small, at the title's size and stored as in guest
     // memory (no component swizzle); larger ones at the title's size while
     // the title reads them (gpu::cpu_read_targets).
     const auto same = [](VkComponentSwizzle c) { return c == VK_COMPONENT_SWIZZLE_IDENTITY; };
     const uint64_t bytes = uint64_t{pitch} * height * f.bytes;
-    if (t->scale == 1 && bytes <= 0xFFFFFFFFu && same(f.swizzle.r) && same(f.swizzle.g) && same(f.swizzle.b) &&
+    if (!t->scale.upscaled() && bytes <= 0xFFFFFFFFu && same(f.swizzle.r) && same(f.swizzle.g) && same(f.swizzle.b) &&
         same(f.swizzle.a)) {
         t->write_back_bytes = static_cast<uint32_t>(bytes);
         t->write_back = bytes <= kWriteBackBytes;
     }
-    const uint32_t width = scaled(pitch, t->scale), rows = image_rows(height, t->scale);
+    const uint32_t width = scaled(pitch, t->scale.x), rows = image_rows(height, t->scale);
     t->image = create_image(f.format, VK_IMAGE_ASPECT_COLOR_BIT, width, rows, 1, 1,
                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
@@ -126,7 +127,7 @@ Target* Renderer::color_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
     note_used(*t);
     if (std::getenv("TTT2_TRACE_TARGETS")) {
         std::fprintf(stderr, "ttt2: gpu: new color target 0x%08X fmt 0x%03X %ux%u tile %u scale %g (size 0x%08X info 0x%08X)\n",
-                     address, format, pitch, height, tile_mode, static_cast<double>(t->scale), size_reg, info_reg);
+                     address, format, pitch, height, tile_mode, static_cast<double>(t->scale.y), size_reg, info_reg);
     }
     targets_.push_back(std::move(t));
     return targets_.back().get();
@@ -160,13 +161,13 @@ Target* Renderer::depth_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
     t->height = height;
     t->tile_mode = tile_mode;
     t->depth = true;
-    t->scale = upscaled_size(pitch, height) ? scale_ : 1;
+    t->scale = upscaled_size(pitch, height) ? screen_scale_ : Scale{};
     t->end = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{address} + uint64_t{pitch} * height * 4, 0xFFFFFFFFu));
     if (std::getenv("TTT2_TRACE_TARGETS")) {
         std::fprintf(stderr, "ttt2: gpu: new depth target 0x%08X fmt 0x%03X %ux%u tile %u scale %g (size 0x%08X info 0x%08X)\n",
-                     address, format, pitch, height, tile_mode, static_cast<double>(t->scale), size_reg, info_reg);
+                     address, format, pitch, height, tile_mode, static_cast<double>(t->scale.y), size_reg, info_reg);
     }
-    t->image = create_image(f.format, f.aspect, scaled(pitch, t->scale), image_rows(height, t->scale), 1, 1,
+    t->image = create_image(f.format, f.aspect, scaled(pitch, t->scale.x), image_rows(height, t->scale), 1, 1,
                             VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                             VK_IMAGE_VIEW_TYPE_2D);
@@ -197,6 +198,7 @@ void Renderer::clear_color(const Registers&, const gx2::ColorBuffer& buffer, con
         else t->clear_color.float32[i] = rgba[i];
     }
     t->clear_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    if (t->address == tv_address_) tv_wide_ = false;
     if (bench_.flags & Bench::kOldWays) do_clear(*t);
     t->written = stamp();
     note_target_written(t);
@@ -248,7 +250,7 @@ void Renderer::do_clear(const Target& target) {
 
 // ----------------------------------------------------------------- copies
 
-void Renderer::copy_target_region(const Target& src, const Image& dst, float dst_scale, uint32_t dst_layer,
+void Renderer::copy_target_region(const Target& src, const Image& dst, Scale dst_scale, uint32_t dst_layer,
                                   uint32_t width, uint32_t height) {
     note_target_read(&src);
     if (bench_.flags & Bench::kNoCopies) return;
@@ -260,18 +262,18 @@ void Renderer::copy_target_region(const Target& src, const Image& dst, float dst
         VkImageCopy region{};
         region.srcSubresource = {aspect, 0, 0, 1};
         region.dstSubresource = {aspect, 0, dst_layer, 1};
-        region.extent = {std::min({scaled(width, dst_scale), src.image.width, dst.width}),
-                         std::min({scaled(height, dst_scale), src.image.height, dst.height}), 1};
+        region.extent = {std::min({scaled(width, dst_scale.x), src.image.width, dst.width}),
+                         std::min({scaled(height, dst_scale.y), src.image.height, dst.height}), 1};
         vkCmdCopyImage(cmd(), src.image.image, VK_IMAGE_LAYOUT_GENERAL, dst.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
     } else {
         // Between an upscaled and a title-sized image: filtered for colour.
         // (The far corners round up, as at 1.5 an odd size ends in half a
         // pixel; they stay inside the images, which the size fits.)
-        width = std::min({width, unscaled(src.image.width, src.scale), unscaled(dst.width, dst_scale)});
-        height = std::min({height, unscaled(src.image.height, src.scale), unscaled(dst.height, dst_scale)});
-        const auto corner = [&](float scale) {
-            return VkOffset3D{static_cast<int32_t>(scaled(width, scale)), static_cast<int32_t>(scaled(height, scale)),
-                              1};
+        width = std::min({width, unscaled(src.image.width, src.scale.x), unscaled(dst.width, dst_scale.x)});
+        height = std::min({height, unscaled(src.image.height, src.scale.y), unscaled(dst.height, dst_scale.y)});
+        const auto corner = [&](Scale scale) {
+            return VkOffset3D{static_cast<int32_t>(scaled(width, scale.x)),
+                              static_cast<int32_t>(scaled(height, scale.y)), 1};
         };
         VkImageBlit blit{};
         blit.srcSubresource = {aspect, 0, 0, 1};

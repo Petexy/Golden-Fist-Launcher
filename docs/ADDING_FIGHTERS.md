@@ -189,6 +189,12 @@ Master Raven's drawn sword, Leroy's folding staff, Negan's knife), the weapons
 of Noctis's Rage Art, Katarina's and Leroy's sunglasses, and Gigas's back
 tubes.
 
+They are drawn with more polygons than the game's own fighters (two to four times
+as many: a Tekken 8 fighter the most), which a phone or a slower graphics chip
+feels when its graphics chip is the limit: Settings > Display > **Added fighters'
+detail** draws them with lighter models, leaving out only detail that cannot be seen
+(Reduced, a phone's default; moves and hits stay exactly the same).
+
 How the importer converts them: [ARCHITECTURE.md](ARCHITECTURE.md#added-fighters).
 
 ## Bound moves

@@ -251,6 +251,9 @@ constexpr double kCaptureKeyboardIgnore = .25;  // capture started by a pad: key
 constexpr double kPadPollInterval = 1.0 / 120;
 constexpr double kPadInitDelay = .2;         // the gamepad subsystem starts this long after focus came
 constexpr float kWheelStep = 64;             // points per wheel notch
+constexpr float kDragStart = 12;             // a finger moving this far (points) scrolls the page instead of tapping
+constexpr double kDoubleTap = .4;            // a finger's tap this soon after the last one (seconds)...
+constexpr float kDoubleTapSlop = 24;         // ... and this near it (points) is only for what that one tapped
 }  // namespace input
 
 }  // namespace ttt2::ui::theme

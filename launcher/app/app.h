@@ -181,6 +181,9 @@ private:
     void answer_game(const fs::path& game);
     void sync_log();
     std::string focused_label() const;
+    // The launcher is used by touch: the last device used is a finger (Android: also before any input, a phone's
+    // start). Its words then say tap where they say keys.
+    bool by_touch() const;
     const m::Action* action(const std::string& id) const;
     double now() const;
     bool readouts_animating(double t) const {
@@ -231,6 +234,9 @@ private:
         const m::GameGroup* group = nullptr;
         bool dlc = false;
         std::vector<const m::FighterRow*> rows;
+#if defined(__ANDROID__)
+        size_t total = 0; // (the game's fighters: rows are the ones on this device, a file's)
+#endif
     };
     // A fighter in the task that runs: their turn (0 waiting, 1 now, 2 done), their share of the bar.
     // (A character's part of the task that runs: model/task.h.)
@@ -288,6 +294,7 @@ private:
     void key_view(const m::SettingsView& view, const std::string& id);
     void folder_view(const m::SettingsView& view, const std::string& key);
     void settings_change(const std::string& id, int delta);
+    void settings_choose(int index);
     bool settings_activate(const std::string& id, ttt2::ui::Device device);
     void key_capture_tick(double now);
     std::string folder_default(const std::string& key) const;
@@ -383,6 +390,9 @@ private:
     // model
     std::unique_ptr<ProcessHost> host_;
     std::unique_ptr<backend::ProcessStarter> starter_;
+#if defined(__ANDROID__)
+    std::unique_ptr<m::Starter> android_starter_; // (the app's own jobs, else starter_'s: backend_android.h)
+#endif
     std::unique_ptr<m::Environment> env_;
     std::unique_ptr<m::Commands> commands_;
     std::unique_ptr<m::KeyFile> keys_;
@@ -445,6 +455,13 @@ private:
     std::string toast_title_, toast_text_;
     bool toast_bad_ = true;
     double toast_until_ = -1;
+#if defined(__ANDROID__)
+    // (The screen's size changed - wm size, split screen, a fold: frames for a moment, until the window's surface has
+    // the new size. The first frame after the news may still go to a buffer of the old size, and an idle launcher
+    // draws no other one: the old picture would stay, cut or moved, until the next touch.)
+    static constexpr double kSizeSettle = .5;
+    double size_settle_until_ = -1;
+#endif
     bool sounds_ = false;
     ttt2::app::SoundHook sound_;
     struct Drill {
@@ -468,6 +485,11 @@ private:
     bool portraits_loading_ = false;
     ui::Readout fighters_ro_, settings_ro_;
     std::map<std::string, std::string> group_of_button_;  // a group action's id -> its group's key
+#if defined(__ANDROID__)
+    // The fighters in the top row of their group's tiles, as the last frame laid them out (their Up: the header's).
+    std::map<std::string, bool> top_row_tiles_;
+    void note_top_row_tiles();
+#endif
     bool transfer_shown_ = false;                    // Import's or Export's page is open
     std::string transfer_opener_;                    // what it was opened from ("import-file", "export-file")
     fs::path fighters_folder_;                       // where a file of fighters was chosen or made last

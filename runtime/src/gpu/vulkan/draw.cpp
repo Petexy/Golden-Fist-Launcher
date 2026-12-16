@@ -6,6 +6,7 @@
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
 #include "gpu/looks.h"
+#include "gpu/screen_cover.h"
 #include "gpu/still_draws.h"
 #include "gx2/types.h"
 
@@ -26,6 +27,14 @@
 #include <thread>
 #include <unordered_set>
 #include <type_traits>
+#include <functional>
+#include <iterator>
+#if defined(__ANDROID__)
+#include "host/display_settings.h"
+#include "host/fast_cores.h"
+
+#include <sys/resource.h>
+#endif
 
 namespace cafe::gpu::vk {
 namespace {
@@ -189,16 +198,15 @@ VkShaderModule create_module(VkDevice device, const std::vector<uint32_t>& spirv
 }
 
 // GLSL to SPIR-V (kept in the disk cache) to a module; null when it fails.
-VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, bool vertex, const std::string& glsl,
-                              uint64_t glsl_hash, uint64_t program_hash) {
-    const char* kind = vertex ? "vs" : "ps";
+VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, shaderc_shader_kind stage,
+                              const std::string& glsl, uint64_t glsl_hash, uint64_t program_hash) {
+    const char* kind = stage == shaderc_vertex_shader ? "vs" : stage == shaderc_compute_shader ? "cs" : "ps";
     shaderc_compile_options_t options = shaderc_compile_options_initialize();
     shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
     // The driver optimises; SPIR-V optimisation only costs compile time.
     shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero);
     shaderc_compilation_result_t result =
-        shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), vertex ? shaderc_vertex_shader : shaderc_fragment_shader,
-                                 kind, "main", options);
+        shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), stage, kind, "main", options);
     shaderc_compile_options_release(options);
     if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
         std::fprintf(stderr, "ttt2: gpu: cannot compile %s %016llx:\n%s\n", kind,
@@ -214,7 +222,8 @@ VkShaderModule compile_module(VkDevice device, shaderc_compiler* compiler, bool 
 }
 
 VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
-                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+                               bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks, bool push,
+                               VkDescriptorSetLayout* set = nullptr) {
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.push_back({abi::kDrawConstantsBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1,
                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
@@ -237,11 +246,11 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
         }
     }
     // (39 at most, the title's draws use far fewer; Vulkan promises 32.)
-    if (bindings.size() > ctx.max_push_descriptors) {
+    if (push && bindings.size() > ctx.max_push_descriptors) {
         fatal("Vulkan: a draw uses %zu textures and buffers, the GPU takes %u", bindings.size(), ctx.max_push_descriptors);
     }
     VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    dci.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    dci.flags = push ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0;
     dci.bindingCount = static_cast<uint32_t>(bindings.size());
     dci.pBindings = bindings.data();
     VkDescriptorSetLayout set_layout;
@@ -251,6 +260,7 @@ VkPipelineLayout create_layout(const Context& ctx, uint32_t vs_textures, uint32_
     lci.pSetLayouts = &set_layout;
     VkPipelineLayout layout;
     VK_CHECK(vkCreatePipelineLayout(ctx.device, &lci, nullptr, &layout));
+    if (set != nullptr) *set = set_layout;
     return layout;
 }
 
@@ -288,39 +298,14 @@ void write_pipeline_cache(VkDevice device, VkPipelineCache cache) {
     std::filesystem::rename(path.string() + ".tmp", path, ec);
 }
 
-// The pipelines the game has needed on this computer, one a line in the
-// cache directory's pipelines.list: what it takes to make each again
-// without the game running (its shaders by the names of their SPIR-V in
-// the cache, the layout's bindings, the state it bakes in), so that
-// precompile_shaders() can make them all ahead. After a graphics driver
-// update the SPIR-V is still good and the driver's part is not: the list
-// is what brings that back before a fight needs it.
+// pipelines.list, in the cache directory: where versions before the
+// shaders' record (below) noted each pipeline the game needed, a line of what
+// it takes to make it again from the SPIR-V in the cache (its shaders by the
+// names of their SPIR-V, the layout's bindings, the state it bakes in).
+// Nothing adds to it now; precompile_shaders() still makes what an existing
+// list names, after the record's.
 constexpr size_t kListNumbers = 28;
 constexpr const char* kListTag = "p1";
-
-std::string list_line(const PipelineKey& k) {
-    std::string line = kListTag;
-    const auto put = [&](uint64_t v) {
-        char text[20];
-        std::snprintf(text, sizeof(text), " %llx", static_cast<unsigned long long>(v));
-        line += text;
-    };
-    put(k.vs->glsl_hash);
-    put(k.ps->glsl_hash);
-    put(k.vs->info.texture_mask | uint64_t{k.vs->info.block_mask} << 18); // (blocks above the slots)
-    put(k.ps->info.texture_mask | uint64_t{k.ps->info.block_mask} << 18);
-    put(k.vs->info.uses_registers);
-    put(k.ps->info.uses_registers);
-    put(k.color_count);
-    put(k.depth);
-    for (const VkFormat f : k.colors) put(f);
-    for (const uint32_t b : k.blend) put(b);
-    put(k.write_mask);
-    put(k.polygon_mode);
-    put(k.topology_class);
-    put(k.depth_clamp);
-    return line;
-}
 
 bool parse_list_line(const std::string& line, uint64_t numbers[kListNumbers]) {
     const char* p = line.c_str();
@@ -344,23 +329,6 @@ std::vector<std::string> read_pipeline_list() {
         if (!line.empty()) lines.push_back(std::move(line));
     }
     return lines;
-}
-
-// (The gpu thread's: a pipeline not in the list yet is added to it.)
-void note_pipeline(const PipelineKey& k) {
-    static std::unordered_set<std::string> seen = [] {
-        const std::vector<std::string> lines = read_pipeline_list();
-        return std::unordered_set<std::string>(lines.begin(), lines.end());
-    }();
-    if (cache_directory().empty() || k.vs->glsl_hash == 0 || k.ps->glsl_hash == 0) return;
-    std::string line = list_line(k);
-    if (!seen.insert(line).second) return;
-    line += '\n';
-    // (One write of a whole line, at once: the game ends without notice.)
-    if (std::FILE* f = std::fopen((cache_directory() / "pipelines.list").string().c_str(), "ab")) {
-        std::fwrite(line.data(), 1, line.size(), f);
-        std::fclose(f);
-    }
 }
 
 // `flags`: VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT asks
@@ -491,6 +459,394 @@ std::string pipeline_statistics(VkDevice device, VkPipeline pipeline) {
     return text;
 }
 
+// ------------------------------------------------------- the shaders' record
+//
+// The pipelines the game has needed on this computer or phone, each kept as
+// what it takes to make it again from the title's own shader programs: their
+// microcode (and a vertex shader's fetch shader), the environment the
+// renderer translated them in, and the state the pipeline bakes in. Kept with
+// the game's data (record_path(): on Android the app's files, which "Clear
+// cache" leaves), not as GLSL or SPIR-V, so that an update of the game whose
+// translation differs (every shader's SPIR-V is new then) can still make
+// them, as can a graphics driver update. `ttt2 --precompile` (the launchers'
+// "Prepare shaders before playing") makes them all into the disk and
+// pipeline caches before the game starts; on Android with that setting off,
+// the game itself does it in the background at its start
+// (Renderer::prepare_recorded_shaders). Without them, on a Snapdragon 732G,
+// the first play after an update or with an emptied cache stopped ~7 s in
+// the menus and ~9 s while the first stage loaded, each new pipeline made on
+// the renderer's thread when its draw came. Only caches are filled: what a
+// draw uses is still what the renderer translates for it, so a stale or wrong
+// record costs time, never a picture. TTT2_SHADER_RECORD=0: the game neither
+// adds to it nor uses it.
+
+constexpr char kRecordMagic[8] = {'T', 'T', 'T', '2', 'S', 'R', 'E', 'C'};
+constexpr uint32_t kRecordVersion = 1;
+static_assert(std::is_trivially_copyable_v<ShaderEnvironment>);
+
+struct RecordedShader {
+    uint64_t program = 0, fetch = 0; // the programs' words by their hash ('W' entries); fetch 0: none
+    uint32_t stage = 0;
+    ShaderEnvironment env;
+};
+
+// A pipeline: its shaders by their keys, and PipelineKey's state.
+struct RecordedPipeline {
+    uint64_t vs = 0, ps = 0;
+    uint32_t colors[8] = {};
+    uint32_t depth = 0, color_count = 0;
+    uint32_t blend[8] = {};
+    uint32_t write_mask = 0, polygon_mode = 0, topology_class = 0, depth_clamp = 0;
+};
+static_assert(sizeof(RecordedPipeline) == 104); // (no padding: its bytes name it)
+
+struct RecordHeader {
+    char magic[8];
+    uint32_t version, environment_size, shader_size, pipeline_size;
+};
+
+struct ShaderRecord {
+    std::unordered_map<uint64_t, std::vector<uint32_t>> programs;
+    std::unordered_map<uint64_t, RecordedShader> shaders;
+    std::vector<RecordedPipeline> pipelines;
+};
+
+bool shader_record_off() {
+    static const bool off = [] {
+        const char* v = std::getenv("TTT2_SHADER_RECORD");
+        return v != nullptr && *v == '0';
+    }();
+    return off;
+}
+
+// $XDG_DATA_HOME/ttt2/shaders.rec (~/.local/share/ttt2; Android: the app's
+// files/home/data/ttt2), %LOCALAPPDATA%\TTT2Ultimate\shaders.rec on Windows.
+std::filesystem::path record_path() {
+    std::filesystem::path d;
+#ifdef _WIN32
+    if (const char* x = std::getenv("LOCALAPPDATA"); x && *x) return std::filesystem::path(x) / "TTT2Ultimate" / "shaders.rec";
+    return d;
+#else
+    if (const char* x = std::getenv("XDG_DATA_HOME"); x && *x) d = x;
+    else if (const char* h = std::getenv("HOME"); h && *h) d = std::filesystem::path(h) / ".local/share";
+    else return d;
+    return d / "ttt2" / "shaders.rec";
+#endif
+}
+
+RecordHeader record_header() {
+    RecordHeader h{};
+    std::memcpy(h.magic, kRecordMagic, sizeof h.magic);
+    h.version = kRecordVersion;
+    h.environment_size = sizeof(ShaderEnvironment);
+    h.shader_size = sizeof(RecordedShader);
+    h.pipeline_size = sizeof(RecordedPipeline);
+    return h;
+}
+
+// Entries: a type ('W' a program's words, 'S' a shader, 'P' a pipeline), three
+// zero bytes, the payload's length, the payload. A record of another layout
+// is not read (the game starts it again); a last entry cut short (the game
+// ended in its write) ends the reading.
+ShaderRecord read_record(bool& usable) {
+    ShaderRecord r;
+    usable = false;
+    const std::filesystem::path path = record_path();
+    if (path.empty()) return r;
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return r;
+    const std::vector<char> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const RecordHeader want = record_header();
+    if (data.size() < sizeof want || std::memcmp(data.data(), &want, sizeof want) != 0) return r;
+    usable = true;
+    for (size_t at = sizeof want; at + 8 <= data.size();) {
+        uint32_t length;
+        std::memcpy(&length, data.data() + at + 4, 4);
+        if (length > data.size() - at - 8) break;
+        const char type = data[at];
+        const char* p = data.data() + at + 8;
+        if (type == 'W' && length >= 8 && length % 4 == 0) {
+            uint64_t hash;
+            std::memcpy(&hash, p, 8);
+            std::vector<uint32_t> words((length - 8) / 4);
+            std::memcpy(words.data(), p + 8, length - 8);
+            r.programs[hash] = std::move(words);
+        } else if (type == 'S' && length == 8 + sizeof(RecordedShader)) {
+            uint64_t key;
+            std::memcpy(&key, p, 8);
+            RecordedShader s;
+            std::memcpy(&s, p + 8, sizeof s);
+            r.shaders[key] = s;
+        } else if (type == 'P' && length == sizeof(RecordedPipeline)) {
+            RecordedPipeline q;
+            std::memcpy(&q, p, sizeof q);
+            r.pipelines.push_back(q);
+        }
+        at += 8 + length;
+    }
+    return r;
+}
+
+// The gpu thread's side: what the record holds already (filled at the
+// renderer's start, open_shader_record) and the file it is appended to
+// (opened at the first new entry: started again unless `append`).
+struct RecordWriter {
+    std::unordered_set<uint64_t> programs, shaders, pipelines;
+    bool append = false, failed = false;
+    std::FILE* file = nullptr;
+
+    void put(char type, const void* a, size_t na, const void* b = nullptr, size_t nb = 0) {
+        if (failed || shader_record_off()) return;
+        if (file == nullptr) {
+            const std::filesystem::path path = record_path();
+            std::error_code ec;
+            if (path.empty() || (std::filesystem::create_directories(path.parent_path(), ec), ec)) {
+                failed = true;
+                return;
+            }
+            file = std::fopen(path.string().c_str(), append ? "ab" : "wb");
+            if (file == nullptr) {
+                failed = true;
+                return;
+            }
+            if (!append) {
+                const RecordHeader h = record_header();
+                std::fwrite(&h, sizeof h, 1, file);
+            }
+        }
+        std::vector<char> entry(8 + na + nb, 0);
+        entry[0] = type;
+        const uint32_t length = static_cast<uint32_t>(na + nb);
+        std::memcpy(entry.data() + 4, &length, 4);
+        std::memcpy(entry.data() + 8, a, na);
+        if (nb != 0) std::memcpy(entry.data() + 8 + na, b, nb);
+        // (One write of a whole entry, at once: the game ends without notice.)
+        std::fwrite(entry.data(), 1, entry.size(), file);
+        std::fflush(file);
+    }
+};
+
+RecordWriter& record_writer() {
+    static RecordWriter writer;
+    return writer;
+}
+
+// The record as the game starts: what it holds becomes the writer's (only
+// new shaders and pipelines are added); returned for the background job.
+std::shared_ptr<ShaderRecord> open_shader_record() {
+    if (shader_record_off()) return nullptr;
+    bool usable = false;
+    auto record = std::make_shared<ShaderRecord>(read_record(usable));
+    RecordWriter& w = record_writer();
+    w.append = usable;
+    for (const auto& [hash, words] : record->programs) w.programs.insert(hash);
+    for (const auto& [key, shader] : record->shaders) w.shaders.insert(key);
+    for (const RecordedPipeline& q : record->pipelines) w.pipelines.insert(fnv(&q, sizeof q));
+    return record;
+}
+
+// A new shader of the gpu thread's (its key: program, fetch shader and
+// environment), with its programs' words from guest memory as translated.
+void record_shader(uint64_t key, Stage stage, uint32_t address, uint32_t size, uint64_t program_hash,
+                   uint32_t fetch_address, uint32_t fetch_size, uint64_t fetch_hash, const ShaderEnvironment& env) {
+    RecordWriter& w = record_writer();
+    if (w.failed || shader_record_off() || w.shaders.count(key) || env.compute_stream_out) return;
+    const auto words = [&](uint32_t at, uint32_t bytes, uint64_t hash) {
+        if (at == 0 || bytes < 4 || !guest_memory_committed(at, bytes)) return false;
+        if (w.programs.insert(hash).second) w.put('W', &hash, 8, guest_pointer(at), bytes / 4 * 4);
+        return true;
+    };
+    if (!words(address, size, program_hash)) return;
+    RecordedShader s;
+    s.program = program_hash;
+    s.fetch = fetch_address != 0 && words(fetch_address, fetch_size, fetch_hash) ? fetch_hash : 0;
+    s.stage = static_cast<uint32_t>(stage);
+    s.env = env;
+    w.put('S', &key, 8, &s, sizeof s);
+    w.shaders.insert(key);
+}
+
+void record_pipeline(const PipelineKey& k, uint64_t vs_key, uint64_t ps_key) {
+    if (vs_key == 0 || ps_key == 0) return;
+    RecordedPipeline q;
+    q.vs = vs_key;
+    q.ps = ps_key;
+    for (int i = 0; i < 8; ++i) {
+        q.colors[i] = static_cast<uint32_t>(k.colors[i]);
+        q.blend[i] = k.blend[i];
+    }
+    q.depth = static_cast<uint32_t>(k.depth);
+    q.color_count = k.color_count;
+    q.write_mask = k.write_mask;
+    q.polygon_mode = k.polygon_mode;
+    q.topology_class = k.topology_class;
+    q.depth_clamp = k.depth_clamp;
+    RecordWriter& w = record_writer();
+    if (w.failed || shader_record_off() || !w.pipelines.insert(fnv(&q, sizeof q)).second) return;
+    w.put('P', &q, sizeof q);
+}
+
+// SPIR-V for the disk cache from a thread of the record's: another thread
+// (the gpu thread, a worker) may write the same file at the same time, so
+// this one's temporary file has a name of its own (each rename puts a whole,
+// identical file in place).
+std::vector<uint32_t> record_spirv(shaderc_compiler* compiler, shaderc_shader_kind stage, const std::string& glsl,
+                                   uint64_t glsl_hash) {
+    std::vector<uint32_t> spirv = load_cached_spirv(glsl_hash);
+    if (!spirv.empty()) return spirv;
+    shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+    shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_zero); // (as compile_module)
+    shaderc_compilation_result_t result = shaderc_compile_into_spv(compiler, glsl.data(), glsl.size(), stage,
+                                                                   stage == shaderc_vertex_shader ? "vs" : "ps", "main",
+                                                                   options);
+    shaderc_compile_options_release(options);
+    if (shaderc_result_get_compilation_status(result) == shaderc_compilation_status_success) {
+        const auto* bytes = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+        spirv.assign(bytes, bytes + shaderc_result_get_length(result) / 4);
+    }
+    shaderc_result_release(result);
+    if (spirv.empty() || cache_directory().empty()) return spirv;
+    char name[64];
+    std::snprintf(name, sizeof(name), "%016llx.spv", static_cast<unsigned long long>(glsl_hash));
+    const std::filesystem::path path = cache_directory() / "spirv" / name;
+    const std::string temporary =
+        path.string() + ".record" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";
+    std::ofstream(temporary, std::ios::binary)
+        .write(reinterpret_cast<const char*>(spirv.data()), static_cast<std::streamsize>(spirv.size() * 4));
+    std::error_code ec;
+    std::filesystem::rename(temporary, path, ec);
+    return spirv;
+}
+
+struct RecordRun {
+    size_t done = 0, made = 0, there = 0, left_out = 0, shaders = 0;
+};
+
+// The record's pipelines made into `cache` on `threads` threads (each runs
+// `start` first), in the order the game first needed them, each shader once
+// for all its pipelines: what the pipeline cache answers it has costs
+// nothing (or, where the device cannot say, the driver finds it there).
+// `progress` after each pipeline; `stop` ends it early.
+RecordRun make_recorded_pipelines(const Context& ctx, VkPipelineCache cache, shaderc_compiler* compiler,
+                                  const ShaderRecord& record, unsigned threads, const std::atomic<bool>& stop,
+                                  const std::function<void()>& start, const std::function<void(bool made)>& progress) {
+    struct Made {
+        int state = 0; // 0 not yet, 1 being made, 2 made (its module null: it failed)
+        ShaderModule module;
+    };
+    std::mutex mutex;
+    std::condition_variable made_one;
+    std::unordered_map<uint64_t, Made> shaders;
+    std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> layouts;
+    std::atomic<size_t> next{0}, done{0}, made{0}, there{0}, left_out{0};
+
+    // A shader by its key: made by the first thread that needs it, waited for by the others.
+    const auto shader_of = [&](uint64_t key) -> const ShaderModule* {
+        std::unique_lock lock(mutex);
+        Made& m = shaders[key];
+        made_one.wait(lock, [&] { return m.state != 1; });
+        if (m.state == 2) return m.module.module != VK_NULL_HANDLE ? &m.module : nullptr;
+        m.state = 1;
+        lock.unlock();
+        ShaderModule module;
+        const auto it = record.shaders.find(key);
+        const auto decoded = [&](uint64_t hash, Program& program) {
+            const auto w = record.programs.find(hash);
+            std::string error;
+            return w != record.programs.end() && fnv(w->second.data(), w->second.size() * 4) == hash &&
+                   decode(w->second, program, error);
+        };
+        Program program, fetch;
+        if (it != record.shaders.end() && decoded(it->second.program, program) &&
+            (it->second.fetch == 0 || decoded(it->second.fetch, fetch))) {
+            const RecordedShader& s = it->second;
+            std::string error;
+            if (translate(program, s.fetch != 0 ? &fetch : nullptr, s.env, module.info, error)) {
+                module.glsl_hash = fnv(module.info.glsl.data(), module.info.glsl.size());
+                const std::vector<uint32_t> spirv =
+                    record_spirv(compiler, static_cast<Stage>(s.stage) == Stage::kPixel ? shaderc_fragment_shader : shaderc_vertex_shader,
+                                 module.info.glsl, module.glsl_hash);
+                if (!spirv.empty()) module.module = create_module(ctx.device, spirv);
+                module.info.glsl.clear(); // (the pipelines need its masks, not its text)
+            }
+        }
+        lock.lock();
+        m.module = std::move(module);
+        m.state = 2;
+        made_one.notify_all();
+        return m.module.module != VK_NULL_HANDLE ? &m.module : nullptr;
+    };
+    // (Layouts as the renderer makes them: the pipeline cache knows them by what they hold.)
+    const auto layout_of = [&](const ShaderModule& vs, const ShaderModule& ps) {
+        const std::pair<uint64_t, uint32_t> key{uint64_t{vs.info.texture_mask} | (uint64_t{ps.info.texture_mask} << 18) |
+                                                    (uint64_t{vs.info.uses_registers} << 36) |
+                                                    (uint64_t{ps.info.uses_registers} << 37),
+                                                vs.info.block_mask | (ps.info.block_mask << 16)};
+        std::lock_guard lock(mutex);
+        VkPipelineLayout& layout = layouts[key];
+        if (layout == VK_NULL_HANDLE) {
+            layout = create_layout(ctx, vs.info.texture_mask, ps.info.texture_mask, vs.info.uses_registers,
+                                   ps.info.uses_registers, vs.info.block_mask, ps.info.block_mask, ctx.push_descriptors);
+        }
+        return layout;
+    };
+    const auto work = [&] {
+        if (start) start();
+        for (size_t i = next++; i < record.pipelines.size() && !stop; i = next++) {
+            const RecordedPipeline& q = record.pipelines[i];
+            const ShaderModule* vs = shader_of(q.vs);
+            const ShaderModule* ps = shader_of(q.ps);
+            bool made_now = false;
+            if (vs == nullptr || ps == nullptr) {
+                ++left_out;
+            } else {
+                PipelineKey k;
+                std::memset(&k, 0, sizeof(k));
+                k.vs = vs;
+                k.ps = ps;
+                for (int c = 0; c < 8; ++c) {
+                    k.colors[c] = static_cast<VkFormat>(q.colors[c]);
+                    k.blend[c] = q.blend[c];
+                }
+                k.depth = static_cast<VkFormat>(q.depth);
+                k.color_count = q.color_count;
+                k.write_mask = q.write_mask;
+                k.polygon_mode = q.polygon_mode;
+                k.topology_class = q.topology_class;
+                k.depth_clamp = q.depth_clamp;
+                const VkPipelineLayout layout = layout_of(*vs, *ps);
+                VkPipeline pipeline = VK_NULL_HANDLE;
+                VkResult r = VK_PIPELINE_COMPILE_REQUIRED;
+                if (ctx.pipeline_cache_control) {
+                    r = create_pipeline(ctx.device, cache, k, layout, VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT,
+                                        &pipeline);
+                    if (r == VK_SUCCESS) ++there;
+                }
+                if (r == VK_PIPELINE_COMPILE_REQUIRED) {
+                    r = create_pipeline(ctx.device, cache, k, layout, 0, &pipeline);
+                    made_now = r == VK_SUCCESS;
+                    if (made_now) ++made;
+                }
+                if (r == VK_SUCCESS) vkDestroyPipeline(ctx.device, pipeline, nullptr);
+                else ++left_out;
+            }
+            ++done;
+            if (progress) progress(made_now);
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0; i < std::max(threads, 1u); ++i) pool.emplace_back(work);
+    for (std::thread& t : pool) t.join();
+    for (auto& [key, m] : shaders) {
+        if (m.module.module != VK_NULL_HANDLE) vkDestroyShaderModule(ctx.device, m.module.module, nullptr);
+    }
+    for (auto& [key, layout] : layouts) {
+        if (layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(ctx.device, layout, nullptr);
+    }
+    return {done.load(), made.load(), there.load(), left_out.load(), shaders.size()};
+}
+
 } // namespace
 
 // ------------------------------------------------------- pipeline cache
@@ -500,6 +856,48 @@ void Renderer::load_pipeline_cache() { pipeline_cache_ = open_pipeline_cache(ctx
 void Renderer::save_pipeline_cache() {
     if (cache_directory().empty() || new_pipelines_.exchange(0) == 0) return;
     write_pipeline_cache(ctx_.device, pipeline_cache_);
+}
+
+// The record as the game starts (what it holds becomes the writer's); on
+// Android with "Prepare shaders before playing" off (nothing made them before
+// the start: display.ini's precompile_shaders, the launcher's), its pipelines
+// made into the caches in the background, on the slow cores
+// (host::keep_to_slow_cores) at a low priority, while the intro plays. A
+// draw that comes before its pipeline is made makes it itself.
+void Renderer::prepare_recorded_shaders() {
+    std::shared_ptr<ShaderRecord> record = open_shader_record();
+#if defined(__ANDROID__)
+    // (TTT2_SHADER_WARMUP=1 or 0 in place of the setting, for tests.)
+    const char* warmup = std::getenv("TTT2_SHADER_WARMUP");
+    const bool prepared = warmup != nullptr && *warmup != '\0' ? *warmup == '0'
+                                                              : host::display::load(host::display::file_path()).settings.precompile_shaders;
+    if (record == nullptr || record->pipelines.empty() || cache_directory().empty() || prepared) return;
+    unsigned threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 4u);
+    if (const char* n = std::getenv("TTT2_RECORD_THREADS")) threads = static_cast<unsigned>(std::clamp(std::atoi(n), 1, 16));
+    std::fprintf(stderr, "ttt2: GPU: the shaders' record: %zu pipelines of %zu shaders, made in the background (%u threads)\n",
+                 record->pipelines.size(), record->shaders.size(), threads);
+    recorded_shaders_ = std::thread([this, record, threads] {
+        const double begin = now_ms();
+        const RecordRun run = make_recorded_pipelines(
+            ctx_, pipeline_cache_, compiler_, *record, threads, recorded_shaders_stop_,
+            [] {
+                host::keep_to_slow_cores();
+                setpriority(PRIO_PROCESS, 0, 10); // (this thread only)
+            },
+            [this](bool made) {
+                if (made) ++new_pipelines_; // (the cache is saved with the next statistics)
+            });
+        std::fprintf(stderr, "ttt2: GPU: the shaders' record: %zu of %zu pipelines ready in %.1f s (%zu made now, %zu were "
+                             "there%s, %zu left out), %zu shaders\n",
+                     run.done, record->pipelines.size(), (now_ms() - begin) / 1000.0, run.made, run.there,
+                     ctx_.pipeline_cache_control ? "" : ": the device cannot tell", run.left_out, run.shaders);
+    });
+#endif
+}
+
+void Renderer::stop_recorded_shaders() {
+    recorded_shaders_stop_ = true;
+    if (recorded_shaders_.joinable()) recorded_shaders_.join();
 }
 
 // ---------------------------------------------------------------- shaders
@@ -547,7 +945,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     };
     if (auto it = shaders_.find(key); it != shaders_.end()) return settled(it->second);
     const ShaderModule*& entry = shaders_[key]; // stays null if the shader fails
-    const char* kind = stage == Stage::kVertex ? "vs" : "ps";
+    const char* kind = stage == Stage::kPixel ? "ps" : env.compute_stream_out ? "cs" : "vs";
     TranslatedShader info;
     std::string error;
     const double translate_start = trace_shaders_ ? now_ms() : 0;
@@ -587,6 +985,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     module->info = std::move(info);
     module->glsl_hash = glsl_hash;
     ShaderModule* const m = module.get();
+    const shaderc_shader_kind kind_of = stage == Stage::kPixel   ? shaderc_fragment_shader
+                                        : env.compute_stream_out ? shaderc_compute_shader
+                                                                 : shaderc_vertex_shader;
     const bool vertex = stage == Stage::kVertex;
     const double start = trace_shaders_ ? now_ms() : 0;
     // SPIR-V is cached on disk by the GLSL it came from.
@@ -603,9 +1004,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         // out meanwhile (draw()). The module's text and handle are the
         // job's until the job is done.
         const bool trace = trace_shaders_;
-        m->job = jobs_.submit([this, m, vertex, glsl_hash, program_hash, trace] {
+        m->job = jobs_.submit([this, m, vertex, kind_of, glsl_hash, program_hash, trace] {
             const double begin = now_ms();
-            m->module = compile_module(ctx_.device, compiler_, vertex, m->info.glsl, glsl_hash, program_hash);
+            m->module = compile_module(ctx_.device, compiler_, kind_of, m->info.glsl, glsl_hash, program_hash);
             const double ms = now_ms() - begin;
             ++worker_shaders_;
             worker_shader_us_ += static_cast<uint64_t>(ms * 1000);
@@ -614,12 +1015,17 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         });
         if (trace_shaders_) ++frame_costs_.queued;
     } else {
-        m->module = compile_module(ctx_.device, compiler_, vertex, m->info.glsl, glsl_hash, program_hash);
+        m->module = compile_module(ctx_.device, compiler_, kind_of, m->info.glsl, glsl_hash, program_hash);
         if (trace_shaders_) {
             ++frame_costs_.compiled;
             frame_costs_.compile_ms += now_ms() - start;
         }
         if (m->module == VK_NULL_HANDLE) return nullptr;
+    }
+    m->record_key = key;
+    if (stage != Stage::kVertex || !env.compute_stream_out) {
+        record_shader(key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size,
+                      fetch_hash, env);
     }
     entry = m;
     modules_.emplace(code, std::move(module));
@@ -630,12 +1036,17 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
 
 VkPipelineLayout Renderer::pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers,
                                            bool ps_registers, uint32_t vs_blocks, uint32_t ps_blocks) {
+    const bool sets = draw_sets_ && ctx_.push_descriptors; // (TTT2_GPU_AB's: layouts of their own)
     const std::pair<uint64_t, uint32_t> key{uint64_t{vs_textures} | (uint64_t{ps_textures} << 18) |
-                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37),
+                                                (uint64_t{vs_registers} << 36) | (uint64_t{ps_registers} << 37) |
+                                                (uint64_t{sets} << 38),
                                             vs_blocks | (ps_blocks << 16)};
     if (auto it = layouts_.find(key); it != layouts_.end()) return it->second;
-    return layouts_[key] =
-               create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks, ps_blocks);
+    VkDescriptorSetLayout set = VK_NULL_HANDLE;
+    const VkPipelineLayout layout = create_layout(ctx_, vs_textures, ps_textures, vs_registers, ps_registers, vs_blocks,
+                                                  ps_blocks, ctx_.push_descriptors && !sets, &set);
+    note_set_layout(layout, set, sets);
+    return layouts_[key] = layout;
 }
 
 bool Renderer::locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const {
@@ -686,7 +1097,8 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     k.depth_clamp = ((clip >> 26) & 3) == 3; // ZCLIP_NEAR/FAR_DISABLE
     if ((color_control >> 16 & 0xFF) != 0xCC) report_once("unsupported ROP3", (color_control >> 16) & 0xFF);
 
-    const uint64_t key = fnv(&k, sizeof(k));
+    uint64_t key = fnv(&k, sizeof(k));
+    if (draw_sets_ && ctx_.push_descriptors) key ^= 0x5E75000000000000ull; // (TTT2_GPU_AB's: their own layouts)
     auto& entry = pipelines_[key];
     if (entry) {
         // (Still being created in the background: returned with its job set.)
@@ -699,7 +1111,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
     entry->layout = pipeline_layout(vs->info.texture_mask, ps->info.texture_mask, vs->info.uses_registers,
                                     ps->info.uses_registers, vs->info.block_mask, ps->info.block_mask);
     Pipeline* const p = entry.get();
-    note_pipeline(k);
+    if (!draw_sets_) record_pipeline(k, vs->record_key, ps->record_key);
     const double start = trace_shaders_ ? now_ms() : 0;
     if (compile_inline_) {
         // (Shaders an earlier draw left to the workers: needed now.)
@@ -880,6 +1292,294 @@ uint8_t Renderer::fighter_look(const Registers& regs, const ShaderModule* vs, ui
     return kind;
 }
 
+// The title's 2D layer (Lumen) draws with two vertex shaders, known by
+// their microcode's hash: sprites (a texture times a colour: the HUD, menus,
+// pictures, texts) and plain colour quads (fades, cuts to black, dimmed
+// backdrops). Both place a vertex at its float4 at +0 (big-endian) times
+// the 4 x 4 matrix in rows 8-11 of uniform block 2 (stored little-endian,
+// as the GPU reads it; row vectors); a sprite's texture coordinates are its
+// float2 at +32.
+constexpr uint64_t kLumenSprites = 0xECE48BCCDF801E16ull, kLumenColour = 0x38E58D2A85599C95ull;
+
+screen_cover::Cover Renderer::whole_screen(const Registers& regs, const Draw& d, uint32_t vertices,
+                                           const ShaderModule* ps) {
+    using screen_cover::Cover;
+    const auto r = [&](uint32_t address) { return regs[address]; };
+    if (d.source != Draw::kAuto || d.count != 4 || r(reg::VGT_PRIMITIVE_TYPE) != 0x06 || vertices == 0) {
+        return Cover::kPart;
+    }
+    uint64_t hash = 0;
+    if (program(r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3, hash) == nullptr ||
+        (hash != kLumenSprites && hash != kLumenColour)) {
+        return Cover::kPart;
+    }
+    const uint32_t block = r(reg::SQ_ALU_CONST_CACHE_VS_0 + 2 * 4) << 8;
+    const uint32_t block_size = r(reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + 2 * 4) << 8;
+    const uint32_t vb = kResourceBase + resource::kVsAttrib * resource::kWords * 4;
+    const uint32_t stride = (r(vb + 8) >> 8) & 0x7FF, size = r(vb + 4) + 1;
+    const uint32_t first = r(reg::SQ_VTX_BASE_VTX_LOC);
+    const bool sprite = hash == kLumenSprites;
+    if (block == 0 || block_size < 12 * 16 || stride < (sprite ? 40u : 16u) || (uint64_t{first} + 4) * stride > size) {
+        return Cover::kPart;
+    }
+    const auto vertex_float = [&](uint32_t i, uint32_t at) {
+        uint32_t word;
+        std::memcpy(&word, guest_pointer(vertices + (first + i) * stride + at), 4);
+        return std::bit_cast<float>(__builtin_bswap32(word));
+    };
+    float m[4][4], v[4][4];
+    std::memcpy(m, guest_pointer(block + 8 * 16), sizeof(m));
+    for (uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t c = 0; c < 4; ++c) v[i][c] = vertex_float(i, 4 * c);
+    }
+    const screen_cover::Bounds bounds = screen_cover::ndc_bounds(v, m);
+    // (A sprite: its texture's size and how much of it the quad shows.)
+    const bool textured = sprite && ps != nullptr && ps->info.texture_mask != 0;
+    const uint32_t t0 = kResourceBase + resource::kPsTexture * resource::kWords * 4;
+    const uint32_t width = textured ? (r(t0) >> 19) + 1 : 0, height = textured ? (r(t0 + 4) & 0x1FFF) + 1 : 0;
+    float uv[2][2] = {{INFINITY, INFINITY}, {-INFINITY, -INFINITY}};
+    for (uint32_t i = 0; textured && i < 4; ++i) {
+        for (uint32_t c = 0; c < 2; ++c) {
+            uv[0][c] = std::min(uv[0][c], vertex_float(i, 32 + 4 * c));
+            uv[1][c] = std::max(uv[1][c], vertex_float(i, 32 + 4 * c));
+        }
+    }
+    // (Blended by adding: target 0's blending on, its colour's destination
+    // factor ONE.)
+    const bool adds_light = (r(reg::CB_COLOR_CONTROL) >> 8) & 1 && ((r(reg::CB_BLEND0_CONTROL) >> 8) & 0x1F) == 1;
+    Cover cover =
+        screen_cover::classify(bounds, textured, width, height, uv[1][0] - uv[0][0], uv[1][1] - uv[0][1], adds_light);
+    if (cover == Cover::kPicture) {
+        uint32_t words[7];
+        for (uint32_t i = 0; i < 7; ++i) words[i] = r(t0 + 4 * i);
+        if (dark_border(words)) cover = Cover::kCard;
+    }
+    // A quad from edge to edge of the screen across the way the picture is
+    // wider (higher), no more than part of it the other way: a band
+    // (screen_cover::band). And a piece of a texture drawn as a tile of a
+    // fill (screen_cover::Spread):
+    // how far its quads reach in this frame, kept with the last frame's; a
+    // quad at the screen's edge across the way the picture is wider (higher)
+    // whose piece tiles the screen that way is a tile at the fill's edge.
+    const int axis = box_x_ != 0 ? 0 : 1; // (across the way the picture is wider, or higher)
+    if (cover == Cover::kPart && screen_cover::across(bounds, axis)) cover = screen_cover::band(bounds, axis, adds_light);
+    if (cover == Cover::kPart && textured && bounds.valid) {
+        if (frame_number_ != tiles_frame_) {
+            tiles_before_.swap(tiles_now_);
+            tiles_now_.clear();
+            tiles_frame_ = frame_number_;
+        }
+        uint64_t key = 0xCBF29CE484222325ull;
+        const auto mix = [&](uint32_t v) { key = (key ^ v) * 0x100000001B3ull; };
+        mix(r(t0 + 8));
+        for (uint32_t a = 0; a < 2; ++a) {
+            mix(std::bit_cast<uint32_t>(uv[0][a]));
+            mix(std::bit_cast<uint32_t>(uv[1][a]));
+            mix(static_cast<uint32_t>(std::lround((bounds.hi[a] - bounds.lo[a]) * 4096.0f)));
+        }
+        screen_cover::Spread& now = tiles_now_[key];
+        now.add(bounds);
+        if (screen_cover::at_edge(bounds, axis)) {
+            screen_cover::Spread both = now;
+            if (const auto it = tiles_before_.find(key); it != tiles_before_.end()) both.add(it->second);
+            if (screen_cover::tiles_across(both, axis)) cover = Cover::kTile;
+        }
+    }
+    // An effect spills out of the box (spill_into_box) only drawn over the
+    // whole screen: its viewport and scissors the 1280 x 720 screen.
+    if (cover == Cover::kOther || cover == Cover::kTile || cover == Cover::kBand) {
+        const auto f = [&](uint32_t at) { return std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + at)); };
+        const uint32_t tl = r(reg::PA_SC_GENERIC_SCISSOR_TL), br = r(reg::PA_SC_GENERIC_SCISSOR_TL + 4);
+        const uint32_t vtl = r(reg::PA_SC_VPORT_SCISSOR_0_TL), vbr = r(reg::PA_SC_VPORT_SCISSOR_0_TL + 4);
+        const bool screen = std::fabs(f(0)) == 640.0f && f(4) == 640.0f && std::fabs(f(8)) == 360.0f && f(12) == 360.0f &&
+                            (tl & 0x7FFF7FFF) == 0 && (vtl & 0x7FFF7FFF) == 0 && (br & 0x7FFF) >= 1280 &&
+                            ((br >> 16) & 0x7FFF) >= 720 && (vbr & 0x7FFF) >= 1280 && ((vbr >> 16) & 0x7FFF) >= 720;
+        if (!screen) cover = Cover::kPart;
+    }
+    static const bool trace = std::getenv("TTT2_TRACE_WIDE") != nullptr;
+    if (trace && cover != Cover::kPart) { // (once per texture and kind)
+        static std::unordered_set<uint64_t> said;
+        const uint32_t address = textured ? r(t0 + 8) << 8 : 0;
+        if (said.insert(uint64_t{address} << 24 ^ uint64_t{width} << 12 ^ height ^ uint64_t{static_cast<uint8_t>(cover)} << 56)
+                .second) {
+            std::fprintf(stderr,
+                         "ttt2: wide: a 2D draw over the whole screen (frame %llu): %s, x %g..%g y %g..%g, texture "
+                         "%08X %ux%u, uv %g x %g\n",
+                         static_cast<unsigned long long>(frame_number_),
+                         cover == Cover::kFill      ? "fill"
+                         : cover == Cover::kPicture ? "picture"
+                         : cover == Cover::kCard    ? "picture on a dark border"
+                         : cover == Cover::kTile    ? "tile at the edge of a fill of tiles"
+                         : cover == Cover::kBand    ? "band from edge to edge"
+                                                    : "other",
+                         static_cast<double>(bounds.lo[0]), static_cast<double>(bounds.hi[0]),
+                         static_cast<double>(bounds.lo[1]), static_cast<double>(bounds.hi[1]), address, width, height,
+                         static_cast<double>(uv[1][0] - uv[0][0]), static_cast<double>(uv[1][1] - uv[0][1]));
+        }
+    }
+    return cover;
+}
+
+// A spilling quad's uniform block 2 (where Lumen's matrix is, rows 8-11) as
+// a copy with the matrix scaled into the box (screen_cover::into_box), for a
+// viewport over the whole picture. Read where the draw's constants are now
+// (guest memory, or the frame's record in a replay).
+void Renderer::spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule* vs) {
+    abi::Buffer& b = dc.vs_cb[2];
+    const uint32_t extent = vs->info.constant_bank_extent[2];
+    const uint32_t bytes = std::min<uint32_t>(b.size, extent == UINT32_MAX ? b.size : std::max(extent, 12u * 16));
+    DeviceBytes from;
+    if (bytes < 12 * 16 || (b.address_lo & 3u) != 0 ||
+        !locate_bytes(uint64_t{b.address_hi} << 32 | b.address_lo, bytes, from)) {
+        return; // (cut at the box's edges as before)
+    }
+    VkDeviceSize offset = 0;
+    uint8_t* out = upload(bytes, 256, offset);
+    std::memcpy(out, from.host, bytes);
+    float m[4][4];
+    std::memcpy(m, out + 8 * 16, sizeof(m));
+    screen_cover::into_box(m, static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_),
+                           static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_));
+    std::memcpy(out + 8 * 16, m, sizeof(m));
+    chunks_touched_ |= 1u << ring_.chunk();
+    const VkDeviceAddress a = ring_.address() + offset;
+    b = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), bytes, b.stride};
+}
+
+// A tile at the edge of a fill of tiles or a band from edge to edge,
+// spilling out of the box (its matrix scaled into the box), drawn on out
+// to the picture's edges across the way it is wider (higher), as one strip
+// in the upload ring, quads joined by repeated vertices. A tile: its four
+// vertices (a strip, as Lumen draws a quad) and copies of them moved side
+// by side by the tile's own size (screen_cover::tile_copies). A band: as
+// the box shows it (screen_cover::band_ends), and beyond the box's edges
+// its texture coordinates and colour there, drawn again out to the
+// picture's edges. Read where the draw's vertices and constants are now
+// (guest memory, or the frame's record in a replay). A quad turned or not
+// flat keeps its own four.
+uint32_t Renderer::out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uint8_t how) {
+    abi::Buffer& vb = dc.vb[0];
+    const abi::Buffer& cb = dc.vs_cb[2];
+    const uint32_t stride = vb.stride;
+    const VkDeviceAddress vertices = (uint64_t{vb.address_hi} << 32 | vb.address_lo) + uint64_t{dc.base_vertex} * stride;
+    DeviceBytes from, block;
+    if (count != 4 || stride < 16 || stride > 256 || vb.size < (uint64_t{dc.base_vertex} + 4) * stride ||
+        cb.size < 12 * 16 || !locate_bytes(vertices, 4 * stride, from) ||
+        !locate_bytes(uint64_t{cb.address_hi} << 32 | cb.address_lo, 12 * 16, block)) {
+        return count;
+    }
+    // (A vertex: its position float4 at +0, then a sprite's colour float4
+    // at +16 and texture coordinates float2 at +32, big-endian; a plain
+    // colour quad's may end after its position.)
+    constexpr uint32_t kFloats = 10;
+    const uint32_t floats = std::min(stride / 4, kFloats);
+    float m[4][4], v[4][kFloats] = {};
+    std::memcpy(m, block.host + 8 * 16, sizeof(m));
+    for (uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t c = 0; c < floats; ++c) {
+            uint32_t word;
+            std::memcpy(&word, from.host + i * stride + 4 * c, 4);
+            v[i][c] = std::bit_cast<float>(__builtin_bswap32(word));
+        }
+    }
+    const int axis = box_x_ != 0 ? 0 : 1;
+    // (Flat and square to the screen: across moves only across.)
+    const float along = m[axis][axis];
+    if (!(std::fabs(along) > 0.0f) || m[axis][1 - axis] != 0.0f || m[axis][3] != 0.0f || m[1 - axis][axis] != 0.0f) {
+        return count;
+    }
+    float corners[4][4];
+    for (uint32_t i = 0; i < 4; ++i) std::memcpy(corners[i], v[i], sizeof(corners[i]));
+    const screen_cover::Bounds b = screen_cover::ndc_bounds(corners, m);
+    if (!b.valid) return count;
+    const float share = axis == 0 ? static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_)
+                                  : static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_);
+    // A vertex's place across in the picture's coordinates, and the place
+    // of its own units that lands at `n` there.
+    const auto rest = [&](const float* p) { return p[1 - axis] * m[1 - axis][axis] + p[2] * m[2][axis] + p[3] * m[3][axis]; };
+    const auto clip_w = [&](const float* p) { return p[0] * m[0][3] + p[1] * m[1][3] + p[2] * m[2][3] + p[3] * m[3][3]; };
+    const auto place_for = [&](const float* p, float n) { return (n * clip_w(p) - rest(p)) / along; };
+    // The quads to draw, each its four vertices' floats.
+    std::vector<std::array<std::array<float, kFloats>, 4>>& quads = extend_quads_;
+    quads.clear();
+    if (how == 1) {
+        uint32_t before = 0, after = 0;
+        screen_cover::tile_copies(b.lo[axis], b.hi[axis], share, axis, before, after);
+        if (before + after == 0) return count;
+        // (The tile's size in its vertices' units: its size on the screen.)
+        const float step = (b.hi[axis] - b.lo[axis]) * clip_w(v[0]) / along;
+        for (uint32_t q = 0; q < before + 1 + after; ++q) {
+            auto& quad = quads.emplace_back();
+            for (uint32_t i = 0; i < 4; ++i) {
+                std::copy(v[i], v[i] + kFloats, quad[i].begin());
+                quad[i][axis] += (static_cast<float>(q) - static_cast<float>(before)) * step;
+            }
+        }
+    } else {
+        float ends[2];
+        screen_cover::band_ends(b.lo[axis], b.hi[axis], share, ends);
+        // Each vertex's partner across (the other end of its edge), by
+        // which the colour and texture coordinates go across the band.
+        uint32_t partner[4];
+        for (uint32_t i = 0; i < 4; ++i) {
+            partner[i] = i;
+            float best = INFINITY;
+            for (uint32_t j = 0; j < 4; ++j) {
+                const float d = std::fabs(v[j][1 - axis] - v[i][1 - axis]);
+                if (v[j][axis] != v[i][axis] && d < best) best = d, partner[i] = j;
+            }
+            if (partner[i] == i) return count;
+        }
+        // A vertex moved across to `n` (the picture's coordinates), its
+        // colour and texture coordinates as the band has them at `at`.
+        const auto moved = [&](uint32_t i, float n, float at) {
+            std::array<float, kFloats> out;
+            std::copy(v[i], v[i] + kFloats, out.begin());
+            const uint32_t j = partner[i];
+            const float t = (place_for(v[i], at) - v[i][axis]) / (v[j][axis] - v[i][axis]);
+            for (uint32_t c = 4; c < floats; ++c) { // (the same at both ends: the same bits)
+                if (std::bit_cast<uint32_t>(v[i][c]) != std::bit_cast<uint32_t>(v[j][c])) out[c] = v[i][c] + (v[j][c] - v[i][c]) * t;
+            }
+            out[axis] = place_for(v[i], n);
+            return out;
+        };
+        // (Which of a vertex's ends: the low one across, in the picture.)
+        const auto low = [&](uint32_t i) {
+            return (v[i][axis] * along + rest(v[i])) / clip_w(v[i]) < (v[partner[i]][axis] * along + rest(v[partner[i]])) / clip_w(v[partner[i]]);
+        };
+        const float pieces[3][2] = {{-1.0f, ends[0]}, {ends[0], ends[1]}, {ends[1], 1.0f}};
+        for (uint32_t q = 0; q < 3; ++q) {
+            if (!(pieces[q][1] > pieces[q][0])) continue;
+            auto& quad = quads.emplace_back();
+            for (uint32_t i = 0; i < 4; ++i) {
+                const float n = low(i) ? pieces[q][0] : pieces[q][1];
+                quad[i] = moved(i, n, q == 0 ? ends[0] : q == 2 ? ends[1] : n);
+            }
+        }
+    }
+    const uint32_t strip = 6 * static_cast<uint32_t>(quads.size()) - 2;
+    VkDeviceSize offset = 0;
+    uint8_t* at = upload(VkDeviceSize{strip} * stride, 256, offset);
+    const auto put = [&](uint32_t q, uint32_t i) {
+        std::memcpy(at, from.host + i * stride, stride);
+        for (uint32_t c = 0; c < floats; ++c) {
+            const uint32_t word = __builtin_bswap32(std::bit_cast<uint32_t>(quads[q][i][c]));
+            std::memcpy(at + 4 * c, &word, 4);
+        }
+        at += stride;
+    };
+    for (uint32_t q = 0; q < quads.size(); ++q) {
+        if (q != 0) put(q, 0); // (joined to the last: its last vertex again, this one's first twice)
+        for (uint32_t i = 0; i < 4; ++i) put(q, i);
+        if (q + 1 != quads.size()) put(q, 3);
+    }
+    chunks_touched_ |= 1u << ring_.chunk();
+    const VkDeviceAddress a = ring_.address() + offset;
+    vb = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), strip * stride, stride};
+    dc.base_vertex = 0;
+    return strip;
+}
+
 void Renderer::draw(const Registers& regs, const Draw& d) {
     if (!replaying_) ++draws_;
     const auto r = [&](uint32_t address) { return regs[address]; };
@@ -946,6 +1646,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         // Nothing to write (every target masked off): no effect, nothing lost.
         return;
     }
+    // Into the GamePad's own picture alone, which nothing shows (copy_to_scan_buffer).
+    if (color_count == 1 && colors[0] != nullptr && colors[0] == gamepad_target_ && depth == nullptr && !stream_out &&
+        !(bench_.flags & Bench::kGamepadView) && !gamepad_view()) {
+        if (!replaying_) ++gamepad_draws_;
+        return;
+    }
     // A replay drops stream-out writes (below), so a stream-out draw that
     // rasterises nothing (the fighters' skinning) is left with no effect; its
     // index is taken, so the draws after it still match the frame's.
@@ -954,6 +1660,18 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // title left bound (the screen's colour and depth), a tiling GPU loads
     // and stores them whole, for no pixel. They still count as drawn into.
     const bool bare = stream_out && (rasterizer_discard || (color_count == 0 && depth == nullptr));
+    // Without vertexPipelineStoresAndAtomics (Context::vertex_stores false;
+    // or TTT2_GPU_AB's "so-compute" frames) a stream-out draw's writes are a
+    // compute pass of its own, before the draw: the vertex shader made a
+    // compute shader, one invocation per vertex and instance (the same
+    // values to the same addresses, as Latte's stream-out writes each
+    // vertex at its index). A bare draw is that pass alone; one that also
+    // rasterises is drawn after it with the vertex shader without stores.
+    const bool so_compute = stream_out && (!ctx_.vertex_stores || (bench_.flags & Bench::kSoCompute));
+    const bool so_writes_now = stream_out && (!replaying_ || bench_.flags & Bench::kStreamOut);
+    // (TTT2_GPU_AB's "so-check": the vertex shaders' stores and compute's
+    // of the same draw, from the same data, compared.)
+    const bool so_check = so_writes_now && replaying_ && !so_compute && (bench_.flags & Bench::kSoCheck);
 
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
@@ -1015,11 +1733,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     DrawRecord* const frame_draw = logging_ && draw_index < frame_records_[current_record_].draws.size()
                                   ? &frame_records_[current_record_].draws[draw_index]
                                   : nullptr;
-    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out;
+    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_;
     ShaderEnvironment vs_env, ps_env;
     const ShaderModule* vs = nullptr;
     const ShaderModule* ps = nullptr;
     uint32_t look = 0;
+    const ShaderModule* so_shader = nullptr; // (so_compute: the compute shader writing the stream-out)
+    const ShaderModule* vs_drawn = nullptr;  // (so_compute: the vertex shader of the draw, without stores)
     if (known) {
         vs_env.clip_space_dx = (r(reg::PA_CL_CLIP_CNTL) >> 19) & 1; // (what the draw reads of it below)
         vs = frame_draw->vs;
@@ -1028,8 +1748,46 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     } else {
         build_environment(regs.value, Stage::kVertex, vs_env);
         build_environment(regs.value, Stage::kPixel, ps_env);
-        vs = shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
-                    r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, vs_env);
+        vs_env.clear_all_registers = ps_env.clear_all_registers = ctx_.swiftshader; // (translate.h)
+        const auto vertex_shader = [&](const ShaderEnvironment& env) {
+            return shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3,
+                          r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, env);
+        };
+        if (so_compute) {
+            // (The vertex shader with its stores is never made: a driver
+            // without the feature may refuse it. What the draw reads is the
+            // same in each form: `vs` stands for the shader.)
+            ShaderEnvironment e = vs_env;
+            if (so_writes_now) {
+                e.compute_stream_out = true;
+                so_shader = vertex_shader(e);
+            }
+            if (!bare || !so_writes_now) {
+                e = vs_env;
+                e.stream_out_mask = 0;
+                vs_drawn = vertex_shader(e);
+            }
+            vs = so_shader != nullptr ? so_shader : vs_drawn;
+            for (const ShaderModule* m : {so_shader, vs_drawn}) { // (compiled at once: stream-out draws are never left out)
+                if (m != nullptr && m->job) {
+                    jobs_.finish(m->job);
+                    m->job.reset();
+                }
+                if (m != nullptr && m->module == VK_NULL_HANDLE) vs = nullptr;
+            }
+            if ((so_writes_now && so_shader == nullptr) || (!(bare && so_writes_now) && vs_drawn == nullptr)) vs = nullptr;
+        } else {
+            vs = vertex_shader(vs_env);
+            if (so_check) {
+                ShaderEnvironment e = vs_env;
+                e.compute_stream_out = true;
+                so_shader = vertex_shader(e);
+                if (so_shader != nullptr && so_shader->job) {
+                    jobs_.finish(so_shader->job);
+                    so_shader->job.reset();
+                }
+            }
+        }
         if (vs != nullptr && (looks::active() || replaying_)) ps_env.fighter_look = fighter_look(regs, vs, draw_index, look);
         ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env);
     }
@@ -1039,6 +1797,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ++skipped_draws_;
         return;
     }
+    if (vs_drawn == nullptr) vs_drawn = vs; // (the vertex shader of the draw's pipeline)
 
     // Textures, before the rendering pass: they may upload or copy.
     struct Bound {
@@ -1074,11 +1833,14 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
             }
+            // (Upscaled = any scale but 1: also the smaller images of Android's
+            // scales 0.5 and 0.75.)
             if (t->viewed) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
-                             t->viewed->scale > 1};
+                             t->viewed->scale.upscaled()};
             } else {
-                out[slot] = {t->view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale > 1};
+                out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale.upscaled()};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
@@ -1093,17 +1855,20 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     VkFormat formats[8]{};
     for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
     const VkFormat depth_format = depth ? depth->image.format : VK_FORMAT_UNDEFINED;
-    const Pipeline* pipe = known ? frame_draw->pipe
-                                 : pipeline(regs, vs, ps, formats, bare ? 0 : color_count,
-                                            bare ? VK_FORMAT_UNDEFINED : depth_format, topology_class);
+    const bool so_alone = so_compute && bare; // (the compute pass is the whole draw: no pipeline)
+    const Pipeline* pipe = so_alone ? nullptr
+                           : known  ? frame_draw->pipe
+                                    : pipeline(regs, vs_drawn, ps, formats, bare ? 0 : color_count,
+                                               bare ? VK_FORMAT_UNDEFINED : depth_format, topology_class);
     // (TTT2_SHADOW_CHECK=2 draws it the old way too, in a pass with the targets.)
-    const Pipeline* check_pipe =
-        bare && shadow_check_ == 2 ? pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class) : nullptr;
+    const Pipeline* check_pipe = bare && shadow_check_ == 2 && !so_compute
+                                     ? pipeline(regs, vs, ps, formats, color_count, depth_format, topology_class)
+                                     : nullptr;
     if (check_pipe != nullptr && check_pipe->job) {
         jobs_.finish(check_pipe->job);
         check_pipe->job.reset();
     }
-    if (pipe == nullptr || (check_pipe != nullptr && check_pipe->pipeline == VK_NULL_HANDLE)) {
+    if ((pipe == nullptr && !so_alone) || (check_pipe != nullptr && check_pipe->pipeline == VK_NULL_HANDLE)) {
         report_once("draw skipped: pipeline could not be created", 0);
         ++skipped_draws_;
         return;
@@ -1120,7 +1885,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                      depth ? depth->address : 0, depth_control, (r(reg::CB_COLOR_CONTROL) >> 8) & 0xFF,
                      !may_skip ? "waits" : compile_inline_ ? "waits (many in the making)" : "may be left out");
     }
-    if (pipe->job) {
+    if (pipe != nullptr && pipe->job) {
         if (may_skip) {
             if (logging_ && draw_index < frame_records_[current_record_].draws.size()) {
                 frame_records_[current_record_].draws[draw_index].skipped = true;
@@ -1207,24 +1972,75 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     dc.step_rate[0] = r(reg::VGT_INSTANCE_STEP_RATE_0);
     dc.step_rate[1] = r(reg::VGT_INSTANCE_STEP_RATE_0 + 4);
     // The pass's scale: its attachments are all upscaled or none is.
-    float pass_scale = 0;
-    bool mixed_scales = false;
+    Scale pass_scale;
+    bool scale_taken = false, mixed_scales = false;
     const auto take_scale = [&](const Target* t) {
         if (t == nullptr) return;
-        if (pass_scale != 0 && pass_scale != t->scale) mixed_scales = true;
-        pass_scale = std::max(pass_scale, t->scale);
+        if (scale_taken && pass_scale != t->scale) mixed_scales = true;
+        if (!scale_taken || t->scale.upscaled()) pass_scale = t->scale;
+        scale_taken = true;
     };
     for (uint32_t i = 0; i < color_count; ++i) take_scale(colors[i]);
     take_scale(depth);
-    if (pass_scale == 0) pass_scale = 1;
     if (mixed_scales) {
         report_once("draw into upscaled and title-sized targets at once, twice the scale",
-                    static_cast<uint32_t>(2 * pass_scale));
+                    static_cast<uint32_t>(2 * pass_scale.y));
+    }
+    // The 2D layer of a picture that is not 16:9 (Lumen's HUD and menus):
+    // drawn into the 16:9 box in the middle of the TV image, at scale_ by
+    // both axes, rather than across the whole picture (Renderer::boxed).
+    // But for a picture of the scene it shows (a texture copied from or
+    // showing a screen-sized target: the pause menu's background, the last
+    // frame of the fight behind it), which is as wide as the picture.
+    // And for one over the whole screen (whole_screen,
+    // screen_cover::over_whole_picture): a picture of the screen's shape (a
+    // 2D screen's background, a cross-fade, a zoom) covers the whole
+    // picture, stretched; a fade, a flash, a cut to black does on a picture
+    // already as wide (tv_wide_: the scene's or such a background), which a
+    // box would leave showing beside it; over nothing wide it stays in the
+    // box, bars black.
+    int32_t pixel_offset[2] = {0, 0};
+    bool shows_picture = false;
+    for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) shows_picture = shows_picture || ps_textures[slot].scaled;
+    // An effect past the screen's edges over a wide picture (a word made
+    // big, a streak of light: screen_cover::spills) is drawn at the box's
+    // scale but over the whole picture, not cut at the box's edges (its
+    // matrix scaled into the box below).
+    // A tile at the edge of a fill made of tiles, or a band from edge to
+    // edge, over a wide picture spills so, drawn on out to the picture's
+    // edges (out_of_box).
+    bool whole = false, spill = false;
+    uint8_t extend = 0;
+    if (!shows_picture && boxed(colors[0], depth)) {
+        if (replaying_) {
+            whole = frame_draw != nullptr && frame_draw->whole_screen;
+            spill = frame_draw != nullptr && frame_draw->spill;
+            extend = frame_draw != nullptr ? frame_draw->extend : 0;
+        } else {
+            const screen_cover::Cover cover = whole_screen(regs, d, vb_address[0], ps);
+            whole = screen_cover::over_whole_picture(cover, tv_wide_);
+            spill = screen_cover::spills(cover, tv_wide_);
+            extend = !spill ? 0 : cover == screen_cover::Cover::kTile ? 1 : cover == screen_cover::Cover::kBand ? 2 : 0;
+            if (frame_draw != nullptr) frame_draw->whole_screen = whole, frame_draw->spill = spill, frame_draw->extend = extend;
+        }
+        whole = whole || spill;
+    }
+    if (!shows_picture && !whole && boxed(colors[0], depth)) {
+        pass_scale = {scale_, scale_};
+        pixel_offset[0] = box_x_;
+        pixel_offset[1] = box_y_;
+    }
+    if (colors[0] != nullptr && colors[0]->address == tv_address_ && pixel_offset[0] == 0 && pixel_offset[1] == 0) {
+        tv_wide_ = true; // (the TV image holds a picture as wide as the screen: the scene's, a background)
     }
     dc.alpha_ref = std::bit_cast<float>(r(reg::SX_ALPHA_REF));
-    dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale;
-    dc.pixel_scale = pass_scale;
-    dc.texture_scale = scale_;
+    dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale.y;
+    dc.pixel_scale = pass_scale.y;
+    dc.texture_scale = screen_scale_.y;
+    dc.pixel_scale_x = pass_scale.x;
+    dc.texture_scale_x = screen_scale_.x;
+    dc.pixel_offset_x = static_cast<float>(pixel_offset[0]);
+    dc.pixel_offset_y = static_cast<float>(pixel_offset[1]);
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
         if (vs_textures[slot].scaled) dc.vs_scaled_textures |= 1u << slot;
         if (ps_textures[slot].scaled) dc.ps_scaled_textures |= 1u << slot;
@@ -1232,8 +2048,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     dc.look = look;
     if (record) record_constants(draw_index, sources, dc);
     if (replaying_) replace_constants(draw_index, dc);
+    if (spill) spill_into_box(dc, vs);
     // TTT2_SHADOW_CHECK=2: the draw as it was, writing guest memory.
-    const bool check_draw = shadow_check_ == 2 && so_writes.video_count != 0;
+    const bool check_draw = shadow_check_ == 2 && so_writes.video_count != 0 && !so_compute;
     abi::DrawConstants reference{};
     if (check_draw) {
         reference = dc;
@@ -1430,6 +2247,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             }
         }
     };
+    // (After the vertex buffers' redirection: the tile's vertices as drawn.)
+    const uint32_t vertex_count = extend != 0 ? out_of_box(dc, d.count, extend) : d.count;
     give_addresses(dc);
     if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
@@ -1613,13 +2432,6 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             pass_height_ = height;
         }
     };
-    begin_pass();
-    VkCommandBuffer c = cmd();
-    if (const Pipeline* first = check_bare ? check_pipe : pipe; bound_pipeline_ != first) {
-        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, first->pipeline);
-        bound_pipeline_ = first;
-    }
-
     // Descriptors.
     VkWriteDescriptorSet writes[3 + 2 * abi::kMaxBlockBindings + 2 * abi::kTextureSlots];
     uint32_t write_count = 0;
@@ -1659,7 +2471,72 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     };
     write_textures(vs, vs_textures, abi::kVsTextureBinding);
     write_textures(ps, ps_textures, abi::kPsTextureBinding);
-    ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+
+    // Stream-out by a compute pass (so_compute): outside the rendering pass,
+    // before the draw (its constants the same; TTT2_GPU_AB's "so" frames
+    // first fill what it writes with ones).
+    const auto written_vertices = [&] { // (the vertex indices it writes: 0 up to this)
+        uint32_t vertices = d.count;
+        if (indexed) {
+            vertices = 0;
+            const uint32_t* in = reinterpret_cast<const uint32_t*>(ring_.mapped() + index_offset);
+            for (uint32_t i = 0; i < index_count; ++i) {
+                if (in[i] != 0xFFFFFFFFu) vertices = std::max(vertices, in[i] + 1);
+            }
+        }
+        return vertices;
+    };
+    if (stream_out && bench_.flags & Bench::kPoison) {
+        poison_stream_out(dc, vs_env.stream_out_mask, vs_env.stream_out_stride, written_vertices());
+    }
+    if (so_compute && so_writes_now && !(bench_.flags & Bench::kPoisonOnly)) {
+        stream_out_dispatch(so_shader, write_count, writes, indexed ? ring_.address() + index_offset : 0,
+                            indexed ? index_count : d.count, instances);
+    }
+    if (so_check && so_shader != nullptr && so_shader->module != VK_NULL_HANDLE) {
+        stream_out_check(so_shader, dc, vs_env.stream_out_mask, vs_env.stream_out_stride, written_vertices(), write_count,
+                         writes, indexed ? ring_.address() + index_offset : 0, indexed ? index_count : d.count, instances);
+    }
+    // What a draw leaves behind once recorded.
+    const auto recorded = [&] {
+        if (writes_stream_out) {
+            stream_out_pending_ = true;
+            note_stream_writes(so_writes);
+        }
+        if (replaying_ && stream_out && bench_.flags & (Bench::kStreamOut | Bench::kPoison))
+            stream_out_pending_ = true; // (TTT2_GPU_AB's: read by the frame's next draws)
+        video_chunks_touched_ |= draw_video_chunks_; // (an upload may have submitted since the copies)
+        if (profiling_) {
+            profile_mark("draw", colors[0] ? colors[0]->address : depth ? depth->address : 0,
+                         (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale.x) : 0) << 16 |
+                             (colors[0] ? scaled(colors[0]->height, colors[0]->scale.y) : 0),
+                         d.count * std::max(instances, 1u));
+        }
+        const uint64_t now = stamp();
+        for (uint32_t i = 0; i < drawn_count; ++i) {
+            if (drawn_colors[i]) {
+                const_cast<Target*>(drawn_colors[i])->written = now;
+                note_target_written(drawn_colors[i]);
+            }
+        }
+        if (drawn_depth && ((depth_control >> 2) & 1 || drawn_stencil)) {
+            const_cast<Target*>(drawn_depth)->written = now;
+            note_target_written(drawn_depth);
+        }
+    };
+    if (so_alone) {
+        recorded();
+        return;
+    }
+
+    begin_pass();
+    VkCommandBuffer c = cmd();
+    if (const Pipeline* first = check_bare ? check_pipe : pipe; bound_pipeline_ != first) {
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, first->pipeline);
+        bound_pipeline_ = first;
+    }
+
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
 
     // Viewport: the Latte transform as is (negative heights flip y).
     const float xscale = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0));
@@ -1669,11 +2546,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const float zscale = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + 16));
     const float zoffset = std::bit_cast<float>(r(reg::PA_CL_VPORT_XSCALE_0 + 20));
     VkViewport viewport{};
-    const float vscale = pass_scale;
-    viewport.x = (xoffset - xscale) * vscale;
-    viewport.width = 2.0f * xscale * vscale;
-    viewport.y = (yoffset - yscale) * vscale;
-    viewport.height = 2.0f * yscale * vscale;
+    const float ox = dc.pixel_offset_x, oy = dc.pixel_offset_y; // (0 but in the 16:9 box of a wider picture)
+    viewport.x = (xoffset - xscale) * pass_scale.x + ox;
+    viewport.width = 2.0f * xscale * pass_scale.x;
+    viewport.y = (yoffset - yscale) * pass_scale.y + oy;
+    viewport.height = 2.0f * yscale * pass_scale.y;
     if (viewport.width <= 0.0f) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
@@ -1695,11 +2572,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // An edge takes the image pixels whose centres are inside it: e * scale
     // at the whole scales; at 1.5 the pixels a title pixel covers more than
     // half of (as the rasteriser's coverage of the scaled viewport).
-    const auto edge = [&](int32_t e) { return static_cast<int32_t>(std::ceil(e * pass_scale - 0.5f)); };
-    x0 = edge(x0);
-    y0 = edge(y0);
-    x1 = edge(x1);
-    y1 = edge(y1);
+    const auto edge = [&](int32_t e, float scale) { return static_cast<int32_t>(std::ceil(e * scale - 0.5f)); };
+    x0 = edge(x0, pass_scale.x) + pixel_offset[0];
+    y0 = edge(y0, pass_scale.y) + pixel_offset[1];
+    x1 = edge(x1, pass_scale.x) + pixel_offset[0];
+    y1 = edge(y1, pass_scale.y) + pixel_offset[1];
+    if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
+        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(scaled(1280, scale_)));
+        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(scaled(720, scale_)));
+    }
     x1 = std::min<int32_t>(x1, static_cast<int32_t>(pass_width_));
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));
     VkRect2D scissor{{x0, y0}, {static_cast<uint32_t>(std::max(x1 - x0, 0)), static_cast<uint32_t>(std::max(y1 - y0, 0))}};
@@ -1855,14 +2736,14 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             vkCmdBindIndexBuffer(c, ring_.buffer(), index_offset, VK_INDEX_TYPE_UINT32);
             vkCmdDrawIndexed(c, one ? std::min(index_count, 3u) : index_count, one ? 1 : instances, 0, 0, 0);
         } else {
-            vkCmdDraw(c, one ? std::min(d.count, 3u) : d.count, one ? 1 : instances, 0, 0);
+            vkCmdDraw(c, one ? std::min(vertex_count, 3u) : vertex_count, one ? 1 : instances, 0, 0);
         }
     };
     if (check_draw) {
         // The old path first, finished before the new one (whose reads of
         // guest memory then see its output).
         buffers[0].offset = check_offset;
-        ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
         record_draw();
         end_rendering();
         if (check_bare) go_bare();
@@ -1870,38 +2751,18 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->pipeline);
         bound_pipeline_ = pipe;
         buffers[0].offset = dc_offset;
-        ctx_.cmd_push_descriptor_set(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, 0, write_count, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout, write_count, writes, nullptr, draw_sets_);
     }
     record_draw();
-    if (writes_stream_out) {
-        stream_out_pending_ = true;
-        note_stream_writes(so_writes);
-    }
-    video_chunks_touched_ |= draw_video_chunks_; // (an upload may have submitted since the copies)
-    if (profiling_) {
-        profile_mark("draw", colors[0] ? colors[0]->address : depth ? depth->address : 0,
-                     (colors[0] ? scaled(colors[0]->pitch, colors[0]->scale) : 0) << 16 |
-                         (colors[0] ? scaled(colors[0]->height, colors[0]->scale) : 0),
-                     d.count * std::max(instances, 1u));
-    }
-
-    const uint64_t now = stamp();
-    for (uint32_t i = 0; i < drawn_count; ++i) {
-        if (drawn_colors[i]) {
-            const_cast<Target*>(drawn_colors[i])->written = now;
-            note_target_written(drawn_colors[i]);
-        }
-    }
-    if (drawn_depth && ((depth_control >> 2) & 1 || drawn_stencil)) {
-        const_cast<Target*>(drawn_depth)->written = now;
-        note_target_written(drawn_depth);
-    }
+    if (so_check) stream_out_check_copy();
+    recorded();
 }
 
 } // namespace cafe::gpu::vk
 
-// `ttt2 --precompile`: every pipeline of the cache directory's list made
-// into the pipeline cache, on all processors but one, with no window and
+// `ttt2 --precompile`: every pipeline of the shaders' record (translated
+// again, compiled, made) and then of an older pipelines.list made into the
+// disk and pipeline caches, on all processors but one, with no window and
 // no game: what the game then asks for is there already. On standard
 // output, the launchers' task lines (`@step`, `@progress done total`,
 // `@done`) and a summary.
@@ -1912,9 +2773,11 @@ int cafe::gpu::precompile_shaders() {
         std::printf("@error There is no cache folder to keep shaders in\n");
         return 1;
     }
+    bool usable = false;
+    const ShaderRecord record = read_record(usable);
     const std::vector<std::string> lines = read_pipeline_list();
-    if (lines.empty()) {
-        std::printf("Nothing to prepare yet: the game notes the shaders it uses as it is played on this computer.\n@done\n");
+    if (lines.empty() && record.pipelines.empty()) {
+        std::printf("Nothing to prepare yet: the game notes the shaders it uses as it is played here.\n@done\n");
         return 0;
     }
     std::printf("@step shaders Preparing shaders\n");
@@ -1932,6 +2795,9 @@ int cafe::gpu::precompile_shaders() {
             if (std::strcmp(e.extensionName, VK_KHR_SURFACE_EXTENSION_NAME) == 0) extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         }
         ctx.pipeline_statistics = std::getenv("TTT2_PIPELINE_STATS") != nullptr;
+        // (TTT2_GPU=offscreen: the device an offscreen game makes, without the swapchain extension.)
+        const char* gpu = std::getenv("TTT2_GPU");
+        ctx.offscreen = gpu != nullptr && std::strcmp(gpu, "offscreen") == 0;
         ctx.init(extensions);
     }
     const VkPipelineCache cache = open_pipeline_cache(ctx.device);
@@ -1976,7 +2842,7 @@ int cafe::gpu::precompile_shaders() {
         auto [it, fresh] = layouts.try_emplace(layout_key, VK_NULL_HANDLE);
         if (fresh) {
             it->second = create_layout(ctx, static_cast<uint32_t>(n[2] & 0x3FFFF), static_cast<uint32_t>(n[3] & 0x3FFFF),
-                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks);
+                                       n[4] & 1, n[5] & 1, vs_blocks, ps_blocks, ctx.push_descriptors);
         }
         w.layout = it->second;
         w.key.color_count = static_cast<uint32_t>(n[6]);
@@ -2035,15 +2901,39 @@ int cafe::gpu::precompile_shaders() {
     };
     unsigned count = std::max(std::thread::hardware_concurrency(), 2u) - 1;
     if (const char* n = std::getenv("TTT2_SHADER_THREADS")) count = static_cast<unsigned>(std::clamp(std::atoi(n), 1, 64));
-    std::vector<std::thread> threads;
-    for (unsigned i = 0; i < count; ++i) threads.emplace_back(worker);
-    for (size_t shown = SIZE_MAX; done < work.size();) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        if (const size_t now = done; now != shown) {
-            std::printf("@progress %zu %zu\n", now, work.size());
+    // The record's first (the list's then find most of theirs there), one count for both.
+    const size_t total = record.pipelines.size() + work.size();
+    std::atomic<size_t> record_done{0};
+    size_t shown = SIZE_MAX;
+    const auto show = [&] {
+        if (const size_t now = record_done + done; now != shown) {
+            std::printf("@progress %zu %zu\n", now, total);
             std::fflush(stdout);
             shown = now;
         }
+    };
+    RecordRun recorded;
+    if (!record.pipelines.empty()) {
+        shaderc_compiler_t compiler = shaderc_compiler_initialize();
+        const std::atomic<bool> never{false};
+        std::atomic<bool> finished{false};
+        std::thread run([&] {
+            recorded = make_recorded_pipelines(ctx, cache, compiler, record, count, never, {},
+                                               [&](bool) { ++record_done; });
+            finished = true;
+        });
+        while (!finished) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            show();
+        }
+        run.join();
+        shaderc_compiler_release(compiler);
+    }
+    std::vector<std::thread> threads;
+    for (unsigned i = 0; i < count && !work.empty(); ++i) threads.emplace_back(worker);
+    while (done < work.size()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        show();
     }
     for (std::thread& t : threads) t.join();
     for (const std::string& line : statistics) {
@@ -2051,12 +2941,19 @@ int cafe::gpu::precompile_shaders() {
     }
     size_t holds = 0;
     vkGetPipelineCacheData(ctx.device, cache, &holds, nullptr);
-    if (made != 0 || holds > held) write_pipeline_cache(ctx.device, cache);
-    std::printf("@progress %zu %zu\n", work.size(), work.size());
-    std::printf("Prepared in %.1f s on %u threads: %zu pipelines of %zu shaders (%zu made now, %zu were there%s); "
-                "left out: %zu whose shaders are not in the cache, %zu lines not understood, %zu the driver refused\n@done\n",
-                (now_ms() - begin) / 1000.0, count, work.size(), modules.size(), made.load(), there.load(),
-                ctx.pipeline_cache_control ? "" : ": the device cannot tell", without_shaders, unusable, failed.load());
+    if (made != 0 || recorded.made != 0 || holds > held) write_pipeline_cache(ctx.device, cache);
+    std::printf("@progress %zu %zu\n", total, total);
+    if (!record.pipelines.empty()) {
+        std::printf("The shaders' record: %zu pipelines of %zu shaders (%zu made now, %zu were there%s, %zu left out)\n",
+                    record.pipelines.size(), recorded.shaders, recorded.made, recorded.there,
+                    ctx.pipeline_cache_control ? "" : ": the device cannot tell", recorded.left_out);
+    }
+    std::printf("Prepared in %.1f s on %u threads: %zu pipelines of the record, %zu of an older list of %zu shaders (%zu "
+                "made now, %zu were there%s; left out: %zu whose shaders are not in the cache, %zu lines not understood, "
+                "%zu the driver refused)\n@done\n",
+                (now_ms() - begin) / 1000.0, count, record.pipelines.size(), work.size(), modules.size(), made.load(),
+                there.load(), ctx.pipeline_cache_control ? "" : ": the device cannot tell", without_shaders, unusable,
+                failed.load());
     std::fflush(stdout);
     return 0;
 }

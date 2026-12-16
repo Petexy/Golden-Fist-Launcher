@@ -7,6 +7,7 @@
 // and the renderer's scale and frame rate come from display.ini
 // (host/display_settings.h), read when it opens.
 
+#include "host/touch_pad.h"
 #include "host/touch_screen.h"
 
 #include <vulkan/vulkan.h>
@@ -24,6 +25,10 @@ namespace cafe::host {
 // it. Main thread only.
 bool open_window(const char* title);
 bool window_open();
+// Instead of a window (TTT2_GPU=offscreen): the display settings for the
+// run, as open_window sets them; the renderer draws without showing.
+void open_offscreen();
+bool offscreen();
 // The window's icon, RGBA rows top first. Main thread only.
 void set_window_icon(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height);
 
@@ -82,6 +87,15 @@ struct TouchCursor {
 void on_touch_screen(std::function<TouchScreen()> state,
                      std::function<void(const std::optional<TouchCursor>&)> cursor);
 
+// The on-screen gamepad (host/touch_pad.h; game.ini's touch_gamepad), set
+// before the window opens: kOff, none; kAlways, drawn over the picture
+// always; kAuto, also, but hidden from a controller's (or a game key's)
+// press until the screen is touched again or the last controller leaves.
+// Its buttons are one more device (from its first touch on), merged into
+// the GamePad as every other's outside the modes for several players; a
+// finger that lands on no control is the GamePad's touch screen's (PAINT).
+void set_touch_gamepad(touch_pad::Mode mode);
+
 // Runs the event loop until `finished` returns true or the window closes.
 // Returns false if the user closed the window.
 bool run_event_loop(const std::function<bool()>& finished);
@@ -90,9 +104,14 @@ bool run_event_loop(const std::function<bool()>& finished);
 std::vector<const char*> vulkan_instance_extensions();
 VkSurfaceKHR create_vulkan_surface(VkInstance instance);
 void drawable_size(uint32_t& width, uint32_t& height);
+// The shape of the picture the renderer draws, width over height: the
+// window's (the screen's when fullscreen) with display.ini's `picture =
+// fill`, 16:9 with `16:9`; TTT2_ASPECT says another (tests: "20:9").
+float picture_aspect();
 // Where the last image was shown: its rectangle in a swapchain of extent_w x
-// extent_h pixels (letterboxed, host/touch_screen.h).
-void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h);
+// extent_h pixels (letterboxed, host/touch_screen.h): `rect` its 16:9 box
+// (the GamePad's touch screen), `whole` all of it (the on-screen gamepad's).
+void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h, const touch::Rect& whole);
 // The desktop resolution of the primary display, in pixels.
 void display_size(uint32_t& width, uint32_t& height);
 // The primary display's refresh rate, in Hz.
@@ -100,5 +119,14 @@ float display_refresh_rate();
 // The refresh rate of the display the window is on, in Hz (it follows the
 // window to other displays; the primary's before the window opens).
 float window_refresh_rate();
+#if defined(__ANDROID__)
+// Android takes the window's surface away while the app is in the background
+// and gives a new one when it comes back: which surface the window has now,
+// counted from 1; 0 while it has none (nothing can be shown then).
+uint64_t window_surface();
+// The app is in the background (window_surface() is 0): the game is held
+// still meanwhile, picture and sound (gpu/display.cpp, os/ax.cpp).
+bool app_in_background();
+#endif
 
 } // namespace cafe::host

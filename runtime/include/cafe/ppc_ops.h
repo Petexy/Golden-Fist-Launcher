@@ -667,6 +667,37 @@ inline void psq_store(const PPCContext& ctx, uint8_t* base, uint32_t frs,
     }
 }
 
+// The same with the float case (GQR types 0-3) inline and the quantized
+// ones by the calls above, for the few functions cafe-recomp gives them
+// (codegen.cpp: the sound engine's mixing loops). The title's accesses
+// nearly all use GQR0, the float type, but inline at every site they made
+// the code a tenth larger and the game's main thread slower.
+template <bool W>
+[[gnu::always_inline]] inline void psq_load_inline(PPCContext& ctx, const uint8_t* base, uint32_t frd,
+                                                   uint32_t ea, uint32_t gqr) {
+    if ((gqr & 0x00040000u) == 0) [[likely]] {
+        const double ps0 = load_single(ld32(base, ea));
+        const double ps1 = W ? 1.0 : load_single(ld32(base, ea + 4));
+        ctx.f[frd].ps0 = ps0;
+        ctx.f[frd].ps1 = ps1;
+        return;
+    }
+    psq_load<W>(ctx, base, frd, ea, gqr);
+}
+
+template <bool W>
+[[gnu::always_inline]] inline void psq_store_inline(const PPCContext& ctx, uint8_t* base, uint32_t frs,
+                                                    uint32_t ea, uint32_t gqr) {
+    if ((gqr & 4u) == 0) [[likely]] {
+        const double ps0 = ctx.f[frs].ps0;
+        const double ps1 = ctx.f[frs].ps1;
+        st32(base, ea, store_single_ftz(ps0));
+        if (!W) st32(base, ea + 4, store_single_ftz(ps1));
+        return;
+    }
+    psq_store<W>(ctx, base, frs, ea, gqr);
+}
+
 #if CAFE_ORDERED_MEMORY && defined(__aarch64__)
 } // namespace ordered / load_acquire
 #endif

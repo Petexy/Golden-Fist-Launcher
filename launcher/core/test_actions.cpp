@@ -102,6 +102,11 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const cafe::host::game::Language* language = cafe::host::game::find_language(rest);
             ok = language != nullptr;
             if (ok) a.args = {std::string(language->code)};
+        } else if (a.name == "touch-gamepad") {
+            // touch-gamepad:auto|always|off: Settings > Game's On-screen gamepad set, which saves game.ini, then read
+            // back.
+            a.args = {rest};
+            ok = rest == "auto" || rest == "always" || rest == "off";
         } else if (a.name == "type") {
             // type:<text>: typed as the keyboard's text input gives it (the name being edited).
             a.args = {rest};
@@ -111,6 +116,11 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto resolution = display::resolution_named(rest);
             ok = resolution.has_value();
             if (ok) a.args = {std::string(display::name_of(*resolution))};
+        } else if (a.name == "picture") {
+            // picture:fill|16:9 (as the file names it, whatever the case given).
+            const auto picture = display::picture_named(rest);
+            ok = picture.has_value();
+            if (ok) a.args = {std::string(display::name_of(*picture))};
         } else if (a.name == "press" || a.name == "pad" || a.name == "steam" || a.name == "steam-key" ||
                    a.name == "click" || a.name == "hover" || a.name == "tab") {
             // Input as the devices give it (the SDL launcher): press:<SDL key name>, pad:<button>, steam:<button>
@@ -121,6 +131,18 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             ok = !rest.empty();
             if (a.name == "tab")
                 ok = rest == "next" || rest == "prev" || rest == "home" || rest == "fighters" || rest == "settings";
+        } else if (a.name == "tap" || a.name == "drag" || a.name == "double-tap") {
+            // A finger (the SDL launcher, as a touch screen's): tap:<id>[@<points>] lifts where it landed, on the
+            // item's centre or that many points left of its right edge (a selector's arrows); double-tap:<id>[@...]
+            // two such taps 0.15 s apart; drag:<id>@<points> lands on its centre and moves that far down (up:
+            // negative) before it lifts.
+            a.args = {rest};
+            const size_t at = rest.rfind('@');
+            const std::string number = at == std::string::npos ? "" : rest.substr(at + 1);
+            char* end = nullptr;
+            std::strtod(number.c_str(), &end);
+            ok = !rest.empty() && at != 0 && (a.name != "drag" ? at == std::string::npos || (!number.empty() && end && *end == '\0')
+                                                              : at != std::string::npos && !number.empty() && end && *end == '\0');
         } else if (a.name == "same-line") {
             // same-line:<id>,<id>: two items laid out on one line (their tops level), both in view.
             a.args = split(rest, ',');

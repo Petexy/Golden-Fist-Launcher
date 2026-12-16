@@ -210,6 +210,9 @@ std::string& any_key_label() {
 
 std::vector<GlyphPart> glyph_parts(Glyphs g, Prompt p) {
     using P = Prompt;
+#if defined(__ANDROID__)
+    if (g == Glyphs::Touch) return {}; // (a finger: no key to show)
+#endif
     if (p == P::Tabs || p == P::Sections) {
         auto a = glyph_parts(g, p == P::Tabs ? P::TabPrev : P::SectionPrev);
         const auto b = glyph_parts(g, p == P::Tabs ? P::TabNext : P::SectionNext);
@@ -1266,10 +1269,13 @@ void setting_row(Ui& ui, const std::string& id, const SettingRowSpec& spec, Focu
     const bool two = !spec.detail.empty();
     Box b = with_height(box, two ? 52 : m::kSettingRowHeight);
     TextEngine& te = ui.text();
-    const float vw = spec.chevron ? 0 : std::max(m::kValueBoxMin, te.width(tx::kSettingValue, spec.value) + 24);
+    float vw = spec.chevron ? 0 : std::max(m::kValueBoxMin, te.width(tx::kSettingValue, spec.value) + 24);
+    if (!spec.chevron)
+        for (const std::string& v : spec.values) vw = std::max(vw, te.width(tx::kSettingValue, v) + 24);
     focus.disabled = focus.disabled || spec.disabled;
     if (!spec.chevron) {
         focus.adjust = true;
+        focus.tap_selects = true;
         // Clicks on the arrows: right arrow 22..38 points from the right edge, left one after the value box.
         focus.zones[0] = {22 - 6, 38 + 5, 1};
         focus.zones[1] = {38 + 10 + vw + 10 - 5, 38 + 10 + vw + 10 + 16 + 6, -1};
@@ -1556,23 +1562,34 @@ void step_row(Ui& ui, const std::string& id, const StepRowSpec& spec, const Box&
                     ctx.text.draw(cv, kNum, n, {ib.center().x - w / 2, centred_y(ctx.text, kNum, ib)}, icon_col);
                 }
                 const float nx = ib.right() + 14;
+                // The count is whole, right-aligned in a column of 96 points (a longer one widens it: the compile's
+                // "1,705 / 2,310", a language's "Stopped"). Nothing is drawn over it: on a narrow row (the smallest
+                // window) the name is cut sooner and the bar takes what is left between them.
+                constexpr TextStyle kCount = tx::kStepCount;
+                const float cw = ctx.text.width(kCount, spec.count), count_x = r.right() - 20 - cw;
+                const float column = r.right() - 20 - std::max(96.f, cw);
                 // (The column the list gives, as far as the row leaves the bar its 30 points.)
-                const float room = std::max(StepRowSpec::kStepNameWidth,
-                                            std::min(name_w, r.right() - 20 - 96 - 14 - 30 - 14 - nx));
+                const float room = std::max(0.f, std::min(std::max(StepRowSpec::kStepNameWidth,
+                                                                   std::min(name_w, column - 14 - 30 - 14 - nx)),
+                                                          count_x - 14 - nx));
                 ctx.text.draw(cv, tx::kStepName, ctx.text.ellipsize(tx::kStepName, spec.name, room),
                               {nx, centred_y(ctx.text, tx::kStepName, r)}, name_col);
-                const float bx = nx + room + 14, bw = std::max(30.f, r.right() - 20 - 96 - 14 - bx);
-                const Rect bar{bx, cy - 3, bw, 6};
-                cv.fill(skewed(bar, kSeamTan), rgba(255, 255, 255, .08f));
-                const float fr = std::clamp(st == StepState::Done ? 1 : spec.fraction, 0.f, 1.f);
-                if (fr > 0) {
-                    const Quad fq = sk_rect(bar, {bar.x, bar.y, bar.w * fr, bar.h});
-                    if (st == StepState::Done) cv.fill(fq, c::kOk);
-                    else cv.fill(fq, Gradient::linear({bar.x, 0}, {bar.x + bar.w * fr, 0}, c::kRed, rgb(0xff8aa2)));
+                // (Its end lines up with the other rows' where it has its 30 points; else it ends before this row's
+                // count, and a bar under 12 points is left out.)
+                const float bx = nx + room + 14;
+                float bw = column - 14 - bx;
+                if (bw < 30) bw = std::min(30.f, count_x - 14 - bx);
+                if (bw >= 12) {
+                    const Rect bar{bx, cy - 3, bw, 6};
+                    cv.fill(skewed(bar, kSeamTan), rgba(255, 255, 255, .08f));
+                    const float fr = std::clamp(st == StepState::Done ? 1 : spec.fraction, 0.f, 1.f);
+                    if (fr > 0) {
+                        const Quad fq = sk_rect(bar, {bar.x, bar.y, bar.w * fr, bar.h});
+                        if (st == StepState::Done) cv.fill(fq, c::kOk);
+                        else cv.fill(fq, Gradient::linear({bar.x, 0}, {bar.x + bar.w * fr, 0}, c::kRed, rgb(0xff8aa2)));
+                    }
                 }
-                constexpr TextStyle kCount = tx::kStepCount;
-                const float cw = ctx.text.width(kCount, spec.count);
-                ctx.text.draw(cv, kCount, spec.count, {r.right() - 20 - cw, centred_y(ctx.text, kCount, r)}, count_col);
+                ctx.text.draw(cv, kCount, spec.count, {count_x, centred_y(ctx.text, kCount, r)}, count_col);
             });
 }
 
@@ -1683,7 +1700,8 @@ void pill(Ui& ui, const std::string& id, const std::string& label, Tone tone, bo
         });
 }
 
-void chips(Ui& ui, const std::string& id, std::span<const std::string> options, int current, const Box& box) {
+void chips(Ui& ui, const std::string& id, std::span<const std::string> options, int current, const Box& box,
+           bool clicks, bool disabled) {
     Box b = box;
     b.layout = Layout::Row;
     b.wrap = true;
@@ -1695,17 +1713,26 @@ void chips(Ui& ui, const std::string& id, std::span<const std::string> options, 
     for (std::size_t i = 0; i < options.size(); ++i) {
         const std::string o = options[i];
         const bool on = static_cast<int>(i) == current;
+        // (Clicks only: the focus stays on the row they are the choices of.)
+        Focus click;
+        click.nav = false;
+        click.disabled = disabled;
         ui.leaf(id + "/" + std::to_string(i), Box{.h = Size::fixed(m::kChipHeight)},
                 [&te, o](float) { return Vec2{24 + te.width(tx::kChip, o), m::kChipHeight}; },
-                [o, on](PaintContext& ctx) {
+                [o, on, clicks, disabled](PaintContext& ctx) {
                     const Rect r = ctx.rect;
+                    // (One that takes clicks lights up under the pointer, and while pressed.)
+                    const float lit = clicks && !disabled ? std::max(ctx.hover_t, ctx.state.pressed ? 1.f : 0.f) : 0;
                     if (on)
                         surface(ctx.canvas, r, Gradient::css(r, 100, {{0, rgb(0x3b8cff)}, {1, rgb(0x1452d6)}}),
                                 rgba(160, 205, 255, .8f));
-                    else surface(ctx.canvas, r, rgba(255, 255, 255, .04f), rgba(255, 255, 255, .14f));
+                    else
+                        surface(ctx.canvas, r, mix(rgba(255, 255, 255, .04f), rgba(45, 128, 255, .35f), lit),
+                                mix(rgba(255, 255, 255, .14f), rgba(160, 205, 255, .8f), lit));
                     ctx.text.draw(ctx.canvas, tx::kChip, o, {r.x + 12, centred_y(ctx.text, tx::kChip, r)},
-                                  on ? rgb(0xffffff) : c::kBlueFaint);
-                });
+                                  on ? rgb(0xffffff) : mix(c::kBlueFaint, rgb(0xffffff), lit));
+                },
+                clicks ? &click : nullptr);
     }
 }
 
@@ -1788,6 +1815,14 @@ void describe_panel(Ui& ui, const std::string& id, const std::string& title, con
 }
 
 void button(Ui& ui, const std::string& id, const ButtonSpec& spec, Focus focus, const Box& box) {
+#if defined(__ANDROID__)
+    // (A finger: no glyph, and no room kept for one.)
+    if (spec.prompt && ui.glyphs() == Glyphs::Touch) {
+        ButtonSpec bare = spec;
+        bare.prompt.reset();
+        return button(ui, id, bare, focus, box);
+    }
+#endif
     const float h = spec.size == ButtonSize::Tiny    ? m::kButtonTinyHeight
                     : spec.size == ButtonSize::Small ? m::kButtonSmallHeight
                                                      : m::kButtonHeight;

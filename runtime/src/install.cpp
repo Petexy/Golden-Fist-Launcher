@@ -753,6 +753,15 @@ void configure_user_paths() {
         if ((!std::getenv(names[i]) || !*std::getenv(names[i])) && _putenv_s(names[i], values[i].c_str()) != 0)
             throw std::runtime_error("cannot configure installed user data");
     }
+#elif defined(__ANDROID__)
+    // Android has no home folder (adb's shell says HOME=/): saves, settings
+    // and added fighters go where HOME and the XDG folders say, which the
+    // app sets to its own storage and `adb shell` runs set by hand.
+    const char* home = std::getenv("HOME");
+    if (!home || !*home || fs::path(home) == "/" || access(home, W_OK) != 0) {
+        fatal("HOME (%s) is not a folder this program can write to: set HOME, and XDG_CONFIG_HOME, XDG_DATA_HOME "
+              "and XDG_CACHE_HOME, to folders of its own", home && *home ? home : "unset");
+    }
 #endif
 }
 

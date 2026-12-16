@@ -259,6 +259,104 @@ attachment formats and blend state.
   from vertex shaders (skinned fighters, text); the first draw after a run
   of stream-out draws ends the rendering pass for a barrier, which a pass
   cannot hold, so the draws reading the output see all of it.
+- Ways around what a driver lacks (phones, the Android emulator), each
+  taken only then and named in a `ttt2: GPU: ways around` line; a PC's
+  GPU has everything and takes none (`TTT2_GPU_FORCE=sets,mremap,bc,streamout`
+  forces them for tests). Without push descriptors, descriptor sets from
+  pools per command-buffer slot, reset when its submission is done.
+  Without host import and placed mapping (VK_EXT_map_memory_placed;
+  ARM64 Linux uses it), host-visible device memory whose mapping is moved
+  onto the guest addresses with `mremap`: whole where the driver maps it
+  from a page boundary (kgsl, the Adreno kernel driver, moves no part of
+  a mapping: ERANGE), else from the first page boundary in it
+  (gfxstream's mappings start inside a page: 3840 bytes before one with
+  SwiftShader, 4096 or 8192 with 16 KiB pages, seen; guest memory then
+  starts that far into the allocation), the old range kept inaccessible,
+  in pieces where the driver has no 1 GiB allocation, checked both ways
+  at start (`GuestMemory::move_here`) by transfer commands and by a
+  compute shader reading and writing through the device address, as
+  draws do (memory that loses those words stops the game there, with
+  what each check saw; `TTT2_GPU_FORCE=noncoherent` puts guest memory in
+  a type the processor does not see coherently, to test that it does).
+  Without textureCompressionBC, BC1-5
+  decoded by a compute shader of our own on upload into RGBA8, R8 or RG8
+  (the hardware interpolates in more than 8 bits: up to 1/255 apart).
+  Without vertexPipelineStoresAndAtomics (no store from a vertex shader),
+  a stream-out draw's writes are a compute pass before it
+  (`stream_out.cpp`): its vertex shader translated as a compute shader
+  (`compute_stream_out`: the built-ins become variables), one invocation
+  per vertex (the draw's 32-bit indices read by device address, the
+  restart index skipped) and instance; a bare stream-out draw is that
+  pass alone, one that also rasterises is drawn after it by the vertex
+  shader without its stores. Latte writes each vertex at its index, so
+  the order does not matter; the values are the vertex shader's to
+  rounding (compiled apart; measured in fights on RADV and the emulator:
+  88-90 % of the words bit-identical, of the rest about 83 % 1 ulp, 14 %
+  2-4 ulp, 2 % 5-64 ulp, and 58 to 1731 words a run more than 64 ulp
+  (1731 of 8.0 million in one, relative difference at most 7.2e-6), the
+  largest difference of any word 0.0039; frames 0.014-0.18 % of pixels
+  apart, at edges). SwiftShader (the Android
+  emulator's `-gpu swiftshader_indirect`) crashes making a pipeline whose
+  pixel shader leaves most of its register array unwritten (relative
+  addressing clears only the registers it names and the clause
+  temporaries, not the rest of 128): there every register is cleared
+  (`clear_all_registers`). On gfxstream (the emulator's `-gpu host`),
+  what shaders read and write by device address in host-visible memory
+  was coherent with the processor only in its cached kinds (uncached
+  ones lost 1-4 % of the words both ways; transfer commands did not):
+  every buffer the processor shares is taken cached
+  (`cached_host_memory`). On an AMD Linux host the emulator offers cached
+  kinds only with `-feature -VulkanAllocateDeviceMemoryOnly`; without
+  them the program says so (a `gfxstream offers no cached memory` line
+  naming the flag) and guest memory lands in an uncached video-memory
+  kind: measured with the earlier transfer-only check, the start-up
+  check stopped the game (exit 70) for one range in some runs and passed
+  in others (then the title ran at 0.1 frames/s, the GPU faulting on
+  addresses lost that way); the check by shader is meant to stop it
+  every time (not yet run on the emulator).
+  `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
+  a frame again natively and each way around (`bench.cpp`) and saves the
+  TV images, `ab_<round>_<n>_<way>.png`, to compare ("gamepad-view": with
+  the GamePad's own picture drawn, which must not change it). Stream-out written
+  again ("so", "so-compute") is first filled with ones ("so-filled-only",
+  filled and not written: the control); as a replay reads the title's
+  data as it is by then (fighters a little further on), those frames are
+  compared with each other, not with the native one, and "so-check"
+  (`TTT2_SHADOWS=0`) compares compute's data with the vertex shaders',
+  word by word.
+- Which Vulkan driver (Android only; PCs link the system's Vulkan loader
+  as before). Android's own loader opens only the phone's driver, and
+  Adreno phones' drivers (Qualcomm's) often have Vulkan 1.1 or 1.2, which
+  the renderer cannot use, where Mesa's Turnip driver has 1.3 (the test
+  phone's Adreno 618: Qualcomm's 1.1.128, Turnip 26.3.2 1.3.363 with BC
+  textures and push descriptors). So on Android the renderer calls
+  Vulkan through function pointers (volk, MIT, fetched pinned when
+  building) that `loader.cpp`
+  fills from the first Vulkan call on: from a driver library the app
+  opened (`use_vulkan_driver`, a `dlopen` handle such as
+  libadrenotools' or a `vkGetInstanceProcAddr`), else from the library
+  named by `TTT2_VULKAN_DRIVER` (a loader's `vkGetInstanceProcAddr`, a
+  desktop driver's `vk_icdGetInstanceProcAddr` or an Android driver's
+  `HMI` module, as Turnip built for Android has only that), else from
+  the system's `libvulkan.so`. Device functions come from the driver
+  itself (no loader in between). A driver library on its own has no
+  window surfaces (no loader): `adb shell` runs are offscreen.
+  `tools/android/turnip.sh` builds Turnip from a pinned Mesa release
+  (SHA-256 checked) with the NDK, without Mesa's android-strict filter
+  (it hides VK_EXT_map_memory_placed: with it Turnip maps guest memory in
+  place itself, no way around at all on the Adreno 618, as fast as the
+  moved mapping); nothing of Mesa is in the repository.
+  When no GPU qualifies on Android the program says, for each, what its
+  driver lacks of 1.2 and 1.3 and, on an Adreno GPU with its own
+  driver, that Turnip would run the game. The player can also install
+  a driver (libadrenotools' package format: a `.zip` with `meta.json`,
+  or a `.so`; docs/LAUNCHER.md#vulkan-driver): it is opened the same
+  way, from its own folder, checked in the `:check` process before it
+  can be chosen, and tried again as the game starts (a device made with
+  the game's features); a driver that fails there, or ends the process,
+  leaves the game on Automatic. A driver libadrenotools could not hook
+  is caught by looking for its library in `/proc/self/maps` (the
+  phone's own driver answers in its place otherwise).
 - Guest memory is system memory, which a discrete GPU reads over the bus,
   4 bytes at a time (uncached on some: NVIDIA documents pinned host memory
   so). On RADV a fight frame takes about 3.3 ms at any resolution; slower
@@ -341,6 +439,22 @@ attachment formats and blend state.
   (verified against per-element addrlib, `TTT2_CHECK_TILING=1`).
 - The TV scan buffer is blitted, letterboxed, to an SDL3 window
   (`runtime/src/host/window.cpp`, on the process's main thread).
+- The Wii U GamePad's own picture is not drawn (`gpu::gamepad_view`):
+  nothing shows it. In a fight (the touch screen's command panels: 18
+  draws a frame), at the select screens (about 80) and in CUSTOMIZE's
+  menus (about 150) the title renders it into a target of its own (854 x
+  480); the renderer leaves out the draws into that target alone (no
+  depth, no stream-out) and the copy to the GamePad's scan buffer, and
+  logs how many it left out. The target is the GamePad's own when the
+  title copies it to the GamePad but not to the TV, in that frame or the
+  one before. In the main menus and in CUSTOMIZE > PAINT the GamePad gets
+  the TV's own picture, so nothing more is drawn there; `title/paint.cpp` turns
+  the view on while PAINT is open all the same (where the GamePad's touch
+  screen is used), and `TTT2_GAMEPAD_VIEW=1` always (captures of it). Nothing
+  the title reads comes from that target (no CPU read-back, no texture or
+  copy from it: checked over menus, select, fight, customization), and
+  `TTT2_GPU_AB`'s "gamepad-view" renders a frame again with it drawn: the
+  TV's picture is the same to the bit.
 - Upscaling: targets the size of the screen and its halvings (heights 720,
   368, 192, 96) get images 1, 1.5, 2, 3 or 4 times larger (display.ini's
   resolution or `TTT2_SCALE`, else enough to cover the display, 2 on 1080p
@@ -359,6 +473,34 @@ attachment formats and blend state.
   query gives level 0's size divided by 1.5, rounded, then halved to the
   level. At the whole scales each of these is the exact product (or
   quotient).
+- Android also draws below the title's size, at 0.5 (640x360) and 0.75
+  (960x540), by the same means; a texel fetch there reads image texel
+  floor(s·c + s/2), the one under the title texel's middle. Its Automatic
+  is the screen's size at most, 1920x1080 at most (1.5 on screens 1080
+  pixels high or more, else 1). The launcher's Settings > Display >
+  Graphics sets the resolution and 120 fps together (Low 960x540, Medium
+  1280x720, both at 60 fps; High Automatic with 120 fps) and the first
+  start picks one by the GPU its GPU check names. On a Snapdragon 732G
+  (Adreno 618, Turnip) a fight runs at 50 fps at 960x540, 42 at 1280x720.
+- Android: the command processor and the retirement thread keep to the
+  cores that are not the slowest (`host::keep_to_fast_cores`,
+  sched_setaffinity; phones' kernels mostly lack the uclamp that
+  `prefer_fast_cores` asks for). Left to the scheduler, the command
+  processor ran on a Cortex-A55 and took 14 ms to record a frame while
+  the GPU waited for it; on the A76s a fight went from 34 to 42 fps at
+  1280x720.
+- Android, few fast cores: where the cores above the slowest are fewer
+  than three (a Snapdragon 732G: two A76 beside six A55), the title's
+  render threads (its core 0) and the presenter's, display's and window's
+  threads keep to the slowest cores, and the title's other threads may run
+  anywhere (`host::place_thread`, by cpu_capacity). Left to the scheduler
+  they shared the A76s with the three threads a frame waits for most (the
+  title's game thread, its sound, the command processor); aside, a fight
+  pre-rotated as played went from 44.6 to 46.8 fps on the screen (three
+  runs each, interleaved), the game and sound threads as busy as before.
+  With three or more cores above the slowest (a Snapdragon 8 Gen 3 has six
+  above its two), fewer than four slowest, all alike, or
+  `TTT2_FAST_CORES=0`, nothing changes.
 - Validated 2026-10-02 with the Khronos layer (core, synchronization,
   object lifetime, thread safety) through boot, menus and a match: no
   errors or hazards. One warning remains by design,
@@ -433,7 +575,36 @@ attachment formats and blend state.
   of its time without commands and of the replays' time per second of the
   frame's own work (which holds when a scene changes), keeping them while a
   millisecond would be left and taking them up again at three; the
-  statistics line shows how busy it is.
+  statistics line shows how busy it is. Nor while the GPU is too slow for
+  them: over windows of 16 frames the GPU's own work per frame and the
+  replays' time per second of it give what a frame with its extra frames
+  needs; above 1/60 s less a millisecond they are left out (`extra frames
+  left out (the GPU is too slow for them)`), taken up again with 2.5 ms to
+  spare, and tried again after 600 frames, waiting twice as long after each
+  try that does not fit (at most 7200). While they are left out the frames
+  are not logged either, unless the view window or a GPU bench needs the
+  log: the log costs the frame itself (the constants' and the carried
+  targets' copies take the command processor's thread, which on a phone
+  shares the fast cores with the title; a Snapdragon 732G fight at 960x540
+  showing no extra frame ran 43.5 title frames a second at 120 fps logged,
+  50.3 unlogged, 50.7 at 60). The unlogged frame's GPU time, scaled by what
+  the log added to it, takes them up before the next try when they would
+  fit (`TTT2_TRACE_INTERP=1` logs it).
+- Android, a phone held across (its screen upright the other way): the
+  surface asks for the image turned a quarter (currentTransform). Left to
+  the system, SurfaceFlinger turns it on the GPU at every frame (client
+  composition, on the GPU the game needs), so the renderer turns it itself
+  (pre-rotation): the swapchain in the screen's own way, preTransform =
+  currentTransform, written by a compute shader on the rendering queue that
+  takes each texel from the picture turned back (texel centres: 1:1 stays
+  exact); the display hardware then shows the layer as it is (DEVICE).
+  Touch keeps the window's way round. And the swapchain is no larger than
+  the picture (its height; the display hardware scales it to the screen,
+  for free, where our copy to 2400x1080 cost the GPU ~3 ms). On a
+  Snapdragon 732G (Low, 1200x540, a Practice fight as played, two pairs):
+  the GPU 23.0 -> 19.2 ms a frame, the screen 39.4 -> 43.4 fps. Without storage writes to the swapchain
+  the system turns it as before; `TTT2_SYSTEM_TURNS=1` and
+  `TTT2_FULL_SWAPCHAIN=1` ask for the old ways.
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not
@@ -529,18 +700,47 @@ attachment formats and blend state.
   setting gained nothing that could be told from run-to-run noise there.
   `TTT2_TRACE_SHADERS=1` logs each first use with its class and what it
   cost, every frame over 25 ms, and totals every ten seconds.
-- Every pipeline made is also noted in the cache directory's
-  `pipelines.list`, a line of what it takes to make it again without the
-  game (its shaders by the names of their SPIR-V files, the layout's
-  bindings, formats, blending and the other baked state). `ttt2
-  --precompile` makes all of them into the pipeline cache on every
-  processor thread but one, with no window and without starting the
-  title, and prints the launchers' task lines; the launchers run it
-  before the game when Settings' "Prepare shaders before playing" is on
-  (display.ini's `precompile_shaders`, which the game itself does not
-  use). It knows only what the game has shown on that computer: no list
-  comes with the port. Its use is after a graphics driver update, when the
-  SPIR-V is still good and the driver's compiled pipelines are not.
+- **The shaders' record** (`shaders.rec` with the game's data:
+  `$XDG_DATA_HOME/ttt2`, `%LOCALAPPDATA%\TTT2Ultimate`, on Android the app's
+  files, which "Clear cache" leaves): every shader the renderer makes is
+  appended as the title's own microcode (and a vertex shader's fetch
+  shader) with the environment it was translated in, every pipeline as its
+  two shaders and the state it bakes in, each once. Not GLSL or SPIR-V: an
+  update of the game whose translation differs (every SPIR-V is new then)
+  can still make them all, as can a graphics driver update. `ttt2
+  --precompile` translates, compiles and makes all of them into the disk
+  and pipeline caches on every processor thread but one, with no window
+  and without starting the title (what the pipeline cache answers it has
+  costs nothing), then what an older `pipelines.list` names (where versions
+  before the record noted pipelines by their SPIR-V; nothing adds to it
+  now), and prints the launchers' task lines; the launchers run it before
+  the game when Settings' "Prepare shaders before playing" is on
+  (display.ini's `precompile_shaders`, default on). On Android it runs in
+  the app's `:shaders` process (`ShadersService`: the game program loaded
+  there with the Vulkan driver the game takes, its lines followed by the
+  launcher as the build's are), which the launcher also binds with
+  BIND_IMPORTANT while it is in front: a started service's process alone
+  is put in the system's background groups, on a Snapdragon 732G two of
+  its slow cores, where 407 pipelines took 72 s; bound, it runs as the
+  launcher does, on all eight, in 25 s (its threads share one pipeline
+  cache, so each finds what another made: with one cache each, merged at
+  the end, 141 pipelines were made twice, 32 s); with the setting off, the
+  game itself makes the record's pipelines in the background at its start
+  (four threads on the slow cores at a low priority, while the intro
+  plays). Only caches are filled: a draw still uses what the renderer
+  translates for it, so a stale
+  record costs time, never a picture. It knows only what the game has shown
+  on that device: nothing comes with the port. On a Snapdragon 732G
+  (Turnip: 141 ms a pipeline, 22 ms a GLSL compile on the renderer's
+  thread) the first play with an emptied cache stopped ~7 s in the menus
+  and ~9 s while the first stage loaded; after Android's "Clear cache" and
+  "Preparing shaders" (211 pipelines of the record: 51 s then, unbound)
+  the same route found all 100 of its pipelines in the cache (6.6 ms in
+  all) and stopped
+  only where a warm start does. On a desktop (an emptied cache, the record
+  of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
+  neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
+  Android's background making regardless of the setting.
 
 ## Presentation on a computer
 
@@ -686,6 +886,159 @@ logo), small differences dropped as coding noise and the rest blurred where
 the stills differ; chroma moves by a * the stills' difference. The copyright
 lines (700x32 textures) lose the three words before the last seven ("Wii U
 EDITION" before "& (C) 2012 …") and are centred again.
+
+## The picture's shape: no black bars
+
+On a screen that is not 16:9 (ultrawide 21:9 or 32:9, 16:10 laptops and the
+Steam Deck, 20:9 phones) the game draws a picture of the screen's shape:
+the scene sees more of the world, the 2D layer (HUD, menus, Lumen's
+screens) stays a 16:9 box in the middle. display.ini's `picture = fill`
+(the default; the launcher's Settings > Display > Picture: Fill the screen
+or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
+
+- **Shape and size** (`Renderer::set_picture`, renderer.cpp): the shape is
+  the window's (the screen's when fullscreen; `host::picture_aspect`),
+  clamped to 4:3..32:9; within 0.3 % of 16:9 it is 16:9 and nothing below
+  changes. Wider: as high as the 16:9 picture at the render scale, wider
+  (1280x720 at scale 1 becomes 1600x720 at 20:9, 2560x720 at 32:9; the
+  scene's width costs that much more per pixel pass); higher: as wide,
+  higher (1280x800 at 16:10). Screen-sized targets then have a scale by
+  axis (`Scale{x, y}` in `Target`/`Texture`; x = y = the render scale on a
+  16:9 picture): every place that scaled a size, a copy, a viewport or a
+  scissor does it by axis, and the translated shaders get the x scale
+  beside the y one (`DrawConstants::pixel_scale_x`, `texture_scale_x`;
+  GLSL `tex_scale2`, `dc.wide`). The game's own dynamic width (its scene at
+  960 or 1024 of the 1280 columns when its GPU clock says it is slow) is
+  scaled the same.
+- **The scene's view** (`title/wide_view.cpp`): a camera's update
+  (`sub_0878CA8C`, r3 the camera + 0x10, every frame for each of the
+  title's cameras) makes its projection (+0xA0) and view-projection (+0x60)
+  from the camera's field of view and its shape (+0x50, 16:9). After it the
+  projection's x scale is the y one over the picture's shape (Hor+: the
+  16:9 middle shows what the 16:9 picture shows), or for a higher picture
+  its y scale the x one times it (Vert+), and the view-projection's column
+  scaled the same: for every camera the update makes for a 16:9 picture
+  (shadow and reflection cameras of other shapes are left alone), and the
+  fight's render camera (`*(*(*0x1084FEBC + 732) + 392)`). The intros, the
+  round call ("ROUND 1", "FIGHT") and the customization screens draw the
+  scene with other cameras than the fight's: widening only that one left
+  them stretched 1.25 times across a 20:9 picture, and the view snapped
+  wider as control was given. The scene's culling
+  (`sub_050F54E4` reads both matrices), its draws and effects follow; the
+  camera's logic, which places the camera, reads the field of view and
+  +0x50, which stay: fights are frame for frame the same (the frame-locked
+  fight log: places, health, moves, frames, hit events, buttons and the
+  camera's eye, target, field of view and shape; 4380 battle frames).
+- **The 16:9 box** (`Renderer::boxed`, draw.cpp): a draw into the TV image
+  (the target the title copies to the TV's scan buffer) with a depth
+  buffer bound is Lumen's 2D layer: its viewport and scissor go into the
+  box in the middle at the render scale, `gl_FragCoord` counted from the
+  box's corner. The scene reaches the TV image in a draw without a depth
+  buffer (the upscale from its own target) and stays across the whole
+  picture, as does a draw showing a picture of the scene (a texture of a
+  screen-sized target: the pause menu's frozen fight behind it). Screens
+  with a 3D scene behind (the main menu's stadium, Arcade's intros, fights,
+  win poses) fill; 2D-only screens (the Offline menu, character select, VS,
+  GET READY) fill with their background picture stretched to the picture's
+  shape (below), their menus and texts in the box; movies keep the box and
+  black bars.
+- **Over the whole screen** (`Renderer::whole_screen`, draw.cpp;
+  `gpu/screen_cover.h`): a quad of the 2D layer whose corners reach the
+  screen's edges (within 3 of its 1280 x 720 pixels) is part of the screen,
+  not of the layout. Lumen draws with two vertex shaders (known by their
+  microcode's hash: sprites and plain colour quads), both placing a vertex
+  at its float4 at +0 times rows 8-11 of uniform block 2, so its corners are
+  read from guest memory. A picture of the screen's shape (a texture of
+  about 16:9, all of it shown, as big as the screen or zoomed past it: a 2D
+  screen's background, the select screen's zooming in, cross-fades) covers
+  the whole picture, stretched to its shape (2x as wide at 32:9, 1.11x as
+  high at 16:10), but for one whose border is black or see-through all
+  round (`screen_cover::dark_border`, the ring of texels or BC blocks at its
+  edges read once per contents, `Renderer::dark_border`): a logo on black
+  (CRIWARE's at boot) keeps the box, as stretched it would only be
+  squashed. After a stretched picture, as after the scene's, the TV image
+  holds a picture as wide as the screen this frame (`tv_wide_`, reset by
+  the TV image's clear). Over such a picture a plain colour quad (fades,
+  cuts to black, the dimmed backdrop of a dialog) covers the whole picture
+  too: in a box it showed as a dark box with the scene or the background
+  at full brightness beside it (the Arcade's VS screen -> Promotion Match
+  fade, the cut between the two Promotion screens). Over nothing wide it
+  stays in the box, the bars black (the title screen's and the namco
+  logo's movies have a white fill behind them). Movies (the Y/U/V quad)
+  keep the box.
+- **Effects past the box** (`screen_cover::spills`): over a wide picture,
+  an effect of the 2D layer reaching past the screen's edges is drawn at
+  the box's scale but not cut at the box's edges, where it ended in
+  straight lines in mid-picture: a texture made big (1.25 times its size
+  or more both ways: "K.O.", "PERFECT", GET READY's words and glow, YOU
+  WIN's letters flying in) or blended by adding light (the VS screen's and
+  the select screen's streaks, and light added past the screen's edges by
+  a band sweeping through: the streak behind "K.O."). The layout (drawn 1:1
+  and blended over what is under it: panels and portraits sliding in)
+  stays in the box, cut at its edges; bands from edge to edge go on
+  (below). The quad's
+  viewport covers the whole picture and Lumen's matrix, in a copy of
+  uniform block 2 in the upload ring, is scaled by the box's share of the
+  picture (`spill_into_box`), so every point lands where the box put it;
+  only when the game draws it over the whole 1280 x 720 screen (viewport
+  and scissors), else it keeps the box. A 120 fps replay keeps its frame's
+  decisions (`DrawRecord`). The game's point sprites (the select and VS
+  screens' sparkles) and other effect shaders stay in the box.
+- **Bands from edge to edge** (`screen_cover::across`, `Cover::kBand`,
+  `Renderer::out_of_box`): a quad of the 2D layer from edge to edge of the
+  screen across the way the picture is wider (higher), part of it the
+  other way: a bar or a line under a menu (the menus' bottom line, the
+  Gallery's "CHOOSE YOUR CHARACTER" line, the GET READY tip bar), a shade
+  along the bottom (one column of an atlas stretched across), a plain
+  colour strip. Boxed, it ended at the box's edges with the picture going
+  on beside it; stretched, its middle would stretch too (a title on a
+  line). Over a wide picture (and the whole screen as viewport) it spills,
+  drawn as one strip of three quads: the band as the box shows it, no
+  further than the box's edges (`band_ends`), and beyond them its colour
+  and texture coordinates at the box's edge, its texels there drawn again
+  out to the picture's edges (whatever the sampler's clamping).
+- **Fills made of tiles** (`screen_cover::tiles_across`, `Cover::kTile`,
+  `Renderer::out_of_box`): Lumen fills an area with a pattern by
+  drawing one piece of a texture again and again side by side (the PAINT
+  screens' fine dots over the room: some 900 quads of 32 x 32 pixels, all
+  one 32 x 32 cell of an atlas, which cannot repeat by itself as a texture
+  whose sampler wraps would). Each tile is layout-sized, so the box cut the
+  fill at its edges, the room going on undotted beside it. `whole_screen`
+  keeps, per piece (texture, texture coordinates, size), how far its quads
+  reached in this frame and the last (`Spread`; only boxed textured quads,
+  so only on a picture that is not 16:9). A quad at the screen's edge
+  across the way the picture is wider (higher), at least partly inside,
+  whose piece has 8 or more quads together from edge to edge, enough to
+  lie side by side all the way (not a row of icons with gaps), is a tile at
+  the fill's edge: over a wide picture (and the whole 1280 x 720 screen as
+  viewport) it spills as an effect does, and its four vertices are copied
+  into the upload ring with copies of them moved by the tile's own size,
+  side by side out to the picture's edges, joined into one strip by
+  repeated vertices: the fill goes on at its own density and on the
+  game's grid, not stretched. A 120 fps replay keeps the decision and makes
+  the copies again from its frame's vertices and constants.
+- **Overlay and touch**: the overlay's quads (Practice's panels, the added
+  fighters' gauges, PAINT's pointer, the top view's window) go in the box,
+  its solids across the picture through the widened camera. The
+  presentation fills a swapchain whose shape is within 1 % of the
+  picture's (`touch::fill`: no bars of a pixel or two), and the GamePad's
+  touch screen is the box (`touch::box_in`, `host::note_picture`), so the
+  mouse and PAINT's strokes land where they are drawn.
+- **The shape changing** (F11, the window resized): once the window has
+  kept a new shape for 0.3 s, between two frames, the screen-sized targets
+  are made again at the new size with their content scaled into them
+  (`check_picture`, `rescale_target`) and the copies made from them are
+  copied again. `TTT2_ASPECT=20:9` (or `2400x1080`, `2.22`; `32:9,16:10@118`
+  changes it after 118 s) gives tests a shape; `TTT2_PICTURE=fill|16:9`
+  wins over display.ini; `TTT2_TRACE_WIDE=1` logs the projection changes
+  and each kind of 2D draw over the whole screen once.
+- **What stays as on 16:9**: the game's staging. A partner tagged out by a
+  Tag Throw backflips away and, when his move ends, is put away inside the
+  fighter who came in (a fixed move length, not a test of what is in
+  sight): on 16:9 he is out of the picture by then, at 32:9 he vanishes at
+  the side. Changing that would change the tag's timing, so it stays.
+  The throws' cinematic cameras pick their angle at random each time, on
+  any shape alike.
 
 ## Practice: position reset
 
@@ -1689,6 +2042,89 @@ the hit fighter's opponent's row and no bound: past them the reaction's
 pushbacks were null and the fight crashed (`sub_0414EDCC`), so the getters
 are asked the donor's row for an added fighter's (its moveset keeps the
 donor's reaction moves at the donor's numbers).
+
+**Its detail** (`title/fighter_detail.*`; display.ini `fighter_detail`, the
+launcher's Settings > Display > Added fighters' detail; reduced is Android's
+default, which each of its Graphics presets sets). What an added fighter
+costs is its vertices: measured in a Practice fight, Kazumi and Master Raven
+skin 73,000 a frame (5.8 MB of stream-out), Clive and Miary Zo 108,000,
+Asuka and Law 21,000; the shadow, 256 x 256, scene and velocity passes then
+read every one again (and on a PC the command processor copies them back to
+guest memory: 40 % more of its time); their draws, textures and the logic
+thread's share stay near a stock pair's. An added fighter's outfit, face and
+hair are 2-4 times a stock fighter's visible model, and its summoned
+weapons and creatures are skinned while out of sight (collapsed, or Kazumi's
+tiger below the floor; the title has no test that would skip them: its
+skinning loop takes every polygon of a model's groups). With
+`reduced` the drawn model files of each body (`<code>.nud` without the
+donor's bare-body cuts `*_O_OBJ`, which a default costume never draws, and
+the default costume's parts `parts/model/900.nud` and `901.nud`; an outfit's
+`<code>.nud`) are served with the vertices that can go without changing their
+shape: brought towards a stock fighter's 13,000 drawn (2P colour layers
+included; stock fighters measured 7,900-15,400 in Practice mirror matches,
+Asuka 12,000), counted without the meshes out only while summoned (skinned to
+a summon's bones alone, from character.ini's `weapons` and `rest_summons`) or
+parked below the floor (Kazumi's tiger), which give up twice the body's
+share, but no further than a bound of 1 mm both ways: no point removed lies
+more than 1 mm from the triangles that stand for it, and no triangle that
+changes more than 1 mm from its own polygon's first surface (decimate.c's
+surface rule, measured at points spread over the triangle against a grid of
+the first triangles; a corner whose removal changes no triangle, half of a
+card of two, is measured against what is left of its polygon there). It
+holds in two bent test poses as well, in which every bone turns: the
+skeleton's joints by their own angles and every other bone (the links of a
+cloth or hair chain, the fingers, the face's, the twist helpers) by 45
+degrees about its joint. At rest a chain lies flat and straight, where its
+rows could go within any bound, and the reduced chain then could not bend
+with the full one (Master Raven's back ribbons lost half their rows: in a
+fight their edges cut across and their backs showed through). Nor may the
+texture slide along the surface by more than 1 mm (each removed point's UV
+against the UV the new triangles give at its nearest point on them, in mm by
+the texture's density round it): an alpha-tested hair card's strands are its
+texture, and with the card's shape within 1 mm they slid 5 mm and more
+(Clive's fringe over his eye in the intro's close-up). 1 mm is below
+a pixel at the closest the game shows a fighter (an intro's face at 1440p:
+about 0.3 mm a pixel); at 2 mm cards and thin cloth began to change their
+outline. The bound stops every added fighter before the budget. They
+are decimated together (the seams between head, upper and lower body stay
+closed) by the importer's own `convert/decimate.c` (compiled into the
+runtime) after decimate.py's generic preparation in C++ (points, a polygon's
+wedges, cards, the TTT2 skeleton's bent elbows, knees, shoulders, hips,
+wrists, ankles, waist and neck for the folds). Each part gives up a share of
+the body's: the face 0.7 but never below 3,000 vertices or half its own (a
+stock face has about 2,400, so a Tekken 7 face stays whole), the hair 0.85,
+a beard 0.7, the fingers 0.5 (wedges whose most weight is on a finger
+joint), the eyelids and eyes nothing (any weight on a lid or eye joint: the
+blink and the look stay). No rule is relaxed to reach the budget. (The
+second version did: the folds' step twice as wide, twice, then the
+features' corners free with flips up to 90 degrees and the corners' normals
+test off, and no error limit at all. Tekken 8 models, which the importer
+has already decimated, have locked or feature points at most of their
+points, so what could still go was their smooth skin and their cloth: skin
+40-58 mm off, legs as prisms, a torso as a flat box, open cloth shrunk along
+its outlines into holes and long triangles turned into spikes, the
+"skeletons" a player saw on a phone.) A collapse keeps a vertex whole, so
+every vertex written is one of the file's own. A 2P colour layer (a polygon
+1 mm over another's surface, its own UVs) is a wedge of its own on the
+triangles it covers, so its border stays a seam, and is rebuilt over them.
+Bodies within the budget are left alone (Gon). The 24 imported fighters
+keep 75-98 % of their vertices drawn at rest, 93 % of all of them (the
+Tekken 8 fighters 90-98 %: Clive 41,900 -> 39,500, Miary Zo 48,200 ->
+47,100, Azazel 55,900 -> 54,900; the others 75-98 %: Kazumi 24,800 ->
+22,900; all 24 862,000 -> 801,000 with their summons, where the second
+version's relaxed rules came to 433,000), the summons held to the same 1 mm
+(Noctis's weapons, a hard edge at every point, stay whole). The index needs
+every entry's size when it is made, so such an entry keeps the file's size,
+the lighter model padded with zeros
+(the title reads a model by its header's offsets); a thread of low priority
+makes every body's at start (0.3-4 s a fighter on a PC), the title's first
+read of one it has not reached yet makes it there, and both keep it in
+`$XDG_CACHE_HOME/ttt2/fighters` (a folder per body named by its files'
+names, sizes and times). Clive's `unblurred` meshes are found in his
+reduced model at start. Only how many vertices draw a mesh changes: bones,
+animations, moves, hit lines and hurt spheres are the skeleton's and the
+moveset's. `ttt2 --reduce-fighters PACKS [OUT]` reduces every pack and says
+how it went.
 
 **Its voice.** A fighter has sound banks (raw NUS3BANKs in the sound
 archives): shouts, damage voices, KO screams and the announcer's call of its
@@ -2882,7 +3318,8 @@ U game does; see [Input delay](#input-delay)), `async_shaders = yes` or
 `no` (default no; yes: shaders compile in the background and what is seen
 for the first time may appear a few frames late) and `precompile_shaders =
 yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
-before it starts the game).
+before it starts the game) and `picture = fill` or `16:9` (default fill:
+[the picture fills a screen of another shape](#the-pictures-shape-no-black-bars)).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
@@ -2920,7 +3357,10 @@ file renamed over it, through a link, keeping its mode); when that fails
 it shows why and puts the control back, and a file that is there but
 cannot be read gets a note saying the game uses the defaults.
 
-`TTT2_GPU=null` runs headless without a window. Sound plays on the
+`TTT2_GPU=null` runs headless without a window. `TTT2_GPU=offscreen`
+renders with Vulkan without a window, surface or swapchain (frames timed
+as if shown at 60 Hz; `TTT2_CAPTURE` works), as on Android under `adb
+shell`. Sound plays on the
 default output device; `TTT2_AUDIO=0` disables it and
 `TTT2_AUDIO_VOLUME=<percent>` scales it.
 
@@ -2960,11 +3400,14 @@ debugging:
 
 | Variable | Effect |
 | --- | --- |
-| `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5) |
+| `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5); the GamePad's only where its picture is drawn (CUSTOMIZE > PAINT, or `TTT2_GAMEPAD_VIEW=1`) |
+| `TTT2_GAMEPAD_VIEW=1` | draw the Wii U GamePad's own picture (not drawn by default: nothing shows it) |
 | `TTT2_CAPTURE_SEQUENCE=<n>` | with `TTT2_CAPTURE`, also every image shown for the next n frames after each capture, in order (`seq_<capture>_<frame>_<n>.png`, the real image last) |
+| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Full and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each |
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |
+| `TTT2_FIGHT_INPUT="300:right/20,330:a"`, `TTT2_FIGHT_LOG=<file>` | presses locked to the battle's frames instead of seconds (`/n`: held n frames; from the battle's first frame on `TTT2_INPUT_SCRIPT`'s own presses are left out), and after each battle frame the fighters' state (place, health, move, frame, posture, hit events, buttons, a hash of the player struct without its heap addresses): two runs with the same presses write the same lines however fast each runs, so a setting that must not change a fight is checked by comparing the logs. `TTT2_FIGHT_DUMP=<frame>,...` also writes those frames' player structs. The game seeds its random numbers from the clock as a mode starts (the fighters draw from them as moves start, so the same presses can end in another move, run to run, as on the Wii U); with `TTT2_FIGHT_INPUT` the seed is fixed instead (`TTT2_FIGHT_SEED=<n>`, default 1), so a replay repeats |
 | `TTT2_TRACE_PAINT=1` | CUSTOMIZE > PAINT's state and tool as they change, with times |
 | `TTT2_TRACE_ENTRIES=1` | every archive entry the title reads, with times |
 | `TTT2_TRACE_ROSTER=1` | the added fighter's entries |
@@ -2985,8 +3428,15 @@ debugging:
 | `TTT2_KEEP_MEMORY=0` | leave the memory the GPU reads to the kernel (no "memory" thread) |
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
+| `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
+| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or without those that can go within 1 mm of their shape (over display.ini's fighter_detail; "Its detail" under Added fighters) |
+| `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
+| `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |
 | `TTT2_LATE_PIPELINES=<n>` | new pipelines a frame may leave to the workers (4) |
+| `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
+| `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
+| `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
 | `TTT2_PROFILE_AT=<s>` | GPU time of every operation of one frame |

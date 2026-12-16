@@ -927,6 +927,217 @@ TEST(focus_mouse_hover_and_click) {
     CHECK(has_event(ev, EventKind::Change, "sel"));
 }
 
+// A finger's tap (MouseState::touch): the press and the release of one frame each.
+std::vector<Event> tap(Harness& h, const std::function<void(Ui&)>& declare, Vec2 at, bool touch = true) {
+    MouseState m;
+    m.inside = true;
+    m.touch = touch;
+    m.pos = at;
+    m.pressed = m.down = true;
+    auto ev = h.run(declare, {}, m);
+    m.pressed = m.down = false;
+    m.released = true;
+    auto up = h.run(declare, {}, m);
+    ev.insert(ev.end(), up.begin(), up.end());
+    return ev;
+}
+
+TEST(focus_finger_tap_selects_a_selector) {
+    // A finger's tap on a selector (Focus::tap_selects) off its arrows only focuses it - never Activate, which is the
+    // next choice; its arrows still change it; the mouse's click is as ever (Activate).
+    Harness h;
+    auto declare = [](Ui& ui) {
+        auto g = ui.open("col", Box{});
+        Focus a;
+        ui.leaf("a", fixed(200, 30), {}, {}, &a);
+        Focus z;
+        z.adjust = true;
+        z.tap_selects = true;
+        z.zones[0] = {0, 20, 1};
+        z.zone_count = 1;
+        ui.leaf("sel", fixed(200, 30), {}, {}, &z);
+        Focus d = z;
+        d.disabled = true;
+        ui.leaf("off", fixed(200, 30), {}, {}, &d);
+    };
+    h.run(declare);
+    CHECK(h.ui.focused() == "a");
+    auto ev = tap(h, declare, {60, 45});
+    CHECK(h.ui.focused() == "sel");
+    CHECK(has_event(ev, EventKind::FocusMoved, "sel"));
+    CHECK(!has_event(ev, EventKind::Activate) && !has_event(ev, EventKind::Change));
+    CHECK(h.ui.tap_selects("sel") && !h.ui.tap_selects("a"));
+    // Again, focused: still nothing changes.
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    ev = tap(h, declare, {60, 45});
+    CHECK(!has_event(ev, EventKind::Activate) && !has_event(ev, EventKind::Change));
+    // A disabled one: read, not refused.
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    ev = tap(h, declare, {60, 75});
+    CHECK(h.ui.focused() == "off");
+    CHECK(!has_event(ev, EventKind::Refused));
+    // Its arrow (a zone): Change, by finger too.
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    ev = tap(h, declare, {190, 45});
+    CHECK(has_event(ev, EventKind::Change, "sel"));
+    for (const Event& e : ev)
+        if (e.kind == EventKind::Change) CHECK(e.touch);
+    // The mouse: Activate as ever.
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    ev = tap(h, declare, {60, 45}, false);
+    CHECK(has_event(ev, EventKind::Activate, "sel"));
+    for (const Event& e : ev)
+        if (e.kind == EventKind::Activate) CHECK(!e.touch);
+    // A plain item: a finger's tap activates it.
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    ev = tap(h, declare, {60, 15});
+    CHECK(has_event(ev, EventKind::Activate, "a"));
+}
+
+TEST(focus_finger_drag_is_no_tap) {
+    // A finger that drags (MouseState::drag) scrolls: the press it began clicks nothing, wherever it lifts; a press
+    // outside a modal gives ClickOutside when it lifts there, not when it drags.
+    Harness h;
+    bool open = false;
+    auto declare = [&](Ui& ui) {
+        {
+            auto g = ui.open("page", Box{});
+            for (const char* id : {"check", "other"}) {
+                Focus f;
+                ui.leaf(id, fixed(200, 30), {}, {}, &f);
+            }
+        }
+        if (open) {
+            Box m = fixed(400, 200);
+            m.margin = {300, 300, 0, 0};
+            auto g = ui.modal("dialog", m);
+            Focus f;
+            ui.leaf("ok", fixed(100, 30), {}, {}, &f);
+        }
+    };
+    h.run(declare);
+    MouseState m;
+    m.inside = true;
+    m.touch = true;
+    m.pos = {60, 15};
+    m.pressed = m.down = true;
+    auto ev = h.run(declare, {}, m);
+    m.pressed = false;
+    m.drag = true;
+    m.wheel = -.5f;
+    ev = h.run(declare, {}, m);
+    m.wheel = 0;
+    m.down = false;
+    m.released = true;
+    ev = h.run(declare, {}, m);
+    CHECK(!has_event(ev, EventKind::Activate));
+    // (Pressed, dragged and lifted within one frame: no tap either.)
+    m.pressed = true;
+    ev = h.run(declare, {}, m);
+    CHECK(!has_event(ev, EventKind::Activate));
+    // A dialog: a finger outside it that drags does not close it; one that taps there does, when it lifts.
+    open = true;
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    MouseState o;
+    o.inside = true;
+    o.touch = true;
+    o.pos = {10, 700};
+    o.pressed = o.down = true;
+    ev = h.run(declare, {}, o);
+    CHECK(!has_event(ev, EventKind::ClickOutside));
+    o.pressed = false;
+    o.drag = true;
+    h.run(declare, {}, o);
+    o.down = false;
+    o.released = true;
+    ev = h.run(declare, {}, o);
+    CHECK(!has_event(ev, EventKind::ClickOutside));
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    ev = tap(h, declare, {10, 700});
+    CHECK(has_event(ev, EventKind::ClickOutside, "dialog"));
+    // The mouse: on the press, as ever.
+    for (int i = 0; i < 30; ++i) h.run(declare);
+    MouseState c;
+    c.inside = true;
+    c.pos = {10, 700};
+    c.pressed = c.down = true;
+    ev = h.run(declare, {}, c);
+    CHECK(has_event(ev, EventKind::ClickOutside, "dialog"));
+}
+
+TEST(focus_finger_double_tap_only_for_what_it_tapped) {
+    // A double tap's second tap is only for what the first one tapped: what took its place since (here a new page,
+    // as a tab's tap opens one) takes no tap from it; later, or on the same item, taps count.
+    Harness h;
+    bool second = false;
+    auto declare = [&](Ui& ui) {
+        auto g = ui.open("page", Box{});
+        Focus f;
+        ui.leaf(second ? "danger" : "tab", fixed(200, 30), {}, {}, &f);
+        Focus g2;
+        ui.leaf("same", fixed(200, 30), {}, {}, &g2);
+    };
+    h.run(declare);
+    auto ev = tap(h, declare, {60, 15});
+    CHECK(has_event(ev, EventKind::Activate, "tab"));
+    second = true;  // (the tap opened another page: "danger" where "tab" was)
+    ev = tap(h, declare, {62, 16});
+    CHECK(!has_event(ev, EventKind::Activate));
+    // The same item twice: both taps.
+    for (int i = 0; i < 40; ++i) h.run(declare);
+    ev = tap(h, declare, {60, 45});
+    CHECK(has_event(ev, EventKind::Activate, "same"));
+    ev = tap(h, declare, {61, 46});
+    CHECK(has_event(ev, EventKind::Activate, "same"));
+    // Later than kDoubleTap: a tap of its own.
+    for (int i = 0; i < 40; ++i) h.run(declare);
+    ev = tap(h, declare, {60, 15});
+    CHECK(has_event(ev, EventKind::Activate, "danger"));
+    // The mouse: every click counts, as ever.
+    second = false;
+    for (int i = 0; i < 40; ++i) h.run(declare);
+    tap(h, declare, {60, 15}, false);
+    second = true;
+    ev = tap(h, declare, {60, 15}, false);
+    CHECK(has_event(ev, EventKind::Activate, "danger"));
+}
+
+TEST(widgets_chips_take_clicks_not_the_focus) {
+    // A setting's choices on the blue side: each chip takes clicks and taps (Activate "<id>/<index>", Refused when
+    // disabled) and never the focus, which stays on the row they are the choices of.
+    Harness h;
+    bool off = false;
+    auto declare = [&](Ui& ui) {
+        auto g = ui.open("col", Box{});
+        Focus f;
+        f.adjust = true;
+        f.tap_selects = true;
+        ui.leaf("row", fixed(200, 30), {}, {}, &f);
+        const std::string opts[] = {"Low", "Medium", "High"};
+        chips(ui, "c", opts, 0, Box{}, true, off);
+        chips(ui, "picture", opts, 0, Box{});
+    };
+    h.run(declare);
+    CHECK(h.ui.focused() == "row");
+    const auto ids = h.ui.focusable_ids();
+    CHECK(std::find(ids.begin(), ids.end(), "c/1") == ids.end());
+    auto ev = tap(h, declare, h.ui.rect("c/1").center(), false);
+    CHECK(has_event(ev, EventKind::Activate, "c/1"));
+    CHECK(h.ui.focused() == "row");
+    for (int i = 0; i < 40; ++i) h.run(declare);
+    ev = tap(h, declare, h.ui.rect("c/2").center());
+    CHECK(has_event(ev, EventKind::Activate, "c/2"));
+    CHECK(h.ui.focused() == "row");
+    off = true;
+    for (int i = 0; i < 40; ++i) h.run(declare);
+    ev = tap(h, declare, h.ui.rect("c/2").center());
+    CHECK(has_event(ev, EventKind::Refused, "c/2"));
+    // Chips without clicks stay a picture.
+    for (int i = 0; i < 40; ++i) h.run(declare);
+    ev = tap(h, declare, h.ui.rect("picture/1").center(), false);
+    CHECK(!has_event(ev, EventKind::Activate));
+}
+
 // ---- per-id state ---------------------------------------------------------------------------------------------------
 
 TEST(state_swept_when_not_declared) {
@@ -1062,6 +1273,74 @@ TEST(input_mouse_ignored_right_after_navigation) {
     m.pos = {120, 120};
     r.feed(m);
     CHECK(r.take_mouse().moved);
+}
+
+TEST(input_finger_taps_and_drags) {
+    // A finger: its landing moves no focus (no `moved`), a tap is a press and a release where it landed; moved past
+    // kDragStart it scrolls (wheel notches, `drag` until the frame it is lifted in) and its press is no tap.
+    InputRouter r;
+    RawEvent e;
+    e.kind = RawEvent::MouseMove;
+    e.device = Device::Mouse;
+    e.touch = true;
+    e.pos = {100, 200};
+    e.delta = {80, 80};
+    e.time = 1.0;
+    r.feed(e);
+    MouseState m = r.take_mouse();
+    CHECK(!m.moved && m.touch && m.inside && m.pos.x == 100);
+    e.kind = RawEvent::MouseDown;
+    e.code = 1;
+    e.delta = {};
+    r.feed(e);
+    CHECK(r.finger());
+    e.kind = RawEvent::MouseUp;
+    r.feed(e);
+    m = r.take_mouse();
+    CHECK(m.pressed && m.released && !m.drag && m.touch);
+    // A small wobble is still a tap.
+    e.kind = RawEvent::MouseDown;
+    r.feed(e);
+    e.kind = RawEvent::MouseMove;
+    e.delta = {3, 4};
+    r.feed(e);
+    m = r.take_mouse();
+    CHECK(!m.drag && m.wheel == 0 && m.down);
+    e.kind = RawEvent::MouseUp;
+    r.feed(e);
+    m = r.take_mouse();
+    CHECK(m.released && !m.drag);
+    // A drag.
+    e.kind = RawEvent::MouseDown;
+    r.feed(e);
+    r.take_mouse();
+    e.kind = RawEvent::MouseMove;
+    for (int i = 0; i < 6; ++i) {
+        e.delta = {0, -4};
+        r.feed(e);
+    }
+    m = r.take_mouse();
+    CHECK(m.drag && m.down && m.wheel < 0 && !m.moved);
+    CHECK(m.pos.y == 200);  // (the page under the press scrolls)
+    e.kind = RawEvent::MouseUp;
+    e.pos = {100, 176};
+    r.feed(e);
+    m = r.take_mouse();
+    CHECK(m.drag && m.released && !m.down);
+    CHECK(!r.take_mouse().drag);
+    // A key: no longer the finger.
+    r.feed(key(kDown, 2.0));
+    CHECK(!r.finger());
+    // The mouse is as ever: its motion moves the focus, its button clicks.
+    RawEvent mm;
+    mm.kind = RawEvent::MouseMove;
+    mm.device = Device::Mouse;
+    mm.pos = {300, 300};
+    mm.delta = {10, 10};
+    mm.time = 3.0;
+    r.feed(mm);
+    m = r.take_mouse();
+    CHECK(m.moved && !m.touch);
 }
 
 TEST(input_capture_rules) {

@@ -531,9 +531,11 @@ def compose_base(others, backdrop=None):
     spread = others.std(0).max(-1)
     shared = spread < 0.04
     mean = others.mean(0)
-    # the background: per pixel, the mean of the quarter of the pictures darkest there (transparent is darkest)
+    # the background: per pixel, the mean of the quarter of the pictures darkest there (transparent is darkest). A
+    # stable order: of pictures tied in weight the first ones count (numpy's default sort orders ties as the
+    # processor's SIMD sort does, so the background differed between computers; the C++ importer orders so too)
     weight = others[..., 3] * (0.25 + others[..., :3].mean(-1))
-    order = np.argsort(weight, axis=0)[:max(1, n // 4)]
+    order = np.argsort(weight, axis=0, kind='stable')[:max(1, n // 4)]
     background = np.take_along_axis(others, order[..., None], 0).mean(0)
     if backdrop == 'clear':
         clear = others[..., 3] < 0.05
@@ -1369,6 +1371,17 @@ def cut_out(img):
     return out[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
 
 
+def costume_room(pics):
+    """The room behind the costume chooser's fighter: per pixel, the mean of the darkest twentieth of the title's
+    pictures (the fighters are lit, the room is not), opaque. A stable order: of pictures tied in darkness the first
+    ones count (numpy's default sort orders ties as the processor's SIMD sort does: the room differed between
+    computers)."""
+    order = np.argsort(pics[..., :3].mean(-1), 0, kind='stable')[:max(1, len(pics) // 20)]
+    out = np.take_along_axis(pics, order[..., None], 0).mean(0)
+    out[..., 3] = 1.0
+    return out
+
+
 def costume_previews(source, archives, rpx, d, slot):
     """The chooser's container for the fighter: one picture, its costume (NTP3 bytes), or None. source: its
     picture source (or Tekken 7's paks). The definition's ART 'costume' is the picture's path, or (path, (x0, y0, x1,
@@ -1392,10 +1405,7 @@ def costume_previews(source, archives, rpx, d, slot):
     like = textures[0]
     w, h = like['w'], like['h']
     pics = np.stack([_float(nut.decode(t)) for t in textures if (t['w'], t['h']) == (w, h)])
-    # the room: per pixel, the darkest twentieth of the title's pictures (the fighters are lit, the room is not)
-    order = np.argsort(pics[..., :3].mean(-1), 0)[:max(1, len(pics) // 20)]
-    out = np.take_along_axis(pics, order[..., None], 0).mean(0)
-    out[..., 3] = 1.0
+    out = costume_room(pics)
     height = round(COSTUME_HEIGHT * h)
     width = max(1, round(fighter.shape[1] * height / fighter.shape[0]))
     small = _resize(fighter, width, height)

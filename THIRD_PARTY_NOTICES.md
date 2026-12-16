@@ -67,6 +67,20 @@ https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b
 | winpthreads (the mingw-w64 project, Lockless) | MIT, parts BSD 3-Clause | `licenses/mingw-w64/winpthreads.txt` |
 | GCC's libstdc++ and libgcc | GPL 3 with the GCC Runtime Library Exception 3.1 | https://www.gnu.org/licenses/gcc-exception-3.1.html |
 
+## In the Android app (APK)
+
+`tools/android/apk.sh` makes it; nothing of the game is in it (`android/README.md`).
+
+| Work | Where | License |
+|---|---|---|
+| SDL 3.4.18's Java part (`org.libsdl.app`; Sam Lantinga and contributors) | `classes.dex`, from the SDL source `tools/android/build.sh` fetches | zlib (`licenses/SDL/LICENSE.txt`) |
+| LLVM's libc++ and libc++abi (the Android NDK's, built in statically) | `lib/*/libttt2check.so` | Apache-2.0 with the LLVM exception |
+
+The game program a player builds for Android (`tools/android/build.sh`, never shipped) has SDL 3 (zlib), zstd (BSD
+3-Clause), OpenSSL's libcrypto (Apache-2.0), the NDK's shaderc with SPIRV-Tools and glslang (Apache-2.0, BSD 3-Clause
+and others), ZArchive (MIT-0), AMD's address library (MIT) and libc++ (Apache-2.0 with the LLVM exception) built in;
+that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
+
 ## Fetched when building
 
 | Work | License | Pinned in | Used by |
@@ -78,6 +92,8 @@ https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b
 | Vulkan-Headers | Apache-2.0 or MIT | `dependencies.windows.lock.json` | the game on Windows |
 | shaderc, with SPIRV-Tools (both Apache-2.0), glslang (BSD 3-Clause and others, its `LICENSE.txt`) and SPIRV-Headers (MIT) | as named | `dependencies.windows.lock.json` | the game on Windows (`libshaderc_shared.dll`) |
 | zlib 1.3.1, zstd 1.5.7 | zlib; BSD 3-Clause | `CMakeLists.txt` | the game and its tools on Windows |
+| volk (Arseny Kapoulkine), vulkan-sdk-1.4.335.0 | MIT | `runtime/CMakeLists.txt` | the game on Android (built in) |
+| Mesa 26.3.2's Turnip Vulkan driver | MIT for the most part, parts Apache-2.0, BSD 3-Clause, BSL-1.0 (Mesa's `docs/license.rst`, `licenses/`) | `tools/android/turnip.sh` | the game on Adreno phones, loaded beside it (not built in) |
 | llvm-mingw's libc++ and libunwind (Apache-2.0 with the LLVM exception) and winpthreads (MIT, parts BSD 3-Clause) | as named | `tools/windows-bootstrap.lock.json` | the programs built on a Windows PC (built in, or as DLLs beside the game) |
 
 On Linux the game program and the kit's programs also link the system's SDL3 (zlib), shaderc (Apache-2.0), the Vulkan

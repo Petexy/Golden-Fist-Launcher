@@ -410,6 +410,52 @@ bool App::test_input(const std::string& name, const std::vector<std::string>& ar
         test_said(true, {});
         return true;
     }
+    if (name == "tap" || name == "drag" || name == "double-tap") {
+        // A finger, as SDL gives a touch screen's: its mouse moved to where it lands, pressed, (moved,) lifted.
+        const size_t at = arg.rfind('@');
+        const std::string id = arg.substr(0, at);
+        const float points = at == std::string::npos ? -1.f : std::strtof(arg.c_str() + at + 1, nullptr);
+        const Rect r = ui_->rect(id);
+        if (r.empty()) return test_said(false, "no " + id + " on the screen"), true;
+        Vec2 p = r.center();
+        if (name != "drag" && points >= 0) p.x = r.x + r.w - points;
+        RawEvent move;
+        move.kind = RawEvent::MouseMove;
+        move.device = Device::Mouse;
+        move.touch = true;
+        move.pos = p;
+        move.delta = {40, 40};
+        test_raw_.push_back({t, move});
+        RawEvent down = move;
+        down.kind = RawEvent::MouseDown;
+        down.code = 1;
+        down.delta = {};
+        test_raw_.push_back({t + 0.03, down});
+        double when = t + 0.06;
+        if (name == "drag") {
+            // (In steps of 4 points, one every 1/120 s, as a finger's are reported.)
+            const int steps = std::max(1, static_cast<int>(std::fabs(points) / 4));
+            for (int i = 1; i <= steps; ++i) {
+                RawEvent step = move;
+                step.delta = {0, points / static_cast<float>(steps)};
+                step.pos = {p.x, p.y + points * static_cast<float>(i) / static_cast<float>(steps)};
+                test_raw_.push_back({when, step});
+                when += 1.0 / 120;
+            }
+            p.y += points;
+        }
+        RawEvent up = down;
+        up.kind = RawEvent::MouseUp;
+        up.pos = p;
+        test_raw_.push_back({when + 0.03, up});
+        if (name == "double-tap") {
+            // (The second, where the first was, as a finger taps twice: whatever is there by then.)
+            test_raw_.push_back({t + 0.15, down});
+            test_raw_.push_back({t + 0.18, up});
+        }
+        test_said(true, {});
+        return true;
+    }
     return false;
 }
 
@@ -677,7 +723,7 @@ void App::test_tick(double t) {
         handle(model_->activate("restore-keys", t));
         test_said(true, model_->said());
     } else if (n == "fullscreen" || n == "interpolation" || n == "input-delay" || n == "async-shaders" ||
-               n == "precompile-shaders" || n == "resolution") {
+               n == "precompile-shaders" || n == "resolution" || n == "picture") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
         if (n == "resolution") {
@@ -685,6 +731,11 @@ void App::test_tick(double t) {
             const auto& all = display::kResolutions;
             handle(model_->choose("resolution",
                                   static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)), t));
+        } else if (n == "picture") {
+            const auto p = display::picture_named(arg).value_or(display::Picture::kFill);
+            const auto& all = display::kPictures;
+            handle(model_->choose("picture",
+                                  static_cast<int>(std::find(std::begin(all), std::end(all), p) - std::begin(all)), t));
         } else {
             const bool on = n == "fullscreen"      ? s.fullscreen
                             : n == "interpolation" ? s.interpolation
@@ -729,6 +780,14 @@ void App::test_tick(double t) {
         const game_ini::Loaded back = game_ini::load(game_ini::beside(display_file_));
         if (!back.error.empty()) test_said(false, back.error);
         else test_said(model_->game().tag_transforms() == (arg == "yes"), m::tag_transforms_summary(back.settings));
+    } else if (n == "touch-gamepad") {
+        if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
+        const int index = arg == "auto" ? m::kTouchAuto : arg == "always" ? m::kTouchAlways : m::kTouchOff;
+        handle(model_->choose(n, index, t));
+        if (!model_->said().empty()) return test_said(false, model_->said());
+        const game_ini::Loaded back = game_ini::load(game_ini::beside(display_file_));
+        if (!back.error.empty()) test_said(false, back.error);
+        else test_said(back.settings.touch_gamepad == arg, m::touch_gamepad_summary(back.settings));
     } else if (test_input(n, args, t)) {
     } else if (n == "tab") {
         // (As the shoulder buttons: Q / E.)

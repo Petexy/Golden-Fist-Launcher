@@ -156,6 +156,31 @@ std::vector<App::FighterGroup> App::fighter_groups() const {
         base.title = g.game == kTekken3 ? "Tekken 3" : kGroupTitles[t8][0];
         base.game = g.game;
         base.group = &g;
+#if defined(__ANDROID__)
+        // (A phone makes no fighter, it gets them from a file: a game's group shows the ones here, none when none is.)
+        const auto here = [&](const m::FighterRow& r) {
+            const Fighter* f = status_fighter(r.name);
+            return f && f->installed;
+        };
+        for (const m::FighterRow& r : g.rows) {
+            base.total++;
+            if (here(r)) base.rows.push_back(&r);
+        }
+        if (!base.rows.empty()) out.push_back(base);
+        if (g.dlc && !g.dlc->rows.empty()) {
+            FighterGroup dlc;
+            dlc.key = t8 ? "dlc8" : "dlc";
+            dlc.title = kGroupTitles[t8][1];
+            dlc.game = g.game;
+            dlc.group = &g;
+            dlc.dlc = true;
+            for (const m::FighterRow& r : g.dlc->rows) {
+                dlc.total++;
+                if (here(r)) dlc.rows.push_back(&r);
+            }
+            if (!dlc.rows.empty()) out.push_back(dlc);
+        }
+#else
         for (const m::FighterRow& r : g.rows) base.rows.push_back(&r);
         out.push_back(base);
         if (g.dlc && !g.dlc->rows.empty()) {
@@ -168,9 +193,30 @@ std::vector<App::FighterGroup> App::fighter_groups() const {
             for (const m::FighterRow& r : g.dlc->rows) dlc.rows.push_back(&r);
             out.push_back(dlc);
         }
+#endif
     }
     return out;
 }
+
+#if defined(__ANDROID__)
+void App::note_top_row_tiles() {
+    top_row_tiles_.clear();
+    for (const FighterGroup& g : fighter_groups()) {
+        float top = 0;
+        bool any = false;
+        for (const m::FighterRow* r : g.rows) {
+            const Rect t = ui_->rect("tile:" + r->name);
+            if (t.h <= 0) continue;
+            top = any ? std::min(top, t.y) : t.y;
+            any = true;
+        }
+        for (const m::FighterRow* r : g.rows) {
+            const Rect t = ui_->rect("tile:" + r->name);
+            if (t.h > 0 && t.y < top + 1) top_row_tiles_[r->name] = true;
+        }
+    }
+}
+#endif
 
 const Fighter* App::status_fighter(const std::string& name) const {
     if (!model_->facts().status) return nullptr;
@@ -399,9 +445,15 @@ void App::fighters(const Box& crimson, const Box& blue) {
             }
             GroupHeaderSpec h;
             h.title = fg.title;
+#if defined(__ANDROID__)
+            h.count = tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg.total}});
+            h.focus_group = -1;
+            if (false) { // (no Steam to ask on a phone: whether the account owns a DLC is not known, nor needed)
+#else
             h.count = tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg.rows.size()}});
             h.focus_group = -1;
             if (fg.dlc) {
+#endif
                 if (model_->facts().owned.state == m::OwnedState::kChecking) {
                     h.sub = tr("fighters.asking_steam", "Asking Steam…");
                     h.sub_tone = Tone::Dim;
@@ -419,10 +471,16 @@ void App::fighters(const Box& crimson, const Box& blue) {
                 h.sub = trn("home.to_export_again", reexport, "{n} to export again", "{n} to export again");
                 h.sub_tone = Tone::Warn;
             }
+#if defined(__ANDROID__)
+            std::string header_last;
+#endif
             for (const m::Action& a : group_actions(fg)) {
                 h.buttons.push_back({a.id, a.label, !a.enabled});
                 group_of_button_[a.id] = fg.key;
                 screen_actions_[a.id] = a;
+#if defined(__ANDROID__)
+                header_last = a.id;
+#endif
             }
             group_header(ui, "fi/" + fg.key + "/h", h, fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::CrimsonRect));
             auto tiles = ui.open("fi/" + fg.key + "/tiles",
@@ -459,7 +517,16 @@ void App::fighters(const Box& crimson, const Box& blue) {
                     t.portrait = portrait_of(f->display);
                     t.portrait_uv = portrait_uv(theme::metric::kTileWidth, theme::metric::kTileHeight, 210, .36f);
                 }
+#if defined(__ANDROID__)
+                // (A phone's header has Remove All alone, at the far right above no tile: the nearest thing above
+                // the tiles was the row over the header, it could not be reached but by touch. Up from the group's
+                // top row goes to it, as the PC's wider row of header buttons is reached from the tiles below.)
+                Focus tf = crimson_focus(first_tile);
+                if (!header_last.empty() && top_row_tiles_.count(r->name)) tf.up = header_last;
+                fighter_tile(ui, "tile:" + r->name, t, tf);
+#else
                 fighter_tile(ui, "tile:" + r->name, t, crimson_focus(first_tile));
+#endif
                 first_tile = false;
             }
         }
@@ -488,7 +555,18 @@ std::vector<m::Action> App::group_actions(const FighterGroup& fg) const {
     std::vector<m::Action> out;
     const m::GameGroup& g = *fg.group;
     if (fg.dlc) {
+#if !defined(__ANDROID__) // (a phone adds none: no Steam to ask, no game to make them from)
         out.push_back(g.dlc->add_owned);
+#else
+        // (Remove All is the game's: on its first group, this one when none of the game's base fighters is here.)
+        const bool base_here = std::any_of(g.rows.begin(), g.rows.end(), [&](const m::FighterRow& r) {
+            const Fighter* f = status_fighter(r.name);
+            return f && f->installed;
+        });
+        if (!base_here)
+            for (const m::Action& a : g.head)
+                if (a.id.starts_with("remove-all")) out.push_back(a);
+#endif
         return out;
     }
     if (fg.game == kTekken3) {
@@ -513,7 +591,11 @@ std::vector<m::Action> App::group_actions(const FighterGroup& fg) const {
         m::Action u = *update;
         u.label = tr("fighters.update_all", "Update All");
         out.push_back(u);
+#if defined(__ANDROID__)
+    } else if (false) { // (a phone updates none: a newer file does; the button is there only to finish one)
+#else
     } else {
+#endif
         m::Action u;
         u.id = fg.key == "t8" ? "update-all:tekken8" : "update-all";
         u.label = tr("fighters.update_all", "Update All");
@@ -655,9 +737,20 @@ void App::fighter_view(const std::string& name) {
     if (!r || !f) return;
     const m::Facts& facts = model_->facts();
     const ImporterStatus& s = *facts.status;
+#if defined(__ANDROID__)
+    // (Of the fighters on this device, the only ones a phone lists, in the page's order: 3/24 with 24 here, never of
+    // all there are.)
+    int index = 0, total = 0;
+    for (const FighterGroup& g : fighter_groups())
+        for (const m::FighterRow* row : g.rows) {
+            ++total;
+            if (row->name == name) index = total;
+        }
+#else
     int index = 0, total = static_cast<int>(s.fighters.size());
     for (int i = 0; i < total; ++i)
         if (s.fighters[static_cast<size_t>(i)].name == name) index = i + 1;
+#endif
     section_label(ui, "fv/label", tr("fighters.fighter", "Fighter"), Half::Blue, std::to_string(index) + "/" + std::to_string(total),
                   fit({}, SeamFit::BlueRect));
     const bool t8 = f->of(kTekken8), t3 = f->of(kTekken3);
@@ -691,6 +784,9 @@ void App::fighter_view(const std::string& name) {
                     : present ? tr("fighters.game_unusable", "{game} cannot be used", game)
                               : tr("fighters.game_absent", "{game} not installed", game);
         }
+#if defined(__ANDROID__)
+        found.clear(); // (a phone has none of the games, nor Steam: nothing to say of them beside the pill)
+#endif
         text(ui, "fv/found", TextSpec{found, tx::kKick, c::kBlueDim}, Box{.shrink_order = 1});
     }
     // An added fighter: their portrait on a card at the seam, the rest of what is said of them right-aligned beside it.
@@ -859,7 +955,12 @@ void App::group_view(const std::string& group, const std::string& action_id,
     section_label(ui, "gv/label", tr("fighters.group", "Group"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
     {
         auto row = ui.open("gv/count", fit(Box{.layout = Layout::Row, .margin = {0, 0, 0, 8}}, SeamFit::BlueRect));
+#if defined(__ANDROID__)
+        // (as the group's header says it: of all of the game's, the rows being only the ones here)
+        pill(ui, "gv/pill", tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg->total}}));
+#else
         pill(ui, "gv/pill", tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", fg->rows.size()}}));
+#endif
     }
     text(ui, "gv/title", TextSpec{.text = fg->title, .style = tx::kBig, .chroma = 3, .autofit_min = 28},
          fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));

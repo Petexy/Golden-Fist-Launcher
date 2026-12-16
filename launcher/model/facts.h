@@ -250,4 +250,11 @@ struct Facts {
     WindowsState windows; // (Windows only)
 };
 
+#if defined(__ANDROID__)
+// A chosen file as shown: Android's picker gives a content:// document, whose name its provider says (the app
+// remembers it once it knows it); before that, and for a file, its file name.
+std::string shown_file_name(const fs::path& file);
+void remember_document_name(const std::string& uri, const std::string& name);
+#endif
+
 } // namespace launcher::model

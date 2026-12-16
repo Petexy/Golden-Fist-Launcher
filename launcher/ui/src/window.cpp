@@ -77,6 +77,13 @@ bool Window::try_open(const WindowOptions& o, const char* video, const char* ren
         why = SDL_GetError();
         return false;
     }
+#if defined(__ANDROID__)
+    // (SDL 3.4's wait on Android pumps with a new poll sentinel on every pass, and adding an event wakes the wait: it
+    // never slept, an idle launcher spun a whole core until its timeout, again and again. Without the sentinel,
+    // SDL_WaitEventTimeout sleeps until news comes or its time is up; SDL_PollEvent still ends when the queue is
+    // empty.)
+    SDL_SetEventEnabled(SDL_EVENT_POLL_SENTINEL, false);
+#endif
     gamescope_ = !o.offscreen && running_under_gamescope();
     float content = 1;
     if (!o.offscreen) {
@@ -92,6 +99,9 @@ bool Window::try_open(const WindowOptions& o, const char* video, const char* ren
     SDL_WindowFlags flags =
         SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
     if (gamescope_ || o.start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+#if defined(__ANDROID__)
+    flags |= SDL_WINDOW_FULLSCREEN; // (a phone's screen, the system's bars hidden: the launcher draws to its edges)
+#endif
     window_ = SDL_CreateWindow(o.title.c_str(), w, h, flags);
     if (!window_) {
         why = SDL_GetError();
@@ -190,6 +200,14 @@ void Window::update_scale() {
     }
     float display = window_ ? SDL_GetWindowDisplayScale(window_) : 1;
     scale_ = ui_scale(pixels(), display, user_scale_);
+#if defined(__ANDROID__)
+    // (A phone's screen is short: at its density the layout would get fewer points than every screen is laid out
+    // for, the Steam Deck's at 150 % (a 6.7" 2400x1080 phone: 914x411). The letters give way to the layout there,
+    // unless the player asks for larger text: Text size above 100 % gives them the phone's own size again.)
+    const Vec2 px = pixels();
+    if (px.x > 0 && px.y > 0 && user_scale_ <= 1)
+        scale_ = std::min(scale_, std::min(px.x / theme::kTextLayoutWidth, px.y / theme::kTextLayoutHeight));
+#endif
 }
 
 bool Window::fullscreen() const { return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN); }
@@ -390,6 +408,17 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
     out.time = now;
     const float density = window_ ? SDL_GetWindowPixelDensity(window_) : 1;
     auto to_points = [&](float x, float y) { return Vec2{x * density / scale_, y * density / scale_}; };
+#if defined(__ANDROID__)
+    if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.scancode == SDL_SCANCODE_AC_BACK) {
+        // Android's back (LauncherActivity sends it as KEYCODE_BACK: SDL's AC_BACK): the PC's Esc, from no keyboard.
+        out.kind = e.type == SDL_EVENT_KEY_DOWN ? RawEvent::KeyDown : RawEvent::KeyUp;
+        out.device = Device::Keyboard;
+        out.device_id = kAndroidBack;
+        out.code = SDL_SCANCODE_ESCAPE;
+        out.os_repeat = e.key.repeat;
+        return true;
+    }
+#endif
     switch (e.type) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         // (The first one usually comes after the start, which already counted as focused: the pads stay open.)
@@ -463,11 +492,13 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
         out.value = std::clamp(static_cast<float>(e.gaxis.value) / 32767.f, -1.f, 1.f);
         out.pad_kind = pad_kind(e.gaxis.which);
         return true;
+    // (A finger on a touch screen is SDL's mouse with SDL_TOUCH_MOUSEID: the router tells its taps from its drags.)
     case SDL_EVENT_MOUSE_MOTION:
         out.kind = RawEvent::MouseMove;
         out.device = Device::Mouse;
         out.pos = to_points(e.motion.x, e.motion.y);
         out.delta = to_points(e.motion.xrel, e.motion.yrel);
+        out.touch = e.motion.which == SDL_TOUCH_MOUSEID;
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -475,6 +506,7 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
         out.device = Device::Mouse;
         out.code = e.button.button;
         out.pos = to_points(e.button.x, e.button.y);
+        out.touch = e.button.which == SDL_TOUCH_MOUSEID;
         return true;
     case SDL_EVENT_TEXT_INPUT:
         if (!e.text.text || !*e.text.text) return false;

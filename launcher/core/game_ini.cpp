@@ -87,7 +87,9 @@ std::string header() {
            "# player_name: the name the game shows for you (without it, its own: Player in English).\n"
            "# language: the language of its texts and menus: " + codes + " (without it, English).\n"
            "# tag_transforms: yes or no: Jin, Devil Jin and Angel Jin transform into each other where other teams "
-           "tag (without it, no).\n";
+           "tag (without it, no).\n"
+           "# touch_gamepad: auto, always or off: buttons drawn over the game, to play by touch; auto hides them "
+           "while a controller is in use (without it, auto on Android, off elsewhere).\n";
 }
 
 // `text` with `key` set to `value`: one line of it, where the first line of the key was (`at_last`: the last one,
@@ -212,6 +214,7 @@ Settings parse(std::string_view text) {
         if (key == kNameKey) settings.player_name = std::string(value);
         else if (key == kLanguageKey) settings.language = std::string(value);
         else if (key == kTagTransformsKey) settings.tag_transforms = std::string(value);
+        else if (key == kTouchGamepadKey) settings.touch_gamepad = std::string(value);
     }
     return settings;
 }
@@ -259,6 +262,9 @@ Loaded load(const fs::path& file) {
                          ", Tag transforms Jin's teams " +
                          (loaded.settings.tag_transforms.empty() ? std::string("none")
                                                                  : "\"" + loaded.settings.tag_transforms + "\"") +
+                         ", on-screen gamepad " +
+                         (loaded.settings.touch_gamepad.empty() ? std::string("none")
+                                                                : "\"" + loaded.settings.touch_gamepad + "\"") +
                          " (from " + name + ")");
     return loaded;
 }
@@ -288,6 +294,14 @@ std::string with_tag_transforms(std::string_view text, bool on) {
 
 bool save_tag_transforms(const fs::path& file, bool on, std::string* error) {
     return save_with(file, [&](std::string_view text) { return with_tag_transforms(text, on); }, error);
+}
+
+std::string with_touch_gamepad(std::string_view text, std::string_view value) {
+    return with_setting(text, kTouchGamepadKey, value, true);
+}
+
+bool save_touch_gamepad(const fs::path& file, std::string_view value, std::string* error) {
+    return save_with(file, [&](std::string_view text) { return with_touch_gamepad(text, value); }, error);
 }
 
 } // namespace launcher::game_ini

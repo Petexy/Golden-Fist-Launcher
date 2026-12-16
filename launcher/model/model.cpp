@@ -345,6 +345,7 @@ LauncherModel::LauncherModel(Facts facts, Parts parts)
         };
     }
     runner_.on_end = [this](const TaskResult& r) { task_ended(r); };
+    runner_.install_started = [this] { return parts_.environment.started(facts_.installing); };
     display_.load();
     game_.load();
 }
@@ -1357,8 +1358,13 @@ std::vector<Effect> LauncherModel::request_close(double now) {
 std::vector<Effect> LauncherModel::choose(const std::string& id, int index, double now) {
     (void)now;
     said_.clear(); // (as activate: what is said is about this choice)
-    if (id == "resolution") {
+    if (id == "resolution" || id == "picture" || id == "fighter-detail") {
         if (!display_.set(id, index)) said_ = display_.error();
+#if defined(__ANDROID__)
+    } else if (id == "graphics") {
+        if (index < 0 || index > static_cast<int>(GpuTier::kHigh)) said_ = "no such graphics";
+        else if (!display_.graphics(static_cast<GpuTier>(index))) said_ = display_.error();
+#endif
     } else if (id == "language") {
         // (Only while Settings > Game has the row to use: not before the install on Linux, nor while Windows' data
         // folder is misnamed.)
@@ -1371,6 +1377,9 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = "no language " + std::to_string(index);
         else if (!game_.set_language(cafe::host::game::kLanguages[index].code))
             said_ = game_.error();
+    } else if (id == "touch-gamepad") {
+        if (index < 0 || index > kTouchOff) said_ = "no such choice " + std::to_string(index);
+        else if (!game_.set_touch_gamepad(index)) said_ = game_.error();
     } else if (id == "launcher-language" && index >= 0 && static_cast<size_t>(index) <= std::size(i18n::kLanguages)) {
         // (0: the system's; then i18n::kLanguages in order. The app applies it: i18n::set_language.)
         launcher_.language = index == 0 ? std::string(i18n::kSystem) : std::string(i18n::kLanguages[index - 1].code);
@@ -1726,6 +1735,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         if (!display_.set(id, !on)) said_ = display_.error();
     } else if (id == "tag-transforms") {
         if (!game_.set_tag_transforms(!game_.tag_transforms())) said_ = game_.error();
+    } else if (id == "touch-gamepad") {
+        return choose(id, (game_.touch_gamepad() + 1) % 3, now);
     } else if (id == "language") {
         const cafe::host::game::Language* now_shown = cafe::host::game::find_language(game_.language());
         const int at = now_shown ? static_cast<int>(now_shown - std::begin(cafe::host::game::kLanguages)) : 0;
@@ -1735,8 +1746,23 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().resolution) -
                                         std::begin(all));
         return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "picture") {
+        const auto& all = display::kPictures;
+        const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().picture) -
+                                        std::begin(all));
+        return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "fighter-detail") {
+        const auto& all = display::kFighterDetails;
+        const int at = static_cast<int>(
+            std::find(std::begin(all), std::end(all), display_.settings().fighter_detail) - std::begin(all));
+        return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
     } else if (id == "performance") {
         if (!display_.performance()) said_ = display_.error();
+#if defined(__ANDROID__)
+    } else if (id == "graphics") {
+        const std::optional<GpuTier> now_is = graphics_of(display_.settings());
+        return choose(id, now_is ? (static_cast<int>(*now_is) + 1) % 3 : 0, now);
+#endif
     } else if (const auto input = rest("key:")) {
         keys_.pick(input_index(*input), Device::kKeyboard, now);
     } else if (id == "restore-keys") {

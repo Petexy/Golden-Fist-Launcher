@@ -128,8 +128,15 @@ void InputRouter::feed(const RawEvent& e) {
         }
         if (e.os_repeat) return;
         if (std::find(keys_down_.begin(), keys_down_.end(), e.code) == keys_down_.end()) keys_down_.push_back(e.code);
+#if defined(__ANDROID__)
+        if (e.device_id != kAndroidBack) {
+            last_device_ = Device::Keyboard;
+            last_glyphs_ = Glyphs::Keyboard;
+        }
+#else
         last_device_ = Device::Keyboard;
         last_glyphs_ = Glyphs::Keyboard;
+#endif
         if (texting_) {
             if (e.code == kF11 && !e.ctrl && !e.alt && !e.gui) {
                 press(Action::Fullscreen, Device::Keyboard, e.device_id, e.code, e.time);
@@ -250,6 +257,26 @@ void InputRouter::feed(const RawEvent& e) {
         return;
     }
     case RawEvent::MouseMove:
+        if (e.touch) {
+            mouse_.touch = true;
+            if (finger_.down) {
+                // (On the screen: still a tap until it has moved kDragStart points; then the page under the press
+                // follows it, as the wheel's notches, and the press is no tap.)
+                finger_.travel += std::fabs(e.delta.x) + std::fabs(e.delta.y);
+                if (finger_.dragging || finger_.travel > theme::input::kDragStart) {
+                    finger_.dragging = true;
+                    mouse_.drag = true;
+                    mouse_.wheel += e.delta.y / theme::input::kWheelStep;
+                }
+                return;
+            }
+            // (Landing: SDL moves its mouse there first. The focus waits for a tap: a finger that only drags
+            // leaves it where it was.)
+            mouse_.pos = e.pos;
+            mouse_.inside = true;
+            return;
+        }
+        mouse_.touch = false;
         mouse_.pos = e.pos;
         mouse_.inside = true;
         mouse_travel_ = mouse_travel_ + Vec2{std::fabs(e.delta.x), std::fabs(e.delta.y)};
@@ -261,7 +288,12 @@ void InputRouter::feed(const RawEvent& e) {
         return;
     case RawEvent::MouseDown:
         mouse_.pos = e.pos;
+        mouse_.touch = e.touch;
         last_device_ = Device::Mouse;
+        if (e.touch && e.code == 1) finger_ = {true, false, 0};
+#if defined(__ANDROID__)
+        last_glyphs_ = Glyphs::Touch;
+#endif
         if (capturing_) {
             capture_.push_back({CaptureEvent::CancelByMouse, 0, false, false, false, false, e.time});
             return;
@@ -272,6 +304,17 @@ void InputRouter::feed(const RawEvent& e) {
         }
         return;
     case RawEvent::MouseUp:
+        if (e.touch && e.code == 1) {
+            const bool dragged = finger_.dragging;
+            finger_ = {};
+            if (dragged) {
+                // (Lifted after a drag: no tap, wherever it is.)
+                mouse_.drag = true;
+                mouse_.down = false;
+                mouse_.released = true;
+                return;
+            }
+        }
         mouse_.pos = e.pos;
         if (e.code == 1) {
             mouse_.down = false;
@@ -320,6 +363,7 @@ MouseState InputRouter::take_mouse() {
     MouseState m = mouse_;
     mouse_.moved = mouse_.pressed = mouse_.released = false;
     mouse_.wheel = 0;
+    if (!mouse_.down) mouse_.drag = false;  // (a drag lasts until the frame its finger is lifted in)
     if (m.moved) mouse_travel_ = {};
     return m;
 }
@@ -358,6 +402,8 @@ void InputRouter::release_all() {
     keys_down_.clear();
     for (PadAxes& p : axes_) p = PadAxes{p.id};
     mouse_.down = false;
+    mouse_.drag = false;
+    finger_ = {};
 }
 
 bool InputRouter::holding() const { return !held_.empty() || !pending_keys_.empty(); }

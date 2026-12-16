@@ -13,6 +13,7 @@ Practice mode's additions have a page of their own: [Practice](PRACTICE.md).
   - [Keyboard](#keyboard)
   - [Gamepads](#gamepads)
   - [Icons and menus](#icons-and-menus)
+  - [On-screen gamepad](#on-screen-gamepad)
 - [Local multiplayer](#local-multiplayer)
 - [Input delay](#input-delay)
 - [Jin, Devil Jin and Angel Jin](#jin-devil-jin-and-angel-jin)
@@ -80,6 +81,20 @@ starts fullscreen is a [setting](#display-settings)).
   smallest scale that covers your main display (2x, 2560x1440, on 1080p and
   1440p displays; 3x on 4K), or the one chosen in the launcher's Settings
   (1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880).
+- **No black bars** on screens that are not 16:9 (ultrawide 21:9 and 32:9,
+  16:10 laptops and the Steam Deck, phones): the fights and every screen
+  with a 3D scene behind it fill the screen, showing more of the stage to
+  the sides (or above and below on 16:10), while the HUD and the menus stay
+  16:9 in the middle. Screens that are only 2D (the Offline menu,
+  character select, VS) stretch their background picture across the
+  screen, their menus and texts 16:9 in the middle; movies keep their bars.
+  The fight itself is exactly the same. The
+  launcher's Settings > Display > Picture (Fill the screen or 16:9) turns
+  it off. The game stages its scenes for 16:9, so a very wide screen
+  (32:9) sometimes shows what 16:9 leaves out at the sides: after a Tag
+  Throw the partner going out backflips away and is taken off the stage
+  while still in sight there (on 21:9, only for a frame or two at the
+  edge).
 - **Even frame pacing** on 120 Hz and 240 Hz displays (with
   `VK_KHR_present_wait2`): the game's clock follows the display's
   refreshes, so every image stays on screen equally long.
@@ -135,6 +150,26 @@ game's texts show the icons where they named the Wii U's buttons, and the
 title screen's logo says "Ultimate Edition" where it said "Wii U
 Edition", in the same brush lettering. All of it is made by the port
 from the Wii U game's own files.
+
+### On-screen gamepad
+
+On a phone (and on a computer's touch screen, if you turn it on) the game
+can be played by touch: buttons drawn over the picture, see-through, the
+same size in millimetres on every screen. On the left a d-pad: the finger
+that lands on it steers wherever it slides, and lifting it is neutral. On
+the right the Wii U GamePad's face buttons in their places: 1 (left
+punch) left, 2 (right punch) top, 3 (left kick) bottom, 4 (right kick)
+right, so the bottom one confirms in menus. A touch between two
+neighbours presses both (1+2, 2+4, 3+4, 1+3), and one between 2 and R
+gives 2+Tag (R is Tag in the game's own Controller Setup). L and R sit
+above, − and + at the bottom in the middle. In PAINT the d-pad steps
+aside and L moves down beside −, off the paint tools (pick a tool by
+touching it); a finger that lands on no button paints as before.
+
+The launcher's **Settings** > **Game** > **On-screen gamepad** chooses
+**Automatic** (a phone's default: shown until a controller's button is
+pressed, back at the next touch), **Always** or **Off** (a computer's
+default).
 
 ## Local multiplayer
 
@@ -219,7 +254,14 @@ The launcher's **Settings** also choose how the game starts: fullscreen or
 in a window, the resolution it draws at (Automatic, the default, is enough
 to cover your main display), whether it shows 120 frames per second on
 displays of 100 Hz and more (on by default) and whether fighters wait the
-Wii U game's two frames before acting on a button (off by default). Two
+Wii U game's two frames before acting on a button (off by default), and
+whether the picture fills a screen that is not 16:9 (Picture: Fill the
+screen, the default, or 16:9 with black bars), and how much detail the
+[fighters you added](ADDING_FIGHTERS.md) are drawn with (Added fighters'
+detail: Full, the default on a PC, or Reduced, the default on a phone:
+lighter models, leaving out only detail that cannot be seen, for phones
+whose graphics chip is the limit; their moves and hits stay exactly the
+same). Two
 more are about the short stops the first time something is shown, while
 its shader is made for your graphics card (once per PC, and again after a
 graphics driver update): "Shaders in the background" lets the game go on
@@ -236,7 +278,9 @@ resolution = auto           # auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or
 interpolation = yes         # yes or no (no: 60 frames per second)
 input_delay = no            # yes: two frames between a button press and the game acting on it, as on the Wii U
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
-precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts
+precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
+picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
+fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
 ```
 
 The game reads it when it starts, so a change applies the next time. The
@@ -248,14 +292,16 @@ variables](#environment-variables) win over it.
 ### Your name and the language
 
 The name the game shows for you, in place of its own (Player in English),
-the language of the game's texts and menus, and whether
-[Jin's teams transform](#jin-devil-jin-and-angel-jin) are kept beside it in
+the language of the game's texts and menus, whether
+[Jin's teams transform](#jin-devil-jin-and-angel-jin) and the
+[on-screen gamepad](#on-screen-gamepad) are kept beside it in
 `game.ini`, which the launcher's **Settings** > **Game** write; by hand:
 
 ```ini
 player_name = Mira Q        # up to 16 characters; empty or missing: the game's own name
 language = fr               # en, fr, de, it, es, ru or pl (any case); empty, missing or another: English
 tag_transforms = yes        # Jin, Devil Jin and Angel Jin transform into each other instead of tagging; missing: no
+touch_gamepad = auto        # the on-screen gamepad: auto, always or off; missing: auto on Android, off on a PC
 ```
 
 The game reads it when it starts too. A character it cannot show (anything
@@ -270,9 +316,11 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 
 | Environment variable | Effect |
 | --- | --- |
-| `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display) |
+| `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display; Android also 0.5 and 0.75) |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (default 120 on displays of 100 Hz and more, unless `display.ini` turns it off) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
+| `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
+| `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or without those that can go within 1 mm of their shape (default from `display.ini`: full) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |
 | `TTT2_AUDIO=0` | no sound |
 | `TTT2_AUDIO_VOLUME=0..100` | volume in percent (default 100) |

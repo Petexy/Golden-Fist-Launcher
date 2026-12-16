@@ -109,6 +109,20 @@ target_compile_features(touch_screen_test PRIVATE cxx_std_20)
 target_compile_options(touch_screen_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME touch_screen_test COMMAND touch_screen_test)
 
+# The on-screen gamepad: its layout in millimetres, the d-pad's sectors, the
+# zones between buttons, slides and short taps (host/touch_pad.h).
+add_executable(touch_pad_test touch_pad_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/touch_pad.cpp)
+target_include_directories(touch_pad_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(touch_pad_test PRIVATE cxx_std_20)
+target_compile_options(touch_pad_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME touch_pad_test COMMAND touch_pad_test)
+
+add_executable(screen_cover_test screen_cover_test.cpp)
+target_include_directories(screen_cover_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(screen_cover_test PRIVATE cxx_std_20)
+target_compile_options(screen_cover_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME screen_cover_test COMMAND screen_cover_test)
+
 # Valve controllers in the Steam Deck's report format SDL leaves out (an
 # InputPlumber handheld's own): reports as the title's buttons and sticks,
 # other formats refused, SDL's device lists (host/valve_hid.h; no devices).
@@ -151,6 +165,16 @@ add_test(NAME keyboard_file_test COMMAND keyboard_file_test)
 
 # The display settings from display.ini, the environment over them and the
 # window's size (files in a scratch folder of the build tree; no SDL).
+# Added fighters' reduced detail (runtime/src/title/fighter_detail.h) on a made-up fighter.
+add_executable(fighter_detail_test fighter_detail_test.cpp
+    ${CMAKE_SOURCE_DIR}/runtime/src/title/fighter_detail.cpp
+    ${CMAKE_SOURCE_DIR}/runtime/src/host/display_settings.cpp
+    ${CMAKE_SOURCE_DIR}/tools/characters/ttt2char/convert/decimate.c)
+target_include_directories(fighter_detail_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(fighter_detail_test PRIVATE cxx_std_20)
+target_link_libraries(fighter_detail_test PRIVATE m)
+add_test(NAME fighter_detail_test COMMAND fighter_detail_test)
+
 add_executable(display_settings_test display_settings_test.cpp
     ${CMAKE_SOURCE_DIR}/runtime/src/host/display_settings.cpp)
 target_include_directories(display_settings_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

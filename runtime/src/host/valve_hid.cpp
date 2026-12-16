@@ -8,7 +8,7 @@
 #include <cstring>
 #include <string>
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__) // (an Android app may not read /dev/hidraw)
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
@@ -79,7 +79,7 @@ bool leave(uint16_t vendor, uint16_t product, const std::vector<std::pair<uint16
     return listed(ignore, vendor, product) || (only != nullptr && *only != '\0' && !listed(only, vendor, product));
 }
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 namespace {
 
 using Clock = std::chrono::steady_clock;

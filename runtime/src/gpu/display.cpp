@@ -7,6 +7,10 @@
 
 #include "gpu/gpu.h"
 #include "os/kernel.h"
+#if defined(__ANDROID__)
+#include "host/fast_cores.h"
+#include "host/window.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -57,11 +61,20 @@ void vsync_locked() {
 
 void display_main() {
     pthread_setname_np(pthread_self(), "display");
+#if defined(__ANDROID__)
+    host::place_thread(host::Placed::kAside);
+#endif
     track_thread_cpu("display");
     auto next = std::chrono::steady_clock::now();
     for (;;) {
         next += kRefreshPeriod;
         std::this_thread::sleep_until(next);
+#if defined(__ANDROID__)
+        // The app in the background: no blanks, so the title's main loop,
+        // which waits for them, holds still (no processor or GPU time spent
+        // on pictures nobody sees) until the app is back in front.
+        if (host::app_in_background()) continue;
+#endif
         // The host display's blanks stand in while they come.
         if (steady_ns() - g_last_host_vsync.load() < 2 * kRefreshPeriod.count()) {
             next = std::chrono::steady_clock::now();
@@ -110,6 +123,10 @@ SwapStatus swap_status() {
     os::KernelLock lock(os::kernel_mutex());
     return {g_swaps, g_flips, g_last_flip, g_last_vsync};
 }
+
+std::atomic<uint32_t> g_shown_fight_frame{0};
+void set_shown_fight_frame(uint32_t frame) { g_shown_fight_frame.store(frame, std::memory_order_relaxed); }
+uint32_t shown_fight_frame() { return g_shown_fight_frame.load(std::memory_order_relaxed); }
 
 void note_swap_requested() {
     os::KernelLock lock(os::kernel_mutex());

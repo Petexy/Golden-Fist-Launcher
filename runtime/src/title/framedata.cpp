@@ -1074,7 +1074,7 @@ bool read_camera(uint8_t* base, Camera& c) {
 // left), high enough that both and room round them fill that middle, with
 // the render camera's own projection (+0xA0; row vectors, the view looking
 // down its -z).
-constexpr uint32_t kProjection = 0xA0;
+constexpr uint32_t kProjection = 0xA0, kShape = 0x50;
 constexpr float kTopRoom = 1000;                          // mm round the fighters
 constexpr float kTopEase = 1.0f / 6, kTopZoomEase = 1.0f / 10; // of the way to its place a frame: following, height
 constexpr float kWindowWidth = 260, kWindowHeight = 146; // (16:9)
@@ -1089,7 +1089,12 @@ bool top_view(uint8_t* base, uint32_t camera, const Fighter now[2], float view_p
     if (distance < 1) ax = g.top.ax, az = g.top.az;
     else ax /= distance, az /= distance;
     const float share = (kCrop[2] - kCrop[0]) / 1280; // of the width the window shows
-    const float height = projection[0] * (distance / 2 + kTopRoom) / share;
+    // (The x scale the camera was made with for its 16:9 shape (+0x50): a
+    // picture wider than 16:9 has its projection widened, title/wide_view.cpp,
+    // and the window shows the same part of the world as on a 16:9 screen.)
+    const float shape = ldf(base, camera + kShape);
+    const float made = shape > 0.5f && shape < 4.0f ? std::max(projection[0], projection[5] / shape) : projection[0];
+    const float height = made * (distance / 2 + kTopRoom) / share;
     // Eased, from where it was placed when the window came up: following
     // the fighters within about a third of a second, rising and sinking
     // within about half of one.
@@ -1131,9 +1136,18 @@ std::shared_ptr<const gpu::overlay::Window> top_window(uint8_t* base, const Figh
     auto w = std::make_shared<gpu::overlay::Window>();
     for (uint32_t i = 0; i < 16; ++i) w->from[i] = ldf(base, camera + kViewProjection + 4 * i);
     if (!top_view(base, camera, now, w->to)) return nullptr;
-    // The middle half seen in the window: twice as large.
+    // The middle half seen in the window: twice as large. (Of a picture of
+    // another shape than 16:9, the middle half of its 16:9 box: larger by
+    // as much as its projection was widened, across or up.)
     std::copy(w->to, w->to + 16, w->view_projection);
-    for (int r = 0; r < 4; ++r) w->view_projection[4 * r] *= 2, w->view_projection[4 * r + 1] *= 2;
+    const float p00 = ldf(base, camera + kProjection), p11 = ldf(base, camera + kProjection + 20);
+    const float shape = ldf(base, camera + kShape);
+    float scale[2] = {2, 2};
+    if (p00 > 0 && p11 > 0 && shape > 0.5f && shape < 4.0f) {
+        scale[0] = 2 * std::max(p00, p11 / shape) / p00;
+        scale[1] = 2 * std::max(p11, p00 * shape) / p11;
+    }
+    for (int r = 0; r < 4; ++r) w->view_projection[4 * r] *= scale[0], w->view_projection[4 * r + 1] *= scale[1];
     const float x0 = 640 - kWindowWidth / 2;
     const float y1 = bottom - 14; // (its frame's notch below it, level with the panels)
     const float rect[4] = {x0, y1 - kWindowHeight, x0 + kWindowWidth, y1};

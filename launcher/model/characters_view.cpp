@@ -112,6 +112,7 @@ std::vector<Action> look3ds_actions(const Facts& facts) {
     return out;
 }
 
+#if !defined(__ANDROID__) // (a computer's: neither the games nor outfits to choose on a phone)
 // A Tekken 3 character with another look, his disc image readable: his look switch (look:tekken3, look:3ds, the
 // look an import gives him now checked) and the 3DS game's image that look is read from (its panel's copies of the
 // TEKKEN 3 header's Choose / Change and Forget). Choosing a look keeps it (launcher.ini look3ds_use); added with the
@@ -148,6 +149,7 @@ void look_switch(const Facts& facts, const Fighter& f, FighterRow& r) {
     }
     r.look_copies = look3ds_actions(facts);
 }
+#endif
 
 // Why an import button of a game is disabled, when nothing else says: the
 // task, the game, what the button's own rule says.
@@ -165,7 +167,11 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
     const bool task = facts.task.has_value();
     const std::optional<bool> owned = owns(facts, f);
     const bool choosable = outfits_choosable(f, owned);
+#if defined(__ANDROID__)
+    if (false) {
+#else
     if (choosable || (f.outfits > 0 && f.added())) {
+#endif
         Action o;
         o.id = "outfits:" + f.name;
         o.label = tr("chars.outfits", "Outfits");
@@ -286,12 +292,17 @@ FighterRow fighter_row(const Facts& facts, const Fighter& f, bool usable) {
         }
     } else if (f.installed) {
         remove_button("fighter:" + f.name);
+#if defined(__ANDROID__)
+    }
+    // (Not added: they come from a file. Tekken 3's disc image and the 3DS look are a computer's.)
+#else
     } else if (owned != false) {
         add_button(tr("chars.add", "Add"), tr("chars.add_title", "Add {name}", {{"name", f.display}}));
     }
     // (A Tekken 3 character: what to do when the disc image cannot be read, beside Add.)
     if (f.of(kTekken3) && facts.status && !facts.status->tekken3.found) r.buttons.push_back(choose_tekken3(facts));
     if (f.looks && facts.status && facts.status->tekken3.found) look_switch(facts, f, r);
+#endif
     r.describe.title = f.display;
     r.describe.state = r.pill                  ? r.pill->text
                        : !r.state_text.empty() ? r.state_text
@@ -424,6 +435,12 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
     GameGroup g;
     g.game = game;
     g.heading = tr("chars.heading", "{game}'s characters", {{"game", game_name(game)}});
+#if defined(__ANDROID__)
+    g.about = tr("chars.about_file", "They join the roster beside the game's own fighters: added on a computer with "
+                                     "{game}, exported to a file there, then imported here (Import from a File).",
+                 {{"game", game_name(game)}});
+    if (false) {
+#else
     g.about = game == kTekken3
                   ? tr("chars.about3", "They join the roster beside the game's own fighters, made from your own Tekken 3 "
                                        "disc image in a minute or two; nothing runs in the background.")
@@ -433,6 +450,7 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
     int base_count = 0;
     for (const Fighter& f : s.fighters) base_count += f.of(game) && f.dlc == 0;
     if (game == kTekken7 || base_count > 1) {
+#endif
         const auto base = base_to_add(facts, game);
         std::string why = task ? task_why(wait_add()) : game_why(facts, game);
         // (None to add now: while some are not added yet, the first one's reason, as their own Add says it: Start
@@ -452,9 +470,15 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
                                    task ? task_why(wait_remove()) : blocked);
         remove_all.flat = true;
         remove_all.describe.title = tr("chars.remove_all_title", "Remove All: {what}", {{"what", g.heading}});
+#if defined(__ANDROID__)
+        remove_all.describe.explain = tr("dialog.remove_all_text_file", "Their packs are deleted: they leave the select "
+                                                                        "screen. Importing a file with them adds them "
+                                                                        "again.");
+#else
         remove_all.describe.explain =
             tr("dialog.remove_all_text", "{game} is not installed, so they cannot be added again until it is.",
                {{"game", game_name(game)}});
+#endif
         g.head.push_back(remove_all);
     }
     if (const std::string other = shared_blocker(facts, game); !other.empty() && installed_game) {
@@ -638,6 +662,7 @@ GameGroup game_group(const Facts& facts, const std::string& game) {
     return g;
 }
 
+#if !defined(__ANDROID__) // (a computer's: neither the games nor outfits to choose on a phone)
 void outfits_line(const Facts& facts, CharactersView& v) {
     const auto choices = outfit_choices(facts);
     if (choices.empty()) return;
@@ -695,7 +720,9 @@ void outfits_line(const Facts& facts, CharactersView& v) {
                                   importable && !task && !names.empty(), why, tip));
     v.outfits_notes.push_back(line);
 }
+#endif
 
+#if !defined(__ANDROID__) // (a computer's: neither the games nor outfits to choose on a phone)
 // One button for every game's characters: each game's own and the owned DLC ones, from the games that can be used.
 void add_all_owned(const Facts& facts, CharactersView& v) {
     const auto names = all_owned_to_add(facts);
@@ -718,6 +745,7 @@ void add_all_owned(const Facts& facts, CharactersView& v) {
                             "characters your Steam account owns, and Tekken 3's once its disc image is chosen.");
     v.add_all_owned = a;
 }
+#endif
 
 } // namespace
 
@@ -729,7 +757,9 @@ CharactersView characters_view(const Facts& facts) {
     v.file_first = facts.caps.file_first;
     if (facts.transfer && runs) v.transfer = transfer_view(facts);
     if (runs) v.import_file = import_file_action(facts);
+#if !defined(__ANDROID__)
     if (runs && facts.status) v.export_file = export_file_action(facts);
+#endif
     v.reexport = reexport_notice(facts);
     if (facts.importer.empty()) {
         v.early = true;
@@ -754,9 +784,16 @@ CharactersView characters_view(const Facts& facts) {
             l.tone = Tone::kDim;
             v.lines.push_back(l);
         } else {
+#if defined(__ANDROID__)
+            v.lines.push_back(text_line(tr("rules.status_failed_android",
+                                           "The importer cannot tell what this phone has: {error}",
+                                           {{"error", facts.status_error}}),
+                                        Tone::kError));
+#else
             v.lines.push_back(text_line(tr("rules.status_failed", "The importer cannot tell what this PC has: {error}",
                                            {{"error", facts.status_error}}),
                                         Tone::kError));
+#endif
         }
         return v;
     }
@@ -974,8 +1011,14 @@ CharactersView characters_view(const Facts& facts) {
                                    false));
     }
 
+#if defined(__ANDROID__)
+    // (A phone has none of the games, Steam or disc images: its fighters come from a file another computer exported,
+    // finished, outfits and all. Only whether the importer reads the game is said.)
+    std::erase_if(v.facts, [](const Fact& f) { return f.id != "game"; });
+#else
     add_all_owned(facts, v);
     outfits_line(facts, v);
+#endif
 
     if (!s.tekken7_found && s.tekken8_found) {
         v.games.push_back(game_group(facts, kTekken8));

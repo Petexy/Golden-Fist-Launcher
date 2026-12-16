@@ -18,6 +18,9 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
+#if defined(__ANDROID__)
+#include "android/descriptor_stream.h"
+#endif
 
 namespace cafe::vfs {
 namespace {
@@ -391,7 +394,11 @@ void open_game(const fs::path& source) {
         g_source.directory = source;
         return;
     }
+#if defined(__ANDROID__)
+    g_source.archive.reset(android::open_archive(source)); // (an open file of the app's)
+#else
     g_source.archive.reset(ZArchiveReader::OpenFromFile(source));
+#endif
     if (!g_source.archive) fatal("cannot open game archive %s", source.string().c_str());
     g_source.layers = wua::game_layers(*g_source.archive);
     if (g_source.layers.empty()) fatal("%s does not contain a title with code/Tekken.rpx", source.string().c_str());
