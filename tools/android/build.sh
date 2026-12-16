@@ -20,6 +20,10 @@
 # BUILD/launcher/kit-tools: launcher/builder/android_kit.cmake; tools/android/sysroot.sh completes it).
 # LAUNCHER=1: also the launcher as the app loads it (BUILD/libttt2launcher.so: launcher/app/android.cmake) and the
 # fighters' importer it starts (BUILD/libttt2-fighters.so: launcher/fighters).
+# TESTS=1 (with LAUNCHER=1): also the tests (the PC's tests/ and the launcher's), built for this ABI; ctest runs them
+# on the device or emulator that ANDROID_SERIAL names, each through tools/android/test_on_device.sh. All but those
+# tools/android/tests-excluded.txt names (each with why it cannot run there):
+#   tools/android/run_tests.sh BUILD emulator-5554
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
@@ -46,6 +50,10 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 # (Checked first: the libraries below take minutes, and CMake would stop on these only after them.)
 if [ ! -f "$repo/third_party/ZArchive/CMakeLists.txt" ] || [ ! -f "$repo/third_party/addrlib/src/addrinterface.cpp" ]; then
     echo "error: $repo/third_party/ lacks ZArchive or addrlib: run \`python3 tools/setup_deps.py\` there first" >&2
+    exit 1
+fi
+if [ "${TESTS:-0}" = 1 ] && [ "${LAUNCHER:-0}" != 1 ]; then
+    echo "error: TESTS=1 needs LAUNCHER=1 (the tests link the launcher's libraries)" >&2
     exit 1
 fi
 deps=$(mkdir -p "$2" && cd "$2" && pwd)
@@ -191,12 +199,16 @@ fi
 
 # The runtime (and the game program when GENERATED is given). zlib and Vulkan are the NDK's.
 echo "== the runtime${generated:+ and the game program} for $abi" >&2
+tests=(-DTTT2_ANDROID_TESTS=OFF -UCMAKE_CROSSCOMPILING_EMULATOR)
+[ "${TESTS:-0}" = 1 ] &&
+    tests=(-DTTT2_ANDROID_TESTS=ON -DCMAKE_CROSSCOMPILING_EMULATOR="$repo/tools/android/test_on_device.sh")
 # (pkg-config, which CMake's FindOpenSSL asks, must see only these libraries, never the PC's own.)
 PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig PKG_CONFIG_PATH= \
 cmake -S "$repo" -B "$build" "${cmake_android[@]}" -DCMAKE_FIND_ROOT_PATH="$prefix" \
     -DOPENSSL_ROOT_DIR="$prefix" -DOPENSSL_USE_STATIC_LIBS=ON -DSDL3_DIR="$prefix/lib/cmake/SDL3" \
     -DTTT2_GENERATED_DIR="$generated" -DTTT2_ORDERED_MEMORY=$ordered -DTTT2_ANDROID_KIT=${KIT:-0} \
-    -DTTT2_ANDROID_LAUNCHER=${LAUNCHER:-0} -DTTT2_ADRENOTOOLS_DIR="$adrenotools" >/dev/null
+    -DTTT2_ANDROID_LAUNCHER=${LAUNCHER:-0} -DTTT2_ADRENOTOOLS_DIR="$adrenotools" \
+    "${tests[@]}" >/dev/null
 if [ "${KIT:-0}" = 1 ]; then
     cmake --build "$build" -j "$jobs" --target ttt2_kit
     echo "== the kit: $build/launcher/kit and $build/launcher/kit-tools" >&2
@@ -224,3 +236,8 @@ cmake --build "$build" -j "$jobs" --target "${helpers[@]}"
 for helper in ttt2check "${helpers[@]}"; do
     "$toolchain/bin/llvm-strip" --strip-unneeded "$build/lib$helper.so"
 done
+if [ "${TESTS:-0}" = 1 ]; then
+    # (Everything else of the build: the tests' programs among it.)
+    cmake --build "$build" -j "$jobs"
+    echo "== the tests: $(ctest --test-dir "$build" -N | sed -n 's/^Total Tests: //p') (ctest --test-dir $build)" >&2
+fi

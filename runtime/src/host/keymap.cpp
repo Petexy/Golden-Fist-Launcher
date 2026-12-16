@@ -12,7 +12,6 @@
 #include <charconv>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 
 namespace cafe::host::keymap {
@@ -165,18 +164,9 @@ Loaded load(const fs::path& file, const Resolver& resolve) {
         loaded.log.push_back("keyboard: defaults (" + name + " is larger than 64 KiB)");
         return loaded;
     }
-    std::ifstream in(file, std::ios::binary);
+    // (A failed read, EIO from a failing disk or a network home gone, is one: host::io::read_whole.)
     std::string text;
-    try {
-        if (in) text.assign(std::istreambuf_iterator<char>(in), {});
-    } catch (const std::ios_base::failure& e) {
-        // libstdc++'s file buffer throws on a failed read (EIO: a failing
-        // disk, a network home gone) whatever the stream's exception mask.
-        loaded.log.push_back("keyboard: defaults (cannot read " + name + ": " + e.code().message() + ")");
-        return loaded;
-    }
-    if (!in.is_open() || in.bad()) {
-        const int error = errno;
+    if (const int error = host::io::read_whole(file, text); error != 0) {
         loaded.log.push_back("keyboard: defaults (cannot read " + name + ": " + std::strerror(error) + ")");
         return loaded;
     }
