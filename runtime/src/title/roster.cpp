@@ -6197,7 +6197,12 @@ PPC_FUNC(sub_08BF4D44) {
 // from frame to frame (Akuma's air fireball, down and ahead), level
 // sideways; before the projectile has moved, the way its row gives (the
 // effect library gives a particle the emitter's frame when it is spawned,
-// and the look's bodies are spawned in its first frame).
+// and the look's bodies are spawned in its first frame). A projectile that
+// turns into the next on its hit (Tekken 7's projectile chains: Akuma's
+// Shakunetsu, Geese's Double Reppuken; convert/moveset.py PROJ_CONTACT) keeps
+// its slot: TTT2's cancel run (sub_041CEFA8) gives the slot the row its cancel
+// names (+60: the player's moveset +344's row move_id, re-initialised the
+// next frame where it is), so the look rides on with the next link.
 //
 // Tekken 7 places some emitters from the floor's height rather than the bone's
 // (ground smoke, a low wave): the converter puts them in a second file of the
@@ -6249,8 +6254,10 @@ struct ProjectileLook {
     float before[3]; // the slot's place when the look started (its last projectile's until the first update)
     bool moved;
     float last[3] = {}, way[3] = {}; // its place last seen and the way it went from there (none yet: 0)
+    uint32_t player = 0;             // the projectile's fighter (its slot's)
 };
 std::map<uint32_t, uint32_t> g_last_projectile;    // player -> the slot initialised last
+std::map<uint32_t, uint32_t> g_projectile_owner;   // slot -> the player that threw it (sub_041CE354)
 std::map<uint32_t, std::chrono::steady_clock::time_point> g_projectile_thrown; // player -> when
 std::map<uint32_t, ProjectileLook> g_projectile_looks; // effect object -> the projectile it rides
 
@@ -6455,8 +6462,52 @@ bool staying_place(PPCContext& ctx, uint8_t* base, uint32_t effect, uint32_t fil
 
 PPC_FUNC(sub_041CE354_orig);
 PPC_FUNC(sub_041CE354) {
-    if (g_active) g_last_projectile[ctx.r[5]] = ctx.r[3], g_projectile_thrown[ctx.r[5]] = std::chrono::steady_clock::now();
+    if (g_active) {
+        g_last_projectile[ctx.r[5]] = ctx.r[3], g_projectile_thrown[ctx.r[5]] = std::chrono::steady_clock::now();
+        g_projectile_owner[ctx.r[3]] = ctx.r[5];
+    }
     sub_041CE354_orig(ctx, base);
+}
+
+// A projectile turning into another (its cancel row with option 0x40, sub_041CEFA8: Tekken 7's projectile chains,
+// convert/moveset.py PROJ_CONTACT) loses its fighter: the cancel run clears the slot's +64 so that the next frame's
+// initialisation (sub_041CE5A8: with +64 0 it keeps the slot's place and speed, takes the new row's hits, life and
+// delay and spawns no effect) leaves it where it is, and +64 stays 0. Its hit and end sounds (the row's +64 / +72:
+// sub_041CF114, sub_041CED84) play a sound of the fighter's own (>= 172) through that fighter: 0 there was a guest
+// fault on the next link's hit (Akuma's Shakunetsu, whose links carry his own hit sound). Tekken 7 keeps the
+// owner (+0x60) and marks the turn apart (+0x42, set by 0x14075f8c0; its initialisation 0x140757760 then keeps
+// place and speed too), so an added fighter's projectile gets its fighter back once it is initialised in place;
+// TTT2's own fighters' stay as they were.
+constexpr uint32_t kProjectilePlayer = 64;
+PPC_FUNC(sub_041CE5A8_orig);
+PPC_FUNC(sub_041CE5A8) {
+    const uint32_t slot = ctx.r[3];
+    const auto owner = g_active && load(slot + kProjectilePlayer) == 0 ? g_projectile_owner.find(slot)
+                                                                        : g_projectile_owner.end();
+    sub_041CE5A8_orig(ctx, base);
+    if (owner != g_projectile_owner.end() && slot_of_id(load(owner->second + kPlayerSelectId)) >= 0 &&
+        load(slot + kProjectileFree) != 0xFFFFFFFF) {
+        store(slot + kProjectilePlayer, owner->second);
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: projectile %08X turned into row %08X in place (hits %u, delay %u), its fighter %08X\n",
+                         slot, load(slot + kProjectileRow), load(slot + 40), load(slot + 52), owner->second);
+    }
+}
+
+// Projectile row `from` of the player's own moveset turns into row `to` on a contact: a row of its cancel list
+// with option 0x40 names `to` (a cancel row: +0 its command, 0x8000 the list's end; +28 the projectile, +30 the
+// option; 32 bytes; the moveset's projectiles at +344, 136 bytes each).
+constexpr uint32_t kRowCancels = 80, kCancelSize = 32, kCancelEnd = 0x8000, kCancelTarget = 28, kCancelOption = 30;
+constexpr uint32_t kTurnsInto = 0x40, kMovesetProjectiles = 344, kProjectileRowSize = 136;
+bool turns_into(uint32_t player, uint32_t from, uint32_t to) {
+    const uint32_t moveset = player ? load(player + kPlayerMoveset) : 0;
+    const uint32_t table = moveset ? load(moveset + kMovesetProjectiles) : 0;
+    uint32_t c = from ? load(from + kRowCancels) : 0;
+    if (!table || !c) return false;
+    for (int n = 0; n < 64 && load(c) != kCancelEnd; ++n, c += kCancelSize)
+        if ((load16(c + kCancelOption) & kTurnsInto) && table + kProjectileRowSize * load16(c + kCancelTarget) == to)
+            return true;
+    return false;
 }
 
 // A projectile look's place: where its projectile is, or out of sight once it is gone. -> false for other effects.
@@ -6471,11 +6522,19 @@ bool projectile_look_place(PPCContext& ctx, uint8_t* base, uint32_t effect, uint
         const auto last = g_last_projectile.find(player); // a new look: the player's newest projectile
         const uint32_t slot = last == g_last_projectile.end() ? 0 : last->second;
         ProjectileLook started{file, owner, slot, slot ? load(slot + kProjectileRow) : 0, {}, false};
+        started.player = player;
         for (int i = 0; i < 3 && slot; ++i) started.before[i] = loadf(slot + 4 * i);
         look = g_projectile_looks.insert_or_assign(effect, started).first;
     }
     ProjectileLook& l = look->second;
     const uint32_t slot = l.slot;
+    if (slot && load(slot + kProjectileFree) != 0xFFFFFFFF && load(slot + kProjectileRow) != l.row &&
+        turns_into(l.player, l.row, load(slot + kProjectileRow))) { // the chain's next link
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: projectile look %08X: its projectile turned into row %08X\n", effect,
+                         load(slot + kProjectileRow));
+        l.row = load(slot + kProjectileRow);
+    }
     if (slot && load(slot + kProjectileFree) != 0xFFFFFFFF && load(slot + kProjectileRow) == l.row) {
         float at[3];
         for (int i = 0; i < 3; ++i) at[i] = loadf(slot + 4 * i);
