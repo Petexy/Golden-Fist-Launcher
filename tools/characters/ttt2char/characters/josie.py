@@ -9,8 +9,7 @@ SHORT_NAME = 'JOSIE'
 TEKKEN7_ID = 24
 TEKKEN7_CODE = 'mut'
 CODE = 'mut'
-REVISION = 2                  # her f,F+3+4 throw at her own frames (1); her own Tekken 7 tailspin and side-hit
-                              # launch (2)
+REVISION = 2                  # her f,F+3+4 throw at her own frames (1); her own Tekken 7 side-hit launch (2)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -83,11 +82,9 @@ MOVESET = {
     'name': '[JOSIE]',
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('Ba_t_srp00', 'Co_jplk00F', 'Mu_623lrp', 'Mu_S_lp'), True),
-    # her counter-hit tailspin (Mu_sidhlk00): Tekken 7's own sDw_screwL (airborne 1-39, 95 frames) instead of the
-    # donor's namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner); Ba_IChicken's hit on
-    # the opponent's side (the reaction's right fields): Tekken 7's own c_y00L (49 frames) instead of the donor's
-    # namesake (TTT2's: 50 frames, airborne 1-38 the same, the opponent down 1 frame later)
-    'own_reactions': ('sDw_screwL', 'c_y00L'),
+    # Ba_IChicken's hit on the opponent's side (the reaction's right fields): Tekken 7's own c_y00L (49 frames) instead
+    # of the donor's namesake (TTT2's: 50 frames, airborne 1-38 the same, the opponent down 1 frame later)
+    'own_reactions': ('c_y00L',),
     'drop_moves': r'^Ba_Direct$',
     'direct': [(r'^(ju|mk)_s', 'anim', ['mu_s%02d' % k for k in range(4)]),     # the donor's intros -> her
                (r'^ju_w', 'anim', ['mu_w%02d' % k for k in range(3)])],         # win poses

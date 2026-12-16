@@ -9,7 +9,7 @@ SHORT_NAME = 'KATARINA'
 TEKKEN7_ID = 21
 TEKKEN7_CODE = 'ltn'
 CODE = 'ltn'
-REVISION = 2                  # her own crouching 2 (1); her own Tekken 7 tailspin (2)
+REVISION = 1                  # her own crouching 2 (1)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -89,9 +89,6 @@ MOVESET = {
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('Ln_2lp', 'Ln_4rklrp', 'Ln_6lk', 'Ln_6lrp', 'Ln_6rkrp', 'Ln_9lrk2', 'Ln_9rkrk', 'Ln_lk05',
                              'Ln_lplplk', 'Ln_lplplp', 'Ln_runlk00'), True),
-    # her counter-hit tailspin (Ln_lkrk): Tekken 7's own sDw_screwL (airborne 1-39, 95 frames) instead of the donor's
-    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
-    'own_reactions': ('sDw_screwL',),
     'drop_moves': r'^Ln_Direct$',
     # her crouching 2 (lnet_srp) has the generic name Co_syarp00: hers, not the donor's
     'own_moves': r'^Co_syarp00$',

@@ -9,7 +9,7 @@ SHORT_NAME = 'CLAUDIO'
 TEKKEN7_ID = 20
 TEKKEN7_CODE = 'ita'
 CODE = 'ita'
-REVISION = 2                  # his moves' sound effects (Tekken 7's bank 15); his own Tekken 7 tailspin (2)
+REVISION = 1                  # his moves' sound effects (Tekken 7's bank 15)
 SEX = 'male'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -83,9 +83,6 @@ MOVESET = {
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('It_4lklk', 'It_4rklkrp', 'It_4rklkrpn', 'It_66rprp', 'It_chest', 'It_lrp2', 'It_lrp2n',
                              'It_rk00F', 'It_rplp', 'It_spam'), True),
-    # his counter-hit tailspin (It_rklk, It_6lk, It_4rklp): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead
-    # of the donor's namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
-    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^It_Direct$',
     # Starburst (convert/moveset.py FLAG_ON): b+2, f,F+2,2, WS2 and others on hit when he has none go to their '...E'
     # release, which gives it; d+1,2, d+2, 1+2, WS1 and others have a Starburst version, which uses it up, and a plain

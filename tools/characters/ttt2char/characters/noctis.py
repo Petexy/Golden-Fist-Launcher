@@ -9,7 +9,7 @@ NAME = 'Noctis'
 SHORT_NAME = 'NOCTIS'
 TEKKEN7_ID = 44
 TEKKEN7_CODE = 'mrz'
-REVISION = 9
+REVISION = 8
 CODE = 'mrz'
 SEX = 'male'
 
@@ -102,9 +102,6 @@ MOVESET = {
                                 'Mz_t_srk02Easy', 'Mz_t_srk02F', 'Mz_yokoRP', 'Mz_jpWPF'), True),
                **dict.fromkeys(('Mz_t_srp01', 'Mz_t_srk03F', 'Mz_WP00'), False)},
     'name': '[NOCTIS]',
-    # his counter-hit tailspin (Mz_66WP): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead of the donor's
-    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
-    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^Mz_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['mz_s%02d' % k for k in range(5)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['mz_w%02d' % k for k in range(6)])],         # win poses
