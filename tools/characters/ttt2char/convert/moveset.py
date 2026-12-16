@@ -306,6 +306,7 @@ for _g in REQ_OR:
 # f,f+2,2, 8LK, 6LK_8WP, 6LK_WP, 666LK on contact). Neither had an id map row
 REQ_OVERRIDE['t8'].update({51: 46, 49: 46})
 REQ_OR['t8'][49] = (46, 49)
+REQ_OR['t7'][49] = (46, 49)                          # (Tekken 7's 49 in a cancel list: HIT_HELD)
 REQ_FALSE['t7'][45] = 'a contact neither hit nor block'
 # Throw breaks: Tekken 8's 131..134 call one test (0x1418756a0) with break kinds 1..4 (135: the kind in `param`),
 # TTT2's 129..131 test kinds 1..3 (sub_0404FF30 stores 1 / 2 / 3 at +598): 1, 2 and 1+2 (Jun's Ju_Cnage01_y
@@ -535,7 +536,17 @@ WALL_ANGLE = 90
 # where Tekken 8's contact holds on: Miary Zo's f,f+2,2 (blocked on frame 15, `[(49)] 16-16 -> Wkz_66RPRP`) never
 # came out after a block. A list that tests it gets a second action row, setting the latch to 2 on a block unless the
 # move hit already [(49), (latch == 0), (set latch, 2)] (Tekken 8's 51 stays set), and the block alternative tests 2
-HIT_HELD = {'t7': (), 't8': (51, 49)}
+# Tekken 7's 49 is the same contact either way, held: the byte +0x434 (case 0x1406f5976), set to 1 where a hit or a
+# block registers (0x1406da9d2, 0x1406dab97) and cleared as the next move starts (0x14074c5e1, 0x14075075f). Its jump
+# attacks land on it: `[(49)] 35-35 -> sJUMP_00_chak` before `35-35 -> sJUMP_00_chakE`, the same landing played at
+# 2000 / 4096 speed (0x81d6, TTT2's 0x812A) on a whiff (Akuma's, Eliza's and Geese's jump attacks, Akuma's air
+# Tatsumaki and Hyakkishu kicks, Eliza's qcb+4 dive kick `16-16 -> Vp_jp214rk_chak` (end row 8) before
+# Vp_jp214rk_chakE (17)). With no TTT2 counterpart the row was false and every landing the slow one: Akuma's u/f+4
+# hit at -19 .. +5 in game (Tekken 7: -10 .. +19), a jump after Eliza's dive kick 9 frames late. A Tekken 7 list
+# testing it keeps the contact in a latch like Tekken 8's 49 (REQ_OR: the hit's, then the block's); a row testing it
+# whose next row is the same row without the test (Noctis's jump attacks land the same either way) is left out, as the
+# false test left it before (Converter.same_either_way)
+HIT_HELD = {'t7': (49,), 't8': (51, 49)}
 HIT_NOW = 46                                         # TTT2: the move's attack hit on this frame
 # A projectile's whiff (PROJECTILE_WHIFF; the definition's MOVESET 'projectile_whiffs', moves named): Tekken 8's whiff
 # test 48 (TTT2 51: set by the melee hit test at the move's last active frame when its lines touched no one) after
@@ -975,6 +986,9 @@ THROW_LEVEL = 0xA00                  # a throw's hit level (its low half), in bo
 # Tekken 7's 2D arcs and Tekken 8's (Clive's; his air moves baked too: bake_air8) (convert/arcs.py; Tekken 8's 0x8226 /
 # 0x8227 are other properties)
 ARCS = {'t7': (arcs.ARC, arcs.AIR_MOVE), 't8': (arcs.ARC8, arcs.AIR_MOVE8)}
+# Tekken 7's arc hold (0x822b), as a property and as a requirement list's action: the runtime's ARC_HOLD (the jump
+# rows into the air fireballs / Shippukens, the dive kicks' first frames); its let-go pairs: arc_release
+REQ_OVERRIDE['t7'][arcs.HOLD['t7']] = PROP_OVERRIDE['t7'][arcs.HOLD['t7']] = arcs.ARC_HOLD
 JUGGLE_BIT = 0x40                    # a move's bitfield: TTT2 flies the fighter from its pose's height (bake_air8)
 # Tekken 8's 0x8339 (at frame 0x8001, value -n): the move goes on from frame n + 1 of its clip, where the move before it
 # left it (that one's cancel into it at its frame n; Clive's Burning Rain landing #1476 is the slam #1475's clip from
@@ -2098,16 +2112,29 @@ class Converter:
 
     # --- "the move hit" kept to the move's end (HIT_HELD) ----------------------------------------------------
     def latches_in(self, rows):
-        """The latches (0 .. LATCHES - 1) Tekken 8 requirement or property rows [(id, value, ...)] name."""
+        """The latches (0 .. LATCHES - 1) requirement or property rows [(id, value, ...)] name: Tekken 8's by its own
+        ids, Tekken 7's by the TTT2 ids the id maps give them (its 352 -> 313)."""
         g, out = self.game, set()
+        if g not in LATCH_REQ:
+            g, rows = 'ttt2', [(self.ttt2_id(c), p) for c, p, *_ in rows]
         for c, p, *_ in rows:
+            if c is None:
+                continue
             if LATCH_REQ[g] <= c < LATCH_REQ[g] + LATCHES:
                 out.add(c - LATCH_REQ[g])
             elif LATCH_PROP[g] <= c < LATCH_PROP[g] + 3 * LATCHES:
                 out.add((c - LATCH_PROP[g]) // 3)
-            elif c == LATCH_ANY_REQ[g] or 0 <= c - LATCH_ANY_PROP[g] < 3:
+            elif g in LATCH_ANY_REQ and (c == LATCH_ANY_REQ[g] or 0 <= c - LATCH_ANY_PROP[g] < 3):
                 out.add(p - 1)
         return out
+
+    def ttt2_id(self, c):
+        """A requirement or property id's TTT2 counterpart by the overrides and id maps (None when they have none;
+        nothing counted)."""
+        if c in REQ_OVERRIDE[self.game]:
+            return REQ_OVERRIDE[self.game][c]
+        b, how = (self.req_map if c < 0x8000 else self.prop_map).lookup(c)
+        return b if how in M.MAPPED else None
 
     def hit_latch_of(self, i):
         """The latch keeping "the move hit" in the Tekken 8 cancel list at i (HIT_HELD): None when none of its rows
@@ -2139,6 +2166,8 @@ class Converter:
                             props.append((p['id'], p['value']))
                 self._prop_latches[mv.get('cancel')] |= self.latches_in(props)
         used |= self._prop_latches.get(i, set())
+        if COUNT_VAR[g]:                          # (Tekken 7's counted holds count in COUNT_LATCH)
+            used.add(COUNT_LATCH)
         free = [k for k in reversed(range(LATCHES)) if k not in used]
         if not free:
             self.stats['Tekken 8 "the move hit": cancel lists with every latch taken (46 kept)'] += 1
@@ -2212,12 +2241,16 @@ class Converter:
             move['cancel'] = tagsystem.write(self.T, 'cancels', cl[:-1] + [into, end])
             self.stats['Tekken 8 recovery on block: moves recovering later when blocked'] += 1
 
-    def conv_reqs(self, i, overrides=None):
-        """A Tekken 7 requirement list -> (the new list's index, ok); ok False: the list can never be true."""
+    def conv_reqs(self, i, overrides=None, arc_way=None):
+        """A Tekken 7 requirement list -> (the new list's index, ok); ok False: the list can never be true. arc_way: the
+        list is the rising one of a let-go pair (arc_release): its test of the arc's way left out, its scale ARC_SCALE
+        with this value (both ways')."""
         if i is None:
             return None, True
         g = self.game
         key = ('req', i, tuple(sorted(overrides.items()))) if overrides else ('req', i)
+        if arc_way is not None:
+            key += ('arc way', arc_way)
         counted = self.counted and self.counted & {p >> 16 for c, p, _ in self.req_rows(i) if c in COUNT_VAR[g]}
         if counted:                               # (the list names a counted hold's variable: converted for it)
             key += ('counted',) + tuple(sorted(counted))
@@ -2229,6 +2262,11 @@ class Converter:
             return self.cache[key]
         rows, res = [], None
         for c, p, row in self.req_rows(i):
+            if arc_way is not None and c in arcs.WAY[g]:          # (either way: the pair's other list is this one)
+                continue
+            if arc_way is not None and c == arcs.SCALE[g]:
+                rows.append({'condition': arcs.ARC_SCALE, 'param': arc_way})
+                continue
             if (c, p) in self.true_reqs:
                 self.stats['requirements true by the definition'] += 1
                 continue
@@ -2384,7 +2422,18 @@ class Converter:
         hit = self.hit_latch_of(i) if table == 'cancels' else None
         outer_hit, self.hit_latch = self.hit_latch, hit                       # (a group's stay 46: HIT_HELD)
         outer_whiff, self.whiff_list = self.whiff_list, table == 'cancels' and i in self.proj_whiffs
-        for n, c in enumerate(M.cancels(self.k, i, table, end)):
+        rows = list(M.cancels(self.k, i, table, end))
+        released = None                          # (the second row of a let-go pair: arc_release)
+        for n, c in enumerate(rows):
+            if n == released:
+                continue
+            if n + 1 < len(rows) and self.same_either_way(c, rows[n + 1]):
+                self.stats['contact tests with the same row either way (left out)'] += 1
+                continue
+            way = self.arc_release(c, rows[n + 1]) if n + 1 < len(rows) else None
+            if way is not None:
+                released = n + 1
+                self.stats['arc let-go pairs (rising, falling) made one row'] += 1
             d = dict(direction=c['direction'], button=c['button'], req=None, extradata=None,
                      win_start=c['win_start'], win_end=c['win_end'], start_frame=c['start_frame'],
                      move_id=c['move_id'], option=0)
@@ -2408,7 +2457,7 @@ class Converter:
                     d['move_id'] = self.target(c['move_id'], input_target=True) or 0
                 out.append(d)
                 break
-            reqs = [r for r, ok in (self.conv_reqs(c['req'], o) for o in self.or_variants(c['req'])) if ok]
+            reqs = [r for r, ok in (self.conv_reqs(c['req'], o, way) for o in self.or_variants(c['req'])) if ok]
             if not reqs:
                 self.stats['cancel dropped: requirement'] += 1
                 continue
@@ -2441,6 +2490,38 @@ class Converter:
         if table == 'cancels' and self.flag8:      # the flag slots' countdown as the move starts (FLAG8)
             out = self.flag8_block() + out
         return out
+
+    def same_either_way(self, row, after):
+        """A cancel row testing only Tekken 7's held contact (HIT_HELD) whose next row is the same row without the
+        test: the move goes on the same way either way (HIT_HELD)."""
+        if self.game != 't7' or not HIT_HELD['t7'] or row['direction'] in (M.LIST_END, M.GROUP, M.GROUP_END):
+            return False
+        tests = [c for c, _, _ in self.req_rows(row['req']) if c != 0]          # (0: always true)
+        if not tests or any(c not in HIT_HELD['t7'] for c in tests) or \
+                any(c != 0 for c, _, _ in self.req_rows(after['req'])) or \
+                any(row[x] != after[x] for x in ('direction', 'button', 'win_start', 'win_end', 'start_frame')):
+            return False
+        extras = self.k.tables['cancel_extras']
+        return extras[row['extradata']]['value'] == extras[after['extradata']]['value'] and \
+            self.k.resolve_alias(row['move_id']) == self.k.resolve_alias(after['move_id'])
+
+    def arc_release(self, row, after):
+        """The ARC_SCALE value when a cancel row and the next are a 2D arc's let-go (convert/arcs.py: two rows that
+        only take actions, one on the arc rising and one falling, the hold let go and the arc scaled either way), else
+        None: they become one row (the first, its test of the way left out, its scale both ways')."""
+        if not arcs.WAY[self.game] or row['direction'] in (M.LIST_END, M.GROUP, M.GROUP_END) or \
+                any(row[x] != after[x] for x in ('direction', 'button', 'win_start', 'win_end', 'start_frame')):
+            return None
+        first, second = ([(c, p) for c, p, _ in self.req_rows(r['req'])] for r in (row, after))
+        value = arcs.release_scale(first, second, self.game)
+        if value is None or row['extradata'] is None or after['extradata'] is None:
+            return None
+        extras = self.k.tables['cancel_extras']
+        if extras[row['extradata']]['value'] != tagcombo.ACTION_ONLY or \
+                extras[after['extradata']]['value'] != tagcombo.ACTION_ONLY or \
+                self.k.resolve_alias(row['move_id']) != self.k.resolve_alias(after['move_id']):
+            return None
+        return value
 
     def or_variants(self, i):
         """The overrides requirement list i converts with: one {id: TTT2 id} per combination of its REQ_OR ids'

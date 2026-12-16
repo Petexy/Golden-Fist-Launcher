@@ -35,6 +35,26 @@ hips channel, the fighter's own height stays 0), so:
 
 TTT2's property interpreter ignores 0x8226, 0x822C and 0x822D, and no TTT2 moveset uses them.
 
+An air special cancelled out of a jump (Eliza's dive kicks, Akuma's air Tatsumaki: rows of the jump that test the
+arc's way, 630 rising / 631 falling) scales the arc as Tekken 7 takes the row: its action 0x822d (value bytes A, B:
+the vertical speed x A %, the gravity x B %; Tekken 7 0x14071b8ce) makes a rising startup climb on (150, 80) and a
+falling one hang (100, 40; from the neutral jump 100, 60). TTT2 has no such test: specialcancels.restore_jump_specials
+puts both scales in one row's requirement list as the action ARC_SCALE (value bytes rising A, B, falling A, B; a
+no-op id for TTT2's interpreter, no TTT2 moveset uses it), and the runtime ("2D arcs") applies the one for the way the
+arc goes when the air move it starts continues the arc.
+
+Tekken 7 also holds an arc still: property 0x822b (handler 0x14071b849: the fighter's byte +0x2b3 = value != 0) stops
+its per-frame step (0x14078c912: no gravity, no height change, no landing; the vertical speed is kept) until 0x822b 0.
+Every jump row into an air move that throws a projectile (Akuma's air fireball, Geese's air Shippukens) takes the hold
+as an action, and the move lets go on its frame 17, after the throw at 16, with a pair of rows that only take actions
+(0x2800), one tested on the arc rising (630) and one falling (631), each 0x822b 0 and 0x822d (vertical speed x A %,
+gravity x B %: rising 130 / 100, falling 100 / 80); the dive kicks (Eliza's d,db,b+K, Akuma's d+K and hyaki kicks)
+hold as properties from their frame 1 to 8..11 before they dive. The hold outlives a move's own 0x8226 when an arc
+is on already (that handler clears it only as it starts one from none: Geese's Shippuken from a jump is held too,
+from the ground it is not). So 0x822b becomes ARC_HOLD (value 1 or 0) wherever it is, and the two rows of a let-go
+become one row taking ARC_HOLD 0 and ARC_SCALE with both scales (release_scale); the runtime holds the arc (its height
+and vertical speed) while the hold is on and scales an arc in flight at once.
+
 Tekken 8 flies Clive Rosfield's jumps and air moves the same way, with the ids 0x8296 (an arc, the same value bytes:
 his jumps 110, 60, 100 at frame 9) and 0x8297 (at frame 0x8001: this air move continues the arc); its other fighters
 carry their jumps' arcs in their animations, as TTT2 does. They convert as Tekken 7's do, and then the air moves are
@@ -56,7 +76,40 @@ from ..ttt2 import animation as A
 ARC, AIR_MOVE = 0x8226, 0x8227            # Tekken 7: start an arc; this air move continues the arc
 ARC8, AIR_MOVE8 = 0x8296, 0x8297          # Tekken 8's
 BAKED, AIR_MARK = 0x822D, 0x822C          # TTT2 (no-op ids): a baked ground arc; a 2D air move
+# An air special's arc scales (rising, falling): an id TTT2's property function sub_03AE86A0 returns on at once (its
+# table for 0x8058..0x827C at 0x03AEE194 sends 0x8251 to the function's end), no TTT2 moveset uses and no id map gives
+# (0x823E, 0x823D's neighbour, is not one: its handler 0x03AFA454 sets the player's bytes +914 / +915)
+ARC_SCALE = 0x8251
+# The arc held still (value 1) or let go (0): the id after ARC_SCALE, which that table sends to the function's end too
+# (no TTT2 moveset, id map, importer property or installed pack has it)
+ARC_HOLD = 0x8252
+# Tekken 7's ids: the hold, the arc's scale (0x822d) and the tests of its way (rising, falling)
+HOLD = {'t7': 0x822b, 't8': None}
+SCALE = {'t7': 0x822d, 't8': None}
+WAY = {'t7': (630, 631), 't8': ()}
 AIR_MARK_FRAME, BAKED_FRAME = 0x4001, 0x8001
+
+
+def release_scale(first, second, game='t7'):
+    """The ARC_SCALE value (rising A, B, falling A, B) of two requirement lists ([(id, value)]) that are one action
+    taken either way the arc goes: one tests the arc rising and the other falling, each has one scale (SCALE), and
+    they are the same otherwise. None when they are not such a pair."""
+    rising, falling = WAY[game] or (None, None)
+    if rising is None:
+        return None
+
+    def split(reqs):
+        ways = [c for c, _ in reqs if c in (rising, falling)]
+        scales = [p & 0xFFFFFFFF for c, p in reqs if c == SCALE[game]]
+        rest = [(c, p) for c, p in reqs if c not in (rising, falling, SCALE[game])]
+        return (ways[0] if len(ways) == 1 else None), (scales[0] if len(scales) == 1 else None), rest
+
+    w1, s1, rest1 = split(first)
+    w2, s2, rest2 = split(second)
+    if None in (w1, w2, s1, s2) or w1 == w2 or rest1 != rest2:
+        return None
+    up, down = (s1, s2) if w1 == rising else (s2, s1)
+    return (up >> 24) << 24 | (up >> 16 & 0xFF) << 16 | (down >> 24) << 8 | (down >> 16 & 0xFF)
 
 
 def height(n, a, g):
