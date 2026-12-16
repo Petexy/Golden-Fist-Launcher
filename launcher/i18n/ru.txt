@@ -5,7 +5,7 @@ android.build_not_started = Программа сборки не запусти�
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Драйвер Vulkan
-android.driver_about = Что рисует игру. Автоматически: Turnip из Mesa, который идёт вместе с приложением, на поддерживаемых им GPU Adreno, иначе собственный драйвер телефона. Драйвер телефона: всегда драйвер телефона. Драйвер, который вы установили: чужой код, который вы сами решили запускать; если он не запустится при старте игры, игра возьмёт «Автоматически». Игра берёт его при запуске.
+android.driver_about = Что рисует игру, с её запуска. Автоматически: Turnip из Mesa, который идёт вместе с приложением, на поддерживаемых им GPU Adreno, иначе собственный драйвер телефона. Драйвер телефона: всегда драйвер телефона. Драйвер, который вы установили: чужой код, который вы сами решили запускать; если он не запустится при старте игры, игра возьмёт «Автоматически».
 android.driver_author = автор: {author}
 android.driver_auto = Автоматически
 android.driver_checked = Проверен на {checked}.
@@ -30,6 +30,7 @@ android.driver_remove_about = Нажмите дважды, чтобы удали
 android.driver_remove_again = Ещё раз, чтобы удалить {name}
 android.driver_set_back = Свой драйвер {name} не сработал ({why}). «Драйвер Vulkan» снова стоит на «Автоматически».
 android.driver_system = Драйвер телефона
+android.driver_toast = {name} не запустился: игра работает с «Автоматически».
 android.driver_version = версия {version}
 android.fighters_not_started = Импортер не запустился ({code}).
 android.game_cannot_open = Выбранную игру не удается открыть ({error}): выберите ее снова в лаунчере.
@@ -57,6 +58,7 @@ android.note_importing = Импорт бойцов
 android.note_kit = Распаковка набора для сборки
 android.note_removing = Удаление бойцов
 android.note_starting = Запуск
+android.shaders_driver_ended = Свой драйвер {name} завершил процесс шейдеров: игра берёт «Автоматически».
 android.share_gpu_check = Поделиться проверкой GPU
 android.share_gpu_check_about = Весь отчёт, через меню «Поделиться» Android.
 android.share_log = Поделиться журналом игры

@@ -547,8 +547,17 @@ final class DriverStore {
         final File dir = new File(c.getCacheDir(), "ttt2"), bin = new File(dir, "pipelines.bin"),
                    owner = new File(dir, "pipelines.driver");
         final String text = Storage.read(owner, 256);
-        final String was = text == null ? "" : text.trim();
-        if (was.equals(key)) return;
+        String was = text == null ? "" : text.trim();
+        // (A cache from before drivers were named, an app that had only these two: Automatic's, as a rule.)
+        if (was.isEmpty() && bin.isFile()) {
+            final boolean turnip = new File(c.getApplicationInfo().nativeLibraryDir, "libvulkan_freedreno.so").isFile()
+                                   && new File("/dev/kgsl-3d0").exists();
+            was = turnip ? "turnip" : "system";
+        }
+        if (was.equals(key)) {
+            if (text == null) writeOwner(owner, key);
+            return;
+        }
         dir.mkdirs();
         if (!was.isEmpty() && bin.isFile() && !bin.renameTo(new File(dir, "pipelines-" + was + ".bin"))) bin.delete();
         final File mine = new File(dir, "pipelines-" + key + ".bin");
@@ -556,11 +565,15 @@ final class DriverStore {
             if (bin.isFile()) bin.delete();
             mine.renameTo(bin);
         }
+        writeOwner(owner, key);
+        Log.i(TAG, "pipelines: " + (was.isEmpty() ? "(none)" : was) + (text == null ? " (not named)" : "") + " -> " + key);
+    }
+
+    private static void writeOwner(File owner, String key) {
         try (OutputStream out = new FileOutputStream(owner)) {
             out.write(key.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             Log.w(TAG, "pipelines: " + e);
         }
-        Log.i(TAG, "pipelines: " + (was.isEmpty() ? "(none named)" : was) + " -> " + key);
     }
 }

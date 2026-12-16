@@ -368,14 +368,15 @@ alone is taken too. The app copies the package into its own files and refuses wh
 package without the library it names, one for a newer Android, or one installed already. Then it tries the driver
 in a process of its own (a crash there ends only that process): it must open with a Vulkan device and pass the GPU
 check's verdict. The row then says the device, its Vulkan version and the driver's version
-("Turnip (Mesa 26.2.8), checked on Adreno (TM) 618: Vulkan 1.4.335, turnip Mesa driver Mesa 26.2.8"), and the
+("Turnip (Mesa 26.2.8): checked on Turnip Adreno (TM) 618 · Vulkan 1.3.354 · turnip Mesa driver Mesa 26.2.8"), and the
 driver is offered in Vulkan driver; a refused one is not kept, and the row says why. `tools/android/turnip.sh` builds
 Turnip from another Mesa release (`MESA_VERSION`, `MESA_SHA256`) and writes it as such a package.
 
-When the game starts with a driver you installed and it does not start there (it fails or ends the game's process),
-the game runs on Automatic, Vulkan driver is set back to Automatic, and both the game and the launcher say which
-driver failed and why. One that starts but makes no picture (no swapchain) is set back to Automatic when you leave
-the game. **Remove {name}** (one row per driver, pressed twice) takes a driver out of the app; if the
+When the game starts with a driver you installed and it does not start there (it fails, or ends the game's or the
+shaders' process), the game runs on Automatic, Vulkan driver is set back to Automatic, the game says which driver
+failed and the launcher says why. One that starts but makes no picture (Android's Vulkan loader makes the swapchain
+from the driver's answers, and it cannot) ends the game at once; the launcher starts it again on Automatic. **Remove
+{name}** (one row per driver, pressed twice) takes a driver out of the app; if the
 game takes it, Vulkan driver goes back to Automatic. Pipelines are kept for each driver apart: Prepare shaders before
 playing makes them for the driver chosen (another driver's are of no use to it), and a driver chosen again finds its
 own. The GPU check (Check the GPU again) checks the driver chosen. On Linux and Windows the game uses the PC's own

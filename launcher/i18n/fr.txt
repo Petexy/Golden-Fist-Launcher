@@ -5,7 +5,7 @@ android.build_not_started = Le programme de la compilation n'a pas démarré ({c
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Pilote Vulkan
-android.driver_about = Ce qui dessine le jeu. Automatique : Turnip de Mesa, fourni avec l'application, sur les GPU Adreno qu'il prend en charge, sinon le pilote du téléphone. Celui du téléphone : toujours le pilote du téléphone. Un pilote que vous avez installé : le code de quelqu'un d'autre, que vous choisissez de lancer ; s'il échoue au lancement du jeu, le jeu prend Automatique. Le jeu le prend à son lancement.
+android.driver_about = Ce qui dessine le jeu, dès son lancement. Automatique : Turnip de Mesa, fourni avec l'application, sur les GPU Adreno qu'il prend en charge, sinon le pilote du téléphone. Celui du téléphone : toujours le pilote du téléphone. Un pilote que vous avez installé : le code de quelqu'un d'autre, que vous choisissez de lancer ; s'il échoue au lancement du jeu, le jeu prend Automatique.
 android.driver_author = par {author}
 android.driver_auto = Automatique
 android.driver_checked = Vérifié sur {checked}.
@@ -30,6 +30,7 @@ android.driver_remove_about = Appuyez deux fois pour supprimer le pilote. Si le 
 android.driver_remove_again = Encore une fois pour supprimer {name}
 android.driver_set_back = Le pilote personnalisé {name} n'a pas fonctionné ({why}). Pilote Vulkan est remis sur Automatique.
 android.driver_system = Celui du téléphone
+android.driver_toast = {name} n'a pas démarré : le jeu tourne avec Automatique.
 android.driver_version = version {version}
 android.fighters_not_started = L'importateur n'a pas démarré ({code}).
 android.game_cannot_open = Le jeu choisi ne peut pas être ouvert ({error}) : choisissez-le de nouveau dans le lanceur.
@@ -57,6 +58,7 @@ android.note_importing = Import des combattants
 android.note_kit = Décompression du kit de compilation
 android.note_removing = Retrait des combattants
 android.note_starting = Démarrage
+android.shaders_driver_ended = Le pilote personnalisé {name} a arrêté le processus des shaders : le jeu prend Automatique.
 android.share_gpu_check = Partager la vérification du GPU
 android.share_gpu_check_about = Le rapport entier, par le menu de partage d'Android.
 android.share_log = Partager le journal du jeu

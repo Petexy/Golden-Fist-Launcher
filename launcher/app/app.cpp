@@ -704,7 +704,7 @@ void App::frame(double t) {
     {
         std::string title, text;
         bool bad = false;
-        if (android::notice(&title, &text, &bad)) toast(title, text, bad);
+        if (android::notice(&title, &text, &bad, running)) toast(title, text, bad);
     }
 #endif
     view_ = model_->view();

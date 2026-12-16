@@ -5,7 +5,7 @@ android.build_not_started = Il programma della compilazione non si è avviato ({
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Driver Vulkan
-android.driver_about = Cosa disegna il gioco. Automatico: Turnip di Mesa, incluso nell'app, sulle GPU Adreno che supporta, altrimenti il driver del telefono. Quello del telefono: sempre il driver del telefono. Un driver che hai installato: codice di altri, che scegli di eseguire; se non parte all'avvio del gioco, il gioco usa Automatico. Il gioco lo usa all'avvio.
+android.driver_about = Cosa disegna il gioco, dal suo avvio. Automatico: Turnip di Mesa, incluso nell'app, sulle GPU Adreno che supporta, altrimenti il driver del telefono. Quello del telefono: sempre il driver del telefono. Un driver che hai installato: codice di altri, che scegli di eseguire; se non parte all'avvio del gioco, il gioco usa Automatico.
 android.driver_author = di {author}
 android.driver_auto = Automatico
 android.driver_checked = Controllato su {checked}.
@@ -30,6 +30,7 @@ android.driver_remove_about = Premi due volte per rimuovere il driver. Se il gio
 android.driver_remove_again = Ancora per rimuovere {name}
 android.driver_set_back = Il driver personalizzato {name} non ha funzionato ({why}). Driver Vulkan è tornato su Automatico.
 android.driver_system = Quello del telefono
+android.driver_toast = {name} non è partito: il gioco usa Automatico.
 android.driver_version = versione {version}
 android.fighters_not_started = L'importatore non si è avviato ({code}).
 android.game_cannot_open = Il gioco scelto non si può aprire ({error}): sceglilo di nuovo nel launcher.
@@ -57,6 +58,7 @@ android.note_importing = Importazione dei lottatori
 android.note_kit = Estrazione del kit di compilazione
 android.note_removing = Rimozione dei lottatori
 android.note_starting = Avvio
+android.shaders_driver_ended = Il driver personalizzato {name} ha chiuso il processo degli shader: il gioco usa Automatico.
 android.share_gpu_check = Condividi il controllo GPU
 android.share_gpu_check_about = Il rapporto completo, tramite il menu di condivisione di Android.
 android.share_log = Condividi il log del gioco

@@ -108,14 +108,14 @@ public class GameActivity extends SDLActivity {
             } catch (java.io.IOException e) {
                 Log.w(TAG, "driver: no mark: " + e);
             }
+            watchFirstPicture();
         }
-        // (A custom driver that did not start now, or in the shaders' process just before: why, over the game.)
+        // (A custom driver that did not start now, or in the shaders' process just before: a short line over the game,
+        // as Android cuts a toast to two lines; the launcher says why.)
         final String[] note = DriverStore.unshownFallback(this);
         if (note != null) {
-            final String shown = texts.get("android.driver_fell_back",
-                                           "The custom driver {name} did not start ({why}). The game runs on Automatic, "
-                                           + "and Vulkan driver is set back to it.",
-                                           "name", note[0], "why", note[1]);
+            final String shown = texts.get("android.driver_toast", "{name} did not start: the game runs on Automatic.",
+                                           "name", note[0]);
             runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
         }
         System.load(library);
@@ -125,6 +125,43 @@ public class GameActivity extends SDLActivity {
             } catch (UnsatisfiedLinkError e) {
                 Log.w(TAG, "the game program cannot take another driver (built before it could): the phone's own");
             }
+        }
+    }
+
+    /**
+     * A custom driver whose swapchain Android's Vulkan loader cannot make (it makes it from the driver's gralloc
+     * answers) leaves the game black, running: the game's log says "no swapchain" before any swapchain. Then the game
+     * ends as if it had stopped (no left mark): the launcher, in front again, reads the driver's mark and the log, sets
+     * Vulkan driver back to Automatic and starts the game again on it, saying why.
+     */
+    private void watchFirstPicture() {
+        final File log = Storage.gameLog(this);
+        final Thread watcher = new Thread(() -> {
+            final long until = SystemClock.uptimeMillis() + 120_000;
+            while (SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(250);
+                final String text = firstOf(log, 256 << 10);
+                if (text.contains("ttt2: GPU: swapchain ")) return;
+                if (text.contains("ttt2: GPU: no swapchain ")) {
+                    Log.w(TAG, "Vulkan: the custom driver made no swapchain: the game ends, the launcher starts it on Automatic");
+                    runOnUiThread(this::finish);
+                    return;
+                }
+            }
+        }, "first picture");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    /** At most `limit` bytes from the start of `file` ("" when it cannot be read). */
+    private static String firstOf(File file, int limit) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            final byte[] bytes = new byte[limit];
+            int n = 0;
+            for (int r; n < limit && (r = in.read(bytes, n, limit - n)) > 0;) n += r;
+            return new String(bytes, 0, n, StandardCharsets.ISO_8859_1);
+        } catch (java.io.IOException e) {
+            return "";
         }
     }
 

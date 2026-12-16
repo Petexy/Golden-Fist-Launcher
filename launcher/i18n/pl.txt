@@ -5,7 +5,7 @@ android.build_not_started = Program kompilacji się nie uruchomił ({code}).
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Sterownik Vulkan
-android.driver_about = Co rysuje grę. Automatycznie: Turnip z Mesy, dołączony do aplikacji, na obsługiwanych przez niego GPU Adreno, w przeciwnym razie własny sterownik telefonu. Sterownik telefonu: zawsze sterownik telefonu. Sterownik, który zainstalowałeś: cudzy kod, który sam decydujesz się uruchomić; jeśli nie ruszy przy starcie gry, gra weźmie Automatycznie. Gra bierze go przy uruchomieniu.
+android.driver_about = Co rysuje grę, od jej uruchomienia. Automatycznie: Turnip z Mesy, dołączony do aplikacji, na obsługiwanych przez niego GPU Adreno, w przeciwnym razie własny sterownik telefonu. Sterownik telefonu: zawsze sterownik telefonu. Sterownik, który zainstalowałeś: cudzy kod, który sam decydujesz się uruchomić; jeśli nie ruszy przy starcie gry, gra weźmie Automatycznie.
 android.driver_author = autor: {author}
 android.driver_auto = Automatycznie
 android.driver_checked = Sprawdzony na {checked}.
@@ -30,6 +30,7 @@ android.driver_remove_about = Naciśnij dwa razy, aby usunąć sterownik. Jeśli
 android.driver_remove_again = Jeszcze raz, aby usunąć {name}
 android.driver_set_back = Własny sterownik {name} nie zadziałał ({why}). Sterownik Vulkan znów jest ustawiony na Automatycznie.
 android.driver_system = Sterownik telefonu
+android.driver_toast = {name} nie ruszył: gra działa na Automatycznie.
 android.driver_version = wersja {version}
 android.fighters_not_started = Importer się nie uruchomił ({code}).
 android.game_cannot_open = Wybranej gry nie da się otworzyć ({error}): wybierz ją ponownie w launcherze.
@@ -57,6 +58,7 @@ android.note_importing = Importowanie zawodników
 android.note_kit = Rozpakowywanie zestawu do kompilacji
 android.note_removing = Usuwanie zawodników
 android.note_starting = Uruchamianie
+android.shaders_driver_ended = Własny sterownik {name} zakończył proces shaderów: gra bierze Automatycznie.
 android.share_gpu_check = Udostępnij sprawdzenie GPU
 android.share_gpu_check_about = Cały raport, przez menu udostępniania Androida.
 android.share_log = Udostępnij dziennik gry

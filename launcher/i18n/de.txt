@@ -5,7 +5,7 @@ android.build_not_started = Das Programm des Builds ist nicht gestartet ({code})
 # docs/LAUNCHER.md#languages. A key left out shows in English.
 
 android.driver = Vulkan-Treiber
-android.driver_about = Was das Spiel zeichnet. Automatisch: Mesas Turnip, das mit der App kommt, auf den Adreno-GPUs, auf denen es läuft, sonst der eigene Treiber des Telefons. Der des Telefons: immer der Treiber des Telefons. Ein Treiber, den du installiert hast: Code von anderen, den du ausführen lässt; scheitert er beim Start des Spiels, nimmt das Spiel Automatisch. Das Spiel übernimmt ihn beim Start.
+android.driver_about = Was das Spiel zeichnet, ab seinem Start. Automatisch: Mesas Turnip, das mit der App kommt, auf den Adreno-GPUs, auf denen es läuft, sonst der eigene Treiber des Telefons. Der des Telefons: immer der Treiber des Telefons. Ein Treiber, den du installiert hast: Code von anderen, den du ausführen lässt; scheitert er beim Start des Spiels, nimmt das Spiel Automatisch.
 android.driver_author = von {author}
 android.driver_auto = Automatisch
 android.driver_checked = Geprüft auf {checked}.
@@ -30,6 +30,7 @@ android.driver_remove_about = Zweimal drücken entfernt den Treiber. Nimmt das S
 android.driver_remove_again = Nochmal, um {name} zu entfernen
 android.driver_set_back = Der eigene Treiber {name} hat nicht funktioniert ({why}). Vulkan-Treiber steht wieder auf Automatisch.
 android.driver_system = Der des Telefons
+android.driver_toast = {name} ist nicht gestartet: Das Spiel läuft mit Automatisch.
 android.driver_version = Version {version}
 android.fighters_not_started = Der Importer ist nicht gestartet ({code}).
 android.game_cannot_open = Das gewählte Spiel lässt sich nicht öffnen ({error}): Wähle es im Launcher erneut.
@@ -57,6 +58,7 @@ android.note_importing = Kämpfer werden importiert
 android.note_kit = Das Build-Kit wird entpackt
 android.note_removing = Kämpfer werden entfernt
 android.note_starting = Startet
+android.shaders_driver_ended = Der eigene Treiber {name} hat den Prozess der Shader beendet: Das Spiel nimmt Automatisch.
 android.share_gpu_check = GPU-Prüfung teilen
 android.share_gpu_check_about = Der ganze Bericht, über das Teilen-Menü von Android.
 android.share_log = Protokoll des Spiels teilen

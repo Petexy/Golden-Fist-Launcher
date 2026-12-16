@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -179,9 +180,7 @@ jobjectArray java_texts(Jni& j) {
         {"android.game_cannot_open",
          tr("android.game_cannot_open", "The chosen game cannot be opened ({error}): choose it again in the launcher.")},
         {"android.game_folders", tr("android.game_folders", "The game's folders cannot be made ready: {error}")},
-        {"android.driver_fell_back",
-         tr("android.driver_fell_back", "The custom driver {name} did not start ({why}). The game runs on Automatic, "
-                                        "and Vulkan driver is set back to it.")},
+        {"android.driver_toast", tr("android.driver_toast", "{name} did not start: the game runs on Automatic.")},
     };
     // (the builder's steps by their ids, "@step compile ...": as the launcher's own list names them)
     for (const StepLine& step : build_steps({}, false, false)) t.emplace_back("step." + step.id, step.text);
@@ -585,6 +584,11 @@ std::string fell_back_text(const StartFailed& f) {
               {{"name", f.name}, {"why", f.why}});
 }
 
+// Over the game, as an Android toast (two lines at most): the launcher's own message says why.
+std::string fell_back_toast(const std::string& name) {
+    return tr("android.driver_toast", "{name} did not start: the game runs on Automatic.", {{"name", name}});
+}
+
 // The game started again, on Automatic, after a custom driver ended its start: `message` over it.
 bool restart_game(const std::string& message) {
     Jni j;
@@ -607,25 +611,27 @@ struct Noticed {
 
 } // namespace
 
-bool notice(std::string* title, std::string* text, bool* bad) {
+bool notice(std::string* title, std::string* text, bool* bad, bool task_running) {
     const uint64_t now = SDL_GetTicks();
     if (!g_noticed.first && now - g_noticed.at < 1000) return false;
     g_noticed.at = now;
-    // A custom driver that ended the game's start while the launcher was not following it (Android ends the
-    // launcher's process while the game runs; the game's job follows it otherwise): the game again, on Automatic.
+    // A custom driver that failed the game's start: what the game's job told when the game ended.
     if (!g_fell_back_now.empty()) {
         *title = tr("android.driver_fell_back_title", "Custom driver not used");
         *text = std::exchange(g_fell_back_now, std::string());
         *bad = true;
         return true;
     }
+    // One that failed it while the launcher was not following the game (Android ended the launcher's process while
+    // the game ran).
     const AppPlaces& a = app_places();
-    if (g_following == 0 && (there(a.logs / "driver-trying") || there(a.logs / "driver-taken")) && !game_running_now()) {
-        if (const auto failed = custom_start_failed()) {
-            const std::string said = fell_back_text(*failed);
-            if (failed->restart) restart_game(said);
+    if (!task_running && g_following == 0 && (there(a.logs / "driver-trying") || there(a.logs / "driver-taken")) && !game_running_now()) {
+        // (Not followed: the launcher came back without the game, as after its own process ended. It is not started
+        // again behind the player's back: Play starts it on Automatic.)
+        if (auto failed = custom_start_failed()) {
+            failed->restart = false;
             *title = tr("android.driver_fell_back_title", "Custom driver not used");
-            *text = said;
+            *text = fell_back_text(*failed);
             *bad = true;
             return true;
         }
@@ -657,9 +663,12 @@ bool notice(std::string* title, std::string* text, bool* bad) {
             return true;
         }
     }
-    // A start that fell back to Automatic by itself (DriverStore.fellBack), not said here yet.
+    // A start that fell back to Automatic by itself (DriverStore.fellBack), not said here yet: once the game ended (a
+    // notice shown while the shaders or the game were starting would be gone under it; Play's shaders are a task,
+    // whose end starts the game's job at once).
     auto note = read_values(drivers_folder() / "fallback.txt");
-    if (!note.empty() && value(note, "launcher_shown") != "yes") {
+    if (!note.empty() && value(note, "launcher_shown") != "yes" && !task_running && g_following == 0 &&
+        !game_running_now()) {
         note["launcher_shown"] = "yes";
         write_values(drivers_folder() / "fallback.txt", note);
         *title = tr("android.driver_fell_back_title", "Custom driver not used");
@@ -784,7 +793,8 @@ std::string checked_line(const InstalledDriver& d) {
     return out;
 }
 
-// (A Remove row's first Enter asks for a second within a few seconds: a tap on it by mistake removes nothing.)
+// (A Remove row's first Enter asks for a second within eight seconds: a tap on it by mistake removes nothing.)
+constexpr uint64_t kRemoveAgainMs = 8000;
 std::string g_remove_armed;
 uint64_t g_remove_armed_at = 0;
 } // namespace
@@ -808,10 +818,10 @@ void add_settings_rows(model::SettingsView& view) {
     driver.control.label = driver.control.choices[static_cast<size_t>(driver.control.chosen)];
     driver.name = tr("android.driver", "Vulkan driver");
     driver.about = tr("android.driver_about",
-                      "What draws the game. Automatic: Mesa's Turnip, which comes with the app, on the Adreno GPUs it "
-                      "runs, else the phone's own driver. The phone's own: always the phone's driver. A driver you "
-                      "installed: someone else's code, which you choose to run; if it fails as the game starts, the "
-                      "game takes Automatic. The game takes it when it starts.");
+                      "What draws the game, from its start. Automatic: Mesa's Turnip, which comes with the app, on the "
+                      "Adreno GPUs it runs, else the phone's own driver. The phone's own: always the phone's driver. A "
+                      "driver you installed: someone else's code, which you choose to run; if it fails as the game "
+                      "starts, the game takes Automatic.");
     if (chosen) {
         driver.notes.push_back(model::text_line(
             tr("android.driver_chosen", "{name}: checked on {checked}.",
@@ -862,7 +872,7 @@ void add_settings_rows(model::SettingsView& view) {
         remove.control.id = "android:driver-remove:" + d.id;
         remove.control.kind = ActionKind::kButton;
         remove.control.destructive = true;
-        const bool armed = g_remove_armed == d.id && SDL_GetTicks() - g_remove_armed_at < 5000;
+        const bool armed = g_remove_armed == d.id && SDL_GetTicks() - g_remove_armed_at < kRemoveAgainMs;
         remove.name = armed ? tr("android.driver_remove_again", "Again to remove {name}", {{"name", short_name(d.name)}})
                             : tr("android.driver_remove", "Remove {name}", {{"name", short_name(d.name)}});
         std::string about = d.name;
@@ -940,7 +950,7 @@ std::string settings_action(const std::string& id, int delta) {
     } else if (id.starts_with("android:driver-remove:")) {
         const std::string drv = id.substr(22);
         const uint64_t now = SDL_GetTicks();
-        if (g_remove_armed != drv || now - g_remove_armed_at >= 5000) {
+        if (g_remove_armed != drv || now - g_remove_armed_at >= kRemoveAgainMs) {
             g_remove_armed = drv;
             g_remove_armed_at = now;
             return error;
@@ -1127,6 +1137,8 @@ struct Service {
     fs::path log, status;
     const char* running; // the activity's method that says whether its process runs
     std::string not_started, ended; // (@error lines: Android did not start it; its process ended before it did)
+    // (When it says more of an ended process than `ended`: its line then, or "".)
+    std::function<std::string()> ended_because;
 };
 
 std::unique_ptr<model::Job> follow_service(const Post& post, model::JobEvents events, Service service) {
@@ -1166,7 +1178,8 @@ std::unique_ptr<model::Job> follow_service(const Post& post, model::JobEvents ev
                 Jni j;
                 missing = j.call_bool(service.running, "()Z") ? 0 : missing + 1;
                 if (missing >= 4 && !read_file(service.status, 256).starts_with("exit ")) {
-                    lines.push_back("@error " + service.ended);
+                    const std::string because = service.ended_because ? service.ended_because() : std::string();
+                    lines.push_back("@error " + (because.empty() ? service.ended : because));
                     code = 1;
                 }
             }
@@ -1193,7 +1206,8 @@ std::unique_ptr<model::Job> follow_build(const Post& post, model::JobEvents even
                                tr("app.android_build_not_started",
                                   "The build's process did not start: Android refused its service."),
                                tr("app.android_build_ended", "The build's process ended before the build did: "
-                                                             "Android stopped it. Install goes on from where it was.")});
+                                                             "Android stopped it. Install goes on from where it was."),
+                              {}});
     static_cast<Followed&>(*job).stop = [] {
         Jni j;
         j.call_void("stopBuild", "()V");
@@ -1210,7 +1224,8 @@ std::unique_ptr<model::Job> follow_fighters(const Post& post, model::JobEvents e
          tr("app.android_fighters_refused", "Android did not start the importer's process."),
          tr("app.android_fighters_ended",
             "Android ended the importer before it was done: the phone most likely ran short of memory. No half-made "
-            "pack is left: close other apps, then do it again (Fighters says what is left to finish).")});
+            "pack is left: close other apps, then do it again (Fighters says what is left to finish)."),
+         {}});
     static_cast<Followed&>(*job).stop = [] {
         Jni j;
         j.call_void("stopFighters", "()V");
@@ -1227,7 +1242,20 @@ std::unique_ptr<model::Job> follow_shaders(const Post& post, model::JobEvents ev
                                tr("app.android_shaders_refused", "Android did not start the shaders' process."),
                                tr("app.android_shaders_ended",
                                   "The shaders' process ended before it was done: Android stopped it. Play makes "
-                                  "the rest as the game needs them.")});
+                                  "the rest as the game needs them."),
+                               // (A custom driver tried as it started, its mark left: the driver ended it.)
+                               [] {
+                                   const std::string tried = read_file(app_places().logs / "driver-trying", 256);
+                                   const size_t sp = tried.find(' ');
+                                   if (sp == std::string::npos || !tried.substr(sp + 1).starts_with("shaders"))
+                                       return std::string();
+                                   const auto v = read_values(drivers_folder() / tried.substr(0, sp) / "driver.txt");
+                                   return tr("android.shaders_driver_ended",
+                                             "The custom driver {name} ended the shaders' process: the game takes "
+                                             "Automatic.",
+                                             {{"name", value(v, "name").empty() ? tried.substr(0, sp)
+                                                                                : value(v, "name")}});
+                               }});
     static_cast<Followed&>(*job).stop = [] {
         Jni j;
         j.call_void("stopShaders", "()V");
@@ -1269,17 +1297,21 @@ std::string json_inner(const std::string& s) {
 
 // The game's activity, in the app's ":game" process: followed until that process ends. A custom driver that failed
 // the game (custom_start_failed) is left for Automatic and the game started again, followed on (unless the player
-// left it).
+// left it); the launcher says so when the game ends (a notice while the game was over it would be gone).
 std::unique_ptr<model::Job> follow_game(const Post& post, model::JobEvents events) {
     auto job = std::make_unique<Followed>();
     job->stop = [] {
         Jni j;
         j.call_void("stopGame", "()V");
     };
+    ++g_following; // (at once: the notices wait for the game's end)
     std::thread([gone = job->gone, post, events] {
-        ++g_following;
         auto started = std::chrono::steady_clock::now();
         bool seen = false, again = false;
+        std::string told;
+        const auto tell = [&] {
+            if (!told.empty()) post([told] { g_fell_back_now = told; });
+        };
         while (!gone->load()) {
             std::this_thread::sleep_for(std::chrono::seconds(1));
             const bool runs = game_running_now();
@@ -1289,15 +1321,15 @@ std::unique_ptr<model::Job> follow_game(const Post& post, model::JobEvents event
             if (!again) {
                 if (const auto failed = custom_start_failed()) {
                     again = true; // (once: Automatic failing too is the game's own end)
-                    const std::string said = fell_back_text(*failed);
-                    post([said] { g_fell_back_now = said; });
-                    if (failed->restart && restart_game(said)) {
+                    told = fell_back_text(*failed);
+                    if (failed->restart && restart_game(fell_back_toast(failed->name))) {
                         started = std::chrono::steady_clock::now();
                         seen = false;
                         continue;
                     }
                 }
             }
+            tell();
             const int code = game_end_code(app_places());
             post([gone, events, code] {
                 if (!gone->load() && events.exited) events.exited(code);
@@ -1305,6 +1337,7 @@ std::unique_ptr<model::Job> follow_game(const Post& post, model::JobEvents event
             --g_following;
             return;
         }
+        tell();
         --g_following;
     }).detach();
     return job;

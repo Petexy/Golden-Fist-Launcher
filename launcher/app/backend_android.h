@@ -99,9 +99,9 @@ std::vector<InstalledDriver> installed_drivers();
 // start.
 bool install_driver(const std::string& uri, const std::string& name, std::string* error);
 // Looked at once a second: a message for the player (a driver installed or refused, a custom driver that did not
-// start and the game took Automatic). True when there is one. It also starts the game again on Automatic when a
-// custom driver ended the game's start (the game's process gone, the start's marks left: DriverStore).
-bool notice(std::string* title, std::string* text, bool* bad);
+// start and the game took Automatic). True when there is one. A custom driver's is kept while a task runs
+// (`task_running`: Play's shaders) or the game does: the game would come up over it.
+bool notice(std::string* title, std::string* text, bool* bad, bool task_running);
 
 // Settings > Launcher's rows of the phone's (after the model's): the Vulkan driver (a choice: Automatic, the phone's
 // own, each driver installed), Install a driver... (the system's picker: App opens it for "android:driver-install"),
