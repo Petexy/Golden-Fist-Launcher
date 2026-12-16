@@ -420,9 +420,19 @@ void test_file(const fs::path& root) {
     // a folder or a device; nor a large one. Each says why on the page.
     const fs::path pipe = root / "pipe" / "keyboard.ini";
     fs::create_directories(pipe.parent_path());
-    check(::mkfifo(pipe.c_str(), 0644) == 0, "file: a pipe made");
-    notes = {};
-    check(Keymap::load(pipe, &notes) == Keymap() && notes.error == "it is not a file", "file: a pipe is not read");
+    const bool piped = ::mkfifo(pipe.c_str(), 0644) == 0;
+#if defined(__ANDROID__)
+    // (adb's shell may not make a FIFO in /data/local/tmp, SELinux's rule: then there is no pipe to read.
+    // tools/android/tests-excluded.txt.)
+    if (!piped && errno == EACCES) {
+        std::printf("left out on Android: keyboard.ini as a pipe (mkfifo: %s)\n", std::strerror(errno));
+    } else
+#endif
+    {
+        check(piped, "file: a pipe made");
+        notes = {};
+        check(Keymap::load(pipe, &notes) == Keymap() && notes.error == "it is not a file", "file: a pipe is not read");
+    }
     notes = {};
     check(Keymap::load(root / "pipe", &notes) == Keymap() && notes.error == "it is not a file",
           "file: a folder is not read");

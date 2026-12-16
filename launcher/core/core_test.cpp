@@ -907,10 +907,16 @@ void test_system() {
             blocked = run_output({"sh", "-c", "grep SigBlk /proc/self/status"});
         });
         worker.join();
+#if !defined(__ANDROID__)
         check(leaky > 2 && fds == std::optional<std::string>("closed\n"),
               "run: the launcher's files are closed in the probe (" + fds.value_or("none") + ")");
         check(blocked && blocked->find("SigBlk:\t0000000000000000") != std::string::npos,
               "run: no signal blocked in the probe (" + blocked.value_or("none") + ")");
+#else
+        // (Android: nothing runs this probe there, a phone has no compiler to ask (system.cpp), and its C library has
+        // no closefrom action before API 34 and keeps its own signal 32 blocked: tools/android/tests-excluded.txt.)
+        check(fds && blocked, "run: the probe's output");
+#endif
         ::close(leaky);
     }
 }
@@ -1157,10 +1163,18 @@ void test_display(const fs::path& root) {
               resolution_label(display::Resolution::k1080) == "1920 \u00d7 1080" &&
               resolution_label(display::Resolution::k2880) == "5120 \u00d7 2880",
           "display: the list's names");
+#if !defined(__ANDROID__)
     check(automatic_size(720) == "1280 \u00d7 720" && automatic_size(1080) == "2560 \u00d7 1440" &&
               automatic_size(1440) == "2560 \u00d7 1440" && automatic_size(2160) == "3840 \u00d7 2160" &&
               automatic_size(0) == "1280 \u00d7 720" && automatic_size(4320) == "5120 \u00d7 2880",
           "display: automatic sizes");
+#else
+    // (A phone: the screen's size, at most 1920 x 1080.)
+    check(automatic_size(720) == "1280 \u00d7 720" && automatic_size(1079) == "1280 \u00d7 720" &&
+              automatic_size(1080) == "1920 \u00d7 1080" && automatic_size(1440) == "1920 \u00d7 1080" &&
+              automatic_size(0) == "1280 \u00d7 720" && automatic_size(4320) == "1920 \u00d7 1080",
+          "display: automatic sizes (a phone's)");
+#endif
 
     // Android's first graphics settings, by the GPU its GPU check names.
     check(gpu_tier("gpu check: Device: Adreno (TM) 618 (graphics chip)\n") == GpuTier::kLow &&
@@ -1177,12 +1191,22 @@ void test_display(const fs::path& root) {
 
     // What the page says of the monitors: figures only when the game surely
     // goes by them (one monitor; with more, every one below 100 Hz).
+#if !defined(__ANDROID__)
     check(automatic_note({{1080, 60000}}) == "Automatic: enough to cover the display (2560 \u00d7 1440 on this one)." &&
               automatic_note({{2160, 0}}) == "Automatic: enough to cover the display (3840 \u00d7 2160 on this one)." &&
               automatic_note({{0, 60000}}) == "Automatic: enough to cover the display." &&
               automatic_note({}) == "Automatic: enough to cover the display." &&
               automatic_note({{1080, 60000}, {1080, 60000}}) == "Automatic: enough to cover the main display.",
           "display: the Automatic note");
+#else
+    check(automatic_note({{1080, 120000}}) ==
+                  "Automatic: the screen's size, up to 1920 \u00d7 1080 (1920 \u00d7 1080 on this phone)." &&
+              automatic_note({{720, 60000}}) ==
+                  "Automatic: the screen's size, up to 1920 \u00d7 1080 (1280 \u00d7 720 on this phone)." &&
+              automatic_note({{0, 60000}}) == "Automatic: the screen's size, up to 1920 \u00d7 1080." &&
+              automatic_note({}) == "Automatic: the screen's size, up to 1920 \u00d7 1080.",
+          "display: the Automatic note (a phone's)");
+#endif
     check(hertz_text(60000) == "60" && hertz_text(59940) == "60" && hertz_text(99499) == "99" &&
               hertz_text(99500) == "99.5" && hertz_text(99982) == "99.98" && hertz_text(99999) == "99.99" &&
               hertz_text(99900) == "99.9" && hertz_text(100000) == "100" && hertz_text(143998) == "144",
@@ -1640,9 +1664,16 @@ void test_way_back(const fs::path& root) {
     install(old_one);
     check(keep_previous(image).empty() && read_all(previous) == old_one, "way back: kept");
     struct stat a = {}, b = {};
+#if !defined(__ANDROID__)
     check(::stat(image.c_str(), &a) == 0 && ::stat(previous.c_str(), &b) == 0 && a.st_ino == b.st_ino &&
               (b.st_mode & 0777) == 0755,
           "way back: a hard link, executable");
+#else
+    // (AppImages are Linux's; adb's shell may not make a hard link on Android, and the copy it falls back to is what
+    // "kept" checked: only that it is executable here. tools/android/tests-excluded.txt.)
+    check(::stat(image.c_str(), &a) == 0 && ::stat(previous.c_str(), &b) == 0 && (b.st_mode & 0777) == 0755,
+          "way back: executable");
+#endif
     check(keep_previous(image).empty(), "way back: kept again over an earlier one");
     const auto update = [&](const std::string& new_one) {
         install(old_one);

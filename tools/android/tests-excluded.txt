@@ -1,0 +1,16 @@
+# The tests of an Android tests build (tools/android/build.sh TESTS=1) that are not run on the device, each with why.
+# Every other test runs there (ctest through tools/android/test_on_device.sh). Lines: NAME REASON (NAME may end in *
+# for every test it starts); tools/android/run_tests.sh gives ctest -E the names and prints the reasons.
+character_import_test       the PC's Python (tools/characters' importer, unittest): no Android program; the Linux jobs run it
+launcher_i18n_catalogs      the PC's Python (launcher/i18n/extract.py --check): no Android program; the Linux jobs run it
+launcher_old_launcher_test  the PC's dbus-run-session around the program (an old GTK launcher on a Linux desktop's session bus): Android has none
+launcher_ui_shot_*          SDL's video in a program adb starts waits for an activity's lifecycle that never comes (SDL 3's Android video needs the app's SDLActivity): the launcher's drawing is checked in the app instead (tools/android/smoke_apk.sh: its first frame and a screenshot)
+launcher_smoke_screenshot   the same: SDL's video outside an app on Android waits for an activity forever
+display_settings_test       its expectations are the PC's (the resolutions 720p to 5K, Automatic's scales, TTT2_SCALE's values, Full detail by default); Android's differ on purpose (host/display_settings.h): its defaults are checked in the app (smoke_apk.sh), its file reading (host::io::read_whole) by keymap_test and game_settings_test
+launcher_model_test         its goldens are the PC's views (launcher/model/tests/golden: Linux, Windows); the Android build's views differ on purpose (no install folder to open, "this phone", each game's fighters under a heading)
+# Cases inside tests that are left out on Android (#if defined(__ANDROID__) in the test, with the same reason):
+#   launcher_core_test    run_output's probe (files closed, no signal blocked): not called on Android (no compiler to
+#                         ask; bionic has no closefrom spawn action before API 34 and keeps its own signal 32 blocked);
+#                         the AppImage's way back as a hard link: AppImages are Linux's, adb's shell may not link there
+#   launcher_keymap_test  keyboard.ini as a pipe: adb's shell may not make a FIFO in /data/local/tmp (SELinux); skipped
+#                         only when mkfifo is refused
