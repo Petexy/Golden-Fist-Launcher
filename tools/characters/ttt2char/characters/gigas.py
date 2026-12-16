@@ -9,8 +9,8 @@ SHORT_NAME = 'GIGAS'
 TEKKEN7_ID = 25
 TEKKEN7_CODE = 'crz'
 CODE = 'crz'
-REVISION = 3                  # his moves' sound effects (Tekken 7's bank 15); his Overkill throw at his own frames (2);
-                              # his Claw Hammer deals 20 when it ends a juggle (3)
+REVISION = 4                  # his moves' sound effects (Tekken 7's bank 15); his Overkill throw at his own frames (2);
+                              # his Claw Hammer deals 20 when it ends a juggle (3); his own Tekken 7 tailspin (4)
 SEX = 'male'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -84,6 +84,9 @@ MOVESET = {
     # his Claw Hammer (1+3 / 2+4 on an opponent in the air: Cz_air_n, Tekken 7's 60) deals 20 when it ends a juggle
     # (TTT2 never scales a throw's damage in a combo); a jumping opponent still takes the 60
     'juggle_throw_damage': {'Cz_air_n': 20},
+    # his tailspin (Cz_1lkrp, Cz_yoko_rp): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead of the donor's
+    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^Cz_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['cz_s%02d' % k for k in range(3)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['cz_w%02d' % k for k in range(3)])],         # win poses

@@ -10,9 +10,9 @@ TEKKEN7_ID = 32
 TEKKEN7_CODE = 'mrx'
 CODE = 'mrx'
 SEX = 'male'
-REVISION = 3                  # his gauge (1: packs made before have his EX moves free); its full sound (2);
+REVISION = 4                  # his gauge (1: packs made before have his EX moves free); its full sound (2);
                               # his cancel rows' sound effects, his own back-turned kicks, Demon Flip in the air
-                              # and its Hyakkigozan landing (3)
+                              # and its Hyakkigozan landing (3); his own Tekken 7 tailspin (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (
@@ -145,6 +145,9 @@ MOVESET = {
         'Co_t_slp00': ('Co_syarp03',),
         'Co_syalp00': ('Co_syarp03',),
     },
+    # his counter-hit tailspin (Mx_rklk, Ry_EXtatumaki4, Ry_6lrk_EXtatumaki3): Tekken 7's own sDw_screwR (airborne 1-39,
+    # 95 frames) instead of the donor's namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^Mx_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['mx_s%02d' % k for k in range(6)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['mx_w%02d' % k for k in range(2)])],         # win poses

@@ -9,7 +9,7 @@ SHORT_NAME = 'FAHKUMRAM'
 TEKKEN7_ID = 54
 TEKKEN7_CODE = 'nsc'
 CODE = 'nsc'
-REVISION = 1                  # his moves' sound effects (Tekken 7's bank 15)
+REVISION = 2                  # his moves' sound effects (Tekken 7's bank 15); his own Tekken 7 tailspin (2)
 SEX = 'male'
 
 # Ordered entries for the in-game preset chooser (asset names, never game data).
@@ -106,6 +106,9 @@ MOVESET = {
     'name': '[FAHKUMRAM]',
     # Preserve Fahk's running 3 (ncss_mach) and d+4 (ncss_2rk), despite generic names.
     'own_moves': r'^(Co_runlk00|Co_t_srk00)$',
+    # his tailspin (Nc_lkrkrk, his Rage Drive): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead of the
+    # donor's namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^Nc_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['nc_s%02d' % k for k in range(4)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['nc_w%02d' % k for k in range(3)])],         # win poses

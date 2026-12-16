@@ -10,8 +10,8 @@ SHORT_NAME = 'LEROY'
 TEKKEN7_ID = 53
 TEKKEN7_CODE = 'nsb'
 CODE = 'nsb'
-REVISION = 2                  # his moves' sound effects (Tekken 7's bank 15); effects at his cane's point;
-                              # his parries: b+2 and the ones that follow it (2)
+REVISION = 3                  # his moves' sound effects (Tekken 7's bank 15); effects at his cane's point;
+                              # his parries: b+2 and the ones that follow it (2); his own Tekken 7 tailspin (3)
 SEX = 'male'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -83,6 +83,9 @@ MOVESET = {
     'name': '[LEROY]',
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('Nb_WK_4LP', 'Nb_WK_6RK', 'Nb_jpWK02F', 'Nb_t_sWP00'), True),
+    # his counter-hit tailspin (Nb_rk00F2): Tekken 7's own sDw_screwR (airborne 1-39, 95 frames) instead of the donor's
+    # namesake (TTT2's: airborne 1-32, 85 frames, the opponent down 10 frames sooner)
+    'own_reactions': ('sDw_screwR',),
     'drop_moves': r'^Nb_Direct$',
     # the cane (convert/moveset.py FLAG_ON): d/f+2+3 brings it out once (Nb_Stick00, which uses it up), then d/f+2+3
     # is d/f+2 (Nb_t_srpF)
