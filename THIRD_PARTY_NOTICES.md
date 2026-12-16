@@ -94,6 +94,7 @@ that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
 | zlib 1.3.1, zstd 1.5.7 | zlib; BSD 3-Clause | `CMakeLists.txt` | the game and its tools on Windows |
 | volk (Arseny Kapoulkine), vulkan-sdk-1.4.335.0 | MIT | `runtime/CMakeLists.txt` | the game on Android (built in) |
 | Mesa 26.3.2's Turnip Vulkan driver | MIT for the most part, parts Apache-2.0, BSD 3-Clause, BSL-1.0 (Mesa's `docs/license.rst`, `licenses/`) | `tools/android/turnip.sh` | the game on Adreno phones, loaded beside it (not built in) |
+| LLVM's clang and lld (one program, `libclang-ld-lld.so`) and the build kit's libraries | Apache-2.0 with the LLVM exception; the kit's libraries under their own (the kit's `NOTICE`) | `tools/android/toolchain.sh`, `tools/android/sysroot.sh` | building the game on Android phones (in the APK) |
 | llvm-mingw's libc++ and libunwind (Apache-2.0 with the LLVM exception) and winpthreads (MIT, parts BSD 3-Clause) | as named | `tools/windows-bootstrap.lock.json` | the programs built on a Windows PC (built in, or as DLLs beside the game) |
 
 On Linux the game program and the kit's programs also link the system's SDL3 (zlib), shaderc (Apache-2.0), the Vulkan

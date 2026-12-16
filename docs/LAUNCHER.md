@@ -1,8 +1,8 @@
 # Golden Fist Launcher
 
 Golden Fist Launcher (called Ultimate Launcher up to 0.8.0) installs, updates and starts Tekken Tag Tournament 2 and
-adds fighters to it, in one window, on Linux and on Windows. This page describes its screens, what it needs on your PC,
-how it updates itself, and the Windows launcher's own parts. How to build it yourself: [Building from
+adds fighters to it, in one window, on Linux, on Windows and on Android phones. This page describes its screens, what it
+needs on your PC, how it updates itself, the Windows launcher's own parts and the Android app's. How to build it yourself: [Building from
 source](BUILDING.md#building-the-launcher).
 
 ## Contents
@@ -39,7 +39,8 @@ mouse or a controller, on three screens: **Home**, **Fighters** and **Settings**
 
 Nothing of the game is in the launcher: the game program is built on your PC
 by the launcher's kit (`build/launcher/kit`: `ttt2-build`, `cafe-recomp` and
-the runtime) with your C++ compiler, in a few minutes.
+the runtime) with your C++ compiler, in a few minutes. On Android the app carries
+the kit and its own compiler, and builds the game on the phone (up to an hour).
 
 ### By touch
 
@@ -59,7 +60,7 @@ or a controller they come back to where you left them.
 ### Home
 
 **Install** on Home takes your `.wua` and a folder (chosen in the launcher's own
-file browser, or the system's picker), checks the PC, builds the game program for it from
+file browser, or the system's picker), checks the PC (or phone), builds the game program for it from
 the archive and installs the game with its menu entry, as `ttt2 --install`
 does; then Home has **Play** and **Uninstall** (saves and added characters are kept unless you
 tick them; of a save folder you chose with `TTT2_SAVE_DIR`, only the game's
