@@ -1263,8 +1263,10 @@ class Converter:
     true_reqs = frozenset()             # (requirement, parameter) pairs true by the definition, set by __init__
     gated_damage8 = False               # the definition's MOVESET['gated_damage8'] (GATED_DAMAGE8), set by __init__
     # reactions of the fighter's that keep their own move where the reaction evidence puts another of the same kind in
-    # their place (MOVESET['own_reactions']: source names, '#<index>' for unnamed Tekken 8 moves (resolve_keys);
-    # target()), by __init__
+    # their place, or the donor has a move of the same name (MOVESET['own_reactions']: source names, '#<index>' for
+    # unnamed Tekken 8 moves (resolve_keys); target()), by __init__. Geese's ws3 tailspin sDw_screwR: the donor's
+    # (TTT2's common one) is airborne 1-32 where Tekken 7's is 1-39, the opponent down 7 frames sooner, before he can
+    # follow up (his other five tailspins, which Lars has not, were his own already)
     own_reactions = frozenset()
     flag_reqs, flag_props = {}, {}      # the definition's state flags (FLAG_ON): test id -> (variable, kind), property
                                         # id -> variable, set by __init__
@@ -1581,7 +1583,7 @@ class Converter:
             return self.delta_move[mid]
         n = self.name(mid)
         standing8 = reaction and self.game == 't8' and self.standing8(mid)       # (FLOAT8, GUARD_FROM8)
-        if n in self.dn:
+        if n in self.dn and n not in self.own_reactions:
             return self.guard_copy8(mid, self.dn[n]) if standing8 else self.dn[n]
         r = self.react_remap.get(n) if n not in PRESERVE_T7_REACTIONS and n not in self.own_reactions else None
         if r and r in self.dn and self.other_fall(mid, self.dn[r]):
@@ -1597,7 +1599,8 @@ class Converter:
             return self.guard_copy8(mid, self.dn[r]) if standing8 else self.dn[r]
         # Shared attacks (FC jabs/kicks, jump attacks, throw follow-ups) can be absent from the donor too.
         # Import them when a retained input/follow-up reaches them, not only when a reaction needs them.
-        if self.cls[mid] == 'T' and not DROP_T_RE.search(n) and (
+        own = self.cls[mid] == 'G' and n in self.own_reactions          # (a donor namesake refused: own_reactions)
+        if (self.cls[mid] == 'T' or own) and not DROP_T_RE.search(n) and (
                 self.alloc_ok or self.is_state(mid) or (input_target and self.shared_input_target(mid))):
             idx = len(self.T['moves'])
             self.newidx[mid] = idx

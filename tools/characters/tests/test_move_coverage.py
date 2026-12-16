@@ -114,6 +114,16 @@ class SharedAttacks(unittest.TestCase):
         self.assertEqual(c.target(1), 42)
         self.assertEqual(c.queue, [0])
 
+    def test_own_reactions_are_imported_instead_of_the_donors_namesake(self):
+        # Geese's ws3 tailspin: the donor's sDw_screwR (TTT2's, airborne 1-32) is another length than Tekken 7's
+        c = converter(source(['sDw_screwR', 'sDw_screwL']))
+        c.dn.update(sDw_screwR=42, sDw_screwL=43)
+        c.cls = ['G', 'G']                                      # (classify: names the donor has)
+        c.own_reactions, c.alloc_ok = frozenset({'sDw_screwR'}), 1     # (MOVESET['own_reactions'])
+        self.assertEqual(c.target(0), 0)
+        self.assertEqual(c.target(1), 43)
+        self.assertEqual(c.queue, [0])
+
     def test_cancel_list_retains_input_window_and_target_zero(self):
         k = source(['Co_syalp00'])
         row = dict(direction=0, button=0x40000001, req=0, extradata=0, win_start=3, win_end=17,

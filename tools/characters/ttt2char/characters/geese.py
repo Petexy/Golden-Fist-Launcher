@@ -144,6 +144,8 @@ MOVESET = {
     # MAX mode's f,d,d/f+1+2: its second hit's tailspin (screw entry) on the opponent its first hit lifted
     # (moveset.LIFTED_SCREW)
     'lifted_screws': True,
+    # ws3's tailspin: Tekken 7's own (airborne 1-39) instead of the donor's namesake (1-32: down before he recovers)
+    'own_reactions': ('sDw_screwR',),
     'buffered_special_cancels': True,
     'strict_special_cancel_gates': True,
     'buffered_normal_followups': True,
