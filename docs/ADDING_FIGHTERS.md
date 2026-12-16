@@ -193,7 +193,8 @@ tubes.
 Akuma, Eliza and Geese, Tekken 7's fighters from 2D games, bring Tekken 7's gauge with its HUD: EX moves and supers
 spend it, Geese's fills three stocks and has his MAX mode, and Practice's FULL GAUGE keeps it full
 ([Practice](PRACTICE.md#ultimate-settings)). Their jumps and air moves fly Tekken 7's arcs, and a fireball or super
-that hits more than once hits as many times as in Tekken 7, 8 frames apart.
+that hits more than once deals every hit: Shakunetsu and the EX Hadouken 8 frames apart as in Tekken 7, the others
+one right after another.
 
 They are drawn with more polygons than the game's own fighters (two to four times
 as many: a Tekken 8 fighter the most), which a phone or a slower graphics chip
