@@ -5371,6 +5371,13 @@ PPC_FUNC(sub_069DF470) {
 // An air move that throws a projectile (Akuma's air fireball: frame 16)
 // hangs at its height until it has thrown it: falling on, one made late in
 // the jump touched down first, and going to ground_fall skipped the throw.
+// An air special cancelled out of a jump (Eliza's dive kicks, Akuma's air
+// Tatsumaki) scales the arc as Tekken 7 does when it takes the row (its
+// action 0x822d: vertical speed and gravity by A % and B %, rising 150 / 80,
+// falling 100 / 40 or 60: a falling startup hangs): the row's requirement
+// list runs 0x8251 (value bytes rising A, B, falling A, B; the importer's
+// specialcancels.restore_jump_specials) as it is taken, and the air move
+// that continues the arc next takes the scales for the way the arc goes.
 namespace {
 constexpr uint32_t kPlayerY = 4, kPlayerFrame = 212, kPlayerFrame2 = 240, kPlayerFrameF = 248,
                    kPlayerFrameF2 = 252, kPlayerFrameFixed = 256, kPlayerMove = 280, kPlayerVy = 360,
@@ -5380,7 +5387,7 @@ constexpr uint32_t kMoveGroundFall = 0x48, kMoveProperties = 0x50; // properties
 constexpr uint32_t kProjectileSpawnProp = 0x8168;
 constexpr uint32_t kSlowMotionScale = 0x1030CD80; // f32 (sub_04E1A410)
 constexpr float kTitleGravity = 6.0f;             // 0x102520E4
-constexpr uint32_t kArcProp = 0x8226, kArcBakedProp = 0x822D, kArcAirMoveProp = 0x822C;
+constexpr uint32_t kArcProp = 0x8226, kArcBakedProp = 0x822D, kArcAirMoveProp = 0x822C, kArcScaleProp = 0x8251;
 constexpr uint32_t kHeld = 2;                     // player +424 while an air move waits for the touchdown
 
 struct Arc2D {
@@ -5391,6 +5398,20 @@ struct Arc2D {
     float y = 0, vy = 0;    // kPhysics: after the last step
 };
 std::map<uint32_t, Arc2D> g_arcs; // by player
+// An air special's arc scales (kArcScaleProp's value), taken by the next air move out of `from` (the move the row
+// was taken in: the jump, or the air move itself when the action runs after the move changed), by player.
+struct ArcScale {
+    uint32_t value = 0, from = 0;
+};
+std::map<uint32_t, ArcScale> g_arc_scales;
+
+// The arc's vertical speed and gravity scaled as Tekken 7's 0x822d (0x14071b8ce) does, by the value's rising or
+// falling pair (none at the top, as Tekken 7's tests 630 / 631: vy > 0, vy < 0).
+void scale_arc(uint32_t value, float& vy, float& g) {
+    const uint32_t pair = vy > 0.0f ? value >> 16 : vy < 0.0f ? value : 0x6464;
+    vy *= static_cast<float>(pair >> 8 & 0xFF) / 100.0f;
+    g *= static_cast<float>(pair & 0xFF) / 100.0f;
+}
 
 float slow_motion(uint32_t player) { // sub_04E1A410
     const float k = loadf(kSlowMotionScale);
@@ -5435,8 +5456,20 @@ float arc_height(const Arc2D& s, int32_t n) {
 }
 
 void arc_property(uint32_t player, uint32_t id, uint32_t value) {
-    Arc2D& s = g_arcs[player];
     const uint32_t move = load(player + kPlayerMove);
+    if (id == kArcScaleProp) { // (a row's action: the move is still the one it is taken in)
+        g_arc_scales[player] = ArcScale{value, move};
+        return;
+    }
+    Arc2D& s = g_arcs[player];
+    // the scales of a row taken in the move the arc is in, for the air move that continues it now (each air move
+    // that starts takes or drops them; a new jump drops them)
+    ArcScale scale{};
+    if (const auto it = g_arc_scales.find(player); it != g_arc_scales.end() && s.move != move) {
+        if (id == kArcAirMoveProp && (it->second.from == s.move || it->second.from == move))
+            scale = it->second; // (taken in the move the arc is in, or run as the new move started)
+        if (id == kArcAirMoveProp || it->second.from != move) g_arc_scales.erase(it);
+    }
     const float a = static_cast<float>(value >> 24), g = static_cast<float>((value >> 16) & 0xFF) / 10.0f;
     if (id == kArcBakedProp) {
         s = Arc2D{};
@@ -5448,16 +5481,25 @@ void arc_property(uint32_t player, uint32_t id, uint32_t value) {
         s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
     } else if (id == kArcAirMoveProp) {
         if (s.move == move) return; // the property runs again
+        float vy;
         if (s.mode == Arc2D::kBaked) {
             const int32_t n = std::max(0, s.n);
             storef(player + kPlayerY, std::max(1.0f, arc_height(s, n)));
-            storef(player + kPlayerVy, s.a - s.g * static_cast<float>(n));
+            vy = s.a - s.g * static_cast<float>(n);
         } else if (s.mode == Arc2D::kPhysics) {
             storef(player + kPlayerY, s.y);
-            storef(player + kPlayerVy, s.vy);
+            vy = s.vy;
         } else {
             return;
         }
+        if (scale.from) {
+            const float vy0 = vy, g0 = s.g;
+            scale_arc(scale.value, vy, s.g);
+            if (traces().projectiles)
+                std::fprintf(stderr, "ttt2: %08X arc scaled (%08X): vy %.1f -> %.1f, gravity %.2f -> %.2f\n", player,
+                             scale.value, vy0, vy, g0, s.g);
+        }
+        storef(player + kPlayerVy, vy);
         store8(player + kPlayerHover, 0);
         s.mode = Arc2D::kPhysics;
         s.move = move;
@@ -5627,6 +5669,12 @@ PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     if ((id == kArcProp || id == kArcBakedProp || id == kArcAirMoveProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         arc_property(player, id, load(ctx.r[4] + 4));
+    if (id == kArcScaleProp && slot_of_id(load(player + kPlayerSelectId)) >= 0) { // (a requirement list's action)
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: %08X arc scale %08X (pass %u) in move frame %u\n", player, load(ctx.r[4] + 4),
+                         ctx.r[5], load(player + kPlayerFrame));
+        arc_property(player, id, load(ctx.r[4] + 4));
+    }
     if (id == kContinueProp && ctx.r[5] == 0 && slot_of_id(load(player + kPlayerSelectId)) >= 0)
         continue_move(player, load(ctx.r[4] + 4));
     if ((id == kSummonProp || id == kDismissProp || id == kHoldProp) && ctx.r[5] == 0 &&

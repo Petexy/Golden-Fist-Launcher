@@ -133,6 +133,10 @@ MOVESET = {
         'Ry_shoryuB2': ('Mx_saving_cn',),
     },
     'noncontact_special_cancels': ('Ry_hadohB', 'Ry_hadoh', 'Ry_Shadoh', 'Ry_ShadohB', 'Ry_ShadohB2'),
+    # his air Tatsumaki (jump, qcb+3 / 4 / 3+4): Tekken 7's jumps go on to it on a rising (630) and a falling (631)
+    # row, which TTT2 has no test for (specialcancels.restore_jump_specials)
+    'jump_special_inputs': ('Mx_tatumaki_air', 'Mx_tatumaki_airF', 'Mx_tatumaki_airB',
+                            'Mx_tatumaki_airEX', 'Mx_tatumaki_airEXF', 'Mx_tatumaki_airEXB'),
     # Preserve T7's early motion capture and contact-time dispatch.
     'buffered_special_cancels': True,
     'buffered_special_timing': {

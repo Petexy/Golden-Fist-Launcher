@@ -28,6 +28,14 @@ hips channel, the fighter's own height stays 0), so:
 
 TTT2's property interpreter ignores 0x8226, 0x822C and 0x822D, and no TTT2 moveset uses them.
 
+An air special cancelled out of a jump (Eliza's dive kicks, Akuma's air Tatsumaki: rows of the jump that test the
+arc's way, 630 rising / 631 falling) scales the arc as Tekken 7 takes the row: its action 0x822d (value bytes A, B:
+the vertical speed x A %, the gravity x B %; Tekken 7 0x14071b8ce) makes a rising startup climb on (150, 80) and a
+falling one hang (100, 40; from the neutral jump 100, 60). TTT2 has no such test: specialcancels.restore_jump_specials
+puts both scales in one row's requirement list as the action ARC_SCALE (value bytes rising A, B, falling A, B; a
+no-op id for TTT2's interpreter, no TTT2 moveset uses it), and the runtime ("2D arcs") applies the one for the way the
+arc goes when the air move it starts continues the arc.
+
 Tekken 8 flies Clive Rosfield's jumps and air moves the same way, with the ids 0x8296 (an arc, the same value bytes:
 his jumps 110, 60, 100 at frame 9) and 0x8297 (at frame 0x8001: this air move continues the arc); its other fighters
 carry their jumps' arcs in their animations, as TTT2 does. They convert as Tekken 7's do, and then the air moves are
@@ -49,6 +57,10 @@ from ..ttt2 import animation as A
 ARC, AIR_MOVE = 0x8226, 0x8227            # Tekken 7: start an arc; this air move continues the arc
 ARC8, AIR_MOVE8 = 0x8296, 0x8297          # Tekken 8's
 BAKED, AIR_MARK = 0x822D, 0x822C          # TTT2 (no-op ids): a baked ground arc; a 2D air move
+# An air special's arc scales (rising, falling): an id TTT2's property function sub_03AE86A0 returns on at once (its
+# table for 0x8058..0x827C at 0x03AEE194 sends 0x8251 to the function's end), no TTT2 moveset uses and no id map gives
+# (0x823E, 0x823D's neighbour, is not one: its handler 0x03AFA454 sets the player's bytes +914 / +915)
+ARC_SCALE = 0x8251
 AIR_MARK_FRAME, BAKED_FRAME = 0x4001, 0x8001
 
 
