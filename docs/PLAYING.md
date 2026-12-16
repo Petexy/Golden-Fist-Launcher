@@ -74,9 +74,11 @@ starts fullscreen is a [setting](#display-settings)).
 - **120 frames per second** on displays of 100 Hz and more: between each
   two frames the game renders, the port shows one more, drawn from the same
   frame with the camera, objects and character skeletons blended halfway.
-  The game's logic, physics and hitboxes stay at 60 Hz. When other programs
-  keep the GPU busy, frames go out without their extra frame rather than
-  slowing the game down. The launcher's Settings can turn it off.
+  The game's logic, physics and hitboxes stay at 60 Hz. When the GPU cannot
+  draw the extra frames in time (a weaker graphics chip, or other programs
+  keeping it busy), they are left out and the game holds 60 rather than
+  slowing down; it tries them again every few seconds. The launcher's
+  Settings can turn it off.
 - **Higher resolutions**: up to 4x the original 720p; by default the
   smallest scale that covers your main display (2x, 2560x1440, on 1080p and
   1440p displays; 3x on 4K), or the one chosen in the launcher's Settings
@@ -98,6 +100,11 @@ starts fullscreen is a [setting](#display-settings)).
 - **Even frame pacing** on 120 Hz and 240 Hz displays (with
   `VK_KHR_present_wait2`): the game's clock follows the display's
   refreshes, so every image stays on screen equally long.
+- **No growing delay under a frame limit**: where the screen shows fewer
+  pictures a second than the game makes (Steam's frame limit at 60 in Game
+  Mode, on handhelds such as the AYN Thor), the odd picture it has no time
+  for is left out instead of waiting in a queue, so the time from a button
+  to the screen stays as short as at the start.
 
 ## Controls
 
@@ -138,6 +145,13 @@ fights use them that way. In menus the bottom button (B, by default K on the
 keyboard) confirms and the right one goes back, except with a Nintendo
 controller, which confirms with its A as on the Wii U. The icons follow the
 last controller used (the keyboard counts as a neutral one).
+
+The built-in controllers of Linux handhelds work too, also those that the
+system shows only as an emulated Steam Deck controller (handhelds whose
+InputPlumber controller type is "Steam Deck"), in the game and in the
+launcher, with or without Steam. Such a controller counts as a
+device from its first press: one that nobody presses does not make a second
+player (VS Battle and Pair Play stay off for one player alone).
 
 ### Icons and menus
 
@@ -278,7 +292,7 @@ resolution = auto           # auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or
 interpolation = yes         # yes or no (no: 60 frames per second)
 input_delay = no            # yes: two frames between a button press and the game acting on it, as on the Wii U
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
-precompile_shaders = no     # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
+precompile_shaders = yes    # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
 fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
 ```
