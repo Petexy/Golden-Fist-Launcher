@@ -3364,6 +3364,14 @@ class Converter:
         table += rows + list(extra) + [dict(frame=0, id=0, value=0)]
         return out
 
+    def prop_rows(self, start):
+        """The rows of the new moveset's property list at `start` (None: none), to its end row."""
+        table, out = self.T['extra_move_properties'], []
+        while start is not None and start < len(table) and not (table[start]['id'] == 0 and table[start]['frame'] == 0):
+            out.append(table[start])
+            start += 1
+        return out
+
     def frames_left(self, move, f):
         """The frames of Tekken 7 move `move` left from frame f (0x8001 = the start), or None (not known)."""
         length = self.k.tables['moves'][move]['anim_len'] if move is not None else 0
@@ -3430,7 +3438,8 @@ class Converter:
             a, g, _ = arcs.params(value)
             hold = mv['ground_fall'] or mv['airborne_end']
             off, name = (row['anim'], None) if t8 else (mv['anim'], k.anim_name(i))
-            key = (off, f0, a, g, hold)
+            speeds = tuple(arcs.speeds((x['frame'], x['id'], x['value']) for x in self.prop_rows(row['extraprops'])))
+            key = (off, f0, a, g, hold, speeds)
             if key not in baked:
                 dec = animation.decode(*self.animation_bytes(off)) if t8 else arcs.decode_t7(k, off)  # (its clip)
                 frames = dec['frames']
@@ -3440,7 +3449,9 @@ class Converter:
                 elif jump is not None and arcs.relative_hips(dec, f0):
                     dec, _, _ = arcs.absolute_sabun(dec, arcs.decode_t7(k, jump))
                     self.stats['2D arcs: relative animations made absolute'] += 1
-                desc, values, ext = arcs.bake(dec, f0, a, g, hold)
+                desc, values, ext = arcs.bake(dec, f0, a, g, hold, speeds)
+                if speeds:
+                    self.stats['2D arcs: baked in game frames through the move\'s speed rows'] += 1
                 baked[key] = (0x4000 | (self.pack0_count + len(self.new_anims)), ext, frames)
                 if t8 and (off & 0x3FFF) - self.pack0_count in self.converted8 and not off & ANIM_COMMON:
                     self.converted8.add(len(self.new_anims))                    # (handoffs8)
@@ -3527,7 +3538,8 @@ class Converter:
             AIR_MARK), from its baked ground arc or (an air move baked) its flight; past it, landed"""
             if fly is None:
                 f0, a, g = ground[src]
-                n = max(0, frame - f0)
+                n = max(0.0, arcs.time(arcs.speeds((x['frame'], x['id'], x['value']) for x in props(rows[src])), f0,
+                                       frame))      # (game frames: a slowed move's arc as well, roster.cpp arc_time)
                 return max(1.0, arcs.height(n, a, g)), a - g * n, g
             return fly[frame] if frame < len(fly) - 1 and frame <= frames[0] else (0.0, 0.0, fly[-1][2])
 

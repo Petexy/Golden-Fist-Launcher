@@ -5371,6 +5371,12 @@ PPC_FUNC(sub_069DF470) {
 // An air move that throws a projectile (Akuma's air fireball: frame 16)
 // hangs at its height until it has thrown it: falling on, one made late in
 // the jump touched down first, and going to ground_fall skipped the throw.
+// A baked move whose speed rows (0x812A, 1/4096ths from their frame on) slow
+// its frame count flies the arc in game frames all the same, as Tekken 7's
+// does (it slows only the animation; Akuma's Demon Flip plays at 70% from
+// frame 5 to 25): the importer bakes its heights at its frames' game times
+// (convert/arcs.py time()), and an air move cancelled out of it starts with
+// the height and speed of that time (arc_time: the same rows, the same sums).
 namespace {
 constexpr uint32_t kPlayerY = 4, kPlayerFrame = 212, kPlayerFrame2 = 240, kPlayerFrameF = 248,
                    kPlayerFrameF2 = 252, kPlayerFrameFixed = 256, kPlayerMove = 280, kPlayerVy = 360,
@@ -5381,13 +5387,15 @@ constexpr uint32_t kProjectileSpawnProp = 0x8168;
 constexpr uint32_t kSlowMotionScale = 0x1030CD80; // f32 (sub_04E1A410)
 constexpr float kTitleGravity = 6.0f;             // 0x102520E4
 constexpr uint32_t kArcProp = 0x8226, kArcBakedProp = 0x822D, kArcAirMoveProp = 0x822C;
+constexpr uint32_t kSpeedProp = 0x812A, kSpeedOne = 4096, kFromTheStart = 0x8001;
 constexpr uint32_t kHeld = 2;                     // player +424 while an air move waits for the touchdown
 
 struct Arc2D {
     enum Mode { kNone, kBaked, kPhysics } mode = kNone;
     float a = 0, g = 0;
     uint32_t move = 0;      // kBaked: the baked move; kPhysics: the air move
-    int32_t f0 = 0, n = 0;  // kBaked: the arc's first frame, the frame of the last step - f0
+    int32_t f0 = 0;         // kBaked: the arc's first frame
+    float n = 0;            // kBaked: the game frames from f0 to the frame of the last step (arc_time)
     float y = 0, vy = 0;    // kPhysics: after the last step
 };
 std::map<uint32_t, Arc2D> g_arcs; // by player
@@ -5429,9 +5437,35 @@ bool throws_after(uint32_t move, int32_t frame) {
     return false;
 }
 
-float arc_height(const Arc2D& s, int32_t n) {
-    const float f = static_cast<float>(n);
-    return f * s.a - s.g * f * (f + 1.0f) / 2.0f;
+float arc_height(const Arc2D& s, float n) {
+    return n * s.a - s.g * n * (n + 1.0f) / 2.0f;
+}
+
+// The game frames baked move `move` takes from its frame f0 to `frame`: its
+// frame count runs at the speed of its last speed row at or before it (from
+// the start: 1); convert/arcs.py time() (speeds(): rows at frame 0x8001 are
+// at frame 1, other frames from 0x4000 on are left out).
+float arc_time(uint32_t move, int32_t f0, int32_t frame) {
+    std::vector<std::pair<float, float>> speeds; // (frame, value)
+    uint32_t row = load(move + kMoveProperties);
+    for (int i = 0; row != 0 && i < 256; ++i, row += 12) {
+        const uint32_t at = load(row), id = load(row + 4), value = load(row + 8);
+        if (at == 0 && id == 0) break;
+        if (id == kSpeedProp && (at < 0x4000 || at == kFromTheStart))
+            speeds.emplace_back(at == kFromTheStart ? 1.0f : static_cast<float>(at), static_cast<float>(value));
+    }
+    std::sort(speeds.begin(), speeds.end());
+    const float start = static_cast<float>(f0), end = static_cast<float>(frame), one = kSpeedOne;
+    float t = 0.0f, f = start, v = one;
+    for (const auto& [at, value] : speeds)
+        if (at <= start && value > 0.0f) v = value;
+    for (const auto& [at, value] : speeds) {
+        if (at <= start || at >= end) continue;
+        t += (at - f) * one / v;
+        f = at;
+        if (value > 0.0f) v = value;
+    }
+    return t + std::max(0.0f, end - f) * one / v;
 }
 
 void arc_property(uint32_t player, uint32_t id, uint32_t value) {
@@ -5445,13 +5479,13 @@ void arc_property(uint32_t player, uint32_t id, uint32_t value) {
         s.g = g;
         s.move = move;
         s.f0 = static_cast<int32_t>(value & 0xFF);
-        s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
+        s.n = arc_time(move, s.f0, static_cast<int32_t>(load(player + kPlayerFrame)));
     } else if (id == kArcAirMoveProp) {
         if (s.move == move) return; // the property runs again
         if (s.mode == Arc2D::kBaked) {
-            const int32_t n = std::max(0, s.n);
+            const float n = std::max(0.0f, s.n);
             storef(player + kPlayerY, std::max(1.0f, arc_height(s, n)));
-            storef(player + kPlayerVy, s.a - s.g * static_cast<float>(n));
+            storef(player + kPlayerVy, s.a - s.g * n);
         } else if (s.mode == Arc2D::kPhysics) {
             storef(player + kPlayerY, s.y);
             storef(player + kPlayerVy, s.vy);
@@ -6086,7 +6120,7 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
     if (hangs && move == s.move) storef(player + kPlayerY, hang_y), storef(player + kPlayerVy, 0.0f);
     if (s.mode == Arc2D::kBaked) {
         if (move == s.move) {
-            s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
+            s.n = arc_time(move, s.f0, static_cast<int32_t>(load(player + kPlayerFrame)));
         } else {
             s.mode = Arc2D::kNone; // into a move that does not continue it (the landing, a hit)
         }
