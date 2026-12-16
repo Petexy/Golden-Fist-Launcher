@@ -5,7 +5,7 @@
 // the vertices drawn at rest the reduction keeps about half of them (the summon reduced too, not counted), the face
 // (smaller than a stock face) whole, every polygon, every material, every index in range; every vertex written is
 // one of the file's own (the layer's of the layer's); the cut is not touched; the seam between the files stays
-// closed; the layer covers what its polygon still has there.
+// closed; the layer covers what its polygon still has there; the body keeps its shape (within 1 mm, no hole).
 
 #include "title/fighter_detail.h"
 
@@ -258,6 +258,7 @@ struct Read {
     std::map<std::string, std::vector<uint32_t>> vertices; // by mesh: each polygon's count
     std::map<std::string, std::vector<std::vector<std::array<float, 3>>>> positions;
     std::map<std::string, std::vector<std::vector<std::vector<uint8_t>>>> records; // each vertex's add block
+    std::map<std::string, std::vector<std::vector<std::array<uint16_t, 3>>>> triangles; // each polygon's (from its strip)
     bool indices_ok = true;
     std::vector<uint8_t> materials;
 };
@@ -277,10 +278,24 @@ Read read(const std::vector<uint8_t>& d) {
             const size_t q = rd32(d, p + 44) + 48 * j;
             const uint32_t io = rd32(d, q), ao = rd32(d, q + 8), nv = rd16(d, q + 12), ni = rd16(d, q + 32);
             r.vertices[name].push_back(nv);
+            std::vector<uint16_t> strip;
             for (uint32_t i = 0; i < ni; ++i) {
                 const uint16_t x = rd16(d, idx0 + io + 2 * i);
                 if (x != 0xFFFF && x >= nv) r.indices_ok = false;
+                strip.push_back(x);
             }
+            std::vector<std::array<uint16_t, 3>> tris;
+            for (size_t i = 0, run = 0; i < strip.size(); ++i) {
+                if (strip[i] == 0xFFFF) {
+                    run = 0;
+                    continue;
+                }
+                if (++run < 3) continue;
+                const uint16_t a = strip[i - 2], b = strip[i - 1], c = strip[i];
+                if (a == b || b == c || a == c) continue;
+                tris.push_back(run % 2 ? std::array<uint16_t, 3>{a, b, c} : std::array<uint16_t, 3>{b, a, c});
+            }
+            r.triangles[name].push_back(tris);
             std::vector<std::array<float, 3>> pos;
             std::vector<std::vector<uint8_t>> rec;
             for (uint32_t v = 0; v < nv; ++v) {
@@ -403,6 +418,40 @@ int main() {
     }
     check(over, "each layer vertex over a vertex its polygon kept");
     check(b.vertices.at("cha:tst_bdu")[1] < a.vertices.at("cha:tst_bdu")[1], "the layer reduced with its polygon");
+    // the shape (round 2 had no limit: Tekken 8 skin crushed to boxes, cloth shrunk to holes): every triangle left
+    // within 1 mm of the body's round surface (its centre and its edges' middles: a chord sags inwards), and no
+    // hole (as much surface as before, less what the chords' sag takes)
+    const auto shape = [](const Read& r, const std::string& m, double* least, double* area) {
+        const auto& pos = r.positions.at(m)[0];
+        for (const auto& t : r.triangles.at(m)[0]) {
+            std::array<std::array<double, 3>, 3> q;
+            for (int c = 0; c < 3; ++c)
+                for (int k = 0; k < 3; ++k) q[size_t(c)][size_t(k)] = pos[t[size_t(c)]][size_t(k)];
+            const auto radius = [](const std::array<double, 3>& p) { return std::sqrt(p[0] * p[0] + p[2] * p[2]); };
+            for (int c = 0; c < 4; ++c) {
+                std::array<double, 3> p{};
+                for (int k = 0; k < 3; ++k)
+                    p[size_t(k)] = c == 3 ? (q[0][size_t(k)] + q[1][size_t(k)] + q[2][size_t(k)]) / 3.0
+                                          : (q[size_t(c)][size_t(k)] + q[size_t((c + 1) % 3)][size_t(k)]) / 2.0;
+                *least = std::min(*least, radius(p));
+            }
+            const std::array<double, 3> e1 = {q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]},
+                                        e2 = {q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]};
+            const std::array<double, 3> n = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                                             e1[0] * e2[1] - e1[1] * e2[0]};
+            *area += 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        }
+    };
+    double least_a = 1e9, least_b = 1e9, area_a = 0, area_b = 0;
+    shape(a, "cha:tst_bdu", &least_a, &area_a);
+    shape(pa, "cha:tst_bdl", &least_a, &area_a);
+    shape(b, "cha:tst_bdu", &least_b, &area_b);
+    shape(pb, "cha:tst_bdl", &least_b, &area_b);
+    char what[160];
+    std::snprintf(what, sizeof what, "the body within 1 mm of its surface: radius %.2f mm at the least (the full "
+                  "model's %.2f), surface %.4f of what it was", least_b, least_a, area_b / area_a);
+    check(least_b >= least_a - 1.001 && area_b >= 0.99 * area_a && area_b <= 1.0001 * area_a, what);
+    std::fprintf(stderr, "%s\n", what);
 
     if (failures == 0) std::printf("fighter_detail_test: all passed (%zu -> %zu vertices)\n", before, after);
     return failures == 0 ? 0 : 1;

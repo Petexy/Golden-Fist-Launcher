@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <utility>
 
 namespace cafe::gpu {
 
@@ -701,6 +702,68 @@ void Renderer::capture() {
             do_clear(*t);
             save_image(t->image, std::string(dir) + name);
         }
+    }
+    // TTT2_CAPTURE_FIGHT=<frame>,<frame>,... (with TTT2_FIGHT_INPUT or
+    // TTT2_FIGHT_LOG): instead of the seconds, the TV image of the frame
+    // the title showed after each of those battle frames (the swap carries
+    // the battle frame it was asked for in, gx2/display.cpp), as
+    // f<frame>.png; <frame>+<n>: once that frame or a later one is shown,
+    // the n-th image in a row showing the same battle frame (a win pose: the
+    // battle's frames stop at the match's end; a KO holds one for about 120
+    // images), as f<frame>_<n>.png, taken in their own order, so a match
+    // that ends before a plain frame does not hold them up;
+    // TTT2_CAPTURE_FIGHT_RUN=<n>: and the next n - 1 images (f<...>+<k>.png),
+    // to check two runs show the same.
+    static const std::vector<std::pair<uint32_t, uint32_t>> fight_frames = [] {
+        std::vector<std::pair<uint32_t, uint32_t>> v;
+        for (const char* at = std::getenv("TTT2_CAPTURE_FIGHT"); at != nullptr && *at != '\0';) {
+            char* end = nullptr;
+            const auto f = static_cast<uint32_t>(std::strtoul(at, &end, 10));
+            const auto after = end && *end == '+' ? static_cast<uint32_t>(std::strtoul(end + 1, nullptr, 10)) : 0u;
+            v.emplace_back(f, after);
+            at = std::strchr(at, ',');
+            if (at) ++at;
+        }
+        std::sort(v.begin(), v.end());
+        return v;
+    }();
+    if (dir != nullptr && !fight_frames.empty()) {
+        static const uint32_t run = [] {
+            const char* v = std::getenv("TTT2_CAPTURE_FIGHT_RUN");
+            return v ? std::max(1u, static_cast<uint32_t>(std::atoi(v))) : 1u;
+        }();
+        static size_t next[2] = {0, 0}; // the next plain target, the next <frame>+<n> one
+        static uint32_t left = 0, k = 0, last_shown = ~0u, same = 0;
+        static std::pair<uint32_t, uint32_t> at;
+        const uint32_t shown = gpu::shown_fight_frame();
+        same = shown == last_shown ? same + 1 : 0;
+        last_shown = shown;
+        const auto reached = [&](const std::pair<uint32_t, uint32_t>& t) {
+            return shown >= t.first && same >= t.second;
+        };
+        for (int q = 0; q < 2 && left == 0; ++q) {
+            const auto in_queue = [&](size_t i) { return (fight_frames[i].second != 0) == (q == 1); };
+            auto& i = next[q];
+            while (i < fight_frames.size() && !in_queue(i)) ++i;
+            if (i == fight_frames.size() || !reached(fight_frames[i])) continue;
+            at = fight_frames[i];
+            while (i < fight_frames.size() && (!in_queue(i) || reached(fight_frames[i]))) ++i;
+            left = run;
+            k = 0;
+        }
+        if (left > 0 && scan_valid_[0]) {
+            char name[64];
+            const int n = at.second ? std::snprintf(name, sizeof(name), "/f%05u_%04u", at.first, at.second)
+                                    : std::snprintf(name, sizeof(name), "/f%05u", at.first);
+            if (k == 0) std::snprintf(name + n, sizeof(name) - size_t(n), ".png");
+            else std::snprintf(name + n, sizeof(name) - size_t(n), "+%u.png", k);
+            save_image(scan_image(0), std::string(dir) + name);
+            std::fprintf(stderr, "ttt2: capture %s (battle frame %u shown, %u images after its first)\n", name + 1,
+                         shown, same);
+            --left;
+            ++k;
+        }
+        return;
     }
     if (dir == nullptr || now_seconds() < start || now_seconds() - last < interval) return;
     last = now_seconds();

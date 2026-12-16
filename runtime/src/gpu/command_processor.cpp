@@ -455,6 +455,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
     }
 
     case pm4::kHleSwapBuffers:
+        set_shown_fight_frame(arg(0));
         g_backend->swap();
         if (g_log.enabled) {
             // The replays read the frame's guest memory again: the title

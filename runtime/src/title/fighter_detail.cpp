@@ -34,12 +34,14 @@
 #include <unistd.h>
 #endif
 
-extern "C" int64_t ttt2_decimate(int npos, const double* pos, int nw, const int* wpos, int k, const double* attr,
-                                 const int* sj, const double* sw, const double* wnrm, const double* pfactor,
-                                 const unsigned char* lock_in, int ntri, int* tri, const int* wpart, int nparts,
-                                 const int64_t* quota, const double* params, int64_t target, double* stats, int npose,
-                                 const double* ppose, int ngroup, const float* gw, float* gmin, float* gmax,
-                                 const double* gsens, const double* pstep, double* bound, double* dev);
+extern "C" int64_t ttt2_decimate_surface(int npos, const double* pos, int nw, const int* wpos, int k, const double* attr,
+                                         const int* sj, const double* sw, const double* wnrm, const double* pfactor,
+                                         const unsigned char* lock_in, int ntri, int* tri, const int* wpart, int nparts,
+                                         const int64_t* quota, const double* params, int64_t target, double* stats,
+                                         int npose, const double* ppose, int ngroup, const float* gw, float* gmin,
+                                         float* gmax, const double* gsens, const double* pstep, double* bound,
+                                         double* dev, int notri, const int* otri, const int* wsurf, double surf_max,
+                                         const double* wtex);
 
 namespace cafe::title::fighter_detail {
 namespace {
@@ -61,15 +63,23 @@ constexpr double kAwayShare = 0.5;
 constexpr double kFaceKeep = 3000, kFaceShare = 0.5; // a stock face (kao_O_OBJ) has about 2,400 vertices
 constexpr double kParkedBelow = -1000.0; // mm: a polygon wholly below this in the bind pose waits out of sight (the
                                          // tiger) and is not counted in the budget
-constexpr int kRelaxations = 2;          // the folds' step doubled at most this often to reach the budget
-constexpr double kLastNormalCos = -1.0;  // the corners' normals test in the last relaxation (-1: none)
 // model.py's LAYER_OFFSET (mm): a 2P colour layer lies this far along its polygon's vertex normals
 constexpr float kLayerOffset = 1.0f;
 constexpr double kLayerNear = 0.02; // mm: a layer vertex this close to its polygon's vertex moved by the offset
 constexpr double kPi = 3.14159265358979323846;
 constexpr size_t kWholeBody = 20000; // vertices: a part this large is a body whatever its name (Azazel's 'fac')
+// mm: how far a changed triangle may lie from the first surface of its own polygon, and a removed point from the
+// triangles that stand for it (decimate.c's surface and bound rules). Below a pixel at the closest the game shows a
+// fighter (an intro's face at 1440p: about 0.3 mm a pixel; a fight's whole body at 1080p: 4 mm): at 2 mm cards
+// and thin cloth began to change their outline (local notes, round 3).
+constexpr double kSurfaceMm = 1.0;
+// degrees: how far the test poses turn every bone that is not one of ttt2_bends' joints (a cloth or hair chain's
+// links, the fingers, the face's, the twist helpers): the surface rule holds in those poses too, so no two rows on
+// different bones become one (at rest a chain lies flat and straight; Master Raven's ribbons lost half their rows
+// and in a fight could not bend: local notes, round 3)
+constexpr double kOtherBend = 45.0;
 // What a cached reduction is made with (a change here makes the cache's files new ones).
-constexpr const char* kVersion = "fighter-detail 2";
+constexpr const char* kVersion = "fighter-detail 5";
 
 // ------------------------------------------------------------------------------------------------ bytes
 uint32_t be32(const uint8_t* p) { return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | p[3]; }
@@ -499,15 +509,34 @@ std::array<double, 9> rotation(const std::array<double, 3>& axis, double angle) 
     return r;
 }
 
-// skeleton.bend_poses: two test poses ([(bones) changes: posed world x inverse bind]); none without bends
-std::vector<std::vector<M4>> bend_poses(const Skeleton& s) {
+// skeleton.bend_poses: two test poses ([(bones) changes: posed world x inverse bind]); none without bends. every:
+// each other bone turned too, by kOtherBend about its own joint (towards its first child, or on from its parent)
+std::vector<std::vector<M4>> bend_poses(const Skeleton& s, bool every) {
     const size_t n = s.names.size();
     std::map<std::string, size_t> idx;
     for (size_t i = 0; i < n; ++i) idx[s.names[i]] = i;
-    std::map<size_t, std::pair<size_t, double>> bends;
+    const auto from_to = [&](size_t a, size_t b) { // (b's joint less a's)
+        return std::array<double, 3>{s.world[b][3] - s.world[a][3], s.world[b][7] - s.world[a][7],
+                                     s.world[b][11] - s.world[a][11]};
+    };
+    std::map<size_t, std::pair<std::array<double, 3>, double>> bends; // each turned joint: its segment, the angle
     for (const auto& [a, b, deg] : ttt2_bends())
-        if (idx.count(a) && idx.count(b)) bends[idx[a]] = {idx[b], deg * kPi / 180.0};
+        if (idx.count(a) && idx.count(b)) bends[idx[a]] = {from_to(idx[a], idx[b]), deg * kPi / 180.0};
     if (bends.empty()) return {};
+    if (every) {
+        std::vector<int> child(n, -1);
+        for (size_t i = n; i-- > 0;)
+            if (s.parents[i] >= 0) child[static_cast<size_t>(s.parents[i])] = static_cast<int>(i);
+        const auto apart = [](const std::array<double, 3>& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1e-6; };
+        for (size_t i = 0; i < n; ++i) {
+            if (bends.count(i)) continue;
+            const int c = child[i], p = s.parents[i];
+            std::array<double, 3> seg = {0, 1, 0};
+            if (c >= 0 && apart(from_to(i, static_cast<size_t>(c)))) seg = from_to(i, static_cast<size_t>(c));
+            else if (p >= 0 && apart(from_to(static_cast<size_t>(p), i))) seg = from_to(static_cast<size_t>(p), i);
+            bends[i] = {seg, kOtherBend * kPi / 180.0};
+        }
+    }
     std::vector<char> carries(n, 0);
     for (const auto& [i, _] : bends) {
         int j = s.parents[i];
@@ -527,9 +556,7 @@ std::vector<std::vector<M4>> bend_poses(const Skeleton& s) {
                 D[i] = dp;
                 continue;
             }
-            const auto [b, angle] = it->second;
-            std::array<double, 3> seg = {s.world[b][3] - s.world[i][3], s.world[b][7] - s.world[i][7],
-                                         s.world[b][11] - s.world[i][11]};
+            auto [seg, angle] = it->second;
             const double sl = std::max(std::sqrt(seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2]), 1e-9);
             for (double& x : seg) x /= sl;
             const std::array<double, 3> ref = std::abs(seg[2]) < 0.7 ? std::array<double, 3>{0, 0, 1}
@@ -1061,8 +1088,10 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
     std::vector<double> ppos(3 * static_cast<size_t>(npos));
     for (int p = 0; p < npos; ++p)
         for (int k = 0; k < 3; ++k) ppos[3 * static_cast<size_t>(p) + static_cast<size_t>(k)] = P(p, k) * scale;
-    // the bent poses (posed_points: linear blend skinning by each point's own joints and weights)
-    const auto poses = bend_poses(*skeleton);
+    // the bent poses (posed_points: linear blend skinning by each point's own joints and weights): every bone turned,
+    // for the surface rule and the poses' quadrics; the folds' groups below from the joints' bends alone (with every
+    // bone its own group the groups' weights would take nw x 260 floats three times over)
+    const auto poses = bend_poses(*skeleton, true);
     const size_t nbones = skeleton->names.size();
     std::vector<double> ppose(poses.empty() ? 3 : poses.size() * 3 * static_cast<size_t>(npos), 0.0);
     for (size_t k = 0; k < poses.size(); ++k)
@@ -1085,6 +1114,11 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
 
     // ---- attributes (UVs in what their texture covers, normals), cards, parts
     std::vector<double> attr(static_cast<size_t>(nw) * kAttr);
+    // the surface's length a unit of a wedge's UV channels stands for (round its corner: a face's texture is denser
+    // at the front than behind): its texture may slide along the surface no further than its shape may move (a hair
+    // card's strands are its texture)
+    std::vector<double> wtex(static_cast<size_t>(nw), 0.0), wa3(static_cast<size_t>(nw), 0.0),
+        wauv(static_cast<size_t>(nw), 0.0);
     for (int w = 0; w < nw; ++w)
         for (int c = 0; c < 3; ++c)
             attr[static_cast<size_t>(w) * kAttr + 2 + static_cast<size_t>(c)] = nrm[3 * wvert[static_cast<size_t>(w)] + static_cast<size_t>(c)] * kNormalScale;
@@ -1145,18 +1179,27 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         for (size_t t : sel) {
             const int p0 = wpos[static_cast<size_t>(tri[3 * t])], p1 = wpos[static_cast<size_t>(tri[3 * t + 1])],
                       p2 = wpos[static_cast<size_t>(tri[3 * t + 2])];
-            a3 += tri_area3(&ppos[3 * static_cast<size_t>(p0)], &ppos[3 * static_cast<size_t>(p1)], &ppos[3 * static_cast<size_t>(p2)]);
+            const double t3 = tri_area3(&ppos[3 * static_cast<size_t>(p0)], &ppos[3 * static_cast<size_t>(p1)],
+                                        &ppos[3 * static_cast<size_t>(p2)]);
             const size_t v0 = wvert[static_cast<size_t>(tri[3 * t])], v1 = wvert[static_cast<size_t>(tri[3 * t + 1])],
                          v2 = wvert[static_cast<size_t>(tri[3 * t + 2])];
-            auv += tri_area2(&uv[2 * v0], &uv[2 * v1], &uv[2 * v2]);
+            const double tuv = tri_area2(&uv[2 * v0], &uv[2 * v1], &uv[2 * v2]);
+            a3 += t3;
+            auv += tuv;
+            for (int c = 0; c < 3; ++c)
+                wa3[static_cast<size_t>(tri[3 * t + c])] += t3, wauv[static_cast<size_t>(tri[3 * t + c])] += tuv;
         }
         double k = auv > 1e-20 ? std::sqrt(a3 / auv) : 0.0;
-        k *= std::sqrt(card ? kCardUvWeight : kUvWeight);
+        const double weight = std::sqrt(card ? kCardUvWeight : kUvWeight);
+        k *= weight;
         const int tag = static_cast<int>(std::find(tags.begin(), tags.end(), prim_part[si]) - tags.begin());
         for (int w = 0; w < nw; ++w) {
             if (wprim[static_cast<size_t>(w)] != static_cast<int>(si)) continue;
             attr[static_cast<size_t>(w) * kAttr] = uv[2 * wvert[static_cast<size_t>(w)]] * k;
             attr[static_cast<size_t>(w) * kAttr + 1] = uv[2 * wvert[static_cast<size_t>(w)] + 1] * k;
+            const size_t x = static_cast<size_t>(w);
+            const double local = wauv[x] > 1e-20 ? std::sqrt(wa3[x] / wauv[x]) : k / weight;
+            wtex[x] = k > 0 ? local / k : 0.0;
             wpart[static_cast<size_t>(w)] = tag;
         }
     }
@@ -1220,7 +1263,7 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
     int ngroup = 0;
     std::vector<float> gw(1, 0.0f);
     if (!poses.empty()) {
-        skin_groups(*skeleton, poses, group, bend);
+        skin_groups(*skeleton, bend_poses(*skeleton, false), group, bend);
         ngroup = static_cast<int>(bend.size());
         gw.assign(static_cast<size_t>(nw) * static_cast<size_t>(ngroup), 0.0f);
         for (int w = 0; w < nw; ++w) {
@@ -1244,7 +1287,7 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         bend.assign(1, 0.0);
     }
     std::vector<float> gmin = gw, gmax = gw;
-    std::vector<double> bound(static_cast<size_t>(npos), 1e300), dev(static_cast<size_t>(npos), 0.0);
+    std::vector<double> bound(static_cast<size_t>(npos), kSurfaceMm * scale), dev(static_cast<size_t>(npos), 0.0);
     std::vector<double> wnrm(static_cast<size_t>(nw) * 3);
     for (int w = 0; w < nw; ++w) {
         const size_t i = wvert[static_cast<size_t>(w)];
@@ -1269,13 +1312,14 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
     // most w times what the body gives up): where a part cannot give its share (Noctis's weapons: a hard edge or
     // seam at almost every point, two vertices a point, so their points stay), the others do not pay for it
     // (decimate.py's floors; without them Noctis's face gave up 91 % of its vertices for his weapons', Miary Zo's
-    // 83 %). The folds' and the cards' rules are never relaxed (decimate.py relaxes them to reach its budget; here
-    // a missed target only means a model a little heavier).
+    // 83 %). Nothing is relaxed to reach the target (decimate.py relaxes the folds' step, the corners, the flips and
+    // the normals' test; done here, in round 2, that crushed Tekken 8 skin to boxes, shrank cloth to holes and turned
+    // triangles into spikes): no triangle leaves its polygon's first surface by more than kSurfaceMm, so the target
+    // is mostly missed (a Tekken 8 body keeps 85-95 % of its vertices, a Tekken 7 one 60-90 %) and the model is only
+    // a little lighter, never another shape.
     std::vector<char> stuck(tags.size(), 0);
     for (size_t t = 0; t < tags.size(); ++t) stuck[t] = share_of[t] <= 0;
-    double corner = kCornerCos, flip = kFlipCos, normal_cos = kNormalCos;
-    std::vector<char> frozen(tags.size(), 0); // (parts kept as they are in the last relaxation: face, hair, ...)
-    std::vector<double> step(tags.size(), poses.empty() ? 1e300 : kFoldStep);
+    const std::vector<double> step(tags.size(), poses.empty() ? 1e300 : kFoldStep);
     double stats[kStats] = {};
     long collapses = 0;
     const auto first_sizes = live_by_part(tri, wpart, tags.size());
@@ -1287,8 +1331,8 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         if (static_cast<int>(t) == away_tag) keep = first * share * kAwayShare;
         floors[t] = static_cast<int64_t>(std::ceil(keep));
     }
-    int64_t got = static_cast<int64_t>(before);
-    int relaxed = 0;
+    const std::vector<int> surface = tri; // (the first triangles: what the new ones may not leave)
+    std::vector<int> wsurf(wprim.begin(), wprim.end());
     long first_locked = 0, first_doubled = 0, first_feature = 0, first_nonmanifold = 0;
     for (unsigned char x : lock) first_doubled += x;
     for (int pass = 0; pass < 3 * kPasses; ++pass) {
@@ -1299,12 +1343,13 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         std::vector<int64_t> floor(tags.size());
         for (size_t t = 0; t < tags.size(); ++t) floor[t] = std::min(floors[t], sizes[t]);
         const auto quota = quotas(sizes, share_of, target, stuck, floor);
-        const double params[8] = {kFeatureWeight, flip, corner, kSkinWeight, kRegular, 1e300, normal_cos, kPoseWeight};
-        got = ttt2_decimate(npos, ppos.data(), nw, wpos.data(), kAttr, attr.data(), sj.data(), sw.data(), wnrm.data(),
-                            pfactor.data(), lock.data(), static_cast<int>(tri.size() / 3), tri.data(), wpart.data(),
-                            static_cast<int>(tags.size()), quota.data(), params, target, stats,
-                            static_cast<int>(poses.size()), ppose.data(), ngroup, gw.data(), gmin.data(), gmax.data(),
-                            bend.data(), step.data(), bound.data(), dev.data());
+        const double params[8] = {kFeatureWeight, kFlipCos, kCornerCos, kSkinWeight, kRegular, 1e300, kNormalCos, kPoseWeight};
+        const int64_t got = ttt2_decimate_surface(
+            npos, ppos.data(), nw, wpos.data(), kAttr, attr.data(), sj.data(), sw.data(), wnrm.data(), pfactor.data(),
+            lock.data(), static_cast<int>(tri.size() / 3), tri.data(), wpart.data(), static_cast<int>(tags.size()),
+            quota.data(), params, target, stats, static_cast<int>(poses.size()), ppose.data(), ngroup, gw.data(),
+            gmin.data(), gmax.data(), bend.data(), step.data(), bound.data(), dev.data(),
+            static_cast<int>(surface.size() / 3), surface.data(), wsurf.data(), kSurfaceMm * scale, wtex.data());
         if (got < 0) {
             say(body + ": out of memory while reducing");
             return {};
@@ -1322,41 +1367,9 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
         tprim.swap(p2);
         const auto now = live_by_part(tri, wpart, tags.size());
         bool all = true;
-        int64_t left = 0;
         for (size_t t = 0; t < tags.size(); ++t) {
             stuck[t] = stuck[t] || now[t] > quota[t] || now[t] <= floors[t];
             all = all && stuck[t];
-            left += now[t];
-        }
-        if (all && left > target && relaxed < kRelaxations && !poses.empty()) {
-            // every part stuck above the budget: the folds' rule in a step twice as wide (the floors stay)
-            ++relaxed;
-            for (size_t t = 0; t < tags.size(); ++t) {
-                step[t] *= 2.0;
-                stuck[t] = share_of[t] <= 0 || now[t] <= floors[t];
-            }
-            continue;
-        }
-        if (all && left > target && corner != kCornerCos && normal_cos == kNormalCos) {
-            // and still: the corners' normals test off for the same parts (Tekken 8 bodies: hard edges at most of
-            // their points stopped them at 60-65 %)
-            normal_cos = kLastNormalCos;
-            ++relaxed;
-            for (size_t t = 0; t < tags.size(); ++t) stuck[t] = frozen[t] || now[t] <= floors[t];
-            continue;
-        }
-        if (all && left > target && corner == kCornerCos) {
-            // still above: decimate.py's last step (the features' corners free, flips up to 90 degrees) for the
-            // parts that give up as the body does; the face, hair, beard, eyelids, fingers and the summons kept as
-            // they are (a summon's feathers are cards: without their corners the phoenix's wings thinned out)
-            corner = 1.0;
-            flip = 0.0;
-            ++relaxed;
-            for (size_t t = 0; t < tags.size(); ++t) {
-                frozen[t] = share_of[t] != 1.0;
-                stuck[t] = frozen[t] || now[t] <= floors[t];
-            }
-            continue;
         }
         if (all) break;
     }
@@ -1469,11 +1482,11 @@ std::map<std::string, std::vector<uint8_t>> reduce(const std::map<std::string, s
     }
     char line[400];
     std::snprintf(line, sizeof line,
-                  "%s: %zu -> %zu vertices drawn at rest (budget %zu; %zu -> %zu with the %zu waiting: summons, "
-                  "parked; 2P colour layers' included; target %lld before them; rules relaxed %d times: the folds' step doubled twice, the corners free, the normals test off), %ld "
+                  "%s: %zu -> %zu vertices drawn at rest (budget %zu, surfaces within %.1f mm; %zu -> %zu with the %zu waiting: summons, "
+                  "parked; 2P colour layers' included; target %lld before them), %ld "
                   "collapses, %zu triangles covered by layers, %zu polygons kept whole%s%s",
-                  body.c_str(), visible, after_visible, options.budget, visible + waiting, after, waiting,
-                  static_cast<long long>(target), relaxed, collapses, layered, kept_whole,
+                  body.c_str(), visible, after_visible, options.budget, kSurfaceMm, visible + waiting, after, waiting,
+                  static_cast<long long>(target), collapses, layered, kept_whole,
                   cards.empty() ? "" : "; cards: ", cards.size() > 120 ? (cards.substr(0, 117) + "...").c_str() : cards.c_str());
     say(line);
     return out;

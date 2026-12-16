@@ -2051,40 +2051,65 @@ skinning loop takes every polygon of a model's groups). With
 `reduced` the drawn model files of each body (`<code>.nud` without the
 donor's bare-body cuts `*_O_OBJ`, which a default costume never draws, and
 the default costume's parts `parts/model/900.nud` and `901.nud`; an outfit's
-`<code>.nud`) are served with about a stock fighter's vertices: 13,000
-drawn (2P colour layers included; stock fighters measured 7,900-15,400 in
-Practice mirror matches, Asuka 12,000), counted without the meshes out only
-while summoned (skinned to a summon's bones alone, from character.ini's
-`weapons` and `rest_summons`) or parked below the floor (Kazumi's tiger),
-which give up twice the body's share. They are decimated together (the
-seams between head, upper and lower body stay closed) by the importer's own
-`convert/decimate.c` (compiled into the runtime) after decimate.py's
-generic preparation in C++ (points, a polygon's wedges, cards, the TTT2
-skeleton's bent elbows, knees, shoulders, hips, wrists, ankles, waist and
-neck for the folds). Each part gives up a share of the body's: the face 0.7
-but never below 3,000 vertices or half its own (a stock face has about
-2,400, so a Tekken 7 face stays whole), the hair 0.85, a beard 0.7, the
-fingers 0.5 (wedges whose most weight is on a finger joint), the eyelids and
-eyes nothing (any weight on a lid or eye joint: the blink and the look stay).
-Where every part is stuck above the budget the rules relax in steps: the
-folds' step twice as wide, twice, then decimate.py's last step (the
-features' corners free, flips up to 90 degrees) and the corners' normals
-test off, these two only for the body's parts (a Tekken 8 body, open card
-edges and hard edges at most of its points, stopped at 58 % with that test;
-a summon's feathers are cards, and without their corners Clive's phoenix
-thinned out). A collapse keeps a vertex whole, so every vertex written is
-one of the file's own. A 2P colour layer (a polygon 1 mm over another's
-surface, its own UVs) is a wedge of its own on the triangles it covers, so
-its border stays a seam, and is rebuilt over them. Bodies within the budget
-are left alone (Gon). The 24 imported fighters come to 13,800-20,200
-vertices drawn at rest (Tekken 7's 14-19k: their faces, hair and eyelids
-kept; Clive 41,900 -> 19,000, Miary Zo 48,200 -> 25,100, Azazel 55,900 ->
-14,000; all 24 875,000 -> 446,000 with their summons), the summons to
-16-73 % of what they were (Noctis's weapons, a hard edge at every point,
-stay whole). The index needs every entry's size when it is made, so
-such an entry keeps the file's size, the lighter model padded with zeros
+`<code>.nud`) are served with the vertices that can go without changing their
+shape: brought towards a stock fighter's 13,000 drawn (2P colour layers
+included; stock fighters measured 7,900-15,400 in Practice mirror matches,
+Asuka 12,000), counted without the meshes out only while summoned (skinned to
+a summon's bones alone, from character.ini's `weapons` and `rest_summons`) or
+parked below the floor (Kazumi's tiger), which give up twice the body's
+share, but no further than a bound of 1 mm both ways: no point removed lies
+more than 1 mm from the triangles that stand for it, and no triangle that
+changes more than 1 mm from its own polygon's first surface (decimate.c's
+surface rule, measured at points spread over the triangle against a grid of
+the first triangles; a corner whose removal changes no triangle, half of a
+card of two, is measured against what is left of its polygon there). It
+holds in two bent test poses as well, in which every bone turns: the
+skeleton's joints by their own angles and every other bone (the links of a
+cloth or hair chain, the fingers, the face's, the twist helpers) by 45
+degrees about its joint. At rest a chain lies flat and straight, where its
+rows could go within any bound, and the reduced chain then could not bend
+with the full one (Master Raven's back ribbons lost half their rows: in a
+fight their edges cut across and their backs showed through). Nor may the
+texture slide along the surface by more than 1 mm (each removed point's UV
+against the UV the new triangles give at its nearest point on them, in mm by
+the texture's density round it): an alpha-tested hair card's strands are its
+texture, and with the card's shape within 1 mm they slid 5 mm and more
+(Clive's fringe over his eye in the intro's close-up). 1 mm is below
+a pixel at the closest the game shows a fighter (an intro's face at 1440p:
+about 0.3 mm a pixel); at 2 mm cards and thin cloth began to change their
+outline. The bound stops every added fighter before the budget. They
+are decimated together (the seams between head, upper and lower body stay
+closed) by the importer's own `convert/decimate.c` (compiled into the
+runtime) after decimate.py's generic preparation in C++ (points, a polygon's
+wedges, cards, the TTT2 skeleton's bent elbows, knees, shoulders, hips,
+wrists, ankles, waist and neck for the folds). Each part gives up a share of
+the body's: the face 0.7 but never below 3,000 vertices or half its own (a
+stock face has about 2,400, so a Tekken 7 face stays whole), the hair 0.85,
+a beard 0.7, the fingers 0.5 (wedges whose most weight is on a finger
+joint), the eyelids and eyes nothing (any weight on a lid or eye joint: the
+blink and the look stay). No rule is relaxed to reach the budget. (The
+second version did: the folds' step twice as wide, twice, then the
+features' corners free with flips up to 90 degrees and the corners' normals
+test off, and no error limit at all. Tekken 8 models, which the importer
+has already decimated, have locked or feature points at most of their
+points, so what could still go was their smooth skin and their cloth: skin
+40-58 mm off, legs as prisms, a torso as a flat box, open cloth shrunk along
+its outlines into holes and long triangles turned into spikes, the
+"skeletons" a player saw on a phone.) A collapse keeps a vertex whole, so
+every vertex written is one of the file's own. A 2P colour layer (a polygon
+1 mm over another's surface, its own UVs) is a wedge of its own on the
+triangles it covers, so its border stays a seam, and is rebuilt over them.
+Bodies within the budget are left alone (Gon). The 24 imported fighters
+keep 75-98 % of their vertices drawn at rest, 93 % of all of them (the
+Tekken 8 fighters 90-98 %: Clive 41,900 -> 39,500, Miary Zo 48,200 ->
+47,100, Azazel 55,900 -> 54,900; the others 75-98 %: Kazumi 24,800 ->
+22,900; all 24 862,000 -> 801,000 with their summons, where the second
+version's relaxed rules came to 433,000), the summons held to the same 1 mm
+(Noctis's weapons, a hard edge at every point, stay whole). The index needs
+every entry's size when it is made, so such an entry keeps the file's size,
+the lighter model padded with zeros
 (the title reads a model by its header's offsets); a thread of low priority
-makes every body's at start (0.2-1 s a fighter on a PC), the title's first
+makes every body's at start (0.3-4 s a fighter on a PC), the title's first
 read of one it has not reached yet makes it there, and both keep it in
 `$XDG_CACHE_HOME/ttt2/fighters` (a folder per body named by its files'
 names, sizes and times). Clive's `unblurred` meshes are found in his
@@ -3370,6 +3395,7 @@ debugging:
 | `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5); the GamePad's only where its picture is drawn (CUSTOMIZE > PAINT, or `TTT2_GAMEPAD_VIEW=1`) |
 | `TTT2_GAMEPAD_VIEW=1` | draw the Wii U GamePad's own picture (not drawn by default: nothing shows it) |
 | `TTT2_CAPTURE_SEQUENCE=<n>` | with `TTT2_CAPTURE`, also every image shown for the next n frames after each capture, in order (`seq_<capture>_<frame>_<n>.png`, the real image last) |
+| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Full and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each |
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |
@@ -3395,7 +3421,7 @@ debugging:
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
 | `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
-| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or about a stock fighter's (over display.ini's fighter_detail; "Its detail" under Added fighters) |
+| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or without those that can go within 1 mm of their shape (over display.ini's fighter_detail; "Its detail" under Added fighters) |
 | `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
 | `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |

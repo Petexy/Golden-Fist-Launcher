@@ -124,6 +124,10 @@ SwapStatus swap_status() {
     return {g_swaps, g_flips, g_last_flip, g_last_vsync};
 }
 
+std::atomic<uint32_t> g_shown_fight_frame{0};
+void set_shown_fight_frame(uint32_t frame) { g_shown_fight_frame.store(frame, std::memory_order_relaxed); }
+uint32_t shown_fight_frame() { return g_shown_fight_frame.load(std::memory_order_relaxed); }
+
 void note_swap_requested() {
     os::KernelLock lock(os::kernel_mutex());
     ++g_swaps;

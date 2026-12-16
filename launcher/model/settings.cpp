@@ -742,14 +742,15 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             fps.control.describe.more.push_back(note);
         }
         v.display.push_back(fps);
-        // (Added fighters draw 2-4 times a stock fighter's vertices: title/fighter_detail.h.)
+        // (Added fighters draw 2-4 times a stock fighter's vertices; reduced takes off those that can go within
+        // 1 mm of their shape: title/fighter_detail.h.)
         SettingRow detail = setting("fighter-detail", ActionKind::kChoice,
                                     tr("settings.fighter_detail", "Added fighters' detail"),
                                     tr("settings.fighter_detail_about",
                                        "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) "
-                                       "with about as many polygons as the game's own fighters: faster on phones "
-                                       "and slower graphics chips, a little less detail up close. Moves and hits "
-                                       "stay exactly the same."),
+                                       "with lighter models, leaving out only detail that cannot be seen: for "
+                                       "phones whose graphics chip is the limit. Moves and hits stay exactly the "
+                                       "same."),
                                     false);
         detail.control.choices = {tr("settings.fighter_detail_full", "Full"),
                                   tr("settings.fighter_detail_reduced", "Reduced")};
