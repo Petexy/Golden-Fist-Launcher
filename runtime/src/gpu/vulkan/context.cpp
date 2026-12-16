@@ -512,10 +512,16 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         props2.pNext = &driver;
         vkGetPhysicalDeviceProperties2(physical, &props2);
         if (driver.driverID == VK_DRIVER_ID_MESA_TURNIP) {
-            setenv("TU_AUTOTUNE_ALGO", "profiled", 0);
-            std::fprintf(stderr, "ttt2: GPU: Turnip times both ways of drawing each pass and keeps the faster "
-                                 "(TU_AUTOTUNE_ALGO=%s)\n",
-                         std::getenv("TU_AUTOTUNE_ALGO"));
+            const char* own = std::getenv("TU_AUTOTUNE_ALGO");
+            if (own && *own) {
+                std::fprintf(stderr, "ttt2: GPU: Turnip draws each pass as TU_AUTOTUNE_ALGO=%s, set before the "
+                                     "game started, says\n",
+                             own);
+            } else {
+                setenv("TU_AUTOTUNE_ALGO", "profiled", 1);
+                std::fprintf(stderr, "ttt2: GPU: Turnip times both ways of drawing each pass and keeps the faster "
+                                     "(TU_AUTOTUNE_ALGO=profiled)\n");
+            }
         }
     }
 #endif
