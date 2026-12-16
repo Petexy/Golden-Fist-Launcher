@@ -195,6 +195,12 @@ T7_AIR = {'t7': 614, 't8': 723}
 # flag slots left free (it keeps its value until the next such attack). Without a free variable the entry stays false.
 # Tekken 7's screws stay false
 LIFTED_SCREW = {'t7': False, 't8': True}
+# A Tekken 7 definition's MOVESET['lifted_screws'] (True) does the same for its screw entries (615): Geese's MAX-mode
+# f,d,d/f+1+2 (My_623EX) lifts a standing opponent (sDw_JACKup) and its automatic second hit (My_623EX2) plays its
+# screw entry, sDw_AIR_SPINL, the tailspin his MAX mode launches with in Tekken 7; with the entry false the second hit
+# played its air entry (aDw_ym_y01L), a knock-away 1.5 m off. Its variable is one no other conversion rule of the
+# fighter's takes (countdown_variables, state_flags) and neither the donor's moveset nor his ids use (lift_vars):
+# LIFT_VAR, else one of FLAG8_VARS (not counted down: each such attack sets it afresh before its hit)
 LIFT_VAR, LIFT_FRAMES = 2, 120
 # A slam is also told by its standing reaction (lands_at_once): airborne and falling in its first frame only, then
 # down (Tekken 7's aDw_tataki). Tekken 8 has that move unnamed, which the reaction map can pair with an air hit:
@@ -1427,6 +1433,9 @@ class Converter:
         self.gated_damage8 = d.MOVESET.get('gated_damage8', False)
         self.flag_reqs, self.flag_props = state_flags(d.MOVESET)
         self.flag8 = self.flag8_slots()
+        self.lift7 = self.game == 't7' and bool(d.MOVESET.get('lifted_screws'))     # (LIFTED_SCREW)
+        if self.lift7:
+            self.free_vars = self.lift_vars()
         self.flag8_moves = collections.defaultdict(list)   # Tekken 8 move -> [(frame, gate list, TTT2 rows)] (FLAG8)
         self.drop_moves = drop_moves(d)
         self.ground_arcs = {}           # fighter move -> (frame, value) of its ground arc to bake (convert/arcs.py)
@@ -1885,6 +1894,27 @@ class Converter:
         # use it, then what the flag slots left)
         lift = LIFT_VAR not in flags and not (donor | mapped.keys()) & set(var_ids(LIFT_VAR))
         self.free_vars = [LIFT_VAR] * lift + free
+        return out
+
+    def lift_vars(self):
+        """The moveset variables a Tekken 7 definition's lifted screws can take (LIFTED_SCREW): LIFT_VAR, then
+        FLAG8_VARS, less the definition's countdown_variables and state_flags ones and those whose ids the donor's
+        moveset has or the fighter's ids map to (the id maps, the overrides)."""
+        k, d, g = self.k, self.d, self.game
+        taken = set(self.countdown.values()) | set(self.flag_props.values()) | {v for v, _ in self.flag_reqs.values()}
+        donor = {r['condition'] for r in d.tables['requirements']}
+        ids = {r['condition'] for r in k.tables['requirements']}
+        for t in ('extra_move_properties', 'move_begin_props', 'move_end_props'):
+            donor |= {x['id'] for x in d.tables[t]}
+            ids |= {x['id'] for x in k.tables[t]}
+        mapped = set()
+        for c in ids:
+            b, how = (self.req_map if c < 0x8000 else self.prop_map).lookup(c)
+            mapped |= {REQ_OVERRIDE[g].get(c), PROP_OVERRIDE[g].get(c), b if how in M.MAPPED else None}
+        out = []
+        for v in (LIFT_VAR,) + FLAG8_VARS:
+            if v not in out and v not in taken and not (donor | mapped) & set(var_ids(v)):
+                out.append(v)
         return out
 
     def flag8_test(self, slot, value):
@@ -4015,7 +4045,7 @@ class Converter:
         if self._lifted is None:
             g = self.game
             self._lifted = ((), {}, None)
-            if LIFTED_SCREW[g]:
+            if LIFTED_SCREW[g] or getattr(self, 'lift7', False):
                 hcs, lifters = lifted_screws(self.k, SCREW[g])
                 if hcs and not self.free_vars:
                     self.stats['Tekken 8 tornado entries of a string that lifts: no free moveset variable (false)'] += 1
