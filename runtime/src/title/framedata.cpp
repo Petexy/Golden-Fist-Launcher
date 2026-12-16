@@ -306,7 +306,7 @@ struct Session {
     bool failed = false;
     std::vector<Input> history; // newest last
     int player = 0;             // the side the GamePad drives
-    uint32_t settings[kSettings] = {1, 1, 1, 0, 0, 0, 0};
+    uint32_t settings[kSettings] = {1, 1, 1, 0, 0, 0, 0, 0};
     Side sides[2];
     Fighter previous[2];
     bool have_previous = false;

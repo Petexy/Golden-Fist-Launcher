@@ -308,6 +308,10 @@ struct Player {
     // a ring's pink layer: on its way from `pink_from` to the value (rate 0 to 1), or at it
     int32_t pink_from = 0;
     float pink_rate = 1;
+    // Practice's FULL GAUGE (refill below): the move the gauge was last spent in (0: none since full), and whether
+    // the fighter has been free since, in another move
+    uint32_t spent_move = 0;
+    bool spent_over = false;
 };
 std::map<uint32_t, Player> g_players; // by fighter
 
@@ -491,6 +495,33 @@ Player& player(uint32_t address, int slot) {
     p.slot = slot;
     if (const Fighter* f = fighter_of(slot)) p.value = clamp(p.value, f->config.max);
     return p;
+}
+
+// ------------------------------------------------------------------------------ Practice's FULL GAUGE
+// The ULTIMATE SETTINGS row (title/practice.cpp, framedata's kFullGauge): in Practice every gauge is full, from the
+// session's start and each position reset (their situation empties it, as Tekken 7's match start does), and full
+// again once what spent it is over: the spender has been free (+1160 bit 0x100: it can act, as title/framedata.cpp
+// reads it for the frame advantage; latched, as it lights when a move can be left and need not stay lit in the
+// stance) in a move other than the one that spent, and its opponent is out of the hit, block or knockdown it was put
+// in (+1152 bits 12-15, set while a reaction lasts: clear by the frame the reaction can be left, as the runs saw it;
+// the opponent's own free bit is no gate, as an idle fighter's does not stay lit). Until then the spend is Tekken
+// 7's, so a move's gauge tests and a combo's gauge are what they would be from a full gauge (an EX move leaves too
+// little for a super cancel out of it; a combo has one gauge to spend). The spend still plays: the cost, the flash,
+// the HUD's focus, Geese's MAX mode with its timer as it runs. No full sound on a refill (it would ring after every
+// EX move). (A projectile that lands after its thrower can act again lands on a full gauge.)
+constexpr uint32_t kCancel = 1160, kFree = 0x100, kReaction = 0xF000;
+
+void refill(uint8_t* base, Player& p, uint32_t fighter, uint32_t opponent, int32_t most) {
+    if (p.value >= most) return;
+    if (p.spent_move) {
+        p.spent_over |= ppc::ld32(base, fighter + kMove) != p.spent_move && (ppc::ld32(base, fighter + kCancel) & kFree);
+        if (!p.spent_over || (opponent && (ppc::ld32(base, opponent + kEvents) & kReaction))) return;
+    }
+    if (trace_gauge())
+        std::fprintf(stderr, "ttt2: gauge: %08X full again (Practice FULL GAUGE) from %d at frame %u\n", fighter, p.value,
+                     ppc::ld32(base, fighter + 212));
+    p.value = p.heard = most;
+    p.spent_move = 0;
 }
 
 // --------------------------------------------------------------------------------------- the flash
@@ -807,6 +838,8 @@ bool property(uint32_t address, int slot, uint32_t id, uint32_t value) {
     Player& p = player(address, slot);
     if (id == kAdd) {
         p.value = clamp(p.value + static_cast<int32_t>(value), f->config.max);
+        if (static_cast<int32_t>(value) < 0) // (a spend: Practice's FULL GAUGE refills once its move is over)
+            p.spent_move = ppc::ld32(guest_base(), address + kMove), p.spent_over = false;
         if (trace_gauge())
             std::fprintf(stderr, "ttt2: gauge: %08X %+d -> %d\n", address, static_cast<int32_t>(value), p.value);
     } else if (id == kMaxAdd) {
@@ -834,6 +867,7 @@ void situation(uint32_t kind) {
     for (auto& [address, p] : g_players) {
         p.max_timer = 0; // (a round's start ends a MAX mode)
         p.no_gain_move = 0;
+        p.spent_move = 0;
         p.flash = 0;
         p.health_known = false; // (the fighters' health is set anew)
         if (keep) continue;
@@ -903,6 +937,16 @@ void fighters_frame(PPCContext& ctx, uint8_t* base, const uint32_t fighters[2], 
         if (!who[s] || !gains[s]) continue;
         Player& p = player(fighters[s], slots[s]);
         p.value = clamp(p.value + gains[s], who[s]->config.max);
+    }
+    static bool full_gauge = false; // (turned on: full at once, whatever was spent before)
+    if (practice && framedata::setting(framedata::kFullGauge)) {
+        if (!full_gauge)
+            for (auto& [address, p] : g_players) p.spent_move = 0;
+        full_gauge = true;
+        for (int s = 0; s < 2; ++s)
+            if (who[s]) refill(base, player(fighters[s], slots[s]), fighters[s], fighters[1 - s], who[s]->config.max);
+    } else {
+        full_gauge = false;
     }
     // The full sound: as a gauge reaches its most from below (this frame's
     // costs, adds and gains done), as Tekken 7's gauge-full event plays it.

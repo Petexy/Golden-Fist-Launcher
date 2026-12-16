@@ -360,6 +360,26 @@ constexpr TextPatch kSubmenuTexts[] = {
                       "Velocit\xC3\xA0 dimezzata o a un quarto", "Mitad o cuarto de velocidad",
                       "\xD0\xA1\xD0\xBA\xD0\xBE\xD1\x80\xD0\xBE\xD1\x81\xD1\x82\xD1\x8C 1/2 \xD0\xB8\xD0\xBB\xD0\xB8 1/4",
     "Po\xC5\x82owa lub \xC4\x87wier\xC4\x87 tempa"}},
+    // (HIT ANALYSIS' row: FULL GAUGE)
+    {"practice_679", {"FULL GAUGE", "JAUGE PLEINE", "VOLLE LEISTE", "BARRA PIENA", "BARRA LLENA",
+                      "\xD0\x9F\xD0\x9E\xD0\x9B\xD0\x9D\xD0\x90\xD0\xAF \xD0\xA8\xD0\x9A\xD0\x90\xD0\x9B\xD0\x90",
+                      "PE\xC5\x81NY PASEK"}},
+    {"practice_845", {"Keep the 2D fighters' gauges full.", "Garder les jauges 2D pleines.",
+                      "Leisten der 2D-K\xC3\xA4mpfer voll halten.", "Mantieni piene le barre dei personaggi 2D.",
+                      "Mantener llenas las barras de luchadores 2D.",
+                      "\xD0\xA8\xD0\xBA\xD0\xB0\xD0\xBB\xD1\x8B \xD0\xB2\xD1\x81\xD0\xB5\xD0\xB3\xD0\xB4\xD0\xB0 "
+                      "\xD0\xBF\xD0\xBE\xD0\xBB\xD0\xBD\xD1\x8B\xD0\xB5.",
+                      "Utrzymuj pe\xC5\x82ne paski postaci 2D."}},
+    {"practice_846", {"Refilled after use", "Remplies apr\xC3\xA8s usage", "Nach Einsatz wieder voll",
+                      "Ricaricate dopo l'uso", "Se rellenan tras usarse",
+                      "\xD0\x9F\xD0\xBE\xD0\xBB\xD0\xBD\xD1\x8B\xD0\xB5 \xD0\xBF\xD0\xBE\xD1\x81\xD0\xBB\xD0\xB5 "
+                      "\xD1\x82\xD1\x80\xD0\xB0\xD1\x82\xD1\x8B",
+                      "Pe\xC5\x82ne po u\xC5\xBCyciu"}},
+    {"practice_847", {"Refilled after use", "Remplies apr\xC3\xA8s usage", "Nach Einsatz wieder voll",
+                      "Ricaricate dopo l'uso", "Se rellenan tras usarse",
+                      "\xD0\x9F\xD0\xBE\xD0\xBB\xD0\xBD\xD1\x8B\xD0\xB5 \xD0\xBF\xD0\xBE\xD1\x81\xD0\xBB\xD0\xB5 "
+                      "\xD1\x82\xD1\x80\xD0\xB0\xD1\x82\xD1\x8B",
+                      "Pe\xC5\x82ne po u\xC5\xBCyciu"}},
 };
 
 // HUD Information's rows show the practice settings' HUD words (1 on, from
@@ -369,13 +389,15 @@ constexpr TextPatch kSubmenuTexts[] = {
 // SetCursor through sub_04F9FB6C: r3 the cursor, r4 the name) and reads
 // back (sub_04F9FB8C: r3 the name, -> the cursor). While the frame is
 // ULTIMATE SETTINGS they show its settings; the HUD words are kept too, in case
-// the title reads the values back meanwhile.
+// the title reads the values back meanwhile. FULL GAUGE takes the last row,
+// HIT ANALYSIS': all eight are ULTIMATE SETTINGS' now.
 constexpr uint32_t kHudWords = 48, kHudValueNames = 0x1031C9C8, kHudValueNameStride = 0x24;
 constexpr title::framedata::Setting kSubmenuRows[] = {title::framedata::kPanels, title::framedata::kPanel1P,
                                                       title::framedata::kPanel2P, title::framedata::kAdvantageColours,
                                                       title::framedata::kHitboxes, title::framedata::kTopCamera,
-                                                      title::framedata::kSlowMotion};
+                                                      title::framedata::kSlowMotion, title::framedata::kFullGauge};
 constexpr uint32_t kHudRows = 8;
+static_assert(std::size(kSubmenuRows) <= kHudRows, "HUD Information's frame has eight rows to borrow");
 
 bool g_submenu = false;   // HUD Information's frame shows ULTIMATE SETTINGS
 bool g_submenu_in = false; // and has come up, with ULTIMATE SETTINGS' values
@@ -388,7 +410,8 @@ uint32_t g_hud_words[std::size(kSubmenuRows)], g_hud_cursors[std::size(kSubmenuR
 // the menu natives find them: by name from *(*0x1084FEBC + 744) + 4, once
 // made (0x1084FEB8).
 constexpr uint32_t kMenusMade = 0x1084FEB8, kMenusHolder = 0x1084FEBC, kMenus = 744, kValueDefault = 368;
-constexpr uint32_t kFrameDataDefaults[] = {0, 0, 0, 1, 1, 1, 1}; // the settings to begin with: the panels on (slow motion: its own entries)
+constexpr uint32_t kFrameDataDefaults[] = {0, 0, 0, 1, 1, 1, 1, 1}; // the settings to begin with: the panels on (slow motion: its own entries)
+static_assert(std::size(kFrameDataDefaults) == std::size(kSubmenuRows), "a default for every row");
 
 uint32_t select_value(PPCContext& ctx, uint8_t* base, uint32_t name) {
     if (!load(base, kMenusMade)) return 0;
