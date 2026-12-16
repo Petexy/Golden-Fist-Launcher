@@ -696,7 +696,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                     tr("settings.touch_gamepad_about",
                        "Buttons drawn over the game, to play by touch. Automatic: shown while no "
                        "controller is in use; a controller's press hides them, a touch brings them "
-                       "back. The game uses it when it starts."),
+                       "back."),
                     false);
         touch.control.choices = {tr("settings.touch_gamepad_auto", "Automatic"),
                                  tr("settings.touch_gamepad_always", "Always"), tr("settings.off", "Off")};

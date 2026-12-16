@@ -305,7 +305,7 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             {"label", {{"t", "On-screen gamepad"}}, {}},
             {"label",
              {{"t", "Buttons drawn over the game, to play by touch. Automatic: shown while no controller is in use; a "
-                    "controller's press hides them, a touch brings them back. The game uses it when it starts."},
+                    "controller's press hides them, a touch brings them back."},
               {"tone", "dim"}},
              {}},
             {"choice", {{"id", "touch-gamepad"}, {"t", "Off"}}, {{"s", selectable}}}};
@@ -603,7 +603,7 @@ const TkDifference kTkDifferences[] = {
     // I17 Settings > Game's On-screen gamepad.
     {false, "settings",
      "On-screen gamepad|Buttons drawn over the game, to play by touch\\. Automatic: shown while no controller is in "
-     "use; a controller's press hides them, a touch brings them back\\. The game uses it when it starts\\.|Off",
+     "use; a controller's press hides them, a touch brings them back\\.|Off",
      "I17"},
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},
