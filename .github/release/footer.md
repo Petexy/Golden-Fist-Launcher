@@ -16,6 +16,7 @@ Already have 0.8.0 or older? Click **Update** on the launcher's "new version" no
 - **Golden_Fist_Launcher-x86_64.tar.gz** (Linux on an Intel or AMD processor): the same launcher as a folder, for systems where AppImages don't start (no FUSE). Unpack it and start `Golden_Fist_Launcher-x86_64/golden-fist-launcher`. It doesn't update itself.
 - **Golden_Fist_Launcher-aarch64.AppImage** (Linux on a 64-bit ARM processor, such as an Apple silicon Mac with Asahi Linux): as the x86_64 AppImage.
 - **Golden_Fist_Launcher-aarch64.tar.gz** (Linux on a 64-bit ARM processor): the same as a folder. Unpack it and start `Golden_Fist_Launcher-aarch64/golden-fist-launcher`.
+- **Golden_Fist_Launcher-android-arm64.apk** (Android 13 or newer on a 64-bit ARM phone or tablet): open it on the device to install it, allowing installs from your browser or file manager if Android asks. The app builds the game on the device from your own `.wua`.
 
 `uname -m` in a terminal says which kind of processor a Linux PC has: `x86_64` or `aarch64`.
 

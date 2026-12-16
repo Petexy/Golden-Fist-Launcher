@@ -121,7 +121,7 @@ class Notes(unittest.TestCase):
                             re.M).group(1)
         names = ('Golden_Fist_Launcher-x86_64.exe', 'Golden_Fist_Launcher-x86_64.AppImage',
                  'Golden_Fist_Launcher-x86_64.tar.gz', 'Golden_Fist_Launcher-aarch64.AppImage',
-                 'Golden_Fist_Launcher-aarch64.tar.gz')
+                 'Golden_Fist_Launcher-aarch64.tar.gz', 'Golden_Fist_Launcher-android-arm64.apk')
         files = []
         for name in names:
             files.append(Path(self.folder.name) / name)
@@ -145,7 +145,7 @@ class Notes(unittest.TestCase):
         footer = (repo / '.github' / 'release' / 'footer.md').read_text(encoding='utf-8')
         workflow = (repo / '.github' / 'workflows' / 'build.yml').read_text(encoding='utf-8')
         names = re.search(r'^ *names=\(([^)]*)\)$', workflow, re.M).group(1).split()
-        self.assertEqual(len(names), 5)
+        self.assertEqual(len(names), 6)
         self.assertEqual(sorted(names), sorted(re.findall(r'^- \*\*(Golden_Fist_Launcher-[^*]+)\*\*', footer, re.M)))
 
     def test_real_footer_has_its_places(self):
