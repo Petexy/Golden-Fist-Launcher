@@ -163,8 +163,8 @@ right, so the bottom one confirms in menus. A touch between two
 neighbours presses both (1+2, 2+4, 3+4, 1+3), and one between 2 and R
 gives 2+Tag (R is Tag in the game's own Controller Setup). L and R sit
 above, − and + at the bottom in the middle. In PAINT the d-pad steps
-aside for the paint tools under it; a finger that lands on no button
-paints as before.
+aside and L moves down beside −, off the paint tools (pick a tool by
+touching it); a finger that lands on no button paints as before.
 
 The launcher's **Settings** > **Game** > **On-screen gamepad** chooses
 **Automatic** (a phone's default: shown until a controller's button is
