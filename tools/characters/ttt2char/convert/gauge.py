@@ -24,10 +24,14 @@ ADD, NO_GAIN, FLASH = 0x8220, 0x8222, 0x8223  # the runtime's properties (TTT2's
 MAX_ADD = 0x8224
 STOP = 0x8225                                 # the opponent stops for value frames (title/gauge.cpp)
 # A Tekken 7 projectile hits a fighter once (Raging Storm's, allowed 10, deals its 43 once; Eliza's qcf+1+2 is two
-# projectiles of one hit each); one that hits more turns into the next on its hit (a cancel row testing 784 with
-# option 0x40: Double Reppuken 11 -> 12 -> 13 -> 14 -> 15, five hits of 13). TTT2's projectile deals its hits on
-# the frames it touches the opponent, so it is given the chain's length (the hits come faster than Tekken 7's waves).
-PROJECTILE_HIT = {'t7': 784, 't8': None}
+# projectiles of one hit each); one that hits more turns into the next on its hit (a cancel row testing 784 or 785
+# with option 0x40: Double Reppuken 11 -> 12 -> 13 -> 14 -> 15, five hits of 13 (784); Akuma's Shakunetsu hcb+2
+# 14 -> 15 -> 16, 9,9,9, its EX 17 -> 18 -> 19, 12,12,12, his EX hadouken 20 -> 21, 10,10 (785, as Tekken 7's frame
+# data counts them)). TTT2's projectile deals its hits on the frames it touches the opponent, so it is given the
+# chain's length (the hits come faster than Tekken 7's waves), and its airborne hit conditions are the last link's
+# (moveset.Converter.conv_projectile): every link's reactions lift the opponent, so Tekken 7's hits after the first
+# meet an airborne opponent, and its last hit (Shakunetsu's: the knock-back) is the one the opponent shows.
+PROJECTILE_HIT = {'t7': (784, 785), 't8': ()}
 SLOW_MOTION = {'t7': 0x828c, 't8': None}
 SLOW_MOTION_IMMUNE = {'t7': 0x828d, 't8': None}
 # Geese's MAX mode (Tekken 7: the timer at player +0xcd8): 176 tests it running, 0x82a9 adds frames to it (activation
@@ -47,18 +51,22 @@ def stop_frames(rows, idv, v, game):
     return v & 0xFFFF
 
 
+def projectile_chain(k, pi, game, cancels, reqs):
+    """Tekken 7 projectile pi of moveset k and the projectiles it turns into on its hits, in order (cancels(k, i) /
+    reqs(k, i): the id maps' readers)."""
+    chain, rows = [pi], k.tables['projectiles']
+    while True:
+        nxt = next((c['move_id'] for c in cancels(k, rows[chain[-1]]['cancel'])
+                    if c['option'] & 0x40 and any(a in PROJECTILE_HIT[game] for a, _ in reqs(k, c['req']))), None)
+        if nxt is None or not 0 < nxt < len(rows) or nxt in chain:
+            return chain
+        chain.append(nxt)
+
+
 def projectile_hits(k, pi, game, cancels, reqs):
     """The hits Tekken 7 projectile pi of moveset k deals a fighter: one, and one more for each projectile it turns
-    into on a hit (cancels(k, i) / reqs(k, i): the id maps' readers)."""
-    seen, n = {pi}, 1
-    rows = k.tables['projectiles']
-    while True:
-        nxt = next((c['move_id'] for c in cancels(k, rows[pi]['cancel'])
-                    if c['option'] & 0x40 and any(a == PROJECTILE_HIT[game] for a, _ in reqs(k, c['req']))), None)
-        if nxt is None or not 0 < nxt < len(rows) or nxt in seen:
-            return n
-        seen.add(nxt)
-        pi, n = nxt, n + 1
+    into on a hit."""
+    return len(projectile_chain(k, pi, game, cancels, reqs))
 
 
 def of(defn):

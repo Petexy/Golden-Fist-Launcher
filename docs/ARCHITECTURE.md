@@ -2245,10 +2245,17 @@ A Tekken 7 projectile hits a fighter once: Raging Storm's, allowed 10
 hits, deals its 43 once, while TTT2's deals its hits on every frame it
 touches the opponent (six of them, 140 and more). A projectile that hits
 more turns into the next on its hit (a cancel row testing 784, the
-projectile hit, with option 0x40; 787 blocked): Double Reppuken's and
-Messatsu Gou Hadou's five of 13 and 20. TTT2's projectiles have such
+projectile hit, or 785, the projectile met a fighter, with option 0x40;
+787 blocked): Double Reppuken's and Messatsu Gou Hadou's five of 13 and
+20, Shakunetsu Hadouken's three of 9. TTT2's projectiles have such
 cancel lists but no test for their own hit, so a 2D fighter's projectile
-gets the chain's length as its hits (they come on consecutive frames).
+gets the chain's length as its hits (they come on consecutive frames,
+Tekken 7's 8 frames apart). TTT2's projectile has one hit-condition list
+for all its hits: its entries for an airborne opponent are the last
+link's (the first hit lifts the opponent, so Tekken 7's later hits are
+airborne ones, and the last one's reaction is the one seen: Shakunetsu's
+knock-back), its standing entry the first link's (the last link's when
+the first does not lift: EX hadouken's stun, then its knock-down).
 
 The 2D fighters' sound effects (`convert/sounds.py`): Tekken 7 plays a move's
 sound with 0x84c4 / 0x84c6 = bank << 24 | n, bank 15 being the common sound

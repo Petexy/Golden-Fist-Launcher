@@ -32,6 +32,15 @@ class ProjectileHits(unittest.TestCase):
         self.assertEqual(self.hits(1), 3)       # 1 -> 2 -> 3 on hits (5 on a block: not counted)
         self.assertEqual(self.hits(4), 1)
 
+    def test_a_projectile_meeting_the_opponent_turns_into_the_next_too(self):
+        """785 (Akuma's Shakunetsu hcb+2 14 -> 15 -> 16: Tekken 7's frame data 9,9,9) counts as 784 does."""
+        self.ROWS = {**self.ROWS, 4: [((786,), 0x41, 5), ((785,), 0x41, 5)], 5: [((785,), 0x01, 0)]}
+        self.assertEqual(self.hits(4), 2)
+        k = type('K', (), {'tables': {'projectiles': [{'cancel': i} for i in range(6)]}})()
+        cancels = lambda k_, i: [dict(req=r, option=o, move_id=m) for r, o, m in self.ROWS[i]]
+        self.assertEqual(G.projectile_chain(k, 1, 't7', cancels, lambda k_, r: [(a, 0) for a in r]), [1, 2, 3])
+        self.assertEqual(G.projectile_chain(k, 4, 't8', cancels, lambda k_, r: [(a, 0) for a in r]), [4])
+
     def test_a_chain_back_to_itself_ends(self):
         self.ROWS = {**self.ROWS, 3: [((784,), 0x41, 1)]}
         self.assertEqual(self.hits(1), 3)
