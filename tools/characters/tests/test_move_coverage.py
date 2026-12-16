@@ -115,11 +115,11 @@ class SharedAttacks(unittest.TestCase):
         self.assertEqual(c.queue, [0])
 
     def test_own_reactions_are_imported_instead_of_the_donors_namesake(self):
-        # Geese's ws3 tailspin: the donor's sDw_screwR (TTT2's, airborne 1-32) is another length than Tekken 7's
-        c = converter(source(['sDw_screwR', 'sDw_screwL']))
-        c.dn.update(sDw_screwR=42, sDw_screwL=43)
+        # a side-hit launch: the donor's c_y00L (TTT2's, 50 frames) is another length than Tekken 7's (49)
+        c = converter(source(['c_y00L', 'c_y00L_move']))
+        c.dn.update(c_y00L=42, c_y00L_move=43)
         c.cls = ['G', 'G']                                      # (classify: names the donor has)
-        c.own_reactions, c.alloc_ok = frozenset({'sDw_screwR'}), 1     # (MOVESET['own_reactions'])
+        c.own_reactions, c.alloc_ok = frozenset({'c_y00L'}), 1     # (MOVESET['own_reactions'])
         self.assertEqual(c.target(0), 0)
         self.assertEqual(c.target(1), 43)
         self.assertEqual(c.queue, [0])

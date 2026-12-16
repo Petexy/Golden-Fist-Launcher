@@ -13,7 +13,7 @@ CODE = 'mry'
 SEX = 'male'
 REVISION = 4                  # his gauge and MAX mode (packs made before have his EX moves and supers free);
                               # his cancel rows' sound effects, his own back-turned 3 and 4 (2); his counters (3);
-                              # MAX mode not started again inside MAX mode, MAX f,d,d/f+1+2's and ws3's tailspins;
+                              # MAX mode not started again inside MAX mode, MAX f,d,d/f+1+2's tailspin;
                               # Double Reppuken's five hits on consecutive frames (TTT2 cannot land its links 8
                               # frames apart: moveset.PROJ_AT_ONCE), its last hit on an airborne opponent
                               # Tekken 7's; his jump attacks' quick landing after a hit or a block, his air
@@ -149,8 +149,6 @@ MOVESET = {
     # MAX mode's f,d,d/f+1+2: its second hit's tailspin (screw entry) on the opponent its first hit lifted
     # (moveset.LIFTED_SCREW)
     'lifted_screws': True,
-    # ws3's tailspin: Tekken 7's own (airborne 1-39) instead of the donor's namesake (1-32: down before he recovers)
-    'own_reactions': ('sDw_screwR',),
     'buffered_special_cancels': True,
     'strict_special_cancel_gates': True,
     'buffered_normal_followups': True,

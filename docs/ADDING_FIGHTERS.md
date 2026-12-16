@@ -184,7 +184,9 @@ during his teleports (f+3+4 and b+3+4). Left out for now: Rage Arts and Rage Dri
 power crush armour (those moves are there, without it), screws (a screw move
 juggles as it does in Tekken 7 once the screw is used; Noctis's WS 2,2 still
 screws, without using up the juggle's bound, and the second hit of Geese's MAX
-f,d,d/f+1+2, which follows its own lift, tailspins as in Tekken 7),
+f,d,d/f+1+2, which follows its own lift, tailspins as in Tekken 7;
+a tailspin Tekken Tag Tournament 2 has too is its own, which its bound
+system and balance are made for, not Tekken 7's longer one),
 the weapons they take in hand only for some moves (Kunimitsu II's blades,
 Master Raven's drawn sword, Leroy's folding staff, Negan's knife), the weapons
 of Noctis's Rage Art, Katarina's and Leroy's sunglasses, and Gigas's back

@@ -2697,10 +2697,11 @@ in both games but for byte order; requirement and property ids, hitbox
 codes and reactions are mapped through tables derived at import time by
 aligning Heihachi's moveset in both games, and a Tekken 7 reaction whose
 name the donor has is the donor's move unless the definition lists it in
-`own_reactions` (the tailspins of Geese and twelve more, `sDw_screwR` /
-`sDw_screwL`: Tekken 7's run 95 frames, airborne to frame 39, TTT2's 85, to
-32; six fighters' side-hit launch, `c_y00L` / `c_y00L_move`: 49 frames
-against 50); projectiles (Kazumi's tiger
+`own_reactions` (six fighters' side-hit launch, `c_y00L` / `c_y00L_move`:
+49 frames against 50). A tailspin the donor has (`sDw_screwR` / `sDw_screwL`)
+is never listed: it stays Tekken Tag Tournament 2's own (85 frames, airborne
+to frame 32; Tekken 7's run 95, to 39), which the bound system and the
+balance were made for; projectiles (Kazumi's tiger
 strikes) become TTT2 projectiles, which the same five properties spawn in
 both games (limb, three offsets, the projectile); a summoned model (her
 tiger, an actor of its own in Tekken 7) joins the skeleton as extra bones
@@ -2816,7 +2817,8 @@ before the MAX cancel dash's (`specialcancels.buffer_clear` keeps those
 rows). His MAX f,d,d/f+1+2's second hit takes Tekken 7's screw entry after
 its own lift, by Tekken 8's rule for a tornado after a lift (`MOVESET['lifted_screws']`:
 the follow-up tests "opponent airborne" and a variable the lifting hit's
-rows set), so it tailspins as there.
+rows set), so it tailspins as there (Tekken 7's own air tailspin, `sDw_AIR_SPINL` /
+`sDw_AIR_SPINR`, which no Tekken Tag Tournament 2 moveset has).
 A super stops time for the opponent as it starts (Tekken 7's 0x828c, slow
 motion: its value's low 16 bits the frames, with 0x828d, its fighter
 immune; Double Reppuken 70 frames from its 8th, its hit at the 80th): the

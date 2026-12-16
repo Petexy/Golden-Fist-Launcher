@@ -1349,9 +1349,9 @@ class Converter:
     gated_damage8 = False               # the definition's MOVESET['gated_damage8'] (GATED_DAMAGE8), set by __init__
     # reactions of the fighter's that keep their own move where the reaction evidence puts another of the same kind in
     # their place, or the donor has a move of the same name (MOVESET['own_reactions']: source names, '#<index>' for
-    # unnamed Tekken 8 moves (resolve_keys); target()), by __init__. Geese's ws3 tailspin sDw_screwR: the donor's
-    # (TTT2's common one) is airborne 1-32 where Tekken 7's is 1-39, the opponent down 7 frames sooner, before he can
-    # follow up (his other five tailspins, which Lars has not, were his own already)
+    # unnamed Tekken 8 moves (resolve_keys); target()), by __init__. The side-hit launch c_y00L / c_y00L_move: the
+    # donor's (TTT2's) runs 50 frames, Tekken 7's 49. Not the tailspins sDw_screwR / sDw_screwL: a donor namesake stays
+    # TTT2's (airborne 1-32, Tekken 7's 1-39), chosen for the bound system and balance (user 2026-12-16)
     own_reactions = frozenset()
     # MOVESET['own_air_reactions8'] (Tekken 8, opt-in: Angel Jin): the fighter's unnamed reactions of an opponent in
     # the air keep Tekken 8's own move (target()), and its air slams their own spike (conv_hitconds), in place of the
