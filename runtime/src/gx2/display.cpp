@@ -11,9 +11,11 @@
 #include "gpu/gpu.h"
 
 #include "cafe/export.h"
+#include "cafe/input.h"
 #include "cafe/runtime.h"
 #include "cafe/sysmem.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace cafe::gx2 {
@@ -116,7 +118,9 @@ void GX2SwapScanBuffers() {
     {
         ApiLock lock;
         gpu::note_swap_requested();
-        write_packet(pm4::kHleSwapBuffers, {0});
+        // (the battle frame the title has run when it shows this one: TTT2_CAPTURE_FIGHT, a test's; 0 without it)
+        static const bool fight_frames = std::getenv("TTT2_CAPTURE_FIGHT") != nullptr;
+        write_packet(pm4::kHleSwapBuffers, {fight_frames ? static_cast<uint32_t>(os::fight_frame()) : 0u});
         flush();
     }
     for (;;) {

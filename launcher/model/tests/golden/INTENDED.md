@@ -102,8 +102,8 @@ they differ in just that.
 - **I15 Display's Picture** (the game's picture on a screen that is not 16:9):
   after Resolution, "Picture" with Fill the screen (display.ini's default) or
   16:9 (`picture`).
-- **I16 Display's Added fighters' detail** (added fighters drawn with about
-  a stock fighter's vertices, for phones and slower graphics chips): after 120 fps,
+- **I16 Display's Added fighters' detail** (added fighters drawn without the
+  vertices that can go within 1 mm of their shape, for phones whose graphics chip is the limit): after 120 fps,
   "Added fighters' detail" with Full (display.ini's default) or Reduced
   (`fighter-detail`).
 

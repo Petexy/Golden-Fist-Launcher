@@ -656,6 +656,11 @@ uint32_t set_fight_frame(uint64_t frame, uint32_t& last_hold) {
     return std::exchange(g_fight_reads, 0u);
 }
 
+uint64_t fight_frame() {
+    std::lock_guard lock(g_input_mutex);
+    return g_fight_frame;
+}
+
 bool take_select_chord() {
     std::lock_guard lock(g_input_mutex);
     const bool chord = g_chord.chord && Clock::now() - g_chord.chord_at < kChordTaken;

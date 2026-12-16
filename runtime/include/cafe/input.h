@@ -82,5 +82,8 @@ bool input_step_delivered();
 // Returns the GamePad reads made since the last call and, in `last_hold`, the
 // buttons the last one gave.
 uint32_t set_fight_frame(uint64_t frame, uint32_t& last_hold);
+// The battle frames run so far (0 before the first; tests: TTT2_CAPTURE_FIGHT
+// tags each swap with it, gx2/display.cpp).
+uint64_t fight_frame();
 
 } // namespace cafe::os

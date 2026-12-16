@@ -69,6 +69,10 @@ struct SwapStatus {
 };
 SwapStatus swap_status();
 void note_swap_requested();
+// The battle frame (os::fight_frame) the title had run when it asked for the
+// swap the command processor carries out now (tests: TTT2_CAPTURE_FIGHT).
+void set_shown_fight_frame(uint32_t frame);
+uint32_t shown_fight_frame();
 // Called by the command processor when a swap command executes: the frame
 // is complete and waits for the next vertical blank (or flips now with a
 // swap interval of 0).

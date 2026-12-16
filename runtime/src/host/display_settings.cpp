@@ -308,7 +308,7 @@ std::string format(const Settings& settings) {
     text += "picture = " + std::string(name_of(settings.picture)) +
             "  # fill: the game's picture fills a screen that is not 16:9 (HUD and menus stay 16:9); 16:9: black bars\n";
     text += "fighter_detail = " + std::string(name_of(settings.fighter_detail)) +
-            "  # full, or reduced: added fighters drawn with about a stock fighter's vertices (for slower graphics chips)\n";
+            "  # full, or reduced: added fighters with lighter models that look the same (phones: reduced)\n";
     return text;
 }
 
