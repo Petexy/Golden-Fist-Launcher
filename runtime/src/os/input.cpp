@@ -29,6 +29,7 @@ namespace {
 
 std::mutex g_input_mutex;
 GamepadState g_gamepad{};
+uint32_t g_latched = 0; // latch_gamepad_buttons's, until the next read
 TouchState g_touch{};
 uint32_t g_previous_hold = 0;
 std::array<std::optional<GamepadState>, kProControllers> g_pro{};
@@ -426,6 +427,8 @@ int32_t VPADRead(int32_t channel, VPADStatus* status, uint32_t count, be<int32_t
     std::lock_guard lock(g_input_mutex);
     std::memset(status, 0, sizeof(VPADStatus));
     GamepadState state = g_gamepad;
+    state.buttons |= g_latched;
+    g_latched = 0;
     const uint32_t fight = fight_buttons();
     // (From the fighters' first frame on only these: the route's timed
     // presses would land on other frames in each run.)
@@ -602,6 +605,12 @@ void WPADClampTrigger(int32_t, uint32_t, uint32_t) {}
 void set_gamepad_state(const GamepadState& state) {
     std::lock_guard lock(g_input_mutex);
     g_gamepad = state;
+}
+
+void latch_gamepad_buttons(uint32_t pressed) {
+    if (pressed == 0) return;
+    std::lock_guard lock(g_input_mutex);
+    g_latched |= pressed;
 }
 
 ScriptedHostInput scripted_host_input() {

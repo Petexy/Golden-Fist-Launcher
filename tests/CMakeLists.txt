@@ -109,6 +109,14 @@ target_compile_features(touch_screen_test PRIVATE cxx_std_20)
 target_compile_options(touch_screen_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME touch_screen_test COMMAND touch_screen_test)
 
+# The on-screen gamepad: its layout in millimetres, the d-pad's sectors, the
+# zones between buttons, slides and short taps (host/touch_pad.h).
+add_executable(touch_pad_test touch_pad_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/touch_pad.cpp)
+target_include_directories(touch_pad_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(touch_pad_test PRIVATE cxx_std_20)
+target_compile_options(touch_pad_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME touch_pad_test COMMAND touch_pad_test)
+
 add_executable(screen_cover_test screen_cover_test.cpp)
 target_include_directories(screen_cover_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(screen_cover_test PRIVATE cxx_std_20)

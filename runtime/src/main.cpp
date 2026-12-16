@@ -202,6 +202,21 @@ int main(int argc, char** argv) {
     title::prepare_solo_ghost_battle();
     title::prepare_player_name(game_settings.settings.player_name);
     title::transformation::prepare(game_settings.settings.tag_transforms);
+    {
+        // The on-screen gamepad: with no line, shown while no controller is
+        // in use on a phone, never on a computer.
+        using host::game::TouchGamepad;
+        const TouchGamepad touch = game_settings.settings.touch_gamepad;
+#if defined(__ANDROID__)
+        constexpr TouchGamepad kOwn = TouchGamepad::kAuto;
+#else
+        constexpr TouchGamepad kOwn = TouchGamepad::kOff;
+#endif
+        const TouchGamepad mode = touch == TouchGamepad::kDefault ? kOwn : touch;
+        host::set_touch_gamepad(mode == TouchGamepad::kAuto     ? host::touch_pad::Mode::kAuto
+                                : mode == TouchGamepad::kAlways ? host::touch_pad::Mode::kAlways
+                                                                : host::touch_pad::Mode::kOff);
+    }
     title::prepare_customize_select();
     std::fprintf(stderr, "ttt2: loaded image, entry 0x%08X, %zu/%zu guest entries compiled\n",
                  image.entry_point, cafe_program_info.compiled_entries,

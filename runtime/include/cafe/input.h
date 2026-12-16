@@ -31,6 +31,10 @@ struct GamepadState {
 };
 
 void set_gamepad_state(const GamepadState& state);
+// Buttons pressed since the last update (the on-screen gamepad's taps,
+// host/touch_pad.h): the GamePad's next read has them held, also when they
+// were let go before it, then they are gone.
+void latch_gamepad_buttons(uint32_t pressed);
 
 // The GamePad's touch screen: touched or not, and where, as a point of the
 // GamePad's picture (0 to 1 from its left edge, 0 to 1 from its top edge).

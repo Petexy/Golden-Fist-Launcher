@@ -13,6 +13,7 @@ Practice mode's additions have a page of their own: [Practice](PRACTICE.md).
   - [Keyboard](#keyboard)
   - [Gamepads](#gamepads)
   - [Icons and menus](#icons-and-menus)
+  - [On-screen gamepad](#on-screen-gamepad)
 - [Local multiplayer](#local-multiplayer)
 - [Input delay](#input-delay)
 - [Jin, Devil Jin and Angel Jin](#jin-devil-jin-and-angel-jin)
@@ -150,6 +151,26 @@ title screen's logo says "Ultimate Edition" where it said "Wii U
 Edition", in the same brush lettering. All of it is made by the port
 from the Wii U game's own files.
 
+### On-screen gamepad
+
+On a phone (and on a computer's touch screen, if you turn it on) the game
+can be played by touch: buttons drawn over the picture, see-through, the
+same size in millimetres on every screen. On the left a d-pad: the finger
+that lands on it steers wherever it slides, and lifting it is neutral. On
+the right the Wii U GamePad's face buttons in their places: 1 (left
+punch) left, 2 (right punch) top, 3 (left kick) bottom, 4 (right kick)
+right, so the bottom one confirms in menus. A touch between two
+neighbours presses both (1+2, 2+4, 3+4, 1+3), and one between 2 and R
+gives 2+Tag (R is Tag in the game's own Controller Setup). L and R sit
+above, − and + at the bottom in the middle. In PAINT the d-pad steps
+aside and L moves down beside −, off the paint tools (pick a tool by
+touching it); a finger that lands on no button paints as before.
+
+The launcher's **Settings** > **Game** > **On-screen gamepad** chooses
+**Automatic** (a phone's default: shown until a controller's button is
+pressed, back at the next touch), **Always** or **Off** (a computer's
+default).
+
 ## Local multiplayer
 
 In VS Battle, Team Battle and Pair Play every
@@ -271,14 +292,16 @@ variables](#environment-variables) win over it.
 ### Your name and the language
 
 The name the game shows for you, in place of its own (Player in English),
-the language of the game's texts and menus, and whether
-[Jin's teams transform](#jin-devil-jin-and-angel-jin) are kept beside it in
+the language of the game's texts and menus, whether
+[Jin's teams transform](#jin-devil-jin-and-angel-jin) and the
+[on-screen gamepad](#on-screen-gamepad) are kept beside it in
 `game.ini`, which the launcher's **Settings** > **Game** write; by hand:
 
 ```ini
 player_name = Mira Q        # up to 16 characters; empty or missing: the game's own name
 language = fr               # en, fr, de, it, es, ru or pl (any case); empty, missing or another: English
 tag_transforms = yes        # Jin, Devil Jin and Angel Jin transform into each other instead of tagging; missing: no
+touch_gamepad = auto        # the on-screen gamepad: auto, always or off; missing: auto on Android, off on a PC
 ```
 
 The game reads it when it starts too. A character it cannot show (anything

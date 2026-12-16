@@ -19,6 +19,7 @@ namespace fs = std::filesystem;
 constexpr std::string_view kPlayerName = "player_name";
 constexpr std::string_view kLanguage = "language";
 constexpr std::string_view kTagTransforms = "tag_transforms";
+constexpr std::string_view kTouchGamepad = "touch_gamepad";
 
 // A hand-edited file is a few hundred bytes; anything much larger is not one.
 constexpr uint64_t kMaxFileSize = 64 * 1024;
@@ -113,7 +114,8 @@ Parsed parse(std::string_view text) {
         std::string_view key;
         size_t line = 0;
         std::string_view value;
-    } name{kPlayerName, 0, {}}, language{kLanguage, 0, {}}, transforms{kTagTransforms, 0, {}};
+    } name{kPlayerName, 0, {}}, language{kLanguage, 0, {}}, transforms{kTagTransforms, 0, {}},
+        touch{kTouchGamepad, 0, {}};
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
     size_t number = 0;
     while (!text.empty()) {
@@ -132,6 +134,7 @@ Parsed parse(std::string_view text) {
         Given* const g = id == kPlayerName      ? &name
                          : id == kLanguage      ? &language
                          : id == kTagTransforms ? &transforms
+                         : id == kTouchGamepad  ? &touch
                                                 : nullptr;
         if (!g) {
             parsed.warnings.push_back({number, "unknown setting " + in_quotes(id) + ", line ignored"});
@@ -172,6 +175,14 @@ Parsed parse(std::string_view text) {
             parsed.warnings.push_back({transforms.line, std::string(kTagTransforms) + ": " +
                                                             in_quotes(transforms.value) + " is not yes or no"});
         }
+    }
+    if (touch.line != 0) {
+        if (same(touch.value, "auto")) parsed.settings.touch_gamepad = TouchGamepad::kAuto;
+        else if (same(touch.value, "always")) parsed.settings.touch_gamepad = TouchGamepad::kAlways;
+        else if (same(touch.value, "off")) parsed.settings.touch_gamepad = TouchGamepad::kOff;
+        else
+            parsed.warnings.push_back({touch.line, std::string(kTouchGamepad) + ": " + in_quotes(touch.value) +
+                                                       " is not auto, always or off"});
     }
     std::stable_sort(parsed.warnings.begin(), parsed.warnings.end(),
                      [](const Warning& a, const Warning& b) { return a.line < b.line; });
@@ -222,6 +233,11 @@ Loaded load(const fs::path& file) {
                                                               : in_quotes(parsed.settings.player_name)) +
                          ", language " + std::string(language_of(parsed.settings).name) +
                          ", Tag transforms Jin's teams " + (parsed.settings.tag_transforms ? "yes" : "no") +
+                         ", on-screen gamepad " +
+                         (parsed.settings.touch_gamepad == TouchGamepad::kAuto     ? "auto"
+                          : parsed.settings.touch_gamepad == TouchGamepad::kAlways ? "always"
+                          : parsed.settings.touch_gamepad == TouchGamepad::kOff    ? "off"
+                                                                                   : "the system's default") +
                          " (from " + name + ")");
     return loaded;
 }

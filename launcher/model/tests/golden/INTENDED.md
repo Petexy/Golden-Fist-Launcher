@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I16 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I17 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -106,6 +106,10 @@ they differ in just that.
   vertices that can go within 1 mm of their shape, for phones whose graphics chip is the limit): after 120 fps,
   "Added fighters' detail" with Full (display.ini's default) or Reduced
   (`fighter-detail`).
+- **I17 Settings > Game's On-screen gamepad** (buttons drawn over the game,
+  to play by touch): after Input delay, "On-screen gamepad" with Automatic,
+  Always or Off (game.ini's `touch_gamepad`; without it Off on a computer,
+  Automatic on Android) (`touch-gamepad`).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -151,6 +155,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
   the display section called Display.
 - **I15** as above: Display's Picture.
 - **I16** as above: Display's Added fighters' detail.
+- **I17** as above: Settings > Game's On-screen gamepad.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

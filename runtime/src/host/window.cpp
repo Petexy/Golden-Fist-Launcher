@@ -1,12 +1,16 @@
 #include "host/window.h"
 #if defined(__ANDROID__)
 #include "host/fast_cores.h"
+
+#include <jni.h>
 #endif
 
 #include "cafe/input.h"
 #include "cafe/runtime.h"
+#include "gpu/overlay.h"
 #include "host/display_settings.h"
 #include "host/keymap.h"
+#include "host/touch_pad_look.h"
 #include "host/valve_hid.h"
 #include "host/valve_hid_gamepad.h"
 
@@ -112,6 +116,7 @@ std::function<void(Controller)> g_controller_callback;
 constexpr SDL_JoystickID kKeyboard = 0;
 constexpr SDL_JoystickID kScripted = ~SDL_JoystickID{0}; // TTT2_INPUT_SCRIPT's pad (update_input)
 SDL_JoystickID g_last_used = kKeyboard; // the device with the latest input
+constexpr SDL_JoystickID kTouchPad = 0x80000000u; // the on-screen gamepad (update_input; SDL's ids count up from 1)
 
 Controller kind_of(SDL_JoystickID id) {
     switch (SDL_GetGamepadTypeForID(id)) {
@@ -334,8 +339,214 @@ void assign(const std::vector<DeviceState>& devices) {
 std::function<TouchScreen()> g_touch_check;
 std::function<void(const std::optional<TouchCursor>&)> g_touch_cursor;
 std::mutex g_picture_mutex;
-touch::Rect g_picture{};          // where the last image was shown (note_picture)
+touch::Rect g_picture{};                // where the last image's 16:9 box was shown (note_picture)
+touch::Rect g_whole{};                  // and all of it
 int32_t g_extent_w = 0, g_extent_h = 0; // in a swapchain of this size; 0: none shown yet
+
+// ------------------------------------------------------------ the on-screen gamepad
+
+touch_pad::Mode g_pad_mode = touch_pad::Mode::kOff;
+touch_pad::Pad g_pad;
+bool g_pad_hidden = false; // Automatic: a controller is in use
+bool g_pad_used = false;   // touched once: a device from then on
+
+bool pad_on() { return g_pad_mode != touch_pad::Mode::kOff; }
+
+bool pad_shown() {
+    return g_pad_mode == touch_pad::Mode::kAlways || (g_pad_mode == touch_pad::Mode::kAuto && !g_pad_hidden);
+}
+
+bool pad_owns_player() { return std::find(g_owners.begin(), g_owners.end(), kTouchPad) != g_owners.end(); }
+
+// A key the game is played with (keyboard.ini's): its press counts as a
+// controller's (not a phone's volume key, say).
+bool game_key(SDL_Scancode key) {
+    for (size_t i = 0; i < keymap::kInputCount; ++i) {
+        if (g_keymap[i] == key) return true;
+    }
+    return false;
+}
+
+// Window pixels a millimetre: the screen's own dpi where the app measured
+// it (TTT2_SCREEN_DPI: Android's DisplayMetrics) and it is about what the
+// system's scale says (some phones report a wrong one), else the scale's
+// (160 dpi at 1 on Android, 96 elsewhere).
+float pad_px_per_mm() {
+    static float cached = 0.0f;
+    if (cached > 0.0f) return cached;
+    const SDL_DisplayID display = g_window ? SDL_GetDisplayForWindow(g_window) : SDL_GetPrimaryDisplay();
+    float scale = display ? SDL_GetDisplayContentScale(display) : 0.0f;
+    if (!(scale > 0.0f)) scale = 1.0f;
+#if defined(__ANDROID__)
+    const float guess = 160.0f * scale;
+#else
+    const float guess = 96.0f * scale;
+#endif
+    const char* measured = std::getenv("TTT2_SCREEN_DPI");
+    const float dpi = measured ? static_cast<float>(std::atof(measured)) : 0.0f;
+    const bool plausible = dpi > 0.0f && std::fabs(dpi / guess - 1.0f) < 0.5f;
+    cached = (plausible ? dpi : guess) / 25.4f;
+    std::fprintf(stderr, "ttt2: on-screen gamepad: %.0f dpi (%s)\n", static_cast<double>(cached * 25.4f),
+                 plausible  ? "the screen's"
+                 : measured ? "the system's scale: the screen's own is implausible"
+                            : "the system's scale");
+    return cached;
+}
+
+#if defined(__ANDROID__)
+// Android hands a view finger moves once a frame, bunched; while the pad is
+// shown they come at once (GameActivity.setUnbufferedTouch:
+// requestUnbufferedDispatch on SDL's surface).
+void set_unbuffered_touch(bool on) {
+    auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+    auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+    if (env == nullptr || activity == nullptr) return;
+    const jclass type = env->GetObjectClass(activity);
+    const jmethodID method = env->GetMethodID(type, "setUnbufferedTouch", "(Z)V");
+    if (method != nullptr) env->CallVoidMethod(activity, method, on ? JNI_TRUE : JNI_FALSE);
+    if (env->ExceptionCheck()) env->ExceptionClear(); // (a game program newer than its app)
+    env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+}
+#endif
+
+void hide_pad(bool hidden) {
+    if (g_pad_mode != touch_pad::Mode::kAuto || hidden == g_pad_hidden) return;
+    if (hidden && pad_owns_player()) return; // (it plays in a session: kept for it)
+    g_pad_hidden = hidden;
+    if (hidden) g_pad.clear();
+    std::fprintf(stderr, "ttt2: on-screen gamepad: %s\n", hidden ? "hidden (a controller is in use)" : "shown");
+}
+
+// The window's events for the pad: its fingers (direct touch screens only:
+// not a touchpad's, not the mouse's); in Automatic, a controller's press
+// (or a game key's) hides it, a touch shows it (and acts at once), and so
+// does the last controller leaving.
+void note_pad(const SDL_Event& event) {
+    if (!pad_on()) return;
+    switch (event.type) {
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED: {
+        if (event.tfinger.touchID == SDL_MOUSE_TOUCHID ||
+            SDL_GetTouchDeviceType(event.tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) {
+            break;
+        }
+        const float x = event.tfinger.x * static_cast<float>(g_width.load());
+        const float y = event.tfinger.y * static_cast<float>(g_height.load());
+        const uint64_t finger = event.tfinger.fingerID;
+        if (event.type == SDL_EVENT_FINGER_DOWN) {
+            hide_pad(false);
+            if (g_pad.down(finger, x, y)) {
+                g_pad_used = g_controller_used = true;
+                g_last_used = kTouchPad;
+                set_controller(Controller::kOther);
+            }
+        } else if (event.type == SDL_EVENT_FINGER_MOTION) {
+            g_pad.move(finger, x, y);
+        } else {
+            g_pad.up(finger);
+        }
+        break;
+    }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: hide_pad(true); break;
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (std::abs(event.gaxis.value) > 16000) hide_pad(true);
+        break;
+    case SDL_EVENT_KEY_DOWN:
+        if (!event.key.repeat && !controller_keyboard(event.key.which) && game_key(event.key.scancode)) hide_pad(true);
+        break;
+    case SDL_EVENT_GAMEPAD_REMOVED: {
+        int left = 0;
+        SDL_free(SDL_GetGamepads(&left));
+        if (left == 0) hide_pad(false);
+        break;
+    }
+    case SDL_EVENT_WINDOW_FOCUS_LOST: g_pad.clear(); break;
+    default: break;
+    }
+}
+
+// The pad laid out on the picture as last shown (window pixels): for
+// PAINT without its d-pad, whose tools are under it.
+touch_pad::Rect pad_area() {
+    touch::Rect whole;
+    int32_t extent_w, extent_h;
+    {
+        std::lock_guard lock(g_picture_mutex);
+        whole = g_whole;
+        extent_w = g_extent_w;
+        extent_h = g_extent_h;
+    }
+    const float w = static_cast<float>(g_width.load()), h = static_cast<float>(g_height.load());
+    if (extent_w <= 0 || extent_h <= 0 || whole.w <= 0 || whole.h <= 0) return {0, 0, w, h};
+    const float sx = w / static_cast<float>(extent_w), sy = h / static_cast<float>(extent_h);
+    return {static_cast<float>(whole.x) * sx, static_cast<float>(whole.y) * sy, static_cast<float>(whole.w) * sx,
+            static_cast<float>(whole.h) * sy};
+}
+
+void layout_pad(bool paint) {
+    const touch_pad::Rect area = pad_area();
+    touch_pad::Rect safe{};
+    SDL_Rect r{};
+    if (g_window != nullptr && SDL_GetWindowSafeArea(g_window, &r)) {
+        const float d = SDL_GetWindowPixelDensity(g_window);
+        safe = {static_cast<float>(r.x) * d, static_cast<float>(r.y) * d, static_cast<float>(r.w) * d,
+                static_cast<float>(r.h) * d};
+    }
+    static touch_pad::Rect laid_area{-1, -1, -1, -1}, laid_safe{};
+    static bool laid_paint = false;
+    const auto same = [](const touch_pad::Rect& a, const touch_pad::Rect& b) {
+        return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+    };
+    if (same(area, laid_area) && same(safe, laid_safe) && paint == laid_paint) return;
+    laid_area = area, laid_safe = safe, laid_paint = paint;
+    touch_pad::Layout l = touch_pad::layout(area, pad_px_per_mm(), safe);
+    if (paint) l = touch_pad::for_paint(l);
+    g_pad.set_layout(l);
+    std::fprintf(
+        stderr,
+        "ttt2: on-screen gamepad: laid out on %.0fx%.0f pixels at %.0f,%.0f (safe area %.0f,%.0f %.0fx%.0f)%s\n",
+        static_cast<double>(area.w), static_cast<double>(area.h), static_cast<double>(area.x),
+        static_cast<double>(area.y), static_cast<double>(safe.x), static_cast<double>(safe.y),
+        static_cast<double>(safe.w), static_cast<double>(safe.h), paint ? ", for PAINT: no d-pad, L lower" : "");
+}
+
+// The pad's picture, given to the renderer when it changes.
+void draw_pad() {
+    const bool shown = pad_shown();
+    uint32_t lit = 0;
+    for (int i = 0; i < touch_pad::kControls; ++i) lit |= g_pad.lit(static_cast<touch_pad::Id>(i)) ? 1u << i : 0u;
+    const touch_pad::Layout& l = g_pad.layout();
+    struct Drawn {
+        bool shown;
+        uint32_t lit, dpad;
+        float x, y, w, h;
+        bool paint;
+        bool operator==(const Drawn&) const = default;
+    };
+    const Drawn now{shown,    lit,      g_pad.dpad(), l.area.x,
+                    l.area.y, l.area.w, l.area.h,     !l.controls[touch_pad::kDpad].enabled};
+    static std::optional<Drawn> drawn;
+    if (drawn == now) return;
+    if (!drawn || drawn->shown != shown) {
+#if defined(__ANDROID__)
+        set_unbuffered_touch(shown);
+#endif
+    }
+    drawn = now;
+    if (!shown) {
+        gpu::overlay::show_pad({});
+        return;
+    }
+    static const bool atlas_set = [] {
+        gpu::overlay::set_pad_atlas(touch_pad::atlas());
+        return true;
+    }();
+    (void)atlas_set;
+    gpu::overlay::show_pad(touch_pad::quads(g_pad, l.area));
+}
 
 // The mouse over the window, from its events: where (window pixels) and
 // whether the left button is held.
@@ -347,6 +558,14 @@ struct Mouse {
 Mouse g_mouse;
 
 void note_mouse(const SDL_Event& event) {
+    // (With the on-screen gamepad the fingers are its: those that take no
+    // control are the touch screen's, update_touch. Not the mouse SDL makes
+    // of the first one, which would touch for a finger on a button.)
+    if (pad_on() && ((event.type == SDL_EVENT_MOUSE_MOTION && event.motion.which == SDL_TOUCH_MOUSEID) ||
+                     ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
+                      event.button.which == SDL_TOUCH_MOUSEID))) {
+        return;
+    }
     const float density = g_window ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
     switch (event.type) {
     case SDL_EVENT_MOUSE_MOTION:
@@ -417,6 +636,13 @@ void update_touch(std::vector<DeviceState>& devices, const std::optional<std::ar
         // The mouse: the window's, or the script's (fractions of the window).
         Mouse mouse = g_mouse;
         g_mouse.moved = false;
+        // The on-screen gamepad's finger that took no control touches as
+        // the mouse would.
+        if (const std::optional<touch_pad::Pad::Point> f = g_pad.screen_finger(); f && pad_on() && !mouse.held) {
+            mouse.over = mouse.held = mouse.moved = true;
+            mouse.x = f->x;
+            mouse.y = f->y;
+        }
         if (scripted_mouse) {
             mouse.over = mouse.held = mouse.moved = true;
             mouse.x = (*scripted_mouse)[0] * static_cast<float>(g_width.load());
@@ -506,6 +732,7 @@ void update_input() {
     static std::vector<uint32_t> used_hid_pads; // pad numbers, never reused
     for (const valve_hid::Pad& pad : valve_hid::poll(leave_to_sdl)) {
         const SDL_JoystickID id = kScripted - 1 - pad.number;
+        if (pad.pressed) hide_pad(true);
         if (pad.pressed || (pad.added && !g_controller_used)) {
             g_controller_used = g_controller_used || pad.pressed;
             g_last_used = id;
@@ -516,6 +743,19 @@ void update_input() {
         if (!used) used_hid_pads.push_back(pad.number);
         devices.push_back({id, valve_hid::to_gamepad(pad.state)});
     }
+    // The on-screen gamepad: a device from its first touch on (an untouched
+    // one would keep a Pro Controller connected, assign), while it is shown
+    // or plays in a session.
+    uint32_t pad_presses = 0;
+    if (pad_on()) {
+        layout_pad(g_cursor.state != TouchScreen::kOff);
+        pad_presses = g_pad.take_presses();
+        if (g_pad_used && (pad_shown() || pad_owns_player())) {
+            os::GamepadState state{};
+            state.buttons = g_pad.held();
+            devices.push_back({kTouchPad, state});
+        }
+    }
     // TTT2_INPUT_SCRIPT's held buttons and right stick, as a gamepad's for
     // the touch screen, then as the keyboard's; and its mouse.
     const os::ScriptedHostInput scripted = os::scripted_host_input();
@@ -524,6 +764,12 @@ void update_input() {
     merge(devices[0].state, devices.back().state);
     devices.pop_back();
     assign(devices);
+    if (pad_on()) {
+        // Its taps reach the GamePad's next read however short, where the
+        // pad drives the GamePad.
+        if ((!g_owners[0] && !pad_owns_player()) || g_owners[0] == kTouchPad) os::latch_gamepad_buttons(pad_presses);
+        draw_pad();
+    }
 }
 
 void update_size() {
@@ -668,6 +914,14 @@ void on_controller_change(std::function<void(Controller)> callback) {
 
 void on_own_controllers(std::function<bool(bool)> check) { g_own_check = std::move(check); }
 
+void set_touch_gamepad(touch_pad::Mode mode) {
+    g_pad_mode = mode;
+    std::fprintf(stderr, "ttt2: on-screen gamepad: %s\n",
+                 mode == touch_pad::Mode::kAlways ? "always"
+                 : mode == touch_pad::Mode::kAuto ? "automatic"
+                                                  : "off");
+}
+
 std::array<std::optional<Device>, kControllers> controller_devices() {
     std::lock_guard lock(g_devices_mutex);
     return g_devices;
@@ -701,9 +955,10 @@ void on_touch_screen(std::function<TouchScreen()> state,
     g_touch_cursor = std::move(cursor);
 }
 
-void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h) {
+void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h, const touch::Rect& whole) {
     std::lock_guard lock(g_picture_mutex);
     g_picture = rect;
+    g_whole = whole;
     g_extent_w = extent_w;
     g_extent_h = extent_h;
 }
@@ -726,6 +981,7 @@ bool run_event_loop(const std::function<bool()>& finished) {
             note_controller(event);
             note_key(event);
             note_mouse(event);
+            note_pad(event);
             switch (event.type) {
             case SDL_EVENT_QUIT:
             case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return false;
