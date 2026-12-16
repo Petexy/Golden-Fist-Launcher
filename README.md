@@ -213,7 +213,6 @@ game files.
 | [Building from source](docs/BUILDING.md) | Requirements (x86-64 and ARM64), building the game program and the launcher, release programs, tests |
 | [How it works](docs/HOW_IT_WORKS.md) | Static recompilation, the source tree, changing the game |
 | [Architecture](docs/ARCHITECTURE.md) | The full design notes, measurements and milestones |
-| [Azazel from Tekken 8](docs/azazel-tekken8-notes.md) | What porting a giant boss taught |
 | [Changelog](CHANGELOG.md) | What changed in each release |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | The works the programs are built with, and their licenses |
 
