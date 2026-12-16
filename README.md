@@ -23,7 +23,7 @@
 
 Golden Fist Launcher (called Ultimate Launcher up to 0.8.0) builds, installs, updates and starts an unofficial native
 PC port of **Tekken Tag Tournament 2 Wii U Edition**, made from **your own copy** of the game, on Linux (x86-64 and
-64-bit ARM) and Windows.
+64-bit ARM), Windows and Android phones.
 It also adds the fighters of **Tekken 7** and **Tekken 8** to the roster, made from your own Steam games.
 
 The port is not an emulator: the game's code is translated to C++ ahead of time and runs as a native program, with
@@ -81,6 +81,8 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
   them back).
 - **Linux on 64-bit ARM** too, such as Apple silicon Macs with Asahi Linux: the launcher builds the game for that
   processor, as on an x86-64 PC.
+- **Android phones** (Android 13 or newer): the app builds the game on the phone from your own copy; play with a
+  controller or with the on-screen gamepad.
 
 ### 25 new fighters
 
@@ -126,8 +128,8 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 
 - **One window for everything**: install, play, update, add fighters and change settings, with the keyboard, the mouse
   or a controller.
-- **Linux, Windows and the Steam Deck**: an AppImage for x86-64 and one for 64-bit ARM, and a Windows `.exe`, all
-  updating themselves.
+- **Linux, Windows, the Steam Deck and Android**: an AppImage for x86-64 and one for 64-bit ARM and a Windows `.exe`,
+  all updating themselves, and an app for Android phones.
 - **One button to update**: the launcher, the game program and your added fighters, in one go.
 - **Fighters on your other computers**: export the added fighters to a file and import them where Tekken 7 and 8 are
   not installed ([how](docs/LAUNCHER.md#fighters-on-another-computer)).
@@ -142,6 +144,7 @@ Get the newest version from the **[latest release](https://github.com/Petexy/Gol
 | --- | --- | --- |
 | Linux | `Golden_Fist_Launcher-x86_64.AppImage` | Make it executable and start it. The launcher runs on glibc 2.39 or newer; the game it builds needs the libraries under [What you need](#what-you-need). |
 | Linux on 64-bit ARM | `Golden_Fist_Launcher-aarch64.AppImage` | The same for ARM64 PCs, such as Apple silicon Macs with Asahi Linux (`uname -m` says `aarch64`). |
+| Android | `Golden_Fist_Launcher-android-arm64.apk` | Install it on a phone with Android 13 or newer (allow installs from your browser or file manager). The app builds the game on the phone from your `.wua`; added fighters come in a file exported on your PC. |
 | Windows 10/11 (x64) | `Golden_Fist_Launcher-x86_64.exe` | Put it in a folder of your own (not Program Files: it replaces itself when it updates) and double-click it. |
 | Steam Deck | `Golden_Fist_Launcher-x86_64.AppImage` | In Desktop Mode, as on Linux. SteamOS can't install packages, so the launcher tells you which tools must come from a toolbox or distrobox container. |
 

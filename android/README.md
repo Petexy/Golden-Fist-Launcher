@@ -5,8 +5,8 @@ Golden Fist Launcher for Android: a launcher page, the game in a process of its 
 works by touch ([By touch](../docs/LAUNCHER.md#by-touch): a tap on a setting's row picks it, its choices change it).
 
 The app carries no part of the game and no fighters. The player chooses their own `.wua` in the app, and the game
-program (`libttt2.so`) is built from it: for now on a PC (`tools/android/build.sh`) and imported in the launcher
-("Import a game program built on a PC"), later on the phone itself. From a PC with adb it can also be put into the
+program (`libttt2.so`) is built from it on the phone itself, with the clang and lld the app carries; one built on a PC
+(`tools/android/build.sh`) can also be imported in the launcher ("Import a game program built on a PC"). From a PC with adb it can also be put into the
 app's own folder on the phone's shared storage, which the launcher takes it from (no root, no `run-as`, which some
 phones' systems refuse):
 
