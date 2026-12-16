@@ -15,6 +15,10 @@
 #              STAGE/kit: the kit; tools/android/toolchain.sh + sysroot.sh): without it the app cannot build the game
 # Environment: ANDROID_HOME (the SDK, with build-tools 37.0.0 and platforms/android-37.0), JAVA_HOME (a JDK with
 # javac and keytool, 17 or newer); TURNIP: tools/android/turnip.sh's WORK folder (arm64-v8a: Turnip in the app).
+# APK_KEYSTORE, APK_KEYSTORE_PASS_FILE and APK_KEY_ALIAS, all three: signed with that key instead (the app's own,
+# an existing keystore; the password read from the file, never on a command line: tools/android/sign_apk.sh); unset,
+# with OUT/debug.keystore. APK_DEBUGGABLE=0: not debuggable (default 1, as every hand-over so far: `adb shell
+# run-as` reads the app's files, tools/android/smoke_apk.sh too).
 set -euo pipefail
 
 if [ $# -lt 3 ] || [ "${1:-}" = --help ]; then
@@ -46,6 +50,19 @@ sdl=$deps/source/SDL3-$sdl_version
 version=$(sed -n 's/^set(TTT2_LAUNCHER_VERSION \([0-9.]*\))$/\1/p' "$repo/launcher/builder/CMakeLists.txt")
 commit=$(git -C "$repo" rev-parse --short=10 HEAD 2>/dev/null || echo unknown)
 version_code=$(git -C "$repo" rev-list --count HEAD 2>/dev/null || echo 1)
+case ${APK_DEBUGGABLE:-1} in
+    1) debuggable=(--debug-mode) ;;
+    0) debuggable=() ;;
+    *) echo "error: APK_DEBUGGABLE is 1 or 0, not '$APK_DEBUGGABLE'" >&2; exit 1 ;;
+esac
+own_key=0
+if [ -n "${APK_KEYSTORE:-}${APK_KEYSTORE_PASS_FILE:-}${APK_KEY_ALIAS:-}" ]; then
+    [ -n "${APK_KEYSTORE:-}" ] && [ -n "${APK_KEYSTORE_PASS_FILE:-}" ] && [ -n "${APK_KEY_ALIAS:-}" ] ||
+        { echo "error: APK_KEYSTORE, APK_KEYSTORE_PASS_FILE and APK_KEY_ALIAS go together" >&2; exit 1; }
+    [ -f "$APK_KEYSTORE" ] && [ -f "$APK_KEYSTORE_PASS_FILE" ] ||
+        { echo "error: no file $APK_KEYSTORE (APK_KEYSTORE) or $APK_KEYSTORE_PASS_FILE (APK_KEYSTORE_PASS_FILE)" >&2; exit 1; }
+    own_key=1
+fi
 
 work=$out/work
 rm -rf "$work" && mkdir -p "$work/res" "$work/gen" "$work/classes" "$work/dex"
@@ -75,7 +92,7 @@ echo "== resources and manifest" >&2
 "$tools/aapt2" compile --dir "$work/res" -o "$work/resources.zip"
 "$tools/aapt2" link -I "$android_jar" --manifest "$repo/android/AndroidManifest.xml" \
     --min-sdk-version $min_sdk --target-sdk-version $target_sdk \
-    --version-code "$version_code" --version-name "$version ($commit)" --debug-mode \
+    --version-code "$version_code" --version-name "$version ($commit)" ${debuggable[@]+"${debuggable[@]}"} \
     --java "$work/gen" -o "$work/base.apk" "$work/resources.zip"
 
 echo "== Java (the app's and SDL $sdl_version's)" >&2
@@ -173,16 +190,20 @@ with zipfile.ZipFile(target, "w") as z:
 EOF
 "$tools/zipalign" -P 16 -f 4 "$work/unaligned.apk" "$work/aligned.apk"
 
-key=$out/debug.keystore
-if [ ! -f "$key" ]; then
-    keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 \
-        -validity 10000 -dname "CN=Golden Fist Launcher debug" >/dev/null 2>&1
-fi
 apk=$out/golden-fist-launcher-debug.apk
-# (apksigner's JDK warns about its own native code at length: those lines only are left out.)
-apksigner() { "$tools/apksigner" "$@" 2> >(grep -v '^WARNING: \|^$' >&2); }
-apksigner sign --ks "$key" --ks-pass pass:android --key-pass pass:android --ks-key-alias debug \
-    --v1-signing-enabled false --out "$apk" "$work/aligned.apk"
-apksigner verify "$apk"
+if [ "$own_key" = 1 ]; then
+    "$repo/tools/android/sign_apk.sh" "$work/aligned.apk" "$apk"
+else
+    key=$out/debug.keystore
+    if [ ! -f "$key" ]; then
+        keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 \
+            -validity 10000 -dname "CN=Golden Fist Launcher debug" >/dev/null 2>&1
+    fi
+    # (apksigner's JDK warns about its own native code at length: those lines only are left out.)
+    apksigner() { "$tools/apksigner" "$@" 2> >(grep -v '^WARNING: \|^$' >&2); }
+    apksigner sign --ks "$key" --ks-pass pass:android --key-pass pass:android --ks-key-alias debug \
+        --v1-signing-enabled false --out "$apk" "$work/aligned.apk"
+    apksigner verify "$apk"
+fi
 "$tools/zipalign" -c -P 16 4 "$apk"
 echo "== $apk ($version, $commit; $(sha256sum "$work/unaligned.apk" | cut -c1-16) unsigned)" >&2
