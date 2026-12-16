@@ -498,6 +498,33 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     qci[1].queueFamilyIndex = present_family;
     qci[1].queueCount = 1;
     qci[1].pQueuePriorities = &priority;
+#if defined(__linux__)
+    {
+        // Mesa's Turnip (Adreno) draws each render pass either in tiles of the
+        // chip's own memory or straight into memory. By default it picks from
+        // an estimate of the bytes each way moves, which takes the tiles for
+        // passes that are faster drawn straight (the shadow pass); asked to, it
+        // times both ways while the game runs and keeps the faster one. The
+        // picture is the same either way. Read when the device is made; a
+        // value already set (a player's, a test's) stays.
+        VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        props2.pNext = &driver;
+        vkGetPhysicalDeviceProperties2(physical, &props2);
+        if (driver.driverID == VK_DRIVER_ID_MESA_TURNIP) {
+            const char* own = std::getenv("TU_AUTOTUNE_ALGO");
+            if (own && *own) {
+                std::fprintf(stderr, "ttt2: GPU: Turnip draws each pass as TU_AUTOTUNE_ALGO=%s, set before the "
+                                     "game started, says\n",
+                             own);
+            } else {
+                setenv("TU_AUTOTUNE_ALGO", "profiled", 1);
+                std::fprintf(stderr, "ttt2: GPU: Turnip times both ways of drawing each pass and keeps the faster "
+                                     "(TU_AUTOTUNE_ALGO=profiled)\n");
+            }
+        }
+    }
+#endif
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &e2;
     dci.queueCreateInfoCount = present_family != UINT32_MAX ? 2 : 1;

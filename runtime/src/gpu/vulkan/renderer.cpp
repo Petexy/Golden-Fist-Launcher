@@ -11,6 +11,12 @@
 
 #include "cafe/runtime.h"
 
+#if defined(__ANDROID__)
+#include "android/perf_hint.h"
+
+#include <ctime>
+#endif
+
 #include <shaderc/shaderc.h>
 
 #include <algorithm>
@@ -845,12 +851,38 @@ void Renderer::profile_report() {
     }
 }
 
+#if defined(__ANDROID__)
+// A title frame's work for Android's performance hints (android/perf_hint.h):
+// this thread's CPU time since the last swap, the GPU's time measured since
+// (its command buffers', each read when its slot comes round again) and the
+// title's 1/60 s.
+void Renderer::hint_frame() {
+    timespec cpu{}, now{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t cpu_ns = int64_t(cpu.tv_sec) * 1000000000 + cpu.tv_nsec;
+    const int64_t now_ns = int64_t(now.tv_sec) * 1000000000 + now.tv_nsec;
+    const double gpu = std::max(0.0, busy_seconds_ - hint_busy_seconds_);
+    hint_busy_seconds_ = busy_seconds_;
+    if (hint_cpu_ns_ != 0) {
+        cafe::android::frame_done(hint_start_ns_, cpu_ns - hint_cpu_ns_, static_cast<int64_t>(gpu * 1e9),
+                                  1000000000 / 60);
+    }
+    hint_cpu_ns_ = cpu_ns;
+    hint_start_ns_ = now_ns;
+    cafe::android::sample_gpu_clock();
+}
+#endif
+
 void Renderer::swap() {
     const auto swapped = std::chrono::steady_clock::now();
     frame_seconds_ = last_swap_ == decltype(last_swap_){} ? 0.0 : std::chrono::duration<double>(swapped - last_swap_).count();
     last_swap_ = swapped;
     frame_idle_seconds_ = take_idle_seconds();
     idle_seconds_ += frame_idle_seconds_;
+#if defined(__ANDROID__)
+    hint_frame();
+#endif
     copy_write_backs(); // the frame's, before its replays render into the same targets
     check_picture();
     if (shadow_check_) check_shadows();
@@ -916,6 +948,10 @@ void Renderer::swap() {
                      100.0 * std::max(0.0, 1.0 - idle_seconds_ / (t - window_start_)));
         // (CPU-bound or GPU-bound: the threads' CPU over the same time)
         std::fprintf(stderr, "ttt2: cpu: %s\n", thread_cpu_report().c_str());
+#if defined(__ANDROID__)
+        std::fputs(cafe::android::statistics().c_str(), stderr);
+        hint_busy_seconds_ = 0; // (busy_seconds_ starts again below)
+#endif
         if (shadows_on_) print_shadow_statistics(frames_);
         if (gamepad_draws_ != 0) {
             std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",
