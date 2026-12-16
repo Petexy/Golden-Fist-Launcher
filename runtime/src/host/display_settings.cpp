@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 
 namespace cafe::host::display {
@@ -341,19 +340,10 @@ Loaded load(const fs::path& file) {
     // Never open a pipe or a device: that could wait forever.
     if (!S_ISREG(st.st_mode)) return unusable(name + " is not a file");
     if (static_cast<uint64_t>(st.st_size) > kMaxFileSize) return unusable(name + " is larger than 64 KiB");
-    std::ifstream in(file, std::ios::binary);
+    // (A failed read, EIO from a failing disk or a network home gone, is one: host::io::read_whole.)
     std::string text;
-    try {
-        if (in) text.assign(std::istreambuf_iterator<char>(in), {});
-    } catch (const std::ios_base::failure& e) {
-        // libstdc++'s file buffer throws on a failed read (EIO: a failing
-        // disk, a network home gone) whatever the stream's exception mask.
-        return unusable("cannot read " + name + ": " + e.code().message());
-    }
-    if (!in.is_open() || in.bad()) {
-        const int error = errno;
+    if (const int error = host::io::read_whole(file, text); error != 0)
         return unusable("cannot read " + name + ": " + std::strerror(error));
-    }
     const Parsed parsed = parse(text);
     for (const Warning& warning : parsed.warnings) {
         loaded.log.push_back("display: " + name + ":" + std::to_string(warning.line) + ": " + warning.text +

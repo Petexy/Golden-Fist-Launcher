@@ -7,7 +7,6 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 #include <optional>
 
@@ -211,18 +210,10 @@ Loaded load(const fs::path& file) {
     // Never open a pipe or a device: that could wait forever.
     if (!S_ISREG(st.st_mode)) return unusable(name + " is not a file");
     if (static_cast<uint64_t>(st.st_size) > kMaxFileSize) return unusable(name + " is larger than 64 KiB");
-    std::ifstream in(file, std::ios::binary);
+    // (A failed read is one: host::io::read_whole.)
     std::string text;
-    try {
-        if (in) text.assign(std::istreambuf_iterator<char>(in), {});
-    } catch (const std::ios_base::failure& e) {
-        // (libstdc++ throws on a failed read whatever the exception mask.)
-        return unusable("cannot read " + name + ": " + e.code().message());
-    }
-    if (!in.is_open() || in.bad()) {
-        const int error = errno;
+    if (const int error = host::io::read_whole(file, text); error != 0)
         return unusable("cannot read " + name + ": " + std::strerror(error));
-    }
     const Parsed parsed = parse(text);
     for (const Warning& warning : parsed.warnings) {
         loaded.log.push_back("game: " + name + ":" + std::to_string(warning.line) + ": " + warning.text);
