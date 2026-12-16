@@ -700,6 +700,12 @@ void App::frame(double t) {
 #if defined(__ANDROID__)
     // (The first graphics settings, once the GPU check has named the GPU.)
     if (android::first_graphics(display_file_)) model_->display_written();
+    // (A driver installed or refused, a custom driver the game's start left for Automatic.)
+    {
+        std::string title, text;
+        bool bad = false;
+        if (android::notice(&title, &text, &bad, running)) toast(title, text, bad);
+    }
 #endif
     view_ = model_->view();
 #if defined(__ANDROID__)

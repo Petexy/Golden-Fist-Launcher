@@ -39,7 +39,7 @@ final class Storage {
     static File buildWork(Context c) { return new File(c.getFilesDir(), "build"); }
     /** The kit the device builds the game with, unpacked from the app's assets (kit/ABI.zip) once per version. */
     static File kit(Context c) { return new File(c.getFilesDir(), "kit"); }
-    /** The app's own settings (written by the launcher): vulkan_driver = auto | system. */
+    /** The app's own settings (written by the launcher): vulkan_driver = auto | system | custom:ID. */
     static File appSettings(Context c) { return new File(new File(new File(home(c), "config"), "ttt2"), "android.ini"); }
     /** KEY=VALUE lines put into the game's environment (tests); none by default. */
     static File extraEnvironment(Context c) { return new File(c.getFilesDir(), "env.txt"); }
@@ -88,6 +88,34 @@ final class Storage {
             }
         }
         return otherwise;
+    }
+
+    /** One setting of the app's own changed (a custom driver that did not start: back to Automatic). */
+    static void setAppSetting(Context c, String key, String value) {
+        final String text = read(appSettings(c), 4096);
+        final StringBuilder out = new StringBuilder();
+        boolean set = false;
+        for (String line : (text == null ? "" : text).split("\n")) {
+            if (line.isEmpty()) continue;
+            final int eq = line.indexOf('=');
+            if (eq > 0 && !line.startsWith("#") && line.substring(0, eq).trim().equals(key)) {
+                if (!set) out.append(key).append(" = ").append(value).append('\n');
+                set = true;
+            } else {
+                out.append(line).append('\n');
+            }
+        }
+        if (!set) out.append(key).append(" = ").append(value).append('\n');
+        try {
+            final File f = appSettings(c), part = new File(f.getPath() + ".part");
+            f.getParentFile().mkdirs();
+            try (OutputStream o = new java.io.FileOutputStream(part)) {
+                o.write(out.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            if (!part.renameTo(f)) throw new IOException("not put in place");
+        } catch (IOException e) {
+            android.util.Log.w("GoldenFist", "settings: " + key + " not written: " + e);
+        }
     }
 
     /**

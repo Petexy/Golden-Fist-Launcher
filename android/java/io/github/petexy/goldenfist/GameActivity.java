@@ -34,6 +34,9 @@ public class GameActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         prepare();
         super.onCreate(savedInstanceState);
+        // (Started again by the launcher after a custom driver ended the game's start: why, over the game.)
+        final String message = getIntent() == null ? null : getIntent().getStringExtra("message");
+        if (message != null && !message.isEmpty()) Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     /** The game's file, its .wua as an open file and its environment, before SDL loads anything. */
@@ -70,6 +73,7 @@ public class GameActivity extends SDLActivity {
             final File log = Storage.gameLog(this);
             if (log.isFile()) log.renameTo(Storage.previousLog(this));
             Storage.leftMark(this).delete();
+            DriverStore.takenMark(this).delete();
             Os.setenv("HOME", home.getAbsolutePath(), true);
             Os.setenv("XDG_CONFIG_HOME", new File(home, "config").getAbsolutePath(), true);
             Os.setenv("XDG_DATA_HOME", new File(home, "data").getAbsolutePath(), true);
@@ -94,8 +98,26 @@ public class GameActivity extends SDLActivity {
     @Override
     public void loadLibraries() {
         if (problem != null) throw new UnsatisfiedLinkError(problem);
-        final Driver driver = chooseDriver(this);
+        final Driver driver = chooseDriver(this, true);
         Log.i(TAG, "Vulkan: " + driver.said);
+        // (The launcher reads it when the game ends: a custom driver that stopped the game's start is left for
+        // Automatic.)
+        if (driver.key.startsWith("custom-")) {
+            try (java.io.OutputStream out = new java.io.FileOutputStream(DriverStore.takenMark(this))) {
+                out.write(("custom:" + driver.key.substring(7) + " " + driver.name).getBytes(StandardCharsets.UTF_8));
+            } catch (java.io.IOException e) {
+                Log.w(TAG, "driver: no mark: " + e);
+            }
+            watchFirstPicture();
+        }
+        // (A custom driver that did not start now, or in the shaders' process just before: a short line over the game,
+        // as Android cuts a toast to two lines; the launcher says why.)
+        final String[] note = DriverStore.unshownFallback(this);
+        if (note != null) {
+            final String shown = texts.get("android.driver_toast", "{name} did not start: the game runs on Automatic.",
+                                           "name", note[0]);
+            runOnUiThread(() -> Toast.makeText(this, shown, Toast.LENGTH_LONG).show());
+        }
         System.load(library);
         if (driver.handle != 0) {
             try {
@@ -106,15 +128,57 @@ public class GameActivity extends SDLActivity {
         }
     }
 
+    /**
+     * A custom driver whose swapchain Android's Vulkan loader cannot make (it makes it from the driver's gralloc
+     * answers) leaves the game black, running: the game's log says "no swapchain" before any swapchain. Then the game
+     * ends as if it had stopped (no left mark): the launcher, in front again, reads the driver's mark and the log, sets
+     * Vulkan driver back to Automatic and starts the game again on it, saying why.
+     */
+    private void watchFirstPicture() {
+        final File log = Storage.gameLog(this);
+        final Thread watcher = new Thread(() -> {
+            final long until = SystemClock.uptimeMillis() + 120_000;
+            while (SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(250);
+                final String text = firstOf(log, 256 << 10);
+                if (text.contains("ttt2: GPU: swapchain ")) return;
+                if (text.contains("ttt2: GPU: no swapchain ")) {
+                    Log.w(TAG, "Vulkan: the custom driver made no swapchain: the game ends, the launcher starts it on Automatic");
+                    runOnUiThread(this::finish);
+                    return;
+                }
+            }
+        }, "first picture");
+        watcher.setDaemon(true);
+        watcher.start();
+    }
+
+    /** At most `limit` bytes from the start of `file` ("" when it cannot be read). */
+    private static String firstOf(File file, int limit) {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            final byte[] bytes = new byte[limit];
+            int n = 0;
+            for (int r; n < limit && (r = in.read(bytes, n, limit - n)) > 0;) n += r;
+            return new String(bytes, 0, n, StandardCharsets.ISO_8859_1);
+        } catch (java.io.IOException e) {
+            return "";
+        }
+    }
+
     /** The Vulkan driver the game takes on this phone: handle 0 for the phone's own; `said` for the logs. */
     static final class Driver {
         final long handle;
         final String name, said;
+        /** Whose pipelines (DriverStore.pipelinesFor): turnip, system or custom-ID. */
+        final String key;
+        /** A custom driver that did not start, this start: its name and why (the game took Automatic). */
+        String[] fellBack;
 
-        Driver(long handle, String name, String said) {
+        Driver(long handle, String name, String said, String key) {
             this.handle = handle;
             this.name = name;
             this.said = said;
+            this.key = key;
         }
     }
 
@@ -124,28 +188,56 @@ public class GameActivity extends SDLActivity {
     private static native void useVulkanDriver(long handle, String name);
 
     /**
-     * Turnip (Mesa's driver for Adreno GPUs, in the app) where it runs this GPU and the setting allows it (android.ini
-     * vulkan_driver = auto, the default; system = always the phone's own); else the phone's own driver, whose gaps the
-     * game's renderer works around where it can.
+     * The driver Settings > Launcher > Vulkan driver names (android.ini vulkan_driver): auto (the default), system or
+     * custom:ID (one the player installed: DriverStore). `start`: for the game's start (its ":game" or ":shaders"
+     * process): a custom driver is tried as the game makes its device, and if it fails the game takes Automatic,
+     * Vulkan driver is set back to it and the launcher is told (DriverStore.fellBack); the driver's own pipeline
+     * cache is put in place. Without `start` (the GPU check) nothing is changed.
      */
-    static Driver chooseDriver(android.content.Context c) {
+    static Driver chooseDriver(android.content.Context c, boolean start) {
         final String setting = Storage.appSetting(c, "vulkan_driver", "auto");
-        if (setting.equals("system")) return new Driver(0, "", "the phone's own driver (chosen in Settings)");
+        Driver chosen;
+        if (setting.startsWith("custom:")) {
+            final String id = setting.substring(7);
+            final DriverStore.Opened o = DriverStore.open(c, id, DriverStore.read(DriverStore.info(c, id)), start ? 2 : 1);
+            if (o.handle != 0) {
+                chosen = new Driver(o.handle, o.gameName, o.said, "custom-" + id);
+            } else {
+                if (start) DriverStore.fellBack(c, o.name, o.why);
+                final Driver auto = automatic(c);
+                chosen = new Driver(auto.handle, auto.name, auto.said + " (the custom driver \"" + o.name + "\" did not start: "
+                                                            + o.why + ")", auto.key);
+                chosen.fellBack = new String[] {o.name, o.why};
+            }
+        } else if (setting.equals("system")) {
+            chosen = new Driver(0, "", "the phone's own driver (chosen in Settings)", "system");
+        } else {
+            chosen = automatic(c);
+        }
+        if (start) DriverStore.pipelinesFor(c, chosen.key);
+        return chosen;
+    }
+
+    /**
+     * Automatic: Turnip (Mesa's driver for Adreno GPUs, in the app) where it runs this GPU; else the phone's own
+     * driver, whose gaps the game's renderer works around where it can.
+     */
+    static Driver automatic(android.content.Context c) {
         final String folder = c.getApplicationInfo().nativeLibraryDir;
         if (!new File(folder, "libvulkan_freedreno.so").isFile()) {
-            return new Driver(0, "", "the phone's own driver (this app has no Turnip for " + android.os.Build.SUPPORTED_ABIS[0] + ")");
+            return new Driver(0, "", "the phone's own driver (this app has no Turnip for " + android.os.Build.SUPPORTED_ABIS[0] + ")", "system");
         }
         if (!new File("/dev/kgsl-3d0").exists()) {
-            return new Driver(0, "", "the phone's own driver (no Adreno GPU: Turnip runs only those)");
+            return new Driver(0, "", "the phone's own driver (no Adreno GPU: Turnip runs only those)", "system");
         }
         try {
             System.loadLibrary("ttt2driver");
             final long[] handle = new long[1];
             final String found = openTurnip(folder, handle);
-            if (handle[0] != 0) return new Driver(handle[0], "Turnip (libadrenotools)", "Turnip through libadrenotools: " + found);
-            return new Driver(0, "", "the phone's own driver (Turnip: " + found + ")");
+            if (handle[0] != 0) return new Driver(handle[0], "Turnip (libadrenotools)", "Turnip through libadrenotools: " + found, "turnip");
+            return new Driver(0, "", "the phone's own driver (Turnip: " + found + ")", "system");
         } catch (Throwable e) {
-            return new Driver(0, "", "the phone's own driver (Turnip could not be tried: " + e + ")");
+            return new Driver(0, "", "the phone's own driver (Turnip could not be tried: " + e + ")", "system");
         }
     }
 

@@ -7,8 +7,12 @@
 # put in this repository.
 #
 # usage: tools/android/turnip.sh WORK
-#   WORK  folder for the download, the build and the result: WORK/libvulkan_freedreno.so (outside the repository)
-# Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors).
+#   WORK  folder for the download, the build and the result: WORK/libvulkan_freedreno.so (outside the repository),
+#         and the same driver as a package the app's Settings > Launcher > Install a driver takes (the one emulators
+#         use, libadrenotools' custom drivers: meta.json + the library in a .zip): WORK/turnip-mesa-VERSION.zip
+# Environment: ANDROID_NDK_HOME (default: $ANDROID_HOME/ndk/30.0.16248370), JOBS (default: the processors);
+# MESA_VERSION and MESA_SHA256 together: another Mesa release than the pinned one (its archive's SHA-256, from its
+# release announcement; check its .sig too), e.g. a newer Turnip to install as a custom driver.
 # Needs on the PC: meson, ninja, Python 3 with mako and PyYAML, bison, flex.
 set -euo pipefail
 
@@ -33,8 +37,12 @@ toolchain=$ndk/toolchains/llvm/prebuilt/linux-x86_64
 # The release archive and its SHA-256 (the archive's signature, mesa-26.3.2.tar.xz.sig, is good from Mesa's release
 # manager Dylan Baker, key 71C4B75620BC75708B4BDB254C95FAAB3EB073EC).
 version=26.3.2
-url=https://archive.mesa3d.org/mesa-$version.tar.xz
 sha=a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d
+if [ -n "${MESA_VERSION:-}${MESA_SHA256:-}" ]; then
+    [ -n "${MESA_VERSION:-}" ] && [ -n "${MESA_SHA256:-}" ] || { echo "MESA_VERSION and MESA_SHA256 go together" >&2; exit 1; }
+    version=$MESA_VERSION sha=$MESA_SHA256
+fi
+url=https://archive.mesa3d.org/mesa-$version.tar.xz
 
 archive=$work/download/mesa-$version.tar.xz
 source=$work/source/mesa-$version
@@ -112,3 +120,21 @@ echo "== building Turnip" >&2
 ninja -C "$build" -j "$jobs" src/freedreno/vulkan/libvulkan_freedreno.so >&2
 "$toolchain/bin/llvm-strip" --strip-unneeded -o "$work/libvulkan_freedreno.so" "$build/src/freedreno/vulkan/libvulkan_freedreno.so"
 echo "== $work/libvulkan_freedreno.so (Mesa $version)" >&2
+
+# The package: meta.json (the fields libadrenotools' driver packages have) and the library, flat, fixed times.
+python3 - "$work/turnip-mesa-$version.zip" "$work/libvulkan_freedreno.so" "$version" "$api" <<'PY'
+import json, sys, zipfile
+target, library, version, api = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+meta = {"schemaVersion": 1, "name": "Turnip (Mesa %s)" % version,
+        "description": "Mesa's Turnip for Adreno GPUs, built by tools/android/turnip.sh",
+        "author": "Mesa (built with tools/android/turnip.sh)", "packageVersion": "1", "vendor": "Mesa",
+        "driverVersion": "Mesa " + version, "minApi": api, "libraryName": "libvulkan_freedreno.so"}
+with zipfile.ZipFile(target, "w") as z:
+    for name, data in (("meta.json", json.dumps(meta, indent=2).encode() + b"\n"),
+                       ("libvulkan_freedreno.so", open(library, "rb").read())):
+        info = zipfile.ZipInfo(name, date_time=(1981, 1, 1, 0, 0, 0))
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.external_attr = 0o644 << 16
+        z.writestr(info, data, compresslevel=9)
+PY
+echo "== $work/turnip-mesa-$version.zip (the same as a driver package for Settings > Launcher > Install a driver)" >&2

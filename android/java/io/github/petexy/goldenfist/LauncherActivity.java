@@ -74,6 +74,7 @@ public class LauncherActivity extends SDLActivity {
             Os.setenv("TTT2_ANDROID_KIT_VERSION", Storage.kitVersion(this), true);
             final Uri game = Storage.game(this);
             Os.setenv("TTT2_ANDROID_GAME", game == null ? "" : game.toString(), true);
+            DriverStore.cleanUp(this);
         } catch (Exception e) {
             Log.e(TAG, "the launcher's environment: " + e);
         }
@@ -163,6 +164,20 @@ public class LauncherActivity extends SDLActivity {
     public boolean startGame(String[] texts) {
         try {
             startActivity(new Intent(this, GameActivity.class).putExtra("texts", texts));
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "the game's activity: " + e);
+            return false;
+        }
+    }
+
+    /**
+     * The game started again after a custom driver ended its start (the launcher set Vulkan driver back to Automatic
+     * first): `message` says so over the game.
+     */
+    public boolean restartGame(String[] texts, String message) {
+        try {
+            startActivity(new Intent(this, GameActivity.class).putExtra("texts", texts).putExtra("message", message));
             return true;
         } catch (Exception e) {
             Log.e(TAG, "the game's activity: " + e);
@@ -325,6 +340,22 @@ public class LauncherActivity extends SDLActivity {
         }
         android.os.Process.killProcess(pid);
         unbindShaders();
+    }
+
+    /**
+     * A Vulkan driver from the system's picker (`uri`, named `name` by its provider) copied into the app and checked
+     * in the ":check" process, on a thread of its own: DriverStore.install (files/drivers/install.txt says how it
+     * goes). False while another is being installed.
+     */
+    public boolean installDriver(String uri, String name) {
+        if (DriverStore.installing()) return false;
+        final Uri u = Uri.parse(uri);
+        new Thread(() -> DriverStore.install(this, u, name), "driver-install").start();
+        return true;
+    }
+
+    public boolean driverInstalling() {
+        return DriverStore.installing();
     }
 
     /** The GPU check in its own process: it writes files/logs/gpu-check.txt, which the launcher shows. */
