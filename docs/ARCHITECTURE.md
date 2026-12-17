@@ -2039,11 +2039,18 @@ model holds all his summoned weapons and his trousers, is decimated from
 89,000 to about 49,000: every vertex is skinned and drawn every frame, shown
 or not, and at full size he took three times another added fighter's GPU
 time) and its textures at 4 MB like the title's (the largest halved). The
-effect files a match copies in (the common ones, the stage's and each
-fighter's) share the resource manager's 20 MiB pool (`sub_08A7ED8C`'s
-size) with textures that are loading and much else; two fighters with many
-effects filled it and the match did not load, so with added fighters it is
-twice the size. And the CPU's play (`sub_039A6214`) reads a table of 67
+effect files and effect models a match copies in (the common ones, the
+stage's and each fighter's) share the resource manager's 20 MiB pool
+(`sub_08A7ED8C`'s size) with textures that are loading and much else, and
+the effect library registers them in pools made for the title's fighters
+(200 effect files, 200 models, 500 textures; past a pool's end registering
+fails silently, and the stage registers last). A match loads four fighters'
+effects (a solo fighter's partner slot loads it again), so with added
+fighters both get room for four loads of the heaviest installed pack's
+`alo/` folder, counted at start-up (`title/effect_room.h`; at least twice
+the pool and three times the pools, the fixed sizes before): two of Clive
+(193 effect files, 162 models and 10 MB of copies a load) stopped the game
+at the fixed pool and, given more pool, left the stage out. And the CPU's play (`sub_039A6214`) reads a table of 67
 fighters by the player's motion row with no bound, past which added fighters
 from place 5 on lie: the attract demo crashed on Lidia, so it gets the
 donor's row meanwhile. Mushroom Battle's and Tekken Ball's fixed hit
