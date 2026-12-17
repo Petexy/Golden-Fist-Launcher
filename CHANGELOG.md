@@ -2,9 +2,9 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
-## [0.10.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.0) - unreleased
+## [0.10.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.0) - 2026-12-17
 
-**Golden Fist Launcher and the game now run on Android phones and on ARM64 Linux computers**, such as Apple silicon Macs with Asahi Linux and ARM handhelds running Linux, and **your added fighters can move between your computers in a file**. **The game fills screens that are not 16:9**, **Angel Jin from Tekken 8** joins the added fighters, and **Jin, Devil Jin and Angel Jin can transform instead of tagging**. **Akuma, Eliza and Geese play much more like in Tekken 7**, with **a full gauge in Practice** to try their EX moves and supers, and **every Tekken 8 fighter now hits as far as in Tekken 8**. Gon's missing moves and endless combos are fixed too.
+**Golden Fist Launcher and the game now run on Android phones and on ARM64 Linux computers**, such as Apple silicon Macs with Asahi Linux and ARM handhelds running Linux, and **your added fighters can move between your computers in a file**. **The game fills screens that are not 16:9**, **Angel Jin from Tekken 8** joins the added fighters, and **Jin, Devil Jin and Angel Jin can transform instead of tagging**. **Akuma, Eliza and Geese play much more like in Tekken 7**, with **a full gauge in Practice** to try their EX moves and supers, and **every Tekken 8 fighter now hits as far as in Tekken 8**. Gon's missing moves and endless combos are fixed too, and **Tekken 8 fighters can be added again after Tekken 8's update of 17 December**.
 
 ### The game
 
