@@ -95,10 +95,16 @@ def with_stand_in(d):
     and motion row) is the donor of everything (skeleton, face joints, voice list, item database, the runtime's
     donor: the face animations set the face joints' absolute positions, so the skeleton is the moveset owner's), and
     it fights with that donor's moveset (MOVESET_SOURCE 'donor'). WITHOUT_OWN_MOVESET marks its pack (character.ini
-    stand_in): the launcher offers to update it once its own moveset can be had."""
+    stand_in): the launcher offers to update it once its own moveset can be had. Its summoned creatures (PREFABS
+    'models': convert/prefabs8.py made) are not made, and the weapons they hang from (WEAPONS 'prefab') are left out:
+    the donor's moves summon and play none of them (Heihachi's moveset has no summon or part-3 row), and the clips
+    moving some of them and folding them at rest (Clive's Bahamut wings, Angel Jin's wings: prefabs8 A WING) are in the
+    fighter's own saved animation bank, which a stand-in has not. Its own moveset brings them back with the update."""
     donor, row = d.STAND_IN
     fields = {k: v for k, v in vars(d).items() if not k.startswith('__')}
     fields.update(DONOR=donor, DONOR_ROW=row, MOVESET_SOURCE='donor', WITHOUT_OWN_MOVESET=True)
+    if getattr(d, 'WEAPONS', None):
+        fields.update(WEAPONS=[w for w in d.WEAPONS if not w.get('prefab')])
     return types.SimpleNamespace(**fields)
 
 
