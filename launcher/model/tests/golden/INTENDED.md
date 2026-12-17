@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I13 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I17 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -65,7 +65,8 @@ they differ in just that.
   (`player-name`, an entry: the name the game shows instead of Player, kept in
   game.ini beside display.ini; empty, the game's own), Language (`language`,
   a list of the game's languages by their English names, kept in game.ini
-  too) and Input delay, moved there from the display section (the same
+  too), Transform instead of tagging (`tag-transforms`, a switch, off without
+  a line of game.ini's: Jin's teams) and Input delay, moved there from the display section (the same
   switch and words, still in display.ini). display.ini's notes are said there
   too. No case has a game.ini, so the entry is empty and the language
   English.
@@ -92,6 +93,23 @@ they differ in just that.
 - **I13 Tekken 3's disc image is named** where the characters' sources are:
   "Install the game first: the characters are made from it and from your
   Tekken 7, Tekken 8 or Tekken 3 disc image." (and Set up ... on Windows).
+- **I14 Fighters in a file** (to have them on a computer without Tekken 7 or
+  8): Import from a File (`import-file`, also while the launcher cannot tell
+  what the PC has) and Export to a File (`export-file`) after Add All Owned.
+  The comparison takes the model's elements as they are (units.cpp
+  `fighters_in_a_file` checks what they do).
+
+- **I15 Display's Picture** (the game's picture on a screen that is not 16:9):
+  after Resolution, "Picture" with Fill the screen (display.ini's default) or
+  16:9 (`picture`).
+- **I16 Display's Added fighters' detail** (added fighters drawn without the
+  vertices that can go within 1 mm of their shape, for phones whose graphics chip is the limit): after 120 fps,
+  "Added fighters' detail" with Full (display.ini's default) or Reduced
+  (`fighter-detail`).
+- **I17 Settings > Game's On-screen gamepad** (buttons drawn over the game,
+  to play by touch): after Input delay, "On-screen gamepad" with Automatic,
+  Always or Off (game.ini's `touch_gamepad`; without it Off on a computer,
+  Automatic on Android) (`touch-gamepad`).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -132,8 +150,12 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I7** as above: Home's UPDATE, and the notice's sentence ("Update
   replaces this launcher with it and opens it." on Windows).
 - **I8** as above: Add All Owned for every game.
+- **I14** as above: Import from a File and Export to a File.
 - **I9** as above: Settings' Game section with Player name and Language;
   the display section called Display.
+- **I15** as above: Display's Picture.
+- **I16** as above: Display's Added fighters' detail.
+- **I17** as above: Settings > Game's On-screen gamepad.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

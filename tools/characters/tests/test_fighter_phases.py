@@ -23,6 +23,7 @@ from ttt2char.tekken3 import importer3                          # noqa: E402
 
 # The parts the launcher has words for (protocol.cpp phase_text): any other is said with no words.
 KNOWN = {'reading', 'model', 'pictures', 'voice', 'moves', 'outfits', 'writing'}
+IN_A_FILE = {'packing', 'unpacking'}                            # (import_character.py --export, --import: test_fighterfile.py)
 PROTOCOL = os.path.join(HERE, '..', '..', '..', 'launcher', 'core', 'protocol.cpp')
 
 
@@ -85,7 +86,7 @@ class PhasesTest(unittest.TestCase):
         if os.path.isfile(PROTOCOL):            # (the launcher's sources: the full repository, not tools/ alone)
             with open(PROTOCOL, encoding='utf-8') as f:
                 said = set(re.findall(r'if \(id == "([a-z]+)"\) return tr\("phase\.', f.read()))
-            self.assertEqual(said, KNOWN)
+            self.assertEqual(said, KNOWN | IN_A_FILE)
 
     def test_outfits_weigh_with_their_number(self):
         with_presets = [n for n in CHARACTERS if game_of(definition(n)) == 'tekken7'

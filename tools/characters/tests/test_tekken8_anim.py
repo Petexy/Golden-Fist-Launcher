@@ -496,6 +496,18 @@ class ConverterTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.cv.channels(clip, twist=(6, 24, np.pi))
 
+    def test_lift(self):
+        """A lift (flight_limits) raises or lowers the hips' channel by it (in TTT2 units), nothing else."""
+        clip = panm.Animation(self.fighter.clip(self.values))
+        a, info = self.cv.channels(clip)
+        lift = np.linspace(0.0, -2000.0, 24)
+        b = self.cv.channels(clip, lift=lift)[0]
+        np.testing.assert_array_equal(np.delete(b, 1, 1), np.delete(a, 1, 1))
+        np.testing.assert_allclose(b[:, 1, 1] - a[:, 1, 1], lift * info['root_scale'], atol=1e-6)
+        np.testing.assert_allclose(b[:, 1, [0, 2]], a[:, 1, [0, 2]], atol=1e-9)
+        with self.assertRaises(ValueError):
+            self.cv.channels(clip, lift=np.zeros(5))
+
     def test_older_clips_in_ttt2_units(self):
         out, info = self.cv.channels(panm.Animation(self.fighter.clip(self.values, legacy=True)))
         self.assertAlmostEqual(info['leg'], T8.LEGACY_LEG)
@@ -542,6 +554,71 @@ class ConverterTest(unittest.TestCase):
         self.assertFalse(T8.trimmable([('scene', 'L_Have', (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 28, 2)]))
         self.assertFalse(T8.trimmable([('windows', [(0, 19, (0.0, 0.0, 0.0))])]))
 
+
+
+class FlightLimits(unittest.TestCase):
+    """MOVESET flight_limit8: a throw pair flown lower, both clips by the same lift (made-up paths)."""
+
+    class K:
+        def __init__(self):
+            self.keys = {0xA: 0, 0xB: 1}
+            self.tables = {'moves': [{}, {}]}
+
+        def move_by_key(self, key):
+            return self.keys.get(key)
+
+        def move_name(self, i):
+            return ('Dj_throw', None)[i]
+
+        def anim_ref(self, i):
+            return ('clipA', 'clipB')[i], 0
+
+    def paths(self):
+        f = np.arange(11, dtype=np.float64)
+        a = np.zeros((11, 3))
+        a[:, 1] = 1000 + np.minimum(f, 10 - f).clip(0) * 2000          # (1 m up to 11 m and back)
+        a[3, 1] = 900                                                   # (one frame below the start)
+        v = a + np.array([300.0, 200.0, 0.0])
+        return {'clipA': a, 'clipB': v}
+
+    def limits(self, spec):
+        import types
+        d = types.SimpleNamespace(MOVESET={'flight_limit8': spec})
+        p = self.paths()
+        return T8.flight_limits(self.K(), d, lambda key: p[key], log=lambda s: None), p
+
+    def test_same_lift_on_both_peak_respected_start_end_and_lower_frames_kept(self):
+        out, p = self.limits({('key:0000000a', 'key:0000000b'): 4000})
+        self.assertEqual(set(out), {'clipA', 'clipB'})
+        np.testing.assert_allclose(out['clipA'], out['clipB'])
+        self.assertEqual(out['clipA'].shape, (11,))                    # (the hips' height only)
+        a = p['clipA'][:, 1] + out['clipA']
+        self.assertAlmostEqual(a.max(), 4000.0)
+        self.assertEqual(out['clipA'][0], 0.0)
+        self.assertEqual(out['clipA'][10], 0.0)
+        self.assertEqual(out['clipA'][3], 0.0)                          # (below the start: as it was)
+        self.assertEqual(int(np.argmax(a)), int(np.argmax(p['clipA'][:, 1])))
+
+    def test_low_enough_unchanged_and_none_without_the_key(self):
+        out, _ = self.limits({('key:0000000a', 'key:0000000b'): 20000})
+        self.assertEqual(out, {})
+        out, _ = self.limits({})
+        self.assertEqual(out, {})
+
+    def test_moves_by_name_key_or_resolved_name(self):
+        out, _ = self.limits({('Dj_throw', '#1'): 4000})                 # (resolve_keys' names: its own, else #i)
+        self.assertEqual(set(out), {'clipA', 'clipB'})
+        for bad in (('Dj_other', '#1'), ('key:0000000c', 'key:0000000b'), (5, '#1')):
+            with self.assertRaises(InputError):
+                self.limits({bad: 4000})
+
+    def test_only_angel_jin_sets_it(self):
+        import importlib
+        import pkgutil
+        from ttt2char import characters
+        users = [i.name for i in pkgutil.iter_modules(characters.__path__)
+                 if 'flight_limit8' in getattr(importlib.import_module('ttt2char.characters.' + i.name), 'MOVESET', {})]
+        self.assertEqual(users, ['angel_jin'])
 
 if __name__ == '__main__':
     unittest.main()

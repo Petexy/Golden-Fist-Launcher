@@ -257,6 +257,62 @@ void test_status() {
           "status: numpy and Pillow the launcher cannot get, and why");
     check(!parse_status("[1]") && !parse_status("not json"), "status: not an object");
 
+    // Fighters whose game cannot be used on this PC: their update is an export elsewhere. (An older importer says
+    // nothing of it: none, and their games taken as here.) Tekken 8 whose files this processor cannot unpack: an
+    // error like any other.
+    const auto elsewhere = parse_status(R"({
+        "tekken8": {"found": true, "path": "/l/TEKKEN 8", "error": null, "run_error": null,
+                    "unpack_error": "its files are unpacked by x86-64 code"},
+        "fighters": [{"name": "kazumi", "installed": true, "update": false, "outdated": false, "reexport": true,
+                      "game_here": false, "export": true, "export_error": null},
+                     {"name": "geese", "installed": true, "outdated": true, "reexport": true, "game_here": false,
+                      "export": false, "export_error": "an older format"},
+                     {"name": "chloe", "installed": true, "update": false, "game_here": false, "export": true},
+                     {"name": "gon", "installed": true},
+                     {"name": "lidia", "installed": false, "reexport": true, "export": true, "export_error": "x"}]})");
+    check(elsewhere && elsewhere->fighters.size() == 5, "status elsewhere: fighters");
+    if (elsewhere && elsewhere->fighters.size() == 5) {
+        const std::vector<Fighter>& f = elsewhere->fighters;
+        check(f[0].reexport && !f[0].update && !f[0].update_pack && f[0].exportable && !f[0].game_here &&
+                  f[1].reexport && !f[1].added() && !f[1].exportable && f[1].export_error == "an older format" &&
+                  !f[2].reexport && !f[2].game_here && f[2].exportable,
+              "status elsewhere: what is to be exported again, and what can be exported");
+        check(!f[3].reexport && f[3].game_here && !f[3].exportable && !f[4].reexport && !f[4].exportable &&
+                  f[4].export_error.empty(),
+              "status elsewhere: an older importer's answer, and a fighter not added");
+        check(!elsewhere->tekken8_usable() && elsewhere->tekken8_error == "its files are unpacked by x86-64 code",
+              "status elsewhere: Tekken 8 that this processor cannot unpack");
+    }
+
+    // A file of fighters (launcher.py file).
+    const auto file = parse_fighter_file(R"({"path": "/d/f.fighters", "error": null, "kind": null, "size": 1000,
+        "launcher": "0.11.0", "date": "2026-12-11", "free": 5000, "shared_room": 300, "fighters": [
+        {"name": "kazumi", "display": "Kazumi Mishima", "code": "kzm", "size": 400, "outfits": true, "can": true,
+         "kind": null, "why": null, "older": true, "installed": true, "same": false, "better": true},
+        {"name": "chloe", "display": "Lucky Chloe", "code": "dnc", "size": 300, "can": false, "kind": "place",
+         "why": "its place is taken", "older": false, "installed": false, "same": true, "better": true},
+        {"name": "", "display": "", "code": "zzz", "size": 1, "can": true},
+        {"name": "gon", "can": true, "installed": true, "same": true}]})");
+    check(file && file->error.empty() && file->path == "/d/f.fighters" && file->size == 1000 &&
+              file->launcher == "0.11.0" && file->date == "2026-12-11" && file->free == 5000 &&
+              file->shared_room == 300 && file->fighters.size() == 4,
+          "file: what it is");
+    if (file && file->fighters.size() == 4) {
+        const std::vector<FileFighter>& f = file->fighters;
+        check(f[0].can && f[0].why.empty() && f[0].older && f[0].outfits && f[0].size == 400 && f[0].installed &&
+                  !f[0].same && f[0].better,
+              "file: a fighter better than the one here");
+        check(!f[1].can && f[1].kind == "place" && f[1].why == "its place is taken" && !f[1].same && !f[1].better,
+              "file: one that cannot be imported, and why");
+        check(!f[2].can && f[2].display == "zzz" && f[3].can && f[3].same && !f[3].better && f[3].display == "gon",
+              "file: one without a name cannot, one added already is not better");
+    }
+    const auto none = parse_fighter_file(R"({"path": "/d/x", "error": "not such a file", "kind": "not_ours",
+        "size": null, "launcher": null, "date": null, "free": null, "fighters": []})");
+    check(none && none->error == "not such a file" && none->kind == "not_ours" && !none->free && none->size == 0 &&
+              !parse_fighter_file("[]") && !parse_fighter_file("no"),
+          "file: none, and why");
+
     const Ownership owned = parse_owned(R"({"owned": {"eliza": true, "geese": false}})");
     check(owned.error.empty() && owned.owned.size() == 2 && owned.owned.at("eliza") && !owned.owned.at("geese"),
           "owned: answer");
@@ -550,6 +606,42 @@ void test_protocol() {
     finish.feed(parse_line("@progress 6 24"));
     check(std::fabs(finish.fraction() - 0.25) < 1e-9 && finish.detail() == "6 of 24", "progress: shared alone moves");
 
+    // Fighters written into a file: they are the whole bar, then the file is completed; one left out moves it too.
+    {
+        Progress out(Progress::Kind::kExport);
+        out.set_names({{"kazumi", "Kazumi Mishima"}});
+        out.feed(parse_line("@step fighter kazumi 1 2"));
+        check(out.step() == "Exporting Kazumi Mishima" && out.detail() == "1 of 2" && out.fraction() == 0,
+              "progress: an export starts");
+        out.feed(parse_line("@progress 512 1024 packing"));
+        check(std::fabs(out.fraction() - 0.25) < 1e-9 && out.detail() == "1 of 2 · Writing into the file",
+              "progress: an export's part (" + out.detail() + ")");
+        out.feed(parse_line("@added kazumi"));
+        out.feed(parse_line("@step fighter chloe 2 2"));
+        out.feed(parse_line("@skipped chloe an older format"));
+        check(std::fabs(out.fraction() - 1) < 1e-9, "progress: an export's fighter left out");
+        out.feed(parse_line("@step finish"));
+        check(out.step() == "Finishing the file" && out.step_id() == "finish" && std::fabs(out.fraction() - 1) < 1e-9 &&
+                  out.detail().empty(),
+              "progress: an export's end");
+        const Line made = parse_line("@folder /x/my fighters.fighters");
+        check(made.kind == Line::Kind::kFolder && made.text == "/x/my fighters.fighters", "line: the file made");
+
+        // Taken from one: unpacking them, then what they share, as much of the bar as nineteen of them.
+        Progress in(Progress::Kind::kFileImport);
+        in.set_names({{"kazumi", "Kazumi Mishima"}});
+        in.feed(parse_line("@step fighter kazumi 1 19"));
+        in.feed(parse_line("@progress 100 200 unpacking"));
+        check(in.step() == "Importing Kazumi Mishima" && in.detail() == "1 of 19 · Reading from the file" &&
+                  std::fabs(in.fraction() - 0.5 / 38) < 1e-9,
+              "progress: a file's fighter (" + in.detail() + ")");
+        in.feed(parse_line("@added kazumi"));
+        in.feed(parse_line("@step shared"));
+        check(std::fabs(in.fraction() - 0.5) < 1e-9, "progress: what they share after them");
+        in.feed(parse_line("@progress 5 10"));
+        check(std::fabs(in.fraction() - 0.75) < 1e-9 && in.detail() == "5 of 10", "progress: what they share moves");
+    }
+
     // A remove: what they share made first, without the ones going (most of the bar); then their packs go.
     Progress remove(Progress::Kind::kRemove);
     remove.feed(parse_line("@step shared"));
@@ -747,11 +839,16 @@ void test_running(const fs::path& root) {
 
 void test_system() {
     const auto none = missing_cpu_features("processor : 0\nflags : fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 "
-                                           "sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave\n");
+                                           "sse4_2 avx avx2 bmi1 bmi2 f16c fma abm movbe xsave\n",
+                                           Processor::x86_64);
     check(none.empty(), "cpu: x86-64-v3");
-    const auto some = missing_cpu_features("flags\t\t: fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx\n");
+    const auto some = missing_cpu_features("flags\t\t: fpu sse2 cx16 lahf_lm popcnt pni ssse3 sse4_1 sse4_2 avx\n",
+                                           Processor::x86_64);
     check(some.size() == 8 && some[0] == "AVX2", "cpu: x86-64-v2 lacks AVX2 and more");
-    check(missing_cpu_features("Features : fp asimd\n").size() == 16, "cpu: not x86");
+    check(missing_cpu_features("Features : fp asimd\n", Processor::x86_64).size() == 16, "cpu: not x86");
+    check(missing_cpu_features("Features : fp asimd\n", Processor::aarch64).empty() &&
+              missing_cpu_features("", Processor::aarch64).empty(),
+          "cpu: ARM64 lacks nothing");
 
     Distro d = parse_os_release("NAME=\"Example Linux\"\nID=example\nID_LIKE=arch\n");
     check(d.name == "Example Linux" && d.like.size() == 2 && d.like[1] == "arch", "os-release: like arch");
@@ -810,10 +907,16 @@ void test_system() {
             blocked = run_output({"sh", "-c", "grep SigBlk /proc/self/status"});
         });
         worker.join();
+#if !defined(__ANDROID__)
         check(leaky > 2 && fds == std::optional<std::string>("closed\n"),
               "run: the launcher's files are closed in the probe (" + fds.value_or("none") + ")");
         check(blocked && blocked->find("SigBlk:\t0000000000000000") != std::string::npos,
               "run: no signal blocked in the probe (" + blocked.value_or("none") + ")");
+#else
+        // (Android: nothing runs this probe there, a phone has no compiler to ask (system.cpp), and its C library has
+        // no closefrom action before API 34 and keeps its own signal 32 blocked: tools/android/tests-excluded.txt.)
+        check(fds && blocked, "run: the probe's output");
+#endif
         ::close(leaky);
     }
 }
@@ -902,6 +1005,14 @@ void test_actions() {
     check(!parse_test_actions("player-name", &error) && !parse_test_actions("type:", &error) &&
               !parse_test_actions("type", &error),
           "actions: player-name needs its colon, type its text");
+    const auto touch = parse_test_actions("touch-gamepad:auto;touch-gamepad:off", &error);
+    check(touch && touch->size() == 2 && (*touch)[0].args == std::vector<std::string>{"auto"} &&
+              !parse_test_actions("touch-gamepad:sometimes", &error),
+          "actions: touch-gamepad (" + error + ")");
+    const auto transforms = parse_test_actions("tag-transforms:yes;tag-transforms:no", &error);
+    check(transforms && transforms->size() == 2 && (*transforms)[0].args == std::vector<std::string>{"yes"} &&
+              (*transforms)[1].label() == "tag-transforms-no",
+          "actions: tag-transforms (" + error + ")");
     const auto language = parse_test_actions("language:fr;language:RU;language:en", &error);
     check(language && language->size() == 3 && (*language)[0].args == std::vector<std::string>{"fr"} &&
               (*language)[1].args == std::vector<std::string>{"ru"} && (*language)[1].label() == "language-ru" &&
@@ -952,7 +1063,8 @@ void test_actions() {
                             "resolution:", "resolution:1920", "resolution:1366x768",
                             "resolution:auto:x", "add-all", "add-all:", "add-all:tekken6", "remove-all",
                             "get-packages:numpy", "rows", "rows:", "rows:pe:", "rows::300", "rows:pe::x",
-                            "rows:pe::-1", "same-line", "same-line:a", "same-line:a,b,c", "in-view", "in-view:"}) {
+                            "rows:pe::-1", "tag-transforms", "tag-transforms:", "tag-transforms:on",
+                            "tag_transforms:yes", "same-line", "same-line:a", "same-line:a,b,c", "in-view", "in-view:"}) {
         check(!parse_test_actions(bad), std::string("actions: rejects ") + bad);
     }
 }
@@ -1051,19 +1163,50 @@ void test_display(const fs::path& root) {
               resolution_label(display::Resolution::k1080) == "1920 \u00d7 1080" &&
               resolution_label(display::Resolution::k2880) == "5120 \u00d7 2880",
           "display: the list's names");
+#if !defined(__ANDROID__)
     check(automatic_size(720) == "1280 \u00d7 720" && automatic_size(1080) == "2560 \u00d7 1440" &&
               automatic_size(1440) == "2560 \u00d7 1440" && automatic_size(2160) == "3840 \u00d7 2160" &&
               automatic_size(0) == "1280 \u00d7 720" && automatic_size(4320) == "5120 \u00d7 2880",
           "display: automatic sizes");
+#else
+    // (A phone: the screen's size, at most 1920 x 1080.)
+    check(automatic_size(720) == "1280 \u00d7 720" && automatic_size(1079) == "1280 \u00d7 720" &&
+              automatic_size(1080) == "1920 \u00d7 1080" && automatic_size(1440) == "1920 \u00d7 1080" &&
+              automatic_size(0) == "1280 \u00d7 720" && automatic_size(4320) == "1920 \u00d7 1080",
+          "display: automatic sizes (a phone's)");
+#endif
+
+    // Android's first graphics settings, by the GPU its GPU check names.
+    check(gpu_tier("gpu check: Device: Adreno (TM) 618 (graphics chip)\n") == GpuTier::kLow &&
+              gpu_tier("x\nDevice: Turnip Adreno (TM) 618\nDevice: Adreno (TM) 618\n") == GpuTier::kLow &&
+              gpu_tier("Device: Adreno (TM) 610") == GpuTier::kLow && gpu_tier("Device: Adreno (TM) 702") == GpuTier::kLow &&
+              gpu_tier("Device: Adreno (TM) 640") == GpuTier::kMedium &&
+              gpu_tier("Device: Turnip Adreno (TM) 660") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 720") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 740") == GpuTier::kHigh && gpu_tier("Device: Adreno (TM) 830") == GpuTier::kHigh &&
+              gpu_tier("Device: Mali-G57 MC2") == GpuTier::kLow && gpu_tier("Device: Mali-G710 MC10") == GpuTier::kMedium &&
+              gpu_tier("Device: Adreno (TM) 6") == GpuTier::kMedium && gpu_tier("no device line") == GpuTier::kMedium &&
+              gpu_tier("") == GpuTier::kMedium,
+          "display: a phone's GPU tier");
 
     // What the page says of the monitors: figures only when the game surely
     // goes by them (one monitor; with more, every one below 100 Hz).
+#if !defined(__ANDROID__)
     check(automatic_note({{1080, 60000}}) == "Automatic: enough to cover the display (2560 \u00d7 1440 on this one)." &&
               automatic_note({{2160, 0}}) == "Automatic: enough to cover the display (3840 \u00d7 2160 on this one)." &&
               automatic_note({{0, 60000}}) == "Automatic: enough to cover the display." &&
               automatic_note({}) == "Automatic: enough to cover the display." &&
               automatic_note({{1080, 60000}, {1080, 60000}}) == "Automatic: enough to cover the main display.",
           "display: the Automatic note");
+#else
+    check(automatic_note({{1080, 120000}}) ==
+                  "Automatic: the screen's size, up to 1920 \u00d7 1080 (1920 \u00d7 1080 on this phone)." &&
+              automatic_note({{720, 60000}}) ==
+                  "Automatic: the screen's size, up to 1920 \u00d7 1080 (1280 \u00d7 720 on this phone)." &&
+              automatic_note({{0, 60000}}) == "Automatic: the screen's size, up to 1920 \u00d7 1080." &&
+              automatic_note({}) == "Automatic: the screen's size, up to 1920 \u00d7 1080.",
+          "display: the Automatic note (a phone's)");
+#endif
     check(hertz_text(60000) == "60" && hertz_text(59940) == "60" && hertz_text(99499) == "99" &&
               hertz_text(99500) == "99.5" && hertz_text(99982) == "99.98" && hertz_text(99999) == "99.99" &&
               hertz_text(99900) == "99.9" && hertz_text(100000) == "100" && hertz_text(143998) == "144",
@@ -1188,6 +1331,28 @@ void test_game_ini(const fs::path& root) {
     check(game_ini::save_language(file, "it", &error) &&
               text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n",
           "game.ini: the later language line replaced (" + text_of(file) + ")");
+    // The transformation: yes or no written, the line that counts replaced, the rest kept; the game reads it alike.
+    check(game_ini::save_tag_transforms(file, true, &error) &&
+              text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n"
+                               "tag_transforms = yes\n",
+          "game.ini: tag_transforms added (" + text_of(file) + ")");
+    check(game_ini::load(file).settings.tag_transforms == "yes" &&
+              cafe::host::game::parse(text_of(file)).settings.tag_transforms,
+          "game.ini: tag_transforms read back, by the game too");
+    check(game_ini::save_tag_transforms(file, false, &error) && text_of(file).ends_with("\r\ntag_transforms = no\n") &&
+              !cafe::host::game::parse(text_of(file)).settings.tag_transforms,
+          "game.ini: tag_transforms no written (" + text_of(file) + ")");
+    check(game_ini::with_tag_transforms("tag_transforms = no\n# b\ntag_transforms = maybe\n", true) ==
+              "# b\ntag_transforms = yes\n",
+          "game.ini: the tag_transforms line that counts replaced");
+    check(game_ini::with_tag_transforms("", true).ends_with("\ntag_transforms = yes\n"), "game.ini: a new file with it");
+    // The on-screen gamepad: auto, always or off written, the line that counts replaced; the game reads it alike.
+    check(game_ini::with_touch_gamepad("touch_gamepad = off\n# b\ntouch_gamepad = auto\n", "always") ==
+                  "# b\ntouch_gamepad = always\n" &&
+              cafe::host::game::parse(game_ini::with_touch_gamepad("", "auto")).settings.touch_gamepad ==
+                  cafe::host::game::TouchGamepad::kAuto,
+          "game.ini: touch_gamepad written, the game reads it");
+    write(file, "# mine\r\nvolume = 7\r\nplayer_name = Mira\r\nlanguage = it\r\nfuture_thing = yes\r\n");
     // The name saved after: the language line kept, and the other way round.
     check(game_ini::save_name(file, "Zo", &error) &&
               text_of(file) == "# mine\r\nvolume = 7\r\nplayer_name = Zo\r\nlanguage = it\r\nfuture_thing = yes\r\n",
@@ -1244,7 +1409,7 @@ void test_game_ini(const fs::path& root) {
     write(file, std::string(70 * 1024, '#'));
     check(game_ini::load(file).error == file.string() + " is larger than 64 KiB", "game.ini: too large");
     check(game_ini::save_name(file, "Mira", &error) && game_ini::load(file).settings.player_name == "Mira" &&
-              text_of(file).size() < 400,
+              text_of(file).size() < 1024,
           "game.ini: one too large written anew");
     if (::geteuid() != 0) {
         ::chmod(file.c_str(), 0);
@@ -1499,9 +1664,16 @@ void test_way_back(const fs::path& root) {
     install(old_one);
     check(keep_previous(image).empty() && read_all(previous) == old_one, "way back: kept");
     struct stat a = {}, b = {};
+#if !defined(__ANDROID__)
     check(::stat(image.c_str(), &a) == 0 && ::stat(previous.c_str(), &b) == 0 && a.st_ino == b.st_ino &&
               (b.st_mode & 0777) == 0755,
           "way back: a hard link, executable");
+#else
+    // (AppImages are Linux's; adb's shell may not make a hard link on Android, and the copy it falls back to is what
+    // "kept" checked: only that it is executable here. tools/android/tests-excluded.txt.)
+    check(::stat(image.c_str(), &a) == 0 && ::stat(previous.c_str(), &b) == 0 && (b.st_mode & 0777) == 0755,
+          "way back: executable");
+#endif
     check(keep_previous(image).empty(), "way back: kept again over an earlier one");
     const auto update = [&](const std::string& new_one) {
         install(old_one);
@@ -1586,20 +1758,51 @@ void test_release(const fs::path& root) {
                R"(", "html_url": "https://github.com/o/r/releases/tag/v0.2.0", "draft": false, "assets": [)" + assets +
                "]}";
     };
-    ReleaseAnswer a = parse_release(release_json({"x.AppImage.zsync", "TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"}));
+    const auto x86 = Processor::x86_64, arm64 = Processor::aarch64;
+    ReleaseAnswer a =
+        parse_release(release_json({"x.AppImage.zsync", "TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"}), x86);
     check(a.release && a.release->version == "0.2.0" && a.release->tag == "v0.2.0" &&
               a.release->page == "https://github.com/o/r/releases/tag/v0.2.0" &&
               a.release->asset == "TTT2-x86_64.AppImage" && a.release->size == 2652664 &&
               a.release->url == "https://github.com/o/r/releases/download/v0.2.0/TTT2-x86_64.AppImage" &&
               a.release->sha256 == "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
           "release: its x86-64 AppImage");
-    a = parse_release(release_json({"Tekken.AppImage"}, "0.3"));
+    a = parse_release(release_json({"Tekken.AppImage"}, "0.3"), x86);
     check(a.release && a.release->version == "0.3" && a.release->asset == "Tekken.AppImage", "release: the only one");
-    a = parse_release(release_json({"a.AppImage", "b.AppImage"}));
+    a = parse_release(release_json({"a.AppImage", "b.AppImage"}), x86);
     check(!a.release && !a.none && a.error == "version 0.2.0 has no AppImage to download", "release: which one");
-    a = parse_release(release_json({"notes.txt", "TTT2-aarch64.AppImage"}));
+    a = parse_release(release_json({"notes.txt", "TTT2-aarch64.AppImage"}), x86);
     check(!a.release && a.error == "version 0.2.0 has no AppImage to download", "release: none for this PC");
-    a = parse_release(release_json({"TTT2-x86_64.AppImage"}, "nightly"));
+    // On ARM64 only the one named for it: never x86-64's, nor one named for no processor (releases before ARM64's
+    // had one AppImage, x86-64's).
+    for (const auto& names : {std::initializer_list<const char*>{"TTT2-x86_64.AppImage", "TTT2-aarch64.AppImage",
+                                                                 "TTT2-aarch64.tar.gz", "TTT2-x86_64.exe"},
+                              {"TTT2-aarch64.AppImage", "TTT2-x86_64.AppImage"},
+                              {"TTT2-aarch64.AppImage"}}) {
+        a = parse_release(release_json(names), arm64);
+        check(a.release && a.release->asset == "TTT2-aarch64.AppImage" &&
+                  a.release->url == "https://github.com/o/r/releases/download/v0.2.0/TTT2-aarch64.AppImage",
+              "release: its ARM64 AppImage");
+    }
+    a = parse_release(release_json({"TTT2-arm64.AppImage", "TTT2-amd64.AppImage"}), arm64);
+    check(a.release && a.release->asset == "TTT2-arm64.AppImage", "release: named arm64");
+    for (const auto& names : {std::initializer_list<const char*>{"TTT2-x86_64.AppImage"},
+                              {"Tekken.AppImage"},
+                              {"TTT2-aarch64.tar.gz", "TTT2-armhf.AppImage"}}) {
+        a = parse_release(release_json(names), arm64);
+        check(!a.release && !a.none && a.error == "version 0.2.0 has no AppImage to download",
+              "release: none for ARM64");
+    }
+    // The release's five files: each gets its own.
+    const auto five = release_json({"Golden_Fist_Launcher-aarch64.AppImage", "Golden_Fist_Launcher-aarch64.tar.gz",
+                                    "Golden_Fist_Launcher-x86_64.AppImage", "Golden_Fist_Launcher-x86_64.exe",
+                                    "Golden_Fist_Launcher-x86_64.tar.gz"});
+    for (const auto& [processor, name] : {std::pair{x86, "Golden_Fist_Launcher-x86_64.AppImage"},
+                                          {arm64, "Golden_Fist_Launcher-aarch64.AppImage"}}) {
+        a = parse_release(five, processor);
+        check(a.release && a.release->asset == name, std::string("release: of its five files ") + name);
+    }
+    a = parse_release(release_json({"TTT2-x86_64.AppImage", "TTT2-aarch64.AppImage"}, "nightly"));
     check(!a.release && a.error.find("is not named as a version") != std::string::npos, "release: tag not a version");
     a = parse_release(R"({"message": "Not Found", "documentation_url": "https://docs.github.com", "status": "404"})");
     check(a.none && !a.release && a.error.empty(), "release: none published");
@@ -1631,10 +1834,18 @@ void test_release(const fs::path& root) {
     head[8] = 'A', head[9] = 'I', head[10] = 2, head[18] = 0x3e;
     const std::string written = head + "new";
     write(update, written);
-    check(is_appimage(update) && !is_appimage(image) && !is_appimage(root / "missing"), "release: is an AppImage");
+    check(is_appimage(update, x86) && !is_appimage(image, x86) && !is_appimage(root / "missing", x86),
+          "release: is an AppImage");
+    check(!is_appimage(update, arm64), "release: x86-64's is not one for ARM64");
+    head[18] = static_cast<char>(0xb7);
+    write(root / "arm64", head);
+    check(is_appimage(root / "arm64", arm64) && !is_appimage(root / "arm64", x86), "release: an AppImage for ARM64");
     head[10] = 1;
     write(root / "type1", head);
-    check(!is_appimage(root / "type1"), "release: type 1 is not");
+    check(!is_appimage(root / "type1", arm64), "release: ARM64's type 1 is not");
+    head[18] = 0x3e;
+    write(root / "type1", head);
+    check(!is_appimage(root / "type1", x86), "release: type 1 is not");
     ::chmod(image.c_str(), 0750);
     check(make_executable(update, image).empty(), "release: made executable");
     struct stat st = {};

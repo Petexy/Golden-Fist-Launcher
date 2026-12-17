@@ -537,6 +537,13 @@ class ImportTekken8(unittest.TestCase):
     """import_character.py reina --tekken8 DIR: Tekken 7 is never asked for (unless a Tekken 7 pack is installed and
     what the packs share is made again)."""
 
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def add(self, folder, fighters, tekken7=None, steam_tekken7=None, tekken8='/games/TEKKEN 8'):
         runs, shared = [], []
         args = mock.Mock(tekken7=tekken7, tekken8=tekken8, movesets=os.path.join(folder, '.m'),
@@ -617,6 +624,7 @@ class Launcher(unittest.TestCase):
     def test_status_lists_reina(self):
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=os.path.join(d, 'packs')), \
+                mock.patch.object(source, 'tekken8_unpack_error', return_value=None), \
                 mock.patch.object(source, 'find_tekken8', return_value=None):
             s = launcher.status(None, os.path.join(d, 'movesets'), os.path.join(d, 'movesets8'))
             json.dumps(s)
@@ -626,21 +634,25 @@ class Launcher(unittest.TestCase):
                                              'without_subtitles': False, 'partial_subtitles': False,
                                              'moveset_saved': False, 'outfits': 0, 'outfits_added': False,
                                              'needs_game': False, 'stand_in': False, 'game': 'tekken8',
-                                         'update_pack': False, 'unshared': False})
+                                             'update_pack': False, 'unshared': False, 'game_here': False,
+                                             'reexport': False,
+                                             'export': False, 'export_error': None})
         self.assertNotIn('game', fighters['kazumi'])
         self.assertEqual(s['tekken8'], {'found': False, 'path': None,
                                         'error': 'Tekken 8 is not installed in any Steam library',
-                                        'run_error': None, 'build_known': None})
+                                        'run_error': None, 'unpack_error': None, 'build_known': None})
 
     def test_tekken8_found(self):
         with tempfile.TemporaryDirectory() as d:
             ran = mock.Mock(side_effect=dump8.DumpError('Tekken 8 has not run with Proton yet'))
             with mock.patch.object(source, 'find_tekken8', return_value=d), \
+                    mock.patch.object(source, 'tekken8_unpack_error', return_value=None), \
                     mock.patch.object(dump8, 'find_tekken8', ran):
                 self.assertFalse(launcher.tekken8()['found'])
                 os.makedirs(os.path.join(d, 'Polaris', 'Content', 'Paks'))
                 self.assertEqual(launcher.tekken8(), {'found': True, 'path': d, 'error': None,
-                                                      'run_error': 'Tekken 8 has not run with Proton yet'})
+                                                      'run_error': 'Tekken 8 has not run with Proton yet',
+                                                      'unpack_error': None})
                 ran.side_effect = None
                 self.assertIsNone(launcher.tekken8()['run_error'])
 

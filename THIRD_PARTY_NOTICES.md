@@ -46,17 +46,18 @@ licenses of their own:
 | ZArchive (Exzap) | the kit: the builder, and the game program built with it | MIT-0 (its sha_256.c, from amosnier/sha-2: Unlicense or 0BSD) | `licenses/ZArchive.txt` |
 | AMD's address library (Advanced Micro Devices; decaf-emu/addrlib) | the kit: the game program built with it | MIT | `licenses/addrlib.txt` |
 | MinGW-w64's runtime | the kit's `t7helper.exe` and `t8helper.exe` | its own and others it lists | `licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt` |
-| AppImage type 2 runtime (probonopd), built from commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef` (the runtime names it) | the AppImage's first part (`runtime_sha256` in `launcher/appimage/make_appimage.sh`) | MIT | `licenses/appimage-runtime/type2-runtime.txt` |
+| AppImage type 2 runtime (probonopd), built from commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, the ARM64 AppImage's from `dd6cebedcbddde9c82f89b011e8e1d40b6e43868` (each runtime names its own) | the AppImage's first part (`runtime_sha256` in `launcher/appimage/make_appimage.sh`) | MIT | `licenses/appimage-runtime/type2-runtime.txt` |
 | libfuse 3.15.0, changed by the runtime's `patches/libfuse/mount.c.diff` | in that runtime | LGPL 2.1 | `licenses/appimage-runtime/libfuse-LGPL2.txt` |
 | squashfuse 0.5.2 (Dave Vasilevsky, Phillip Lougher) | in that runtime | BSD 2-Clause | `licenses/appimage-runtime/squashfuse.txt` |
 | zstd 1.5.6 (Meta Platforms) | in that runtime | BSD 3-Clause (or GPL 2) | `licenses/appimage-runtime/zstd.txt` |
-| zlib 1.3.2 (Jean-loup Gailly and Mark Adler) | in that runtime | zlib | `licenses/appimage-runtime/zlib.txt` |
+| zlib 1.3.2, in the ARM64 one 1.3.1 (Jean-loup Gailly and Mark Adler) | in that runtime | zlib | `licenses/appimage-runtime/zlib.txt` |
 | mimalloc (Microsoft, Daan Leijen) | in that runtime | MIT | `licenses/appimage-runtime/mimalloc.txt` |
 | musl (Rich Felker and contributors) | in that runtime | MIT | `licenses/appimage-runtime/musl.txt` |
 
 The runtime is used as its project publishes it. Its source, the libfuse patch and the scripts that build it with these
 libraries (zstd, zlib, mimalloc and musl are Alpine Linux 3.21's):
-https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef
+https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef, for the ARM64 one
+https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b6e43868
 
 ## Also in Golden_Fist_Launcher-x86_64.exe
 
@@ -65,6 +66,20 @@ https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a50
 | MinGW-w64's runtime | its own and others it lists | `licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt` |
 | winpthreads (the mingw-w64 project, Lockless) | MIT, parts BSD 3-Clause | `licenses/mingw-w64/winpthreads.txt` |
 | GCC's libstdc++ and libgcc | GPL 3 with the GCC Runtime Library Exception 3.1 | https://www.gnu.org/licenses/gcc-exception-3.1.html |
+
+## In the Android app (APK)
+
+`tools/android/apk.sh` makes it; nothing of the game is in it (`android/README.md`).
+
+| Work | Where | License |
+|---|---|---|
+| SDL 3.4.18's Java part (`org.libsdl.app`; Sam Lantinga and contributors) | `classes.dex`, from the SDL source `tools/android/build.sh` fetches | zlib (`licenses/SDL/LICENSE.txt`) |
+| LLVM's libc++ and libc++abi (the Android NDK's, built in statically) | `lib/*/libttt2check.so` | Apache-2.0 with the LLVM exception |
+
+The game program a player builds for Android (`tools/android/build.sh`, never shipped) has SDL 3 (zlib), zstd (BSD
+3-Clause), OpenSSL's libcrypto (Apache-2.0), the NDK's shaderc with SPIRV-Tools and glslang (Apache-2.0, BSD 3-Clause
+and others), ZArchive (MIT-0), AMD's address library (MIT) and libc++ (Apache-2.0 with the LLVM exception) built in;
+that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
 
 ## Fetched when building
 
@@ -77,6 +92,9 @@ https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a50
 | Vulkan-Headers | Apache-2.0 or MIT | `dependencies.windows.lock.json` | the game on Windows |
 | shaderc, with SPIRV-Tools (both Apache-2.0), glslang (BSD 3-Clause and others, its `LICENSE.txt`) and SPIRV-Headers (MIT) | as named | `dependencies.windows.lock.json` | the game on Windows (`libshaderc_shared.dll`) |
 | zlib 1.3.1, zstd 1.5.7 | zlib; BSD 3-Clause | `CMakeLists.txt` | the game and its tools on Windows |
+| volk (Arseny Kapoulkine), vulkan-sdk-1.4.335.0 | MIT | `runtime/CMakeLists.txt` | the game on Android (built in) |
+| Mesa 26.3.2's Turnip Vulkan driver | MIT for the most part, parts Apache-2.0, BSD 3-Clause, BSL-1.0 (Mesa's `docs/license.rst`, `licenses/`) | `tools/android/turnip.sh` | the game on Adreno phones, loaded beside it (not built in) |
+| LLVM's clang and lld (one program, `libclang-ld-lld.so`) and the build kit's libraries | Apache-2.0 with the LLVM exception; the kit's libraries under their own (the kit's `NOTICE`) | `tools/android/toolchain.sh`, `tools/android/sysroot.sh` | building the game on Android phones (in the APK) |
 | llvm-mingw's libc++ and libunwind (Apache-2.0 with the LLVM exception) and winpthreads (MIT, parts BSD 3-Clause) | as named | `tools/windows-bootstrap.lock.json` | the programs built on a Windows PC (built in, or as DLLs beside the game) |
 
 On Linux the game program and the kit's programs also link the system's SDL3 (zlib), shaderc (Apache-2.0), the Vulkan

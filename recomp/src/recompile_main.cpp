@@ -104,6 +104,7 @@ struct Options {
     bool comments = true;
     size_t shard_instructions = 24000;
     std::vector<std::pair<uint32_t, uint32_t>> only; // address ranges, for tests
+    std::set<uint32_t> inline_psq = recomp::kInlinePsq;
 };
 
 const char* kHeader =
@@ -151,7 +152,8 @@ int run(const Options& options) {
     fs::create_directories(options.output);
     std::vector<std::string> shard_names(shards.size());
     std::vector<int> changed(shards.size());
-    const recomp::EmitOptions emit{options.comments};
+    recomp::EmitOptions emit{options.comments};
+    emit.inline_psq = options.inline_psq;
     const auto emit_shard = [&](size_t index) {
         std::set<std::string> referenced;
         std::set<std::string> defined;
@@ -302,6 +304,15 @@ int main(int argc, char** argv) {
             const size_t dash = range.find('-');
             options.only.emplace_back(std::stoul(range.substr(0, dash), nullptr, 0),
                                       std::stoul(range.substr(dash + 1), nullptr, 0));
+        } else if (arg == "--inline-psq" && i + 1 < argc) {
+            // --inline-psq 0x09185384,0x09186360 (function addresses) or none; default kInlinePsq
+            options.inline_psq.clear();
+            const std::string list = argv[++i];
+            for (size_t at = 0; list != "none" && at < list.size();) {
+                const size_t comma = std::min(list.find(',', at), list.size());
+                options.inline_psq.insert(static_cast<uint32_t>(std::stoul(list.substr(at, comma - at), nullptr, 0)));
+                at = comma + 1;
+            }
         } else if (!arg.empty() && arg[0] == '-') {
             std::fprintf(stderr, "unknown option %s\n", arg.c_str());
             return 2;
@@ -312,7 +323,7 @@ int main(int argc, char** argv) {
     if (positional.size() != 2) {
         std::fprintf(stderr,
                      "usage: %s Tekken.rpx OUTPUT_DIR [--all] [--no-comments] [--any-rpx]\n"
-                     "       [--shard-instructions N] [--only LO-HI]...\n",
+                     "       [--shard-instructions N] [--only LO-HI]... [--inline-psq ADDRESS,...|none]\n",
                      argv[0]);
         return 2;
     }

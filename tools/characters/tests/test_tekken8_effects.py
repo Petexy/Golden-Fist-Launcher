@@ -382,6 +382,13 @@ class Rows(unittest.TestCase):
         self.assertEqual([r['value'] for r in rows], [13 << 8 | 40, 5 << 8 | 32])
         self.assertEqual([left for _, _, left in c.effect_rows], [47, 60])
 
+    def test_the_rows_own_part(self):
+        c = converter({67: 'row'})
+        rows = []
+        for v in (8 << 8 | 67, 12 << 8 | 67, 121 << 8 | 67, 200 << 8 | 67):
+            c.effect8_rows(rows, [], 0x8001, moveset.EFFECT8_SPAWN, v, 0)
+        self.assertEqual([r['value'] >> 8 for r in rows], [8, 12, moveset.ROW_PARTS8[121], 0])  # (above ours: 0)
+
     def test_stop_row_and_no_summon(self):
         c = converter({42: STAFF})
         t8 = [(5, moveset.EFFECT8_SPAWN, 42, None), (20, moveset.EFFECT8_STOPS[0], 42, None)]
@@ -401,6 +408,22 @@ class Rows(unittest.TestCase):
         self.assertEqual([r['value'] for r in rows], [9 << 8 | 42])
         self.assertEqual(c.effect_rows[0][2], 25)
 
+
+    def test_ends_with_the_move_by_its_animation(self):
+        # Tekken 8's movesets have no animation lengths (anim_len 0): without EFFECTS_END8 a spawn no row stops
+        # emits for its own loops (frames left unknown); with it, until the move's TTT2 animation ends (Angel Jin's
+        # charge ball at frame 11 of a move of 40 frames: 29 left, a copy ending at 30)
+        c = converter({1: 13})
+        c.k.tables['moves'][0]['anim_len'] = 0
+        c.anim_frames = lambda move: 40
+        rows = []
+        c.effect8_rows(rows, [], 11, moveset.EFFECT8_SPAWN, 1, 0)
+        self.assertIsNone(c.effect_rows[-1][2])
+        c.effects_end8 = True
+        c.effect8_rows(rows, [], 11, moveset.EFFECT8_SPAWN, 1, 0)
+        self.assertEqual(c.effect_rows[-1][2], 29)
+        out = c.split_effects({1: 120}, used=set())
+        self.assertEqual(sorted(out.values()), [(1, 30), (1, 120)])     # (a copy that ends with the move)
 
 # ------------------------------------------------------------------------------------------------ static meshes
 def mesh_bytes():

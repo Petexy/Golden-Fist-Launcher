@@ -37,8 +37,10 @@ struct SystemProbe final : Probe {
     uint64_t size_of(const fs::path& folder) override { return launcher::size_of(folder); }
 };
 
-// The checks for installing `game` into `folder`, building in `work` (run off the UI thread: it may read disks).
-std::vector<Check> run_checks(const fs::path& game, const fs::path& folder, const fs::path& work, Probe& probe);
+// The checks for installing `game` into `folder`, building in `work` (run off the UI thread: it may read disks), on
+// a PC with `processor`.
+std::vector<Check> run_checks(const fs::path& game, const fs::path& folder, const fs::path& work, Probe& probe,
+                              Processor processor = kProcessor);
 // The first check that fails, as "<title>: <detail>" (the install test action's answer); empty when none.
 std::string failed_check(const std::vector<Check>& checks);
 

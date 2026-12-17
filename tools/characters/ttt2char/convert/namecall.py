@@ -4,7 +4,8 @@ The select screen calls each fighter's name (convert/voice.name_call). Tekken 8'
 (no Play_syvo_name_GOT): his is his name as another fighter says it alone at the end of a line (Claudio's intro line
 against him, tekken8/voice.Clips): last_word() finds it after the line's last pause, called() brings it to the
 loudness of TTT2's own calls and the select bank's sample rate (RATE: no further resampling by voice._audio).
-Gon's is joined from two of TTT2's own calls (made_call, below).
+Gon's is joined from two of TTT2's own calls (made_call, below), Angel Jin's from two whole words of them
+(words_joined).
 
 Nothing here is a voice of its own: every sample comes from the games' recordings, only cut, joined, turned up and
 resampled.
@@ -333,6 +334,99 @@ def joined(calls, recipe):
                          0.004), r1)
 
 
+# ------------------------------------------------------------------------------------------------ words joined
+# A fighter whose name is two of TTT2's called words (Angel Jin: TTT2's "Angel" and the "Jin" of another call) gets
+# them one after the other (the definition's NAME_CALL_JOIN 'words': [(code, part)], 'crossfade': s). A part is the
+# call 'whole', its 'first' word (to the dip before its second: the closure of "Jin Ka-", 0.41 s), or its 'last' word
+# when that starts with a hiss (from just before the onset of the energy above 2.5 kHz that starts it: the closure
+# and "J" of "Devil Jin", 0.507 s; its falling pitch ends the name as an announcer ends one). Words follow each other
+# with no silence, as in one of TTT2's two-word calls (in "Devil Jin" the level never falls 15 dB under its loudest
+# between the words): a word that another follows ends where its level falls FIRST_WORD_DROP dB under its loudest
+# (still voiced: the "l" of "Angel", before the long fall of a name's end), and the next word, from the closure
+# before its hiss, is crossfaded into it. Found by the sound, relative to the call's start.
+FIRST_WORD_MIN = 0.2    # s after the call's sound starts: the first word's end is searched from here
+FIRST_WORD_DROP = 12.0  # dB under the call's loudest frame: the dip that ends its first word, and a whole word's end
+HISS_SHARE = 0.6        # the share of the energy above 2.5 kHz that marks a hiss (an s, sh, j)
+WORD_FADE_OUT = 0.025   # s: a first word's fade out into the dip
+LAST_WORD_LEAD = 0.020  # s before a last word's hiss: where it is taken from (in the closure before it)
+
+
+def first_word_end(x, rate):
+    """Where the first word of a call ends: the lowest frame of the first dip FIRST_WORD_DROP dB under its loudest,
+    FIRST_WORD_MIN s or more after its sound starts (None without one)."""
+    t, rms = frames_rms(x, rate, HOP)
+    start = speech_start(x, rate)
+    low = np.nonzero((t > start + FIRST_WORD_MIN) & (rms < rms.max() - FIRST_WORD_DROP))[0]
+    if not len(low):
+        return None
+    k = low[0]
+    while k + 1 < len(rms) and rms[k + 1] < rms[k]:       # (down to its lowest frame: the first, in silence)
+        k += 1
+    return float(t[k])
+
+
+def last_word_start(x, rate):
+    """Where the last word of a call starts when it starts with a hiss: LAST_WORD_LEAD s before the first frame over
+    HISS_SHARE (in the closure before it) of the last run of hiss that begins after a voiced stretch; None without
+    one."""
+    t, rms = frames_rms(x, rate, HOP)
+    th, hi = band_share(x, rate, 2500, 8000, hop=HOP, total=(100, 10000))
+    n = min(len(t), len(th))
+    t, rms, hi = t[:n], rms[:n], hi[:n]
+    loud = rms > rms.max() - 30
+    hiss = (hi > HISS_SHARE) & loud
+    starts = [k for k in range(1, n) if hiss[k] and not hiss[k - 1] and loud[k - 1]]
+    starts = [k for k in starts if t[k] > speech_start(x, rate) + FIRST_WORD_MIN]
+    return float(t[starts[-1]]) - LAST_WORD_LEAD if starts else None
+
+
+def words_joined(calls, recipe):
+    """The name call of NAME_CALL_JOIN 'words' (above): each part at the first part's speech level, a word that
+    another follows cut at its end (a first word at its dip, a whole one where it falls FIRST_WORD_DROP dB under its
+    loudest), a last word from LAST_WORD_LEAD s before its hiss, one crossfaded into the next over 'crossfade' s ->
+    int16 at the calls' rate (finished), or None when a call or a word is not found."""
+    words = recipe['words']
+    pieces, rate = [], None
+    for i, (code, part) in enumerate(words):
+        try:
+            r, x = calls(code)
+        except (KeyError, IndexError, ValueError):
+            return None
+        if rate not in (None, r):
+            return None
+        rate = r
+        x = np.asarray(x, np.float64) / 32768.0
+        followed = i + 1 < len(words)
+        if part == 'first':
+            end = first_word_end(x, r)
+            if end is None:
+                return None
+            x = fade(x[:int(end * r)], r, 0.0, WORD_FADE_OUT)
+        elif part == 'last':
+            begin = last_word_start(x, r)
+            if begin is None:
+                return None
+            x = fade(x[int(begin * r):], r, 0.003, 0.0)
+        elif part != 'whole':
+            return None
+        tr, rms = frames_rms(x, r)
+        keep = np.nonzero(rms > rms.max() - 50)[0]       # (its sound only: the call's silence before and after cut)
+        x = x[max(0, int((tr[keep[0]] - 0.01) * r)):int((tr[keep[-1]] + 0.01) * r)]
+        if part == 'whole' and followed:                 # (to where it falls: its voiced end, not a name's fall)
+            t, rms = frames_rms(x, r, HOP)
+            x = x[:int(t[np.nonzero(rms > rms.max() - FIRST_WORD_DROP)[0][-1]] * r)]
+        if pieces:
+            x = x * 10 ** ((speech_rms_db(pieces[0], r) - speech_rms_db(x, r)) / 20)
+        pieces.append(x)
+    n = int(round(float(recipe.get('crossfade', 0.0)) * rate))
+    out = pieces[0]
+    for x in pieces[1:]:
+        k = min(n, len(out), len(x))
+        w = 0.5 - 0.5 * np.cos(np.pi * (np.arange(k) + 0.5) / k) if k else np.zeros(0)
+        out = np.concatenate([out[:len(out) - k], out[len(out) - k:] * (1 - w) + x[:k] * w, x[k:]])
+    return finished(out, rate)
+
+
 def select_calls(data):
     """calls(code) -> (rate, int16 samples) of TTT2's select-screen call of fighter `code` in select bank `data`
     (voice.SELECT_BANK: the link tone sel_syvo_name_<code>'s first audio tone, IDSP)."""
@@ -350,6 +444,11 @@ def select_calls(data):
     return calls
 
 
+def joined_codes(recipe):
+    """The fighters' codes a NAME_CALL_JOIN recipe takes calls of (for the log)."""
+    return [code for code, _ in recipe['words']] if 'words' in recipe else [recipe['start'][0], recipe['end'][0]]
+
+
 def made_call(d, archives):
     """Fighter d's name call joined from TTT2's (its NAME_CALL_JOIN; archives: TTT2's, ttt2/archive.py) as a clip
     (name, RATE, int16 [1, samples]) for voice.name_call, or None (no recipe, or a call or a cut not found)."""
@@ -358,5 +457,5 @@ def made_call(d, archives):
         return None
     from ..ttt2.archive import key_of
     from .voice import SELECT_BANK
-    y = joined(select_calls(archives.raw(key_of(SELECT_BANK))), recipe)
+    y = (words_joined if 'words' in recipe else joined)(select_calls(archives.raw(key_of(SELECT_BANK))), recipe)
     return None if y is None else ('name_call_%s' % d.CODE, RATE, y[None])

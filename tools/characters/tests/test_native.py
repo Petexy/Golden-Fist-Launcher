@@ -77,6 +77,32 @@ class Native(unittest.TestCase):
         subprocess.run([sys.executable, '-c', 'import ctypes, sys; assert ctypes.CDLL(sys.argv[1]).answer() == 7',
                         out], check=True)
 
+    def test_options_by_processor(self):
+        # (ARM64's compilers fuse a*b+c and have an unsigned char: without both, as on x86-64, whose options stay)
+        def options(machine):
+            with mock.patch.object(native.platform, 'machine', return_value=machine):
+                return native._command('cc', 'a.c', 'a.so', 'shared', (), ('-lm',))
+        arm64 = options('aarch64')
+        self.assertIn('-ffp-contract=off', arm64)
+        self.assertIn('-fsigned-char', arm64)
+        self.assertEqual(options('ARM64'), arm64)
+        self.assertEqual(options('x86_64'), [a for a in arm64 if a not in ('-ffp-contract=off', '-fsigned-char')])
+        self.assertEqual(options('AMD64'), options('x86_64'))
+
+    def test_all_prebuilt_by_processor(self):
+        decimate, oodle, helper = (os.path.join(self.dir, name) for name in ('decimate.so', 'oodle.so', 'oodle_helper'))
+        for path in (decimate, oodle, helper):
+            open(path, 'wb').close()
+        for machine, names, want in (('x86_64', {'DECIMATE': decimate, 'OODLE': oodle}, True),
+                                     ('x86_64', {'DECIMATE': decimate, 'OODLE': ''}, False),
+                                     ('x86_64', {'DECIMATE': '', 'OODLE': oodle}, False),
+                                     ('aarch64', {'DECIMATE': decimate, 'OODLE_HELPER': helper}, True),
+                                     ('aarch64', {'DECIMATE': decimate, 'OODLE': oodle, 'OODLE_HELPER': ''}, False),
+                                     ('aarch64', {'DECIMATE': '', 'OODLE_HELPER': helper}, False)):
+            env = {'TTT2_NATIVE_' + name: path for name, path in names.items()}
+            with mock.patch('platform.machine', return_value=machine), mock.patch.dict(os.environ, env):
+                self.assertEqual(native.all_prebuilt(), want, (machine, names))
+
     def test_no_compiler(self):
         env = dict(os.environ)
         env.pop('CC', None)

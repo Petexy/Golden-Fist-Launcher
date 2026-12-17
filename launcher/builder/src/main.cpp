@@ -18,6 +18,9 @@
 #include "children.h"
 #include "host.h"
 #include "wua.h"
+#if defined(__ANDROID__)
+#include "android/descriptor_stream.h"
+#endif
 
 #include <openssl/evp.h>
 
@@ -63,10 +66,10 @@ constexpr const char* kStub = "lib/generated_stub.o";
 // Measured on the v16 code (2026-10-22, Clang 23 and GCC 16): the work folder
 // holds 0.54 GB of C++ and 0.1 GB of objects at most, then the 0.13 GB
 // program. One compile takes up to 1.08 GB with Clang (most 0.2-0.3 GB) and
-// 1.31 GB with GCC (most 0.5 GB).
+// 1.31 GB with GCC (most 0.5 GB). On ARM64 Clang 22 takes up to 0.55 GB.
 constexpr uint64_t kWorkBytes = 1'100'000'000;
 constexpr uint64_t kProgramBytes = 200'000'000;
-constexpr uint64_t kClangCompileBytes = 1'100'000'000;
+constexpr uint64_t kClangCompileBytes = kProcessor == Processor::aarch64 ? 600'000'000 : 1'100'000'000;
 constexpr uint64_t kGccCompileBytes = 1'350'000'000;
 
 struct Failure : std::runtime_error {
@@ -110,6 +113,11 @@ void say(std::string line) {
 
 using Clock = std::chrono::steady_clock;
 std::vector<std::pair<std::string, Clock::time_point>> g_steps; // when each began, for the log
+#if defined(__ANDROID__)
+// --resume: the work folder is run-resume, kept until the build is done, and what a build that was stopped did
+// (the device's system stops apps) is not done again.
+bool g_resume = false;
+#endif
 
 void step(const char* id, const std::string& text) {
     check_cancelled();
@@ -141,6 +149,17 @@ struct Kit {
     std::string version;
     std::string needs; // of the C and C++ libraries, in words ("glibc 2.38 and ...")
     std::vector<std::string> compile, link, libraries, flags;
+    std::vector<std::string> ordered; // ARM64: for compile too where the computer lacks x86-64's memory order
+#if defined(__aarch64__)
+    std::vector<std::string> ordered_ldapr; // ... in its place where the processor has LDAPR (older kits: none)
+#endif
+#if defined(__ANDROID__)
+    // An app may start programs only from its native library folder: there the kit's programs are (${TOOLS}),
+    // apart from the rest of the kit. Its own compiler (clang and lld in one program, which argv[0] tells what
+    // to be) and cafe-recomp.
+    fs::path tools;
+    std::string compiler, compiler_name, recomp;
+#endif
 };
 
 Kit read_kit() {
@@ -149,12 +168,30 @@ Kit read_kit() {
     if (ec) fail("cannot find the kit: " + ec.message());
     Kit kit;
     kit.folder = self.parent_path().parent_path();
+#if defined(__ANDROID__)
+    // TTT2_KIT names the kit's folder; TTT2_TOOLS the programs' (by default this one's own).
+    const char* kit_folder = std::getenv("TTT2_KIT");
+    const char* tools = std::getenv("TTT2_TOOLS");
+    if (!kit_folder || *kit_folder != '/') fail("the kit's folder is not known: TTT2_KIT must name it (a full path)");
+    kit.folder = fs::path(kit_folder).lexically_normal();
+    if (!kit.folder.has_filename()) kit.folder = kit.folder.parent_path(); // (a trailing slash)
+    kit.tools = tools && *tools == '/' ? fs::path(tools) : self.parent_path();
+    std::vector<std::string> compiler, compiler_name, recomp;
+#endif
     std::ifstream ini(kit.folder / "kit.ini"), version(kit.folder / "VERSION");
     if (!ini || !std::getline(version, kit.version)) {
         fail("the launcher is incomplete: " + kit.folder.string() + " has no kit.ini or VERSION");
     }
     std::map<std::string, std::vector<std::string>*> lists = {
-        {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags}};
+        {"compile", &kit.compile}, {"link", &kit.link}, {"libraries", &kit.libraries}, {"flags", &kit.flags},
+        {"ordered", &kit.ordered}
+#if defined(__aarch64__)
+        , {"ordered_ldapr", &kit.ordered_ldapr}
+#endif
+#if defined(__ANDROID__)
+        , {"compiler", &compiler}, {"compiler_name", &compiler_name}, {"recomp", &recomp}
+#endif
+    };
     for (std::string line; std::getline(ini, line);) {
         const size_t equals = line.find('=');
         if (line.starts_with('#') || equals == std::string::npos) continue;
@@ -169,10 +206,21 @@ Kit read_kit() {
         if (list == lists.end()) continue;
         for (std::string arg : words(line.substr(equals + 1))) {
             for (size_t at; (at = arg.find("${KIT}")) != std::string::npos;) arg.replace(at, 6, kit.folder.string());
+#if defined(__ANDROID__)
+            for (size_t at; (at = arg.find("${TOOLS}")) != std::string::npos;) arg.replace(at, 8, kit.tools.string());
+#endif
             list->second->push_back(arg);
         }
     }
     if (kit.compile.empty() || kit.link.empty()) fail("the launcher is incomplete: its kit.ini says nothing to build with");
+#if defined(__ANDROID__)
+    if (compiler.size() != 1 || compiler_name.size() != 1 || recomp.size() != 1) {
+        fail("the launcher is incomplete: its kit.ini names no compiler or cafe-recomp");
+    }
+    kit.compiler = compiler[0];
+    kit.compiler_name = compiler_name[0];
+    kit.recomp = recomp[0];
+#endif
     if (!fs::exists(kit.folder / kStub, ec)) {
         fail("the launcher is incomplete: " + kit.folder.string() + " has no " + kStub);
     }
@@ -201,13 +249,25 @@ class Game {
 public:
     explicit Game(const fs::path& path) : path_(path) {
         std::error_code ec;
+#if defined(__ANDROID__)
+        // The app passes the player's .wua as one of the open files this program inherits (/proc/self/fd/N, from
+        // the system's document picker): it is read through that descriptor, as the game reads it.
+        const bool inherited = path.string().starts_with("/proc/self/fd/");
+        if (!inherited && fs::is_directory(path, ec)) {
+#else
         if (fs::is_directory(path, ec)) {
+#endif
             folder_ = fs::exists(path / "code/Tekken.rpx", ec) ? path : path / "game";
             if (!fs::exists(folder_ / "code/Tekken.rpx", ec)) fail(path.string() + " holds no " + kName + " (no code/Tekken.rpx)");
             return;
         }
+#if defined(__ANDROID__)
+        if (!inherited && !fs::exists(path, ec)) fail(path.string() + " does not exist");
+        archive_.reset(cafe::android::open_archive(path));
+#else
         if (!fs::exists(path, ec)) fail(path.string() + " does not exist");
         archive_.reset(ZArchiveReader::OpenFromFile(path));
+#endif
         if (!archive_) fail(path.filename().string() + " is not a .wua archive");
         layers_ = wua::game_layers(*archive_);
         if (layers_.empty()) fail(path.filename().string() + " holds no " + kName + " (no code/Tekken.rpx)");
@@ -306,6 +366,9 @@ public:
             if (!entry.path().filename().string().starts_with("run-") || !entry.is_directory(ec) || entry.is_symlink(ec)) {
                 continue;
             }
+#if defined(__ANDROID__)
+            if (g_resume && entry.path().filename() == "run-resume") continue;
+#endif
             const int fd = ::open((entry.path() / "lock").c_str(), O_RDONLY | O_CLOEXEC);
             if (fd < 0) continue;
             if (::flock(fd, LOCK_EX | LOCK_NB) == 0) {
@@ -314,15 +377,34 @@ public:
             }
             ::close(fd);
         }
+#if defined(__ANDROID__)
+        if (g_resume) {
+            folder_ = root_ / "run-resume";
+            fs::create_directories(folder_, ec);
+            if (ec) fail("cannot create a folder in " + root_.string() + ": " + ec.message());
+        } else {
+            std::string folder = (root_ / "run-XXXXXX").string();
+            if (::mkdtemp(folder.data()) == nullptr) fail("cannot create a folder in " + root_.string() + ": " + std::strerror(errno));
+            folder_ = folder;
+        }
+#else
         std::string folder = (root_ / "run-XXXXXX").string();
         if (::mkdtemp(folder.data()) == nullptr) fail("cannot create a folder in " + root_.string() + ": " + std::strerror(errno));
         folder_ = folder;
+#endif
         lock_ = ::open((folder_ / "lock").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
         if (lock_ < 0 || ::flock(lock_, LOCK_EX | LOCK_NB) != 0) fail("cannot write in " + folder_.string());
     }
 
     ~Work() {
         std::error_code ec;
+#if defined(__ANDROID__)
+        if (g_resume && !done_) {
+            log("kept the work folder %s: the same command goes on from there", folder_.c_str());
+            ::close(lock_);
+            return;
+        }
+#endif
         if (keep_) {
             log("kept the work folder %s", folder_.c_str());
         } else {
@@ -337,11 +419,17 @@ public:
 
     const fs::path& folder() const { return folder_; }
     bool keep() const { return keep_; }
+#if defined(__ANDROID__)
+    void done() { done_ = true; } // (with --resume: the folder may go)
+#endif
 
 private:
     fs::path root_, folder_;
     bool own_root_, keep_;
     int lock_ = -1;
+#if defined(__ANDROID__)
+    bool done_ = false;
+#endif
 };
 
 // ---------------------------------------------------------------- the compiler
@@ -370,6 +458,7 @@ struct Build {
     std::unique_ptr<Work> work;
     Compiler compiler;
     std::vector<std::string> libraries; // their files, and run paths to the folders of those not in the loader's cache
+    bool x86_memory_order = true; // as host.h says; false: the code is compiled with the kit's `ordered`
     unsigned jobs = 1;
     uint64_t compile_bytes = 0; // one compile's memory, at most
 };
@@ -378,6 +467,27 @@ struct Build {
 // in cafe/ppc_ops.h), the kit's flags, and linking C++ (gcc, the C driver,
 // compiles C++ but leaves out its libraries) with GCC's C++ library, which
 // the kit's runtime was compiled against.
+#if defined(__ANDROID__)
+// On Android: the kit's Clang, and LLVM's C++ library, which the runtime was compiled against (the NDK's).
+constexpr const char* kProbe = R"probe(#include "cafe/generated.h"
+#include "cafe/ppc_ops.h"
+#if !defined(__clang__) || !__has_cpp_attribute(clang::musttail)
+#error "the kit's compiler is not a Clang with [[clang::musttail]]"
+#endif
+#include <cmath>
+#include <string>
+#include <thread>
+#if !defined(_LIBCPP_VERSION)
+#error "it does not use LLVM's C++ library (libc++), which the kit's runtime was compiled against"
+#endif
+PPC_FUNC(probe_next) {}
+PPC_FUNC(probe) { PPC_TAIL_CALL(probe_next); }
+int main(int argc, char**) {
+    std::thread([&] { argc += static_cast<int>(std::to_string(std::lround(argc * 1.5)).size()); }).join();
+    return argc;
+}
+)probe";
+#else
 constexpr const char* kProbe = R"probe(#include "cafe/generated.h"
 #include "cafe/ppc_ops.h"
 #if defined(__clang__)
@@ -399,6 +509,7 @@ int main(int argc, char**) {
     return argc;
 }
 )probe";
+#endif
 
 // How a command went, from what it printed (stdout and stderr).
 struct Ran {
@@ -435,7 +546,8 @@ Ran run_logged(const Command& command, bool quiet = false) {
 }
 
 // What the compiler is, from the macros it defines: none when it is a Clang
-// or GCC that makes x86-64 programs (and fills in its id), else why not.
+// or GCC that makes programs for the kit's processor (and fills in its id),
+// else why not.
 std::optional<std::string> identify(Compiler& compiler) {
     std::map<std::string, std::string> macros;
     std::set<std::string> listing;
@@ -451,7 +563,11 @@ std::optional<std::string> identify(Compiler& compiler) {
     compiler.fingerprint = fs::canonical(compiler.command[0], ec).string();
     for (size_t i = 1; i < compiler.command.size(); ++i) compiler.fingerprint += " " + compiler.command[i];
     for (const std::string& line : listing) compiler.fingerprint += "\n" + line;
-    if (!macros.contains("__x86_64__")) return "it does not make x86-64 programs";
+    if (kProcessor == Processor::aarch64) {
+        if (!macros.contains("__aarch64__")) return "it does not make ARM64 programs";
+    } else if (!macros.contains("__x86_64__")) {
+        return "it does not make x86-64 programs";
+    }
     compiler.clang = macros.contains("__clang__");
     const auto part = [&](const char* clang, const char* gcc) { return macros[compiler.clang ? clang : gcc]; };
     compiler.id = (compiler.clang ? "clang " : "gcc ") + part("__clang_major__", "__GNUC__") + "." +
@@ -473,8 +589,13 @@ std::optional<std::string> probe(const Compiler& compiler, const Kit& kit, const
     }
     Command compile{compiler.command};
     compile.argv.insert(compile.argv.end(), kit.compile.begin(), kit.compile.end());
+#if defined(__ANDROID__)
+    // (Compiled only: probe_kit links, with the kit's own link line.)
+    compile.argv.insert(compile.argv.end(), {(work / "probe.cpp").string(), "-c", "-o", (work / "probe.o").string()});
+#else
     compile.argv.insert(compile.argv.end(), {(work / "probe.cpp").string(), "-o", (work / "probe").string(), "-pie"});
     compile.argv.insert(compile.argv.end(), kit.flags.begin(), kit.flags.end());
+#endif
     if (const Ran ran = run_logged(compile); !ran.ok()) {
         const std::string error = ran.reason();
         const bool c_driver = error.find("undefined reference") != std::string::npos ||
@@ -522,7 +643,11 @@ std::string not_starting(const std::string& what, const std::string& said, const
 // exit code 2) when it is given nothing, once the dynamic loader has found
 // the libraries it needs at the versions it needs.
 void check_tools(const Kit& kit) {
+#if defined(__ANDROID__)
+    const Ran ran = run_logged({{kit.recomp}}, true);
+#else
     const Ran ran = run_logged({{(kit.folder / "bin/cafe-recomp").string()}}, true);
+#endif
     if (WIFEXITED(ran.ended.status) && WEXITSTATUS(ran.ended.status) == 2 && ran.first.starts_with("usage:")) return;
     ran.log();
     fail(not_starting("The launcher's cafe-recomp", ran.reason(), kit));
@@ -596,10 +721,16 @@ std::optional<std::string> probe_kit(const Build& build) {
                (about_c_library(said) ? older_system(build.kit)
                                       : "A library it uses is older here than the launcher needs: update the system.");
     }
+#if defined(__ANDROID__)
+    // (Not started: the game is the app's shared object, which only the app loads (kit.ini's link line says so),
+    // and an app may not start a program it has made.)
+    return std::nullopt;
+#else
     const Ran ran = run_logged({{program.string(), "--help"}}, true);
     if (ran.ok()) return std::nullopt;
     ran.log();
     return not_starting("The game program", ran.reason(), build.kit);
+#endif
 }
 
 // --compiler, else $CXX, else the first of clang++ and g++ (any version) that
@@ -607,11 +738,18 @@ std::optional<std::string> probe_kit(const Build& build) {
 // starts; with the libraries for it.
 void choose_compiler(Build& build, const std::optional<std::string>& named) {
     std::vector<std::vector<std::string>> candidates;
+#if defined(__ANDROID__)
+    // The kit's own (tools/android/toolchain.sh), started as kit.ini's compiler_name; or the one named.
+    const bool chosen = true;
+    candidates.push_back({named ? *named : build.kit.compiler});
+    if (!named) name_program(build.kit.compiler, build.kit.compiler_name);
+#else
     const char* cxx = std::getenv("CXX");
     const bool chosen = named || (cxx && !words(cxx).empty());
     if (named) candidates.push_back({*named});
     else if (chosen) candidates.push_back(words(cxx));
     else for (const std::string& program : compiler_candidates()) candidates.push_back({program});
+#endif
     std::string reasons;
     std::optional<std::string> unlinkable; // why the kit did not link with a compiler that works
     std::set<std::string> tried;
@@ -678,6 +816,30 @@ Build prepare(const Options& options) {
     Build build;
     build.kit = read_kit();
     log("kit %s in %s", build.kit.version.c_str(), build.kit.folder.c_str());
+    // The game needs x86-64's memory order: the kernel gives it to the game
+    // program, or else the code compiled here keeps it itself (as asked with
+    // TTT2_MEMORY_ORDER=software too, which the game program also knows).
+    if (kProcessor == Processor::aarch64) {
+        const char* asked = std::getenv("TTT2_MEMORY_ORDER");
+        const bool software = asked && std::strcmp(asked, "software") == 0;
+        build.x86_memory_order = !software && x86_memory_order();
+        if (build.x86_memory_order) {
+            log("memory order: x86-64's, which this computer gives the game program");
+        } else {
+#if defined(__aarch64__)
+            const bool ldapr = !build.kit.ordered_ldapr.empty() && load_acquire_pc();
+            log("memory order: ARM64's%s; the game's code is compiled to keep x86-64's%s",
+                software ? " (TTT2_MEMORY_ORDER=software)" : ", and this computer cannot give x86-64's",
+                ldapr ? " with LDAPR (this processor has LRCPC)" : "");
+            const std::vector<std::string>& ordered = ldapr ? build.kit.ordered_ldapr : build.kit.ordered;
+            build.kit.compile.insert(build.kit.compile.end(), ordered.begin(), ordered.end());
+#else
+            log("memory order: ARM64's%s; the game's code is compiled to keep x86-64's",
+                software ? " (TTT2_MEMORY_ORDER=software)" : ", and this computer cannot give x86-64's");
+            build.kit.compile.insert(build.kit.compile.end(), build.kit.ordered.begin(), build.kit.ordered.end());
+#endif
+        }
+    }
     check_tools(build.kit);
     build.work = std::make_unique<Work>(work_root(options), !options.work, options.keep);
     check_space(build.work->folder(), kWorkBytes, "building the game program");
@@ -719,6 +881,16 @@ std::vector<fs::path> compile(const Build& build, const fs::path& generated, con
             check_cancelled();
             bool waiting = false;
             while (next < sources.size() && running.size() < build.jobs) {
+#if defined(__ANDROID__)
+                // (Each object is named .o once compiled: with --resume those are not compiled again.)
+                if (const fs::path object = (objects / sources[next].second.stem()).string() + ".o";
+                    g_resume && fs::exists(object, ec)) {
+                    outputs.push_back(object);
+                    ++next;
+                    progress(outputs.size(), sources.size());
+                    continue;
+                }
+#endif
                 if (!running.empty() && memory_available() < std::max(largest, build.compile_bytes)) {
                     waiting = true;
                     break;
@@ -726,10 +898,18 @@ std::vector<fs::path> compile(const Build& build, const fs::path& generated, con
                 const fs::path& source = sources[next].second;
                 Command command{build.compiler.command};
                 command.argv.insert(command.argv.end(), build.kit.compile.begin(), build.kit.compile.end());
+#if defined(__ANDROID__)
+                command.argv.insert(command.argv.end(),
+                                    {"-c", source.string(), "-o", (objects / source.stem()).string() + ".o.part"});
+#else
                 command.argv.insert(command.argv.end(),
                                     {"-c", source.string(), "-o", (objects / source.stem()).string() + ".o"});
+#endif
                 running.emplace(start(command), Job{next++, Clock::now()});
             }
+#if defined(__ANDROID__)
+            if (running.empty()) continue; // (all were compiled already)
+#endif
             wait_event(waiting ? 500 : -1);
             for (const Ended& ended : reap()) {
                 const auto it = running.find(ended.pid);
@@ -743,6 +923,10 @@ std::vector<fs::path> compile(const Build& build, const fs::path& generated, con
                          (killed ? ": out of memory? With --jobs fewer compile at a time" : ""));
                 }
                 largest = std::max(largest, ended.peak_bytes);
+#if defined(__ANDROID__)
+                fs::rename((objects / source.stem()).string() + ".o.part", (objects / source.stem()).string() + ".o", ec);
+                if (ec) fail("cannot write " + (objects / source.stem()).string() + ".o: " + ec.message());
+#endif
                 outputs.push_back((objects / source.stem()).string() + ".o");
                 log("compiled %s in %.1f s, %.0f MB", source.filename().c_str(),
                     std::chrono::duration<double>(Clock::now() - job.started).count(),
@@ -762,6 +946,49 @@ std::vector<fs::path> compile(const Build& build, const fs::path& generated, con
     return outputs;
 }
 
+#if defined(__ANDROID__)
+// Steps extract to link: the game program, built from `rpx`. With --resume
+// what is made is kept until the build is done (a stopped build goes on from
+// there): the translation (generated/.translated once complete) and the
+// objects.
+fs::path build_program(const Build& build, const std::vector<uint8_t>& rpx) {
+    const fs::path work = build.work->folder();
+    const fs::path generated = work / "generated";
+    const bool keep = build.work->keep() || g_resume;
+    std::error_code ec;
+    const bool translated = g_resume && fs::exists(generated / ".translated", ec);
+    step("extract", "Reading the game's code");
+    if (!translated) {
+        std::ofstream out(work / "Tekken.rpx", std::ios::binary);
+        out.write(reinterpret_cast<const char*>(rpx.data()), static_cast<std::streamsize>(rpx.size()));
+        if (!out) fail("cannot write " + (work / "Tekken.rpx").string());
+    }
+
+    step("recompile", "Translating the game's code to C++");
+    if (translated) {
+        log("the game's code was translated already (--resume)");
+    } else {
+        fs::remove_all(generated, ec);
+        if (const Ran ran = run_logged({{build.kit.recomp, (work / "Tekken.rpx").string(), generated.string()}}); !ran.ok()) {
+            fail("translating the game's code failed: " + ran.reason());
+        }
+        if (!std::ofstream(generated / ".translated")) fail("cannot write in " + generated.string());
+        if (!keep) fs::remove(work / "Tekken.rpx", ec);
+    }
+
+    step("compile", "Compiling the game's code");
+    const std::vector<fs::path> objects = compile(build, generated, work / "objects");
+    if (!keep) fs::remove_all(generated, ec);
+
+    step("link", "Linking the game program");
+    const fs::path program = work / "libttt2.so"; // (the app loads it: kit.ini links it so on a phone)
+    if (const Ran ran = link(build, objects, program); !ran.ok()) {
+        fail("linking the game program failed: " + ran.reason());
+    }
+    if (!keep) fs::remove_all(work / "objects", ec);
+    return program;
+}
+#else
 // Steps extract to link: the game program, built from `rpx`.
 fs::path build_program(const Build& build, const std::vector<uint8_t>& rpx) {
     const fs::path work = build.work->folder();
@@ -798,6 +1025,8 @@ fs::path build_program(const Build& build, const std::vector<uint8_t>& rpx) {
     return program;
 }
 
+#endif
+
 // Runs the built program's --install or --update (with its progress lines
 // passed on); the install folder it used.
 fs::path run_program(const fs::path& program, const std::vector<std::string>& arguments, const std::string& what) {
@@ -829,6 +1058,9 @@ void write_stamp(const fs::path& folder, const Build& build) {
     {
         std::ofstream out(part);
         out << "kit " << build.kit.version << "\ncompiler " << build.compiler.id << '\n';
+        if (kProcessor == Processor::aarch64) {
+            out << "memory_order " << (build.x86_memory_order ? "x86-64" : "arm64") << '\n';
+        }
         if (!out) fail("cannot write " + part.string());
     }
     std::error_code ec;
@@ -871,6 +1103,9 @@ int install(const Options& options) {
     const fs::path folder = run_program(program, {"--install", game_path.string(), chosen.string()}, "installing the game");
     step("finish", "Finishing");
     write_stamp(folder, build);
+#if defined(__ANDROID__)
+    build.work->done();
+#endif
     build.work.reset();
     all_done();
     return 0;
@@ -892,10 +1127,45 @@ int update(const Options& options) {
     run_program(program, {"--update", folder.string()}, "updating the game program");
     step("finish", "Finishing");
     write_stamp(folder, build);
+#if defined(__ANDROID__)
+    build.work->done();
+#endif
     build.work.reset();
     all_done();
     return 0;
 }
+
+#if defined(__ANDROID__)
+// The game program only, from GAME into FILE (written whole or not at all),
+// and FILE's folder's .ttt2-build: the app reads the game where it is and
+// starts the program itself.
+int build_only(const Options& options) {
+    if (options.positional.size() != 2) fail("usage: ttt2-build build GAME FILE");
+    const fs::path game_path = full_path(options.positional[0]), file = full_path(options.positional[1]);
+
+    step("check", "Checking the game and this computer");
+    const std::vector<uint8_t> rpx = Game(game_path).rpx();
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    if (ec) fail("cannot create " + file.parent_path().string() + ": " + ec.message());
+    check_space(file.parent_path(), kProgramBytes, "the game program");
+    Build build = prepare(options);
+
+    const fs::path program = build_program(build, rpx);
+    step("copy", "Copying the game program");
+    fs::path part = file;
+    part += ".part";
+    fs::copy_file(program, part, fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::rename(part, file, ec);
+    if (ec) fail("cannot write " + file.string() + ": " + ec.message());
+    step("finish", "Finishing");
+    write_stamp(file.parent_path(), build);
+    build.work->done();
+    build.work.reset();
+    all_done();
+    return 0;
+}
+#endif
 
 void usage(FILE* out) {
     std::fprintf(out,
@@ -918,6 +1188,15 @@ void usage(FILE* out) {
                  "  @folder <path>   the install folder used\n"
                  "  @error <text>    why it failed (exit code 1; 130 when stopped by a signal)\n"
                  "  @done / @ok      install or update done / check passed\n");
+#if defined(__ANDROID__)
+    std::fprintf(out,
+                 "On Android: TTT2_KIT names the kit's folder (kit.ini), TTT2_TOOLS the folder of its\n"
+                 "programs (by default this program's own), and\n"
+                 "       ttt2-build build GAME FILE [options]\n"
+                 "builds only the game program, into FILE.\n"
+                 "  --resume         build in WORK/run-resume, kept until the build is done: the same\n"
+                 "                   command then goes on from where a stopped build was\n");
+#endif
 }
 
 } // namespace
@@ -939,6 +1218,9 @@ int main(int argc, char** argv) {
             }
             if (arg == "--work") options.work = value();
             else if (arg == "--keep") options.keep = true;
+#if defined(__ANDROID__)
+            else if (arg == "--resume") g_resume = true;
+#endif
             else if (arg == "--compiler") options.compiler = value();
             else if (arg == "--jobs") {
                 const std::string jobs = value();
@@ -950,7 +1232,12 @@ int main(int argc, char** argv) {
             else if (options.command.empty()) options.command = arg;
             else options.positional.push_back(arg);
         }
+#if defined(__ANDROID__)
+        if (options.command != "check" && options.command != "install" && options.command != "update" &&
+            options.command != "build") {
+#else
         if (options.command != "check" && options.command != "install" && options.command != "update") {
+#endif
             usage(stderr);
             say(options.command.empty() ? "@error no command given" : "@error unknown command " + options.command);
             return 2;
@@ -958,6 +1245,9 @@ int main(int argc, char** argv) {
         watch_signals();
         if (options.command == "check") return check(options);
         if (options.command == "install") return install(options);
+#if defined(__ANDROID__)
+        if (options.command == "build") return build_only(options);
+#endif
         return update(options);
     } catch (const Cancelled&) {
         log("stopped");

@@ -83,6 +83,8 @@ public:
     virtual void begin_replay(uint32_t) {}
     virtual void end_replay() {}
     virtual void frame_shown() {}
+    // TTT2_GPU_BENCH: whether to replay the frame once more to measure it.
+    virtual bool bench_next() { return false; }
     // Whether the frame starting now is to be logged for replays (asked at
     // each swap): for the extra frames, or for a view from another camera.
     virtual bool logs_frames() { return frames_per_frame() > 1; }
@@ -99,6 +101,12 @@ double take_idle_seconds();
 std::unique_ptr<Backend> make_null_backend();
 // The Vulkan renderer, presenting in the window (host/window.h).
 std::unique_ptr<Backend> make_vulkan_backend();
+
+// Before anything is in guest memory (vulkan/context.cpp): where the GPU
+// may be unable to import it, the Vulkan device is made here, and if it is,
+// MEM1 and MEM2 become memory of that device, mapped in their place. Does
+// nothing on x86-64, where every driver with what the renderer needs can.
+void prepare_guest_memory();
 
 // `ttt2 --precompile` (vulkan/draw.cpp): makes every pipeline the game
 // has needed on this computer, ahead of the game. The process's result.

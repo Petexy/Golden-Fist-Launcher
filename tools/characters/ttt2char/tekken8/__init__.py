@@ -7,6 +7,8 @@ The installation and its packages:
                   package(path); patches win
     pak.py        pak files (version 11): Wwise banks and media and other loose files
     oodle.c       the game's own Oodle decompressor, called natively (built by ttt2char/native.py)
+    translated.py  the same on a processor that is not an x86-64 one: the helper run in the computer's translator
+    oodle_helper.c  that helper: oodle.c as an x86-64 program of its own, without a C library (oodle_alone.h)
     cityhash.py   CityHash64 and the package / script object ids made from it
     zen.py        cooked packages: names, imports, exports, bulk data; names resolved store-wide
     reflect.py    class and struct layouts read from the game's program (cached)
@@ -38,6 +40,7 @@ The moveset (the files autodump.py saves):
     motbin.py     a fighter's moveset (.motbin) -> the common moveset form (movesets.py), in Tekken 8's numbering
     city32.py     CityHash32: the hash the moves and animations are named by
     movenames.py  the moves' names, found on the player's machine (the moveset keeps only their hashes)
+    merge.py      two fighters' movesets as one: a base fighter whole and the moves of another's that rules reach
     anmbin.py     the animation banks: a fighter's own (.anmbin) and the shared one (com.anmbin)
     panm.py       the banks' animations (PANM) -> per-joint local transforms per frame
     anim.py       body animations retargeted onto a TTT2 skeleton, for the converter's motion pack

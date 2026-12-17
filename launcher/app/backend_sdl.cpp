@@ -32,7 +32,11 @@ std::vector<Monitor> sdl_monitors() {
         Monitor m;
         if (mode) {
             const float density = mode->pixel_density > 0 ? mode->pixel_density : 1;
+#if !defined(__ANDROID__)
             m.height = static_cast<uint32_t>(std::lround(mode->h * density));
+#else // (the game turns the phone on its side: the screen's height then is its shorter side)
+            m.height = static_cast<uint32_t>(std::lround(std::min(mode->w, mode->h) * density));
+#endif
             if (mode->refresh_rate_denominator > 0)
                 m.refresh = static_cast<int>(std::llround(1000.0 * mode->refresh_rate_numerator /
                                                           mode->refresh_rate_denominator));
@@ -105,12 +109,22 @@ void show(SDL_FileDialogType type, SDL_Window* window, const fs::path& start, co
           bool filters, Post post, Picked done, const std::string& kind = "game") {
     // (SDL keeps the filters' pointers until the dialog ends: these stay, set again for each dialog.)
     static std::string archive, all;
-    archive = kind == "tekken3" ? launcher::i18n::tr("picker.filter_disc", "Disc image (.cue, .bin, .iso)")
-              : kind == "3ds"   ? launcher::i18n::tr("picker.filter_3ds", "3DS game image (.3ds, .cci, .cxi)")
-                                : launcher::i18n::tr("picker.filter_wua", "Wii U game archive (.wua)");
+    archive = kind == "tekken3"    ? launcher::i18n::tr("picker.filter_disc", "Disc image (.cue, .bin, .iso)")
+              : kind == "3ds"      ? launcher::i18n::tr("picker.filter_3ds", "3DS game image (.3ds, .cci, .cxi)")
+              : kind == "fighters" ? launcher::i18n::tr("picker.filter_fighters", "File of fighters (.fighters)")
+#if defined(__ANDROID__)
+              : kind == "driver"   ? launcher::i18n::tr("picker.filter_driver", "Vulkan driver (.zip, .so)")
+#endif
+                                   : launcher::i18n::tr("picker.filter_wua", "Wii U game archive (.wua)");
     all = launcher::i18n::tr("picker.filter_all", "All files");
     static SDL_DialogFileFilter kFilters[2];
-    kFilters[0] = {archive.c_str(), kind == "tekken3" ? "cue;bin;iso" : kind == "3ds" ? "3ds;cci;cxi" : "wua"};
+    kFilters[0] = {archive.c_str(), kind == "tekken3"    ? "cue;bin;iso"
+                                    : kind == "3ds"      ? "3ds;cci;cxi"
+                                    : kind == "fighters" ? "fighters"
+#if defined(__ANDROID__)
+                                    : kind == "driver"   ? "zip;so"
+#endif
+                                                         : "wua"};
     kFilters[1] = {all.c_str(), "*"};
     const SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window);
@@ -135,9 +149,13 @@ void system_pick_game(SDL_Window* window, const fs::path& start, Post post, Pick
 }
 
 void system_pick_copy(SDL_Window* window, const std::string& what, const fs::path& start, Post post, Picked done) {
-    const std::string title = what == "tekken3"
-                                  ? launcher::i18n::tr("picker.choose_disc_title", "Choose your Tekken 3 disc image")
-                                  : launcher::i18n::tr("picker.choose_3ds_title", "Choose the 3DS game's image");
+    const std::string title =
+        what == "tekken3"    ? launcher::i18n::tr("picker.choose_disc_title", "Choose your Tekken 3 disc image")
+        : what == "fighters" ? launcher::i18n::tr("picker.choose_fighters_title", "Choose a file of fighters")
+#if defined(__ANDROID__)
+        : what == "driver"   ? launcher::i18n::tr("picker.choose_driver_title", "Choose a Vulkan driver (.zip or .so)")
+#endif
+                             : launcher::i18n::tr("picker.choose_3ds_title", "Choose the 3DS game's image");
     show(SDL_FILEDIALOG_OPENFILE, window, start, title.c_str(), nullptr, true, std::move(post), std::move(done), what);
 }
 

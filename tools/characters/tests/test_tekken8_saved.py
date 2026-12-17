@@ -26,7 +26,7 @@ sys.path.insert(0, HERE)
 import launcher                                       # noqa: E402
 from test_tekken8_autodump import JIN, KAZUYA, REINA, FakeHelper, FakeSession, game_files, write   # noqa: E402
 from ttt2char import importer, pack, source           # noqa: E402
-from ttt2char.characters import CHARACTERS, definition, game_of   # noqa: E402
+from ttt2char.characters import CHARACTERS, definition, game_of, tekken8_parts   # noqa: E402
 from ttt2char.tekken7 import autodump as dump7        # noqa: E402
 from ttt2char.tekken8 import autodump as dump8        # noqa: E402
 
@@ -152,7 +152,13 @@ class KnownBuild(unittest.TestCase):
 
     def test_older_builds_stay_known(self):
         # (a game Steam has not updated yet keeps working: an update adds a build, never replaces one)
-        self.assertLessEqual({'25221600', '26155785', '26651490'}, set(dump8.HELPER_BUILDS))
+        self.assertLessEqual({'25221600', '26155785', '26651490', '27234463'}, set(dump8.HELPER_BUILDS))
+
+    def test_each_build_its_own_functions(self):
+        # (the helper's attach takes the first build whose four functions all match: a build with another's four
+        # functions, its pointers elsewhere, would never be taken; build 27234463 moved all four and both pointers)
+        functions = [tuple(address for address, length, hash64 in row) for row in dump8.HELPER_BUILDS.values()]
+        self.assertEqual(len(set(functions)), len(functions))
 
 
 # ---------------------------------------------------------------- dumps that fail, updates
@@ -362,6 +368,13 @@ class OnlyTekken8(unittest.TestCase):
     """--all with Tekken 8 there and no Tekken 7: its fighters are skipped, Reina is imported (as the other way
     round)."""
 
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def add(self, folder, fighters):
         runs = []
         args = mock.Mock(tekken7=None, tekken8=None, movesets=None, files=None, game='g', out=folder, no_shared=False,
@@ -432,12 +445,13 @@ class LauncherStatus(unittest.TestCase):
             pack.write(packs, importer.with_stand_in(r) if stand_in else r, {'.nud': b'nud'}, 0,
                        subtitle_languages=source.SUBTITLE_LANGUAGES)
             if saved is not None:                  # (every Tekken 8 fighter's alike: one unsaved asks for the build)
-                write_saved(movesets8, {definition(f).TEKKEN8_CODE: saved for f in CHARACTERS
-                                        if game_of(definition(f)) == 'tekken8'}, {'build': 'old'})
+                write_saved(movesets8, {code: saved for f in CHARACTERS if game_of(definition(f)) == 'tekken8'
+                                        for _, code in tekken8_parts(definition(f))}, {'build': 'old'})
             os.makedirs(os.path.join(game, 'Polaris', 'Content', 'Paks'))
             shared_made(packs)                          # (an add's end: shared/ made for her pack as it is)
             with mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=packs), \
                     mock.patch.object(source, 'find_tekken8', return_value=game if tekken8 else None), \
+                    mock.patch.object(source, 'tekken8_unpack_error', return_value=None), \
                     mock.patch.object(dump8, 'known_build', return_value=known) as checked:
                 s = launcher.status(None, os.path.join(d, 'movesets'), movesets8)
                 json.dumps(s)
@@ -448,7 +462,8 @@ class LauncherStatus(unittest.TestCase):
     def test_update_once_her_moveset_can_be_had(self):
         self.assertEqual(self.status()[0], (True, False, False))
         self.assertEqual(self.status(saved=True)[0], (True, False, False))        # (a reference's motbin alone)
-        self.assertEqual(self.status(saved=False)[0], (True, True, True))         # (another version's: it is used)
+        self.assertEqual(self.status(saved=False, tekken8=True)[0], (True, True, True))   # (another version's: used)
+        self.assertEqual(self.status(saved=False)[0], (True, False, True))        # (no Tekken 8: "reexport")
         self.assertEqual(self.status(tekken8=True)[0], (True, False, False))      # (a build the helper refuses)
         got, checked = self.status(tekken8=True, known=True)
         self.assertEqual(got, (True, True, False))                                # (Steam running saves it)

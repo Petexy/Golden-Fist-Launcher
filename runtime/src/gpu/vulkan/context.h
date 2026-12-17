@@ -4,10 +4,29 @@
 // and the small allocation helpers the renderer uses.
 //
 // Guest memory (MEM1, MEM2) is imported with VK_EXT_external_memory_host,
-// so shaders and transfers read the title's buffers in place. It is system
+// so shaders and transfers read the title's buffers in place. Where a driver
+// cannot (Mesa's for Apple's and other ARM64 GPUs), it is the device's own
+// memory instead, mapped at the guest addresses before the title is loaded
+// (VK_EXT_map_memory_placed; prepare_guest_memory()). It is system
 // memory: on a discrete GPU the renderer keeps what the GPU reads most
 // (stream-out output, the constants of stream-out draws) in video memory as
 // well (shadows.cpp), and copies stream-out output back.
+//
+// What a driver may lack, each with a way around it, chosen at start from
+// what the driver reports (a device that needs none is always preferred);
+// TTT2_GPU_FORCE=<name>[,<name>...] takes a way on a driver that has the
+// feature (testing):
+//   sets    no VK_KHR_push_descriptor: descriptor sets from pools of each
+//           command buffer (renderer.cpp)
+//   mremap  neither host memory import nor placed mapping: host-visible
+//           memory of the device, mapped by the driver where it likes and
+//           moved onto the guest addresses with mremap (GuestMemory::move_here)
+//   bc      no textureCompressionBC: BC1-5 textures decoded by a compute
+//           shader on upload (textures.cpp)
+//   streamout  no vertexPipelineStoresAndAtomics: stream-out written by a
+//           compute pass, the vertex shader made a compute shader (draw.cpp)
+// TTT2_GPU=offscreen renders without a window: no surface, no swapchain,
+// frames "shown" at their time (captures work as usual).
 
 #include <vulkan/vulkan.h>
 
@@ -54,20 +73,43 @@ struct Context {
     bool surface_capabilities2 = false; // VK_KHR_get_surface_capabilities2
     bool pipeline_cache_control = false; // pipelineCreationCacheControl: a creation can ask "only if cached"
     bool memory_budget = false;         // VK_EXT_memory_budget
+    uint32_t max_push_descriptors = 32;
+    bool placed_memory = false;         // guest memory must be the device's own, mapped in place
+    // Set before init(): no window (TTT2_GPU=offscreen), and whether guest
+    // memory is still empty (prepare_guest_memory: it may be moved in place).
+    bool offscreen = false;
+    bool early = false;
+    // The ways around what the driver lacks (see above), after init():
+    bool push_descriptors = true;       // false: descriptor sets ("sets")
+    bool moved_memory = false;          // placed_memory by mremap ("mremap")
+    bool bc_textures = true;            // false: BC decoded on upload ("bc")
+    bool vertex_stores = true;          // false: stream-out by a compute pass ("streamout")
+    bool swiftshader = false;           // SwiftShader (the Android emulator's -gpu swiftshader_indirect)
+    // gfxstream (the Android emulator's GPU): what shaders read and write by
+    // device address in host-visible memory was coherent with the processor
+    // only in cached kinds: buffers the processor shares are taken cached
+    // where it can.
+    bool cached_host_memory = false;
+    // Asked for before init(), true after it if the GPU has it:
+    // VK_KHR_pipeline_executable_properties (TTT2_PIPELINE_STATS).
+    bool pipeline_statistics = false;
     PFN_vkWaitForPresent2KHR wait_for_present = nullptr;
 
     PFN_vkGetMemoryHostPointerPropertiesEXT get_memory_host_pointer_properties = nullptr;
     PFN_vkCmdPushDescriptorSetKHR cmd_push_descriptor_set = nullptr;
+    PFN_vkMapMemory2KHR map_memory2 = nullptr;
 
     // Creates the instance (with the window's surface extensions) and device.
     void init(const std::vector<const char*>& instance_extensions);
 
-    // The first memory type with `flags` and `preferred`, else with `flags`.
+    // The first memory type with `flags` and `preferred`, else with `flags`
+    // (host-visible: a cached one first where cached_host_memory).
     uint32_t memory_type(uint32_t type_bits, VkMemoryPropertyFlags flags, VkMemoryPropertyFlags preferred = 0) const;
     Buffer create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
                          VkMemoryPropertyFlags preferred = 0);
     // The same, but an empty Buffer if no memory type has `flags` or the
-    // allocation fails; types without `avoid` first.
+    // allocation fails; types without `avoid` first (host-visible: cached
+    // ones before them where cached_host_memory).
     Buffer try_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags flags,
                              VkMemoryPropertyFlags avoid = 0);
     // Video memory the driver says is left for this process (its budget
@@ -82,10 +124,17 @@ struct Context {
     }
 };
 
-// Guest memory regions imported as buffers.
+// Guest memory regions as buffers.
 class GuestMemory {
 public:
+    // Imports what is committed (VK_EXT_external_memory_host).
     void init(Context& context);
+    // Puts memory of the device in their place (Context::placed_memory):
+    // before anything is in guest memory.
+    void place(Context& context);
+    // The same without VK_EXT_map_memory_placed (Context::moved_memory): the
+    // driver's own mapping moved onto the guest addresses with mremap.
+    void move_here(Context& context);
     // The buffer and offset holding guest bytes [address, address + size), or
     // false if the range is not in an imported region.
     bool locate(uint32_t address, uint32_t size, VkBuffer& buffer, VkDeviceSize& offset) const;
@@ -101,9 +150,20 @@ private:
         uint32_t base;
         uint32_t size;
         Buffer buffer;
+        // Where guest byte `base` is in the buffer: 0 but for memory moved
+        // here from a driver's mapping that does not start on a page.
+        VkDeviceSize offset = 0;
     };
     std::vector<Region> regions_;
 };
+
+// What prepare_guest_memory() made, for the renderer; false if it made nothing.
+bool take_prepared(Context& context, GuestMemory& memory);
+
+// TTT2_GPU=offscreen: Vulkan without a window.
+bool offscreen_asked();
+// TTT2_GPU_FORCE names `way` (see above).
+bool forced(const char* way);
 
 // Host-visible memory the renderer writes per draw and per transfer
 // (constants, indices, staging), in chunks used in turn: the renderer moves

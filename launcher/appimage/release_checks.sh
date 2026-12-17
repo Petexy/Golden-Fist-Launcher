@@ -1,23 +1,29 @@
 #!/bin/bash
-# The checks a Linux release program of the launcher must pass to start on any x86-64 PC with the oldest distribution
-# it is for (Ubuntu 24.04: glibc 2.39, GCC 14's libstdc++): make_appimage.sh runs them on the AppDir before it packs
-# it, and they can be run on a program alone:
+# The checks a Linux release program of the launcher must pass to start on any x86-64 or ARM64 PC with the oldest
+# distribution it is for (Ubuntu 24.04: glibc 2.39, GCC 14's libstdc++): make_appimage.sh runs them on the AppDir
+# before it packs it, and they can be run on a program alone:
 #
 #   launcher/appimage/release_checks.sh [--launcher] FILE...
 #
-# checks each FILE's ISA level, instructions, glibc and libstdc++ versions and needed libraries (with --launcher,
-# the launcher's own rule: only the C and C++ runtimes' libraries, SDL and the display's libraries being built in or
-# opened at run time). Sourced (". release_checks.sh"), it defines the functions below and checks nothing; each stops
-# with die (the caller's, else one that prints "<script>: <message>" and exits 1).
+# checks what each FILE asks of the processor (x86-64: its ISA level and instructions; ARM64: its segments' alignment),
+# its glibc and libstdc++ versions and needed libraries (with --launcher, the launcher's own rule: only the C and C++
+# runtimes' libraries, SDL and the display's libraries being built in or opened at run time). The programs are this
+# PC's kind ($release_machine, x86_64 or aarch64): a release is made on a PC of the kind it is for. Sourced
+# (". release_checks.sh"), it defines the functions below and checks nothing; each stops with die (the caller's, else
+# one that prints "<script>: <message>" and exits 1).
 #
 # Needs readelf, objdump, sort -V; ldd for release_newest_glibc_linked_here.
 
+release_machine=$(uname -m)
 # The oldest distributions' versions.
 release_glibc=GLIBC_2.39
 release_glibcxx=GLIBCXX_3.4.33
+# The dynamic loader (some programs name it as a library).
+release_loader=ld-linux-x86-64.so.2
+if [ "$release_machine" = aarch64 ]; then release_loader=ld-linux-aarch64.so.1; fi
 # What the launcher program itself may need: everything else it uses is in it (SDL 3, built statically) or
 # opened by it at run time (X11, Wayland, libdecor, PipeWire, PulseAudio, ALSA, udev, D-Bus, Vulkan, GL).
-release_launcher_libraries=(libc.so.6 libm.so.6 libstdc++.so.6 libgcc_s.so.1 ld-linux-x86-64.so.2)
+release_launcher_libraries=(libc.so.6 libm.so.6 libstdc++.so.6 libgcc_s.so.1 "$release_loader")
 # The license texts the AppImage has in usr/share/licenses/ttt2-launcher (launcher/app/CMakeLists.txt installs them),
 # at the paths THIRD_PARTY_NOTICES.md names: all of them, and nothing else there.
 release_license_files=(
@@ -96,6 +102,33 @@ release_check_avx512() {
     local avx512
     avx512=$(release_matching_files release_has_avx512 "$@")
     [ -z "$avx512" ] || die "these hold AVX-512 instructions, which many x86-64 processors do not have: $avx512"
+}
+
+release_misaligned() {
+    local align
+    for align in $(readelf -lW "$1" 2>/dev/null | awk '$1 == "LOAD" {print $NF}'); do
+        if [ $((align)) -lt 65536 ]; then return 0; fi
+    done
+    return 1
+}
+
+# release_check_alignment PATH...: every program's and library's segments are aligned to 64 KiB, the largest page an
+# ARM64 kernel may have (Asahi Linux: 16 KiB). One linked for 4 KiB pages starts on the PC it was made on and not
+# there ("ELF load command address/offset not page-aligned").
+release_check_alignment() {
+    local misaligned
+    misaligned=$(release_matching_files release_misaligned "$@")
+    [ -z "$misaligned" ] || die "these are linked for pages smaller than 64 KiB, which other ARM64 kernels have: $misaligned"
+}
+
+# release_check_processor PATH...: any processor of the files' kind, with any kernel, must start them.
+release_check_processor() {
+    if [ "$release_machine" = aarch64 ]; then
+        release_check_alignment "$@"
+    else
+        release_check_isa_level "$@"
+        release_check_avx512 "$@"
+    fi
 }
 
 # release_newest FILE NAME: the newest NAME_ version FILE needs (NAME: GLIBC, GLIBCXX).
@@ -202,8 +235,7 @@ release_check_program() {
         shift
     fi
     [ -f "$1" ] || die "$1 is not a file"
-    release_check_isa_level "$1"
-    release_check_avx512 "$1"
+    release_check_processor "$1"
     release_check_versions "$1"
     if [ -n "$launcher" ]; then
         release_check_launcher_libraries "$1"

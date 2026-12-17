@@ -760,16 +760,46 @@ void Ui::handle_mouse() {
         st.scroll.target = std::clamp(st.scroll.target - m.wheel * theme::input::kWheelStep, 0.f, scroll_max(scroller));
         if (frame_.reduced_motion) st.scroll.snap();
         user_scrolled_ = true;
+        // (A finger's drag: the page stays where the finger left it. The focus - the page's first item, or a key's -
+        // is often off where the finger began (between tiles), and keep_in_view would pull the page back to it on
+        // the next frame, as if the drag had never been; the next key or pad press brings the page to it again.
+        // Android: any wheel, as ever.)
+#if defined(__ANDROID__)
+        focus_by_mouse_ = true;
+#else
+        if (m.touch) focus_by_mouse_ = true;
+#endif
     }
     if (m.pressed && frame_.now < pointer_held_until_) {
         press_node_ = -1;
         press_locked_ = -1;
         press_locked_item_.clear();
+        touch_outside_ = false;
+        return;
+    }
+    // What a finger's tap would be for: the item under it (a locked one's too), "" for none.
+    const auto under_finger = [&]() -> std::string {
+        if (hover >= 0) return nodes_[static_cast<std::size_t>(hover)].id;
+        if (over_locked >= 0)
+            return over_locked_item.empty() ? nodes_[static_cast<std::size_t>(over_locked)].id : over_locked_item;
+        return {};
+    };
+    // A double tap's second tap lands where the first did: it is only for what the first one tapped. Whatever took
+    // that place since (another screen, a dialog, a drill-in's panel, the next page) is not tapped by it.
+    if (m.pressed && m.touch && frame_.now - last_tap_time_ < theme::input::kDoubleTap &&
+        std::hypot(m.pos.x - last_tap_pos_.x, m.pos.y - last_tap_pos_.y) < theme::input::kDoubleTapSlop &&
+        under_finger() != last_tap_id_) {
+        press_node_ = -1;
+        press_locked_ = -1;
+        press_locked_item_.clear();
+        touch_outside_ = false;
         return;
     }
     if (m.pressed) {
         press_node_ = -1;
-        if (scroller >= 0) {
+        touch_outside_ = false;
+        // (A finger never takes the scroll bar: the whole page follows its drag, the bar's rail included.)
+        if (scroller >= 0 && !m.touch) {
             const ScrollBar bar = scroll_bar(scroller);
             if (on_bar(bar, m.pos)) {
                 drag_scroller_ = scroller;
@@ -783,13 +813,39 @@ void Ui::handle_mouse() {
         if (modal_ >= 0) {
             const Node& md = nodes_[static_cast<std::size_t>(modal_)];
             if (!Rect{md.x, md.y, md.w, md.h}.contains(m.pos)) {
-                events_.push_back({EventKind::ClickOutside, md.id, 0, Device::Mouse});
-                return;
+                // (A finger's: when it lifts there, not when it only drags.)
+                if (!m.touch) {
+                    events_.push_back({EventKind::ClickOutside, md.id, 0, Device::Mouse});
+                    return;
+                }
+                touch_outside_ = true;
             }
         }
-        press_locked_ = over_locked;
-        press_locked_item_ = over_locked_item;
-        if (hover >= 0) press_node_ = hover;
+        if (!touch_outside_) {
+            press_locked_ = over_locked;
+            press_locked_item_ = over_locked_item;
+            if (hover >= 0) press_node_ = hover;
+        }
+    }
+    // A finger that drags scrolls: the press it began is no tap.
+    if (m.drag) {
+        press_node_ = -1;
+        press_locked_ = -1;
+        press_locked_item_.clear();
+        touch_outside_ = false;
+    }
+    if (m.released && m.touch && !m.drag) {
+        last_tap_time_ = frame_.now;
+        last_tap_pos_ = m.pos;
+        last_tap_id_ = under_finger();
+    }
+    if (m.released && touch_outside_) {
+        touch_outside_ = false;
+        if (modal_ >= 0) {
+            const Node& md = nodes_[static_cast<std::size_t>(modal_)];
+            if (!Rect{md.x, md.y, md.w, md.h}.contains(m.pos))
+                events_.push_back({EventKind::ClickOutside, md.id, 0, Device::Mouse, true});
+        }
     }
     if (m.released && press_locked_ >= 0) {
         // (Released on the box it was pressed on: Unlock, naming the item under the pointer when the press began on
@@ -798,7 +854,7 @@ void Ui::handle_mouse() {
             const bool on_item = !over_locked_item.empty() && over_locked_item == press_locked_item_;
             events_.push_back({EventKind::Unlock,
                                on_item ? over_locked_item : nodes_[static_cast<std::size_t>(press_locked_)].id,
-                               on_item ? 1 : 0, Device::Mouse});
+                               on_item ? 1 : 0, Device::Mouse, m.touch});
         }
         press_locked_ = -1;
         press_locked_item_.clear();
@@ -816,9 +872,15 @@ void Ui::handle_mouse() {
                 const float d = n.x + n.w - m.pos.x;
                 if (d >= f.zones[z].from_right0 && d < f.zones[z].from_right1) delta = f.zones[z].delta;
             }
-            if (f.disabled) events_.push_back({EventKind::Refused, n.id, 0, Device::Mouse});
-            else if (delta) events_.push_back({EventKind::Change, n.id, delta, Device::Mouse});
-            else events_.push_back({EventKind::Activate, n.id, 0, Device::Mouse});
+            // (A finger's tap on a selector, off its arrows: it is read, never changed.)
+            if (m.touch && f.tap_selects && !delta) {
+            } else if (f.disabled) {
+                events_.push_back({EventKind::Refused, n.id, 0, Device::Mouse, m.touch});
+            } else if (delta) {
+                events_.push_back({EventKind::Change, n.id, delta, Device::Mouse, m.touch});
+            } else {
+                events_.push_back({EventKind::Activate, n.id, 0, Device::Mouse, m.touch});
+            }
         }
         press_node_ = -1;
     }
@@ -1095,6 +1157,11 @@ void Ui::end() {
         auto it = states_.find(n.id);
         if (it != states_.end()) it->second.rect = {n.x, n.y, n.w, n.h};
     }
+}
+
+bool Ui::tap_selects(const std::string& id) const {
+    const int i = node_index(id);
+    return i >= 0 && nodes_[static_cast<std::size_t>(i)].focus && nodes_[static_cast<std::size_t>(i)].focus->tap_selects;
 }
 
 void Ui::scroll_by(const std::string& container, float dy) {

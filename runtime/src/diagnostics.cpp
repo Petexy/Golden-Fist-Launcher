@@ -85,7 +85,11 @@ void fault_handler(int signal, siginfo_t* info, void* context) {
     // Where in the recompiled code: `addr2line -f -e <executable> <offset>`
     // names the guest function (sub_XXXXXXXX).
     const auto* uc = static_cast<const ucontext_t*>(context);
+#ifdef __aarch64__
+    const auto pc = static_cast<uintptr_t>(uc->uc_mcontext.pc);
+#else
     const auto pc = static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP]);
+#endif
     Dl_info where{};
     if (dladdr(reinterpret_cast<void*>(pc), &where) && where.dli_fname != nullptr) {
         std::fprintf(stderr, "host code: %s+0x%llx\n", where.dli_fname,

@@ -22,6 +22,16 @@ namespace launcher::model {
 
 // ---------------------------------------------------------------- game.ini
 
+// The on-screen gamepad's choices, in the order Settings shows them, and as game.ini has them.
+enum TouchGamepadChoice : int { kTouchAuto, kTouchAlways, kTouchOff };
+inline constexpr const char* kTouchGamepadValues[] = {"auto", "always", "off"};
+// With no line: Automatic on a phone, Off on a computer (the game's own rule, runtime/src/main.cpp).
+#if defined(__ANDROID__)
+inline constexpr int kTouchGamepadDefault = kTouchAuto;
+#else
+inline constexpr int kTouchGamepadDefault = kTouchOff;
+#endif
+
 class GameController {
 public:
     explicit GameController(fs::path file = {}) : file_(std::move(file)) {}
@@ -37,6 +47,12 @@ public:
     // A language chosen (a code of cafe::host::game::kLanguages; English too is written): saved at once; false
     // (error()) when it cannot be, or when the game has no such language.
     bool set_language(std::string_view code);
+    // Whether Jin, Devil Jin and Angel Jin transform where other teams tag: saved at once; false (error()) when it
+    // cannot be.
+    bool set_tag_transforms(bool on);
+    // The on-screen gamepad: a TouchGamepad choice (written as auto, always or off; Automatic too, as the default
+    // differs between systems): saved at once; false (error()) when it cannot be.
+    bool set_touch_gamepad(int choice);
 
     const game_ini::Settings& settings() const { return settings_; }
     // The name the game shows, as its own reader makes it of the file (cafe::host::game); "" for its own name.
@@ -44,15 +60,22 @@ public:
     // The language the game shows its texts in, as its own reader makes it of the file: a code of kLanguages ("en"
     // for English, also when the file has none or one the game does not have).
     const std::string& language() const { return language_; }
+    // Whether the game has them transform, as its own reader makes it of the file.
+    bool tag_transforms() const { return tag_transforms_; }
+    // The on-screen gamepad as the game makes it of the file: kTouchAuto, kTouchAlways or kTouchOff (with no line,
+    // Automatic on Android, Off elsewhere).
+    int touch_gamepad() const { return touch_gamepad_; }
     const std::string& note() const { return note_; } // game.ini cannot be read (...) / the game shows its name as ...
     const std::string& language_note() const { return language_note_; } // game.ini's language "xx" is not one ...
-    const std::string& error() const { return error_; } // The player name / language cannot be saved: ...
+    const std::string& error() const { return error_; } // The player name / language / ... cannot be saved: ...
     const std::vector<std::string>& log() const { return log_; }
 
 private:
     fs::path file_;
     game_ini::Settings settings_;
     std::string shown_, language_ = "en", note_, language_note_, error_;
+    bool tag_transforms_ = false;
+    int touch_gamepad_ = 0;
     bool unreadable_ = false; // note_ says game.ini cannot be read
     std::vector<std::string> log_;
 };
@@ -61,6 +84,10 @@ private:
 std::string game_summary(const game_ini::Settings& settings);
 // "game.ini: language fr" / "game.ini: no language" (the test action's answer).
 std::string language_summary(const game_ini::Settings& settings);
+// "game.ini: tag_transforms yes" / "game.ini: no tag_transforms" (the test action's answer).
+std::string tag_transforms_summary(const game_ini::Settings& settings);
+// "game.ini: touch_gamepad auto" / "game.ini: no touch_gamepad" (the test action's answer).
+std::string touch_gamepad_summary(const game_ini::Settings& settings);
 
 // Typing the player's name: the text so far and where the next character goes. What a name cannot have is not
 // taken (its refusal said for a moment); the on-screen keyboard's letters are capitals while shifted (by its Shift,
@@ -126,6 +153,10 @@ public:
     bool set(std::string_view id, int value);
     // Windows' Performance "Use": 1280 x 720 without 120 fps.
     bool performance();
+#if defined(__ANDROID__)
+    // Android's Graphics: Low, Medium or High (with_graphics).
+    bool graphics(GpuTier tier);
+#endif
     // What Play reads (precompile_shaders read when Play is pressed, not when Settings last opened).
     display::Settings read() const;
 

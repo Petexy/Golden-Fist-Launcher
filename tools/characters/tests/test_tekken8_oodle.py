@@ -130,6 +130,8 @@ def program(tls=False):
 class Oodle(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if 'oodle' not in native.parts():
+            raise unittest.SkipTest('oodle.c is for x86-64')
         if native.compiler() is None:
             raise unittest.SkipTest('no C compiler')
         cls.dir = tempfile.mkdtemp()

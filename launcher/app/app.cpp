@@ -8,6 +8,9 @@
 #ifdef _WIN32
 #include "win32.h"
 #endif
+#if defined(__ANDROID__)
+#include "backend_android.h"
+#endif
 
 #define SDL_MAIN_NOIMPL
 #include <SDL3/SDL_main.h>
@@ -228,6 +231,15 @@ void App::make_model() {
     banner_ = std::string("ttt2-launcher ") + TTT2_LAUNCHER_VERSION + " (Windows): files " +
               path_utf8(win_files_->root) + ", python " + path_utf8(facts.python);
     folders_from_state(facts.windows);
+#elif defined(__ANDROID__)
+    // (Android: the app's own folders, install, game and jobs: backend_android.h.)
+    env_ = std::make_unique<android::AndroidEnvironment>();
+    m::Facts facts = android::start_facts(places_, o_.game, &banner_);
+    android_starter_ = std::make_unique<android::AndroidStarter>(*starter_, mailbox_poster());
+    commands_ = std::make_unique<android::AndroidCommands>();
+    display_file_ = places_.display();
+    keyboard_file_ = places_.keyboard();
+    owned_cache_.clear();
 #else
     env_ = std::make_unique<LinuxEnvironment>(places_);
     m::Facts facts = start_facts(places_, program_file().parent_path(), o_.game, &appimage_, &banner_);
@@ -248,7 +260,11 @@ void App::make_model() {
     }
     std::fprintf(stderr, "%s\n", banner_.c_str());
     keys_ = std::make_unique<m::KeyFile>(keyboard_file_);
+#if defined(__ANDROID__)
+    m::LauncherModel::Parts parts{*commands_, *android_starter_, *env_, *keys_, nullptr, {}, {}, sdl_key_label, {}, {}};
+#else
     m::LauncherModel::Parts parts{*commands_, *starter_, *env_, *keys_, nullptr, {}, {}, sdl_key_label, {}, {}};
+#endif
     parts.display_file = display_file_;
     parts.key_label = sdl_key_label;
 #ifdef _WIN32
@@ -283,6 +299,8 @@ void App::make_model() {
     parts.update.user_agent = std::string("ttt2-launcher/") + TTT2_LAUNCHER_VERSION;
     model_ = std::make_unique<m::LauncherModel>(std::move(facts), parts);
     model_->set_monitors(sdl_monitors());
+    // (TTT2_LAUNCHER_TEST_FILE_FIRST: Fighters as on 64-bit ARM, its tests on any PC.)
+    if (o_.testing && std::getenv("TTT2_LAUNCHER_TEST_FILE_FIRST")) model_->mutable_facts().caps.file_first = true;
     // The launcher's own settings (launcher.ini beside display.ini).
     launcher_ini_ = parts.display_file.parent_path() / "launcher.ini";
     applied_ = read_launcher_ini(launcher_ini_);
@@ -405,6 +423,9 @@ int App::run() {
 // A real animation runs (springs, the wipe, the readouts, a held key's repeats): frames at the display's rate.
 // Decorative loops (PaintContext::loop) and the stage's ambient layer are not: they wait for ambient frames.
 bool App::animating(double t) const {
+#if defined(__ANDROID__)
+    if (t < size_settle_until_) return true;
+#endif
     return ui_->animating() || stage_->animating() || wipe_->active(t) || router_.holding() || first_ ||
            readouts_animating(t);
 }
@@ -476,6 +497,25 @@ static bool quiet_event(Uint32 type) {
     }
 }
 
+#if defined(__ANDROID__)
+// News that the window's or the screen's size, scale or safe area changed.
+static bool size_news(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+    case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+    case SDL_EVENT_DISPLAY_ORIENTATION:
+    case SDL_EVENT_DISPLAY_DESKTOP_MODE_CHANGED:
+    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
+    case SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED:
+        return true;
+    default:
+        return false;
+    }
+}
+#endif
+
 bool App::pump_input(double t, double draw_at) {
     SDL_Event ev;
     bool got;
@@ -514,6 +554,12 @@ bool App::pump_input(double t, double draw_at) {
                    ev.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
             model_->set_monitors(sdl_monitors());
         }
+#if defined(__ANDROID__)
+        if (size_news(ev.type)) {
+            window_.update_scale();
+            size_settle_until_ = now() + kSizeSettle;
+        }
+#endif
         RawEvent raw;
         if (!o_.testing && window_.translate(ev, raw, now()) && !raw.filtered) {
             // (A stick's small motion moves nothing: no frame for it, and it is not the player's input.)
@@ -599,6 +645,23 @@ void App::frame(double t) {
             else wipe_->start(t, 1, model_->launcher_settings().reduce_motion);
             ui_->focus("task", true);
         }
+    } else if (began && task_screen_) {
+        // Another task (an add, an import from a file, a removal) began while Home kept an ended one's screen: that
+        // result is gone from the runner, and the screen would show the new task's end in the old one's frame (an
+        // import's "Imported" under the install's steps, Play and Next). It closes as Close closes it; the new task
+        // shows in its strip, whose Details opens Home's task screen for it.
+        task_screen_ = false;
+        task_back_.reset();
+        if (task_details_opened_ && view_.task.details.checked) handle(model_->activate("details", t));
+        task_details_opened_ = false;
+        // (Back on Home, its own page has the focus where it starts (Play), not on a task button that is gone.)
+        if (const auto kept = saved_focus_.find(static_cast<int>(Screen::kHome));
+            kept != saved_focus_.end() && kept->second.starts_with("task"))
+            saved_focus_.erase(kept);
+        if (screen_ == Screen::kHome) {
+            wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
+            ui_->focus("", true);
+        }
     }
     if (ended && !runner.last().cancelled) {
         // (The shaders prepared before the game are Play's own: the game starts, no chime over Play's sound. A part
@@ -634,12 +697,33 @@ void App::frame(double t) {
 #endif
     task_was_running_ = running;
     sync_log();
+#if defined(__ANDROID__)
+    // (The first graphics settings, once the GPU check has named the GPU.)
+    if (android::first_graphics(display_file_)) model_->display_written();
+    // (A driver installed or refused, a custom driver the game's start left for Automatic.)
+    {
+        std::string title, text;
+        bool bad = false;
+        if (android::notice(&title, &text, &bad, running)) toast(title, text, bad);
+    }
+#endif
     view_ = model_->view();
+#if defined(__ANDROID__)
+    if (view_.settings) android::add_settings_rows(*view_.settings);
+#endif
     update_portraits();
+    transfer_focus();
     // (A dialog over a drill-in keeps it: closed with Keep Running, Cancel or Keep, the panel is drilled into as it was
     // and B goes back to its opener; drilled() is false while the dialog shows.)
     if (drill_ && (drill_->screen != screen_ || picker_)) drill_.reset();
+#if defined(__ANDROID__)
+    if (name_edit_sync(t)) {
+        view_ = model_->view();
+        if (view_.settings) android::add_settings_rows(*view_.settings);
+    }
+#else
     if (name_edit_sync(t)) view_ = model_->view();
+#endif
 
     // The seam first: this frame is laid out for the split as it is DRAWN now (springing), never for a target or
     // an old split. It leans toward the half that had the focus.
@@ -671,6 +755,9 @@ void App::frame(double t) {
     ui_->begin(in);
     declare();
     ui_->end();
+#if defined(__ANDROID__)
+    note_top_row_tiles();
+#endif
     const std::vector<Event> events = ui_->take_events();
     painted_focus_ = ui_->focused();
     painted_highlight_ = ui_->highlight_rect();
@@ -860,9 +947,19 @@ void App::top_band() {
                 {sounds_ ? "stroke:sound-on" : "stroke:sound-off",
                  sounds_ ? tr("app.sound_on", "Sound on") : tr("app.sound_off", "Sound off"), sounds_},
                 Box{.margin = {0, 0, 18, 0}});
+#if !defined(__ANDROID__)
     // Quit is the window's close button (X) in the top-right corner, where Windows puts it.
     caption_buttons(ui, "frame", window_.can_minimise(), window_.can_toggle_fullscreen(), window_.fullscreen(), true,
                     Box{.h = Size::fixed(theme::kTopBand)});
+#endif
+    // (Android: no caption buttons; the app's screen is the phone's, and Android's back or home leave it.)
+}
+
+bool App::by_touch() const {
+#if defined(__ANDROID__)
+    if (router_.last_device() == ttt2::ui::Device::None) return true;
+#endif
+    return router_.finger();
 }
 
 std::string App::focused_label() const {
@@ -996,12 +1093,13 @@ std::vector<Hint> App::hints() const {
             accept(tr("hint.options", "Options"));
             if (const m::Action* o = action("outfits:" + f.substr(5)); o && o->enabled)
                 h.push_back({Prompt::Context1, tr("fighters.outfits", "Outfits")});
-        } else if (f == "fx:needs" || f == "fx:early") {
+        } else if (f.starts_with("fx:")) {
             if (fx_has_options(f)) accept(tr("hint.options", "Options"));
         } else if (const m::Action* a = action(f); a && a->enabled) {
             accept(a->kind == m::ActionKind::kCheck ? (a->checked ? tr("hint.untick", "Untick") : tr("hint.tick", "Tick")) : a->label);
         }
-        h.push_back({Prompt::Back, tr("hint.home", "Home")});
+        // (Import's or Export's page goes back to the list.)
+        h.push_back({Prompt::Back, view_.characters.transfer ? tr("common.back", "Back") : tr("hint.home", "Home")});
         h.push_back({Prompt::Tabs, tr("hint.tabs", "Tabs")});
         return h;
     }
@@ -1032,7 +1130,12 @@ void App::bottom_band() {
     bottom.margin = {0, size.y - theme::kBottomBand, 0, 0};
     bottom.pad = {34, 0, 26, 0};
     auto g = ui.open("bottom", bottom);
+#if defined(__ANDROID__)
+    // (A finger: no keys to show; the band stays, empty.)
+    const std::vector<Hint> hs = router_.glyphs() == Glyphs::Touch ? std::vector<Hint>() : hints();
+#else
     const std::vector<Hint> hs = hints();
+#endif
     hint_bar(ui, "hints", hs, {}, size.x - bottom.pad.left - bottom.pad.right);
 }
 
@@ -1050,7 +1153,10 @@ void App::task_strip() {
     const std::string& fo = ui.focused();
     const bool has_button = !toast && task && !tv.button.label.empty();
     // (A task that failed, or a refusal: its whole reason and its log on Home's task screen, which Details opens.)
-    const bool has_details = !toast && task && !tv.running && tv.failed;
+    // (So has an export or an import from a file: where the file is and what to do with it, or who came.)
+    const m::TaskKind last_kind = model_->task().spec().kind;
+    const bool of_file = last_kind == m::TaskKind::kExportFile || last_kind == m::TaskKind::kFileImport;
+    const bool has_details = !toast && task && !tv.running && (tv.failed || of_file);
     const bool on_strip = fo == "strip/task" || fo == "strip/details";
     if (!on_strip && !fo.empty()) strip_from_ = fo;
     else if (((fo == "strip/task" && !has_button) || (fo == "strip/details" && !has_details)) && !strip_from_.empty())
@@ -1120,8 +1226,9 @@ void App::task_strip() {
     }
 }
 
-// The task strip's Details (a task that failed, or a refusal): Home's task screen for it, as an install's, with its
-// whole reason and its log; its Close goes back to the screen it was opened from.
+// The task strip's Details (a task that failed, or a refusal; an export or an import from a file): Home's task screen
+// for it, as an install's, with its whole reason and its log (of one that failed); its Close goes back to the screen
+// it was opened from.
 void App::open_task_details() {
     const m::TaskRunner& r = model_->task();
     if (r.running() || !view_.task.shown) return;
@@ -1130,7 +1237,7 @@ void App::open_task_details() {
     task_back_ = screen_;
     task_screen_ = true;
     if (picker_) picker_.reset();
-    if (!view_.task.details.checked && !r.log().empty()) {
+    if (view_.task.failed && !view_.task.details.checked && !r.log().empty()) {
         handle(model_->activate("details", now()));
         task_details_opened_ = true;
     }
@@ -1155,7 +1262,9 @@ bool App::can_try_again() const {
     case m::TaskKind::kUninstall: return true;
     case m::TaskKind::kImport:
     case m::TaskKind::kRemove: return !model_->task().spec().names.empty();
-    case m::TaskKind::kPackages: return true;
+    case m::TaskKind::kPackages:
+    case m::TaskKind::kExportFile:
+    case m::TaskKind::kFileImport: return true;
     default: return false;
     }
 }
@@ -1325,8 +1434,11 @@ void App::go(Screen to) {
     screen_ = to;
     wipe_->start(now(), dir, model_->launcher_settings().reduce_motion);
     stage_->note_input(now());
+    // (By touch, a screen opens at its top as it did the first time: the row a key or pad left the focus on may be
+    // further down, and keeping it in view would scroll the page - the section tabs away and a row in their place,
+    // under a finger that meant them. Keys and pads come back to where they were.)
     const auto it = saved_focus_.find(static_cast<int>(to));
-    ui_->focus(it != saved_focus_.end() ? it->second : std::string(), true);
+    ui_->focus(it != saved_focus_.end() && !by_touch() ? it->second : std::string(), true);
 }
 
 // The launcher's texts in the language of launcher.ini's setting, at once (every frame's view is built anew); the
@@ -1444,7 +1556,10 @@ void App::drill_out(const std::string& to, bool quiet) {
     if (!quiet) cue(ttt2::app::Cue::DrillOut);
 }
 
-bool App::unlock_acts(const Event& e) const { return e.delta && !opens_blue_side(e.id); }
+// (A finger's tap on an item whose tap only selects it, a Settings selector: back onto it, nothing done.)
+bool App::unlock_acts(const Event& e) const {
+    return e.delta && !opens_blue_side(e.id) && !(e.touch && ui_->tap_selects(e.id));
+}
 
 void App::unlock_act(const Event& e) {
     const m::Action* a = action(e.id);
@@ -1491,6 +1606,9 @@ void App::on_events(const std::vector<Event>& events) {
             } else if (picker_) {
                 cue(ttt2::app::Cue::Back);
                 close_picker();
+            } else if (screen_ == Screen::kFighters && view_.characters.transfer) {
+                cue(ttt2::app::Cue::Back);
+                activate(view_.characters.transfer->close.id);
             } else if (screen_ != Screen::kHome) {
                 go(Screen::kHome);
             } else if (task_screen_) {
@@ -1508,6 +1626,12 @@ void App::on_events(const std::vector<Event>& events) {
                 cue(ttt2::app::Cue::Back);
                 activate("preflight-cancel");
             }
+#if defined(__ANDROID__)
+            // (Android: Back with nothing left to close takes the app to the background, as in any app.)
+            else {
+                android::leave_app();
+            }
+#endif
             break;
         case EventKind::Context2:
             if (task_screen_ && screen_ == Screen::kHome && !view_.dialog && !picker_) activate("details");
@@ -1570,6 +1694,7 @@ void App::on_events(const std::vector<Event>& events) {
                 // (Sound: its cue after the switch, so turning it on is heard.)
             } else if (!tab && !(e.id.starts_with("check:") && (check_has_copy(e.id) || e.device == ttt2::ui::Device::Mouse)) &&
                        !e.id.starts_with("fx:") && !(e.id == "task/log" && !log_opens(e.device)) &&
+                       !e.id.starts_with("sv/chips/") && // (a choice taken: its own sound, as the row's arrows)
                        !(a && (a->kind == m::ActionKind::kSwitch || a->kind == m::ActionKind::kChoice)) &&
                        !e.id.starts_with("sec:") && !e.id.starts_with("tile:") && !e.id.starts_with("fold:") &&
                        e.id != "more" && e.id != "player-name" && // (they drill in: their own sound, as a tile's)
@@ -1586,7 +1711,9 @@ void App::on_events(const std::vector<Event>& events) {
     }
 }
 
-void App::refused(const std::string& id) {
+void App::refused(const std::string& chosen) {
+    // (A choice chip of a setting that cannot change now: the setting's why.)
+    const std::string id = chosen.starts_with("sv/chips/") ? settings_key_ : chosen;
     if (const m::Action* a = action(id); a && !a->why.empty()) {
         toast(a->describe.title.empty() ? a->label : a->describe.title, a->why);
         return;
@@ -1595,6 +1722,9 @@ void App::refused(const std::string& id) {
         toast(picker_->purpose == "tekken3" ? tr("picker.not_disc", "Not a disc image") : tr("picker.not_3ds", "Not a 3DS game image"),
               picker_->purpose == "tekken3" ? tr("picker.choose_disc", "Choose your Tekken 3 disc image: a .cue, .bin or .iso.")
                                             : tr("picker.choose_3ds", "Choose the 3DS game's image: a .3ds, .cci or .cxi."));
+    else if (id == "pk/choose" && picker_ && picker_->purpose == m::kFightersFile)
+        toast(tr("picker.not_fighters", "Not a file of fighters"),
+              tr("picker.choose_fighters", "Choose a file Golden Fist Launcher exported: its name ends in .fighters."));
     else if (id == "pk/choose") toast(tr("picker.not_wua", "Not a .wua"), tr("picker.choose_wua", "Choose the game's .wua archive."));
 }
 
@@ -1663,7 +1793,8 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         const std::optional<Screen> back = std::exchange(task_back_, std::nullopt);
         // (An add or remove: the same characters again, as the model kept them; then back to where Details was
         // pressed, where its strip shows it.)
-        if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages) {
+        if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages ||
+            k == m::TaskKind::kExportFile || k == m::TaskKind::kFileImport) {
             handle(model_->activate("task-again", t));
             if (back && *back != screen_) go(*back);
             else wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
@@ -1706,7 +1837,12 @@ void App::handle(std::vector<m::Effect> effects) {
             pending_choose_ = e.text;
             const fs::path chosen = model_->facts().chosen_game;
             std::error_code ec;
+#if defined(__ANDROID__)
+            // (A document the system's picker gave, still readable: content://..., no file of the launcher's.)
+            if (e.text != "resume" && !chosen.empty() && android::describe(path_utf8(chosen)).has_value()) {
+#else
             if (e.text != "resume" && !chosen.empty() && fs::is_regular_file(chosen, ec)) {
+#endif
                 answer_game(chosen);
             } else {
                 open_picker(false, "game");
@@ -1721,6 +1857,10 @@ void App::handle(std::vector<m::Effect> effects) {
             break;
         }
         case m::Effect::Kind::kChooseFolder: {
+            if (e.text == m::kExportFolder) {
+                open_picker(true, e.text);
+                break;
+            }
             // (Windows: Set Up Game's folder, or Settings > Folders' folder:<key>: the in-app browser.)
             if (model_->facts().caps.windows) {
                 open_picker(true, e.text == "install" ? std::string("setup-folder") : "folder:" + e.text);
@@ -1799,8 +1939,13 @@ void App::run_preflight(const fs::path& game, const fs::path& folder, uint64_t g
     const fs::path work = places_.build_work();
     ++working_;
     spawn([this, game, folder, work, generation] {
+#if defined(__ANDROID__)
+        // (A phone: the game a document, the program the app's own; the kit, its tools and the space.)
+        std::vector<m::Check> checks = android::install_checks(game);
+#else
         m::SystemProbe probe;
         std::vector<m::Check> checks = m::run_checks(game, folder, work, probe);
+#endif
         // (The model takes them only for the request they answer: generation.)
         post([this, checks = std::move(checks), generation] {
             --working_;

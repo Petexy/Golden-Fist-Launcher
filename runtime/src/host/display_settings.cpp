@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iterator>
 
 namespace cafe::host::display {
@@ -62,6 +61,7 @@ struct Named {
     std::string_view name;
     float scale;
 };
+#if !defined(__ANDROID__)
 constexpr std::array<Named, 6> kNamed{{
     {Resolution::kAuto, "auto", 0.0f},
     {Resolution::k720, "1280x720", 1.0f},
@@ -69,6 +69,23 @@ constexpr std::array<Named, 6> kNamed{{
     {Resolution::k1440, "2560x1440", 2.0f},
     {Resolution::k2160, "3840x2160", 3.0f},
     {Resolution::k2880, "5120x2880", 4.0f},
+}};
+#else
+constexpr std::array<Named, 8> kNamed{{
+    {Resolution::kAuto, "auto", 0.0f},
+    {Resolution::k720, "1280x720", 1.0f},
+    {Resolution::k1080, "1920x1080", 1.5f},
+    {Resolution::k1440, "2560x1440", 2.0f},
+    {Resolution::k2160, "3840x2160", 3.0f},
+    {Resolution::k2880, "5120x2880", 4.0f},
+    {Resolution::k360, "640x360", 0.5f},
+    {Resolution::k540, "960x540", 0.75f},
+}};
+#endif
+
+constexpr std::array<std::pair<Picture, std::string_view>, 2> kPictureNames{{
+    {Picture::kFill, "fill"},
+    {Picture::k16x9, "16:9"},
 }};
 
 const Named& named(Resolution resolution) {
@@ -83,7 +100,8 @@ std::string summary(const Settings& s) {
            std::string(name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
-           (s.precompile_shaders ? "yes" : "no");
+           (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
+           ", fighters' detail " + std::string(name_of(s.fighter_detail));
 }
 
 bool set(const char* value) { return value != nullptr && *value != '\0'; }
@@ -119,8 +137,58 @@ std::optional<Resolution> resolution_of_scale(std::string_view text) {
     return std::nullopt;
 }
 
+constexpr std::array<std::pair<FighterDetail, std::string_view>, 2> kDetailNames{{
+    {FighterDetail::kFull, "full"}, {FighterDetail::kReduced, "reduced"}}};
+
+std::string_view name_of(FighterDetail detail) {
+    for (const auto& [d, name] : kDetailNames) {
+        if (d == detail) return name;
+    }
+    return kDetailNames[0].second;
+}
+
+std::optional<FighterDetail> fighter_detail_named(std::string_view name) {
+    for (const auto& [d, n] : kDetailNames) {
+        if (same(trim(name), n)) return d;
+    }
+    return std::nullopt;
+}
+
+std::string_view name_of(Picture picture) {
+    for (const auto& [p, name] : kPictureNames) {
+        if (p == picture) return name;
+    }
+    return kPictureNames[0].second;
+}
+
+std::optional<Picture> picture_named(std::string_view name) {
+    for (const auto& [p, n] : kPictureNames) {
+        if (same(trim(name), n)) return p;
+    }
+    return std::nullopt;
+}
+
+std::optional<float> aspect_of(std::string_view text) {
+    text = trim(text);
+    const auto number = [](std::string_view t, double& v) {
+        const auto [end, error] = std::from_chars(t.data(), t.data() + t.size(), v);
+        return !t.empty() && error == std::errc{} && end == t.data() + t.size() && v > 0 && std::isfinite(v);
+    };
+    double w = 0, h = 1;
+    const size_t split = text.find_first_of(":xX");
+    if (split == std::string_view::npos ? !number(text, w)
+                                        : !number(text.substr(0, split), w) || !number(text.substr(split + 1), h)) {
+        return std::nullopt;
+    }
+    return static_cast<float>(w / h);
+}
+
 float auto_scale(uint32_t display_height) {
+#if !defined(__ANDROID__)
     return static_cast<float>(std::clamp<uint64_t>((uint64_t{display_height} + 719) / 720, 1, 4));
+#else
+    return display_height >= 1080 ? 1.5f : 1.0f;
+#endif
 }
 
 std::pair<int, int> window_size(int desktop_width, int desktop_height, float density, float scale) {
@@ -135,10 +203,13 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 }
 
 Parsed parse(std::string_view text) {
-    enum Name : size_t { kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kNames };
-    static constexpr std::array<std::string_view, kNames> kIds{"fullscreen", "resolution", "interpolation",
-                                                               "input_delay", "async_shaders",
-                                                               "precompile_shaders"};
+    enum Name : size_t {
+        kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
+        kNames
+    };
+    static constexpr std::array<std::string_view, kNames> kIds{"fullscreen",    "resolution",    "interpolation",
+                                                               "input_delay",   "async_shaders", "precompile_shaders",
+                                                               "picture",       "fighter_detail"};
     Parsed parsed;
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
@@ -166,12 +237,32 @@ Parsed parse(std::string_view text) {
         if (which == kResolution) {
             const std::optional<Resolution> resolution = resolution_named(value);
             if (!resolution) {
+#if !defined(__ANDROID__)
                 parsed.warnings.push_back({number, "resolution: " + quoted(value) +
                                                        " is not auto, 1280x720, 1920x1080, 2560x1440, "
                                                        "3840x2160 or 5120x2880"});
+#else
+                parsed.warnings.push_back({number, "resolution: " + quoted(value) +
+                                                       " is not auto, 640x360, 960x540, 1280x720, 1920x1080, "
+                                                       "2560x1440, 3840x2160 or 5120x2880"});
+#endif
                 continue;
             }
             parsed.settings.resolution = *resolution;
+        } else if (which == kPicture) {
+            const std::optional<Picture> picture = picture_named(value);
+            if (!picture) {
+                parsed.warnings.push_back({number, "picture: " + quoted(value) + " is not fill or 16:9"});
+                continue;
+            }
+            parsed.settings.picture = *picture;
+        } else if (which == kFighterDetail) {
+            const std::optional<FighterDetail> detail = fighter_detail_named(value);
+            if (!detail) {
+                parsed.warnings.push_back({number, "fighter_detail: " + quoted(value) + " is not full or reduced"});
+                continue;
+            }
+            parsed.settings.fighter_detail = *detail;
         } else {
             const std::optional<bool> on = yes_no(value);
             if (!on) {
@@ -213,6 +304,10 @@ std::string format(const Settings& settings) {
             "  # yes: shaders compile in the background; new things may appear a few frames late\n";
     text += std::string("precompile_shaders = ") + (settings.precompile_shaders ? "yes" : "no") +
             "  # yes: the launcher prepares the shaders seen on this computer before the game starts\n";
+    text += "picture = " + std::string(name_of(settings.picture)) +
+            "  # fill: the game's picture fills a screen that is not 16:9 (HUD and menus stay 16:9); 16:9: black bars\n";
+    text += "fighter_detail = " + std::string(name_of(settings.fighter_detail)) +
+            "  # full, or reduced: added fighters with lighter models that look the same (phones: reduced)\n";
     return text;
 }
 
@@ -245,19 +340,10 @@ Loaded load(const fs::path& file) {
     // Never open a pipe or a device: that could wait forever.
     if (!S_ISREG(st.st_mode)) return unusable(name + " is not a file");
     if (static_cast<uint64_t>(st.st_size) > kMaxFileSize) return unusable(name + " is larger than 64 KiB");
-    std::ifstream in(file, std::ios::binary);
+    // (A failed read, EIO from a failing disk or a network home gone, is one: host::io::read_whole.)
     std::string text;
-    try {
-        if (in) text.assign(std::istreambuf_iterator<char>(in), {});
-    } catch (const std::ios_base::failure& e) {
-        // libstdc++'s file buffer throws on a failed read (EIO: a failing
-        // disk, a network home gone) whatever the stream's exception mask.
-        return unusable("cannot read " + name + ": " + e.code().message());
-    }
-    if (!in.is_open() || in.bad()) {
-        const int error = errno;
+    if (const int error = host::io::read_whole(file, text); error != 0)
         return unusable("cannot read " + name + ": " + std::strerror(error));
-    }
     const Parsed parsed = parse(text);
     for (const Warning& warning : parsed.warnings) {
         loaded.log.push_back("display: " + name + ":" + std::to_string(warning.line) + ": " + warning.text +
@@ -269,9 +355,19 @@ Loaded load(const fs::path& file) {
 }
 
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
-               const char* input_delay, const char* async_shaders, std::vector<std::string>& log) {
+               const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
+               const char* picture) {
     Active active{settings.fullscreen, scale_of(settings.resolution), settings.interpolation ? 0u : 60u,
-                  settings.input_delay ? std::nullopt : std::optional<uint32_t>(0), settings.async_shaders};
+                  settings.input_delay ? std::nullopt : std::optional<uint32_t>(0), settings.async_shaders,
+                  settings.picture == Picture::kFill};
+    if (set(picture)) {
+        if (const std::optional<Picture> p = picture_named(picture)) {
+            active.fill = *p == Picture::kFill;
+            log.push_back(std::string("display: TTT2_PICTURE=") + picture);
+        } else {
+            log.push_back(std::string("display: TTT2_PICTURE=") + picture + " is not fill or 16:9, ignored");
+        }
+    }
     if (set(fullscreen)) {
         active.fullscreen = std::string_view(fullscreen) == "1";
         log.push_back(std::string("display: TTT2_FULLSCREEN=") + fullscreen + ": " +
@@ -282,7 +378,11 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
             active.scale = scale_of(*resolution);
             log.push_back(std::string("display: TTT2_SCALE=") + scale + ": " + std::string(name_of(*resolution)));
         } else {
+#if !defined(__ANDROID__)
             log.push_back(std::string("display: TTT2_SCALE=") + scale + " is not 1, 1.5, 2, 3 or 4, ignored");
+#else
+            log.push_back(std::string("display: TTT2_SCALE=") + scale + " is not 0.5, 0.75, 1, 1.5, 2, 3 or 4, ignored");
+#endif
         }
     }
     if (set(fps)) {

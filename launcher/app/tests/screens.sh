@@ -28,13 +28,15 @@
 #   browser for it, by pointer, Enter and the pad;
 # - a click on the locked crimson side (a fighter's tile drilled in) on a button: it does what it says at once;
 # - Settings > Keyboard with both its notes; Enter on the task's details log (things that once did nothing);
-# - adding and removing a character with the stub importer, and Cancel while it runs;
+# - adding and removing a character with the stub importer, and Cancel while it runs; an add begun while Home keeps
+#   an update's end closes that end (Home's own page after it);
 # - "Stop and quit?" while an add runs (its percent the strip's), the focus after an add or remove ends (never on
 #   Remove), a failed remove's Details (its whole reason and log) by every route;
 # - Remove asks first (Keep focused; Escape, B and Keep keep them; Remove removes them once), by pointer, Enter and
 #   the pad, drilled in or not; a drill-in from a tile never lands on Remove; the quit question during a task keeps
 #   the drill-in; Forget 3DS Image leaves the focus on Choose 3DS Image..., never on Remove; Gon's look switch on one
 #   line with his whole panel in view at 1280x800, during a task too.
+# (Fighters in a file: fighters_file.sh.)
 set -u
 LAUNCHER=$1 STUB=$2 WORK=$3 PYTHON=$4
 rm -rf "$WORK" && mkdir -p "$WORK"
@@ -163,6 +165,86 @@ run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;click:tile:kazumi;cl
 clean "$h" 7
 has "$h" '@frames idle ok (focus outfits:kazumi,'
 hasnt "$h" '@cue drill-out'
+
+# A finger (a touch screen's, as SDL gives it: tap:, double-tap:, drag:). A tap on a Settings selector's row reads
+# about it (the focus, its blue side) and never changes it; its choices on the blue side and the row's arrows do; the
+# mouse's click is as ever (the next choice). The choices take mouse clicks too.
+picture_of() { sed -n 's/^picture = \([^ ]*\).*/\1/p' "$1/.config/ttt2/display.ini" 2>/dev/null; }
+h=$(home touch-row)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;tap:picture;tap:picture;wait:0.5;focused;quit"
+clean "$h"
+has "$h" '@test focused ok focus picture'
+hasnt "$h" '@cue toggle'
+[ "$(picture_of "$h")" != 16:9 ] || fail "touch-row: a tap on Picture's row changed it"
+for way in "touch-chip tap:sv/chips/1" "touch-arrow tap:picture@30" "mouse-chip click:sv/chips/1" \
+    "mouse-row click:picture"; do
+    read -r name step <<< "$way"
+    h=$(home "$name")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:picture;wait:0.4;$step;wait:0.5;quit"
+    clean "$h"
+    has "$h" '@cue toggle'
+    [ "$(picture_of "$h")" = 16:9 ] || fail "$name: Picture is '$(picture_of "$h")' after $step, not 16:9"
+done
+# The choice it has already: nothing changes.
+h=$(home touch-chip-same)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:picture;wait:0.4;tap:sv/chips/0;wait:0.5;quit"
+clean "$h"
+hasnt "$h" '@cue toggle'
+# Its arrows stay where they are whatever it shows: the right one tapped twice, Fill -> 16:9 -> Fill.
+h=$(home touch-arrow-twice)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:picture;wait:0.4;tap:picture@30;wait:0.5;tap:picture@30;wait:0.5;quit"
+clean "$h"
+[ "$(grep -c '@cue toggle' "$h/out.txt")" = 2 ] || fail "touch-arrow-twice: $(grep -c '@cue toggle' "$h/out.txt") changes"
+[ "$(picture_of "$h")" = fill ] || fail "touch-arrow-twice: Picture is '$(picture_of "$h")'"
+# A key row: a tap reads about it (choosing its key takes a keyboard, whose Enter starts it); the mouse's click starts it.
+h=$(home touch-key)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:keyboard;tap:key:face_right;wait:0.5;focused;quit"
+clean "$h"
+has "$h" '@test focused ok focus key:face_right'
+hasnt "$h" '@capture start'
+h=$(home mouse-key)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:keyboard;click:key:face_right;wait:0.5;quit"
+clean "$h"
+has "$h" '@capture start key:face_right'
+# Typing the name (the crimson side locked): a tap on Language leaves the typing onto it, and does not change it.
+h=$(home touch-unlock)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:player-name;wait:0.5;tap:language;wait:0.5;focused;quit"
+clean "$h"
+has "$h" '@cue drill-out'
+has "$h" '@test focused ok focus language'
+hasnt "$h" '@cue toggle'
+grep -q '^language' "$h/.config/ttt2/game.ini" 2>/dev/null && fail "touch-unlock: the tap changed Language"
+# Settings by touch opens at its top (the section tabs where they were: a key's focus far down the list once
+# scrolled them away and put a row under the finger); keys come back to where they were.
+for how in touch keys; do
+    h=$(home "reopen-$how")
+    printf 'text_size=150\n' > "$h/.config/ttt2/launcher.ini"
+    back="tap:tab:home;tap:tab:settings"
+    [ "$how" = keys ] && back="press:e;press:q"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
+    clean_but_view() { grep -q '@audit failed' "$1/out.txt" && fail "$1: $(grep -m 3 '@audit failed' "$1/out.txt")"; }
+    clean_but_view "$h"
+    if [ "$how" = touch ]; then
+        has "$h" '@test focused ok focus fullscreen'
+        has "$h" '@test in-view:sec:display ok'
+    else
+        has "$h" '@test focused ok focus precompile-shaders'
+    fi
+done
+# A drag scrolls: it never taps the tile it began on, never toggles the box it began on; a tap does.
+h=$(home touch-drag)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;drag:tile:josie@-80;wait:0.5;tap:tile:kazumi;wait:0.6;drag:outfits:kazumi@60;wait:0.5;focused;tap:outfits:kazumi;wait:0.5;quit"
+clean "$h"
+[ "$(grep -c '@cue drill-in' "$h/out.txt")" = 1 ] || fail "touch-drag: a drag opened a tile"
+[ "$(grep -c '@cue toggle' "$h/out.txt")" = 1 ] || fail "touch-drag: $(grep -c '@cue toggle' "$h/out.txt") toggles, not the tap's one"
+has "$h" '@test focused ok focus fighter:kazumi'
+# A double tap's second tap is only for what the first one tapped: Home's Fighters row tapped twice opens Fighters,
+# and the tile now under the finger is not opened.
+h=$(home touch-double)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=double-tap:fighters;wait:0.6;quit"
+clean "$h"
+has "$h" '@cue tab'
+hasnt "$h" '@cue drill-in'
 
 # The Steam Controller's A and B, each a pad button AND a key Steam types, in either order (the key first: the pad's
 # report comes at the next poll, after the key's frame): one Accept or Back wherever it lands, never a second one on
@@ -299,8 +381,9 @@ case['status']['look3ds'] = {'found': False, 'path': None, 'error': 'No 3DS game
 json.dump(case, open(sys.argv[2], 'w'))
 PY
 i=0
-for way in "tekken3 click:choose-tekken3" "tekken3 focus:choose-tekken3;press:Return" "3ds click:choose-3ds" \
-    "3ds focus:choose-3ds;pad:south" "tekken3 focus:tile:gon;click:tile:gon;click:fv/choose-tekken3" \
+for way in "tekken3 focus:choose-tekken3;click:choose-tekken3" "tekken3 focus:choose-tekken3;press:Return" \
+    "3ds focus:choose-3ds;click:choose-3ds" "3ds focus:choose-3ds;pad:south" \
+    "tekken3 focus:tile:gon;click:tile:gon;click:fv/choose-tekken3" \
     "tekken3 focus:tile:gon;press:Return;press:Return" "tekken3 focus:tile:gon;pad:south;pad:south" \
     "tekken3 focus:tile:gon;click:tile:gon;click:choose-tekken3" "3ds focus:tile:gon;press:Return;click:choose-3ds"; do
     set -- $way
@@ -389,6 +472,19 @@ run "$h" installed TTT2_STUB_STEP_SECONDS=0.3 "TTT2_LAUNCHER_TEST_SHOTS=$h/shots
 clean "$h"
 has "$h" '@test add:kazumi ok'
 has "$h" '@test remove:lucky_chloe ok'
+# An add that begins while Home keeps an update's end (not closed: Fighters reached by a tab): that end's screen
+# closes, and back on Home its own page shows, its first item focused (it once showed the add's end in the update's
+# frame: the builder's steps with the add's, Play and Next).
+h=$(home kept-end)
+echo "kit $(head -n1 "$STUB/kit/VERSION" | sed 's/-.*//')-111111111111" > "$h/Games/Tekken Tag Tournament 2/.ttt2-build"
+run "$h" installed \
+    "TTT2_LAUNCHER_TEST_ACTIONS=update;in-view:task/close;tab:fighters;add:kazumi;tab:home;in-view:play;focused;quit"
+clean "$h"
+has "$h" '@test update ok'
+has "$h" '@test in-view:task/close ok'
+has "$h" '@test add:kazumi ok'
+has "$h" '@test in-view:play ok'
+hasnt "$h" '@test focused ok focus task'
 h=$(home add-cancel)
 run "$h" installed TTT2_STUB_STEP_SECONDS=1 TTT2_LAUNCHER_TEST_CANCEL=0 \
     "TTT2_LAUNCHER_TEST_ACTIONS=tab:fighters;add-all:tekken7;quit"

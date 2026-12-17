@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Android app (tools/android/apk.sh builds it): the launcher (the PC's, libttt2launcher.so in SDL's activity),
+     the build of the game on the device, the game in a process of its own (SDL's Java part, from the pinned SDL 3
+     source, around the game the player built: files/game/libttt2.so) and the GPU check in another. Version numbers
+     and the debuggable flag come from apk.sh. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.github.petexy.goldenfist">
+
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.gamepad" android:required="false" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+    <!-- Controllers' rumble (SDL). -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- The build of the game on the device and the fighters' importer: foreground services (with their
+         notifications) that keep the processor awake while the screen is off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Launcher"
+        android:allowBackup="false"
+        android:extractNativeLibs="true"
+        android:appCategory="game"
+        android:isGame="true"
+        android:enableOnBackInvokedCallback="false"
+        android:hardwareAccelerated="true">
+        <!-- (extractNativeLibs: the build's programs, libttt2-build.so and the compiler, are run from the native
+             library folder, the only place an app may run programs from: Android puts files there only when it
+             unpacks the libraries at installation.) -->
+
+        <!-- (Standard launch mode: the app's icon brings back the task as it was, the game on top; singleTask
+             would end the game to show the launcher.) -->
+        <!-- (Landscape from its first frame, as its screens are made: the one SDL asks for at run time (the hint in
+             main.cpp gives USER_LANDSCAPE), so it never changes during the start. Asked for only at run time, a start
+             right after the game, from a display Android had already turned, kept the portrait window it was opened
+             with and showed the launcher sideways.) -->
+        <activity android:name=".LauncherActivity"
+            android:exported="true"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- The game: its own process, which ends with it (the runtime starts once per process). -->
+        <activity android:name=".GameActivity"
+            android:process=":game"
+            android:label="@string/game_name"
+            android:theme="@style/Game"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:resizeableActivity="false"
+            android:preferMinimalPostProcessing="true"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation">
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+        </activity>
+
+        <!-- The game program built on the device from the player's .wua: its own process, which ends with the build
+             (the launcher follows its log). -->
+        <service android:name=".BuildService"
+            android:process=":build"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Fighters from a file imported, removed, what they share made again (the launcher's C++ importer): its own
+             process, which ends with the run (the launcher follows its log), so that Android ending it for memory
+             ends only it. -->
+        <service android:name=".FightersService"
+            android:process=":fighters"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- "Prepare shaders before playing", the launcher's step before Play: the game program's precompile in a
+             process of its own (the game's runtime starts once per process), which ends with it. -->
+        <service android:name=".ShadersService"
+            android:process=":shaders"
+            android:exported="false" />
+
+        <!-- What the phone's Vulkan drivers offer: a process of its own, so that a driver's crash ends only it; the
+             launcher shows its report. Exported (it only writes that report): adb can run it on a test phone. -->
+        <service android:name=".GpuCheckService"
+            android:process=":check"
+            android:exported="true" />
+
+        <!-- The logs, shared through the system's share sheet (read only, by a grant per share). -->
+        <provider android:name=".FileShareProvider"
+            android:authorities="io.github.petexy.goldenfist.files"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

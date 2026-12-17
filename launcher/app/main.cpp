@@ -197,6 +197,9 @@ static int launcher_main(int argc, char** argv) {
     program.options = {{"--screenshot", 1}, {"--size", 1}, {"--scale", 1}, {"--frames", 1}, {"--at", 1},
                        {"--files", 1},      {"--build-dir", 1}, {"--config", 1}, {"--ui-smoke-test", 1}};
     program.unique = !screenshot && !smoke_arg && !(actions && *actions);
+#if defined(__ANDROID__)
+    program.unique = false; // (Android keeps one launcher activity: its task)
+#endif
     // (Tests that start it as a player does, side by side (tests/idle.sh): a name of their own, so they never reach a
     // real launcher nor each other.)
     program.instance_name = environment("TTT2_LAUNCHER_TEST_INSTANCE");
@@ -341,6 +344,15 @@ static int launcher_main(int argc, char** argv) {
 #ifdef _WIN32
 // (A GUI program: no console. Its arguments are read from the wide command line by startup.)
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) { return launcher_main(0, nullptr); }
+#elif defined(__ANDROID__)
+// (Android: the app's main activity, an SDLActivity, runs it on SDL's own thread; android_launcher.map exports it.
+// Its screens are made for a landscape window, as a phone is held for the game; Android's back comes as Escape
+// (LauncherActivity), the launcher's Back, never as SDL's own handling, which would end the activity.)
+extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char** argv) {
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    return launcher_main(argc, argv);
+}
 #else
 int main(int argc, char** argv) { return launcher_main(argc, argv); }
 #endif

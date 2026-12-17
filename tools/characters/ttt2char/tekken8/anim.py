@@ -245,7 +245,7 @@ class Converter:
             yaw = np.zeros(F)
         return world, root, D, yaw, LEGACY_LEG if anim.legacy else self.own_leg, J
 
-    def channels(self, anim, roots=None, snakes=None, ground=False, shift=None, twist=None, skip=0):
+    def channels(self, anim, roots=None, snakes=None, ground=False, shift=None, twist=None, skip=0, lift=None):
         """(TTT2 body channel values (F, 23, 3), info {'frames', 'leg', 'root_scale', 'pairs'}) of a panm.Animation;
         with weapon pairs (F, 23 + 2 n, 3) when the clip moves a weapon's joint or `roots` (the move's root point
         offsets, mm: summons8.roots) or `snakes` (the heads its move's summoned clip moves and the frame it starts at:
@@ -253,8 +253,14 @@ class Converter:
         convert/prefabs8.py SCENE CUTS); his scene stands where the shift leaves it, all through the clip. twist:
         (first frame, last frame, radians) by which his facing and body turn about his hips over those frames
         (prefabs8 TWISTS: retarget.twist). skip: the clip's first frames its move does not play (motbin anim_skip):
-        dropped (skip_frames)."""
+        dropped (skip_frames). lift: (F,) mm added to the hips' height (the whole body flown higher or lower: a
+        flight limit, flight_limits; the Top's path has no height in TTT2: its channel 0 is the ground's)."""
         world, root, D, yaw, leg, J = self.pose(anim)
+        if lift is not None:
+            if len(lift) != len(root):
+                raise ValueError('a lift of %d frames for a clip of %d' % (len(lift), len(root)))
+            root = np.array(root, np.float64)
+            root[:, 1] += lift
         k = self.leg / leg
         travel = None
         if shift is not None:
@@ -278,9 +284,11 @@ class Converter:
                                                          travel)], 1)
         return skip_frames(values, skip), dict(frames=anim.frames - skip, leg=leg, root_scale=k, pairs=count)
 
-    def animation(self, blob, endian='>', roots=None, snakes=None, ground=False, shift=None, twist=None, skip=0):
-        """A TTT2 body animation (bytes) of a body clip's blob (roots, snakes, ground, shift, twist, skip: channels())."""
-        values, info = self.channels(panm.Animation(blob), roots, snakes, ground, shift, twist, skip)
+    def animation(self, blob, endian='>', roots=None, snakes=None, ground=False, shift=None, twist=None, skip=0,
+                  lift=None):
+        """A TTT2 body animation (bytes) of a body clip's blob (roots, snakes, ground, shift, twist, skip, lift:
+        channels())."""
+        values, info = self.channels(panm.Animation(blob), roots, snakes, ground, shift, twist, skip, lift)
         self.last_pairs = info['pairs']
         return retarget.encode(values, self.kind, endian)
 
@@ -597,6 +605,50 @@ def convert_body(blob, sk, target, kind=animation.COMPRESSED):
 COMMON, PACK = 0x8000, 0x4000
 
 
+def flight_limits(k, d, path, log=print):
+    """{body clip key: (frames,) mm added to its hips' height} (Animations' lifts) for the definition's MOVESET
+    'flight_limit8' {(attacker move, victim move): highest hips (mm above the floor)}: a throw whose pair flies
+    higher than TTT2's fight camera should follow is flown lower, the attacker's hips at most that high. Both clips
+    take the same shift, so the victim stays in his hands: the rise above where the attacker's hips start is scaled
+    down (frames below the start keep their path), the throw's timing and end where they were. Tekken 8 films such a
+    throw with a camera of its own (0x83ad) TTT2 has none of; TTT2's camera follows the fighters, and Angel Jin's
+    Thunder Chain throw (both 14 m up) showed the stage from above, past what it is built to show.
+    k: Tekken 8 moveset (its moves by name key); path: body clip key -> its hips' path (frames, 3) mm, y up."""
+    spec = getattr(d, 'MOVESET', {}).get('flight_limit8', {})
+    out = {}
+    for (attacker, victim), peak in sorted(spec.items()):
+        moves = []
+        for ref in (attacker, victim):          # (a name key, or the name convert/moveset.py resolve_keys made of it)
+            if not isinstance(ref, str):
+                raise InputError('flight_limit8: moves are name keys (key:xxxxxxxx) or names, not %r' % (ref,))
+            if ref.startswith('key:'):
+                i = k.move_by_key(int(ref[4:], 16))
+            else:
+                i = next((j for j in range(len(k.tables['moves'])) if (k.move_name(j) or '#%d' % j) == ref), None)
+            if i is None:
+                raise InputError('flight_limit8: no move %s' % ref)
+            moves.append(i)
+        keys = [k.anim_ref(i)[0] for i in moves]
+        A = np.asarray(path(keys[0]), np.float64)
+        rise = A[:, 1] - A[0, 1]
+        top = float(rise.max())
+        if A[0, 1] + top <= peak:
+            log('flight limit: %s stays under %.0f mm (%.0f): unchanged' % (attacker, peak, A[0, 1] + top))
+            continue
+        scale = max(0.0, (peak - A[0, 1]) / top)
+        dy = -(1.0 - scale) * np.maximum(rise, 0.0)
+        for key in keys:
+            n = len(path(key)) if key != keys[0] else len(A)
+            lift = np.zeros(n)
+            lift[:min(n, len(dy))] = dy[:n]
+            if n > len(dy):
+                lift[len(dy):] = dy[-1]
+            out[key] = lift
+        log('flight limit: %s and %s flown at most %.0f mm high (their rise x %.2f; it was %.0f)'
+            % (attacker, victim, peak, scale, A[0, 1] + top))
+    return out
+
+
 def originals(m, banks, movesets, common, pack_of, donor_row):
     """TTT2's own animations of the older shared clips the fighter's moves play: {clip key: animation}. Those clips
     were made from TTT2's animations (778 of the 859 Reina's moves play pair with one by name), and converted back
@@ -668,15 +720,17 @@ class Animations:
     clips whose moves hit from root points (convert/summons8.py): converted with those pairs (TTT2's own original
     left aside); snakes: {clip key: (heads, start)} of the clips whose moves start a summoned model's clip
     (convert/snakes8.py), likewise; shifts: {clip key: (frames, 3) mm added to its Top's path} (prefabs8.scene_cuts);
-    twists: {clip key: (first frame, last frame, radians)} (prefabs8.twists)."""
+    twists: {clip key: (first frame, last frame, radians)} (prefabs8.twists); lifts: {clip key: (frames,) mm added
+    to its hips' height} (flight_limits)."""
 
     def __init__(self, banks, converter, originals=None, roots=None, snakes=None, ground=None, held=None,
-                 shifts=None, twists=None):
+                 shifts=None, twists=None, lifts=None):
         self.banks, self.converter = banks, converter
         self.ground = set(ground or ())    # (the clips of moves showing a prefab: convert/prefabs8.py)
         self.held = set(held or ())        # (... of those, the ones whose scene stays where the move began)
         self.shifts = dict(shifts or {})   # (clip key -> its Top's shift: prefabs8.scene_cuts)
         self.twists = dict(twists or {})   # (clip key -> its turn about the hips: prefabs8.twists)
+        self.lifts = dict(lifts or {})     # (clip key -> its hips' height change: flight_limits)
         self.originals = dict(originals or {})
         self.roots = dict(roots or {})
         self.snakes = dict(snakes or {})
@@ -687,13 +741,14 @@ class Animations:
     def _original(self, key):
         """Whether clip `key` is given as TTT2's own original (nothing of the move's needs it converted)."""
         return key in self.originals and key not in self.roots and key not in self.snakes and key not in self.ground \
-            and key not in self.shifts and key not in self.twists
+            and key not in self.shifts and key not in self.twists and key not in self.lifts
 
     def played(self, key, skip):
         """The frames of clip `key` left out for a move skipping `skip` (motbin anim_skip): 0 where the clip is given
         whole (a scene, its timing by move frames; TTT2's own original), else skip. The clip's other users (the trails
         baked from it: convert/trails8.py Sampler) go by it too."""
         if skip and (key in self.snakes or key in self.ground or key in self.shifts or key in self.twists
+                     or key in self.lifts
                      or not trimmable(self.roots.get(key, ())) or self._original(key)):
             return 0
         return skip
@@ -727,6 +782,9 @@ class Animations:
                     extra['shift'] = self.shifts[key]
                 if key in self.twists:
                     extra['twist'] = self.twists[key]
+                if key in self.lifts:
+                    extra['lift'] = self.lifts[key]
+                    self.stats['body animations flown lower (flight limits)'] += 1
                 if skip:
                     extra['skip'] = skip
                     self.stats['body animations played from a later frame (anim_start)'] += 1

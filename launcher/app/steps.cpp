@@ -25,7 +25,12 @@ std::vector<Known> known_steps() {
             {"recompile", tr("step.recompile_short", "Recompiling"), tr("step.recompile", "Translating the game's code")},
             {"compile", tr("step.compile_short", "Compiling"), tr("step.compile", "Compiling the game program")},
             {"link", tr("step.link_short", "Linking"), tr("step.link", "Linking the game program")},
+#if defined(__ANDROID__)
+            // (A phone's build copies the program only: the game stays in the .wua.)
+            {"copy", tr("step.copy_short", "Copying"), tr("step.copy_program", "Copying the game program")},
+#else
             {"copy", tr("step.copy_short", "Copying"), tr("step.copy", "Copying the game")},
+#endif
             {"finish", tr("step.finish", "Finishing"), tr("step.finish", "Finishing")}};
 }
 
@@ -49,7 +54,13 @@ std::vector<StepLine> build_steps(const std::vector<std::string>& log, bool ende
             }
             // (The builder's words are English: its own only when the launcher's language is; a worker's are in
             // the launcher's language already, for steps the launcher does not know.)
+#if defined(__ANDROID__)
+            // (The check's words say "this computer": a phone shows the launcher's own, "Checking the game".)
+            if (!l.text.empty() && l.word != "check" &&
+                (i18n::english() || static_cast<size_t>(found) >= known.size()))
+#else
             if (!l.text.empty() && (i18n::english() || static_cast<size_t>(found) >= known.size()))
+#endif
                 steps[static_cast<size_t>(found)].text = l.text;
             // Steps before it are done (the builder skips some: an update has no copy of the game).
             for (int i = 0; i < found; ++i) {

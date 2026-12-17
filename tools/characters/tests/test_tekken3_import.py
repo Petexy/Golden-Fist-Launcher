@@ -26,7 +26,7 @@ import import_character                                         # noqa: E402
 import launcher                                                 # noqa: E402
 from ttt2char import InputError, importer, pack, source         # noqa: E402
 from ttt2char.characters import CHARACTERS, GAMES, definition, game_of     # noqa: E402
-from ttt2char.convert import outfits, weapons                   # noqa: E402
+from ttt2char.convert import movelist_rows, outfits, weapons    # noqa: E402
 from ttt2char.tekken3 import importer3, skeleton3               # noqa: E402
 from ttt2char.ttt2 import bone                                  # noqa: E402
 
@@ -83,20 +83,27 @@ class Definition(unittest.TestCase):
                 continue
             key, entry = x[0], x[1]
             self.assertRegex(key, r'^[mc]\d+$')
+            if isinstance(entry, str):                                  # our own name (a move his list lacks)
+                self.assertRegex(entry, r'^[A-Z][A-Za-z ,-]*$')
+                self.assertLessEqual(len(entry), 24)                    # (as short as TTT2's own names)
+                continue
             self.assertIsInstance(entry, int)
             self.assertGreaterEqual(entry, 0)
 
     def test_command_list_moves_distinct(self):
         # one move shows under one name of his list (two names on one move = two entries with the same input), and
-        # an entry's options are ones the list knows (a state his list names, a demo distance)
+        # an entry's options are ones the list knows (a state the walk starts from, taps, a move walked through, the
+        # opponent's place, a demo distance)
         entries = {}
         for x in GON.COMMANDS:
             if isinstance(x, str):
                 continue
             entries.setdefault(x[0], set()).add(x[1])
             options = x[2] if len(x) > 2 else {}
-            self.assertLessEqual(set(options), {'state', 'distance'})
-            self.assertIn(options.get('state', 'crouch'), ('crouch', 'jump'))
+            self.assertLessEqual(set(options), {'state', 'distance', 'taps', 'via', 'setup'})
+            self.assertIn(options.get('state', 'crouch'), ('crouch', 'jump', 'rising', 'back'))
+            self.assertRegex(options.get('via', 'm0'), r'^[mc]\d+$')
+            self.assertIn(options.get('setup', 'front'), movelist_rows.SETUPS)
         self.assertEqual({k: v for k, v in entries.items() if len(v) > 1}, {})
 
     def test_hit_point_slots(self):
@@ -458,13 +465,15 @@ class CommandList(unittest.TestCase):
         from ttt2char.tekken3.moves3 import Ref
         c = types.SimpleNamespace(moves=lambda: {Ref(False, 5): 100, Ref(True, 2): 101},
                                   defn=types.SimpleNamespace(MOVESET={}))        # (no bounds: no icons)
-        d = types.SimpleNamespace(COMMANDS=['Title', ('m5', 0), ('c2', 1, {'distance': 3}), ('m6', 1), ('m5', 9)])
+        d = types.SimpleNamespace(COMMANDS=['Title', ('m5', 0), ('c2', 1, {'distance': 3}), ('m6', 1), ('m5', 9),
+                                            ('m5', 'Ours', {'state': 'jump'})])
         names = types.SimpleNamespace(names=lambda: [(0, 'First', ['1']), (1, 'Second', ['2'])])
         lines = []
         with mock.patch.object(importer3.motbin, 'read', return_value=types.SimpleNamespace(tables={}, aliases=[])), \
                 mock.patch.object(importer3.movelist_rows, 'convert', side_effect=lambda t, a, e, **k: e):
             entries = importer3.command_list(c, d, names, b'', log=lines.append)
-        self.assertEqual(entries, ['Title', (100, 'First', {}), (101, 'Second', {'distance': 3})])
+        self.assertEqual(entries, ['Title', (100, 'First', {}), (101, 'Second', {'distance': 3}),
+                                   (100, 'Ours', {'state': 'jump'})])                 # (our own name: as given)
         self.assertTrue(any('m6' in line for line in lines))                      # (not in the moveset)
         self.assertTrue(any('no entry 9' in line for line in lines))
         self.assertIsNone(importer3.command_list(c, types.SimpleNamespace(), names, b''))

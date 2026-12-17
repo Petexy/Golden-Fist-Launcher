@@ -181,9 +181,14 @@ void App::home_readout(const std::string& key) {
             title = tr("home.game_file", "Game file");
             body = f.chosen_game.empty()
                        ? tr("home.choose_wua_about", "Choose your .wua with the file browser: it works with a controller too.")
+#if defined(__ANDROID__)
+                       : tr("home.chosen_wua_about_android", "{file}, chosen with Android's file picker. Choose another one with it.",
+                            {{"file", m::shown_file_name(f.chosen_game)}});
+#else
                        : tr("home.chosen_wua_about", "{file}, in {folder}. Choose another one with the file browser.",
                             {{"file", path_utf8(f.chosen_game.filename())},
                              {"folder", m::shown_path(f.chosen_game.parent_path())}});
+#endif
         } else if (k == "slot:folder") {
             title = tr("home.install_folder", "Install folder");
             body = tr("home.folder_about", "The game goes into {folder}. Choose another place with the folder browser.",
@@ -287,8 +292,8 @@ void App::update_list(const m::Action& a) {
         note(ui, "home/why", Tone::Warn, a.why, fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect), "stroke:warn");
     int n = 0;
     for (const m::UpdatePart& p : view_.game.update) {
-        if (p.kind == "later") {
-            note(ui, "home/later", Tone::Warn, tr("common.title_detail", "{title}: {detail}", {{"title", p.title}, {"detail", p.text}}),
+        if (!p.done_by_update()) {
+            note(ui, "home/" + p.kind, Tone::Warn, tr("common.title_detail", "{title}: {detail}", {{"title", p.title}, {"detail", p.text}}),
                  fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect), "stroke:warn");
             continue;
         }
@@ -296,6 +301,15 @@ void App::update_list(const m::Action& a) {
         numbered_item(ui, "home/part" + std::to_string(n), n, p.title, p.text,
                       fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect));
     }
+    reexport_note();
+}
+
+// Fighters whose update cannot be made on this PC: who, and what to do (until a new export of them is imported).
+void App::reexport_note() {
+    const auto& r = view_.game.reexport;
+    if (r)
+        note(*ui_, "home/reexport", Tone::Warn, tr("common.title_detail", "{title}: {detail}", {{"title", r->title}, {"detail", r->text}}),
+             fit(Box{.margin = {0, 10, 0, 6}}, SeamFit::BlueRect), "stroke:warn");
 }
 
 void App::home_installed(const Box& crimson, const Box& blue) {
@@ -304,12 +318,13 @@ void App::home_installed(const Box& crimson, const Box& blue) {
     const m::Action* primary = nullptr;
     for (const m::Action& a : view_.game.actions)
         if (a.primary) primary = &a;
-    int added = 0, total = 0, update = 0;
+    int added = 0, total = 0, update = 0, reexport = 0;
     if (f.status) {
         total = static_cast<int>(f.status->fighters.size());
         for (const Fighter& x : f.status->fighters) {
             added += x.added();
             update += x.added() && x.update;
+            reexport += x.reexport;
         }
     }
     // (The slab became UPDATE while Play was focused, the importer's answer in: the focus goes with the slab, so that
@@ -338,10 +353,20 @@ void App::home_installed(const Box& crimson, const Box& blue) {
             p.disabled = !play->enabled;
             menu_row(ui, "play", p, crimson_focus(false, !play->enabled), fit({}, SeamFit::CrimsonSkewed));
         }
+#if defined(__ANDROID__)
+        // (A phone counts the fighters in its game, "24": it adds none itself (a file brings them), lists only those
+        // it has and counts them so in a fighter's panel ("3/24"). "24 of 25" asked which one is missing, which it
+        // cannot show; each game's own total stays on Fighters' group headers ("4 of 5 added").)
+        (void)total;
+        menu_row(ui, "fighters",
+                 {"stroke:users", tr("home.fighters", "Fighters"), f.status ? std::to_string(added) : std::string()},
+                 crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#else
         menu_row(ui, "fighters",
                  {"stroke:users", tr("home.fighters", "Fighters"),
                   f.status ? tr("progress.of", "{done} of {total}", {{"done", added}, {"total", total}}) : ""},
                  crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#endif
         menu_row(ui, "settings", {"stroke:gear", tr("home.settings", "Settings")}, crimson_focus(),
                  fit({}, SeamFit::CrimsonSkewed));
         for (const m::Action& a : view_.game.actions) {
@@ -368,17 +393,32 @@ void App::home_installed(const Box& crimson, const Box& blue) {
         }
     }
     auto g = ui.open("home/blue", blue);
+#if defined(__ANDROID__)
+    const std::string kick = f.game_built.empty()
+                                 ? tr("home.not_built_here", "Not built by this launcher")
+                                 : tr("home.built_here_phone", "Game {version} · built on this phone",
+                                      {{"version", launcher_version(f.game_built)}});
+#else
     const std::string kick = f.game_built.empty()
                                  ? tr("home.not_built_here", "Not built by this launcher")
                                  : tr("home.built_here", "Game {version} · built on this PC",
                                       {{"version", launcher_version(f.game_built)}});
+#endif
     game_head(kick);
     std::vector<Run> fighters_runs;
     if (f.status) {
+#if defined(__ANDROID__)
+        fighters_runs.push_back({trn("home.added_n", added, "{n} added", "{n} added"), kValue});
+#else
         fighters_runs.push_back({tr("home.added_of", "{added} of {total} added", {{"added", added}, {"total", total}}), kValue});
+#endif
         if (update) {
             fighters_runs.push_back({" · ", kValue});
             fighters_runs.push_back({trn("home.to_update", update, "{n} to update", "{n} to update"), c::kWarn});
+        }
+        if (reexport) {
+            fighters_runs.push_back({" · ", kValue});
+            fighters_runs.push_back({trn("home.to_export_again", reexport, "{n} to export again", "{n} to export again"), c::kWarn});
         }
     } else {
         fighters_runs.push_back({f.status_loading ? tr("home.looking", "Looking…") : tr("home.not_known", "Not known"),
@@ -401,6 +441,7 @@ void App::home_installed(const Box& crimson, const Box& blue) {
     if (!parts) {
         facts(ui, "home/facts", list, fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
         notice_card();
+        reexport_note();
         update_scroll_since_ = -1;
     } else {
         // (Again when a part comes in: the fighters' once the importer has answered.)
@@ -440,7 +481,11 @@ void App::home_setup(const Box& crimson, const Box& blue) {
         }
     }
     auto g = ui.open("home/blue", blue);
+#if defined(__ANDROID__)
+    game_head(tr("home.port_kick_android", "Native Android port · built from your own copy"));
+#else
     game_head(tr("home.port_kick", "Native PC port · built from your own copy"));
+#endif
     const auto folder = [&](const char* key) {
         const auto it = f.windows.folders.find(key);
         return it == f.windows.folders.end() ? std::string() : it->second;
@@ -539,10 +584,15 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
         MenuRowSpec one;
         one.number = 1;
         one.caption = tr("home.game_file", "Game file");
+#if defined(__ANDROID__)
+        one.title = f.chosen_game.empty() ? tr("home.choose_wua", "Choose your .wua") : m::shown_file_name(f.chosen_game);
+#else
         one.title = f.chosen_game.empty() ? tr("home.choose_wua", "Choose your .wua") : path_utf8(f.chosen_game.filename());
+#endif
         one.ok = !f.chosen_game.empty();
         one.mono_title = !f.chosen_game.empty();
         menu_row(ui, "slot:game", one, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#if !defined(__ANDROID__) // (Android: the game goes in the app's own files, no folder to choose)
         MenuRowSpec two;
         two.number = 2;
         two.caption = tr("home.install_folder", "Install folder");
@@ -550,11 +600,16 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
         two.mono_title = true;
         two.ok = true;
         menu_row(ui, "slot:folder", two, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
+#endif
         menu_row(ui, "fighters", {"stroke:users", tr("home.fighters", "Fighters")}, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
         menu_row(ui, "settings", {"stroke:gear", tr("home.settings", "Settings")}, crimson_focus(), fit({}, SeamFit::CrimsonSkewed));
     }
     auto g = ui.open("home/blue", blue);
+#if defined(__ANDROID__)
+    game_head(tr("home.port_kick_android", "Native Android port · built from your own copy"));
+#else
     game_head(tr("home.port_kick", "Native PC port · built from your own copy"));
+#endif
     section_label(ui, "home/needs-label", tr("home.install_needs", "What the install needs"), Half::Blue, {},
                   fit(Box{.margin = {0, 4, 0, 0}}, SeamFit::BlueRect));
     const Fact list[] = {
@@ -564,12 +619,30 @@ void App::home_first_run(const Box& crimson, const Box& blue) {
            kValue}},
          false},
         {tr("home.game_file", "Game file"),
+#if defined(__ANDROID__)
+         {{f.chosen_game.empty() ? tr("home.not_chosen", "Not chosen yet") : m::shown_file_name(f.chosen_game),
+#else
          {{f.chosen_game.empty() ? tr("home.not_chosen", "Not chosen yet") : path_utf8(f.chosen_game.filename()),
+#endif
            f.chosen_game.empty() ? c::kWarn : kValue}},
          !f.chosen_game.empty()},
+#if defined(__ANDROID__)
+        // (The game stays in its .wua; the app builds its program from it, with the compiler it brings.)
+        {tr("home.space", "Space"), {{tr("home.install_space_android", "About 1.5 GB while building, 0.2 GB after"), kValue}},
+         false},
+        {tr("home.this_phone", "This phone"),
+         {{tr("home.this_phone_value", "The compiler comes with the app; the GPU: Settings > Launcher > GPU check"),
+           kValue}},
+         false}};
+#else
         {tr("home.space", "Space"), {{tr("home.install_space", "About 16 GB, plus 3 GB while building"), kValue}}, false},
         {tr("home.this_pc", "This PC"),
-         {{tr("home.this_pc_value", "A C++ compiler and an x86-64-v3 processor: checked first"), kValue}}, false}};
+         {{kProcessor == Processor::aarch64
+               ? tr("home.this_pc_value_arm64", "A C++ compiler and a 64-bit ARM processor: checked first")
+               : tr("home.this_pc_value", "A C++ compiler and an x86-64-v3 processor: checked first"),
+           kValue}},
+         false}};
+#endif
     facts(ui, "home/facts", list, fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::BlueRect));
     for (const m::Line& l : view_.game.body) {
         if (l.tone != m::Tone::kError) continue;
@@ -655,7 +728,11 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
                       fit(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonRect));
         auto rows = ui.open("pre/rows", Box{.gap = 8});
         if (running) {
+#if defined(__ANDROID__)
+            MenuRowSpec s{"stroke:dots", tr("game.checking_phone", "Checking this phone…")};
+#else
             MenuRowSpec s{"stroke:dots", tr("pre.checking_pc", "Checking this PC…")};
+#endif
             s.compact = true;
             menu_row(ui, "check:0", s, crimson_focus(true), fit({}, SeamFit::CrimsonSkewed));
         }
@@ -710,6 +787,16 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
     readout_.build(ui, "pre/ro", Box{}, [&](const std::string& k) {
         if (k == "running" || checks.empty()) {
             section_label(ui, "pre/c-label", tr("pre.checking", "Checking"), Half::Blue, {}, fit({}, SeamFit::BlueRect));
+#if defined(__ANDROID__)
+            text(ui, "pre/c-title",
+                 TextSpec{.text = tr("home.this_phone", "This phone"), .style = tx::kBig, .chroma = 3, .autofit_min = 30},
+                 fit({}, SeamFit::BlueRect));
+            text(ui, "pre/c-text",
+                 TextSpec{.text = tr("pre.checking_about_android", "The game file, the build's tools and the free space "
+                                                                   "are checked before the install starts."),
+                          .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
+                 fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect));
+#else
             text(ui, "pre/c-title",
                  TextSpec{.text = tr("home.this_pc", "This PC"), .style = tx::kBig, .chroma = 3, .autofit_min = 30},
                  fit({}, SeamFit::BlueRect));
@@ -718,6 +805,7 @@ void App::home_preflight(const Box& crimson, const Box& blue) {
                                                            "space are checked before the install starts."),
                           .style = tx::kPara, .color = c::kBlueDim, .wrap = true},
                  fit(Box{.margin = {0, 10, 0, 0}}, SeamFit::BlueRect));
+#endif
             return;
         }
         const size_t i = std::min(checks.size() - 1, static_cast<size_t>(std::max(0, std::atoi(k.c_str() + 6))));
@@ -875,15 +963,19 @@ void App::home_task(const Box& crimson, const Box& blue) {
         button(ui, "details", details, crimson_focus());
     }
     auto g = ui.open("home/blue", blue);
-    // (An add or remove: where the packs are.)
-    const bool packs = (task_kind_ == m::TaskKind::kImport || task_kind_ == m::TaskKind::kRemove) && f.status &&
-                       !f.status->packs_folder.empty() && !update;
+    // (An add or remove: where the packs are. An export: where its file is.)
+    const bool packs = (task_kind_ == m::TaskKind::kImport || task_kind_ == m::TaskKind::kRemove ||
+                        task_kind_ == m::TaskKind::kFileImport) &&
+                       f.status && !f.status->packs_folder.empty() && !update;
+    const bool exported = task_kind_ == m::TaskKind::kExportFile;
 #ifdef _WIN32
-    const fs::path folder = packs ? fs::path(utf8_path(f.status->packs_folder))
+    const fs::path folder = packs      ? fs::path(utf8_path(f.status->packs_folder))
+                            : exported ? fighters_folder_
                             : task_kind_ == m::TaskKind::kLauncherUpdate && !exe_.empty() ? exe_.parent_path()
                                                                                         : f.install.folder;
 #else
-    const fs::path folder = packs ? fs::path(utf8_path(f.status->packs_folder))
+    const fs::path folder = packs      ? fs::path(utf8_path(f.status->packs_folder))
+                            : exported ? fighters_folder_
                             : task_kind_ == m::TaskKind::kInstall && !f.installing.empty() ? f.installing
                             : task_kind_ == m::TaskKind::kLauncherUpdate && appimage_    ? appimage_->parent_path()
                                                                                          : f.install.folder;
@@ -906,7 +998,9 @@ void App::home_task(const Box& crimson, const Box& blue) {
             std::string kick = tr("task.update_kick", "Update · {i} of {n} · {part}",
                                   {{"i", chain.at}, {"n", chain.count},
                                    {"part", chain.waiting && !chain.next.empty() ? chain.next[0].title : chain.part}});
-            if (chain.done) kick = tr("task.update_kick_all", "Update · all {n} parts", {{"n", chain.count}});
+            // (All done: "UPDATE · ALL 3 PARTS"; one part keeps its own words, never "all 1 parts".)
+            if (chain.done && chain.count > 1)
+                kick = tr("task.update_kick_all", "Update · all {n} parts", {{"n", chain.count}});
             kick = upper(kick);
             text(ui, "task/folder", TextSpec{kick, tx::kKick, c::kCyan}, Box{.w = Size::grow()});
         } else {
@@ -946,7 +1040,11 @@ void App::home_task(const Box& crimson, const Box& blue) {
     {
         auto row = ui.open("task/numbers", fit(Box{.layout = Layout::Row, .gap = 22, .align = Align::Center},
                                                SeamFit::BlueRect));
-        text(ui, "task/pct", TextSpec{.text = pct, .style = tx::kPercent, .chroma = 3});
+        // (A window under the PC's smallest 600 points - a phone, the Steam Deck at 150 %: 533 - gets a smaller
+        // number, down to two thirds: what the task said under it stays in view.)
+        theme::TextStyle number = tx::kPercent;
+        number.size *= std::clamp(1 - (600 - ui.frame().size.y) / 150, 2 / 3.f, 1.f);
+        text(ui, "task/pct", TextSpec{.text = pct, .style = number, .chroma = 3});
         auto col = ui.open("task/where-col", Box{.w = Size::grow(), .gap = 4});
         if (!where.empty())
             text(ui, "task/where", TextSpec{where, tx::kLabelEm, ok ? c::kOk : failed ? c::kBad : c::kCyan});
@@ -1015,16 +1113,33 @@ void App::home_task(const Box& crimson, const Box& blue) {
                        fit({}, SeamFit::BlueSkewed));
     } else if (update) {
     } else if (running && task_kind_ == m::TaskKind::kInstall) {
+#if defined(__ANDROID__)
+        describe_panel(ui, "task/xpl", tr("task.while_it_runs", "While it runs"),
+                       tr("game.installing_android", "The game program is built on this phone from your .wua: up to an "
+                                                     "hour. Stopping keeps what is built: the install resumes from "
+                                                     "there."),
+                       fit({}, SeamFit::BlueSkewed));
+#else
         describe_panel(ui, "task/xpl", tr("task.while_it_runs", "While it runs"),
                        tr("task.while_install", "The game program is built for this PC from your game, then the game is "
                                                 "copied into this folder. Stopping keeps what is copied: the install "
                                                 "resumes from there."),
                        fit({}, SeamFit::BlueSkewed));
+#endif
     } else if (ok && (task_kind_ == m::TaskKind::kInstall || task_kind_ == m::TaskKind::kUpdate)) {
+#if defined(__ANDROID__)
+        // (A phone adds no fighter from the games: a file exported on a computer with them brings them.)
+        describe_panel(ui, "task/xpl", tr("task.next", "Next"),
+                       tr("task.next_install_about_android", "Fighters imports characters from a file exported on a "
+                                                             "computer with the games; Settings has the display and "
+                                                             "the keys."),
+                       fit({}, SeamFit::BlueSkewed));
+#else
         describe_panel(ui, "task/xpl", tr("task.next", "Next"),
                        tr("task.next_install_about3", "Fighters adds Tekken 3's, Tekken 7's and Tekken 8's characters "
                                                       "from your own games; Settings has the display and the keys."),
                        fit({}, SeamFit::BlueSkewed));
+#endif
     } else if (failed) {
         describe_panel(ui, "task/xpl", tr("task.what_now", "What now"),
                        can_try_again() ? tr("task.what_now_about", "Details has the task's own words. Try Again starts "

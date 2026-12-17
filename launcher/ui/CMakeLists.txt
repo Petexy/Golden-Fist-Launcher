@@ -87,6 +87,10 @@ add_library(ttt2_launcher_ui STATIC
 # Sounds (sound.h): the game's own menu sounds read from the player's install (launcher/core/game_sounds), else
 # the launcher's own made in code (src/sound_synth.cpp).
 target_sources(ttt2_launcher_ui PRIVATE src/sound.cpp src/sound_synth.cpp)
+# Valve controllers SDL leaves out (a handheld's own, as InputPlumber presents it as a Steam Deck): read from their
+# HID devices by the game's reader, here as virtual gamepads (src/window.cpp).
+target_sources(ttt2_launcher_ui PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src/host/valve_hid.cpp")
+target_include_directories(ttt2_launcher_ui PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src")
 target_include_directories(ttt2_launcher_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(ttt2_launcher_ui PUBLIC ttt2_launcher_sdl ttt2_launcher_vendor ttt2_launcher_fonts
     ttt2_launcher_icons ttt2_launcher_game_sounds)

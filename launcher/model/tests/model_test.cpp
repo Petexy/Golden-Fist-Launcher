@@ -165,6 +165,16 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             break;
         }
     }
+    // I14 Fighters' Import from a File and Export to a File: the model's elements as they are (units.cpp
+    // fighters_in_a_file checks what they do).
+    if (const auto m = model.find("characters"); m != model.end()) {
+        for (size_t i = 0; i < m->second.size(); ++i) {
+            const auto id = m->second[i].text.find("id");
+            if (id == m->second[i].text.end() || (id->second != "import-file" && id->second != "export-file")) continue;
+            Section& c = golden["characters"];
+            c.insert(c.begin() + static_cast<long>(std::min(i, c.size())), m->second[i]);
+        }
+    }
     // I12 Remove is refused, as Update is, while the importer cannot read the installed game (removing makes what the
     // others share again from it): the model's Remove and Remove All dimmed where it says so.
     if (const auto m = model.find("characters"); m != model.end()) {
@@ -203,8 +213,8 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         }
         break;
     }
-    // I9 Settings has a Game section first: the player's name and the language of the game's texts (game.ini) and the
-    // input delay, which leaves the display section (now called Display); display.ini's notes go with it too. (No
+    // I9 Settings has a Game section first: the player's name, the language of the game's texts and Jin's
+    // transformation (game.ini) and the input delay, which leaves the display section (now called Display); display.ini's notes go with it too. (No
     // case has a game.ini: no name, English.)
     Section& settings = golden["settings"];
     const auto is_label = [](const Element& e, const char* t, const char* tone = nullptr) {
@@ -234,6 +244,14 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         game.push_back({"label", {{"t", "Language"}}, {}});
         game.push_back({"label", {{"t", "The game's texts and menus show in this language."}, {"tone", "dim"}}, {}});
         game.push_back({"choice", {{"id", "language"}, {"t", "English"}}, {{"s", true}}});
+        game.push_back({"label", {{"t", "Transform instead of tagging"}}, {}});
+        game.push_back({"label",
+                        {{"t", "Jin, Devil Jin and Angel Jin are one man: with two of them in a team, Tag transforms "
+                               "one into the other, as quickly as a tag and open to a hit for as long. Off, they tag "
+                               "like every team, as on the Wii U."},
+                         {"tone", "dim"}},
+                        {}});
+        game.push_back({"switch", {{"id", "tag-transforms"}}, {{"on", false}, {"s", true}}});
         for (size_t i = 0; i + 2 < settings.size(); ++i) {
             if (!is_label(settings[i], "Input delay")) continue;
             game.insert(game.end(), settings.begin() + static_cast<long>(i), settings.begin() + static_cast<long>(i) + 3);
@@ -241,6 +259,58 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
             break;
         }
         settings.insert(settings.begin(), game.begin(), game.end());
+    }
+    // I15 Display's Picture (display.ini's picture: Fill the screen or 16:9) after Resolution. (No case's display.ini
+    // has one: Fill the screen.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "resolution") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section picture = {
+            {"label", {{"t", "Picture"}}, {}},
+            {"label",
+             {{"t", "On a screen that is not 16:9 (ultrawide, 16:10, a phone): Fill the screen draws the game across all "
+                    "of it, with the HUD and menus staying 16:9 in the middle; 16:9 keeps black bars."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "picture"}, {"t", "Fill the screen"}}, {{"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, picture.begin(), picture.end());
+        break;
+    }
+    // I16 Display's Added fighters' detail (display.ini's fighter_detail: Full or Reduced) after 120 fps. (No case's
+    // display.ini has one: Full.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "interpolation") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section detail = {
+            {"label", {{"t", "Added fighters' detail"}}, {}},
+            {"label",
+             {{"t", "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) with lighter models, "
+                    "leaving out only detail that cannot be seen: for phones whose graphics chip is the limit. Moves "
+                    "and hits stay exactly the same."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "fighter-detail"}, {"t", "Full"}}, {{"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, detail.begin(), detail.end());
+        break;
+    }
+    // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
+    // (No case has a game.ini: Off, a computer's default.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "input-delay") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section touch = {
+            {"label", {{"t", "On-screen gamepad"}}, {}},
+            {"label",
+             {{"t", "Buttons drawn over the game, to play by touch. Automatic: shown while no controller is in use; a "
+                    "controller's press hides them, a touch brings them back."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "touch-gamepad"}, {"t", "Off"}}, {{"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, touch.begin(), touch.end());
+        break;
     }
     // I2 Settings has the launcher's own section after Keyboard.
     if (!settings.empty()) {
@@ -284,7 +354,8 @@ void goldens(const fs::path& dir, const fs::path& scratch, const std::string& on
         CHECK(c.has_value());
         if (!c) continue;
         ++cases;
-        const CaseRun run = replay(*c, Caps::linux_caps(), scratch / name);
+        // (the recordings are an x86-64 launcher's: ARM64 puts "Import fighters from a file" first)
+        const CaseRun run = replay(*c, Caps::linux_caps(Processor::x86_64), scratch / name);
         for (const std::string& p : run.problems) {
             fail(__FILE__, __LINE__, p);
         }
@@ -508,14 +579,32 @@ const TkDifference kTkDifferences[] = {
     {true, "notice", "You have .*\\. Update replaces this launcher with it and opens it\\.", "I7"},
     // I8 Add All Owned for every game's characters.
     {false, "characters", "Add All Owned", "I8"},
-    // I9 Settings' Game section: the player's name, the language; the display section called Display.
+    // I14 Fighters from a file and to one.
+    {false, "characters", "Import from a File|Export to a File", "I14"},
+    // I9 Settings' Game section: the player's name, the language, Jin's transformation; the display section called Display.
     {false, "settings",
      "Display|Player name|The name the game shows for you, in place of Player\\.|Up to 16 characters: the letters A "
      "to Z, digits, spaces and the punctuation of an English keyboard but #\\. Left empty, the game's own name in its "
      "language \\(Player in English\\)\\.|Language|English|The game's texts and menus show in this language\\.|Your "
      "name in the game, the language of its texts, and how it takes your presses\\. The game uses these when it "
-     "starts\\.",
+     "starts\\.|Transform instead of tagging|Jin, Devil Jin and Angel Jin are one man: .*",
      "I9"},
+    // I15 Display's Picture.
+    {false, "settings",
+     "Picture|On a screen that is not 16:9 \\(ultrawide, 16:10, a phone\\): Fill the screen draws the game across all "
+     "of it, with the HUD and menus staying 16:9 in the middle; 16:9 keeps black bars\\.|Fill the screen",
+     "I15"},
+    // I16 Display's Added fighters' detail.
+    {false, "settings",
+     "Added fighters' detail|Reduced draws the fighters you added \\(from Tekken 7, Tekken 8 and others\\) with "
+     "lighter models, leaving out only detail that cannot be seen: for phones whose graphics chip is the limit\\. "
+     "Moves and hits stay exactly the same\\.|Full",
+     "I16"},
+    // I17 Settings > Game's On-screen gamepad.
+    {false, "settings",
+     "On-screen gamepad|Buttons drawn over the game, to play by touch\\. Automatic: shown while no controller is in "
+     "use; a controller's press hides them, a touch brings them back\\.|Off",
+     "I17"},
     // W8 Linux's sentence with Windows' action.
     {true, "characters", "Set up the game first: characters are made from it\\.", "W8"},
     {false, "characters",

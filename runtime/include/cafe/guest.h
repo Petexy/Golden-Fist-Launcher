@@ -31,6 +31,23 @@ constexpr T byteswap_value(T value) {
     }
 }
 
+// Guest threads see the runtime's accesses in program order, as they do each
+// other's (cafe/ppc_ops.h, mem). On an ARM64 computer that cannot order memory
+// as x86-64 does, the barriers are switched on before any other thread starts
+// (main.cpp); the generated code was then compiled with its own.
+#if defined(__aarch64__)
+inline constinit bool guest_barriers = false;
+inline void guest_loaded() {
+    if (guest_barriers) [[unlikely]] __asm__ volatile("dmb ishld" ::: "memory");
+}
+inline void guest_storing() {
+    if (guest_barriers) [[unlikely]] __asm__ volatile("dmb ishst" ::: "memory");
+}
+#else
+inline void guest_loaded() {}
+inline void guest_storing() {}
+#endif
+
 // A big-endian value as it sits in guest memory. Same size and alignment as
 // T, so guest structures can be declared field by field.
 template <typename T>
@@ -39,9 +56,14 @@ struct be {
 
     be() = default;
     be(T value) : stored(byteswap_value(value)) {}
-    T value() const { return byteswap_value(stored); }
+    T value() const {
+        const T v = stored;
+        guest_loaded();
+        return byteswap_value(v);
+    }
     operator T() const { return value(); }
     be& operator=(T value) {
+        guest_storing();
         stored = byteswap_value(value);
         return *this;
     }

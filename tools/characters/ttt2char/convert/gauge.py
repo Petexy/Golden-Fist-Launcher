@@ -24,10 +24,11 @@ ADD, NO_GAIN, FLASH = 0x8220, 0x8222, 0x8223  # the runtime's properties (TTT2's
 MAX_ADD = 0x8224
 STOP = 0x8225                                 # the opponent stops for value frames (title/gauge.cpp)
 # A Tekken 7 projectile hits a fighter once (Raging Storm's, allowed 10, deals its 43 once; Eliza's qcf+1+2 is two
-# projectiles of one hit each); one that hits more turns into the next on its hit (a cancel row testing 784 with
-# option 0x40: Double Reppuken 11 -> 12 -> 13 -> 14 -> 15, five hits of 13). TTT2's projectile deals its hits on
-# the frames it touches the opponent, so it is given the chain's length (the hits come faster than Tekken 7's waves).
-PROJECTILE_HIT = {'t7': 784, 't8': None}
+# projectiles of one hit each), while TTT2's deals its hits on every frame it touches the opponent (six of 230 for
+# Raging Storm): a 2D fighter's projectiles get one hit (moveset.Converter.conv_projectile). One that hits more turns
+# into the next projectile on its hit, link by link, in both games (moveset.PROJ_CONTACT: Double Reppuken's five of 13,
+# Shakunetsu's three of 9, 8 frames apart).
+ONE_HIT = {'t7': True, 't8': False}
 SLOW_MOTION = {'t7': 0x828c, 't8': None}
 SLOW_MOTION_IMMUNE = {'t7': 0x828d, 't8': None}
 # Geese's MAX mode (Tekken 7: the timer at player +0xcd8): 176 tests it running, 0x82a9 adds frames to it (activation
@@ -45,20 +46,6 @@ def stop_frames(rows, idv, v, game):
     if not any(r[1] == SLOW_MOTION_IMMUNE[game] and r[2] == 1 for r in rows):
         return None
     return v & 0xFFFF
-
-
-def projectile_hits(k, pi, game, cancels, reqs):
-    """The hits Tekken 7 projectile pi of moveset k deals a fighter: one, and one more for each projectile it turns
-    into on a hit (cancels(k, i) / reqs(k, i): the id maps' readers)."""
-    seen, n = {pi}, 1
-    rows = k.tables['projectiles']
-    while True:
-        nxt = next((c['move_id'] for c in cancels(k, rows[pi]['cancel'])
-                    if c['option'] & 0x40 and any(a == PROJECTILE_HIT[game] for a, _ in reqs(k, c['req']))), None)
-        if nxt is None or not 0 < nxt < len(rows) or nxt in seen:
-            return n
-        seen.add(nxt)
-        pi, n = nxt, n + 1
 
 
 def of(defn):

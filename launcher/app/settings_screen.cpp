@@ -11,10 +11,14 @@
 #include "builders.h"
 #include "game_ini.h"
 #include "rules.h"
+#if defined(__ANDROID__)
+#include "backend_android.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 namespace launcher::app {
 
@@ -270,6 +274,10 @@ void App::settings(const Box& crimson, const Box& blue) {
                 } else {
                     s.value = value_of(r.control);
                     s.value_on = r.control.kind == m::ActionKind::kSwitch && r.control.checked;
+                    // (Its arrows stay where they are whatever it shows: a finger tapping one again finds it there.)
+                    if (r.control.kind == m::ActionKind::kChoice) s.values = r.control.choices;
+                    else if (r.control.kind == m::ActionKind::kSwitch)
+                        s.values = {tr("settings.on", "On"), tr("settings.off", "Off")};
                 }
                 s.slide = settings_slide_;
                 Focus f = crimson_focus(first, !r.control.enabled);
@@ -371,6 +379,8 @@ void App::settings_keys_crimson(const m::SettingsView& sv, const std::string& up
                 s.flash_until = k.flash ? t + .4 : 0;
                 Focus f = crimson_focus(first);
                 if (first) f.up = up;
+                // (A finger's tap reads about it: choosing its key takes a keyboard, whose Enter starts it.)
+                f.tap_selects = true;
                 first = false;
                 key_row(ui, k.keycap.id, s, f);
             }
@@ -471,25 +481,34 @@ void App::setting_view(const m::SettingsView& sv, const std::string& id) {
         text(ui, "sv/note" + std::to_string(n++),
              TextSpec{.text = l.text, .style = tx::kParaSmall, .color = c::kBlueFaint, .wrap = true},
              fit(Box{.margin = {0, 0, 0, 6}}, SeamFit::BlueRect));
+    // (Its choices: a click or a tap on one takes it, settings_choose.)
     if (a.kind == m::ActionKind::kSwitch) {
         const std::string opts[] = {tr("settings.off", "Off"), tr("settings.on", "On")};
-        chips(ui, "sv/chips", opts, a.checked ? 1 : 0, fit(Box{.margin = {0, 4, 0, 10}}, SeamFit::BlueRect));
+        chips(ui, "sv/chips", opts, a.checked ? 1 : 0, fit(Box{.margin = {0, 4, 0, 10}}, SeamFit::BlueRect), true,
+              !a.enabled);
     } else if (a.kind == m::ActionKind::kChoice) {
-        chips(ui, "sv/chips", a.choices, a.chosen, fit(Box{.margin = {0, 4, 0, 10}}, SeamFit::BlueRect));
+        chips(ui, "sv/chips", a.choices, a.chosen, fit(Box{.margin = {0, 4, 0, 10}}, SeamFit::BlueRect), true,
+              !a.enabled);
     }
     if (game || display) {
         for (const m::Line& l : game ? sv.game_notes : sv.display_notes)
             note(ui, "sv/dnote" + std::to_string(n++), l.tone == m::Tone::kError ? Tone::Bad : Tone::Warn, l.text,
                  fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect), "stroke:warn");
     }
+    // (A finger: its choices above and the row's arrows; a tap on the row only reads about it.)
+    const bool touch = by_touch();
     const std::string hint =
         a.kind == m::ActionKind::kButton ? tr("settings.hint_button", "Enter uses it.")
         : a.kind == m::ActionKind::kEntry
             ? tr("settings.hint_entry", "Enter, then type it on the keyboard, or with a pad on the keys that come up "
                                         "here. The game uses it when it starts.")
+        : (game || display) && touch
+            ? tr("settings.hint_game_touch", "The game uses it when it starts. Tap a choice above, or an arrow on the "
+                                             "row.")
         : game || display
             ? tr("settings.hint_game", "The game uses it when it starts. Left and right change it on the row.")
-            : tr("settings.hint_launcher", "It applies at once. Left and right change it on the row.");
+        : touch ? tr("settings.hint_launcher_touch", "It applies at once. Tap a choice above, or an arrow on the row.")
+                : tr("settings.hint_launcher", "It applies at once. Left and right change it on the row.");
     text(ui, "sv/hint", TextSpec{.text = hint, .style = tx::kParaSmall, .color = c::kBlueFaint, .wrap = true},
          fit(Box{.margin = {0, 4, 0, 0}}, SeamFit::BlueRect));
 }
@@ -653,10 +672,20 @@ void App::key_view(const m::SettingsView& sv, const std::string& id) {
         note(ui, "kv/note", row->note_tone == m::Tone::kError ? Tone::Bad : Tone::Ok, row->note,
              fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect),
              row->note_tone == m::Tone::kError ? "stroke:warn" : "stroke:check");
+#if defined(__ANDROID__)
+    // (A keyboard on a phone: F11 in the game is SDL's full screen, which on Android shows or hides the system bars
+    // (status and navigation); the Super (Meta) key's shortcuts are Android's, Super + Enter its home screen.)
+    text(ui, "kv/f11",
+         TextSpec{.text = tr("keys.f11_super_android", "F11 and Super stay with the game and Android: in the game F11 "
+                                                       "shows or hides the system bars."),
+                  .style = tx::kParaSmall, .color = c::kBlueFaint, .wrap = true},
+         fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+#else
     text(ui, "kv/f11",
          TextSpec{.text = tr("keys.f11_super", "F11 and Super stay with the game and the desktop."), .style = tx::kParaSmall,
                   .color = c::kBlueFaint, .wrap = true},
          fit(Box{.margin = {0, 0, 0, 10}}, SeamFit::BlueRect));
+#endif
     auto b = ui.open("kv/btns", fit(Box{.layout = Layout::Row, .gap = 12, .wrap = true}, SeamFit::BlueRect));
     for (const m::Action& a : sv.keys_actions) {
         ButtonSpec bs;
@@ -703,6 +732,15 @@ void App::folder_view(const m::SettingsView& sv, const std::string& key) {
 void App::settings_change(const std::string& id, int delta) {
     const m::Action* a = action(id);
     if (!a || !a->enabled) return;
+#if defined(__ANDROID__)
+    if (id.starts_with("android:")) {
+        if (a->kind != m::ActionKind::kChoice) return;
+        settings_slide_ = delta < 0 ? -1 : 1;
+        android::settings_action(id, delta);
+        cue(ttt2::app::Cue::Toggle);
+        return;
+    }
+#endif
     settings_slide_ = delta < 0 ? -1 : 1;
     if (a->kind == m::ActionKind::kSwitch) handle(model_->activate(id, now()));
     else if (a->kind == m::ActionKind::kChoice && !a->choices.empty()) {
@@ -715,8 +753,35 @@ void App::settings_change(const std::string& id, int delta) {
     apply_launcher_settings();
 }
 
+// A choice chip on the blue side clicked or tapped ("sv/chips/<index>"): that choice for the row it shows.
+void App::settings_choose(int index) {
+    const m::Action* a = action(settings_key_);
+    if (!a || !a->enabled) return;
+    const int now = a->kind == m::ActionKind::kSwitch ? (a->checked ? 1 : 0) : a->chosen;
+    if (a->kind != m::ActionKind::kSwitch && a->kind != m::ActionKind::kChoice) return;
+    if (index == now || index < 0) return;  // (the one it has: nothing changes)
+    settings_change(settings_key_, index - now);
+}
+
 // Accept on a Settings item.
 bool App::settings_activate(const std::string& id, ttt2::ui::Device device) {
+    if (id.starts_with("sv/chips/")) {
+        settings_choose(std::atoi(id.c_str() + 9));
+        return true;
+    }
+#if defined(__ANDROID__)
+    // (A driver to install: Android's file picker, then the app copies and checks it: picker_chosen.)
+    if (id == "android:driver-install") {
+        if (const m::Action* a = action(id); a && a->enabled) open_picker(false, "driver");
+        return true;
+    }
+    if (id.starts_with("android:")) {
+        if (const std::string error = android::settings_action(id, 0); !error.empty())
+            toast(tr("app.cannot_open", "Cannot open it"), error, true);
+        settings_slide_ = 1;
+        return true;
+    }
+#endif
     if (id.starts_with("sec:")) {
         settings_switch(0, id.substr(4));
         return true;

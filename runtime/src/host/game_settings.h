@@ -15,6 +15,18 @@
 //   language = <code>      the language the game shows its texts in: a code
 //                          of kLanguages (en, fr, ...; any case). None, an
 //                          empty value or a code it does not have: English.
+//   tag_transforms = <yes or no>
+//                          yes: Jin, Devil Jin and Angel Jin, two of them
+//                          in a team, transform into each other where other
+//                          teams tag, in the same frames. no (the default):
+//                          they tag, as in the Wii U game (Jin and Devil
+//                          Jin transform on up-back and Tag, more slowly).
+//   touch_gamepad = <auto, always or off>
+//                          the on-screen gamepad (host/touch_pad.h): auto
+//                          shows it while no controller is in use (a
+//                          controller's press hides it, a touch brings it
+//                          back), always always, off never. None: auto on
+//                          Android, off elsewhere.
 //
 // No SDL here, as in display_settings.h.
 
@@ -59,9 +71,14 @@ inline constexpr Language kLanguages[] = {
 // none such.
 const Language* find_language(std::string_view code);
 
+// game.ini's touch_gamepad; kDefault: none (or one the game does not know).
+enum class TouchGamepad { kDefault, kAuto, kAlways, kOff };
+
 struct Settings {
     std::string player_name; // clean_name()'s; empty: the game's own
     std::string language;    // a code of kLanguages other than "en"; empty: English
+    bool tag_transforms = false; // (title/transformation.h)
+    TouchGamepad touch_gamepad = TouchGamepad::kDefault;
     bool operator==(const Settings&) const = default;
 };
 

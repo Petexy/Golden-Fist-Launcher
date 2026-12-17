@@ -93,6 +93,9 @@ struct Focus {
     float pad = theme::metric::kFocusPad;
     bool is_default = false; // focused when nothing else is
     bool adjust = false;     // Left/Right give Change -1/+1 instead of moving (selectors)
+    // A finger's tap on it (outside its zones) only focuses it: a selector whose value changes by its arrows or by
+    // the choices on the blue side, never by a tap meant to read about it. Keys and the mouse are as ever.
+    bool tap_selects = false;
     bool nav = true;         // false: clicks only (tabs in the top band); never takes the focus
     std::string up, down, left, right;  // explicit neighbours (an id; "-" = nothing: bump)
     struct Zone {
@@ -173,6 +176,7 @@ struct Event {
     std::string id;  // the focused / clicked item (or the modal)
     int delta = 0;
     Device device = Device::None;
+    bool touch = false;  // a finger's tap (Device::Mouse)
 };
 
 struct FrameInput {
@@ -261,6 +265,8 @@ public:
     // Pointer presses in the next `seconds` are dropped: the screen changed under the pointer (a double-click's
     // second click on a browser's file, which the first click chose, closing it, was meant for that file).
     void hold_pointer(double seconds) { pointer_held_until_ = frame_.now + seconds; }
+    // Whether a finger's tap on this item only focuses it (Focus::tap_selects; after end()).
+    bool tap_selects(const std::string& id) const;
     std::size_t node_count() const { return nodes_.size(); }
     std::size_t state_count() const { return states_.size(); }
     std::vector<std::string> focusable_ids() const;
@@ -392,6 +398,12 @@ private:
     Shape highlight_shape_ = Shape::Skewed;
     int press_node_ = -1;
     int drag_scroller_ = -1;
+    // A finger's last tap (a double tap's second one is only for what it tapped), and a finger's press outside the
+    // open modal (ClickOutside when it lifts there, not when it only drags).
+    double last_tap_time_ = -1e9;
+    Vec2 last_tap_pos_{};
+    std::string last_tap_id_;
+    bool touch_outside_ = false;
     std::string anchor_id_;
     float anchor_y_ = 0;
     bool user_scrolled_ = false;

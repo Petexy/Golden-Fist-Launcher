@@ -157,10 +157,16 @@ int child(const std::vector<std::string>& args) {
     out("UIPID " + env("TTT2_LAUNCHER_UI_PID") + " PID " + std::to_string(own_pid()) + "\n");
     out("READY\n");
     const double hold = std::atof(env("TTT2_TEST_HOLD").c_str());
+    int taken = 0;
     for (const auto t0 = Clock::now(); seconds_since(t0) < hold;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         if (!start.instance) continue;
         for (const Forwarded& f : start.instance->take()) {
+            // The listener wakes the window after it has queued the message (and, on Windows, answered the
+            // other start): wait for the wake that belongs to this one, else a quick take() sees none yet.
+            ++taken;
+            for (const auto t1 = Clock::now(); woken.load() < taken && seconds_since(t1) < 5;)
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
             std::string joined;
             for (const std::string& a : f.args) joined += (joined.empty() ? "" : "|") + a;
             out("GOT " + joined + " TOKEN " + f.token + " WOKEN " + std::to_string(woken.load()) + "\n");

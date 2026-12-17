@@ -10,6 +10,9 @@
 //   Home, End, Ctrl+V) while the pad and the mouse go on as ever (an on-screen keyboard); a key Steam types for a
 //   pad's button (Enter, Esc, the arrows) waits kSamePress for that pad's press: such a key is dropped, whichever of
 //   the two arrives first;
+// - a finger (SDL's mouse made from a touch screen, on any system): a tap is a click where it lifts; once it has moved
+//   kDragStart points it scrolls the page under it instead (the wheel's notches, the press it began made no tap), and
+//   its landing never moves the focus (only a tap does);
 // - the prompt glyph set follows the last device used (or is forced).
 // The router is SDL-free (tests feed RawEvent); Window::translate (window.h) turns SDL events into RawEvents.
 #pragma once
@@ -51,7 +54,15 @@ enum class Action : std::uint8_t {
 const char* action_name(Action a);
 
 // The prompt glyphs to show.
+#if defined(__ANDROID__)
+// (Android: Touch, a finger used last - none at all: a tap needs no key.)
+enum class Glyphs : std::uint8_t { Keyboard, Xbox, PlayStation, Nintendo, Generic, Touch };
+// Android's back (the navigation bar's button or gesture) as the window gives it: Escape from this keyboard id. It
+// is the PC's Esc, from no keyboard: the prompts stay those of the input in use.
+inline constexpr std::uint32_t kAndroidBack = 0xB4C4u;
+#else
 enum class Glyphs : std::uint8_t { Keyboard, Xbox, PlayStation, Nintendo, Generic };
+#endif
 
 // Gamepad buttons by position (SDL_GamepadButton values) and kinds of pads.
 namespace pad {
@@ -81,6 +92,7 @@ struct RawEvent {
     Vec2 delta{};             // mouse motion (points)
     Glyphs pad_kind = Glyphs::Generic;  // gamepad events: what kind of pad it is
     bool filtered = false;    // the SDL side found a Valve keyboard: dropped
+    bool touch = false;       // mouse events: a finger's (SDL's mouse made from a touch screen)
     std::string text{};       // Text: what was typed
 };
 
@@ -111,6 +123,9 @@ struct MouseState {
     bool released = false;       // went up this frame
     float wheel = 0;             // notches this frame (+ = up)
     bool inside = false;
+    bool touch = false;          // the pointer is a finger (its last event came from a touch screen)
+    bool drag = false;           // a finger's drag scrolls (from its move past kDragStart until it is lifted, that
+                                 // frame included): the press it began is no tap
 };
 
 class InputRouter {
@@ -140,6 +155,8 @@ public:
         forced_glyphs_ = g;
     }
     Device last_device() const { return last_device_; }
+    // The last device used is a finger (a tap or a drag on a touch screen; Android's back leaves it so).
+    bool finger() const { return last_device_ == Device::Mouse && mouse_.touch; }
     // Navigation from pad/keyboard happened at `time` (mouse motion is ignored for a while after).
     double last_nav_time() const { return last_nav_; }
     // Nothing should repeat or stay held (window lost focus).
@@ -200,11 +217,20 @@ private:
     double capture_start_ = 0;
     std::vector<int> keys_down_before_capture_;
     std::vector<int> keys_down_;
+#if defined(__ANDROID__)
+    Glyphs last_glyphs_ = Glyphs::Touch, forced_glyphs_ = Glyphs::Keyboard; // (a phone: a finger until a key or pad)
+#else
     Glyphs last_glyphs_ = Glyphs::Keyboard, forced_glyphs_ = Glyphs::Keyboard;
+#endif
     bool forced_ = false;
     Device last_device_ = Device::None;
     double last_nav_ = -1e9;
     Vec2 mouse_travel_{};
+    // A finger on the screen: how far it has moved since it landed, and whether it scrolls.
+    struct Finger {
+        bool down = false, dragging = false;
+        float travel = 0;
+    } finger_;
 };
 
 }  // namespace ttt2::ui

@@ -1,5 +1,7 @@
+#include "title/fighter_detail.h"
 #include "cafe/export.h"
 #include "cafe/generated.h"
+#include "cafe/guest.h"
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "cafe/sysmem.h"
@@ -8,7 +10,9 @@
 #include "gpu/backend.h"
 
 #include "host/audio.h"
+#include "host/fast_cores.h"
 #include "host/game_settings.h"
+#include "host/memory_order.h"
 #include "host/window.h"
 #include "install.h"
 #include "title/controllers.h"
@@ -18,6 +22,7 @@
 #include "title/presentation.h"
 #include "title/roster.h"
 #include "title/solo_ghost.h"
+#include "title/transformation.h"
 
 #include <atomic>
 #include <cstdio>
@@ -78,14 +83,60 @@ uint32_t guest_strdup(const char* text) {
     return address;
 }
 
+// Sees to it that the game's threads find each other's data in order: the
+// processor does it, or the generated code was compiled to (slower). False
+// if neither. TTT2_MEMORY_ORDER=software leaves it to the generated code.
+bool order_memory() {
+    const char* asked = std::getenv("TTT2_MEMORY_ORDER");
+    const bool software = cafe_program_info.ordered_memory;
+    if (software && asked != nullptr && std::strcmp(asked, "software") == 0) {
+        cafe::host::set_x86_memory_order(false);
+    } else if (cafe::host::set_x86_memory_order(true)) {
+        return true;
+    }
+#if defined(__aarch64__)
+    cafe::guest_barriers = software; // (the runtime's part: cafe/guest.h)
+#endif
+    return software;
+}
+
+#if defined(__ANDROID__) && defined(__x86_64__)
+// The generated code is compiled for x86-64-v3 (CMakeLists.txt), as on the
+// PC, where the launcher's builder checks the processor first. Android's
+// x86-64 devices are mostly the emulator, whose default processor lacks
+// AVX2, FMA and BMI2: said here rather than as an illegal instruction. The
+// whole level is asked (x86-64-v2 and AVX, AVX2, BMI1, BMI2, F16C, FMA,
+// LZCNT, MOVBE, as the compiler's runtime tells them), as the compiler may
+// use any of it.
+void check_processor() {
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("x86-64-v3")) {
+        cafe::fatal("this processor lacks part of x86-64-v3 (AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE,\n"
+                    "  SSE4.2, POPCNT...), which the game program is built for\n"
+                    "  (Android's emulator gives the PC's processor with -qemu -cpu host)");
+    }
+}
+#endif
+
 } // namespace
 
+#if defined(__ANDROID__)
+// Android: android/app.cpp runs this, from the program's main (adb shell)
+// or from the app's SDL_main (the game as the app's shared object).
+#define main ttt2_main
+#endif
 int main(int argc, char** argv) {
     using namespace cafe;
+#if defined(__ANDROID__) && defined(__x86_64__)
+    check_processor();
+#endif
+    const bool ordered = order_memory(); // (before any other thread)
+    if (host::prefer_fast_cores()) std::fprintf(stderr, "ttt2: CPU: fast and slow cores: the game asks for fast ones\n");
     if (argc >= 2 && (std::strcmp(argv[1], "--install") == 0 || std::strcmp(argv[1], "--update") == 0)) {
         return install::run(std::vector<std::string>(argv + 1, argv + argc));
     }
     if (argc == 2 && std::strcmp(argv[1], "--precompile") == 0) return cafe::gpu::precompile_shaders();
+    if (argc >= 2 && std::strcmp(argv[1], "--reduce-fighters") == 0) return cafe::title::fighter_detail::command_line(argc, argv);
     if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
         usage(argv[0]);
         return 0;
@@ -99,6 +150,16 @@ int main(int argc, char** argv) {
         usage(argv[0]);
         return 2;
     }
+    if (!ordered) {
+        fatal("this processor does not order memory as x86-64 does, and the game program was built for one that does:\n"
+              "  build it again on this computer");
+    }
+#if defined(__aarch64__)
+    if (cafe_program_info.ordered_memory_way == 2 && !host::load_acquire_pc()) {
+        fatal("the game program was built for processors with LDAPR (ARMv8.3's LRCPC), and this one has none:\n"
+              "  build it again on this computer");
+    }
+#endif
     install::configure_user_paths();
     install_fault_handler();
     vfs::open_game(game);
@@ -117,6 +178,7 @@ int main(int argc, char** argv) {
     const auto rpx = vfs::read_whole("/vol/code/Tekken.rpx");
     if (!rpx) fatal("the game source has no code/Tekken.rpx");
     reserve_guest_memory();
+    gpu::prepare_guest_memory();
     init_system_heap();
     const LoadedImage image = load_image(*rpx);
     build_dispatch_table();
@@ -139,6 +201,22 @@ int main(int argc, char** argv) {
     title::prepare_subtitles();
     title::prepare_solo_ghost_battle();
     title::prepare_player_name(game_settings.settings.player_name);
+    title::transformation::prepare(game_settings.settings.tag_transforms);
+    {
+        // The on-screen gamepad: with no line, shown while no controller is
+        // in use on a phone, never on a computer.
+        using host::game::TouchGamepad;
+        const TouchGamepad touch = game_settings.settings.touch_gamepad;
+#if defined(__ANDROID__)
+        constexpr TouchGamepad kOwn = TouchGamepad::kAuto;
+#else
+        constexpr TouchGamepad kOwn = TouchGamepad::kOff;
+#endif
+        const TouchGamepad mode = touch == TouchGamepad::kDefault ? kOwn : touch;
+        host::set_touch_gamepad(mode == TouchGamepad::kAuto     ? host::touch_pad::Mode::kAuto
+                                : mode == TouchGamepad::kAlways ? host::touch_pad::Mode::kAlways
+                                                                : host::touch_pad::Mode::kOff);
+    }
     title::prepare_customize_select();
     std::fprintf(stderr, "ttt2: loaded image, entry 0x%08X, %zu/%zu guest entries compiled\n",
                  image.entry_point, cafe_program_info.compiled_entries,
@@ -152,9 +230,13 @@ int main(int argc, char** argv) {
                                    image.sda2_base);
     };
     // The window's event loop needs the process's main thread; the title
-    // runs beside it. TTT2_GPU=null runs headless.
+    // runs beside it. TTT2_GPU=null runs headless, TTT2_GPU=offscreen
+    // renders without a window (on the title's thread too).
     const char* gpu = std::getenv("TTT2_GPU");
-    const bool headless = (gpu && std::strcmp(gpu, "null") == 0) || !host::open_window("Tekken Tag Tournament 2");
+    const bool offscreen = gpu && std::strcmp(gpu, "offscreen") == 0;
+    if (offscreen) host::open_offscreen();
+    const bool headless = (gpu && std::strcmp(gpu, "null") == 0) || offscreen ||
+                          !host::open_window("Tekken Tag Tournament 2");
     if (!headless) {
         std::vector<uint8_t> icon;
         uint32_t width = 0, height = 0;

@@ -26,6 +26,16 @@ std::vector<UpdatePart> update_parts(const Facts& facts, const UpdatePlan& plan)
 std::string shown_path(const fs::path& path);
 CharactersView characters_view(const Facts& facts);
 NoticeView notice_view(const Facts& facts);
+// Fighters whose update is a new export from another computer (rules.h to_reexport), none without any.
+std::optional<ReexportNotice> reexport_notice(const Facts& facts);
+// Fighters > Import from a File, Export to a File, and the page each opens (facts.transfer).
+Action import_file_action(const Facts& facts);
+Action export_file_action(const Facts& facts);
+TransferView transfer_view(const Facts& facts);
+// "652 MB", "1.2 GB".
+std::string pack_size(uint64_t bytes);
+// What every export and every file says: it is for the player's own computers only.
+std::string own_computers_only();
 
 // Dialogs.
 struct UninstallChoice {

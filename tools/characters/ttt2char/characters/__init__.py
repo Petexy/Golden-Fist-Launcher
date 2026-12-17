@@ -10,7 +10,7 @@ from .. import InputError
 
 CHARACTERS = ('kazumi', 'chloe', 'eliza', 'claudio', 'akuma', 'gigas', 'josie', 'katarina', 'master_raven', 'shaheen',
               'fahkumram', 'leroy', 'lidia', 'kunimitsu2', 'negan', 'geese', 'noctis', 'reina', 'azucena', 'miary_zo', 'victor', 'clive',
-              'azazel', 'gon')
+              'azazel', 'gon', 'angel_jin')
 GAMES = {'tekken7': 'Tekken 7', 'tekken8': 'Tekken 8', 'tekken3': 'Tekken 3'}  # (the players' names of the games)
 
 
@@ -26,3 +26,13 @@ def game_of(d):
     if isinstance(getattr(d, 'TEKKEN8_CODE', None), str):
         return 'tekken8'
     return 'tekken3' if isinstance(getattr(d, 'TEKKEN3_CODE', None), str) else 'tekken7'
+
+
+def tekken8_parts(d):
+    """[(roster id, code)] of the Tekken 8 fighters whose movesets fighter d is made of, each saved whole: its own,
+    then its TEKKEN8_BASE's (a fighter built on another's moveset: tekken8/merge.py)."""
+    parts = [(d.TEKKEN8_ID, d.TEKKEN8_CODE)]
+    base = getattr(d, 'TEKKEN8_BASE', None)
+    if base:
+        parts.append((base['id'], base['code']))
+    return parts

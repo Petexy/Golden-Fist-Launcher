@@ -22,6 +22,14 @@ constexpr uint32_t kPsRegistersBinding = 2;   // uniform uvec4[256]: PS uniform 
 constexpr uint32_t kVsTextureBinding = 8;     // + texture slot, 18 slots
 constexpr uint32_t kPsTextureBinding = 32;    // + texture slot, 18 slots
 constexpr uint32_t kTextureSlots = 18;
+// Uniform blocks (kcache banks) a shader reads at fixed indices: the bytes
+// it reads, copied per draw, as uniform buffers (TranslatedShader::block_mask).
+// Drivers hand those to the shader as constants, where reads through the
+// block's address would be loads before each draw (Turnip, Honeykrisp).
+constexpr uint32_t kVsBlockBinding = 64;      // + bank
+constexpr uint32_t kPsBlockBinding = 80;      // + bank
+constexpr uint32_t kMaxBlockBindings = 4;     // a stage's blocks bound so; more are read in place
+constexpr uint32_t kMaxBlockBytes = 16384;    // (the uniform buffer range every Vulkan device takes)
 
 struct Buffer {
     uint32_t address_lo; // bits 0-1: misalignment of the first byte
@@ -55,6 +63,17 @@ struct DrawConstants {
     // translated for one (ShaderEnvironment::fighter_look).
     uint32_t look;
     uint32_t pad;
+    // By axis, for a picture that is not 16:9 (screen-sized targets wider
+    // or higher than 16:9 times the scale): pixel_scale and texture_scale
+    // above are the y ones, these the x ones; the 2D layer drawn into the
+    // 16:9 box in the middle of the TV image has its corner at
+    // pixel_offset (image pixels): the title's pixel coordinates are
+    // (gl_FragCoord - pixel_offset) / pixel scale. 16:9: the same scales,
+    // offset 0.
+    float pixel_scale_x;
+    float texture_scale_x;
+    float pixel_offset_x;
+    float pixel_offset_y;
 };
 static_assert(sizeof(DrawConstants) % 16 == 0);
 

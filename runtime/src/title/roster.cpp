@@ -1,4 +1,6 @@
 #include "title/roster.h"
+
+#include "title/fighter_detail.h"
 #include "title/record_store.h"
 #include "title/solo_ghost.h"
 #include "title/eliza_assist.h"
@@ -16,10 +18,12 @@
 #include "title/unblurred.h"
 #include "gpu/still_draws.h"
 #include "title/damage_scaling.h"
+#include "title/effect_room.h"
 #include "title/gauge.h"
 #include "title/framedata.h"
 #include "title/language.h"
 #include "title/subtitles.h"
+#include "title/transformation.h"
 #include "title/warp.h"
 #include "outfit_menu.h"
 
@@ -317,6 +321,7 @@ uint32_t g_outfit_picks[2][2] = {};
 outfit_menu::BodySelections g_outfit_bodies;
 uint32_t g_outfit_cursor = 0, g_outfit_choice = 0;
 bool g_active = false; // any
+effect_room::Effects g_effects; // the heaviest load of the installed packs' effects (title/effect_room.h)
 
 // An added fighter's voice.
 struct Voice {
@@ -674,6 +679,39 @@ vfs::ArchiveEntry raw_file_entry(const fs::path& path, uint64_t size) {
     return entry;
 }
 
+// A body's drawn model file with fewer vertices when the player chose reduced fighters' detail
+// (title/fighter_detail.h): the archive's index needs every entry's size when it is made, so the entry keeps the
+// file's own size, the lighter model padded with zeros to it (the title reads a model by the offsets in its
+// header, never past its end), and it is made when the title first reads it (the first match with the fighter;
+// cached after that in $XDG_CACHE_HOME/ttt2/fighters). The file as it is where nothing could be reduced.
+vfs::ArchiveEntry reduced_entry(const fs::path& pack, const std::string& body, bool own, const std::string& name,
+                                uint64_t size, uint32_t key, const Flags& flags) {
+    vfs::ArchiveEntry entry;
+    entry.size = archive::stored_size(size);
+    entry.make = [pack, body, own, name, size, key, flags]() -> std::optional<std::vector<uint8_t>> {
+        auto contents = fighter_detail::reduced_file(pack, body, own, name);
+        if (contents && contents->size() <= size) contents->resize(size, 0);
+        else contents = read_file(pack / name);
+        if (!contents || contents->size() != size) return std::nullopt;
+        uint8_t raw[8];
+        std::copy(flags.begin(), flags.end(), raw);
+        return archive::store(*contents, key, raw);
+    };
+    return entry;
+}
+
+// The drawn model files of a pack's bodies (its own code's and each outfit's) by their path in the pack -> (body,
+// its own code), when the player chose reduced fighters' detail; none otherwise.
+std::map<std::string, std::pair<std::string, bool>> drawn_models(const fs::path& directory, const std::string& code,
+                                                                  const std::vector<std::string>& outfits) {
+    std::map<std::string, std::pair<std::string, bool>> out;
+    if (!fighter_detail::on()) return out;
+    for (const std::string& f : fighter_detail::drawn_files(directory, code, true)) out[f] = {code, true};
+    for (const std::string& o : outfits)
+        for (const std::string& f : fighter_detail::drawn_files(directory, o, false)) out[f] = {o, false};
+    return out;
+}
+
 // The size of a regular file, if it is one.
 std::optional<uint64_t> pack_file_size(const fs::path& path) {
     std::error_code ec;
@@ -681,6 +719,29 @@ std::optional<uint64_t> pack_file_size(const fs::path& path) {
     const uint64_t size = fs::file_size(path, ec);
     if (ec) return std::nullopt;
     return size;
+}
+
+// What each load of a pack's effects brings to a match: its alo/ folder (title/effect_room.h).
+effect_room::Effects effects_of(const fs::path& pack) {
+    effect_room::Effects effects;
+    std::error_code ec;
+    for (const char* folder : {"", "model", "texture"}) {
+        for (const auto& item : fs::directory_iterator(pack / "alo" / folder, ec)) {
+            const auto size = pack_file_size(item.path());
+            if (!size) continue;
+            if (*folder == 0) {
+                if (item.path().extension() != ".alo") continue;
+                ++effects.files;
+                effects.copied += *size;
+            } else if (folder[0] == 'm') {
+                ++effects.models;
+                effects.copied += *size;
+            } else {
+                ++effects.textures;
+            }
+        }
+    }
+    return effects;
 }
 
 // The first bytes of a stored entry of the title.
@@ -902,13 +963,17 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
     files.push_back({pack.code + kMovesetName, key_of(pack.code + kMovesetName), load(kMotionRows + 12 * donor_row + 4)});
 
     std::map<uint32_t, vfs::ArchiveEntry> entries;
+    const auto drawn = drawn_models(pack.directory, pack.code, pack.outfits);
     size_t own = 0;
     for (const File& f : files) {
         const auto donor = describe_entry(located, f.donor_key);
         const uint32_t key = f.key;
         const Flags flags = donor ? donor->flags : Flags{};
         if (const auto size = pack_file_size(pack.directory / f.name)) {
-            entries[key] = file_entry(pack.directory / f.name, *size, key, flags);
+            const auto d = drawn.find(f.name);
+            entries[key] = d == drawn.end()
+                               ? file_entry(pack.directory / f.name, *size, key, flags)
+                               : reduced_entry(pack.directory, d->second.first, d->second.second, f.name, *size, key, flags);
             ++own;
         } else if (donor) {
             const std::string from = located.at(f.donor_key).archive;
@@ -979,7 +1044,10 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
         const bool own = name.compare(0, 4, "art/") == 0 || name.compare(0, 4, "alo/") == 0;
         const std::string entry = own ? pack.code + "/" + name : name;
         const uint32_t key = part_key(name, pack.code).value_or(key_of(entry));
-        entries[key] = file_entry(item.path(), *size, key, Flags{});
+        const auto d = drawn.find(name);
+        entries[key] = d == drawn.end()
+                           ? file_entry(item.path(), *size, key, Flags{})
+                           : reduced_entry(pack.directory, d->second.first, d->second.second, name, *size, key, Flags{});
         if (name.compare(0, 4, "alo/") == 0) {
             for (const auto& outfit : pack.outfits) {
                 const uint32_t alias_key = key_of(outfit + "/" + name);
@@ -1631,6 +1699,11 @@ constexpr uint32_t kPlayerSelectId = 84, kPlayerAnimator = 7944;
 // The added fighter (its slot) a fighter is, or -1.
 int added_slot(uint32_t player) { return player ? slot_of_id(load(player + kPlayerSelectId)) : -1; }
 
+std::string_view added_code(uint32_t player) {
+    const int k = added_slot(player);
+    return k < 0 ? std::string_view() : std::string_view(g_added[k].code);
+}
+
 int added_donor(uint32_t player) {
     const int k = added_slot(player);
     return k < 0 ? -1 : static_cast<int>(g_added[k].donor);
@@ -1787,6 +1860,15 @@ void prepare_roster() {
                          pack.directory.string().c_str(), pack.code.c_str());
             continue;
         }
+        // (Its files are made for the place it names: the ids of its models, textures, moves and sounds, its cell.)
+        if (pack.slot >= 0 && static_cast<size_t>(pack.slot) != k) {
+            const Pack* other = static_cast<size_t>(pack.slot) < at.size() ? at[pack.slot] : nullptr;
+            std::fprintf(stderr,
+                         "ttt2: warning: %s is made for place %d, which %s: it gets place %zu, where its model, "
+                         "pictures and sounds can be wrong; remove the fighter and add it again\n",
+                         pack.directory.string().c_str(), pack.slot,
+                         other ? (other->directory.string() + " has").c_str() : "the game does not have", k);
+        }
         Added& added = g_added[k];
         added.id = kFirstAddedId + static_cast<uint32_t>(k);
         added.records[0] = kFirstAddedRecord + 2 * static_cast<uint32_t>(k);
@@ -1862,6 +1944,7 @@ void prepare_roster() {
         prepare_art(pack, k, directory / "shared");
         prepare_costumes(pack, *donor, k);
         g_active = true;
+        g_effects = effect_room::most(g_effects, effects_of(pack.directory));
         std::fprintf(stderr, "ttt2: added the fighter %s from %s (id %u)\n", pack.code.c_str(), pack.directory.string().c_str(),
                      added.id);
     }
@@ -1874,6 +1957,15 @@ void prepare_roster() {
         add_shared(armor);
     }
     if (!g_active) return;
+    if (fighter_detail::on()) { // (the lighter models made while the title starts, so no match waits for its own)
+        std::vector<fighter_detail::Body> bodies;
+        for (const Added& a : g_added) {
+            if (!a.active) continue;
+            bodies.push_back({a.pack, a.code, true});
+            for (const Outfit& o : a.outfits) bodies.push_back({a.pack, o.code, false});
+        }
+        fighter_detail::prepare_in_background(std::move(bodies));
+    }
     find_team_items(directory / "shared", add_shared(directory / "shared"));
     patch_sounds();
     place_cells();
@@ -5219,7 +5311,11 @@ void cafe::title::install_unblurred() {
         for (const Outfit& outfit : a.outfits) codes.push_back(outfit.code);
         for (const std::string& code : codes) {
             std::ifstream in(a.pack / (code + ".nud"), std::ios::binary);
-            const std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
+            std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
+            if (fighter_detail::on()) { // (its polygons' indices as the reduced model draws them)
+                if (auto reduced = fighter_detail::reduced_file(a.pack, code, code == a.code, code + ".nud"))
+                    nud = std::move(*reduced);
+            }
             const size_t found = g_unblurred.add(nud, a.unblurred);
             std::fprintf(stderr, "ttt2: %s: %zu polygons of %zu meshes drawn without motion blur\n", code.c_str(), found,
                          a.unblurred.size());
@@ -5284,7 +5380,8 @@ PPC_FUNC(sub_069D8B30) {
     ctx.lr = lr;
 }
 
-// A fighter vanished in a warp (title/warp.cpp) is not drawn: the title
+// A fighter vanished in a warp (title/warp.cpp), or whose body is drawn in his
+// other shape (title/transformation.cpp), is not drawn: the title
 // draws a model from its bones' local transforms as its update leaves them
 // (the hit test, the effects and the camera take the world matrices the
 // update makes from them), so their axes are collapsed as the update ends,
@@ -5335,13 +5432,14 @@ PPC_FUNC(sub_069DF470) {
     const uint32_t model = ctx.r[3];
     if (!g_collapsed.empty()) restore_bones(model);
     sub_069DF470_orig(ctx, base);
-    if (g_posed_weapons.empty() && !warp::warping()) return;
+    const bool hiding = warp::warping() || transformation::hiding();
+    if (g_posed_weapons.empty() && !hiding) return;
     const uint32_t r3 = ctx.r[3], lr = ctx.lr;
     weapon_points(ctx, base, model);
-    if (warp::warping()) {
+    if (hiding) {
         ctx.r[3] = model;
         cafe_ppc_lookup(load(load(model + kModelInterface) + 68))(ctx, base);
-        if (warp::vanished(ctx.r[3])) collapse_bones(model);
+        if (warp::vanished(ctx.r[3]) || transformation::hidden(ctx.r[3])) collapse_bones(model);
     }
     ctx.r[3] = r3;
     ctx.lr = lr;
@@ -5368,29 +5466,74 @@ PPC_FUNC(sub_069DF470) {
 // it at the touchdown (as TTT2's own landing does, sub_04336854 @0x43371ac),
 // so its landing cancel runs. Chained air moves (0x822C again) keep the arc;
 // 0x8226 in an air move restarts it from where the player is (dive kicks).
-// An air move that throws a projectile (Akuma's air fireball: frame 16)
-// hangs at its height until it has thrown it: falling on, one made late in
-// the jump touched down first, and going to ground_fall skipped the throw.
+// Tekken 7 holds an arc still with its 0x822b (the importer's 0x8252, value 1
+// on, 0 off): its per-frame step does nothing then (no gravity, no height
+// change, no landing; the vertical speed is kept). The jump rows into the air
+// fireballs and Geese's air Shippukens take it, and those moves let go on
+// their frame 17, after the throw at 16, scaling the arc (0x822d, the
+// importer's 0x8251: rising 130 / 100, falling 100 / 80); the dive kicks hold
+// from their frame 1 to 8..11. A move's own 0x8226 keeps the hold when an arc
+// is on (Geese's Shippuken from a jump: held, then up at 104 mm/frame); it
+// starts one from none without it. Without the hold an air fireball made late
+// in the jump touched down before its throw.
+// A baked move whose speed rows (0x812A, 1/4096ths from their frame on) slow
+// its frame count flies the arc in game frames all the same, as Tekken 7's
+// does (it slows only the animation; Akuma's Demon Flip plays at 70% from
+// frame 5 to 25): the importer bakes its heights at its frames' game times
+// (convert/arcs.py time()), and an air move cancelled out of it starts with
+// the height and speed of that time (arc_time: the same rows, the same sums).
+// An air special cancelled out of a jump (Eliza's dive kicks, Akuma's air
+// Tatsumaki) scales the arc as Tekken 7 does when it takes the row (its
+// action 0x822d: vertical speed and gravity by A % and B %, rising 150 / 80,
+// falling 100 / 40 or 60: a falling startup hangs): the row's requirement
+// list runs 0x8251 (value bytes rising A, B, falling A, B; the importer's
+// specialcancels.restore_jump_specials) as it is taken, and the air move
+// that continues the arc next takes the scales for the way the arc goes
+// (0x8251 taken in an air move flying the arc scales it at once, as Tekken 7's
+// 0x822d always does). An arc a move starts as it comes out of a move with none
+// starts where that move left the player (Geese's f+1+2 into Shippuken: on
+// the floor), not where the move change put him: TTT2 lifts a move of
+// bitfield 0x40 to its pose's height as it starts (Tekken 7's bit 25: on the
+// heavy one, not on the light one, which Tekken 7 flies alike): 1.2 m up.
 namespace {
 constexpr uint32_t kPlayerY = 4, kPlayerFrame = 212, kPlayerFrame2 = 240, kPlayerFrameF = 248,
                    kPlayerFrameF2 = 252, kPlayerFrameFixed = 256, kPlayerMove = 280, kPlayerVy = 360,
                    kPlayerHold = 424, kPlayerHover = 901, kPlayerGravityMode = 132, kPlayerSlow1 = 1712,
                    kPlayerSlow2 = 1720;
 constexpr uint32_t kMoveGroundFall = 0x48, kMoveProperties = 0x50; // properties: 12 B {frame, id, value}
-constexpr uint32_t kProjectileSpawnProp = 0x8168;
 constexpr uint32_t kSlowMotionScale = 0x1030CD80; // f32 (sub_04E1A410)
 constexpr float kTitleGravity = 6.0f;             // 0x102520E4
-constexpr uint32_t kArcProp = 0x8226, kArcBakedProp = 0x822D, kArcAirMoveProp = 0x822C;
+constexpr uint32_t kArcProp = 0x8226, kArcBakedProp = 0x822D, kArcAirMoveProp = 0x822C, kArcScaleProp = 0x8251,
+                   kArcHoldProp = 0x8252;
+constexpr uint32_t kSpeedProp = 0x812A, kSpeedOne = 4096, kFromTheStart = 0x8001;
 constexpr uint32_t kHeld = 2;                     // player +424 while an air move waits for the touchdown
 
 struct Arc2D {
     enum Mode { kNone, kBaked, kPhysics } mode = kNone;
     float a = 0, g = 0;
     uint32_t move = 0;      // kBaked: the baked move; kPhysics: the air move
-    int32_t f0 = 0, n = 0;  // kBaked: the arc's first frame, the frame of the last step - f0
+    int32_t f0 = 0;         // kBaked: the arc's first frame
+    float n = 0;            // kBaked: the game frames from f0 to the frame of the last step (arc_time)
     float y = 0, vy = 0;    // kPhysics: after the last step
+    bool hold = false;      // held still (kArcHoldProp; kept by a new arc while one is on, as Tekken 7's +0x2b3)
+    uint32_t scaled_move = 0;  // the move and frame an arc in flight was last scaled in (each scale acts once)
+    uint32_t scaled_frame = 0;
 };
 std::map<uint32_t, Arc2D> g_arcs; // by player
+// An air special's arc scales (kArcScaleProp's value), taken by the next air move out of `from` (the move the row
+// was taken in: the jump, or the air move itself when the action runs after the move changed), by player.
+struct ArcScale {
+    uint32_t value = 0, from = 0;
+};
+std::map<uint32_t, ArcScale> g_arc_scales;
+
+// The arc's vertical speed and gravity scaled as Tekken 7's 0x822d (0x14071b8ce) does, by the value's rising or
+// falling pair (none at the top, as Tekken 7's tests 630 / 631: vy > 0, vy < 0).
+void scale_arc(uint32_t value, float& vy, float& g) {
+    const uint32_t pair = vy > 0.0f ? value >> 16 : vy < 0.0f ? value : 0x6464;
+    vy *= static_cast<float>(pair >> 8 & 0xFF) / 100.0f;
+    g *= static_cast<float>(pair & 0xFF) / 100.0f;
+}
 
 float slow_motion(uint32_t player) { // sub_04E1A410
     const float k = loadf(kSlowMotionScale);
@@ -5418,25 +5561,74 @@ void continue_move(uint32_t player, uint32_t frame) {
     if (static_cast<int32_t>(load(player + kPlayerFrame)) < static_cast<int32_t>(frame)) set_frame(player, frame);
 }
 
-// Whether the move throws a projectile after frame `frame`.
-bool throws_after(uint32_t move, int32_t frame) {
-    uint32_t row = load(move + kMoveProperties);
-    for (int i = 0; row != 0 && i < 256; ++i, row += 12) {
-        const uint32_t at = load(row), id = load(row + 4);
-        if (at == 0 && id == 0) break;
-        if (id == kProjectileSpawnProp && at < 0x4000 && static_cast<int32_t>(at) > frame) return true;
-    }
-    return false;
+float arc_height(const Arc2D& s, float n) {
+    return n * s.a - s.g * n * (n + 1.0f) / 2.0f;
 }
 
-float arc_height(const Arc2D& s, int32_t n) {
-    const float f = static_cast<float>(n);
-    return f * s.a - s.g * f * (f + 1.0f) / 2.0f;
+// The game frames baked move `move` takes from its frame f0 to `frame`: its
+// frame count runs at the speed of its last speed row at or before it (from
+// the start: 1); convert/arcs.py time() (speeds(): rows at frame 0x8001 are
+// at frame 1, other frames from 0x4000 on are left out).
+float arc_time(uint32_t move, int32_t f0, int32_t frame) {
+    std::vector<std::pair<float, float>> speeds; // (frame, value)
+    uint32_t row = load(move + kMoveProperties);
+    for (int i = 0; row != 0 && i < 256; ++i, row += 12) {
+        const uint32_t at = load(row), id = load(row + 4), value = load(row + 8);
+        if (at == 0 && id == 0) break;
+        if (id == kSpeedProp && (at < 0x4000 || at == kFromTheStart))
+            speeds.emplace_back(at == kFromTheStart ? 1.0f : static_cast<float>(at), static_cast<float>(value));
+    }
+    std::sort(speeds.begin(), speeds.end());
+    const float start = static_cast<float>(f0), end = static_cast<float>(frame), one = kSpeedOne;
+    float t = 0.0f, f = start, v = one;
+    for (const auto& [at, value] : speeds)
+        if (at <= start && value > 0.0f) v = value;
+    for (const auto& [at, value] : speeds) {
+        if (at <= start || at >= end) continue;
+        t += (at - f) * one / v;
+        f = at;
+        if (value > 0.0f) v = value;
+    }
+    return t + std::max(0.0f, end - f) * one / v;
 }
 
 void arc_property(uint32_t player, uint32_t id, uint32_t value) {
-    Arc2D& s = g_arcs[player];
     const uint32_t move = load(player + kPlayerMove);
+    Arc2D& s = g_arcs[player];
+    if (id == kArcHoldProp) { // (a property, or a row's action: on or off, as Tekken 7's 0x822b)
+        if (traces().projectiles && s.hold != (value != 0))
+            std::fprintf(stderr, "ttt2: %08X arc %s at %.0f mm, vy %.1f, move frame %u\n", player,
+                         value ? "held" : "let go", loadf(player + kPlayerY), loadf(player + kPlayerVy),
+                         load(player + kPlayerFrame));
+        s.hold = value != 0;
+        return;
+    }
+    if (id == kArcScaleProp) { // (a row's action: the move is still the one it is taken in)
+        if (s.mode == Arc2D::kPhysics && s.move == move) { // an arc in flight: scaled now (once a move frame)
+            const uint32_t frame = load(player + kPlayerFrame);
+            if (s.scaled_move == move && s.scaled_frame == frame) return;
+            s.scaled_move = move, s.scaled_frame = frame;
+            float vy = loadf(player + kPlayerVy);
+            const float vy0 = vy, g0 = s.g;
+            scale_arc(value, vy, s.g);
+            storef(player + kPlayerVy, vy);
+            s.vy = vy;
+            if (traces().projectiles)
+                std::fprintf(stderr, "ttt2: %08X arc scaled in flight (%08X): vy %.1f -> %.1f, gravity %.2f -> %.2f\n",
+                             player, value, vy0, vy, g0, s.g);
+            return;
+        }
+        g_arc_scales[player] = ArcScale{value, move};
+        return;
+    }
+    // the scales of a row taken in the move the arc is in, for the air move that continues it now (each air move
+    // that starts takes or drops them; a new jump drops them)
+    ArcScale scale{};
+    if (const auto it = g_arc_scales.find(player); it != g_arc_scales.end() && s.move != move) {
+        if (id == kArcAirMoveProp && (it->second.from == s.move || it->second.from == move))
+            scale = it->second; // (taken in the move the arc is in, or run as the new move started)
+        if (id == kArcAirMoveProp || it->second.from != move) g_arc_scales.erase(it);
+    }
     const float a = static_cast<float>(value >> 24), g = static_cast<float>((value >> 16) & 0xFF) / 10.0f;
     if (id == kArcBakedProp) {
         s = Arc2D{};
@@ -5445,28 +5637,44 @@ void arc_property(uint32_t player, uint32_t id, uint32_t value) {
         s.g = g;
         s.move = move;
         s.f0 = static_cast<int32_t>(value & 0xFF);
-        s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
+        s.n = arc_time(move, s.f0, static_cast<int32_t>(load(player + kPlayerFrame)));
     } else if (id == kArcAirMoveProp) {
         if (s.move == move) return; // the property runs again
+        float vy;
         if (s.mode == Arc2D::kBaked) {
-            const int32_t n = std::max(0, s.n);
+            const float n = std::max(0.0f, s.n);
             storef(player + kPlayerY, std::max(1.0f, arc_height(s, n)));
-            storef(player + kPlayerVy, s.a - s.g * static_cast<float>(n));
+            vy = s.a - s.g * n;
         } else if (s.mode == Arc2D::kPhysics) {
             storef(player + kPlayerY, s.y);
-            storef(player + kPlayerVy, s.vy);
+            vy = s.vy;
         } else {
             return;
         }
+        if (scale.from) {
+            const float vy0 = vy, g0 = s.g;
+            scale_arc(scale.value, vy, s.g);
+            if (traces().projectiles)
+                std::fprintf(stderr, "ttt2: %08X arc scaled (%08X): vy %.1f -> %.1f, gravity %.2f -> %.2f\n", player,
+                             scale.value, vy0, vy, g0, s.g);
+        }
+        storef(player + kPlayerVy, vy);
         store8(player + kPlayerHover, 0);
         s.mode = Arc2D::kPhysics;
         s.move = move;
     } else { // kArcProp: an arc from where the player is
-        if (s.mode == Arc2D::kPhysics && s.move != move) { // a new move: undo the move change's height
+        if (s.mode != Arc2D::kBaked && s.move != 0 && s.move != move) { // a new move: undo the move change's height
+            if (s.mode == Arc2D::kNone && traces().projectiles)
+                std::fprintf(stderr, "ttt2: %08X arc from %.0f mm, where the move before left him (not %.0f)\n",
+                             player, s.y, loadf(player + kPlayerY));
             storef(player + kPlayerY, s.y);
             storef(player + kPlayerVy, s.vy);
         }
-        if (s.mode != Arc2D::kPhysics) s = Arc2D{};
+        if (s.mode != Arc2D::kPhysics) { // (an arc from none starts without the hold: Tekken 7's 0x8226)
+            const bool hold = s.mode != Arc2D::kNone && s.hold;
+            s = Arc2D{};
+            s.hold = hold;
+        }
         s.mode = Arc2D::kPhysics;
         s.move = move;
         s.g = g;
@@ -5619,6 +5827,9 @@ PPC_FUNC(sub_03AE86A0_orig);
 PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     const uint32_t player = ctx.r[3], id = load(ctx.r[4]);
     if (id == win_pose::kHandoverProperty && held_handover(player, load(ctx.r[4] + 4))) return;
+    if (transformation::takes_call(player, id, load(ctx.r[4] + 4))) return;
+    if (const uint32_t value = load(ctx.r[4] + 4), with = transformation::called_with(player, id, value); with != value)
+        ctx.r[4] = transformation::action(id, with);
     // (each property comes twice, pass 1 then 0: acted on once)
     if ((id == gauge::kAdd || id == gauge::kNoGain || id == gauge::kFlash || id == gauge::kMaxAdd ||
          id == gauge::kStop) &&
@@ -5627,8 +5838,19 @@ PPC_FUNC(sub_03AE86A0) { // a move property (player r3, {id, value} r4, pass r5)
     if ((id == kArcProp || id == kArcBakedProp || id == kArcAirMoveProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         arc_property(player, id, load(ctx.r[4] + 4));
-    if (id == kContinueProp && ctx.r[5] == 0 && slot_of_id(load(player + kPlayerSelectId)) >= 0)
-        continue_move(player, load(ctx.r[4] + 4));
+    if (id == kArcHoldProp && slot_of_id(load(player + kPlayerSelectId)) >= 0) // (a property or a row's action)
+        arc_property(player, id, load(ctx.r[4] + 4));
+    if (id == kArcScaleProp && slot_of_id(load(player + kPlayerSelectId)) >= 0) { // (a requirement list's action)
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: %08X arc scale %08X (pass %u) in move frame %u\n", player, load(ctx.r[4] + 4),
+                         ctx.r[5], load(player + kPlayerFrame));
+        arc_property(player, id, load(ctx.r[4] + 4));
+    }
+    if (id == kContinueProp && ctx.r[5] == 0) {
+        const uint32_t value = load(ctx.r[4] + 4);
+        if (transformation::quickened(player)) continue_move(player, transformation::continued(player, value));
+        else if (slot_of_id(load(player + kPlayerSelectId)) >= 0) continue_move(player, value);
+    }
     if ((id == kSummonProp || id == kDismissProp || id == kHoldProp) && ctx.r[5] == 0 &&
         slot_of_id(load(player + kPlayerSelectId)) >= 0)
         summon_property(player, id, load(ctx.r[4] + 4));
@@ -5990,6 +6212,7 @@ PPC_FUNC(sub_0414E7E4) {
     const bool trace = trace_eliza_assist(player) && trace_glide_move(player);
     const bool noctis_trace = trace_noctis_air(player);
     sub_0414E7E4_orig(ctx, base);
+    ctx.r[3] = transformation::choose(player, ctx.r[3]);
     if (noctis_trace && ctx.r[3]) {
         const uint32_t row = ctx.r[3];
         std::fprintf(stderr,"noctis-air SELECT player=%08X frame=%u buttons=%08X mode=%08X target=%u window=%u-%u start=%u\n",
@@ -6057,23 +6280,25 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
     trace_noctis_air_step(player);
     const bool own = ctx.lr < 0x04336854 || ctx.lr >= 0x0433AF5C;
     if (own) trace_assist_follow(player);
-    const auto it = own ? g_arcs.find(player) : g_arcs.end();
+    auto it = own ? g_arcs.find(player) : g_arcs.end();
+    if (own && it == g_arcs.end() && slot_of_id(load(player + kPlayerSelectId)) >= 0)
+        it = g_arcs.emplace(player, Arc2D{}).first; // (an added fighter's height is kept from his first frame on)
     if (it == g_arcs.end() || it->second.mode == Arc2D::kNone) {
         sub_04336854_orig(ctx, base);
         if (own) correct_noctis_assault_exit(player);
+        if (it != g_arcs.end()) // where the player is, for an arc the next move starts (arc_property)
+            it->second.y = loadf(player + kPlayerY), it->second.move = load(player + kPlayerMove);
         return;
     }
     Arc2D& s = it->second;
-    // An air move hangs where it is until it has thrown its projectile, as Tekken 7's air fireball does (thrown
-    // right after the take-off it comes out just above the floor; falling on, one started late in the jump landed
-    // well before its throw): TTT2's gravity step leaves it still (vy = its gravity, which the step takes off).
-    const float hang_y = loadf(player + kPlayerY);
-    const bool hangs = s.mode == Arc2D::kPhysics && hang_y > 0.0f && load(player + kPlayerMove) == s.move &&
-                       throws_after(s.move, static_cast<int32_t>(load(player + kPlayerFrame)));
-    if (hangs) {
+    // A held arc stays where it is, its vertical speed kept for when it is let go (Tekken 7's step does nothing while
+    // its +0x2b3 is set): TTT2's gravity step leaves it still (vy = its gravity, which the step takes off).
+    const float held_y = loadf(player + kPlayerY), held_vy = loadf(player + kPlayerVy);
+    const bool held = s.mode == Arc2D::kPhysics && s.hold && held_y > 0.0f && load(player + kPlayerMove) == s.move;
+    if (held) {
         storef(player + kPlayerVy, kTitleGravity * slow_motion(player));
         if (traces().projectiles)
-            std::fprintf(stderr, "ttt2: %08X hangs at %.0f mm at frame %u, to throw\n", player, hang_y,
+            std::fprintf(stderr, "ttt2: %08X held at %.0f mm (vy %.1f kept) at frame %u\n", player, held_y, held_vy,
                          load(player + kPlayerFrame));
     } else if (s.mode == Arc2D::kPhysics) {
         const uint32_t mode = load(player + kPlayerGravityMode);
@@ -6083,10 +6308,10 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
     sub_04336854_orig(ctx, base);
     if (own) correct_noctis_assault_exit(player);
     const uint32_t move = load(player + kPlayerMove);
-    if (hangs && move == s.move) storef(player + kPlayerY, hang_y), storef(player + kPlayerVy, 0.0f);
+    if (held && move == s.move) storef(player + kPlayerY, held_y), storef(player + kPlayerVy, held_vy);
     if (s.mode == Arc2D::kBaked) {
         if (move == s.move) {
-            s.n = static_cast<int32_t>(load(player + kPlayerFrame)) - s.f0;
+            s.n = arc_time(move, s.f0, static_cast<int32_t>(load(player + kPlayerFrame)));
         } else {
             s.mode = Arc2D::kNone; // into a move that does not continue it (the landing, a hit)
         }
@@ -6104,6 +6329,7 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
             set_frame(player, ground_fall);
         s.mode = Arc2D::kNone;
     }
+    if (s.mode == Arc2D::kNone) s.y = loadf(player + kPlayerY), s.move = move, s.hold = false; // (as above)
 }
 
 // ------------------------------------------------------------------ effect room
@@ -6112,28 +6338,27 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
 // (sub_06D2BB54 sets the configuration, sub_08C0F368 makes them): 200 effect
 // files (sub_08BF4D30: r4 at +24), 200 models (sub_08BF4D38: r5 at +56) and
 // 500 textures (sub_08BF4D44: r5 at +40), for the common effects, the stage's,
-// the mode's and the four fighters of a match (a solo fighter's partner slot
-// loads it again). Registering past a pool's end fails silently, and the stage
-// loads last: an added fighter's effects (converted from Tekken 7's, 30-50
-// files) left a stage without its floor. Each pool is made three times its
-// size while added fighters are installed (a few kB of nodes).
-constexpr uint32_t kEffectRoom = 3;
-
+// the mode's and the four fighter loads of a match (a solo fighter's partner
+// slot loads it again). Registering past a pool's end fails silently, and the
+// stage loads last: a Tekken 7 fighter's effects (30-50 files) left a stage
+// without its floor, two of Clive (193 files, 162 models a load) left the
+// whole stage out. While added fighters are installed each pool gets room for
+// four loads of the heaviest pack's (title/effect_room.h; a few kB of nodes).
 PPC_FUNC(sub_08BF4D30_orig);
 PPC_FUNC(sub_08BF4D30) {
-    if (g_active) ctx.r[4] *= kEffectRoom;
+    if (g_active) ctx.r[4] = effect_room::count(ctx.r[4], g_effects.files);
     sub_08BF4D30_orig(ctx, base);
 }
 
 PPC_FUNC(sub_08BF4D38_orig);
 PPC_FUNC(sub_08BF4D38) {
-    if (g_active) ctx.r[5] *= kEffectRoom;
+    if (g_active) ctx.r[5] = effect_room::count(ctx.r[5], g_effects.models);
     sub_08BF4D38_orig(ctx, base);
 }
 
 PPC_FUNC(sub_08BF4D44_orig);
 PPC_FUNC(sub_08BF4D44) {
-    if (g_active) ctx.r[5] *= kEffectRoom;
+    if (g_active) ctx.r[5] = effect_room::count(ctx.r[5], g_effects.textures);
     sub_08BF4D44_orig(ctx, base);
 }
 
@@ -6163,7 +6388,12 @@ PPC_FUNC(sub_08BF4D44) {
 // from frame to frame (Akuma's air fireball, down and ahead), level
 // sideways; before the projectile has moved, the way its row gives (the
 // effect library gives a particle the emitter's frame when it is spawned,
-// and the look's bodies are spawned in its first frame).
+// and the look's bodies are spawned in its first frame). A projectile that
+// turns into the next on its hit (Tekken 7's projectile chains: Akuma's
+// Shakunetsu, Geese's Double Reppuken; convert/moveset.py PROJ_CONTACT) keeps
+// its slot: TTT2's cancel run (sub_041CEFA8) gives the slot the row its cancel
+// names (+60: the player's moveset +344's row move_id, re-initialised the
+// next frame where it is), so the look rides on with the next link.
 //
 // Tekken 7 places some emitters from the floor's height rather than the bone's
 // (ground smoke, a low wave): the converter puts them in a second file of the
@@ -6215,8 +6445,10 @@ struct ProjectileLook {
     float before[3]; // the slot's place when the look started (its last projectile's until the first update)
     bool moved;
     float last[3] = {}, way[3] = {}; // its place last seen and the way it went from there (none yet: 0)
+    uint32_t player = 0;             // the projectile's fighter (its slot's)
 };
 std::map<uint32_t, uint32_t> g_last_projectile;    // player -> the slot initialised last
+std::map<uint32_t, uint32_t> g_projectile_owner;   // slot -> the player that threw it (sub_041CE354)
 std::map<uint32_t, std::chrono::steady_clock::time_point> g_projectile_thrown; // player -> when
 std::map<uint32_t, ProjectileLook> g_projectile_looks; // effect object -> the projectile it rides
 
@@ -6421,8 +6653,52 @@ bool staying_place(PPCContext& ctx, uint8_t* base, uint32_t effect, uint32_t fil
 
 PPC_FUNC(sub_041CE354_orig);
 PPC_FUNC(sub_041CE354) {
-    if (g_active) g_last_projectile[ctx.r[5]] = ctx.r[3], g_projectile_thrown[ctx.r[5]] = std::chrono::steady_clock::now();
+    if (g_active) {
+        g_last_projectile[ctx.r[5]] = ctx.r[3], g_projectile_thrown[ctx.r[5]] = std::chrono::steady_clock::now();
+        g_projectile_owner[ctx.r[3]] = ctx.r[5];
+    }
     sub_041CE354_orig(ctx, base);
+}
+
+// A projectile turning into another (its cancel row with option 0x40, sub_041CEFA8: Tekken 7's projectile chains,
+// convert/moveset.py PROJ_CONTACT) loses its fighter: the cancel run clears the slot's +64 so that the next frame's
+// initialisation (sub_041CE5A8: with +64 0 it keeps the slot's place and speed, takes the new row's hits, life and
+// delay and spawns no effect) leaves it where it is, and +64 stays 0. Its hit and end sounds (the row's +64 / +72:
+// sub_041CF114, sub_041CED84) play a sound of the fighter's own (>= 172) through that fighter: 0 there was a guest
+// fault on the next link's hit (Akuma's Shakunetsu, whose links carry his own hit sound). Tekken 7 keeps the
+// owner (+0x60) and marks the turn apart (+0x42, set by 0x14075f8c0; its initialisation 0x140757760 then keeps
+// place and speed too), so an added fighter's projectile gets its fighter back once it is initialised in place;
+// TTT2's own fighters' stay as they were.
+constexpr uint32_t kProjectilePlayer = 64;
+PPC_FUNC(sub_041CE5A8_orig);
+PPC_FUNC(sub_041CE5A8) {
+    const uint32_t slot = ctx.r[3];
+    const auto owner = g_active && load(slot + kProjectilePlayer) == 0 ? g_projectile_owner.find(slot)
+                                                                        : g_projectile_owner.end();
+    sub_041CE5A8_orig(ctx, base);
+    if (owner != g_projectile_owner.end() && slot_of_id(load(owner->second + kPlayerSelectId)) >= 0 &&
+        load(slot + kProjectileFree) != 0xFFFFFFFF) {
+        store(slot + kProjectilePlayer, owner->second);
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: projectile %08X turned into row %08X in place (hits %u, delay %u), its fighter %08X\n",
+                         slot, load(slot + kProjectileRow), load(slot + 40), load(slot + 52), owner->second);
+    }
+}
+
+// Projectile row `from` of the player's own moveset turns into row `to` on a contact: a row of its cancel list
+// with option 0x40 names `to` (a cancel row: +0 its command, 0x8000 the list's end; +28 the projectile, +30 the
+// option; 32 bytes; the moveset's projectiles at +344, 136 bytes each).
+constexpr uint32_t kRowCancels = 80, kCancelSize = 32, kCancelEnd = 0x8000, kCancelTarget = 28, kCancelOption = 30;
+constexpr uint32_t kTurnsInto = 0x40, kMovesetProjectiles = 344, kProjectileRowSize = 136;
+bool turns_into(uint32_t player, uint32_t from, uint32_t to) {
+    const uint32_t moveset = player ? load(player + kPlayerMoveset) : 0;
+    const uint32_t table = moveset ? load(moveset + kMovesetProjectiles) : 0;
+    uint32_t c = from ? load(from + kRowCancels) : 0;
+    if (!table || !c) return false;
+    for (int n = 0; n < 64 && load(c) != kCancelEnd; ++n, c += kCancelSize)
+        if ((load16(c + kCancelOption) & kTurnsInto) && table + kProjectileRowSize * load16(c + kCancelTarget) == to)
+            return true;
+    return false;
 }
 
 // A projectile look's place: where its projectile is, or out of sight once it is gone. -> false for other effects.
@@ -6437,11 +6713,19 @@ bool projectile_look_place(PPCContext& ctx, uint8_t* base, uint32_t effect, uint
         const auto last = g_last_projectile.find(player); // a new look: the player's newest projectile
         const uint32_t slot = last == g_last_projectile.end() ? 0 : last->second;
         ProjectileLook started{file, owner, slot, slot ? load(slot + kProjectileRow) : 0, {}, false};
+        started.player = player;
         for (int i = 0; i < 3 && slot; ++i) started.before[i] = loadf(slot + 4 * i);
         look = g_projectile_looks.insert_or_assign(effect, started).first;
     }
     ProjectileLook& l = look->second;
     const uint32_t slot = l.slot;
+    if (slot && load(slot + kProjectileFree) != 0xFFFFFFFF && load(slot + kProjectileRow) != l.row &&
+        turns_into(l.player, l.row, load(slot + kProjectileRow))) { // the chain's next link
+        if (traces().projectiles)
+            std::fprintf(stderr, "ttt2: projectile look %08X: its projectile turned into row %08X\n", effect,
+                         load(slot + kProjectileRow));
+        l.row = load(slot + kProjectileRow);
+    }
     if (slot && load(slot + kProjectileFree) != 0xFFFFFFFF && load(slot + kProjectileRow) == l.row) {
         float at[3];
         for (int i = 0; i < 3; ++i) at[i] = loadf(slot + 4 * i);
@@ -6683,15 +6967,31 @@ PPC_FUNC(sub_08BE56E4) {
 constexpr uint32_t kSkinningRoom = 3;
 // The resource manager's pool (sub_08A7ED8C: r3 the manager, 0x1084FEF0; r5
 // its size, 20 MiB, allocated there) holds the effect files a match copies in
-// ("alo copy": the common ones, the stage's and each fighter's; Geese's and
-// Noctis's together took 7.5 MB), textures while they load and much else: two
-// fighters with many effects filled it and the match did not load (an
-// allocation of the effect copies failed, sub_08A7A460 @0x08A7C5E4). With added
-// fighters it is twice the size.
-constexpr uint32_t kResourcePool = 0x1400000, kResourcePoolRoom = 2;
+// ("alo copy": the common ones, the stage's and each fighter load's effect
+// files and models; Geese's and Noctis's together took 7.5 MB), textures while
+// they load and much else: two fighters with many effects filled it and the
+// match did not load (an allocation of the effect copies failed, sub_08A7A460
+// @0x08A7C5E4: two of Clive, 10 MB of copies a load, at twice the size). With
+// added fighters it has room for four loads of the heaviest pack's copies, at
+// least twice its size (title/effect_room.h).
+constexpr uint32_t kResourcePool = effect_room::kTitlePool;
 PPC_FUNC(sub_08A7ED8C_orig);
 PPC_FUNC(sub_08A7ED8C) {
-    if (g_active && ctx.r[5] == kResourcePool) ctx.r[5] = kResourcePoolRoom * kResourcePool;
+    if (g_active && ctx.r[5] == kResourcePool) {
+        const auto pool = effect_room::pool(kResourcePool, g_effects.copied);
+        if (pool.capped)
+            std::fprintf(stderr, "ttt2: warning: the added fighters' effects need more memory than the game can give "
+                                 "them (%llu MB for four loads of the heaviest): two such fighters in a match may not "
+                                 "load\n", static_cast<unsigned long long>(effect_room::kLoads * g_effects.copied >> 20));
+        if (traces().roster)
+            std::fprintf(stderr, "ttt2: roster: effect room for loads of up to %u effect files, %u models, %u textures, "
+                                 "%.1f MB copied: resource pool %u MB, library pools %u/%u/%u\n", g_effects.files,
+                         g_effects.models, g_effects.textures, g_effects.copied / 1048576.0, pool.size >> 20,
+                         effect_room::count(effect_room::kTitleFiles, g_effects.files),
+                         effect_room::count(effect_room::kTitleModels, g_effects.models),
+                         effect_room::count(effect_room::kTitleTextures, g_effects.textures));
+        ctx.r[5] = pool.size;
+    }
     sub_08A7ED8C_orig(ctx, base);
 }
 

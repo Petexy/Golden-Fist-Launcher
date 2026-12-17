@@ -5,7 +5,7 @@
 <h1 align="center">Golden Fist Launcher</h1>
 
 <p align="center">
-  <b>Tekken Tag Tournament 2 Wii U Edition as a native PC game, with the fighters of Tekken 7 and Tekken 8.</b>
+  <b>Tekken Tag Tournament 2 Wii U Edition as a native game for PCs and Android phones, with the fighters of Tekken 7 and Tekken 8.</b>
 </p>
 
 <p align="center">
@@ -22,8 +22,10 @@
 </p>
 
 Golden Fist Launcher (called Ultimate Launcher up to 0.8.0) builds, installs, updates and starts an unofficial native
-PC port of **Tekken Tag Tournament 2 Wii U Edition**, made from **your own copy** of the game, on Linux and Windows.
-It also adds the fighters of **Tekken 7** and **Tekken 8** to the roster, made from your own Steam games.
+port of **Tekken Tag Tournament 2 Wii U Edition**, made from **your own copy** of the game, on Linux PCs (x86-64 and
+64-bit ARM), Windows PCs and Android phones.
+It also adds fighters from **Tekken 7** and **Tekken 8** to the roster, made from your own Steam games, and Gon from
+your own **Tekken 3**.
 
 The port is not an emulator: the game's code is translated to C++ ahead of time and runs as a native program, with
 its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](docs/HOW_IT_WORKS.md)).
@@ -67,22 +69,28 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 
 ## Features
 
-### The game, native on your PC
+### The game, native on your PC or phone
 
 - **No emulation**: the intro, the menus, character select, arcade mode and versus matches, with sound and saves, run
-  as native code; the Wii U's system libraries are rewritten for the PC.
+  as native code; the Wii U's system libraries are rewritten as the port's own code.
 - **120 frames per second** on displays of 100 Hz and more, with the game's logic still at 60, and **even frame
   pacing** on 120 Hz and 240 Hz displays.
 - **Higher resolutions**: up to 4x the original 720p (5120x2880), chosen for your display by default.
+- **No black bars** on ultrawide, 16:10 and phone screens: the fights fill the screen, the HUD stays 16:9 in the
+  middle.
 - **No forced input delay**: the two frames the Wii U game waits after each button press are gone (a setting puts
   them back).
+- **Linux on 64-bit ARM** too, such as Apple silicon Macs with Asahi Linux: the launcher builds the game for that
+  processor, as on an x86-64 PC.
+- **Android phones** (Android 13 or newer, 64-bit): the app builds the game on the phone from your own copy and
+  brings a Vulkan driver for Adreno graphics chips; play with a controller or with the on-screen gamepad.
 
-### 24 new fighters
+### 25 new fighters
 
 - **17 from Tekken 7**: Kazumi, Lucky Chloe, Eliza, Claudio, Akuma, Gigas, Josie, Katarina, Master Raven, Shaheen,
   Fahkumram, Leroy, Lidia, Kunimitsu II, Negan, Geese Howard and Noctis.
-- **6 from Tekken 8**: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield and Azazel (at his full giant
-  size).
+- **7 from Tekken 8**: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield, Azazel (at his full giant size)
+  and Angel Jin, from its story mode.
 - **1 from Tekken 3**: Gon, made from your Tekken 3 disc image, optionally with his look from his 3DS game.
 - Their own models, moves, voices, effects, command lists and subtitles, and a cell of their own on the select
   screen, which grows a new row when it fills up. No fighter is replaced.
@@ -95,11 +103,14 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 
 - **Frame data** panels in Practice: damage, hit level, startup, frame advantage, counter hits, punishes, distance.
 - **Input history**, a **position reset** (3 + Select), fighters coloured by frame advantage.
-- **3D hitboxes**, a **view from above** and **slow motion**, in the pause menu's ULTIMATE SETTINGS.
+- **3D hitboxes**, a **view from above**, **slow motion** and a **full gauge** for Akuma, Eliza and Geese, in the
+  pause menu's ULTIMATE SETTINGS.
 
 ### More to play
 
 - **Solo Ghost Battle**: a new Offline mode, Ghost Battle fought one on one.
+- **Jin, Devil Jin and Angel Jin transform** instead of tagging, as quickly as a tag, when two of them are a team
+  (an option, off by default).
 - **Local multiplayer**: every keyboard or gamepad that presses Start joins as a player of its own in VS Battle,
   Team Battle and Pair Play, up to five.
 - **PAINT without a Wii U GamePad**: with the mouse, a touch screen, or a controller's stick.
@@ -111,13 +122,18 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 - **Keyboard and any gamepad**: keys you choose in the launcher (they change at once, even while the game runs).
 - **Buttons as on a computer**: menus confirm with the bottom face button, and the button icons follow your
   controller (PlayStation-style or neutral). Nintendo controllers keep the Wii U's way.
+- **Handhelds' built-in controllers**, also those that Linux shows as an emulated Steam Deck controller, and an
+  **on-screen gamepad** for touch screens (an option).
 
 ### Golden Fist Launcher
 
 - **One window for everything**: install, play, update, add fighters and change settings, with the keyboard, the mouse
   or a controller.
-- **Linux, Windows and the Steam Deck**: an AppImage and a Windows `.exe`, both updating themselves.
+- **Linux, Windows, the Steam Deck and Android**: an AppImage for x86-64 and one for 64-bit ARM and a Windows `.exe`,
+  all updating themselves, and an app for Android phones.
 - **One button to update**: the launcher, the game program and your added fighters, in one go.
+- **Fighters on your other computers**: export the added fighters to a file and import them where Tekken 7 and 8 are
+  not installed ([how](docs/LAUNCHER.md#fighters-on-another-computer)).
 - **In your language**: the launcher in English, French, German, Italian, Spanish, Russian or Polish (Settings >
   Launcher > Language; your system's by default).
 
@@ -128,6 +144,8 @@ Get the newest version from the **[latest release](https://github.com/Petexy/Gol
 | System | File | How |
 | --- | --- | --- |
 | Linux | `Golden_Fist_Launcher-x86_64.AppImage` | Make it executable and start it. The launcher runs on glibc 2.39 or newer; the game it builds needs the libraries under [What you need](#what-you-need). |
+| Linux on 64-bit ARM | `Golden_Fist_Launcher-aarch64.AppImage` | The same for ARM64 PCs, such as Apple silicon Macs with Asahi Linux (`uname -m` says `aarch64`). |
+| Android | `Golden_Fist_Launcher-android-arm64.apk` | Install it on a phone with Android 13 or newer (allow installs from your browser or file manager). The app builds the game on the phone from your `.wua`; added fighters come in a file exported on your PC. |
 | Windows 10/11 (x64) | `Golden_Fist_Launcher-x86_64.exe` | Put it in a folder of your own (not Program Files: it replaces itself when it updates) and double-click it. |
 | Steam Deck | `Golden_Fist_Launcher-x86_64.AppImage` | In Desktop Mode, as on Linux. SteamOS can't install packages, so the launcher tells you which tools must come from a toolbox or distrobox container. |
 
@@ -140,26 +158,31 @@ The `.exe` is not code-signed, so Windows Defender may flag a new release by gue
   console as a `.wua` archive, which is what the launcher installs from (Cemu can create one from an installed
   title). Other versions have different code and are not supported
   ([how to check yours](docs/PLAYING.md#your-copy-of-the-game)).
-- **A PC** with an x86-64-v3 processor (AVX2 and FMA: Intel Haswell, AMD Excavator or newer), a Vulkan 1.3 graphics
-  driver, and room for the installed game (16 GB) and its build (on Windows, with the tools, plan about 30 GB).
+- **A PC or an Android phone.** A PC needs an x86-64-v3 processor (AVX2 and FMA: Intel Haswell, AMD Excavator or newer) or, on Linux, a 64-bit
+  ARM one, a Vulkan 1.3 graphics driver, and room for the installed game (16 GB) and its build (on Windows, with the tools, plan about 30 GB).
   - **Linux**: Clang (or GCC 15+) and the SDL 3.2+, shaderc, Vulkan, OpenSSL 3, zstd and zlib libraries, to build
     the game program on your PC. The launcher checks for them and shows the command that installs what's missing.
     (Ubuntu 24.04 has no SDL 3.2 yet.)
   - **Windows**: nothing to install; the first setup downloads the tools it needs.
+  - **Android**: Android 13 or newer on a 64-bit (arm64) phone with a Vulkan driver; for Adreno graphics chips the app
+    brings its own (Turnip). The app carries everything it needs to build the game; the game then plays from your
+    `.wua` where it is, without a copy.
 - **For the added fighters (optional)**: Tekken 7 and/or Tekken 8 for PC on Steam, started once from Steam, with
   Steam running. Only fighters your Steam account owns are added. On Linux, also gamescope and Python 3
-  ([details](docs/ADDING_FIGHTERS.md#what-you-need)). For Gon: your Tekken 3 (Europe) disc image, and optionally a
+  ([details](docs/ADDING_FIGHTERS.md#what-you-need)); on a 64-bit ARM computer or an Android phone, import them from a
+  file exported on an x86-64 PC ([how](docs/LAUNCHER.md#fighters-on-another-computer)). For Gon: your Tekken 3 (Europe) disc image, and optionally a
   decrypted image of his 3DS game ([details](docs/ADDING_FIGHTERS.md#gon-from-tekken-3)).
 
 ## Quick start
 
-1. Start the launcher you [downloaded](#download).
+1. Start the launcher you [downloaded](#download) (on Android, install the APK and open Golden Fist Launcher).
 2. On **Home**, choose **Install** (**Set Up** on Windows), pick your `.wua` and a folder for the game, and confirm.
-3. Wait while the launcher checks your PC, builds the game program from your copy and installs it. This takes a few
-   minutes; the first Windows setup takes longer.
+3. Wait while the launcher checks your PC or phone, builds the game program from your copy and installs it. This
+   takes a few minutes on a PC (the first Windows setup takes longer) and up to an hour on a phone.
 4. Press **Play**.
 5. To add fighters: start Steam, close Tekken 7 and Tekken 8, open **Fighters**, and choose **Add** on a fighter or
-   **Add All Owned**.
+   **Add All Owned**. On a 64-bit ARM computer or a phone, use **Import from a File** with a file exported on your PC
+   instead.
 6. In **Settings**, set your name, the game's language, the resolution, 120 fps and your keys.
 
 When a new version is out, Home's big button becomes **UPDATE**: it brings the launcher, the game program and your
@@ -168,8 +191,8 @@ added fighters up to date.
 ## Status
 
 Playable from boot through arcade mode; arcade mode has been played through by hand. Tested on Linux with an AMD
-GPU (RADV) under KDE Plasma (Wayland). Only the European version with update 16 is supported (other versions have
-different code).
+GPU (RADV) under KDE Plasma (Wayland), on 64-bit ARM on an Apple M1 with Asahi Linux, and on an Android phone. Only
+the European version with update 16 is supported (other versions have different code).
 
 Not done yet:
 
@@ -181,27 +204,27 @@ Not done yet:
   ([the full list](docs/ADDING_FIGHTERS.md#what-they-bring-and-what-is-left-out)).
 
 Found a bug? [Open an issue](https://github.com/Petexy/Golden-Fist-Launcher/issues) and attach the game's log
-(`~/.cache/ttt2/game.log` on Linux; on Windows, `game-latest.log` in **More** > **Open Logs Folder** on Home), never
-game files.
+(`~/.cache/ttt2/game.log` on Linux; on Windows, `game-latest.log` in **More** > **Open Logs Folder** on Home; on
+Android, share it from the launcher, which shows the last run's log), never game files.
 
 ## Documentation
 
 | Page | What's in it |
 | --- | --- |
-| [Playing](docs/PLAYING.md) | Your copy of the game, starting it without the launcher, picture, controls, local multiplayer, settings files, environment variables |
-| [Practice](docs/PRACTICE.md) | Frame data panels, ULTIMATE SETTINGS (hitboxes, top camera, slow motion), command history, position reset |
-| [Golden Fist Launcher](docs/LAUNCHER.md) | The three screens, what the launcher needs, the AppImage, updates, the Windows launcher, folders and logs |
+| [Playing](docs/PLAYING.md) | Your copy of the game, starting it without the launcher, picture, controls, the on-screen gamepad, local multiplayer, Jin's transformation, settings files, environment variables |
+| [Practice](docs/PRACTICE.md) | Frame data panels, ULTIMATE SETTINGS (hitboxes, top camera, slow motion, full gauge), command history, position reset |
+| [Golden Fist Launcher](docs/LAUNCHER.md) | The three screens, moving fighters to another computer, what the launcher needs, the AppImage, updates, the Windows launcher, the Android app, folders and logs |
+| [The Android app](android/README.md) | How the app is made, what the APK holds and its licences, building and testing it |
 | [Adding fighters](docs/ADDING_FIGHTERS.md) | Who can join, what you need, the importer, character packs, every fighter's bound moves |
-| [Building from source](docs/BUILDING.md) | Requirements, building the game program and the launcher, release programs, tests |
+| [Building from source](docs/BUILDING.md) | Requirements (x86-64 and ARM64), building the game program and the launcher, release programs, tests |
 | [How it works](docs/HOW_IT_WORKS.md) | Static recompilation, the source tree, changing the game |
 | [Architecture](docs/ARCHITECTURE.md) | The full design notes, measurements and milestones |
-| [Azazel from Tekken 8](docs/azazel-tekken8-notes.md) | What porting a giant boss taught |
 | [Changelog](CHANGELOG.md) | What changed in each release |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | The works the programs are built with, and their licenses |
 
 ## Building from source
 
-Players don't need to: the launcher builds the game program on their PC. To work on the project, fetch the pinned
+Players don't need to: the launcher builds the game program on their own PC or phone. To work on the project, fetch the pinned
 dependencies with `python3 tools/setup_deps.py` and build with CMake, Ninja and Clang; every step, the release
 programs and the tests are in [Building from source](docs/BUILDING.md).
 
@@ -228,6 +251,10 @@ stb_truetype and stb_image_write (public domain or MIT), nanosvg (zlib) and
 the Barlow, Barlow Condensed and JetBrains Mono fonts (SIL Open Font License
 1.1), which are in `launcher/ui` with their licenses: see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The Android app also carries LLVM's clang and lld with the libraries the game is linked with, to build the game
+on the phone, and Mesa's Turnip Vulkan driver for Adreno graphics chips, each under its own license (the app's
+`NOTICE.txt` holds every license text).
 
 ## Acknowledgements
 

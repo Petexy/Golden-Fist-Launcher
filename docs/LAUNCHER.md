@@ -1,17 +1,19 @@
 # Golden Fist Launcher
 
 Golden Fist Launcher (called Ultimate Launcher up to 0.8.0) installs, updates and starts Tekken Tag Tournament 2 and
-adds fighters to it, in one window, on Linux and on Windows. This page describes its screens, what it needs on your PC,
-how it updates itself, and the Windows launcher's own parts. How to build it yourself: [Building from
+adds fighters to it, in one window, on Linux, on Windows and on Android phones. This page describes its screens, what it
+needs on your PC, how it updates itself, the Windows launcher's own parts and the Android app's. How to build it yourself: [Building from
 source](BUILDING.md#building-the-launcher).
 
 ## Contents
 
 - [The three screens](#the-three-screens)
+  - [By touch](#by-touch)
 - [On Linux](#on-linux)
   - [Home](#home)
   - [Settings](#settings)
   - [Fighters](#fighters)
+  - [Fighters on another computer](#fighters-on-another-computer)
   - [What it needs](#what-it-needs)
   - [The AppImage](#the-appimage)
   - [Updates](#updates)
@@ -24,6 +26,8 @@ source](BUILDING.md#building-the-launcher).
   - [The launcher Set Up Game builds](#the-launcher-set-up-game-builds)
   - [Windows' own parts](#windows-own-parts)
   - [Folders and logs](#folders-and-logs)
+- [On Android](#on-android)
+  - [Vulkan driver](#vulkan-driver)
 - [Languages](#languages)
 - [Known limits](#known-limits)
 
@@ -35,18 +39,33 @@ mouse or a controller, on three screens: **Home**, **Fighters** and **Settings**
 
 Nothing of the game is in the launcher: the game program is built on your PC
 by the launcher's kit (`build/launcher/kit`: `ttt2-build`, `cafe-recomp` and
-the runtime) with your C++ compiler, in a few minutes.
+the runtime) with your C++ compiler, in a few minutes. On Android the app carries
+the kit and its own compiler, and builds the game on the phone (up to an hour).
+
+### By touch
+
+On a phone, or on any touch screen (a Steam Deck's, a laptop's), a tap on a button, a tab, a fighter or a check box
+does what a click does. One thing differs from the mouse: **a tap on a setting's row only picks it**, so that the blue
+side says what it does and shows its choices; tap a choice there, or an arrow on the row, to change it. (A click on the
+row takes its next choice, as Enter does.) A key's row in Settings > Keyboard is the same: choosing its key needs a
+keyboard, whose Enter starts it. The choices on the blue side take mouse clicks too.
+
+A finger that moves scrolls the page under it and never presses what it began on. A second tap right after a first
+one, at the same place, only counts on what the first one tapped: it never presses what the first tap brought there (a
+new screen's fighter, a dialog's button). By touch, Home, Fighters and Settings open as they did the first time, at their top; with keys
+or a controller they come back to where you left them.
 
 ## On Linux
 
 ### Home
 
 **Install** on Home takes your `.wua` and a folder (chosen in the launcher's own
-file browser, or the system's picker), checks the PC, builds the game program for it from
+file browser, or the system's picker), checks the PC (or phone), builds the game program for it from
 the archive and installs the game with its menu entry, as `ttt2 --install`
 does; then Home has **Play** and **Uninstall** (saves and added characters are kept unless you
 tick them; of a save folder you chose with `TTT2_SAVE_DIR`, only the game's
-own saves go). While anything can be updated, the big button is **UPDATE** in Play's
+own saves go). An install stopped once it has begun copying the game keeps the files copied so far: its end says
+so, and Home offers **Resume** to finish it. While anything can be updated, the big button is **UPDATE** in Play's
 place: it brings the launcher (the AppImage), the game program (when the launcher's version differs from
 the program's) and the added fighters up to date, one after another; Play stays below it, unless
 the game is of an older version than the launcher. While the game runs, however it was started, Play, UPDATE and
@@ -56,14 +75,22 @@ its last lines are shown on Home: attach that file to a report.
 
 ### Settings
 
-**Settings** has
-the name the game shows for you in place of Player (typed on the keyboard, or with a controller on keys the
-launcher shows), the language the game shows its texts and menus in (English, French, German, Italian, Spanish or
-Russian: those the European Wii U game has; or Polish, the port's own translation), whether the game starts fullscreen, the resolution it draws at, its 120
-frames per second, whether fighters wait the Wii U version's two frames
-before acting on a button, whether its shaders are compiled in the background and prepared before it starts,
-its keyboard keys ([Playing](PLAYING.md#keyboard)), and the launcher's own language ([Languages](#languages)), sounds,
-motion, button prompts and text size.
+**Settings** has four pages (on Windows a fifth, **Folders**):
+
+- **Game**: the name the game shows for you in place of Player (typed on the keyboard, or with a controller on keys
+  the launcher shows), the language the game shows its texts and menus in (English, French, German, Italian, Spanish
+  or Russian: those the European Wii U game has; or Polish, the port's own translation), whether Jin, Devil Jin and
+  Angel Jin transform instead of tagging (off by default; [Playing](PLAYING.md#jin-devil-jin-and-angel-jin)),
+  whether fighters wait the Wii U version's two frames before acting on a button (Input delay), and whether buttons
+  are drawn over the game to play by touch (On-screen gamepad: Automatic, Always or Off;
+  [Playing](PLAYING.md#on-screen-gamepad)).
+- **Display**: whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen
+  that is not 16:9 (Picture), its 120 frames per second, how much detail the fighters you added are drawn with
+  (Added fighters' detail: Full or Reduced), and whether its shaders are compiled in the background and prepared
+  before it starts.
+- **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
+- **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
+
 Where the game keeps these settings: [Settings](PLAYING.md#settings).
 
 ### Fighters
@@ -75,11 +102,49 @@ adds every fighter that can be added now from both games: their own and the DLC 
 8's fighters are added without Tekken 7 or any of its fighters. **Remove** takes one out again. A
 Tekken 8 fighter whose moves could not be saved from Tekken 8 (a game update its helper does not know yet, or
 nothing to run it hidden) is added with Heihachi's moves, says so and why, and is offered as an update once
-their own can be saved. What all added fighters share is made from each one's own game, so while one game is
+their own can be saved (the creatures and wings only their own moves summon come with that update). What all added fighters share is made from each one's own game, so while one game is
 uninstalled its fighters stay in the game but no other can be added: the launcher says so, and offers to
 remove that game's fighters all at once. Tekken 3's group (Gon) appears below them: its header chooses the
 Tekken 3 disc image he is made from and, optionally, his 3DS game's image for his look (the launcher checks each file
 once it is chosen and remembers both). What adding a fighter does and needs: [Adding fighters](ADDING_FIGHTERS.md).
+
+### Fighters on another computer
+
+A computer that cannot have Tekken 7 or Tekken 8 (no Steam there, an ARM64 computer) can have the added fighters all
+the same: they are added on your PC with the games and moved in one file. The other computer needs Golden Fist Launcher
+and the installed game, nothing else.
+
+1. On the PC with the games: **Fighters** > **Export to a File**. Every added fighter that can go into a file is
+   ticked; untick those you do not want, choose **Export** and a folder (a USB drive, a shared folder). The file is
+   `golden-fist-<date>.fighters` there; another file of that name is never replaced.
+2. Take the file to the other computer. 24 fighters without extra outfits are about 650 MB.
+3. There: **Fighters** > **Import from a File**, and the file. The launcher checks it and shows who is in it; ticked
+   are those who are new or newer there, and a fighter who cannot be imported says why. **Import** puts them in, then
+   makes the select screen's pictures again, which takes a minute or two.
+
+**Cancel** keeps the fighters imported so far, whole, and everybody who was there before. A fighter keeps their place on
+the select screen on every computer: when another fighter already has that place, the launcher says whom to remove
+first. Importing needs neither Steam nor Tekken 7 or 8; adding fighters from the games stays on the same screen
+wherever they are there.
+
+> [!WARNING]
+> The file holds files made from your own games, as the packs do: it is for your own computers only. Never upload or
+> share it.
+
+**Updates.** A new version can have newer packs of some fighters, and making those takes the game the fighter comes
+from. Where that game cannot be used, the launcher does not offer an update: it says **New export needed**, on
+**Home** (whom, and what to do), on **Fighters** and in the fighter's own detail. Update them on the PC with the games,
+export them again there and import that file here. Until then they stay in the game as they are; only when the pack
+format itself changed does the game leave them out, and the launcher says that too. It says the same right after
+importing a file whose fighters are older than the launcher's, and before updating the launcher when the new version is
+known to have newer packs. Home's **UPDATE** leaves these fighters out. Exporting a fighter who is not up to date says
+so: update first, since the other computer cannot.
+
+On an ARM64 computer a file is the way that always works. Adding fighters from the games is on the same screen there too
+and takes what Steam's games take on such a computer: a translator for x86-64 programs (FEX, with muvm on Fedora Asahi
+Remix), with which the importer also runs Tekken 8's own unpacking code. Each game must be able to start there, since
+the importer has it save its fighters' movesets once; whether it does is up to Steam and Proton on ARM64, and that step
+has not been tried there yet.
 
 ### What it needs
 
@@ -96,12 +161,22 @@ does the same in a terminal; `ttt2-build check` alone only checks that this
 PC can build the game program (the compiler, the libraries, and that the
 program links with them and starts).
 
+On a 64-bit ARM PC it does the same with that PC's Clang or GCC, and the game
+program it builds is an ARM64 one. The game relies on x86-64's memory order:
+the order in which its threads see each other's data. Where the kernel can
+switch that on for a program (Asahi Linux on Apple silicon), the game program
+asks for it when it starts; elsewhere `ttt2-build` compiles the game's code so
+that it keeps the order itself. The check's log says which (`memory order:`).
+
 ### The AppImage
 
 The launcher in the AppImage has SDL 3 built in and needs nothing of the system but
 glibc 2.39 and GCC 14's libstdc++ or newer (Ubuntu 24.04, Debian 13, Fedora
-40 and newer releases, and rolling distributions), on any x86-64 processor;
-it opens the display's and sound's libraries when it starts. The
+40 and newer releases, and rolling distributions). There is one for x86-64
+(`Golden_Fist_Launcher-x86_64.AppImage`) and one for 64-bit ARM
+(`Golden_Fist_Launcher-aarch64.AppImage`), each for any processor of its kind;
+each updates itself to the same one of a newer release. It opens the display's
+and sound's libraries when it starts. The
 game program it builds needs SDL 3.2 or newer from the system, which
 Ubuntu 24.04 does not have yet. How the AppImage is made: [Building from source](BUILDING.md#the-appimage).
 
@@ -133,8 +208,8 @@ three screens: **Home** (Play, or UPDATE while the launcher, the game program or
 an added fighter can be updated), **Fighters** (the characters as the shared
 importer finds them: Tekken 7, Tekken 8 and Steam; Add, Update and Remove per
 fighter, Add All, the DLC with what Steam says you own) and **Settings**
-(the name the game shows for you, the language of its texts, fullscreen, resolution, 120 fps, input delay, shaders,
-and the keyboard's keys chosen by pressing them, as the Linux launcher writes keyboard.ini). A task shows
+(the same Game, Display, Keyboard and Launcher pages as on Linux, the keys written to keyboard.ini as there, and
+**Folders**). A task shows
 its progress and Cancel at the bottom of the window, an update on Home; one that failed has Details there, which
 opens its whole reason and its log on Home (Try Again starts the same task again, Close goes back).
 
@@ -271,6 +346,51 @@ Import cancellation requests cleanup and
 keeps completed extraction data. Only the release `.exe` updates itself (a
 project ZIP is updated as a whole); the Linux uninstall is not part of the
 Windows launcher.
+
+## On Android
+
+The Android app is the same launcher, its screens and their routes ([By touch](#by-touch) for a finger); how it is
+built and how its parts fit: [the Android app](../android/README.md). Its own rows are in Settings > Launcher.
+
+### Vulkan driver
+
+**Settings > Launcher > Vulkan driver** chooses what draws the game; the game takes it when it starts:
+
+- **Automatic** (the default): Mesa's Turnip, which comes with the app, on the Adreno GPUs it runs, else the phone's
+  own driver.
+- **The phone's own**: always the phone's driver.
+- **A driver you installed**, by its name: for a newer Turnip that came out after the app, or one made for your GPU.
+  It is someone else's code, which you choose to run.
+
+**Install a driver…** below it opens Android's file picker. It takes the package emulators take
+([libadrenotools](https://github.com/bylaws/libadrenotools)' custom drivers, as
+[AdrenoToolsDrivers](https://github.com/K11MCH1/AdrenoToolsDrivers/releases) and
+[freedreno_turnip-CI](https://github.com/whitebelyash/freedreno_turnip-CI) publish them): a `.zip` with the driver's
+`.so` (Qualcomm's packages have several) and a `meta.json`:
+
+```json
+{"schemaVersion": 1, "name": "Turnip (Mesa 26.2.8)", "description": "...", "author": "...", "packageVersion": "1",
+ "vendor": "Mesa", "driverVersion": "Mesa 26.2.8", "minApi": 28, "libraryName": "libvulkan_freedreno.so"}
+```
+
+`libraryName` is the library the app opens; `minApi` the oldest Android it needs (as an API level). A driver's `.so`
+alone is taken too. The app copies the package into its own files and refuses what is not a 64-bit ARM library, a
+package without the library it names, one for a newer Android, or one installed already. Then it tries the driver
+in a process of its own (a crash there ends only that process): it must open with a Vulkan device and pass the GPU
+check's verdict. The row then says the device, its Vulkan version and the driver's version
+("Turnip (Mesa 26.2.8): checked on Turnip Adreno (TM) 618 · Vulkan 1.3.354 · turnip Mesa driver Mesa 26.2.8"), and the
+driver is offered in Vulkan driver; a refused one is not kept, and the row says why. `tools/android/turnip.sh` builds
+Turnip from another Mesa release (`MESA_VERSION`, `MESA_SHA256`) and writes it as such a package.
+
+When the game starts with a driver you installed and it does not start there (it fails, or ends the game's or the
+shaders' process), the game runs on Automatic, Vulkan driver is set back to Automatic, the game says which driver
+failed and the launcher says why. One that starts but makes no picture (Android's Vulkan loader makes the swapchain
+from the driver's answers, and it cannot) ends the game at once; the launcher starts it again on Automatic. **Remove
+{name}** (one row per driver, pressed twice) takes a driver out of the app; if the
+game takes it, Vulkan driver goes back to Automatic. Pipelines are kept for each driver apart: Prepare shaders before
+playing makes them for the driver chosen (another driver's are of no use to it), and a driver chosen again finds its
+own. The GPU check (Check the GPU again) checks the driver chosen. On Linux and Windows the game uses the PC's own
+driver: there is no such row.
 
 ## Languages
 

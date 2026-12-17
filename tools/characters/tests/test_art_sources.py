@@ -259,5 +259,59 @@ class CutOut(unittest.TestCase):
         np.testing.assert_allclose(out[0, 0, :3], np.array([200, 30, 30]) / 255.0, atol=1e-6)
 
 
+class ComposeBase(unittest.TestCase):
+    """compose_base's background (per pixel, the mean of the darkest quarter of the pictures) takes, of pictures tied
+    in weight, the first ones: the same on every processor (numpy's default sort orders ties as the processor's SIMD
+    sort does), as the C++ importer (launcher/fighters/art.cpp) takes them."""
+
+    def test_ties_take_the_first(self):
+        rng = np.random.default_rng(7)
+        n, h, w = 64, 3, 5
+        others = rng.random((n, h, w, 4), dtype=np.float32)
+        # transparent (weight 0, all tied) in a random half of the pictures at each pixel, else opaque
+        others[..., 3] = (rng.random((n, h, w)) < 0.5).astype(np.float32)
+        _, _, background, _ = art.compose_base(others)
+        for y in range(h):
+            for x in range(w):
+                clear = [i for i in range(n) if others[i, y, x, 3] == 0.0][:n // 4]
+                self.assertEqual(len(clear), n // 4)
+                np.testing.assert_array_equal(background[y, x], others[clear, y, x].mean(0))
+
+    def test_darkest_quarter(self):
+        others = np.zeros((8, 1, 1, 4), np.float32)
+        others[..., 3] = 1.0
+        others[:, 0, 0, 0] = [0.9, 0.1, 0.8, 0.2, 0.7, 0.3, 0.6, 0.4]
+        _, _, background, _ = art.compose_base(others)
+        self.assertAlmostEqual(float(background[0, 0, 0]), 0.15, places=6)   # (0.1 and 0.2)
+
+
+class CostumeRoom(unittest.TestCase):
+    """costume_room (the costume chooser's room: per pixel, the mean of the darkest twentieth of the title's
+    pictures) takes, of pictures tied in darkness, the first ones: the same on every processor."""
+
+    def test_ties_take_the_first(self):
+        rng = np.random.default_rng(11)
+        n, h, w = 80, 3, 5
+        pics = 0.5 + 0.5 * rng.random((n, h, w, 4), dtype=np.float32)
+        # in a random half of the pictures at each pixel, a dark colour of the same darkness (0, 0.25, 0.5 in some
+        # order: tied) but not the same colour
+        dark = rng.random((n, h, w)) < 0.5
+        colours = np.array([rng.permutation([0.0, 0.25, 0.5]) for _ in range(n * h * w)], np.float32)
+        pics[..., :3][dark] = colours.reshape(n, h, w, 3)[dark]
+        out = art.costume_room(pics)
+        for y in range(h):
+            for x in range(w):
+                first = [i for i in range(n) if dark[i, y, x]][:n // 20]
+                self.assertEqual(len(first), n // 20)
+                np.testing.assert_array_equal(out[y, x, :3], pics[first, y, x, :3].mean(0))
+        np.testing.assert_array_equal(out[..., 3], 1.0)
+
+    def test_darkest_twentieth(self):
+        pics = np.zeros((40, 1, 1, 4), np.float32)
+        pics[:, 0, 0, :3] = (np.arange(40, dtype=np.float32)[::-1] / 40.0)[:, None]
+        out = art.costume_room(pics)
+        self.assertAlmostEqual(float(out[0, 0, 0]), 0.5 / 40.0, places=6)   # (0 and 1/40)
+
+
 if __name__ == '__main__':
     unittest.main()

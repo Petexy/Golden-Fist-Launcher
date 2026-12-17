@@ -2,14 +2,15 @@
 
 Goal: a native Linux x86-64 Tekken Tag Tournament 2 (Wii U, EU v16) that runs
 **without CPU emulation, without Cemu**, and whose code can be freely modified
-afterwards. Decided 2026-10-01.
+afterwards. Decided 2026-10-01. (Since then also for Windows, and for Linux on
+64-bit ARM.)
 
 ```
 Tekken.rpx ──► cafe-recomp ──► generated/*.cpp  (one C++ function per guest function)
                                       │
                  runtime/ (native Cafe OS: coreinit, gx2→Vulkan, snd, vpad, fs)
                                       │
-                 PPC_FUNC(sub_...) overrides of guest functions ──► ttt2 (ELF x86-64)
+                 PPC_FUNC(sub_...) overrides of guest functions ──► ttt2 (ELF x86-64 or ARM64)
 ```
 
 ## Why our own recompiler
@@ -258,6 +259,104 @@ attachment formats and blend state.
   from vertex shaders (skinned fighters, text); the first draw after a run
   of stream-out draws ends the rendering pass for a barrier, which a pass
   cannot hold, so the draws reading the output see all of it.
+- Ways around what a driver lacks (phones, the Android emulator), each
+  taken only then and named in a `ttt2: GPU: ways around` line; a PC's
+  GPU has everything and takes none (`TTT2_GPU_FORCE=sets,mremap,bc,streamout`
+  forces them for tests). Without push descriptors, descriptor sets from
+  pools per command-buffer slot, reset when its submission is done.
+  Without host import and placed mapping (VK_EXT_map_memory_placed;
+  ARM64 Linux uses it), host-visible device memory whose mapping is moved
+  onto the guest addresses with `mremap`: whole where the driver maps it
+  from a page boundary (kgsl, the Adreno kernel driver, moves no part of
+  a mapping: ERANGE), else from the first page boundary in it
+  (gfxstream's mappings start inside a page: 3840 bytes before one with
+  SwiftShader, 4096 or 8192 with 16 KiB pages, seen; guest memory then
+  starts that far into the allocation), the old range kept inaccessible,
+  in pieces where the driver has no 1 GiB allocation, checked both ways
+  at start (`GuestMemory::move_here`) by transfer commands and by a
+  compute shader reading and writing through the device address, as
+  draws do (memory that loses those words stops the game there, with
+  what each check saw; `TTT2_GPU_FORCE=noncoherent` puts guest memory in
+  a type the processor does not see coherently, to test that it does).
+  Without textureCompressionBC, BC1-5
+  decoded by a compute shader of our own on upload into RGBA8, R8 or RG8
+  (the hardware interpolates in more than 8 bits: up to 1/255 apart).
+  Without vertexPipelineStoresAndAtomics (no store from a vertex shader),
+  a stream-out draw's writes are a compute pass before it
+  (`stream_out.cpp`): its vertex shader translated as a compute shader
+  (`compute_stream_out`: the built-ins become variables), one invocation
+  per vertex (the draw's 32-bit indices read by device address, the
+  restart index skipped) and instance; a bare stream-out draw is that
+  pass alone, one that also rasterises is drawn after it by the vertex
+  shader without its stores. Latte writes each vertex at its index, so
+  the order does not matter; the values are the vertex shader's to
+  rounding (compiled apart; measured in fights on RADV and the emulator:
+  88-90 % of the words bit-identical, of the rest about 83 % 1 ulp, 14 %
+  2-4 ulp, 2 % 5-64 ulp, and 58 to 1731 words a run more than 64 ulp
+  (1731 of 8.0 million in one, relative difference at most 7.2e-6), the
+  largest difference of any word 0.0039; frames 0.014-0.18 % of pixels
+  apart, at edges). SwiftShader (the Android
+  emulator's `-gpu swiftshader_indirect`) crashes making a pipeline whose
+  pixel shader leaves most of its register array unwritten (relative
+  addressing clears only the registers it names and the clause
+  temporaries, not the rest of 128): there every register is cleared
+  (`clear_all_registers`). On gfxstream (the emulator's `-gpu host`),
+  what shaders read and write by device address in host-visible memory
+  was coherent with the processor only in its cached kinds (uncached
+  ones lost 1-4 % of the words both ways; transfer commands did not):
+  every buffer the processor shares is taken cached
+  (`cached_host_memory`). On an AMD Linux host the emulator offers cached
+  kinds only with `-feature -VulkanAllocateDeviceMemoryOnly`; without
+  them the program says so (a `gfxstream offers no cached memory` line
+  naming the flag) and guest memory lands in an uncached video-memory
+  kind: measured with the earlier transfer-only check, the start-up
+  check stopped the game (exit 70) for one range in some runs and passed
+  in others (then the title ran at 0.1 frames/s, the GPU faulting on
+  addresses lost that way); the check by shader is meant to stop it
+  every time (not yet run on the emulator).
+  `TTT2_GPU_AB=start[,interval[,rounds]]` (with `TTT2_FPS=120`) renders
+  a frame again natively and each way around (`bench.cpp`) and saves the
+  TV images, `ab_<round>_<n>_<way>.png`, to compare ("gamepad-view": with
+  the GamePad's own picture drawn, which must not change it). Stream-out written
+  again ("so", "so-compute") is first filled with ones ("so-filled-only",
+  filled and not written: the control); as a replay reads the title's
+  data as it is by then (fighters a little further on), those frames are
+  compared with each other, not with the native one, and "so-check"
+  (`TTT2_SHADOWS=0`) compares compute's data with the vertex shaders',
+  word by word.
+- Which Vulkan driver (Android only; PCs link the system's Vulkan loader
+  as before). Android's own loader opens only the phone's driver, and
+  Adreno phones' drivers (Qualcomm's) often have Vulkan 1.1 or 1.2, which
+  the renderer cannot use, where Mesa's Turnip driver has 1.3 (the test
+  phone's Adreno 618: Qualcomm's 1.1.128, Turnip 26.3.2 1.3.363 with BC
+  textures and push descriptors). So on Android the renderer calls
+  Vulkan through function pointers (volk, MIT, fetched pinned when
+  building) that `loader.cpp`
+  fills from the first Vulkan call on: from a driver library the app
+  opened (`use_vulkan_driver`, a `dlopen` handle such as
+  libadrenotools' or a `vkGetInstanceProcAddr`), else from the library
+  named by `TTT2_VULKAN_DRIVER` (a loader's `vkGetInstanceProcAddr`, a
+  desktop driver's `vk_icdGetInstanceProcAddr` or an Android driver's
+  `HMI` module, as Turnip built for Android has only that), else from
+  the system's `libvulkan.so`. Device functions come from the driver
+  itself (no loader in between). A driver library on its own has no
+  window surfaces (no loader): `adb shell` runs are offscreen.
+  `tools/android/turnip.sh` builds Turnip from a pinned Mesa release
+  (SHA-256 checked) with the NDK, without Mesa's android-strict filter
+  (it hides VK_EXT_map_memory_placed: with it Turnip maps guest memory in
+  place itself, no way around at all on the Adreno 618, as fast as the
+  moved mapping); nothing of Mesa is in the repository.
+  When no GPU qualifies on Android the program says, for each, what its
+  driver lacks of 1.2 and 1.3 and, on an Adreno GPU with its own
+  driver, that Turnip would run the game. The player can also install
+  a driver (libadrenotools' package format: a `.zip` with `meta.json`,
+  or a `.so`; docs/LAUNCHER.md#vulkan-driver): it is opened the same
+  way, from its own folder, checked in the `:check` process before it
+  can be chosen, and tried again as the game starts (a device made with
+  the game's features); a driver that fails there, or ends the process,
+  leaves the game on Automatic. A driver libadrenotools could not hook
+  is caught by looking for its library in `/proc/self/maps` (the
+  phone's own driver answers in its place otherwise).
 - Guest memory is system memory, which a discrete GPU reads over the bus,
   4 bytes at a time (uncached on some: NVIDIA documents pinned host memory
   so). On RADV a fight frame takes about 3.3 ms at any resolution; slower
@@ -340,6 +439,22 @@ attachment formats and blend state.
   (verified against per-element addrlib, `TTT2_CHECK_TILING=1`).
 - The TV scan buffer is blitted, letterboxed, to an SDL3 window
   (`runtime/src/host/window.cpp`, on the process's main thread).
+- The Wii U GamePad's own picture is not drawn (`gpu::gamepad_view`):
+  nothing shows it. In a fight (the touch screen's command panels: 18
+  draws a frame), at the select screens (about 80) and in CUSTOMIZE's
+  menus (about 150) the title renders it into a target of its own (854 x
+  480); the renderer leaves out the draws into that target alone (no
+  depth, no stream-out) and the copy to the GamePad's scan buffer, and
+  logs how many it left out. The target is the GamePad's own when the
+  title copies it to the GamePad but not to the TV, in that frame or the
+  one before. In the main menus and in CUSTOMIZE > PAINT the GamePad gets
+  the TV's own picture, so nothing more is drawn there; `title/paint.cpp` turns
+  the view on while PAINT is open all the same (where the GamePad's touch
+  screen is used), and `TTT2_GAMEPAD_VIEW=1` always (captures of it). Nothing
+  the title reads comes from that target (no CPU read-back, no texture or
+  copy from it: checked over menus, select, fight, customization), and
+  `TTT2_GPU_AB`'s "gamepad-view" renders a frame again with it drawn: the
+  TV's picture is the same to the bit.
 - Upscaling: targets the size of the screen and its halvings (heights 720,
   368, 192, 96) get images 1, 1.5, 2, 3 or 4 times larger (display.ini's
   resolution or `TTT2_SCALE`, else enough to cover the display, 2 on 1080p
@@ -358,6 +473,34 @@ attachment formats and blend state.
   query gives level 0's size divided by 1.5, rounded, then halved to the
   level. At the whole scales each of these is the exact product (or
   quotient).
+- Android also draws below the title's size, at 0.5 (640x360) and 0.75
+  (960x540), by the same means; a texel fetch there reads image texel
+  floor(s·c + s/2), the one under the title texel's middle. Its Automatic
+  is the screen's size at most, 1920x1080 at most (1.5 on screens 1080
+  pixels high or more, else 1). The launcher's Settings > Display >
+  Graphics sets the resolution and 120 fps together (Low 960x540, Medium
+  1280x720, both at 60 fps; High Automatic with 120 fps) and the first
+  start picks one by the GPU its GPU check names. On a Snapdragon 732G
+  (Adreno 618, Turnip) a fight runs at 50 fps at 960x540, 42 at 1280x720.
+- Android: the command processor and the retirement thread keep to the
+  cores that are not the slowest (`host::keep_to_fast_cores`,
+  sched_setaffinity; phones' kernels mostly lack the uclamp that
+  `prefer_fast_cores` asks for). Left to the scheduler, the command
+  processor ran on a Cortex-A55 and took 14 ms to record a frame while
+  the GPU waited for it; on the A76s a fight went from 34 to 42 fps at
+  1280x720.
+- Android, few fast cores: where the cores above the slowest are fewer
+  than three (a Snapdragon 732G: two A76 beside six A55), the title's
+  render threads (its core 0) and the presenter's, display's and window's
+  threads keep to the slowest cores, and the title's other threads may run
+  anywhere (`host::place_thread`, by cpu_capacity). Left to the scheduler
+  they shared the A76s with the three threads a frame waits for most (the
+  title's game thread, its sound, the command processor); aside, a fight
+  pre-rotated as played went from 44.6 to 46.8 fps on the screen (three
+  runs each, interleaved), the game and sound threads as busy as before.
+  With three or more cores above the slowest (a Snapdragon 8 Gen 3 has six
+  above its two), fewer than four slowest, all alike, or
+  `TTT2_FAST_CORES=0`, nothing changes.
 - Validated 2026-10-02 with the Khronos layer (core, synchronization,
   object lifetime, thread safety) through boot, menus and a match: no
   errors or hazards. One warning remains by design,
@@ -432,7 +575,36 @@ attachment formats and blend state.
   of its time without commands and of the replays' time per second of the
   frame's own work (which holds when a scene changes), keeping them while a
   millisecond would be left and taking them up again at three; the
-  statistics line shows how busy it is.
+  statistics line shows how busy it is. Nor while the GPU is too slow for
+  them: over windows of 16 frames the GPU's own work per frame and the
+  replays' time per second of it give what a frame with its extra frames
+  needs; above 1/60 s less a millisecond they are left out (`extra frames
+  left out (the GPU is too slow for them)`), taken up again with 2.5 ms to
+  spare, and tried again after 600 frames, waiting twice as long after each
+  try that does not fit (at most 7200). While they are left out the frames
+  are not logged either, unless the view window or a GPU bench needs the
+  log: the log costs the frame itself (the constants' and the carried
+  targets' copies take the command processor's thread, which on a phone
+  shares the fast cores with the title; a Snapdragon 732G fight at 960x540
+  showing no extra frame ran 43.5 title frames a second at 120 fps logged,
+  50.3 unlogged, 50.7 at 60). The unlogged frame's GPU time, scaled by what
+  the log added to it, takes them up before the next try when they would
+  fit (`TTT2_TRACE_INTERP=1` logs it).
+- Android, a phone held across (its screen upright the other way): the
+  surface asks for the image turned a quarter (currentTransform). Left to
+  the system, SurfaceFlinger turns it on the GPU at every frame (client
+  composition, on the GPU the game needs), so the renderer turns it itself
+  (pre-rotation): the swapchain in the screen's own way, preTransform =
+  currentTransform, written by a compute shader on the rendering queue that
+  takes each texel from the picture turned back (texel centres: 1:1 stays
+  exact); the display hardware then shows the layer as it is (DEVICE).
+  Touch keeps the window's way round. And the swapchain is no larger than
+  the picture (its height; the display hardware scales it to the screen,
+  for free, where our copy to 2400x1080 cost the GPU ~3 ms). On a
+  Snapdragon 732G (Low, 1200x540, a Practice fight as played, two pairs):
+  the GPU 23.0 -> 19.2 ms a frame, the screen 39.4 -> 43.4 fps. Without storage writes to the swapchain
+  the system turns it as before; `TTT2_SYSTEM_TURNS=1` and
+  `TTT2_FULL_SWAPCHAIN=1` ask for the old ways.
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not
@@ -479,7 +651,17 @@ attachment formats and blend state.
   frame apart (re-anchored when the title falls behind) at a lead after
   their swap and are presented at those times (mailbox). With
   interpolation the real image is shown half a frame later than
-  without.
+  without. Without a compute queue (an Apple M1, an Adreno) the GPU
+  thread copies each image into a swapchain image right after its own
+  work, in the queue's order, and the presentation thread only presents
+  it at its time (`TTT2_PRESENT_LATE_COPY=1`: the copy at that time, the
+  old way; `TTT2_TRACE_SCREEN` logs how many refreshes apart the images
+  reached the screen). Where the screen takes fewer images than the title
+  makes (Steam's frame limit in Game Mode: gamescope shows them FIFO, 59.0
+  a second on a panel of ~118 Hz), an image with a newer one complete and
+  due behind it is passed over, and when the presents the surface reports
+  not yet on screen pile up, early copies stop and an image is left out:
+  the delay from a press to the screen stays where it starts.
 - Compiled SPIR-V and the Vulkan pipeline cache persist in
   `~/.cache/ttt2` (`$XDG_CACHE_HOME/ttt2`). A shader's key covers state its
   translation may not depend on (textures the title left bound to slots it
@@ -528,18 +710,47 @@ attachment formats and blend state.
   setting gained nothing that could be told from run-to-run noise there.
   `TTT2_TRACE_SHADERS=1` logs each first use with its class and what it
   cost, every frame over 25 ms, and totals every ten seconds.
-- Every pipeline made is also noted in the cache directory's
-  `pipelines.list`, a line of what it takes to make it again without the
-  game (its shaders by the names of their SPIR-V files, the layout's
-  bindings, formats, blending and the other baked state). `ttt2
-  --precompile` makes all of them into the pipeline cache on every
-  processor thread but one, with no window and without starting the
-  title, and prints the launchers' task lines; the launchers run it
-  before the game when Settings' "Prepare shaders before playing" is on
-  (display.ini's `precompile_shaders`, which the game itself does not
-  use). It knows only what the game has shown on that computer: no list
-  comes with the port. Its use is after a graphics driver update, when the
-  SPIR-V is still good and the driver's compiled pipelines are not.
+- **The shaders' record** (`shaders.rec` with the game's data:
+  `$XDG_DATA_HOME/ttt2`, `%LOCALAPPDATA%\TTT2Ultimate`, on Android the app's
+  files, which "Clear cache" leaves): every shader the renderer makes is
+  appended as the title's own microcode (and a vertex shader's fetch
+  shader) with the environment it was translated in, every pipeline as its
+  two shaders and the state it bakes in, each once. Not GLSL or SPIR-V: an
+  update of the game whose translation differs (every SPIR-V is new then)
+  can still make them all, as can a graphics driver update. `ttt2
+  --precompile` translates, compiles and makes all of them into the disk
+  and pipeline caches on every processor thread but one, with no window
+  and without starting the title (what the pipeline cache answers it has
+  costs nothing), then what an older `pipelines.list` names (where versions
+  before the record noted pipelines by their SPIR-V; nothing adds to it
+  now), and prints the launchers' task lines; the launchers run it before
+  the game when Settings' "Prepare shaders before playing" is on
+  (display.ini's `precompile_shaders`, default on). On Android it runs in
+  the app's `:shaders` process (`ShadersService`: the game program loaded
+  there with the Vulkan driver the game takes, its lines followed by the
+  launcher as the build's are), which the launcher also binds with
+  BIND_IMPORTANT while it is in front: a started service's process alone
+  is put in the system's background groups, on a Snapdragon 732G two of
+  its slow cores, where 407 pipelines took 72 s; bound, it runs as the
+  launcher does, on all eight, in 25 s (its threads share one pipeline
+  cache, so each finds what another made: with one cache each, merged at
+  the end, 141 pipelines were made twice, 32 s); with the setting off, the
+  game itself makes the record's pipelines in the background at its start
+  (four threads on the slow cores at a low priority, while the intro
+  plays). Only caches are filled: a draw still uses what the renderer
+  translates for it, so a stale
+  record costs time, never a picture. It knows only what the game has shown
+  on that device: nothing comes with the port. On a Snapdragon 732G
+  (Turnip: 141 ms a pipeline, 22 ms a GLSL compile on the renderer's
+  thread) the first play with an emptied cache stopped ~7 s in the menus
+  and ~9 s while the first stage loaded; after Android's "Clear cache" and
+  "Preparing shaders" (211 pipelines of the record: 51 s then, unbound)
+  the same route found all 100 of its pipelines in the cache (6.6 ms in
+  all) and stopped
+  only where a warm start does. On a desktop (an emptied cache, the record
+  of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
+  neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
+  Android's background making regardless of the setting.
 
 ## Presentation on a computer
 
@@ -685,6 +896,159 @@ logo), small differences dropped as coding noise and the rest blurred where
 the stills differ; chroma moves by a * the stills' difference. The copyright
 lines (700x32 textures) lose the three words before the last seven ("Wii U
 EDITION" before "& (C) 2012 …") and are centred again.
+
+## The picture's shape: no black bars
+
+On a screen that is not 16:9 (ultrawide 21:9 or 32:9, 16:10 laptops and the
+Steam Deck, 20:9 phones) the game draws a picture of the screen's shape:
+the scene sees more of the world, the 2D layer (HUD, menus, Lumen's
+screens) stays a 16:9 box in the middle. display.ini's `picture = fill`
+(the default; the launcher's Settings > Display > Picture: Fill the screen
+or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
+
+- **Shape and size** (`Renderer::set_picture`, renderer.cpp): the shape is
+  the window's (the screen's when fullscreen; `host::picture_aspect`),
+  clamped to 4:3..32:9; within 0.3 % of 16:9 it is 16:9 and nothing below
+  changes. Wider: as high as the 16:9 picture at the render scale, wider
+  (1280x720 at scale 1 becomes 1600x720 at 20:9, 2560x720 at 32:9; the
+  scene's width costs that much more per pixel pass); higher: as wide,
+  higher (1280x800 at 16:10). Screen-sized targets then have a scale by
+  axis (`Scale{x, y}` in `Target`/`Texture`; x = y = the render scale on a
+  16:9 picture): every place that scaled a size, a copy, a viewport or a
+  scissor does it by axis, and the translated shaders get the x scale
+  beside the y one (`DrawConstants::pixel_scale_x`, `texture_scale_x`;
+  GLSL `tex_scale2`, `dc.wide`). The game's own dynamic width (its scene at
+  960 or 1024 of the 1280 columns when its GPU clock says it is slow) is
+  scaled the same.
+- **The scene's view** (`title/wide_view.cpp`): a camera's update
+  (`sub_0878CA8C`, r3 the camera + 0x10, every frame for each of the
+  title's cameras) makes its projection (+0xA0) and view-projection (+0x60)
+  from the camera's field of view and its shape (+0x50, 16:9). After it the
+  projection's x scale is the y one over the picture's shape (Hor+: the
+  16:9 middle shows what the 16:9 picture shows), or for a higher picture
+  its y scale the x one times it (Vert+), and the view-projection's column
+  scaled the same: for every camera the update makes for a 16:9 picture
+  (shadow and reflection cameras of other shapes are left alone), and the
+  fight's render camera (`*(*(*0x1084FEBC + 732) + 392)`). The intros, the
+  round call ("ROUND 1", "FIGHT") and the customization screens draw the
+  scene with other cameras than the fight's: widening only that one left
+  them stretched 1.25 times across a 20:9 picture, and the view snapped
+  wider as control was given. The scene's culling
+  (`sub_050F54E4` reads both matrices), its draws and effects follow; the
+  camera's logic, which places the camera, reads the field of view and
+  +0x50, which stay: fights are frame for frame the same (the frame-locked
+  fight log: places, health, moves, frames, hit events, buttons and the
+  camera's eye, target, field of view and shape; 4380 battle frames).
+- **The 16:9 box** (`Renderer::boxed`, draw.cpp): a draw into the TV image
+  (the target the title copies to the TV's scan buffer) with a depth
+  buffer bound is Lumen's 2D layer: its viewport and scissor go into the
+  box in the middle at the render scale, `gl_FragCoord` counted from the
+  box's corner. The scene reaches the TV image in a draw without a depth
+  buffer (the upscale from its own target) and stays across the whole
+  picture, as does a draw showing a picture of the scene (a texture of a
+  screen-sized target: the pause menu's frozen fight behind it). Screens
+  with a 3D scene behind (the main menu's stadium, Arcade's intros, fights,
+  win poses) fill; 2D-only screens (the Offline menu, character select, VS,
+  GET READY) fill with their background picture stretched to the picture's
+  shape (below), their menus and texts in the box; movies keep the box and
+  black bars.
+- **Over the whole screen** (`Renderer::whole_screen`, draw.cpp;
+  `gpu/screen_cover.h`): a quad of the 2D layer whose corners reach the
+  screen's edges (within 3 of its 1280 x 720 pixels) is part of the screen,
+  not of the layout. Lumen draws with two vertex shaders (known by their
+  microcode's hash: sprites and plain colour quads), both placing a vertex
+  at its float4 at +0 times rows 8-11 of uniform block 2, so its corners are
+  read from guest memory. A picture of the screen's shape (a texture of
+  about 16:9, all of it shown, as big as the screen or zoomed past it: a 2D
+  screen's background, the select screen's zooming in, cross-fades) covers
+  the whole picture, stretched to its shape (2x as wide at 32:9, 1.11x as
+  high at 16:10), but for one whose border is black or see-through all
+  round (`screen_cover::dark_border`, the ring of texels or BC blocks at its
+  edges read once per contents, `Renderer::dark_border`): a logo on black
+  (CRIWARE's at boot) keeps the box, as stretched it would only be
+  squashed. After a stretched picture, as after the scene's, the TV image
+  holds a picture as wide as the screen this frame (`tv_wide_`, reset by
+  the TV image's clear). Over such a picture a plain colour quad (fades,
+  cuts to black, the dimmed backdrop of a dialog) covers the whole picture
+  too: in a box it showed as a dark box with the scene or the background
+  at full brightness beside it (the Arcade's VS screen -> Promotion Match
+  fade, the cut between the two Promotion screens). Over nothing wide it
+  stays in the box, the bars black (the title screen's and the namco
+  logo's movies have a white fill behind them). Movies (the Y/U/V quad)
+  keep the box.
+- **Effects past the box** (`screen_cover::spills`): over a wide picture,
+  an effect of the 2D layer reaching past the screen's edges is drawn at
+  the box's scale but not cut at the box's edges, where it ended in
+  straight lines in mid-picture: a texture made big (1.25 times its size
+  or more both ways: "K.O.", "PERFECT", GET READY's words and glow, YOU
+  WIN's letters flying in) or blended by adding light (the VS screen's and
+  the select screen's streaks, and light added past the screen's edges by
+  a band sweeping through: the streak behind "K.O."). The layout (drawn 1:1
+  and blended over what is under it: panels and portraits sliding in)
+  stays in the box, cut at its edges; bands from edge to edge go on
+  (below). The quad's
+  viewport covers the whole picture and Lumen's matrix, in a copy of
+  uniform block 2 in the upload ring, is scaled by the box's share of the
+  picture (`spill_into_box`), so every point lands where the box put it;
+  only when the game draws it over the whole 1280 x 720 screen (viewport
+  and scissors), else it keeps the box. A 120 fps replay keeps its frame's
+  decisions (`DrawRecord`). The game's point sprites (the select and VS
+  screens' sparkles) and other effect shaders stay in the box.
+- **Bands from edge to edge** (`screen_cover::across`, `Cover::kBand`,
+  `Renderer::out_of_box`): a quad of the 2D layer from edge to edge of the
+  screen across the way the picture is wider (higher), part of it the
+  other way: a bar or a line under a menu (the menus' bottom line, the
+  Gallery's "CHOOSE YOUR CHARACTER" line, the GET READY tip bar), a shade
+  along the bottom (one column of an atlas stretched across), a plain
+  colour strip. Boxed, it ended at the box's edges with the picture going
+  on beside it; stretched, its middle would stretch too (a title on a
+  line). Over a wide picture (and the whole screen as viewport) it spills,
+  drawn as one strip of three quads: the band as the box shows it, no
+  further than the box's edges (`band_ends`), and beyond them its colour
+  and texture coordinates at the box's edge, its texels there drawn again
+  out to the picture's edges (whatever the sampler's clamping).
+- **Fills made of tiles** (`screen_cover::tiles_across`, `Cover::kTile`,
+  `Renderer::out_of_box`): Lumen fills an area with a pattern by
+  drawing one piece of a texture again and again side by side (the PAINT
+  screens' fine dots over the room: some 900 quads of 32 x 32 pixels, all
+  one 32 x 32 cell of an atlas, which cannot repeat by itself as a texture
+  whose sampler wraps would). Each tile is layout-sized, so the box cut the
+  fill at its edges, the room going on undotted beside it. `whole_screen`
+  keeps, per piece (texture, texture coordinates, size), how far its quads
+  reached in this frame and the last (`Spread`; only boxed textured quads,
+  so only on a picture that is not 16:9). A quad at the screen's edge
+  across the way the picture is wider (higher), at least partly inside,
+  whose piece has 8 or more quads together from edge to edge, enough to
+  lie side by side all the way (not a row of icons with gaps), is a tile at
+  the fill's edge: over a wide picture (and the whole 1280 x 720 screen as
+  viewport) it spills as an effect does, and its four vertices are copied
+  into the upload ring with copies of them moved by the tile's own size,
+  side by side out to the picture's edges, joined into one strip by
+  repeated vertices: the fill goes on at its own density and on the
+  game's grid, not stretched. A 120 fps replay keeps the decision and makes
+  the copies again from its frame's vertices and constants.
+- **Overlay and touch**: the overlay's quads (Practice's panels, the added
+  fighters' gauges, PAINT's pointer, the top view's window) go in the box,
+  its solids across the picture through the widened camera. The
+  presentation fills a swapchain whose shape is within 1 % of the
+  picture's (`touch::fill`: no bars of a pixel or two), and the GamePad's
+  touch screen is the box (`touch::box_in`, `host::note_picture`), so the
+  mouse and PAINT's strokes land where they are drawn.
+- **The shape changing** (F11, the window resized): once the window has
+  kept a new shape for 0.3 s, between two frames, the screen-sized targets
+  are made again at the new size with their content scaled into them
+  (`check_picture`, `rescale_target`) and the copies made from them are
+  copied again. `TTT2_ASPECT=20:9` (or `2400x1080`, `2.22`; `32:9,16:10@118`
+  changes it after 118 s) gives tests a shape; `TTT2_PICTURE=fill|16:9`
+  wins over display.ini; `TTT2_TRACE_WIDE=1` logs the projection changes
+  and each kind of 2D draw over the whole screen once.
+- **What stays as on 16:9**: the game's staging. A partner tagged out by a
+  Tag Throw backflips away and, when his move ends, is put away inside the
+  fighter who came in (a fixed move length, not a test of what is in
+  sight): on 16:9 he is out of the picture by then, at 32:9 he vanishes at
+  the side. Changing that would change the tag's timing, so it stays.
+  The throws' cinematic cameras pick their angle at random each time, on
+  any shape alike.
 
 ## Practice: position reset
 
@@ -859,9 +1223,10 @@ r4 the menu); rows show and hide by `MenuSetVisible` and
 `MenuSetFocusable` (r3 0/1, r4 the entity's name). ULTIMATE SETTINGS is HUD
 Information's frame (`FramePracticeMenu01-09-04`, reached through ADVANCED
 SETTINGS) borrowed: TOUCH SELECT's switch goes there instead, and while it
-is ULTIMATE SETTINGS its header, first six rows' labels and descriptions
-(practice texts 1039, 669, 670, 674 to 677, 824 to 841) say its own, its
-other two rows are hidden, and its rows' values are its settings.
+is ULTIMATE SETTINGS its header, its eight rows' labels and descriptions
+(practice texts 1039, 669, 670, 674 to 679, 824 to 847; SLOW MOTION in
+ATTACK PROPERTIES' row, FULL GAUGE in HIT ANALYSIS') say its own, and its
+rows' values are its settings.
 (ADVANCED SETTINGS itself has no spare row: its frame holds its five.)
 Those values are
 select values (`SelectValuePracticeMenu01-09-04-NN`, names at `0x1031C9C8`
@@ -1026,6 +1391,120 @@ the buttons of the frame they are read in, and Practice's bars still
 delay as they say. The game logs `ttt2: input delay: 0 frames in place of
 the game's 2` when a mode first asks; `TTT2_TRACE_INPUT_DELAY=1` logs each
 delay the queues get.
+
+## Jin's transformation
+
+In the title a team of Jin (select id 9) and Devil Jin (27) tags as any
+other, and transforms only on up-back and Tag: `Dj_jzTransf` (50 frames,
+with a shock wave on 10 to 43) calls the partner through
+`Co_Change_Kam`, who takes the place with `Dj_ChgIn_trans` (30 frames).
+With game.ini's `tag_transforms = yes` (`title/transformation.{h,cpp}`)
+Tag itself transforms, for every team of two of Jin, Devil Jin and Angel
+Jin whose movesets both have the two moves, in the normal tag's frames.
+
+A fighter's next move comes out of the current move's cancel rows
+(`sub_0414E7E4`: 32 bytes a row, direction, buttons, requirements, extra
+data, first and last frame, the frame the current move is left at, the
+move and an option; direction 0x8000 ends the list). Where the title
+chooses a row to a tag-out (`Co_StChgOut*`) on the Tag button, the port
+returns a row of its own to `Dj_jzTransf`, so Tag keeps its place among
+the inputs and everything the title checks first (the partner's state,
+throws, Tag Assaults) still counts. From a run the row to `Co_runchng`
+stays and its exit is replaced: he stops first, as for a tag. The rows
+belong to the moveset at +140 of the fighter, which is not always the
+one of the current move (+272): when a stun ends the title looks at the
+stance's rows in the same frame. A Tag pressed in a stagger is answered
+by the attacker's moveset (`sGrd_hara_Chg`), which may lack the
+transformation; there the port ends the list early (the own stance, move
+0x8001) and gives the stance's list, which the title asks for next, the
+row to `Dj_jzTransf`.
+
+The normal tag, measured (its first frame is 1): a hit he reels from by
+frame 10 stops it, the partner reels from a hit from 26 (open from 21,
+still out of reach), attacks from 31, acts from 46, stands idle from 56.
+`Dj_jzTransf` gets that with move properties (+0x50 of a move: 12-byte
+{frame, id, value}) in memory of the port's: 0x822A (the port's own,
+`continue_move`) leaves out 26 of its frames, all of them while he
+doubles over, spread over the first 11 so that he does not jump; 0x80FA
+sets where he can be hit (0x842 as one who tags out, in place of the
+move's 0x1052, which guards; 0xA000 nowhere). Its shock wave hits nobody
+(+0x10, +0x64, +0x68 of the move at 0; the burst seen on the opponent
+was that hit's, the lightning on him stays): in the title it holds
+whoever stands near for 60 frames and cannot be guarded, which would
+give the quick transformation a free combo and keep the opponent from
+hitting the partner in the frames a tag leaves open. `Dj_ChgIn_trans`
+gets 0x8261 (attacks from) and an earlier end. The movesets are patched
+in memory when first needed (the title reads the file again for every
+match), so without the option nothing differs from the title's.
+
+A launcher with Tag takes another way out. X has an automatic row with
+the requirements 47 (it hit and Tag was pressed) and 481 (the partner can
+come in) into a move of its own, XChg (`Dj_shoryu_S`, the EWGF, into
+`Dj_shoryu_SChg`); a row of XChg at frame N holds the action 0x8246
+(0x8244 or 0x8248 in throws): place << 8 | 22, which calls the partner
+into `At_ChgInStdAuto`. He is there on N+1 and free on N+21, measured,
+whatever N is (5 for the EWGF, 1 to 112 for others). The port leaves X and
+XChg alone and takes over the call itself where the title runs it
+(`sub_03AE86A0`: the conditions of its row hold then, and it does not
+matter which frames the move shows, some skip a few); the next time the
+title asks for XChg's next move it gets the row to `Dj_jzTransf`, which so
+starts on N+1. 14 frames of it and 6 of `Dj_ChgIn_trans` follow, all of
+those with effects among them, and the other form is free on N+21 too.
+Both timings are in one property list: the value
+of 0x822A has the frame to go on from after a tag in its low half and the
+one after a launcher in its high half.
+
+Where the title has both members in play at once (a Tag Assault, a tag from
+the ground, a broken Tag Throw), only one is drawn (`OneBody`, after every
+fighters' frame): the one in charge (+7808), from where he is there or the
+two pass each other; `sub_069DF470` collapses the bones of the other, as for
+Noctis's warp. The lightning of `Dj_jzTransf` (property 0x801D, the
+fighter's own effect on a bone) strikes at the change, one frame later: it
+strikes where the bones were last. In a Tag Assault (+7820 on the one who
+called) the title has the two up to a metre apart, and gives the caller the
+charge back while he still rises from the blow that bound the opponent. So the
+new form takes the old one's place (the place the move began at, +0 and +8, and
+the one he is at, +20 and +28), the caller is kept at the partner's while the
+partner is drawn, and is drawn again when he makes a move of his own or the
+partner leaves.
+
+The Tag Throw and the Tag Crash need moves the title has not. The port makes
+them as a moveset is loaded (`sub_040D1DA4`, which turns its links into
+addresses): a copy of the table of moves with eight more behind it, all from
+the player's own two movesets' clips, and the words +0x1A0 and +0x1A4 of the
+moveset changed to it. A cancel row made there also needs its last half word,
+which the title works out in that same function (1 and 0x40: no button asked
+for; 0x100: the target is an alias), or the row never fires. The partner comes
+in by two more rows of `Co_Change_Kam`, for kinds of call (requirement 480)
+the title does not use. The victim's side of the throw (`Co_2pt_GrpM_y`) is
+the title's: caught on 1, open to the escape until 15, thrown on 70 with its
+damage. The thrower's is `Jz_Dj_Mix1chg`'s punch, the change on 33, the other
+form's blow, and a partner's run in, to be free on 127 as the title's partner
+is. The blow is `Jz_Dj_Mix5` for Jin and the straight punch `Dj_gyakurp` for
+the winged forms: their blow in the string (`Jz_Dj_Mix2`) goes upwards, while
+the victim flies back. Angel Jin's importer brings the first punch's clip. The
+thrower lets go of the victim at the punch, where the title's notes that a
+throw is under way (a side's combo, +96 and +144, from `sub_04E184D0`) would
+go and the damage would end the combo it makes; they are kept until it lands
+(Practice gives the health back where a combo ends). In the
+crash the partner is called to the caller's own place: Jin dives as any
+partner does (`Co_ChgInHelpNew`), a winged form rises in `Dj_UDown_OKI`'s clip
+with that dive's hit and frames (the clip goes 1 m back, so the hit reaches
+nobody who stands off; his attacks out of the air do). These moves run their
+clips faster by leaving frames out (0x822A).
+
+The scenes round a fight are chosen in `??_Direct`. The title has its own rows
+there for partner 27 or 9 (`jz_dj_srm` with the partner hidden; `jz_dj_win`,
+in which the one turns into the other on frame 149); nothing in it knows
+Angel Jin. For his teams the port hides the one not in charge in every such
+scene, with or without the option. A win is played in three parts by the two
+movesets: the winner's pose (`??_wem_1`, the partner waiting in `??_wes_1`),
+the partner's (`??_wes_2`, the winner waiting in `??_wem_2`) and both side by
+side (`??_wem_3`, `??_wes_3`), which the title sets 2 m apart. The scene counts
+the parts: with the partner's left out it never ends. So the winner is drawn
+in the first part and the other form from the second on, with the lightning at
+the change, and in the third the other form stands in the middle of the two
+places.
 
 ## Player name
 
@@ -1560,11 +2039,18 @@ model holds all his summoned weapons and his trousers, is decimated from
 89,000 to about 49,000: every vertex is skinned and drawn every frame, shown
 or not, and at full size he took three times another added fighter's GPU
 time) and its textures at 4 MB like the title's (the largest halved). The
-effect files a match copies in (the common ones, the stage's and each
-fighter's) share the resource manager's 20 MiB pool (`sub_08A7ED8C`'s
-size) with textures that are loading and much else; two fighters with many
-effects filled it and the match did not load, so with added fighters it is
-twice the size. And the CPU's play (`sub_039A6214`) reads a table of 67
+effect files and effect models a match copies in (the common ones, the
+stage's and each fighter's) share the resource manager's 20 MiB pool
+(`sub_08A7ED8C`'s size) with textures that are loading and much else, and
+the effect library registers them in pools made for the title's fighters
+(200 effect files, 200 models, 500 textures; past a pool's end registering
+fails silently, and the stage registers last). A match loads four fighters'
+effects (a solo fighter's partner slot loads it again), so with added
+fighters both get room for four loads of the heaviest installed pack's
+`alo/` folder, counted at start-up (`title/effect_room.h`; at least twice
+the pool and three times the pools, the fixed sizes before): two of Clive
+(193 effect files, 162 models and 10 MB of copies a load) stopped the game
+at the fixed pool and, given more pool, left the stage out. And the CPU's play (`sub_039A6214`) reads a table of 67
 fighters by the player's motion row with no bound, past which added fighters
 from place 5 on lie: the attract demo crashed on Lidia, so it gets the
 donor's row meanwhile. Mushroom Battle's and Tekken Ball's fixed hit
@@ -1574,6 +2060,89 @@ the hit fighter's opponent's row and no bound: past them the reaction's
 pushbacks were null and the fight crashed (`sub_0414EDCC`), so the getters
 are asked the donor's row for an added fighter's (its moveset keeps the
 donor's reaction moves at the donor's numbers).
+
+**Its detail** (`title/fighter_detail.*`; display.ini `fighter_detail`, the
+launcher's Settings > Display > Added fighters' detail; reduced is Android's
+default, which each of its Graphics presets sets). What an added fighter
+costs is its vertices: measured in a Practice fight, Kazumi and Master Raven
+skin 73,000 a frame (5.8 MB of stream-out), Clive and Miary Zo 108,000,
+Asuka and Law 21,000; the shadow, 256 x 256, scene and velocity passes then
+read every one again (and on a PC the command processor copies them back to
+guest memory: 40 % more of its time); their draws, textures and the logic
+thread's share stay near a stock pair's. An added fighter's outfit, face and
+hair are 2-4 times a stock fighter's visible model, and its summoned
+weapons and creatures are skinned while out of sight (collapsed, or Kazumi's
+tiger below the floor; the title has no test that would skip them: its
+skinning loop takes every polygon of a model's groups). With
+`reduced` the drawn model files of each body (`<code>.nud` without the
+donor's bare-body cuts `*_O_OBJ`, which a default costume never draws, and
+the default costume's parts `parts/model/900.nud` and `901.nud`; an outfit's
+`<code>.nud`) are served with the vertices that can go without changing their
+shape: brought towards a stock fighter's 13,000 drawn (2P colour layers
+included; stock fighters measured 7,900-15,400 in Practice mirror matches,
+Asuka 12,000), counted without the meshes out only while summoned (skinned to
+a summon's bones alone, from character.ini's `weapons` and `rest_summons`) or
+parked below the floor (Kazumi's tiger), which give up twice the body's
+share, but no further than a bound of 1 mm both ways: no point removed lies
+more than 1 mm from the triangles that stand for it, and no triangle that
+changes more than 1 mm from its own polygon's first surface (decimate.c's
+surface rule, measured at points spread over the triangle against a grid of
+the first triangles; a corner whose removal changes no triangle, half of a
+card of two, is measured against what is left of its polygon there). It
+holds in two bent test poses as well, in which every bone turns: the
+skeleton's joints by their own angles and every other bone (the links of a
+cloth or hair chain, the fingers, the face's, the twist helpers) by 45
+degrees about its joint. At rest a chain lies flat and straight, where its
+rows could go within any bound, and the reduced chain then could not bend
+with the full one (Master Raven's back ribbons lost half their rows: in a
+fight their edges cut across and their backs showed through). Nor may the
+texture slide along the surface by more than 1 mm (each removed point's UV
+against the UV the new triangles give at its nearest point on them, in mm by
+the texture's density round it): an alpha-tested hair card's strands are its
+texture, and with the card's shape within 1 mm they slid 5 mm and more
+(Clive's fringe over his eye in the intro's close-up). 1 mm is below
+a pixel at the closest the game shows a fighter (an intro's face at 1440p:
+about 0.3 mm a pixel); at 2 mm cards and thin cloth began to change their
+outline. The bound stops every added fighter before the budget. They
+are decimated together (the seams between head, upper and lower body stay
+closed) by the importer's own `convert/decimate.c` (compiled into the
+runtime) after decimate.py's generic preparation in C++ (points, a polygon's
+wedges, cards, the TTT2 skeleton's bent elbows, knees, shoulders, hips,
+wrists, ankles, waist and neck for the folds). Each part gives up a share of
+the body's: the face 0.7 but never below 3,000 vertices or half its own (a
+stock face has about 2,400, so a Tekken 7 face stays whole), the hair 0.85,
+a beard 0.7, the fingers 0.5 (wedges whose most weight is on a finger
+joint), the eyelids and eyes nothing (any weight on a lid or eye joint: the
+blink and the look stay). No rule is relaxed to reach the budget. (The
+second version did: the folds' step twice as wide, twice, then the
+features' corners free with flips up to 90 degrees and the corners' normals
+test off, and no error limit at all. Tekken 8 models, which the importer
+has already decimated, have locked or feature points at most of their
+points, so what could still go was their smooth skin and their cloth: skin
+40-58 mm off, legs as prisms, a torso as a flat box, open cloth shrunk along
+its outlines into holes and long triangles turned into spikes, the
+"skeletons" a player saw on a phone.) A collapse keeps a vertex whole, so
+every vertex written is one of the file's own. A 2P colour layer (a polygon
+1 mm over another's surface, its own UVs) is a wedge of its own on the
+triangles it covers, so its border stays a seam, and is rebuilt over them.
+Bodies within the budget are left alone (Gon). The 24 imported fighters
+keep 75-98 % of their vertices drawn at rest, 93 % of all of them (the
+Tekken 8 fighters 90-98 %: Clive 41,900 -> 39,500, Miary Zo 48,200 ->
+47,100, Azazel 55,900 -> 54,900; the others 75-98 %: Kazumi 24,800 ->
+22,900; all 24 862,000 -> 801,000 with their summons, where the second
+version's relaxed rules came to 433,000), the summons held to the same 1 mm
+(Noctis's weapons, a hard edge at every point, stay whole). The index needs
+every entry's size when it is made, so such an entry keeps the file's size,
+the lighter model padded with zeros
+(the title reads a model by its header's offsets); a thread of low priority
+makes every body's at start (0.3-4 s a fighter on a PC), the title's first
+read of one it has not reached yet makes it there, and both keep it in
+`$XDG_CACHE_HOME/ttt2/fighters` (a folder per body named by its files'
+names, sizes and times). Clive's `unblurred` meshes are found in his
+reduced model at start. Only how many vertices draw a mesh changes: bones,
+animations, moves, hit lines and hurt spheres are the skeleton's and the
+moveset's. `ttt2 --reduce-fighters PACKS [OUT]` reduces every pack and says
+how it went.
 
 **Its voice.** A fighter has sound banks (raw NUS3BANKs in the sound
 archives): shouts, damage voices, KO screams and the announcer's call of its
@@ -2133,7 +2702,13 @@ definition lists only exceptions. The moveset keeps the donor's generic
 and tag moves and converts the fighter's own: body animations are the same
 in both games but for byte order; requirement and property ids, hitbox
 codes and reactions are mapped through tables derived at import time by
-aligning Heihachi's moveset in both games; projectiles (Kazumi's tiger
+aligning Heihachi's moveset in both games, and a Tekken 7 reaction whose
+name the donor has is the donor's move unless the definition lists it in
+`own_reactions` (six fighters' side-hit launch, `c_y00L` / `c_y00L_move`:
+49 frames against 50). A tailspin the donor has (`sDw_screwR` / `sDw_screwL`)
+is never listed: it stays Tekken Tag Tournament 2's own (85 frames, airborne
+to frame 32; Tekken 7's run 95, to 39), which the bound system and the
+balance were made for; projectiles (Kazumi's tiger
 strikes) become TTT2 projectiles, which the same five properties spawn in
 both games (limb, three offsets, the projectile); a summoned model (her
 tiger, an actor of its own in Tekken 7) joins the skeleton as extra bones
@@ -2143,6 +2718,14 @@ them; mechanics TTT2 lacks (Rage
 Arts and Drives, power crush armour, screws) are left out, and the moves
 that bound are the definition's (Tekken 7's after the Tekken 7 Bound Mod):
 they get TTT2's bound entry and Tag Assault twins.
+Angel Jin transforms into TTT2's Jin and Devil Jin, and they into him, as
+those two do into each other: the moves for it (the one that leaves, the one
+that comes in, the reaction to its shock wave, and the entry hub's row) are in
+no other TTT2 fighter's moveset, so the importer copies them with their clips
+from the player's own Devil Jin (`convert/transformation.py`, asked for by the
+definition's `transformation`), and a clip of the string Devil Jin does with
+Jin, which the runtime makes the pair's Tag Throw of. The button is the
+runtime's.
 The donor's intros and win poses stay (their camera animations end the
 intro and the win screen) and play the fighter's animations. A tag team's
 win is played in parts the two movesets hand to each other (the winner's
@@ -2197,7 +2780,14 @@ blocked attack's damage 37% / 50% and 75% / 100%; the gauge empties at a
 match's start and carries over between rounds (the title's situation
 set-up `sub_039C2DB0` keeps it for its round end, 26, its next round, 4
 and 6, and a match won, 7; a match's first round, 1 and 3, Practice's 12
-and 15 and the fighters' load, 23, empty it). As it reaches its most from
+and 15 and the fighters' load, 23, empty it). In Practice, ULTIMATE
+SETTINGS' FULL GAUGE (framedata's `kFullGauge`) fills every gauge at once
+and, after a spend (0x8220 with a negative value, noted with the move in
+play), again once the spender has been free (+1160 bit 0x100, latched: it
+lights as a move can be left and need not stay lit in the stance) in
+another move and its opponent is out of the reaction it was put in (+1152
+bits 12-15 clear): no full sound then.
+As it reaches its most from
 below, Akuma's and Eliza's play Tekken 7's `SE_battle_spgauge_full` (its
 gauge-full event's listener plays that common sound for them; no move
 does): the importer appends it as one more item sound and writes its
@@ -2226,6 +2816,16 @@ does): a power bar for the stock being filled with the stock count beside
 it (the count's clip baked once per number), MAXIMUM when every stock is
 full, the MAX timer's bar with MAXMODE while it runs; he is drawn in a
 pulsing light blue (his colour multiplied, as the flash) until it ends.
+While it runs it cannot be started again: Tekken 7 blocks 1+2+3 for a frame
+with its countdown variable 9, which a definition maps to one of TTT2's
+counted-down moveset variables (`MOVESET['countdown_variables']`, 9 -> 2
+for him), and empties the buffered special input in an action-only row
+before the MAX cancel dash's (`specialcancels.buffer_clear` keeps those
+rows). His MAX f,d,d/f+1+2's second hit takes Tekken 7's screw entry after
+its own lift, by Tekken 8's rule for a tornado after a lift (`MOVESET['lifted_screws']`:
+the follow-up tests "opponent airborne" and a variable the lifting hit's
+rows set), so it tailspins as there (Tekken 7's own air tailspin, `sDw_AIR_SPINL` /
+`sDw_AIR_SPINR`, which no Tekken Tag Tournament 2 moveset has).
 A super stops time for the opponent as it starts (Tekken 7's 0x828c, slow
 motion: its value's low 16 bits the frames, with 0x828d, its fighter
 immune; Double Reppuken 70 frames from its 8th, its hit at the 80th): the
@@ -2243,12 +2843,37 @@ title draws from them), from the side the camera was on, turning and
 closing in, and lets the title's camera take over when the stop ends.
 A Tekken 7 projectile hits a fighter once: Raging Storm's, allowed 10
 hits, deals its 43 once, while TTT2's deals its hits on every frame it
-touches the opponent (six of them, 140 and more). A projectile that hits
-more turns into the next on its hit (a cancel row testing 784, the
-projectile hit, with option 0x40; 787 blocked): Double Reppuken's and
-Messatsu Gou Hadou's five of 13 and 20. TTT2's projectiles have such
-cancel lists but no test for their own hit, so a 2D fighter's projectile
-gets the chain's length as its hits (they come on consecutive frames).
+touches the opponent (six of them, 140 and more), so a 2D fighter's
+projectiles get one hit. A projectile that hits more turns into the next
+on its hit, link by link, in both games: its cancel list runs every
+frame of its life, tests its own contact with a fighter (Tekken 7's 784
+hit or blocked, 785 hit, 786 blocked; TTT2's 620, 621, 622: the
+projectile hit this frame and the fighter's hit events), and a row with
+option 0x40 turns it into another projectile (`moveset.PROJ_CONTACT`),
+re-initialised from that row the next frame where it is, at the speed it
+had: its hits, life and delay (both games; Tekken 7's links' own speeds
+go unused). The links after the first have a delay of 7 frames (held
+still, hitting no one), so the hits come 8 frames apart, each with its
+own hit conditions: Shakunetsu Hadouken's three of 9 at 33, 41, 49 (the
+burn, the lift, the knock-back), EX hadouken's two of 10. Not every
+chain lands that way in TTT2: a link meets the victim of the one before
+in an airborne reaction (Tekken 7's burns are airborne moves) and plays
+its air entry, and TTT2's juggle arc carries that victim out of the held
+next link's reach (Double Reppuken's and Messatsu Gou Hadou's five of 13
+and 20 landed 2 of 5, EX Shakunetsu's third missed at 2 m). Their moves
+are listed in the definition (`MOVESET['projectile_chains_at_once']`,
+`moveset.PROJ_AT_ONCE`): such a chain is one projectile dealing its
+links' hits on consecutive frames, its airborne hit conditions the last
+link's (its last hit is what the opponent shows). Tekken 7's 787 and
+788 have no TTT2 test: their rows (Double Reppuken's weaker chain, a
+clash) stay out. TTT2 marks the turn by clearing the slot's fighter
+(+64), which its initialisation takes for "in place", and leaves it
+cleared: a link's hit sound of the fighter's own then faulted on a null
+fighter. Tekken 7 keeps the owner, so `title/roster.cpp` gives an added
+fighter's projectile its fighter back after that initialisation
+(`sub_041CE5A8`), and the projectile's look (the effect riding on it,
+`projectile_look_place`) goes on with the slot's new row when the old
+row's cancel list names it.
 
 The 2D fighters' sound effects (`convert/sounds.py`): Tekken 7 plays a move's
 sound with 0x84c4 / 0x84c6 = bank << 24 | n, bank 15 being the common sound
@@ -2275,13 +2900,44 @@ fighter's left to the projectile's path (atan2 of the row's up and forward
 speeds, -52 degrees for Akuma's): left level, its orbs and wind went
 straight up or straight back. Such a projectile ends where it meets the
 floor (its frames left set to 1 once its lowest point is at the floor's
-height, as Tekken 7's missiles end there; TTT2's flew on through it). An air
-move hangs at its height until it has thrown its projectile, then falls on
-(Tekken 7's air fireball: thrown right after the take-off it comes out just
-above the floor). Falling through its startup, one started late in the jump
-landed well before its throw, which then never came (the touchdown goes to
-the move's ground_fall frame) or came from the floor a sixth of a second
-later.
+height, as Tekken 7's missiles end there; TTT2's flew on through it).
+
+The 2D arcs (`convert/arcs.py`, `title/roster.cpp` "2D arcs"): Tekken 7
+moves Akuma, Eliza, Geese and Noctis through the air by physics. Property
+0x8226 starts an arc (take-off speed, gravity, horizontal speed), an air
+move cancelled out of it (0x8227) continues it, and such a move holds its
+last frame until the arc lands. The importer bakes the arcs of moves that
+start on the ground into their animations (marked 0x822D), keeps 0x8226 on
+air moves and turns 0x8227 into 0x822C; the runtime flies an air move with
+the player's own height and vertical speed under the arc's gravity, holds
+its ground_fall frame while airborne and goes to it at the touchdown. A
+move whose speed rows (0x812A) slow its frames flies the arc in game frames,
+as Tekken 7's does (Akuma's Demon Flip, 70 % from frame 5 to 25): its
+heights are baked at those game times (`arcs.time()`), and an air move
+cancelled out of it starts with that time's height and speed (`arc_time`).
+Tekken 7 holds an arc still with 0x822b (no gravity, no height change, no
+landing; the vertical speed kept): the importer writes it as 0x8252
+(`ARC_HOLD`, which TTT2's interpreter passes over), a property of Eliza's
+dive kicks, Akuma's jump d+3 and his Demon Flip's follow-ups (their first
+8 to 11 frames) and the action of the jump rows into the air fireballs and
+Shippukens. Those let go on their frame 17, after the throw at 16, by
+Tekken 7's two action-only rows, rising (630) and falling (631), which the
+importer joins into one row taking 0x8252 off and 0x8251 (`ARC_SCALE`:
+vertical speed and gravity by A % and B %, rising 130 / 100, falling
+100 / 80). A move's own 0x8226 keeps the hold while an arc is on (Geese's
+Shippuken from a jump: held, then up), and starts an arc from none without
+it; an arc a move starts out of a move with none starts where that move
+left the player (Geese's f+1+2 into Shippuken), not 1.2 m up, where TTT2's
+move change lifts a move of bitfield 0x40. An air special cancelled out of
+a jump (Eliza's dive kicks, Akuma's air Tatsumaki) scales the arc as
+Tekken 7's 0x822d does when its row is taken (rising 150 / 80, falling
+100 / 40, or 60 from the neutral jump): the row runs 0x8251 with both ways'
+scales (`specialcancels.restore_jump_specials`, for any fighter's moves with
+such rows), and the air move takes the pair for the way the arc goes. A
+jump attack lands quickly after a hit or a block and slowly after a whiff:
+Tekken 7's requirement 49 is the contact held to the move's end, which the
+importer keeps in a moveset variable that the hit's or the block's frame
+sets, as it does for Tekken 8's 49.
 
 ## The launcher
 
@@ -2307,14 +2963,24 @@ Game builds the project itself with a pinned LLVM-MinGW,
   through the loader's cache, so no development packages are needed (else
   in `LD_LIBRARY_PATH`, `LIBRARY_PATH` or the compiler's library path, with
   a run path to their folder). `needs` is the newest glibc and libstdc++
-  versions the kit's programs need, for the messages. The stub
+  versions the kit's programs need, for the messages. A kit is for the
+  processor it was built on (`launcher/core/processor.h`): ARM64's has
+  `native/oodle_helper`, an x86-64 program for the computer's translator
+  (`ttt2char/tekken8/translated.py`), in place of `native/oodle.so`, and its
+  `kit.ini` has `ordered`, the option the generated code is compiled with
+  where the kernel cannot give the game program x86-64's memory order
+  (`CAFE_ORDERED_MEMORY=1`; the archives are the same, and the runtime in
+  them keeps the order for its own part: `cafe/guest.h`). The stub
   (`kit_stub.cmake`) defines empty what the runtime uses of the generated
   code (the tables of `cafe/generated.h`, no entries, and the `sub_*`
   functions it calls or hooks, by name only): the kit build links it with
   `kit.ini`'s lines and starts it before it writes them.
 - **`ttt2-build check|install|update`** checks the game's
   `code/Tekken.rpx` (the v16 hash; the update over the base game, as
-  `wua.cpp` reads it), the processor (x86-64-v3), that cafe-recomp starts,
+  `wua.cpp` reads it), the processor (x86-64-v3; on ARM64 any, and whether
+  the kernel can switch x86-64's memory order on, asked in a child process
+  with `PR_SET_MEM_MODEL`; `TTT2_MEMORY_ORDER=software` builds as if it
+  could not), that cafe-recomp starts,
   a compiler (`--compiler`, `$CXX`, else `clang++`, `clang++-N`, `g++`,
   `g++-N`; one that says it is a compiler tried already is skipped, so each
   of ccache's links counts; each tried on a file that needs guaranteed tail
@@ -2333,7 +2999,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   with Clang on 12 threads, 5 with GCC. It works in
   `$XDG_CACHE_HOME/ttt2/build/run-XXXXXX`, deleted afterwards (one left by
   a killed build is deleted by the next); SIGTERM stops the compilers and
-  cleans up. `<folder>/.ttt2-build` names the kit version and the compiler:
+  cleans up. `<folder>/.ttt2-build` names the kit version and the compiler
+  (on ARM64 also the memory order it was built for):
   the launcher offers Update when its kit's version differs.
 - **Progress**, one line each on stdout (anything else is log text):
   `@step <id> <text>` (check, extract, recompile, compile, link, copy,
@@ -2344,8 +3011,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
 - **The importer's side** (`tools/characters/launcher.py`): `status` is one
   JSON object, in about 0.1 s and without numpy, with what adding fighters
   needs (numpy and Pillow, and whether the launcher can download them for
-  this Python: `get_python_packages.py`, PyPI's wheels pinned per Python
-  version in `ttt2char/python_packages.lock.json`, unpacked into
+  this Python: `get_python_packages.py`, PyPI's wheels pinned per processor
+  and Python version in `ttt2char/python_packages.lock.json`, unpacked into
   `~/.local/share/ttt2/python/cp3XY`, which `ttt2char` puts on its path
   before site-packages; gamescope, pactl, each game's helper, a C
   compiler or the kit's prebuilt `native/*.so`, Steam, Tekken 7's folder or why it cannot be used and whether
@@ -2378,7 +3045,20 @@ Game builds the project itself with a pinned LLVM-MinGW,
   that is a link is replaced where it leads only when that is empty or that
   fighter's pack, and an earlier pack left as `.<code>.old` by a write killed
   between its two renames is put back before anything is placed.
-  `--no-shared` still remakes `shared/` for a fighter that was not in it. Steam from Flatpak or Snap is reported
+  `--no-shared` still remakes `shared/` for a fighter that was not in it.
+  `--export FILE` and `--import FILE` (`ttt2char/fighterfile.py`, standard
+  library only) write finished packs into one zip archive and put them in
+  from it: `packs/<code>/<file>` and, last, `manifest.json` with each
+  fighter's place, format, revision and every file's size and SHA-256. A
+  file is refused before anything is written unless it holds exactly what
+  its manifest lists, under names that stay in their pack's folder on every
+  system; `keys/` and `shared/` are never in it, and `shared/` is made once
+  at the end of an import. A fighter's step has the part `packing` or
+  `unpacking`; an export ends with the step `finish` and `@folder <the file>`. `launcher.py file
+  FILE` says who is in a file and who of them can be imported here. A fighter
+  whose newer pack needs a game that cannot be used on this computer (gone,
+  not readable, or Tekken 8 where its own x86-64 unpacking code cannot run)
+  has `reexport` in `status`, never `update`. Steam from Flatpak or Snap is reported
   (`steam.sandbox`) with Tekken 7's folder, as not supported yet.
 - **The program** (C++20 on SDL 3, the same on Linux and Windows; the GTK
   and the Tk window of 0.8.0 are gone) is made of layers:
@@ -2510,14 +3190,14 @@ Game builds the project itself with a pinned LLVM-MinGW,
   and put back when that one crashes or cannot open its window before.
 - **Windows' side** (`launcher/windows`): Python run by the launcher, hidden,
   from the files folder's private Python. `main.py --worker
-  setup|build|install|update|upgrade|import|remove|launcher|files|shaders` is
-  one task, its lines the protocol above (Set Up Game's and the game's
+  setup|build|install|update|upgrade|import|remove|export|import-file|launcher|files|shaders` is
+  one task (`--file` names the file of fighters of the two in the middle), its lines the protocol above (Set Up Game's and the game's
   Update's steps `tools`, `dependencies`, `tools` again, `source`,
   `generate`, `build` and `install`, More > Build's only `build`: each its
   share of the bar, the build most of it; the tools are got part by part,
   in bytes, and pip's and Ninja's counts are `@progress` lines; the bar
   never goes back, and an add's or remove's tools got first take a tenth
-  of it), its log in the data folder's `logs`; `--query state|status|owned|main|release|check|save-settings`
+  of it), its log in the data folder's `logs`; `--query state|status|owned|main|file|release|check|save-settings`
   (`query.py`) answers one JSON line of facts with its `protocol`, which the
   model words (another protocol: the `.exe` puts its own files back, once). A
   task runs in a job that ends with the launcher; Cancel makes the worker's
@@ -2532,7 +3212,8 @@ Game builds the project itself with a pinned LLVM-MinGW,
   when its inputs changed, and starts it (`build_launcher.py`).
 - **What launchers up to 0.8.0 rely on** when they update to a newer one, so
   it stays: a release tagged `v<version>` with one `x86_64` `.AppImage` and one
-  `x86_64` `.exe`; `--version` printing exactly `ttt2-launcher <version>`
+  `x86_64` `.exe` (they pass over the `aarch64` `.AppImage` beside them; an
+  ARM64 launcher takes only that one); `--version` printing exactly `ttt2-launcher <version>`
   without a display; `TTT2_LAUNCHER_AFTER`; the `.exe` a 64-bit program with
   its files in the `TTT2PAY1` format (`core/payload.h`: the paths and bytes,
   then their size, count and SHA-256), `launcher/builder/CMakeLists.txt` among
@@ -2556,8 +3237,9 @@ Python caches; each text `release_checks.sh` lists must be there), adds `AppRun`
 it starts must not load anything of the AppImage), the desktop entry, the
 icon and `.DirIcon` at the AppDir's root, and packs it as zstd squashfs
 behind the AppImage type 2 runtime (downloaded once to `--runtime-cache DIR`,
-`$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked to be an
-x86-64 ELF program; the runtime reads a file back before the image is put
+`$TTT2_APPIMAGE_CACHE` or `BUILD_DIR/appimage-cache`, and checked by its
+SHA-256 and to be an ELF program for the processor; the runtime reads a
+file back before the image is put
 in place). Its programs are linked with LLD: GNU ld copies the ISA level the
 system's `Scrt1.o` is marked with into every program, and on a system built
 for its own processor (CachyOS's znver4 packages) that is x86-64-v4, which
@@ -2568,7 +3250,10 @@ file hold an AVX-512 instruction: such a system's own static libraries are
 compiled for its processor (the kit's programs once linked CachyOS's
 x86-64-v4 `libstdc++.a` and `libgcc_eh.a`, and a Steam Deck stopped them at
 start-up with SIGILL, "exit code 132"), so the kit's programs use the
-system's libstdc++, like the launcher. cafe-recomp is C++23: GCC 16's
+system's libstdc++, like the launcher. On ARM64 the check is instead that
+every segment is aligned to 64 KiB, the largest page a kernel there may
+have: a program linked for 4 KiB pages does not start on Asahi Linux's
+16 KiB ones. cafe-recomp is C++23: GCC 16's
 libstdc++ declares `std::format`'s code an extern template only in C++20,
 which made C++20 programs need GCC 16's libstdc++. The launcher has SDL 3
 built in (`TTT2_LAUNCHER_SDL=static`: `third_party/SDL` at its pinned
@@ -2600,6 +3285,88 @@ commit makes the same bytes. One made on a branch other than main is a test
 build, whose files update from that branch. The README's pictures
 (`docs/images/`) stay out of both (`self_update.NOT_PACKED`): GitHub's page
 shows them, a player's launcher folder does without them.
+
+## Giant fighters: Azazel from Tekken 8
+
+The Tekken 8 import of Azazel (Tekken 8 code `got`, roster id 32, pack `aza`, slot 22). He is a Tekken 8 boss: no
+command list, no bust, full-body or costume picture, a 4.2 m body and boss properties on normal buttons. These notes
+record what his port needed, for later fighters.
+
+### Giant fighters (reusable for any fighter much taller than a man)
+
+* `character.ini camera = H` (definition `CAMERA`, mm from his feet's spheres to his top) drives
+  `runtime/src/title/fight_camera.cpp`: the 2-character camera (sub_05FC085C) and focus (sub_05FB6FEC) frame him whole
+  with a side margin of 0.65 H from the middle of his spheres; camera animations (sub_05FBE5B4: intros, win poses,
+  move cameras) are anchored at his head (a man's head at 1.62 m mapped on his highest sphere, scaled by the body
+  size) and turned to his head when they look more than 11.5 degrees away; a launched man is kept under the health
+  bars (85% of the picture's height); the KO slow motion (replay camera sub_060B44E4) and the throw camera's view step
+  (sub_06130C84, where its 10 m limit is applied) are contained the same way; the round call ("ROUND 1", "READY",
+  "FIGHT": the win camera in its states 0x11 to 0x13, sub_061A9D34) comes round the fighters at the fight camera's
+  distance but looks at its own point at a man's height, so its shot goes up by what the fight camera went up
+  (`title/round_call.h`; a call that opens from above keeps the title's own way down and rises only at its end: a
+  metre higher it went through a hall's gallery; it comes down level with its point, so it comes down to the fight
+  camera's tilt instead, slowing all the way (`from_above()`: the picture tilted 1.7 degrees in one frame when the
+  round began, and a straight ramp of the lift halved the eye's speed in one frame). The call's
+  state is the win camera's counter +440 mod 3 (sub_061AAA8C: 1 round the side 0x11, 2 = 0x13, 0 from above 0x12);
+  0x11 and 0x13 end on the fight camera's tilt by themselves; the 2-character camera's lead for a rising fighter counts
+  a rise from its second frame (his spheres take the round's stance a frame after the round places him, 0.33 m up:
+  read as a rise it sent the call's second frame 2.5 m out), and on the frame the title puts him in a new place (a
+  round's start) the camera takes his place for his body's middle (his spheres still where he was knocked out took
+  the call's first frame of round 2 out to the 15 m limit). Matches without a giant are identical
+  frame for frame (camera, bodies, pushes, hits) to the runtime without the hook.
+* `character.ini body = S` (definition `BODY`) drives `runtime/src/title/giant_body.cpp`: player+1652 is the Mushroom
+  Battle size (it scales the model too, so never write it for an added giant). The hurt-sphere code (sub_03D6B9F4) and
+  push-sphere code (sub_03D6B544) multiply radii by it; giant_body multiplies his 14 hurt and 8 push spheres by S
+  after the title sized them, and takes 600 (S - 1) off a man's body gap to him (sub_03AD994C: throw requirements 3..9
+  need their reach to be at least that gap). Mushroom Battle also adds 500 mm x (attacker size - victim size) to hit
+  lines (sub_039C0460 in the hit test sub_039C0508): not used, his grabs connect from his own boxes.
+* Throws of a fighter whose skeleton is scaled (1.8): the game places both fighters' hips at 1.8 x channel 0 across
+  the floor and F x channel 1 + 60 in height, F depending on the victim (1.196 Bob, 1.192 Kuma, 1.120 Xiaoyu).
+  `MOVESET 'victim_ground'` + `'throw_height'` (convert/moveset.py THROW_PAIRS8) divide the victims' floor paths by
+  the scale and fit the heights, so the man is in his hand.
+* Tekken 8 throws slower than the donor's grab keep their own frames (THROW_LATE8 in contact_unseen).
+
+### Moves and data
+
+* Tekken 8 hit boxes with radii become TTT2 points: big spheres (a 10 m wave, a 4 m disc) go through THROWN as
+  projectiles (shape 2 -> cylinder); THROWN `ends_on_hit` moves a move's own-hit rows first, because TTT2 sets the
+  owner's projectile-hit flag (+1152 0x200000, requirement 46) a frame after Tekken 8 sees it.
+* Requirement 51 (whiff) is decided by the melee hit test at the last active frame, before a projectile hits.
+* Requirements 35/36 measure the same floor distance between the fighters' origins in both games (1:1).
+* A move's state word (vuln: 0x10 guards highs and mids standing, 0x8 lows crouching; the same bits in both games,
+  player +452 holds them in game) decides what is guarded while it plays. Tekken 8 walks, dashes and back-steps him in
+  a boss state, 0xe81a in its low bits, both guards on: moving forward he blocked everything without even a guard
+  reaction. The converter gives those moves an ordinary fighter's state (convert/moveset.py vuln8: forward 0x842,
+  back 0x1052).
+* A fighter without a Tekken 8 command list gets one from its converted moveset (convert/movelist_rows.py) with
+  names the definition writes (`COMMANDS`).
+* Beams: Tekken 8 0x8262/0x8263/0x8264 have no TTT2 counterpart; a TTT2 laser (0x8145/0x8146/0x8147) needs its .alo
+  meshes copied with it (TEKKEN8 `beam_look`).
+* Tekken 8 effect systems can draw wrong in TTT2 (flat opaque planes, mesh scales growing to 75, dark discs seen
+  edge-on): judge every effect move whole from full-size frames and tune per definition (TEKKEN8_EFFECT_TUNE).
+
+### Polish: pillars, tail, b+1 and 4
+
+* His crystal pillars (1, d+3+4) were invisible for three reasons: measured effects ignored a projectile look's `at`
+  position (they sat inside his body); an effect mesh with a character material (`M_EF_CH_ITM*`) read as an effect
+  material turns brightness into opacity (a faint ghost: role `solid`, opaque in the body-crystal colours with baked
+  light); and the runtime turns any effect spawned on the frame a projectile is thrown to that projectile's path
+  (roster.cpp effect_pitch), so a straight-up projectile laid the pillar on its back in the air
+  (TEKKEN8_EFFECT_TUNE `'pitched'` converts the look counter-turned).
+* A Tekken 8 effect that seems to shatter at its end is usually its material's dissolve: a noise texture in one of the
+  mesh's UV sets, `Edge` and `EdgeCol` for a glowing band, driven by the emitter's dynamic parameter (threshold
+  1 + clip - dynamic). TTT2's effect models cannot cut (they ignore the alpha test and texture frames), so role `cut`
+  bakes the cut as one copy of the mesh per frame, each with its own cut texture and one frame of alpha.
+* Tail attacks hit from WEAPONS points on the tail's own spring bones (tip and middle), so they land where the drawn
+  tail touches; a hit joint at the hips makes a line under the floor.
+* Grabs that should take only a hit or counter hit (b+1, as Jinpachi's): move_overrides `hit_grab` gates the grab half
+  on requirement 46 and gives the guard a normal block reaction.
+* His 4 rows went to the All Direction Attack (a boss charge) before the mid kick his Tekken 6 4 is; dropping the
+  charge's rows makes 4 that kick from Tekken 8 data alone.
+* Tekken 8 gives the boss no crouch (his stance's alias 2 is the stance itself; holding down does nothing, down + a
+  button are his attacks), so lows from neutral could not be guarded. move_overrides `stance_crouch` gives his stance,
+  walks and dashes the donor stance's crouch group with the donor's crouch starts swapped for his own Tekken 8 ones,
+  and the crouch those lead to his stance's down + button rows first.
 
 ## Running the port
 
@@ -2712,6 +3479,17 @@ WPAD calls (`WPADRead`, `WPADProbe`) belong to an older library of the
 title's (core Wii Remote, Nunchuk and Classic Controller only) that
 nothing runs.
 
+**Handhelds' pads** (`host/valve_hid.*`, Linux). Some handheld systems
+(InputPlumber's controller type "Steam Deck") show their built-in pad only
+as an emulated Steam Deck HID device with a product id of their own, which
+SDL does not open. The port reads such Valve hidraw nodes itself (kept once
+they send the Deck's state report, none while Steam's virtual gamepad
+stands in or SDL's ignore lists name them): in the game each is a device of
+its own, buttons by position, and in the launcher a virtual gamepad of
+SDL's. It counts as a device from its first press on, so an idle built-in
+pad keeps no Pro Controller connected (VS Battle and Pair Play stay off for
+a player alone).
+
 How the game starts comes from `$XDG_CONFIG_HOME/ttt2/display.ini` (the
 same folder rule), read once by `open_window` before the window is made
 (`runtime/src/host/display_settings.cpp`, without SDL: the launcher builds
@@ -2730,14 +3508,18 @@ U game does; see [Input delay](#input-delay)), `async_shaders = yes` or
 `no` (default no; yes: shaders compile in the background and what is seen
 for the first time may appear a few frames late) and `precompile_shaders =
 yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
-before it starts the game).
+before it starts the game) and `picture = fill` or `16:9` (default fill:
+[the picture fills a screen of another shape](#the-pictures-shape-no-black-bars))
+and `fighter_detail = full` or `reduced` (default full, on Android reduced:
+the added fighters' detail, under [Added fighters](#added-fighters)).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
 later line counts. Only a regular file of at most 64 KiB is read; one that
 cannot be means the defaults. `TTT2_FULLSCREEN` (`1` fullscreen, another
-value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4), `TTT2_FPS` and
-`TTT2_INPUT_DELAY` (0 to 15 frames) win over the file when set and not
+value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4), `TTT2_FPS`,
+`TTT2_INPUT_DELAY` (0 to 15 frames), `TTT2_ASYNC_SHADERS`, `TTT2_PICTURE`
+and `TTT2_FIGHTER_DETAIL` win over the file when set and not
 empty, and a value they cannot use is left out with a line in the log.
 The window opens at the render size (in the
 desktop's units: pixels over its scale) when that leaves at least 64 units
@@ -2768,7 +3550,10 @@ file renamed over it, through a link, keeping its mode); when that fails
 it shows why and puts the control back, and a file that is there but
 cannot be read gets a note saying the game uses the defaults.
 
-`TTT2_GPU=null` runs headless without a window. Sound plays on the
+`TTT2_GPU=null` runs headless without a window. `TTT2_GPU=offscreen`
+renders with Vulkan without a window, surface or swapchain (frames timed
+as if shown at 60 Hz; `TTT2_CAPTURE` works), as on Android under `adb
+shell`. Sound plays on the
 default output device; `TTT2_AUDIO=0` disables it and
 `TTT2_AUDIO_VOLUME=<percent>` scales it.
 
@@ -2808,11 +3593,14 @@ debugging:
 
 | Variable | Effect |
 | --- | --- |
-| `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5) |
+| `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5); the GamePad's only where its picture is drawn (CUSTOMIZE > PAINT, or `TTT2_GAMEPAD_VIEW=1`) |
+| `TTT2_GAMEPAD_VIEW=1` | draw the Wii U GamePad's own picture (not drawn by default: nothing shows it) |
 | `TTT2_CAPTURE_SEQUENCE=<n>` | with `TTT2_CAPTURE`, also every image shown for the next n frames after each capture, in order (`seq_<capture>_<frame>_<n>.png`, the real image last) |
+| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Full and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each |
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |
+| `TTT2_FIGHT_INPUT="300:right/20,330:a"`, `TTT2_FIGHT_LOG=<file>` | presses locked to the battle's frames instead of seconds (`/n`: held n frames; from the battle's first frame on `TTT2_INPUT_SCRIPT`'s own presses are left out), and after each battle frame the fighters' state (place, health, move, frame, posture, hit events, buttons, a hash of the player struct without its heap addresses): two runs with the same presses write the same lines however fast each runs, so a setting that must not change a fight is checked by comparing the logs. `TTT2_FIGHT_DUMP=<frame>,...` also writes those frames' player structs. The game seeds its random numbers from the clock as a mode starts (the fighters draw from them as moves start, so the same presses can end in another move, run to run, as on the Wii U); with `TTT2_FIGHT_INPUT` the seed is fixed instead (`TTT2_FIGHT_SEED=<n>`, default 1), so a replay repeats |
 | `TTT2_TRACE_PAINT=1` | CUSTOMIZE > PAINT's state and tool as they change, with times |
 | `TTT2_TRACE_ENTRIES=1` | every archive entry the title reads, with times |
 | `TTT2_TRACE_ROSTER=1` | the added fighter's entries |
@@ -2833,8 +3621,15 @@ debugging:
 | `TTT2_KEEP_MEMORY=0` | leave the memory the GPU reads to the kernel (no "memory" thread) |
 | `TTT2_TRACE_MEMORY=1` | the "memory" thread's passes: time, blocks, megabytes on huge pages |
 | `TTT2_ASYNC_SHADERS=1` or `0` | compile shaders in the background or as they are needed (over display.ini's async_shaders) |
+| `TTT2_PICTURE=fill` or `16:9` | the picture fills a screen of another shape, or stays 16:9 with bars (over display.ini's picture) |
+| `TTT2_FIGHTER_DETAIL=full` or `reduced` | added fighters drawn with all their vertices or without those that can go within 1 mm of their shape (over display.ini's fighter_detail; "Its detail" under Added fighters) |
+| `TTT2_ASPECT=20:9` | the screen's shape for tests (`2400x1080`, `2.22`; `32:9,16:10@118`: from 118 s on 16:10) |
+| `TTT2_TRACE_WIDE=1` | log the scene camera's widened projection |
 | `TTT2_SHADER_THREADS=<n>` | worker threads for shaders (also `--precompile`'s) |
 | `TTT2_LATE_PIPELINES=<n>` | new pipelines a frame may leave to the workers (4) |
+| `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
+| `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
+| `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
 | `TTT2_PROFILE_AT=<s>` | GPU time of every operation of one frame |
@@ -2849,6 +3644,7 @@ debugging:
 | `TTT2_TRACE_PRESENTATION=1` | how long the icons, texts and logo took to prepare |
 | `TTT2_TRACE_TEXTS=1` | each text the title asks for (its part and number, and where from), the first time |
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
+| `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

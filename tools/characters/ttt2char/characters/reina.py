@@ -30,8 +30,8 @@ STAND_IN = ('hei', 13)        # Heihachi Mishima
 # her moves' sound effects from Tekken 8, Tekken 8's hand clips, guard and hit stun (her 4 blocked); her throws'
 # victims no longer spin on the ground as they go down; her select cell's and fight faces' colours as her whole body's;
 # 8: the beta testers' fixes: Tekken 8's own hit reactions where TTT2's would float, land or guard otherwise,
-# counter-hit and facing tests, tornado hits that launch
-REVISION = 8
+# counter-hit and facing tests, tornado hits that launch; (9) Tekken 8's hit zone under her fists and feet (FAR BOXES)
+REVISION = 9
 
 # ------------------------------------------------------------------------------------------------ model
 # her Tekken 8 costumes: the CustomizeSet CS_zbr_<name> (tekken8/costume.py: its meshes, their merge order and the

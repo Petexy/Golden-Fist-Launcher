@@ -50,6 +50,15 @@ std::pair<uint64_t, uint64_t> page_span(uint32_t address, uint32_t size) {
     return {begin, end};
 }
 
+#ifndef _WIN32
+// The kernel's page size: 4 KiB on x86-64; 4, 16 (Apple's processors) or
+// 64 KiB on ARM64.
+uint64_t host_page() {
+    static const auto size = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
+    return size;
+}
+#endif
+
 } // namespace
 
 uint8_t* guest_base() { return g_base; }
@@ -93,7 +102,12 @@ void commit_guest_memory(uint32_t address, uint32_t size) {
     if (size == 0) {
         return;
     }
-    const auto [begin, end] = page_span(address, size);
+    auto [begin, end] = page_span(address, size);
+#ifndef _WIN32
+    // Whole pages of the kernel's size (the same on 4 KiB pages).
+    begin &= ~(host_page() - 1);
+    end = (end + host_page() - 1) & ~(host_page() - 1);
+#endif
     if (end > kGuestSpace) {
         fatal("guest commit 0x%08X+0x%X runs past 4 GiB", address, size);
     }
@@ -504,6 +518,8 @@ void keep_guest_memory_fast(uint32_t address, uint32_t size) {
 #else
     // TTT2_KEEP_MEMORY=0: as before (to compare).
     if (const char* setting = std::getenv("TTT2_KEEP_MEMORY"); setting != nullptr && std::strcmp(setting, "0") == 0) return;
+    // Huge pages are 2 MiB only beside 4 KiB ones (32 MiB beside 16 KiB).
+    if (host_page() != kPage) return;
     const auto base = reinterpret_cast<uintptr_t>(g_base);
     const uintptr_t begin = (base + address + kHugePage - 1) & ~(kHugePage - 1);
     const uintptr_t end = (base + address + size) & ~(kHugePage - 1);

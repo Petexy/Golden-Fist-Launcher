@@ -1,5 +1,5 @@
 """Character opt-ins for special inputs (the tag combos of launchers: tagcombo.py)."""
-from . import gauge as G, idmaps as M, tagsystem as TS
+from . import arcs, gauge as G, idmaps as M, tagsystem as TS
 from ..ttt2 import motion
 
 SEQ0 = 0x800D
@@ -176,6 +176,19 @@ SPECIAL_VAR, SPECIAL_SET = 307, 0x8093
 CONTACT_VAR, CONTACT_SET = 308, 0x80a5
 
 
+def buffer_clear(values, ids):
+    """The special the row empties the buffer of (a Tekken 7 dispatch-time row: `[(special, code), (special_set, 0)]`,
+    maybe with Geese's MAX mode `(176, 0)`, into the stance as an action only), or None for any other row. Geese's
+    normals have one before each MAX cancel dash (My_CCL_DASH): while MAX mode runs the dash's input is dropped, so
+    MAX mode is never started again from inside it."""
+    code = next((b for a, b in values if a == ids['special'] and b), None)
+    if code is None or (ids['special_set'], 0) not in values:
+        return None
+    if any(a not in (ids['special'], ids['special_set'], 176) or (a == 176 and b != 0) for a, b in values):
+        return None
+    return code
+
+
 def buffered_special(c, source, targets):
     """Retain T7's capture-then-contact-dispatch protocol using TTT2's word."""
     timing = c.defn.MOVESET.get('buffered_special_timing', {})
@@ -211,6 +224,11 @@ def buffered_special(c, source, targets):
             continue
         target = c.k.resolve_alias(row['move_id'])
         if c.k.move_name(target) not in targets:
+            # Tekken 7's rows that empty the buffer at dispatch time (buffer_clear) stay where they are among the
+            # dispatch rows, as actions: TTT2 then never sees the code they drop (kept for the codes dispatched)
+            code = buffer_clear(values, ids)
+            if code is not None and ((176, 0) not in values or (gauged and c.game == 't7')):
+                dispatch.append(('clear', code, row, (176, 0) in values))
             continue
         code = next((b for a, b in values if a == ids['special'] and b), None)
         contact = next((a for a, _ in values if a in ids['contact']), None)
@@ -241,6 +259,13 @@ def buffered_special(c, source, targets):
         dispatch.append(dict(row, req=req(checks),
                              extradata=extra(0x182), move_id=c.newidx[target],
                              win_end=min(32767, row['win_end'] + late), start_frame=1, option=0))
+    # the buffer-emptying rows of codes dispatched here, as actions only (the input-only rows' 0x2800, move 0x8001)
+    cleared = [dict(r[2], req=req([(SPECIAL_VAR, r[1])] + ([(G.MAX_ON, 0)] if r[3] else []) + [(SPECIAL_SET, 0)]),
+                    extradata=extra(0x2800), move_id=0x8001, win_end=min(32767, r[2]['win_end'] + late),
+                    start_frame=1, option=0) if isinstance(r, tuple) else r
+               for r in dispatch if not isinstance(r, tuple) or r[1] in codes]
+    clears = len(cleared) - sum(not isinstance(r, tuple) for r in dispatch)
+    dispatch, rows_out = [r for r in dispatch if not isinstance(r, tuple)], cleared
     captures, captured = [], set()
     for row in rows:
         values = M.reqs(c.k, row['req'])
@@ -291,7 +316,7 @@ def buffered_special(c, source, targets):
                   extradata=extra(0x2800), win_start=1, win_end=last,
                   start_frame=1, move_id=0x8001, option=0) for contact in (46, 47)
              if source not in c.defn.MOVESET.get('noncontact_special_cancels', ())]
-    c.T['cancels'] += latch + captures + dispatch + body[:end + 1]
+    c.T['cancels'] += latch + captures + rows_out + body[:end + 1]
     # Reset at move entry, including repeated normals and the next string hit.
     # TTT2 runs end_props every frame; clearing there destroys early captures.
     # Clone the entry list rather than changing shared data.
@@ -307,6 +332,8 @@ def buffered_special(c, source, targets):
                        dict(req=req([]), id=CONTACT_SET, value=0)] + kept + [dict(req=0, id=M.END_REQ['ttt2'], value=0)]
     c.stats['special input capture rows restored'] += len(captures)
     c.stats['buffered special dispatch rows restored'] += len(dispatch)
+    if clears:
+        c.stats['buffered special clears restored (Geese: no MAX cancel dash in MAX mode)'] += clears
 
 
 def restore_unbuffered_normal_strings(c):
@@ -505,31 +532,60 @@ def restore_secondary_strings(c):
 def restore_jump_specials(c):
     """Restore opted-in air specials from baked jumps, using their native air window.
 
-    T7 630/631 and action 0x822d refer to its physics. The port carries the
-    jump in a baked animation and continues it through the runtime air markers.
-    These routes are limited to the original jump's airborne frames instead.
+    Tekken 7 gates each jump -> air special row on the arc's direction (630: rising, 631: falling) and, as the row is
+    taken, scales the arc with action 0x822d (value bytes A, B: the vertical speed x A %, the gravity x B %: rising
+    150 / 80, falling 100 / 40 from the forward and back jumps, 100 / 60 from the neutral one; the startup of a dive
+    kick or an air Tatsumaki hangs when falling). The port carries the jump in a baked animation and continues it
+    through the runtime air markers (convert/arcs.py), and TTT2 has no rising / falling test: the two rows of one
+    input become one, limited to the original jump's airborne frames, whose requirement list runs arcs.ARC_SCALE with
+    both scales (rising A, B, falling A, B); the runtime takes the one for the way the arc goes as the air move starts.
+    Every move of the fighter with such rows (Eliza's Vp_sJUMP*, Akuma's Mx_sJUMP*) gets them.
     """
     targets = c.defn.MOVESET.get('jump_special_inputs', ())
     if not targets:
         return
     ids = SOURCE_IDS[c.game]
-    for name, index in c.kn.items():
-        if not name.startswith('Vp_sJUMP') or index not in c.newidx:
+    rising, falling = ids['jump_air']
+    for name, index in sorted(c.kn.items(), key=lambda kv: kv[1]):
+        if index not in c.newidx:
             continue
         original = c.k.tables['moves'][index]
-        move = c.T['moves'][c.newidx[index]]
-        added, seen = [], set()
+        rows = []
         for row in M.cancels(c.k, original['cancel']):
+            if row['direction'] in (M.LIST_END, M.GROUP):
+                continue
             target = c.k.resolve_alias(row['move_id'])
             if target is None or c.k.move_name(target) not in targets:
                 continue
             values = M.reqs(c.k, row['req'])
             if not any(a in ids['jump_air'] for a, _ in values):
-                raise ValueError('missing T7 air gate: ' + name)
+                continue                      # (not an air-gated jump row: another way in, converted as usual)
             if any(a not in (ids['meter'],) + ids['jump_air'] + (ids['jump_arc'],) for a, _ in values):
                 raise ValueError('unsupported jump special gate: ' + name)
+            rows.append((row, values))
+        if not rows:
+            continue
+        move = c.T['moves'][c.newidx[index]]
+        gauged = G.of(c.defn) and not c.defn.MOVESET.get('free_meter_specials')
+
+        def target_of(row):
+            return c.k.resolve_alias(row['move_id'])
+
+        def key_of(row, values):
             meter = next((b for a, b in values if a == ids['meter']), None)
-            gauged = G.of(c.defn) and not c.defn.MOVESET.get('free_meter_specials')
+            return row['direction'], row['button'], meter if gauged else None, target_of(row)
+
+        # the arc's scales per command (rising, falling: (vertical speed %, gravity %); 100 / 100 when Tekken 7 has
+        # no row for that way)
+        scales = {}
+        for row, values in rows:
+            arc = next((b & 0xFFFFFFFF for a, b in values if a == ids['jump_arc']), None)
+            way = 0 if any(a == rising for a, _ in values) else 1
+            pair = (arc >> 24, (arc >> 16) & 0xFF) if arc is not None else (100, 100)
+            scales.setdefault(key_of(row, values), [(100, 100), (100, 100)])[way] = pair
+        added, seen = [], set()
+        for row, values in rows:
+            meter = next((b for a, b in values if a == ids['meter']), None)
             if meter is not None and not c.defn.MOVESET.get('free_meter_specials') and not gauged:
                 continue
             if not SEQ0 <= row['direction'] < SEQ0 + len(c.k.tables['input_sequences']):
@@ -537,24 +593,25 @@ def restore_jump_specials(c):
             # Original order prefers EX for 3+4; rising/falling branches share
             # inputs. Keep one route per command, rather than overlapping it
             # (and per gauge test: a gauged EX route falls back to the plain one).
-            key = row['direction'], row['button'], meter if gauged else None
+            key = key_of(row, values)
             if key in seen:
                 continue
             seen.add(key)
+            (ra, rb), (fa, fb) = scales[key]
+            first = None
             if meter is not None and gauged:
-                empty = c.add('requirements', dict(condition=G.AT_LEAST, param=meter))
-                c.add('requirements', dict(condition=M.END_REQ['ttt2'], param=0))
-            else:
-                empty = c.add('requirements', dict(condition=M.END_REQ['ttt2'], param=0))
+                first = c.add('requirements', dict(condition=G.AT_LEAST, param=meter))
+            scale = c.add('requirements', dict(condition=arcs.ARC_SCALE, param=ra << 24 | rb << 16 | fa << 8 | fb))
+            c.add('requirements', dict(condition=M.END_REQ['ttt2'], param=0))
             delta = move['airborne_end'] - original['airborne_end']
             start = max(row['win_start'], move['airborne_start'])
             end = min(row['win_end'] + delta, move['airborne_end'] - 1)
             if start > end:
                 raise ValueError('empty jump special air window: ' + name)
             added.append(dict(row, direction=SEQ0 + c.conv_seq(row['direction'] - SEQ0),
-                              req=empty, extradata=c.extradata(row['extradata']),
-                              move_id=c.newidx[target], win_start=start, win_end=end, option=0))
+                              req=scale if first is None else first, extradata=c.extradata(row['extradata']),
+                              move_id=c.newidx[target_of(row)], win_start=start, win_end=end, option=0))
         if added:
-            rows = [dict(r) for r in TS.cancels(c.T, move['cancel'])]
-            move['cancel'] = TS.write(c.T, 'cancels', added + rows)
+            body = [dict(r) for r in TS.cancels(c.T, move['cancel'])]
+            move['cancel'] = TS.write(c.T, 'cancels', added + body)
             c.stats['jump special inputs restored'] += len(added)

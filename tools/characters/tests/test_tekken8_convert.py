@@ -298,6 +298,13 @@ class Animations(unittest.TestCase):
         out = moveset.generic_animations(k, ['G', 'G', 'G', 'G', 'K'], donor.get)
         self.assertEqual(out, {10: 0x4001})                   # the first 'G' move's; own and missing clips left out
 
+    def test_the_empty_first_move_lends_no_animation(self):
+        """motOrigin points at a trip's clip in Tekken 8 and at the jump in TTT2: the tripped opponent jumped."""
+        k = Source8(refs=[(10, 'com'), (10, 'com'), (10, 'com')])
+        k.move_name = ['motOrigin', 'sDm_trip', 'Co_Dummy_1'].__getitem__
+        donor = {0: 0x8135, 2: 0x85d7}
+        self.assertEqual(moveset.generic_animations(k, ['G', 'T', 'G'], donor.get), {10: 0x85d7})
+
     def test_hold(self):
         """A pose part holding the last frame of a Tekken 8 move's (provider-made) animation, in place."""
         values = np.zeros((4, 3, 3), np.float32)

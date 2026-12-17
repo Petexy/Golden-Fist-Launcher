@@ -85,6 +85,19 @@ struct Fighter {
     // Their pack itself is to be made again (an older version's, their
     // subtitles, a stand-in, their look): `update` without `unshared`.
     bool update_pack = false;
+    // Their pack is to be made again, but the game it is made from cannot be
+    // used on this PC: no update to offer here (`update_pack` is false). They
+    // are updated on the PC with their game, exported there again and
+    // imported here; until then they stay as they are (an `outdated` one out
+    // of the game). (Only with `installed`.)
+    bool reexport = false;
+    // Whether that game can be used on this PC (an importer that does not
+    // say: taken so).
+    bool game_here = true;
+    // A file of fighters can hold their pack as it is now (import_character.py
+    // --export), or why not. (Only with `installed`.)
+    bool exportable = false;
+    std::string export_error;
 
     // In the game: a pack it loads.
     bool added() const { return installed && !outdated && !newer; }
@@ -130,6 +143,9 @@ struct ImporterStatus {
     // yet can be saved; none when no character needs one.
     std::optional<bool> tekken8_build_known;
     std::string tekken8_run_error; // why it cannot run hidden to save movesets, empty when it can
+    // Why its files cannot be unpacked on this PC's processor (the game's own
+    // x86-64 code does it), empty when they can: the error of one found then.
+    std::string tekken8_unpack_error;
     ChosenCopy tekken3; // the Tekken 3 disc image chosen: its characters are read from it
     ChosenCopy look3ds; // the 3DS game image chosen for a Tekken 3 character's other look (optional)
     std::string packs_folder;
@@ -164,6 +180,35 @@ struct Ownership {
 Ownership parse_owned(std::string_view json);
 // {"owned": {...}} of `owned` (the names are definitions' module names).
 std::string ownership_json(const std::map<std::string, bool>& owned);
+
+// launcher.py file: a file of fighters that import_character.py --export
+// wrote, and for each whether it can be imported on this PC.
+struct FileFighter {
+    std::string name;    // the importer's name; empty for one only a newer importer knows
+    std::string display; // "Kazumi Mishima"
+    std::string code;    // their pack's code
+    uint64_t size = 0;   // their pack's bytes
+    bool outfits = false;
+    bool can = false;        // can be imported here
+    std::string kind, why;   // why not: the reason's key, and the reason in the player's language
+    bool older = false;      // an older version made the pack: it works as it is, a new export has the newest
+    bool without_subtitles = false, stand_in = false;
+    bool installed = false;  // added here already
+    bool same = false;       // ... and that pack is this one
+    bool better = false;     // not added here, or this pack is newer or more complete than the one here
+};
+
+struct FighterFile {
+    std::string path;
+    std::string error, kind; // why it is none, or none for this launcher, empty when it is in order
+    uint64_t size = 0;       // the file's bytes
+    std::string launcher, date; // the launcher that exported it and the day
+    std::optional<uint64_t> free; // bytes free where the characters go
+    uint64_t shared_room = 0;     // what making the shared pictures again needs of them, beside the packs
+    std::vector<FileFighter> fighters;
+};
+
+std::optional<FighterFile> parse_fighter_file(std::string_view json, std::string* error = nullptr);
 
 // launcher.py main: what the repository's main branch has that the launcher's
 // build lacks (GitHub's comparison of the build's commit with main), so that

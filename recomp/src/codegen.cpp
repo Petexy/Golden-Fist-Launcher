@@ -932,8 +932,8 @@ private:
     void psq(bool load, bool update, const std::string& ea, uint32_t fr, bool w_bit,
              uint32_t gqr, uint32_t ra) {
         std::string body = text::format("const uint32_t ea = {}; ", ea);
-        body += text::format("ppc::psq_{}<{}>(ctx, base, {}, ea, ctx.gqr[{}]);",
-                             load ? "load" : "store", w_bit, fr, gqr);
+        body += text::format("ppc::psq_{}{}<{}>(ctx, base, {}, ea, ctx.gqr[{}]);", load ? "load" : "store",
+                             options_.inline_psq.count(function_.address) ? "_inline" : "", w_bit, fr, gqr);
         if (update) {
             body += text::format(" {} = ea;", r(ra));
         }

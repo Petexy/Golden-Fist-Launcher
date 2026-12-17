@@ -149,8 +149,13 @@ class Query(unittest.TestCase):
         title = self.root / 'title'
         (title / 'code').mkdir(parents=True); (title / 'code/Tekken.rpx').touch()
         (title / 'content/hdd').mkdir(parents=True); (title / 'content/hdd/data000.ofs').touch()
+        # (an export copies packs: no game is needed for it)
+        self.assertEqual(self.ask('check', action='export')['problem']['code'], 'no_fighters')
+        self.assertEqual(self.ask('check', 'kazumi', action='export'), query.problem())
+        self.assertEqual(self.ask('check', 'kazumi', action='import-file')['problem']['code'], 'title')
         self.settings.values['title'] = str(title)
         self.assertEqual(self.ask('check', 'kazumi', action='remove'), query.problem())
+        self.assertEqual(self.ask('check', 'kazumi', action='import-file'), query.problem())
         self.assertEqual(self.ask('check', action='install')['problem']['code'], 'no_build')
         (self.build / 'ttt2-ultimate.exe').touch()
         self.assertEqual(self.ask('check', action='update')['problem']['code'], 'no_install')
@@ -194,6 +199,11 @@ class Query(unittest.TestCase):
                 mock.patch.object(query, 'importer', return_value={'commits': 3}) as importer:
             self.assertEqual(self.ask('main'), {'commits': 3})
         self.assertEqual(importer.call_args.args[1:], ('main', '--commit', 'c' * 40))
+        self.assertIn('--file', self.ask('file')['error'])
+        with mock.patch.object(query, 'importer', return_value={'kind': None}) as importer:
+            answer = query.answer('file', self.settings, file='E:/pc.fighters')
+        self.assertEqual(answer, {'kind': None, 'protocol': query.PROTOCOL})
+        self.assertEqual(importer.call_args.args[1:], ('file', 'E:/pc.fighters'))
 
     def test_release(self):
         newer = self_update.Release('99.0.0', 'v99.0.0', 'https://page', 'Golden_Fist_Launcher-x86_64.exe',

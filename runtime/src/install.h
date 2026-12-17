@@ -35,6 +35,7 @@ int run(const std::vector<std::string>& args);
 std::optional<std::filesystem::path> installed_game();
 
 // Apply installed Windows pack/save settings; explicit environment overrides win.
+// On Android: refuses a HOME it cannot write to (Android has none of its own).
 void configure_user_paths();
 
 // A TGA image (the title's icon and boot images) as RGBA rows, top first.

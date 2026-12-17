@@ -83,7 +83,8 @@ RUNNING = 'Tekken 8 is running: close it first'
 BUSY = 'Tekken 8 is busy with another import (or check of your DLC)'
 
 # Tekken 8's fighters: roster id -> (code, name). The id is the game's (its loader's id -> code switch; a motbin names
-# it at 0x160); the code names the fighter's files. The story mode's fighters (0x74 on) are left out.
+# it at 0x160); the code names the fighter's files. Of the story mode's fighters (0x74 on) only those a definition
+# adds (STORY).
 ROSTER = {
     0: ('grf', 'Paul'), 1: ('pig', 'Law'), 2: ('pgn', 'King'), 3: ('cml', 'Yoshimitsu'), 4: ('snk', 'Hwoarang'),
     5: ('rat', 'Xiaoyu'), 6: ('ant', 'Jin'), 7: ('cht', 'Bryan'), 8: ('grl', 'Kazuya'), 9: ('bsn', 'Steve'),
@@ -95,7 +96,11 @@ ROSTER = {
     33: ('dog', 'Eddy'), 34: ('cbr', 'Lidia'), 35: ('bee', 'Heihachi'), 36: ('okm', 'Clive'), 37: ('kgr', 'Anna'),
     38: ('tgr', 'Fahkumram'), 39: ('knk', 'Armor King'), 40: ('wkz', 'Miary Zo'), 41: ('ker', 'Kunimitsu'),
     42: ('usi', 'Bob'),
+    0x75: ('xxa', 'Angel Jin'),
 }
+# the story mode's fighters among them: never another fighter's reference (reference_ids), as a story fighter's
+# moveset is another fighter's with extras (Angel Jin's is Devil Jin's): its evidence in the id maps would be his twice
+STORY = {0x75}
 # Tekken 8's DLC fighters: their roster ids and the Steam app ids of the DLC that has them (Steam's public lists)
 DLC = {33: 2732280, 34: 2891170, 35: 3024980, 36: 3145880, 37: 3417000, 38: 3564540, 39: 3775990, 40: 4001560,
        41: 4129100, 42: 4536140}
@@ -132,6 +137,8 @@ HELPER_BUILDS = {
                  (0x1418b2f00, 16, 0xEF46830222BE4AC8), (0x14180dab0, 16, 0x4C7611802A9CD63B)),
     '26651490': ((0x142cdc060, 16, 0x9A0F7237C356D9F4), (0x145a1a130, 16, 0xAD224657991D6490),
                  (0x1418b2f00, 16, 0xEF46830222BE4AC8), (0x14180dab0, 16, 0x4C7611802A9CD63B)),
+    '27234463': ((0x142cdda80, 16, 0x9A0F7237C356D9F4), (0x145a22ca0, 16, 0xAD224657991D6490),
+                 (0x1418b3f60, 16, 0xEF46830222BE4AC8), (0x14180dec0, 16, 0x4C7611802A9CD63B)),
 }
 REFUSED = 'this Tekken 8 build is not the one the helper knows'       # (its attach's answer for another build)
 UNKNOWN_BUILD = ('this Tekken 8 build (Steam build %s, a game update) is not the one the helper knows: Tekken 8 is not '
@@ -392,6 +399,17 @@ def whole(files):
     """Whether saved_files' answer is a fighter saved whole (its own animations, its command list and the shared
     bank): what converting its moveset needs (a reference's motbin alone does not do)."""
     return files is not None and 'anmbin' in files
+
+
+def reference_ids(exclude=()):
+    """The roster ids a dump saves as references (their motbin) for the fighters `exclude`: every fighter but those and
+    the story mode's (STORY)."""
+    return [fid for fid in ROSTER if fid not in exclude and fid not in STORY]
+
+
+def story_codes():
+    """The codes of the story mode's fighters (STORY), which are no reference for another fighter."""
+    return {ROSTER[fid][0] for fid in STORY}
 
 
 def saved_codes(folder=None):

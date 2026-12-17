@@ -114,6 +114,16 @@ class SharedAttacks(unittest.TestCase):
         self.assertEqual(c.target(1), 42)
         self.assertEqual(c.queue, [0])
 
+    def test_own_reactions_are_imported_instead_of_the_donors_namesake(self):
+        # a side-hit launch: the donor's c_y00L (TTT2's, 50 frames) is another length than Tekken 7's (49)
+        c = converter(source(['c_y00L', 'c_y00L_move']))
+        c.dn.update(c_y00L=42, c_y00L_move=43)
+        c.cls = ['G', 'G']                                      # (classify: names the donor has)
+        c.own_reactions, c.alloc_ok = frozenset({'c_y00L'}), 1     # (MOVESET['own_reactions'])
+        self.assertEqual(c.target(0), 0)
+        self.assertEqual(c.target(1), 43)
+        self.assertEqual(c.queue, [0])
+
     def test_cancel_list_retains_input_window_and_target_zero(self):
         k = source(['Co_syalp00'])
         row = dict(direction=0, button=0x40000001, req=0, extradata=0, win_start=3, win_end=17,

@@ -28,7 +28,8 @@
 // position reset), when hit (the importer has every donor move, the
 // reactions among them, appear at once; the reactions of his own moves and
 // of the opponent's moveset have nothing of the kind: he shows as his health
-// drops) and kOutFrames after vanishing.
+// drops), when thrown (a throw takes health only later: he shows in the first
+// move that is not of his own moveset) and kOutFrames after vanishing.
 // TTT2_TRACE_WARP=1 logs the warps.
 //
 // The place a warp starts at aims the streak of light he appears with
@@ -59,6 +60,8 @@ namespace {
 constexpr uint32_t kOwnColour = 7840; // four floats the title multiplies the fighter's colours by
 constexpr uint32_t kMove = 280, kMoveFrame = 212;
 constexpr uint32_t kHealth = 96;      // 16 bits
+constexpr uint32_t kMoveset = 136;    // his own moveset, and the one his move is of: his own, or, as he reels from
+constexpr uint32_t kMovesOf = 140;    // ... a hit or is thrown, the opponent's
 constexpr int kOutFrames = 120;       // a fighter vanished shows again after these frames (his longest: 70)
 constexpr int kStartFrames = 60;      // a warp's start aims an effect this long (his longest: 36, the Rage Art)
 constexpr float kShown = 0.3f;        // fading in, the share of the fade from which a fighter is drawn
@@ -69,6 +72,7 @@ constexpr int kLinger = 10;           // frames the renderer still looks for loo
 
 struct Warp {
     bool out = false;
+    bool at_once = false;               // (no warp: `appear`)
     int fade = 0, flash = 0;            // T, N (0: no flash)
     int frame = 0;                      // frames the fighter's move ran since the property
     int frames = 0;                     // fighters' frames since it
@@ -108,7 +112,8 @@ uint32_t look(float opacity, float glow, float rim, uint32_t flags) {
 //   his edges, then his own colours dithering back in, the edges fading.
 uint32_t look_at(const Warp& w, bool& over) {
     using namespace gpu::looks;
-    over = false;
+    over = w.at_once;
+    if (w.at_once) return look(1, 0, 0, kAppearing | kStill);
     if (w.out) {
         over = w.frames > kOutFrames;
         const int whole = w.fade > kShort ? 1 : kSolid; // (a short fade: drawn whole for two frames)
@@ -154,10 +159,17 @@ void property(uint32_t player, uint32_t value) {
     if (out && it != g_warps.end() && it->second.out) return; // (going or gone already)
     Warp& w = g_warps[player];
     w.out = out;
+    w.at_once = false;
     w.fade = int(value >> 8 & 0xFF);
     w.flash = (value >> 16 & 0xFF) == 1 && (value & 0xFF) > 1 ? int(value & 0xFF) : 0;
     w.frame = w.frames = 0;
     w.move = w.move_frame = 0;
+    w.health = static_cast<int16_t>(ppc::ld16(guest_base(), player + kHealth));
+}
+
+void appear(uint32_t player) {
+    Warp& w = g_warps[player] = {};
+    w.at_once = true;
     w.health = static_cast<int16_t>(ppc::ld16(guest_base(), player + kHealth));
 }
 
@@ -179,6 +191,11 @@ void fighters_frame(uint8_t* base) {
             continue;
         }
         w.health = health;
+        if (w.out && ppc::ld32(base, it->first + kMovesOf) != ppc::ld32(base, it->first + kMoveset)) {
+            if (trace()) std::fprintf(stderr, "ttt2: warp: %08X in the opponent's move: shown\n", it->first);
+            it = g_warps.erase(it);
+            continue;
+        }
         const uint32_t move = ppc::ld32(base, it->first + kMove), move_frame = ppc::ld32(base, it->first + kMoveFrame);
         if (w.frame == 0 || move != w.move || move_frame != w.move_frame) ++w.frame;
         w.move = move, w.move_frame = move_frame;

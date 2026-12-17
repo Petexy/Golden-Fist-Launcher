@@ -11,8 +11,13 @@ TEKKEN7_ID = 43
 TEKKEN7_CODE = 'mry'
 CODE = 'mry'
 SEX = 'male'
-REVISION = 3                  # his gauge and MAX mode (packs made before have his EX moves and supers free);
-                              # his cancel rows' sound effects, his own back-turned 3 and 4 (2); his counters (3)
+REVISION = 4                  # his gauge and MAX mode (packs made before have his EX moves and supers free);
+                              # his cancel rows' sound effects, his own back-turned 3 and 4 (2); his counters (3);
+                              # MAX mode not started again inside MAX mode, MAX f,d,d/f+1+2's tailspin;
+                              # Double Reppuken's five hits on consecutive frames (TTT2 cannot land its links 8
+                              # frames apart: moveset.PROJ_AT_ONCE), its last hit on an airborne opponent
+                              # Tekken 7's; his jump attacks' quick landing after a hit or a block, his air
+                              # Shippukens held as Tekken 7 holds them (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (
@@ -138,8 +143,12 @@ GAUGE = dict(max=1500, stock=500, gain=(21, 85, 63, 255),
 
 MOVESET = {
     'own_moves': r'^(My_.*|Co_R_(rp00L|lp00R|lk00L|rk00R|crp00L|clp00R|clk00L|crk00R))$',
-    # MAX mode's activation (1+2+3) also tests Tekken 7's variable 9 == 0, which none of his moves sets
-    'true_requirements': ((360, 9 << 16),),
+    # MAX mode's one-frame block of its own activation (Tekken 7's countdown variable 9, set by 1+2+3 in MAX mode just
+    # before the activation tests it): TTT2's variable 2, which nothing else of his uses (moveset.COUNTDOWN_TEST)
+    'countdown_variables': {9: 2},
+    # MAX mode's f,d,d/f+1+2: its second hit's tailspin (screw entry) on the opponent its first hit lifted
+    # (moveset.LIFTED_SCREW)
+    'lifted_screws': True,
     'buffered_special_cancels': True,
     'strict_special_cancel_gates': True,
     'buffered_normal_followups': True,
@@ -160,6 +169,10 @@ MOVESET = {
     # f+1+2 airborne pickup: native float plus earlier neutral recovery.
     'air_reactions': {'My_WPF': (40, 'J8_jprk00')},
     'recovery_trim': {'My_WPF': 8},
+    # Double Reppuken (every version: its one projectile chain, 5 x 13) hits on consecutive frames, its links as
+    # the hits of one projectile: in TTT2 the 2nd link's air reaction carries the victim out of the held 3rd's
+    # reach, so link by link (Tekken 7's 8 frames apart) lands 2 of 5 (convert/moveset.py PROJ_AT_ONCE)
+    'projectile_chains_at_once': ('My_EX_SPReppuu',),
     'drop_moves': r'^My_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['my_s%02d' % k for k in range(7)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['my_w%02d' % k for k in range(3)])],         # win poses

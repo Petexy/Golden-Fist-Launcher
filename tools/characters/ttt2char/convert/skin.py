@@ -134,3 +134,35 @@ def hue(rgb, target):
         want = m[0] * np.clip(m[c] / m[0], target[c] / target[0] / HUE_SPAN, target[c] / target[0] * HUE_SPAN)
         f[c] = want / max(m[c], 1e-6)
     return np.clip(rgb * f.astype(rgb.dtype), 0, 1)
+
+
+def masked(rgb, other, decal, g, target, other_gain=None):
+    """A skin texture (linear rgb) whose `other` texels ((H, W) 0..1: a definition's mask, tekken8/bake.py skin_parts)
+    are no skin (the scales and metal round Angel Jin's face): gained() and hue() for the skin texels alone (hue() by
+    their mean), the others with their own colours at the skin's brightness gain (hue() turned them too: his silver
+    scales came out green-yellow), x other_gain (a linear rgb gain, None: none); then decal ((H, W, 3) colour, (H, W)
+    weight, or None) painted over."""
+    rgb = np.asarray(rgb, np.float32)
+    g = np.asarray(g, np.float64)
+    w = np.clip(1.0 - np.asarray(other, np.float32), 0, 1)[..., None]
+    skin = w[..., 0] >= 0.5
+    mean = (rgb[skin] if skin.any() else rgb.reshape(-1, 3)).mean(0).astype(np.float64)
+    k = float((mean * g) @ LUMA / max(float(mean @ LUMA), 1e-6))
+    own = gained(rgb, g)
+    if target is not None and skin.any():
+        m = own[skin].mean(0).astype(np.float64)
+        f = np.ones(3)
+        if m[0] > 1e-4:
+            for c in (1, 2):
+                want = m[0] * np.clip(m[c] / m[0], target[c] / target[0] / HUE_SPAN, target[c] / target[0] * HUE_SPAN)
+                f[c] = want / max(m[c], 1e-6)
+        own = np.clip(own * f.astype(np.float32), 0, 1)
+    kept = rgb * np.float32(k)
+    if other_gain is not None:
+        kept = kept * np.asarray(other_gain, np.float32)
+    out = kept + w * (own - kept)
+    if decal is not None:
+        colour, weight = decal
+        out = out + np.asarray(weight, np.float32)[..., None] * (np.asarray(colour, np.float32) - out)
+    return np.clip(out, 0, 1).astype(np.float32)
+

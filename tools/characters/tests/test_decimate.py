@@ -1120,6 +1120,175 @@ class Wires(unittest.TestCase):
         self.assertLess(min(whole), 4)                                       # (a ring cut across: a ribbon)
 
 
+def surface_reduce(pos, tris, prim, target, surf_max, part=None, posed=(), uv=None, texture=True):
+    """decimate.c's surface entry (the game's own reduction, runtime/src/title/fighter_detail.cpp) on a bare mesh:
+    every vertex its own point and wedge, flat attributes (or uv: each point's UV, in mm on the surface, as
+    fighter_detail scales it; texture: its slide held as well, as the game does), one bone, the bound surf_max on
+    every point too (as the game sets it); surf_max None: the importer's entry with the bound alone; posed: the
+    points in bent poses (each like pos) -> the triangles left."""
+    import ctypes
+    lib = decimate._core()
+    f64, i32 = np.ctypeslib.ndpointer(np.float64, flags='C'), np.ctypeslib.ndpointer(np.int32, flags='C')
+    f32, u8 = np.ctypeslib.ndpointer(np.float32, flags='C'), np.ctypeslib.ndpointer(np.uint8, flags='C')
+    common = [ctypes.c_int, f64, ctypes.c_int, i32, ctypes.c_int, f64, i32, f64, f64, f64, u8, ctypes.c_int, i32, i32,
+              ctypes.c_int, np.ctypeslib.ndpointer(np.int64, flags='C'), f64, ctypes.c_int64, f64, ctypes.c_int, f64,
+              ctypes.c_int, f32, f32, f32, f64, f64, f64, f64]
+    lib.ttt2_decimate_surface.restype = ctypes.c_int64
+    lib.ttt2_decimate_surface.argtypes = common + [ctypes.c_int, i32, i32, ctypes.c_double, ctypes.c_void_p]
+    pos = np.ascontiguousarray(pos, np.float64)
+    n = len(pos)
+    tri = np.ascontiguousarray(tris, np.int32).copy()
+    fn = np.cross(pos[tri[:, 1]] - pos[tri[:, 0]], pos[tri[:, 2]] - pos[tri[:, 0]])
+    nrm = np.zeros((n, 3))
+    for c in range(3):
+        np.add.at(nrm, tri[:, c], fn)
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+    part = np.zeros(n, np.int32) if part is None else np.ascontiguousarray(part, np.int32)
+    nparts = int(part.max()) + 1
+    sj, sw = np.zeros((n, 8), np.int32), np.zeros((n, 8))
+    sw[:, 0] = 1.0
+    params = np.array([decimate.FEATURE_WEIGHT, decimate.FLIP_COS, decimate.CORNER_COS, decimate.SKIN_WEIGHT,
+                       decimate.REGULAR, 1e300, decimate.NORMAL_COS, decimate.POSE_WEIGHT])
+    bound = np.full(n, 1.0 if surf_max is None else surf_max)
+    attr = np.zeros((n, 5))
+    if uv is not None:
+        attr[:, :2] = uv
+    wtex = np.ones(n) if uv is not None and texture else None
+    args = [n, pos, n, np.arange(n, dtype=np.int32), 5, attr, sj, sw, np.ascontiguousarray(nrm),
+            np.ones(n), np.zeros(n, np.uint8), len(tri), tri, part, nparts, np.zeros(nparts, np.int64), params,
+            int(target), np.zeros(5), len(posed), np.ascontiguousarray(np.array(posed, np.float64).reshape(-1)), 0,
+            np.zeros(0, np.float32), np.zeros(0, np.float32), np.zeros(0, np.float32), np.zeros(0),
+            np.full(nparts, 1e300), bound, np.zeros(n)]
+    if surf_max is None:
+        got = decimate._core().ttt2_decimate(*args)
+    else:
+        first = np.ascontiguousarray(tri.copy())
+        got = lib.ttt2_decimate_surface(*args, len(first), first, np.ascontiguousarray(prim, np.int32), surf_max,
+                                        None if wtex is None else wtex.ctypes.data)
+    assert got >= 0
+    return tri[tri[:, 0] >= 0]
+
+
+def height_at(pos, tris, xy):
+    """The heights of triangles (a height field: z over x, y) at points xy, NaN where none covers one."""
+    a, b, c = pos[tris[:, 0]], pos[tris[:, 1]], pos[tris[:, 2]]
+    out = np.full(len(xy), np.nan)
+    for k in range(0, len(xy), 256):
+        p = xy[k:k + 256, None, :]
+        v0, v1, v2 = b[None, :, :2] - a[None, :, :2], c[None, :, :2] - a[None, :, :2], p - a[None, :, :2]
+        den = v0[..., 0] * v1[..., 1] - v1[..., 0] * v0[..., 1]
+        den = np.where(np.abs(den) < 1e-12, 1e-12, den)
+        u = (v2[..., 0] * v1[..., 1] - v1[..., 0] * v2[..., 1]) / den
+        v = (v0[..., 0] * v2[..., 1] - v2[..., 0] * v0[..., 1]) / den
+        inside = (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9)
+        z = a[None, :, 2] + u * (b[None, :, 2] - a[None, :, 2]) + v * (c[None, :, 2] - a[None, :, 2])
+        z = np.where(inside, z, np.nan)
+        hit = inside.any(1)
+        out[k:k + 256][hit] = np.nanmax(z[hit], axis=1)
+    return out
+
+
+@unittest.skipUnless(HAVE_CC, 'needs a C compiler')
+class Surface(unittest.TestCase):
+    """The game's own reduction of an added fighter (fighter_detail.cpp: ttt2_decimate_surface, 1 mm): round 2 ran
+    it without an error limit and Tekken 8 fighters came out as "skeletons"; the surface rule holds the shape."""
+
+    def test_both_ways_within_the_bound(self):
+        # a rolling height field with a narrow hollow across it (a strap over a gap: where a collapse along a long
+        # edge swept triangles off the surface), brought down as far as 1 mm lets it
+        pts, tris = grid(61, 300.0)
+        pts[:, 2] = 20 * np.sin(pts[:, 0] / 50.0) * np.cos(pts[:, 1] / 60.0)
+        pts[np.abs(pts[:, 0] - 150.0) < 6.0, 2] -= 12.0
+        kept = surface_reduce(pts, tris, np.zeros(len(pts)), 50, 1.0)
+        self.assertLess(len(np.unique(kept)), 0.6 * len(pts))          # (it did reduce)
+        self.assertTrue((face_normals(pts, kept)[:, 2] > 0).all())       # (still a height field: no flips)
+        # every point of the first surface within 1 mm of what is left (vertical: at most 1.03 times the distance
+        # at these slopes), and every new triangle within 1 mm of the first surface (its centre, its edges' middles)
+        off = np.abs(height_at(pts, kept, pts[:, :2]) - pts[:, 2])
+        self.assertFalse(np.isnan(off).any())                           # (no hole)
+        self.assertLessEqual(off.max(), 1.05)
+        s = np.concatenate([pts[kept].mean(1), (pts[kept[:, 0]] + pts[kept[:, 1]]) / 2,
+                            (pts[kept[:, 1]] + pts[kept[:, 2]]) / 2, (pts[kept[:, 2]] + pts[kept[:, 0]]) / 2])
+        self.assertLessEqual(np.abs(height_at(pts, tris, s[:, :2]) - s[:, 2]).max(), 1.05)
+
+    def test_a_card_keeps_both_halves(self):
+        # cards of two triangles (a primitive each) beside a flat sheet that gives up most of its points: the
+        # middle corner of each card's lower edge bends by less than 60 degrees (no feature corner: free to go),
+        # 5 mm below the line of the card's other half. Its triangle holds the target on both its other corners, so
+        # going changes no triangle: the bound alone (decimate.py's) let it go; the surface rule keeps it.
+        pts, tris = grid(21, 200.0)
+        prim, part = [0] * len(pts), [0] * len(pts)
+        pts, tris = list(pts), list(map(tuple, tris))
+        for k in range(12):
+            x0 = 20.0 * k
+            at = len(pts)
+            pts += [(x0, 300.0, 0.0), (x0 + 10.0, 295.0, 0.0), (x0 + 20.0, 300.0, 0.0), (x0 + 10.0, 340.0, 0.0)]
+            tris += [(at, at + 1, at + 2), (at, at + 2, at + 3)]
+            prim += [k + 1] * 4
+            part += [1] * 4
+        pts, tris = np.array(pts), np.array(tris)
+        for surf_max, whole in ((1.0, True), (None, False)):
+            kept = surface_reduce(pts, tris, prim, 10, surf_max, part)
+            cards = kept[kept.min(1) >= 441]
+            self.assertLess(len(np.unique(kept[kept.max(1) < 441])), 0.5 * 441)
+            self.assertEqual(len(cards) == 24, whole, 'surface rule %s: %d card triangles left' % (surf_max,
+                                                                                                 len(cards)))
+
+    def test_a_chain_bends_in_the_poses(self):
+        # a ribbon hanging from a chain of 8 bones (Master Raven's: flat and straight at rest, each row of points on
+        # the bone below it), bent 45 degrees at every link in the test pose: at rest all its inner rows can go
+        # within any bound; with the pose the surface rule keeps a row at every link, so the reduced ribbon still
+        # bends where the full one does (round 3's first cut ran the rule at rest only: half the rows went)
+        rows, links = 33, 8
+        pts = np.array([(x, -10.0 * r, 0.0) for r in range(rows) for x in (0.0, 30.0)])
+        tris = np.array([t for r in range(rows - 1) for t in ((2 * r, 2 * r + 1, 2 * r + 3), (2 * r, 2 * r + 3, 2 * r + 2))])
+        link = np.minimum(np.arange(rows) * links // (rows - 1), links - 1).repeat(2)   # each point's bone
+        posed = pts.copy()
+        joint = 320.0 / links
+        for b in range(links):                       # every link turned 45 degrees about x at its own top
+            on = link >= b
+            top = -joint * b
+            y, z = posed[on, 1] - top, posed[on, 2]
+            a = np.radians(45.0)
+            posed[on, 1], posed[on, 2] = top + y * np.cos(a) - z * np.sin(a), y * np.sin(a) + z * np.cos(a)
+        kept_rows = {}
+        for name, pose in (('at rest', ()), ('bent', (posed,))):
+            kept = surface_reduce(pts, tris, [0] * len(pts), 4, 1.0, posed=pose)
+            kept_rows[name] = len(np.unique(np.asarray(kept) // 2))
+        self.assertLess(kept_rows['at rest'], 4, kept_rows)             # flat at rest: its rows go
+        self.assertGreaterEqual(kept_rows['bent'], links + 1, kept_rows)  # bent: one at every link and both ends
+
+    def test_the_texture_does_not_slide(self):
+        # a flat card whose texture is drawn with a wave across it (a hair card's strands: the UV is not a linear
+        # function of the position): its shape can go to a few triangles within any bound, and then the strands
+        # slide along it by millimetres (Clive's fringe over his eye in the intro's close-up); with the texture held
+        # each point's texture stays within the bound of where the full card draws it
+        n = 33
+        pts = np.array([(2.0 * x, 2.0 * y, 0.0) for y in range(n) for x in range(n)])
+        tris = np.array([t for y in range(n - 1) for x in range(n - 1)
+                         for t in ((y * n + x, y * n + x + 1, (y + 1) * n + x + 1),
+                                   (y * n + x, (y + 1) * n + x + 1, (y + 1) * n + x))])
+        uv = np.stack([pts[:, 0] + 3.0 * np.sin(pts[:, 0] * 2 * np.pi / 32.0), pts[:, 1]], 1)
+
+        def slide(kept):
+            """each point's UV against the UV the kept triangles give where it lies (flat: in the plane)"""
+            worst = 0.0
+            for p in range(len(pts)):
+                for a, b, c in kept:
+                    m = np.array([pts[b, :2] - pts[a, :2], pts[c, :2] - pts[a, :2]]).T
+                    s, t = np.linalg.solve(m, pts[p, :2] - pts[a, :2])
+                    if s >= -1e-9 and t >= -1e-9 and s + t <= 1 + 1e-9:
+                        at = uv[a] + s * (uv[b] - uv[a]) + t * (uv[c] - uv[a])
+                        worst = max(worst, float(np.linalg.norm(at - uv[p])))
+                        break
+            return worst
+        loose = surface_reduce(pts, tris, [0] * len(pts), 4, 1.0, uv=uv, texture=False)
+        held = surface_reduce(pts, tris, [0] * len(pts), 4, 1.0, uv=uv)
+        self.assertGreater(slide(loose), 2.0)                     # the shape alone: the texture slid
+        self.assertLessEqual(slide(held), 1.0 + 1e-6)             # held: within the bound
+        self.assertLess(len(np.unique(held)), 0.7 * len(pts))     # and the card still reduced
+
+
 class Budget(unittest.TestCase):
     def test_count_is_per_primitive(self):
         pts, tris = grid(4)

@@ -189,6 +189,9 @@ class Keys:
     def __init__(self, m):
         self.m = m
         self.code = m.code.upper().encode('latin1') + b'_'
+        code_of = getattr(m, 'move_code', None)      # (a merged moveset's moves have their fighters' codes: merge.py)
+        self.codes = [code_of(i).upper().encode('latin1') + b'_' for i in range(len(m.tables['moves']))] \
+            if code_of else None
         self.names, self.anim_names = dict(m.names), dict(m.anim_names)
         self.by_len, self.anim_by_len = collections.defaultdict(dict), collections.defaultdict(dict)
         for i, mv in enumerate(m.tables['moves']):
@@ -228,7 +231,7 @@ class Keys:
         moves = self.m.tables['moves']
         for s, h in self._hits(cands, self.by_len, self.arrays):
             for i in self.by_len[len(s)][h]:
-                if i not in self.names and moves[i]['move_key'] == city32(self.code + s):
+                if i not in self.names and moves[i]['move_key'] == city32((self.codes[i] if self.codes else self.code) + s):
                     self.names[i] = s.decode('latin1')
                     found.append(s)
         return found
@@ -251,16 +254,17 @@ def name_moves(m, ttt2, tekken7=(), rounds=ROUNDS, log=None):
     many, 'anims': moves whose animation got a name}."""
     keys = Keys(m)
     names, anims = harvest(list(ttt2) + list(tekken7))
-    own = m.own_prefix.encode('latin1') + b'_'
-    lower = own.lower()
+    # the fighter's own prefix ('Zbr_'); a merged moveset's (tekken8/merge.py) also its base fighter's
+    owns = [p.encode('latin1') + b'_' for p in getattr(m, 'prefixes8', None) or (m.own_prefix,)]
     extra = marks(names)
     stats = collections.OrderedDict()
     found = keys.check(names)
     stats['dictionary'] = len(found)
-    found += keys.check(prefixed(names, [own, lower]))
+    found += keys.check(prefixed(names, [x for own in owns for x in (own, own.lower())]))
     stats['prefix'] = len(found) - stats['dictionary']
     n = len(found)
-    found += keys.check(commands(own, extra))
+    for own in owns:
+        found += keys.check(commands(own, extra))
     stats['commands'] = len(found) - n
     n = len(found)
     found += keys.check(counted(names, keys.lengths()))
@@ -268,7 +272,7 @@ def name_moves(m, ttt2, tekken7=(), rounds=ROUNDS, log=None):
     n = len(found)
     frontier = list(keys.names[i].encode('latin1') for i in keys.names)
     for _ in range(rounds):
-        frontier = keys.check(variations(frontier, own, extra))
+        frontier = keys.check(set().union(*(variations(frontier, own, extra) for own in owns)))
         if not frontier:
             break
     stats['variations'] = len(keys.names) - len(m.names) - n

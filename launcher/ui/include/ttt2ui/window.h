@@ -16,6 +16,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -112,6 +113,8 @@ private:
     bool try_open(const WindowOptions& options, const char* video, const char* render, std::string& why);
     void open_pads();
     void close_pads();
+    void hid_pads_tick();
+    void close_hid_pads();
     Glyphs pad_kind(SDL_JoystickID id) const;
 
     SDL_Window* window_ = nullptr;
@@ -129,6 +132,15 @@ private:
         Glyphs kind;
     };
     std::vector<Pad> pads_;
+    // Valve controllers in the Steam Deck's format that SDL leaves out (a handheld's own, as InputPlumber presents
+    // it; runtime/src/host/valve_hid.h): each a virtual gamepad of SDL's, polled with the others.
+    struct HidPad {
+        std::uint32_t number;
+        SDL_JoystickID id;
+        SDL_Joystick* joystick;
+    };
+    std::vector<HidPad> hid_pads_;
+    bool hid_failed_ = false;
 };
 
 }  // namespace ttt2::ui

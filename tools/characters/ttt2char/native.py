@@ -13,6 +13,7 @@ them).
 Written for this project (no third-party code).
 """
 import os
+import platform
 import shutil
 import subprocess
 import tempfile
@@ -23,8 +24,16 @@ PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))       # ttt2char/: sour
 CACHE = os.path.join(paths.data_root(), 'cache', 'native') if os.name == 'nt' else os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'ttt2', 'native')
 COMPILERS = ('clang', 'gcc', 'cc') if os.name == 'nt' else ('gcc', 'cc', 'clang')
 FLAGS = ('-O2', '-std=gnu11', '-Wall')      # every build; a kind's and the caller's flags follow
+# On ARM64 the compiler fuses a*b+c by itself and `char` is unsigned: neither, so that what an importer makes there
+# is what it makes on x86-64 (the repository's CMakeLists.txt, TTT2_PROCESSOR_OPTIONS, gives the kit's the same).
+PROCESSOR_FLAGS = {'aarch64': ('-fsigned-char', '-ffp-contract=off'), 'arm64': ('-fsigned-char', '-ffp-contract=off')}
 KINDS = {'shared': ('.dll', ('-shared', '-static')) if os.name == 'nt' else ('.so', ('-shared', '-fPIC')),
-         'executable': ('.exe' if os.name == 'nt' else '', ())}
+         'executable': ('.exe' if os.name == 'nt' else '', ()),
+         # a Linux x86-64 program without a C library, which Clang and LLD build on any processor, for any size of
+         # memory pages (the launcher's builder/CMakeLists.txt builds the kit's with the same options)
+         'x86-64': ('', ('--target=x86_64-linux-gnu', '-ffreestanding', '-nostdlibinc', '-fno-pie',
+                         '-fno-stack-protector', '-nostdlib', '-static', '-fuse-ld=lld',
+                         '-Wl,-z,noexecstack,-z,max-page-size=65536,-s'))}
 OUTPUT_TAIL = 2000                          # characters of the compiler's output an error message quotes
 
 
@@ -40,10 +49,26 @@ def compiler():
     return None
 
 
+def cross_compiler():
+    """The compiler the kind 'x86-64' is built with: Clang, when its linker is there too; else None."""
+    return shutil.which('clang') if shutil.which('ld.lld') else None
+
+
 def prebuilt(name):
     """The prebuilt file $TTT2_NATIVE_<NAME> names, when it is there (build() takes it instead), else None."""
     path = os.environ.get('TTT2_NATIVE_' + name.upper())
     return path if path and os.path.isfile(path) else None
+
+
+def parts():
+    """The C parts this processor has: oodle.c runs Tekken 8's own x86-64 code, which another processor's translator
+    runs, as a program of its own (tekken8/translated.py)."""
+    return ('decimate', 'oodle_helper' if platform.machine().lower() in PROCESSOR_FLAGS else 'oodle')
+
+
+def all_prebuilt():
+    """Whether every one of them is there prebuilt, so that an import needs no compiler."""
+    return all(map(prebuilt, parts()))
 
 
 def _source_path(source):
@@ -56,7 +81,8 @@ def output_path(name, kind='shared', cache=None):
 
 
 def _command(cc, src, out, kind, flags, libs):
-    return [cc] + list(FLAGS) + list(KINDS[kind][1]) + list(flags) + ['-o', out, src] + list(libs)
+    processor = PROCESSOR_FLAGS.get(platform.machine().lower(), ()) if kind != 'x86-64' else ()
+    return [cc] + list(FLAGS) + list(processor) + list(KINDS[kind][1]) + list(flags) + ['-o', out, src] + list(libs)
 
 
 def _stamp(cmd, out):
@@ -67,8 +93,9 @@ def _stamp(cmd, out):
 def build(name, source, kind='shared', flags=(), libs=(), cache=None, dependencies=()):
     """The path of a built `source` (a C file; relative paths are below ttt2char/), building it when needed.
 
-    kind: 'shared' (a library for ctypes) or 'executable'; flags: extra compiler options (e.g. '-O3'); libs: linker
-    arguments after the source (e.g. '-lm'); dependencies: additional source headers to check for changes.
+    kind: 'shared' (a library for ctypes), 'executable' or 'x86-64' (see KINDS); flags: extra compiler options (e.g.
+    '-O3'); libs: linker arguments after the source (e.g. '-lm'); dependencies: additional source files to check for
+    changes.
     $TTT2_NATIVE_<NAME> names a prebuilt file to use instead."""
     if kind not in KINDS:
         raise ValueError('unknown native build kind %r' % kind)
@@ -83,7 +110,7 @@ def build(name, source, kind='shared', flags=(), libs=(), cache=None, dependenci
         raise FileNotFoundError(src)
     out = output_path(name, kind, cache)
     stamp_file = out + '.cmd'
-    cc = compiler()
+    cc = cross_compiler() if kind == 'x86-64' else compiler()
     wanted = _stamp(_command(cc or 'cc', src, out, kind, flags, libs), out)
     newest = max(os.path.getmtime(p) for p in [src] + [_source_path(p) for p in dependencies])
     if os.path.isfile(out) and os.path.getmtime(out) >= newest:
@@ -93,6 +120,9 @@ def build(name, source, kind='shared', flags=(), libs=(), cache=None, dependenci
                     return out
         except OSError:
             pass
+    if cc is None and kind == 'x86-64':
+        raise InputError('Building the %s helper needs Clang and LLD, and they were not found: install clang and lld '
+                         'and try again' % name)
     if cc is None:
         raise InputError('Building the %s helper needs a C compiler, and none was found (gcc, cc or clang): install '
                          'gcc (Arch: pacman -S gcc; Debian/Ubuntu: apt install gcc; Fedora: dnf install gcc) and try '

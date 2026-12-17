@@ -40,7 +40,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <unordered_map>
 
 namespace cafe::gpu::vk {
@@ -209,11 +208,13 @@ void Renderer::create_records() {
     if (frame_records_[0].data.mapped != nullptr) return;
     for (FrameRecord& f : frame_records_) {
         // Cached: the CPU reads it back to match and blend frames
-        // (write-combined memory reads slowly).
+        // (write-combined memory reads slowly). Where a driver has no such
+        // memory (the Android emulator's), the coherent kind.
         f.data = ctx_.create_buffer(kMaxRecordedBytes,
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
-                                        VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+                                        VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, // (uniform: blocks bound in place)
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
     }
 }
 
@@ -381,8 +382,22 @@ bool near(float a, float b) { return std::abs(a - b) <= 1e-4f + 1e-5f * std::abs
 } // namespace
 
 bool Renderer::logs_frames() {
-    const bool on = frames_per_frame_ > 1 || overlay::current().window != nullptr;
+    const bool view = overlay::current().window != nullptr;
+    // (A bench or A/B renders the logged frame again, whatever the GPU's speed.)
+    static const bool bench = std::getenv("TTT2_GPU_BENCH") != nullptr || std::getenv("TTT2_GPU_AB") != nullptr;
+    bool on = frames_per_frame_ > 1 || view;
+    if (frames_per_frame_ > 1 && !view && !bench) {
+        on = !extra_frames_unlogged();
+    } else if (gpu_unlogged_) {
+        gpu_unlogged_ = false; // (the view window logs: the windows' own figures decide again)
+        gpu_work_window_ = gpu_replay_window_ = 0;
+        gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+    }
     if (on && !logging_) {
+        // A target's start is kept only if it was rewritten after being
+        // carried the frame before, which the frames not logged did not
+        // note: kept the first time.
+        for (const auto& t : targets_) t->rewrites = true;
         create_records();
         frame_records_[current_record_].clear();
     }
@@ -496,10 +511,12 @@ void Renderer::note_target_read(const Target* c) {
         t->end_copy = create_image(t->image.format, t->image.aspect, t->image.width, t->image.height, 1, 1, usage,
                                    VK_IMAGE_VIEW_TYPE_2D);
     }
+    do_clear(*t);
     copy_image(t->image, t->start_copy);
 }
 
 void Renderer::copy_image(const Image& src, const Image& dst) {
+    if (bench_.flags & Bench::kNoCopies) return;
     end_rendering();
     barrier();
     VkImageCopy region{};
@@ -530,6 +547,8 @@ void Renderer::begin_replay(uint32_t n) {
         }
         for (Target* t : carried_) {
             if (t->written_frame + 1 != frame_number_ || !t->start_copied) continue;
+            do_clear(*t);
+            change_target(*t);
             if (!replayed_) copy_image(t->image, t->end_copy);
             copy_image(t->start_copy, t->image);
             t->written = stamp();
@@ -553,6 +572,7 @@ void Renderer::begin_replay(uint32_t n) {
                                                 VK_IMAGE_USAGE_SAMPLED_BIT,
                                             VK_IMAGE_VIEW_TYPE_2D);
             }
+            do_clear(*t);
             copy_image(t->image, t->view_copy);
             view_kept_.push_back(t);
         }
@@ -560,6 +580,7 @@ void Renderer::begin_replay(uint32_t n) {
         return;
     }
     replayed_ = true;
+    ++gpu_window_replays_; // (every extra frame: their GPU time is gathered for each)
     replay_draw_ = 0;
     blended_.clear();
     replay_t_ = static_cast<float>(n) / static_cast<float>(frames_per_frame_);
@@ -568,6 +589,8 @@ void Renderer::begin_replay(uint32_t n) {
     // frame: it is frame_number_ - 1.)
     for (Target* t : carried_) {
         if (t->written_frame + 1 != frame_number_ || !t->start_copied) continue;
+        do_clear(*t);
+        change_target(*t);
         if (n == 1) copy_image(t->image, t->end_copy);
         copy_image(t->start_copy, t->image);
         t->written = stamp();
@@ -596,12 +619,18 @@ void Renderer::begin_replay(uint32_t n) {
         std::vector<uint8_t> paired; // per entry of prev
         std::vector<uint32_t> cur;   // this frame's
     };
+    struct Places { // a queue (a deque costs two allocations of half a kilobyte)
+        std::vector<uint32_t> list;
+        uint32_t next = 0;
+    };
     std::unordered_map<uint64_t, Group> groups;
-    std::unordered_map<uint64_t, std::deque<uint32_t>> unchanged; // (key ^ constants) -> place in its group
+    std::unordered_map<uint64_t, Places> unchanged; // (key ^ constants) -> places in its group
+    groups.reserve(prev.draws.size());
+    unchanged.reserve(prev.draws.size());
     for (uint32_t j = 0; j < prev.draws.size(); ++j) {
         if (!prev.draws[j].blend) continue;
         Group& g = groups[prev.draws[j].key];
-        unchanged[prev.draws[j].key ^ (prev.draws[j].hash * 0x9E3779B97F4A7C15ull)].push_back(
+        unchanged[prev.draws[j].key ^ (prev.draws[j].hash * 0x9E3779B97F4A7C15ull)].list.push_back(
             static_cast<uint32_t>(g.prev.size()));
         g.prev.push_back(j);
         g.paired.push_back(0);
@@ -617,10 +646,10 @@ void Renderer::begin_replay(uint32_t n) {
         g.cur.push_back(i);
         const auto same = unchanged.find(cur.draws[i].key ^ (cur.draws[i].hash * 0x9E3779B97F4A7C15ull));
         if (same == unchanged.end()) continue;
-        while (!same->second.empty() && g.paired[same->second.front()]) same->second.pop_front();
-        if (same->second.empty()) continue;
-        const uint32_t k = same->second.front();
-        same->second.pop_front();
+        Places& places = same->second;
+        while (places.next < places.list.size() && g.paired[places.list[places.next]]) ++places.next;
+        if (places.next == places.list.size()) continue;
+        const uint32_t k = places.list[places.next++];
         g.paired[k] = 1;
         match_[i] = static_cast<int32_t>(g.prev[k]);
         ++matched;
@@ -722,10 +751,86 @@ bool Renderer::want_replays() {
     const double left = spare_seconds_ - replay_ratio_ * work_seconds_;
     busy_skipping_ = left < (busy_skipping_ ? 0.003 : 0.001);
 
+    // The GPU's share, over 16 frames (a command buffer's time is known only
+    // when its slot comes round again): the frame's own work, the replays'
+    // time for each second of it while there are some, and with them what a
+    // frame of the title's would need. Kept within 1/60 s less a millisecond,
+    // taken up again with 2.5 to spare; left out at once when the GPU fell
+    // behind in half a window's frames and the window itself did not fit.
+    // (Only with extra frames: at 60 the view window alone logs frames.)
+    if (frames_per_frame_ > 1) {
+        // (A test: begin with them left out, and only a try takes them up again.)
+        static const bool start_off = std::getenv("TTT2_TEST_EXTRA_FRAMES_OFF") != nullptr;
+        static bool started = false;
+        if (!started) {
+            started = true;
+            gpu_skipping_ = gpu_logged_skipping_ = start_off;
+        }
+        if (++gpu_window_frames_ >= 16) {
+            const double budget = 1.0 / 60;
+            const double work = gpu_work_window_ / gpu_window_frames_;
+            double ratio = gpu_replay_ratio_;
+            if (gpu_window_replays_ >= 2 && work > 0.0005) {
+                ratio = std::clamp(gpu_replay_window_ / gpu_window_replays_ / work, 0.1, 2.0);
+                gpu_replay_ratio_ += (ratio - gpu_replay_ratio_) * 0.25;
+            }
+            gpu_work_ = gpu_work_ == 0 ? work : gpu_work_ + (work - gpu_work_) * 0.25;
+            gpu_last_window_work_ = work;
+            const double extra = frames_per_frame_ - 1;
+            const double need = gpu_work_ * (1.0 + extra * gpu_replay_ratio_);
+            const double window_need = work * (1.0 + extra * ratio);
+            const bool behind = gpu_window_behind_ * 2 >= gpu_window_frames_;
+            bool skipping = gpu_skipping_, by_window = false; // (by_window: this window's own figures decided)
+            if (gpu_trying_ > 0) {
+                // Trying again: the second window decides on what it measured.
+                if (--gpu_trying_ == 0) {
+                    skipping = window_need > budget - 0.001;
+                    by_window = true;
+                    if (skipping) {
+                        gpu_retry_every_ = std::min(gpu_retry_every_ * 2, 7200u);
+                    } else {
+                        gpu_work_ = work;
+                        gpu_replay_ratio_ = ratio;
+                        gpu_retry_every_ = 600;
+                    }
+                    gpu_retry_in_ = gpu_retry_every_;
+                }
+            } else if (!gpu_skipping_) {
+                by_window = need <= budget - 0.001 && behind && window_need > budget - 0.001;
+                skipping = need > budget - 0.001 || by_window;
+                if (by_window) gpu_work_ = std::max(gpu_work_, work);
+            } else {
+                skipping = need > budget - 0.0025 || start_off;
+                if (skipping && (gpu_retry_in_ -= std::min(gpu_retry_in_, gpu_window_frames_)) == 0) {
+                    gpu_trying_ = 2; // (drawn for two windows; not logged)
+                    gpu_skipping_ = false;
+                }
+            }
+            gpu_work_window_ = gpu_replay_window_ = 0;
+            gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+            if (gpu_trying_ == 0) {
+                if (skipping != gpu_logged_skipping_) { // (a try that did not fit is not news)
+                    gpu_logged_skipping_ = skipping;
+                    std::fprintf(stderr, "ttt2: gpu: extra frames %s: a frame takes the GPU %.1f ms, with its extra frames %.1f ms\n",
+                                 skipping ? "left out (the GPU is too slow for them)" : "drawn again",
+                                 (by_window ? work : gpu_work_) * 1000.0, (by_window ? window_need : need) * 1000.0);
+                }
+                gpu_skipping_ = skipping;
+            }
+        }
+    } else {
+        gpu_skipping_ = false;
+    }
+    if (gpu_skipping_) {
+        ++slow_skipped_replays_;
+        return false;
+    }
+
     uint64_t done = 0;
     VK_CHECK(vkGetSemaphoreCounterValue(ctx_.device, timeline_, &done));
     if (done < previous_frame_ready_) {
         ++skipped_replays_;
+        ++gpu_window_behind_;
         return false;
     }
     if (busy_skipping_) {
@@ -733,6 +838,58 @@ bool Renderer::want_replays() {
         return false;
     }
     return true;
+}
+
+// Each frame while there are extra frames to show and nothing else needs the
+// log: whether the next frame goes unlogged (their GPU too slow for them).
+bool Renderer::extra_frames_unlogged() {
+    static const bool trace = std::getenv("TTT2_TRACE_INTERP") != nullptr;
+    if (!gpu_unlogged_) {
+        if (!gpu_skipping_ || gpu_trying_ > 0) return false;
+        // Left out just now (want_replays): the log stops too.
+        gpu_unlogged_ = true;
+        gpu_unlogged_windows_ = 0;
+        gpu_logged_work_ = gpu_last_window_work_;
+        gpu_work_window_ = gpu_replay_window_ = 0;
+        gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+        if (trace) {
+            std::fprintf(stderr, "interp: frames no longer logged (logged frame %.1f ms of GPU), a try in %u frames\n",
+                         gpu_logged_work_ * 1000.0, gpu_retry_in_);
+        }
+        return true;
+    }
+    ++slow_skipped_replays_;
+    if (++gpu_window_frames_ < 16) return true;
+    const double work = gpu_work_window_ / gpu_window_frames_;
+    const uint32_t frames = gpu_window_frames_;
+    gpu_work_window_ = gpu_replay_window_ = 0;
+    gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = 0;
+    ++gpu_unlogged_windows_;
+    if (gpu_unlogged_windows_ == 1) return true; // (still logged command buffers in it)
+    if (gpu_unlogged_windows_ == 2) {
+        gpu_plain_work_ = work;
+        if (work > 0.0005 && gpu_logged_work_ > 0) gpu_log_ratio_ = std::clamp(gpu_logged_work_ / work, 1.0, 2.0);
+    } else {
+        gpu_plain_work_ += (work - gpu_plain_work_) * 0.25;
+    }
+    const double budget = 1.0 / 60;
+    const double need = gpu_plain_work_ * gpu_log_ratio_ * (1.0 + (frames_per_frame_ - 1) * gpu_replay_ratio_);
+    const bool fits = need <= budget - 0.0025;
+    gpu_retry_in_ -= std::min(gpu_retry_in_, frames);
+    if (trace && gpu_unlogged_windows_ == 2) {
+        std::fprintf(stderr, "interp: unlogged frame %.1f ms of GPU, the log adds %.0f%%, with extra frames %.1f ms\n",
+                     work * 1000.0, (gpu_log_ratio_ - 1.0) * 100.0, need * 1000.0);
+    }
+    if (!fits && gpu_retry_in_ > 0) return true;
+    // A try (want_replays: two windows logged and drawn, the second deciding).
+    if (trace) {
+        std::fprintf(stderr, "interp: a try (%s): unlogged frame %.1f ms of GPU, with log and extra frames %.1f ms\n",
+                     fits ? "they would fit" : "its time", gpu_plain_work_ * 1000.0, need * 1000.0);
+    }
+    gpu_unlogged_ = false;
+    gpu_trying_ = 2;
+    gpu_skipping_ = false;
+    return false;
 }
 
 void Renderer::end_replay() {
@@ -744,7 +901,7 @@ void Renderer::end_replay() {
         // from another camera (the pause menu's, as it closes) would show
         // that camera's view.
         if (scan_valid_[0] && view_replaced_ > 0) {
-            const Image& scan = scan_[0];
+            const Image& scan = scan_image(0);
             if (view_image_.image == VK_NULL_HANDLE || view_image_.width != scan.width ||
                 view_image_.height != scan.height || view_image_.format != scan.format) {
                 if (view_image_.image != VK_NULL_HANDLE) {
@@ -759,16 +916,24 @@ void Renderer::end_replay() {
             view_image_valid_ = true;
         }
         for (Target* t : view_kept_) {
+            do_clear(*t);
+            change_target(*t);
             copy_image(t->view_copy, t->image);
             t->written = stamp();
         }
         view_kept_.clear();
+        scans_shown();
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replay_started_).count();
         replay_seconds_ += seconds;
         frame_replay_seconds_ += seconds;
         return;
     }
+    if (bench_.on) {
+        bench_finish();
+        return;
+    }
     show_extra_frame();
+    scans_shown();
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - replay_started_).count();
     replay_seconds_ += seconds;
     frame_replay_seconds_ += seconds;
@@ -783,6 +948,8 @@ void Renderer::frame_shown() {
             const bool rewritten = t->written_frame + 1 == frame_number_;
             // (Without replays the target still holds the frame's result.)
             if (rewritten && t->start_copied && replayed_) {
+                do_clear(*t);
+                change_target(*t);
                 copy_image(t->end_copy, t->image);
                 t->written = stamp();
                 ++swapped;

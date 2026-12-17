@@ -9,6 +9,7 @@ page explains what an added fighter brings, what adding one needs, how to do it 
 - [Who can join](#who-can-join)
 - [What you need](#what-you-need)
 - [Adding them from a terminal](#adding-them-from-a-terminal)
+- [Moving them to another computer](#moving-them-to-another-computer)
 - [Character packs](#character-packs)
 - [What they bring, and what is left out](#what-they-bring-and-what-is-left-out)
 - [Bound moves](#bound-moves)
@@ -19,8 +20,8 @@ The fighters of Tekken 7 that Tekken Tag Tournament 2 does not have can join
 the roster beside its own (no fighter is replaced): Kazumi Mishima, Lucky
 Chloe, Eliza, Claudio Serafino, Akuma, Gigas, Josie Rizal, Katarina Alves,
 Master Raven, Shaheen, Fahkumram, Leroy Smith, Lidia Sobieska, Kunimitsu II,
-Negan, Geese Howard and Noctis. From Tekken 8: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield and
-Azazel. From Tekken 3: Gon. Each gets a cell of its own on the select
+Negan, Geese Howard and Noctis. From Tekken 8: Reina, Azucena, Miary Zo, Victor Chevalier, Clive Rosfield,
+Azazel and Angel Jin. From Tekken 3: Gon. Each gets a cell of its own on the select
 screen: the free ends of the top row first, then new columns beyond the rows'
 ends (19 cells), then a new top row, which appears once the 20th fighter is
 added (the grid moves down a row into the space under it; 45 cells in all;
@@ -57,6 +58,10 @@ copies of both games** and writes character packs on your computer. You need:
 
 For Tekken 8's fighters, Tekken 8 for PC (Steam) takes Tekken 7's place, started from Steam once in the same way;
 they need neither Tekken 7 nor any of its fighters.
+
+On a 64-bit ARM PC the sure way is a file: add the fighters on an x86-64 PC, **Export to a file** there, and **Import
+from a file** here ([how](LAUNCHER.md#fighters-on-another-computer)). Adding them from the games needs a translator for x86-64 programs (FEX, with
+muvm on Fedora Asahi Remix) and a Steam that starts the game there, which has not been tested.
 
 ### Gon from Tekken 3
 
@@ -110,9 +115,35 @@ movesets go to `~/.local/share/ttt2/tekken7/movesets/`); movesets saved with
 The fighters' names for the importer: `kazumi`, `chloe`, `eliza`, `claudio`,
 `akuma`, `gigas`, `josie`, `katarina`, `master_raven`, `shaheen`,
 `fahkumram`, `leroy`, `lidia`, `kunimitsu2`, `negan`, `geese`, `noctis`, and from Tekken 8 `reina`, `azucena`,
-`miary_zo`, `victor`, `clive`, `azazel`, and from Tekken 3 `gon` (one or several; each
+`miary_zo`, `victor`, `clive`, `azazel`, `angel_jin`, and from Tekken 3 `gon` (one or several; each
 takes about a minute, and what they share is made once at the end).
 `--remove NAME...` removes fighters again; the others keep their cells.
+
+## Moving them to another computer
+
+Finished fighters can be written into one file and added from it on another computer **of your own**, which then needs
+neither Steam nor any of the games the fighters come from, only Tekken Tag Tournament 2 installed. The launcher does it
+on its **Fighters** screen ([Fighters on another computer](LAUNCHER.md#fighters-on-another-computer)); from a terminal:
+
+```bash
+python3 tools/characters/import_character.py --all --export /path/to/a/folder
+python3 tools/characters/launcher.py file /path/to/golden-fist-2026-12-11.fighters
+python3 tools/characters/import_character.py --all --import /path/to/golden-fist-2026-12-11.fighters --game /path/to/your/install
+```
+
+- `--export` takes fighters' names or `--all` (every added one) and a file or a folder; into a folder it writes
+  `golden-fist-<date>.fighters`. It reads the packs only and needs neither the installed game nor numpy. A fighter whose
+  pack is older than the importer's is named: update them first, the other computer cannot.
+- `launcher.py file` prints (as JSON) who is in the file and, for each, whether they can be imported here and why not.
+  It checks the same things as an import and writes nothing.
+- `--import` takes the same names or `--all`, checks every file against the file's list and its SHA-256, puts each pack
+  in whole or not at all, and then makes what all added fighters share (`shared/`), from the installed game: that part
+  needs numpy and Pillow, as adding a fighter does. A fighter's files are made for their place in the roster, so a
+  fighter cannot go where another one already has that place: the importer names whom to remove first.
+
+The file holds the packs, never the games or the movesets saved from them, so it cannot be updated: when a later version
+has newer packs, update the fighters on the computer with the games, export them again and import that file. The packs
+from the earlier file stay in use until then.
 
 ## Character packs
 
@@ -129,7 +160,7 @@ in its own cell. A pack with no format line counts as format 1, unless it has a
 
 > [!WARNING]
 > **The packs hold Namco's assets: keep them to yourself and never upload or
-> share them.** The importer refuses to write them inside this repository, and
+> share them**, nor a file they were exported to. The importer refuses to write them inside this repository, and
 > `.gitignore` keeps the games' file types out of commits.
 
 ## What they bring, and what is left out
@@ -145,14 +176,33 @@ Tekken 7's glow and some of its shading are left out), Negan swings his bat
 and hits with it, Noctis summons his swords, daggers, spear and shield for the
 moves that use them, Leroy's cane and Master Raven's sheathed katana are where
 they carry them, and the moves that hit with a weapon (Kunimitsu II's blades
-too) reach as far as the weapon. Left out for now: Rage Arts and Rage Drives,
+too) reach as far as the weapon. Angel Jin also gets the transformation of Tekken
+Tag Tournament 2's Jin and Devil Jin, from your own copy of it, for a team with one
+of them. In Tekken 8 he is a boss of the story, so two things of his are fairer here:
+his u/f+2 leaves him 20 frames behind when it is blocked, and he can be hit and thrown
+during his teleports (f+3+4 and b+3+4). Left out for now: Rage Arts and Rage Drives,
 power crush armour (those moves are there, without it), screws (a screw move
 juggles as it does in Tekken 7 once the screw is used; Noctis's WS 2,2 still
-screws, without using up the juggle's bound),
+screws, without using up the juggle's bound, and the second hit of Geese's MAX
+f,d,d/f+1+2, which follows its own lift, tailspins as in Tekken 7;
+a tailspin Tekken Tag Tournament 2 has too is its own, which its bound
+system and balance are made for, not Tekken 7's longer one),
 the weapons they take in hand only for some moves (Kunimitsu II's blades,
 Master Raven's drawn sword, Leroy's folding staff, Negan's knife), the weapons
 of Noctis's Rage Art, Katarina's and Leroy's sunglasses, and Gigas's back
 tubes.
+
+Akuma, Eliza and Geese, Tekken 7's fighters from 2D games, bring Tekken 7's gauge with its HUD: EX moves and supers
+spend it, Geese's fills three stocks and has his MAX mode, and Practice's FULL GAUGE keeps it full
+([Practice](PRACTICE.md#ultimate-settings)). Their jumps and air moves fly Tekken 7's arcs, and a fireball or super
+that hits more than once deals every hit: Shakunetsu and the EX Hadouken 8 frames apart as in Tekken 7, the others
+one right after another.
+
+They are drawn with more polygons than the game's own fighters (two to four times
+as many: a Tekken 8 fighter the most), which a phone or a slower graphics chip
+feels when its graphics chip is the limit: Settings > Display > **Added fighters'
+detail** draws them with lighter models, leaving out only detail that cannot be seen
+(Reduced, a phone's default; moves and hits stay exactly the same).
 
 How the importer converts them: [ARCHITECTURE.md](ARCHITECTURE.md#added-fighters).
 
@@ -170,7 +220,8 @@ once per juggle, as Tekken Tag Tournament 2's own do. Screws are no bounds,
 and neither are Tekken 7's slams outside that list: they play the air hit
 Tekken Tag Tournament 2 plays once a juggle's bound is used. Tekken 8's
 fighters bound with their own lists alike (Tekken 8's tornados are no
-bounds). Inputs in Tekken 7's notation (WR while rising, WS while standing
+bounds), and Gon, from Tekken 3, which has no bound, with a list chosen for
+him. Inputs in Tekken 7's notation (WR while rising, WS while standing
 up, SS sidestep, BT back turned, FC full crouch):
 
 | Fighter | Bound moves |
@@ -198,3 +249,5 @@ up, SS sidestep, BT back turned, FC full crouch):
 | Victor Chevalier (Tekken 8) | f+1+2; u+1+2; Perfumer 1+2; Iai 1,2,2 (its last hit) |
 | Clive Rosfield (Tekken 8) | f+3; f,F+2; f+2,2,2 (its last hit); jump 1 (straight up, forward or back); Burning Rain (jump 2,2, its last hit); Staff of Judgment (f,F+1+2) |
 | Azazel (Tekken 8) | 1; 3; 2,2 and f+2,1+2 (their second hits); d+1 or d/b+1; d+2; d+3; d+3,4; d+4 or d/b+4; d+4,3; d+4,3,4; d+4,3,4,3; d+1+2; d/f+1+2; u+3+4; jumping u+1, u/f+1, u/f+1+2, u+1+2, u/b+1, u/b+1+2, u+3 or u+4 |
+| Angel Jin (Tekken 8) | 1,2,3; 1,2,3,4; d/f+1,2; u/f+3; f,n,d,d/f+4,4; Fly (3+4) 3 |
+| Gon (Tekken 3) | f,f+1+2; f,f+1+2,1+2; d+4; u+3+4; u/f+1+2 |

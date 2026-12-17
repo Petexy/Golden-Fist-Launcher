@@ -19,6 +19,14 @@
 #include <set>
 #include <thread>
 
+#if defined(__ANDROID__) && __ANDROID_API__ < 34
+// (Android's C library has close_range from API 34 on; the kernel's call is older: ENOSYS before Linux 5.9, and
+// then the fallbacks below are taken.)
+static int close_range(unsigned first, unsigned last, int flags) {
+    return static_cast<int>(::syscall(__NR_close_range, first, last, flags));
+}
+#endif
+
 extern char** environ;
 
 #ifndef CLOSE_RANGE_CLOEXEC

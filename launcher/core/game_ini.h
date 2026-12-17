@@ -33,6 +33,8 @@ fs::path beside(const fs::path& display_file);
 
 inline constexpr std::string_view kNameKey = "player_name";
 inline constexpr std::string_view kLanguageKey = "language";
+inline constexpr std::string_view kTagTransformsKey = "tag_transforms";
+inline constexpr std::string_view kTouchGamepadKey = "touch_gamepad";
 // What the game calls the player without a name of their own (in English).
 inline constexpr const char* kDefaultName = "Player";
 // That word in the game's language (`language`: a code of cafe::host::game::kLanguages, "" or one it does not have:
@@ -62,6 +64,8 @@ std::string first_refused(std::string_view text);
 struct Settings {
     std::string player_name; // as the file has it (tidied), "" for none
     std::string language;    // as the file has it (any case, maybe a code the game does not have), "" for none
+    std::string tag_transforms; // as the file has it ("yes", "no", maybe neither), "" for none
+    std::string touch_gamepad;  // as the file has it ("auto", "always", "off", maybe none of them), "" for none
     bool operator==(const Settings&) const = default;
 };
 
@@ -92,5 +96,15 @@ std::string with_language(std::string_view text, std::string_view code);
 // Saves `code` (a code of cafe::host::game::kLanguages, also "en": the choice is written) into `file`, keeping the
 // rest of what it has (written anew when it cannot be read).
 bool save_language(const fs::path& file, std::string_view code, std::string* error = nullptr);
+
+// The same for tag_transforms (Jin's teams transform where others tag): `on` written as yes or no, so that a choice
+// made stays made.
+std::string with_tag_transforms(std::string_view text, bool on);
+bool save_tag_transforms(const fs::path& file, bool on, std::string* error = nullptr);
+
+// The same for touch_gamepad (the on-screen gamepad): `value` auto, always or off, written so that a choice made stays
+// made (Automatic too: the default differs between systems).
+std::string with_touch_gamepad(std::string_view text, std::string_view value);
+bool save_touch_gamepad(const fs::path& file, std::string_view value, std::string* error = nullptr);
 
 } // namespace launcher::game_ini

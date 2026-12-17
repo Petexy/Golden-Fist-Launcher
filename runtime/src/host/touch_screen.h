@@ -36,6 +36,36 @@ inline Rect letterbox(int32_t extent_w, int32_t extent_h, int32_t image_w, int32
     return {(extent_w - w) / 2, (extent_h - h) / 2, w, h};
 }
 
+// A picture of another shape than 16:9 (it fills a screen of its shape:
+// display.ini's `picture = fill`) is shown across the whole swapchain when
+// their shapes differ by under 1 % (its width rounds to whole pixels, the
+// swapchain may be a little off the screen's shape), stretched that little
+// rather than with bars of a pixel or two; otherwise as letterbox().
+inline Rect fill(int32_t extent_w, int32_t extent_h, int32_t image_w, int32_t image_h, bool* one_to_one = nullptr) {
+    if (extent_w > 0 && extent_h > 0 && image_w > 0 && image_h > 0) {
+        const double shape = (double(extent_w) / extent_h) / (double(image_w) / image_h);
+        if (std::abs(shape - 1.0) < 0.01) {
+            const bool same = std::abs(extent_w - image_w) <= 2 && std::abs(extent_h - image_h) <= 2;
+            if (!same) {
+                if (one_to_one) *one_to_one = false;
+                return {0, 0, extent_w, extent_h};
+            }
+        }
+    }
+    return letterbox(extent_w, extent_h, image_w, image_h, one_to_one);
+}
+
+// The part of `shown` (where a picture image_w x image_h was shown) that
+// its 16:9 box covers: box_x, box_y, box_w, box_h in the picture's pixels.
+// The GamePad's touch screen is that box (the HUD's 16:9 layer).
+inline Rect box_in(const Rect& shown, int32_t image_w, int32_t image_h, int32_t box_x, int32_t box_y, int32_t box_w,
+                   int32_t box_h) {
+    if (image_w <= 0 || image_h <= 0) return shown;
+    const double sx = double(shown.w) / image_w, sy = double(shown.h) / image_h;
+    return {shown.x + static_cast<int32_t>(std::lround(box_x * sx)), shown.y + static_cast<int32_t>(std::lround(box_y * sy)),
+            static_cast<int32_t>(std::lround(box_w * sx)), static_cast<int32_t>(std::lround(box_h * sy))};
+}
+
 // A point of the window (window_x, window_y in its pixels; the window
 // window_w x window_h pixels) as a point of the picture shown at `rect` in
 // a swapchain of extent_w x extent_h (the swapchain stretches over the

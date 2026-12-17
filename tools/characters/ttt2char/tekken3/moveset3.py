@@ -13,9 +13,24 @@ What becomes what:
   donor's stance or crouch), with the donor's as counterparts: their lists are his plus the donor's rows into TTT2-only
   moves (tag out, tag throws, ...: merge_donor_extras) whose input his own list does not answer (answered_by); his
   movement states (ROLES: global id -> the TTT2 state of that role) get the donor's rows of that state the same way;
+  of those rows only TTT2's own (ttt2_input: no input, the tag button, an item, the CPU's), a press Tekken 3 has
+  stays his; the TTT2 states he can be in (his_states: the engine's alias slots) lose the rows a Tekken 3 press
+  takes into the donor's own moves (foreign_presses); the donor's run rows (a run's input, then a button: its run
+  attacks, which TTT2's tag-ins and movement states carry too) play his run's answer to their input (run_copies);
 * his intros and wins (INTROS, WINS) play in the donor's round-start list in place of the donor's own (direct);
-* an attack's reaction: one of the donor's reaction rows (sDm_ ...), picked by the learnt votes (Learnt.reaction);
+* an attack's reaction: one of the donor's reaction rows (sDm_ ...), or another TTT2 fighter's, whose moves do what
+  his Tekken 3 record's victim moves do: how they end, how long they keep the victim airborne and how long from
+  acting (Graft3.reaction: row_cost); ties by the learnt votes (Learnt.reaction_votes); its air entry the one of the
+  row the same choice without the stuns gives (air_source, air_reaction);
   a throw's connect gets a copy of the donor's connect reaction naming his victim move;
+* a string of his that runs back into itself with every link natural (natural_links): its closing row starts on its
+  move's last frame (open_loops);
+* an attack a single input pressed again and again repeats through the stance with every hit before the opponent
+  can act: its END comes later, so he can act for a frame before the next round (stance_restarts);
+* his attacks that a single input pressed again and again repeats with every hit (highs left out) fewer frames
+  apart than the generic air hit lasts, never two in a row later than a slumped opponent's pop lets him fall
+  (held_on_the_wall), when their air hit puts the opponent on a wall: their air entry is the donor's knock-down air
+  row (floor_air_hits);
 * rows whose `who` is false for him: dropped (moves3.Fighter's counts); rows whose requirement has no rule
   (REQUIREMENT_RULES): dropped and counted;
 * bounds: Tekken 3 has none; the definition's MOVESET['bounds'] are TTT2's (Graft3.bounds), Tag Assault on them;
@@ -38,13 +53,15 @@ and start frames 1:1 (OPEN_WINDOW -> OPEN).
 
 Animations: move n's TTT2 animation is 0x4000 | (the donor pack's count + k): anim_keys[k] is an anim3.AnimRef key
 ('o025', 'c148') or ('hold', key, frames) (a pose part holding the last frame); write(clip) asks the caller for each
-key's TTT2 animation bytes. A victim clip (his throws make the opponent play it) gets its tail re-split for the
-TTT2 down move its move ends in (victim_handoff).
+key's TTT2 animation bytes. A victim clip (his throws make the opponent play it) ends in the TTT2 down move it lies
+as (victim_lies), its tail re-split for it (victim_handoff); a ground throw's starts lying as the down move he was
+caught in (victim_lying_start).
 
 Nothing of either game is in this file: ids, format rules and the rules learnt at import only. Written for this
 project (no third-party code).
 """
 import collections
+import itertools
 import re
 import struct
 
@@ -61,6 +78,7 @@ from .moves3 import Ref
 
 # ------------------------------------------------------------------------------------------------ TTT2's format
 LIST_END, GROUP, GROUP_END = M.LIST_END, M.GROUP, M.GROUP_END
+GROUP_ROWS = (GROUP, GROUP_END)                 # rows whose move id is a group list's index (a group call), not a move
 TT_END = M.END_REQ['ttt2']
 STANDING, CROUCHING = 0x8001, 0x8002            # alias slots of the stance and the crouch (a target)
 DASH_FORWARD, DASH_BACK = 0x8001, 0x8002        # cancel directions of the dashes
@@ -117,8 +135,38 @@ SOUND_PROPS = {VOICE_PROP, 0x82FB}              # voice and sound rows (a templa
 OWN_AT_HIT = 'hit'                              # a 3DS look's own shout's frame: the move's first active frame
 NEAR, BACK_TURNED, TURNED = 35, 69, (77, 78)    # TTT2 requirements: the opponent at most param away, back turned,
 SIDE, SIDE_AWAY, HIT = (148, 149), (146, 147), 46  # turned to a side; the player's side facing / turned away; the hit
+BLOCKED, WHIFF = 49, 51                         # TTT2: the opponent blocked the move's hit; it touched no one by its
+# last active frame
+IN_FRONT, DOWN_NEAR = 74, 126                   # TTT2: the opponent within param of straight ahead (the angle);
+# the opponent lying, not in the air, at most param away
+FRONT_QUADRANT = 0x2000                         # Tekken 3's front quadrant: within this angle of straight ahead
+# A ground throw (a move with a row for the throw connecting on a lying opponent, Tekken 3's 10..17) keeps no push
+# sphere (TTT2's move push mode, m_a8: mode 0 with bits 4..11, every sphere off, the whole move). In runs his walk
+# stopped at a lying TTT2 fighter's feet and, while he reached down, the two bodies' spheres pushed both apart: his
+# hand ended short of the feet on the throw's active frame every try [G: TTT2's lying bodies, its own fighters', are
+# bigger than Tekken 3's, whose push check runs for lying players too]. With no sphere of his the lying body cannot
+# push him off; his hand, its frame and the outcomes stay Tekken 3's
+LYING_THROWS = frozenset(range(10, 18))
+NO_PUSH = 0xFF0
+# ... and only when the opponent lies on the floor: at a standing one the bodies went into each other and the reach
+# down touched him (a hit of no damage, seen in game), where Tekken 3's push keeps them apart and his row tests no
+# standing connect. The attempt so plays a twin first (Graft3.ground_throw_twins: Tekken 3's push mode, no hit), which
+# goes on into the attempt from its own frame (KEEP_FRAME) once the opponent lies on the floor, before its active
+# frame. TTT2's 124 is no such test: it reads the opponent's "down" state bit, which a juggled opponent has as well
+# (TTT2's own ground throws are entered with it and keep their push; their connects then test a lying state). 126
+# (DOWN_NEAR) tests that bit AND that the move he plays is not an airborne one, the test TTT2's own runs use to run
+# over a downed opponent: lying, not in the air. FLOOR_ANYWHERE is its distance, wider than a stage
+FLOOR_ANYWHERE = 10000
+# Tekken 3 measures an opponent lying the other way up (its codes 14..17) in a facing turned half round from TTT2's:
+# its victim clips of those throws start as the lie is drawn in his facing unturned, TTT2's turned half round as a
+# throw connects (the victim spun round on the connect, Gon at his head pulling at his feet: seen in game). So their
+# rows test TTT2's code of the opposite side (front <-> back, left <-> right) and turn the facing half round as they
+# are taken (TURN_ROW: the victim keeps the facing he lies in), as TTT2's own throws on that class do
+OTHER_WAY_UP = frozenset(range(14, 18))
 DIRECTIONS = 0x3FE                              # TTT2 direction bits d/b .. u/f (numpad n = bit n)
 NEUTRAL = 0x20
+TAG_BUTTONS = tagsystem.TAG_PRESSED | tagsystem.TAG_PRESSED << 9    # a cancel's button: the tag button pressed, held
+ITEM, CPU = MR.ITEM, MR.CPU                      # TTT2 requirements: an item worn; the CPU plays (param 1)
 
 # ------------------------------------------------------------------------------------------------ Tekken 3's ids
 # global ids of a role (the public id list; moves3: the program resolves them through the fighter's map)
@@ -130,6 +178,8 @@ WINS = (3431, 3432, 3433, 3434)
 ROLES = {21: 'sWALKF', 22: 'sWALKF', 23: 'sWALKF', 24: 'sWALKB', 25: 'sWALKB', 26: 'sWALKB', 27: 'sDASHF',
          29: 'sDASHF', 30: 'sDASHB', 32: 'sDASHB', 36: 'sRUNF', 37: 'sRUNF', 38: 'sRUNF', 39: 'sRUNF',
          283: 'sYOKE', 285: 'sYOKE'}
+RUN = 'sRUNF'                                   # the run's role: TTT2 gives its tag-ins and movement states the input
+# sequence rows of its run (a run's input, then a button) into the same moves, its run attacks (Graft3.run_row)
 P = 'param'
 # Tekken 3 requirement (moves3.REQUIREMENTS) -> TTT2 requirement rows ((condition, param), P = the row's own); a
 # requirement not here drops its row (counted). [P] 2..19, "my throw connected" by the opponent's state and the side
@@ -143,12 +193,25 @@ P = 'param'
 # 3000 of it), TTT2 35 = that distance <= param (25's "<" becomes "<="); 62..65 the player's side: Tekken 3's S+0xC6
 # = 0 while its x is below the opponent's, TTT2 148/149 = the side facing (angle <= 0x4000), 146/147 turned away
 # (> 0x4000); Tekken 3 lists the turned-away rows (64/65) first, so 62/63 after them are the facing ones; 26 the
-# move hit (S+0xD1, the flag the throw code tests) -> TTT2 46 (facts 27: the follow-up on hit). Not here: 51
-# (S+0xD5 = body contact, set by the push check; TTT2 has no requirement for it: walking into the opponent pushes).
+# move hit (S+0xD1, the flag the throw code tests) -> TTT2 46 (facts 27: the follow-up on hit); [P] 27 the opponent
+# blocked it (O+0xCF; his rows test it beside 26 for the same frames, ending at the last active frame) -> TTT2 49,
+# which TTT2's own lists test in the active frames as well; [P] 28 (S+0xD2): Tekken 3 sets it on the move's last
+# active frame when the move has touched no one (0x80044330: that frame and S+0x88, set by a contact, still 0) ->
+# TTT2 51, set by its hit test on the last active frame of a move whose lines touched no one; [P] 39 the opponent in
+# the front quadrant (S+0x32 == 0: 0x80043B24, the angle to him S+0x2E plus 0x2000 below 0x4000) -> TTT2 74 with
+# that angle (74: the absolute angle to him, player+196, below param; TTT2's own rows test near that angle); [P] 55 the
+# opponent lying (O+0x60 & 4), his move not airborne (its +0x19, the airborne start, 0) and the distance (24's) <=
+# param (0x8002E574) -> TTT2 126, the same three tests (its lying flag, its move's airborne start +0x40 == 0, 35's
+# distance <= param), which TTT2's own runs use to run over a downed opponent. Not here: 51 (S+0xD5 = body contact,
+# set by the push check; TTT2 has no requirement for it: walking into the opponent pushes).
 REQUIREMENT_RULES = {
     0: ((0, 0),),
     24: ((NEAR, P),), 25: ((NEAR, P),),
     26: ((HIT, 0),),
+    27: ((BLOCKED, 0),),
+    28: ((WHIFF, 0),),
+    39: ((IN_FRONT, FRONT_QUADRANT),),
+    55: ((DOWN_NEAR, P),),
     36: ((BACK_TURNED, 0),),
     37: ((TURNED[0], 0),), 38: ((TURNED[1], 0),),
     62: ((SIDE[0], 0),), 63: ((SIDE[1], 0),),
@@ -156,6 +219,8 @@ REQUIREMENT_RULES = {
 }
 for _k in range(2, 20):
     REQUIREMENT_RULES[_k] = ((_k + 1, P),)
+for _k in OTHER_WAY_UP:
+    REQUIREMENT_RULES[_k] = ((min(OTHER_WAY_UP) + 1 + ((_k - min(OTHER_WAY_UP)) ^ 1), P),)
 THROW_CONNECTS = frozenset(k for k, rows in REQUIREMENT_RULES.items() if rows[0][0] in THROW_STATES)
 
 
@@ -174,8 +239,10 @@ POINT_FROM = {27: 3}
 
 # ------------------------------------------------------------------------------------------------ reaction kinds
 # What a hit does to the victim, in both games: how its reaction move ends (STAND: back to the stance, CROUCH: to the
-# crouch, DOWN: on the floor (the chain of next moves never comes back), NONE: the reaction plays nothing) and how many
-# frames it keeps the victim airborne (airborne end - start; 0: not). Tekken 3's victim moves carry airborne bytes on
+# crouch, DOWN: on the floor (the chain of next moves never comes back), NONE: the reaction plays nothing), how many
+# frames it keeps the victim airborne (airborne end - start; 0: not) and, when it ends standing or crouching, how many
+# frames it keeps him from acting (its stun: the frames of the END rows from the reaction to the stance or the crouch;
+# None: not known). Tekken 3's victim moves carry airborne bytes on
 # TTT2's scale (the same reaction pairs 37/37, 47/47, 51/51 ... in the fighters both games have), so a record and a
 # row compare field by field.
 STAND, CROUCH_END, DOWN, NONE_END = 'stand', 'crouch', 'down', 'none'
@@ -189,21 +256,57 @@ KIND_FIELDS = ((0, 'default', 8.0), (2, 'ch', 4.0), (1, 'crouch', 3.0), (3, 'cro
                (10, 'block', 2.0), (9, 'crouch_back', 1.0), (11, 'crouch_block', 1.0), (4, 'left', 1.0),
                (6, 'right', 1.0), (13, 'downed', 1.0), (5, 'crouch_left', 0.5), (7, 'crouch_right', 0.5))
 AIR_SCALE = 16.0                                 # air frames that cost as much as another end
+STUN_SCALE = 16.0                                # stun frames that cost as much as another end ...
+STUN_MOST = 0.75                                 # ... but a stun never costs that much
 POOL_MARGIN = 0.5                                # another fighter's row only when it fits this much better
+# the reaction fields of a standing opponent hit from the front, behind or a side (open_loops: how long the hit keeps
+# him from acting)
+STANDING_FIELDS = ('default', 'ch', 'left', 'right', 'back')
+# floor_air_hits: the alias slot of the move TTT2 plays for a hit on an airborne opponent by an attack with no air
+# entry; a requirement of the rows that put an opponent on a wall; the inputs mashed (TTT2 direction bits: neutral
+# and the eight directions) and for how many frames at most
+GENERIC_AIR = 0x801E
+WALL = 199
+STICKS = (NEUTRAL,) + tuple(1 << n for n in (1, 2, 3, 4, 6, 7, 8, 9))
+MASH_FRAMES = 4000
 LAUNCH = tagcombo.LAUNCH                         # air frames of a launch (TTT2's tag combo test)
 
 
+def _t3_find(victim, attacker, g):
+    """(fighter, Ref) of a Tekken 3 global id through the victim's map, else the attacker's; (None, None)."""
+    for w in (victim, attacker):
+        t = w.target(g)
+        if t is not None:
+            return w, t
+    return None, None
+
+
+def t3_stun(victim, attacker, gid, steps=KIND_STEPS):
+    """The frames a Tekken 3 victim move (global id gid) keeps the victim from acting: its END row's frame, and the
+    next's, until one goes to the stance or the crouch. None when they never do or an END has no frame."""
+    frames, seen = 0, set()
+    for _ in range(steps):
+        if gid in (STANCE, CROUCH):
+            return frames or None
+        if gid in seen:
+            return None
+        seen.add(gid)
+        w, t = _t3_find(victim, attacker, gid)
+        if t is None:
+            return None
+        end = w.end_row(t)
+        if end.win_start <= 0:
+            return None
+        frames += end.win_start
+        gid = end.move
+    return None
+
+
 def t3_reaction_kind(victim, attacker, gid, steps=KIND_STEPS):
-    """(end, air frames) of the victim move a Tekken 3 record names (global id gid), played through the victim's map
-    (moves3.Fighter); an id the victim's map leaves to the opponent (a borrowed move) through the attacker's.
-    None when neither has it."""
-    def find(g):
-        for w in (victim, attacker):
-            t = w.target(g)
-            if t is not None:
-                return w, t
-        return None, None
-    w, t = find(gid)
+    """(end, air frames, stun) of the victim move a Tekken 3 record names (global id gid), played through the
+    victim's map (moves3.Fighter); an id the victim's map leaves to the opponent (a borrowed move) through the
+    attacker's. None when neither has it."""
+    w, t = _t3_find(victim, attacker, gid)
     if t is None:
         return None
     m = w.move(t)
@@ -211,52 +314,77 @@ def t3_reaction_kind(victim, attacker, gid, steps=KIND_STEPS):
     g, seen = m.transition, {gid}
     for _ in range(steps):
         if g == STANCE:
-            return STAND, air
+            return STAND, air, t3_stun(victim, attacker, gid, steps)
         if g == CROUCH:
-            return CROUCH_END, air
+            return CROUCH_END, air, t3_stun(victim, attacker, gid, steps)
         if g in seen:
             break
         seen.add(g)
-        w, t = find(g)
+        w, t = _t3_find(victim, attacker, g)
         if t is None:
             return None
         g = w.move(t).transition
-    return DOWN, air
+    return DOWN, air, None
+
+
+def ttt2_stun(m, t, steps=KIND_STEPS):
+    """The frames TTT2 move t of moveset m keeps a victim from acting: its END row's frame, and the next's, until one
+    goes to the stance or the crouch. None when they never do or an END has no frame."""
+    moves, back = m.tables['moves'], {m.resolve_alias(STANDING), m.resolve_alias(CROUCHING)}
+    frames, seen = 0, set()
+    for _ in range(steps):
+        if t in back:
+            return frames or None
+        if t is None or not 0 <= t < len(moves) or t in seen:
+            return None
+        seen.add(t)
+        end = [r for r in M.cancels(m, moves[t].get('cancel')) if r['direction'] == LIST_END]
+        if not end or end[-1]['win_start'] <= 0:
+            return None
+        frames += end[-1]['win_start']
+        t = m.resolve_alias(end[-1]['move_id'])
+    return None
 
 
 def ttt2_reaction_kind(m, v, steps=KIND_STEPS):
-    """(end, air frames) of the move a TTT2 reaction field names (move id v of moveset m: motbin.read), or None."""
+    """(end, air frames, stun) of the move a TTT2 reaction field names (move id v of moveset m: motbin.read), or
+    None."""
     moves = m.tables['moves']
     t = m.resolve_alias(v)
     if t is None or t >= len(moves):
         return None
     stance, crouch = m.resolve_alias(STANDING), m.resolve_alias(CROUCHING)
     if t == stance:
-        return NONE_END, 0
+        return NONE_END, 0, None
     x = moves[t]
     air = x['airborne_end'] - x['airborne_start'] if x['airborne_start'] > 0 else 0
     j, seen = m.resolve_alias(x['transition']), {t}
     for _ in range(steps):
         if j == stance:
-            return STAND, air
+            return STAND, air, ttt2_stun(m, t, steps)
         if j == crouch:
-            return CROUCH_END, air
+            return CROUCH_END, air, ttt2_stun(m, t, steps)
         if j is None or j >= len(moves) or j in seen:
             break
         seen.add(j)
         j = m.resolve_alias(moves[j]['transition'])
-    return DOWN, air
+    return DOWN, air, None
 
 
 def kind_cost(want, got):
     """How far a TTT2 field's kind is from a Tekken 3 field's: another end 1, the air frames' difference / AIR_SCALE
-    (at most 1), one launching (LAUNCH) and the other not 1 more; an unknown side 0.5."""
+    (at most 1), one launching (LAUNCH) and the other not 1 more, the stuns' difference / STUN_SCALE (at most
+    STUN_MOST, also when Tekken 3's is known and TTT2's not); an unknown side 0.5. The stun decides how long the
+    victim of a hit is kept from acting: a row with Tekken 3's keeps the move's advantage on hit."""
     if want is None or got is None:
         return 0.5
     cost = 0.0 if want[0] == got[0] else 1.0
     cost += min(1.0, abs(want[1] - got[1]) / AIR_SCALE)
     if (want[1] >= LAUNCH) != (got[1] >= LAUNCH):
         cost += 1.0
+    if len(want) > 2 and want[2] is not None:
+        stun = got[2] if len(got) > 2 else None
+        cost += STUN_MOST if stun is None else min(STUN_MOST, abs(want[2] - stun) / STUN_SCALE)
     return cost
 
 
@@ -494,29 +622,162 @@ def t3_kind(r):
     return 'press' if r.cmd & moves3.BUTTONS else 'auto'
 
 
-def victim_handoff(data, nxt, next_kind, end=None):
+HARA, MUNE1, KOSHI = 3, 4, 5                    # body channels: HARA_ROT1 (the hips' carrier), the chest, the hips
+LIE_HOLD, LIE_EASE = 10, 10                     # a ground throw's victim clip: frames it starts with the lie's
+# HARA_ROT1 and frames it goes back to its own over (victim_lying_start)
+LIE_FIT = 40.0                                  # degrees (lie_cost): a clip frame further off every lie lies not
+
+
+def _up_half():
+    import numpy as np
+    return np.diag([-1.0, 1.0, -1.0])           # half round about the vertical
+
+
+def lie_worlds(values, kind, frame, turn=False):
+    """(MUNE1's, KOSHI's, HARA_ROT1's world rotation) of body channel values at a frame: drawn without the turn channel
+    (a thrown opponent: the game draws his clip's body in his facing alone) or with it (turn: any other move)."""
+    import numpy as np
+    v = np.asarray(values, np.float64)[frame]
+    H = animation.local_rotation(v[HARA][None], kind)[0]
+    if turn:
+        H = animation.local_rotation(v[2][None], kind)[0] @ H
+    return (H @ animation.local_rotation(v[MUNE1][None], kind)[0],
+            H @ animation.local_rotation(v[KOSHI][None], kind)[0], H)
+
+
+def lie_cost(a, b, half=False):
+    """Degrees between two bodies' lie_worlds (chest + hips), b's turned half round about the vertical with half."""
+    from ..convert import retarget
+    Y = _up_half() if half else None
+    return float(sum(retarget.angle(x, Y @ y if half else y) for x, y in zip(a[:2], b[:2])))
+
+
+def _resplit_hara(v, kind, R_new, frames):
+    """Body channel values with HARA_ROT1's world R_new on `frames` (a slice; R_new: one per frame of v), MUNE1 and
+    KOSHI re-split so that their worlds stay; the changed frames' rotation values carried on from the frame before."""
+    import numpy as np
+    from ..convert import retarget
+    H = animation.local_rotation(v[:, HARA], kind)
+    Wm = H @ animation.local_rotation(v[:, MUNE1], kind)
+    Wk = H @ animation.local_rotation(v[:, KOSHI], kind)
+    out = np.array(v, np.float64)
+    chans = [HARA, MUNE1, KOSHI]
+    T = np.swapaxes(R_new[frames], -1, -2)
+    mats = np.stack([R_new[frames], T @ Wm[frames], T @ Wk[frames]], 1)
+    start = frames.start or 0
+    if kind == animation.COMPRESSED:
+        out[frames, chans] = animation.axis_angles(mats, v[start - 1, chans] if start > 0 else None)
+    else:
+        for k, c in enumerate(chans):
+            out[frames, c] = retarget._euler(mats[:, k])
+    return out
+
+
+def _hemisphere(out, kind, frames, at, ref, ref_kind, skip=()):
+    """The frames' rotation values of HARA_ROT1/MUNE1/KOSHI in the hemisphere of ref's (the game's blend tests it)
+    on frame `at` (each channel but `skip`)."""
+    if kind != animation.COMPRESSED:
+        return out
+    import numpy as np
+    for c in (HARA, MUNE1, KOSHI):
+        if c in skip:
+            continue
+        qa = animation.game_quaternion(out[at, c], kind)
+        qb = animation.game_quaternion(np.asarray(ref, np.float64)[c], ref_kind)
+        if qa @ qb < 0:
+            out[frames, c, 2] += 2 * np.pi * (1 if out[at, c, 2] < 0 else -1)
+    return out
+
+
+def victim_handoff(data, nxt, next_kind, end=None, half=False):
     """A victim clip's TTT2 animation bytes re-split for the down move its move ends in (nxt: that move's frame 0,
     (nch, 3) of animation type next_kind), or None when it needs none. A converted clip keeps HARA_ROT1 upright and
     TTT2's down moves lie in it, while the game's pre-blend into the next move keeps HARA_ROT1: the thrown opponent
-    sat up over the last 15 frames of each of his throws and dropped back as the down move began (seen in game).
-    retarget.handoff keep_body: the same drawn body, the facing in which the next lies as he does, HARA_ROT1 the
-    next's by the time the pre-blend starts (retarget.PREBLEND frames before `end`, the frame his move leaves the
-    clip on, when that is before the clip's end)."""
+    sat up over the last 15 frames of each of his throws and dropped back as the down move began (seen in game). Over
+    retarget.HANDOFF_WINDOW frames ending one before the pre-blend (retarget.PREBLEND frames before `end`, the frame
+    his move leaves the clip on, when that is before the clip's end) HARA_ROT1's world goes to the next's (or, when
+    the two poses are further apart than retarget.HANDOFF_MATCH, to the one that gives KOSHI the next's), MUNE1 and
+    KOSHI taking the difference: the body drawn the same. The game draws the clip without its turn and the facing
+    takes the turn the clip ends with at the switch: the turn goes to the yaw that lays the next's hips nearest the
+    clip's last (retarget.handoff's keep_body) and HARA_ROT1 to the next's turned by it, so the next lies on as the
+    clip leaves him (with the turn left at its own, a lie 30 degrees off swung his legs 0.5 m in one frame as the
+    next began: seen in game; none when no turn lays him so, retarget.KEEP_BODY_FIT). half: his END row turns the
+    facing half round as well and the next is drawn so: the next's turned half round about the vertical."""
     import numpy as np
-    from ..convert import retarget
+    from ..convert import retarget as rt
     clip = animation.decode(data, '>')
     v, kind = clip['values'].astype(np.float64), clip['type']
     nxt = np.asarray(nxt, np.float64)
     body = len(animation.BODY_DESCRIPTORS)
     if v.shape[1] < body or len(v) < 2 or len(nxt) < body:
         return None
-    if retarget.handoff_mismatch(v, kind, nxt, next_kind) <= retarget.HANDOFF_NEEDED:
-        return None
     F = len(v)
-    last = F if end is None or not 0 < end < F else end
-    split = retarget.handoff(v, kind, nxt[:v.shape[1]], next_kind, preblend=retarget.PREBLEND + (F - last),
-                             keep_body=True)
-    return retarget.encode(split, kind)
+    last = F - 1
+    H = animation.local_rotation(v[:, HARA], kind)
+    Wk = H @ animation.local_rotation(v[:, KOSHI], kind)
+    Kn = animation.local_rotation(nxt[KOSHI][None], next_kind)[0]
+    Nd = animation.local_rotation(nxt[2][None], next_kind)[0].T @ \
+        animation.local_rotation(nxt[HARA][None], next_kind)[0]        # the next's drawn (retarget.handoff's Rn)
+    if half:
+        Nd = _up_half() @ Nd
+    N = Wk[last] @ (Nd @ Kn).T
+    a, b = N[0, 2] - N[2, 0], N[0, 0] + N[2, 2]
+    yaw = float(np.arctan2(a, b)) if np.hypot(a, b) >= rt.KEEP_BODY_FIT else 0.0
+    T = animation.local_rotation(v[:, 2], kind)
+    phi = np.unwrap(np.arctan2(T[:, 0, 2], T[:, 0, 0]))
+    yaw = float(phi[last] + (yaw - phi[last] + np.pi) % (2 * np.pi) - np.pi)
+    Rn = _about_up(yaw) @ Nd
+    if not half and abs(yaw - phi[last]) < np.radians(1.0) and \
+            rt.angle(H[last], Rn) <= rt.HANDOFF_NEEDED:
+        return None
+    stop = F if end is None or not 0 < end < F else end
+    w1 = max(1, last - (rt.PREBLEND + F - stop) - 1)
+    w0 = max(1, w1 - rt.HANDOFF_WINDOW)
+    Rk = Wk[last] @ Kn.T
+    R_end = Rn if rt.angle(Rk, Rn) <= rt.HANDOFF_MATCH else Rk
+    f = np.arange(F)
+    s = np.clip((f - w0) / float(max(1, w1 - w0)), 0.0, 1.0)
+    s = s * s * (3 - 2 * s)
+    s[f >= w1] = 1.0
+    out = _resplit_hara(v, kind, rt.slerp(H, np.broadcast_to(R_end, H.shape), s), slice(w0, F))
+    out = _hemisphere(out, kind, slice(w0, F), last, nxt, next_kind, skip=(HARA,) if half or abs(yaw) > 1e-3 else ())
+    out[w0:, 2] = rt._turn_values(((1 - s) * phi + s * yaw)[w0:], kind)
+    return rt.encode(out, kind)
+
+
+def _about_up(a):
+    """The rotation about the vertical by `a` radians (an array: one per angle)."""
+    import numpy as np
+    a = np.asarray(a, np.float64)
+    c, n = np.cos(a), np.sin(a)
+    out = np.zeros(a.shape + (3, 3))
+    out[..., 0, 0], out[..., 0, 2], out[..., 1, 1], out[..., 2, 0], out[..., 2, 2] = c, n, 1.0, -n, c
+    return out
+
+
+def victim_lying_start(data, lie, hold=LIE_HOLD, ease=LIE_EASE):
+    """A ground throw's victim clip's TTT2 animation bytes starting with HARA_ROT1's world `lie` (3, 3: the down move's
+    he lies in, as drawn in the facing the clip is drawn in) up to frame `hold`, back to the clip's own over the next
+    `ease` frames (smoothstep), MUNE1 and KOSHI re-split: the body drawn the same; None for a clip too short. TTT2's
+    down moves lie in HARA_ROT1 and the converted clip's is upright, while the game's start blend takes the clip's
+    HARA_ROT1 at once and blends the rest: the lying opponent sat up for the first frames of every ground throw and
+    dropped back (head 0.65 m, feet 1 m: seen in game). TTT2's own ground throws' victim clips start with HARA_ROT1
+    lying so."""
+    import numpy as np
+    from ..convert import retarget as rt
+    clip = animation.decode(data, '>')
+    v, kind = clip['values'].astype(np.float64), clip['type']
+    F = len(v)
+    if v.shape[1] < len(animation.BODY_DESCRIPTORS) or F < 2:
+        return None
+    n = min(F, hold + ease + 1)
+    H = animation.local_rotation(v[:, HARA], kind)
+    s = 1.0 - np.clip((np.arange(F) - hold) / float(max(1, ease)), 0.0, 1.0)
+    s = s * s * (3 - 2 * s)
+    out = _resplit_hara(v, kind, rt.slerp(H, np.broadcast_to(np.asarray(lie, np.float64), H.shape), s), slice(0, n))
+    if kind == animation.COMPRESSED and n < F:      # the frames after in the hemisphere the changed ones end in
+        out = _hemisphere(out, kind, slice(0, n), n - 1, v[n], kind)
+    return rt.encode(out, kind)
 
 
 VICTIM_TURN_HOLD = 20          # frames a throw connect's victim clip keeps its turn half round (victim_turned)
@@ -559,6 +820,59 @@ def victim_turned(data, hold=VICTIM_TURN_HOLD, ease=VICTIM_TURN_EASE):
     return retarget.encode(out, kind)
 
 
+THROWER_HOLD, THROWER_EASE = 20, 20           # frames a throw connect's clip keeps its start turn, and frames it goes
+# back to the clip's own over (thrower_start; a third each in a shorter clip)
+
+
+def body_yaw(a, a_kind, fa, b, b_kind, fb):
+    """Radians about the vertical that best turn body a's chest and hips (lie_worlds: drawn without the turn) at
+    frame fa onto body b's at frame fb."""
+    import numpy as np
+    A, B = lie_worlds(a, a_kind, fa), lie_worlds(b, b_kind, fb)
+    num = den = 0.0
+    for x, y in zip(A[:2], B[:2]):
+        R = y @ x.T
+        num += R[0, 2] - R[2, 0]
+        den += R[0, 0] + R[2, 2]
+    return float(np.arctan2(num, den))
+
+
+def thrower_start(data, attempt, frame, hold=THROWER_HOLD, ease=THROWER_EASE):
+    """A throw connect's clip's TTT2 animation bytes with its turn (channel 2) turned by the quarter turns nearest the
+    body's turn off the attempt's (`attempt`: its clip's bytes, `frame`: the frame the connect follows) up to frame
+    `hold`, back to the clip's own over the next `ease` frames (smoothstep; a third of the clip each when it is shorter
+    than both); None when that is no turn. As a side, back or head throw connects, TTT2 turns the thrower's facing a
+    quarter or half round (along the opponent), and blends from his last pose into the clip: with the turn at 0 the
+    blend drew the attempt's pose under the new facing (his body swung round 90-180 degrees in one frame and back over
+    the next three: seen in game). A clip starting with the turn the other way round draws the blend from him as he
+    stood (as victim_turned's does the victim: seen in game). The quarter turns: the bodies of Tekken 3's side
+    throws start 30-40 degrees off the attempt's (the game blends that in), the facing's own turns were a quarter or
+    half round within 3 degrees. The game draws the clip without the turn, and the facing takes the turn the clip
+    ends with, which stays the clip's own."""
+    import numpy as np
+    from ..convert import retarget as rt
+    clip, prev = animation.decode(data, '>'), animation.decode(attempt, '>')
+    v, kind = clip['values'].astype(np.float64), clip['type']
+    p = prev['values'].astype(np.float64)
+    body = len(animation.BODY_DESCRIPTORS)
+    F = len(v)
+    if v.shape[1] < body or p.shape[1] < body or F < 3 or not 0 <= frame < len(p):
+        return None
+    quarters = int(np.round(body_yaw(p, prev['type'], frame, v, kind, 0) / (np.pi / 2)))
+    if quarters % 4 == 0:
+        return None
+    yaw = quarters * np.pi / 2
+    if F <= hold + ease:
+        hold = ease = F // 3
+    s = 1.0 - np.clip((np.arange(F) - hold) / float(ease), 0.0, 1.0)
+    s = s * s * (3 - 2 * s)
+    T = animation.local_rotation(v[:, 2], kind)
+    phi = np.unwrap(np.arctan2(T[:, 0, 2], T[:, 0, 0]))
+    out = v.copy()
+    out[:, 2] = rt._turn_values(phi + yaw * s, kind)
+    return rt.encode(out, kind)
+
+
 def victim_thrower(data):
     """A throw connect clip's TTT2 animation bytes with its frame-0 ground offset carried in channel 0, or None when
     it has none. Tekken 3 lays out a throw's two clips about one origin, the victim's place (the victim's root starts
@@ -566,8 +880,11 @@ def victim_thrower(data):
     (the donor's) carry it in channel 0, and as a throw connects TTT2 places the thrower so that his body stays
     where it is drawn by channel 0's first frame: with the offset in channel 1 it set his place on his body, the
     start blend of channel 1 then glided him back over the first frames, and the opponent slid to him (seen in
-    game). The drawn body is the same every frame: channel 0 gains the offset turned by each frame's turn
-    (channel 2), channel 1 loses it."""
+    game). The game draws a throw's clips without their turn (channel 2; the facing takes the clip's last turn as
+    the move ends: the thrower's body in game matched the clip drawn so to 1-3 mm while the turn went a quarter
+    round), so channel 0 gains the offset as it is and channel 1 loses it: the drawn body is the same every frame.
+    Turned by each frame's turn, the offset swung him round the victim's place as his clip's tail turned (0.7 m at
+    the end of his front throw, 1.2 m at the side throw's: seen in game) and left him there."""
     import numpy as np
     from ..convert import retarget
     clip = animation.decode(data, '>')
@@ -577,13 +894,11 @@ def victim_thrower(data):
     o = np.array([v[0, 1, 0], 0.0, v[0, 1, 2]])
     if np.abs(o).max() < 0.5:
         return None
-    T = animation.local_rotation(v[:, 2], kind)
     out = v.copy()
     out[:, 1, 0] -= o[0]
     out[:, 1, 2] -= o[2]
-    moved = np.einsum('fij,j->fi', T, o)
-    out[:, 0, 0] += moved[:, 0]
-    out[:, 0, 2] += moved[:, 2]
+    out[:, 0, 0] += o[0]
+    out[:, 0, 2] += o[2]
     return retarget.encode(out, kind)
 
 
@@ -600,6 +915,7 @@ class Learnt:
         self.flags = collections.Counter()              # (Tekken 3's hit flags == TTT2's high half) votes
         self.active = collections.Counter()             # TTT2 first_active - Tekken 3's, over attack pairs
         self.pairs = {}                                 # fid -> [(Ref, TTT2 move)]
+        self.blocked = collections.Counter()            # TTT2's rows on a block into another clip: extradata votes
         self.stats = collections.Counter()
 
     def add(self, f, m, pairs):
@@ -639,6 +955,22 @@ class Learnt:
                 st = t3_step(f, r)
                 for v in rows2.get(st, ()):
                     self.extradata[(t3_kind(r), r.flags)][v] += 1 / len(rows2[st])
+        self.add_blocked(m, w)
+
+    def add_blocked(self, m, w):
+        """Learn the cancel extradata of TTT2's own automatic rows that go on, when the opponent blocked the move's hit,
+        to a recoil of another clip (a move of its own: not the stance or the crouch; the blocker takes the guard's
+        push), from a TTT2 moveset m (its movelist_rows.Walk w)."""
+        moves, extras = m.tables['moves'], m.tables['cancel_extras']
+        stances = {tagsystem.resolve(m.aliases, a) for a in (STANDING, CROUCHING)}
+        for j, y in enumerate(moves):
+            for r in w.rows(j):
+                t = w.target(r)
+                if t is None or r['extradata'] is None or w.kind(r) != 'auto' or t in stances \
+                        or moves[t]['anim'] == y['anim']:
+                    continue
+                if tagsystem.has(m.tables, r['req'], BLOCKED):
+                    self.blocked[extras[r['extradata']]['value']] += 1
 
     @staticmethod
     def _top(c):
@@ -656,6 +988,10 @@ class Learnt:
     def vuln(self, state):
         v = self._top(self.vulns.get(state))
         return state if v is None else v
+
+    def blocked_extra(self):
+        """The cancel extradata most of TTT2's rows on a block into another clip have (add_blocked), else None."""
+        return self._top(self.blocked)
 
     def extra(self, kind, flags, skip=None):
         """The learnt TTT2 cancel extradata value of a Tekken 3 row (kind, flags), else None. skip(value): a value
@@ -722,9 +1058,14 @@ class Graft3(MS.Converter):
         self.ref_victim = victim if victim is not None else fighter
         self.pool, self._pool = list(pool), None
         self.reaction_choice = {}                       # Ref -> (record_kinds, the row picked, its cost)
+        self.air_source = {}                            # Ref -> (moveset, row) whose attacks give its air entry
+        self.borrowed = {}                              # a borrowed row's index -> (its moveset, its row there)
+        self._air = {}                                  # id(moveset) -> air_entries' table of that moveset
+        self._run_rows, self._run_answers = None, {}    # run_rows' table; run_answer's by input sequence
         self.donor_pack, self.newid, self.defn, self.log = donor_pack, newid, d, log
         self.tag_states = tag_states
         self.stats, self.dropped = collections.Counter(), collections.Counter()
+        self._into = None                               # recoil_push_mode's {target Ref: push modes of rows into it}
         self.T = {t: [dict(r) for r in rows] for t, rows in donor.tables.items()}
         self.strings = bytearray(donor.raw[motbin.BASE:motbin.BASE + donor.table_info['reactions'][0]])
         while self.strings and self.strings[-1] == 0:
@@ -773,6 +1114,9 @@ class Graft3(MS.Converter):
             self.extra_default[kind] = max(sorted(c), key=lambda v: c[v])
         self._templates()
         self.counterpart, self.victims, self.connects = {}, {}, {}
+        self.lying_connects, self.twins = {}, {}       # connect -> lying the other way up (OTHER_WAY_UP); twins
+        self.no_push = set()                            # the ground throw attempts push_mode gave NO_PUSH
+        self.connect_from = {}                          # connect -> (the attempt it is caught from, the row's frame)
         self.face = None                    # face3.Timelines: his face's rows on his moves (None: none)
         self.look_voice = False             # the moveset of his 3DS look's voice (look3ds.voiced): its own shouts too
         self.voice_clips = None             # his Tekken 3 voice (voice3.Clips): cut voices (one_voice) in its look
@@ -830,6 +1174,565 @@ class Graft3(MS.Converter):
                 return (dr & DIRECTIONS or DIRECTIONS) & ~presses.get(bt, 0) == 0
             return bool(dr) and dr & DIRECTIONS & ~moves == 0
         return answered
+
+    # --- TTT2's rows in his states ------------------------------------------------------------------------------
+    def ttt2_input(self, r):
+        """Whether a TTT2 row is taken by no Tekken 3 press: a row without input (an END, an automatic row: the
+        engine's turns, tag changes, KOs), the tag button pressed or held, an item worn, or the CPU's own row (TTT2's
+        AI, never a player's press). Any other row's input (a direction, a button, a tap, a dash, an input sequence)
+        is a press Tekken 3 has a meaning for."""
+        if r['direction'] in (LIST_END, GROUP_END) or r['button'] & TAG_BUTTONS:
+            return True
+        if not r['direction'] and not r['button']:
+            return True
+        return any(c == ITEM or c == CPU and p for c, p in tagsystem.reqs(self.T, r['req']))
+
+    def ttt2_own(self, x):
+        """A donor row merged into his state (merge_donor_extras), or None (dropped, counted): kept when TTT2's own
+        (ttt2_input) or one of the donor's run rows (run_row: foreign_presses gives it his run's answer); a group: its
+        members that are (a copy of the group; none: dropped)."""
+        if x['direction'] != GROUP:
+            if self.ttt2_input(x) or self.run_row(x):
+                return x
+            self.stats['donor rows of a Tekken 3 press left out of his states (the press is his)'] += 1
+            return None
+        g = tagsystem.chain(self.T['group_cancels'], x['move_id'], lambda r: r['direction'] == GROUP_END)
+        kept = tuple(n for n, r in enumerate(g) if self.ttt2_input(r) or self.run_row(r))
+        self.stats['donor rows of a Tekken 3 press left out of his states (the press is his)'] += \
+            len(g) - len(kept)
+        if len(kept) == len(g):
+            return x
+        if len(kept) < 2:                               # its GROUP_END alone
+            return None
+        key = ('ttt2 group', x['move_id'], kept)
+        if key not in self.cache:
+            self.cache[key] = len(self.T['group_cancels'])
+            self.T['group_cancels'] += [dict(g[n]) for n in kept]
+        y = dict(x)
+        y['move_id'] = self.cache[key]
+        return y
+
+    def merge_donor_extras(self, cl, dc):
+        """convert/moveset.py's merge of the donor's rows of the state into his list cl, kept to TTT2's own rows
+        (ttt2_own): a press Tekken 3 has stays his (his row, or nothing as in Tekken 3). The donor's up and down taps
+        put him in TTT2's sidestep, whose 1+2 is the donor's jab string (an air hit, on a wall-hit opponent again and
+        again); its back dash and sidestep rows gave TTT2's jumps and back-turned attacks, its walks the donor's
+        1+2+3+4 move. Its rows of the run's inputs (run_row) stay, to play his run's attacks (foreign_presses)."""
+        mine = {id(x) for x in cl}
+        out = []
+        for x in super().merge_donor_extras(cl, dc):
+            y = x if id(x) in mine else self.ttt2_own(x)
+            if y is not None:
+                out.append(y)
+        return out
+
+    def donor_moves(self, nd):
+        """The donor's own moves of the donor's table (nd moves): another fighter's, not TTT2's common moves
+        (ttt2_only_generic) he shares."""
+        return {i for i in range(nd) if self.d.move_name(i) not in self.ttt2_only_generic}
+
+    def slot_target(self, t):
+        """A row's or transition's target: an alias slot -> the move it names in his moveset."""
+        return self.aliases[t - 0x8000] if 0x8000 <= t < 0x8000 + len(self.aliases) else t
+
+    def his_states(self):
+        """The moves he can be in himself: his own and those the alias slots name (the engine puts a player in a slot's
+        move of his own moveset: a down, the guard step, the sidewalk, the tag-in, ...), and every move their rows
+        and transitions go on to. Not the moves only an opponent plays: the reactions his hits give (and where they
+        go on to), which TTT2 plays from his moveset."""
+        seen, todo = set(), list(self.newidx.values()) + list(self.aliases)
+        while todo:
+            i = self.slot_target(todo.pop())
+            if i in seen or not 0 <= i < len(self.T['moves']):
+                continue
+            seen.add(i)
+            mv = self.T['moves'][i]
+            todo.append(mv['transition'])
+            for r in tagsystem.cancels(self.T, mv['cancel']):
+                rows = [r] if r['direction'] != GROUP else \
+                    tagsystem.chain(self.T['group_cancels'], r['move_id'], lambda x: x['direction'] == GROUP_END)
+                todo += [x['move_id'] for x in rows if x['direction'] not in (GROUP, GROUP_END)]
+        return seen
+
+    def run_row(self, r):
+        """Whether row r is one of the donor's run rows into the donor's own moves: the input sequences of its move of
+        the run's role (RUN) a Tekken 3 press takes (a run's input, then a button), with their requirements, into
+        another fighter's move (donor_moves). TTT2 gives its tag-ins and movement states the same rows into the same
+        moves (its run attacks): a tag-in keeps them open a while (a moveset variable), so the incoming partner's
+        run's input plays a run attack."""
+        if r['direction'] < SEQ0:
+            return False
+        if self._run_rows is None:
+            d = self.d
+            self._run_rows = set()
+            self._donor_own = self.donor_moves(len(d.tables['moves']))
+            run = [j for j in range(len(d.tables['moves'])) if tagsystem.state_name(d.move_name(j)) == RUN]
+            for x in self.list_rows(d.tables, d.tables['moves'][run[0]]['cancel']) if run else ():
+                if x['direction'] >= SEQ0 and not self.ttt2_input(x):
+                    self._run_rows.add((x['direction'], x['button'], tuple(tagsystem.reqs(d.tables, x['req']))))
+        key = (r['direction'], r['button'], tuple(tagsystem.reqs(self.T, r['req'])))
+        return key in self._run_rows and self.slot_target(r['move_id']) in self._donor_own
+
+    @staticmethod
+    def list_rows(tables, start):
+        """The rows of the cancel list at `start`, its groups' members in place of their GROUP rows."""
+        out = []
+        for r in tagsystem.cancels(tables, start) if start is not None else ():
+            if r['direction'] == GROUP:
+                out += [x for x in tagsystem.chain(tables['group_cancels'], r['move_id'],
+                                                   lambda x: x['direction'] == GROUP_END)
+                        if x['direction'] != GROUP_END]
+            else:
+                out.append(r)
+        return out
+
+    def run_answer(self, direction):
+        """His run's answer to the last step of input sequence `direction` (the stick and buttons of a run attack):
+        the rows of his move of the run's role (RUN) that take that press, in their order up to the first that
+        always holds, [(requirement rows, move)]; the answer most of those moves give (None: none has the most of
+        them alone, or it is no row)."""
+        if direction not in self._run_answers:
+            s = self.T['input_sequences'][direction - SEQ0]
+            last = self.T['inputs'][s['inputs'] + s['amount'] - 1] if s['inputs'] is not None and s['amount'] else None
+            votes = collections.Counter()
+            for ref in sorted(r for r, role in self.labels.items() if role == RUN and r in self.newidx):
+                if last is not None:
+                    votes[self.answer(self.newidx[ref], last['direction'] & DIRECTIONS, last['button'])] += 1
+            best = votes.most_common(2)
+            alone = best and (len(best) == 1 or best[1][1] < best[0][1])
+            self._run_answers[direction] = list(best[0][0]) if alone and best[0][0] else None
+        return self._run_answers[direction]
+
+    def answer(self, i, stick, button):
+        """The rows of his move i that take a press of `button` with the stick at `stick` (a press row: its direction
+        any or among the stick's, its buttons the press's, or for "either of" one of them), in order up to the first
+        that always holds: ((requirement rows, move), ...)."""
+        out = []
+        want = button & moves3.BUTTONS
+        for r in self.list_rows(self.T, self.T['moves'][i]['cancel']):
+            dr, bt = r['direction'], r['button']
+            if dr >= LIST_END or not bt & (PRESS | ANY) or (dr & DIRECTIONS and not dr & stick):
+                continue
+            bits = bt & moves3.BUTTONS
+            if not (bits & want if bt & ANY else bits == want):
+                continue
+            conds = tuple((c, p) for c, p in tagsystem.reqs(self.T, r['req']) if c)
+            out.append((conds, r['move_id']))
+            if not conds:
+                break
+        return tuple(out)
+
+    def run_copies(self, r):
+        """Run row r (run_row) as his: a copy per row of his run's answer to its input (run_answer), with that row's
+        requirements after its own and that row's move; [] when he has none."""
+        answer = self.run_answer(r['direction'])
+        if answer is None:
+            return []
+        carry = [(c, p) for c, p in tagsystem.reqs(self.T, r['req']) if c]
+        return [dict(r, req=self.requirements(carry + list(conds)), move_id=m) for conds, m in answer]
+
+    def foreign_presses(self, nd):
+        """The rows of the TTT2 moves he can be in (his_states: the donor's table's guard step, sidewalk, jump,
+        downs, tag-ins, ...) that a Tekken 3 press takes into the donor's own moves (donor_moves) are dropped: he
+        would play another fighter's attacks there (from TTT2's sidestep, guard step and tag-in, the donor's jab
+        strings, its throws). TTT2's common moves stay, as do rows without a Tekken 3 press (ttt2_input), and the
+        moves only his opponents play. The donor's run rows (run_row), there and in his own states, play his run's
+        answer to their input instead (run_copies: a tag-in's run attacks his own, as TTT2 gives every fighter its
+        own); without one they are dropped. A list or group that changes is a copy (the donor's left for the moves
+        that keep it); -> the rows dropped."""
+        foreign = self.donor_moves(nd)
+        mine = set(self.newidx.values()) | {self.aliases[1], self.aliases[2]}
+        count = collections.Counter()
+
+        def rows_of(r, own):
+            """r's rows in the new list of a state (own: one of his): [r], his run's answer, or [] (dropped)."""
+            if r['direction'] in (LIST_END, GROUP, GROUP_END) or self.ttt2_input(r):
+                return [r]
+            if self.run_row(r):
+                copies = self.run_copies(r)
+                count['run' if copies else 'dropped'] += 1
+                return copies
+            if own or self.slot_target(r['move_id']) not in foreign:
+                return [r]
+            count['dropped'] += 1
+            return []
+
+        lists, groups = {}, {}
+        for i in sorted(self.his_states()):
+            own = i in mine
+            row = self.T['moves'][i]
+            start = row['cancel']
+            if (start, own) not in lists:
+                rows, out = tagsystem.cancels(self.T, start), []
+                for r in rows:
+                    if r['direction'] == GROUP:
+                        g = r['move_id']
+                        if (g, own) not in groups:
+                            members = tagsystem.chain(self.T['group_cancels'], g, lambda x: x['direction'] == GROUP_END)
+                            kept = [y for x in members for y in rows_of(x, own)]
+                            same = len(kept) == len(members) and all(a is b for a, b in zip(kept, members))
+                            groups[(g, own)] = g if same else None if len(kept) < 2 else len(self.T['group_cancels'])
+                            if groups[(g, own)] not in (g, None):
+                                self.T['group_cancels'] += [dict(x) for x in kept]
+                        if groups[(g, own)] is None:
+                            continue
+                        out.append(r if groups[(g, own)] == g else dict(r, move_id=groups[(g, own)]))
+                        continue
+                    out += rows_of(r, own)
+                if len(out) == len(rows) and all(a is b for a, b in zip(out, rows)):
+                    lists[(start, own)] = start
+                else:
+                    lists[(start, own)] = len(self.T['cancels'])
+                    self.T['cancels'] += [dict(r) for r in out]
+            row['cancel'] = lists[(start, own)]
+        if count['run']:
+            self.stats['run rows (a run\'s input, then a button) given his run\'s answer (run_copies)'] += count['run']
+        return count['dropped']
+
+    # --- strings that run back into themselves ---------------------------------------------------------------------
+    def recovery(self, rr):
+        """The frames reaction row rr keeps a standing opponent from acting: the longest of its standing fields'
+        (STANDING_FIELDS) moves, each followed through its END rows to the stance or the crouch; a field that goes
+        elsewhere (a knock-down, a launch) is not counted. None when the front one (default) goes elsewhere."""
+        back = {self.slot_target(STANDING), self.slot_target(CROUCHING)}
+        moves, row, out = self.T['moves'], self.T['reactions'][rr], {}
+        for fld in STANDING_FIELDS:
+            i, frames, seen = self.slot_target(row[fld]), 0, set()
+            while i not in back and i not in seen and 0 <= i < len(moves) and len(seen) < 4:
+                seen.add(i)
+                end = [r for r in tagsystem.cancels(self.T, moves[i]['cancel']) if r['direction'] == LIST_END] \
+                    if moves[i]['cancel'] is not None else []
+                if not end or end[-1]['win_start'] <= 0:
+                    break
+                frames += end[-1]['win_start']
+                i = self.slot_target(end[-1]['move_id'])
+            if i in back and frames:
+                out[fld] = frames
+        return max(out.values()) if 'default' in out else None
+
+    def his_attack(self, i):
+        """Whether move i is one of his own attacks (a hit level, a hit, a first active frame; not a throw)."""
+        mv = self.T['moves'][i]
+        return i in self.newidx.values() and bool(mv['hitlevel']) and mv['hit_condition'] is not None and \
+            mv['first_active'] > 0 and not (mv['hitlevel'] & 0xFFFF == THROW_LEVEL or mv['hitlevel'] >> 16 & THROW_FLAG)
+
+    def natural_links(self):
+        """{attack: [(row, next attack, hit-to-hit frames)]} of his own attacks whose hit leaves the opponent standing
+        (recovery): the press rows, taken on or after the attack's first active frame, into another attack of his
+        whose hit comes at most the recovery's frames after the first (on the frame the opponent could act again or
+        before). And {attack: recovery}."""
+        moves = self.T['moves']
+        rec = {}
+        for i in sorted(self.newidx.values()):
+            if self.his_attack(i):
+                r = self.recovery(tagsystem.hits(self.T, moves[i]['hit_condition'])[-1]['reactions'])
+                if r:
+                    rec[i] = r
+        links = {}
+        for a in rec:
+            for r in self.list_rows(self.T, moves[a]['cancel']):
+                b = self.slot_target(r['move_id'])
+                if r['direction'] >= LIST_END or not r['button'] & (PRESS | ANY) or not self.his_attack(b) or \
+                        r['start_frame'] < moves[a]['first_active']:
+                    continue
+                gap = r['start_frame'] - moves[a]['first_active'] + moves[b]['first_active']
+                if 0 < gap <= rec[a]:
+                    links.setdefault(a, []).append((r, b, gap))
+        return links, rec
+
+    def loop_rows(self, links):
+        """The closing rows of the cycles of natural links: [(attack, row, next attack)], the rows a depth-first walk
+        from his string starts (attacks a row of one of his other moves leads to, then the rest) finds going back to
+        an attack still on its path. Without them no string of his runs back into itself."""
+        moves, mine = self.T['moves'], sorted(self.newidx.values())
+        starts = []
+        for i in mine:
+            if i in links:
+                continue
+            for r in self.list_rows(self.T, moves[i]['cancel']):
+                b = self.slot_target(r['move_id'])
+                if b in links and b not in starts:
+                    starts.append(b)
+        starts += [a for a in sorted(links) if a not in starts]
+        state, out = {}, []
+        for root in starts:
+            if root in state:
+                continue
+            state[root] = 1
+            stack = [(root, iter(links.get(root, ())))]
+            while stack:
+                a, it = stack[-1]
+                nxt = next(it, None)
+                if nxt is None:
+                    state[a] = 2
+                    stack.pop()
+                    continue
+                r, b, _ = nxt
+                if state.get(b) == 1:
+                    out.append((a, r, b))
+                elif b not in state:
+                    state[b] = 1
+                    stack.append((b, iter(links.get(b, ()))))
+        return out
+
+    def open_loops(self):
+        """The closing rows (loop_rows) of his strings that run back into themselves with every link natural
+        (natural_links) start on their move's last frame (the frame before its END), their windows kept; a row whose
+        next hit would then still come at most its recovery's frames after the last is left out. A list (and a group)
+        that changes is a copy. -> the rows changed."""
+        count = 0
+        for _ in range(8):
+            links, rec = self.natural_links()
+            closing = self.loop_rows(links)
+            if not closing:
+                break
+            for a, row, b in closing:
+                moves = self.T['moves']
+                end = [r for r in tagsystem.cancels(self.T, moves[a]['cancel']) if r['direction'] == LIST_END]
+                start = end[-1]['win_start'] - 1 if end and end[-1]['win_start'] > 1 else None
+                if start is not None and start - moves[a]['first_active'] + moves[b]['first_active'] <= rec[a]:
+                    start = None
+                count += self._restart_row(a, row, start)
+        return count
+
+    def _restart_row(self, a, row, start):
+        """Move a's list, as a copy, with `row` (one of its rows, or of a group it names, also copied) starting at
+        frame `start` (None: left out). -> 1, or 0 when the list (by then a copy) no longer has the row."""
+        def edit(x):
+            return [] if start is None else [dict(x, start_frame=start)]
+        out, found = [], False
+        for r in tagsystem.cancels(self.T, self.T['moves'][a]['cancel']):
+            if r is row:
+                out += edit(r)
+                found = True
+                continue
+            if r['direction'] == GROUP:
+                g = tagsystem.chain(self.T['group_cancels'], r['move_id'], lambda x: x['direction'] == GROUP_END)
+                if any(x is row for x in g):
+                    new = len(self.T['group_cancels'])
+                    self.T['group_cancels'] += [y for x in g for y in (edit(x) if x is row else [dict(x)])]
+                    out.append(dict(r, move_id=new))
+                    found = True
+                    continue
+            out.append(r)
+        if not found:
+            return 0
+        self.T['moves'][a]['cancel'] = len(self.T['cancels'])
+        self.T['cancels'] += [dict(r) for r in out]
+        return 1
+
+    def stance_restarts(self):
+        """His attacks that a single input, pressed again and again (mashed: every stick, every set of buttons, on
+        every frame or once a round), plays in a round whose every hit comes at most its recovery's frames
+        (natural_links) after the one before, the round's last going round to its first through its END (the
+        stance): the last one's END comes later, by as many frames as leave the opponent one frame to act before
+        the round's first hit again. A list that changes is a copy. -> {attack: frames added}."""
+        added = collections.Counter()
+        for _ in range(8):
+            _, rec = self.natural_links()
+            todo = {}
+            for stick, buttons, once in itertools.product(STICKS, range(1, 16), (False, True)):
+                got = self.mashed(stick, buttons, once=once)
+                if got is None or not got[0]:
+                    continue
+                seq, again = got
+                times = [t for t, _ in seq] + [again]
+                gaps = [b - a for a, b in zip(times, times[1:])]
+                if not all(a in rec and g <= rec[a] for (_, a), g in zip(seq, gaps)):
+                    continue
+                last = seq[-1][1]
+                end = self.move_end(last)
+                if end is None or gaps[-1] < end[0] - self.T['moves'][last]['first_active']:
+                    continue                            # it goes round by a row of its own (open_loops' rows)
+                todo[last] = max(todo.get(last, 0), rec[last] - gaps[-1] + 1)
+            if not todo:
+                break
+            for a, k in sorted(todo.items()):
+                self._later_end(a, k)
+                added[a] += k
+        return dict(added)
+
+    def _later_end(self, a, k):
+        """Move a's list, as a copy, with its END row's frame (and its start frame) k frames later than its end
+        (move_end: an END at frame 0 is the clip's end); a list without an END row gets one, to its transition."""
+        mv = self.T['moves'][a]
+        frame = self.move_end(a)[0]
+        out = [dict(r) for r in tagsystem.cancels(self.T, mv['cancel'])] if mv['cancel'] is not None else []
+        end = next((r for r in reversed(out) if r['direction'] == LIST_END), None)
+        if end is None:
+            end = dict(direction=LIST_END, button=0, req=self.requirements([(0, 0)]), extradata=self.extradata('end'),
+                       win_start=0, win_end=0, start_frame=0, move_id=mv['transition'], option=0)
+            out.append(end)
+        later = frame + k - end['win_start']
+        end['win_start'] += later
+        end['start_frame'] += later
+        mv['cancel'] = len(self.T['cancels'])
+        self.T['cancels'] += out
+
+    # --- repeats on an opponent splatted on a wall -------------------------------------------------------------------
+    def move_end(self, i):
+        """(frame, next move) of move i's end: its END row's frame and target; an END at frame 0 (the clip's end): his
+        clip's frame count and the move's transition. None when neither is known."""
+        mv = self.T['moves'][i]
+        end = [r for r in tagsystem.cancels(self.T, mv['cancel']) if r['direction'] == LIST_END] \
+            if mv['cancel'] is not None else []
+        if end and end[-1]['win_start'] > 0:
+            return end[-1]['win_start'], self.slot_target(end[-1]['move_id'])
+        ref = next((r for r, n in self.newidx.items() if n == i), None)
+        try:
+            frames = self.f.animations[self.f.anim_ref(ref)].frames if ref is not None else None
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            frames = None
+        if not frames:
+            return None
+        return frames, self.slot_target(end[-1]['move_id'] if end else mv['transition'])
+
+    def takes(self, r, stick, buttons):
+        """Whether row r is taken with `stick` (a TTT2 direction bit) held and `buttons` (bits 1, 2, 4, 8: 1 to 4)
+        pressed, its directions allowing the stick (or none): a press row whose buttons are all among them, an any-of
+        row with one of them, a row with no button; not an END, group, dash, tap or input sequence row, nor one naming
+        a requirement other than the move's hit (HIT)."""
+        dr, bt = r['direction'], r['button']
+        if dr >= 0x8000 or any(c not in (0, HIT) for c, _ in tagsystem.reqs(self.T, r['req'])):
+            return False
+        if dr & DIRECTIONS and not dr & stick:
+            return False
+        low = bt & ~(PRESS | ANY)
+        if bt & PRESS:
+            return bool(low) and not low & ~buttons
+        if bt & ANY:
+            return bool(low & buttons)
+        return not low & ~buttons
+
+    def next_move(self, i, stick, buttons, longest=MASH_FRAMES, first=1):
+        """(frame, next move, whether by its end, the frame the next move starts on) of move i, entered on its frame
+        `first`, with the input of `takes` on every frame: the first of its rows (groups in place, list order) that
+        takes it on the earliest frame of its window, at the row's start frame (or that frame, if later), the next move
+        going on from the frame after it when the row keeps the frame count (KEEP_FRAME), else from its frame 1; else
+        its end (move_end). None when neither comes within `longest` frames."""
+        rows = [r for r in self.list_rows(self.T, self.T['moves'][i]['cancel'])
+                if r['direction'] < LIST_END and self.takes(r, stick, buttons)]
+        end = self.move_end(i)
+        for f in range(first, min(max(end[0], first) if end else longest, longest) + 1):
+            for r in rows:
+                if r['win_start'] <= f <= r['win_end']:
+                    frame = max(f, r['start_frame'])
+                    return frame, self.slot_target(r['move_id']), False, frame + 1 if self.keeps_frame(r) else 1
+        return (max(end[0], first), end[1], True, 1) if end else None
+
+    def keeps_frame(self, r):
+        """Whether row r's next move goes on from its frame count (its extradata value has KEEP_FRAME)."""
+        extras = self.T.get('cancel_extras') or []
+        return r['extradata'] is not None and 0 <= r['extradata'] < len(extras) and \
+            bool(extras[r['extradata']]['value'] & KEEP_FRAME)
+
+    def mashed(self, stick, buttons, longest=MASH_FRAMES, once=False):
+        """His attacks that `buttons` pressed on every frame with `stick` held play from his stance, once they go
+        round: ([(frame of its first active frame, attack)] from the first attack played a second time on, the frame
+        the first of them comes again), or None (they do not go round within `longest` frames). A row's next move
+        starts the frame after the row's start frame (on its own frame next_move gives), an END's on the END's frame;
+        an attack left before its first active frame, or entered after it, is not listed. once: the buttons pressed
+        once a round, in his moves that are not attacks (the stance): an attack takes only its rows with no button."""
+        moves, t, i, first, seq, seen = self.T['moves'], 0, self.slot_target(STANDING), 1, [], {}
+        while t < longest:
+            attack = self.his_attack(i)
+            if attack and (i, first) in seen:
+                k, t0 = seen[i, first]
+                return seq[k:], (seq[k][0] if k < len(seq) else t0) + t - t0
+            if attack:
+                seen[i, first] = len(seq), t
+            step = self.next_move(i, stick, 0 if once and attack else buttons, longest, first)
+            if step is None:
+                return None
+            frame, nxt, by_end, after = step
+            fa = moves[i]['first_active']
+            if attack and first <= fa and frame >= fa + by_end:
+                seq.append((t + fa - first, i))
+            t += frame - first + 1 - by_end
+            i, first = nxt, after
+        return None
+
+    def wall_rows(self, i):
+        """Whether move i has rows (not its END) naming WALL: rows into TTT2's wall reactions."""
+        mv = self.T['moves'][i]
+        return any(r['direction'] != LIST_END and tagsystem.has(self.T, r['req'], WALL)
+                   for r in self.list_rows(self.T, mv['cancel']))
+
+    def air_move(self, i):
+        """The move his attack i's hit plays on an airborne opponent: its air entry's (AIR alone) row's front one,
+        else the move alias slot GENERIC_AIR names."""
+        for h in tagsystem.hits(self.T, self.T['moves'][i]['hit_condition'])[:-1]:
+            if [c for c, _ in tagsystem.reqs(self.T, h['req'])] == [tagsystem.AIR]:
+                return self.slot_target(self.T['reactions'][h['reactions']]['default'])
+        return self.slot_target(GENERIC_AIR)
+
+    def knock_down_air(self):
+        """The donor's reaction row that most of its attacks' air entries (air_entries) play and whose front move has
+        no wall rows (wall_rows), or None (none, or a tie)."""
+        votes = collections.Counter()
+        for c in self.air_entries(self.d).values():
+            votes.update({rr: n for rr, n in c.items() if rr is not None})
+        best = [(rr, n) for rr, n in votes.most_common()
+                if not self.wall_rows(self.slot_target(self.T['reactions'][rr]['default']))][:2]
+        if not best or len(best) > 1 and best[1][1] == best[0][1]:
+            return None
+        return best[0][0]
+
+    def pop_frames(self, i):
+        """The frames after his attack i's hit on an opponent slumped on a wall in which a next hit still finds him in
+        the air: the END of the move its unconditional entry's reaction row plays on him (wallslump), and the frame
+        after it. None when that move has no END."""
+        hs = tagsystem.hits(self.T, self.T['moves'][i]['hit_condition'])
+        pop = self.slot_target(self.T['reactions'][hs[-1]['reactions']]['wallslump'])
+        end = self.move_end(pop) if 0 <= pop < len(self.T['moves']) else None
+        return end[0] + 1 if end else None
+
+    def held_on_the_wall(self):
+        """His attacks that a single input pressed again and again (mashed: every stick, every set of buttons, on
+        every frame or once a round) plays in a round whose hits, highs (Tekken 3's hit type) left out, each come
+        fewer frames after the one before than the move alias slot GENERIC_AIR names lasts (its END), when that
+        move has wall rows, and never two in a row later than the hit before them pops a slumped opponent
+        (pop_frames): of those rounds' attacks (no highs), the ones whose air hit (air_move) has wall rows. Sorted."""
+        air = self.slot_target(GENERIC_AIR)
+        last = self.move_end(air) if 0 <= air < len(self.T['moves']) else None
+        if last is None or not self.wall_rows(air):
+            return []
+        refs = {n: r for r, n in self.newidx.items()}
+        out = set()
+        for stick, buttons, once in itertools.product(STICKS, range(1, 16), (False, True)):
+            got = self.mashed(stick, buttons, once=once)
+            if got is None:
+                continue
+            seq, again = got
+            hits = [(t, a) for t, a in seq if self.f.move(refs[a]).hit_type != moves3.HIGH]
+            if not hits:
+                continue
+            times = [t for t, _ in hits] + [hits[0][0] + again - seq[0][0]]
+            gaps = [b - a for a, b in zip(times, times[1:])]
+            late = [p is not None and g > p for g, p in zip(gaps, (self.pop_frames(a) for _, a in hits))]
+            if all(g < last[0] for g in gaps) and not any(x and y for x, y in zip(late, late[1:] + late[:1])):
+                out |= {a for _, a in hits if self.wall_rows(self.air_move(a))}
+        return sorted(out)
+
+    def floor_air_hits(self):
+        """His attacks that a mashed input repeats on a wall-splatted opponent (held_on_the_wall) get an air entry
+        (AIR alone, the move's damage) into the donor's knock-down air row (knock_down_air) in place of the one they
+        had, ahead of their unconditional entry; each list a copy. -> the attacks changed."""
+        held = self.held_on_the_wall()
+        if not held:
+            return []
+        knock = self.knock_down_air()
+        if knock is None:
+            self.dropped['attacks held on the wall left as they are: the donor has no knock-down air row'] += len(held)
+            return []
+        for a in held:
+            mv = self.T['moves'][a]
+            hs = tagsystem.hits(self.T, mv['hit_condition'])
+            keep = [dict(h) for h in hs[:-1] if [c for c, _ in tagsystem.reqs(self.T, h['req'])] != [tagsystem.AIR]]
+            mv['hit_condition'] = len(self.T['hit_conditions'])
+            self.T['hit_conditions'] += keep + [dict(req=self.requirements([(tagsystem.AIR, 0)]),
+                                                     damage=hs[-1]['damage'], reactions=knock), dict(hs[-1])]
+        return held
 
     def summon_rows(self, t7, move=None):
         return []
@@ -1054,8 +1957,43 @@ class Graft3(MS.Converter):
                     move_id_lo=0, hit_condition=self.d.tables['moves'][self.still]['hit_condition'], anim_len=0,
                     airborne_start=air[0], airborne_end=air[1], ground_fall=air[2], voiceclip=None, extraprops=None,
                     begin_props=None, end_props=None, bitfield=tpl['bitfield'], hitbox=self.hitbox(ref),
-                    first_active=x.first_active, last_active=x.last_active, m_a8=self.f.push_mode(ref),
+                    first_active=x.first_active, last_active=x.last_active,
+                    m_a8=self.recoil_push_mode(ref, self.push_mode(ref)),
                     distance=tpl['distance'])
+
+    def push_mode(self, ref):
+        """The move's push mode (m_a8): Tekken 3's (moves3.Fighter.push_mode), NO_PUSH for a ground throw."""
+        if any(row.record.req in LYING_THROWS for row in self.f.rows(ref)):
+            if ref not in self.no_push:
+                self.no_push.add(ref)
+                self.stats['ground throws without push spheres'] += 1
+            return NO_PUSH
+        return self.f.push_mode(ref)
+
+    def recoil_push_mode(self, ref, mode):
+        """A move's push mode (mode: push_mode's): for a recoil on a block with every sphere on (mode 0), the mode of
+        the moves before it when every row of his into it goes on as the opponent blocked (rows requirement_rows
+        turns into BLOCKED) from moves of one mode with spheres off; else mode. Their spheres off let his body into
+        the blocker's; the recoil turning them on as it began shoved both apart in one frame. Kept, he leaves the
+        blocker by the recoil's own travel."""
+        if mode:
+            return mode
+        if self._into is None:
+            self._into = collections.defaultdict(set)
+            refs = self.f.refs() + [Ref(True, i) for i in range(len(self.f.common.moves))]
+            for source in refs:
+                for row in self.f.rows(source):
+                    t = self.f.target(row.record.move) if row.record.cmd != X.END else None
+                    if t is not None:
+                        rules = requirement_rows(row.record.req, row.record.param) or ()
+                        blocked = any(c == BLOCKED for c, _ in rules)
+                        self._into[t].add(self.f.push_mode(source) if blocked else None)
+        modes = self._into.get(ref, set())
+        before = next(iter(modes)) if len(modes) == 1 else None
+        if before is None or before & moves3.PUSH_MODE_MASK or not before & NO_PUSH:
+            return mode
+        self.stats['recoils on a block keeping the push mode of the move blocked'] += 1
+        return before
 
     def target(self, gid, input_target=False, reaction=False):
         """A global id (his map) -> the new moveset's move id (his stance and crouch: their alias slots), or None.
@@ -1122,10 +2060,28 @@ class Graft3(MS.Converter):
             self.stats['rows into a jump that turns him to the opponent: the donor stance\'s jump value'] += 1
         else:
             extradata = self.extradata(kind, flags, capture, keep=keep)
+            if any(c == BLOCKED for c, _ in rows) and not keep and not capture:
+                extradata = self.recoil_extradata(extradata, flags)
+        if capture and r.req in OTHER_WAY_UP and extradata is not None:
+            extradata = self.extradata_value(self.T['cancel_extras'][extradata]['value'] | TURN_ROW, capture=True)
+            self.stats['ground throw connects on the other way up: the facing turned half round by the row'] += 1
         return dict(direction=dr, button=bt, req=self.requirements(rows),
                     extradata=extradata,
                     win_start=r.win_start, win_end=window(r.win_end),
                     start_frame=r.win_start if r.start == moves3.NO_START else r.start, move_id=t, option=0)
+
+    def recoil_extradata(self, extradata, flags):
+        """The cancel extradata (index) of a row that goes on to another clip when the opponent blocked: its own when
+        TTT2's recoils on a block have that value too (Learnt.add_blocked), else the value most of them have: with a
+        value they never have (the automatic rows' less the frame count kept) the blocker's guard push went to him
+        and slid his recoil back over the first frames, a jump."""
+        top = self.L.blocked_extra()
+        if extradata is None or top is None:
+            return extradata
+        if self.T['cancel_extras'][extradata]['value'] & ~TURN_ROW in {v & ~TURN_ROW for v in self.L.blocked}:
+            return extradata
+        self.stats['rows on a block into another clip: TTT2\'s value for a recoil'] += 1
+        return self.extradata_value(top, flags)
 
     def same_clip(self, source, gid):
         """Whether the move global id gid names plays the clip of his move `source` (a Ref; None: unknown): its
@@ -1261,9 +2217,11 @@ class Graft3(MS.Converter):
 
     def reaction(self, ref, hitlevel):
         """The donor reaction row an attack of his plays: of the donor's rows (_donor_reactions), the one whose moves
-        do what his record's victim moves do (row_cost: their ends and air frames, field by field), ties broken by
-        the learnt votes of his record (summed over the fields), then by the donor's use. Without a record: the
-        learnt votes of its class, else the donor's most used one of the hit level."""
+        do what his record's victim moves do (row_cost: their ends, air frames and stuns, field by field), ties
+        broken by the learnt votes of his record (summed over the fields), then by the donor's use. Without a
+        record: the learnt votes of its class, else the donor's most used one of the hit level. With a record, the
+        row the same choice makes without the stuns gives the attack's air entry (air_source): a row picked for its
+        stun alone keeps what the attack does to an airborne opponent."""
         x = self.f.move(ref)
         used = self._donor_reactions()
         record = self.f.reaction(ref) if x.reaction and x.reaction < 0x1000 else None
@@ -1278,16 +2236,15 @@ class Graft3(MS.Converter):
             return sum(votes[f].get(n, 0) for f, n in self._dr_names[rr].items() if f in votes)
         if record is not None:
             kinds = record_kinds(self.ref_victim, self.f, record)
-            cost = {rr: round(row_cost(kinds, self.d, self.d.tables['reactions'][rr]), 6) for rr in used}
-            best = min(sorted(used), key=lambda rr: (cost[rr], -vote(rr), -used[rr]))
-            other = self._pool_reaction(kinds, votes)
-            if other is not None and other[0] < cost[best] - POOL_MARGIN:
-                c, m, rr = other
-                new = self._borrow_reaction(m, rr)
+            c, m, best = self._pick(kinds, votes, used, vote)
+            plain = [(f2, w, k[:2] if k is not None else None) for f2, w, k in kinds]
+            self.air_source[ref] = self._pick(plain, votes, used, vote)[1:]
+            if m is not self.d:
+                new = self._borrow_reaction(m, best)
                 self.reaction_choice[ref] = (kinds, new, c)
                 self.stats['reactions by the victim moves\' kinds (record): another TTT2 fighter\'s row'] += 1
                 return new
-            self.reaction_choice[ref] = (kinds, best, cost[best])
+            self.reaction_choice[ref] = (kinds, best, c)
             self.stats['reactions by the victim moves\' kinds (record)'] += 1
             return best
         if votes is not None:
@@ -1297,6 +2254,16 @@ class Graft3(MS.Converter):
         level = self._dr_level.get(hitlevel & 0xFFFF) or used
         self.stats['reactions: the donor\'s most used of the level'] += 1
         return max(sorted(level), key=lambda v: level[v])
+
+    def _pick(self, kinds, votes, used, vote):
+        """(cost, moveset, row) of the reaction row that fits record_kinds' list best: the donor's (of `used`; ties by
+        vote, then by use), or the pool's when it fits POOL_MARGIN better (_pool_reaction)."""
+        cost = {rr: round(row_cost(kinds, self.d, self.d.tables['reactions'][rr]), 6) for rr in used}
+        best = min(sorted(used), key=lambda rr: (cost[rr], -vote(rr), -used[rr]))
+        other = self._pool_reaction(kinds, votes)
+        if other is not None and other[0] < cost[best] - POOL_MARGIN:
+            return other
+        return cost[best], self.d, best
 
     def _pool_reactions(self):
         """{kind signature: [(moveset, reaction row)]}: the rows of the pool's attacks (the unconditional hit of each;
@@ -1369,7 +2336,55 @@ class Graft3(MS.Converter):
                 v = self.dn_first[m.move_name(v)]
             row[nm] = v
         self.cache[key] = self.add('reactions', row)
+        self.borrowed[self.cache[key]] = (m, rr)
         return self.cache[key]
+
+    def air_entries(self, m):
+        """{reaction row: Counter of the air reaction row (None: no air entry)} of TTT2 moveset m's attacks (not
+        throws) by the row of their unconditional hit: the row of the entry whose requirement list is the opponent
+        airborne alone (AIR), which TTT2 plays in place of the unconditional one on an airborne opponent (a juggle,
+        a wall splat, one getting up). Other entries (bounds, ...) are not counted."""
+        if id(m) not in self._air:
+            table = collections.defaultdict(collections.Counter)
+            for mv in m.tables['moves']:
+                if not mv['hitlevel'] or mv['hit_condition'] is None or (
+                        mv['hitlevel'] & 0xFFFF == THROW_LEVEL or mv['hitlevel'] >> 16 & THROW_FLAG):
+                    continue
+                hc = M.hitconds(m, mv['hit_condition'])
+                if not hc or hc[-1][0]:
+                    continue
+                air = [rr for req, _, rr in hc[:-1] if [c for c, _ in req] == [tagsystem.AIR]]
+                table[hc[-1][2]][air[0] if air else None] += 1
+            self._air[id(m)] = table
+        return self._air[id(m)]
+
+    def air_reaction(self, rr, source=None):
+        """The reaction row his attack plays on an airborne opponent when its unconditional hit plays row rr (a row
+        of the donor's, or one borrowed from the pool), or None (no air entry): what most of the TTT2 attacks of that
+        row's moveset whose unconditional hit plays it carry (air_entries), when it has the most of them alone; a
+        tie (two rows, or a row and none) is no majority: none, as before. Without it TTT2 plays its generic air hit,
+        whose wall rows splat the opponent on the wall again: a hit on an opponent already on the wall put him back
+        on it where TTT2's own attacks of the same reaction knock him down. source: (moveset, row) counted in place of
+        rr's (reaction()'s air_source)."""
+        m, src = source if source is not None else self.borrowed.get(rr, (self.d, rr))
+        votes = self.air_entries(m).get(src)
+        if not votes:
+            return None
+        best = votes.most_common(2)
+        if len(best) > 1 and best[1][1] == best[0][1]:
+            self.stats['attacks whose reaction row\'s attacks tie on its air entry (none given)'] += 1
+            return None
+        air = best[0][0]
+        if air is None:
+            return None
+        if m is self.d:
+            return air
+        row = m.tables['reactions'][air]
+        if not all(row[f] >= 0x8000 or (row[f] < len(m.tables['moves']) and m.move_name(row[f]) in self.dn_first)
+                   for f in REACTION_MOVE_FIELDS):
+            self.dropped['air entry of a borrowed row naming moves the donor lacks'] += 1
+            return None
+        return self._borrow_reaction(m, air)
 
     def pushed(self, ref, rr):
         """Reaction row rr, or a copy of it whose pushbacks and their angles are Tekken 3's for his move (PUSHES:
@@ -1406,9 +2421,11 @@ class Graft3(MS.Converter):
         return self.cache[key]
 
     def hit_conditions(self, ref, row):
-        """His move's TTT2 hit conditions (one entry, always), or the template's for a move that hits nothing."""
+        """His move's TTT2 hit conditions (one entry, always; an attack's led by its air entry, air_reaction), or the
+        template's for a move that hits nothing."""
         x = self.f.move(ref)
         always = self.requirements([])
+        air = None
         if ref in self.connects:
             tpl = self.d.tables['moves'][self.connects[ref]]
             victim = self.victim_of(ref)
@@ -1429,11 +2446,17 @@ class Graft3(MS.Converter):
             react = rr if rr is not None else self.reaction(ref, row['hitlevel'])
             self.stats['throw attempts'] += 1
         elif self.is_attack(ref):
-            react = self.pushed(ref, self.reaction(ref, row['hitlevel']))
+            rr = self.reaction(ref, row['hitlevel'])
+            react = self.pushed(ref, rr)
             self.reactions_used[react] += 1
+            air = self.air_reaction(rr, self.air_source.get(ref))
         else:
             return row['hit_condition']
         start = len(self.T['hit_conditions'])
+        if air is not None:
+            self.T['hit_conditions'].append(dict(req=self.requirements([(tagsystem.AIR, 0)]), damage=x.damage,
+                                                 reactions=air))
+            self.stats['attacks given the air entry of their reaction (air_reaction)'] += 1
         self.T['hit_conditions'].append(dict(req=always, damage=x.damage, reactions=react))
         return start
 
@@ -1779,6 +2802,9 @@ class Graft3(MS.Converter):
                     continue
                 tpl = self.sides[side]
                 self.connects.setdefault(t, tpl)
+                self.connect_from.setdefault(t, (ref, r.win_start))
+                if r.req in LYING_THROWS:
+                    self.lying_connects.setdefault(t, r.req in OTHER_WAY_UP)
                 rr = last_reaction(self.d, self.d.tables['moves'][tpl])
                 if rr is not None:
                     v = self.d.resolve_alias(self.d.tables['reactions'][rr]['default'])
@@ -1935,6 +2961,17 @@ class Graft3(MS.Converter):
         if idle:
             self.stats['idle variants given their stance\'s list (tag out, ...)'] += idle
         tagcombo.apply(self)
+        self.stats['rows of TTT2 states into the donor\'s own moves by a Tekken 3 press, dropped (foreign_presses)'] \
+            += self.foreign_presses(nd)
+        self.stats['strings of his that run back into themselves, every hit before the opponent can act: their closing '
+                   'row starts on its move\'s last frame (open_loops)'] += self.open_loops()
+        later = self.stance_restarts()
+        self.stats['attacks a mashed input repeats through the stance, every hit before the opponent can act: their '
+                   'END comes later (stance_restarts)'] += len(later)
+        self.stats['frames added to those ENDs (stance_restarts)'] += sum(later.values())
+        self.stats['attacks a mashed input repeats on a wall-splatted opponent before his air hit ends: their air hit '
+                   'knocks down (floor_air_hits)'] += len(self.floor_air_hits())
+        self.ground_throw_twins()
         for n, row in enumerate(self.T['moves']):
             combined = (self.newid << 16) + n - (self.newid - 1)
             row['move_id_hi'] = combined >> 16 & 0xFFFF
@@ -1961,13 +2998,14 @@ class Graft3(MS.Converter):
         struct.pack_into('>%dH' % ALIASES, hdr, 0x88, *self.aliases)
         name_off = self.string(self.defn.MOVESET['name'])
         old = struct.unpack_from('>4I', hdr, 8)
+        nexts, lies = self.victim_lies(clip) if clip is not None and self.donor_pack is not None else ({}, {})
         mb = motbin.build(hdr, bytes(self.strings), self.T, blob, slots, name_offsets=(name_off,) + old[1:])
         if clip is None or self.donor_pack is None:
             return mb, None
         pk = self.donor_pack
         items = [pk[o:o + s] for o, s in motion.pack_items(pk)]
-        nexts = self.victim_handoffs()
         throwers = self.victim_throwers()
+        froms = self.thrower_froms(throwers)
         starts = self.victim_starts()
         clips = []
         for k in self.anim_keys:
@@ -1977,11 +3015,20 @@ class Graft3(MS.Converter):
                 if moved is not None:
                     data = moved
                     self.stats['throw connect clips with their frame-0 offset in channel 0 (TTT2\'s place)'] += 1
+                if k in froms:
+                    akey, frame = froms[k]
+                    turned = thrower_start(data, self.clip_bytes(akey, clip), frame)
+                    if turned is not None:
+                        data = turned
+                        self.stats['throw connect clips starting turned as the facing turns at the connect'] += 1
+            if k in lies:
+                lying = victim_lying_start(data, lies[k])
+                if lying is not None:
+                    data = lying
+                    self.stats['ground throw victim clips starting with the lie\'s HARA_ROT1'] += 1
             if k in nexts:
-                aid, end = nexts[k]
-                buf, e, off = self.animation_bytes(aid)
-                split = victim_handoff(data, animation.decode_frame(buf, 0, e, off),
-                                       animation.header(buf, e, off)['type'], end)
+                values, kind, end, half = nexts[k]
+                split = victim_handoff(data, values, kind, end, half=half)
                 if split is not None:
                     data = split
                     self.stats['victim clips re-split for the down move they end in (its HARA_ROT1)'] += 1
@@ -2018,6 +3065,19 @@ class Graft3(MS.Converter):
             out.add(key)
         return out
 
+    def thrower_froms(self, throwers):
+        """{anim_keys key of a throw connect's clip (of `throwers`): (the key of the attempt's clip it is caught
+        from, that clip's frame index the connect follows)} (thrower_start)."""
+        keys, moves, out = self.anim_refs(), self.T['moves'], {}
+        for t, (ref, frame) in sorted(self.connect_from.items()):
+            mid, aid = self.newidx.get(t), self.newidx.get(ref)
+            if mid is None or aid is None or mid >= len(moves) or aid >= len(moves):
+                continue
+            key, akey = keys.get(moves[mid]['anim']), keys.get(moves[aid]['anim'])
+            if key in throwers and akey is not None and frame > 0:
+                out.setdefault(key, (akey, frame - 1))
+        return out
+
     def victim_starts(self):
         """The anim_keys keys of the clips his throw connects start their victims in (victim_turned), each only when
         no other move plays it."""
@@ -2037,29 +3097,138 @@ class Graft3(MS.Converter):
             out.add(key)
         return out
 
-    def victim_handoffs(self):
-        """{anim_keys key of a victim clip: (the TTT2 animation id of the donor pack's move its move ends in, the frame
-        the move leaves the clip on or None)} (victim_handoff); a clip two victim moves end in different moves keeps
-        the first's (counted)."""
-        keys, out = self.anim_refs(), {}
-        moves = self.T['moves']
+    def downs(self):
+        """[(move id or alias as the donor's rows name it, (MUNE1, KOSHI, HARA_ROT1 world) of its frame 0 drawn with its
+        turn, its frame-0 values, animation type)]: the moves the donor's throw victims end in (its down moves, both
+        ways up), the lies his victims are matched to (victim_lies). Each move once, by its alias when a donor victim
+        names it so (an alias row plays the opponent's own down move)."""
+        moves, out, names = self.T['moves'], [], {}
+        for ref in sorted(self.victims):
+            t = self.victim_next(ref)
+            m = self.aliases[t - 0x8000] if t is not None and 0x8000 <= t < 0x8000 + len(self.aliases) else t
+            if m is None or not 0 <= m < len(moves):
+                continue
+            if m not in names or (t >= 0x8000 > names[m]):
+                names[m] = t
+        for m, t in sorted(names.items(), key=lambda mt: mt[1]):
+            aid = moves[m]['anim']
+            if aid & 0x8000 or not aid & ANIM_PACK or (aid & 0x3FFF) >= self.pack0_count:
+                continue
+            buf, e, off = self.animation_bytes(aid)
+            kind = animation.header(buf, e, off)['type']
+            values = animation.decode_frame(buf, 0, e, off)
+            out.append((t, lie_worlds([values], kind, 0, turn=True), values, kind))
+        return out
+
+    def victim_lies(self, clip):
+        """({anim_keys key of a victim clip: (frame-0 values of the down move his move ends in, its type, the frame the
+        move leaves the clip on or None, half: the END row turns him half round)} (victim_handoff), {key of a ground
+        throw's victim clip: HARA_ROT1's world it starts with} (victim_lying_start)); sets each victim move's END row
+        and transition to that down move. Tekken 3's victims end in its own down states (its lying loops in his file:
+        TTT2 has none of them) and the donor victim's next lay the other way round after half of them (the body swung
+        round, hands and feet 0.6-2 m: seen in game): the next is the down move of the donor's victims (downs) whose
+        frame 0 lies nearest as the clip ends, in his facing or turned half round (the row then turns it). A ground
+        throw's victim starts lying as the down move he is caught in does (the nearest of the same, drawn in the
+        facing the connect leaves him: TTT2's half turn, none on the other way up: OTHER_WAY_UP)."""
+        import numpy as np
+        downs = self.downs()
+        keys, moves = self.anim_refs(), self.T['moves']
+        nexts, lies, picks = {}, {}, {}
+        if not downs:
+            return nexts, lies
+        firsts = {self.victim_of(t): other for t, other in self.lying_connects.items()}
         for ref in sorted(self.victims):
             mid = self.newidx.get(ref)
             key = keys.get(moves[mid]['anim']) if mid is not None and mid < len(moves) else None
-            t = self.victim_next(ref)
-            if t is not None and t >= 0x8000:
-                t = self.aliases[t - 0x8000] if t - 0x8000 < len(self.aliases) else None
-            if key is None or t is None or not 0 <= t < len(moves):
+            if key is None:
                 continue
-            aid = moves[t]['anim']
-            if aid & 0x8000 or not aid & ANIM_PACK or (aid & 0x3FFF) >= self.pack0_count:
-                self.stats['victim clips ending in a move of no donor pack animation: not re-split'] += 1
+            c = animation.decode(self.clip_bytes(key, clip), '>')
+            v, kind = c['values'].astype(np.float64), c['type']
+            if v.shape[1] < len(animation.BODY_DESCRIPTORS) or not len(v):
                 continue
             end = self.f.end_row(ref)
-            hand = (aid, end.win_start if end is not None and end.cmd == X.END and end.win_start > 0 else None)
-            if out.setdefault(key, hand) != hand:
+            stop = end.win_start if end is not None and end.cmd == X.END and 0 < end.win_start < len(v) else None
+            last = lie_worlds(v, kind, (stop or len(v)) - 1)
+            cost, half, t, values, nkind = min(((lie_cost(last, w, h), h, t, vals, k) for t, w, vals, k in downs
+                                                for h in (False, True)), key=lambda c: c[:3])
+            if key not in picks:
+                picks[key] = (t, stop, half)
+                nexts[key] = (values, nkind, stop, half)
+            elif picks[key] != (t, stop, half):
                 self.stats['victim clips two victim moves end differently: the first one\'s hand-off'] += 1
-        return out
+            self.end_in(mid, len(v) if stop is None else stop, t, half)
+            self.stats['victim moves ending in the down move they lie as (half turned by the row)' if half else
+                       'victim moves ending in the down move they lie as'] += 1
+            if ref in firsts:
+                flip = not firsts[ref]
+                first = lie_worlds(v, kind, 0)
+                cost, w = min(((lie_cost(first, w, flip), w) for t, w, vals, k in downs), key=lambda c: c[0])
+                if cost > LIE_FIT:
+                    self.stats['ground throw victim clips starting off every lie: left as they are'] += 1
+                    continue
+                lies.setdefault(key, _up_half() @ w[2] if flip else w[2])
+        return nexts, lies
+
+    def end_in(self, mid, frames, t, half):
+        """Move mid's (a victim's) END row, its rows that leave its clip at its end into another of his moves (Tekken
+        3's down states) and its transition -> t, the facing turned half round by the rows (TURN_ROW) as half says."""
+        row, cancels = self.T['moves'][mid], self.T['cancels']
+        always = self.requirements([(0, 0)])
+        victims = {self.newidx[r] for r in self.victims if r in self.newidx}
+        k = row['cancel']
+        while k is not None and k < len(cancels):
+            r = cancels[k]
+            leaves = (r['direction'] == 0 and not r['button'] and r['win_start'] >= frames - 1
+                      and r['req'] == always and r['move_id'] < 0x8000 and r['move_id'] not in victims)
+            if r['direction'] == LIST_END or leaves:
+                v = self.T['cancel_extras'][r['extradata']]['value'] if r['extradata'] is not None else 0
+                r['move_id'] = t
+                r['extradata'] = self.extradata_value(v | TURN_ROW if half else v & ~TURN_ROW, capture=True)
+                if leaves:
+                    self.stats['victim rows into his own down states -> TTT2\'s down move'] += 1
+            if r['direction'] == LIST_END:
+                break
+            k += 1
+        row['transition'] = t
+
+    def ground_throw_twins(self):
+        """Each ground throw attempt (NO_PUSH) gets a twin its rows go to: the same move with Tekken 3's push mode and
+        no hit, whose first row goes on into the attempt from its own frame once the opponent lies on the floor
+        (DOWN_NEAR anywhere: not while he is juggled), before the attempt's active frame; its other rows the
+        attempt's (see NO_PUSH). Every row into the attempt (an END's next move too) and every move going on into it
+        is repointed to the twin; a group call's row is not (its move id names a group list)."""
+        moves, cancels = self.T['moves'], self.T['cancels']
+        for ref in sorted(self.newidx):
+            g = self.newidx[ref]
+            if ref not in self.no_push or g >= len(moves) or not moves[g]['first_active']:
+                continue
+            tw = dict(moves[g], m_a8=self.f.push_mode(ref), hitlevel=0, first_active=0, last_active=0)
+            own = []
+            k = moves[g]['cancel']
+            while k < len(cancels):
+                own.append(dict(cancels[k]))
+                if cancels[k]['direction'] == LIST_END:
+                    break
+                k += 1
+            v = self.T['cancel_extras'][self.extradata('auto', 0)]['value']
+            down = dict(direction=0, button=0, req=self.requirements([(DOWN_NEAR, FLOOR_ANYWHERE)]),
+                        extradata=self.extradata_value(v | KEEP_FRAME, keep=True), win_start=1,
+                        win_end=max(1, moves[g]['first_active'] - 1), start_frame=1, move_id=g, option=0)
+            tw['cancel'] = len(cancels)
+            cancels += [down] + own
+            t = len(moves)
+            moves.append(tw)
+            self.twins[ref] = t
+            for table in ('cancels', 'group_cancels'):
+                for n, r in enumerate(self.T[table]):
+                    if r['move_id'] == g and not (table == 'cancels' and tw['cancel'] <= n) and \
+                            r['direction'] not in GROUP_ROWS:
+                        r['move_id'] = t
+                        self.stats['rows into a ground throw attempt -> its twin (pushes, no hit)'] += 1
+            for n, mv in enumerate(moves[:t]):
+                if mv['transition'] == g and n != g:
+                    mv['transition'] = t
+                    self.stats['moves going on into a ground throw attempt -> its twin'] += 1
 
     @staticmethod
     def clip_bytes(key, clip):

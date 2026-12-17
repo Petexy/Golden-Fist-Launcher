@@ -5,6 +5,8 @@
 // the processor, a C++ compiler, free space, and the distribution's package
 // manager for the hints.
 
+#include "processor.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -18,8 +20,9 @@ namespace fs = std::filesystem;
 
 // The processor features the game program is compiled for (x86-64-v3:
 // AVX2, FMA, BMI1/2, MOVBE, LZCNT ...) that /proc/cpuinfo's flags lack, by
-// their usual names. All of them when there are no x86 flags at all.
-std::vector<std::string> missing_cpu_features(std::string_view cpuinfo);
+// their usual names. All of them when there are no x86 flags at all. None on
+// ARM64: the game program is compiled for any 64-bit ARM processor.
+std::vector<std::string> missing_cpu_features(std::string_view cpuinfo, Processor processor = kProcessor);
 std::vector<std::string> missing_cpu_features(); // this PC's
 
 struct Compiler {

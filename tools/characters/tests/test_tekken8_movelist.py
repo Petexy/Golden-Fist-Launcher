@@ -210,6 +210,15 @@ class Convert(unittest.TestCase):
         setup, n, first = demos[throw['demo']]
         self.assertEqual(rows[first + n - 1], bytes([0, 0, movelist.LONG_TAIL, 0]))       # in the Throws section
 
+    def test_entries_left_out_by_their_keys(self):
+        lines = []
+        out = movelist.convert(self.mvl, None, log=lines.append, texts_by_language=self.texts,
+                               left_out=frozenset({('N_PARRY', 'C_PARRY'), ('N_FLASH', 'C_OTHER')}))
+        entries, _, _ = read_ttt2(out)
+        self.assertEqual([x['strings'][1] for x in entries],
+                         ['    ■ Normal Moves ■', 'Flash Punch Combo', '    ■ Throws ■', 'Gekka Hyojin'])
+        self.assertIn('1 left out by the definition', lines[0])
+
     def test_polish_in_the_chinese_place(self):
         # Tekken 8's Polish goes where TTT2 keeps Chinese (the port never shows it; with Polish it shows this one), a
         # text without one the English; the pack says so (COMMAND_LANGUAGES, character.ini command_languages)

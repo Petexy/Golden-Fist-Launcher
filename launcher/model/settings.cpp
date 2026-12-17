@@ -65,9 +65,16 @@ std::string input_full(const Input& input) { return input_text(input.full); }
 
 // Why a key cannot be chosen (keymap.cpp's Bound::why) in the launcher's language.
 std::string key_refusal(int usage, const std::string& why) {
+#if defined(__ANDROID__)
+    // (On a phone: F11 shows or hides the system bars in the game; Super's shortcuts are Android's.)
+    if (usage == 68) return tr("keys.f11_android", "F11 shows or hides the system bars in the game");
+    if (usage == kEscape) return tr("keys.esc", "Esc stops choosing a key");
+    if (usage == 227 || usage == 231) return tr("keys.super_android", "Super is Android's key");
+#else
     if (usage == 68) return tr("keys.f11", "F11 toggles full screen");
     if (usage == kEscape) return tr("keys.esc", "Esc stops choosing a key");
     if (usage == 227 || usage == 231) return tr("keys.super", "Super is the desktop's key");
+#endif
     if (why == "This key cannot be used") return tr("keys.unusable", "This key cannot be used");
     return why;
 }
@@ -80,6 +87,8 @@ void GameController::load() {
     settings_ = loaded.settings;
     shown_.clear();
     language_ = std::string(cafe::host::game::kLanguages[0].code);
+    tag_transforms_ = false;
+    touch_gamepad_ = kTouchGamepadDefault;
     error_.clear();
     note_.clear();
     language_note_.clear();
@@ -95,6 +104,12 @@ void GameController::load() {
     const cafe::host::game::Settings game = cafe::host::game::parse(loaded.text).settings;
     shown_ = game.player_name;
     language_ = std::string(cafe::host::game::language_of(game).code);
+    tag_transforms_ = game.tag_transforms;
+    using cafe::host::game::TouchGamepad;
+    touch_gamepad_ = game.touch_gamepad == TouchGamepad::kAuto     ? kTouchAuto
+                     : game.touch_gamepad == TouchGamepad::kAlways ? kTouchAlways
+                     : game.touch_gamepad == TouchGamepad::kOff    ? kTouchOff
+                                                                   : kTouchGamepadDefault;
     if (!settings_.player_name.empty() && shown_ != settings_.player_name)
         note_ = shown_.empty()
                     ? tr("settings.name_shows_own", "game.ini's player name “{name}” shows in the game as its own "
@@ -122,7 +137,7 @@ bool GameController::set_name(std::string_view name) {
     error_.clear();
     note_.clear(); // (the file is what is shown now)
     if (unreadable_) {
-        // (Written anew: its language is the game's own now.)
+        // (Written anew: its language is the game's own now, and it has no tag_transforms, as while unread.)
         unreadable_ = false;
         settings_.language.clear();
         language_ = std::string(cafe::host::game::kLanguages[0].code);
@@ -157,6 +172,50 @@ bool GameController::set_language(std::string_view code) {
     return true;
 }
 
+bool GameController::set_tag_transforms(bool on) {
+    std::string error;
+    if (!game_ini::save_tag_transforms(file_, on, &error)) {
+        // (What is shown is what the game reads.)
+        error_ = tr("settings.tag_transforms_not_saved", "This setting cannot be saved: {error}", {{"error", error}});
+        return false;
+    }
+    if (unreadable_) {
+        // (Written anew: no name and no language in it now, as while unread.)
+        unreadable_ = false;
+        note_.clear();
+        settings_.player_name.clear();
+        settings_.language.clear();
+    }
+    settings_.tag_transforms = on ? "yes" : "no";
+    tag_transforms_ = on;
+    error_.clear();
+    return true;
+}
+
+bool GameController::set_touch_gamepad(int choice) {
+    if (choice < 0 || choice > kTouchOff) {
+        error_ = "no such choice";
+        return false;
+    }
+    std::string error;
+    if (!game_ini::save_touch_gamepad(file_, kTouchGamepadValues[choice], &error)) {
+        // (What is shown is what the game reads.)
+        error_ = tr("settings.tag_transforms_not_saved", "This setting cannot be saved: {error}", {{"error", error}});
+        return false;
+    }
+    if (unreadable_) {
+        // (Written anew: no name and no language in it now, as while unread.)
+        unreadable_ = false;
+        note_.clear();
+        settings_.player_name.clear();
+        settings_.language.clear();
+    }
+    settings_.touch_gamepad = kTouchGamepadValues[choice];
+    touch_gamepad_ = choice;
+    error_.clear();
+    return true;
+}
+
 std::string game_summary(const game_ini::Settings& s) {
     return s.player_name.empty() ? std::string("game.ini: no player name")
                                  : "game.ini: player name " + s.player_name;
@@ -164,6 +223,16 @@ std::string game_summary(const game_ini::Settings& s) {
 
 std::string language_summary(const game_ini::Settings& s) {
     return s.language.empty() ? std::string("game.ini: no language") : "game.ini: language " + s.language;
+}
+
+std::string touch_gamepad_summary(const game_ini::Settings& s) {
+    return s.touch_gamepad.empty() ? std::string("game.ini: no touch_gamepad")
+                                   : "game.ini: touch_gamepad " + s.touch_gamepad;
+}
+
+std::string tag_transforms_summary(const game_ini::Settings& s) {
+    return s.tag_transforms.empty() ? std::string("game.ini: no tag_transforms")
+                                    : "game.ini: tag_transforms " + s.tag_transforms;
 }
 
 void NameEditor::begin(std::string_view name, double now) {
@@ -288,6 +357,11 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.precompile_shaders = value != 0;
     else if (id == "resolution" && value >= 0 && static_cast<size_t>(value) < std::size(display::kResolutions)) {
         wanted.resolution = display::kResolutions[value];
+    } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
+        wanted.picture = display::kPictures[value];
+    } else if (id == "fighter-detail" && value >= 0 &&
+               static_cast<size_t>(value) < std::size(display::kFighterDetails)) {
+        wanted.fighter_detail = display::kFighterDetails[value];
     } else {
         return false;
     }
@@ -301,13 +375,19 @@ bool DisplayController::performance() {
     return change(wanted);
 }
 
+#if defined(__ANDROID__)
+bool DisplayController::graphics(GpuTier tier) { return change(with_graphics(settings_, tier)); }
+#endif
+
 display::Settings DisplayController::read() const { return display::load(file_).settings; }
 
 std::string display_summary(const display::Settings& s) {
     return std::string("display.ini: fullscreen ") + (s.fullscreen ? "yes" : "no") + ", resolution " +
            std::string(display::name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
-           (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no");
+           (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
+           ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
+           std::string(display::name_of(s.fighter_detail));
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -551,7 +631,7 @@ std::vector<std::vector<NameKey>> name_keys(bool shifted) {
 SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
     SettingsView v;
     const bool installed = facts.install.state == InstallState::kInstalled;
-    // Game: the player's name (game.ini) and the input delay (display.ini). As the display's, when the game is
+    // Game: the player's name, the language and the transformation (game.ini) and the input delay (display.ini). As the display's, when the game is
     // installed (Windows: also before).
     if (in.game && (installed || facts.caps.windows)) {
         const GameController& g = *in.game;
@@ -592,6 +672,13 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         language.control.chosen = chosen ? static_cast<int>(chosen - std::begin(cafe::host::game::kLanguages)) : 0;
         language.control.describe.state = language.control.choices[static_cast<size_t>(language.control.chosen)];
         v.game.push_back(language);
+        v.game.push_back(setting("tag-transforms", ActionKind::kSwitch,
+                                 tr("settings.tag_transforms", "Transform instead of tagging"),
+                                 tr("settings.tag_transforms_about",
+                                    "Jin, Devil Jin and Angel Jin are one man: with two of them in a team, Tag "
+                                    "transforms one into the other, as quickly as a tag and open to a hit for as long. "
+                                    "Off, they tag like every team, as on the Wii U."),
+                                 g.tag_transforms()));
         if (in.display) {
             const DisplayController& d = *in.display;
             // (display.ini's: what is said of it goes with its setting here too.)
@@ -603,6 +690,19 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                         "U. Practice's own Input Delay works either way."),
                                      d.settings().input_delay));
         }
+        // The on-screen gamepad (game.ini's touch_gamepad): Automatic, Always or Off.
+        SettingRow touch =
+            setting("touch-gamepad", ActionKind::kChoice, tr("settings.touch_gamepad", "On-screen gamepad"),
+                    tr("settings.touch_gamepad_about",
+                       "Buttons drawn over the game, to play by touch. Automatic: shown while no "
+                       "controller is in use; a controller's press hides them, a touch brings them "
+                       "back."),
+                    false);
+        touch.control.choices = {tr("settings.touch_gamepad_auto", "Automatic"),
+                                 tr("settings.touch_gamepad_always", "Always"), tr("settings.off", "Off")};
+        touch.control.chosen = g.touch_gamepad();
+        touch.control.describe.state = touch.control.choices[static_cast<size_t>(g.touch_gamepad())];
+        v.game.push_back(touch);
         if (in.name && in.name->editing()) {
             const NameEditor& e = *in.name;
             NameEditView edit;
@@ -623,10 +723,32 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         const display::Settings& s = d.settings();
         if (!d.error().empty()) v.display_notes.push_back(text_line(d.error(), Tone::kError));
         if (!d.note().empty()) v.display_notes.push_back(warning_note(d.note()));
+#if !defined(__ANDROID__) // (Android: the game's activity has the whole screen always)
         v.display.push_back(setting("fullscreen", ActionKind::kSwitch, tr("settings.fullscreen", "Fullscreen"),
                                     tr("settings.fullscreen_about", "Start the game fullscreen. F11 switches it in the "
                                                                     "game."),
                                     s.fullscreen));
+#else
+        // Android: the resolution and 120 fps together, as measured on phones (a fight on an Adreno 618: 22 ms of
+        // GPU time a frame at 1280 x 720, 17 at 960 x 540); chosen for the GPU at the first start (with_graphics).
+        SettingRow graphics = setting("graphics", ActionKind::kChoice, tr("settings.graphics", "Graphics"),
+                                      tr("settings.graphics_about",
+                                         "Low: 960 × 540 at 60 fps, for the slowest phones. Medium: 1280 × 720 at 60 "
+                                         "fps. High: the screen's size, up to 1920 × 1080, with 120 fps. Each draws "
+                                         "added fighters reduced. The first start chooses one for this phone's GPU."),
+                                      false);
+        graphics.control.choices = {tr("settings.graphics_low", "Low"), tr("settings.graphics_medium", "Medium"),
+                                    tr("settings.graphics_high", "High")};
+        if (const std::optional<GpuTier> tier = graphics_of(s)) {
+            graphics.control.chosen = static_cast<int>(*tier);
+            graphics.control.describe.state = graphics.control.choices[static_cast<size_t>(*tier)];
+        } else {
+            graphics.control.chosen = -1; // (the resolution or 120 fps changed on its own)
+            graphics.control.label = tr("settings.graphics_own", "Your own");
+            graphics.control.describe.state = graphics.control.label;
+        }
+        v.display.push_back(graphics);
+#endif
         SettingRow resolution = setting("resolution", ActionKind::kChoice, tr("settings.resolution", "Resolution"),
                                         tr("settings.resolution_about", "The size the game draws at; the picture is "
                                                                         "scaled to the window or the screen."),
@@ -644,6 +766,21 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             resolution.control.describe.more.push_back(note);
         }
         v.display.push_back(resolution);
+        // (On a screen of another shape than 16:9: the game's picture fills it, the HUD 16:9 in its middle.)
+        SettingRow picture = setting("picture", ActionKind::kChoice, tr("settings.picture", "Picture"),
+                                     tr("settings.picture_about",
+                                        "On a screen that is not 16:9 (ultrawide, 16:10, a phone): Fill the screen "
+                                        "draws the game across all of it, with the HUD and menus staying 16:9 in the "
+                                        "middle; 16:9 keeps black bars."),
+                                     false);
+        picture.control.choices = {tr("settings.picture_fill", "Fill the screen"), tr("settings.picture_16x9", "16:9")};
+        picture.control.chosen = static_cast<int>(
+            std::find(std::begin(display::kPictures), std::end(display::kPictures), s.picture) -
+            std::begin(display::kPictures));
+        if (picture.control.chosen < static_cast<int>(picture.control.choices.size())) {
+            picture.control.describe.state = picture.control.choices[picture.control.chosen];
+        }
+        v.display.push_back(picture);
         SettingRow fps = setting("interpolation", ActionKind::kSwitch, tr("settings.fps", "120 fps"),
                                  tr("settings.fps_about", "A frame between each two of the game's 60 every second: "
                                                           "smoother motion on displays of 100 Hz and more."),
@@ -653,6 +790,25 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             fps.control.describe.more.push_back(note);
         }
         v.display.push_back(fps);
+        // (Added fighters draw 2-4 times a stock fighter's vertices; reduced takes off those that can go within
+        // 1 mm of their shape: title/fighter_detail.h.)
+        SettingRow detail = setting("fighter-detail", ActionKind::kChoice,
+                                    tr("settings.fighter_detail", "Added fighters' detail"),
+                                    tr("settings.fighter_detail_about",
+                                       "Reduced draws the fighters you added (from Tekken 7, Tekken 8 and others) "
+                                       "with lighter models, leaving out only detail that cannot be seen: for "
+                                       "phones whose graphics chip is the limit. Moves and hits stay exactly the "
+                                       "same."),
+                                    false);
+        detail.control.choices = {tr("settings.fighter_detail_full", "Full"),
+                                  tr("settings.fighter_detail_reduced", "Reduced")};
+        detail.control.chosen = static_cast<int>(
+            std::find(std::begin(display::kFighterDetails), std::end(display::kFighterDetails), s.fighter_detail) -
+            std::begin(display::kFighterDetails));
+        if (detail.control.chosen < static_cast<int>(detail.control.choices.size())) {
+            detail.control.describe.state = detail.control.choices[static_cast<size_t>(detail.control.chosen)];
+        }
+        v.display.push_back(detail);
         v.display.push_back(setting("async-shaders", ActionKind::kSwitch,
                                     tr("settings.async_shaders", "Shaders in the background"),
                                     tr("settings.async_shaders_about",
@@ -661,10 +817,18 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                     s.async_shaders));
         v.display.push_back(setting("precompile-shaders", ActionKind::kSwitch,
                                     tr("settings.precompile", "Prepare shaders before playing"),
+#if !defined(__ANDROID__)
                                     tr("settings.precompile_about",
                                        "Play first makes ready the shaders the game has used on this PC so far, so "
                                        "that it does not stop for them again, for instance after a graphics driver "
-                                       "update. What it has never shown yet is still made the first time."),
+                                       "or game update. What it has never shown yet is still made the first time."),
+#else
+                                    tr("settings.precompile_about_phone",
+                                       "Play first makes ready the shaders the game has used on this phone so far, "
+                                       "so that it does not stop for them again, for instance after a game update. "
+                                       "Off: the game makes them in the background as it starts. What it has never "
+                                       "shown yet is still made the first time."),
+#endif
                                     s.precompile_shaders));
         if (facts.caps.performance_preset) {
             SettingRow p = setting("performance", ActionKind::kButton, tr("settings.performance", "Performance"),

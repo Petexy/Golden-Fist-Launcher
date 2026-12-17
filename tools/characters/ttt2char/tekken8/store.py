@@ -28,7 +28,8 @@ none of its containers; an encrypted one would be left out (no keys, no decrypti
 the moveset archive (Polaris/Content/Binary/pak/tkdata.bin, a loose encrypted file that this importer never opens).
 
 Compressed blocks are Oodle (Kraken), decompressed by the game's own code (oodle.c, built by ../native.py on first
-use, loaded once per process). Pak files: pak.py.
+use, loaded once per process): x86-64 code, which on another processor runs in its translator (translated.py;
+../source.py tekken8_unpack_error says when it cannot). Pak files: pak.py.
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -44,8 +45,8 @@ import threading
 
 import numpy as np
 
-from .. import InputError, native
-from . import pak, zen
+from .. import InputError, native, source
+from . import pak, translated, zen
 
 TOC_MAGIC = b'-==--==--==--==-'
 TOC_HEADER_SIZE = 144
@@ -63,6 +64,10 @@ NEVER_READ = ('tkdata.bin',)                # Tekken 8's encrypted moveset archi
 SLACK = 64                                  # spare bytes after a decompression target
 
 
+EXE_MISSING = ('Tekken 8\'s program %s is missing, and it is needed to unpack the game\'s files: verify the integrity '
+               'of Tekken 8\'s files in Steam')
+
+
 # ---------------------------------------------------------------------------------------------------- Oodle
 class Oodle:
     """Tekken 8's own OodleLZ_Decompress through oodle.c (one per process: the library maps the exe once)."""
@@ -72,8 +77,9 @@ class Oodle:
 
     def __init__(self, exe):
         if not os.path.isfile(exe):
-            raise InputError('Tekken 8\'s program %s is missing, and it is needed to unpack the game\'s files: '
-                             'verify the integrity of Tekken 8\'s files in Steam' % exe)
+            raise InputError(EXE_MISSING % exe)
+        if why := source.tekken8_unpack_error():
+            raise InputError(why)
         lib = ctypes.CDLL(native.build('oodle', os.path.join('tekken8', 'oodle.c'), libs=('-lpthread',), dependencies=(os.path.join('tekken8', 'oodle_windows.h'),) if os.name == 'nt' else ()))
         lib.oodle8_open.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
         lib.oodle8_open.restype = ctypes.c_int
@@ -93,7 +99,7 @@ class Oodle:
     def get(cls, exe):
         with cls._lock:
             if cls._instance is None:
-                cls._instance = Oodle(exe)
+                cls._instance = (Oodle if source.runs_x86_64() else TranslatedOodle)(exe)
             return cls._instance
 
     def into(self, src, src_offset, src_size, dst, dst_offset, dst_size):
@@ -118,6 +124,26 @@ class Oodle:
         self.into(src, 0, len(src), dst, 0, size)
         del dst[size:]
         return bytes(dst)
+
+
+class TranslatedOodle(Oodle):
+    """The same on another processor: a program of its own in the computer's translator (translated.py)."""
+
+    def __init__(self, exe):
+        if not os.path.isfile(exe):
+            raise InputError(EXE_MISSING % exe)
+        if why := source.tekken8_unpack_error():
+            raise InputError(why)
+        self.exe = exe
+        self.helper = translated.Helper(exe)
+
+    def into(self, src, src_offset, src_size, dst, dst_offset, dst_size):
+        if src_offset + src_size > len(src) or dst_offset + dst_size > len(dst):
+            raise ValueError('decompression range outside its buffers')
+        why = self.helper.into(memoryview(src)[src_offset:src_offset + src_size],
+                               memoryview(dst)[dst_offset:dst_offset + dst_size])
+        if why:
+            raise IOError('Oodle could not decompress a block (%s)' % why)
 
 
 # ---------------------------------------------------------------------------------------------------- .utoc

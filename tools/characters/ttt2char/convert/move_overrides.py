@@ -1,4 +1,6 @@
 """Opt-in gameplay edits applied before generating Tag Assault twins."""
+import numpy as np
+
 from . import tagsystem as TS
 
 # The string buffer of the fighter's game (a variable a capture row sets and a dispatch row tests: Tekken 7's 352 /
@@ -86,6 +88,8 @@ def apply(c):
         air_hit_string(c, source)
     for name, reaction in c.defn.MOVESET.get('counterhit_reactions', {}).items():
         counterhit_reaction(c, name, reaction)
+    for name, reaction in c.defn.MOVESET.get('ground_reactions', {}).items():
+        ground_reaction(c, name, reaction)
     # Explicit neutral inputs only: do not add attack cancels or alter recovery.
     for name, (direction, button) in c.defn.MOVESET.get('neutral_inputs', {}).items():
         target = c.newidx[c.kn[name]]
@@ -128,6 +132,8 @@ def apply(c):
         hit_grab(c, name, spec)
     for name, spec in c.defn.MOVESET.get('hit_advantage', {}).items():
         hit_advantage(c, name, spec)
+    for name, spec in c.defn.MOVESET.get('guard_advantage', {}).items():
+        guard_advantage(c, name, spec)
     for name, reaction in c.defn.MOVESET.get('downed_reactions', {}).items():
         downed_reaction(c, name, reaction)
     for name, template in c.defn.MOVESET.get('air_reactions', {}).items():
@@ -206,6 +212,151 @@ def apply(c):
     normalize_buffered_strings(c)
     if 'stance_crouch' in c.defn.MOVESET:
         stance_crouch(c, c.defn.MOVESET['stance_crouch'])
+    for name, (first, cut) in c.defn.MOVESET.get('smooth_cuts', {}).items():
+        smooth_cut(c, name, first, cut)
+    for name, factor in c.defn.MOVESET.get('travel_scale', {}).items():
+        move = c.T['moves'][c.newidx[c.kn[name]]]
+        move['anim'] = travelled(c, name, move, factor)
+        c.stats['moves travelling further or less far (travel_scale)'] += 1
+    for name, spec in c.defn.MOVESET.get('teleport_clips', {}).items():      # (before near_travel, which shortens them)
+        teleport_clip(c, name, **spec)
+    for name, (stop, distances) in c.defn.MOVESET.get('near_travel', {}).items():
+        near_travel(c, name, stop, distances)
+
+
+# ------------------------------------------------------------------------------------------------ a clip's travel
+DISTANCE_WITHIN = 35            # TTT2's requirement "the opponent at most `param` mm away" (sub_0404FF30's case at
+                                # 0x04053BB4; 36, at 0x04053C28: at least): Devil Jin's Fly passes (35, 2800)
+AT_ONCE = 0x80                  # a cancel's extradata in TTT2's rows that go on without a press
+
+
+def private_clip(c, name, move):
+    """(index in c.new_anims, the decoded clip) of a move's own animation; ValueError for one of TTT2's."""
+    from ..ttt2 import animation as A
+    index = (move['anim'] & 0x3fff) - c.pack0_count
+    if not move['anim'] & 0x4000 or index < 0:
+        raise ValueError('not a private imported animation: ' + name)
+    return index, A.decode(c.new_anims[index])
+
+
+def new_clip(c, source, clip, raw):
+    """A new animation of raw values in place of clip (index `source`), as the hand-off step sees that -> its id."""
+    from ..ttt2 import animation as A
+    c.new_anims.append(A.encode_raw(clip['descriptors'], raw))
+    for marks in (vars(c).get('converted8'), vars(c).get('twisted8')):
+        if marks and source in marks:
+            marks.add(len(c.new_anims) - 1)
+    return 0x4000 | (c.pack0_count + len(c.new_anims) - 1)
+
+
+def travelled(c, name, move, factor):
+    """The id of a copy of a move's clip that carries the fighter `factor` times as far forward (channel 0, the ground
+    he covers; his pose and the timing as they were)."""
+    from ..ttt2 import animation as A
+    source, clip = private_clip(c, name, move)
+    raw = A.to_raw(clip['descriptors'], clip['values'], clip['type'])
+    raw[:, 0, 2] *= factor
+    return new_clip(c, source, clip, raw)
+
+
+TELEPORT_OUT, TELEPORT_IN = 0.12, 0.06      # the shares of a teleport's way he is seen on: as he fades out, as he is back
+STATE_PROP, PART3_PROP = 0x80fa, 0x82de     # a move's properties: its state (the low half of `vuln`) from a frame on, a
+                                            # clip of the fighter's extra bones
+WARP_PROP = 0x823D                          # (convert/moveset.py TT_WARP: out or in << 24, its fade)
+
+
+def teleport_clip(c, name, clip, way, hidden, resume, vuln):
+    """MOVESET 'teleport_clips' {move: {'clip': move, 'way': mm, 'hidden': (gone, back), 'resume': frame, 'vuln': bits}}:
+    a teleport on foot, with a clip made from another move's (a dash): its pose frames 0 .. gone as he fades out, then,
+    from the frame he is back, its frames from `resume` (its step done) to its end, and `way` mm covered (forward, or
+    back when negative), nearly all of it while he is hidden. Tekken 8's only standalone teleport of Angel Jin's is
+    his f+3 (Mourning Crow) with a vanish in it, so f+3 was what one saw before and after; its other one, from a run,
+    plays the dash. The frames are `clip` frames (0-based); the move gets that state (`vuln`) from its first frame to
+    its last, no time in the air and no clip of its extra bones (the wings' of f+3). Tekken 8 changes the state on the
+    way (STATE_PROP: 0xa000, the one nothing hits, from frame 2 until he is back) and hides him (TTT2's hide, the
+    tag-out's, takes him out of the fight too: a jab 0.7 m from him passed while it was on): a teleport no attack could
+    stop. Those rows go: he can be hit and thrown all the way, seen or not. What hides him is the runtime's warp (the
+    definition's MOVESET['teleport_warp8']), which draws nothing of him from the end of its fade out to its fade in
+    and shows him at once when he is hit."""
+    from ..ttt2 import animation as A
+    gone, back = hidden
+    move = c.T['moves'][c.newidx[c.kn[name]]]
+    source, dash = private_clip(c, clip, c.T['moves'][c.newidx[c.kn[clip]]])
+    raw = A.to_raw(dash['descriptors'], dash['values'], dash['type'])
+    if not 0 < gone < resume < len(raw) or back <= gone:
+        raise ValueError('teleport_clip of %s: %d < %d < %d frames, back after it is gone' % (name, gone, resume, len(raw)))
+    frames = back + len(raw) - resume
+    out = np.array([raw[min(f, gone) if f < back else f - back + resume] for f in range(frames)])
+    for f in range(frames):
+        if f <= gone:
+            share = TELEPORT_OUT * (f / gone) ** 2
+        elif f < back:
+            share = TELEPORT_OUT + (1.0 - TELEPORT_IN - TELEPORT_OUT) * (f - gone) / (back - gone)
+        else:
+            share = 1.0 - TELEPORT_IN * (1.0 - (f - back) / (frames - 1 - back)) ** 2
+        out[f, 0] = 0.0, raw[0, 0, 1], way * share
+    move['anim'], move['vuln'] = new_clip(c, source, dash, out), vuln
+    move['airborne_start'] = move['airborne_end'] = 0
+    props = [dict(p) for p in TS.props(c.T, move['extraprops']) if p['id'] not in (STATE_PROP, PART3_PROP, TS.HIDE)]
+    if not {1, 0} <= {p['value'] >> 24 for p in props if p['id'] == WARP_PROP}:
+        raise ValueError("teleport_clip of %s: nothing hides him (MOVESET['teleport_warp8'])" % name)
+    move['extraprops'] = TS.write(c.T, 'extra_move_properties', props + [dict(frame=0, id=0, value=0)])
+    c.stats['teleports on foot (teleport_clips)'] += 1
+
+
+def near_travel(c, name, stop, distances):
+    """MOVESET 'near_travel' {move: (stop, (distance, ..))} (mm): a move that carries the fighter a fixed way forward
+    goes only as far as the opponent: with him within one of the distances as it starts, it goes on at its frame 1 in
+    a copy whose clip ends `stop` short of that distance (the same list, hits and effects); beyond the last, the move
+    itself. Angel Jin's teleport (f+3+4) goes 3.9 m, and from close by he shoved the standing opponent up to 1.9 m back
+    while he was invisible, then came back where he had been. (Tekken 8 moves him to the opponent in its
+    program, 0x82ab; a TTT2 clip cannot stop at one.)"""
+    i = c.newidx[c.kn[name]]
+    move = c.T['moves'][i]
+    _, clip = private_clip(c, name, move)
+    way = float(clip['values'][-1][0][2])
+    if list(distances) != sorted(set(distances)) or not distances or distances[0] <= stop or \
+            distances[-1] - stop >= way:
+        raise ValueError('near_travel of %s: distances over %d and under %d mm, rising' % (name, stop, way + stop))
+    if AT_ONCE not in c.extra_index:
+        c.extra_index[AT_ONCE] = c.add('cancel_extras', dict(value=AT_ONCE))
+    rows = []
+    for n, distance in enumerate(distances):
+        copy = dict(move, name=c.string('%s_n%d' % (c.move_name(i), n)),
+                    anim=travelled(c, name, move, (distance - stop) / way))
+        req = TS.write(c.T, 'requirements', [dict(condition=DISTANCE_WITHIN, param=int(distance)),
+                                             dict(condition=TS.TT_END, param=0)])
+        rows.append(dict(direction=0, button=0, req=req, extradata=c.extra_index[AT_ONCE], win_start=1, win_end=1,
+                         start_frame=1, move_id=c.add('moves', copy), option=0))
+    own = [dict(r) for r in TS.cancels(c.T, move['cancel'])]
+    # (a press it answers on its very first frame comes before: 3 and 4 a frame apart are still 3+4)
+    first = next((n for n, r in enumerate(own) if not r['button'] or r['win_start'] > 1 or r['start_frame'] > 1), len(own))
+    move['cancel'] = TS.write(c.T, 'cancels', own[:first] + rows + own[first:])
+    c.stats['moves stopping at the opponent (near_travel: copies by distance)'] += len(rows)
+
+
+def smooth_cut(c, name, first, cut):
+    """MOVESET 'smooth_cuts' {move: (first, cut)}: the clip frames between `first` and `cut` (0-based) lead from the
+    one's pose to the other's, each joint by the shortest turn. For a clip Tekken 8 films in two shots (a throw camera
+    cut TTT2 has not): the victim of Lift Kick Blast hung upside down in one frame and knelt in the next."""
+    from ..ttt2 import animation as A
+    move = c.T['moves'][c.newidx[c.kn[name]]]
+    source, clip = private_clip(c, name, move)
+    if not 0 <= first < cut - 1 or cut >= clip['frames']:
+        raise ValueError('smooth_cut of %s: frames %d .. %d of %d' % (name, first, cut, clip['frames']))
+    raw = np.array(A.to_raw(clip['descriptors'], clip['values'], clip['type']), np.float64)
+    for ch, kind in enumerate(clip['descriptors']):
+        a, b = raw[first, ch].copy(), raw[cut, ch].copy()
+        turns = A.is_rotation(kind)
+        if turns:
+            pose = A.euler_to_matrix(a)
+            turn = A.axis_angle_from_matrix(pose.T @ A.euler_to_matrix(b))          # (its axis, the angle last)
+        for f in range(first + 1, cut):
+            t = (f - first) / (cut - first)
+            t = t * t * (3 - 2 * t)                                                 # (eased in and out)
+            raw[f, ch] = A.euler_from_matrix(pose @ A.local_rotation(turn * (1, 1, t))) if turns else a + (b - a) * t
+    move['anim'] = new_clip(c, source, clip, raw)
+    c.stats['clips led through a camera cut (smooth_cuts)'] += 1
 
 
 # ------------------------------------------------------------------------------------------------ a crouch
@@ -355,6 +506,24 @@ def hit_advantage(c, name, spec):
                                     start_frame=1))
     held['cancel'] = TS.write(c.T, 'cancels', rows)
     c.stats['hit reactions ended for a set advantage (hit_advantage)'] += 1
+
+
+def guard_advantage(c, name, spec):
+    """The definition's MOVESET['guard_advantage'] {attack: {'reaction': guard, 'frames': n}}: attack `name` guarded
+    standing leaves him n frames ahead (behind when negative): its hits' standing guard becomes `reaction`, one of the
+    game's own guards, the one that lasts just that long (ValueError for another: the opponent can act at its end
+    row, he at his move's, and it begins as the attack lands, on its first active frame). What it does on a hit, what
+    he does when it misses, the push of the guard and its crouching guard stay."""
+    frames, reaction = spec['frames'], spec['reaction']
+    grounded_reaction(c, name, reaction, ('block',), 'guard', 'guards exchanged for a set advantage (guard_advantage)')
+    move = c.T['moves'][c.newidx[c.kn[name]]]
+    ends = {TS.cancels(c.T, c.T['moves'][row['block']]['cancel'])[-1]['win_start']
+            for row in (c.T['reactions'][h['reactions']] for h in TS.hits(c.T, move['hit_condition'])
+                        if not any(TS.has(c.T, h['req'], x) for x in (TS.AIR, TS.BOUND, TS.BOUND_TAG)))}
+    left = TS.cancels(c.T, move['cancel'])[-1]['win_start'] - move['first_active']
+    if type(frames) is not int or move['first_active'] <= 0 or ends != {left + frames}:
+        raise ValueError('%s: guarded with %s he is %s frames ahead, not %s' % (name, reaction,
+                                                                               sorted(e - left for e in ends), frames))
 
 
 GUARDS = ('block', 'crouch_block', 'pb_block')      # a reaction list's guard half: the two guard moves, the pushback
@@ -582,6 +751,23 @@ def counterhit_reaction(c, name, reaction):
     Resolve an explicit T7 reaction without the alignment's approximate remap.
     Lists are copied: other attacks may share their hit/reaction rows.
     """
+    grounded_reaction(c, name, reaction, ('ch', 'crouch_ch'), 'CH override', 'explicit counter-hit reactions restored')
+
+
+# the slots of a grounded hit (normal, crouching, counter hit, from the sides) a 'ground_reactions' entry sets
+GROUND_SLOTS = ('default', 'crouch', 'ch', 'crouch_ch', 'left', 'crouch_left', 'right', 'crouch_right')
+
+
+def ground_reaction(c, name, reaction):
+    """MOVESET 'ground_reactions' {move: reaction}: the move's grounded hits (not its air, bound or tag-bound ones)
+    play that reaction in every front and side slot, normal or counter hit (the back slots and every other field
+    stay). For a reaction the move's own data gives that the player should not see: Angel Jin's Demon's Hoof sent a
+    standing opponent into a flip off the floor (dw_nog00's clip) where a hit and a knockdown belong."""
+    grounded_reaction(c, name, reaction, GROUND_SLOTS, 'ground reaction override',
+                      'explicit grounded reactions replaced')
+
+
+def grounded_reaction(c, name, reaction, slots, what, stat):
     if reaction in c.dn:
         target = c.dn[reaction]
     else:
@@ -594,7 +780,8 @@ def counterhit_reaction(c, name, reaction):
             if original is not None:
                 c.react_remap[reaction] = original
         if target is None:
-            raise ValueError('cannot retain explicit CH reaction: ' + reaction)
+            raise ValueError('cannot retain explicit %s reaction: %s' % ('CH' if what == 'CH override' else what,
+                                                                         reaction))
         c.link_queued({})
     move = c.T['moves'][c.newidx[c.kn[name]]]
     hits = [dict(h) for h in TS.hits(c.T, move['hit_condition'])]
@@ -603,13 +790,13 @@ def counterhit_reaction(c, name, reaction):
         if any(TS.has(c.T, hit['req'], condition) for condition in (TS.AIR, TS.BOUND, TS.BOUND_TAG)):
             continue
         row = dict(c.T['reactions'][hit['reactions']])
-        row.update(ch=target, crouch_ch=target)
+        row.update({slot: target for slot in slots})
         hit['reactions'] = c.add('reactions', row)
         changed += 1
     if not changed:
-        raise ValueError('no grounded hit entry for CH override: ' + name)
+        raise ValueError('no grounded hit entry for %s: %s' % (what, name))
     move['hit_condition'] = TS.write(c.T, 'hit_conditions', hits)
-    c.stats['explicit counter-hit reactions restored'] += changed
+    c.stats[stat] += changed
 
 
 def air_hit_string(c, source):

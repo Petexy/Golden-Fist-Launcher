@@ -10,9 +10,14 @@ TEKKEN7_ID = 32
 TEKKEN7_CODE = 'mrx'
 CODE = 'mrx'
 SEX = 'male'
-REVISION = 3                  # his gauge (1: packs made before have his EX moves free); its full sound (2);
+REVISION = 4                  # his gauge (1: packs made before have his EX moves free); its full sound (2);
                               # his cancel rows' sound effects, his own back-turned kicks, Demon Flip in the air
-                              # and its Hyakkigozan landing (3)
+                              # and its Hyakkigozan landing (3); Demon Flip's arc in game frames (its grab reaches
+                              # a standing opponent), his chained fireballs' every hit: Shakunetsu's and EX
+                              # hadouken's link by link, 8 frames apart, each its own reaction; EX Shakunetsu's
+                              # and Messatsu Gou Hadou's on consecutive frames, the last one's reaction
+                              # (moveset.PROJ_AT_ONCE); his jump attacks' quick landing after a hit or a block,
+                              # his air Tatsumaki, his air fireballs held as Tekken 7 holds them (4)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (
@@ -133,6 +138,10 @@ MOVESET = {
         'Ry_shoryuB2': ('Mx_saving_cn',),
     },
     'noncontact_special_cancels': ('Ry_hadohB', 'Ry_hadoh', 'Ry_Shadoh', 'Ry_ShadohB', 'Ry_ShadohB2'),
+    # his air Tatsumaki (jump, qcb+3 / 4 / 3+4): Tekken 7's jumps go on to it on a rising (630) and a falling (631)
+    # row, which TTT2 has no test for (specialcancels.restore_jump_specials)
+    'jump_special_inputs': ('Mx_tatumaki_air', 'Mx_tatumaki_airF', 'Mx_tatumaki_airB',
+                            'Mx_tatumaki_airEX', 'Mx_tatumaki_airEXF', 'Mx_tatumaki_airEXB'),
     # Preserve T7's early motion capture and contact-time dispatch.
     'buffered_special_cancels': True,
     'buffered_special_timing': {
@@ -145,6 +154,11 @@ MOVESET = {
         'Co_t_slp00': ('Co_syarp03',),
         'Co_syalp00': ('Co_syarp03',),
     },
+    # Messatsu Gou Hadou (5 x 20) and EX Shakunetsu (3 x 12) hit on consecutive frames, their links as the hits of
+    # one projectile: in TTT2 a link's air reaction carries the victim out of the held next link's reach, so link
+    # by link (Tekken 7's 8 frames apart) the super lands 2 of 5 and EX Shakunetsu 2 of 3 at 2 m; Shakunetsu and
+    # EX hadouken keep Tekken 7's spacing (convert/moveset.py PROJ_AT_ONCE)
+    'projectile_chains_at_once': ('Ry_shinhadouken', 'Ry_ShadohEX'),
     'drop_moves': r'^Mx_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['mx_s%02d' % k for k in range(6)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['mx_w%02d' % k for k in range(2)])],         # win poses

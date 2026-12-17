@@ -116,7 +116,7 @@ jobs:
         # is packed: its --version, and the kit and importer it finds)
         shell: bash
         run: launcher/appimage/make_tarball.sh build-appimage/AppDir build-release/Golden_Fist_Launcher-x86_64.tar.gz
-      - name: The release's three files, for testers and the release job
+      - name: The release's three files for x86-64, for testers and the release job
         # (on every run, as a zip: unpacked by hand, the AppImage may lose its executable bit, so chmod +x it. A
         # test build's .exe (a branch other than main) follows its branch: make_launcher_exe.py)
         uses: actions/upload-artifact@v7
@@ -127,15 +127,336 @@ jobs:
             build-release/Golden_Fist_Launcher-x86_64.AppImage
             build-release/Golden_Fist_Launcher-x86_64.tar.gz
           if-no-files-found: error
+  linux-arm64:
+    # Linux on ARM64: what the two jobs above do for x86-64, in one: the game program's runtime, the launcher, the
+    # kit and their tests, then the launcher's release programs made and checked there. (Fedora: Arch Linux has no
+    # ARM64 image, and older distributions' SDL and Vulkan headers are too old.)
+    name: Linux ARM64 (clang), its release programs
+    runs-on: ubuntu-24.04-arm
+    container: fedora:43
+    steps:
+      - name: Install build dependencies
+        # (mingw64-gcc: the kit's t7helper.exe and t8helper.exe, Windows programs as on x86-64)
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False git cmake ninja-build clang lld llvm gcc-c++ python3
+          python3-numpy python3-pillow libzstd-devel zlib-ng-compat-devel openssl-devel vulkan-headers
+          vulkan-loader-devel SDL3-devel libshaderc-devel mingw64-gcc squashfs-tools curl librsvg2-tools
+          libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel libXi-devel
+          libXScrnSaver-devel libXtst-devel libxkbcommon-devel wayland-devel wayland-protocols-devel libdecor-devel
+          pulseaudio-libs-devel pipewire-devel alsa-lib-devel systemd-devel dbus-devel dbus-daemon mesa-libGL-devel
+          mesa-libEGL-devel mesa-libgbm-devel which file diffutils findutils procps-ng binutils
+      - uses: actions/checkout@v6
+      - run: python3 tools/setup_deps.py --launcher
+      - name: Configure Linux build
+        # (-fPIE, -pie: the kit's objects must be position-independent, and Fedora's Clang makes such ones only when
+        # told to; without them the kit is left out)
+        run: >-
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_FLAGS=-fPIE -DCMAKE_CXX_FLAGS=-fPIE -DCMAKE_EXE_LINKER_FLAGS=-pie
+      - run: cmake --build build-linux --parallel 4
+      - run: ctest --test-dir build-linux --output-on-failure --timeout 180
+      - name: AppImage of the launcher
+        # (Git refuses a repository another user owns: the checkout's, here in a container run as root.)
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir -p build-release
+          launcher/appimage/make_appimage.sh build-release/Golden_Fist_Launcher-aarch64.AppImage build-appimage
+          launcher/appimage/release_checks.sh --launcher build-appimage/AppDir/usr/bin/ttt2-launcher
+          # What an older launcher asks the new AppImage before it switches to it (here without FUSE).
+          version=$(sed -n 's/^set(TTT2_LAUNCHER_VERSION \([0-9.]*\))$/\1/p' launcher/builder/CMakeLists.txt)
+          said=$(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS APPIMAGE_EXTRACT_AND_RUN=1 \
+            build-release/Golden_Fist_Launcher-aarch64.AppImage --version)
+          test "$said" = "ttt2-launcher $version"
+      - name: Launcher as a folder (tar.gz, for systems where AppImages don't start)
+        shell: bash
+        run: launcher/appimage/make_tarball.sh build-appimage/AppDir build-release/Golden_Fist_Launcher-aarch64.tar.gz
+      - name: The release's two files for ARM64, for testers and the release job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files-arm64
+          path: |
+            build-release/Golden_Fist_Launcher-aarch64.AppImage
+            build-release/Golden_Fist_Launcher-aarch64.tar.gz
+          if-no-files-found: error
+  android-apk:
+    # The Android app for phones (arm64-v8a), made as its hand-overs are (tools/android/*.sh, no Gradle; android/
+    # README.md): the launcher, the GPU check, Turnip with libadrenotools, and the kit with the phone's own clang and
+    # lld, with which the phone builds the game from the player's .wua. Nothing of the game is in it (check_apk.py
+    # looks), and it is signed with a key apk.sh makes in this run: a test build (android-sign signs the release's).
+    # The phone's clang and lld (~40 min to build here), Turnip and the downloads are kept in the cache, each under its
+    # scripts' hash and the NDK's version: warm runs take them from there.
+    name: Android ARM64 (APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    env:
+      NDK_VERSION: 30.0.16248370
+      WORK: /home/runner/android-work
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # (the APK's versionCode is the number of commits)
+      - name: Room on the disk (the runner's other SDKs and NDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/share/powershell /usr/local/julia*
+          mkdir -p "$WORK"
+          df -h / "$WORK"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages (the NDK, build-tools and platform the scripts pin)
+        run: |
+          bt=$(sed -n 's/^build_tools_version=//p' tools/android/apk.sh)
+          platform=$(sed -n 's/^platform=//p' tools/android/apk.sh)
+          ndk=$(sed -n 's/^ndk_version=//p' tools/android/build.sh)
+          [ "$ndk" = "$NDK_VERSION" ] || { echo "::error::tools/android/build.sh pins NDK $ndk, this job $NDK_VERSION"; exit 1; }
+          sdkmanager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          { yes || :; } | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "ndk;$ndk" "build-tools;$bt" "platforms;$platform" platform-tools > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Build tools (Turnip's Meson and Python modules, LLVM's Ninja, the icon's rsvg-convert)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ninja-build bison flex glslang-tools librsvg2-bin \
+            python3-mako python3-yaml python3-packaging > /dev/null
+          pipx install meson > /dev/null
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: python3 tools/setup_deps.py
+      - name: Kept clang and lld for the phone
+        id: toolchain
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.WORK }}/toolchain-out
+          key: android-toolchain-arm64-v8a-ndk${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/toolchain.sh') }}
+      - name: clang and lld for the phone (tools/android/toolchain.sh)
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        run: |
+          tools/android/toolchain.sh arm64-v8a "$WORK/llvm" "$WORK/toolchain-out"
+          rm -rf "$WORK/llvm"
+      - if: steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.WORK }}/toolchain-out
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
+      - name: Kept Turnip
+        id: turnip
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.WORK }}/turnip
+          key: android-turnip-ndk${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/turnip.sh') }}
+      - name: Turnip (tools/android/turnip.sh)
+        # (kept: the library, its driver package and Mesa's licence, which the APK's NOTICE quotes)
+        if: steps.turnip.outputs.cache-hit != 'true'
+        run: |
+          tools/android/turnip.sh "$WORK/mesa"
+          mesa=$(ls -d "$WORK"/mesa/source/mesa-*)
+          mkdir -p "$WORK/turnip/source/$(basename "$mesa")/docs"
+          cp "$mesa/docs/license.rst" "$WORK/turnip/source/$(basename "$mesa")/docs/"
+          cp "$WORK"/mesa/libvulkan_freedreno.so "$WORK"/mesa/turnip-mesa-*.zip "$WORK/turnip/"
+          rm -rf "$WORK/mesa"
+      - if: steps.turnip.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.WORK }}/turnip
+          key: ${{ steps.turnip.outputs.cache-primary-key }}
+      - name: Kept libraries (OpenSSL, SDL, zstd, shaderc, libadrenotools) and their sources
+        id: deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.WORK }}/deps/download
+            ${{ env.WORK }}/deps/source
+            ${{ env.WORK }}/deps/arm64-v8a/prefix
+          key: android-deps-arm64-v8a-ndk${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/build.sh', 'tools/android/sysroot.sh') }}
+      - name: The app's native part with the kit (tools/android/build.sh)
+        run: KIT=1 LAUNCHER=1 tools/android/build.sh arm64-v8a "$WORK/deps" "$WORK/build-arm64-v8a"
+      - name: The kit completed (tools/android/sysroot.sh), and the phone's build tools beside it
+        run: |
+          stage=$WORK/stage-arm64-v8a
+          rm -rf "$stage" && mkdir -p "$stage/tools"
+          cp -a "$WORK/build-arm64-v8a/launcher/kit" "$stage/kit"
+          tools/android/sysroot.sh arm64-v8a "$stage/kit" "$WORK/toolchain-out" "$WORK/deps"
+          cp "$WORK/toolchain-out/libclang-ld-lld.so" "$WORK"/build-arm64-v8a/launcher/kit-tools/*.so "$stage/tools/"
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.WORK }}/deps/download
+            ${{ env.WORK }}/deps/source
+            ${{ env.WORK }}/deps/arm64-v8a/prefix
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: The APK (tools/android/apk.sh)
+        run: |
+          TURNIP=$WORK/turnip tools/android/apk.sh "$WORK/deps" "$WORK/apk" \
+            "arm64-v8a=$WORK/build-arm64-v8a,$WORK/stage-arm64-v8a"
+          rm -f "$WORK/apk/debug.keystore" # (this run's throwaway key)
+      - name: The APK's checks (tools/android/check_apk.py)
+        # (signature v2+, no v1; package, versionCode = the commits, SDK levels; exactly the libraries and the kit, no
+        # game; zipalign; every library's LOAD segments aligned for 16 KB pages; size)
+        run: python3 tools/android/check_apk.py "$WORK/apk/golden-fist-launcher-debug.apk" --abi arm64-v8a --kit --turnip
+      - name: The APK, for testers and the release
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-apk-arm64
+          path: ${{ env.WORK }}/apk/golden-fist-launcher-debug.apk
+          compression-level: 0
+          if-no-files-found: error
+  android-emulator:
+    # The app's code on the x86_64 emulator (KVM, no window): the tests (the PC's tests/ and the launcher's,
+    # cross-built; ctest runs each there through adb: tools/android/run_tests.sh, and tools/android/tests-excluded.txt
+    # says which cannot run there and why), then the x86_64 APK installed and started as a player first starts it
+    # (tools/android/smoke_apk.sh), on Android 17 (API 37) and Android 13 (API 33, the app's lowest).
+    name: Android x86_64 (emulator tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      NDK_VERSION: 30.0.16248370
+      WORK: /home/runner/android-work
+      IMAGE_37: system-images;android-37.0;google_apis;x86_64
+      IMAGE_33: system-images;android-33;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # (the APK's versionCode is the number of commits)
+      - name: Room on the disk (the runner's other SDKs and NDKs)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/share/powershell /usr/local/julia*
+          mkdir -p "$WORK/logs"
+          df -h / "$WORK"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK packages (the scripts' NDK, build-tools and platform; the emulator and its two images)
+        run: |
+          bt=$(sed -n 's/^build_tools_version=//p' tools/android/apk.sh)
+          platform=$(sed -n 's/^platform=//p' tools/android/apk.sh)
+          ndk=$(sed -n 's/^ndk_version=//p' tools/android/build.sh)
+          [ "$ndk" = "$NDK_VERSION" ] || { echo "::error::tools/android/build.sh pins NDK $ndk, this job $NDK_VERSION"; exit 1; }
+          sdkmanager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          { yes || :; } | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "ndk;$ndk" "build-tools;$bt" "platforms;$platform" platform-tools emulator \
+            "$IMAGE_37" "$IMAGE_33" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Build tools (Ninja, the icon's rsvg-convert)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ninja-build librsvg2-bin > /dev/null
+      - run: python3 tools/setup_deps.py
+      - name: Kept libraries (OpenSSL, SDL, zstd, shaderc) and their sources
+        id: deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ${{ env.WORK }}/deps/download
+            ${{ env.WORK }}/deps/source
+            ${{ env.WORK }}/deps/x86_64/prefix
+          key: android-deps-x86_64-ndk${{ env.NDK_VERSION }}-${{ hashFiles('tools/android/build.sh') }}
+      - name: The app's native part and the tests for x86_64 (tools/android/build.sh)
+        run: TESTS=1 LAUNCHER=1 tools/android/build.sh x86_64 "$WORK/deps" "$WORK/build-x86_64"
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.WORK }}/deps/download
+            ${{ env.WORK }}/deps/source
+            ${{ env.WORK }}/deps/x86_64/prefix
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+      - name: The x86_64 APK (tools/android/apk.sh, without the kit) and its checks
+        id: apk
+        run: |
+          tools/android/apk.sh "$WORK/deps" "$WORK/apk" "x86_64=$WORK/build-x86_64"
+          python3 tools/android/check_apk.py "$WORK/apk/golden-fist-launcher-debug.apk" --abi x86_64
+      - name: KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 17 (API 37) - the tests, then the app started
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        run: tools/android/emulator.sh session 37 "$IMAGE_37" 5554 "$WORK/build-x86_64" "$WORK/apk/golden-fist-launcher-debug.apk" "$WORK/logs/api37"
+      - name: Android 13 (API 33) - the tests, then the app started
+        if: ${{ !cancelled() && steps.apk.outcome == 'success' }}
+        run: tools/android/emulator.sh session 33 "$IMAGE_33" 5556 "$WORK/build-x86_64" "$WORK/apk/golden-fist-launcher-debug.apk" "$WORK/logs/api33"
+      - name: What the emulators saw (logs, logcat, screenshots)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-emulator-logs
+          path: ${{ env.WORK }}/logs
+          if-no-files-found: ignore
+  android-sign:
+    # The release's APK: android-apk's, signed anew with the app's own key (the hand-overs' certificate, so that a
+    # release installs over the app players have), only where the draft release is made (main), in the protected
+    # environment "release" (main or a v* tag only; each run waits for its reviewer's approval). Its secrets are used
+    # in this job's one step only, and nowhere else: android/README.md, "Release signing".
+    name: Android APK signed for the release (main)
+    needs: [android-apk]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Android SDK build-tools (apksigner, zipalign)
+        run: |
+          bt=$(sed -n 's/^build_tools_version=//p' tools/android/apk.sh)
+          sdkmanager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          { yes || :; } | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "build-tools;$bt" > /dev/null
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-apk-arm64
+          path: ${{ runner.temp }}/apk
+      - name: Sign the APK with the app's key
+        # (The keystore and its password as files, made under umask 077 in the runner's temporary folder and read by
+        # apksigner there (tools/android/sign_apk.sh: never on a command line), deleted as the step ends, failed or
+        # not. The certificate must be the app's, else nothing is signed.)
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          IN: ${{ runner.temp }}/apk/golden-fist-launcher-debug.apk
+          OUT: ${{ runner.temp }}/release-files/Golden_Fist_Launcher-android-arm64.apk
+          CERT: 82166ee6e274644557b4592eb7a1a79f4a1bede53b40d0799c66471204e79853
+        run: |
+          umask 077
+          key=$RUNNER_TEMP/release-key
+          rm -rf "$key" && mkdir "$key"
+          trap 'rm -rf "$key"' EXIT
+          [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$APK_KEY_ALIAS" ] ||
+            { echo "::error::the environment release has not the three secrets (android/README.md)"; exit 1; }
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$key/keystore"
+          printf '%s\n' "$KEYSTORE_PASSWORD" > "$key/password"
+          unset KEYSTORE_B64 KEYSTORE_PASSWORD
+          mkdir -p "$(dirname "$OUT")"
+          APK_KEYSTORE=$key/keystore APK_KEYSTORE_PASS_FILE=$key/password tools/android/sign_apk.sh "$IN" "$OUT" "$CERT"
+          rm -rf "$key"
+          echo "signed: $(basename "$OUT") $(sha256sum "$OUT" | cut -d ' ' -f 1)"
+      - name: The signed APK, for the release job
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files-android
+          path: ${{ runner.temp }}/release-files/Golden_Fist_Launcher-android-arm64.apk
+          compression-level: 0
+          if-no-files-found: error
   release:
     # A push to main (or a run started by hand on main) with every job green makes the release's DRAFT, or brings
     # it up to date: tag v<version> (TTT2_LAUNCHER_VERSION in launcher/builder/CMakeLists.txt), title "Golden Fist
     # Launcher <version>", target this commit, notes = CHANGELOG.md's section of that version and
     # .github/release/footer.md with the files' checksums (tools/release_notes.py), and the launcher job's three
-    # files, nothing else (old launchers take the first .exe or .AppImage they find). The tag is made when the
-    # draft is published, by hand; once v<version> is published, nothing is changed.
+    # files, the linux-arm64 job's two and android-sign's APK, nothing else (a launcher takes the file named for its
+    # processor: another x86_64 .exe or .AppImage could be taken in its place). The tag is made when the draft is
+    # published, by hand; once v<version> is published, nothing is changed.
     name: Draft release (main)
-    needs: [linux, launcher, windows]
+    needs: [linux, launcher, linux-arm64, windows, android-emulator, android-sign]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
@@ -149,7 +470,15 @@ jobs:
         with:
           name: release-files
           path: ${{ runner.temp }}/release-files
-      - name: Draft release v<version> with the three files
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files-arm64
+          path: ${{ runner.temp }}/release-files
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files-android
+          path: ${{ runner.temp }}/release-files
+      - name: Draft release v<version> with the six files
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -160,10 +489,11 @@ jobs:
           version=$(sed -n 's/^set(TTT2_LAUNCHER_VERSION \([0-9.]*\))$/\1/p' launcher/builder/CMakeLists.txt)
           [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::no TTT2_LAUNCHER_VERSION in launcher/builder/CMakeLists.txt"; exit 1; }
           tag=v$version
-          names=(Golden_Fist_Launcher-x86_64.exe Golden_Fist_Launcher-x86_64.AppImage Golden_Fist_Launcher-x86_64.tar.gz)
+          names=(Golden_Fist_Launcher-x86_64.exe Golden_Fist_Launcher-x86_64.AppImage Golden_Fist_Launcher-x86_64.tar.gz
+            Golden_Fist_Launcher-aarch64.AppImage Golden_Fist_Launcher-aarch64.tar.gz Golden_Fist_Launcher-android-arm64.apk)
           files=()
           for name in "${names[@]}"; do
-            [ -s "$FILES/$name" ] || { echo "::error::the artifact release-files has no $name"; exit 1; }
+            [ -s "$FILES/$name" ] || { echo "::error::the artifacts release-files, release-files-arm64 and release-files-android have no $name"; exit 1; }
             files+=("$FILES/$name")
           done
           # The AppImage is this version (as an old launcher asks it; here on the runner's Ubuntu, without FUSE).
@@ -171,6 +501,12 @@ jobs:
           said=$(cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY APPIMAGE_EXTRACT_AND_RUN=1 \
             "$FILES/Golden_Fist_Launcher-x86_64.AppImage" --version)
           [ "$said" = "ttt2-launcher $version" ] || { echo "::error::the AppImage says \"$said\", not \"ttt2-launcher $version\""; exit 1; }
+          # The other is ARM64's (its ELF header's e_machine: 183); its job asked it its version, this runner cannot.
+          machine=$(od -An -tx1 -j18 -N2 "$FILES/Golden_Fist_Launcher-aarch64.AppImage" | tr -d ' \n')
+          [ "$machine" = b700 ] || { echo "::error::Golden_Fist_Launcher-aarch64.AppImage is not an ARM64 program"; exit 1; }
+          # The APK is a zip (android-sign checked its signature: the app's certificate).
+          [ "$(head -c 4 "$FILES/Golden_Fist_Launcher-android-arm64.apk" | od -An -tx1 | tr -d ' \n')" = 504b0304 ] ||
+            { echo "::error::Golden_Fist_Launcher-android-arm64.apk is not an APK"; exit 1; }
 
           # The releases with that tag (drafts too: this token may see them), as "id draft" lines.
           found=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
@@ -200,7 +536,7 @@ jobs:
               '{name: $name, target_commitish: $target, body: $body, draft: true}' > "$RUNNER_TEMP/edit.json"
             gh api -X PATCH "repos/$GH_REPO/releases/$id" --input "$RUNNER_TEMP/edit.json" > /dev/null
             gh release upload "$tag" "${files[@]}" --clobber
-            # Nothing but the three files (an old name's .exe or .AppImage would be taken by old launchers).
+            # Nothing but the six files (a launcher could take another .exe or .AppImage for the one it needs).
             gh api --paginate "repos/$GH_REPO/releases/$id/assets?per_page=100" -q '.[] | "\(.id) \(.name)"' |
               while read -r asset name; do
                 case " ${names[*]} " in
@@ -211,7 +547,7 @@ jobs:
             echo "::notice::updated the draft release $tag ($title) to $GITHUB_SHA"
           fi
 
-          # GitHub's digest of each asset is the file's SHA-256 (the notes' table), and there are only those three.
+          # GitHub's digest of each asset is the file's SHA-256 (the notes' table), and there are only those six.
           want=$(for f in "${files[@]}"; do echo "$(basename "$f") sha256:$(sha256sum "$f" | cut -d ' ' -f 1)"; done | sort)
           for _ in 1 2 3 4 5 6; do
             assets=$(gh api "repos/$GH_REPO/releases/$id" -q '.assets[] | "\(.name) \(.digest)"' | sort)
@@ -220,7 +556,7 @@ jobs:
           done
           echo "$assets"
           if [ "$assets" != "$want" ]; then
-            printf '::error::the draft'\''s assets are not the three files:\n%s\nexpected:\n%s\n' "$assets" "$want"
+            printf '::error::the draft'\''s assets are not the six files:\n%s\nexpected:\n%s\n' "$assets" "$want"
             exit 1
           fi
   windows:

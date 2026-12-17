@@ -29,7 +29,7 @@
     {"k": "label", "t": "The first time something is shown, it may appear a few frames late instead of the game stopping for a moment while its shader is made.", "tone": "dim"},
     {"k": "switch", "id": "async-shaders", "on": false, "s": true},
     {"k": "label", "t": "Prepare shaders before playing"},
-    {"k": "label", "t": "Play first makes ready the shaders the game has used on this PC so far, so that it does not stop for them again, for instance after a graphics driver update. What it has never shown yet is still made the first time.", "tone": "dim"},
+    {"k": "label", "t": "Play first makes ready the shaders the game has used on this PC so far, so that it does not stop for them again, for instance after a graphics driver or game update. What it has never shown yet is still made the first time.", "tone": "dim"},
     {"k": "switch", "id": "precompile-shaders", "on": false, "s": true},
     {"k": "label", "t": "Keyboard", "tone": "heading"},
     {"k": "label", "t": "Keys by position on the keyboard; the game uses them as the Wii U GamePad's buttons. Changes apply at once, also while the game runs.", "tone": "dim"},

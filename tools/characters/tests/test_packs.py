@@ -493,6 +493,8 @@ class SourceCopy(unittest.TestCase):
 class Status(unittest.TestCase):
     def test_outdated_packs(self):
         with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(launcher, 'tekken7', return_value={'found': True, 'path': d, 'error': None,
+                                                                     'readable': True}), \
                 mock.patch.dict(os.environ, HOME=d, TTT2_CHARACTERS=os.path.join(d, 'packs')):
             packs = os.path.join(d, 'packs')
             old_kazumi(packs)

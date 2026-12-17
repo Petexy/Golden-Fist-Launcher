@@ -40,6 +40,8 @@ enum class TaskKind {
     kUpdate,          // the game program built again (Linux ttt2-build update, Windows worker "upgrade")
     kImport,          // characters added or updated
     kRemove,          // characters removed
+    kExportFile,      // added fighters written into a file, for another computer of the player's
+    kFileImport,      // fighters taken from such a file
     kUninstall,       // Linux: in-process, no Cancel
     kLauncherUpdate,  // the launcher's own update (AppImage, or the Windows worker "launcher")
     kLauncherFiles,   // Windows: a test build's files from its branch (worker "files")
@@ -81,12 +83,16 @@ struct Caps {
     bool game_error_report = false; // Linux: "The game stopped with an error (exit code N)..." (Windows: the log)
     bool game_outside = false;      // Linux: a game started outside the launcher is seen (/proc)
     bool branch_updates = false;    // Windows: a test build's files from its branch ("Newer changes are on X")
+    // Fighters > "Import fighters from a file" stands first, and what Tekken 7 and 8 from Steam would need is not
+    // listed as missing while neither is there (ARM64, where they are seldom there; every other way stays).
+    bool file_first = false;
     std::set<TaskKind> cancellable; // the tasks whose Cancel works
     ClosePolicy close_policy = ClosePolicy::kAskStopAndQuit;
     // The banner's note: "native Linux program" / "native Windows program".
     const char* platform_name = "Linux";
 
-    static Caps linux_caps();
+    // processor: whose launcher it is (file_first on ARM64); tests that replay recordings give it.
+    static Caps linux_caps(Processor processor = kProcessor);
     static Caps windows_caps();
 };
 
@@ -123,6 +129,16 @@ struct TaskFacts {
     TaskKind kind = TaskKind::kRefusal;
     std::string title; // "Adding Kazumi Mishima"
     bool cancelled = false;
+};
+
+// The page that writes fighters into a file or takes them from one (Fighters > Export / Import), while it is open.
+struct Transfer {
+    bool importing = false;
+    fs::path file;        // importing: the file chosen
+    bool loading = false; // ... it is looked at now (launcher.py file)
+    std::optional<FighterFile> contents; // ... what is in it
+    std::string error;                   // ... why that cannot be told
+    std::set<std::string> picked;        // the fighters ticked
 };
 
 // Windows only: what `main.py --query state` answers (facts, never
@@ -219,6 +235,7 @@ struct Facts {
     Owned owned;
     std::map<std::string, bool> outfits; // the outfit boxes clicked, by character
     bool dlc_expanded = false;
+    std::optional<Transfer> transfer; // Fighters' Export / Import page, while it is open
 
     std::optional<TaskFacts> task;     // the task that runs
     std::optional<MainNews> main_news; // what main (or a test build's branch) has beyond this build
@@ -232,5 +249,12 @@ struct Facts {
 
     WindowsState windows; // (Windows only)
 };
+
+#if defined(__ANDROID__)
+// A chosen file as shown: Android's picker gives a content:// document, whose name its provider says (the app
+// remembers it once it knows it); before that, and for a file, its file name.
+std::string shown_file_name(const fs::path& file);
+void remember_document_name(const std::string& uri, const std::string& name);
+#endif
 
 } // namespace launcher::model

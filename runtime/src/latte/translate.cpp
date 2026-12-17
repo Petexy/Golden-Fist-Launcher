@@ -4,9 +4,13 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <map>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -16,6 +20,8 @@ namespace {
 using namespace isa;
 
 constexpr char kChan[] = "xyzw";
+// A fetch from a buffer id outside the tables: an empty buffer.
+constexpr const char* kNoBuffer = "uvec4(0)";
 
 std::string format(const char* fmt, ...) {
     char buffer[1024];
@@ -90,6 +96,18 @@ private:
         return format("rel_store(%u + %s, %d, %s);", index, index_register(index_mode).c_str(),
                       static_cast<int>(std::string_view("xyzw").find(chan)), value.c_str());
     }
+#if !defined(__x86_64__) && !defined(_M_X64)
+    static std::string clear_registers_named(const std::string& text) {
+        std::set<int> named;
+        for (size_t at = text.find("R["); at != std::string::npos; at = text.find("R[", at + 2)) {
+            const bool whole = at == 0 || (!std::isalnum(static_cast<unsigned char>(text[at - 1])) && text[at - 1] != '_');
+            if (whole && std::isdigit(static_cast<unsigned char>(text[at + 2]))) named.insert(std::atoi(text.c_str() + at + 2));
+        }
+        std::string clears;
+        for (int k : named) clears += format("    R[%d] = ivec4(0);\n", k);
+        return clears;
+    }
+#endif
     // TEX/VTX/export relative registers add the loop index aL (ALU
     // operands choose with their INDEX_MODE).
     static constexpr uint32_t kLoopIndex = 4;
@@ -122,7 +140,7 @@ private:
     std::string alu_result(const AluInstruction& in, const AluGroup& group, const CfInstruction& cf);
 
     // ------------------------------------------------------------ fetches
-    std::string fetch_value(const std::string& buffer, const std::string& offset, uint32_t data_format,
+    std::string fetch_value(const std::string& buffer, const std::string& index, uint32_t offset, uint32_t data_format,
                             uint32_t num_format, bool is_signed, uint32_t endian, bool raw32);
     void emit_vertex_fetch(const VtxInstruction& v);
     void emit_buffer_fetch(const TexInstruction& t);
@@ -157,6 +175,8 @@ private:
     uint32_t texture_mask_ = 0;
     uint32_t constant_bank_mask_ = 0; // kcache banks read
     uint32_t constant_bank_extent_[16] = {}; // bytes of each bank read (UINT32_MAX: any)
+    uint32_t block_mask_ = 0;                // banks read at fixed indices through a copy
+    uint32_t block_extent_[16] = {};
     uint32_t buffer_mask_ = 0;        // buffer resources fetched from
     uint32_t shadow_mask_ = 0;
     bool uses_registers_ = false;
@@ -263,6 +283,15 @@ std::string Translator::raw_source(const AluInstruction& in, int s, const AluGro
         // or anywhere when the index is relative.
         uint32_t& extent = constant_bank_extent_[lock.bank & 15];
         extent = src.rel ? UINT32_MAX : std::max(extent, (index + 1) * 16);
+        // A fixed index: from the block's copy (abi::kVsBlockBinding), for
+        // the first few banks; a relative one reads the block in place.
+        const uint32_t bank_bit = 1u << (lock.bank & 15);
+        if (!src.rel && (index + 1) * 16 <= abi::kMaxBlockBytes &&
+            ((block_mask_ & bank_bit) || std::popcount(block_mask_) < static_cast<int>(abi::kMaxBlockBindings))) {
+            block_mask_ |= bank_bit;
+            block_extent_[lock.bank & 15] = std::max(block_extent_[lock.bank & 15], (index + 1) * 16);
+            return format("int(cb%s%u.v[%uu].%c)", vs_ ? "v" : "p", lock.bank & 15, index, c);
+        }
         return format("kc(%uu, %s).%c", lock.bank, i.c_str(), c);
     }
     if (sel >= alu::kConstFile) {
@@ -557,17 +586,19 @@ void Translator::emit_alu_clause(const Program& program, const CfInstruction& cf
 
 // ----------------------------------------------------------------- fetches
 
-// Emits `uvec4 w`, the raw words of an element at `offset` (a uint byte
-// offset) in `buffer` (a uvec4 buffer descriptor), into the current block
-// and returns an ivec4 expression for the element's four components.
-std::string Translator::fetch_value(const std::string& buffer, const std::string& offset, uint32_t data_format,
-                                    uint32_t num_format, bool is_signed, uint32_t endian, bool raw32) {
+// Emits `uvec4 w`, the raw words of element `index` (a uint expression)
+// at byte `offset` of its stride in `buffer` (a uvec4 buffer descriptor),
+// into the current block and returns an ivec4 expression for the element's
+// four components.
+std::string Translator::fetch_value(const std::string& buffer, const std::string& index, uint32_t offset,
+                                    uint32_t data_format, uint32_t num_format, bool is_signed, uint32_t endian,
+                                    bool raw32) {
     const uint32_t bytes = fetch_format_bytes(data_format);
     if (bytes == 0) {
         fail(format("unsupported fetch data format 0x%X", data_format));
         return "ivec4(0)";
     }
-    line("uint off = " + offset + ";");
+    line(format("uint off = %s * %s.w + %uu;", index.c_str(), buffer.c_str(), offset));
     std::string words;
     const uint32_t count = (bytes + 3) / 4;
     for (uint32_t i = 0; i < 4; ++i) {
@@ -575,14 +606,33 @@ std::string Translator::fetch_value(const std::string& buffer, const std::string
         words += i < count ? format("gload(%s, off + %uu, %uu)", buffer.c_str(), i * 4, std::min(4u, bytes - i * 4))
                            : std::string("0u");
     }
-    std::string w = "uvec4(" + words + ")";
+    line("uvec4 w;");
+    if (buffer == kNoBuffer) {
+        line("w = uvec4(0u);"); // (as gload reads an empty buffer, without an address to read)
+    } else if (offset % 4 == 0) {
+        // An element inside a buffer whose start and stride are whole words
+        // (all of the title's): its words read at once, one load of them
+        // all, which the GPU waits for once.
+        open(format("if (((%s.x | %s.w) & 3u) == 0u && off + %uu <= %s.z)", buffer.c_str(), buffer.c_str(), bytes,
+                    buffer.c_str()));
+        line(format("GuestWords p = GuestWords(%s.xy);", buffer.c_str()));
+        line("uint i = off >> 2u;");
+        std::string direct;
+        for (uint32_t i = 0; i < 4; ++i) direct += i == 0 ? "p.w[i]" : i < count ? format(", p.w[i + %uu]", i) : ", 0u";
+        line("w = uvec4(" + direct + ");");
+        close(" else {");
+        ++indent_;
+        line("w = uvec4(" + words + ");");
+        close();
+    } else {
+        line("w = uvec4(" + words + ");");
+    }
     switch (endian) { // SQ_ENDIAN
-    case 1: w = "swap16(" + w + ")"; break;
-    case 2: w = "swap32(" + w + ")"; break;
-    case 3: w = "swap64(" + w + ")"; break;
+    case 1: line("w = swap16(w);"); break;
+    case 2: line("w = swap32(w);"); break;
+    case 3: line("w = swap64(w);"); break;
     default: break;
     }
-    line("uvec4 w = " + w + ";");
     // Components (uvec4), their count and bit width.
     std::string c;
     int bits = 32;
@@ -668,7 +718,7 @@ void Translator::emit_vertex_fetch(const VtxInstruction& v) {
         return;
     }
     const int buffer = static_cast<int>(v.buffer_id) - 160;
-    const std::string b = (buffer >= 0 && buffer < 16) ? format("dc.vb[%d]", buffer) : std::string("uvec4(0)");
+    const std::string b = (buffer >= 0 && buffer < 16) ? format("dc.vb[%d]", buffer) : std::string(kNoBuffer);
     if (buffer >= 0 && buffer < 16) {
         // Bytes read from the vertex's start: the words of the element at
         // `offset`, and the next word when they are not aligned (gload).
@@ -695,8 +745,7 @@ void Translator::emit_vertex_fetch(const VtxInstruction& v) {
         if (v.fetch_type != vtx::kNoIndexOffset) index = "(" + index + " + dc.vtx.x)";
     }
     open("");
-    const std::string value = fetch_value(b, index + " * " + b + ".w + " + format("%uu", v.offset), v.data_format,
-                                          v.num_format, v.format_signed, v.endian, false);
+    const std::string value = fetch_value(b, index, v.offset, v.data_format, v.num_format, v.format_signed, v.endian, false);
     line("ivec4 f = " + value + ";");
     const char* one = v.num_format == 1 ? "1" : "0x3F800000";
     for (int i = 0; i < 4; ++i) {
@@ -712,13 +761,13 @@ void Translator::emit_buffer_fetch(const TexInstruction& t) {
     const VtxInstruction& v = t.vtx;
     const int slot = static_cast<int>(v.buffer_id) - 128;
     const char* stage = vs_ ? "vs" : "ps";
-    const std::string b = (slot >= 0 && slot < 16) ? format("dc.%s_buf[%d]", stage, slot) : "uvec4(0)";
+    const std::string b = (slot >= 0 && slot < 16) ? format("dc.%s_buf[%d]", stage, slot) : kNoBuffer;
     if (slot >= 0 && slot < 16) buffer_mask_ |= 1u << slot;
     const std::string index = format("uint(%s.%c)", gpr(v.src_gpr, v.src_rel, kLoopIndex).c_str(), kChan[v.src_sel_x & 3]);
     // Uniform blocks GX2 binds as buffers hold raw 32-bit words (32_32_32_32).
     const uint32_t data_format = v.use_const_fields ? 0x22 : v.data_format;
     open("");
-    const std::string value = fetch_value(b, index + " * " + b + ".w + " + format("%uu", v.offset), data_format,
+    const std::string value = fetch_value(b, index, v.offset, data_format,
                                           v.num_format, v.format_signed, v.use_const_fields ? 0 : v.endian,
                                           v.use_const_fields);
     line("ivec4 f = " + value + ";");
@@ -812,8 +861,12 @@ void Translator::emit_texture(const TexInstruction& t) {
         }
         coord += ")";
         if (unnormalized) {
-            line(format("vec%d size = vec%d(textureSize(%s, 0)) / tex_scale(%uu);", std::max(coords, 2), std::max(coords, 2),
-                        sampler.c_str(), slot));
+            // (By axis: a picture wider than 16:9 scales x more than y.)
+            const int n = std::max(coords, 2);
+            const std::string by_axis = n == 2   ? format("tex_scale2(%uu)", slot)
+                                        : n == 3 ? format("vec3(tex_scale2(%uu), tex_scale(%uu))", slot, slot)
+                                                 : format("vec4(tex_scale2(%uu), tex_scale(%uu), tex_scale(%uu))", slot, slot, slot);
+            line(format("vec%d size = vec%d(textureSize(%s, 0)) / %s;", n, n, sampler.c_str(), by_axis.c_str()));
             std::string scaled = std::string(kVec[coords]) + "(";
             for (int i = 0; i < coords; ++i) {
                 if (i) scaled += ", ";
@@ -840,15 +893,19 @@ void Translator::emit_texture(const TexInstruction& t) {
             else if (spatial == 2) o = format("%s(%d, %d)", kIvec[2], t.offset[0] / 2, t.offset[1] / 2);
             else o = format("%s(%d, %d, %d)", kIvec[3], t.offset[0] / 2, t.offset[1] / 2, t.offset[2] / 2);
             offset = ", " + o;
+            // (The scale by axis: x, y, then the y one for a third.)
+            const std::string ts = spatial == 1   ? format("tex_scale2(%uu).x", slot)
+                                   : spatial == 2 ? format("tex_scale2(%uu)", slot)
+                                                  : format("vec3(tex_scale2(%uu), tex_scale(%uu))", slot, slot);
             if (coords == spatial) {
-                scaled_coord = format("(%s + %s(%s) * tex_scale(%uu) / %s(textureSize(%s, 0)))", coord.c_str(),
-                                      kVec[spatial], o.c_str(), slot, kVec[spatial], sampler.c_str());
+                scaled_coord = format("(%s + %s(%s) * %s / %s(textureSize(%s, 0)))", coord.c_str(),
+                                      kVec[spatial], o.c_str(), ts.c_str(), kVec[spatial], sampler.c_str());
             } else {
                 // Arrays: the layer is the last coordinate and takes no offset.
                 const char* sw = spatial == 1 ? "x" : "xy";
-                scaled_coord = format("vec%d(%s.%s + %s(%s) * tex_scale(%uu) / %s(textureSize(%s, 0).%s), %s.%c)", coords,
-                                      coord.c_str(), sw, kVec[spatial], o.c_str(), slot, kVec[spatial], sampler.c_str(),
-                                      sw, coord.c_str(), kChan[spatial]);
+                scaled_coord = format("vec%d(%s.%s + %s(%s) * %s / %s(textureSize(%s, 0).%s), %s.%c)", coords,
+                                      coord.c_str(), sw, kVec[spatial], o.c_str(), ts.c_str(), kVec[spatial],
+                                      sampler.c_str(), sw, coord.c_str(), kChan[spatial]);
             }
         } else {
             fail("texture offset in half texels");
@@ -924,7 +981,7 @@ void Translator::emit_texture(const TexInstruction& t) {
     case kFetch4:
         call = sample_call(coord, offset);
         if (!scaled_coord.empty()) {
-            call = format("(tex_scale(%uu) == 1.0 ? %s : %s)", slot, call.c_str(), sample_call(scaled_coord, "").c_str());
+            call = format("(tex_scale2(%uu) == vec2(1.0) ? %s : %s)", slot, call.c_str(), sample_call(scaled_coord, "").c_str());
         }
         break;
     case kLd: {
@@ -933,14 +990,23 @@ void Translator::emit_texture(const TexInstruction& t) {
         // Texel coordinates scale with the texture; an array layer does not.
         // floor(c * scale + 0.5) is c * scale at the whole scales, and at
         // 1.5 an image texel inside the title's texel c.
-        constexpr const char* kScaled = "int(floor(float(%s.%c) * tex_scale(%uu) + 0.5))";
+        // (By axis: x, y, then the y scale for a third.)
+#if !defined(__ANDROID__)
+        constexpr const char* kScaled[3] = {"int(floor(float(%s.%c) * tex_scale2(%uu).x + 0.5))",
+                                            "int(floor(float(%s.%c) * tex_scale2(%uu).y + 0.5))",
+                                            "int(floor(float(%s.%c) * tex_scale(%uu) + 0.5))"};
+#else // (below 1 the image texel under the title's texel's middle: tex_texel)
+        constexpr const char* kScaled[3] = {"tex_texel(float(%s.%c), tex_scale2(%uu).x)",
+                                            "tex_texel(float(%s.%c), tex_scale2(%uu).y)",
+                                            "tex_texel(float(%s.%c), tex_scale(%uu))"};
+#endif
         for (int i = 0; i < coords; ++i) {
             const bool texel = i < spatial;
-            args += (i ? ", " : "") + format(texel ? kScaled : "%s.%c", gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(),
-                                            kChan[t.src_sel[i] & 3], slot);
+            args += (i ? ", " : "") + format(texel ? kScaled[std::min(i, 2)] : "%s.%c",
+                                            gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(), kChan[t.src_sel[i] & 3], slot);
         }
         if (coords == 1) call = format("texelFetch(%s, %s, %s.%c)", sampler.c_str(),
-                                       format(kScaled, gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(),
+                                       format(kScaled[0], gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(),
                                               kChan[t.src_sel[0] & 3], slot).c_str(),
                                        gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(), kChan[t.src_sel[3] & 3]);
         else call = format("texelFetch(%s, %s%s), %s.%c)", sampler.c_str(), ic.c_str(), args.c_str(), gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(), kChan[t.src_sel[3] & 3]);
@@ -948,11 +1014,19 @@ void Translator::emit_texture(const TexInstruction& t) {
     }
     case kGetTextureInfo: {
         const std::string lod = format("%s.%c", gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(), kChan[t.src_sel[0] & 3]);
-        const std::string ts = format("int(tex_scale(%uu))", slot);
-        if (coords == 1) call = format("ivec4(textureSize(%s, %s) / %s, 0, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), sampler.c_str());
-        else if (coords == 2) call = format("ivec4(textureSize(%s, %s) / %s, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), sampler.c_str());
-        else if (array) call = format("ivec4(textureSize(%s, %s) / ivec3(%s, %s, 1), textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), ts.c_str(), sampler.c_str());
-        else call = format("ivec4(textureSize(%s, %s) / %s, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), ts.c_str(), sampler.c_str());
+        // (By axis: x, y, then the y scale for a 3D texture's depth.)
+#if !defined(__ANDROID__)
+        const std::string tx = format("int(tex_scale2(%uu).x)", slot), txy = format("ivec2(tex_scale2(%uu))", slot);
+        const std::string tz = format("int(tex_scale(%uu))", slot);
+#else // (below 1 the fractional case below gives the size; never a division by 0 first)
+        const std::string tx = format("max(1, int(tex_scale2(%uu).x))", slot),
+                          txy = format("max(ivec2(1), ivec2(tex_scale2(%uu)))", slot);
+        const std::string tz = format("max(1, int(tex_scale(%uu)))", slot);
+#endif
+        if (coords == 1) call = format("ivec4(textureSize(%s, %s) / %s, 0, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), tx.c_str(), sampler.c_str());
+        else if (coords == 2) call = format("ivec4(textureSize(%s, %s) / %s, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), txy.c_str(), sampler.c_str());
+        else if (array) call = format("ivec4(textureSize(%s, %s) / ivec3(%s, 1), textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), txy.c_str(), sampler.c_str());
+        else call = format("ivec4(textureSize(%s, %s) / ivec3(%s, %s), textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), txy.c_str(), tz.c_str(), sampler.c_str());
         // Queried once: the destination may be the LOD's register.
         line("ivec4 q = " + call + ";");
         // An upscaled texture's size divides exactly at the whole scales.
@@ -962,13 +1036,14 @@ void Translator::emit_texture(const TexInstruction& t) {
         // dimensions: layers and a 3D texture's depth are not upscaled.)
         if (!cube) {
             const std::string size0 = format("textureSize(%s, 0)", sampler.c_str());
-            const std::string fractional = format("if (fract(tex_scale(%uu)) != 0.0) ", slot);
             if (spatial == 1) {
-                line(fractional + format("q.x = max(1, int(round(float(%s) / tex_scale(%uu))) >> %s);",
-                                         (array ? size0 + ".x" : size0).c_str(), slot, lod.c_str()));
+                line(format("if (fract(tex_scale2(%uu).x) != 0.0) ", slot) +
+                     format("q.x = max(1, int(round(float(%s) / tex_scale2(%uu).x)) >> %s);",
+                            (array ? size0 + ".x" : size0).c_str(), slot, lod.c_str()));
             } else {
-                line(fractional + format("q.xy = max(ivec2(1), ivec2(round(vec2(%s.xy) / tex_scale(%uu))) >> %s);",
-                                         size0.c_str(), slot, lod.c_str()));
+                line(format("if (fract(tex_scale2(%uu)) != vec2(0.0)) ", slot) +
+                     format("q.xy = max(ivec2(1), ivec2(round(vec2(%s.xy) / tex_scale2(%uu))) >> %s);",
+                            size0.c_str(), slot, lod.c_str()));
             }
         }
         for (int i = 0; i < 4; ++i) {
@@ -1310,6 +1385,10 @@ std::string Translator::header() const {
     h += "#extension GL_EXT_buffer_reference_uvec2 : require\n";
     if (uses_kill_) h += "#extension GL_EXT_demote_to_helper_invocation : require\n";
     h += "\n";
+    if (env_.compute_stream_out) {
+        h += "layout(local_size_x = 64) in;\n";
+        h += "layout(push_constant) uniform StreamOutJob { uvec2 indices; uint count; uint indexed; } so_job;\n";
+    }
     h += "layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer GuestWords { uint w[]; };\n";
     h += "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer GuestVec4s { uvec4 v[]; };\n";
     if (env_.stream_out_mask) {
@@ -1317,7 +1396,13 @@ std::string Translator::header() const {
     }
     h += format("layout(set = 0, binding = %u, std140) uniform DrawConstants {\n", abi::kDrawConstantsBinding);
     h += "    uvec4 vs_cb[16];\n    uvec4 ps_cb[16];\n    uvec4 vs_buf[16];\n    uvec4 ps_buf[16];\n";
-    h += "    uvec4 vb[16];\n    uvec4 so[4];\n    uvec4 vtx;\n    vec4 params;\n    uvec4 scaled;\n} dc;\n";
+    h += "    uvec4 vb[16];\n    uvec4 so[4];\n    uvec4 vtx;\n    vec4 params;\n    uvec4 scaled;\n    vec4 wide;\n} dc;\n";
+    for (uint32_t bank = 0; bank < 16; ++bank) {
+        if (!(block_mask_ & (1u << bank))) continue;
+        h += format("layout(set = 0, binding = %u, std140) uniform %sBlock%u { uvec4 v[%u]; } cb%s%u;\n",
+                    (vs_ ? abi::kVsBlockBinding : abi::kPsBlockBinding) + bank, vs_ ? "Vs" : "Ps", bank,
+                    block_extent_[bank] / 16, vs_ ? "v" : "p", bank);
+    }
     if (out_.uses_registers) {
         h += format("layout(set = 0, binding = %u, std140) uniform Registers { uvec4 c[256]; } regs;\n",
                     vs_ ? abi::kVsRegistersBinding : abi::kPsRegistersBinding);
@@ -1352,7 +1437,8 @@ std::string Translator::header() const {
         if (!exported) continue;
         const char* q = in.flat ? "flat " : in.linear ? "noperspective " : "";
         const char* centroid = in.centroid ? "centroid " : "";
-        h += format("layout(location = %d) %s%s%s vec4 v%d;\n", k, q, centroid, vs_ ? "out" : "in", k);
+        if (env_.compute_stream_out) h += format("vec4 v%d;\n", k); // (no next stage: written, never read)
+        else h += format("layout(location = %d) %s%s%s vec4 v%d;\n", k, q, centroid, vs_ ? "out" : "in", k);
     }
     if (!vs_) {
         for (int target = 0; target < 8; ++target) {
@@ -1367,21 +1453,37 @@ std::string Translator::header() const {
     // Helpers.
     // Textures copied from upscaled render targets have more texels than the
     // title knows of: texel coordinates, sizes and offsets are scaled.
+    // By axis (tex_scale2: x, y) when the picture is not 16:9; tex_scale is
+    // the y one (and a third axis's).
     h += format("float tex_scale(uint slot) { return ((dc.scaled.%c >> slot) & 1u) != 0u ? dc.params.w : 1.0; }\n",
                 vs_ ? 'x' : 'y');
+    h += format("vec2 tex_scale2(uint slot) { return ((dc.scaled.%c >> slot) & 1u) != 0u ? vec2(dc.wide.y, dc.params.w) "
+                ": vec2(1.0); }\n",
+                vs_ ? 'x' : 'y');
+#if defined(__ANDROID__)
+    // An image texel inside the title's texel c at the scale s: floor(c * s
+    // + 0.5) at the scales of 1 and more (as on the PC), floor((c + 0.5) * s)
+    // below 1, where an image texel covers more than one of the title's.
+    h += "int tex_texel(float c, float s) { return int(floor(c * s + min(0.5, 0.5 * s))); }\n";
+#endif
     h += "uint bswap(uint x) { return (x << 24) | ((x << 8) & 0xFF0000u) | ((x >> 8) & 0xFF00u) | (x >> 24); }\n";
     h += "uvec4 swap16(uvec4 x) { return ((x & 0x00FF00FFu) << 8) | ((x >> 8) & 0x00FF00FFu); }\n";
     h += "uvec4 swap32(uvec4 x) { return uvec4(bswap(x.x), bswap(x.y), bswap(x.z), bswap(x.w)); }\n";
     h += "uvec4 swap64(uvec4 x) { return uvec4(bswap(x.y), bswap(x.x), bswap(x.w), bswap(x.z)); }\n";
-    // A little-endian load of `n` (1-4) bytes at byte `off` of buffer `b`.
+    // A little-endian load of `n` (1-4) bytes at byte `off` of buffer `b`,
+    // zero outside it. Its loads do not depend on a branch, so that the GPU
+    // can have them in flight with the others rather than wait for each
+    // (Apple's waits for every load in a branch of its own): outside the
+    // buffer it reads the buffer's first word, which every buffer has (an
+    // empty one is given the address of zeros).
     h += "uint gload(uvec4 b, uint off, uint n) {\n"
-         "    if (off + n > b.z) return 0u;\n"
-         "    uint a = off + (b.x & 3u);\n"
+         "    bool inside = off + n <= b.z;\n"
+         "    uint a = inside ? off + (b.x & 3u) : 0u;\n"
          "    GuestWords p = GuestWords(uvec2(b.x & ~3u, b.y));\n"
          "    uint i = a >> 2u, s = (a & 3u) * 8u;\n"
-         "    uint v = p.w[i];\n"
-         "    if (s != 0u) v = (v >> s) | (p.w[i + 1u] << (32u - s));\n"
-         "    return v;\n"
+         "    uint lo = p.w[i], hi = p.w[s != 0u ? i + 1u : i];\n"
+         "    uint v = s != 0u ? (lo >> s) | (hi << (32u - s)) : lo;\n"
+         "    return inside ? v : 0u;\n"
          "}\n";
     if (env_.stream_out_mask) {
         h += "void gstore(uvec4 b, uint off, uint v) {\n"
@@ -1389,10 +1491,12 @@ std::string Translator::header() const {
              "    GuestOut(uvec2(b.x & ~3u, b.y)).w[(off + (b.x & 3u)) >> 2u] = v;\n"
              "}\n";
     }
+    // A constant of a uniform block, zero outside it (without a branch, as gload).
     h += format("ivec4 kc(uint bank, uint index) {\n"
                 "    uvec4 b = dc.%s_cb[bank];\n"
-                "    if (index * 16u + 16u > b.z) return ivec4(0);\n"
-                "    return ivec4(GuestVec4s(uvec2(b.x & ~15u, b.y)).v[index]);\n"
+                "    bool inside = index * 16u + 16u <= b.z;\n"
+                "    ivec4 v = ivec4(GuestVec4s(uvec2(b.x & ~15u, b.y)).v[inside ? index : 0u]);\n"
+                "    return inside ? v : ivec4(0);\n"
                 "}\n",
                 vs_ ? "vs" : "ps");
     if (!vs_ && env_.fighter_look) {
@@ -1410,7 +1514,7 @@ std::string Translator::header() const {
              "    look_rim = smoothstep(0.002, 0.007, slope);\n"
              "    look_lit = smoothstep(0.0003, 0.004, slope);\n"
              "    const float bayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
-             "    ivec2 p = ivec2(gl_FragCoord.xy / dc.params.z) & 3;\n"
+             "    ivec2 p = ivec2((gl_FragCoord.xy - dc.wide.zw) / vec2(dc.wide.x, dc.params.z)) & 3;\n"
              "    bool kept = (bayer[p.y * 4 + p.x] + 0.5) / 16.0 < look_byte(0u) || look_rim * look_byte(16u) > 0.5;\n"
              "    if ((dc.scaled.z & 0x2000000u) != 0u || !kept) demote;\n"
              "}\n";
@@ -1512,7 +1616,10 @@ bool Translator::run(std::string& error) {
             const ShaderEnvironment::PsInput& in = env_.ps_inputs[k];
             if (k == env_.ps_position_input) {
                 // In the title's pixels when the pass renders upscaled.
-                line(format("R[%d] = floatBitsToInt(vec4(gl_FragCoord.xy / dc.params.z, gl_FragCoord.z, 1.0 / gl_FragCoord.w));", k));
+                // (By axis, from the 16:9 box's corner for the 2D layer of a
+                // wider picture: draw.cpp's dc.wide.)
+                line(format("R[%d] = floatBitsToInt(vec4((gl_FragCoord.xy - dc.wide.zw) / vec2(dc.wide.x, dc.params.z), "
+                            "gl_FragCoord.z, 1.0 / gl_FragCoord.w));", k));
                 continue;
             }
             bool exported = false;
@@ -1559,6 +1666,8 @@ bool Translator::run(std::string& error) {
     out_.uses_registers = uses_registers_;
     out_.constant_bank_mask = constant_bank_mask_;
     std::copy(std::begin(constant_bank_extent_), std::end(constant_bank_extent_), std::begin(out_.constant_bank_extent));
+    out_.block_mask = block_mask_;
+    std::copy(std::begin(block_extent_), std::end(block_extent_), std::begin(out_.block_extent));
     out_.buffer_mask = buffer_mask_;
     std::copy(std::begin(vb_extent_), std::end(vb_extent_), std::begin(out_.vb_extent));
     for (uint32_t b = 0; b < 4; ++b) {
@@ -1591,8 +1700,42 @@ bool Translator::run(std::string& error) {
         load += "    }\n    return ivec4(0);\n}\n";
         store += "    }\n}\n";
         globals += load + store;
+        if (env_.clear_all_registers) init = format("    for (int i = 0; i < %d; ++i) R[i] = ivec4(0);\n", gpr_count_);
     }
-    out_.glsl = header() + globals + "\n" + functions + "void main() {\n" + init + main_vars + main_body + "}\n";
+#if !defined(__x86_64__) && !defined(_M_X64)
+    // Where the driver does not unroll that loop (Mesa's for Apple's GPUs),
+    // it too indexes the array: all of it in memory, written for each pixel
+    // (a logo film of 10 draws took 18 ms at 720p). There each register
+    // named is cleared by itself. On x86-64 no driver needs it, and the
+    // same text keeps the players' shader caches valid.
+    if (!relative_) init = clear_registers_named(functions + main_body);
+#endif
+    if (env_.compute_stream_out && vs_) {
+        // The vertex shader's built-ins become variables, set per invocation
+        // as the GPU would set them for the vertex: its index (the draw's
+        // index, the restart index skipped), its instance.
+        std::string code = functions + "void vs_main() {\n" + init + main_vars + main_body + "}\n";
+        static constexpr const char* kBuiltins[][2] = {{"gl_VertexIndex", "so_vertex"}, {"gl_InstanceIndex", "so_instance"},
+                                                        {"gl_Position", "so_position"}, {"gl_PointSize", "so_point_size"}};
+        for (const auto& [from, to] : kBuiltins) {
+            for (size_t at = code.find(from); at != std::string::npos; at = code.find(from, at + std::strlen(to))) {
+                code.replace(at, std::strlen(from), to);
+            }
+        }
+        globals += "int so_vertex = 0;\nint so_instance = 0;\nvec4 so_position = vec4(0.0);\nfloat so_point_size = 1.0;\n";
+        out_.glsl = header() + globals + "\n" + code +
+                    "void main() {\n"
+                    "    uint n = gl_GlobalInvocationID.x;\n"
+                    "    if (n >= so_job.count) return;\n"
+                    "    uint v = so_job.indexed != 0u ? GuestWords(so_job.indices).w[n] : n;\n"
+                    "    if (v == 0xFFFFFFFFu) return;\n"
+                    "    so_vertex = int(v);\n"
+                    "    so_instance = int(gl_GlobalInvocationID.y);\n"
+                    "    vs_main();\n"
+                    "}\n";
+    } else {
+        out_.glsl = header() + globals + "\n" + functions + "void main() {\n" + init + main_vars + main_body + "}\n";
+    }
     if (!error_.empty()) {
         error = error_;
         return false;

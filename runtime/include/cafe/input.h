@@ -31,6 +31,10 @@ struct GamepadState {
 };
 
 void set_gamepad_state(const GamepadState& state);
+// Buttons pressed since the last update (the on-screen gamepad's taps,
+// host/touch_pad.h): the GamePad's next read has them held, also when they
+// were let go before it, then they are gone.
+void latch_gamepad_buttons(uint32_t pressed);
 
 // The GamePad's touch screen: touched or not, and where, as a point of the
 // GamePad's picture (0 to 1 from its left edge, 0 to 1 from its top edge).
@@ -76,5 +80,14 @@ bool take_select_chord();
 // input_step_delivered() says whether the last read was one that changed.
 void set_input_step(uint32_t every);
 bool input_step_delivered();
+
+// TTT2_FIGHT_INPUT's frame-locked presses (tests, os/input.cpp): the battle
+// frames the fighters have run so far (title/fight_replay.cpp counts them).
+// Returns the GamePad reads made since the last call and, in `last_hold`, the
+// buttons the last one gave.
+uint32_t set_fight_frame(uint64_t frame, uint32_t& last_hold);
+// The battle frames run so far (0 before the first; tests: TTT2_CAPTURE_FIGHT
+// tags each swap with it, gx2/display.cpp).
+uint64_t fight_frame();
 
 } // namespace cafe::os

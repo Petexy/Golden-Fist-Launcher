@@ -26,6 +26,8 @@ std::string sentence(std::string text);
 std::string joined(const std::vector<std::string>& items);
 // "A, B" with at most `most`, then " and N more".
 std::string joined_most(const std::vector<std::string>& items, size_t most);
+// Names in a sentence: up to four of them whole ("A, B and C"), more as "A, B, C and 5 more".
+std::string listed(const std::vector<std::string>& names);
 std::string display_name(const Facts& facts, const std::string& name);
 // "Kazumi Mishima", "3 characters".
 std::string names_text(const Facts& facts, const std::vector<std::string>& names);
@@ -88,6 +90,24 @@ std::vector<const Fighter*> outfit_choices(const Facts& facts);
 bool outfits_changed(const Facts& facts, const Fighter& fighter);
 std::vector<std::string> outfits_to_change(const Facts& facts);
 bool newer_on_main(const Facts& facts, const std::string& fighter);
+// Whether fighters can be taken from a file now, or why not. No game they were made from is needed, so neither Tekken
+// 7 or 8 nor Steam stops it, and no status answer is waited for: what needs looking at is looked at when it starts.
+std::string file_import_why(const Facts& facts);
+// The same for writing added ones into a file: at least one that can be, and no game at all.
+std::string file_export_why(const Facts& facts);
+std::vector<const Fighter*> exportable(const Facts& facts);
+// Added fighters whose packs are to be made again, but not on this PC: the game they are made from cannot be used
+// here (Fighter::reexport). And those up to date now whose game cannot be used here either and that main has newer
+// packs for: they may need it after the launcher's next update.
+std::vector<const Fighter*> to_reexport(const Facts& facts);
+std::vector<const Fighter*> reexport_after_update(const Facts& facts);
+// What to say about one of them, in words about them.
+std::string reexport_explain(const Fighter& fighter);
+// The fighters Export / Import's page lets the player tick (names): the added ones a file can hold; those of the
+// chosen file that can go here. And the ones ticked at first: all of them; of a file's, those not added here yet and
+// those whose pack here is not as good.
+std::vector<std::string> transfer_choices(const Facts& facts);
+std::vector<std::string> transfer_preselected(const Facts& facts);
 // The look a Tekken 3 character with another look (Gon) is made with now, as an import makes him: the 3DS game's
 // (kLook3ds) when his look switch is set to it (launcher.ini look3ds_use) and the image chosen of that game can be
 // read, else Tekken 3's (kTekken3).

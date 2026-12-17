@@ -30,7 +30,7 @@ from test_movement import moveset_of  # noqa: E402
 from test_tagsystem import Tables  # noqa: E402
 from test_tekken8_anim import bank, clip, sample  # noqa: E402
 from test_tekken8_convert import Source8  # noqa: E402
-from ttt2char import importer  # noqa: E402
+from ttt2char import importer, source  # noqa: E402
 from ttt2char.characters import definition  # noqa: E402
 from ttt2char.convert import idmaps as M, moveset, voice, weapons  # noqa: E402
 from ttt2char.tekken8 import anim, anmbin, autodump as dump8, movenames, panm, voice as voice8  # noqa: E402
@@ -329,6 +329,9 @@ class ConvertStep(unittest.TestCase):
         lines = []
         bon, hb = mock.MagicMock(), {21: 19}         # (her skeleton read; the id maps' hit locations)
         bon.__getitem__.side_effect = lambda key: {'names': ['cha:OPT800_tail', weapons.point_name(850, 121)]}[key]
+        patch = mock.patch.object(importer.farlines, 'poses', return_value='posed')
+        poses = patch.start()
+        self.addCleanup(patch.stop)
         with mock.patch('ttt2char.tekken8.movenames.ttt2_movesets', return_value=ttt2), \
                 mock.patch('ttt2char.tekken8.movenames.name_moves') as name_moves, \
                 mock.patch('ttt2char.tekken8.movenames.harvest', return_value=({b'Co_a'}, set())), \
@@ -375,6 +378,8 @@ class ConvertStep(unittest.TestCase):
         self.assertIn(mock.call(b'bon'), read_bone.call_args_list)
         self.assertIs(prepare.call_args[0][0], k)
         place = prepare.call_args[1]['place']
+        self.assertEqual(prepare.call_args[1]['poses'], 'posed')       # (what its far boxes' lines are measured on)
+        self.assertEqual(poses.call_args[0][:2], ('her skeleton', bon))
         self.assertEqual((place(121), place(21), place(47), place(5)), (70, 19, 16, 5))
         self.assertIsInstance(c.animations, anim.Animations)
         self.assertEqual(c.animations.originals, {1: 0x8001})
@@ -388,6 +393,13 @@ class ConvertStep(unittest.TestCase):
 class ImportTekken8(unittest.TestCase):
     """import_character.py: her moveset saved first when it is not saved for this version (with every other fighter
     as a reference); nothing runs when it is saved or Tekken 8 cannot run; the folder reaches importer.run."""
+
+    def setUp(self):
+        # (as on an x86-64 PC, or an ARM64 one with FEX: whether this computer can unpack Tekken 8's files is not what
+        # these tests are about; GitHub's ARM64 machines have no translator)
+        patch = mock.patch.object(source, 'tekken8_unpack_error', return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def ready(self, saved_files, dump=None, find=None):
         progress = import_character.Progress(False)
@@ -411,7 +423,7 @@ class ImportTekken8(unittest.TestCase):
         self.assertEqual(run.call_args[0], ([28], '/saved'))
         refs = run.call_args[1]['references']
         self.assertNotIn(28, refs)
-        self.assertEqual(set(refs) | {28}, set(dump8.ROSTER))
+        self.assertEqual(set(refs) | {28} | set(dump8.STORY), set(dump8.ROSTER))      # (story fighters: no references)
         self.assertIn('Saving 1 Tekken 8 moveset', out)
 
     def test_cannot_run(self):

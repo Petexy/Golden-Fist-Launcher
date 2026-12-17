@@ -34,7 +34,24 @@
  * - quotas: a point with a wedge in a part (wpart) that has no more than its quota of live wedges stays;
  * - the link condition (no non-manifold results) and, on every triangle that changes, a test of its face normal
  *   (no flips, no turning to the other side of its corners' normals) and of its corners' normals (none may come
- *   to point apart, as across a fold whose rounding went).
+ *   to point apart, as across a fold whose rounding went);
+ * - the surface (ttt2_decimate_surface: the game's own reduction of a fighter, which has no definition's classes):
+ *   no changed triangle may leave the first call's surface of its own primitive (wsurf) by more than surf_max,
+ *   measured at points spread over it (its corners are the surface's own vertices). The bounds above hold what a
+ *   collapse removes near the new triangles; this holds the new triangles near what they replace: a collapse onto a
+ *   far neighbour along a long edge swept a triangle 34 mm off a strap across a hollow. With it a removed point is
+ *   measured against all that is left round V of each primitive it is in (V's other triangles too), and a
+ *   collapse that would take the last of a primitive's triangles there is refused: an ear (a boundary corner whose
+ *   triangles all hold V, as half of a card of two triangles) changes no triangle, so it was never measured and
+ *   the half went (Torgal's mane, the phoenix's feathers). All of it holds in each bent pose too (ppose: the
+ *   first surface posed as well, one dev for all, the most): at rest a chain of cloth or hair bones lies flat and
+ *   straight, where its rows can go within any bound, and the reduced chain then cannot bend with the full one
+ *   (Master Raven's ribbons lost half their rows: in a fight their edges cut across and their backs showed).
+ *   And the texture (wtex: per wedge, the surface's length a unit of attributes 0-1, the UV, stands for; 0: none)
+ *   may not slide along the surface by more than that either: U's UV against the new triangles' UV at its nearest
+ *   point on them, in the bind pose, joins U's distance (hypot) in what dev carries. The attribute error above is a
+ *   cost, not a limit: an alpha-tested hair card's strands are its texture, and with the card's shape within 1 mm
+ *   they slid 5 mm and more (Clive's fringe over his eye in the intro's close-up).
  * Written for this project (no third-party code).
  */
 #include <math.h>
@@ -73,6 +90,13 @@ typedef struct {
     int *hv, *hver;
     long hn, hcap;
     double feature_w, flip_cos, corner_cos, skin_w, reg, maxcost, normal_cos, pose_w;
+    /* the surface: the first call's triangles (otri: wedges, notri), wsurf: each wedge's primitive, surf_max (1e300:
+     * no test); grid[0] in the bind pose, grid[1 + k] in bent pose k (ngrid: 1 + npose) */
+    const int *otri, *wsurf;
+    const double *wtex;             /* (nw) or NULL: the texture's slide counts too (see the header) */
+    int notri, ngrid;
+    double surf_max, cell;
+    struct Grid *grid;
 } D;
 
 /* ------------------------------------------------------------------------------------------------ quadrics */
@@ -163,6 +187,39 @@ static double tri_dist(const double *p, const double *a, const double *b, const 
     for (int i = 0; i < 3; i++)
         q[i] = a[i] + ab[i] * v + ac[i] * w;
     sub(p, q, q);
+    return sqrt(dot(q, q));
+}
+
+/* tri_dist, and the barycentric coordinates of the nearest point (b: a's, b's, c's share) */
+static double tri_bary(const double *p, const double *a, const double *b, const double *c, double *bc)
+{
+    double ab[3], ac[3], ap[3], bp[3], cp[3], q[3];
+    sub(b, a, ab); sub(c, a, ac); sub(p, a, ap);
+    double d1 = dot(ab, ap), d2 = dot(ac, ap), v, w;
+    sub(p, b, bp);
+    double d3 = dot(ab, bp), d4 = dot(ac, bp);
+    sub(p, c, cp);
+    double d5 = dot(ab, cp), d6 = dot(ac, cp);
+    double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    if (d1 <= 0 && d2 <= 0)
+        v = 0, w = 0;
+    else if (d3 >= 0 && d4 <= d3)
+        v = 1, w = 0;
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0)
+        v = d1 / (d1 - d3), w = 0;
+    else if (d6 >= 0 && d5 <= d6)
+        v = 0, w = 1;
+    else if (vb <= 0 && d2 >= 0 && d6 <= 0)
+        v = 0, w = d2 / (d2 - d6);
+    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0)
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6)), v = 1 - w;
+    else {
+        double den = 1.0 / (va + vb + vc);
+        v = vb * den, w = vc * den;
+    }
+    bc[0] = 1 - v - w; bc[1] = v; bc[2] = w;
+    for (int i = 0; i < 3; i++)
+        q[i] = a[i] + ab[i] * v + ac[i] * w - p[i];
     return sqrt(dot(q, q));
 }
 
@@ -401,6 +458,280 @@ static double spread(const D *d, int t, int c, int w)
     return a < b ? a : b;
 }
 
+/* ------------------------------------------------------------------------------------------- the surface */
+#define GOFF (1 << 20)
+
+static long long cell_key(long long x, long long y, long long z)
+{
+    return ((x + GOFF) << 42) | ((y + GOFF) << 21) | (z + GOFF);
+}
+
+/* the first surface in one pose by cells of the grid: gkey sorted, gstart each cell's first entry in gent (the
+ * triangles), ghash open addressing over the cells; pos the points in that pose */
+typedef struct Grid {
+    const double *pos;
+    long long *gkey;
+    int *gstart, *gent, *ghash;
+    long ncell, nhash;
+} Grid;
+
+static long hash_of(const Grid *g, long long k)
+{
+    unsigned long long h = (unsigned long long)k * 0x9E3779B97F4A7C15ull;
+    return (long)(h >> 20) & (g->nhash - 1);
+}
+
+typedef struct { long long key; int t; } Entry;
+
+static int entry_cmp(const void *x, const void *y)
+{
+    const Entry *a = x, *b = y;
+    if (a->key != b->key)
+        return a->key < b->key ? -1 : 1;
+    return a->t < b->t ? -1 : a->t > b->t;
+}
+
+/* the first call's triangles by cells (a triangle in every cell its box touches), in g's pose */
+static int build_grid(D *d, Grid *g)
+{
+    const double *pos = g->pos;
+    d->cell = d->surf_max * 2 > 1.0 ? d->surf_max * 2 : 1.0;   /* (positions in mean edge lengths) */
+    long n = 0;
+    for (int t = 0; t < d->notri; t++) {
+        long long lo[3], hi[3];
+        for (int k = 0; k < 3; k++) {
+            double a = pos[3 * d->wpos[d->otri[3 * t]] + k], b = pos[3 * d->wpos[d->otri[3 * t + 1]] + k],
+                   c = pos[3 * d->wpos[d->otri[3 * t + 2]] + k];
+            double l = a < b ? (a < c ? a : c) : (b < c ? b : c), h = a > b ? (a > c ? a : c) : (b > c ? b : c);
+            lo[k] = (long long)floor(l / d->cell); hi[k] = (long long)floor(h / d->cell);
+        }
+        n += (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1);
+    }
+    Entry *e = malloc((n ? n : 1) * sizeof(Entry));
+    if (!e)
+        return -1;
+    long m = 0;
+    for (int t = 0; t < d->notri; t++) {
+        long long lo[3], hi[3];
+        for (int k = 0; k < 3; k++) {
+            double a = pos[3 * d->wpos[d->otri[3 * t]] + k], b = pos[3 * d->wpos[d->otri[3 * t + 1]] + k],
+                   c = pos[3 * d->wpos[d->otri[3 * t + 2]] + k];
+            double l = a < b ? (a < c ? a : c) : (b < c ? b : c), h = a > b ? (a > c ? a : c) : (b > c ? b : c);
+            lo[k] = (long long)floor(l / d->cell); hi[k] = (long long)floor(h / d->cell);
+        }
+        for (long long x = lo[0]; x <= hi[0]; x++)
+            for (long long y = lo[1]; y <= hi[1]; y++)
+                for (long long z = lo[2]; z <= hi[2]; z++) {
+                    e[m].key = cell_key(x, y, z);
+                    e[m].t = t;
+                    m++;
+                }
+    }
+    qsort(e, (size_t)m, sizeof(Entry), entry_cmp);
+    long cells = 0;
+    for (long i = 0; i < m; i++)
+        if (i == 0 || e[i].key != e[i - 1].key)
+            cells++;
+    g->ncell = cells;
+    g->nhash = 1;
+    while (g->nhash < 2 * cells + 2)
+        g->nhash *= 2;
+    g->gkey = malloc((cells + 1) * sizeof(long long));
+    g->gstart = malloc((cells + 1) * sizeof(int));
+    g->gent = malloc((m ? m : 1) * sizeof(int));
+    g->ghash = malloc(g->nhash * sizeof(int));
+    if (!g->gkey || !g->gstart || !g->gent || !g->ghash) {
+        free(e);
+        return -1;
+    }
+    for (long i = 0; i < g->nhash; i++)
+        g->ghash[i] = -1;
+    long c = -1;
+    for (long i = 0; i < m; i++) {
+        if (i == 0 || e[i].key != e[i - 1].key) {
+            c++;
+            g->gkey[c] = e[i].key;
+            g->gstart[c] = (int)i;
+            long h = hash_of(g, e[i].key);
+            while (g->ghash[h] >= 0)
+                h = (h + 1) & (g->nhash - 1);
+            g->ghash[h] = (int)c;
+        }
+        g->gent[i] = e[i].t;
+    }
+    g->gstart[cells] = (int)m;
+    free(e);
+    return 0;
+}
+
+/* is p within surf_max of the first call's triangles of primitive surf in g's pose? (the cells the box of that
+ * reach touches) */
+static int near_surface(const D *d, const Grid *g, const double *p, int surf)
+{
+    const double e = d->surf_max;
+    long long lo[3], hi[3];
+    for (int k = 0; k < 3; k++) {
+        lo[k] = (long long)floor((p[k] - e) / d->cell);
+        hi[k] = (long long)floor((p[k] + e) / d->cell);
+    }
+    for (long long x = lo[0]; x <= hi[0]; x++)
+        for (long long y = lo[1]; y <= hi[1]; y++)
+            for (long long z = lo[2]; z <= hi[2]; z++) {
+                long long k = cell_key(x, y, z);
+                long h = hash_of(g, k);
+                while (g->ghash[h] >= 0 && g->gkey[g->ghash[h]] != k)
+                    h = (h + 1) & (g->nhash - 1);
+                if (g->ghash[h] < 0)
+                    continue;
+                int c = g->ghash[h];
+                for (int i = g->gstart[c]; i < g->gstart[c + 1]; i++) {
+                    const int *w = d->otri + 3 * g->gent[i];
+                    if (d->wsurf[w[0]] != surf)
+                        continue;
+                    const double *a = g->pos + 3 * d->wpos[w[0]], *b = g->pos + 3 * d->wpos[w[1]],
+                                 *q = g->pos + 3 * d->wpos[w[2]];
+                    int out = 0;
+                    for (int j = 0; j < 3 && !out; j++)   /* (its box first) */
+                        out = (a[j] < b[j] ? (a[j] < q[j] ? a[j] : q[j]) : (b[j] < q[j] ? b[j] : q[j])) > p[j] + e ||
+                              (a[j] > b[j] ? (a[j] > q[j] ? a[j] : q[j]) : (b[j] > q[j] ? b[j] : q[j])) < p[j] - e;
+                    if (!out && tri_dist(p, a, b, q) <= e)
+                        return 1;
+                }
+            }
+    return 0;
+}
+
+/* does the triangle q (its primitive surf; q[c] the moved corner, the others' edge unchanged) stay near the first
+ * surface: the middles of its two new edges and its centre first (where a chord leaves a curve most), then their
+ * thirds */
+static int on_surface(const D *d, const Grid *g, const double *const *q, int c, int surf)
+{
+    static const double at[][3] = {{0.5, 0.5, 0.0}, {0.5, 0.0, 0.5}, {1 / 3.0, 1 / 3.0, 1 / 3.0},
+                                   {2 / 3.0, 1 / 3.0, 0.0}, {1 / 3.0, 2 / 3.0, 0.0}, {2 / 3.0, 0.0, 1 / 3.0},
+                                   {1 / 3.0, 0.0, 2 / 3.0}};
+    const double *m = q[c], *a = q[(c + 1) % 3], *b = q[(c + 2) % 3];
+    for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
+        double p[3];
+        for (int k = 0; k < 3; k++)
+            p[k] = at[i][0] * m[k] + at[i][1] * a[k] + at[i][2] * b[k];
+        if (!near_surface(d, g, p, surf))
+            return 0;
+    }
+    return 1;
+}
+
+/* With the surface: how far U lies from what is left round V of each primitive U is in (U's changed triangles and
+ * V's others; the largest of those), or -1 when one of them has nothing left there (the collapse would take the
+ * last of its triangles at that place). A boundary vertex whose triangles all hold V (an ear: half of a card of two
+ * sliver triangles) changes no triangle: measured against the new triangles alone it was always near and the
+ * card's half went (Torgal's mane, the phoenix's feathers). */
+static double surface_near(D *d, const Grid *g, int u, int v)
+{
+    int nu, nv, *lu = tris_of(d, u, &nu), *lv = tris_of(d, v, &nv);
+    int surfs[16], ns = 0;
+    for (int i = 0; i < nu; i++) {
+        int s = d->wsurf[d->tri[3 * lu[i]]], j;
+        for (j = 0; j < ns && surfs[j] != s; j++)
+            ;
+        if (j == ns && ns < 16)
+            surfs[ns++] = s;
+    }
+    const double *pos = g->pos, *pu = pos + 3 * u, *pv = pos + 3 * v;
+    double worst = 0;
+    for (int j = 0; j < ns; j++) {
+        double best = 1e300;
+        for (int i = 0; i < nu; i++) {
+            int t = lu[i];
+            if (corner(d, t, v) >= 0 || d->wsurf[d->tri[3 * t]] != surfs[j])
+                continue;
+            const double *q[3];
+            for (int c = 0; c < 3; c++) {
+                int x = pos_of(d, t, c);
+                q[c] = x == u ? pv : pos + 3 * x;
+            }
+            double e = tri_dist(pu, q[0], q[1], q[2]);
+            if (e < best)
+                best = e;
+        }
+        for (int i = 0; i < nv; i++) {
+            int t = lv[i];
+            if (corner(d, t, u) >= 0 || d->wsurf[d->tri[3 * t]] != surfs[j])
+                continue;
+            double e = tri_dist(pu, pos + 3 * pos_of(d, t, 0), pos + 3 * pos_of(d, t, 1), pos + 3 * pos_of(d, t, 2));
+            if (e < best)
+                best = e;
+        }
+        if (best >= 1e300)
+            return -1;
+        if (best > worst)
+            worst = best;
+    }
+    return worst;
+}
+
+/* surface_near in the bind pose and every bent one: the largest (one 'dev' carries all of them, the most of each) */
+static double surface_near_all(D *d, int u, int v)
+{
+    double worst = 0;
+    for (int g = 0; g < d->ngrid; g++) {
+        double e = surface_near(d, d->grid + g, u, v);
+        if (e < 0)
+            return -1;
+        if (e > worst)
+            worst = e;
+    }
+    return worst;
+}
+
+/* how far U's texture slides along the surface when U goes to V (uw -> vw: its wedges and theirs at V): per wedge
+ * of U that has a texture, its UV against the UV the new triangles of that wedge round V (U's changed ones and V's
+ * others) give at U's nearest point on them, times wtex; the largest (bind pose) */
+static double texture_slide(const D *d, int u, int v, const int *uw, const int *vw, int m)
+{
+    int nu, nv, *lu = tris_of((D *)d, u, &nu), *lv = tris_of((D *)d, v, &nv);
+    const double *pu = d->pos + 3 * u, *pv = d->pos + 3 * v;
+    const int K = d->k;
+    double worst = 0;
+    for (int j = 0; j < m; j++) {
+        if (d->wtex[uw[j]] <= 0)
+            continue;
+        double best = 1e300, s = 0, bc[3];
+        for (int i = 0; i < nu + nv; i++) {
+            int t = i < nu ? lu[i] : lv[i - nu], w[3];
+            const double *q[3];
+            if (i < nu) {                    /* U's triangle with this wedge that stays (U -> V in it) */
+                int c = corner(d, t, u);
+                if (corner(d, t, v) >= 0 || d->tri[3 * t + c] != uw[j])
+                    continue;
+                for (int k = 0; k < 3; k++) {
+                    w[k] = k == c ? vw[j] : d->tri[3 * t + k];
+                    q[k] = k == c ? pv : d->pos + 3 * pos_of(d, t, k);
+                }
+            } else {                         /* V's other triangles with the wedge U's goes to */
+                if (corner(d, t, u) >= 0 || d->tri[3 * t + corner(d, t, v)] != vw[j])
+                    continue;
+                for (int k = 0; k < 3; k++) {
+                    w[k] = d->tri[3 * t + k];
+                    q[k] = d->pos + 3 * pos_of(d, t, k);
+                }
+            }
+            double e = tri_bary(pu, q[0], q[1], q[2], bc);
+            if (e < best) {
+                best = e;
+                double du = -d->attr[(long)uw[j] * K], dv = -d->attr[(long)uw[j] * K + 1];
+                for (int k = 0; k < 3; k++) {
+                    du += bc[k] * d->attr[(long)w[k] * K];
+                    dv += bc[k] * d->attr[(long)w[k] * K + 1];
+                }
+                s = sqrt(du * du + dv * dv) * d->wtex[uw[j]];
+            }
+        }
+        if (best < 1e300 && s > worst)
+            worst = s;
+    }
+    return worst;
+}
+
 /* the link condition, the feature rules, the folds' rule, the flip test and the normal test for U -> V */
 static int valid(D *d, int u, int v)
 {
@@ -497,6 +828,26 @@ static int valid(D *d, int u, int v)
         }
         if ((s0 > 0) != (s1 > 0))
             return 0;
+        /* nor leave the first surface, in the bind pose nor in a bent one (a cloth or hair chain lies flat and
+         * straight at rest: there the rows on its bones went, and in a fight the reduced chain could not bend) */
+        for (int g = 0; g < d->ngrid; g++) {
+            const double *gp = d->grid[g].pos, *gq[3];
+            for (int k = 0; k < 3; k++) {
+                int y = pos_of(d, t, k);
+                gq[k] = gp + 3 * (y == u ? v : y);
+            }
+            if (!on_surface(d, d->grid + g, gq, c, d->wsurf[x[(c + 1) % 3]]))
+                return 0;
+        }
+    }
+    if (d->otri && most < 1e300) {
+        near = surface_near_all(d, u, v);
+        if (near < 0)
+            return 0;
+        if (d->wtex) {                       /* (off the surface and slid along it) */
+            double s = texture_slide(d, u, v, uw, vw, m);
+            near = sqrt(near * near + s * s);
+        }
     }
     if (most < 1e300 && (near < 1e300 ? near : 0) + d->dev[u] > most)
         return 0;
@@ -568,9 +919,15 @@ static int collapse(D *d, int u, int v)
     memcpy(own, l, n * sizeof(int));         /* (add_tri may move the pool) */
     l = own;
     if (d->bound) {                          /* V stands for U and what U stood for */
-        double near = 1e300;
+        double near = d->otri ? surface_near_all(d, u, v) : 1e300;
+        if (near < 0)
+            return 0;
+        if (d->otri && d->wtex) {
+            double s = texture_slide(d, u, v, uw, vw, m);
+            near = sqrt(near * near + s * s);
+        }
         const double *pu = d->pos + 3 * u, *pv = d->pos + 3 * v;
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n && !d->otri; i++) {
             int t = l[i];
             if (corner(d, t, v) >= 0)
                 continue;
@@ -872,16 +1229,19 @@ static int setup(D *d, const unsigned char *lock_in, double *stats)
  * what each one stands for lies off its surface (0 at first), updated in place and kept for the next pass, or both
  * NULL: no bounds.
  * Returns the count, -1 on no memory. */
-int64_t ttt2_decimate(int npos, const double *pos, int nw, const int *wpos, int k, const double *attr, const int *sj,
+static int64_t run(int npos, const double *pos, int nw, const int *wpos, int k, const double *attr, const int *sj,
                    const double *sw, const double *wnrm, const double *pfactor, const unsigned char *lock_in,
                    int ntri, int *tri, const int *wpart, int nparts, const int64_t *quota, const double *params,
                    int64_t target, double *stats, int npose, const double *ppose, int ngroup, const float *gw,
-                   float *gmin, float *gmax,
-                   const double *gsens, const double *pstep, double *bound, double *dev)
+                   float *gmin, float *gmax, const double *gsens, const double *pstep, double *bound, double *dev,
+                   int notri, const int *otri, const int *wsurf, double surf_max, const double *wtex)
 {
     D d;
     long result = -1;
     memset(&d, 0, sizeof(d));
+    if (otri && wsurf && surf_max < 1e300) {
+        d.otri = otri; d.notri = notri; d.wsurf = wsurf; d.surf_max = surf_max; d.wtex = k >= 2 ? wtex : NULL;
+    }
     if (k > MAXK)
         return -1;
     d.npos = npos; d.nw = nw; d.ntri = ntri; d.k = k; d.aq = 11 + 4 * k;
@@ -927,6 +1287,17 @@ int64_t ttt2_decimate(int npos, const double *pos, int nw, const int *wpos, int 
         goto out;
     if (setup(&d, lock_in, stats))
         goto out;
+    if (d.otri) {                            /* the first surface in the bind pose, then in each bent pose */
+        d.ngrid = 1 + npose;
+        d.grid = calloc(d.ngrid, sizeof(Grid));
+        if (!d.grid)
+            goto out;
+        for (int g = 0; g < d.ngrid; g++) {
+            d.grid[g].pos = g ? ppose + 3 * (long)(g - 1) * npos : pos;
+            if (build_grid(&d, d.grid + g))
+                goto out;
+        }
+    }
     for (int v = 0; v < npos; v++)
         if (best(&d, v))
             goto out;
@@ -961,5 +1332,36 @@ out:
     free(d.q); free(d.aqd); free(d.warea); free(d.qp); free(d.wref); free(d.lock); free(d.dead); free(d.tdead);
     free(d.fcount); free(d.fnb); free(d.ts); free(d.tn); free(d.tc); free(d.mark); free(d.version); free(d.target);
     free(d.pool); free(d.hc); free(d.hv); free(d.hver); free(d.plive);
+    for (int g = 0; g < d.ngrid && d.grid; g++) {
+        free(d.grid[g].gkey); free(d.grid[g].gstart); free(d.grid[g].gent); free(d.grid[g].ghash);
+    }
+    free(d.grid);
     return result;
+}
+
+int64_t ttt2_decimate(int npos, const double *pos, int nw, const int *wpos, int k, const double *attr, const int *sj,
+                   const double *sw, const double *wnrm, const double *pfactor, const unsigned char *lock_in,
+                   int ntri, int *tri, const int *wpart, int nparts, const int64_t *quota, const double *params,
+                   int64_t target, double *stats, int npose, const double *ppose, int ngroup, const float *gw,
+                   float *gmin, float *gmax,
+                   const double *gsens, const double *pstep, double *bound, double *dev)
+{
+    return run(npos, pos, nw, wpos, k, attr, sj, sw, wnrm, pfactor, lock_in, ntri, tri, wpart, nparts, quota, params,
+               target, stats, npose, ppose, ngroup, gw, gmin, gmax, gsens, pstep, bound, dev, 0, NULL, NULL, 1e300, NULL);
+}
+
+/* ttt2_decimate, its new triangles held within surf_max of the surface otri (notri triangles of wedges: the first
+ * call's tri, kept by the caller for its later calls) of their own primitive (wsurf: each wedge's), and the texture
+ * slid no further along it (wtex: each wedge's length a unit of its UV, attributes 0-1, stands for; NULL: not held) */
+int64_t ttt2_decimate_surface(int npos, const double *pos, int nw, const int *wpos, int k, const double *attr,
+                              const int *sj, const double *sw, const double *wnrm, const double *pfactor,
+                              const unsigned char *lock_in, int ntri, int *tri, const int *wpart, int nparts,
+                              const int64_t *quota, const double *params, int64_t target, double *stats, int npose,
+                              const double *ppose, int ngroup, const float *gw, float *gmin, float *gmax,
+                              const double *gsens, const double *pstep, double *bound, double *dev, int notri,
+                              const int *otri, const int *wsurf, double surf_max, const double *wtex)
+{
+    return run(npos, pos, nw, wpos, k, attr, sj, sw, wnrm, pfactor, lock_in, ntri, tri, wpart, nparts, quota, params,
+               target, stats, npose, ppose, ngroup, gw, gmin, gmax, gsens, pstep, bound, dev, notri, otri, wsurf,
+               surf_max, wtex);
 }

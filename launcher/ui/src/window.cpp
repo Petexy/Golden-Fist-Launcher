@@ -11,6 +11,8 @@
 #include "ttt2ui/icons.h"
 #include "ttt2ui/theme.h"
 
+#include "host/valve_hid.h"
+
 namespace ttt2::ui {
 
 namespace {
@@ -75,6 +77,13 @@ bool Window::try_open(const WindowOptions& o, const char* video, const char* ren
         why = SDL_GetError();
         return false;
     }
+#if defined(__ANDROID__)
+    // (SDL 3.4's wait on Android pumps with a new poll sentinel on every pass, and adding an event wakes the wait: it
+    // never slept, an idle launcher spun a whole core until its timeout, again and again. Without the sentinel,
+    // SDL_WaitEventTimeout sleeps until news comes or its time is up; SDL_PollEvent still ends when the queue is
+    // empty.)
+    SDL_SetEventEnabled(SDL_EVENT_POLL_SENTINEL, false);
+#endif
     gamescope_ = !o.offscreen && running_under_gamescope();
     float content = 1;
     if (!o.offscreen) {
@@ -90,6 +99,9 @@ bool Window::try_open(const WindowOptions& o, const char* video, const char* ren
     SDL_WindowFlags flags =
         SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
     if (gamescope_ || o.start_fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+#if defined(__ANDROID__)
+    flags |= SDL_WINDOW_FULLSCREEN; // (a phone's screen, the system's bars hidden: the launcher draws to its edges)
+#endif
     window_ = SDL_CreateWindow(o.title.c_str(), w, h, flags);
     if (!window_) {
         why = SDL_GetError();
@@ -188,6 +200,14 @@ void Window::update_scale() {
     }
     float display = window_ ? SDL_GetWindowDisplayScale(window_) : 1;
     scale_ = ui_scale(pixels(), display, user_scale_);
+#if defined(__ANDROID__)
+    // (A phone's screen is short: at its density the layout would get fewer points than every screen is laid out
+    // for, the Steam Deck's at 150 % (a 6.7" 2400x1080 phone: 914x411). The letters give way to the layout there,
+    // unless the player asks for larger text: Text size above 100 % gives them the phone's own size again.)
+    const Vec2 px = pixels();
+    if (px.x > 0 && px.y > 0 && user_scale_ <= 1)
+        scale_ = std::min(scale_, std::min(px.x / theme::kTextLayoutWidth, px.y / theme::kTextLayoutHeight));
+#endif
 }
 
 bool Window::fullscreen() const { return window_ && (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN); }
@@ -234,6 +254,8 @@ SDL_HitTestResult SDLCALL Window::hit_test(SDL_Window* window, const SDL_Point* 
 }
 
 Glyphs Window::pad_kind(SDL_JoystickID id) const {
+    // (A Steam Deck's buttons, as the game shows them: Xbox's.)
+    if (std::any_of(hid_pads_.begin(), hid_pads_.end(), [&](const HidPad& p) { return p.id == id; })) return Glyphs::Xbox;
     switch (SDL_GetGamepadTypeForID(id)) {
     case SDL_GAMEPAD_TYPE_PS3:
     case SDL_GAMEPAD_TYPE_PS4:
@@ -265,6 +287,92 @@ void Window::close_pads() {
     pads_.clear();
 }
 
+void Window::hid_pads_tick() {
+    namespace hid = cafe::host::valve_hid;
+    const std::vector<hid::Pad> found = hid::poll([](std::uint16_t vendor, std::uint16_t product) {
+        std::vector<std::pair<std::uint16_t, std::uint16_t>> sdl;
+        int count = 0;
+        SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+        for (int i = 0; ids && i < count; ++i)
+            if (!SDL_IsJoystickVirtual(ids[i]))
+                sdl.emplace_back(SDL_GetJoystickVendorForID(ids[i]), SDL_GetJoystickProductForID(ids[i]));
+        SDL_free(ids);
+        return hid::leave(vendor, product, sdl, SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES),
+                          SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT));
+    });
+    for (auto it = hid_pads_.begin(); it != hid_pads_.end();) {  // gone: their gamepads too
+        if (std::none_of(found.begin(), found.end(), [&](const hid::Pad& p) { return p.number == it->number; })) {
+            SDL_CloseJoystick(it->joystick);
+            SDL_DetachVirtualJoystick(it->id);
+            it = hid_pads_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (const hid::Pad& p : found) {
+        auto it = std::find_if(hid_pads_.begin(), hid_pads_.end(), [&](const HidPad& h) { return h.number == p.number; });
+        if (it == hid_pads_.end()) {
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+            desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+            desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+            desc.name = "Steam Deck Controller";
+            const SDL_JoystickID id = SDL_AttachVirtualJoystick(&desc);
+            SDL_Joystick* joystick = id ? SDL_OpenJoystick(id) : nullptr;
+            if (joystick == nullptr) {
+                if (!hid_failed_) std::fprintf(stderr, "ttt2-launcher: no virtual gamepad: %s\n", SDL_GetError());
+                hid_failed_ = true;
+                if (id) SDL_DetachVirtualJoystick(id);
+                continue;
+            }
+            it = hid_pads_.insert(hid_pads_.end(), {p.number, id, joystick});
+        }
+        SDL_Joystick* j = it->joystick;
+        const hid::State& s = p.state;
+        const auto button = [&](SDL_GamepadButton b, std::uint32_t bit) {
+            SDL_SetJoystickVirtualButton(j, b, (s.buttons & bit) != 0);
+        };
+        button(SDL_GAMEPAD_BUTTON_SOUTH, hid::button::kA);
+        button(SDL_GAMEPAD_BUTTON_EAST, hid::button::kB);
+        button(SDL_GAMEPAD_BUTTON_WEST, hid::button::kX);
+        button(SDL_GAMEPAD_BUTTON_NORTH, hid::button::kY);
+        button(SDL_GAMEPAD_BUTTON_BACK, hid::button::kView);
+        button(SDL_GAMEPAD_BUTTON_GUIDE, hid::button::kSteam);
+        button(SDL_GAMEPAD_BUTTON_START, hid::button::kMenu);
+        button(SDL_GAMEPAD_BUTTON_LEFT_STICK, hid::button::kL3);
+        button(SDL_GAMEPAD_BUTTON_RIGHT_STICK, hid::button::kR3);
+        button(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, hid::button::kL);
+        button(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, hid::button::kR);
+        button(SDL_GAMEPAD_BUTTON_DPAD_UP, hid::button::kUp);
+        button(SDL_GAMEPAD_BUTTON_DPAD_DOWN, hid::button::kDown);
+        button(SDL_GAMEPAD_BUTTON_DPAD_LEFT, hid::button::kLeft);
+        button(SDL_GAMEPAD_BUTTON_DPAD_RIGHT, hid::button::kRight);
+        // Sticks down positive; triggers over the whole range, at rest at its minimum (SDL_SetJoystickVirtualAxis).
+        const auto down = [](std::int16_t up) { return static_cast<Sint16>(std::clamp(-int{up}, -32768, 32767)); };
+        const auto trigger = [](std::uint16_t raw, bool click) {
+            return static_cast<Sint16>(click ? 32767 : std::clamp(int{raw} * 2 - 32768, -32768, 32767));
+        };
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTX, s.left_x);
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFTY, down(s.left_y));
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTX, s.right_x);
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHTY, down(s.right_y));
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_LEFT_TRIGGER,
+                                   trigger(s.trigger_left, (s.buttons & hid::button::kL2) != 0));
+        SDL_SetJoystickVirtualAxis(j, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER,
+                                   trigger(s.trigger_right, (s.buttons & hid::button::kR2) != 0));
+    }
+}
+
+void Window::close_hid_pads() {
+    for (HidPad& p : hid_pads_) {
+        SDL_CloseJoystick(p.joystick);
+        SDL_DetachVirtualJoystick(p.id);
+    }
+    hid_pads_.clear();
+    cafe::host::valve_hid::close_all();
+}
+
 void Window::pads_tick(double now, bool game_running) {
     game_running_ = game_running;
     const bool want = focused_ && visible_ && !game_running && now - focus_since_ >= theme::input::kPadInitDelay;
@@ -277,10 +385,12 @@ void Window::pads_tick(double now, bool game_running) {
         }
     } else if (!want && pads_on_) {
         close_pads();
+        close_hid_pads();
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
         pads_on_ = false;
     }
     if (pads_on_ && now >= next_pad_poll()) {
+        hid_pads_tick();
         SDL_UpdateJoysticks();
         last_poll_ = now;
     }
@@ -298,6 +408,17 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
     out.time = now;
     const float density = window_ ? SDL_GetWindowPixelDensity(window_) : 1;
     auto to_points = [&](float x, float y) { return Vec2{x * density / scale_, y * density / scale_}; };
+#if defined(__ANDROID__)
+    if ((e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_KEY_UP) && e.key.scancode == SDL_SCANCODE_AC_BACK) {
+        // Android's back (LauncherActivity sends it as KEYCODE_BACK: SDL's AC_BACK): the PC's Esc, from no keyboard.
+        out.kind = e.type == SDL_EVENT_KEY_DOWN ? RawEvent::KeyDown : RawEvent::KeyUp;
+        out.device = Device::Keyboard;
+        out.device_id = kAndroidBack;
+        out.code = SDL_SCANCODE_ESCAPE;
+        out.os_repeat = e.key.repeat;
+        return true;
+    }
+#endif
     switch (e.type) {
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         // (The first one usually comes after the start, which already counted as focused: the pads stay open.)
@@ -371,11 +492,13 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
         out.value = std::clamp(static_cast<float>(e.gaxis.value) / 32767.f, -1.f, 1.f);
         out.pad_kind = pad_kind(e.gaxis.which);
         return true;
+    // (A finger on a touch screen is SDL's mouse with SDL_TOUCH_MOUSEID: the router tells its taps from its drags.)
     case SDL_EVENT_MOUSE_MOTION:
         out.kind = RawEvent::MouseMove;
         out.device = Device::Mouse;
         out.pos = to_points(e.motion.x, e.motion.y);
         out.delta = to_points(e.motion.xrel, e.motion.yrel);
+        out.touch = e.motion.which == SDL_TOUCH_MOUSEID;
         return true;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -383,6 +506,7 @@ bool Window::translate(const SDL_Event& e, RawEvent& out, double now) {
         out.device = Device::Mouse;
         out.code = e.button.button;
         out.pos = to_points(e.button.x, e.button.y);
+        out.touch = e.button.which == SDL_TOUCH_MOUSEID;
         return true;
     case SDL_EVENT_TEXT_INPUT:
         if (!e.text.text || !*e.text.text) return false;

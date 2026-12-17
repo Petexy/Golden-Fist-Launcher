@@ -198,4 +198,39 @@ inline bool memory_matches(const uint8_t* ours, const uint8_t* theirs) {
     return same;
 }
 
+// Sums up results in one number (FNV-1a), to compare two computers': the
+// test programs draw the same random numbers everywhere, and a processor or
+// compiler that treats this program and the oracle alike wrongly shows here.
+class Digest {
+public:
+    void add(const void* data, size_t size) {
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        for (size_t i = 0; i < size; ++i) value_ = (value_ ^ bytes[i]) * 0x100000001B3ull;
+    }
+    void add(const OracleState& s) {
+        add(s.gpr, sizeof s.gpr);
+        add(s.ps0, sizeof s.ps0);
+        add(s.ps1, sizeof s.ps1);
+        add(s.cr, sizeof s.cr);
+        const uint8_t xer[4] = {s.so, s.ov, s.ca, s.bc};
+        add(xer, sizeof xer);
+        add(&s.lr, sizeof s.lr);
+        add(&s.ctr, sizeof s.ctr);
+        add(s.gqr, sizeof s.gqr);
+    }
+    void add_memory(const uint8_t* base) {
+        for (const Range& range : kRandomised) {
+            for (uint32_t at = range.begin; at < range.end; at += 8) {
+                uint64_t word;
+                std::memcpy(&word, base + at, sizeof word);
+                value_ = (value_ ^ word) * 0x100000001B3ull;
+            }
+        }
+    }
+    unsigned long long value() const { return value_; }
+
+private:
+    uint64_t value_ = 0xCBF29CE484222325ull;
+};
+
 } // namespace harness

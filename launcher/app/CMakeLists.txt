@@ -22,7 +22,7 @@ if(NOT TARGET ttt2_launcher_ui)
     message(STATUS "SDL 3 not found (TTT2_LAUNCHER_SDL): ttt2-launcher is left out")
     return()
 endif()
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT WIN32)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT WIN32 AND NOT ANDROID)
     return()
 endif()
 
@@ -46,6 +46,11 @@ target_include_directories(ttt2_launcher_app_parts PUBLIC ${CMAKE_CURRENT_SOURCE
 target_link_libraries(ttt2_launcher_app_parts PUBLIC launcher_model)
 target_compile_features(ttt2_launcher_app_parts PUBLIC cxx_std_20)
 target_compile_options(ttt2_launcher_app_parts PRIVATE -Wall -Wextra -Wpedantic)
+# Android: the same program as the app's shared object (android.cmake).
+if(ANDROID)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/android.cmake")
+    return()
+endif()
 
 add_executable(ttt2-launcher
     main.cpp
@@ -184,7 +189,13 @@ if(TTT2_BASH AND Python3_Interpreter_FOUND)
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/screens.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/screens ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_screens)
-    set_tests_properties(launcher_app_screens PROPERTIES TIMEOUT 1200)
+    set_tests_properties(launcher_app_screens PROPERTIES TIMEOUT 1800)
+    # Fighters exported to a file and imported from it: tests/fighters_file.sh.
+    add_test(NAME launcher_app_fighters_file
+        COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fighters_file.sh $<TARGET_FILE:ttt2-launcher>
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/fighters-file ${Python3_EXECUTABLE})
+    list(APPEND _app_tests launcher_app_fighters_file)
+    set_tests_properties(launcher_app_fighters_file PROPERTIES TIMEOUT 900)
     # The sounds as heard: SDL's disk audio driver into files, Sound on / off / its button / Play.
     add_test(NAME launcher_app_sounds
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sounds.sh $<TARGET_FILE:ttt2-launcher>

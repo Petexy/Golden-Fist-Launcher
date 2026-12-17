@@ -2,6 +2,11 @@
 # passes to the player's compiler. ${KIT} stands for the kit's folder.
 #
 # compile    for each generated file, as the ttt2 target compiles them
+# ordered    ARM64's kit only: added to compile on a computer that cannot
+#            order memory as x86-64 does, so that the code does it (ORDERED)
+# ordered_ldapr  the same where the processor has LDAPR (ARMv8.3's LRCPC):
+#            the code's loads are load-acquires, cheaper than the
+#            barriers (ORDERED_LDAPR)
 # link       after the generated objects: the runtime archive as a whole,
 #            then the other archives
 # libraries  the system's shared libraries by soname, which ttt2-build finds
@@ -106,3 +111,11 @@ libraries = @libraries@
 flags = @flags@
 needs = @needs@
 ]] @ONLY)
+if(ORDERED)
+    list(JOIN ORDERED " " ordered)
+    file(APPEND ${KIT_INI} "ordered = ${ordered}\n")
+endif()
+if(ORDERED_LDAPR)
+    list(JOIN ORDERED_LDAPR " " ordered_ldapr)
+    file(APPEND ${KIT_INI} "ordered_ldapr = ${ordered_ldapr}\n")
+endif()

@@ -49,6 +49,17 @@ struct ShaderEnvironment {
     bool point_size_export = false; // PA_CL_VS_OUT_CNTL.USE_VTX_POINT_SIZE
     uint8_t stream_out_mask = 0;    // buffers with stream-out writes enabled
     uint16_t stream_out_stride[4] = {}; // bytes per vertex
+    // Not from the registers: the renderer's, for a GPU without
+    // vertexPipelineStoresAndAtomics: the vertex shader as a compute shader
+    // that only writes its stream-out (one invocation per vertex, x, and
+    // instance, y; the StreamOutJob push constants: the vertex count and
+    // the draw's 32-bit indices, if any, by device address).
+    bool compute_stream_out = false;
+    // Not from the registers either: every register cleared at the start,
+    // also those a shader with relative addressing never names (most of its
+    // 128). SwiftShader's compiler (the Android emulator's, 2026) crashes
+    // making a pixel shader whose register array is mostly never written.
+    bool clear_all_registers = false;
 
     // Pixel shader inputs (SPI_PS_INPUT_CNTL_n), shared by both stages so
     // vertex outputs land at the locations the pixel shader reads.
@@ -98,6 +109,10 @@ struct TranslatedShader {
     bool uses_registers = false; // reads the uniform register binding
     uint32_t constant_bank_mask = 0; // uniform blocks (kcache banks) read
     uint32_t constant_bank_extent[16] = {}; // bytes of each read from its start (UINT32_MAX: any, relative index)
+    // Uniform blocks read at fixed indices through a copy (abi::kVsBlockBinding):
+    // the banks, and the bytes of each from its start.
+    uint32_t block_mask = 0;
+    uint32_t block_extent[16] = {};
     uint32_t buffer_mask = 0;        // buffer resources fetched from (VTX_FETCH in TEX clauses)
     // Vertex buffer n: the bytes from a vertex's start (index * stride) its
     // fetches can read, when every fetch from it is one of the fetch

@@ -9,6 +9,7 @@ SHORT_NAME = 'SHAHEEN'
 TEKKEN7_ID = 23
 TEKKEN7_CODE = 'arb'
 CODE = 'arb'
+REVISION = 1                  # his own Tekken 7 side-hit launch (1)
 SEX = 'male'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
@@ -82,6 +83,10 @@ MOVESET = {
     'name': '[SHAHEEN]',
     # bounds (convert/move_overrides.py): the moves the Tekken 7 Bound Mod makes bounds
     'bounds': dict.fromkeys(('Ab_4lk', 'Ab_4lp', 'Ab_6lrk2', 'Ab_jplk00F', 'Ab_rkrk'), True),
+    # his launchers' hit on the opponent's side (Ab_lprprk, Ab_10comb10: the reaction's left fields): Tekken 7's own
+    # c_y00L_move (49 frames) instead of the donor's namesake (TTT2's: 50 frames, airborne 1-38 the same, the opponent
+    # down 1 frame later)
+    'own_reactions': ('c_y00L_move',),
     'drop_moves': r'^Ab_Direct$',
     'direct': [(r'^(la|mk)_s', 'anim', ['ab_s%02d' % k for k in range(3)]),     # the donor's intros -> his
                (r'^la_w', 'anim', ['ab_w%02d' % k for k in range(3)])],         # win poses

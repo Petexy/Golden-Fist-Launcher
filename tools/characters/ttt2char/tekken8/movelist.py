@@ -236,10 +236,13 @@ def command_presses(command):
 
 
 # ---------------------------------------------------------------------------------------------------- converting
-def convert(mvl, store, log=print, texts_by_language=None, bounds=None, bound_entries=None):
+def convert(mvl, store, log=print, texts_by_language=None, bounds=None, bound_entries=None, parts=False,
+            left_out=()):
     """The TTT2 command list (MVLT bytes) of a Tekken 8 command list `mvl` (its saved bytes), its texts read from
     the store (or given: {language: {key: text}}); None when there is none to make. bounds: the definition's bound
-    moves for the bound icons (bound_hit; move_overrides.command_bounds), None: no icons."""
+    moves for the bound icons (bound_hit; move_overrides.command_bounds), None: no icons. parts: (entries, demos,
+    inputs) instead of the bytes (convert/movelist.py joined). left_out: entries left out, by (name text key, command
+    text key) (a merged fighter's base entries whose input now plays his own move: COMMANDS_LEFT_OUT)."""
     try:
         entries, demos, inputs = read(mvl or b'')
     except ValueError as e:
@@ -265,6 +268,9 @@ def convert(mvl, store, log=print, texts_by_language=None, bounds=None, bound_en
             continue
         if section:
             dropped['in the Heat and Rage sections'] += 1
+            continue
+        if tuple(x['keys'][:2]) in left_out:
+            dropped['left out by the definition'] = dropped.get('left out by the definition', 0) + 1
             continue
         own = [demos[x['demo'] + k] for k in range(x['count'])] \
             if x['demo'] != NONE and x['demo'] + x['count'] <= len(demos) else []
@@ -311,4 +317,6 @@ def convert(mvl, store, log=print, texts_by_language=None, bounds=None, bound_en
     log(summary(kept, out_demos, dropped))
     if standing:
         log('command list: %d demos\' opponent actions are not known here: the opponent stands' % standing)
+    if parts:
+        return kept, out_demos, out_inputs
     return write(kept, out_demos, out_inputs)

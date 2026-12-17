@@ -3,12 +3,12 @@ systems whose own files cannot change, whose Python often has no pip either): th
 Python, downloaded (get_python_packages.py: the launcher's Download) and unpacked into a folder of their own, which
 the importer puts on its path before the system's packages (ttt2char/__init__.py).
 
-Which files: python_packages.lock.json pins, for each Python version, each package's wheel for CPython on Linux
-x86-64 (manylinux: needing a glibc no newer than its name says), with its size and SHA-256 as PyPI lists them. A file
-is used only when its digest is the pinned one: what runs is what the release was made with, whatever the network or
-the index serves later (as tools/windows-bootstrap.lock.json pins the Windows tools). A Python version the lock does
-not have is refused, saying so; `get_python_packages.py --relock` fills the lock again from PyPI's JSON API for the
-versions it names (a new Python version: add its entries, then relock).
+Which files: python_packages.lock.json pins, for each processor (x86_64, aarch64) and Python version, each package's
+wheel for CPython on Linux (manylinux: needing a glibc no newer than its name says), with its size and SHA-256 as PyPI
+lists them. A file is used only when its digest is the pinned one: what runs is what the release was made with,
+whatever the network or the index serves later (as tools/windows-bootstrap.lock.json pins the Windows tools). A Python
+version the lock does not have is refused, saying so; `get_python_packages.py --relock` fills the lock again from
+PyPI's JSON API for the versions it names (a new Python version: add its entries, then relock).
 
 The folder (paths.python_packages(): ~/.local/share/ttt2/python/cp313 for CPython 3.13) is made whole beside its
 place and renamed into it, so an import never sees half of it; each Python version has its own (their compiled
@@ -39,6 +39,8 @@ MODULES = {'numpy': 'numpy', 'Pillow': 'PIL.Image'}     # (what the importer imp
 PYPI = 'https://pypi.org/pypi/%s/%s/json'
 # the platform tags manylinux had before they named the glibc they need (PEP 600)
 LEGACY = {'manylinux1': (2, 5), 'manylinux2010': (2, 12), 'manylinux2014': (2, 17)}
+# the processors the lock has wheels for, by the names platform.machine() gives them
+PROCESSORS = {'x86_64': 'x86_64', 'AMD64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}
 # what checks a folder: its packages imported before any other (the folder is the program's first argument)
 CHECK = 'import sys; sys.path.insert(0, sys.argv[1]); import numpy, PIL, PIL.Image; print(numpy.__version__, ' \
         'PIL.__version__)'
@@ -47,6 +49,11 @@ CHECK = 'import sys; sys.path.insert(0, sys.argv[1]); import numpy, PIL, PIL.Ima
 def python():
     """This Python as the lock names it: '3.13'."""
     return '%d.%d' % sys.version_info[:2]
+
+
+def processor():
+    """This PC's processor as the lock and the wheels' names have it ('x86_64', 'aarch64'); None for another."""
+    return PROCESSORS.get(platform.machine())
 
 
 def glibc():
@@ -58,16 +65,20 @@ def glibc():
     return (int(found.group(1)), int(found.group(2))) if found else None
 
 
-def needs_glibc(name):
-    """The oldest glibc a wheel (its file name) runs on: the least of its manylinux platform tags; None for none."""
+def needs_glibc(name, machine):
+    """The oldest glibc a wheel (its file name) runs on with the processor `machine`: the least of its manylinux
+    platform tags for it; None for none."""
     tags = name[:-len('.whl')].split('-')[-1].split('.') if name.endswith('.whl') else []
     found = []
     for tag in tags:
-        m = re.match(r'manylinux_(\d+)_(\d+)_x86_64$', tag)
+        if not tag.endswith('_' + machine):
+            continue
+        tag = tag[:-len('_' + machine)]
+        m = re.match(r'manylinux_(\d+)_(\d+)$', tag)
         if m:
             found.append((int(m.group(1)), int(m.group(2))))
-        elif tag.rsplit('_x86_64', 1)[0] in LEGACY and tag.endswith('_x86_64'):
-            found.append(LEGACY[tag.rsplit('_x86_64', 1)[0]])
+        elif tag in LEGACY:
+            found.append(LEGACY[tag])
     return min(found) if found else None
 
 
@@ -78,18 +89,19 @@ def load(lock=LOCK):
 
 def wheels(lock=LOCK):
     """The lock's wheels for this Python on this system, or InputError: why there are none."""
-    if sys.platform != 'linux' or platform.machine() not in ('x86_64', 'AMD64'):
-        raise InputError('the launcher gets numpy and Pillow only for Linux on x86-64 PCs')
+    machine = processor()
+    if sys.platform != 'linux' or machine is None:
+        raise InputError('the launcher gets numpy and Pillow only for Linux on x86-64 and ARM64 PCs')
     if sys.implementation.name != 'cpython' or 't' in getattr(sys, 'abiflags', ''):
         raise InputError('the launcher gets numpy and Pillow only for the usual CPython (this one is %s%s)'
                          % (platform.python_implementation(), ' without the GIL' if 't' in sys.abiflags else ''))
-    pinned = load(lock)
+    pinned = load(lock)[machine]
     if python() not in pinned:
         raise InputError('the launcher gets numpy and Pillow for Python %s only, not %s'
                          % (', '.join(sorted(pinned, key=lambda v: tuple(map(int, v.split('.'))))), python()))
     have = glibc()
     for entry in pinned[python()]:
-        need = needs_glibc(os.path.basename(entry['url']))
+        need = needs_glibc(os.path.basename(entry['url']), machine)
         if have is None or need is None or have < need:
             raise InputError('%s %s needs glibc %s or newer, and this system has %s'
                              % (entry['name'], entry['version'], '.'.join(map(str, need or (0, 0))),
@@ -202,26 +214,31 @@ def get(folder=None, lock=LOCK, log=print, progress=lambda *words: None):
 
 
 def relock(lock=LOCK, log=print):
-    """The lock filled again from PyPI's JSON API: for each Python version in it and each of its packages' versions,
-    the cpXY wheel for manylinux x86-64 that needs the oldest glibc (its url, size and sha256)."""
+    """The lock filled again from PyPI's JSON API: for each processor and Python version in it and each of its
+    packages' versions, the cpXY manylinux wheel that needs the oldest glibc (its url, size and sha256)."""
     pinned = load(lock)
-    for version, entries in pinned.items():
-        tag = 'cp' + version.replace('.', '')
-        for e in entries:
-            with urllib.request.urlopen(PYPI % (e['name'], e['version']), timeout=60) as response:
-                files = json.load(response)['urls']
-            found = []
-            for f in files:
-                parts = f['filename'][:-len('.whl')].split('-') if f['filename'].endswith('.whl') else []
-                if len(parts) >= 5 and parts[-3] == tag and parts[-2] == tag and needs_glibc(f['filename']):
-                    found.append((needs_glibc(f['filename']), f))
-            if not found:
-                raise InputError('PyPI has no %s %s wheel for %s on manylinux x86-64' % (e['name'], e['version'], tag))
-            f = min(found, key=lambda x: x[0])[1]
-            e.update(url=f['url'], size=f['size'], sha256=f['digests']['sha256'])
-            log('Python %s: %s' % (version, f['filename']))
+    listed = {}                             # (name, version) -> PyPI's files of it
+    for machine, versions in pinned.items():
+        for version, entries in versions.items():
+            tag = 'cp' + version.replace('.', '')
+            for e in entries:
+                package = (e['name'], e['version'])
+                if package not in listed:
+                    with urllib.request.urlopen(PYPI % package, timeout=60) as response:
+                        listed[package] = json.load(response)['urls']
+                found = []
+                for f in listed[package]:
+                    parts = f['filename'][:-len('.whl')].split('-') if f['filename'].endswith('.whl') else []
+                    need = needs_glibc(f['filename'], machine)
+                    if len(parts) >= 5 and parts[-3] == tag and parts[-2] == tag and need:
+                        found.append((need, f))
+                if not found:
+                    raise InputError('PyPI has no %s %s wheel for %s on manylinux %s' % (*package, tag, machine))
+                f = min(found, key=lambda x: x[0])[1]
+                e.update(url=f['url'], size=f['size'], sha256=f['digests']['sha256'])
+                log('%s, Python %s: %s' % (machine, version, f['filename']))
     with open(lock + '.part', 'w', encoding='utf-8') as out:
-        out.write('{\n' + ',\n'.join('  %s: [\n%s\n  ]' % (json.dumps(v), ',\n'.join('    ' + json.dumps(e)
-                                                                                     for e in entries))
-                                     for v, entries in pinned.items()) + '\n}\n')
+        out.write('{\n' + ',\n'.join('  %s: {\n%s\n  }' % (json.dumps(machine), ',\n'.join(
+            '    %s: [\n%s\n    ]' % (json.dumps(v), ',\n'.join('      ' + json.dumps(e) for e in entries))
+            for v, entries in versions.items())) for machine, versions in pinned.items()) + '\n}\n')
     os.replace(lock + '.part', lock)

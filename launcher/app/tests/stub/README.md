@@ -11,6 +11,12 @@ hidden through Steam, the real builder takes 16 GB and an hour):
   with a 3DS look got (--3ds unless --look tekken3), and launcher.py's status says them so, with that fighter's
   look_update against the look wanted (--look, --3ds) as the real one does; each run's arguments, a failed one's too,
   go on a line of $TTT2_STUB_STATE.log;
+- fighters in a file: import_character.py --export FILE (or a folder) writes a small JSON file instead of the packs,
+  with the real one's progress lines and "@folder"; --import FILE takes one; launcher.py file FILE says what is in it.
+  A test writes such a file by hand: {"fighters": [names], "older": [names], "cannot": {name: why}}, or {"error": why}
+  for one that cannot be used at all;
+- $TTT2_STUB_REEXPORT=<name>,<name>: launcher.py's status says these added fighters need a new export (their game
+  cannot be used on this computer);
 - kit/bin/ttt2-build prints the builder's steps (@step / @progress) for `install GAME FOLDER` and `update FOLDER`,
   $TTT2_STUB_STEP_SECONDS apart (default 0.05), and makes an install the launcher finds: the folder's marker, its
   build record, the user's install record and a game program (a script writing $TTT2_STUB_MARKER when started);
