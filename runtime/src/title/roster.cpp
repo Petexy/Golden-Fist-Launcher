@@ -16,6 +16,7 @@
 #include "title/unblurred.h"
 #include "gpu/still_draws.h"
 #include "title/damage_scaling.h"
+#include "title/effect_room.h"
 #include "title/gauge.h"
 #include "title/framedata.h"
 #include "title/language.h"
@@ -317,6 +318,7 @@ uint32_t g_outfit_picks[2][2] = {};
 outfit_menu::BodySelections g_outfit_bodies;
 uint32_t g_outfit_cursor = 0, g_outfit_choice = 0;
 bool g_active = false; // any
+effect_room::Effects g_effects; // the heaviest load of the installed packs' effects (title/effect_room.h)
 
 // An added fighter's voice.
 struct Voice {
@@ -681,6 +683,29 @@ std::optional<uint64_t> pack_file_size(const fs::path& path) {
     const uint64_t size = fs::file_size(path, ec);
     if (ec) return std::nullopt;
     return size;
+}
+
+// What each load of a pack's effects brings to a match: its alo/ folder (title/effect_room.h).
+effect_room::Effects effects_of(const fs::path& pack) {
+    effect_room::Effects effects;
+    std::error_code ec;
+    for (const char* folder : {"", "model", "texture"}) {
+        for (const auto& item : fs::directory_iterator(pack / "alo" / folder, ec)) {
+            const auto size = pack_file_size(item.path());
+            if (!size) continue;
+            if (*folder == 0) {
+                if (item.path().extension() != ".alo") continue;
+                ++effects.files;
+                effects.copied += *size;
+            } else if (folder[0] == 'm') {
+                ++effects.models;
+                effects.copied += *size;
+            } else {
+                ++effects.textures;
+            }
+        }
+    }
+    return effects;
 }
 
 // The first bytes of a stored entry of the title.
@@ -1862,6 +1887,7 @@ void prepare_roster() {
         prepare_art(pack, k, directory / "shared");
         prepare_costumes(pack, *donor, k);
         g_active = true;
+        g_effects = effect_room::most(g_effects, effects_of(pack.directory));
         std::fprintf(stderr, "ttt2: added the fighter %s from %s (id %u)\n", pack.code.c_str(), pack.directory.string().c_str(),
                      added.id);
     }
@@ -6112,28 +6138,27 @@ PPC_FUNC(sub_04336854) { // a fighter's physics, once a frame (r3; it recurses i
 // (sub_06D2BB54 sets the configuration, sub_08C0F368 makes them): 200 effect
 // files (sub_08BF4D30: r4 at +24), 200 models (sub_08BF4D38: r5 at +56) and
 // 500 textures (sub_08BF4D44: r5 at +40), for the common effects, the stage's,
-// the mode's and the four fighters of a match (a solo fighter's partner slot
-// loads it again). Registering past a pool's end fails silently, and the stage
-// loads last: an added fighter's effects (converted from Tekken 7's, 30-50
-// files) left a stage without its floor. Each pool is made three times its
-// size while added fighters are installed (a few kB of nodes).
-constexpr uint32_t kEffectRoom = 3;
-
+// the mode's and the four fighter loads of a match (a solo fighter's partner
+// slot loads it again). Registering past a pool's end fails silently, and the
+// stage loads last: a Tekken 7 fighter's effects (30-50 files) left a stage
+// without its floor, two of Clive (193 files, 162 models a load) left the
+// whole stage out. While added fighters are installed each pool gets room for
+// four loads of the heaviest pack's (title/effect_room.h; a few kB of nodes).
 PPC_FUNC(sub_08BF4D30_orig);
 PPC_FUNC(sub_08BF4D30) {
-    if (g_active) ctx.r[4] *= kEffectRoom;
+    if (g_active) ctx.r[4] = effect_room::count(ctx.r[4], g_effects.files);
     sub_08BF4D30_orig(ctx, base);
 }
 
 PPC_FUNC(sub_08BF4D38_orig);
 PPC_FUNC(sub_08BF4D38) {
-    if (g_active) ctx.r[5] *= kEffectRoom;
+    if (g_active) ctx.r[5] = effect_room::count(ctx.r[5], g_effects.models);
     sub_08BF4D38_orig(ctx, base);
 }
 
 PPC_FUNC(sub_08BF4D44_orig);
 PPC_FUNC(sub_08BF4D44) {
-    if (g_active) ctx.r[5] *= kEffectRoom;
+    if (g_active) ctx.r[5] = effect_room::count(ctx.r[5], g_effects.textures);
     sub_08BF4D44_orig(ctx, base);
 }
 
@@ -6683,15 +6708,31 @@ PPC_FUNC(sub_08BE56E4) {
 constexpr uint32_t kSkinningRoom = 3;
 // The resource manager's pool (sub_08A7ED8C: r3 the manager, 0x1084FEF0; r5
 // its size, 20 MiB, allocated there) holds the effect files a match copies in
-// ("alo copy": the common ones, the stage's and each fighter's; Geese's and
-// Noctis's together took 7.5 MB), textures while they load and much else: two
-// fighters with many effects filled it and the match did not load (an
-// allocation of the effect copies failed, sub_08A7A460 @0x08A7C5E4). With added
-// fighters it is twice the size.
-constexpr uint32_t kResourcePool = 0x1400000, kResourcePoolRoom = 2;
+// ("alo copy": the common ones, the stage's and each fighter load's effect
+// files and models; Geese's and Noctis's together took 7.5 MB), textures while
+// they load and much else: two fighters with many effects filled it and the
+// match did not load (an allocation of the effect copies failed, sub_08A7A460
+// @0x08A7C5E4: two of Clive, 10 MB of copies a load, at twice the size). With
+// added fighters it has room for four loads of the heaviest pack's copies, at
+// least twice its size (title/effect_room.h).
+constexpr uint32_t kResourcePool = effect_room::kTitlePool;
 PPC_FUNC(sub_08A7ED8C_orig);
 PPC_FUNC(sub_08A7ED8C) {
-    if (g_active && ctx.r[5] == kResourcePool) ctx.r[5] = kResourcePoolRoom * kResourcePool;
+    if (g_active && ctx.r[5] == kResourcePool) {
+        const auto pool = effect_room::pool(kResourcePool, g_effects.copied);
+        if (pool.capped)
+            std::fprintf(stderr, "ttt2: warning: the added fighters' effects need more memory than the game can give "
+                                 "them (%llu MB for four loads of the heaviest): two such fighters in a match may not "
+                                 "load\n", static_cast<unsigned long long>(effect_room::kLoads * g_effects.copied >> 20));
+        if (traces().roster)
+            std::fprintf(stderr, "ttt2: roster: effect room for loads of up to %u effect files, %u models, %u textures, "
+                                 "%.1f MB copied: resource pool %u MB, library pools %u/%u/%u\n", g_effects.files,
+                         g_effects.models, g_effects.textures, g_effects.copied / 1048576.0, pool.size >> 20,
+                         effect_room::count(effect_room::kTitleFiles, g_effects.files),
+                         effect_room::count(effect_room::kTitleModels, g_effects.models),
+                         effect_room::count(effect_room::kTitleTextures, g_effects.textures));
+        ctx.r[5] = pool.size;
+    }
     sub_08A7ED8C_orig(ctx, base);
 }
 
