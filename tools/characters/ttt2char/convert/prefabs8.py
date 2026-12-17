@@ -92,6 +92,7 @@ import collections
 
 import numpy as np
 
+from .. import InputError
 from ..tekken7 import mesh as t7mesh
 from ..ttt2 import bone
 from . import snakes8, tagsystem, tiger
@@ -129,17 +130,25 @@ def spec(d):
 
 
 def models(d):
+    """The definition's prefab models (PREFABS 'models'), made or not: their meshes are never the costume's."""
     s = spec(d)
     return s['models'] if s else []
 
 
+def made(d):
+    """The prefab models made into the fighter's model: none for a fighter imported on its stand-in
+    (WITHOUT_OWN_MOVESET: importer.with_stand_in), whose donor's moves summon and play none of them, and the clips
+    moving and resting some (BodyRig) are in its own saved animation bank, which it has not."""
+    return [] if getattr(d, 'WITHOUT_OWN_MOVESET', False) else models(d)
+
+
 def vertices(d):
     """The vertices the prefabs' meshes are decimated to (0 without them)."""
-    return sum(int(m['vertices']) for m in models(d))
+    return sum(int(m['vertices']) for m in made(d))
 
 
 def bone_count(d):
-    return sum(int(m['bones']) for m in models(d))
+    return sum(int(m['bones']) for m in made(d))
 
 
 def with_channels(weapons, ini_weapons):
@@ -531,9 +540,15 @@ _bank_paths = {}
 
 
 def rigs(store, d, log=print):
-    """[Rig] of the definition's models (kept for the import's later steps)."""
+    """[Rig] of the models made (made(); kept for the import's later steps). A model on the body's rig (BodyRig) needs
+    the fighter's own animation bank (use_bank: its saved Tekken 8 moveset's): without one, InputError before any is
+    made (a fighter imported on its stand-in makes none)."""
+    if any(m.get('body_clips') for m in made(d)) and id(store) not in _bank_paths:
+        raise InputError('%s needs its own Tekken 8 moveset saved (import_character.py saves it while Steam runs): the '
+                         'clips moving its summoned models %s are in it' % (d.NAME, ', '.join(
+                             m['name'] for m in made(d) if m.get('body_clips'))))
     out = []
-    for m in models(d):
+    for m in made(d):
         key = id(store), m['name'], m['mesh'], m['bones']
         if key not in _rigs:
             if m.get('body_clips'):
@@ -553,7 +568,7 @@ def use_bank(store, path):
 
 def placed(store, d, weapons, log=print):
     """The weapons with each prefab's still weapon's 'place' (Rig.place)."""
-    of = {m['weapon']: r for m, r in zip(models(d), rigs(store, d, log))}
+    of = {m['weapon']: r for m, r in zip(made(d), rigs(store, d, log))}
     out = []
     for w in weapons:
         w = dict(w)
