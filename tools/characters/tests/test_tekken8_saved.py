@@ -152,7 +152,13 @@ class KnownBuild(unittest.TestCase):
 
     def test_older_builds_stay_known(self):
         # (a game Steam has not updated yet keeps working: an update adds a build, never replaces one)
-        self.assertLessEqual({'25221600', '26155785', '26651490'}, set(dump8.HELPER_BUILDS))
+        self.assertLessEqual({'25221600', '26155785', '26651490', '27234463'}, set(dump8.HELPER_BUILDS))
+
+    def test_each_build_its_own_functions(self):
+        # (the helper's attach takes the first build whose four functions all match: a build with another's four
+        # functions, its pointers elsewhere, would never be taken; build 27234463 moved all four and both pointers)
+        functions = [tuple(address for address, length, hash64 in row) for row in dump8.HELPER_BUILDS.values()]
+        self.assertEqual(len(set(functions)), len(functions))
 
 
 # ---------------------------------------------------------------- dumps that fail, updates
