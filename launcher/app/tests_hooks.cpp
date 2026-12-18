@@ -588,7 +588,8 @@ void App::test_tick(double t) {
         const std::optional<m::Dialog> asked = model_->view().dialog;
         if (asked && asked->id == "remove-all") handle(model_->activate("remove-all-confirm", t));
         if (asked && asked->id == "remove") handle(model_->activate("remove-confirm", t));
-        if (model_->task().running() || working_ > 0) {
+        // (Home's UPDATE on Windows asks the files first, a check before each part's task: under way, not ended.)
+        if (model_->task().running() || working_ > 0 || model_->in_update()) {
             test_wait_ = TestWait::kTask;
         } else {
             const m::TaskView tv = model_->task().view();
