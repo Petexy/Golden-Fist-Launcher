@@ -275,7 +275,10 @@ screen, the default, or 16:9 with black bars), and how much detail the
 detail: Full, the default on a PC, or Reduced, the default on a phone:
 lighter models, leaving out only detail that cannot be seen, for phones
 whose graphics chip is the limit; their moves and hits stay exactly the
-same). Two
+same), and whether Arctic Dream has its deep snow, which the fighters' steps
+and falls push through (Deep snow: on by default on a PC; off on a phone,
+where only the High graphics turn it on; off, the stage keeps the flat snow
+of the Wii U game). Two
 more are about the short stops the first time something is shown, while
 its shader is made for your graphics card (once per PC, and again after a
 graphics driver update): "Shaders in the background" lets the game go on
@@ -295,6 +298,7 @@ async_shaders = no          # yes: shaders compile in the background; new things
 precompile_shaders = yes    # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
 fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
+deep_snow = yes             # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)
 ```
 
 The game reads it when it starts, so a change applies the next time. The
@@ -335,6 +339,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
 | `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
 | `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or without those that can go within 1 mm of their shape (default from `display.ini`: full) |
+| `TTT2_DEEP_SNOW=0/1` | Arctic Dream without or with its deep snow (default from `display.ini`: with it; phones: without) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |
 | `TTT2_AUDIO=0` | no sound |
 | `TTT2_AUDIO_VOLUME=0..100` | volume in percent (default 100) |

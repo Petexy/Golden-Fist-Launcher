@@ -82,6 +82,7 @@ add_library(cafe_runtime OBJECT
     src/title/framedata.cpp
     src/title/gauge.cpp
     src/title/input_delay.cpp
+    src/title/snow_field.cpp
     src/title/paint.cpp
     src/title/player_name.cpp
     src/title/controllers.cpp

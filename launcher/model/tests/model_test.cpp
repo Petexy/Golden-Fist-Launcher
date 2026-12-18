@@ -295,6 +295,23 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, detail.begin(), detail.end());
         break;
     }
+    // I18 Display's Deep snow (display.ini's deep_snow: Arctic Dream's) after Added fighters' detail. (No case's
+    // display.ini has one: on, a computer's default.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "fighter-detail") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section snow = {
+            {"label", {{"t", "Deep snow"}}, {}},
+            {"label",
+             {{"t", "Arctic Dream's snow lies deep, and the fighters' steps and falls push through it. Off: the stage's "
+                    "flat snow, as on the Wii U."},
+              {"tone", "dim"}},
+             {}},
+            {"switch", {{"id", "deep-snow"}}, {{"on", true}, {"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, snow.begin(), snow.end());
+        break;
+    }
     // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
     // (No case has a game.ini: Off, a computer's default.)
     for (size_t i = 0; i < settings.size(); ++i) {
@@ -600,6 +617,11 @@ const TkDifference kTkDifferences[] = {
      "lighter models, leaving out only detail that cannot be seen: for phones whose graphics chip is the limit\\. "
      "Moves and hits stay exactly the same\\.|Full",
      "I16"},
+    // I18 Display's Deep snow.
+    {false, "settings",
+     "Deep snow|Arctic Dream's snow lies deep, and the fighters' steps and falls push through it\\. Off: the stage's "
+     "flat snow, as on the Wii U\\.",
+     "I18"},
     // I17 Settings > Game's On-screen gamepad.
     {false, "settings",
      "On-screen gamepad|Buttons drawn over the game, to play by touch\\. Automatic: shown while no controller is in "

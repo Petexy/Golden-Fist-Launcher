@@ -116,13 +116,16 @@ display::Settings with_graphics(display::Settings settings, GpuTier tier) {
                                                      : display::Resolution::kAuto;
     settings.interpolation = tier == GpuTier::kHigh;
     settings.fighter_detail = display::FighterDetail::kReduced;
+    settings.deep_snow = tier == GpuTier::kHigh;
     return settings;
 }
 
 std::optional<GpuTier> graphics_of(const display::Settings& settings) {
     for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
         display::Settings preset = with_graphics(settings, tier);
-        preset.fighter_detail = settings.fighter_detail; // (a preset sets it; Full chosen after it stays the preset)
+        // (A preset sets these; either chosen after it stays the preset.)
+        preset.fighter_detail = settings.fighter_detail;
+        preset.deep_snow = settings.deep_snow;
         if (preset == settings) return tier;
     }
     return std::nullopt;

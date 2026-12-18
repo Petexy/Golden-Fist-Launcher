@@ -1392,6 +1392,41 @@ delay as they say. The game logs `ttt2: input delay: 0 frames in place of
 the game's 2` when a mode first asks; `TTT2_TRACE_INPUT_DELAY=1` logs each
 delay the queues get.
 
+## Arctic Dream's deep snow
+
+Arctic Dream (Finland) has snow on the ground that the fighters push down
+as they move through it and that fills in again behind them. The Wii U game
+keeps all that runs it (`title/snow_field.cpp`): the update each frame
+(`sub_083F8B54`, handing the blocks to its SnowField360 worker threads), the
+draw (`sub_08381DEC`) and the stage's SnowfieldSettings. Its setup
+(`sub_08381794`, special 5) has nothing where the snow's blocks are built:
+after laying out its memory it loops over the 6 x 6 blocks and gives up at
+the first, so the snow is off on a Wii U too. The port keeps that loop from
+running (the grid's rows, `*0x109188CC`, read as 0 for it) and builds the
+blocks itself before the worker threads start (`sub_083F8B34`), with the
+title's own mesh (`sub_04FA4050`, three buffers), cell pool
+(`sub_083F90B8`) and draw settings (`sub_04FA3414`): 14 x 14 cells of
+3000-unit blocks (the sizes from `0x109188AC`-`0x109188D4`), each vertex's
+snow, the cells' corners and bounds. The title's draw of such a mesh
+(`sub_04FA3018`) draws only meshes without indices, of 48-byte vertices
+(position, colour, texture coordinates twice), and the update writes
+64-byte vertices with indices: while a block is drawn (`sub_083F8BB4`) its
+mesh has, in place of the buffer drawn, those vertices as one triangle strip
+over its cells (`+208` = 0; 2 would be quads), or, for a block at rest
+(every vertex as high and coloured as the others), one quad, from the
+default heap (the meshes and the update's jobs, `+19448`, come out of the
+title's graphics heap, which has no room for more). The draw takes room in
+the renderer's buffer for the frame, which the game's other draws share:
+drawn as quads, 50 KB a block, some 20 blocks in a wide shot filled it and
+the game stopped at an assertion (`sub_089B8100`) in the next draw that
+asked. The snow is drawn 4 units above where it lies: far out, the stage's
+own flat snow lies where the snow does at rest, and the two took turns in
+front. The update runs on the draw's thread. display.ini's `deep_snow = no`
+(the launcher's Settings > Display > Deep snow; Android's default, and its
+Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
+(`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
+the blocks built and, every 300 frames, the blocks drawn.
+
 ## Jin's transformation
 
 In the title a team of Jin (select id 9) and Devil Jin (27) tags as any
@@ -3511,7 +3546,10 @@ yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
 before it starts the game) and `picture = fill` or `16:9` (default fill:
 [the picture fills a screen of another shape](#the-pictures-shape-no-black-bars))
 and `fighter_detail = full` or `reduced` (default full, on Android reduced:
-the added fighters' detail, under [Added fighters](#added-fighters)).
+the added fighters' detail, under [Added fighters](#added-fighters)) and
+`deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
+snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
+at High only).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
@@ -3645,6 +3683,7 @@ debugging:
 | `TTT2_TRACE_TEXTS=1` | each text the title asks for (its part and number, and where from), the first time |
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
+| `TTT2_DEEP_SNOW=0` or `1` | Arctic Dream without its deep snow, as the Wii U game has it, or with it (over display.ini's `deep_snow`); `TTT2_TRACE_SNOW=1` logs the snow's blocks |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

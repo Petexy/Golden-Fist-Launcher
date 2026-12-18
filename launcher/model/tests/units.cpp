@@ -1089,6 +1089,21 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
         // Input delay, now in Game: still display.ini's.
         h.model.activate("input-delay", h.now);
         CHECK(read(scratch / "m/display.ini").find("input_delay = yes") != std::string::npos);
+        // Display's Deep snow: on on a computer, written as no and yes again.
+        {
+            const auto snow_row = [&] {
+                const SettingsView sv = *h.model.view().settings;
+                const auto r = std::find_if(sv.display.begin(), sv.display.end(),
+                                            [](const SettingRow& row) { return row.control.id == "deep-snow"; });
+                return r == sv.display.end() ? std::optional<SettingRow>() : std::optional<SettingRow>(*r);
+            };
+            CHECK(snow_row() && snow_row()->control.checked);
+            h.model.activate("deep-snow", h.now);
+            CHECK(read(scratch / "m/display.ini").find("\ndeep_snow = no  # ") != std::string::npos);
+            CHECK(snow_row() && !snow_row()->control.checked);
+            h.model.activate("deep-snow", h.now);
+            CHECK(read(scratch / "m/display.ini").find("\ndeep_snow = yes  # ") != std::string::npos);
+        }
         // The name's keys do nothing while no name is typed.
         h.model.activate("name:done", h.now);
         CHECK_EQ(h.model.said(), std::string("no name is being typed"));

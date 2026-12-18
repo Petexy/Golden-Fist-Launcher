@@ -101,7 +101,8 @@ std::string summary(const Settings& s) {
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
            (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
-           ", fighters' detail " + std::string(name_of(s.fighter_detail));
+           ", fighters' detail " + std::string(name_of(s.fighter_detail)) + ", deep snow " +
+           (s.deep_snow ? "yes" : "no");
 }
 
 bool set(const char* value) { return value != nullptr && *value != '\0'; }
@@ -205,11 +206,11 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 Parsed parse(std::string_view text) {
     enum Name : size_t {
         kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
-        kNames
+        kDeepSnow, kNames
     };
     static constexpr std::array<std::string_view, kNames> kIds{"fullscreen",    "resolution",    "interpolation",
                                                                "input_delay",   "async_shaders", "precompile_shaders",
-                                                               "picture",       "fighter_detail"};
+                                                               "picture",       "fighter_detail", "deep_snow"};
     Parsed parsed;
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
@@ -273,6 +274,7 @@ Parsed parse(std::string_view text) {
              : which == kInterpolation ? parsed.settings.interpolation
              : which == kInputDelay    ? parsed.settings.input_delay
              : which == kAsyncShaders  ? parsed.settings.async_shaders
+             : which == kDeepSnow      ? parsed.settings.deep_snow
                                        : parsed.settings.precompile_shaders) = *on;
         }
         // The earlier line is the one left out.
@@ -308,6 +310,8 @@ std::string format(const Settings& settings) {
             "  # fill: the game's picture fills a screen that is not 16:9 (HUD and menus stay 16:9); 16:9: black bars\n";
     text += "fighter_detail = " + std::string(name_of(settings.fighter_detail)) +
             "  # full, or reduced: added fighters with lighter models that look the same (phones: reduced)\n";
+    text += std::string("deep_snow = ") + (settings.deep_snow ? "yes" : "no") +
+            "  # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)\n";
     return text;
 }
 

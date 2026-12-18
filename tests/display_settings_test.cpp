@@ -349,10 +349,10 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 10, "a header of two lines and eight settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 11, "a header of two lines and nine settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 10) {
+    if (lines.size() == 11) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
@@ -364,6 +364,7 @@ void test_format() {
         check(lines[7].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[7]);
         check(lines[8].starts_with("picture = fill  # "), "picture line: " + lines[8]);
         check(lines[9].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[9]);
+        check(lines[10].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[10]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -373,14 +374,18 @@ void test_format() {
                 for (const bool input_delay : {false, true}) {
                     for (const display::Picture picture : display::kPictures) {
                         for (const display::FighterDetail detail : display::kFighterDetails) {
-                            display::Settings settings{fullscreen, resolution, interpolation, input_delay};
-                            settings.picture = picture;
-                            settings.fighter_detail = detail;
-                            const display::Parsed parsed = display::parse(display::format(settings));
-                            check(parsed.settings == settings && parsed.given == 8 && parsed.warnings.empty(),
-                                  "round trip of " + text_of(settings) + ", picture " +
-                                      std::string(display::name_of(picture)) + ", fighters' detail " +
-                                      std::string(display::name_of(detail)));
+                            for (const bool deep_snow : {false, true}) {
+                                display::Settings settings{fullscreen, resolution, interpolation, input_delay};
+                                settings.picture = picture;
+                                settings.fighter_detail = detail;
+                                settings.deep_snow = deep_snow;
+                                const display::Parsed parsed = display::parse(display::format(settings));
+                                check(parsed.settings == settings && parsed.given == 9 && parsed.warnings.empty(),
+                                      "round trip of " + text_of(settings) + ", picture " +
+                                          std::string(display::name_of(picture)) + ", fighters' detail " +
+                                          std::string(display::name_of(detail)) +
+                                          (deep_snow ? ", deep snow" : ", flat snow"));
+                            }
                         }
                     }
                 }
@@ -409,6 +414,20 @@ void test_fighter_detail() {
     check(bad.settings.fighter_detail == display::FighterDetail::kFull && bad.warnings.size() == 1 &&
               bad.warnings[0].text.find("is not full or reduced") != std::string::npos,
           "fighter_detail = low left out with a warning");
+}
+
+// Arctic Dream's deep snow (display.ini's deep_snow; title/snow_field.cpp).
+void test_deep_snow() {
+    check(display::Settings{}.deep_snow, "the deep snow on unless the player chooses otherwise (on a computer)");
+    const display::Parsed off = display::parse("deep_snow = no  # flat\n");
+    check(!off.settings.deep_snow && off.given == 1 && off.warnings.empty(), "deep_snow = no read");
+    const display::Parsed on = display::parse("Deep_Snow = yes\n");
+    check(on.settings.deep_snow && on.warnings.size() == 1 && on.given == 0,
+          "the name is in lower case: Deep_Snow is unknown");
+    const display::Parsed bad = display::parse("deep_snow = deep\n");
+    check(bad.settings.deep_snow && bad.warnings.size() == 1 &&
+              bad.warnings[0].text.find("is not yes or no") != std::string::npos,
+          "deep_snow = deep left out with a warning");
 }
 
 // The picture's shape (display.ini's picture, TTT2_PICTURE) and TTT2_ASPECT's screen shapes.
@@ -478,7 +497,7 @@ void test_load(const fs::path& scratch) {
     const std::string name = file.string();
     const std::string defaults = "fullscreen no, resolution auto, interpolation yes, input delay no, "
                                  "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
-                                 "detail full";
+                                 "detail full, deep snow yes";
     fs::remove(file);
     const display::Loaded missing = display::load(file);
     check(missing.settings == display::Settings{} && missing.error.empty(), "missing file: defaults, no error");
@@ -499,7 +518,7 @@ void test_load(const fs::path& scratch) {
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
         "display: fullscreen yes, resolution 2560x1440, interpolation yes, input delay no, shaders in the background no, "
-        "shaders prepared by the launcher yes, picture fill, fighters' detail full (from " + name + ")"};
+        "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     const display::Settings written{true, Resolution::k1080, false, true, true, true};
@@ -508,7 +527,7 @@ void test_load(const fs::path& scratch) {
     check(launcher.settings == written && launcher.error.empty() &&
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, "
                                                        "interpolation no, input delay yes, shaders in the background yes, "
-                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail full (from " +
+                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " +
                                                            name + ")"},
           "the launcher's file: " + joined(launcher.log));
 
@@ -741,6 +760,7 @@ int main(int argc, char** argv) {
     test_format();
     test_picture();
     test_fighter_detail();
+    test_deep_snow();
     test_path(scratch);
     test_load(scratch);
     test_resolve();
