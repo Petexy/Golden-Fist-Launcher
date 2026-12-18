@@ -4,7 +4,9 @@
 //   python.exe   -c ...                 "Launcher runtime ready" (the .cmd's check of its Python)
 //                ... --query NAME       %TTT2_STUB_ANSWERS%\NAME.json as it is (save-settings: standard input is kept
 //                                       in %TTT2_STUB_ANSWERS%\save-settings.in); none: an error answer
-//                ... --worker ACTION    "@step ..." lines for the names after --outfits X, then @done
+//                ... --worker ACTION    "@step ..." lines for the names after --outfits X, then @done (ACTION
+//                                       added to %TTT2_STUB_ANSWERS%\queries.log as "worker ACTION"; upgrade:
+//                                       state-upgraded.json becomes state.json, as the worker records the build)
 //   curl.exe     -o FILE URL            a progress bar on standard error, then FILE
 //   certutil.exe -hashfile FILE SHA256  %TTT2_STUB_HASH% as the file's hash
 //   findstr.exe  /i /x TEXT FILE        0 when a line of FILE is TEXT (any case), else 1
@@ -102,6 +104,14 @@ int python(const std::vector<std::string>& a) {
             return 0;
         }
         if (a[i] == "--worker" && i + 1 < a.size()) {
+            std::ofstream(path_of(env("TTT2_STUB_ANSWERS")) / "queries.log", std::ios::app | std::ios::binary)
+                << "worker " << a[i + 1] << "\n";
+            if (a[i + 1] == "upgrade") {
+                const fs::path answers = path_of(env("TTT2_STUB_ANSWERS"));
+                std::error_code ec;
+                if (fs::exists(answers / "state-upgraded.json", ec))
+                    fs::rename(answers / "state-upgraded.json", answers / "state.json", ec);
+            }
             std::vector<std::string> names;
             for (size_t j = i + 2; j < a.size(); ++j) {
                 if (a[j] == "--outfits" || a[j] == "--cancel-file") {

@@ -2,6 +2,7 @@
 """answers.py OUT ROOT CASE GOLDEN: the stub python's answers (stub_tools.cpp) for a run of the Windows launcher
 under Wine (run_wine.sh): OUT/<query>.json as main.py --query prints them (launcher/windows/query.py), with the
 files folder ROOT as Windows names it (Z:\\...). CASE: setup (nothing installed, no folders chosen) | installed |
+older (installed by an older launcher: its game must be updated) |
 protocol (an answer of another launcher version's files). GOLDEN: a golden case (launcher/model/tests/golden/*/
 case.json) for status and owned."""
 import json
@@ -31,7 +32,8 @@ def main(out, root, case, golden):
     state = {'version': '0.9.0', 'files_id': '0.9.0', 'exe': None, 'commit': 'e82a93f677fe8fc2f5e43ff095ab6a956a5b3406',
              'branch': None, 'root': root, 'build': w('build-windows-tools'), 'config': w('local', 'windows-launcher.json'),
              'settings': folders, 'defaults': defaults, 'installed': game or None,
-             'installed_by': '0.9.0 e82a93f677fe8fc2f5e43ff095ab6a956a5b3406' if installed else '',
+             'installed_by': ('0.8.0 0123456789abcdef0123456789abcdef01234567' if case == 'older'
+                              else '0.9.0 e82a93f677fe8fc2f5e43ff095ab6a956a5b3406') if installed else '',
              'icon': None, 'logs': data + '\\logs',
              'latest_log': data + '\\logs\\setup-20261124-190000-1.log' if installed else None,
              'display_file': data + '\\config\\display.ini', 'keyboard_file': data + '\\config\\keyboard.ini',
@@ -39,6 +41,8 @@ def main(out, root, case, golden):
              if installed else {'problem': 'source'},
              'data_problem': '', 'cannot_replace': ''}
     write(out, 'state', state, protocol=2 if case == 'protocol' else PROTOCOL)
+    # (The worker's upgrade records the build the game is from now: the stub's upgrade answers so from then on.)
+    if case == 'older': write(out, 'state-upgraded', dict(state, installed_by=state['files_id']))
     fixture = json.loads(Path(golden).read_text(encoding='utf-8'))
     if fixture.get('status'): write(out, 'status', fixture['status'])
     if fixture.get('owned'): write(out, 'owned', fixture['owned'])

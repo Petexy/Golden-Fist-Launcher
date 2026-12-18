@@ -9,7 +9,8 @@
 # Cases: bootstrap (the first start: the .cmd hidden, its steps read from the log, then Home's Set Up),
 # bootstrap-fail (no download: the failure and Try Again), protocol (another version's files: refused, Releases
 # Page), setup (Set Up Game: the .wua and the folder in the in-app browser, then the confirmation), installed (Home,
-# More drilled into), folders (Settings > Folders, Browse with New Folder), sounds (Sound on: what is heard), josé
+# More drilled into), older-game (a game an older launcher built: Home's Update builds it again through the worker's
+# upgrade; older-game-continued: as the launcher an older one's Update opened goes on), folders (Settings > Folders, Browse with New Folder), sounds (Sound on: what is heard), josé
 # (a José in every folder: the later queries reach Python), restore (a test build whose Update got
 # a newer program's files: the .exe puts its own back and says a new test build is needed),
 # log-held (launcher.log held as an old test build's starter holds it: the log goes to launcher-ui.log).
@@ -63,7 +64,7 @@ make_root() {
     for t in curl certutil findstr tar; do cp "$STUB" "$dir/root/$t.exe"; done
     printf 'x' > "$dir/root/Downloads/Tekken Tag Tournament 2 [EUR] (update 16).wua"
     printf 'notes' > "$dir/root/Downloads/notes.txt"
-    if [ "$answers" = installed ]; then
+    if [ "$answers" = installed ] || [ "$answers" = older ]; then
         mkdir -p "$dir/root/Games/Tekken Tag Tournament 2"
         printf 'x' > "$dir/root/Games/Tekken Tag Tournament 2/TTT2 Ultimate.exe"
     fi
@@ -146,6 +147,26 @@ fi
 if want_case installed; then
     make_root installed installed yes
     run installed 0 "focus:more;press:Return;wait:0.6"
+fi
+
+# A game an older launcher built (as after the launcher updated itself): Play waits for the game's update, and Home's
+# Update builds it again through the worker's upgrade (0.9.0 to 0.10.0 never did: "The game builder is missing").
+if want_case older-game; then
+    make_root older-game older yes
+    run older-game 0 "update-everything"
+    expect older-game "@test update-everything ok"
+    grep -qx 'worker upgrade' "$WORK/older-game/answers/queries.log" 2>/dev/null ||
+        fail older-game "Update did not build the game (no worker upgrade in $WORK/older-game/answers/queries.log)"
+fi
+
+# The same game when an older launcher's Update has just put this one in its place and opened it to go on: the game
+# and the fighters by themselves.
+if want_case older-game-continued; then
+    make_root older-game-continued older yes
+    run older-game-continued 0 "update-continued" TTT2_LAUNCHER_CONTINUE=update
+    expect older-game-continued "@test update-continued ok"
+    grep -qx 'worker upgrade' "$WORK/older-game-continued/answers/queries.log" 2>/dev/null ||
+        fail older-game-continued "the update did not go on with the game (no worker upgrade)"
 fi
 
 # Settings > Folders, Browse on the data folder.
