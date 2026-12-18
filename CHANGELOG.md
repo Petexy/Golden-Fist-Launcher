@@ -2,6 +2,24 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.10.1](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.1) - 2026-12-18
+
+**Fixes for Windows: the game builds again, and the launcher's Update now updates the game too.** In 0.10.0, building the game on Windows stopped with an error, so the game could be neither set up nor updated there. To get the fixes, click **UPDATE** on Home: it updates the launcher to 0.10.1 and then builds the game, which takes a few minutes.
+
+### The game
+
+- **Windows: building the game works again** ([#164](https://github.com/Petexy/Golden-Fist-Launcher/issues/164), [#165](https://github.com/Petexy/Golden-Fist-Launcher/issues/165)). In 0.10.0, Set Up Game and every update of the game stopped with "incomplete type 'std::char_traits<char>'" in touch_pad_look.cpp. One file of the new on-screen gamepad relied on a part of C++ that the compiler on Linux and Android includes by itself and the Windows one doesn't.
+- **Linux and Android: nothing changes in the game.** After the launcher updates to 0.10.1, it still builds the game once more before you can play, as after every new version.
+
+### Golden Fist Launcher
+
+- **Windows: Update builds the game again after the launcher has updated itself** ([#149](https://github.com/Petexy/Golden-Fist-Launcher/issues/149)). Since 0.9.0, the Windows launcher left the game out of Home's UPDATE, and the game's own Update was greyed out with "The game builder is missing from this launcher". After an update of the launcher, the game stayed older than it and couldn't be played; only More > Build / Rebuild followed by Update Installed Game, or Set Up Again, got around it. Home's UPDATE now updates the launcher, the game and your fighters one after another, as on Linux.
+- **Windows: the launcher's messages from building the game and adding fighters are readable in every language.** Outside English, letters such as ł, é or ü came out as "�", for example "B��d budowania" in Polish.
+
+### The added fighters
+
+- **Nothing changes for the added fighters.** They don't need to be updated or added again for this release.
+
 ## [0.10.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.0) - 2026-12-17
 
 **Golden Fist Launcher and the game now run on Android phones and on ARM64 Linux computers**, such as Apple silicon Macs with Asahi Linux and ARM handhelds running Linux, and **your added fighters can move between your computers in a file**. **The game fills screens that are not 16:9**, **Angel Jin from Tekken 8** joins the added fighters, and **Jin, Devil Jin and Angel Jin can transform instead of tagging**. **Akuma, Eliza and Geese play much more like in Tekken 7**, with **a full gauge in Practice** to try their EX moves and supers, and **every Tekken 8 fighter now hits as far as in Tekken 8**. Gon's missing moves and endless combos are fixed too, and **Tekken 8 fighters can be added again after Tekken 8's update of 17 December**.
