@@ -119,6 +119,8 @@ model::Facts windows_start_facts(const WindowsFiles& files, const fs::path& chos
     f.windows.root = files.root;
     f.windows.build = files.build;
     f.program_in_exe = files.release;
+    // (The Windows setup gets its own build tools: Update builds the game again with the worker's upgrade.)
+    f.builder = true;
     f.chosen_game = chosen_game;
     f.custom_releases = std::getenv("TTT2_LAUNCHER_RELEASES") != nullptr;
     f.custom_github = std::getenv("TTT2_LAUNCHER_GITHUB") != nullptr;
@@ -132,6 +134,7 @@ model::Command first_state_query(const WindowsFiles& files) {
     if (!files.config.empty()) c.argv.insert(c.argv.end(), {"--config", u8(files.config)});
     c.argv.insert(c.argv.end(), {"--query", "state"});
     c.cwd = files.root;
+    c.env["PYTHONUTF8"] = "1"; // (Python's output in UTF-8, as the model's commands: model.cpp's WindowsCommands)
     return c;
 }
 
