@@ -1421,9 +1421,11 @@ drawn as quads, 50 KB a block, some 20 blocks in a wide shot filled it and
 the game stopped at an assertion (`sub_089B8100`) in the next draw that
 asked. The snow is drawn 4 units above where it lies: far out, the stage's
 own flat snow lies where the snow does at rest, and the two took turns in
-front. The update runs on the draw's thread. `TTT2_DEEP_SNOW=0` leaves the
-snow off; `TTT2_TRACE_SNOW=1` logs the blocks built and, every 300 frames,
-the blocks drawn.
+front. The update runs on the draw's thread. display.ini's `deep_snow = no`
+(the launcher's Settings > Display > Deep snow; Android's default, and its
+Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
+(`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
+the blocks built and, every 300 frames, the blocks drawn.
 
 ## Jin's transformation
 
@@ -3544,7 +3546,10 @@ yes` or `no` (default yes: the launcher runs `ttt2 --precompile`
 before it starts the game) and `picture = fill` or `16:9` (default fill:
 [the picture fills a screen of another shape](#the-pictures-shape-no-black-bars))
 and `fighter_detail = full` or `reduced` (default full, on Android reduced:
-the added fighters' detail, under [Added fighters](#added-fighters)).
+the added fighters' detail, under [Added fighters](#added-fighters)) and
+`deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
+snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
+at High only).
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
@@ -3678,7 +3683,7 @@ debugging:
 | `TTT2_TRACE_TEXTS=1` | each text the title asks for (its part and number, and where from), the first time |
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
-| `TTT2_DEEP_SNOW=0` | Arctic Dream without its deep snow, as the Wii U game has it; `TTT2_TRACE_SNOW=1` logs the snow's blocks |
+| `TTT2_DEEP_SNOW=0` or `1` | Arctic Dream without its deep snow, as the Wii U game has it, or with it (over display.ini's `deep_snow`); `TTT2_TRACE_SNOW=1` logs the snow's blocks |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

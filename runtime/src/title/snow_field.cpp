@@ -51,10 +51,13 @@
 // where it lies: far out the stage's own flat snow lies where the snow does at
 // rest, and the two would take turns in front.
 //
-// TTT2_DEEP_SNOW=0 leaves the snow off, as the Wii U game has it.
+// display.ini's deep_snow = no (the launcher's Settings > Display > Deep
+// snow; phones' default) or TTT2_DEEP_SNOW=0 (which wins, as 1 does) leaves
+// the snow off, as the Wii U game has it.
 // TTT2_TRACE_SNOW=1 logs the blocks it builds.
 
 #include "cafe/ppc_ops.h"
+#include "host/display_settings.h"
 #include "os/kernel.h"
 
 #include <algorithm>
@@ -135,8 +138,9 @@ bool trace() {
 
 bool wanted() {
     static const bool on = [] {
-        const char* v = std::getenv("TTT2_DEEP_SNOW");
-        return !v || std::strcmp(v, "0") != 0;
+        if (const char* v = std::getenv("TTT2_DEEP_SNOW"); v && *v) return std::strcmp(v, "0") != 0;
+        namespace display = cafe::host::display;
+        return display::load(display::file_path()).settings.deep_snow;
     }();
     return on;
 }

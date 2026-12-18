@@ -86,8 +86,9 @@ its last lines are shown on Home: attach that file to a report.
   [Playing](PLAYING.md#on-screen-gamepad)).
 - **Display**: whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen
   that is not 16:9 (Picture), its 120 frames per second, how much detail the fighters you added are drawn with
-  (Added fighters' detail: Full or Reduced), and whether its shaders are compiled in the background and prepared
-  before it starts.
+  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
+  shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
+  and 120 fps together (Low, Medium or High), and only High turns the deep snow on.
 - **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
 - **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
 

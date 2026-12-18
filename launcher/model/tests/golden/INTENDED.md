@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I17 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I18 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -110,6 +110,10 @@ they differ in just that.
   to play by touch): after Input delay, "On-screen gamepad" with Automatic,
   Always or Off (game.ini's `touch_gamepad`; without it Off on a computer,
   Automatic on Android) (`touch-gamepad`).
+- **I18 Display's Deep snow** (Arctic Dream's deep snow, which the fighters
+  push through): after Added fighters' detail, "Deep snow", a switch, on
+  (display.ini's `deep_snow`; without it on on a computer, off on Android)
+  (`deep-snow`).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -156,6 +160,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I15** as above: Display's Picture.
 - **I16** as above: Display's Added fighters' detail.
 - **I17** as above: Settings > Game's On-screen gamepad.
+- **I18** as above: Display's Deep snow.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

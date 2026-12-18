@@ -355,6 +355,8 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.async_shaders = value != 0;
     else if (id == "precompile-shaders")
         wanted.precompile_shaders = value != 0;
+    else if (id == "deep-snow")
+        wanted.deep_snow = value != 0;
     else if (id == "resolution" && value >= 0 && static_cast<size_t>(value) < std::size(display::kResolutions)) {
         wanted.resolution = display::kResolutions[value];
     } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
@@ -387,7 +389,7 @@ std::string display_summary(const display::Settings& s) {
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
            ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
-           std::string(display::name_of(s.fighter_detail));
+           std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no");
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -735,7 +737,8 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                       tr("settings.graphics_about",
                                          "Low: 960 × 540 at 60 fps, for the slowest phones. Medium: 1280 × 720 at 60 "
                                          "fps. High: the screen's size, up to 1920 × 1080, with 120 fps. Each draws "
-                                         "added fighters reduced. The first start chooses one for this phone's GPU."),
+                                         "added fighters reduced; Low and Medium leave the deep snow off. The first "
+                                         "start chooses one for this phone's GPU."),
                                       false);
         graphics.control.choices = {tr("settings.graphics_low", "Low"), tr("settings.graphics_medium", "Medium"),
                                     tr("settings.graphics_high", "High")};
@@ -809,6 +812,12 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             detail.control.describe.state = detail.control.choices[static_cast<size_t>(detail.control.chosen)];
         }
         v.display.push_back(detail);
+        // (Arctic Dream's: title/snow_field.cpp. Phones: off unless Graphics is High.)
+        v.display.push_back(setting("deep-snow", ActionKind::kSwitch, tr("settings.deep_snow", "Deep snow"),
+                                    tr("settings.deep_snow_about",
+                                       "Arctic Dream's snow lies deep, and the fighters' steps and falls push "
+                                       "through it. Off: the stage's flat snow, as on the Wii U."),
+                                    s.deep_snow));
         v.display.push_back(setting("async-shaders", ActionKind::kSwitch,
                                     tr("settings.async_shaders", "Shaders in the background"),
                                     tr("settings.async_shaders_about",

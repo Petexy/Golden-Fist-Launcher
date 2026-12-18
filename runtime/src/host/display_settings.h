@@ -32,9 +32,15 @@
 //                                (title/fighter_detail.h: a GPU's work for
 //                                them nearer a stock fighter's); full
 //                                (Android: reduced)
+//   deep_snow     = yes | no     Arctic Dream's deep snow, which the
+//                                fighters push through
+//                                (title/snow_field.cpp); no: the stage's
+//                                flat snow, as the Wii U game has it; yes
+//                                (Android: no)
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_FPS, TTT2_INPUT_DELAY,
-// TTT2_ASYNC_SHADERS, TTT2_PICTURE and TTT2_FIGHTER_DETAIL still win.
+// TTT2_ASYNC_SHADERS, TTT2_PICTURE, TTT2_FIGHTER_DETAIL and TTT2_DEEP_SNOW
+// still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
 
@@ -77,6 +83,14 @@ inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kReduced;
 inline constexpr FighterDetail kDefaultFighterDetail = FighterDetail::kFull;
 #endif
 
+// Arctic Dream's deep snow: on, but on phones (the launcher's High graphics
+// turn it on there).
+#if defined(__ANDROID__)
+inline constexpr bool kDefaultDeepSnow = false;
+#else
+inline constexpr bool kDefaultDeepSnow = true;
+#endif
+
 struct Settings {
     bool fullscreen = false;
     Resolution resolution = Resolution::kAuto;
@@ -86,6 +100,7 @@ struct Settings {
     bool precompile_shaders = true; // (the launcher's: it runs `ttt2 --precompile` before the game)
     Picture picture = Picture::kFill;
     FighterDetail fighter_detail = kDefaultFighterDetail;
+    bool deep_snow = kDefaultDeepSnow;
     bool operator==(const Settings&) const = default;
 };
 
