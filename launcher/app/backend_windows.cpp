@@ -132,6 +132,7 @@ model::Command first_state_query(const WindowsFiles& files) {
     if (!files.config.empty()) c.argv.insert(c.argv.end(), {"--config", u8(files.config)});
     c.argv.insert(c.argv.end(), {"--query", "state"});
     c.cwd = files.root;
+    c.env["PYTHONUTF8"] = "1"; // (Python's output in UTF-8, as the model's commands: model.cpp's WindowsCommands)
     return c;
 }
 

@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -228,11 +229,14 @@ fs::path own_program() {
 fs::path own_program() { return fs::read_symlink("/proc/self/exe"); }
 #endif
 
-// The stand-in "python": `python -u SCRIPT ...` -> one line per argument, then whether SCRIPT is there.
+// The stand-in "python": `python -u SCRIPT ...` -> one line per argument, whether SCRIPT is there, and PYTHONUTF8 as
+// it got it (Python's output in UTF-8, as the launcher reads it).
 int python_stand_in(const std::vector<std::string>& args) {
     for (size_t i = 0; i < args.size(); ++i) std::printf("ARG %zu %s\n", i, args[i].c_str());
     std::error_code ec;
     std::printf("SCRIPT %s\n", args.size() > 2 && fs::exists(utf8_path(args[2]), ec) ? "there" : "missing");
+    const char* utf8 = std::getenv("PYTHONUTF8");
+    std::printf("PYTHONUTF8 %s\n", utf8 ? utf8 : "unset");
     return 0;
 }
 
@@ -293,6 +297,7 @@ void test_non_ascii_root(const fs::path& scratch) {
     check_eq(arg(4), query.argv[4], "José: and the build folder's");
     check_eq(arg(6), query.argv[6], "José: and the settings file's");
     check(std::find(said.begin(), said.end(), "SCRIPT there") != said.end(), "José: python finds main.py");
+    check(std::find(said.begin(), said.end(), "PYTHONUTF8 1") != said.end(), "--query's python writes UTF-8");
 
     const model::Command worker = commands.worker_command(facts, "build", {}, "");
     check_eq(worker.argv.at(10), path_utf8(worker.cancel_file), "José: the worker's cancel file");
@@ -301,6 +306,7 @@ void test_non_ascii_root(const fs::path& scratch) {
     said = run_lines(worker, &code);
     check_eq(arg(10), worker.argv[10], "José: python got the cancel file's name");
     check(std::find(said.begin(), said.end(), "SCRIPT there") != said.end(), "José: the worker's main.py found");
+    check(std::find(said.begin(), said.end(), "PYTHONUTF8 1") != said.end(), "the worker's python writes UTF-8");
 
     facts.install.state = InstallState::kInstalled;
     facts.install.folder = utf8_path("C:/Users/" + jose + "/Games/Tekken Tag Tournament 2");
