@@ -91,6 +91,9 @@ Command WindowsCommands::query(const Facts& facts, const std::string& name) cons
               "--query",
               name};
     c.cwd = w.root;
+    // (Python's own output in UTF-8, as the launcher reads it; else in the PC's code page, which garbled the worker's
+    // words in every language but English. Start Golden Fist Launcher.cmd sets it for what it starts.)
+    c.env["PYTHONUTF8"] = "1";
     return c;
 }
 
@@ -123,6 +126,7 @@ Command WindowsCommands::worker_command(const Facts& facts, const std::string& a
     }
     c.argv.insert(c.argv.end(), names.begin(), names.end());
     c.cwd = w.root;
+    c.env["PYTHONUTF8"] = "1"; // (as the queries' above)
     // (The launcher's own update replaces the .exe or its files: never ended half-way.)
     if (action == "launcher" || action == "files") c.mode = Command::Mode::kSelfUpdate;
     // (A test build's files: the .exe's program stays as it is, so changes to it are refused, self_update.py.)
