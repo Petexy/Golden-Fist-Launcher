@@ -35,13 +35,21 @@
 // depth above the floor (120), a vertex as far down as it is pushed.
 //
 // The title's mesh draws only meshes without indices (sub_04FA3018 draws
-// nothing for the others), as quads, of 48-byte vertices (the layout its
-// draw has for these meshes: position, colour, and texture coordinates
-// twice), and the blocks' cells are quads with indices: while a block is
-// drawn its mesh has, in place of the buffer drawn, the corners of its cells
-// in turn, filled from that buffer's vertices. (Those are in the default
-// heap: the meshes and the update's work come out of the title's graphics
-// heap, which has room for no more. The update runs on the draw's thread.)
+// nothing for the others), of 48-byte vertices (the layout its draw has for
+// these meshes: position, colour, and texture coordinates twice), and the
+// blocks' cells are quads with indices: while a block is drawn its mesh has,
+// in place of the buffer drawn, that buffer's vertices as one triangle strip
+// over its cells (+208 = 0; 2 would be quads, four vertices a cell), and a
+// block at rest (every vertex as high and coloured as the others) as one
+// quad. The draw takes room for them in the renderer's buffer for the frame,
+// which the game's other draws share: a block of quads took 50 KB, and once
+// the camera drew out to show some 20 blocks the buffer was full and the
+// game stopped at an assertion (sub_089B8100) in the next draw that asked.
+// The vertices drawn are in the default heap: the meshes and the update's
+// work come out of the title's graphics heap, which has room for no more.
+// The update runs on the draw's thread. The snow is drawn a little above
+// where it lies: far out the stage's own flat snow lies where the snow does at
+// rest, and the two would take turns in front.
 //
 // TTT2_DEEP_SNOW=0 leaves the snow off, as the Wii U game has it.
 // TTT2_TRACE_SNOW=1 logs the blocks it builds.
@@ -111,10 +119,12 @@ constexpr uint32_t kMeshVertices = 84; // + 4 per buffer
 constexpr uint32_t kMeshIndexCount = 96;
 constexpr uint32_t kMeshVertexCount = 108;
 constexpr uint32_t kMeshShown = 128; // the buffer drawn
+constexpr uint32_t kMeshPrimitive = 208; // 0 a triangle strip, 2 quads
 constexpr uint32_t kNoTexture = 0xFFFFFFFFu;
 
 constexpr uint32_t kVertex = 64;
 constexpr uint32_t kDrawnVertex = 48;
+constexpr float kAbove = 4.0f; // drawn this far above where it lies (see the top)
 constexpr uint32_t kSnow = 32;
 constexpr uint32_t kBuffers = 3;
 
@@ -168,8 +178,9 @@ float lumps(float u, float v, float roughness, int layers, float across) {
 }
 
 // ------------------------------------------------------------- the blocks
-// Vertices drawn for a block: four for each cell.
-uint32_t drawn_length(uint32_t across, uint32_t down) { return 4 * across * down; }
+// Vertices of the strip over a block's cells: two for each vertex of a row of
+// cells, and two more between rows (two triangles of no size).
+uint32_t strip_length(uint32_t across, uint32_t down) { return down * 2 * (across + 1) + 2 * (down - 1); }
 
 struct Field {
     uint32_t across = 0, down = 0;                   // cells of a block
@@ -277,10 +288,12 @@ bool build(PPCContext& ctx, uint8_t* base, uint32_t snow) {
             make_mesh(ctx, base, holder, vertex_memory, index_memory, kBuffers, vertices, indices);
         if (!mesh) return false;
         field.block_of[mesh] = block;
-        // (64 bytes a vertex drawn: the draw copies the mesh's own size of them.)
-        field.drawn[block] = heap_alloc(ctx, drawn_length(across, down) * kVertex);
+        // (The draw copies the mesh's size of a vertex, 64, for each.)
+        field.drawn[block] = heap_alloc(ctx, strip_length(across, down) * kVertex);
         if (!field.drawn[block]) return false;
-        const PPCContext saved = ctx; // (its draw's settings, made once, as the title's other such mesh has them)
+        // Its draw's settings, made once, as the title's other such mesh has them.
+        st32(base, mesh + kMeshPrimitive, 0);
+        const PPCContext saved = ctx;
         ctx.r[3] = mesh;
         sub_04FA3414(ctx, base);
         ctx = saved;
@@ -340,26 +353,43 @@ bool build(PPCContext& ctx, uint8_t* base, uint32_t snow) {
     return true;
 }
 
+// Puts vertex `v` (64 bytes) at `to` as the mesh's draw reads it. -> the next.
+uint8_t* put_drawn(uint8_t* base, uint8_t* to, const uint8_t* v) {
+    std::memcpy(to, v, 16); // position
+    stf(base, static_cast<uint32_t>(to + 4 - base), ldf(base, static_cast<uint32_t>(v + 4 - base)) + kAbove);
+    std::memcpy(to + 16, v + 32, 16); // colour
+    std::memcpy(to + 32, v + 48, 8);  // texture coordinates, twice
+    std::memcpy(to + 40, v + 48, 8);
+    return to + kDrawnVertex;
+}
+
 // Fills block `block`'s vertices drawn from the 64-byte vertices at
-// `from_at`: each cell's corners, in the order of its indices, as the
-// mesh's draw reads them. -> how many.
+// `from_at`: down each column of a row of cells in turn (the cells' own corner
+// order, so the triangles face as the cells do), the row's last vertex and the
+// next row's first once more between rows; a block at rest, only its corners.
+// -> how many.
 uint32_t fill_drawn(uint8_t* base, const Field& field, uint32_t from_at, uint32_t block) {
     const uint8_t* from = base + from_at;
     uint8_t* to = base + field.drawn[block];
-    const uint32_t row = field.across + 1;
-    for (uint32_t r = 0; r < field.down; ++r) {
-        for (uint32_t c = 0; c < field.across; ++c) {
-            for (const uint32_t k : {r * row + c, (r + 1) * row + c, (r + 1) * row + c + 1, r * row + c + 1}) {
-                const uint8_t* v = from + k * kVertex;
-                std::memcpy(to, v, 16);           // position
-                std::memcpy(to + 16, v + 32, 16); // colour
-                std::memcpy(to + 32, v + 48, 8);  // texture coordinates, twice
-                std::memcpy(to + 40, v + 48, 8);
-                to += kDrawnVertex;
-            }
-        }
+    const uint32_t row = field.across + 1, vertices = row * (field.down + 1);
+    bool at_rest = true;
+    for (uint32_t k = 1; k < vertices && at_rest; ++k)
+        at_rest = std::memcmp(from + k * kVertex + 4, from + 4, 4) == 0 &&     // height
+                  std::memcmp(from + k * kVertex + 32, from + 32, 16) == 0; // colour
+    if (at_rest) {
+        for (const uint32_t k : {0u, field.down * row, field.across, field.down * row + field.across})
+            to = put_drawn(base, to, from + k * kVertex);
+        return 4;
     }
-    return drawn_length(field.across, field.down);
+    for (uint32_t r = 0; r < field.down; ++r) {
+        if (r > 0) to = put_drawn(base, to, from + r * row * kVertex); // (r, 0) twice: the join
+        for (uint32_t c = 0; c <= field.across; ++c) {
+            to = put_drawn(base, to, from + (r * row + c) * kVertex);
+            to = put_drawn(base, to, from + ((r + 1) * row + c) * kVertex);
+        }
+        if (r + 1 < field.down) to = put_drawn(base, to, from + ((r + 1) * row + field.across) * kVertex);
+    }
+    return strip_length(field.across, field.down);
 }
 
 } // namespace
@@ -412,12 +442,22 @@ PPC_FUNC(sub_083F8BB4) {
     for (auto& [snow, field] : g_fields) {
         const auto it = field.block_of.find(mesh);
         if (it == field.block_of.end()) continue;
-        // The buffer drawn, as quads for the draw, and back.
+        // The buffer drawn, as the draw takes it, and back.
         const uint32_t drawn = 4 * ld32(base, mesh + kMeshShown);
         const uint32_t vertices = ld32(base, mesh + kMeshVertices + drawn);
         const uint32_t indices = ld32(base, mesh + kMeshIndexCount + drawn);
         const uint32_t count = ld32(base, mesh + kMeshVertexCount + drawn);
-        st32(base, mesh + kMeshVertexCount + drawn, fill_drawn(base, field, vertices, it->second));
+        const uint32_t length = fill_drawn(base, field, vertices, it->second);
+        if (trace()) { // (a frame's blocks: the object's frame count, +4, moves on)
+            static uint32_t frame = 0, frames = 0, blocks = 0, at_rest = 0, total = 0;
+            if (const uint32_t now = ld32(base, snow + 4); now != frame) {
+                if (++frames % 300 == 0)
+                    std::fprintf(stderr, "ttt2: snow: %u blocks drawn, %u at rest, %u vertices\n", blocks, at_rest, total);
+                frame = now, blocks = at_rest = total = 0;
+            }
+            ++blocks, at_rest += length == 4, total += length;
+        }
+        st32(base, mesh + kMeshVertexCount + drawn, length);
         st32(base, mesh + kMeshVertices + drawn, field.drawn[it->second]);
         st32(base, mesh + kMeshIndexCount + drawn, 0);
         sub_083F8BB4_orig(ctx, base);

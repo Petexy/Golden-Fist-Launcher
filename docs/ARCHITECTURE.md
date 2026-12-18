@@ -1408,14 +1408,22 @@ title's own mesh (`sub_04FA4050`, three buffers), cell pool
 (`sub_083F90B8`) and draw settings (`sub_04FA3414`): 14 x 14 cells of
 3000-unit blocks (the sizes from `0x109188AC`-`0x109188D4`), each vertex's
 snow, the cells' corners and bounds. The title's draw of such a mesh
-(`sub_04FA3018`) draws only meshes without indices, as quads of 48-byte
-vertices (position, colour, texture coordinates twice), and the update
-writes 64-byte vertices with indices: while a block is drawn
-(`sub_083F8BB4`) its mesh has, in place of the buffer drawn, its cells'
-corners in that layout, from the default heap (the meshes and the update's
-jobs, `+19448`, come out of the title's graphics heap, which has no room
-for more). The update runs on the draw's thread. `TTT2_DEEP_SNOW=0` leaves
-the snow off; `TTT2_TRACE_SNOW=1` logs the blocks built.
+(`sub_04FA3018`) draws only meshes without indices, of 48-byte vertices
+(position, colour, texture coordinates twice), and the update writes
+64-byte vertices with indices: while a block is drawn (`sub_083F8BB4`) its
+mesh has, in place of the buffer drawn, those vertices as one triangle strip
+over its cells (`+208` = 0; 2 would be quads), or, for a block at rest
+(every vertex as high and coloured as the others), one quad, from the
+default heap (the meshes and the update's jobs, `+19448`, come out of the
+title's graphics heap, which has no room for more). The draw takes room in
+the renderer's buffer for the frame, which the game's other draws share:
+drawn as quads, 50 KB a block, some 20 blocks in a wide shot filled it and
+the game stopped at an assertion (`sub_089B8100`) in the next draw that
+asked. The snow is drawn 4 units above where it lies: far out, the stage's
+own flat snow lies where the snow does at rest, and the two took turns in
+front. The update runs on the draw's thread. `TTT2_DEEP_SNOW=0` leaves the
+snow off; `TTT2_TRACE_SNOW=1` logs the blocks built and, every 300 frames,
+the blocks drawn.
 
 ## Jin's transformation
 
