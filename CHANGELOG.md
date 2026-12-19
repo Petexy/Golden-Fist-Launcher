@@ -2,6 +2,23 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.10.2](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.2) - 2026-12-19
+
+**A fix for Windows: updating the game works again.** In 0.10.1, UPDATE on Windows stopped while preparing the game code, with "in rename: Access is denied" ("Acceso denegado", "Accesso negato" and so on in other languages). To get the fix, click **UPDATE** on Home: it updates the launcher to 0.10.2 and then builds the game, which takes a few minutes. Your saves and fighters stay as they are.
+
+### The game
+
+- **Windows: UPDATE no longer stops with "Access is denied"** ([#169](https://github.com/Petexy/Golden-Fist-Launcher/issues/169), [#170](https://github.com/Petexy/Golden-Fist-Launcher/issues/170), [#173](https://github.com/Petexy/Golden-Fist-Launcher/issues/173)). Before the launcher replaces a file of the game code it made from your Wii U game, it reads the old file to see whether anything changed, and it still had that file open when it put the new one in its place. Linux allows that; Windows refuses. A first setup has no old files, so only updates ran into it, and 0.10.1 was the first Windows version whose UPDATE builds the game again. If this step ever fails for another reason, the launcher now shows that reason instead of only an error code.
+- **Linux and Android: nothing changes in the game.** After the launcher updates to 0.10.2, it still builds the game once more before you can play, as after every new version.
+
+### Golden Fist Launcher
+
+- **Windows: More > Build / Rebuild makes the game code itself before it builds** ([#172](https://github.com/Petexy/Golden-Fist-Launcher/issues/172)). It used to build only from code that Set Up Game or UPDATE had made earlier, so it stopped with "include could not find requested file: ... sources.cmake" when there was none, and after a launcher update it could build the game from code made by the older launcher. It now does everything UPDATE does except putting the game in place.
+
+### The added fighters
+
+- **Nothing changes for the added fighters.** They don't need to be updated or added again for this release.
+
 ## [0.10.1](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.1) - 2026-12-18
 
 **Fixes for Windows: the game builds again, and the launcher's Update now updates the game too.** In 0.10.0, building the game on Windows stopped with an error, so the game could be neither set up nor updated there. To get the fixes, click **UPDATE** on Home: it updates the launcher to 0.10.1 and then builds the game, which takes a few minutes.
