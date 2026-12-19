@@ -21,10 +21,13 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -70,14 +73,17 @@ std::string sha256_file(const fs::path& path) {
 }
 
 // Rewrites only when the content changed, so unchanged shards keep their
-// timestamps and are not recompiled.
+// timestamps and are not recompiled. The old file is closed before the new one
+// replaces it: Windows refuses to replace a file that is still open.
 bool write_if_changed(const fs::path& path, const std::string& content) {
-    std::ifstream existing(path, std::ios::binary);
-    if (existing) {
-        std::ostringstream current;
-        current << existing.rdbuf();
-        if (current.str() == content) {
-            return false;
+    {
+        std::ifstream existing(path, std::ios::binary);
+        if (existing) {
+            std::ostringstream current;
+            current << existing.rdbuf();
+            if (current.str() == content) {
+                return false;
+            }
         }
     }
     const fs::path temporary = path.string() + ".tmp";
@@ -181,15 +187,30 @@ int run(const Options& options) {
         const unsigned workers = std::max(1u, std::thread::hardware_concurrency());
         std::vector<std::thread> threads;
         std::atomic<size_t> next{0};
+        // A worker's error is passed on to main's message: thrown out of the
+        // thread it would end the program with no message but std::terminate's.
+        std::exception_ptr failure;
+        std::mutex failure_lock;
         for (unsigned t = 0; t < workers; ++t) {
             threads.emplace_back([&] {
-                for (size_t i; (i = next.fetch_add(1)) < shards.size();) {
-                    emit_shard(i);
+                try {
+                    for (size_t i; (i = next.fetch_add(1)) < shards.size();) {
+                        emit_shard(i);
+                    }
+                } catch (...) {
+                    const std::lock_guard<std::mutex> hold(failure_lock);
+                    if (!failure) {
+                        failure = std::current_exception();
+                    }
+                    next = shards.size();
                 }
             });
         }
         for (auto& thread : threads) {
             thread.join();
+        }
+        if (failure) {
+            std::rethrow_exception(failure);
         }
     }
 
