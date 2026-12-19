@@ -326,9 +326,9 @@ void Progress::build_step(const Line& line) {
 }
 
 // A step of the Windows worker's (kWorkerSteps): its place in the order is the first with its id at or after the one
-// it is at ("tools" after "dependencies": the second); its first step is the bar's 0 (More > Build says only
-// "build"). Said again (the tools got one by one), or one before it said (never back), the step goes on: its next
-// part. False for a step that is not the worker's.
+// it is at ("tools" after "dependencies": the second); its first step is the bar's 0. Said again (the tools got one
+// by one), or one before it said (never back), the step goes on: its next part. False for a step that is not the
+// worker's.
 bool Progress::worker_step(const Line& line) {
     const auto is = [&](const BuildStep& s) { return line.word == s.id; };
     const auto here = kWorkerSteps.begin() + std::max(entry_, 0);
