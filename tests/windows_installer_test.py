@@ -35,9 +35,10 @@ class Installer(unittest.TestCase):
         settings=(self.target/'.ttt2-userdata').read_bytes()
         env=dict(self.env);env.pop('TTT2_CHARACTERS');env.pop('TTT2_SAVE_DIR')
         result=self.run_driver('--test-paths',exe=exe,env=env)
-        self.assertEqual(result.stdout.splitlines(),[str(self.packs),str(self.saves)])
+        # (as paths: msys2's Python, which CI's CMake may pick, writes them with '/', the driver with '\\')
+        self.assertEqual([Path(line) for line in result.stdout.splitlines()],[self.packs,self.saves])
         env['TTT2_CHARACTERS']=str(self.root/'explicit override')
-        self.assertEqual(self.run_driver('--test-paths',exe=exe,env=env).stdout.splitlines()[0],env['TTT2_CHARACTERS'])
+        self.assertEqual(Path(self.run_driver('--test-paths',exe=exe,env=env).stdout.splitlines()[0]),Path(env['TTT2_CHARACTERS']))
         (self.target/'game/content/test.dat').write_bytes(b'user mod')
         self.install() # resume must preserve modified game files and settings
         self.assertEqual((self.target/'game/content/test.dat').read_bytes(),b'user mod')
