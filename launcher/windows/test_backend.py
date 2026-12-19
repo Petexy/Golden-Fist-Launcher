@@ -153,19 +153,28 @@ class LauncherBackend(unittest.TestCase):
         cmake.parent.mkdir(parents=True);cmake.touch()
         with self.assertRaisesRegex(ValueError, 'Use Set Up Game'):
             worker(self.settings, 'build', [])
-    def test_build_says_its_step_before_it_runs(self):
-        # (More > Build: the launcher's bar moves with Ninja's count in the worker's "build" step, as in Set Up Game.)
+    def test_build_makes_the_game_code_before_building(self):
+        # (More > Build = UPDATE's build without the install: the game's code made from the player's game first. It
+        # once built only the runtime, which stopped at CMake when no earlier run had made the code, #172.)
         from backend import worker
+        import setup_game
         cmake=Path(self.settings.values['tools'])/'python/cmake/data/bin/cmake.exe'
         cmake.parent.mkdir(parents=True);cmake.touch()
         shaderc=self.root/'build-windows-shaderc/libshaderc/libshaderc_shared.dll'
         shaderc.parent.mkdir(parents=True);shaderc.touch()
-        out=io.StringIO();said=[]
-        with contextlib.redirect_stdout(out), \
-             mock.patch('backend.run_command', side_effect=lambda command, settings: said.append(out.getvalue())), \
+        out=io.StringIO();ran=[]
+        def run(command, settings):
+            # (the step said last, and what runs: a .ps1 script by its name, cafe-recomp by its output folder)
+            step=out.getvalue().splitlines()[-1].split()[1]
+            ran.append((step, Path(command[5] if command[0]=='powershell.exe' else command[-1]).name))
+        with contextlib.redirect_stdout(out), mock.patch('backend.run_command', side_effect=run), \
+             mock.patch.object(setup_game, 'validate_setup_paths'), \
+             mock.patch.object(setup_game, 'ensure_tools', return_value=Path(self.settings.values['tools'])), \
+             mock.patch.object(setup_game, 'prepare_rpx', return_value=self.root/'local/windows-setup/Tekken.rpx'), \
              mock.patch('self_update.files_id', return_value='0.9.0'):
             worker(self.settings, 'build', [])
-        self.assertEqual(said, ['@step build Building the Windows game\n'])
+        self.assertEqual(ran, [('dependencies', 'setup_windows_runtime.ps1'), ('tools', 'build_windows_tools.ps1'),
+                               ('generate', 'ttt2-windows'), ('build', 'build_windows_runtime.ps1')])
     def test_only_release_exe_updates_itself(self):
         from backend import worker
         with mock.patch.dict(os.environ, {'TTT2_LAUNCHER_EXE': ''}), self.assertRaisesRegex(ValueError, 'release .exe'):

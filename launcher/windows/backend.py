@@ -366,10 +366,11 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none', fil
             raise ValueError(tr('backend.libraries_not_ready', 'The libraries the game is built with are not ready; Set '
                                                                'Up Game prepares them. Use Set Up Game: it carries on '
                                                                'from where an earlier one stopped.'))
-        # (Its one step said: the launcher's bar then moves with Ninja's count, as Set Up Game's build step does.)
-        print('@step build ' + tr('setup.building_game', 'Building the Windows game'), flush=True)
-        run_command(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                     str(settings.root / 'tools/build_windows_runtime.ps1'), '-ToolsRoot', str(tools)], settings)
+        # (What UPDATE builds, without putting it in place: the game's code made again from the player's own game
+        # with this launcher's recompiler first. Building only the runtime compiled whatever code an earlier run had
+        # left, and stopped at CMake when none had: "generated/ttt2-windows/sources.cmake" not found, #172.)
+        from setup_game import build_game
+        build_game(settings, run_command)
     elif action == 'launcher':
         import self_update
         exe = self_update.running_exe()
