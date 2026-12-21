@@ -11,6 +11,9 @@ jobs:
     name: Linux (${{ matrix.compiler }})
     runs-on: ubuntu-latest
     container: archlinux:base-devel
+    # (About 10 minutes: a run that takes much longer has a test grown slow, and stops here rather than holding up
+    # every merge. The runners have 4 CPUs: the builds and ctest use them all.)
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -32,8 +35,8 @@ jobs:
         run: |
           if [[ "${{ matrix.compiler }}" == clang ]]; then cc=clang; cxx=clang++; else cc=gcc; cxx=g++; fi
           cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx"
-      - run: cmake --build build-linux --parallel 2
-      - run: ctest --test-dir build-linux --output-on-failure --timeout 180
+      - run: cmake --build build-linux --parallel 4
+      - run: ctest --test-dir build-linux --output-on-failure --timeout 180 --parallel 4
       - run: python launcher/windows/test_backend.py
       - run: python launcher/windows/test_setup.py
       - run: python launcher/windows/test_self_update.py
@@ -46,8 +49,8 @@ jobs:
           if [[ "${{ matrix.compiler }}" == clang ]]; then cc=clang; cxx=clang++; else cc=gcc; cxx=g++; fi
           cmake -S . -B build-launcher -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" \
             -DTTT2_LAUNCHER_ONLY=ON -DTTT2_LAUNCHER_SDL=static
-          cmake --build build-launcher --parallel 2
-          ctest --test-dir build-launcher -L launcher --output-on-failure --timeout 180
+          cmake --build build-launcher --parallel 4
+          ctest --test-dir build-launcher -L launcher --output-on-failure --timeout 180 --parallel 4
   launcher:
     # The launcher's release programs as they are released: the AppImage with SDL built in and its
     # checks, the Windows .exe cross-built with MinGW-w64 and tested under Wine (no display) as old launchers check it
@@ -55,6 +58,8 @@ jobs:
     name: Launcher release programs (AppImage, Windows .exe under Wine)
     runs-on: ubuntu-latest
     container: archlinux:base-devel
+    # (About 12 minutes: see the Linux job's.)
+    timeout-minutes: 25
     steps:
       - name: Install build dependencies
         # (openssl-3: the kit's OpenSSL, which the players' systems have; lld, squashfs-tools: make_appimage.sh;
@@ -95,8 +100,8 @@ jobs:
           wineboot --init && wineserver -w
           cmake -S . -B build-launcher-windows -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake -DTTT2_LAUNCHER_ONLY=ON -DTTT2_LAUNCHER_SDL=static
-          cmake --build build-launcher-windows --parallel 2
-          ctest --test-dir build-launcher-windows -L launcher --output-on-failure --timeout 900
+          cmake --build build-launcher-windows --parallel 4
+          ctest --test-dir build-launcher-windows -L launcher --output-on-failure --timeout 900 --parallel 4
       - name: Windows release launcher, tested under Wine as old launchers check it and as a player starts it
         shell: bash
         env:
@@ -133,6 +138,8 @@ jobs:
     # ARM64 image, and older distributions' SDL and Vulkan headers are too old.)
     name: Linux ARM64 (clang), its release programs
     runs-on: ubuntu-24.04-arm
+    # (About 10 minutes: see the Linux job's.)
+    timeout-minutes: 25
     container: fedora:43
     steps:
       - name: Install build dependencies
@@ -154,7 +161,7 @@ jobs:
           cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang
           -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_FLAGS=-fPIE -DCMAKE_CXX_FLAGS=-fPIE -DCMAKE_EXE_LINKER_FLAGS=-pie
       - run: cmake --build build-linux --parallel 4
-      - run: ctest --test-dir build-linux --output-on-failure --timeout 180
+      - run: ctest --test-dir build-linux --output-on-failure --timeout 180 --parallel 4
       - name: AppImage of the launcher
         # (Git refuses a repository another user owns: the checkout's, here in a container run as root.)
         shell: bash

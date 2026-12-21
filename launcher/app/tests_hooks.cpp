@@ -4,6 +4,12 @@
 // TTT2_LAUNCHER_TEST_SHOTS (00-start, NN-<label>, -running at half the progress, -stopping when a test cancels);
 // TTT2_LAUNCHER_TEST_CANCEL=<fraction> and TTT2_LAUNCHER_TEST_CANCEL_FILE=<file> press Cancel. --screenshot saves
 // the window once the actions are done and everything has settled, then quits.
+//
+// The test clock (offscreen runs; TTT2_LAUNCHER_TEST_REAL_TIME=1 keeps real time): while nothing real is under way
+// (no program, thread, task, game or update, no step waiting for one), the time is the run's own: 1/60 s a frame while
+// anything moves, else straight on to what the step waits for (the 400 ms, a wait:). Real time otherwise, from
+// there. Frames no picture is taken of are dry: worked out, audited and painted as ever, but not rasterized (SDL's
+// software renderer was nearly all of a run's time).
 
 #include "app.h"
 #include "utf8_path.h"
@@ -72,8 +78,60 @@ bool App::test_layout(const std::string& n, const std::vector<std::string>& args
     return std::fabs(a.y - b.y) <= .5f;
 }
 
+namespace {
+constexpr double kSettle = 0.4;        // nothing busy that long (and two frames): settled
+constexpr double kTestFrame = 1.0 / 60; // the test clock's frame while anything moves
+} // namespace
+
 bool App::settled(double t) const {
-    return t - idle_since_ >= 0.4 && frames_idle_ >= 2;
+    return t - idle_since_ >= kSettle && frames_idle_ >= 2;
+}
+
+// (The browser reading its places, a folder, its folders' counts: off the UI thread.)
+bool App::test_reading() const {
+    return picker_ && (picker_->loading || picker_->counting || !picker_->places_ready);
+}
+
+// Anything that keeps a step from being settled: under way or moving.
+bool App::test_busy(double t) const {
+    return model_->busy() || working_ > 0 || stage_->animating() || wipe_->active(t) || readouts_animating(t) ||
+           !test_raw_.empty() || test_reading();
+}
+
+bool App::test_real_work(double t) const {
+    return model_->busy() || model_->task().running() || model_->in_update() || model_->facts().game_running ||
+           model_->next_tick(t) < 1e17 || working_ > 0 || test_reading() || test_quit_ == 1 ||
+           (test_wait_ != TestWait::kNone && test_wait_ != TestWait::kSettle && test_wait_ != TestWait::kTime);
+}
+
+// After each turn of the loop. (--frames holds and steps the clock itself while it captures.)
+void App::test_clock(double t) {
+    if (capturing_) return;
+    if (test_real_work(t)) {
+        if (clock_.held()) clock_.release();
+        return;
+    }
+    double next = t + kTestFrame;
+    // (Nothing moved on the last frame: on to what the step waits for. A frame still comes first.)
+    if (frames_idle_ > 0) next = std::max(next, test_wait_ == TestWait::kTime ? test_until_ : idle_since_ + kSettle);
+    clock_.hold(next);
+}
+
+// Whole (rasterized): the first frame, --ui-smoke-test's, and those pictures are taken of. --frames' capture: its
+// frames at the times asked for, then the frame it ends on (settled, or at ten seconds). Before it, and in a run with
+// TTT2_LAUNCHER_TEST_SHOTS or --screenshot: each frame once nothing moved on the last one nor moves now (a step's
+// picture, --screenshot's, the frame a wipe keeps of the screen it leaves), and with TTT2_LAUNCHER_TEST_SHOTS every
+// frame while something real is under way (a task's pictures: at half the progress, Quit's, Stopping's). A run
+// without pictures has no other whole frame.
+bool App::test_dry(double t) const {
+    if (!test_clock_ || first_ || !o_.smoke.empty()) return false;
+    if (capturing_) {
+        if (capture_i_ < o_.frames_at.size()) return t + 1e-6 < capture_t0_ + o_.frames_at[capture_i_] / 1000.0;
+        return t - capture_t0_ < 10 && (frames_idle_ == 0 || test_busy(t));
+    }
+    if (o_.shots.empty() && o_.screenshot.empty() && o_.frames.empty()) return true;
+    if (!o_.shots.empty() && test_real_work(t)) return false;
+    return frames_idle_ == 0 || test_busy(t);
 }
 
 // --ui-smoke-test FILE (CI's source ZIP check, build_launcher.py) / TTT2_LAUNCHER_TEST_SMOKE (a start as a player's):
@@ -290,7 +348,10 @@ void App::test_capture(double t) {
         return;
     }
     if (!settled(t) && t - capture_t0_ < 10) {
-        clock_.hold(t + 1.0 / 60);
+        // (The test clock, nothing moved on the last frame: on to the 400 ms.)
+        double next = t + 1.0 / 60;
+        if (test_clock_ && frames_idle_ > 0) next = std::max(next, std::min(idle_since_ + kSettle, capture_t0_ + 10));
+        clock_.hold(next);
         return;
     }
     check("idle");
@@ -460,11 +521,7 @@ bool App::test_input(const std::string& name, const std::vector<std::string>& ar
 }
 
 void App::test_tick(double t) {
-    // (The browser reading its places, a folder, its folders' counts: off the UI thread.)
-    const bool reading = picker_ && (picker_->loading || picker_->counting || !picker_->places_ready);
-    const bool busy = model_->busy() || working_ > 0 || stage_->animating() || wipe_->active(t) ||
-                      readouts_animating(t) || !test_raw_.empty() || reading;
-    if (busy) {
+    if (test_busy(t)) {
         idle_since_ = t;
         frames_idle_ = 0;
     } else {

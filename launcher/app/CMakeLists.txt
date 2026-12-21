@@ -182,26 +182,28 @@ if(TTT2_BASH AND Python3_Interpreter_FOUND)
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/frames.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/frames ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_frames)
-    # (About 3.5 minutes on 4 cores: large windows drawn by the software renderer.)
-    set_tests_properties(launcher_app_frames PROPERTIES TIMEOUT 900)
+    # (Their time: the launcher's test clock, frames no picture is taken of not rasterized (tests_hooks.cpp). On CI,
+    # four tests at a time on 4 CPUs: screens 3.6 minutes, frames 2.4, fighters_file 0.5; the timeouts about three
+    # times that, so that a run that grows says so. COST: started first in ctest -j.)
+    set_tests_properties(launcher_app_frames PROPERTIES TIMEOUT 420 COST 60)
     # Fighters and Settings (choosing a key, Add/Remove/Cancel): tests/screens.sh.
     add_test(NAME launcher_app_screens
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/screens.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/screens ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_screens)
-    set_tests_properties(launcher_app_screens PROPERTIES TIMEOUT 1800)
+    set_tests_properties(launcher_app_screens PROPERTIES TIMEOUT 600 COST 100)
     # Fighters exported to a file and imported from it: tests/fighters_file.sh.
     add_test(NAME launcher_app_fighters_file
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fighters_file.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/fighters-file ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_fighters_file)
-    set_tests_properties(launcher_app_fighters_file PROPERTIES TIMEOUT 900)
+    set_tests_properties(launcher_app_fighters_file PROPERTIES TIMEOUT 120 COST 15)
     # The sounds as heard: SDL's disk audio driver into files, Sound on / off / its button / Play.
     add_test(NAME launcher_app_sounds
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/sounds.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/sounds ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_sounds)
-    set_tests_properties(launcher_app_sounds PROPERTIES TIMEOUT 300)
+    set_tests_properties(launcher_app_sounds PROPERTIES TIMEOUT 300 COST 35)
     # The update's way back: an update to a version that breaks before its first frame (tests/way_back).
     find_program(TTT2_CURL curl)
     if(TTT2_CURL)
@@ -234,6 +236,6 @@ if(TTT2_BASH AND Python3_Interpreter_FOUND)
         COMMAND ${TTT2_BASH} ${CMAKE_CURRENT_SOURCE_DIR}/tests/idle.sh $<TARGET_FILE:ttt2-launcher>
                 ${CMAKE_CURRENT_SOURCE_DIR}/tests/stub ${CMAKE_CURRENT_BINARY_DIR}/idle ${Python3_EXECUTABLE})
     list(APPEND _app_tests launcher_app_idle)
-    set_tests_properties(launcher_app_idle PROPERTIES TIMEOUT 180)
+    set_tests_properties(launcher_app_idle PROPERTIES TIMEOUT 180 COST 30)
 endif()
 set_tests_properties(${_app_tests} PROPERTIES LABELS launcher)

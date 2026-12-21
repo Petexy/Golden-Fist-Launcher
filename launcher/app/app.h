@@ -327,6 +327,14 @@ private:
     // ---- tests (tests_hooks.cpp)
     void test_tick(double now);
     bool settled(double now) const;
+    // The test clock (tests_hooks.cpp): whether something real is under way (a program, a thread, a task, the game,
+    // an update, a step waiting for one); whether anything keeps a step from being settled; after each turn of the
+    // loop (after test_tick), the time moved on; whether a frame can be dry (no picture is taken of it).
+    bool test_real_work(double now) const;
+    bool test_busy(double now) const;
+    bool test_reading() const;
+    void test_clock(double now);
+    bool test_dry(double now) const;
     void shot(const std::string& name);
     void test_said(bool ok, const std::string& message);
     void test_watch_task();
@@ -562,6 +570,8 @@ private:
     bool capturing_ = false;
     double capture_t0_ = 0;
     size_t capture_i_ = 0;
+    bool test_clock_ = false;  // the test clock runs (offscreen test runs, unless TTT2_LAUNCHER_TEST_REAL_TIME)
+    bool dried_ = false;       // a dry frame since the last whole one
     std::vector<std::string> audit_seen_;
     int audit_failures_ = 0;
     std::string audit_where_;  // what the audit lines name (the test step)

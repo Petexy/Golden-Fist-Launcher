@@ -163,9 +163,9 @@ void Canvas::begin(float scale, int pixel_width, int pixel_height) {
     layers_.clear();
     clips_.clear();
     draw_calls_ = 0;
-    if (renderer_) {
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderClipRect(renderer_, nullptr);
+    if (SDL_Renderer* r = sdl()) {
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderClipRect(r, nullptr);
     }
 }
 
@@ -202,15 +202,16 @@ Rect Canvas::clip() const {
     return {px.x / scale_ - offset_.x, px.y / scale_ - offset_.y, px.w / scale_, px.h / scale_};
 }
 void Canvas::apply_clip() {
-    if (!renderer_) return;
+    SDL_Renderer* renderer = sdl();
+    if (!renderer) return;
     if (clips_.empty()) {
-        SDL_SetRenderClipRect(renderer_, nullptr);
+        SDL_SetRenderClipRect(renderer, nullptr);
         return;
     }
     const Rect& c = clips_.back();
     SDL_Rect r{static_cast<int>(c.x), static_cast<int>(c.y), std::max(0, static_cast<int>(c.w)),
                std::max(0, static_cast<int>(c.h))};
-    SDL_SetRenderClipRect(renderer_, &r);
+    SDL_SetRenderClipRect(renderer, &r);
 }
 
 void Canvas::use(TextureId texture) {
@@ -235,7 +236,7 @@ void Canvas::add_vertex(Vec2 px, Color c, Vec2 uv) {
 void Canvas::tri(int a, int b, int c) { indices_.insert(indices_.end(), {a, b, c}); }
 
 void Canvas::flush() {
-    if (!indices_.empty() && renderer_) {
+    if (!indices_.empty() && sdl()) {
         SDL_Texture* texture = batch_texture_ ? textures_.get(batch_texture_) : nullptr;
         if (!batch_texture_ || texture) {
             // (UVs at the colours' stride, 4 floats: SDL 3.4's software path reads UVs at the colour stride when it
@@ -536,14 +537,14 @@ void Canvas::begin_target(TextureId target, float scale) {
     SDL_Texture* t = textures_.get(target);
     int w = 0, h = 0;
     textures_.size(target, w, h);
-    if (renderer_ && t) {
-        SDL_SetRenderTarget(renderer_, t);
+    if (SDL_Renderer* r = sdl(); r && t) {
+        SDL_SetRenderTarget(r, t);
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
-        SDL_SetRenderClipRect(renderer_, nullptr);
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
-        SDL_RenderClear(renderer_);
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderClipRect(r, nullptr);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 0);
+        SDL_RenderClear(r);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     }
     scale_ = scale;
     width_ = w;
@@ -556,10 +557,10 @@ void Canvas::end_target() {
     if (targets_.empty()) return;
     TargetState s = targets_.back();
     targets_.pop_back();
-    if (renderer_) {
+    if (SDL_Renderer* r = sdl()) {
         SDL_Texture* previous = nullptr;
         if (!targets_.empty()) previous = textures_.get(targets_.back().target);
-        SDL_SetRenderTarget(renderer_, previous);
+        SDL_SetRenderTarget(r, previous);
     }
     scale_ = s.scale;
     width_ = s.w;

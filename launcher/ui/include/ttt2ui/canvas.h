@@ -123,7 +123,14 @@ public:
 
     std::size_t draw_calls() const { return draw_calls_; }
 
+    // Dry frames (test runs: frames no picture is taken of): everything is worked out as ever and nothing reaches
+    // the renderer, render targets included (they keep what they had: their owners' caches are stale after). Set
+    // between frames only.
+    void set_dry(bool dry) { dry_ = dry; }
+    bool dry() const { return dry_; }
+
 private:
+    SDL_Renderer* sdl() const { return dry_ ? nullptr : renderer_; }
     void use(TextureId texture);
     void add_vertex(Vec2 px, Color c, Vec2 uv = {});
     void tri(int a, int b, int c);
@@ -155,6 +162,7 @@ private:
     std::vector<float> rgba_;
     std::vector<int> indices_;
     std::size_t draw_calls_ = 0;
+    bool dry_ = false;
 };
 
 }  // namespace ttt2::ui
