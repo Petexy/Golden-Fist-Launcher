@@ -45,7 +45,7 @@ uint32_t strip_swizzle(uint32_t address, uint32_t tile_mode) {
 // halving, up to three times: their heights, rounded up to 16 rows, are
 // 720, 368, 192 and 96 (widths vary with the viewport). Shadow maps,
 // texture-compression targets and the GamePad screen are other sizes.
-// (Android also draws them smaller: scales 0.5 and 0.75.)
+// (Scales below 1 draw them smaller: 0.5, 2/3 and 0.75.)
 bool Renderer::upscaled_size(uint32_t width, uint32_t height) const {
     if (!screen_scale_.upscaled() || width < 64) return false;
     for (uint32_t k = 0; k < 4; ++k) {

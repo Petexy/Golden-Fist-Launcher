@@ -40,6 +40,20 @@ double now_seconds() {
 
 constexpr VkDeviceSize kRingSize = 256ull << 20;
 
+// The scale giving exactly `pixels` image pixels for `title` of the title's
+// (scaled() rounds up).
+float fit(uint32_t pixels, uint32_t title) {
+    float f = static_cast<float>(static_cast<double>(pixels) / title);
+    while (scaled(title, f) > pixels) f = std::nextafter(f, 0.0f);
+    while (scaled(title, f) < pixels) f = std::nextafter(f, 8.0f);
+    return f;
+}
+
+// A scale fitted to its rows: 720 times it, rounded, exactly (2/3's float is
+// a little over 2/3, which gave 481 rows for 480p). The same at the scales
+// that are exact already (0.5, 0.75, 1, 1.5, 2, 3, 4).
+float fitted(float scale) { return fit(static_cast<uint32_t>(std::lround(720.0 * scale)), 720); }
+
 } // namespace
 
 Renderer::Renderer() {
@@ -89,7 +103,7 @@ Renderer::Renderer() {
     {
         uint32_t dw = 0, dh = 0;
         host::display_size(dw, dh);
-        scale_ = host::display::scales(host::display::active(), dh).render;
+        scale_ = fitted(host::display::scales(host::display::active(), dh).render);
     }
     picture_aspect_ = host::picture_aspect();
     set_picture(picture_aspect_);
@@ -466,13 +480,6 @@ void Renderer::set_picture(float aspect) {
     uint32_t w = bw, h = bh;
     if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
     else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
-    // The scale giving exactly that many pixels (scaled() rounds up).
-    const auto fit = [](uint32_t pixels, uint32_t title) {
-        float f = static_cast<float>(static_cast<double>(pixels) / title);
-        while (scaled(title, f) > pixels) f = std::nextafter(f, 0.0f);
-        while (scaled(title, f) < pixels) f = std::nextafter(f, 8.0f);
-        return f;
-    };
     screen_scale_ = {fit(w, 1280), fit(h, 720)};
     picture_w_ = scaled(1280, screen_scale_.x), picture_h_ = scaled(720, screen_scale_.y);
     box_x_ = static_cast<int32_t>(picture_w_ - bw) / 2;

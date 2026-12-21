@@ -888,7 +888,10 @@ private:
     bool sequence_saving_ = false;
     void save_sequence_image(uint32_t n);
 
-    float scale_ = 1; // upscaling factor of screen-sized targets: 1, 1.5, 2, 3 or 4
+    // Upscaling factor of screen-sized targets: 0.5, 2/3, 0.75, 1, 1.5, 2, 3
+    // or 4 (fitted: the largest float giving the title's 720 rows their
+    // pixels, 480 at 2/3).
+    float scale_ = 1;
     // The screen-sized targets' scale by axis: scale_ both on a 16:9
     // picture; x larger for a wider one, y for a higher one (set_picture).
     Scale screen_scale_;
