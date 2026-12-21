@@ -6,7 +6,7 @@
 //
 //   install:<GAME>:<FOLDER>   update   add:<name>[,<name>...]   add-all-base
 //   add-all-owned[:<game>|:all]   remove:<name>   uninstall:keep | uninstall:all   play   quit
-//   get-packages (the Download of numpy and Pillow)
+//   get-packages (the Download of numpy and Pillow)   get-fsr4 (Settings > Display's Get FSR 4: Linux x86-64)
 //
 // separated by ';'. (A path holding ':' or ';' cannot be given; GAME ends at
 // the last ':'.) For looking at the window in tests there are also

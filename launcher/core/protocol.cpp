@@ -234,6 +234,7 @@ bool Progress::feed(const Line& line) {
         if (kind_ == Kind::kBuild) build_step(line);
         else if (of_fighters()) import_step(line);
         else {
+            step_id_ = line.word;
             step_ = line.word == "shaders" && (line.text.empty() || !i18n::english())
                         ? i18n::tr("model.preparing_shaders", "Preparing shaders")
                     : line.text.empty() ? line.word
@@ -273,7 +274,9 @@ bool Progress::feed(const Line& line) {
             detail_ = amount(unit_, line.done, line.total);
         } else if (kind_ == Kind::kDownload) {
             fraction_ = part;
-            detail_ = amount(Unit::kMB, line.done, line.total);
+            // (A download's build step, Get FSR 4's: what it builds counted, not bytes.)
+            detail_ = step_id_ == "build" ? of_text(thousands(line.done), thousands(line.total))
+                                          : amount(Unit::kMB, line.done, line.total);
         } else {
             fraction_ = static_cast<double>(std::min(line.done, line.total)) / static_cast<double>(line.total);
             detail_ = of_text(thousands(line.done), thousands(line.total));

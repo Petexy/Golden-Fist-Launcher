@@ -95,10 +95,13 @@ struct FakeEnvironment final : Environment {
     int forgot = 0;
     std::vector<std::pair<fs::path, fs::path>> records;
 
+    Fsr4Files fsr4; // (what Get FSR 4 left: Linux)
+
     void look(Facts& facts) override {
         facts.install = install;
         facts.game_built = built;
         facts.icon = icon;
+        facts.fsr4 = fsr4;
         if (!facts.game_started_here) facts.game_running = running_outside;
     }
     std::optional<fs::path> install_target(const fs::path& chosen, std::string* why) override {

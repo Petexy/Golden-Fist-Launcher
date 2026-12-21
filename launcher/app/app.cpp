@@ -1273,6 +1273,7 @@ bool App::can_try_again() const {
     case m::TaskKind::kImport:
     case m::TaskKind::kRemove: return !model_->task().spec().names.empty();
     case m::TaskKind::kPackages:
+    case m::TaskKind::kFsr4:
     case m::TaskKind::kExportFile:
     case m::TaskKind::kFileImport: return true;
     default: return false;
@@ -1805,7 +1806,7 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         // (An add or remove: the same characters again, as the model kept them; then back to where Details was
         // pressed, where its strip shows it.)
         if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages ||
-            k == m::TaskKind::kExportFile || k == m::TaskKind::kFileImport) {
+            k == m::TaskKind::kFsr4 || k == m::TaskKind::kExportFile || k == m::TaskKind::kFileImport) {
             handle(model_->activate("task-again", t));
             if (back && *back != screen_) go(*back);
             else wipe_->start(t, -1, model_->launcher_settings().reduce_motion);

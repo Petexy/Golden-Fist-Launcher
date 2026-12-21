@@ -310,6 +310,13 @@ Command LinuxCommands::packages(const Facts& facts) {
     return c;
 }
 
+std::optional<Command> LinuxCommands::fsr4(const Facts& facts) {
+    if (facts.importer.empty() || facts.python.empty()) return std::nullopt;
+    Command c = script(facts, importer_env, "get_fsr4.py");
+    c.argv.push_back("--progress");
+    return c;
+}
+
 Command LinuxCommands::install(const Facts& facts, const fs::path& game, const fs::path& folder) {
     return Command{
         {path_utf8(facts.kit / "bin/ttt2-build"), "install", path_utf8(game), path_utf8(folder)}, {}, {}, {}, {}};
@@ -1592,6 +1599,24 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             spec.command = parts_.commands.packages(facts_);
             start_task(std::move(spec), now);
         }
+    } else if (id == "get-fsr4") {
+        // (Settings > Display > Upscaling with FSR 4 chosen, Linux x86-64: AMD's files and ffx-vk-linux, built here.)
+        const std::optional<Command> command = facts_.caps.fsr4_get ? parts_.commands.fsr4(facts_) : std::nullopt;
+        if (task)
+            refuse(tr("common.task_running", "Another task is running"),
+                   tr("settings.wait_fsr4", "Wait for it to end, then get FSR 4."), now);
+        else if (!command)
+            refuse(tr("settings.cannot_get_fsr4", "Cannot get FSR 4"),
+                   facts_.caps.fsr4_get ? tr("rules.no_importer", "The character importer or Python 3 is missing.")
+                                        : tr("settings.fsr4_not_here", "The launcher gets FSR 4 only on x86-64 Linux."),
+                   now);
+        else {
+            TaskSpec spec;
+            spec.kind = TaskKind::kFsr4;
+            spec.title = tr("settings.getting_fsr4", "Getting FSR 4");
+            spec.command = *command;
+            start_task(std::move(spec), now);
+        }
     } else if (id == "outfits-all") {
         if (!task) {
             const auto choices = outfit_choices(facts_);
@@ -1713,6 +1738,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             refuse(tr("common.task_running", "Another task is running"), tr("common.wait", "Wait for it to end."), now);
         else if (spec.kind == TaskKind::kPackages)
             return activate("get-packages", now);
+        else if (spec.kind == TaskKind::kFsr4)
+            return activate("get-fsr4", now);
         else if ((spec.kind == TaskKind::kImport || spec.kind == TaskKind::kRemove) && !spec.names.empty()) {
             runner_.close();
             if (spec.kind == TaskKind::kRemove) start_remove(spec.names, now);

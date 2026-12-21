@@ -118,7 +118,10 @@ they differ in just that.
 - **I19 Display's Upscaling and Upscale to** (the game draws at Resolution's
   size and AMD's FSR makes the picture at a larger one): after Resolution,
   "Upscaling" with Off (display.ini's default), FSR 3 and, where the launcher
-  offers it (Caps::fsr4: Windows on x86-64 for now), FSR 4 (`upscaler`); then
+  offers it (Caps::fsr4: Windows and Linux on x86-64), FSR 4 (`upscaler`),
+  its note saying what FSR 4 needs (on Linux: AMD's files through
+  ffx-vk-linux, which Get FSR 4 downloads and builds; with FSR 4 chosen a
+  "Get FSR 4" button row follows, `get-fsr4`: no case chooses it); then
   "Upscale to" with Automatic (the default) and only the targets at least
   Resolution's size (`upscale-to`), greyed with the reason "Upscaling is
   off." while it is off. Its note names the one display's automatic size.

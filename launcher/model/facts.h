@@ -52,6 +52,7 @@ enum class TaskKind {
     kInstallSource,   // Windows: More > Install from Wii U Source (worker "install")
     kUpdateInstalled, // Windows: More > Update Installed Game (worker "update")
     kBootstrap,       // Windows: the first start's "Getting the launcher ready"
+    kFsr4,            // Linux x86-64: Settings > Display > Upscaling's Get FSR 4 (get_fsr4.py)
     kRefusal,         // no task: a refusal shown in the task panel (as a failed one)
 };
 const char* task_kind_name(TaskKind kind); // "install", ... (the Windows worker's name where there is one)
@@ -86,9 +87,13 @@ struct Caps {
     // Fighters > "Import fighters from a file" stands first, and what Tekken 7 and 8 from Steam would need is not
     // listed as missing while neither is there (ARM64, where they are seldom there; every other way stays).
     bool file_first = false;
-    // Settings > Display's Upscaling offers FSR 4 (AMD's own upscaler, from AMD's files that Set Up Game and Update
-    // download: Windows on x86-64 for now). Elsewhere FSR 3 only; the game uses FSR 3 wherever FSR 4 cannot run.
+    // Settings > Display's Upscaling offers FSR 4 (AMD's own upscaler, from AMD's files: Windows' Set Up Game and
+    // Update download them; on Linux, x86-64 only, Get FSR 4 does, with the ffx-vk-linux library that runs them there).
+    // Elsewhere FSR 3 only; the game uses FSR 3 wherever FSR 4 cannot run.
     bool fsr4 = false;
+    // Linux x86-64: Upscaling's Get FSR 4 (with FSR 4 chosen): get_fsr4.py downloads AMD's files and ffx-vk-linux and
+    // builds it on this PC, into the data folder's fsr4 (Facts::fsr4 says whether they are there).
+    bool fsr4_get = false;
     std::set<TaskKind> cancellable; // the tasks whose Cancel works
     ClosePolicy close_policy = ClosePolicy::kAskStopAndQuit;
     // The banner's note: "native Linux program" / "native Windows program".
@@ -203,6 +208,17 @@ struct LauncherSettings {
 inline constexpr int kTextSizes[] = {100, 125, 150};
 inline constexpr const char* kPrompts[] = {"Automatic", "Keyboard", "Xbox", "PlayStation", "Nintendo"};
 
+// Linux: the files Get FSR 4 puts in the data folder's fsr4 (tools/characters/ttt2char/fsr4.py): AMD's two DLLs, the
+// ffx-vk-linux library built here, bridge.ini naming it. current: put there from this launcher's pins (bridge.ini's
+// lock is the SHA-256 of the importer's ttt2char/fsr4.lock.json); else Get FSR 4 offers to update them.
+struct Fsr4Files {
+    fs::path folder;
+    bool ready = false, current = false;
+    bool operator==(const Fsr4Files&) const = default;
+};
+// What `folder` holds as Get FSR 4 leaves it, `lock` the importer's fsr4.lock.json (empty: none, never current).
+Fsr4Files fsr4_files(const fs::path& folder, const fs::path& lock);
+
 struct Facts {
     Caps caps = Caps::linux_caps();
     std::string launcher_version; // this launcher's ("0.8.0")
@@ -239,6 +255,8 @@ struct Facts {
     std::map<std::string, bool> outfits; // the outfit boxes clicked, by character
     bool dlc_expanded = false;
     std::optional<Transfer> transfer; // Fighters' Export / Import page, while it is open
+
+    Fsr4Files fsr4; // Linux: AMD's FSR 4 files and ffx-vk-linux, as Get FSR 4 put them (Environment::look)
 
     std::optional<TaskFacts> task;     // the task that runs
     std::optional<MainNews> main_news; // what main (or a test build's branch) has beyond this build

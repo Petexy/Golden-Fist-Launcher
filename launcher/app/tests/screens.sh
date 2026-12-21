@@ -235,6 +235,30 @@ has "$h" '@test upscale-to:1280x720 failed no upscale-to 1280x720 offered'
 has "$h" '@test resolution:2560x1440 ok .*resolution 2560x1440, .*upscale to 2560x1440'
 has "$h" '@test focused ok focus resolution'
 [ "$(display_value "$h" upscale_to)" = 2560x1440 ] || fail "upscale-actions: Upscale to did not move up"
+# Get FSR 4 (x86-64 Linux with Upscaling on FSR 4): its own row under Upscaling, used by every route (Enter, the pad's
+# A, a click, a finger's tap, the test action), runs the stub worker, which leaves the files the launcher then sees as
+# its own (the row: Get FSR 4 Again); a failure says why (the packages to install), and nothing is left behind.
+if [ "$(uname -m)" = x86_64 ]; then
+    for way in "fsr4-enter press:Return" "fsr4-pad pad:south" "fsr4-click click:get-fsr4" "fsr4-tap tap:get-fsr4"; do
+        read -r name step <<< "$way"
+        h=$(home "$name")
+        run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=upscaler:fsr4;tab:settings;tap:sec:display;focus:get-fsr4;wait:0.4;$step;wait:2;focused;quit"
+        clean "$h"
+        has "$h" '@cue task-done'
+        has "$h" '@test focused ok focus get-fsr4'
+        [ -f "$h/.local/share/ttt2/fsr4/bridge.ini" ] || fail "$name: Get FSR 4's worker did not run"
+    done
+    h=$(home fsr4-actions)
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=upscaler:fsr4;get-fsr4;quit"
+    grep -q '@audit failed' "$h/out.txt" && fail "fsr4-actions: $(grep -m 3 '@audit failed' "$h/out.txt")"
+    has "$h" '@test get-fsr4 ok FSR 4 is ready'
+    [ -f "$h/.local/share/ttt2/fsr4/bridge.ini" ] || fail "fsr4-actions: no files"
+    h=$(home fsr4-fails)
+    run "$h" installed TTT2_STUB_FSR4_FAIL="Building FSR 4 needs CMake 3.20 or newer. Install them with: sudo pacman -S --needed cmake" \
+        "TTT2_LAUNCHER_TEST_ACTIONS=upscaler:fsr4;get-fsr4;quit"
+    has "$h" '@test get-fsr4 failed Getting FSR 4 failed: Building FSR 4 needs CMake 3.20 or newer. Install them with: sudo pacman -S --needed cmake'
+    [ -e "$h/.local/share/ttt2/fsr4" ] && fail "fsr4-fails: files left behind"
+fi
 
 # A key row: a tap reads about it (choosing its key takes a keyboard, whose Enter starts it); the mouse's click starts it.
 h=$(home touch-key)

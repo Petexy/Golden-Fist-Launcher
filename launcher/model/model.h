@@ -50,6 +50,8 @@ struct Commands {
         return std::nullopt;
     }
     virtual Command packages(const Facts& facts) = 0;
+    // Linux x86-64: Get FSR 4 (get_fsr4.py --progress); none elsewhere.
+    virtual std::optional<Command> fsr4(const Facts&) { return std::nullopt; }
     virtual Command install(const Facts& facts, const fs::path& game, const fs::path& folder) = 0;
     virtual Command update(const Facts& facts) = 0;
     virtual Command shaders(const Facts& facts) = 0;
@@ -82,6 +84,7 @@ struct LinuxCommands : Commands {
     std::optional<Command> import_file(const Facts& facts, const std::vector<std::string>& names,
                                        const fs::path& file) override;
     Command packages(const Facts& facts) override;
+    std::optional<Command> fsr4(const Facts& facts) override;
     Command install(const Facts& facts, const fs::path& game, const fs::path& folder) override;
     Command update(const Facts& facts) override;
     Command shaders(const Facts& facts) override;

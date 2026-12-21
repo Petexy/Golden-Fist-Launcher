@@ -312,10 +312,11 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, snow.begin(), snow.end());
         break;
     }
-    // I19 Display's Upscaling (display.ini's upscaler: Off, FSR 3; FSR 4 only where Caps::fsr4 offers it, Windows) and
-    // Upscale to (upscale_to: Automatic or a target at least Resolution's size, greyed while upscaling is off) after
-    // Resolution. (No case's display.ini has either: Off and Automatic. Upscale to's note names the one display's
-    // automatic size where Resolution's does: every case's display is 720 lines high, where both are 1280 x 720.)
+    // I19 Display's Upscaling (display.ini's upscaler: Off, FSR 3; FSR 4 where Caps::fsr4 offers it: Windows, and the
+    // cases' x86-64 Linux, whose note says what Get FSR 4 does) and Upscale to (upscale_to: Automatic or a target at
+    // least Resolution's size, greyed while upscaling is off) after Resolution. (No case's display.ini has either: Off
+    // and Automatic, so no Get FSR 4 row. Upscale to's note names the one display's automatic size where Resolution's
+    // does: every case's display is 720 lines high, where both are 1280 x 720.)
     for (size_t i = 0; i < settings.size(); ++i) {
         const Element& e = settings[i];
         if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "resolution") continue;
@@ -328,8 +329,10 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
               {"tone", "dim"}},
              {}},
             {"label",
-             {{"t", "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is offered on Windows "
-                    "for now: here the game uses FSR 3."},
+             {{"t", "FSR 3 works on any graphics card. FSR 4 needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and "
+                    "AMD's own files, which run here through ffx-vk-linux, a library from outside this project: with "
+                    "FSR 4 chosen, Get FSR 4 downloads both and builds the library on this PC. On other cards the game "
+                    "uses FSR 3."},
               {"tone", "dim"}},
              {}},
             {"label", {{"t", "While upscaling is on, the game runs at 60 fps (120 fps comes later)."}, {"tone", "dim"}},

@@ -1,6 +1,8 @@
 #include "settings.h"
 
+#include "builders.h"
 #include "host/game_settings.h"
+#include "utf8_path.h"
 
 #include <algorithm>
 #include <iterator>
@@ -823,17 +825,48 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         upscaler.control.chosen =
             static_cast<int>(std::find(upscalers.begin(), upscalers.end(), s.upscaler) - upscalers.begin());
         upscaler.control.describe.state = upscaler_label(s.upscaler);
-        row_note(upscaler, facts.caps.fsr4
+        row_note(upscaler, facts.caps.fsr4_get
+                               ? tr("settings.upscaler_fsr4_linux",
+                                    "FSR 3 works on any graphics card. FSR 4 needs an AMD Radeon RX 9000 or 7000 (RX "
+                                    "6000 too) and AMD's own files, which run here through ffx-vk-linux, a library "
+                                    "from outside this project: with FSR 4 chosen, Get FSR 4 downloads both and builds "
+                                    "the library on this PC. On other cards the game uses FSR 3.")
+                           : facts.caps.fsr4
                                ? tr("settings.upscaler_fsr4",
                                     "FSR 3 works on any graphics card. FSR 4 needs an AMD Radeon RX 9000 or 7000 (RX "
                                     "6000 too) and AMD's own files, which Set Up Game and Update download; on other "
                                     "cards the game uses FSR 3.")
                                : tr("settings.upscaler_fsr3_only",
                                     "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is "
-                                    "offered on Windows for now: here the game uses FSR 3."));
+                                    "offered on Windows and x86-64 Linux: here the game uses FSR 3."));
         row_note(upscaler, tr("settings.upscaler_60fps",
                               "While upscaling is on, the game runs at 60 fps (120 fps comes later)."));
         v.display.push_back(upscaler);
+        // Linux x86-64 with FSR 4 chosen: Get FSR 4, its own row under Upscaling (AMD's files and ffx-vk-linux, built
+        // here; again to update them to this launcher's pins, or to make them anew). A row, as Windows' Performance:
+        // keys and a pad reach it as every row (Left and Right on Upscaling change Upscaling).
+        if (facts.caps.fsr4_get && s.upscaler == display::Upscaler::kFsr4) {
+            const Fsr4Files& f = facts.fsr4;
+            const std::string label = !f.ready     ? tr("settings.get_fsr4", "Get FSR 4")
+                                      : !f.current ? tr("settings.update_fsr4", "Update FSR 4")
+                                                   : tr("settings.get_fsr4_again", "Get FSR 4 Again");
+            SettingRow get = setting("get-fsr4", ActionKind::kButton, label,
+                                     tr("settings.get_fsr4_about",
+                                        "Downloads AMD's FSR 4 files and ffx-vk-linux, checks each file against the "
+                                        "launcher's list, and builds the library with this PC's compiler and CMake "
+                                        "(the task says what to install first when something is missing)."),
+                                     false);
+            get.control.label = label;
+            get.control.describe.path = path_utf8(f.folder);
+            row_note(get, !f.ready     ? tr("settings.fsr4_missing", "FSR 4's files are not on this PC yet: until Get "
+                                                                     "FSR 4 puts them there, the game uses FSR 3.")
+                          : !f.current ? tr("settings.fsr4_outdated", "This launcher builds a newer FSR 4 than the one "
+                                                                      "in {folder}: Update FSR 4 makes it.",
+                                            {{"folder", shown_path(f.folder)}})
+                                       : tr("settings.fsr4_ready", "FSR 4's files are in {folder}.",
+                                            {{"folder", shown_path(f.folder)}}));
+            v.display.push_back(get);
+        }
         // Upscale to (display.ini's upscale_to): only targets at least Resolution's size; greyed while it is off.
         SettingRow target = setting("upscale-to", ActionKind::kChoice, tr("settings.upscale_to", "Upscale to"),
                                     tr("settings.upscale_to_about",

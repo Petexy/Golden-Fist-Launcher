@@ -1,0 +1,14 @@
+{
+  "sdk": "2.4.0",
+  "sources": [
+    {"name": "ffx-vk-linux", "licence": "MIT", "commit": "8a2fdef6c751aa4206411925f3c3fc0892927d0b", "branch": "portable", "url": "https://codeload.github.com/DuIslingr/ffx-vk-linux/tar.gz/8a2fdef6c751aa4206411925f3c3fc0892927d0b", "file": "ffx-vk-linux.tar.gz", "size": 104341, "sha256": "24cca5bce78620906511d4507b84ce19685b97cc8c9d40f7dfb7793f53608193", "files_sha256": "f22146c2d7428ed6cac258d35a5596927f706684f52de4c7407b5dabdddbcf62"},
+    {"name": "ffx-vk-linux-rdna4", "licence": "MIT", "commit": "518832db9fc47b8c7f4124e21efa90dbed007b57", "branch": "pull request #1 (RDNA 4 fixes)", "url": "https://codeload.github.com/MilqueAndToast/ffx-vk-linux/tar.gz/518832db9fc47b8c7f4124e21efa90dbed007b57", "file": "ffx-vk-linux-rdna4.tar.gz", "size": 98948, "sha256": "25bed6b2ab865b12a55176f684a069c27cec396e917b2ad414f301866d79793b", "files_sha256": "5c4fdb3bbf55d15ba932d88514135347118f04e7ad9fc04e3011933625296af0", "take": ["src/spirv_images.cpp", "src/spirv_images.h", "src/vk_thunks.cpp", "tests/spirv_rewrite.cpp", "tests/test_spirv_images.py", "tools/ffxquery.cpp"]},
+    {"name": "SPIRV-Tools", "licence": "Apache-2.0", "commit": "ef96ed763b43b59b33b31b362f09a02b729fa1c9", "url": "https://codeload.github.com/KhronosGroup/SPIRV-Tools/tar.gz/ef96ed763b43b59b33b31b362f09a02b729fa1c9", "file": "spirv-tools.tar.gz", "size": 3559528, "sha256": "82c62146083fd558735a3171cf97cfc47903ca7d368482e87f94bd44883c0f00", "files_sha256": "83debc08c8d9d4238f831c740aa8ee973021c60cf74a8d3a627a4bdb8544b609", "into": "third_party/SPIRV-Tools"},
+    {"name": "SPIRV-Headers", "licence": "MIT", "commit": "496543121ce6419f23d6fa5d7194ba66c36212d2", "url": "https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/496543121ce6419f23d6fa5d7194ba66c36212d2", "file": "spirv-headers.tar.gz", "size": 594379, "sha256": "a9bb9c48713245eacf97cc539b6f1d45405a92d8813f8b82e635f0a085ee9898", "files_sha256": "37a99e800327da6cde02b8462651605b8c1eee5ca1841fa6e73c862175719e8a", "into": "third_party/SPIRV-Headers"}
+  ],
+  "amd": [
+    {"name": "amd_fidelityfx_loader_vk.dll", "kind": "dll", "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_vk.dll", "size": 39184, "sha256": "38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9"},
+    {"name": "amd_fidelityfx_upscaler_vk.dll", "kind": "dll", "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll", "size": 36135696, "sha256": "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7"},
+    {"name": "license.md", "kind": "licence", "as": "AMD-FidelityFX-SDK-license.md", "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/docs/license.md", "size": 65681, "sha256": "410f9c138e766e846acf2dc93db768198def0293a017d7e3296815b451688dbe"}
+  ]
+}

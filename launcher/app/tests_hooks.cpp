@@ -44,7 +44,8 @@ std::string one_line(std::string s) {
 bool is_task_action(const std::string& n) {
     return n == "update" || n == "update-launcher" || n == "update-everything" || n == "update-continued" ||
            n == "add" || n == "add-all-base" || n == "add-all" ||
-           n == "add-all-owned" || n == "remove" || n == "remove-all" || n == "uninstall" || n == "get-packages";
+           n == "add-all-owned" || n == "remove" || n == "remove-all" || n == "uninstall" || n == "get-packages" ||
+           n == "get-fsr4";
 }
 
 } // namespace
@@ -666,7 +667,8 @@ void App::test_tick(double t) {
         test_task_seen_ = model_->in_update() || model_->update_shown();
         test_until_ = t + 60;
         test_wait_ = TestWait::kTask;
-    } else if (n == "update" || n == "get-packages" || n == "update-launcher" || n == "update-everything") {
+    } else if (n == "update" || n == "get-packages" || n == "get-fsr4" || n == "update-launcher" ||
+               n == "update-everything") {
         if (n == "update" && model_->facts().install.state != InstallState::kInstalled)
             return test_said(false, "no complete install to update");
         task_step(n);
