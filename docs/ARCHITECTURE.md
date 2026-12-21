@@ -490,6 +490,34 @@ attachment formats and blend state.
   1280x720, both at 60 fps; High Automatic with 120 fps) and the first
   start picks one by the GPU its GPU check names. On a Snapdragon 732G
   (Adreno 618, Turnip) a fight runs at 50 fps at 960x540, 42 at 1280x720.
+- Upscaler (display.ini's upscaler, computers only; `gpu/vulkan/upscale.cpp`,
+  `upscale_motion.cpp`, `upscale_provider.cpp`): the TV image and its HUD
+  depth buffer are drawn at the output scale (`upscale_to`), every other
+  screen-sized target at the render scale. The upscaler's slot is the
+  title's stretch of its finished 3D scene (the composite, as wide as the
+  title's dynamic width) into the TV image, found by strict rules once a
+  frame; FSR writes the TV image there in the stretch's place, and the HUD
+  is drawn over it at the output size. FSR gets the composite, the scene's
+  depth (not inverted, infinite far), motion vectors (the scene's depth
+  reprojected with this and the last frame's camera from the title's
+  constants, then the fighters' velocity pass drawn again over it; render
+  pixels, y down) and the jitter (FSR's Halton (2, 3) sequence, a viewport
+  offset on the scene's draws only, on while FSR runs). It comes through
+  AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in
+  `runtime/third_party`, its shaders compiled with shaderc the first time
+  and kept in the cache folder's `fsr`), the same on Linux and Windows;
+  `fsr4` is AMD's signed DLLs on Windows (the launcher downloads them) when
+  they offer an FSR 4 for the GPU, else the built-in with a line saying why.
+  The context is made at the start for the largest render size, with
+  dynamic resolution (the scene's width changes without losing history);
+  FFX's Vulkan backend reuses its views and descriptors three dispatches
+  later, so a dispatch waits for the one three before. Where FSR does not
+  run (no vectors in a frame, a failure) our bilinear stretch takes its
+  place and the next frame starts without history; where no slot is found
+  the title's own stretch draws. The game runs at 60 frames/s while
+  upscaling. Logs: `ttt2: upscale: <implementation>, version <v>,
+  <render> -> <output>` at the start and every 10 s `ttt2: upscale: N
+  frames, X ms a frame on the GPU, M fallbacks`.
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,
   sched_setaffinity; phones' kernels mostly lack the uclamp that
@@ -3675,9 +3703,16 @@ debugging:
 | `TTT2_DUMP_TEXTURES=<dir>` | every texture loaded from memory, as PNG |
 | `TTT2_TRACE_TARGETS=1`, `TTT2_WATCH=<hex address>` | render target creation; writes and loads touching an address |
 | `TTT2_CHECK_TILING=1` | compare fast detiling with addrlib per element |
-| `TTT2_SCALE=1/1.5/2/3/4` | render scale of screen-sized targets (over display.ini's resolution; default from the display) |
+| `TTT2_SCALE=1/1.5/2/3/4` | render scale of screen-sized targets (over display.ini's resolution; default from the display; computers also 0.5, 0.667, 0.75) |
 | `TTT2_UPSCALER=off/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
 | `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
+| `TTT2_UPSCALE_SHARPNESS=0..1` | FSR's sharpening (0 none; default 0.5) |
+| `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for (default the data folder's `fsr4`) |
+| `TTT2_UPSCALE_TRACE=1` | every 10 s the upscaler's slot, runs, resets, jitter and motion vectors' statistics |
+| `TTT2_UPSCALE_MV_DEBUG=1/2/3` | in FSR's place: the motion vectors (a colour wheel), the depth, or the picture stretched by us |
+| `TTT2_UPSCALE_MV_DUMP=<dir>` | the motion vectors and depth at fight captures, as PFM |
+| `TTT2_UPSCALE_JITTER_TEST=1` | the scene jittered with no upscaler running (to see the jitter) |
+| `TTT2_UPSCALE_FALLBACK=game` | where FSR does not run, the title's own stretch (nearest) instead of ours |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (over display.ini's interpolation; default 120 on displays of 100 Hz and more) |
 | `TTT2_INTERP_TEST=1` | replays without blending: extra frames must equal real ones |
 | `TTT2_INTERP_2D=1` | blend flat (not depth-tested) draws too |
