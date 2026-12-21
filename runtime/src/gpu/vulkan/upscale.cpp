@@ -28,8 +28,10 @@
 // a replay (interpolated frames, Practice's view from above), once a frame.
 // There the motion vectors are made and upscale_dispatch() runs; when it
 // writes the output, that is copied into the TV image and the stretch left
-// out. Otherwise the stretch draws (bilinear, as without an upscaler) and
-// the upscaler's next frame starts without history.
+// out. Otherwise our own bilinear stretch takes the output's place (the
+// game's quad samples the nearest texel: blocks of 3 x 3 pixels at 360p
+// shown at 1080p) and the upscaler's next frame starts without history.
+// Where no slot is recognised the game's quad draws as it is.
 //
 // The jitter: FSR's sequence, Halton (2, 3) at (index % phases) + 1 minus
 // 0.5 for each axis, phases = 8 * (output width / render width)^2, the
@@ -42,6 +44,7 @@
 //   TTT2_UPSCALE_MV_DEBUG       in the slot, in the upscaler's place: 1 the motion vectors (a colour wheel: the hue
 //                               the direction, full colour at 16 pixels; the fighters' pass outlined), 2 the
 //                               depth, 3 the picture alone (stretched by us, bilinear), as the output
+//   TTT2_UPSCALE_FALLBACK=game  where the upscaler does not run, the game's own stretch (nearest) instead of ours
 
 #include "gpu/vulkan/renderer.h"
 
@@ -135,6 +138,7 @@ void Renderer::upscale_start() {
     Upscale& u = upscale_;
     u.jitter_on = env_is("TTT2_UPSCALE_JITTER_TEST", "1");
     if (const char* v = std::getenv("TTT2_UPSCALE_MV_DEBUG")) u.debug = std::clamp(std::atoi(v), 0, 3);
+    u.game_fallback = env_is("TTT2_UPSCALE_FALLBACK", "game");
     upscale_mv_.on = true;
     upscale_motion_start();
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -143,7 +147,7 @@ void Renderer::upscale_start() {
     VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear));
     sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
     VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.nearest));
-    if (u.debug != 0) {
+    {
         VkDescriptorSetLayoutBinding bindings[5]{};
         for (uint32_t i = 0; i < 5; ++i) {
             bindings[i] = {i, i < 4 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
@@ -203,7 +207,8 @@ void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {
     if (u.jitter_on) u.jittered = true;
 }
 
-bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const Target& tv, const Texture& picture) {
+bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
+                            const Texture& picture) {
     Upscale& u = upscale_;
     if (u.slot_frame == frame_number_ || u.scene_frame != frame_number_) return false;
     const auto r = [&](uint32_t address) { return regs[address]; };
@@ -238,6 +243,12 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const Target& 
     const Image& image = picture.viewed != nullptr ? origin->image : picture.image;
     const uint32_t width = ((picture.words[0] >> 19) & 0x1FFF) + 1, height = (picture.words[1] & 0x1FFF) + 1;
     u.slot_frame = frame_number_;
+    if (upscale_trace_ && ps != nullptr && ps->glsl_hash != u.slot_shader) {
+        u.slot_shader = ps->glsl_hash;
+        std::fprintf(stderr, "ttt2: upscale: the slot's pixel shader %016llx: textures 0x%X, registers %d, blocks 0x%X\n",
+                     static_cast<unsigned long long>(ps->glsl_hash), ps->info.texture_mask, ps->info.uses_registers ? 1 : 0,
+                     ps->info.constant_bank_mask);
+    }
 
     UpscaleFrame f;
     f.colour = &image;
@@ -282,9 +293,12 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const Target& 
                      f.reset ? ", no history" : "", static_cast<double>(f.camera_near),
                      static_cast<double>(f.camera_far), static_cast<double>(f.camera_fov_y));
     }
-    if (!upscale_dispatch(f)) {
+    const bool ran = upscale_dispatch(f);
+    if (!ran) {
         u.dispatched_frame = UINT64_MAX; // (the next frame it runs in starts again)
-        return false;
+        if (u.game_fallback) return false;
+        upscale_show(f, 3); // (bilinear)
+        ++u.fallbacks;
     }
     // Its output in the TV image, in the stretch's place (as the draw would
     // leave it: written, as wide as the picture).
@@ -301,24 +315,26 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const Target& 
     tv_wide_ = true;
     bound_pipeline_ = nullptr; // (the upscaler's pipelines and state are bound now)
     dynamic_valid_ = false;
-    u.dispatched_frame = frame_number_;
-    u.render_size = f.render_size;
-    u.output_size = f.output_size;
-    ++u.dispatched;
-    if (f.reset) ++u.resets;
+    if (ran) {
+        u.dispatched_frame = frame_number_;
+        u.render_size = f.render_size;
+        u.output_size = f.output_size;
+        ++u.dispatched;
+        if (f.reset) ++u.resets;
+    }
     profile_mark("upscale", origin->address, f.render_size.width << 16 | f.render_size.height,
                  f.output_size.width << 16 | f.output_size.height);
     return true;
 }
 
 // FSR runs here (the integration's): frame.output written whole, true. No
-// upscaler (yet): false, the game's stretch draws.
+// upscaler (yet): false, our bilinear stretch in its place.
 bool Renderer::upscale_dispatch(const UpscaleFrame& frame) {
-    if (upscale_.debug != 0) return upscale_show(frame);
+    if (upscale_.debug != 0) return upscale_show(frame, upscale_.debug);
     return false;
 }
 
-bool Renderer::upscale_show(const UpscaleFrame& f) {
+bool Renderer::upscale_show(const UpscaleFrame& f, int mode) {
     Upscale& u = upscale_;
     const UpscaleMotion& m = upscale_mv_;
     const bool motion = f.motion != nullptr;
@@ -331,7 +347,7 @@ bool Renderer::upscale_show(const UpscaleFrame& f) {
     push.rect[1] = static_cast<float>(f.colour_rect.offset.y) / static_cast<float>(f.colour->height);
     push.rect[2] = static_cast<float>(f.colour_rect.extent.width) / static_cast<float>(f.colour->width);
     push.rect[3] = static_cast<float>(f.colour_rect.extent.height) / static_cast<float>(f.colour->height);
-    push.mode[0] = static_cast<uint32_t>(u.debug);
+    push.mode[0] = static_cast<uint32_t>(mode);
     push.mode[1] = motion ? 1 : 0;
     push.mode[2] = f.depth_view != VK_NULL_HANDLE ? 1 : 0;
     const VkImageView null_view = null_texture().view;
@@ -388,15 +404,16 @@ void Renderer::upscale_swap() {
 void Renderer::upscale_report() {
     Upscale& u = upscale_;
     std::fprintf(stderr, "ttt2: upscale: trace: %llu frames, %llu with a 3D scene: the slot in %llu (the upscaler ran "
-                         "in %llu, %llu of them without history), not in %llu%s%s%s; %llu jittered; %zu targets at the "
-                         "output scale, %llu draws sampling textures of two scales\n",
+                         "in %llu, %llu of them without history; our bilinear stretch in %llu), not in %llu%s%s%s; %llu "
+                         "jittered; %zu targets at the output scale, %llu draws sampling textures of two scales\n",
                  static_cast<unsigned long long>(u.frames), static_cast<unsigned long long>(u.scenes),
                  static_cast<unsigned long long>(u.slots), static_cast<unsigned long long>(u.dispatched),
-                 static_cast<unsigned long long>(u.resets), static_cast<unsigned long long>(u.no_slot),
+                 static_cast<unsigned long long>(u.resets), static_cast<unsigned long long>(u.fallbacks),
+                 static_cast<unsigned long long>(u.no_slot),
                  u.no_slot != 0 ? " (the last: " : "", u.no_slot != 0 ? u.last_missed : "", u.no_slot != 0 ? ")" : "",
                  static_cast<unsigned long long>(u.jittered_frames), output_targets_.size(),
                  static_cast<unsigned long long>(mixed_texture_draws_));
-    u.frames = u.scenes = u.slots = u.dispatched = u.resets = u.no_slot = u.jittered_frames = 0;
+    u.frames = u.scenes = u.slots = u.dispatched = u.resets = u.fallbacks = u.no_slot = u.jittered_frames = 0;
     mixed_texture_draws_ = 0;
     upscale_motion_report();
 }

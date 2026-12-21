@@ -912,10 +912,11 @@ private:
     // TV image (at the output scale), once a frame that drew a scene
     // (upscale.cpp says which draws are which). There the frame's motion
     // vectors are made (upscale_motion.cpp) and upscale_dispatch() runs:
-    // the upscaler writes `output`, which is copied into the TV image, and
-    // the stretch is left out; or it does not (no upscaler running, or a
-    // debugging view: TTT2_UPSCALE_MV_DEBUG) and the stretch draws as the
-    // game drew it (bilinear), the next frame starting without history.
+    // the upscaler writes `output` (or a debugging view does:
+    // TTT2_UPSCALE_MV_DEBUG), which is copied into the TV image, and the
+    // stretch is left out; or it does not (no upscaler running) and our
+    // bilinear stretch writes `output` in its place (the game's samples the
+    // nearest texel), the next frame starting without history.
 public: // (upscale.cpp's helpers use them)
     struct UpscaleFrame {
         // The game's finished scene: its image at the render scale, a view
@@ -980,16 +981,20 @@ private:
     // draw.cpp: the slot's draw? (Into the TV image alone, without a depth
     // buffer, sampling `picture`, a render target's.) True: done in its
     // place, the draw left out.
-    bool upscale_slot(const Registers& regs, const Draw& d, const Target& tv, const Texture& picture);
+    bool upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
+                      const Texture& picture);
     // The upscaler itself (FSR: the integration's), in the slot: writes
-    // frame.output whole and says true, or false (the stretch draws).
+    // frame.output whole and says true, or false (our bilinear stretch).
     bool upscale_dispatch(const UpscaleFrame& frame);
-    bool upscale_show(const UpscaleFrame& frame); // TTT2_UPSCALE_MV_DEBUG's picture as the output
+    // Into frame.output: 3 the picture stretched (bilinear), 1 and 2
+    // TTT2_UPSCALE_MV_DEBUG's views of the vectors and the depth.
+    bool upscale_show(const UpscaleFrame& frame, int mode);
     void upscale_swap();   // at the swap: the frame counted, the next frame's jitter
     void upscale_report(); // every 10 s (TTT2_UPSCALE_TRACE=1)
     struct Upscale {
         bool jitter_on = false;    // an upscaler runs (for now TTT2_UPSCALE_JITTER_TEST=1): the scene jittered
         int debug = 0;             // TTT2_UPSCALE_MV_DEBUG: 1 the vectors, 2 the depth, 3 the colour alone
+        bool game_fallback = false; // TTT2_UPSCALE_FALLBACK=game: the game's stretch where the upscaler does not run
         // This frame's: its scene (the last scene draw's stamp, its target
         // and depth), its slot.
         uint64_t scene_frame = UINT64_MAX, scene_stamp = 0;
@@ -1012,6 +1017,8 @@ private:
         // Counters (TTT2_UPSCALE_TRACE): frames, with a scene, slots found,
         // the upscaler run, scenes without a slot, jittered frames, resets.
         uint64_t frames = 0, scenes = 0, slots = 0, dispatched = 0, no_slot = 0, jittered_frames = 0, resets = 0;
+        uint64_t fallbacks = 0; // slots where our bilinear stretch took the upscaler's place
+        uint64_t slot_shader = 0; // the last slot's pixel shader (TTT2_UPSCALE_TRACE: logged when it changes)
         uint64_t promoted = 0;
         const char* last_missed = nullptr;
     } upscale_;

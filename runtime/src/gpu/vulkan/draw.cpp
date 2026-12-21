@@ -1882,7 +1882,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // picture sampled), done in its place or drawn as it is.
     if (upscaler_ && !replaying_ && !bench_.on && picture != nullptr && color_count == 1 && colors[0] != nullptr &&
         colors[0]->address == tv_address_ && depth == nullptr && !stream_out && !rasterizer_discard &&
-        upscale_slot(regs, d, *colors[0], *picture)) {
+        upscale_slot(regs, d, ps, *colors[0], *picture)) {
         return;
     }
 
