@@ -199,6 +199,13 @@ void Renderer::init_interpolation() {
         fps = hz >= host::display::kInterpolationHz ? 120 : 60;
     }
     frames_per_frame_ = std::clamp((fps + 30) / 60, 1u, 4u);
+    if (upscaler_ && frames_per_frame_ > 1) {
+        // (An upscaler keeps a history of the frames it saw: the extra
+        // frames come between the title's, a history of their own each.)
+        std::fprintf(stderr, "ttt2: GPU: 60 frames/s while upscaling (%u asked): no interpolated frames\n",
+                     60 * frames_per_frame_);
+        frames_per_frame_ = 1;
+    }
     if (frames_per_frame_ > 1) create_records();
     std::fprintf(stderr, "ttt2: GPU: %u frames/s (%u per frame the title renders)\n", 60 * frames_per_frame_,
                  frames_per_frame_);
