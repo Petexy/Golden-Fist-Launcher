@@ -82,6 +82,14 @@ template <typename Lookup> bool resolve_entry_points(Api& a, Lookup lookup) {
     return false;
 }
 
+#ifdef _WIN32
+// A path for the log, in UTF-8: path::string() throws for letters outside the PC's code page, such as a user name's.
+std::string text(const std::filesystem::path& path) {
+    const std::u8string s = path.u8string();
+    return std::string(s.begin(), s.end());
+}
+#endif
+
 } // namespace
 
 #ifdef _WIN32
@@ -105,8 +113,8 @@ HANDLE open_checked(const std::filesystem::path& path, const AmdFile& pin, std::
                               FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         why = GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND
-                  ? std::string("no ") + pin.name + " in " + path.parent_path().string()
-                  : std::string("cannot open ") + path.string();
+                  ? std::string("no ") + pin.name + " in " + text(path.parent_path())
+                  : "cannot open " + text(path);
         return nullptr;
     }
     LARGE_INTEGER size{};
@@ -130,7 +138,7 @@ HANDLE open_checked(const std::filesystem::path& path, const AmdFile& pin, std::
     }
     if (digest != pin.sha256) {
         CloseHandle(file);
-        why = path.string() + " is not AMD's " + pin.name + " of FidelityFX SDK 2.4.0 (" +
+        why = text(path) + " is not AMD's " + pin.name + " of FidelityFX SDK 2.4.0 (" +
               (read ? "SHA-256 " + digest : std::to_string(size.QuadPart) + " bytes") + ")";
         return nullptr;
     }
@@ -171,7 +179,7 @@ bool load_amd(Api& api, std::string& why) {
                 amd.module = nullptr;
                 amd.why = std::string(kAmdLoader.name) + " lacks the FFX API's functions";
             } else {
-                amd.api.source = std::string("AMD ") + kAmdLoader.name + " (" + dir.string() + ")";
+                amd.api.source = std::string("AMD ") + kAmdLoader.name + " (" + text(dir) + ")";
             }
         }
         // Held while the DLLs can be in use, that is for good once loaded.

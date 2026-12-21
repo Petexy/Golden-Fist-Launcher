@@ -90,7 +90,7 @@ State& state() {
 
 std::filesystem::path default_cache_directory() {
 #ifdef _WIN32
-    if (const char* x = std::getenv("LOCALAPPDATA"); x && *x) return std::filesystem::path(x) / "TTT2Ultimate/cache/fsr";
+    if (const wchar_t* x = _wgetenv(L"LOCALAPPDATA"); x && *x) return std::filesystem::path(x) / L"TTT2Ultimate/cache/fsr";
     return {};
 #else
     std::filesystem::path d;
@@ -255,7 +255,8 @@ std::vector<uint32_t> load(const std::filesystem::path& path) {
 void store(const std::filesystem::path& path, const std::vector<uint32_t>& code) {
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
-    const std::filesystem::path temporary = path.string() + ".tmp";
+    std::filesystem::path temporary = path;
+    temporary += ".tmp";
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(code.data()), static_cast<std::streamsize>(code.size() * 4));
