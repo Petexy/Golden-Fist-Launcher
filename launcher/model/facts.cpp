@@ -57,6 +57,7 @@ Caps Caps::windows_caps() {
     c.performance_preset = true;
     c.task_log_file = true;
     c.branch_updates = true;
+    c.fsr4 = kProcessor == Processor::x86_64; // (AMD's FSR 4 files are Windows x86-64 programs)
     // (As window.py today: the workers that stop at a cancel file. OPEN: the long builds could too.)
     c.cancellable = {TaskKind::kImport,        TaskKind::kRemove,     TaskKind::kLauncherUpdate,
                      TaskKind::kLauncherFiles, TaskKind::kExportFile, TaskKind::kFileImport};

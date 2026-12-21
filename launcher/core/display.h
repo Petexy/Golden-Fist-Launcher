@@ -54,6 +54,31 @@ std::string refresh_note(const std::vector<Monitor>& monitors);
 // although the rate is below it ("99.98").
 std::string hertz_text(int millihertz);
 
+// ---- Upscaling (computers): display.ini's upscaler and upscale_to.
+
+// As Settings names it: "Off", "FSR 3", "FSR 4".
+std::string upscaler_label(display::Upscaler upscaler);
+// Upscaling's choices: Off, FSR 3, and FSR 4 where this launcher offers it
+// (`fsr4`: Caps::fsr4) or where the file has it already (what is shown is
+// what the game reads; the game uses FSR 3 where FSR 4 cannot run).
+std::vector<display::Upscaler> upscaler_choices(bool fsr4, display::Upscaler current);
+// Upscale to's choices with `resolution` drawn: Automatic, then every
+// target at least as large (FSR never makes a smaller picture than it is
+// given); a smaller `current` (a file written by hand) stays among them in
+// its place, so that what is shown is what the file has.
+std::vector<display::Resolution> upscale_target_choices(display::Resolution resolution, display::Resolution current);
+// The target once Resolution is `resolution`: `target`, or where that is
+// smaller than `resolution` the smallest target at least as large (an
+// Automatic one or an Automatic resolution never moves).
+display::Resolution target_for(display::Resolution resolution, display::Resolution target);
+// Under Resolution while an upscaler is on, in place of automatic_note:
+// "With upscaling, Automatic draws at half of Upscale to's size (1280 × 720
+// here)." (no size where the target is Automatic and the display not known).
+std::string upscaled_automatic_note(const display::Settings& settings, const std::vector<Monitor>& monitors);
+// Under Upscale to: "Automatic on this display: 2560 × 1440." ("Automatic
+// goes by the main display." with more; empty when none is known).
+std::string upscale_target_note(const std::vector<Monitor>& monitors);
+
 // How much a phone's GPU can draw, from the device its GPU check names
 // ("Device: Adreno (TM) 618", Turnip's "Turnip Adreno (TM) 618"): Android
 // chooses its first graphics settings by it (Low, Medium, High). Measured on

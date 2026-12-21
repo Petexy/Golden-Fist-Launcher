@@ -321,6 +321,7 @@ void DisplayController::load() {
     log_ = loaded.log;
     if (!loaded.error.empty()) log_.push_back("display: " + loaded.error);
     settings_ = loaded.settings;
+    moved_.reset();
     note_ = loaded.error.empty() ? std::string()
                                  : tr("settings.display_unreadable", "display.ini cannot be read ({why}): the game "
                                                                      "uses its defaults. Changing a setting here "
@@ -333,6 +334,10 @@ bool DisplayController::change(const display::Settings& wanted) {
     if (wanted == settings_) return true;
     std::string error;
     if (save_display(file_, wanted, &error)) {
+        // (Said once, after the change that moved it.)
+        moved_.reset();
+        if (wanted.upscale_to != settings_.upscale_to && wanted.resolution != settings_.resolution)
+            moved_ = wanted.upscale_to;
         settings_ = wanted;
         error_.clear();
         note_.clear(); // (the file is what is shown now)
@@ -359,6 +364,7 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.deep_snow = value != 0;
     else if (id == "resolution" && value >= 0 && static_cast<size_t>(value) < std::size(display::kResolutions)) {
         wanted.resolution = display::kResolutions[value];
+        wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
     } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
         wanted.picture = display::kPictures[value];
     } else if (id == "fighter-detail" && value >= 0 &&
@@ -370,9 +376,23 @@ bool DisplayController::set(std::string_view id, int value) {
     return change(wanted);
 }
 
+bool DisplayController::set_upscaler(display::Upscaler upscaler) {
+    display::Settings wanted = settings_;
+    wanted.upscaler = upscaler;
+    return change(wanted);
+}
+
+bool DisplayController::set_upscale_to(display::Resolution target) {
+    display::Settings wanted = settings_;
+    wanted.upscale_to = target;
+    return change(wanted);
+}
+
 bool DisplayController::performance() {
+    // (With upscaling on, FSR still makes its target from the 1280 x 720 drawn: every target is at least that.)
     display::Settings wanted = settings_;
     wanted.resolution = display::Resolution::k720;
+    wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
     wanted.interpolation = false;
     return change(wanted);
 }
@@ -389,7 +409,13 @@ std::string display_summary(const display::Settings& s) {
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
            ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
-           std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no");
+           std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no") +
+           ", upscaler " + std::string(display::name_of(s.upscaler)) + ", upscale to " +
+           std::string(display::name_of(s.upscale_to));
+}
+
+std::string upscale_to_why(const display::Settings& s) {
+    return s.upscaler == display::Upscaler::kOff ? tr("settings.upscaling_off", "Upscaling is off.") : std::string();
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -764,11 +790,70 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         if (resolution.control.chosen < static_cast<int>(resolution.control.choices.size())) {
             resolution.control.describe.state = resolution.control.choices[resolution.control.chosen];
         }
-        if (const std::string note = automatic_note(in.monitors); !note.empty()) {
-            resolution.notes.push_back(text_line(note, Tone::kDim, true));
-            resolution.control.describe.more.push_back(note);
-        }
+#if !defined(__ANDROID__)
+        const bool upscaling = s.upscaler != display::Upscaler::kOff;
+#else
+        const bool upscaling = false; // (phones: the game keeps the upscaler off whatever the file says)
+#endif
+        const auto row_note = [](SettingRow& row, const std::string& note) {
+            if (note.empty()) return;
+            row.notes.push_back(text_line(note, Tone::kDim, true));
+            row.control.describe.more.push_back(note);
+        };
+        // (Upscale to moved up with the change just made: said where the focus is, and on its own row.)
+        const std::string moved =
+            upscaling && d.moved()
+                ? tr("settings.upscale_moved", "Upscale to moved up to {size}: it is never below Resolution.",
+                     {{"size", resolution_label(*d.moved())}})
+                : std::string();
+        row_note(resolution, upscaling ? upscaled_automatic_note(s, in.monitors) : automatic_note(in.monitors));
+        row_note(resolution, moved);
         v.display.push_back(resolution);
+#if !defined(__ANDROID__)
+        // Upscaling (display.ini's upscaler): the game draws at Resolution and AMD's FSR makes the picture at Upscale
+        // to's size. FSR 4 where Caps::fsr4 offers it (else the game uses FSR 3: it says why in its log).
+        SettingRow upscaler = setting("upscaler", ActionKind::kChoice, tr("settings.upscaler", "Upscaling"),
+                                      tr("settings.upscaler_about",
+                                         "AMD FidelityFX Super Resolution (FSR): the game draws at Resolution's size "
+                                         "and FSR makes a sharp picture of it at Upscale to's size. For a slower "
+                                         "graphics card, or a large screen."),
+                                      false);
+        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts.caps.fsr4, s.upscaler);
+        for (const display::Upscaler u : upscalers) upscaler.control.choices.push_back(upscaler_label(u));
+        upscaler.control.chosen =
+            static_cast<int>(std::find(upscalers.begin(), upscalers.end(), s.upscaler) - upscalers.begin());
+        upscaler.control.describe.state = upscaler_label(s.upscaler);
+        row_note(upscaler, facts.caps.fsr4
+                               ? tr("settings.upscaler_fsr4",
+                                    "FSR 3 works on any graphics card. FSR 4 needs an AMD Radeon RX 9000 or 7000 (RX "
+                                    "6000 too) and AMD's own files, which Set Up Game and Update download; on other "
+                                    "cards the game uses FSR 3.")
+                               : tr("settings.upscaler_fsr3_only",
+                                    "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is "
+                                    "offered on Windows for now: here the game uses FSR 3."));
+        row_note(upscaler, tr("settings.upscaler_60fps",
+                              "While upscaling is on, the game runs at 60 fps (120 fps comes later)."));
+        v.display.push_back(upscaler);
+        // Upscale to (display.ini's upscale_to): only targets at least Resolution's size; greyed while it is off.
+        SettingRow target = setting("upscale-to", ActionKind::kChoice, tr("settings.upscale_to", "Upscale to"),
+                                    tr("settings.upscale_to_about",
+                                       "The size FSR makes the picture at, and the window's. Automatic: the "
+                                       "display's size, and Resolution's Automatic then draws at half of it (960 × "
+                                       "540 for 1920 × 1080)."),
+                                    false);
+        const std::vector<display::Resolution> targets = upscale_target_choices(s.resolution, s.upscale_to);
+        for (const display::Resolution t : targets) target.control.choices.push_back(resolution_label(t));
+        target.control.chosen = static_cast<int>(std::find(targets.begin(), targets.end(), s.upscale_to) - targets.begin());
+        target.control.describe.state = resolution_label(s.upscale_to);
+        row_note(target, upscale_target_note(in.monitors));
+        row_note(target, moved);
+        if (const std::string why = upscale_to_why(s); !why.empty()) {
+            target.control.enabled = false;
+            target.control.why = why;
+            target.control.describe.why = why;
+        }
+        v.display.push_back(target);
+#endif
         // (On a screen of another shape than 16:9: the game's picture fills it, the HUD 16:9 in its middle.)
         SettingRow picture = setting("picture", ActionKind::kChoice, tr("settings.picture", "Picture"),
                                      tr("settings.picture_about",
@@ -788,10 +873,9 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                  tr("settings.fps_about", "A frame between each two of the game's 60 every second: "
                                                           "smoother motion on displays of 100 Hz and more."),
                                  s.interpolation);
-        if (const std::string note = refresh_note(in.monitors); !note.empty()) {
-            fps.notes.push_back(text_line(note, Tone::kDim, true));
-            fps.control.describe.more.push_back(note);
-        }
+        row_note(fps, refresh_note(in.monitors));
+        if (upscaling)
+            row_note(fps, tr("settings.fps_upscaling", "Upscaling is on: the game runs at 60 fps for now."));
         v.display.push_back(fps);
         // (Added fighters draw 2-4 times a stock fighter's vertices; reduced takes off those that can go within
         // 1 mm of their shape: title/fighter_detail.h.)

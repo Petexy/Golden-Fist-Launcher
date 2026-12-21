@@ -355,6 +355,22 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
             const auto& all = display::kResolutions;
             model.choose("resolution", static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)),
                          now);
+        } else if (a.name == "upscaler" || a.name == "upscale-to") {
+            // (As the app's test action: the row's own list, refused where the row is.)
+            const display::Settings& s = model.display().settings();
+            int index = -1;
+            if (a.name == "upscaler") {
+                const auto all = upscaler_choices(model.facts().caps.fsr4, s.upscaler);
+                const auto u = display::upscaler_named(a.args[0]);
+                const auto it = u ? std::find(all.begin(), all.end(), *u) : all.end();
+                index = it == all.end() ? -1 : static_cast<int>(it - all.begin());
+            } else {
+                const auto all = upscale_target_choices(s.resolution, s.upscale_to);
+                const auto target = display::upscale_target_named(a.args[0]);
+                const auto it = target ? std::find(all.begin(), all.end(), *target) : all.end();
+                index = it == all.end() ? -1 : static_cast<int>(it - all.begin());
+            }
+            model.choose(a.name, index, now);
         } else if (a.name == "show-uninstall") {
             model.activate("uninstall", now);
             settle();

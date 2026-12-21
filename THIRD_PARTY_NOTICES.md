@@ -96,6 +96,7 @@ that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
 | Mesa 26.3.2's Turnip Vulkan driver | MIT for the most part, parts Apache-2.0, BSD 3-Clause, BSL-1.0 (Mesa's `docs/license.rst`, `licenses/`) | `tools/android/turnip.sh` | the game on Adreno phones, loaded beside it (not built in) |
 | LLVM's clang and lld (one program, `libclang-ld-lld.so`) and the build kit's libraries | Apache-2.0 with the LLVM exception; the kit's libraries under their own (the kit's `NOTICE`) | `tools/android/toolchain.sh`, `tools/android/sysroot.sh` | building the game on Android phones (in the APK) |
 | llvm-mingw's libc++ and libunwind (Apache-2.0 with the LLVM exception) and winpthreads (MIT, parts BSD 3-Clause) | as named | `tools/windows-bootstrap.lock.json` | the programs built on a Windows PC (built in, or as DLLs beside the game) |
+| AMD FidelityFX SDK 2.4.0's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR 4; Advanced Micro Devices) | AMD's binary licence (the SDK's `docs/license.md`, downloaded beside them) | `tools/windows-bootstrap.lock.json` (`fsr4`, the SDK's `v2.4.0` tag on GitHub) | the game on Windows when Upscaling is FSR 4: Set Up Game and Update put them in the data folder's `fsr4` (never in this project or a release) |
 
 On Linux the game program and the kit's programs also link the system's SDL3 (zlib), shaderc (Apache-2.0), the Vulkan
 loader (Apache-2.0), OpenSSL (Apache-2.0), zstd (BSD) and zlib; see `README.md` (License).

@@ -731,7 +731,13 @@ void App::folder_view(const m::SettingsView& sv, const std::string& key) {
 // A Change (Left / Right, or a click on an arrow) on a Settings row.
 void App::settings_change(const std::string& id, int delta) {
     const m::Action* a = action(id);
-    if (!a || !a->enabled) return;
+    if (!a) return;
+    if (!a->enabled) {
+        // (Left or Right on a greyed row, as Enter on it: why it cannot change now. Upscale to while upscaling is off.)
+        cue(ttt2::app::Cue::Refuse);
+        refused(id);
+        return;
+    }
 #if defined(__ANDROID__)
     if (id.starts_with("android:")) {
         if (a->kind != m::ActionKind::kChoice) return;

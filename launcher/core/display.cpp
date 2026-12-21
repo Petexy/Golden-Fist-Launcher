@@ -80,6 +80,62 @@ std::string hertz_text(int millihertz) {
     return text;
 }
 
+std::string upscaler_label(display::Upscaler upscaler) {
+    switch (upscaler) {
+    case display::Upscaler::kOff: return i18n::tr("settings.off", "Off");
+    case display::Upscaler::kFsr3: return "FSR 3"; // (AMD's names: the same in every language)
+    case display::Upscaler::kFsr4: return "FSR 4";
+    }
+    return {};
+}
+
+std::vector<display::Upscaler> upscaler_choices(bool fsr4, display::Upscaler current) {
+    std::vector<display::Upscaler> choices = {display::Upscaler::kOff, display::Upscaler::kFsr3};
+    if (fsr4 || current == display::Upscaler::kFsr4) choices.push_back(display::Upscaler::kFsr4);
+    return choices;
+}
+
+std::vector<display::Resolution> upscale_target_choices(display::Resolution resolution, display::Resolution current) {
+    const float least = display::scale_of(resolution);
+    std::vector<display::Resolution> choices;
+    for (const display::Resolution target : display::kUpscaleTargets) {
+        const float scale = display::scale_of(target);
+        if (scale <= 0 || scale >= least || target == current) choices.push_back(target);
+    }
+    return choices;
+}
+
+display::Resolution target_for(display::Resolution resolution, display::Resolution target) {
+    const float least = display::scale_of(resolution), scale = display::scale_of(target);
+    if (least <= 0 || scale <= 0 || scale >= least) return target;
+    for (const display::Resolution t : display::kUpscaleTargets)
+        if (display::scale_of(t) >= least) return t;
+    return target;
+}
+
+std::string upscaled_automatic_note(const display::Settings& settings, const std::vector<Monitor>& monitors) {
+    using i18n::tr;
+    display::Active active;
+    active.upscaler = settings.upscaler;
+    active.output_scale = display::scale_of(settings.upscale_to);
+    // (The size only where it is sure: a target chosen, or the one display's height.)
+    const bool known = active.output_scale > 0 || (monitors.size() == 1 && monitors[0].height);
+    if (!known) return tr("display.auto_upscaled", "With upscaling, Automatic draws at half of Upscale to's size.");
+    const display::Scales scales = display::scales(active, monitors.size() == 1 ? monitors[0].height : 0);
+    return tr("display.auto_upscaled_size", "With upscaling, Automatic draws at half of Upscale to's size ({size} here).",
+              {{"size", size_text(scales.render)}});
+}
+
+std::string upscale_target_note(const std::vector<Monitor>& monitors) {
+    using i18n::tr;
+    if (monitors.size() > 1) return tr("display.target_main", "Automatic goes by the main display.");
+    if (monitors.empty() || !monitors[0].height) return {};
+    display::Active active;
+    active.upscaler = display::Upscaler::kFsr3;
+    return tr("display.target_size", "Automatic on this display: {size}.",
+              {{"size", size_text(display::scales(active, monitors[0].height).output)}});
+}
+
 GpuTier gpu_tier(std::string_view report) {
     const size_t line = report.find("Device: ");
     if (line == std::string_view::npos) return GpuTier::kMedium;

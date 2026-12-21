@@ -1381,6 +1381,24 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = "no language " + std::to_string(index);
         else if (!game_.set_language(cafe::host::game::kLanguages[index].code))
             said_ = game_.error();
+    } else if (id == "upscaler" || id == "upscale-to") {
+        // (Computers only; Upscale to only while upscaling is on, as its row. Their choices are the row's: the
+        // system's upscalers, the targets at least Resolution's size.)
+#if defined(__ANDROID__)
+        said_ = "no " + id + " to choose"; // (phones: the game keeps the upscaler off)
+#else
+        const display::Settings& s = display_.settings();
+        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts_.caps.fsr4, s.upscaler);
+        const std::vector<display::Resolution> targets = upscale_target_choices(s.resolution, s.upscale_to);
+        const size_t n = id == "upscaler" ? upscalers.size() : targets.size();
+        if (id == "upscale-to" && !upscale_to_why(s).empty())
+            said_ = upscale_to_why(s);
+        else if (index < 0 || static_cast<size_t>(index) >= n)
+            said_ = "no such choice " + std::to_string(index);
+        else if (!(id == "upscaler" ? display_.set_upscaler(upscalers[static_cast<size_t>(index)])
+                                    : display_.set_upscale_to(targets[static_cast<size_t>(index)])))
+            said_ = display_.error();
+#endif
     } else if (id == "touch-gamepad") {
         if (index < 0 || index > kTouchOff) said_ = "no such choice " + std::to_string(index);
         else if (!game_.set_touch_gamepad(index)) said_ = game_.error();
@@ -1751,6 +1769,20 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().resolution) -
                                         std::begin(all));
         return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "upscaler" || id == "upscale-to") {
+        // (The next of the row's choices: the system's upscalers, the targets at least Resolution's size.)
+        const display::Settings& s = display_.settings();
+        int at = 0, n = 0;
+        if (id == "upscaler") {
+            const auto all = upscaler_choices(facts_.caps.fsr4, s.upscaler);
+            at = static_cast<int>(std::find(all.begin(), all.end(), s.upscaler) - all.begin());
+            n = static_cast<int>(all.size());
+        } else {
+            const auto all = upscale_target_choices(s.resolution, s.upscale_to);
+            at = static_cast<int>(std::find(all.begin(), all.end(), s.upscale_to) - all.begin());
+            n = static_cast<int>(all.size());
+        }
+        return choose(id, (at + 1) % n, now);
     } else if (id == "picture") {
         const auto& all = display::kPictures;
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().picture) -

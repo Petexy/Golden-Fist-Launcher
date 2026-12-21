@@ -23,6 +23,7 @@ source](BUILDING.md#building-the-launcher).
   - [Test builds](#test-builds)
   - [Starting from a downloaded project ZIP](#starting-from-a-downloaded-project-zip)
   - [The first setup](#the-first-setup)
+  - [AMD's FSR 4 files](#amds-fsr-4-files)
   - [The launcher Set Up Game builds](#the-launcher-set-up-game-builds)
   - [Windows' own parts](#windows-own-parts)
   - [Folders and logs](#folders-and-logs)
@@ -84,11 +85,21 @@ its last lines are shown on Home: attach that file to a report.
   whether fighters wait the Wii U version's two frames before acting on a button (Input delay), and whether buttons
   are drawn over the game to play by touch (On-screen gamepad: Automatic, Always or Off;
   [Playing](PLAYING.md#on-screen-gamepad)).
-- **Display**: whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen
-  that is not 16:9 (Picture), its 120 frames per second, how much detail the fighters you added are drawn with
-  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
-  shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
-  and 120 fps together (Low, Medium or High), and only High turns the deep snow on.
+- **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to
+  5120 × 2880), whether AMD's FidelityFX Super Resolution makes the picture larger (Upscaling: Off, FSR 3 or FSR 4)
+  and to what size (Upscale to), whether its picture fills a screen that is not 16:9 (Picture), its 120 frames per
+  second, how much detail the fighters you added are drawn with (Added fighters' detail: Full or Reduced), whether
+  Arctic Dream has its deep snow (Deep snow), and whether its shaders are compiled in the background and prepared
+  before it starts. On a phone, Graphics chooses the resolution and 120 fps together (Low, Medium or High), only High
+  turns the deep snow on, and there is no Upscaling.
+- **Upscaling** on a computer: the game draws at Resolution's size and FSR makes the picture at Upscale to's size,
+  which is also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large
+  as Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
+  change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for
+  1920 × 1080), and the game runs at 60 fps (120 fps with upscaling comes later). FSR 3 works on any graphics card.
+  FSR 4 is offered on Windows (x86-64) for now; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's
+  own files, [which Set Up Game and Update download](#amds-fsr-4-files); on any other card, or without them, the
+  game uses FSR 3 and its log says why.
 - **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
 - **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
 
@@ -302,6 +313,19 @@ Downloads are private to ignored `local/` folders. Python, LLVM-MinGW and MinGit
 archives are SHA-256 pinned; Python packages are version pinned. Existing
 project files are reused; the game and its assets are never downloaded.
 Setup logs remain under the selected data folder. The game archive is kept.
+
+### AMD's FSR 4 files
+
+Set Up Game, Update and More > Build also get AMD's FSR 4 files, as AMD
+signed them, from the FidelityFX SDK 2.4.0 on GitHub: `amd_fidelityfx_loader_vk.dll`
+(39 KB) and `amd_fidelityfx_upscaler_vk.dll` (36 MB), with AMD's licence for them
+(`license.md`) beside them, in the data folder's `fsr4`
+(`%LOCALAPPDATA%\TTT2Ultimate\fsr4`). Each is pinned to its SHA-256 in
+`tools/windows-bootstrap.lock.json` (`fsr4`) and checked; one that is there and
+right is not downloaded again. They are never part of this project or a
+release. When they cannot be downloaded, the setup says why and goes on: the
+game uses FSR 3 in place of FSR 4 until a later Update gets them. The game
+loads them only when Settings > Display > Upscaling is FSR 4.
 
 ### The launcher Set Up Game builds
 

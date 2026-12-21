@@ -312,6 +312,44 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, snow.begin(), snow.end());
         break;
     }
+    // I19 Display's Upscaling (display.ini's upscaler: Off, FSR 3; FSR 4 only where Caps::fsr4 offers it, Windows) and
+    // Upscale to (upscale_to: Automatic or a target at least Resolution's size, greyed while upscaling is off) after
+    // Resolution. (No case's display.ini has either: Off and Automatic. Upscale to's note names the one display's
+    // automatic size where Resolution's does: every case's display is 720 lines high, where both are 1280 x 720.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "resolution") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        Section upscaling = {
+            {"label", {{"t", "Upscaling"}}, {}},
+            {"label",
+             {{"t", "AMD FidelityFX Super Resolution (FSR): the game draws at Resolution's size and FSR makes a sharp "
+                    "picture of it at Upscale to's size. For a slower graphics card, or a large screen."},
+              {"tone", "dim"}},
+             {}},
+            {"label",
+             {{"t", "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is offered on Windows "
+                    "for now: here the game uses FSR 3."},
+              {"tone", "dim"}},
+             {}},
+            {"label", {{"t", "While upscaling is on, the game runs at 60 fps (120 fps comes later)."}, {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "upscaler"}, {"t", "Off"}}, {{"s", selectable}}},
+            {"label", {{"t", "Upscale to"}}, {}},
+            {"label",
+             {{"t", "The size FSR makes the picture at, and the window's. Automatic: the display's size, and "
+                    "Resolution's Automatic then draws at half of it (960 × 540 for 1920 × 1080)."},
+              {"tone", "dim"}},
+             {}}};
+        static const std::regex one_display("Automatic: enough to cover the display \\((.+) on this one\\)\\.");
+        std::smatch size;
+        if (i > 0 && settings[i - 1].kind == "label" && settings[i - 1].text.count("t") &&
+            std::regex_match(settings[i - 1].text.at("t"), size, one_display))
+            upscaling.push_back({"label", {{"t", "Automatic on this display: " + size[1].str() + "."}, {"tone", "dim"}}, {}});
+        upscaling.push_back({"choice", {{"id", "upscale-to"}, {"t", "Automatic"}}, {{"s", false}}});
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, upscaling.begin(), upscaling.end());
+        break;
+    }
     // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
     // (No case has a game.ini: Off, a computer's default.)
     for (size_t i = 0; i < settings.size(); ++i) {
@@ -622,6 +660,16 @@ const TkDifference kTkDifferences[] = {
      "Deep snow|Arctic Dream's snow lies deep, and the fighters' steps and falls push through it\\. Off: the stage's "
      "flat snow, as on the Wii U\\.",
      "I18"},
+    // I19 Display's Upscaling and Upscale to (Windows: FSR 4 offered).
+    {false, "settings",
+     "Upscaling|Upscale to|AMD FidelityFX Super Resolution \\(FSR\\): the game draws at Resolution's size and FSR "
+     "makes a sharp picture of it at Upscale to's size\\. For a slower graphics card, or a large screen\\.|FSR 3 "
+     "works on any graphics card\\. FSR 4 needs an AMD Radeon RX 9000 or 7000 \\(RX 6000 too\\) and AMD's own "
+     "files, which Set Up Game and Update download; on other cards the game uses FSR 3\\.|While upscaling is on, the "
+     "game runs at 60 fps \\(120 fps comes later\\)\\.|The size FSR makes the picture at, and the window's\\. "
+     "Automatic: the display's size, and Resolution's Automatic then draws at half of it \\(960 × 540 for 1920 × "
+     "1080\\)\\.|Automatic on this display: .+\\.",
+     "I19"},
     // I17 Settings > Game's On-screen gamepad.
     {false, "settings",
      "On-screen gamepad|Buttons drawn over the game, to play by touch\\. Automatic: shown while no controller is in "

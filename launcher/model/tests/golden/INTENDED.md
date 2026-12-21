@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I18 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I19 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -115,6 +115,14 @@ they differ in just that.
   (display.ini's `deep_snow`; without it on on a computer, off on Android)
   (`deep-snow`).
 
+- **I19 Display's Upscaling and Upscale to** (the game draws at Resolution's
+  size and AMD's FSR makes the picture at a larger one): after Resolution,
+  "Upscaling" with Off (display.ini's default), FSR 3 and, where the launcher
+  offers it (Caps::fsr4: Windows on x86-64 for now), FSR 4 (`upscaler`); then
+  "Upscale to" with Automatic (the default) and only the targets at least
+  Resolution's size (`upscale-to`), greyed with the reason "Upscaling is
+  off." while it is off. Its note names the one display's automatic size.
+
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
 greyed out, and nothing is said only in a tooltip (the blue side shows the
@@ -161,6 +169,8 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I16** as above: Display's Added fighters' detail.
 - **I17** as above: Settings > Game's On-screen gamepad.
 - **I18** as above: Display's Deep snow.
+- **I19** as above: Display's Upscaling (FSR 4 offered, with what it needs)
+  and Upscale to.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

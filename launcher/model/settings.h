@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -151,6 +152,11 @@ public:
     // By element id: fullscreen, interpolation, input-delay, async-shaders, precompile-shaders (a switch: on/off),
     // resolution (an index into display::kResolutions). False for any other id.
     bool set(std::string_view id, int value);
+    // Upscaling and its target (computers), by value: their choices depend on the system and on Resolution
+    // (upscaler_choices, upscale_target_choices). A Resolution raised past the target moves the target up in the
+    // same save (target_for; moved() says to what).
+    bool set_upscaler(display::Upscaler upscaler);
+    bool set_upscale_to(display::Resolution target);
     // Windows' Performance "Use": 1280 x 720 without 120 fps.
     bool performance();
 #if defined(__ANDROID__)
@@ -164,16 +170,22 @@ public:
     const std::string& note() const { return note_; }            // display.ini cannot be read (...)
     const std::string& error() const { return error_; }          // The display settings cannot be saved: ...
     const std::vector<std::string>& log() const { return log_; } // stderr lines of the last load
+    // The target Upscale to moved up to with the last change of Resolution; nullopt when it did not move (or after
+    // another change, or a load).
+    const std::optional<display::Resolution>& moved() const { return moved_; }
 
 private:
     fs::path file_;
     display::Settings settings_;
+    std::optional<display::Resolution> moved_;
     std::string note_, error_;
     std::vector<std::string> log_;
 };
 
 // "display.ini: fullscreen yes, resolution auto, ..." (the test action's answer).
 std::string display_summary(const display::Settings& settings);
+// Why Upscale to cannot be changed now ("Upscaling is off."); empty when it can.
+std::string upscale_to_why(const display::Settings& settings);
 
 // ---------------------------------------------------------------- keyboard.ini
 

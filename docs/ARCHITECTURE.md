@@ -3540,9 +3540,19 @@ the same file into its core, so what its Settings write is what the game
 reads), so a change applies at the next start. It is one `name = value`
 per line, `#` starting a comment as in keyboard.ini: `fullscreen = yes` or
 `no` (default no; fullscreen keeps the desktop's mode), `resolution =
-auto`, `1280x720`, `1920x1080`, `2560x1440`, `3840x2160` or `5120x2880`
-(the render scale 1, 1.5, 2, 3 or 4; default auto, the scale that covers
-the primary display's height in pixels) and `interpolation = yes` or `no`
+auto`, `640x360`, `854x480`, `960x540`, `1280x720`, `1920x1080`,
+`2560x1440`, `3840x2160` or `5120x2880` (the render scale 0.5, 2/3, 0.75,
+1, 1.5, 2, 3 or 4; default auto, the scale that covers the primary
+display's height in pixels; the launcher lists them all on computers,
+and Automatic, 640x360, 960x540 and 1280x720 to 2560x1440 on Android) and
+`upscaler = off`, `fsr3` or `fsr4` (default off: the game shows what it
+draws; on, AMD's FidelityFX Super Resolution makes the picture at
+`upscale_to`'s size from the one drawn at `resolution`; computers only,
+Android keeps it off) and `upscale_to = auto`, `1280x720`, `1920x1080`,
+`2560x1440`, `3840x2160` or `5120x2880` (default auto: the display's
+height over 720 exactly, so 1.5 on 1080p; with the upscaler on,
+`resolution = auto` is half of it and the game never draws larger than it
+shows; the window takes this size) and `interpolation = yes` or `no`
 (default yes: 120 frames a second when the primary display or the one the
 window opens on refreshes at 100 Hz or more, compared exactly, 60 below;
 no: 60 always) and `input_delay = yes` or `no` (default no: fighters act on
@@ -3563,13 +3573,16 @@ names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
 later line counts. Only a regular file of at most 64 KiB is read; one that
 cannot be means the defaults. `TTT2_FULLSCREEN` (`1` fullscreen, another
-value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4), `TTT2_FPS`,
+value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4; on computers also 0.5,
+0.667 and 0.75), `TTT2_UPSCALER` (off, fsr3, fsr4), `TTT2_UPSCALE_TO`
+(auto, a size such as 1920x1080 or a scale as `TTT2_SCALE`), `TTT2_FPS`,
 `TTT2_INPUT_DELAY` (0 to 15 frames), `TTT2_ASYNC_SHADERS`, `TTT2_PICTURE`
 and `TTT2_FIGHTER_DETAIL` win over the file when set and not
 empty, and a value they cannot use is left out with a line in the log.
-The window opens at the render size (in the
-desktop's units: pixels over its scale) when that leaves at least 64 units
-across and 128 down free on the primary display, otherwise at the largest
+The window opens at the output size (the render size, or `upscale_to`'s
+with the upscaler on; in the desktop's units: pixels over its scale) when
+that leaves at least 64 units across and 128 down free on the primary
+display, otherwise at the largest
 multiple of 640x360 that does (at least 640x360; Automatic always so). The
 game logs `ttt2: display: fullscreen no, resolution auto, interpolation yes,
 input delay no (from <file>)` (or `display: defaults (no <file>)`), a line
@@ -3580,7 +3593,14 @@ section with the player's name and the language from game.ini: a list of the
 game's languages, `host::game::kLanguages`, by their English names, the one
 chosen being what the game's own reader makes of the file, and a note when the
 file names one the game does not have), a switch each and a list for the resolution
-(Automatic, 1280 × 720 ... 5120 × 2880). Resolution and 120 fps, focused,
+(Automatic, 640 × 360 ... 5120 × 2880). On computers Upscaling (Off, FSR 3, and
+FSR 4 where `Caps::fsr4` offers it: Windows x86-64 for now, the one flag a Linux
+route switches on) and Upscale to follow Resolution; Upscale to lists Automatic
+and only the sizes at least Resolution's (`upscale_target_choices`), is greyed with
+the reason while Upscaling is Off, and moves up in the same save when Resolution is
+raised past it (`target_for`; a note on both rows says to what). While upscaling is
+on, Resolution's note says Automatic draws at half the target and 120 fps's that
+the game runs at 60 fps. Resolution and 120 fps, focused,
 say what the game will do only as far as it can be sure, as the game goes by
 its primary display, which the launcher does not look for (`automatic_note` and `refresh_note` in
 `launcher/core/display.h`). With one monitor: the size Automatic gives on
@@ -3656,6 +3676,8 @@ debugging:
 | `TTT2_TRACE_TARGETS=1`, `TTT2_WATCH=<hex address>` | render target creation; writes and loads touching an address |
 | `TTT2_CHECK_TILING=1` | compare fast detiling with addrlib per element |
 | `TTT2_SCALE=1/1.5/2/3/4` | render scale of screen-sized targets (over display.ini's resolution; default from the display) |
+| `TTT2_UPSCALER=off/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
+| `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (over display.ini's interpolation; default 120 on displays of 100 Hz and more) |
 | `TTT2_INTERP_TEST=1` | replays without blending: extra frames must equal real ones |
 | `TTT2_INTERP_2D=1` | blend flat (not depth-tested) draws too |

@@ -131,6 +131,78 @@ class ImporterTools(unittest.TestCase):
         with mock.patch('subprocess.run',side_effect=subprocess.TimeoutExpired('python',120)):
             self.assertFalse(importer_ready(self.settings))
 
+class Fsr4Files(unittest.TestCase):
+    """Set Up Game and Update get AMD's FSR 4 files (its signed Vulkan loader and upscaler, with AMD's licence) into
+    the data folder's fsr4, where the game looks for them, each pinned and checked; one that cannot be downloaded is
+    said and the setup goes on (the game uses FSR 3)."""
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name);(self.root/'tools').mkdir();(self.root/'served').mkdir()
+        self.files={}
+        for name,data in (('amd_fidelityfx_loader_vk.dll',b'loader'),('amd_fidelityfx_upscaler_vk.dll',b'upscaler'),
+                          ('license.md',b'licence')):
+            (self.root/'served'/name).write_bytes(data)
+            self.files[name]=dict(url=(self.root/'served'/name).as_uri(),sha256=hashlib.sha256(data).hexdigest())
+        lock=json.loads((Path(__file__).resolve().parents[2]/'tools/windows-bootstrap.lock.json').read_text())
+        lock['fsr4']=self.files
+        (self.root/'tools/windows-bootstrap.lock.json').write_text(json.dumps(lock))
+        self.settings=Settings(self.root/'build-windows-tools',self.root/'config.json',self.root)
+        self.settings.values['data']=str(self.root/'data/TTT2Ultimate')
+        self.folder=self.root/'data/TTT2Ultimate/fsr4'
+    def test_the_repository_pins_amds_files_at_the_sdk_tag(self):
+        lock=json.loads((Path(__file__).resolve().parents[2]/'tools/windows-bootstrap.lock.json').read_text())
+        self.assertEqual(sorted(lock['fsr4']),['amd_fidelityfx_loader_vk.dll','amd_fidelityfx_upscaler_vk.dll',
+                                               'license.md'])
+        tag='https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/'
+        for name,asset in lock['fsr4'].items():
+            self.assertTrue(asset['url'].startswith(tag) and asset['url'].endswith('/'+name),asset['url'])
+            self.assertRegex(asset['sha256'],'^[0-9a-f]{64}$')
+        # (the game checks the same two digests before it loads AMD's loader: runtime/src/gpu/vulkan/upscale_provider)
+        self.assertEqual(lock['fsr4']['amd_fidelityfx_loader_vk.dll']['sha256'],
+                         '38a56a01fb3565c0757d9f5c1e4e69de4b65e5f2e5769b323b200dc1f142bab9')
+        self.assertEqual(lock['fsr4']['amd_fidelityfx_upscaler_vk.dll']['sha256'],
+                         '4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7')
+    def test_they_are_got_into_the_data_folder(self):
+        from setup_game import ensure_fsr4, fsr4_folder
+        self.assertEqual(fsr4_folder(self.settings),self.folder)
+        with mock.patch('builtins.print') as said:
+            self.assertTrue(ensure_fsr4(self.settings,None))
+        for name in self.files:
+            self.assertEqual((self.folder/name).read_bytes(),(self.root/'served'/name).read_bytes())
+        self.assertIn("@step tools Getting AMD's FSR 4 files",[c.args[0] for c in said.call_args_list])
+        # Got already: nothing downloaded, no step.
+        with mock.patch('urllib.request.urlopen',side_effect=AssertionError('downloaded again')), \
+             mock.patch('builtins.print') as said:
+            self.assertTrue(ensure_fsr4(self.settings,None))
+        said.assert_not_called()
+    def test_one_not_the_pinned_one_is_got_again(self):
+        from setup_game import ensure_fsr4
+        with mock.patch('builtins.print'):ensure_fsr4(self.settings,None)
+        (self.folder/'amd_fidelityfx_upscaler_vk.dll').write_bytes(b'someone else\'s')
+        with mock.patch('builtins.print'):self.assertTrue(ensure_fsr4(self.settings,None))
+        self.assertEqual((self.folder/'amd_fidelityfx_upscaler_vk.dll').read_bytes(),b'upscaler')
+    def test_a_download_that_fails_is_said_and_the_setup_goes_on(self):
+        from setup_game import ensure_fsr4
+        (self.root/'served/amd_fidelityfx_upscaler_vk.dll').unlink()
+        with mock.patch('builtins.print') as said:
+            self.assertFalse(ensure_fsr4(self.settings,None))
+        lines=[c.args[0] for c in said.call_args_list]
+        self.assertTrue(any(l.startswith('amd_fidelityfx_upscaler_vk.dll cannot be downloaded: ') and
+                            l.endswith('The game uses FSR 3 in place of FSR 4 until an Update gets it.') for l in lines),
+                        lines)
+        self.assertFalse((self.folder/'amd_fidelityfx_upscaler_vk.dll').exists())
+    def test_set_up_game_and_update_get_them(self):
+        import setup_game
+        for task in (setup_game.setup,setup_game.upgrade):
+            settings=mock.Mock();settings.root=self.root;settings.build=self.root/'build-windows-tools'
+            settings.values={'source':str(self.root),'title':'','install':str(self.root/'install')}
+            settings.installer_command.return_value=['installer']
+            with mock.patch('setup_game.validate_setup_paths'), mock.patch('setup_game.ensure_tools') as tools, \
+                 mock.patch('setup_game.ensure_fsr4') as fsr4, mock.patch('setup_game.prepare_rpx'), \
+                 mock.patch('builtins.print'):
+                task(settings,mock.Mock())
+            tools.assert_called_once();fsr4.assert_called_once_with(settings)
+
 class Progress(unittest.TestCase):
     """The audit's F9: getting the C compiler (~100 MB, then thousands of files) said only its step, so the launcher's
     bar stood still for minutes. Every download and unpacking says how far it is in bytes (@progress <done>

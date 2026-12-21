@@ -781,10 +781,29 @@ void App::test_tick(double t) {
         handle(model_->activate("restore-keys", t));
         test_said(true, model_->said());
     } else if (n == "fullscreen" || n == "interpolation" || n == "input-delay" || n == "async-shaders" ||
-               n == "precompile-shaders" || n == "resolution" || n == "picture") {
+               n == "precompile-shaders" || n == "resolution" || n == "picture" || n == "upscaler" ||
+               n == "upscale-to") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
-        if (n == "resolution") {
+        if (n == "upscaler" || n == "upscale-to") {
+            // (As the row's list has it: the system's upscalers, the targets at least Resolution's size. Refused as
+            // the row refuses: Upscale to while upscaling is off.)
+            int index = -1;
+            if (n == "upscaler") {
+                const auto all = launcher::upscaler_choices(model_->facts().caps.fsr4, s.upscaler);
+                const auto u = display::upscaler_named(arg);
+                const auto it = u ? std::find(all.begin(), all.end(), *u) : all.end();
+                index = it == all.end() ? -1 : static_cast<int>(it - all.begin());
+            } else {
+                const auto all = launcher::upscale_target_choices(s.resolution, s.upscale_to);
+                const auto target = display::upscale_target_named(arg);
+                const auto it = target ? std::find(all.begin(), all.end(), *target) : all.end();
+                index = it == all.end() ? -1 : static_cast<int>(it - all.begin());
+            }
+            if (index < 0) return test_said(false, "no " + n + " " + arg + " offered");
+            handle(model_->choose(n, index, t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
+        } else if (n == "resolution") {
             const auto r = display::resolution_named(arg).value_or(display::Resolution::kAuto);
             const auto& all = display::kResolutions;
             handle(model_->choose("resolution",

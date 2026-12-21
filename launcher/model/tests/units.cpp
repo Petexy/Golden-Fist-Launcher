@@ -196,6 +196,34 @@ void display(const fs::path& scratch) {
     CHECK(d.performance());
     CHECK(d.settings().resolution == display::Resolution::k720);
     CHECK(!d.settings().interpolation);
+    // Upscaling: saved by value; a Resolution raised past the target moves the target up in the same save (said once).
+    CHECK(d.set_upscaler(display::Upscaler::kFsr3));
+    CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
+    CHECK(d.set_upscale_to(display::Resolution::k1080));
+    CHECK(read(file).find("upscale_to = 1920x1080") != std::string::npos);
+    CHECK(!d.moved());
+    const auto index_of = [](display::Resolution r) {
+        return static_cast<int>(std::find(std::begin(display::kResolutions), std::end(display::kResolutions), r) -
+                                std::begin(display::kResolutions));
+    };
+    CHECK(d.set("resolution", index_of(display::Resolution::k360)));
+    CHECK(d.settings().upscale_to == display::Resolution::k1080 && !d.moved());
+    CHECK(d.set("resolution", index_of(display::Resolution::k1440)));
+    CHECK(d.settings().upscale_to == display::Resolution::k1440);
+    CHECK(d.moved() && *d.moved() == display::Resolution::k1440);
+    CHECK(read(file).find("upscale_to = 2560x1440") != std::string::npos);
+    CHECK(d.set("fullscreen", 0));
+    CHECK(!d.moved());
+    CHECK(d.set("resolution", index_of(display::Resolution::kAuto)));
+    CHECK(d.settings().upscale_to == display::Resolution::k1440 && !d.moved());
+    CHECK(d.set_upscale_to(display::Resolution::kAuto));
+    CHECK(d.set("resolution", index_of(display::Resolution::k2880)));
+    CHECK(d.settings().upscale_to == display::Resolution::kAuto && !d.moved()); // (Automatic never moves)
+    CHECK_EQ(display_summary(d.settings()),
+             std::string("display.ini: fullscreen no, resolution 5120x2880, interpolation no, input delay no, "
+                         "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
+                         "deep snow yes, upscaler fsr3, upscale to auto"));
+    CHECK(d.set_upscaler(display::Upscaler::kOff));
     // What Play reads is the file's, when it is read.
     CHECK(d.settings().precompile_shaders);  // (on by default)
     std::ofstream(file) << "precompile_shaders = no\n";
@@ -3541,11 +3569,115 @@ void new_exports(const fs::path& golden, const fs::path& scratch) {
     }});
 }
 
+// Settings > Display's Upscaling and Upscale to: the system's upscalers (FSR 4 where Caps::fsr4), the targets at least
+// Resolution's size, Upscale to greyed while upscaling is off (choosing it refused with the row's reason), the notes.
+void upscaling(const fs::path& golden, const fs::path& scratch) {
+    const json::Value installed = fixture(golden, "installed");
+    for (const bool windows : {false, true}) {
+        current = windows ? "upscaling (Windows)" : "upscaling (Linux)";
+        Caps caps = windows ? Caps::windows_caps() : Caps::linux_caps();
+        replay(installed, caps, scratch / (windows ? "w" : "l"), {0, [&](Harness& h) {
+            const fs::path file = scratch / (windows ? "w" : "l") / "display.ini";
+            h.model.activate("settings", h.now);
+            const auto row = [&](const std::string& id) -> SettingRow {
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display)
+                    if (r.control.id == id) return r;
+                return {};
+            };
+            const auto ids = [&] {
+                std::vector<std::string> out;
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display) out.push_back(r.control.id);
+                return out;
+            };
+            const std::vector<std::string> order = ids();
+            const auto at = [&](const char* id) { return std::find(order.begin(), order.end(), id) - order.begin(); };
+            CHECK(at("upscaler") == at("resolution") + 1 && at("upscale-to") == at("resolution") + 2);
+            SettingRow u = row("upscaler"), t = row("upscale-to");
+            CHECK_EQ(u.name, std::string("Upscaling"));
+            CHECK((u.control.choices == (windows ? std::vector<std::string>{"Off", "FSR 3", "FSR 4"}
+                                                 : std::vector<std::string>{"Off", "FSR 3"})));
+            CHECK_EQ(u.control.chosen, 0);
+            CHECK(u.control.enabled);
+            CHECK_EQ(u.notes.size(), size_t{2});
+            CHECK(!u.notes.empty() && u.notes[0].text.find(windows ? "FSR 4 needs an AMD Radeon RX 9000 or 7000"
+                                                                   : "is offered on Windows for now") !=
+                                          std::string::npos);
+            CHECK(!t.control.enabled);
+            CHECK_EQ(t.control.why, std::string("Upscaling is off."));
+            CHECK_EQ(t.control.describe.why, std::string("Upscaling is off."));
+            CHECK((t.control.choices == std::vector<std::string>{"Automatic", "1280 × 720", "1920 × 1080", "2560 × 1440",
+                                                                  "3840 × 2160", "5120 × 2880"}));
+            // Greyed: refused with its reason, nothing written.
+            h.model.choose("upscale-to", 2, h.now);
+            CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
+            h.model.activate("upscale-to", h.now);
+            CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::kAuto);
+            // On: FSR 3 by its index, then Upscale to takes choices; the 120 fps row says 60 fps.
+            h.model.choose("upscaler", 1, h.now);
+            CHECK(h.model.said().empty());
+            CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
+            CHECK(row("upscale-to").control.enabled);
+            CHECK(!row("interpolation").notes.empty() &&
+                  row("interpolation").notes.back().text == "Upscaling is on: the game runs at 60 fps for now.");
+            CHECK(!row("resolution").notes.empty() &&
+                  row("resolution").notes[0].text.starts_with("With upscaling, Automatic draws at half of Upscale to's"));
+            h.model.choose("upscale-to", 2, h.now); // (1920 x 1080)
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::k1080);
+            const SettingRow drawn = row("resolution");
+            CHECK(!drawn.notes.empty());
+            if (!drawn.notes.empty())
+                CHECK_EQ(drawn.notes[0].text,
+                         std::string("With upscaling, Automatic draws at half of Upscale to's size (960 × 540 here)."));
+            // Resolution 1920 x 1080: the targets from it on; raised to 2560 x 1440, the target moves with it, said.
+            const auto index_of = [](display::Resolution r) {
+                return static_cast<int>(std::find(std::begin(display::kResolutions), std::end(display::kResolutions), r) -
+                                        std::begin(display::kResolutions));
+            };
+            h.model.choose("resolution", index_of(display::Resolution::k1080), h.now);
+            CHECK((row("upscale-to").control.choices ==
+                   std::vector<std::string>{"Automatic", "1920 × 1080", "2560 × 1440", "3840 × 2160", "5120 × 2880"}));
+            CHECK(row("upscale-to").control.chosen == 1);
+            h.model.choose("resolution", index_of(display::Resolution::k1440), h.now);
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::k1440);
+            const std::string moved = "Upscale to moved up to 2560 × 1440: it is never below Resolution.";
+            CHECK(!row("resolution").notes.empty() && row("resolution").notes.back().text == moved);
+            CHECK(!row("upscale-to").notes.empty() && row("upscale-to").notes.back().text == moved);
+            // Accept takes the next choice, round to the first.
+            h.model.activate("upscale-to", h.now);
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::k2160);
+            CHECK(row("upscale-to").notes.empty() || row("upscale-to").notes.back().text != moved);
+            h.model.activate("upscale-to", h.now);
+            h.model.activate("upscale-to", h.now);
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::kAuto);
+            // FSR 4 where it is offered; written by hand elsewhere, it is shown as it is.
+            h.model.activate("upscaler", h.now);
+            CHECK(h.model.display().settings().upscaler ==
+                  (windows ? display::Upscaler::kFsr4 : display::Upscaler::kOff));
+            if (!windows) {
+                std::ofstream(file) << "upscaler = fsr4\n";
+                h.model.activate("back", h.now);
+                h.model.activate("settings", h.now);
+                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3", "FSR 4"}));
+                CHECK(row("upscaler").control.chosen == 2);
+                h.model.activate("upscaler", h.now); // (the next: Off, and FSR 4 is no longer listed)
+                CHECK(h.model.display().settings().upscaler == display::Upscaler::kOff);
+                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3"}));
+            }
+            h.model.choose("upscaler", 7, h.now);
+            CHECK_EQ(h.model.said(), std::string("no such choice 7"));
+        }});
+    }
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
     display(scratch / "display");
     game_settings(golden, scratch / "game");
+    upscaling(golden, scratch / "upscaling");
     task_runner();
     windows_worker_bar();
     self_update();
