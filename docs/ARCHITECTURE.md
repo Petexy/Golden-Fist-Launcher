@@ -506,8 +506,10 @@ attachment formats and blend state.
   AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in
   `runtime/third_party`, its shaders compiled with shaderc the first time
   and kept in the cache folder's `fsr`), the same on Linux and Windows;
-  `fsr4` is AMD's signed DLLs on Windows (the launcher downloads them) when
-  they offer an FSR 4 for the GPU, else the built-in with a line saying why.
+  `fsr4` is AMD's signed DLLs (the launcher downloads them; on x86-64 Linux
+  through ffx-vk-linux, which the launcher's Get FSR 4 builds there: see
+  [FSR 4 on Linux](#fsr-4-on-linux)) when they offer an FSR 4 for the GPU,
+  else the built-in with a line saying why.
   The context is made at the start for the largest render size, with
   dynamic resolution (the scene's width changes without losing history);
   FFX's Vulkan backend reuses its views and descriptors three dispatches
@@ -3732,7 +3734,7 @@ debugging:
 | `TTT2_UPSCALER=off/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
 | `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
 | `TTT2_UPSCALE_SHARPNESS=0..1` | FSR's sharpening (0 none; default 0.5) |
-| `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for (default the data folder's `fsr4`) |
+| `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for, on Linux with ffx-vk-linux and `bridge.ini` (default the data folder's `fsr4`) |
 | `TTT2_UPSCALE_TRACE=1` | every 10 s the upscaler's slot, runs, resets, jitter and motion vectors' statistics |
 | `TTT2_UPSCALE_MV_DEBUG=1/2/3` | in FSR's place: the motion vectors (a colour wheel), the depth, or the picture stretched by us |
 | `TTT2_UPSCALE_MV_DUMP=<dir>` | the motion vectors and depth at fight captures, as PFM |
