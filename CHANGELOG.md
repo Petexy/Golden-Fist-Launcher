@@ -2,6 +2,19 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.11.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.11.0) - unreleased
+
+**Upscaling with AMD's FSR 3 and FSR 4**: the game can draw at a lower resolution and let AMD FidelityFX Super Resolution make the picture at your screen's size.
+
+### The game
+
+- **Upscaling** (Settings > Display > Upscaling, on Linux and Windows computers). The game draws at Resolution's size, now from 640 × 360 up, and AMD FidelityFX Super Resolution (FSR) makes the picture at Upscale to's size: Automatic (your display's size) or 1280 × 720 up to 5120 × 2880. It is for slower graphics cards and large screens. FSR 3 works on any graphics card. FSR 4 is offered on Windows for now; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own files, and on any other card the game uses FSR 3. While upscaling is on, the game runs at 60 fps; 120 fps with upscaling comes later. Off, the default, everything stays as before.
+
+### Golden Fist Launcher
+
+- **Settings > Display: lower resolutions, Upscaling and Upscale to.** Resolution offers 640 × 360, 854 × 480 and 960 × 540 on computers too. Upscale to is greyed while Upscaling is Off and lists only sizes at least as large as Resolution; raising Resolution past it moves it up and says so. With upscaling on, Resolution's Automatic draws at half of Upscale to's size (960 × 540 for 1920 × 1080). Phones have no Upscaling: their Graphics setting stays as it was.
+- **Windows: Set Up Game and UPDATE download AMD's FSR 4 files** (36 MB, from AMD's FidelityFX SDK on GitHub, checked against their checksums) into the data folder's `fsr4`, with AMD's licence beside them. When they cannot be downloaded, the setup says why and goes on, and the game uses FSR 3 until a later UPDATE gets them.
+
 ## [0.10.2](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.2) - 2026-12-19
 
 **A fix for Windows: updating the game works again.** In 0.10.1, UPDATE on Windows stopped while preparing the game code, with "in rename: Access is denied" ("Acceso denegado", "Accesso negato" and so on in other languages). To get the fix, click **UPDATE** on Home: it updates the launcher to 0.10.2 and then builds the game, which takes a few minutes. Your saves and fighters stay as they are.
