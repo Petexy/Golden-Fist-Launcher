@@ -28,6 +28,21 @@ ffxReturnCode_t ttt2Fsr3Dispatch(ffxContext* context, const ffxDispatchDescHeade
 #include <vector>
 #endif
 
+// Linux on x86-64: AMD's DLLs through the ffx-vk-linux bridge (see load_amd).
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+#define TTT2_FSR4_BRIDGE 1
+#include "host/digest.h"
+
+#include <dlfcn.h>
+
+#include <atomic>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <vector>
+#endif
+
 namespace cafe::gpu::vk::upscale {
 
 bool load_builtin(Api& api) {
@@ -84,7 +99,7 @@ template <typename Lookup> bool resolve_entry_points(Api& a, Lookup lookup) {
 
 } // namespace
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(TTT2_FSR4_BRIDGE)
 namespace {
 
 std::string hex(const std::array<uint8_t, 32>& bytes) {
@@ -96,6 +111,12 @@ std::string hex(const std::array<uint8_t, 32>& bytes) {
     }
     return s;
 }
+
+} // namespace
+#endif
+
+#ifdef _WIN32
+namespace {
 
 // Opens one of AMD's files so that nobody can change or replace it while it is in use (no write or delete share,
 // for the rest of the program: the loader opens the upscaler DLL only when a context is made), and checks it is
@@ -148,6 +169,78 @@ struct AmdModule {
 } // namespace
 #endif
 
+#ifdef TTT2_FSR4_BRIDGE
+namespace {
+
+// A file's size and SHA-256, read whole; false (and why) when it cannot be read.
+bool file_digest(const std::filesystem::path& path, uint64_t& size, std::string& sha256, std::string& why) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        std::error_code ec;
+        why = std::filesystem::exists(path, ec) ? "cannot read " + path.string()
+                                                 : "no " + path.filename().string() + " in " + path.parent_path().string();
+        return false;
+    }
+    const std::vector<uint8_t> bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    size = bytes.size();
+    try {
+        sha256 = hex(host::digest<32>(bytes));
+    } catch (const std::exception&) {
+        why = "cannot compute the SHA-256 of " + path.string();
+        return false;
+    }
+    return true;
+}
+
+// One of AMD's files, checked as on Windows: its size and SHA-256 are the pinned ones.
+bool amd_file_is_amds(const std::filesystem::path& dir, const AmdFile& pin, std::string& why) {
+    uint64_t size = 0;
+    std::string sha256;
+    if (!file_digest(dir / pin.name, size, sha256, why)) return false;
+    if (size == pin.size && sha256 == pin.sha256) return true;
+    why = (dir / pin.name).string() + " is not AMD's " + pin.name + " of FidelityFX SDK 2.4.0 (" +
+          std::to_string(size) + " bytes, SHA-256 " + sha256 + ")";
+    return false;
+}
+
+// bridge.ini's "key = value" lines ('#' starts a comment line).
+std::map<std::string, std::string> read_record(const std::filesystem::path& file) {
+    std::map<std::string, std::string> values;
+    std::ifstream in(file);
+    std::string line;
+    const auto trim = [](std::string t) {
+        const size_t a = t.find_first_not_of(" \t\r"), b = t.find_last_not_of(" \t\r");
+        return a == std::string::npos ? std::string() : t.substr(a, b - a + 1);
+    };
+    while (std::getline(in, line)) {
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+        values[trim(line.substr(0, eq))] = trim(line.substr(eq + 1));
+    }
+    return values;
+}
+
+struct BridgeModule {
+    std::mutex mutex;
+    void* handle = nullptr;
+    Api api;
+    std::string why;
+    bool tried = false;
+};
+
+std::atomic<bool> g_coopmat_conversions{false};
+
+} // namespace
+#endif
+
+void set_amd_features(bool coopmat_conversions) {
+#ifdef TTT2_FSR4_BRIDGE
+    g_coopmat_conversions = coopmat_conversions;
+#else
+    (void)coopmat_conversions;
+#endif
+}
+
 bool load_amd(Api& api, std::string& why) {
 #ifdef _WIN32
     static AmdModule amd;
@@ -187,12 +280,80 @@ bool load_amd(Api& api, std::string& why) {
     }
     api = amd.api;
     return true;
+#elif defined(TTT2_FSR4_BRIDGE)
+    // Linux: AMD ships FSR 4 for Windows only, as these two DLLs. ffx-vk-linux (a third-party MIT library that loads
+    // AMD's unchanged DLLs into a Linux program and gives it AMD's FFX API) runs them here. Neither is part of this
+    // program: the launcher's Get FSR 4 downloads both and builds the library on the player's PC
+    // (tools/characters/ttt2char/fsr4.py), into amd_directory() with bridge.ini, which names the library and its
+    // SHA-256. Loaded only when AMD's files are AMD's (as on Windows) and the library is the one built there.
+    static BridgeModule bridge;
+    std::lock_guard lock(bridge.mutex);
+    if (!bridge.tried) {
+        bridge.tried = true;
+        const std::filesystem::path dir = amd_directory();
+        const std::filesystem::path record = dir / "bridge.ini";
+        std::error_code ec;
+        std::map<std::string, std::string> values;
+        if (dir.empty()) bridge.why = "HOME is not set";
+        else if (!std::filesystem::is_regular_file(record, ec))
+            bridge.why = "no FSR 4 files in " + dir.string() +
+                         " (the launcher's Get FSR 4, in Settings > Display > Upscaling, puts them there)";
+        else if (values = read_record(record); values["bridge"].empty() ||
+                                               values["bridge"].find('/') != std::string::npos ||
+                                               values["bridge_sha256"].size() != 64)
+            bridge.why = record.string() + " does not name the FSR 4 library: run Get FSR 4 again";
+        else if (!amd_file_is_amds(dir, kAmdUpscaler, bridge.why) || !amd_file_is_amds(dir, kAmdLoader, bridge.why)) {
+        } else {
+            const std::filesystem::path library = dir / values["bridge"];
+            uint64_t size = 0;
+            std::string sha256;
+            if (!file_digest(library, size, sha256, bridge.why)) {
+            } else if (sha256 != values["bridge_sha256"]) {
+                bridge.why = library.string() + " is not the library Get FSR 4 built (SHA-256 " + sha256 +
+                             ", bridge.ini says " + values["bridge_sha256"] + "): run Get FSR 4 again";
+            } else {
+                // (The bridge rewrites the FP8 shaders' matrix conversions to VK_EXT_cooperative_matrix_maintenance1's
+                // form when told the device has it enabled: RADV has no other. A value the player set stays.)
+                setenv("FFXVK_COOPMAT_MAINTENANCE1", g_coopmat_conversions ? "1" : "0", 0);
+                bridge.handle = dlopen(library.c_str(), RTLD_NOW | RTLD_LOCAL);
+                if (bridge.handle == nullptr) {
+                    const char* e = dlerror();
+                    bridge.why = "the FSR 4 library does not load (" + std::string(e ? e : "?") + ")";
+                }
+            }
+        }
+        if (bridge.handle != nullptr) {
+            using LoadFn = int (*)(const char*);
+            using ErrorFn = const char* (*)();
+            void* handle = bridge.handle;
+            const auto load = reinterpret_cast<LoadFn>(dlsym(handle, "ffxvkLoad"));
+            const auto error = reinterpret_cast<ErrorFn>(dlsym(handle, "ffxvkError"));
+            if (load == nullptr || error == nullptr ||
+                !resolve_entry_points(bridge.api, [handle](const char* name) { return dlsym(handle, name); })) {
+                bridge.why = "the FSR 4 library lacks ffxvkLoad or the FFX API's functions";
+            } else if (load(dir.c_str()) != 0) {
+                const char* e = error();
+                bridge.why = "ffx-vk-linux does not load AMD's DLLs (" + std::string(e ? e : "?") + ")";
+                bridge.api = Api{};
+            } else {
+                bridge.api.source = std::string("AMD ") + kAmdUpscaler.name + " through ffx-vk-linux (" +
+                                    dir.string() + ")";
+            }
+            // (A library that loaded stays: AMD's code in it may have started threads.)
+            if (bridge.api.create == nullptr) bridge.handle = nullptr;
+        }
+    }
+    if (bridge.api.create == nullptr) {
+        why = bridge.why;
+        api = Api{};
+        return false;
+    }
+    api = bridge.api;
+    return true;
 #else
-    // Linux: AMD ships FSR 4 for Windows only. A bridge that runs AMD's Windows DLLs in a Linux process (built by the
-    // launcher on the player's PC, never part of this repository) would go here: dlopen of the bridge library in
-    // amd_directory(), its files checked as on Windows, then resolve_entry_points() with dlsym.
+    // Other systems: AMD ships FSR 4 for Windows only (Linux takes it through ffx-vk-linux, an x86-64 library).
     api = Api{};
-    why = "AMD ships FSR 4 for Windows only";
+    why = "AMD ships FSR 4 for Windows only (and for x86-64 Linux through ffx-vk-linux)";
     return false;
 #endif
 }

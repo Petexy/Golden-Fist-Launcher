@@ -8,8 +8,11 @@
 //   fidelityfx-sdk-1.1.4, gpu/vulkan/fsr3/), on every desktop platform; its shaders are compiled on first use and
 //   kept in the cache folder (gpu/vulkan/fsr3/shader_blobs.h).
 // - load_amd: AMD's signed amd_fidelityfx_loader_vk.dll with amd_fidelityfx_upscaler_vk.dll (FSR 4 on the GPUs AMD
-//   offers it for, FSR 3.1 on others), Windows only; the launcher downloads them. Both files must be exactly AMD's
-//   of SDK 2.4.0 (sizes and SHA-256 below), checked before anything of them is loaded.
+//   offers it for, FSR 3.1 on others); the launcher downloads them. Both files must be exactly AMD's of SDK 2.4.0
+//   (sizes and SHA-256 below), checked before anything of them is loaded. Windows loads them itself; x86-64 Linux
+//   through ffx-vk-linux (github.com/DuIslingr/ffx-vk-linux, MIT, not part of this program), a library that runs
+//   AMD's Windows DLLs in a Linux process with AMD's FFX API: the launcher's Get FSR 4 builds it on the player's PC
+//   and records its SHA-256 in bridge.ini beside it (tools/characters/ttt2char/fsr4.py), checked before it loads.
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -39,10 +42,11 @@ struct Api {                     // AMD's five entry points, from one implementa
 };
 
 bool load_builtin(Api& api);                                   // our compiled FSR 3.1 (every desktop platform)
-bool load_amd(Api& api, std::string& why);                     // Windows: AMD's signed DLLs; Linux: false + why
+bool load_amd(Api& api, std::string& why);                     // AMD's DLLs (Linux: via ffx-vk-linux); false + why
 
 // Where AMD's DLLs are looked for: env TTT2_FSR4_DIR, else <data dir>/fsr4 (Windows:
-// %LOCALAPPDATA%\TTT2Ultimate\fsr4, the launcher downloads them there). Empty where there is no such folder.
+// %LOCALAPPDATA%\TTT2Ultimate\fsr4; Linux: $XDG_DATA_HOME/ttt2/fsr4, with ffx-vk-linux and bridge.ini: the launcher
+// puts them there). Empty where there is no such folder.
 std::filesystem::path amd_directory();
 
 // AMD's two files of FidelityFX SDK 2.4.0 (Kits/FidelityFX/signedbin at tag v2.4.0), the only ones load_amd takes.
@@ -61,5 +65,10 @@ inline constexpr AmdFile kAmdUpscaler = {"amd_fidelityfx_upscaler_vk.dll", 36135
 // shaders), wave64 = subgroupSizeControl (64-wide pipelines where FSR asks). Both off until set; set them before
 // creating a context. AMD's DLLs ignore this.
 void set_builtin_features(bool fp16, bool wave64);
+
+// For AMD's DLLs on Linux: whether the device has VK_EXT_cooperative_matrix_maintenance1's cooperativeMatrixConversions
+// enabled. ffx-vk-linux then rewrites FSR 4's FP8 shaders to that form (RADV has no other); set it before load_amd.
+// Elsewhere it does nothing.
+void set_amd_features(bool coopmat_conversions);
 
 } // namespace cafe::gpu::vk::upscale

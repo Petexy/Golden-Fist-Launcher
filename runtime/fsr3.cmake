@@ -6,7 +6,8 @@
 #                backend and its FFX API layer (third_party/fidelityfx-sdk-1.1.4, MIT), with our provider list and
 #                our run-time shader blobs (src/gpu/vulkan/fsr3/). Its five entry points are renamed ttt2Fsr3*,
 #                so they never meet AMD's own (amd_fidelityfx_loader_vk.dll, or a bridge library on Linux).
-# ttt2_upscale   load_builtin / load_amd (src/gpu/vulkan/upscale_provider.cpp), what the renderer links.
+# ttt2_upscale   load_builtin / load_amd (src/gpu/vulkan/upscale_provider.cpp), what the renderer links (load_amd:
+#                AMD's DLLs on Windows, through the ffx-vk-linux library the launcher builds on x86-64 Linux).
 #
 # Inputs: TTT2_VULKAN (the Vulkan target), SHADERC_LIBRARY, TTT2_SHADERC_INCLUDE_DIR (when shaderc's header is not
 # on the system's path).
@@ -79,4 +80,8 @@ if(TTT2_FSR3_BUILTIN)
 endif()
 if(WIN32)
     target_link_libraries(ttt2_upscale PUBLIC bcrypt)  # (host/digest.h: the DLLs' SHA-256)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    # (host/digest.h: the SHA-256 of AMD's DLLs and of the ffx-vk-linux library; dlopen of that library)
+    # ("-ldl" as a flag: the launcher's kit passes plain names on to the player's link as they are.)
+    target_link_libraries(ttt2_upscale PUBLIC OpenSSL::Crypto -ldl)
 endif()

@@ -3,6 +3,7 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "gpu/backend.h"
+#include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
 #if defined(__ANDROID__)
 #include "gpu/vulkan/loader.h"
@@ -565,6 +566,11 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR ederiv{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
 #endif
+#if defined(__linux__) && defined(VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME)
+    VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT emaint1{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT};
+#endif
+    bool coopmat_conversions = false;
     std::string upscaler_features, upscaler_missing;
     if (upscaler_chosen()) {
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
@@ -585,6 +591,12 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
         const bool has_deriv = has_extension(available, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
         if (has_deriv) fderiv.pNext = query.pNext, query.pNext = &fderiv;
+#endif
+#if defined(__linux__) && defined(VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME)
+        VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT fmaint1{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT};
+        const bool has_maint1 = has_extension(available, VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME);
+        if (has_maint1) fmaint1.pNext = query.pNext, query.pNext = &fmaint1;
 #endif
         vkGetPhysicalDeviceFeatures2(physical, &query);
         const auto take = [&](VkBool32 have, VkBool32& enable, const char* name) {
@@ -612,6 +624,11 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         fsr4 = take(f11.variablePointers, e11.variablePointers, "variablePointers") && fsr4;
         fsr4 = take(f11.variablePointersStorageBuffer, e11.variablePointersStorageBuffer, "variablePointersStorageBuffer") && fsr4;
         fsr4 = take(f13.shaderIntegerDotProduct, e13.shaderIntegerDotProduct, "shaderIntegerDotProduct") && fsr4;
+        // What AMD's FSR 4 code uses besides (Khronos' validation layer names them while it runs): Device-scope
+        // atomics, partially bound descriptors, barriers on a depth+stencil image's depth alone.
+        take(f12.vulkanMemoryModelDeviceScope, e12.vulkanMemoryModelDeviceScope, "vulkanMemoryModelDeviceScope");
+        take(f12.descriptorBindingPartiallyBound, e12.descriptorBindingPartiallyBound, "descriptorBindingPartiallyBound");
+        take(f12.separateDepthStencilLayouts, e12.separateDepthStencilLayouts, "separateDepthStencilLayouts");
         e11.pNext = e2.pNext;
         e2.pNext = &e11;
         const auto extension = [&](bool have, const char* name, void* features, void*& next) {
@@ -655,6 +672,13 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         fsr4 = false;
         upscaler_missing += " VK_KHR_compute_shader_derivatives (not in these headers)";
 #endif
+#if defined(__linux__) && defined(VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME)
+        // Linux: AMD's FP8 shaders (RDNA 4) declare NVIDIA's matrix conversions, which RADV lacks; the ffx-vk-linux
+        // library that runs AMD's DLLs here rewrites them to this extension's (upscale::set_amd_features).
+        emaint1.cooperativeMatrixConversions = VK_TRUE;
+        coopmat_conversions = extension(has_maint1 && fmaint1.cooperativeMatrixConversions,
+                                        VK_EXT_COOPERATIVE_MATRIX_MAINTENANCE_1_EXTENSION_NAME, &emaint1, emaint1.pNext);
+#endif
         upscaler_fsr4 = fsr4;
     }
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
@@ -679,6 +703,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         made = vkCreateDevice(physical, &dci, nullptr, &device);
     }
     if (made != VK_SUCCESS) check_failed("vkCreateDevice(physical, &dci, nullptr, &device)", made, __FILE__, __LINE__);
+    upscale::set_amd_features(coopmat_conversions && !upscaler_features.empty()); // (not when made without them)
     if (!upscaler_features.empty() || !upscaler_missing.empty()) {
         std::fprintf(stderr, "ttt2: GPU: for the upscaler:%s%s%s (FSR 3 in half floats: %s; FSR 4's features: %s)\n",
                      upscaler_features.c_str(), upscaler_missing.empty() ? "" : "; the device lacks",
