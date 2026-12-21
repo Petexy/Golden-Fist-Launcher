@@ -23,8 +23,11 @@ bool save_display(const fs::path& file, const display::Settings& settings, std::
 }
 
 std::string resolution_label(display::Resolution resolution) {
-    const float scale = display::scale_of(resolution);
-    return scale > 0 ? size_text(scale) : i18n::tr("settings.automatic", "Automatic");
+    if (display::scale_of(resolution) <= 0) return i18n::tr("settings.automatic", "Automatic");
+    // (The file's name, "854x480": 1280 x 720 times 2/3 is no whole number of pixels across.)
+    const std::string name(display::name_of(resolution));
+    const size_t x = name.find('x');
+    return name.substr(0, x) + " × " + name.substr(x + 1);
 }
 
 std::string automatic_size(uint32_t display_height) { return size_text(display::auto_scale(display_height)); }
@@ -123,9 +126,12 @@ display::Settings with_graphics(display::Settings settings, GpuTier tier) {
 std::optional<GpuTier> graphics_of(const display::Settings& settings) {
     for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
         display::Settings preset = with_graphics(settings, tier);
-        // (A preset sets these; either chosen after it stays the preset.)
+        // (A preset sets these; either chosen after it stays the preset. The
+        // upscaler and its target are no part of one: computers only.)
         preset.fighter_detail = settings.fighter_detail;
         preset.deep_snow = settings.deep_snow;
+        preset.upscaler = settings.upscaler;
+        preset.upscale_to = settings.upscale_to;
         if (preset == settings) return tier;
     }
     return std::nullopt;

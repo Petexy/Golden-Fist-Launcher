@@ -38,8 +38,8 @@
 // keycodes pressed one after another and let go the other way round,
 // through the window's key handler: bind:face_bottom:38, Left Alt alone
 // bind:zl:64, Alt+Tab bind:zl:64+23), reset-keys (its Restore Defaults), and
-// fullscreen:yes|no, resolution:<auto|1280x720|1920x1080|2560x1440|3840x2160|
-// 5120x2880>, picture:<fill|16:9>, interpolation:yes|no, input-delay:yes|no, async-shaders:yes|no and precompile-shaders:yes|no (that display.ini
+// fullscreen:yes|no, resolution:<auto|640x360|854x480|960x540|1280x720|
+// 1920x1080|2560x1440|3840x2160|5120x2880>, picture:<fill|16:9>, interpolation:yes|no, input-delay:yes|no, async-shaders:yes|no and precompile-shaders:yes|no (that display.ini
 // setting's switch or list set, which saves the file, then the file read
 // back), player-name:<name> (Settings > Game's player name set, "player-name:"
 // none, which saves game.ini, then the file read back), language:<code>

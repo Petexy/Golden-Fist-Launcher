@@ -1,7 +1,7 @@
 // The display settings from display.ini (runtime/src/host/display_settings.h):
 // what a file says and what is ignored, the text the launcher writes, where
-// the file is, the environment's values over the file's, the automatic scale
-// and the window's size. Files go to a scratch folder.
+// the file is, the environment's values over the file's, the automatic scale,
+// the upscaler's scales and the window's size. Files go to a scratch folder.
 
 #include "host/display_settings.h"
 
@@ -17,6 +17,8 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -49,19 +51,33 @@ std::string joined(const std::vector<std::string>& lines) {
 
 std::string text_of(const display::Settings& s) {
     return std::string(s.fullscreen ? "fullscreen" : "windowed") + ", " + std::string(display::name_of(s.resolution)) +
-           (s.interpolation ? ", interpolation" : ", no interpolation") +
+           ", upscaler " + std::string(display::name_of(s.upscaler)) + " to " +
+           std::string(display::name_of(s.upscale_to)) + (s.interpolation ? ", interpolation" : ", no interpolation") +
            (s.input_delay ? ", input delay" : ", no input delay") +
            (s.async_shaders ? ", shaders in the background" : "") +
            (s.precompile_shaders ? ", shaders prepared" : "");
 }
 
 std::string text_of(const display::Active& a) {
-    char text[128];
-    std::snprintf(text, sizeof(text), "%s, scale %g, %u fps, input delay %s%s", a.fullscreen ? "fullscreen" : "windowed",
-                  static_cast<double>(a.scale), static_cast<unsigned>(a.fps),
-                  a.input_delay ? std::to_string(*a.input_delay).c_str() : "the game's",
+    char text[192];
+    std::snprintf(text, sizeof(text), "%s, scale %g, output scale %g, upscaler %s, %u fps, input delay %s%s",
+                  a.fullscreen ? "fullscreen" : "windowed", static_cast<double>(a.scale),
+                  static_cast<double>(a.output_scale), std::string(display::name_of(a.upscaler)).c_str(),
+                  static_cast<unsigned>(a.fps), a.input_delay ? std::to_string(*a.input_delay).c_str() : "the game's",
                   a.async_shaders ? ", shaders in the background" : "");
     return text;
+}
+
+// What resolve gives without an upscaler: the player sees the render size.
+display::Active drawn(bool fullscreen, float scale, uint32_t fps, std::optional<uint32_t> input_delay = 0,
+                      bool async_shaders = false) {
+    display::Active a{fullscreen, scale, fps, input_delay, async_shaders};
+    a.output_scale = scale;
+    return a;
+}
+
+std::string text_of(const display::Scales& s) {
+    return "render " + std::to_string(s.render) + ", output " + std::to_string(s.output);
 }
 
 std::string text_of(std::pair<int, int> size) { return std::to_string(size.first) + "x" + std::to_string(size.second); }
@@ -76,11 +92,20 @@ void test_resolutions() {
         const char* name;
         float scale;
     } expected[] = {
-        {Resolution::kAuto, "auto", 0.0f},      {Resolution::k720, "1280x720", 1.0f},
+#if !defined(__ANDROID__)
+        {Resolution::kAuto, "auto", 0.0f},      {Resolution::k360, "640x360", 0.5f},
+        {Resolution::k480, "854x480", 2.0f / 3}, {Resolution::k540, "960x540", 0.75f},
+        {Resolution::k720, "1280x720", 1.0f},   {Resolution::k1080, "1920x1080", 1.5f},
+        {Resolution::k1440, "2560x1440", 2.0f}, {Resolution::k2160, "3840x2160", 3.0f},
+        {Resolution::k2880, "5120x2880", 4.0f},
+#else
+        {Resolution::kAuto, "auto", 0.0f},      {Resolution::k360, "640x360", 0.5f},
+        {Resolution::k540, "960x540", 0.75f},   {Resolution::k720, "1280x720", 1.0f},
         {Resolution::k1080, "1920x1080", 1.5f}, {Resolution::k1440, "2560x1440", 2.0f},
-        {Resolution::k2160, "3840x2160", 3.0f}, {Resolution::k2880, "5120x2880", 4.0f},
+#endif
     };
-    check(std::size(display::kResolutions) == std::size(expected), "six resolutions");
+    check(std::size(display::kResolutions) == std::size(expected),
+          "the launcher's resolutions: " + std::to_string(std::size(display::kResolutions)));
     for (size_t i = 0; i < std::size(expected) && i < std::size(display::kResolutions); ++i) {
         const Resolution r = display::kResolutions[i];
         const std::string what = std::string("resolution ") + expected[i].name;
@@ -89,6 +114,18 @@ void test_resolutions() {
         check(display::scale_of(r) == expected[i].scale, what + ": scale");
         check(display::resolution_named(expected[i].name) == r, what + ": named");
     }
+
+    // Every system reads every name (the numbers kept from before: Android's
+    // 360 and 540 were 6 and 7).
+    for (const auto& [r, name] : std::vector<std::pair<Resolution, const char*>>{
+             {Resolution::k360, "640x360"}, {Resolution::k480, "854x480"}, {Resolution::k540, "960x540"},
+             {Resolution::k2160, "3840x2160"}, {Resolution::k2880, "5120x2880"}}) {
+        check(display::resolution_named(name) == r && display::name_of(r) == name,
+              std::string("resolution ") + name + " read everywhere");
+    }
+    check(static_cast<int>(Resolution::k2880) == 5 && static_cast<int>(Resolution::k360) == 6 &&
+              static_cast<int>(Resolution::k540) == 7 && static_cast<int>(Resolution::k480) == 8,
+          "the resolutions keep their numbers");
 
     // Letters in either case; nothing else is a resolution.
     check(display::resolution_named("AUTO") == Resolution::kAuto && display::resolution_named("Auto") ==
@@ -107,12 +144,14 @@ void test_resolutions() {
         {"1", Resolution::k720},     {"1.5", Resolution::k1080},  {"2", Resolution::k1440},
         {"3", Resolution::k2160},    {"4", Resolution::k2880},    {"2.0", Resolution::k1440},
         {"1.50", Resolution::k1080}, {"4.0", Resolution::k2880},  {"1.0", Resolution::k720},
+        {"0.5", Resolution::k360},   {"0.75", Resolution::k540},  {"0.667", Resolution::k480},
+        {"0.6667", Resolution::k480}, {"0.66667", Resolution::k480}, {" 0.5 ", Resolution::k360},
     };
     for (const auto& s : scales) {
         check(display::resolution_of_scale(s.text) == s.resolution, std::string("scale \"") + s.text + "\"");
     }
-    for (const char* text : {"", "0", "0.0", "0.5", "1.25", "2.5", "5", "8", "16", "-1", "-2", "1,5", "two", "2x",
-                             "x2", "1.5.0", "nan", "inf", "auto", "1280x720"}) {
+    for (const char* text : {"", "0", "0.0", "0.25", "0.6", "0.66", "0.67", "1.25", "2.5", "5", "8", "16", "-1", "-2",
+                             "-0.5", "1,5", "two", "2x", "x2", "1.5.0", "nan", "inf", "auto", "1280x720", "2/3"}) {
         check(!display::resolution_of_scale(text), std::string("no scale \"") + text + "\"");
     }
 }
@@ -173,10 +212,83 @@ void test_window_size() {
         {"1366x768", 1366, 768, 1.0f, 0.0f, {640, 360}},
         {"no desktop", 0, 0, 1.0f, 0.0f, {640, 360}},
         {"no density", 3840, 2160, 0.0f, 2.0f, {3200, 1800}},
+        // Drawn smaller than the title without an upscaler: a window that size.
+        {"1080p, 640x360", 1920, 1080, 1.0f, 0.5f, {640, 360}},
+        {"1080p, 854x480", 1920, 1080, 1.0f, 2.0f / 3, {853, 480}},
+        {"1080p, 960x540", 1920, 1080, 1.0f, 0.75f, {960, 540}},
     };
     for (const auto& e : expected) {
         const std::pair<int, int> size = display::window_size(e.width, e.height, e.density, e.scale);
         check(size == e.size, std::string("window on ") + e.what + ": " + text_of(size));
+    }
+
+#if !defined(__ANDROID__)
+    // With an upscaler the window has the size it makes, never the render size.
+    std::vector<std::string> log;
+    display::Settings up;
+    up.resolution = Resolution::k360;
+    up.upscaler = display::Upscaler::kFsr3;
+    up.upscale_to = Resolution::k1080;
+    const display::Active active = display::resolve(up, nullptr, nullptr, nullptr, nullptr, nullptr, log);
+    check(display::window_size(2560, 1440, 1.0f, active.output_scale) == std::pair<int, int>{1920, 1080},
+          "window on 1440p, 640x360 upscaled to 1920x1080: " +
+              text_of(display::window_size(2560, 1440, 1.0f, active.output_scale)));
+    up.upscale_to = Resolution::kAuto;
+    const display::Active automatic = display::resolve(up, nullptr, nullptr, nullptr, nullptr, nullptr, log);
+    check(display::window_size(2560, 1440, 1.0f, automatic.output_scale) == std::pair<int, int>{1920, 1080},
+          "window on 1440p, upscaled to the display's size: the largest multiple of 640x360");
+    up.upscaler = display::Upscaler::kOff;
+    const display::Active off = display::resolve(up, nullptr, nullptr, nullptr, nullptr, nullptr, log);
+    check(display::window_size(2560, 1440, 1.0f, off.output_scale) == std::pair<int, int>{640, 360},
+          "window on 1440p, 640x360 without an upscaler: 640x360");
+#endif
+}
+
+// The render and output scales of a run (display::scales): the upscaler's
+// automatic target is the display's height over 720 exactly, its automatic
+// render scale half of that, and the game never draws more than it shows.
+void test_scales() {
+    using display::Upscaler;
+    const auto active = [](Upscaler upscaler, float scale, float output_scale) {
+        display::Active a;
+        a.upscaler = upscaler;
+        a.scale = scale;
+        a.output_scale = upscaler == Upscaler::kOff ? scale : output_scale;
+        return a;
+    };
+    const struct {
+        const char* what;
+        display::Active active;
+        uint32_t height;
+        display::Scales scales;
+    } expected[] = {
+        // Off: as before (auto_scale: 2 on 1080p, 3 on 4K; phones less), output the same.
+        {"off, automatic on 1080p", active(Upscaler::kOff, 0, 0), 1080,
+         {display::auto_scale(1080), display::auto_scale(1080)}},
+        {"off, automatic on 4K", active(Upscaler::kOff, 0, 0), 2160,
+         {display::auto_scale(2160), display::auto_scale(2160)}},
+        {"off, 1920x1080", active(Upscaler::kOff, 1.5f, 0), 2160, {1.5f, 1.5f}},
+        {"off, 640x360", active(Upscaler::kOff, 0.5f, 0), 1080, {0.5f, 0.5f}},
+        // On, both automatic: the display's height, and half of it.
+        {"fsr3, automatic on 1080p", active(Upscaler::kFsr3, 0, 0), 1080, {0.75f, 1.5f}},
+        {"fsr3, automatic on 1440p", active(Upscaler::kFsr3, 0, 0), 1440, {1, 2}},
+        {"fsr4, automatic on 4K", active(Upscaler::kFsr4, 0, 0), 2160, {1.5f, 3}},
+        {"fsr3, automatic on 720p", active(Upscaler::kFsr3, 0, 0), 720, {0.5f, 1}},
+        {"fsr3, automatic on 1200 lines", active(Upscaler::kFsr3, 0, 0), 1200, {1200.0f / 720 / 2, 1200.0f / 720}},
+        {"fsr3, automatic, display not known", active(Upscaler::kFsr3, 0, 0), 0, {0.5f, 1}},
+        {"fsr3, automatic on 600 lines", active(Upscaler::kFsr3, 0, 0), 600, {0.5f, 1}},
+        {"fsr3, automatic on 8K", active(Upscaler::kFsr3, 0, 0), 4320, {2, 4}},
+        // Chosen sizes.
+        {"fsr3, 640x360 to 1920x1080", active(Upscaler::kFsr3, 0.5f, 1.5f), 2160, {0.5f, 1.5f}},
+        {"fsr3, 854x480 to automatic on 1440p", active(Upscaler::kFsr3, 2.0f / 3, 0), 1440, {2.0f / 3, 2}},
+        {"fsr3, automatic to 3840x2160 on 1080p", active(Upscaler::kFsr3, 0, 3), 1080, {1.5f, 3}},
+        // Never drawn larger than shown.
+        {"fsr3, 3840x2160 to automatic on 1080p", active(Upscaler::kFsr3, 3, 0), 1080, {1.5f, 1.5f}},
+        {"fsr4, 1280x720 to 1280x720", active(Upscaler::kFsr4, 1, 1), 1080, {1, 1}},
+    };
+    for (const auto& e : expected) {
+        const display::Scales got = display::scales(e.active, e.height);
+        check(got == e.scales, std::string("scales, ") + e.what + ": " + text_of(got));
     }
 }
 
@@ -191,6 +303,8 @@ void test_parse_good() {
                                                   "precompile_shaders = yes\n");
     check(parsed.warnings.empty(), "good file: no warnings");
     check(parsed.given == 6, "good file: 6 given");
+    check(parsed.settings.upscaler == display::Upscaler::kOff && parsed.settings.upscale_to == Resolution::kAuto,
+          "good file: no upscaler unless told");
     check(parsed.settings == display::Settings{true, Resolution::k1080, false, true, true, true},
           "good file: " + text_of(parsed.settings));
 
@@ -238,6 +352,34 @@ void test_parse_good() {
                   "resolution = " + name);
         }
     }
+
+    for (const display::Upscaler u : display::kUpscalers) {
+        std::string name(display::name_of(u));
+        for (int upper = 0; upper < 2; ++upper) {
+            if (upper) {
+                for (char& c : name) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+            }
+            const display::Parsed one = display::parse("upscaler = " + name + "\n");
+            check(one.warnings.empty() && one.given == 1 && one.settings.upscaler == u &&
+                      one.settings.resolution == Resolution::kAuto,
+                  "upscaler = " + name);
+        }
+    }
+    for (const Resolution r : display::kUpscaleTargets) {
+        std::string name(display::name_of(r));
+        for (int upper = 0; upper < 2; ++upper) {
+            if (upper) {
+                for (char& c : name) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+            }
+            const display::Parsed one = display::parse("upscale_to = " + name + "  # target\n");
+            check(one.warnings.empty() && one.given == 1 && one.settings.upscale_to == r &&
+                      one.settings.upscaler == display::Upscaler::kOff,
+                  "upscale_to = " + name);
+        }
+    }
+    check(display::name_of(display::Upscaler::kOff) == "off" && display::name_of(display::Upscaler::kFsr3) == "fsr3" &&
+              display::name_of(display::Upscaler::kFsr4) == "fsr4",
+          "upscaler names");
 
     for (const char* empty : {"", "\n\n", "# nothing\n   \n\t# else\n"}) {
         const display::Parsed nothing = display::parse(empty);
@@ -289,7 +431,15 @@ void test_bad() {
                                                   "resolution = 1080p\n"            // 13
                                                   "resolution = 1.5\n"              // 14: a scale, not a size
                                                   "resolution = 1920x1080 = big\n"  // 15
-                                                  "resolution =\n");                // 16
+                                                  "resolution =\n"                  // 16
+                                                  "upscaler = fsr\n"                // 17
+                                                  "upscaler = dlss\n"               // 18
+                                                  "upscaler = yes\n"                // 19
+                                                  "upscale_to = 640x360\n"          // 20: not a target
+                                                  "upscale_to = 854x480\n"          // 21
+                                                  "upscale_to = 1.5\n"              // 22: a scale, not a size
+                                                  "upscale_to = 1366x768\n"         // 23
+                                                  "upscale_to =\n");                // 24
     check(has_warning(parsed, 1, "not \"name = value\": \"fullscreen yes\""), "line without =");
     check(has_warning(parsed, 2, "unknown setting \"\""), "line without a name");
     check(has_warning(parsed, 3, "unknown setting \"vsync\""), "unknown setting");
@@ -303,11 +453,23 @@ void test_bad() {
     check(has_warning(parsed, 10, "interpolation: \"yes please\" is not yes or no"), "two words");
     for (const auto& [line, value] : std::vector<std::pair<size_t, std::string>>{
              {11, "1366x768"}, {12, "1920 x 1080"}, {13, "1080p"}, {14, "1.5"}, {15, "1920x1080 = big"}, {16, ""}}) {
-        check(has_warning(parsed, line, "resolution: \"" + value + "\" is not auto, 1280x720, 1920x1080, 2560x1440, "
-                                                                   "3840x2160 or 5120x2880"),
+        check(has_warning(parsed, line, "resolution: \"" + value + "\" is not auto, 640x360, 854x480, 960x540, "
+                                                                   "1280x720, 1920x1080, 2560x1440, 3840x2160 or "
+                                                                   "5120x2880"),
               "resolution \"" + value + "\"");
     }
-    check(parsed.warnings.size() == 16, "bad file: one warning per bad line, " +
+    for (const auto& [line, value] :
+         std::vector<std::pair<size_t, std::string>>{{17, "fsr"}, {18, "dlss"}, {19, "yes"}}) {
+        check(has_warning(parsed, line, "upscaler: \"" + value + "\" is not off, fsr3 or fsr4"),
+              "upscaler \"" + value + "\"");
+    }
+    for (const auto& [line, value] : std::vector<std::pair<size_t, std::string>>{
+             {20, "640x360"}, {21, "854x480"}, {22, "1.5"}, {23, "1366x768"}, {24, ""}}) {
+        check(has_warning(parsed, line, "upscale_to: \"" + value + "\" is not auto, 1280x720, 1920x1080, 2560x1440, "
+                                                                   "3840x2160 or 5120x2880"),
+              "upscale_to \"" + value + "\"");
+    }
+    check(parsed.warnings.size() == 24, "bad file: one warning per bad line, " +
                                             std::to_string(parsed.warnings.size()));
     check(parsed.settings == display::Settings{} && parsed.given == 0, "bad lines keep the defaults");
 }
@@ -349,22 +511,24 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 11, "a header of two lines and nine settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 13, "a header of two lines and eleven settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 11) {
+    if (lines.size() == 13) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
         check(lines[2].starts_with("fullscreen = no  # "), "fullscreen line: " + lines[2]);
         check(lines[3].starts_with("resolution = auto  # "), "resolution line: " + lines[3]);
-        check(lines[4].starts_with("interpolation = yes  # "), "interpolation line: " + lines[4]);
-        check(lines[5].starts_with("input_delay = no  # "), "input delay line: " + lines[5]);
-        check(lines[6].starts_with("async_shaders = no  # "), "shaders line: " + lines[6]);
-        check(lines[7].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[7]);
-        check(lines[8].starts_with("picture = fill  # "), "picture line: " + lines[8]);
-        check(lines[9].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[9]);
-        check(lines[10].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[10]);
+        check(lines[4].starts_with("upscaler = off  # "), "upscaler line: " + lines[4]);
+        check(lines[5].starts_with("upscale_to = auto  # "), "upscale_to line: " + lines[5]);
+        check(lines[6].starts_with("interpolation = yes  # "), "interpolation line: " + lines[6]);
+        check(lines[7].starts_with("input_delay = no  # "), "input delay line: " + lines[7]);
+        check(lines[8].starts_with("async_shaders = no  # "), "shaders line: " + lines[8]);
+        check(lines[9].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[9]);
+        check(lines[10].starts_with("picture = fill  # "), "picture line: " + lines[10]);
+        check(lines[11].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[11]);
+        check(lines[12].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[12]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -380,7 +544,7 @@ void test_format() {
                                 settings.fighter_detail = detail;
                                 settings.deep_snow = deep_snow;
                                 const display::Parsed parsed = display::parse(display::format(settings));
-                                check(parsed.settings == settings && parsed.given == 9 && parsed.warnings.empty(),
+                                check(parsed.settings == settings && parsed.given == 11 && parsed.warnings.empty(),
                                       "round trip of " + text_of(settings) + ", picture " +
                                           std::string(display::name_of(picture)) + ", fighters' detail " +
                                           std::string(display::name_of(detail)) +
@@ -389,6 +553,23 @@ void test_format() {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Every upscaler with every target and every resolution, read back as written.
+void test_format_upscaler() {
+    for (const display::Upscaler upscaler : display::kUpscalers) {
+        for (const Resolution target : display::kUpscaleTargets) {
+            for (const Resolution resolution : display::kResolutions) {
+                display::Settings settings;
+                settings.resolution = resolution;
+                settings.upscaler = upscaler;
+                settings.upscale_to = target;
+                const display::Parsed parsed = display::parse(display::format(settings));
+                check(parsed.settings == settings && parsed.given == 11 && parsed.warnings.empty(),
+                      "round trip of " + text_of(settings));
             }
         }
     }
@@ -495,7 +676,8 @@ void test_path(const fs::path& scratch) {
 void test_load(const fs::path& scratch) {
     const fs::path file = scratch / "display.ini";
     const std::string name = file.string();
-    const std::string defaults = "fullscreen no, resolution auto, interpolation yes, input delay no, "
+    const std::string defaults = "fullscreen no, resolution auto, upscaler off, upscale to auto, interpolation yes, "
+                                 "input delay no, "
                                  "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
                                  "detail full, deep snow yes";
     fs::remove(file);
@@ -517,16 +699,18 @@ void test_load(const fs::path& scratch) {
           "file: " + text_of(loaded.settings));
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
-        "display: fullscreen yes, resolution 2560x1440, interpolation yes, input delay no, shaders in the background no, "
-        "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " + name + ")"};
+        "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, interpolation yes, input delay no, "
+        "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' detail full, deep "
+        "snow yes (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     const display::Settings written{true, Resolution::k1080, false, true, true, true};
     write(file, display::format(written));
     const display::Loaded launcher = display::load(file);
     check(launcher.settings == written && launcher.error.empty() &&
-              launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, "
-                                                       "interpolation no, input delay yes, shaders in the background yes, "
+              launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, upscaler off, "
+                                                       "upscale to auto, interpolation no, input delay yes, shaders in "
+                                                       "the background yes, "
                                                        "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " +
                                                            name + ")"},
           "the launcher's file: " + joined(launcher.log));
@@ -608,27 +792,27 @@ void test_resolve() {
 
     // The file's settings when the environment says nothing.
     display::Active active = resolved(windowed, nullptr, nullptr, nullptr);
-    check(active == display::Active{false, 0.0f, 0} && log.empty(), "defaults: " + text_of(active));
+    check(active == drawn(false, 0.0f, 0) && log.empty(), "defaults: " + text_of(active));
     active = resolved(chosen, nullptr, nullptr, nullptr);
-    check(active == display::Active{true, 1.5f, 60} && log.empty(), "the file's settings: " + text_of(active));
+    check(active == drawn(true, 1.5f, 60) && log.empty(), "the file's settings: " + text_of(active));
     for (const Resolution r : display::kResolutions) {
         active = resolved({false, r, true}, nullptr, nullptr, nullptr);
-        check(active == display::Active{false, display::scale_of(r), 0},
+        check(active == drawn(false, display::scale_of(r), 0),
               "resolution " + std::string(display::name_of(r)) + ": " + text_of(active));
     }
     active = resolved(chosen, "", "", "", "");
-    check(active == display::Active{true, 1.5f, 60} && log.empty(), "empty values are not set: " + text_of(active));
+    check(active == drawn(true, 1.5f, 60) && log.empty(), "empty values are not set: " + text_of(active));
     active = resolved({false, Resolution::kAuto, true, true}, nullptr, nullptr, nullptr);
-    check(active == display::Active{false, 0.0f, 0, std::nullopt} && log.empty(),
+    check(active == drawn(false, 0.0f, 0, std::nullopt) && log.empty(),
           "input_delay = yes: the game's own: " + text_of(active));
 
     // TTT2_FULLSCREEN: 1 is fullscreen, anything else windowed.
     active = resolved(windowed, "1", nullptr, nullptr);
-    check(active == display::Active{true, 0.0f, 0} &&
+    check(active == drawn(true, 0.0f, 0) &&
               log == std::vector<std::string>{"display: TTT2_FULLSCREEN=1: fullscreen"},
           "TTT2_FULLSCREEN=1: " + text_of(active) + ", " + joined(log));
     active = resolved(chosen, "0", nullptr, nullptr);
-    check(active == display::Active{false, 1.5f, 60} &&
+    check(active == drawn(false, 1.5f, 60) &&
               log == std::vector<std::string>{"display: TTT2_FULLSCREEN=0: windowed"},
           "TTT2_FULLSCREEN=0: " + text_of(active) + ", " + joined(log));
     for (const char* other : {"yes", "true", "2", "10", "1 ", " 1"}) {
@@ -637,9 +821,12 @@ void test_resolve() {
               std::string("TTT2_FULLSCREEN=") + other + ": " + text_of(active) + ", " + joined(log));
     }
 
-    // TTT2_SCALE: 1, 1.5, 2, 3 or 4; other values leave the file's.
+    // TTT2_SCALE: 0.5, 0.667, 0.75, 1, 1.5, 2, 3 or 4; other values leave the file's.
+    active = resolved(windowed, nullptr, "0.667", nullptr);
+    check(active == drawn(false, 2.0f / 3, 0) && log == std::vector<std::string>{"display: TTT2_SCALE=0.667: 854x480"},
+          "TTT2_SCALE=0.667: " + text_of(active) + ", " + joined(log));
     active = resolved(windowed, nullptr, "1.5", nullptr);
-    check(active == display::Active{false, 1.5f, 0} &&
+    check(active == drawn(false, 1.5f, 0) &&
               log == std::vector<std::string>{"display: TTT2_SCALE=1.5: 1920x1080"},
           "TTT2_SCALE=1.5: " + text_of(active) + ", " + joined(log));
     active = resolved({false, Resolution::k2880, true}, nullptr, "1", nullptr);
@@ -647,11 +834,11 @@ void test_resolve() {
           "TTT2_SCALE=1 over 5120x2880: " + text_of(active));
     active = resolved(windowed, nullptr, "2.0", nullptr);
     check(active.scale == 2.0f, "TTT2_SCALE=2.0: " + text_of(active));
-    for (const char* bad : {"0", "5", "2.5", "-1", "abc", "1,5"}) {
+    for (const char* bad : {"0", "5", "2.5", "-1", "abc", "1,5", "0.25", "1280x720"}) {
         active = resolved(chosen, nullptr, bad, nullptr);
-        check(active == display::Active{true, 1.5f, 60} &&
+        check(active == drawn(true, 1.5f, 60) &&
                   log == std::vector<std::string>{std::string("display: TTT2_SCALE=") + bad +
-                                                  " is not 1, 1.5, 2, 3 or 4, ignored"},
+                                                  " is not 0.5, 0.667, 0.75, 1, 1.5, 2, 3 or 4, ignored"},
               std::string("TTT2_SCALE=") + bad + ": " + text_of(active) + ", " + joined(log));
         active = resolved(windowed, nullptr, bad, nullptr);
         check(active.scale == 0.0f, std::string("TTT2_SCALE=") + bad + " stays automatic: " + text_of(active));
@@ -659,10 +846,10 @@ void test_resolve() {
 
     // TTT2_FPS: any rate, over interpolation either way.
     active = resolved(chosen, nullptr, nullptr, "120");
-    check(active == display::Active{true, 1.5f, 120} && log == std::vector<std::string>{"display: TTT2_FPS=120"},
+    check(active == drawn(true, 1.5f, 120) && log == std::vector<std::string>{"display: TTT2_FPS=120"},
           "TTT2_FPS=120 over interpolation = no: " + text_of(active) + ", " + joined(log));
     active = resolved(windowed, nullptr, nullptr, "60");
-    check(active == display::Active{false, 0.0f, 60} && log == std::vector<std::string>{"display: TTT2_FPS=60"},
+    check(active == drawn(false, 0.0f, 60) && log == std::vector<std::string>{"display: TTT2_FPS=60"},
           "TTT2_FPS=60 over interpolation = yes: " + text_of(active));
     for (const uint32_t fps : {90u, 180u, 240u}) {
         active = resolved(windowed, nullptr, nullptr, std::to_string(fps).c_str());
@@ -719,15 +906,118 @@ void test_resolve() {
     // All five, in that order in the log, after what it had.
     log = {"display: earlier"};
     active = display::resolve({false, Resolution::k720, false, false}, "1", "3", "240", "1", "1", log);
-    check(active == display::Active{true, 3.0f, 240, 1, true}, "all five: " + text_of(active));
+    check(active == drawn(true, 3.0f, 240, 1, true), "all five: " + text_of(active));
     check(log == std::vector<std::string>{"display: earlier", "display: TTT2_FULLSCREEN=1: fullscreen",
                                           "display: TTT2_SCALE=3: 3840x2160", "display: TTT2_FPS=240",
                                           "display: TTT2_INPUT_DELAY=1",
                                           "display: TTT2_ASYNC_SHADERS=1: shaders compile in the background"},
           "all five: log " + joined(log));
     active = resolved({true, Resolution::k1080, true}, "0", "8", "fast", "slow");
-    check(active == display::Active{false, 1.5f, 0} && log.size() == 4, "all four, three of them bad: " +
+    check(active == drawn(false, 1.5f, 0) && log.size() == 4, "all four, three of them bad: " +
                                                                            text_of(active) + ", " + joined(log));
+}
+
+// The upscaler and its target from the file and from TTT2_UPSCALER and
+// TTT2_UPSCALE_TO; the output scale is the render scale when it is off.
+void test_resolve_upscaler() {
+    using display::Upscaler;
+    std::vector<std::string> log;
+    const auto resolved = [&](const display::Settings& s, const char* scale, const char* upscaler,
+                              const char* upscale_to) {
+        log.clear();
+        return display::resolve(s, nullptr, scale, nullptr, nullptr, nullptr, log, nullptr, upscaler, upscale_to);
+    };
+    const auto settings = [](Resolution resolution, Upscaler upscaler, Resolution upscale_to) {
+        display::Settings s;
+        s.resolution = resolution;
+        s.upscaler = upscaler;
+        s.upscale_to = upscale_to;
+        return s;
+    };
+
+#if defined(__ANDROID__)
+    // Phones have no upscaler: always off, whatever the file or TTT2_UPSCALER says.
+    const display::Active phone =
+        resolved(settings(Resolution::k360, Upscaler::kFsr3, Resolution::k1080), nullptr, "fsr4", "2");
+    check(phone.upscaler == Upscaler::kOff && phone.scale == 0.5f && phone.output_scale == 0.5f && log.size() == 3 &&
+              log.back() == "display: upscaler fsr4: computers only, off",
+          "Android: no upscaler: " + text_of(phone) + ", " + joined(log));
+    return;
+#endif
+    // The file's.
+    display::Active a = resolved(settings(Resolution::k360, Upscaler::kFsr3, Resolution::k1080), nullptr, nullptr,
+                                 nullptr);
+    check(a.upscaler == Upscaler::kFsr3 && a.scale == 0.5f && a.output_scale == 1.5f && log.empty(),
+          "fsr3, 640x360 to 1920x1080: " + text_of(a));
+    a = resolved(settings(Resolution::kAuto, Upscaler::kFsr4, Resolution::kAuto), nullptr, nullptr, nullptr);
+    check(a.upscaler == Upscaler::kFsr4 && a.scale == 0 && a.output_scale == 0, "fsr4, automatic: " + text_of(a));
+    a = resolved(settings(Resolution::k720, Upscaler::kOff, Resolution::k2160), nullptr, nullptr, nullptr);
+    check(a.upscaler == Upscaler::kOff && a.scale == 1 && a.output_scale == 1,
+          "off: upscale_to is not read: " + text_of(a));
+    a = resolved(settings(Resolution::kAuto, Upscaler::kOff, Resolution::k2160), nullptr, nullptr, nullptr);
+    check(a.scale == 0 && a.output_scale == 0, "off, automatic: both automatic: " + text_of(a));
+    // Never drawn larger than shown.
+    a = resolved(settings(Resolution::k2160, Upscaler::kFsr3, Resolution::k1080), nullptr, nullptr, nullptr);
+    check(a.scale == 1.5f && a.output_scale == 1.5f, "fsr3, 3840x2160 to 1920x1080 draws at 1920x1080: " + text_of(a));
+    a = resolved(settings(Resolution::k720, Upscaler::kFsr3, Resolution::k720), nullptr, nullptr, nullptr);
+    check(a.scale == 1 && a.output_scale == 1, "fsr3, 1280x720 to 1280x720 (edges only): " + text_of(a));
+    a = resolved(settings(Resolution::k2160, Upscaler::kFsr3, Resolution::kAuto), nullptr, nullptr, nullptr);
+    check(a.scale == 3 && a.output_scale == 0, "fsr3, 3840x2160 to automatic: scales() decides: " + text_of(a));
+
+    // TTT2_UPSCALER.
+    const display::Settings plain = settings(Resolution::k540, Upscaler::kOff, Resolution::k1440);
+    a = resolved(plain, nullptr, "fsr4", nullptr);
+    check(a.upscaler == Upscaler::kFsr4 && a.scale == 0.75f && a.output_scale == 2 &&
+              log == std::vector<std::string>{"display: TTT2_UPSCALER=fsr4"},
+          "TTT2_UPSCALER=fsr4 over off: " + text_of(a) + ", " + joined(log));
+    a = resolved(plain, nullptr, "FSR3", nullptr);
+    check(a.upscaler == Upscaler::kFsr3 && log == std::vector<std::string>{"display: TTT2_UPSCALER=FSR3"},
+          "TTT2_UPSCALER=FSR3, either case: " + text_of(a));
+    a = resolved(settings(Resolution::k540, Upscaler::kFsr3, Resolution::k1440), nullptr, "off", nullptr);
+    check(a.upscaler == Upscaler::kOff && a.scale == 0.75f && a.output_scale == 0.75f,
+          "TTT2_UPSCALER=off over fsr3: " + text_of(a));
+    for (const char* bad : {"dlss", "fsr", "1", "fsr 3"}) {
+        a = resolved(plain, nullptr, bad, nullptr);
+        check(a.upscaler == Upscaler::kOff && a.output_scale == a.scale &&
+                  log == std::vector<std::string>{std::string("display: TTT2_UPSCALER=") + bad +
+                                                  " is not off, fsr3 or fsr4, ignored"},
+              std::string("TTT2_UPSCALER=") + bad + ": " + text_of(a) + ", " + joined(log));
+    }
+
+    // TTT2_UPSCALE_TO: auto, a target's size or its scale.
+    const display::Settings fsr = settings(Resolution::k360, Upscaler::kFsr3, Resolution::k1080);
+    for (const auto& [text, output, name] : std::vector<std::tuple<const char*, float, const char*>>{
+             {"2560x1440", 2.0f, "2560x1440"}, {"3840X2160", 3.0f, "3840x2160"}, {"1.5", 1.5f, "1920x1080"},
+             {"4", 4.0f, "5120x2880"}, {"auto", 0.0f, "auto"}, {"1280x720", 1.0f, "1280x720"}}) {
+        a = resolved(fsr, nullptr, nullptr, text);
+        check(a.output_scale == output && a.scale == 0.5f &&
+                  log == std::vector<std::string>{std::string("display: TTT2_UPSCALE_TO=") + text + ": " + name},
+              std::string("TTT2_UPSCALE_TO=") + text + ": " + text_of(a) + ", " + joined(log));
+    }
+    for (const char* bad : {"640x360", "0.5", "0.667", "854x480", "8", "big", "1366x768"}) {
+        a = resolved(fsr, nullptr, nullptr, bad);
+        check(a.output_scale == 1.5f &&
+                  log == std::vector<std::string>{std::string("display: TTT2_UPSCALE_TO=") + bad +
+                                                  " is not auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or "
+                                                  "5120x2880, 1, 1.5, 2, 3 or 4, ignored"},
+              std::string("TTT2_UPSCALE_TO=") + bad + ": " + text_of(a) + ", " + joined(log));
+    }
+    a = resolved(plain, nullptr, nullptr, "2160");
+    check(a.upscaler == Upscaler::kOff && a.output_scale == a.scale, "TTT2_UPSCALE_TO without an upscaler: " +
+                                                                         text_of(a));
+    a = resolved(plain, nullptr, nullptr, "3");
+    check(a.upscaler == Upscaler::kOff && a.scale == 0.75f && a.output_scale == 0.75f && log.size() == 1,
+          "TTT2_UPSCALE_TO=3 without an upscaler: not read: " + text_of(a));
+
+    // TTT2_SCALE over the file's resolution, then never above the target; the
+    // log in the order the variables are read.
+    a = resolved(fsr, "3", "fsr4", "1.5");
+    check(a.upscaler == Upscaler::kFsr4 && a.scale == 1.5f && a.output_scale == 1.5f &&
+              log == std::vector<std::string>{"display: TTT2_SCALE=3: 3840x2160", "display: TTT2_UPSCALER=fsr4",
+                                              "display: TTT2_UPSCALE_TO=1.5: 1920x1080"},
+          "TTT2_SCALE=3, TTT2_UPSCALER=fsr4, TTT2_UPSCALE_TO=1.5: " + text_of(a) + ", " + joined(log));
+    a = resolved(fsr, "0.75", nullptr, nullptr);
+    check(a.scale == 0.75f && a.output_scale == 1.5f, "TTT2_SCALE=0.75 under the file's target: " + text_of(a));
 }
 
 void test_active() {
@@ -753,17 +1043,20 @@ int main(int argc, char** argv) {
     test_resolutions();
     test_auto_scale();
     test_window_size();
+    test_scales();
     test_parse_good();
     test_comments();
     test_bad();
     test_duplicates();
     test_format();
+    test_format_upscaler();
     test_picture();
     test_fighter_detail();
     test_deep_snow();
     test_path(scratch);
     test_load(scratch);
     test_resolve();
+    test_resolve_upscaler();
 
     fs::remove_all(scratch);
     if (g_failures == 0) std::printf("display_settings_test: all passed\n");

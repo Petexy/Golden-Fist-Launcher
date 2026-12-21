@@ -187,7 +187,10 @@ void display(const fs::path& scratch) {
     CHECK(d.set("fullscreen", 1));
     CHECK(d.settings().fullscreen);
     CHECK(read(file).find("fullscreen = yes") != std::string::npos);
-    CHECK(d.set("resolution", 2));
+    const int k1080 = static_cast<int>(std::find(std::begin(display::kResolutions), std::end(display::kResolutions),
+                                                 display::Resolution::k1080) -
+                                       std::begin(display::kResolutions));
+    CHECK(d.set("resolution", k1080));
     CHECK(d.settings().resolution == display::Resolution::k1080);
     CHECK(!d.set("volume", 1));
     CHECK(d.performance());

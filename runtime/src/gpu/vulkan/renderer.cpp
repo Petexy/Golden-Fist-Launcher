@@ -84,13 +84,12 @@ Renderer::Renderer() {
     if (const char* f = std::getenv("TTT2_TRACE_FRAME")) trace_frame_ = std::strtoull(f, nullptr, 10);
     // Render scale: the run's (display.ini's resolution or TTT2_SCALE, set
     // by the window), else enough to cover the display (2 on 1080p and
-    // 1440p, 3 on 4K).
-    if (const float chosen = host::display::active().scale; chosen > 0) {
-        scale_ = chosen;
-    } else {
+    // 1440p, 3 on 4K); with an upscaler, half of what it makes
+    // (display::scales).
+    {
         uint32_t dw = 0, dh = 0;
         host::display_size(dw, dh);
-        scale_ = host::display::auto_scale(dh);
+        scale_ = host::display::scales(host::display::active(), dh).render;
     }
     picture_aspect_ = host::picture_aspect();
     set_picture(picture_aspect_);

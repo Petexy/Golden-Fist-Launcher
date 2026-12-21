@@ -23,7 +23,7 @@ namespace display = cafe::host::display;
 // replace_file writes it).
 bool save_display(const fs::path& file, const display::Settings& settings, std::string* error = nullptr);
 
-// As the Settings page names it: "Automatic", "1280 × 720", ...
+// As the Settings page names it: "Automatic", "854 × 480", "1280 × 720", ...
 std::string resolution_label(display::Resolution resolution);
 // What Automatic draws at on a display that many pixels high: "2560 × 1440".
 std::string automatic_size(uint32_t display_height);

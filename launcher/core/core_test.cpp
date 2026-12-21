@@ -1106,7 +1106,19 @@ void test_display(const fs::path& root) {
             }
         }
     }
-    check(saved == 48, "display: all 48 saved");
+    const int every = static_cast<int>(2 * std::size(display::kResolutions) * 2 * 2);
+    check(saved == every, "display: all " + std::to_string(every) + " saved");
+    // The upscaler and its target, each value (written whole, as above).
+    for (const display::Upscaler upscaler : display::kUpscalers) {
+        for (const display::Resolution target : display::kUpscaleTargets) {
+            display::Settings settings;
+            settings.upscaler = upscaler;
+            settings.upscale_to = target;
+            const std::string what = "display: round trip of upscaler " + std::string(display::name_of(upscaler)) +
+                                     " to " + std::string(display::name_of(target));
+            check(save_display(file, settings) && display::load(file).settings == settings, what);
+        }
+    }
     std::error_code ec;
     size_t files = 0;
     for (const auto& entry : fs::directory_iterator(file.parent_path(), ec)) files += entry.path() == file ? 1 : 100;
@@ -1159,6 +1171,9 @@ void test_display(const fs::path& root) {
     check(unreadable_reason("something else", file) == "something else", "display: other reasons as they are");
 
     check(resolution_label(display::Resolution::kAuto) == "Automatic" &&
+              resolution_label(display::Resolution::k360) == "640 \u00d7 360" &&
+              resolution_label(display::Resolution::k480) == "854 \u00d7 480" &&
+              resolution_label(display::Resolution::k540) == "960 \u00d7 540" &&
               resolution_label(display::Resolution::k720) == "1280 \u00d7 720" &&
               resolution_label(display::Resolution::k1080) == "1920 \u00d7 1080" &&
               resolution_label(display::Resolution::k2880) == "5120 \u00d7 2880",

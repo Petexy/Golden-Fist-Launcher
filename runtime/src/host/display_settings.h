@@ -7,9 +7,19 @@
 // space):
 //
 //   fullscreen    = yes | no     start fullscreen (F11 still switches); no
-//   resolution    = auto | 1280x720 | 1920x1080 | 2560x1440 | 3840x2160 |
-//                   5120x2880    the size the game draws at; auto
-//                   (Android: also 640x360 and 960x540)
+//   resolution    = auto | 640x360 | 854x480 | 960x540 | 1280x720 |
+//                   1920x1080 | 2560x1440 | 3840x2160 | 5120x2880
+//                                the size the game draws at; auto (with an
+//                                upscaler: half of upscale_to's)
+//   upscaler      = off | fsr3 | fsr4  draw at the resolution and scale the
+//                                picture up to upscale_to with AMD FSR 3 or
+//                                FSR 4; off (Android: always off)
+//   upscale_to    = auto | 1280x720 | 1920x1080 | 2560x1440 | 3840x2160 |
+//                   5120x2880    the size the upscaler makes (the window's
+//                                size too); auto: the display's height (1.5
+//                                times the title's 720 lines on 1080p). Only
+//                                read with an upscaler; a resolution above it
+//                                draws at it
 //   interpolation = yes | no     120 frames per second on displays of 100 Hz
 //                                and more (60 below); yes
 //   input_delay   = yes | no     the Wii U game's two frames between a button
@@ -38,9 +48,9 @@
 //                                flat snow, as the Wii U game has it; yes
 //                                (Android: no)
 //
-// The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_FPS, TTT2_INPUT_DELAY,
-// TTT2_ASYNC_SHADERS, TTT2_PICTURE, TTT2_FIGHTER_DETAIL and TTT2_DEEP_SNOW
-// still win.
+// The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_UPSCALER,
+// TTT2_UPSCALE_TO, TTT2_FPS, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
+// TTT2_PICTURE, TTT2_FIGHTER_DETAIL and TTT2_DEEP_SNOW still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
 
@@ -54,19 +64,31 @@
 
 namespace cafe::host::display {
 
-// The render resolution: the title's 1280x720 times a scale.
+// The render resolution: the title's 1280x720 times a scale. (The numbers
+// are only this program's: the file has the names.)
+enum class Resolution : uint8_t { kAuto, k720, k1080, k1440, k2160, k2880, k360, k540, k480 };
 #if !defined(__ANDROID__)
-enum class Resolution : uint8_t { kAuto, k720, k1080, k1440, k2160, k2880 };
-inline constexpr Resolution kResolutions[] = {Resolution::kAuto,  Resolution::k720,  Resolution::k1080,
+// Below the title's size a computer draws for an upscaler (or a slow GPU).
+inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k360,  Resolution::k480,
+                                              Resolution::k540,  Resolution::k720,  Resolution::k1080,
                                               Resolution::k1440, Resolution::k2160, Resolution::k2880};
 #else
 // Phones also draw at less than the title's size, where most of their GPUs
 // spend 20 ms or more on a fight's frame at 1280x720 (the picture is
 // scaled up to the screen), and never at more than a phone's screen has.
-enum class Resolution : uint8_t { kAuto, k720, k1080, k1440, k2160, k2880, k360, k540 };
 inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k360,  Resolution::k540,
                                               Resolution::k720,  Resolution::k1080, Resolution::k1440};
 #endif
+
+// What draws the picture at the size the player sees from the smaller one
+// the game draws: nothing (the picture is scaled to the window as it is),
+// AMD FSR 3 (our own build of FSR 3.1, on every computer) or FSR 4 (AMD's
+// own, where the GPU and system have it; else FSR 3).
+enum class Upscaler : uint8_t { kOff, kFsr3, kFsr4 };
+inline constexpr Upscaler kUpscalers[] = {Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4};
+// The sizes an upscaler makes (kAuto: the display's).
+inline constexpr Resolution kUpscaleTargets[] = {Resolution::kAuto,  Resolution::k720,  Resolution::k1080,
+                                                 Resolution::k1440, Resolution::k2160, Resolution::k2880};
 
 // The picture's shape on a screen that is not 16:9.
 enum class Picture : uint8_t { kFill, k16x9 };
@@ -101,18 +123,31 @@ struct Settings {
     Picture picture = Picture::kFill;
     FighterDetail fighter_detail = kDefaultFighterDetail;
     bool deep_snow = kDefaultDeepSnow;
+    Upscaler upscaler = Upscaler::kOff;
+    Resolution upscale_to = Resolution::kAuto; // one of kUpscaleTargets
     bool operator==(const Settings&) const = default;
 };
 
-// 0 for kAuto, else 1, 1.5, 2, 3 or 4 (Android: also 0.5 and 0.75).
+// 0 for kAuto, else 0.5, 2/3, 0.75, 1, 1.5, 2, 3 or 4 (2.0f / 3 for
+// 854x480: the renderer fits it so that the title's 720 lines are 480).
 float scale_of(Resolution resolution);
 // Its value in the file: "auto", "1280x720", ...
 std::string_view name_of(Resolution resolution);
 // A value of the file (letters in either case), nullopt for none.
 std::optional<Resolution> resolution_named(std::string_view name);
-// TTT2_SCALE's value: 1, 1.5, 2, 3 or 4 ("2.0" too; Android: also 0.5 and
-// 0.75); nullopt otherwise.
+// TTT2_SCALE's value: 0.5, 0.667 (2/3, to three places or more), 0.75, 1,
+// 1.5, 2, 3 or 4 ("2.0" too); nullopt otherwise.
 std::optional<Resolution> resolution_of_scale(std::string_view text);
+// The upscaler's value in the file: "off", "fsr3", "fsr4"; and back (either
+// case; nullopt for none).
+std::string_view name_of(Upscaler upscaler);
+std::optional<Upscaler> upscaler_named(std::string_view name);
+// upscale_to's value (letters in either case): one of kUpscaleTargets' names;
+// nullopt otherwise.
+std::optional<Resolution> upscale_target_named(std::string_view name);
+// TTT2_UPSCALE_TO's value: "auto", a name of kUpscaleTargets or its scale
+// as TTT2_SCALE's (1, 1.5, 2, 3 or 4); nullopt otherwise.
+std::optional<Resolution> upscale_target_of(std::string_view text);
 // The picture's value in the file: "fill", "16:9"; and back (either case;
 // nullopt for none).
 std::string_view name_of(Picture picture);
@@ -137,11 +172,12 @@ float auto_scale(uint32_t display_height);
 inline constexpr float kInterpolationHz = 100.0f;
 
 // The window's size in the desktop's units (SDL sizes windows in them; a
-// unit is `density` pixels): the render size when the scale is chosen
-// (not 0) and that fits on the desktop with room to spare (64 units
-// across, 128 down: panels, the title bar), else the largest multiple of
-// 640x360 that fits so (640x360 at least).
-std::pair<int, int> window_size(int desktop_width, int desktop_height, float density, float scale);
+// unit is `density` pixels): the size the player sees (Active's
+// output_scale: the render size, or with an upscaler the size it makes)
+// when that is chosen (not 0) and fits on the desktop with room to spare
+// (64 units across, 128 down: panels, the title bar), else the largest
+// multiple of 640x360 that fits so (640x360 at least).
+std::pair<int, int> window_size(int desktop_width, int desktop_height, float density, float output_scale);
 
 // A line left out, and why.
 struct Warning {
@@ -179,26 +215,46 @@ Loaded load(const std::filesystem::path& file);
 // What this run uses, the environment applied.
 struct Active {
     bool fullscreen = false;
-    float scale = 0;  // 0: automatic, auto_scale() of the display
+    float scale = 0;  // the render scale; 0: automatic (scales() says which)
     uint32_t fps = 0; // 0: 120 on displays of 100 Hz and more, else 60
     std::optional<uint32_t> input_delay = 0; // frames in place of the title's own 2; nullopt: its own
     bool async_shaders = false;              // shaders compile in the background
     bool fill = true;                        // the picture fills a screen that is not 16:9
+    // The scale of what the player sees: the TV image the upscaler writes, the
+    // window. Upscaler off: always `scale` (the game as before). On: upscale_to's,
+    // 0 automatic; `scale` is then never above it when both are chosen.
+    float output_scale = 0;
+    Upscaler upscaler = Upscaler::kOff;
     bool operator==(const Active&) const = default;
 };
+
+// A run's scales on a display `display_height` pixels high (0: not known),
+// the automatic ones decided. Upscaler off: both the render scale (`scale`,
+// else auto_scale()). On: output = output_scale, else the display's height
+// over 720 exactly (1.5 on 1080p, 2 on 1440p, 3 on 4K; 1 to 4); render =
+// `scale`, else half the output (FSR's Performance), at most the output (at
+// the output FSR only smooths edges).
+struct Scales {
+    float render = 1;
+    float output = 1;
+    bool operator==(const Scales&) const = default;
+};
+Scales scales(const Active& active, uint32_t display_height);
 
 // The most frames TTT2_INPUT_DELAY gives (the most Practice's Input Delay
 // setting gives).
 inline constexpr uint32_t kMaxInputDelay = 15;
 
 // `settings` with the environment's values (nullptr or empty: not set):
-// TTT2_FULLSCREEN=1 fullscreen (another value windowed), TTT2_SCALE=1, 1.5,
-// 2, 3 or 4, TTT2_FPS a frame rate (60, 120, 180, 240), TTT2_INPUT_DELAY
-// frames (0 to kMaxInputDelay), TTT2_ASYNC_SHADERS=1 or 0, TTT2_PICTURE=fill
-// or 16:9. Values that are not used get a line in `log`.
+// TTT2_FULLSCREEN=1 fullscreen (another value windowed), TTT2_SCALE a
+// render scale (resolution_of_scale), TTT2_FPS a frame rate (60, 120, 180,
+// 240), TTT2_INPUT_DELAY frames (0 to kMaxInputDelay), TTT2_ASYNC_SHADERS=1
+// or 0, TTT2_PICTURE=fill or 16:9, TTT2_UPSCALER=off, fsr3 or fsr4,
+// TTT2_UPSCALE_TO an upscale target (upscale_target_of). Values that are
+// not used get a line in `log`.
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
                const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
-               const char* picture = nullptr);
+               const char* picture = nullptr, const char* upscaler = nullptr, const char* upscale_to = nullptr);
 
 // The window sets these before the renderer starts (defaults until then).
 const Active& active();
