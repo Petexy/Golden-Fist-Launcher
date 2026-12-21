@@ -42,6 +42,7 @@ home() {
 }
 
 # run HOME ACTIONS: the launcher's output in HOME/out.txt, its sound in HOME/audio.raw (F32 stereo 48 kHz)
+# (In real time: the disk driver writes the sound as it plays, the test clock would not wait for it.)
 run() {
     local h=$1
     env -u DISPLAY -u WAYLAND_DISPLAY -u APPIMAGE -u APPDIR -u DBUS_SESSION_BUS_ADDRESS \
@@ -50,7 +51,7 @@ run() {
         SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE="$h/audio.raw" \
         TTT2_KIT="$STUB/kit" TTT2_IMPORTER="$STUB/importer" TTT2_PYTHON="$PYTHON" \
         TTT2_STUB_CASE="$STUB/../../../model/tests/golden/installed/case.json" \
-        TTT2_LAUNCHER_RELEASES="file://$h/no-release.json" TTT2_LAUNCHER_TEST_CUES=1 \
+        TTT2_LAUNCHER_RELEASES="file://$h/no-release.json" TTT2_LAUNCHER_TEST_CUES=1 TTT2_LAUNCHER_TEST_REAL_TIME=1 \
         TTT2_LAUNCHER_TEST_ACTIONS="$2" timeout 120 "$LAUNCHER" > "$h/out.txt" 2>&1
     local code=$?
     [ "$code" = 0 ] || fail "$h: exit code $code: $(tail -n 5 "$h/out.txt")"

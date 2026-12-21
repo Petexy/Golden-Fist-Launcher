@@ -3700,7 +3700,17 @@ debugging:
 The launcher (`launcher/app`, `ttt2-launcher`) runs by itself for tests,
 through the same code as its buttons (only the file pickers and the
 confirmations are left out); `--screenshot FILE` saves its window once it
-has loaded, then quits:
+has loaded, then quits. An offscreen test run keeps its own clock while
+nothing real is under way (no program, thread, task, game or update): 1/60 s
+a frame while anything moves, then straight on to what the step waits for
+(the 400 ms an action waits for everything to settle, a `wait:`), and real
+time again while a program or thread works. Its frames are laid out,
+audited and painted as ever, but only those a picture is taken of are
+rasterized: SDL's software renderer was nearly all of a run's time, and
+the real waits most of the rest (the three longest launcher tests took 29
+of CI's 40 minutes; the whole ctest now takes under 4, four tests at a
+time). `TTT2_LAUNCHER_TEST_REAL_TIME=1` keeps real time and every frame
+(`tests/sounds.sh`: the sounds as the disk audio driver plays them):
 
 | Variable | Effect |
 | --- | --- |

@@ -167,6 +167,7 @@ bool App::open_window() {
     wo.size = {static_cast<float>(w), static_cast<float>(h)};
     wo.min_size = o_.testing ? Vec2{320, 240} : Vec2{960, 600};
     wo.offscreen = (o_.testing && !o_.real_window) || o_.offscreen;
+    test_clock_ = o_.testing && !o_.real_window && !std::getenv("TTT2_LAUNCHER_TEST_REAL_TIME");
     wo.quiet = !o_.smoke.empty();
     wo.forced_scale = o_.scale;
 #ifndef _WIN32
@@ -414,6 +415,7 @@ int App::run() {
         }
         sounds_tick();
         if (o_.testing) test_tick(now());
+        if (test_clock_) test_clock(now());
     }
     finish_sounds();
     model_.reset();
@@ -521,8 +523,8 @@ bool App::pump_input(double t, double draw_at) {
     bool got;
     bool changed = false;
     if (o_.testing) {
-        // (Offscreen: no vsync to pace the loop.)
-        got = SDL_WaitEventTimeout(&ev, 8);
+        // (Offscreen: no vsync to pace the loop. The test clock's own time, nothing real under way: no wait.)
+        got = test_clock_ && clock_.held() && !test_real_work(t) ? SDL_PollEvent(&ev) : SDL_WaitEventTimeout(&ev, 8);
     } else if (draw_at <= t) {
         got = SDL_PollEvent(&ev);
     } else {
@@ -771,10 +773,18 @@ void App::frame(double t) {
     window_.set_drag_area({0, 0, in.size.x, theme::kTopBand},
                           {ui_->rect("tabs"), ui_->rect("sound"), ui_->rect("frame")});
 
+    // (A test run's frame no picture is taken of: worked out, audited and painted, not rasterized. The first whole
+    // frame after dry ones draws the stage's layer again: the dry ones left it as it was.)
+    const bool dry = test_dry(t);
+    if (!dry && dried_) textures_->targets_reset();
+    dried_ = dry;
+    canvas_->set_dry(dry);
     const Vec2 px = window_.pixels();
     canvas_->begin(window_.scale(), static_cast<int>(px.x), static_cast<int>(px.y));
-    SDL_SetRenderDrawColor(window_.renderer(), 3, 3, 6, 255);
-    SDL_RenderClear(window_.renderer());
+    if (!dry) {
+        SDL_SetRenderDrawColor(window_.renderer(), 3, 3, 6, 255);
+        SDL_RenderClear(window_.renderer());
+    }
     wipe_->set_area(theme::kTopBand, in.size.y - theme::kBottomBand);
     wipe_->begin_frame(*canvas_, in.size);
     stage_->draw(*canvas_, t);

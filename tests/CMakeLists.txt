@@ -253,6 +253,8 @@ if(Python3_Interpreter_FOUND)
     if(character_import_modules EQUAL 0)
         add_test(NAME character_import_test
             COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s "${CMAKE_SOURCE_DIR}/tools/characters/tests")
+        # (About a minute on CI: started among the first in ctest -j.)
+        set_tests_properties(character_import_test PROPERTIES COST 50)
     else()
         message(STATUS "character_import_test disabled: needs Python 3 with numpy and Pillow")
     endif()
