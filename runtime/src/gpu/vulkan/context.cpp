@@ -3,6 +3,7 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "gpu/backend.h"
+#include "host/display_settings.h"
 #if defined(__ANDROID__)
 #include "gpu/vulkan/loader.h"
 #endif
@@ -13,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <shaderc/shaderc.h>
@@ -35,6 +37,22 @@ void check_failed(const char* expression, VkResult result, const char* file, int
 }
 
 namespace {
+
+// Whether the run has an upscaler (display.ini's upscaler, TTT2_UPSCALER
+// over it, as display::resolve takes them): the device can be made before
+// the window resolves the settings (prepare_guest_memory).
+bool upscaler_chosen() {
+#if defined(__ANDROID__)
+    return false;
+#else
+    if (const char* e = std::getenv("TTT2_UPSCALER"); e != nullptr && *e != '\0') {
+        if (const std::optional<host::display::Upscaler> u = host::display::upscaler_named(e)) {
+            return *u != host::display::Upscaler::kOff;
+        }
+    }
+    return host::display::load(host::display::file_path()).settings.upscaler != host::display::Upscaler::kOff;
+#endif
+}
 
 bool has_extension(const std::vector<VkExtensionProperties>& list, const char* name) {
     for (const auto& e : list) {
@@ -525,13 +543,147 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
+    // An upscaler's (FSR's) optional features, only with one chosen and only
+    // those the device has: FSR 3's half floats, 16-bit storage and integers,
+    // subgroup size control, typed storage-image reads; FSR 4's cooperative
+    // matrices, 8-bit floats, compute derivatives, 8-bit integers, the memory
+    // model, variable pointers, integer dot products. (Without an upscaler
+    // the device is as before: features can change a driver's paths.) Should
+    // the driver refuse the device with them, it is made without.
+    const VkPhysicalDeviceFeatures2 e2_plain = e2;
+    const VkPhysicalDeviceVulkan12Features e12_plain = e12;
+    const VkPhysicalDeviceVulkan13Features e13_plain = e13;
+    const size_t extensions_plain = device_extensions.size();
+    VkPhysicalDeviceVulkan11Features e11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR ecoop{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+    VkPhysicalDeviceShaderFloat8FeaturesEXT efloat8{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+#endif
+#ifdef VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR ederiv{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+#endif
+    std::string upscaler_features, upscaler_missing;
+    if (upscaler_chosen()) {
+        VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &f11;
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+        VkPhysicalDeviceCooperativeMatrixFeaturesKHR fcoop{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+        const bool has_coop = has_extension(available, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
+        if (has_coop) fcoop.pNext = query.pNext, query.pNext = &fcoop;
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        VkPhysicalDeviceShaderFloat8FeaturesEXT ffloat8{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+        const bool has_float8 = has_extension(available, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME);
+        if (has_float8) ffloat8.pNext = query.pNext, query.pNext = &ffloat8;
+#endif
+#ifdef VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME
+        VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR fderiv{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+        const bool has_deriv = has_extension(available, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME);
+        if (has_deriv) fderiv.pNext = query.pNext, query.pNext = &fderiv;
+#endif
+        vkGetPhysicalDeviceFeatures2(physical, &query);
+        const auto take = [&](VkBool32 have, VkBool32& enable, const char* name) {
+            if (have) enable = VK_TRUE;
+            (have ? upscaler_features : upscaler_missing) += std::string(" ") + name;
+            return have != VK_FALSE;
+        };
+        // FSR 3.
+        bool half = take(f12.shaderFloat16, e12.shaderFloat16, "shaderFloat16");
+        half = take(f11.storageBuffer16BitAccess, e11.storageBuffer16BitAccess, "storageBuffer16BitAccess") && half;
+        half = take(f11.uniformAndStorageBuffer16BitAccess, e11.uniformAndStorageBuffer16BitAccess,
+                    "uniformAndStorageBuffer16BitAccess") &&
+               half;
+        upscaler_half = half;
+        take(af.shaderInt16, ef.shaderInt16, "shaderInt16");
+        take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");
+        take(f13.computeFullSubgroups, e13.computeFullSubgroups, "computeFullSubgroups");
+        take(af.shaderStorageImageExtendedFormats, ef.shaderStorageImageExtendedFormats,
+             "shaderStorageImageExtendedFormats");
+        take(af.shaderStorageImageReadWithoutFormat, ef.shaderStorageImageReadWithoutFormat,
+             "shaderStorageImageReadWithoutFormat");
+        // FSR 4.
+        bool fsr4 = take(f12.shaderInt8, e12.shaderInt8, "shaderInt8");
+        fsr4 = take(f12.vulkanMemoryModel, e12.vulkanMemoryModel, "vulkanMemoryModel") && fsr4;
+        fsr4 = take(f11.variablePointers, e11.variablePointers, "variablePointers") && fsr4;
+        fsr4 = take(f11.variablePointersStorageBuffer, e11.variablePointersStorageBuffer, "variablePointersStorageBuffer") && fsr4;
+        fsr4 = take(f13.shaderIntegerDotProduct, e13.shaderIntegerDotProduct, "shaderIntegerDotProduct") && fsr4;
+        e11.pNext = e2.pNext;
+        e2.pNext = &e11;
+        const auto extension = [&](bool have, const char* name, void* features, void*& next) {
+            if (!have) {
+                upscaler_missing += std::string(" ") + name;
+                return false;
+            }
+            device_extensions.push_back(name);
+            upscaler_features += std::string(" ") + name;
+            next = e2.pNext;
+            e2.pNext = features;
+            return true;
+        };
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+        ecoop.cooperativeMatrix = VK_TRUE;
+        const bool coop = extension(has_coop && fcoop.cooperativeMatrix, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, &ecoop,
+                                    ecoop.pNext);
+        fsr4 = coop && fsr4;
+#else
+        const bool coop = false;
+        fsr4 = false;
+        upscaler_missing += " VK_KHR_cooperative_matrix (not in these headers)";
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+        efloat8.shaderFloat8 = VK_TRUE;
+        efloat8.shaderFloat8CooperativeMatrix = coop && ffloat8.shaderFloat8CooperativeMatrix;
+        fsr4 = extension(has_float8 && ffloat8.shaderFloat8, VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, &efloat8,
+                         efloat8.pNext) &&
+               efloat8.shaderFloat8CooperativeMatrix && fsr4;
+#else
+        (void)coop;
+        fsr4 = false;
+        upscaler_missing += " VK_EXT_shader_float8 (not in these headers)";
+#endif
+#ifdef VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME
+        ederiv.computeDerivativeGroupLinear = VK_TRUE;
+        fsr4 = extension(has_deriv && fderiv.computeDerivativeGroupLinear, VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME,
+                         &ederiv, ederiv.pNext) &&
+               fsr4;
+#else
+        fsr4 = false;
+        upscaler_missing += " VK_KHR_compute_shader_derivatives (not in these headers)";
+#endif
+        upscaler_fsr4 = fsr4;
+    }
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &e2;
     dci.queueCreateInfoCount = present_family != UINT32_MAX ? 2 : 1;
     dci.pQueueCreateInfos = qci;
     dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
     dci.ppEnabledExtensionNames = device_extensions.data();
-    VK_CHECK(vkCreateDevice(physical, &dci, nullptr, &device));
+    VkResult made = vkCreateDevice(physical, &dci, nullptr, &device);
+    if (made != VK_SUCCESS && !upscaler_features.empty()) {
+        std::fprintf(stderr, "ttt2: GPU: the driver refused the device with the upscaler's features (%d): made without "
+                             "them\n",
+                     static_cast<int>(made));
+        e2 = e2_plain;
+        e12 = e12_plain;
+        e13 = e13_plain;
+        device_extensions.resize(extensions_plain);
+        dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+        dci.ppEnabledExtensionNames = device_extensions.data();
+        upscaler_features.clear();
+        upscaler_half = upscaler_fsr4 = false;
+        made = vkCreateDevice(physical, &dci, nullptr, &device);
+    }
+    if (made != VK_SUCCESS) check_failed("vkCreateDevice(physical, &dci, nullptr, &device)", made, __FILE__, __LINE__);
+    if (!upscaler_features.empty() || !upscaler_missing.empty()) {
+        std::fprintf(stderr, "ttt2: GPU: for the upscaler:%s%s%s (FSR 3 in half floats: %s; FSR 4's features: %s)\n",
+                     upscaler_features.c_str(), upscaler_missing.empty() ? "" : "; the device lacks",
+                     upscaler_missing.c_str(), upscaler_half ? "yes" : "no", upscaler_fsr4 ? "all" : "not all");
+    }
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     if (present_family != UINT32_MAX) vkGetDeviceQueue(device, present_family, 0, &present_queue);
     if (moved_memory) {

@@ -63,6 +63,9 @@ struct Context {
     uint32_t present_family = UINT32_MAX;
     VkQueue present_queue = VK_NULL_HANDLE;
     bool storage_without_format = false;
+    // With an upscaler chosen (Context::init): FSR 3's half floats and
+    // 16-bit storage enabled; all of FSR 4's features enabled.
+    bool upscaler_half = false, upscaler_fsr4 = false;
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
     bool custom_border_color = false;
