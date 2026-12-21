@@ -196,6 +196,46 @@ run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focu
 clean "$h"
 [ "$(grep -c '@cue toggle' "$h/out.txt")" = 2 ] || fail "touch-arrow-twice: $(grep -c '@cue toggle' "$h/out.txt") changes"
 [ "$(picture_of "$h")" = fill ] || fail "touch-arrow-twice: Picture is '$(picture_of "$h")'"
+# Upscaling (computers): Upscale to stays greyed while upscaling is off, and every way of changing it says why
+# (Enter, the pad's A, Left and Right, a click on the row or an arrow, a finger on an arrow, a choice on the blue side):
+# a refusal, nothing written. On, the same ways change it; its choices are only the sizes from Resolution's up, and
+# Resolution raised past it moves it up (said on the blue side).
+display_value() { sed -n "s/^$2 = \([^ ]*\).*/\1/p" "$1/.config/ttt2/display.ini" 2>/dev/null; }
+for way in "greyed-enter press:Return" "greyed-pad pad:south" "greyed-right press:Right" "greyed-left press:Left" \
+    "greyed-click click:upscale-to" "greyed-arrow tap:upscale-to@30" "greyed-chip click:sv/chips/2" \
+    "greyed-tap-chip tap:sv/chips/2"; do
+    read -r name step <<< "$way"
+    h=$(home "$name")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:upscale-to;wait:0.4;$step;wait:0.5;focused;quit"
+    clean "$h"
+    has "$h" '@cue refuse'
+    has "$h" '@toast Upscale to: Upscaling is off.'
+    hasnt "$h" '@cue toggle'
+    [ -z "$(display_value "$h" upscale_to)" ] || fail "$name: a greyed Upscale to was written"
+done
+for way in "upscale-right press:Right 1280x720" "upscale-left press:Left 5120x2880" "upscale-enter press:Return 1280x720" \
+    "upscale-pad pad:south 1280x720" "upscale-click click:upscale-to 1280x720" "upscale-arrow tap:upscale-to@30 1280x720" \
+    "upscale-chip tap:sv/chips/3 2560x1440"; do
+    read -r name step want <<< "$way"
+    h=$(home "$name")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:upscaler;wait:0.4;press:Right;focus:upscale-to;wait:0.4;$step;wait:0.5;quit"
+    clean "$h"
+    hasnt "$h" '@cue refuse'
+    [ "$(display_value "$h" upscaler)" = fsr3 ] || fail "$name: Upscaling is '$(display_value "$h" upscaler)', not fsr3"
+    [ "$(display_value "$h" upscale_to)" = "$want" ] ||
+        fail "$name: Upscale to is '$(display_value "$h" upscale_to)' after $step, not $want"
+done
+# The test actions, as the row: a target below Resolution is not offered; raised past it, the target moves up.
+h=$(home upscale-actions)
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=upscale-to:1920x1080;upscaler:fsr3;resolution:1920x1080;upscale-to:1280x720;upscale-to:1920x1080;resolution:2560x1440;tap:sec:display;focus:resolution;wait:0.4;focused;quit"
+grep -q '@audit failed' "$h/out.txt" && fail "upscale-actions: $(grep -m 3 '@audit failed' "$h/out.txt")"
+has "$h" '@test upscale-to:1920x1080 failed Upscaling is off.'
+has "$h" '@test upscaler:fsr3 ok .*upscaler fsr3, upscale to auto'
+has "$h" '@test upscale-to:1280x720 failed no upscale-to 1280x720 offered'
+has "$h" '@test resolution:2560x1440 ok .*resolution 2560x1440, .*upscale to 2560x1440'
+has "$h" '@test focused ok focus resolution'
+[ "$(display_value "$h" upscale_to)" = 2560x1440 ] || fail "upscale-actions: Upscale to did not move up"
+
 # A key row: a tap reads about it (choosing its key takes a keyboard, whose Enter starts it); the mouse's click starts it.
 h=$(home touch-key)
 run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:keyboard;tap:key:face_right;wait:0.5;focused;quit"
@@ -221,7 +261,7 @@ for how in touch keys; do
     printf 'text_size=150\n' > "$h/.config/ttt2/launcher.ini"
     back="tap:tab:home;tap:tab:settings"
     [ "$how" = keys ] && back="press:e;press:q"
-    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
     clean_but_view() { grep -q '@audit failed' "$1/out.txt" && fail "$1: $(grep -m 3 '@audit failed' "$1/out.txt")"; }
     clean_but_view "$h"
     if [ "$how" = touch ]; then

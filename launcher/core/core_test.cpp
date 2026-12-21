@@ -1237,6 +1237,56 @@ void test_display(const fs::path& root) {
                   "These displays refresh at up to 75 Hz: the game stays at 60 fps." &&
               note({{1080, 60000}, {1440, 144000}}).empty() && note({{1080, 60000}, {1440, 0}}).empty(),
           "display: the 60 fps note, more monitors");
+
+    // Upscaling's choices and notes (computers): FSR 4 where offered or already chosen; targets at least the
+    // resolution (a smaller one written by hand kept in its place); a resolution raised past the target moves it.
+    using display::Resolution;
+    using display::Upscaler;
+    check(upscaler_label(Upscaler::kOff) == "Off" && upscaler_label(Upscaler::kFsr3) == "FSR 3" &&
+              upscaler_label(Upscaler::kFsr4) == "FSR 4" &&
+              upscaler_choices(false, Upscaler::kOff) == std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3} &&
+              upscaler_choices(true, Upscaler::kOff) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4} &&
+              upscaler_choices(false, Upscaler::kFsr4) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4},
+          "display: the upscalers offered");
+    check(upscale_target_choices(Resolution::kAuto, Resolution::kAuto) ==
+                  std::vector<Resolution>(std::begin(display::kUpscaleTargets), std::end(display::kUpscaleTargets)) &&
+              upscale_target_choices(Resolution::k360, Resolution::kAuto) ==
+                  std::vector<Resolution>(std::begin(display::kUpscaleTargets), std::end(display::kUpscaleTargets)) &&
+              upscale_target_choices(Resolution::k1080, Resolution::kAuto) ==
+                  std::vector<Resolution>{Resolution::kAuto, Resolution::k1080, Resolution::k1440, Resolution::k2160,
+                                          Resolution::k2880} &&
+              upscale_target_choices(Resolution::k2880, Resolution::kAuto) ==
+                  std::vector<Resolution>{Resolution::kAuto, Resolution::k2880} &&
+              upscale_target_choices(Resolution::k1440, Resolution::k720) ==
+                  std::vector<Resolution>{Resolution::kAuto, Resolution::k720, Resolution::k1440, Resolution::k2160,
+                                          Resolution::k2880},
+          "display: the upscale targets offered");
+    check(target_for(Resolution::k1440, Resolution::k1080) == Resolution::k1440 &&
+              target_for(Resolution::k1080, Resolution::k1080) == Resolution::k1080 &&
+              target_for(Resolution::k540, Resolution::k720) == Resolution::k720 &&
+              target_for(Resolution::k2160, Resolution::kAuto) == Resolution::kAuto &&
+              target_for(Resolution::kAuto, Resolution::k720) == Resolution::k720 &&
+              target_for(Resolution::k2880, Resolution::k720) == Resolution::k2880,
+          "display: the target moved up with the resolution");
+    display::Settings up;
+    up.upscaler = Upscaler::kFsr3;
+    const std::string half = "With upscaling, Automatic draws at half of Upscale to's size";
+    check(upscaled_automatic_note(up, {{1440, 60000}}) == half + " (1280 × 720 here)." &&
+              upscaled_automatic_note(up, {{1080, 60000}}) == half + " (960 × 540 here)." &&
+              upscaled_automatic_note(up, {}) == half + "." &&
+              upscaled_automatic_note(up, {{1080, 0}, {1440, 0}}) == half + ".",
+          "display: Automatic with upscaling, the display's target");
+    up.upscale_to = Resolution::k2160;
+    check(upscaled_automatic_note(up, {}) == half + " (1920 × 1080 here)." &&
+              upscaled_automatic_note(up, {{1080, 0}, {1440, 0}}) == half + " (1920 × 1080 here).",
+          "display: Automatic with upscaling, a target chosen");
+    check(upscale_target_note({{1440, 60000}}) == "Automatic on this display: 2560 × 1440." &&
+              upscale_target_note({{1080, 60000}}) == "Automatic on this display: 1920 × 1080." &&
+              upscale_target_note({{1080, 0}, {1440, 0}}) == "Automatic goes by the main display." &&
+              upscale_target_note({}).empty() && upscale_target_note({{0, 60000}}).empty(),
+          "display: Upscale to's Automatic note");
 }
 
 // game.ini as Settings > Game saves it: the player's name, every other line kept.

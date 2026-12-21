@@ -1577,6 +1577,7 @@ void App::unlock_act(const Event& e) {
 }
 
 void App::toast(const std::string& title, const std::string& text, bool bad) {
+    if (o_.trace_cues) std::fprintf(stderr, "@toast %s: %s\n", title.c_str(), text.c_str());
     toast_title_ = title;
     toast_text_ = text;
     toast_bad_ = bad;

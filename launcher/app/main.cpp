@@ -57,9 +57,10 @@ const char* const kUsage =
     "  --ui-smoke-test FILE  draws the first frame with this PC's display, writes what it found as JSON\n"
     "                     to FILE and ends (0: drawn); TTT2_LAUNCHER_TEST_SMOKE=FILE does the same for\n"
     "                     a start as a player's (an update's reopening), with what the start found\n"
-    "  Tests: TTT2_LAUNCHER_TEST_CUES=1 prints each sound cue (\"@cue <name>\"); TTT2_LAUNCHER_TEST_WINDOW=real\n"
-    "  keeps a real window (a headless compositor) instead of drawing offscreen; tests sound through SDL's dummy\n"
-    "  audio driver unless SDL_AUDIO_DRIVER or TTT2_LAUNCHER_TEST_AUDIO names another (e.g. disk).\n";
+    "  Tests: TTT2_LAUNCHER_TEST_CUES=1 prints each sound cue (\"@cue <name>\") and toast (\"@toast <title>:\n"
+    "  <text>\"); TTT2_LAUNCHER_TEST_WINDOW=real keeps a real window (a headless compositor) instead of drawing\n"
+    "  offscreen; tests sound through SDL's dummy audio driver unless SDL_AUDIO_DRIVER or TTT2_LAUNCHER_TEST_AUDIO\n"
+    "  names another (e.g. disk).\n";
 
 void wake() {
     // (A later start was handed over: the loop looks at it. Before SDL is up the event is dropped: the loop looks

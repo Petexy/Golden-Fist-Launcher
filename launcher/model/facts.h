@@ -86,6 +86,9 @@ struct Caps {
     // Fighters > "Import fighters from a file" stands first, and what Tekken 7 and 8 from Steam would need is not
     // listed as missing while neither is there (ARM64, where they are seldom there; every other way stays).
     bool file_first = false;
+    // Settings > Display's Upscaling offers FSR 4 (AMD's own upscaler, from AMD's files that Set Up Game and Update
+    // download: Windows on x86-64 for now). Elsewhere FSR 3 only; the game uses FSR 3 wherever FSR 4 cannot run.
+    bool fsr4 = false;
     std::set<TaskKind> cancellable; // the tasks whose Cancel works
     ClosePolicy close_policy = ClosePolicy::kAskStopAndQuit;
     // The banner's note: "native Linux program" / "native Windows program".

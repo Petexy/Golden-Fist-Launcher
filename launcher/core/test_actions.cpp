@@ -121,6 +121,16 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto picture = display::picture_named(rest);
             ok = picture.has_value();
             if (ok) a.args = {std::string(display::name_of(*picture))};
+        } else if (a.name == "upscaler") {
+            // upscaler:off|fsr3|fsr4 (as the file names it, whatever the case given).
+            const auto upscaler = display::upscaler_named(rest);
+            ok = upscaler.has_value();
+            if (ok) a.args = {std::string(display::name_of(*upscaler))};
+        } else if (a.name == "upscale-to") {
+            // upscale-to:auto|1280x720|...|5120x2880 (as the file names it, whatever the case given).
+            const auto target = display::upscale_target_named(rest);
+            ok = target.has_value();
+            if (ok) a.args = {std::string(display::name_of(*target))};
         } else if (a.name == "press" || a.name == "pad" || a.name == "steam" || a.name == "steam-key" ||
                    a.name == "click" || a.name == "hover" || a.name == "tab") {
             // Input as the devices give it (the SDL launcher): press:<SDL key name>, pad:<button>, steam:<button>
