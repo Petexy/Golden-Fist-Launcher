@@ -1049,12 +1049,22 @@ VkPipelineLayout Renderer::pipeline_layout(uint32_t vs_textures, uint32_t ps_tex
     return layouts_[key] = layout;
 }
 
+// Every buffer a draw's constant table can point into must be here: a
+// shader's pointer reads reach any buffer, but a uniform block is bound
+// only from one this finds, and one left out is read as zeros (issue #171:
+// the video ring left out, the fighters' dirt and water went missing).
 bool Renderer::locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const {
-    const VkDeviceSize ring_size = ring_.chunk_size() * UploadRing::kChunks;
-    if (address >= ring_.address() && address - ring_.address() + size <= ring_size) {
-        out = {ring_.buffer(), address - ring_.address(), ring_.mapped() + (address - ring_.address())};
+    const auto in_ring = [&](const UploadRing& ring) {
+        if (ring.mapped() == nullptr || address < ring.address()) return false;
+        const VkDeviceSize offset = address - ring.address();
+        const VkDeviceSize capacity = ring.chunk_size() * UploadRing::kChunks;
+        if (offset > capacity || size > capacity - offset) return false;
+        out = {ring.buffer(), offset, ring.mapped() + offset};
         return true;
-    }
+    };
+    // The upload ring, and the video memory stream-out draws' constants are
+    // copied into on a discrete GPU (video_constants, shadows.cpp).
+    if (in_ring(ring_) || in_ring(video_ring_)) return true;
     for (const FrameRecord& f : frame_records_) {
         if (f.data.buffer != VK_NULL_HANDLE && address >= f.data.address && address - f.data.address + size <= f.data.size) {
             out = {f.data.buffer, address - f.data.address, f.data.mapped + (address - f.data.address)};
@@ -2292,8 +2302,21 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             uint8_t* out = upload(extent, ubo_align, b.offset);
             b.buffer = ring_.buffer();
             uint32_t copied = std::min(size, extent);
-            if (copied == 0 || !locate_bytes(address, copied, in)) copied = 0;
-            else std::memcpy(out, in.host, copied);
+            if (copied == 0 || !locate_bytes(address, copied, in)) {
+                // Bytes the shader's pointer reads would have found, read as
+                // zeros: said, not left for a missing effect to give away.
+                if (copied != 0 && lost_blocks_ < 4) {
+                    std::fprintf(stderr,
+                                 "ttt2: GPU: a %s shader's uniform block %u (%u bytes at 0x%llX) is in no buffer "
+                                 "the renderer binds from: read as zeros\n",
+                                 binding_base == abi::kVsBlockBinding ? "vertex" : "pixel", bank, copied,
+                                 static_cast<unsigned long long>(address));
+                }
+                if (copied != 0) ++lost_blocks_;
+                copied = 0;
+            } else {
+                std::memcpy(out, in.host, copied);
+            }
             std::memset(out + copied, 0, extent - copied);
         }
     };
