@@ -35,7 +35,20 @@
 //
 // The jitter: FSR's sequence, Halton (2, 3) at (index % phases) + 1 minus
 // 0.5 for each axis, phases = 8 * (output width / render width)^2, the
-// index counting frames.
+// index counting frames. Only while FSR runs: not in the frame after a scene
+// it did not take (the game's stretch or ours would show it shaking).
+//
+// FSR: through AMD's FFX API (upscale_provider.h) from one implementation:
+// upscaler fsr3, the built-in FSR 3.1 (every computer the same); fsr4, AMD's
+// DLLs where they are and offer an FSR 4 for the GPU, else the built-in FSR
+// 3.1 (one line says why). Its context is made at the start, for the largest
+// render size (the title's scene width changes: dynamic resolution, history
+// kept) and the output size, its shaders compiled the first time (in the
+// boot logos; the cache folder after). Input as the slot has it: the scene's
+// colour (LDR, gamma-encoded), its depth (not inverted, infinite far), the
+// motion vectors (render pixels, scale 1), the jitter as drawn; every
+// resource in the general layout (FFX's UNORDERED_ACCESS). A dispatch that
+// fails: our bilinear stretch, the next frame without history.
 //
 //   TTT2_UPSCALE_TRACE=1        every 10 s: frames with a scene, slots found, scenes without one (and why), the
 //                               upscaler's runs and resets, jittered frames, the motion vectors' statistics
@@ -45,22 +58,29 @@
 //                               the direction, full colour at 16 pixels; the fighters' pass outlined), 2 the
 //                               depth, 3 the picture alone (stretched by us, bilinear), as the output
 //   TTT2_UPSCALE_FALLBACK=game  where the upscaler does not run, the game's own stretch (nearest) instead of ours
+//   TTT2_UPSCALE_SHARPNESS=0..1 FSR's sharpening (RCAS; 0 none); default kSharpness
 
 #include "gpu/vulkan/renderer.h"
 
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
+#include "gpu/vulkan/upscale_provider.h"
 
 #include "cafe/runtime.h"
+#include "host/display_settings.h"
 
 #include <shaderc/shaderc.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 namespace cafe::gpu::vk {
 namespace {
@@ -126,17 +146,117 @@ float halton(uint32_t base, uint32_t index) {
     return r;
 }
 
+double now_seconds() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 bool env_is(const char* name, const char* value) {
     const char* v = std::getenv(name);
     return v != nullptr && std::strcmp(v, value) == 0;
 }
 
+// FSR's sharpening (RCAS) unless TTT2_UPSCALE_SHARPNESS says: 0 none, 1 the most.
+constexpr float kSharpness = 0.5f;
+
+// FSR's own messages (errors, warnings), the first few.
+std::atomic<int> g_ffx_messages{0};
+void on_ffx_message(uint32_t type, const wchar_t* message) {
+    if (g_ffx_messages.fetch_add(1) >= 20) return;
+    std::fprintf(stderr, "ttt2: upscale: FSR %s: %ls\n", type == FFX_API_MESSAGE_TYPE_ERROR ? "error" : "warning",
+                 message);
+}
+
+// One of the frame's images as FFX's resource: in the general layout
+// (UNORDERED_ACCESS), described from what it was made with.
+FfxApiResource ffx_image(const Image& im, VkImageUsageFlags usage) {
+    VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    info.imageType = VK_IMAGE_TYPE_2D;
+    info.format = im.format;
+    info.extent = {im.width, im.height, 1};
+    info.mipLevels = im.levels;
+    info.arrayLayers = im.layers;
+    info.usage = usage;
+    return ffxApiGetResourceVK(reinterpret_cast<void*>(im.image), ffxApiGetImageResourceDescriptionVK(im.image, info, 0),
+                               FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
+}
+
 } // namespace
+
+// FSR through AMD's FFX API: the implementation (upscale_provider.h), its
+// context and the sizes it was made for.
+struct Renderer::Upscale::Ffx {
+    upscale::Api api;
+    ffxContext context = nullptr;
+    uint64_t version_id = 0; // AMD's FSR 4, asked for by its id (0: the implementation's own)
+    std::string version;     // the version that runs (ffxQueryGetProviderVersion)
+    VkExtent2D render{}, output{}; // the largest render size, the output size
+    float sharpness = kSharpness;
+    // FFX's Vulkan backend makes its image views, descriptor sets and
+    // constants again three dispatches later (FFX_MAX_QUEUED_FRAMES 4; the
+    // next frame's views destroyed at the end of a dispatch), assuming
+    // nothing older is still on the GPU: the submissions of the last three.
+    uint64_t in_flight[3] = {};
+    uint64_t dispatches = 0;
+    // The dispatches' GPU time: timestamps in a ring of pairs.
+    static constexpr uint32_t kTimed = 8;
+    VkQueryPool queries = VK_NULL_HANDLE;
+    bool query_written[kTimed] = {};
+    uint32_t query_next = 0;
+    double gpu_ms = 0;
+    uint64_t timed = 0;
+    uint64_t failures = 0;
+};
+
+bool Renderer::upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D output, std::string& why) {
+    ffxCreateBackendVKDesc backend{};
+    backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
+    backend.deviceContext = {ctx_.device, ctx_.physical, vkGetDeviceProcAddr};
+    // (AMD's DLLs need the version the game was built with; the built-in
+    // ignores it.)
+    ffxCreateContextDescUpscaleVersion version{};
+    version.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION;
+    version.version = FFX_UPSCALER_VERSION;
+    backend.header.pNext = &version.header;
+    ffxOverrideVersion pick{};
+    if (x.version_id != 0) {
+        pick.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+        pick.versionId = x.version_id;
+        version.header.pNext = &pick.header;
+    }
+    ffxCreateContextDescUpscale create{};
+    create.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+    create.header.pNext = &backend.header;
+    // LDR colour as the TV shows it (no HDR flag; gamma-encoded: FSR 4 reads
+    // the flag, FSR 3.1 ignores it), depth 0 near to 1 at an infinite far,
+    // the scene's width changing.
+    create.flags = FFX_UPSCALE_ENABLE_DEPTH_INFINITE | FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION |
+                   FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
+    create.maxRenderSize = {render.width, render.height};
+    create.maxUpscaleSize = {output.width, output.height};
+    create.fpMessage = on_ffx_message;
+    upscale::set_builtin_features(ctx_.upscaler_half, ctx_.upscaler_wave64);
+    x.context = nullptr;
+    const ffxReturnCode_t made = x.api.create(&x.context, &create.header, nullptr);
+    if (made != FFX_API_RETURN_OK || x.context == nullptr) {
+        x.context = nullptr;
+        why = x.api.source + ": ffxCreateContext returned " + std::to_string(made);
+        return false;
+    }
+    ffxQueryGetProviderVersion used{};
+    used.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+    x.version = x.api.query(&x.context, &used.header) == FFX_API_RETURN_OK && used.versionName != nullptr
+                    ? used.versionName
+                    : "(unknown)";
+    x.render = render;
+    x.output = output;
+    return true;
+}
 
 void Renderer::upscale_start() {
     if (!upscaler_) return;
     Upscale& u = upscale_;
-    u.jitter_on = env_is("TTT2_UPSCALE_JITTER_TEST", "1");
+    u.jitter_test = env_is("TTT2_UPSCALE_JITTER_TEST", "1");
+    u.jitter_on = u.jitter_test;
     if (const char* v = std::getenv("TTT2_UPSCALE_MV_DEBUG")) u.debug = std::clamp(std::atoi(v), 0, 3);
     u.game_fallback = env_is("TTT2_UPSCALE_FALLBACK", "game");
     upscale_mv_.on = true;
@@ -187,14 +307,100 @@ void Renderer::upscale_start() {
         VK_CHECK(vkCreateComputePipelines(ctx_.device, pipeline_cache_, 1, &cpi, nullptr, &u.show_pipeline));
         vkDestroyShaderModule(ctx_.device, module, nullptr);
     }
-    if (u.jitter_on) {
+    if (u.jitter_test) {
         std::fprintf(stderr, "ttt2: upscale: TTT2_UPSCALE_JITTER_TEST=1: the scene jittered with no upscaler to run "
                              "(a test)\n");
     }
     if (u.debug != 0) {
         std::fprintf(stderr, "ttt2: upscale: TTT2_UPSCALE_MV_DEBUG=%d: %s in the upscaler's place\n", u.debug,
                      u.debug == 1 ? "the motion vectors" : u.debug == 2 ? "the depth" : "the picture stretched by us");
+        return;
     }
+
+    // FSR: which implementation, its context (for the largest render size:
+    // the picture at the render scale; the TV image's size).
+    Upscale::Ffx* x = new Upscale::Ffx;
+    if (const char* v = std::getenv("TTT2_UPSCALE_SHARPNESS"); v != nullptr && *v != 0) {
+        x->sharpness = std::clamp(static_cast<float>(std::atof(v)), 0.0f, 1.0f);
+    }
+    const VkExtent2D render{render_w_, render_h_}, output{picture_w_, picture_h_};
+    const double begin = now_seconds();
+    std::string why;
+    bool made = false;
+    if (host::display::active().upscaler == host::display::Upscaler::kFsr4) {
+        std::string fsr4_why;
+        if (!upscale::load_amd(x->api, fsr4_why)) {
+        } else if (!ctx_.upscaler_fsr4) {
+            fsr4_why = "the Vulkan device lacks FSR 4's features";
+        } else {
+            // AMD's upscalers for this GPU: FSR 4's version names start with 4.
+            VkDeviceContext device{ctx_.device, ctx_.physical, vkGetDeviceProcAddr};
+            uint64_t count = 0;
+            ffxQueryDescGetVersions versions{};
+            versions.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+            versions.createDescType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+            versions.device = &device;
+            versions.outputCount = &count;
+            std::vector<uint64_t> ids;
+            std::vector<const char*> names;
+            if (x->api.query(nullptr, &versions.header) == FFX_API_RETURN_OK && count != 0) {
+                ids.resize(count);
+                names.resize(count);
+                versions.versionIds = ids.data();
+                versions.versionNames = names.data();
+                if (x->api.query(nullptr, &versions.header) != FFX_API_RETURN_OK) count = 0;
+            }
+            std::string listed;
+            for (uint64_t i = 0; i < std::min<uint64_t>(count, ids.size()); ++i) {
+                const char* name = names[i] != nullptr ? names[i] : "";
+                if (name[0] == '4' && x->version_id == 0) x->version_id = ids[i];
+                listed += std::string(listed.empty() ? "" : ", ") + name;
+            }
+            if (x->version_id == 0) {
+                fsr4_why = listed.empty() ? "AMD's FSR lists no upscaler for this GPU"
+                                          : "AMD's FSR has no FSR 4 for this GPU (only " + listed + ")";
+            } else if (!(made = upscale_create(*x, render, output, why))) {
+                fsr4_why = "AMD's FSR 4 did not start (" + why + ")";
+            }
+        }
+        if (!made) {
+            std::fprintf(stderr, "ttt2: upscale: FSR 4 cannot run: %s; the built-in FSR 3.1 instead\n",
+                         fsr4_why.c_str());
+            x->version_id = 0;
+        }
+    }
+    if (!made) {
+        if (!upscale::load_builtin(x->api)) why = "this build has no built-in FSR 3.1";
+        else made = upscale_create(*x, render, output, why);
+    }
+    if (!made) {
+        std::fprintf(stderr, "ttt2: upscale: off: %s (our bilinear stretch in its place)\n", why.c_str());
+        delete x;
+        return;
+    }
+    VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    qci.queryCount = 2 * Upscale::Ffx::kTimed;
+    if (vkCreateQueryPool(ctx_.device, &qci, nullptr, &x->queries) != VK_SUCCESS) x->queries = VK_NULL_HANDLE;
+    u.ffx = x;
+    u.jitter_on = true;
+    u.dynamic = true;
+    std::fprintf(stderr, "ttt2: upscale: %s, version %s, %ux%u -> %ux%u (sharpness %.2f; ready in %.0f ms)\n",
+                 x->api.source.c_str(), x->version.c_str(), render.width, render.height, output.width, output.height,
+                 static_cast<double>(x->sharpness), (now_seconds() - begin) * 1000.0);
+}
+
+// (The game itself ends with std::_Exit, its GPU objects with it: this is for
+// a renderer taken down before that.)
+void Renderer::upscale_stop() {
+    Upscale::Ffx* x = upscale_.ffx;
+    if (x == nullptr) return;
+    upscale_.ffx = nullptr;
+    upscale_.jitter_on = upscale_.jitter_test;
+    wait_value(submitted_); // (what was recorded and not submitted is never submitted)
+    if (x->context != nullptr) x->api.destroy(&x->context, nullptr);
+    if (x->queries != VK_NULL_HANDLE) vkDestroyQueryPool(ctx_.device, x->queries, nullptr);
+    delete x;
 }
 
 void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {
@@ -263,7 +469,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     f.jitter_phases = u.jitter_phases;
     f.frame_ms = static_cast<float>(frame_seconds_ * 1000.0);
     const auto same = [](VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; };
-    f.reset = !(u.dispatched_frame + 1 == frame_number_ && same(u.render_size, f.render_size) &&
+    f.reset = !(u.dispatched_frame + 1 == frame_number_ && (u.dynamic || same(u.render_size, f.render_size)) &&
                 same(u.output_size, f.output_size));
     // (The picture's writes before what reads it.)
     do_clear(*origin);
@@ -296,6 +502,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     const bool ran = upscale_dispatch(f);
     if (!ran) {
         u.dispatched_frame = UINT64_MAX; // (the next frame it runs in starts again)
+        ++u.window_fallbacks;
         if (u.game_fallback) return false;
         upscale_show(f, 3); // (bilinear)
         ++u.fallbacks;
@@ -320,6 +527,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
         u.render_size = f.render_size;
         u.output_size = f.output_size;
         ++u.dispatched;
+        ++u.window_frames;
         if (f.reset) ++u.resets;
     }
     profile_mark("upscale", origin->address, f.render_size.width << 16 | f.render_size.height,
@@ -327,11 +535,96 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     return true;
 }
 
-// FSR runs here (the integration's): frame.output written whole, true. No
-// upscaler (yet): false, our bilinear stretch in its place.
-bool Renderer::upscale_dispatch(const UpscaleFrame& frame) {
-    if (upscale_.debug != 0) return upscale_show(frame, upscale_.debug);
-    return false;
+// FSR: frame.output written whole, true. No upscaler running, no motion
+// vectors or depth this frame, or FSR failed: false (our bilinear stretch in
+// its place, the next frame without history).
+bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
+    Upscale& u = upscale_;
+    if (u.debug != 0) return upscale_show(f, u.debug);
+    Upscale::Ffx* x = u.ffx;
+    if (x == nullptr || x->context == nullptr || f.motion == nullptr || f.depth == nullptr) return false;
+    const auto fail = [&](const char* what, const std::string& why) {
+        if (x->failures++ < 5) std::fprintf(stderr, "ttt2: upscale: %s: %s (our bilinear stretch this frame)\n", what, why.c_str());
+        return false;
+    };
+    if (ffxApiGetSurfaceFormatVK(f.colour->format) == FFX_API_SURFACE_FORMAT_UNKNOWN) {
+        return fail("not upscaled", "the scene's format " + std::to_string(f.colour->format) + " is not one FSR takes");
+    }
+    // Sizes it was not made for (the window took another shape): made again,
+    // once nothing of the old one is on the GPU.
+    if (f.render_size.width > x->render.width || f.render_size.height > x->render.height ||
+        f.output_size.width != x->output.width || f.output_size.height != x->output.height) {
+        submit(true);
+        x->api.destroy(&x->context, nullptr);
+        const VkExtent2D render{std::max(f.render_size.width, render_w_), std::max(f.render_size.height, render_h_)};
+        std::string why;
+        if (!upscale_create(*x, render, f.output_size, why)) {
+            std::fprintf(stderr, "ttt2: upscale: off: %s (our bilinear stretch in its place)\n", why.c_str());
+            return false;
+        }
+        std::fprintf(stderr, "ttt2: upscale: made again for %ux%u -> %ux%u\n", render.width, render.height,
+                     f.output_size.width, f.output_size.height);
+    }
+    // The dispatch three before this one off the GPU (FFX reuses its views,
+    // descriptor sets and constants now).
+    uint64_t& older = x->in_flight[x->dispatches % 3];
+    if (older > submitted_) submit(false);
+    wait_value(older);
+
+    end_rendering();
+    const VkCommandBuffer c = cmd();
+    uint32_t pair = UINT32_MAX;
+    if (x->queries != VK_NULL_HANDLE) {
+        pair = x->query_next;
+        x->query_next = (x->query_next + 1) % Upscale::Ffx::kTimed;
+        if (x->query_written[pair]) {
+            uint64_t ts[2];
+            if (vkGetQueryPoolResults(ctx_.device, x->queries, 2 * pair, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) ==
+                    VK_SUCCESS &&
+                ts[1] >= ts[0]) {
+                x->gpu_ms += static_cast<double>(ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-6;
+                ++x->timed;
+            }
+        }
+        vkCmdResetQueryPool(c, x->queries, 2 * pair, 2);
+        vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x->queries, 2 * pair);
+        x->query_written[pair] = false;
+    }
+    ffxDispatchDescUpscale d{};
+    d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
+    d.commandList = c;
+    d.color = ffx_image(*f.colour, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+    d.depth = ffx_image(*f.depth, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
+    d.motionVectors = ffx_image(*f.motion, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+    d.output = ffx_image(*f.output, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+    d.jitterOffset = {f.jitter[0], f.jitter[1]}; // (as drawn: render pixels, +x right, +y down)
+    d.motionVectorScale = {1.0f, 1.0f};           // (render pixels already)
+    d.renderSize = {f.render_size.width, f.render_size.height};
+    d.upscaleSize = {f.output_size.width, f.output_size.height};
+    d.enableSharpening = x->sharpness > 0;
+    d.sharpness = x->sharpness;
+    d.frameTimeDelta = f.frame_ms > 0 ? std::min(f.frame_ms, 100.0f) : 1000.0f / 60;
+    d.preExposure = 1.0f;
+    d.reset = f.reset;
+    // (cm: FSR 3.1 takes the nearer of the two as the near plane; the far
+    // one only matters to a finite depth.)
+    d.cameraNear = f.camera_near > 0 ? f.camera_near : 10.0f;
+    d.cameraFar = f.camera_far > d.cameraNear ? f.camera_far : 1.0e7f;
+    d.cameraFovAngleVertical = f.camera_fov_y > 0 ? f.camera_fov_y : 0.8f;
+    d.viewSpaceToMetersFactor = f.view_space_to_meters;
+    d.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
+    const ffxReturnCode_t done = x->api.dispatch(&x->context, &d.header);
+    if (pair != UINT32_MAX) {
+        vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x->queries, 2 * pair + 1);
+        x->query_written[pair] = done == FFX_API_RETURN_OK;
+    }
+    // (FFX's pipelines and descriptors are bound in the command buffer now.)
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
+    older = submitted_ + 1; // (the submission this command buffer becomes)
+    ++x->dispatches;
+    if (done != FFX_API_RETURN_OK) return fail("ffxDispatch failed", "it returned " + std::to_string(done));
+    return true;
 }
 
 bool Renderer::upscale_show(const UpscaleFrame& f, int mode) {
@@ -390,7 +683,11 @@ void Renderer::upscale_swap() {
     if (u.jittered) ++u.jittered_frames;
     u.jittered = false;
     u.missed = nullptr;
-    // The next frame's jitter.
+    // The next frame's jitter: while FSR runs, but not after a frame whose
+    // scene it did not take (the stretch in its place would show the scene
+    // shaking); or as a test.
+    u.jitter_on = u.jitter_test || (u.ffx != nullptr && u.ffx->context != nullptr &&
+                                    (u.scene_frame != frame_number_ || u.dispatched_frame == frame_number_));
     if (u.jitter_on) {
         const uint32_t render_w = u.scene_width != 0 ? u.scene_width : render_w_;
         const double ratio = static_cast<double>(picture_w_) / static_cast<double>(render_w);
@@ -399,6 +696,19 @@ void Renderer::upscale_swap() {
         u.jitter[0] = halton(2, i) - 0.5f;
         u.jitter[1] = halton(3, i) - 0.5f;
     }
+}
+
+// Every 10 s with an upscaler chosen (with the gpu line): the frames FSR
+// made, its GPU time a frame, the slots where our stretch took its place.
+void Renderer::upscale_statistics() {
+    Upscale& u = upscale_;
+    Upscale::Ffx* x = u.ffx;
+    const double ms = x != nullptr && x->timed != 0 ? x->gpu_ms / static_cast<double>(x->timed) : 0.0;
+    std::fprintf(stderr, "ttt2: upscale: %llu frames, %.3f ms a frame on the GPU, %llu fallbacks%s\n",
+                 static_cast<unsigned long long>(u.window_frames), ms, static_cast<unsigned long long>(u.window_fallbacks),
+                 x != nullptr && x->context != nullptr ? "" : " (no upscaler running)");
+    u.window_frames = u.window_fallbacks = 0;
+    if (x != nullptr) x->gpu_ms = 0, x->timed = 0;
 }
 
 void Renderer::upscale_report() {
