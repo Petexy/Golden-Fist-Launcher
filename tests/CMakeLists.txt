@@ -296,6 +296,14 @@ if(TARGET ttt2_fsr3)
     add_test(NAME fsr3_shader_cache_test COMMAND fsr3_shader_test ${fsr3_shader_cache} cached)
     set_tests_properties(fsr3_shader_test PROPERTIES FIXTURES_SETUP fsr3_shader_cache COST 30)
     set_tests_properties(fsr3_shader_cache_test PROPERTIES FIXTURES_REQUIRED fsr3_shader_cache)
+    # On a GPU, by hand (not a ctest: CI has none): the built-in FSR 3.1 through the FFX API on its own Vulkan
+    # device, 640x360 -> 1920x1080 on a moving scene, checked against the scene and a bilinear stretch.
+    add_executable(fsr3_smoke fsr3_smoke.cpp)
+    target_compile_features(fsr3_smoke PRIVATE cxx_std_20)
+    target_include_directories(fsr3_smoke PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_include_directories(fsr3_smoke SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/launcher/ui/third_party)
+    target_compile_options(fsr3_smoke PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_libraries(fsr3_smoke PRIVATE ttt2_upscale ${SHADERC_LIBRARY})
 endif()
 
 # Which draws may be left out while their shader is made in the background (gpu/vulkan/leave_out.h).
