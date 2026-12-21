@@ -1,0 +1,205 @@
+--- a/ffx-api/include/ffx_api/ffx_api.h
++++ b/ffx-api/include/ffx_api/ffx_api.h
+@@ -26,7 +26,9 @@
+ extern "C" {
+ #endif  // #if defined(__cplusplus)
+ 
++#ifndef FFX_API_ENTRY // ttt2: a definition made before (compat.h) stays
+ #define FFX_API_ENTRY __declspec(dllexport)
++#endif
+ #include <stdint.h>
+ 
+ enum FfxApiReturnCodes
+--- a/ffx-api/src/backends.cpp
++++ b/ffx-api/src/backends.cpp
+@@ -55,6 +55,7 @@
+         }
+ #elif FFX_BACKEND_VK
+         case FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK:
++        case 0x01000003u: // ttt2: SDK 2.x's number for the same ffxCreateBackendVKDesc
+         {
+             // check for double backend just to make sure.
+             if (backendFound)
+--- a/ffx-api/src/backends.h
++++ b/ffx-api/src/backends.h
+@@ -23,7 +23,7 @@
+ #pragma once
+ #include "ffx_provider.h"
+ #include <ffx_api/ffx_api.hpp>
+-#include <FidelityFx/host/ffx_interface.h>
++#include <FidelityFX/host/ffx_interface.h> // ttt2: the folder's real case
+ 
+ ffxReturnCode_t CreateBackend(const ffxCreateContextDescHeader* desc, bool& backendFound, FfxInterface* iface, size_t contexts, Allocator& alloc);
+ 
+--- a/ffx-api/src/ffx_provider.h
++++ b/ffx-api/src/ffx_provider.h
+@@ -23,7 +23,7 @@
+ #pragma once
+ #include <ffx_api/ffx_api.hpp>
+ #include <ffx_api/ffx_api_types.h>
+-#include <FidelityFx/host/ffx_types.h>
++#include <FidelityFX/host/ffx_types.h> // ttt2: the folder's real case
+ 
+ #define VERIFY(_cond, _retcode) \
+     if (!(_cond)) return _retcode
+--- a/ffx-api/src/ffx_provider_fsr3upscale.cpp
++++ b/ffx-api/src/ffx_provider_fsr3upscale.cpp
+@@ -69,7 +69,7 @@
+ uint64_t ffxProvider_FSR3Upscale::GetId() const
+ {
+     // FSR Scale, version from header
+-    return 0xF5A5'CA1Eui64 << 32 | (FFX_SDK_MAKE_VERSION(FFX_FSR3UPSCALER_VERSION_MAJOR, FFX_FSR3UPSCALER_VERSION_MINOR, FFX_FSR3UPSCALER_VERSION_PATCH) & 0xFFFF'FFFF);
++    return 0xF5A5'CA1Eull << 32 | (FFX_SDK_MAKE_VERSION(FFX_FSR3UPSCALER_VERSION_MAJOR, FFX_FSR3UPSCALER_VERSION_MINOR, FFX_FSR3UPSCALER_VERSION_PATCH) & 0xFFFF'FFFF); // ttt2: ull, not MSVC's ui64
+ }
+ 
+ const char* ffxProvider_FSR3Upscale::GetVersionName() const
+--- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
++++ b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
+@@ -395,7 +395,7 @@
+ #endif
+ 
+ #if defined(FSR3UPSCALER_BIND_UAV_LUMA_HISTORY)
+-layout (set = 0, binding = FSR3UPSCALER_BIND_UAV_LUMA_HISTORY, rgba8) uniform image2D  rw_luma_history;
++layout (set = 0, binding = FSR3UPSCALER_BIND_UAV_LUMA_HISTORY, rgba16f) uniform image2D  rw_luma_history; // ttt2: the resource is R16G16B16A16_FLOAT
+ 
+ void StoreLumaHistory(FfxInt32x2 iPxPos, FfxFloat32x4 fLumaHistory)
+ {
+--- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_reproject.h
++++ b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_reproject.h
+@@ -64,7 +64,7 @@
+ 
+ {
+ #if FFX_HALF && FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF
+-    const FfxFloat32x4 fReprojectedHistory = FfxFloat32x4(HistorySample16(params.fReprojectedHrUv, UpscaleSize()));
++    const FfxFloat32x4 fReprojectedHistory = FfxFloat32x4(HistorySample16(params.fReprojectedHrUv, PreviousFrameUpscaleSize())); // ttt2: FSR 3.1.6's fix (SDK 2.4.0)
+ #else
+     const FfxFloat32x4 fReprojectedHistory = HistorySample(params.fReprojectedHrUv, PreviousFrameUpscaleSize());
+ #endif
+--- a/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
++++ b/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
+@@ -55,7 +55,9 @@
+ /// The size of the context specified in 32bit values.
+ ///
+ /// @ingroup ffxFsr3Upscaler
++#ifndef FFX_FSR3UPSCALER_CONTEXT_SIZE // ttt2: larger where wchar_t has 4 bytes (Linux)
+ #define FFX_FSR3UPSCALER_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
++#endif
+ 
+ #if defined(__cplusplus)
+ extern "C" {
+--- a/sdk/src/backends/vk/ffx_vk.cpp
++++ b/sdk/src/backends/vk/ffx_vk.cpp
+@@ -272,6 +272,14 @@
+ 
+ } BackendContext_VK;
+ 
++// ttt2: the arrays in the scratch memory start at TTT2_SCRATCH_ALIGN bytes (EffectContext is alignas(32); 4-byte
++// aligned arrays crash where the compiler uses aligned vector stores on it)
++#define TTT2_SCRATCH_ALIGN 32
++static uint8_t* ttt2AlignScratch(uint8_t* p)
++{
++    return reinterpret_cast<uint8_t*>(FFX_ALIGN_UP(reinterpret_cast<uintptr_t>(p), uintptr_t(TTT2_SCRATCH_ALIGN)));
++}
++
+ FFX_API size_t ffxGetScratchMemorySizeVK(VkPhysicalDevice physicalDevice, size_t maxContexts)
+ {
+     uint32_t numExtensions = 0;
+@@ -288,7 +296,7 @@
+     uint32_t contextArraySize = FFX_ALIGN_UP(maxContexts * sizeof(BackendContext_VK::EffectContext), sizeof(uint32_t));
+     
+     return FFX_ALIGN_UP(sizeof(BackendContext_VK) + extensionPropArraySize + gpuJobDescArraySize + resourceViewArraySize + stagingRingBufferArraySize +
+-                            pipelineArraySize + resourceArraySize + contextArraySize,
++                            pipelineArraySize + resourceArraySize + contextArraySize + 7 * TTT2_SCRATCH_ALIGN, // ttt2: room to align each array
+                         sizeof(uint64_t));
+ }
+ 
+@@ -1203,6 +1211,9 @@
+ 
+         VkImageSubresourceRange range;
+         range.aspectMask = getImageAspect(ffxResource.resourceDescription.usage);
++        // ttt2: a barrier on a depth + stencil image covers both (without separateDepthStencilLayouts it must)
++        if (FFX_CONTAINS_FLAG(ffxResource.resourceDescription.usage, FFX_RESOURCE_USAGE_STENCILTARGET))
++            range.aspectMask |= VK_IMAGE_ASPECT_STENCIL_BIT;
+         range.baseMipLevel = 0;
+         range.levelCount = VK_REMAINING_MIP_LEVELS;
+         range.baseArrayLayer = 0;
+@@ -1411,26 +1422,31 @@
+         uint8_t* pMem = (uint8_t*)((BackendContext_VK*)(backendContext + 1));
+ 
+         // Map gpu job array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->pGpuJobs = (FfxGpuJobDescription*)pMem;
+         memset(backendContext->pGpuJobs, 0, gpuJobDescArraySize);
+         pMem += gpuJobDescArraySize;
+ 
+         // Map the resource view array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->pResourceViews = (BackendContext_VK::VkResourceView*)(pMem);
+         memset(backendContext->pResourceViews, 0, resourceViewArraySize);
+         pMem += resourceViewArraySize;
+ 
+         // Map the staging ring buffer array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->pStagingRingBuffer = (uint8_t*)pMem;
+         memset(backendContext->pStagingRingBuffer, 0, stagingRingBufferArraySize);
+         pMem += stagingRingBufferArraySize;
+ 
+         // Map pipeline array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->pPipelineLayouts = (BackendContext_VK::PipelineLayout*)pMem;
+         memset(backendContext->pPipelineLayouts, 0, pipelineArraySize);
+         pMem += pipelineArraySize;
+ 
+         // Map resource array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->pResources = (BackendContext_VK::Resource*)pMem;
+         memset(backendContext->pResources, 0, resourceArraySize);
+         pMem += resourceArraySize;
+@@ -1441,11 +1457,13 @@
+         }
+ 
+         // Map context array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->pEffectContexts = (BackendContext_VK::EffectContext*)pMem;
+         memset(backendContext->pEffectContexts, 0, contextArraySize);
+         pMem += contextArraySize;
+ 
+         // Map extension array
++        pMem = ttt2AlignScratch(pMem); // ttt2: aligned
+         backendContext->extensionProperties = (VkExtensionProperties*)pMem;
+ 
+         // if vkGetDeviceProcAddr is NULL, use the one from the vulkan header
+@@ -1485,6 +1503,8 @@
+         backendContext->vkFunctionTable.vkDestroyShaderModule = (PFN_vkDestroyShaderModule)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkDestroyShaderModule");
+         backendContext->vkFunctionTable.vkGetBufferMemoryRequirements = (PFN_vkGetBufferMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements");
+         backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2KHR");
++        if (!backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR) // ttt2: Vulkan 1.1's name, without the KHR extension
++            backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2");
+         backendContext->vkFunctionTable.vkGetImageMemoryRequirements = (PFN_vkGetImageMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetImageMemoryRequirements");
+         backendContext->vkFunctionTable.vkAllocateDescriptorSets = (PFN_vkAllocateDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkAllocateDescriptorSets");
+         backendContext->vkFunctionTable.vkFreeDescriptorSets = (PFN_vkFreeDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkFreeDescriptorSets");
+--- a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
++++ b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
+@@ -163,7 +163,7 @@
+ // Lanczos
+ static float lanczos2(float value)
+ {
+-    return abs(value) < FFX_EPSILON ? 1.f : (sinf(FFX_PI * value) / (FFX_PI * value)) * (sinf(0.5f * FFX_PI * value) / (0.5f * FFX_PI * value));
++    return fabsf(value) < FFX_EPSILON ? 1.f : (sinf(FFX_PI * value) / (FFX_PI * value)) * (sinf(0.5f * FFX_PI * value) / (0.5f * FFX_PI * value)); // ttt2: fabsf (abs took the int overload: the LUT was 1 on [0, 1))
+ }
+ 
+ // Calculate halton number for index and base.
+--- a/sdk/src/shared/ffx_message.cpp
++++ b/sdk/src/shared/ffx_message.cpp
+@@ -57,8 +57,8 @@
+         s_messageCallback(type, message);
+     }
+ #else
+-    FFX_UNUSED(type);
+-    FFX_UNUSED(message);
++    if (s_messageCallback) // ttt2: the application's callback on every platform
++        s_messageCallback(type, message);
+ #endif
+     return;
+ }
+\ No newline at end of file

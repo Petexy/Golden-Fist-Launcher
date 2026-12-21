@@ -279,6 +279,33 @@ if(NOT WIN32)
     add_test(NAME shader_translate_test COMMAND shader_translate_test)
 endif()
 
+# The built-in FSR 3.1's shaders (gpu/vulkan/fsr3/shader_blobs.cpp), no GPU: every permutation the game asks for
+# compiles with shaderc and reflects as AMD's Vulkan backend needs, with half precision off and on; then the same
+# from the disk cache.
+if(TARGET ttt2_fsr3)
+    add_executable(fsr3_shader_test fsr3_shader_test.cpp)
+    target_compile_features(fsr3_shader_test PRIVATE cxx_std_20)
+    target_include_directories(fsr3_shader_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    set(fsr3_sdk ${CMAKE_SOURCE_DIR}/runtime/third_party/fidelityfx-sdk-1.1.4/sdk)
+    target_include_directories(fsr3_shader_test SYSTEM PRIVATE ${fsr3_sdk}/include ${fsr3_sdk}/src/components
+        ${fsr3_sdk}/src/backends/shared)
+    target_compile_options(fsr3_shader_test PRIVATE -UNDEBUG -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_libraries(fsr3_shader_test PRIVATE ttt2_fsr3)
+    set(fsr3_shader_cache ${CMAKE_CURRENT_BINARY_DIR}/fsr3_shader_test_cache)
+    add_test(NAME fsr3_shader_test COMMAND fsr3_shader_test ${fsr3_shader_cache} fresh)
+    add_test(NAME fsr3_shader_cache_test COMMAND fsr3_shader_test ${fsr3_shader_cache} cached)
+    set_tests_properties(fsr3_shader_test PROPERTIES FIXTURES_SETUP fsr3_shader_cache COST 30)
+    set_tests_properties(fsr3_shader_cache_test PROPERTIES FIXTURES_REQUIRED fsr3_shader_cache)
+    # On a GPU, by hand (not a ctest: CI has none): the built-in FSR 3.1 through the FFX API on its own Vulkan
+    # device, 640x360 -> 1920x1080 on a moving scene, checked against the scene and a bilinear stretch.
+    add_executable(fsr3_smoke fsr3_smoke.cpp)
+    target_compile_features(fsr3_smoke PRIVATE cxx_std_20)
+    target_include_directories(fsr3_smoke PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_include_directories(fsr3_smoke SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/launcher/ui/third_party)
+    target_compile_options(fsr3_smoke PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_libraries(fsr3_smoke PRIVATE ttt2_upscale ${SHADERC_LIBRARY})
+endif()
+
 # Which draws may be left out while their shader is made in the background (gpu/vulkan/leave_out.h).
 add_executable(leave_out_test leave_out_test.cpp)
 target_include_directories(leave_out_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
