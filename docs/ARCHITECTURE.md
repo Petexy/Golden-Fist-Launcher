@@ -245,7 +245,14 @@ Shaders read guest memory directly through buffer device addresses
 (`shader_abi.h`): vertex buffers (decoded and endian-swapped in the
 shader), uniform blocks (raw little-endian, as the title stores them) and
 buffer fetches; stream-out (`MEM_STREAM`) writes guest memory the same
-way. `cafe-shader translate <dump dir>` translates and compiles every
+way. A uniform block read at fixed indices (`block_mask`) is a uniform
+buffer binding instead, bound where the draw's constants are: guest
+memory, a frame record, the upload ring or the video memory copies of
+stream-out draws (`Renderer::locate_bytes`, which must know every buffer
+a draw's constants can point into). A block in none of them is read as
+zeros, and the log says so: issue #171, where the fighters' dirt and water
+went missing on discrete GPUs because the video memory copies were left
+out. `cafe-shader translate <dump dir>` translates and compiles every
 draw recorded with `TTT2_DUMP_SHADERS`.
 
 ### Vulkan renderer
@@ -382,9 +389,10 @@ attachment formats and blend state.
   overwritten by stream-out in place; anything else reads guest memory. A
   draw using guest memory under a copy back not yet finished gets a
   barrier first. The stream-out draws writing video memory read their
-  buffer resources and uniform blocks (bone palettes) from copies the CPU
-  writes into host-visible video memory as the draw is built (as
-  interpolation's records do). Replays (120 fps) do not run the skinning
+  buffer resources and uniform blocks (bone palettes; the dirt and water
+  of `ForDirtyParam`) from copies the CPU writes into host-visible video
+  memory as the draw is built (as interpolation's records do), uniform
+  blocks bound from there in place. Replays (120 fps) do not run the skinning
   draws (stream-out draws that draw nothing), so they read none of those
   inputs in place.
   The 10 s statistics add a `video memory:` line (copies, reads from video

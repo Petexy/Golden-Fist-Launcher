@@ -404,8 +404,9 @@ private:
     VkPipelineLayout pipeline_layout(uint32_t vs_textures, uint32_t ps_textures, bool vs_registers, bool ps_registers,
                                      uint32_t vs_blocks, uint32_t ps_blocks);
     // Bytes at a device address in a buffer a draw can bind them from
-    // (guest memory, a frame record's copies, the upload ring), with what
-    // the CPU sees of them.
+    // (guest memory, a frame record's copies, the upload ring, the video
+    // memory ring of stream-out draws' constants), with what the CPU sees
+    // of them.
     struct DeviceBytes {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceSize offset = 0;
@@ -943,6 +944,7 @@ private:
     Context ctx_;
     GuestMemory guest_;
     UploadRing ring_;
+    uint64_t lost_blocks_ = 0; // uniform blocks read as zeros: in no buffer locate_bytes knows
     // Zeros, the address of an empty buffer in a draw's constants: shaders
     // read buffers without branching on their size (latte/translate.cpp).
     Buffer zeros_;
