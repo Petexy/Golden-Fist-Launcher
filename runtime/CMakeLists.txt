@@ -57,6 +57,8 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/stream_out.cpp
     src/gpu/vulkan/targets.cpp
     src/gpu/vulkan/textures.cpp
+    src/gpu/vulkan/upscale.cpp
+    src/gpu/vulkan/upscale_motion.cpp
     src/host/audio.cpp
     src/host/display_settings.cpp
     src/host/game_settings.cpp

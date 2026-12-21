@@ -1651,9 +1651,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         depth = depth_target(r(reg::DB_DEPTH_BASE), r(reg::DB_DEPTH_SIZE), r(reg::DB_DEPTH_INFO));
     }
     // With the TV image larger than the rest: the depth buffer its 2D layer
-    // is drawn with goes to the output scale too.
+    // is drawn with goes to the output scale too (not the scene's).
     if (split_ && colors[0] != nullptr && depth != nullptr && depth->scale != colors[0]->scale &&
-        output_target(colors[0]->address, false)) {
+        output_target(colors[0]->address, false) && depth->address != scene_depth_address_) {
         promote_to_output(*depth, "the TV image's depth buffer");
     }
     const bool rasterizer_discard = (r(reg::PA_CL_CLIP_CNTL) >> 22) & 1;
@@ -1720,6 +1720,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // trail) comes in ones and twos.
     bool redrawn = true, may_skip = false, cpu_reads = cpu_read_targets() != 0;
     const bool depth_tested = depth != nullptr && (depth_control & 2);
+    // With an upscaler: a draw of the 3D scene (upscale.cpp), jittered and
+    // noted for the motion vectors and the slot.
+    const bool scene_draw = upscaler_ && !replaying_ && depth_tested && !rasterizer_discard &&
+                            (((depth_control >> 4) & 7) != 7 || (depth_control & 4)) && colors[0] != nullptr &&
+                            colors[0]->height == 720 && depth->height == 720 && colors[0]->address != tv_address_ &&
+                            !output_target(colors[0]->address, false) && !output_target(depth->address, true);
     if (async_shaders_ || trace_shaders_) {
         if (!replaying_) {
             const auto drawn = [&](const Target* target) {
@@ -1823,6 +1829,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         Scale scale; // (scaled: its image's over the resource's)
     };
     bool samples_target = false; // a texture that a render target's content came from
+    const Texture* picture = nullptr; // the first such of the pixel shader's (the upscaler's slot)
     std::copy(colors.begin(), colors.end(), attached_.begin());
     attached_[8] = depth;
     Bound vs_textures[abi::kTextureSlots]{}, ps_textures[abi::kTextureSlots]{};
@@ -1861,6 +1868,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                              t->scale};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
+            if (out == ps_textures && picture == nullptr && (t->source != nullptr || t->viewed != nullptr)) picture = t;
         }
         return true;
     };
@@ -1869,6 +1877,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ++skipped_draws_;
         return;
     }
+    // The upscaler's slot (upscale.cpp): the game's stretch of its scene
+    // into the TV image (one target, no depth buffer, a render target's
+    // picture sampled), done in its place or drawn as it is.
+    if (upscaler_ && !replaying_ && !bench_.on && picture != nullptr && color_count == 1 && colors[0] != nullptr &&
+        colors[0]->address == tv_address_ && depth == nullptr && !stream_out && !rasterizer_discard &&
+        upscale_slot(regs, d, *colors[0], *picture)) {
+        return;
+    }
+
     VkFormat formats[8]{};
     for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
     const VkFormat depth_format = depth ? depth->image.format : VK_FORMAT_UNDEFINED;
@@ -2283,6 +2300,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // (After the vertex buffers' redirection: the tile's vertices as drawn.)
     const uint32_t vertex_count = extend != 0 ? out_of_box(dc, d.count, extend) : d.count;
     give_addresses(dc);
+    // The upscaler's motion vectors (upscale_motion.cpp): the scene's draws
+    // (its depth, viewport, camera) and the velocity pass's, noted.
+    if (upscale_mv_.on && !replaying_ && colors[0] != nullptr && (scene_draw || colors[0]->format == 0x810)) {
+        upscale_motion_draw(regs, vs, dc, colors[0], depth, scene_draw, pass_scale, indexed, index_offset,
+                            indexed ? index_count : vertex_count, topology, restart_enabled);
+    }
     if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
     VkDeviceSize dc_offset = 0, check_offset = 0;
@@ -2600,6 +2623,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     if (viewport.width <= 0.0f) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
+    }
+    // The scene's draws jittered while an upscaler runs (upscale.cpp): the
+    // picture moved by the jitter, in image pixels.
+    if (scene_draw) {
+        upscale_scene_draw(colors[0], depth);
+        if (upscale_.jitter_on) {
+            viewport.x += upscale_.jitter[0];
+            viewport.y += upscale_.jitter[1];
+        }
     }
     if (vs_env.clip_space_dx) {
         viewport.minDepth = zoffset;

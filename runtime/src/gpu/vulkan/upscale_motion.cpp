@@ -1,0 +1,874 @@
+// The upscaler's motion vectors (renderer.h's UpscaleFrame::motion): for
+// each pixel of the scene's picture, where that point of the scene was in
+// the last frame minus where it is now, in the picture's pixels (y down,
+// without the jitter), made on the GPU in the upscaler's slot:
+//  1. the camera's, for every pixel: the scene's depth reprojected with this
+//     and the last frame's view-projection (a compute shader); a pixel
+//     without depth (the sky, the far plane) moves with the camera's turn;
+//  2. the fighters' own, over it: the title's velocity pass (its motion
+//     blur's, before the scene: the fighters' skinned vertices of this frame
+//     and of the last one, both frames' camera in its constant block 7) drawn
+//     again at the picture's size with shaders of ours, tested against the
+//     scene's depth (a polygon hidden in the scene stays hidden), jittered
+//     as the scene was so that it covers the pixels the scene's depth has.
+// What it needs is noted as the frame draws (draw.cpp): the velocity pass's
+// draws (vertex shader kVelocityProgram), and of the scene's (upscale.cpp's
+// scene draws): its depth buffer, its viewport, and its camera when no
+// velocity pass gave one.
+//
+// The title's constant block 7, in the velocity pass and the scene's draws
+// alike (16 rows of 4 floats, row vectors): rows 0-3 the view (world ->
+// view: the skinned vertices are in the world), 4-7 the projection (GL's z:
+// -w..w), 12-15 the last frame's view (exactly the last frame's rows 0-3).
+// The title's velocity vertex shader: this frame's position (vertex buffer 1,
+// offset 0) x view, the last frame's (buffer 2) x last view, both x the
+// projection; a vertex that moved more than 1000 units in view space is
+// taken as not moved (a fighter put somewhere else); the map gets half the
+// difference of their NDC (y up), each polygon stretched along it.
+//
+// No history (UpscaleFrame::reset) across a cut: the title's last view is
+// not the one the last frame had, or the camera jumped (moved more than
+// 1.5 m, turned more than 20 degrees or zoomed by more than a fifth).
+//
+//   TTT2_UPSCALE_MV_DUMP  a directory: at each fight capture (TTT2_CAPTURE_FIGHT) the frame's vectors and depth
+//                         (f<frame>.pfm: x, y, depth; minus the depth where the fighters' pass wrote) and the
+//                         picture they belong to (f<frame>_pic.png), at the render size
+
+#include "gpu/vulkan/renderer.h"
+
+#include "gpu/gpu.h"
+#include "gpu/latte.h"
+
+#include "cafe/runtime.h"
+
+#include <shaderc/shaderc.h>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <utility>
+
+namespace cafe::gpu::vk {
+namespace {
+
+using namespace latte;
+
+constexpr uint64_t kVelocityProgram = 0xbad849ba2f9e0241ull; // the title's velocity pass (title/roster.cpp too)
+constexpr uint32_t kVelocityFormat = 0x810;                    // its map: RG16F (256x256)
+constexpr uint32_t kCameraBlock = 7;
+constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspect alone, as it is
+// The fighters' polygons are tested against the scene's depth of the same
+// surfaces: drawn a little nearer, by this fraction of their distance (about
+// 2 cm at a fighter's 5 m), the same pixels.
+constexpr float kPull = 0.004f;
+// A camera that moved further than this in a frame (world units: cm), turned
+// further (degrees) or zoomed by more: a cut (no history). (In a fight it
+// moves up to about 20 and turns up to about 4.)
+constexpr double kCutMove = 150, kCutTurn = 20, kCutZoom = 0.2;
+
+// ------------------------------------------------------------- shaders (ours)
+
+// The camera's vectors: a pixel's NDC (its depth) reprojected.
+constexpr const char* kCameraShader = R"(#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D depth_map;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D motion;
+layout(push_constant) uniform Camera {
+    mat4 reproject; // this frame's NDC (x, y, z, 1) -> the last frame's clip position
+    vec4 viewport;  // NDC -> picture pixels: x scale, x offset, y scale, y offset
+    vec4 size;      // the picture's width and height; depth-map pixels a picture pixel, x and y
+    vec4 depth;     // depth -> NDC z: offset, scale; whether there is a depth map
+    vec4 jitter;    // the scene's jitter (picture pixels): a pixel's depth is of the point at its middle minus it
+} cam;
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= uint(cam.size.x) || p.y >= uint(cam.size.y)) return;
+    vec2 m = vec2(p) + 0.5;
+    float d = 1.0;
+    if (cam.depth.z != 0.0) d = texelFetch(depth_map, ivec2(m * cam.size.zw), 0).r;
+    vec2 c = m - cam.jitter.xy;
+    vec4 ndc = vec4((c - cam.viewport.yw) / cam.viewport.xz, (d - cam.depth.x) / cam.depth.y, 1.0);
+    vec4 q = cam.reproject * ndc;
+    vec2 v = vec2(0.0);
+    if (q.w > 0.0) v = (q.xy / q.w) * cam.viewport.xz + cam.viewport.yw - c;
+    imageStore(motion, ivec2(p), vec4(v, 0.0, 0.0));
+}
+)";
+
+// The fighters' vectors: the velocity pass's polygons, their vertices read
+// as the title's vertex shader reads them.
+constexpr const char* kFighterVertexShader = R"(#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
+struct Draw {
+    uvec4 current, last; // vertex buffers: address (low bits: the first byte's misalignment), size, stride
+    uvec4 misc;          // x: base vertex
+    mat4 view, last_view, projection, last_projection; // (columns: the title's rows)
+};
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Draws { Draw d[]; };
+layout(push_constant) uniform Pass { uvec2 draws; uint index; float pull; vec4 viewport; vec4 jitter; } pass;
+layout(location = 0) out vec4 last_clip;
+float word(uvec4 b, uint off) {
+    if (off + 4u > b.z) return 0.0;
+    uint a = off + (b.x & 3u);
+    Words p = Words(uvec2(b.x & ~3u, b.y));
+    uint i = a >> 2u, s = (a & 3u) * 8u;
+    uint v = p.w[i];
+    if (s != 0u) v = (v >> s) | (p.w[i + 1u] << (32u - s));
+    return uintBitsToFloat(v);
+}
+vec4 position(uvec4 b, uint vertex) {
+    uint off = vertex * b.w;
+    return vec4(word(b, off), word(b, off + 4u), word(b, off + 8u), word(b, off + 12u));
+}
+void main() {
+    Draws draws = Draws(pass.draws);
+    uint vertex = uint(gl_VertexIndex) + draws.d[pass.index].misc.x;
+    vec4 p = position(draws.d[pass.index].current, vertex);
+    vec4 q = position(draws.d[pass.index].last, vertex);
+    vec4 now = draws.d[pass.index].view * p;
+    vec4 before = draws.d[pass.index].last_view * q;
+    vec3 moved = now.xyz - before.xyz;
+    if (dot(moved, moved) > 1e6) before = draws.d[pass.index].last_view * p; // (the title's: put elsewhere)
+    last_clip = draws.d[pass.index].last_projection * before;
+    gl_Position = draws.d[pass.index].projection * vec4(now.xyz * (1.0 - pass.pull), now.w);
+    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+}
+)";
+
+constexpr const char* kFighterFragmentShader = R"(#version 460
+layout(push_constant) uniform Pass { uvec2 draws; uint index; float pull; vec4 viewport; vec4 jitter; } pass;
+layout(location = 0) in vec4 last_clip;
+layout(location = 0) out vec2 motion;
+layout(location = 1) out float fighter;
+void main() {
+    // (Rasterised jittered, as the scene: the point at the pixel's middle
+    // minus the jitter.)
+    vec2 v = vec2(0.0);
+    if (last_clip.w > 0.0) v = (last_clip.xy / last_clip.w) * pass.viewport.xz + pass.viewport.yw - (gl_FragCoord.xy - pass.jitter.xy);
+    motion = v;
+    fighter = 1.0;
+}
+)";
+
+struct CameraPush {
+    float reproject[16];
+    float viewport[4];
+    float size[4];
+    float depth[4];
+    float jitter[4];
+};
+static_assert(sizeof(CameraPush) == 128);
+
+struct FighterPush {
+    uint32_t draws[2];
+    uint32_t index;
+    float pull;
+    float viewport[4];
+    float jitter[4];
+};
+static_assert(sizeof(FighterPush) == 48);
+
+struct FighterDraw { // the vertex shader's Draw (std430)
+    uint32_t current[4], last[4], misc[4];
+    float view[16], last_view[16], projection[16], last_projection[16];
+};
+static_assert(sizeof(FighterDraw) == 304);
+
+// --------------------------------------------------------------- matrices
+
+// Row vectors: a x b.
+void multiply(const double* a, const double* b, double* out) {
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            double s = 0;
+            for (int k = 0; k < 4; ++k) s += a[i * 4 + k] * b[k * 4 + j];
+            out[i * 4 + j] = s;
+        }
+    }
+}
+
+bool invert(const double* m, double* out) {
+    double a[4][8];
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            a[i][j] = m[i * 4 + j];
+            a[i][j + 4] = i == j ? 1 : 0;
+        }
+    }
+    for (int c = 0; c < 4; ++c) {
+        int pivot = c;
+        for (int r = c + 1; r < 4; ++r) {
+            if (std::fabs(a[r][c]) > std::fabs(a[pivot][c])) pivot = r;
+        }
+        if (std::fabs(a[pivot][c]) < 1e-30) return false;
+        if (pivot != c) std::swap(a[pivot], a[c]);
+        const double k = 1.0 / a[c][c];
+        for (double& x : a[c]) x *= k;
+        for (int r = 0; r < 4; ++r) {
+            if (r == c) continue;
+            const double f = a[r][c];
+            for (int j = 0; j < 8; ++j) a[r][j] -= f * a[c][j];
+        }
+    }
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) out[i * 4 + j] = a[i][j + 4];
+    }
+    return true;
+}
+
+void widen(const float* f, double* d) {
+    for (int i = 0; i < 16; ++i) d[i] = f[i];
+}
+
+bool finite(const float* m, int n) {
+    for (int i = 0; i < n; ++i) {
+        if (!std::isfinite(m[i])) return false;
+    }
+    return true;
+}
+
+// A view: rotation rows of length 1, its last column 0 0 0 1.
+bool rigid(const float* m) {
+    if (!finite(m, 16) || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) return false;
+    for (int i = 0; i < 3; ++i) {
+        const float l = m[i * 4] * m[i * 4] + m[i * 4 + 1] * m[i * 4 + 1] + m[i * 4 + 2] * m[i * 4 + 2];
+        if (std::fabs(l - 1.0f) > 1e-3f) return false;
+    }
+    return true;
+}
+
+// A perspective projection (w = -z).
+bool perspective(const float* m) {
+    return finite(m, 16) && m[0] > 0 && m[5] > 0 && m[3] == 0 && m[7] == 0 && m[11] == -1 && m[15] == 0;
+}
+
+// The camera in a constant block 7 of the title's (16 rows of 4 floats).
+bool read_camera(const Registers& regs, Renderer::UpscaleCamera& camera) {
+    const uint32_t address = regs[reg::SQ_ALU_CONST_CACHE_VS_0 + kCameraBlock * 4] << 8;
+    const uint32_t size = regs[reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + kCameraBlock * 4] << 8;
+    if (address == 0 || size < 256 || !guest_memory_committed(address, 256)) return false;
+    // (Uniform blocks are in the GPU's byte order in guest memory.)
+    const uint8_t* block = guest_pointer(address);
+    std::memcpy(camera.view, block, 64);
+    std::memcpy(camera.projection, block + 64, 64);
+    std::memcpy(camera.last_view, block + 192, 64);
+    return rigid(camera.view) && rigid(camera.last_view) && perspective(camera.projection);
+}
+
+bool same_camera(const Renderer::UpscaleCamera& a, const Renderer::UpscaleCamera& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+std::string env(const char* name) {
+    const char* v = std::getenv(name);
+    return v != nullptr ? std::string(v) : std::string();
+}
+
+} // namespace
+
+// ------------------------------------------------------------------ start
+
+void Renderer::upscale_motion_start() {
+    UpscaleMotion& m = upscale_mv_;
+    m.dump = env("TTT2_UPSCALE_MV_DUMP");
+    VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &m.sampler));
+    const auto layout = [&](std::initializer_list<VkDescriptorType> types, VkShaderStageFlags stages, uint32_t push,
+                            VkShaderStageFlags push_stages, VkDescriptorSetLayout& set) {
+        std::vector<VkDescriptorSetLayoutBinding> bindings;
+        for (VkDescriptorType t : types) {
+            bindings.push_back({static_cast<uint32_t>(bindings.size()), t, 1, stages, nullptr});
+        }
+        VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        dli.flags = set_layout_flags();
+        dli.bindingCount = static_cast<uint32_t>(bindings.size());
+        dli.pBindings = bindings.data();
+        if (!bindings.empty()) VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device, &dli, nullptr, &set));
+        const VkPushConstantRange range{push_stages, 0, push};
+        VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pli.setLayoutCount = set != VK_NULL_HANDLE ? 1 : 0;
+        pli.pSetLayouts = &set;
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges = &range;
+        VkPipelineLayout l;
+        VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &l));
+        if (set != VK_NULL_HANDLE) note_set_layout(l, set);
+        return l;
+    };
+    const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    VkDescriptorSetLayout none = VK_NULL_HANDLE;
+    m.camera_layout = layout({sampled, storage}, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(CameraPush),
+                             VK_SHADER_STAGE_COMPUTE_BIT, m.camera_set);
+    m.fighter_layout = layout({}, 0, sizeof(FighterPush), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, none);
+    m.camera_pipeline = upscale_motion_pipeline(0);
+    upscale_motion_pipeline(2, VK_FORMAT_D32_SFLOAT_S8_UINT); // (the fighters', for the title's depth buffers)
+    VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    qci.queryCount = 2 * UpscaleMotion::kTimed;
+    if (vkCreateQueryPool(ctx_.device, &qci, nullptr, &m.queries) != VK_SUCCESS) m.queries = VK_NULL_HANDLE;
+    m.on = true;
+    if (!m.dump.empty()) std::fprintf(stderr, "ttt2: upscale: motion vectors dumped at fight captures into %s\n", m.dump.c_str());
+}
+
+// 0 the camera's compute, 2 the fighters' (for the depth buffer's format:
+// upscale_mv_.fighter_pipelines).
+VkPipeline Renderer::upscale_motion_pipeline(int which, VkFormat depth_format) {
+    UpscaleMotion& m = upscale_mv_;
+    const auto module = [&](const char* source, shaderc_shader_kind kind) {
+        shaderc_compile_options_t options = shaderc_compile_options_initialize();
+        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+        shaderc_compilation_result_t result =
+            shaderc_compile_into_spv(compiler_, source, std::strlen(source), kind, "upscale_motion", "main", options);
+        shaderc_compile_options_release(options);
+        if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
+            fatal("Vulkan: a motion-vector shader does not compile: %s", shaderc_result_get_error_message(result));
+        }
+        VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mci.codeSize = shaderc_result_get_length(result);
+        mci.pCode = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+        VkShaderModule mod;
+        VK_CHECK(vkCreateShaderModule(ctx_.device, &mci, nullptr, &mod));
+        shaderc_result_release(result);
+        return mod;
+    };
+    if (which < 2) {
+        const VkShaderModule cs = module(kCameraShader, shaderc_compute_shader);
+        VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, cs,
+                     "main", nullptr};
+        cpi.layout = m.camera_layout;
+        VkPipeline pipeline;
+        VK_CHECK(vkCreateComputePipelines(ctx_.device, pipeline_cache_, 1, &cpi, nullptr, &pipeline));
+        vkDestroyShaderModule(ctx_.device, cs, nullptr);
+        return pipeline;
+    }
+    for (const auto& [f, p] : m.fighter_pipelines) {
+        if (f == depth_format) return p;
+    }
+    const VkShaderModule vs = module(kFighterVertexShader, shaderc_vertex_shader),
+                         fs = module(kFighterFragmentShader, shaderc_fragment_shader);
+    const VkPipelineShaderStageCreateInfo stages[2] = {
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr},
+        {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr},
+    };
+    VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; // (dynamic: of the same class)
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    ds.depthTestEnable = VK_TRUE;
+    ds.depthWriteEnable = VK_FALSE;
+    ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    VkPipelineColorBlendAttachmentState blend[2]{};
+    blend[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT;
+    blend[1].colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cb.attachmentCount = 2;
+    cb.pAttachments = blend;
+    const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT,           VK_DYNAMIC_STATE_SCISSOR,
+                                      VK_DYNAMIC_STATE_CULL_MODE,          VK_DYNAMIC_STATE_FRONT_FACE,
+                                      VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY, VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE};
+    VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dyn.dynamicStateCount = static_cast<uint32_t>(std::size(dynamic));
+    dyn.pDynamicStates = dynamic;
+    const VkFormat colours[2] = {VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R8_UNORM};
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 2;
+    ri.pColorAttachmentFormats = colours;
+    ri.depthAttachmentFormat = depth_format;
+    VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gpi.pNext = &ri;
+    gpi.stageCount = 2;
+    gpi.pStages = stages;
+    gpi.pVertexInputState = &vi;
+    gpi.pInputAssemblyState = &ia;
+    gpi.pViewportState = &vp;
+    gpi.pRasterizationState = &rs;
+    gpi.pMultisampleState = &ms;
+    gpi.pDepthStencilState = &ds;
+    gpi.pColorBlendState = &cb;
+    gpi.pDynamicState = &dyn;
+    gpi.layout = m.fighter_layout;
+    VkPipeline pipeline;
+    VK_CHECK(vkCreateGraphicsPipelines(ctx_.device, pipeline_cache_, 1, &gpi, nullptr, &pipeline));
+    vkDestroyShaderModule(ctx_.device, vs, nullptr);
+    vkDestroyShaderModule(ctx_.device, fs, nullptr);
+    m.fighter_pipelines.emplace_back(depth_format, pipeline);
+    return pipeline;
+}
+
+// ------------------------------------------------------- the frame's draws
+
+// From Renderer::draw (its final constants, its indices in the upload ring):
+// a draw of the scene, or one into an RG16F target (the velocity pass's?).
+bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs, const latte::abi::DrawConstants& dc,
+                                   const Target* color, const Target* depth, bool scene, Scale pass_scale, bool indexed,
+                                   VkDeviceSize index_offset, uint32_t count, VkPrimitiveTopology topology,
+                                   bool restart) {
+    UpscaleMotion& m = upscale_mv_;
+    if (m.frame != frame_number_) {
+        m.frame = frame_number_;
+        m.draws.clear();
+        m.indices.clear();
+        m.cameras.clear();
+        m.camera_from = 0;
+        m.scene_depth = nullptr;
+    }
+    if (scene) {
+        if (m.scene_depth == nullptr) {
+            // Its viewport, as Renderer::draw sets it: NDC -> the depth image's pixels.
+            m.scene_depth = depth;
+            const auto f = [&](uint32_t at) { return std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + at]); };
+            m.viewport[0] = f(0) * pass_scale.x;
+            m.viewport[1] = f(4) * pass_scale.x + dc.pixel_offset_x;
+            m.viewport[2] = f(8) * pass_scale.y;
+            m.viewport[3] = f(12) * pass_scale.y + dc.pixel_offset_y;
+            m.depth_range[0] = f(20); // offset
+            m.depth_range[1] = f(16); // scale
+        }
+        if (m.camera_from == 0 && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) && read_camera(regs, m.camera)) {
+            m.camera_from = 2;
+        }
+        return false;
+    }
+    if (color == nullptr || color->format != kVelocityFormat || count == 0) return false;
+    uint64_t hash = 0;
+    program(regs[reg::SQ_PGM_START_VS] << 8, regs[reg::SQ_PGM_START_VS + 4] << 3, hash);
+    if (hash != kVelocityProgram) return false;
+    UpscaleCamera camera;
+    if (dc.vb[1].size == 0 || dc.vb[2].size == 0 || dc.vb[1].stride < 16 || dc.vb[2].stride < 16 ||
+        !read_camera(regs, camera)) {
+        return false;
+    }
+    if (m.cameras.empty() || !same_camera(m.cameras.back(), camera)) m.cameras.push_back(camera);
+    if (m.camera_from != 1) {
+        m.camera = camera;
+        m.camera_from = 1;
+    }
+    UpscaleMotionDraw d;
+    std::memcpy(d.current, &dc.vb[1], 16);
+    std::memcpy(d.last, &dc.vb[2], 16);
+    d.base_vertex = dc.base_vertex;
+    d.indexed = indexed;
+    d.count = count;
+    d.restart = restart;
+    d.topology = topology;
+    const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
+    d.cull = (mode & 1 ? VK_CULL_MODE_FRONT_BIT : 0) | (mode & 2 ? VK_CULL_MODE_BACK_BIT : 0);
+    d.front = (mode >> 2) & 1 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    d.camera = static_cast<uint32_t>(m.cameras.size() - 1);
+    if (indexed) {
+        d.first = static_cast<uint32_t>(m.indices.size());
+        const uint32_t* in = reinterpret_cast<const uint32_t*>(ring_.mapped() + index_offset);
+        m.indices.insert(m.indices.end(), in, in + count);
+    }
+    m.draws.push_back(d);
+    return true;
+}
+
+// ------------------------------------------------------------ the vectors
+
+bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
+    UpscaleMotion& m = upscale_mv_;
+    const bool now = m.frame == frame_number_;
+    const int from = now ? m.camera_from : 0;
+    const uint64_t last_frame = m.last_frame;
+    const UpscaleCamera last = m.last;
+    if (from != 0) {
+        m.last = m.camera;
+        m.last_frame = frame_number_;
+    }
+    if (from == 0) {
+        ++m.none;
+        return false;
+    }
+    if (from == 2) ++m.scene_cameras;
+    const UpscaleCamera& cam = m.camera;
+    const uint32_t w = colour.width, h = colour.height;
+    // Its images, the picture's size (made again when the title's scene
+    // width changes, after what was recorded is done).
+    if (m.image.image == VK_NULL_HANDLE || m.image.width != w || m.image.height != h) {
+        if (m.image.image != VK_NULL_HANDLE) {
+            submit(true);
+            destroy_image(m.image);
+            destroy_image(m.fighters);
+        }
+        const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        m.image = create_image(VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_ASPECT_COLOR_BIT, w, h, 1, 1, usage,
+                               VK_IMAGE_VIEW_TYPE_2D);
+        m.fighters = create_image(VK_FORMAT_R8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, w, h, 1, 1,
+                                  usage & ~VK_IMAGE_USAGE_STORAGE_BIT, VK_IMAGE_VIEW_TYPE_2D);
+    }
+    // The scene's depth, as its draws left it (nothing writes it after them,
+    // up to here); a depth view of it, kept with the target.
+    Target* depth = const_cast<Target*>(m.scene_depth);
+    if (depth != nullptr && (depth->clear_aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) depth = nullptr;
+    VkImageView depth_view = VK_NULL_HANDLE;
+    if (depth != nullptr) {
+        for (const auto& [k, v] : depth->views) {
+            if (k == kDepthViewKey) depth_view = v;
+        }
+        if (depth_view == VK_NULL_HANDLE) {
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = depth->image.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vci.format = depth->image.format;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &depth_view));
+            depth->views.emplace_back(kDepthViewKey, depth_view);
+        }
+    }
+    // The scene's viewport in the picture's pixels (the picture: the scene
+    // composed, as wide as its depth image or stretched from it).
+    const float kx = depth != nullptr ? static_cast<float>(w) / static_cast<float>(depth->image.width) : 1.0f;
+    const float ky = depth != nullptr ? static_cast<float>(h) / static_cast<float>(depth->image.height) : 1.0f;
+    float viewport[4] = {m.viewport[0] * kx, m.viewport[1] * kx, m.viewport[2] * ky, m.viewport[3] * ky};
+    float depth_range[2] = {m.depth_range[0], m.depth_range[1]};
+    if (m.scene_depth == nullptr || viewport[0] == 0 || viewport[2] == 0 || depth_range[1] == 0) {
+        // (No scene draw noted: the title's whole picture, y up.)
+        viewport[0] = 0.5f * w, viewport[1] = 0.5f * w, viewport[2] = -0.5f * h, viewport[3] = 0.5f * h;
+        depth_range[0] = depth_range[1] = 0.5f;
+    }
+    // This frame's view-projection and the last frame's (its projection, if
+    // it was the frame before, else this one's).
+    double view[16], projection[16], last_view[16], last_projection[16], now_vp[16], last_vp[16], inverse[16],
+        reproject[16];
+    widen(cam.view, view);
+    widen(cam.projection, projection);
+    widen(cam.last_view, last_view);
+    widen(last_frame + 1 == frame_number_ ? last.projection : cam.projection, last_projection);
+    multiply(view, projection, now_vp);
+    multiply(last_view, last_projection, last_vp);
+    if (!invert(now_vp, inverse)) {
+        ++m.none;
+        return false;
+    }
+    multiply(inverse, last_vp, reproject);
+    // A cut: the title's last view is not the view the last frame had (the
+    // title starts its motion blur again), or the camera jumped: moved more
+    // than kCutMove, turned more than kCutTurn, zoomed by more than kCutZoom.
+    bool title_cut = false;
+    if (last_frame + 1 == frame_number_) {
+        for (int i = 0; i < 16 && !title_cut; ++i) {
+            const float tolerance = i >= 12 ? 1.0f : 1e-3f; // (the translation's row: world units)
+            title_cut = std::fabs(cam.last_view[i] - last.view[i]) > tolerance;
+        }
+    }
+    // (A view's rows: x R + t; the camera at -t R^T.)
+    const auto position = [](const double* v, double* c) {
+        for (int j = 0; j < 3; ++j) c[j] = -(v[12] * v[j * 4] + v[13] * v[j * 4 + 1] + v[14] * v[j * 4 + 2]);
+    };
+    double c_now[3], c_last[3], trace = 0;
+    position(view, c_now);
+    position(last_view, c_last);
+    for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 3; ++k) trace += view[i * 4 + k] * last_view[i * 4 + k];
+    }
+    const double moved = std::sqrt((c_now[0] - c_last[0]) * (c_now[0] - c_last[0]) +
+                                   (c_now[1] - c_last[1]) * (c_now[1] - c_last[1]) +
+                                   (c_now[2] - c_last[2]) * (c_now[2] - c_last[2]));
+    const double turned = std::acos(std::clamp((trace - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
+    const double zoomed = std::fabs(projection[5] / last_projection[5] - 1.0);
+    const bool jump = moved > kCutMove || turned > kCutTurn || zoomed > kCutZoom;
+    const bool cut = title_cut || jump;
+    if (!cut) { // (the statistics: the most the camera moved, turned)
+        if (moved > m.moved_max) m.moved_max = moved, m.moved_at = gpu::shown_fight_frame();
+        if (turned > m.turned_max) m.turned_max = turned, m.turned_at = gpu::shown_fight_frame();
+    }
+    m.cuts_title += title_cut;
+    m.cuts_jump += jump && !title_cut;
+    m.cut = cut;
+
+    // The fighters' draws' vertex buffers and cameras (read by the vertex
+    // shader by address) and their indices, uploaded first (an upload may
+    // send what was recorded: not within the pass).
+    const bool fighters = now && !m.draws.empty() && depth != nullptr && depth->image.width == w &&
+                          depth->image.height == h;
+    VkDeviceSize records = 0, indices = 0;
+    VkPipeline fighter_pipeline = VK_NULL_HANDLE;
+    if (fighters) {
+        fighter_pipeline = upscale_motion_pipeline(2, depth->image.format);
+        FighterDraw* out = reinterpret_cast<FighterDraw*>(upload(sizeof(FighterDraw) * m.draws.size(), 16, records));
+        for (size_t i = 0; i < m.draws.size(); ++i) {
+            const UpscaleMotionDraw& d = m.draws[i];
+            const UpscaleCamera& k = m.cameras[d.camera];
+            FighterDraw& f = out[i];
+            std::memcpy(f.current, d.current, 16);
+            std::memcpy(f.last, d.last, 16);
+            f.misc[0] = d.base_vertex;
+            f.misc[1] = f.misc[2] = f.misc[3] = 0;
+            std::memcpy(f.view, k.view, 64);
+            std::memcpy(f.last_view, k.last_view, 64);
+            std::memcpy(f.projection, k.projection, 64);
+            std::memcpy(f.last_projection, last_frame + 1 == frame_number_ ? last.projection : k.projection, 64);
+        }
+        if (!m.indices.empty()) {
+            std::memcpy(upload(m.indices.size() * 4, 4, indices), m.indices.data(), m.indices.size() * 4);
+        }
+        // (Both in the commands recorded next, though the second upload sent the first's.)
+        chunks_touched_ |= 1u << (records / ring_.chunk_size());
+        if (!m.indices.empty()) chunks_touched_ |= 1u << (indices / ring_.chunk_size());
+    }
+
+    end_rendering();
+    const VkCommandBuffer c = cmd();
+    uint32_t pair = UINT32_MAX;
+    if (m.queries != VK_NULL_HANDLE) {
+        pair = m.query_next;
+        m.query_next = (m.query_next + 1) % UpscaleMotion::kTimed;
+        if (m.query_written[pair]) {
+            uint64_t ts[2];
+            if (vkGetQueryPoolResults(ctx_.device, m.queries, 2 * pair, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) ==
+                    VK_SUCCESS &&
+                ts[1] >= ts[0]) {
+                const double ms = static_cast<double>(ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-6;
+                m.gpu_ms += ms;
+                m.gpu_max_ms = std::max(m.gpu_max_ms, ms);
+                ++m.timed;
+            }
+        }
+        vkCmdResetQueryPool(c, m.queries, 2 * pair, 2);
+        vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, m.queries, 2 * pair);
+    }
+
+    // 1. The camera's, every pixel.
+    {
+        CameraPush push{};
+        for (int i = 0; i < 16; ++i) push.reproject[i] = static_cast<float>(reproject[i]);
+        std::memcpy(push.viewport, viewport, sizeof viewport);
+        push.size[0] = static_cast<float>(w);
+        push.size[1] = static_cast<float>(h);
+        push.size[2] = 1.0f / kx;
+        push.size[3] = 1.0f / ky;
+        push.depth[0] = depth_range[0];
+        push.depth[1] = depth_range[1];
+        push.depth[2] = depth_view != VK_NULL_HANDLE ? 1.0f : 0.0f;
+        push.jitter[0] = frame.jitter[0];
+        push.jitter[1] = frame.jitter[1];
+        const VkDescriptorImageInfo images[2] = {
+            {m.sampler, depth_view != VK_NULL_HANDLE ? depth_view : null_texture().view, VK_IMAGE_LAYOUT_GENERAL},
+            {VK_NULL_HANDLE, m.image.view, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet writes[2]{};
+        for (uint32_t i = 0; i < 2; ++i) {
+            writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            writes[i].pImageInfo = &images[i];
+        }
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, m.camera_pipeline);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_COMPUTE, m.camera_layout, 2, writes);
+        vkCmdPushConstants(c, m.camera_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
+        vkCmdDispatch(c, (w + 7) / 8, (h + 7) / 8, 1);
+        barrier();
+    }
+
+    // 2. The fighters' own, over it, where the scene shows them.
+    uint32_t drawn = 0;
+    {
+        VkRenderingAttachmentInfo ca[2]{};
+        for (int i = 0; i < 2; ++i) {
+            ca[i].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+            ca[i].imageView = i == 0 ? m.image.view : m.fighters.view;
+            ca[i].imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+            ca[i].loadOp = i == 0 ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+            ca[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        }
+        VkRenderingAttachmentInfo da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        if (fighters) {
+            da.imageView = depth->image.view;
+            da.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+            da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            da.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // (not written: as it was)
+        }
+        VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        info.renderArea = {{0, 0}, {w, h}};
+        info.layerCount = 1;
+        info.colorAttachmentCount = 2;
+        info.pColorAttachments = ca;
+        info.pDepthAttachment = fighters ? &da : nullptr;
+        // (Without the fighters the pass only clears their mask.)
+        vkCmdBeginRendering(c, &info);
+        if (fighters) {
+            if (!m.indices.empty()) vkCmdBindIndexBuffer(c, ring_.buffer(), indices, VK_INDEX_TYPE_UINT32);
+            vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, fighter_pipeline);
+            // The scene's viewport (in the depth image's pixels: the same as
+            // the picture's here), jittered as the scene's draws were, and
+            // its depth range.
+            VkViewport v{};
+            v.x = viewport[1] - viewport[0] + frame.jitter[0];
+            v.width = 2.0f * viewport[0];
+            v.y = viewport[3] - viewport[2] + frame.jitter[1];
+            v.height = 2.0f * viewport[2];
+            v.minDepth = std::clamp(depth_range[0] - depth_range[1], 0.0f, 1.0f);
+            v.maxDepth = std::clamp(depth_range[0] + depth_range[1], 0.0f, 1.0f);
+            const VkRect2D scissor{{0, 0}, {w, h}};
+            vkCmdSetViewport(c, 0, 1, &v);
+            vkCmdSetScissor(c, 0, 1, &scissor);
+            FighterPush push{};
+            const VkDeviceAddress address = ring_.address() + records;
+            push.draws[0] = static_cast<uint32_t>(address);
+            push.draws[1] = static_cast<uint32_t>(address >> 32);
+            push.pull = kPull;
+            std::memcpy(push.viewport, viewport, sizeof viewport);
+            push.jitter[0] = frame.jitter[0];
+            push.jitter[1] = frame.jitter[1];
+            for (size_t i = 0; i < m.draws.size(); ++i) {
+                const UpscaleMotionDraw& d = m.draws[i];
+                vkCmdSetCullMode(c, d.cull);
+                vkCmdSetFrontFace(c, d.front);
+                vkCmdSetPrimitiveTopology(c, d.topology);
+                vkCmdSetPrimitiveRestartEnable(c, d.restart);
+                push.index = static_cast<uint32_t>(i);
+                vkCmdPushConstants(c, m.fighter_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                   sizeof push, &push);
+                if (d.indexed) vkCmdDrawIndexed(c, d.count, 1, d.first, 0, 0);
+                else vkCmdDraw(c, d.count, 1, 0, 0);
+                ++drawn;
+            }
+        }
+        vkCmdEndRendering(c);
+        barrier();
+    }
+    if (pair != UINT32_MAX) {
+        vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, m.queries, 2 * pair + 1);
+        m.query_written[pair] = true;
+    }
+    // (Our pipelines are bound in the command buffer now.)
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
+    ++m.frames;
+    m.draws_drawn += drawn;
+    m.made = frame_number_;
+    m.colour = &colour;
+    m.width = w;
+    m.height = h;
+
+    frame.motion = &m.image;
+    if (depth_view != VK_NULL_HANDLE && depth->image.width >= w && depth->image.height >= h) {
+        frame.depth = &depth->image;
+        frame.depth_view = depth_view;
+    }
+    // The camera, for the upscaler: GL's projection (z -w..w, w = -z, row
+    // vectors): near and far where z' is -w and w (far infinite: 0), the
+    // vertical field of view from the y scale.
+    {
+        const float a = cam.projection[10], b = cam.projection[14];
+        frame.camera_near = std::fabs(a - 1.0f) > 1e-6f ? b / (a - 1.0f) : 0.0f;
+        frame.camera_far = std::fabs(a + 1.0f) > 1e-6f ? b / (a + 1.0f) : 0.0f;
+        if (!(frame.camera_far > frame.camera_near) || frame.camera_far > 1e7f) frame.camera_far = 0;
+        frame.camera_fov_y = 2.0f * std::atan(1.0f / cam.projection[5]);
+    }
+    // No history across a cut.
+    frame.reset = frame.reset || cut;
+    if (tracing()) {
+        std::fprintf(stderr, "trace: upscale: motion vectors %ux%u: camera from the %s, %u fighter draws%s%s\n", w, h,
+                     from == 1 ? "velocity pass" : "scene", drawn, depth_view != VK_NULL_HANDLE ? ", depth" : ", no depth",
+                     cut ? ", a cut" : "");
+    }
+    return true;
+}
+
+// ------------------------------------------------------------ debugging
+
+// At a fight capture (renderer.cpp): the frame's vectors, the fighters' mask
+// and the depth as <stem>.pfm (three floats a pixel: x, y, depth; the depth
+// negative where the fighters' pass wrote; PFM's rows bottom to top) and the
+// picture they belong to as <stem>_pic.png, in TTT2_UPSCALE_MV_DUMP; waits for
+// the GPU.
+void Renderer::upscale_motion_dump(const std::string& stem) {
+    UpscaleMotion& m = upscale_mv_;
+    if (m.dump.empty() || m.made != frame_number_ || m.colour == nullptr) return;
+    const uint32_t w = m.width, h = m.height;
+    const Target* depth = m.scene_depth;
+    const bool has_depth = depth != nullptr && depth->image.width >= w && depth->image.height >= h &&
+                           !(depth->clear_aspect & VK_IMAGE_ASPECT_DEPTH_BIT);
+    const auto read = [&](const Image& img, VkImageAspectFlags aspect, uint32_t texel) {
+        const VkDeviceSize bytes = VkDeviceSize{w} * h * texel;
+        VkDeviceSize offset = 0;
+        upload(bytes, 16, offset);
+        end_rendering();
+        barrier();
+        VkBufferImageCopy region{};
+        region.bufferOffset = offset;
+        region.imageSubresource = {aspect, 0, 0, 1};
+        region.imageExtent = {w, h, 1};
+        vkCmdCopyImageToBuffer(cmd(), img.image, VK_IMAGE_LAYOUT_GENERAL, ring_.buffer(), 1, &region);
+        submit(true);
+        return std::vector<uint8_t>(ring_.mapped() + offset, ring_.mapped() + offset + bytes);
+    };
+    const std::vector<uint8_t> motion = read(m.image, VK_IMAGE_ASPECT_COLOR_BIT, 4);
+    const std::vector<uint8_t> mask = read(m.fighters, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    const std::vector<uint8_t> depths = has_depth ? read(depth->image, VK_IMAGE_ASPECT_DEPTH_BIT, 4) : std::vector<uint8_t>();
+    const auto half = [](uint16_t hv) {
+        const uint32_t sign = (hv >> 15) & 1, exponent = (hv >> 10) & 0x1F, mantissa = hv & 0x3FF;
+        float f;
+        if (exponent == 0) f = std::ldexp(static_cast<float>(mantissa), -24);
+        else if (exponent == 31) f = mantissa ? NAN : INFINITY;
+        else f = std::ldexp(static_cast<float>(mantissa | 0x400), static_cast<int>(exponent) - 25);
+        return sign ? -f : f;
+    };
+    std::vector<float> out(size_t{w} * h * 3);
+    for (uint32_t y = 0; y < h; ++y) {
+        const uint32_t row = h - 1 - y; // (PFM: bottom row first)
+        for (uint32_t x = 0; x < w; ++x) {
+            const size_t i = size_t{row} * w + x, o = (size_t{y} * w + x) * 3;
+            uint16_t v[2];
+            std::memcpy(v, &motion[i * 4], 4);
+            float d = 1.0f;
+            if (has_depth) std::memcpy(&d, &depths[i * 4], 4);
+            out[o] = half(v[0]);
+            out[o + 1] = half(v[1]);
+            out[o + 2] = mask[i] > 127 ? -d : d;
+        }
+    }
+    std::ofstream f(stem + ".pfm", std::ios::binary);
+    char header[64];
+    const int n = std::snprintf(header, sizeof header, "PF\n%u %u\n-1.0\n", w, h);
+    f.write(header, n);
+    f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size() * sizeof(float)));
+    f.close();
+    save_image(*m.colour, stem + "_pic.png");
+    std::FILE* t = std::fopen((stem + ".txt").c_str(), "w");
+    if (t != nullptr) {
+        std::fprintf(t, "frame %llu size %u %u camera %s draws %zu cut %d depth %d viewport %g %g %g %g\n",
+                     static_cast<unsigned long long>(frame_number_), w, h, m.camera_from == 1 ? "velocity" : "scene",
+                     m.draws.size(), m.cut ? 1 : 0, has_depth ? 1 : 0, static_cast<double>(m.viewport[0]),
+                     static_cast<double>(m.viewport[1]), static_cast<double>(m.viewport[2]),
+                     static_cast<double>(m.viewport[3]));
+        std::fclose(t);
+    }
+}
+
+void Renderer::upscale_motion_report() {
+    UpscaleMotion& m = upscale_mv_;
+    if (!m.on || (m.frames == 0 && m.none == 0)) return;
+    std::fprintf(stderr, "ttt2: upscale: motion vectors in %llu frames (%llu with the scene's camera, %llu without a camera), "
+                         "%.1f fighter draws a frame; cuts: %llu by the title, %llu jumps; the camera moved at most %.1f "
+                         "(battle frame %u), turned %.2f degrees (%u); %.3f ms a frame on the GPU (%.3f max, %llu timed)\n",
+                 static_cast<unsigned long long>(m.frames), static_cast<unsigned long long>(m.scene_cameras),
+                 static_cast<unsigned long long>(m.none),
+                 m.frames ? static_cast<double>(m.draws_drawn) / static_cast<double>(m.frames) : 0.0,
+                 static_cast<unsigned long long>(m.cuts_title), static_cast<unsigned long long>(m.cuts_jump), m.moved_max,
+                 m.moved_at, m.turned_max, m.turned_at, m.timed ? m.gpu_ms / static_cast<double>(m.timed) : 0.0,
+                 m.gpu_max_ms, static_cast<unsigned long long>(m.timed));
+    m.frames = m.none = m.scene_cameras = m.draws_drawn = m.cuts_title = m.cuts_jump = m.timed = 0;
+    m.gpu_ms = m.gpu_max_ms = m.moved_max = m.turned_max = 0;
+    m.moved_at = m.turned_at = 0;
+}
+
+} // namespace cafe::gpu::vk

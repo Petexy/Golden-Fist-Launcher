@@ -139,6 +139,7 @@ Renderer::Renderer() {
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
     prepare_recorded_shaders();
+    upscale_start();
     if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
     start_presenter();
@@ -803,6 +804,15 @@ void Renderer::capture() {
             save_image(scan_image(0), std::string(dir) + name);
             std::fprintf(stderr, "ttt2: capture %s (battle frame %u shown, %u images after its first)\n", name + 1,
                          shown, same);
+            if (upscale_trace_) {
+                std::fprintf(stderr, "ttt2: upscale: capture %s: jitter %s%.4f %.4f (of %u phases)\n", name + 1,
+                             upscale_.jittered ? "" : "none, would be ", static_cast<double>(upscale_.jitter[0]),
+                             static_cast<double>(upscale_.jitter[1]), upscale_.jitter_phases);
+            }
+            if (!upscale_mv_.dump.empty()) { // (its motion vectors, TTT2_UPSCALE_MV_DUMP: upscale_motion.cpp)
+                const std::string file(name);
+                upscale_motion_dump(upscale_mv_.dump + file.substr(0, file.size() - 4));
+            }
             --left;
             ++k;
         }
@@ -949,6 +959,7 @@ void Renderer::swap() {
         profiling_ = true;
         profile_mark("start");
     }
+    if (upscaler_) upscale_swap();
     if (tracing()) std::fprintf(stderr, "trace: swap (end of frame %llu)\n", static_cast<unsigned long long>(frame_number_));
     // TTT2_TRACE_AT=seconds: trace the first frame after that time.
     static const double trace_at = [] {
@@ -990,6 +1001,7 @@ void Renderer::swap() {
         hint_busy_seconds_ = 0; // (busy_seconds_ starts again below)
 #endif
         if (shadows_on_) print_shadow_statistics(frames_);
+        if (upscale_trace_) upscale_report();
         if (gamepad_draws_ != 0) {
             std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",
                          double(gamepad_draws_) / std::max<uint64_t>(frames_, 1));
