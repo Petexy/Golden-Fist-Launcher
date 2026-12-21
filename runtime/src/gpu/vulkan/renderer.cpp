@@ -100,19 +100,29 @@ Renderer::Renderer() {
     // by the window), else enough to cover the display (2 on 1080p and
     // 1440p, 3 on 4K); with an upscaler, half of what it makes
     // (display::scales).
+    // With an upscaler the TV image at the output scale (display::scales).
     {
         uint32_t dw = 0, dh = 0;
         host::display_size(dw, dh);
-        scale_ = fitted(host::display::scales(host::display::active(), dh).render);
+        const host::display::Active& active = host::display::active();
+        const host::display::Scales scales = host::display::scales(active, dh);
+        upscaler_ = active.upscaler != host::display::Upscaler::kOff;
+        scale_ = fitted(scales.render);
+        output_scale_ = upscaler_ ? fitted(scales.output) : scale_;
     }
+    upscale_trace_ = upscaler_ && std::getenv("TTT2_UPSCALE_TRACE") != nullptr && std::getenv("TTT2_UPSCALE_TRACE")[0] == '1';
     picture_aspect_ = host::picture_aspect();
     set_picture(picture_aspect_);
-    if (picture_w_ != scaled(1280, scale_) || picture_h_ != scaled(720, scale_)) {
+    if (picture_w_ != box_w_ || picture_h_ != box_h_) {
         std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g; the 2D layer at %ux%u in its middle)\n",
-                     picture_w_, picture_h_, static_cast<double>(scale_), scaled(1280, scale_), scaled(720, scale_));
+                     render_w_, render_h_, static_cast<double>(scale_), box_w_, box_h_);
     } else {
-        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", scaled(1280, scale_), scaled(720, scale_),
+        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", render_w_, render_h_,
                      static_cast<double>(scale_));
+    }
+    if (upscaler_) {
+        std::fprintf(stderr, "ttt2: GPU: upscaling to %ux%u (scale %g)%s\n", picture_w_, picture_h_,
+                     static_cast<double>(output_scale_), split_ ? "" : ": the same size (the upscaler's own anti-aliasing)");
     }
     compiler_ = shaderc_compiler_initialize();
     load_pipeline_cache();
@@ -465,26 +475,30 @@ void Renderer::destroy_image(Image& img) {
 // than 16:9: as high as the 16:9 one, wider (the scene's view widened, the
 // same height of the world); higher: as wide, higher. Between 4:3 and
 // 32:9, a whole number of pixels each way; within 0.3 % of 16:9, 16:9.
+// (At the render scale and at the output scale alike: the TV image's.)
 void Renderer::set_picture(float aspect) {
     constexpr double k169 = 16.0 / 9.0;
     double a = aspect > 0 ? std::clamp<double>(aspect, 4.0 / 3.0, 32.0 / 9.0) : k169;
     if (std::abs(a / k169 - 1.0) < 0.003) a = k169;
-    const uint32_t bw = scaled(1280, scale_), bh = scaled(720, scale_);
-    if (a == k169) {
-        screen_scale_ = {scale_, scale_};
-        picture_w_ = bw, picture_h_ = bh;
-        box_x_ = box_y_ = 0;
-        gpu::set_picture_aspect(16.0f / 9.0f);
-        return;
-    }
-    uint32_t w = bw, h = bh;
-    if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
-    else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
-    screen_scale_ = {fit(w, 1280), fit(h, 720)};
-    picture_w_ = scaled(1280, screen_scale_.x), picture_h_ = scaled(720, screen_scale_.y);
-    box_x_ = static_cast<int32_t>(picture_w_ - bw) / 2;
-    box_y_ = static_cast<int32_t>(picture_h_ - bh) / 2;
-    gpu::set_picture_aspect(static_cast<float>(picture_w_) / static_cast<float>(picture_h_));
+    const auto shape = [&](float scale, Scale& by_axis, uint32_t& w, uint32_t& h) {
+        const uint32_t bw = scaled(1280, scale), bh = scaled(720, scale);
+        w = bw, h = bh;
+        if (a == k169) {
+            by_axis = {scale, scale};
+            return;
+        }
+        if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
+        else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
+        by_axis = {fit(w, 1280), fit(h, 720)};
+        w = scaled(1280, by_axis.x), h = scaled(720, by_axis.y);
+    };
+    shape(scale_, screen_scale_, render_w_, render_h_);
+    shape(output_scale_, output_screen_scale_, picture_w_, picture_h_);
+    split_ = output_screen_scale_ != screen_scale_;
+    box_w_ = scaled(1280, output_scale_), box_h_ = scaled(720, output_scale_);
+    box_x_ = static_cast<int32_t>(picture_w_ - box_w_) / 2;
+    box_y_ = static_cast<int32_t>(picture_h_ - box_h_) / 2;
+    gpu::set_picture_aspect(a == k169 ? 16.0f / 9.0f : static_cast<float>(picture_w_) / static_cast<float>(picture_h_));
 }
 
 // Between frames (swap, before the frame is shown: its targets keep their
@@ -507,19 +521,35 @@ void Renderer::check_picture() {
     if (now - pending_since_ < 0.3) return;
     pending_aspect_ = 0;
     picture_aspect_ = aspect;
-    const Scale before = screen_scale_;
+    const Scale before = screen_scale_, output_before = output_screen_scale_;
     const uint32_t w = picture_w_, h = picture_h_;
     set_picture(aspect);
-    if (screen_scale_ == before) return;
+    if (screen_scale_ == before && output_screen_scale_ == output_before) return;
     std::fprintf(stderr, "ttt2: GPU: the screen's shape changed (%.3f): rendering at %ux%u, was %ux%u\n",
                  static_cast<double>(aspect), picture_w_, picture_h_, w, h);
-    end_rendering();
-    submit(true); // nothing recorded uses the old images any more
+    rescale_targets(true);
+}
+
+void Renderer::rescale_targets(bool all, uint32_t address, bool depth) {
+    bool any = false;
+    if (all) {
+        end_rendering();
+        submit(true);
+        any = true;
+    }
     for (const auto& owned : targets_) {
         Target& t = *owned;
-        const Scale want = upscaled_size(t.pitch, t.height) ? screen_scale_ : Scale{};
-        if (want != t.scale) rescale_target(t, want);
+        if (!all && (t.address != address || t.depth != depth)) continue;
+        const Scale want = target_scale(t.address, t.depth, t.pitch, t.height);
+        if (want == t.scale) continue;
+        if (!any) {
+            end_rendering();
+            submit(true); // nothing recorded uses the old images any more
+            any = true;
+        }
+        rescale_target(t, want);
     }
+    if (!any) return;
     // Textures shown from targets are found again at their next use;
     // copies of a target's content are copied again at the new size.
     for (auto& [key, x] : textures_) {
@@ -597,6 +627,7 @@ void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan
         return;
     }
     end_rendering(); // (a draw into it from here on begins a pass: change_target)
+    if (index == 0 && split_) promote_to_output(*t, "the TV image");
     do_clear(*t);
     if (index == 0) tv_address_ = t->address;
     scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale.x), t->image.width),

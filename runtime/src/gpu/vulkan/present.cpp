@@ -350,8 +350,8 @@ host::touch::Rect Renderer::shown_picture(int32_t extent_w, int32_t extent_h, co
     const float sy = static_cast<float>(ih) / static_cast<float>(picture_h_);
     host::note_picture(host::touch::box_in(shown, iw, ih, static_cast<int32_t>(std::lround(box_x_ * sx)),
                                            static_cast<int32_t>(std::lround(box_y_ * sy)),
-                                           static_cast<int32_t>(std::lround(scaled(1280, scale_) * sx)),
-                                           static_cast<int32_t>(std::lround(scaled(720, scale_) * sy))),
+                                           static_cast<int32_t>(std::lround(box_w_ * sx)),
+                                           static_cast<int32_t>(std::lround(box_h_ * sy))),
                        extent_w, extent_h, shown);
     return shown;
 }

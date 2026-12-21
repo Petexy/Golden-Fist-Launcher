@@ -1448,8 +1448,8 @@ void Renderer::spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule*
     std::memcpy(out, from.host, bytes);
     float m[4][4];
     std::memcpy(m, out + 8 * 16, sizeof(m));
-    screen_cover::into_box(m, static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_),
-                           static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_));
+    screen_cover::into_box(m, static_cast<float>(box_w_) / static_cast<float>(picture_w_),
+                           static_cast<float>(box_h_) / static_cast<float>(picture_h_));
     std::memcpy(out + 8 * 16, m, sizeof(m));
     chunks_touched_ |= 1u << ring_.chunk();
     const VkDeviceAddress a = ring_.address() + offset;
@@ -1502,8 +1502,8 @@ uint32_t Renderer::out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uin
     for (uint32_t i = 0; i < 4; ++i) std::memcpy(corners[i], v[i], sizeof(corners[i]));
     const screen_cover::Bounds b = screen_cover::ndc_bounds(corners, m);
     if (!b.valid) return count;
-    const float share = axis == 0 ? static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_)
-                                  : static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_);
+    const float share = axis == 0 ? static_cast<float>(box_w_) / static_cast<float>(picture_w_)
+                                  : static_cast<float>(box_h_) / static_cast<float>(picture_h_);
     // A vertex's place across in the picture's coordinates, and the place
     // of its own units that lands at `n` there.
     const auto rest = [&](const float* p) { return p[1 - axis] * m[1 - axis][axis] + p[2] * m[2][axis] + p[3] * m[3][axis]; };
@@ -1649,6 +1649,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const Target* depth = nullptr;
     if ((depth_control & 7) != 0 && (r(reg::DB_DEPTH_INFO) & 7) != 0 && r(reg::DB_DEPTH_BASE) != 0) {
         depth = depth_target(r(reg::DB_DEPTH_BASE), r(reg::DB_DEPTH_SIZE), r(reg::DB_DEPTH_INFO));
+    }
+    // With the TV image larger than the rest: the depth buffer its 2D layer
+    // is drawn with goes to the output scale too.
+    if (split_ && colors[0] != nullptr && depth != nullptr && depth->scale != colors[0]->scale &&
+        output_target(colors[0]->address, false)) {
+        promote_to_output(*depth, "the TV image's depth buffer");
     }
     const bool rasterizer_discard = (r(reg::PA_CL_CLIP_CNTL) >> 22) & 1;
     const bool stream_out = r(reg::VGT_STRMOUT_EN) & 1;
@@ -1814,6 +1820,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         VkImageView view;
         VkSampler sampler;
         bool scaled;
+        Scale scale; // (scaled: its image's over the resource's)
     };
     bool samples_target = false; // a texture that a render target's content came from
     std::copy(colors.begin(), colors.end(), attached_.begin());
@@ -1847,10 +1854,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             // scales 0.5 and 0.75.)
             if (t->viewed) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
-                             t->viewed->scale.upscaled()};
+                             t->viewed->scale.upscaled(), t->viewed->scale};
             } else {
                 out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
-                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale.upscaled()};
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale.upscaled(),
+                             t->scale};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
         }
@@ -1861,7 +1869,6 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         ++skipped_draws_;
         return;
     }
-
     VkFormat formats[8]{};
     for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
     const VkFormat depth_format = depth ? depth->image.format : VK_FORMAT_UNDEFINED;
@@ -1997,7 +2004,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                     static_cast<uint32_t>(2 * pass_scale.y));
     }
     // The 2D layer of a picture that is not 16:9 (Lumen's HUD and menus):
-    // drawn into the 16:9 box in the middle of the TV image, at scale_ by
+    // drawn into the 16:9 box in the middle of the TV image, at output_scale_ by
     // both axes, rather than across the whole picture (Renderer::boxed).
     // But for a picture of the scene it shows (a texture copied from or
     // showing a screen-sized target: the pause menu's background, the last
@@ -2036,7 +2043,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         whole = whole || spill;
     }
     if (!shows_picture && !whole && boxed(colors[0], depth)) {
-        pass_scale = {scale_, scale_};
+        pass_scale = {output_scale_, output_scale_};
         pixel_offset[0] = box_x_;
         pixel_offset[1] = box_y_;
     }
@@ -2045,10 +2052,26 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
     dc.alpha_ref = std::bit_cast<float>(r(reg::SX_ALPHA_REF));
     dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale.y;
+    // The textures' scale: one for the draw (the shaders' tex_scale), its
+    // upscaled textures' (screen_scale_ or, with the TV image larger, the
+    // output's for those copied from it).
+    Scale texture_scale = screen_scale_;
+    bool texture_scale_taken = false;
+    for (const Bound* bound : {ps_textures, vs_textures}) {
+        for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
+            if (!bound[slot].scaled) continue;
+            if (!texture_scale_taken) texture_scale = bound[slot].scale, texture_scale_taken = true;
+            else if (bound[slot].scale != texture_scale) {
+                report_once("draw samples textures of two scales (render and output): the first's taken, x 1000",
+                            static_cast<uint32_t>(1000 * bound[slot].scale.y));
+                ++mixed_texture_draws_;
+            }
+        }
+    }
     dc.pixel_scale = pass_scale.y;
-    dc.texture_scale = screen_scale_.y;
+    dc.texture_scale = texture_scale.y;
     dc.pixel_scale_x = pass_scale.x;
-    dc.texture_scale_x = screen_scale_.x;
+    dc.texture_scale_x = texture_scale.x;
     dc.pixel_offset_x = static_cast<float>(pixel_offset[0]);
     dc.pixel_offset_y = static_cast<float>(pixel_offset[1]);
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
@@ -2601,8 +2624,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     x1 = edge(x1, pass_scale.x) + pixel_offset[0];
     y1 = edge(y1, pass_scale.y) + pixel_offset[1];
     if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
-        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(scaled(1280, scale_)));
-        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(scaled(720, scale_)));
+        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(box_w_));
+        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(box_h_));
     }
     x1 = std::min<int32_t>(x1, static_cast<int32_t>(pass_width_));
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));

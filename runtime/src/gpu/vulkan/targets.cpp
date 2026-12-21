@@ -45,13 +45,32 @@ uint32_t strip_swizzle(uint32_t address, uint32_t tile_mode) {
 // halving, up to three times: their heights, rounded up to 16 rows, are
 // 720, 368, 192 and 96 (widths vary with the viewport). Shadow maps,
 // texture-compression targets and the GamePad screen are other sizes.
-// (Scales below 1 draw them smaller: 0.5, 2/3 and 0.75.)
-bool Renderer::upscaled_size(uint32_t width, uint32_t height) const {
-    if (!screen_scale_.upscaled() || width < 64) return false;
+// (Smaller scales draw them smaller: 0.5, 2/3 and 0.75.)
+bool Renderer::screen_sized(uint32_t width, uint32_t height) const {
+    if (width < 64) return false;
     for (uint32_t k = 0; k < 4; ++k) {
         if (height == ((720u >> k) + 15) / 16 * 16) return true;
     }
     return false;
+}
+
+Scale Renderer::target_scale(uint32_t address, bool depth, uint32_t width, uint32_t height) const {
+    if (!screen_sized(width, height)) return {};
+    return split_ && output_target(address, depth) ? output_screen_scale_ : screen_scale_;
+}
+
+// A target of the TV image's (the TV image itself, the depth buffer its 2D
+// layer is drawn with, a copy of either) at the output scale, and those at
+// its address made again at it. Each becomes one once (the title keeps its
+// buffers), at a moment's cost: what was recorded is sent and waited for.
+void Renderer::promote_to_output(const Target& t, const char* why) {
+    if (!split_ || output_target(t.address, t.depth)) return;
+    output_targets_.emplace_back(t.address, t.depth);
+    if (upscale_trace_) {
+        std::fprintf(stderr, "ttt2: upscale: %s target 0x%08X fmt 0x%03X %ux%u at the output scale (%s)\n",
+                     t.depth ? "depth" : "colour", t.address, t.format, t.pitch, t.height, why);
+    }
+    rescale_targets(false, t.address, t.depth);
 }
 
 // The rows of an upscaled target's image: of those halvings, the rows the
@@ -105,7 +124,7 @@ Target* Renderer::color_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
     t->height = height;
     t->tile_mode = tile_mode;
     t->base_reg = base_reg;
-    t->scale = upscaled_size(pitch, height) ? screen_scale_ : Scale{};
+    t->scale = target_scale(address, false, pitch, height);
     t->end = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{address} + uint64_t{pitch} * height * std::max(1u, f.bytes), 0xFFFFFFFFu));
     // Written back if small, at the title's size and stored as in guest
     // memory (no component swizzle); larger ones at the title's size while
@@ -161,7 +180,7 @@ Target* Renderer::depth_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
     t->height = height;
     t->tile_mode = tile_mode;
     t->depth = true;
-    t->scale = upscaled_size(pitch, height) ? screen_scale_ : Scale{};
+    t->scale = target_scale(address, true, pitch, height);
     t->end = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{address} + uint64_t{pitch} * height * 4, 0xFFFFFFFFu));
     if (std::getenv("TTT2_TRACE_TARGETS")) {
         std::fprintf(stderr, "ttt2: gpu: new depth target 0x%08X fmt 0x%03X %ux%u tile %u scale %g (size 0x%08X info 0x%08X)\n",
@@ -368,6 +387,7 @@ void Renderer::copy_surface(const gx2::Surface& src, uint32_t src_level, uint32_
     if (src_depth) {
         Target* to = depth_target(db, ds, db_format_of(dst.format) | field(gx2::surface_info(dst, dst_level).tile_mode, 15, 4));
         if (to == nullptr) return;
+        if (from->scale != to->scale && output_target(from->address, true)) promote_to_output(*to, "a copy of one");
         do_clear(*to);
         change_target(*to);
         copy_target_region(*from, to->image, to->scale, 0, from->pitch, from->height);
@@ -377,6 +397,7 @@ void Renderer::copy_surface(const gx2::Surface& src, uint32_t src_level, uint32_
     }
     Target* to = color_target(db, ds, di);
     if (to == nullptr) return;
+    if (from->scale != to->scale && output_target(from->address, false)) promote_to_output(*to, "a copy of one");
     do_clear(*to);
     change_target(*to);
     copy_target_region(*from, to->image, to->scale, 0, std::max(1u, src.width >> src_level),
@@ -395,6 +416,7 @@ void Renderer::resolve_color(const gx2::ColorBuffer& src, const gx2::Surface& ds
     if (dst_slice != 0) std::fprintf(stderr, "ttt2: gpu: resolve to slice %u not supported\n", dst_slice);
     Target* to = color_target(db, ds, di);
     if (to == nullptr) return;
+    if (from->scale != to->scale && output_target(from->address, false)) promote_to_output(*to, "a copy of one");
     do_clear(*to);
     change_target(*to);
     copy_target_region(*from, to->image, to->scale, 0, src.surface.width, src.surface.height);
@@ -416,6 +438,7 @@ void Renderer::convert_depth(const gx2::DepthBuffer& src, const gx2::Surface& ds
     if (dst_slice != 0) std::fprintf(stderr, "ttt2: gpu: depth conversion to slice %u not supported\n", dst_slice);
     Target* to = depth_target(base, size, db_format | field(li.tile_mode, 15, 4));
     if (to == nullptr) return;
+    if (from->scale != to->scale && output_target(from->address, true)) promote_to_output(*to, "a copy of one");
     do_clear(*to);
     change_target(*to);
     copy_target_region(*from, to->image, to->scale, 0, src.surface.width, src.surface.height);

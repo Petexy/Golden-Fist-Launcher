@@ -33,6 +33,14 @@
 // Lumen's draws into the TV image) kept in the 16:9 box in its middle
 // (Renderer::box_, draw.cpp). On a 16:9 screen, or with `picture = 16:9`,
 // x = y = scale_: everything as before.
+//
+// With an upscaler (display.ini's upscaler: FSR) the TV image is larger
+// than the rest: the TV image and the depth buffer of its 2D layer, and
+// targets copied from them (output targets: output_target()), are
+// output_scale_ times the title's size, every other screen-sized target the
+// render scale (scale_): the game's stretch of its finished scene into the
+// TV image makes up the difference. Without an upscaler, or with both
+// scales the same, output_scale_ == scale_ and nothing differs.
 
 #include "gpu/backend.h"
 #include "gpu/overlay.h"
@@ -281,8 +289,29 @@ private:
     // when the scales differ.
     void copy_target_region(const Target& src, const Image& dst, Scale dst_scale, uint32_t dst_layer,
                             uint32_t width, uint32_t height);
-    bool upscaled_size(uint32_t width, uint32_t height) const;
+    // The screen's size (1280x720) or one of its halvings (targets.cpp).
+    bool screen_sized(uint32_t width, uint32_t height) const;
+    // The scale of a target's image: 1 but for screen-sized ones, which are
+    // screen_scale_, or output_screen_scale_ for output targets.
+    Scale target_scale(uint32_t address, bool depth, uint32_t width, uint32_t height) const;
     uint32_t image_rows(uint32_t height, Scale scale) const;
+    // With the TV image larger than the rest (split_): the targets at the
+    // output scale, by address (colour or depth): the TV image's, the depth
+    // buffer of its 2D layer, targets copied from them. promote_to_output
+    // adds one and makes its images again at the output scale.
+    bool output_target(uint32_t address, bool depth) const {
+        for (const auto& [a, d] : output_targets_) {
+            if (a == address && d == depth) return true;
+        }
+        return false;
+    }
+    void promote_to_output(const Target& t, const char* why);
+    std::vector<std::pair<uint32_t, bool>> output_targets_;
+    // Targets not at the scale target_scale() gives them, made again at it
+    // (all, or those at `address`), and what was copied from them found again.
+    void rescale_targets(bool all, uint32_t address = 0, bool depth = false);
+    uint64_t mixed_texture_draws_ = 0; // draws sampling textures of two scales (statistics)
+    bool upscale_trace_ = false;       // TTT2_UPSCALE_TRACE=1: what the upscaler does, logged
     // A clear is kept with its target until something uses the image: a
     // pass into it begins with the clear (free on a tile-based GPU, which
     // else fills its tiles from an image just cleared); before anything
@@ -890,16 +919,22 @@ private:
 
     // Upscaling factor of screen-sized targets: 0.5, 2/3, 0.75, 1, 1.5, 2, 3
     // or 4 (fitted: the largest float giving the title's 720 rows their
-    // pixels, 480 at 2/3).
-    float scale_ = 1;
+    // pixels, 480 at 2/3), and of the TV image (the upscaler's output; the
+    // same without an upscaler).
+    float scale_ = 1, output_scale_ = 1;
     // The screen-sized targets' scale by axis: scale_ both on a 16:9
     // picture; x larger for a wider one, y for a higher one (set_picture).
-    Scale screen_scale_;
+    // And the TV image's (output_scale_'s); split_: they differ.
+    Scale screen_scale_, output_screen_scale_;
+    bool split_ = false;
+    bool upscaler_ = false; // an upscaler chosen (display.ini's upscaler)
     // The 16:9 box of the 2D layer in the TV image, in image pixels (its
-    // top left; scale_ times the title's 1280 x 720), and the picture
-    // (1280 x 720 times screen_scale_, rounded up).
+    // top left and size: output_scale_ times the title's 1280 x 720), and
+    // the picture (1280 x 720 times output_screen_scale_, rounded up).
     int32_t box_x_ = 0, box_y_ = 0;
+    uint32_t box_w_ = 1280, box_h_ = 720;
     uint32_t picture_w_ = 1280, picture_h_ = 720;
+    uint32_t render_w_ = 1280, render_h_ = 720; // the picture at the render scale (screen_scale_)
     void set_picture(float aspect); // (0 or 16/9: the 16:9 picture)
     // The screen's shape changed (the window resized, F11): once it has
     // kept its new shape for a moment, the screen-sized targets and what
