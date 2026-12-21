@@ -24,6 +24,7 @@ source](BUILDING.md#building-the-launcher).
   - [Starting from a downloaded project ZIP](#starting-from-a-downloaded-project-zip)
   - [The first setup](#the-first-setup)
   - [AMD's FSR 4 files](#amds-fsr-4-files)
+  - [FSR 4 on Linux: Get FSR 4](#fsr-4-on-linux-get-fsr-4)
   - [The launcher Set Up Game builds](#the-launcher-set-up-game-builds)
   - [Windows' own parts](#windows-own-parts)
   - [Folders and logs](#folders-and-logs)
@@ -97,9 +98,10 @@ its last lines are shown on Home: attach that file to a report.
   as Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
   change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for
   1920 × 1080), and the game runs at 60 fps (120 fps with upscaling comes later). FSR 3 works on any graphics card.
-  FSR 4 is offered on Windows (x86-64) for now; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's
-  own files, [which Set Up Game and Update download](#amds-fsr-4-files); on any other card, or without them, the
-  game uses FSR 3 and its log says why.
+  FSR 4 is offered on x86-64 computers; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own
+  files, [which Set Up Game and Update download on Windows](#amds-fsr-4-files) and
+  [Get FSR 4 gets on Linux](#fsr-4-on-linux-get-fsr-4); on any other card, or without them, the game uses FSR 3
+  and its log says why.
 - **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
 - **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
 
@@ -326,6 +328,32 @@ right is not downloaded again. They are never part of this project or a
 release. When they cannot be downloaded, the setup says why and goes on: the
 game uses FSR 3 in place of FSR 4 until a later Update gets them. The game
 loads them only when Settings > Display > Upscaling is FSR 4.
+
+### FSR 4 on Linux: Get FSR 4
+
+AMD makes FSR 4 for Vulkan only for Windows (the two DLLs above). On x86-64
+Linux the game runs them through [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux),
+a library from outside this project (MIT) that loads AMD's unchanged Windows
+DLLs into a Linux program. With Settings > Display > Upscaling on FSR 4, a
+**Get FSR 4** row follows it: it downloads ffx-vk-linux (its `portable`
+branch with the RDNA 4 fixes of its pull request #1), the SPIRV-Tools it
+builds with, AMD's two DLLs and AMD's licence, checks every file against
+`tools/characters/ttt2char/fsr4.lock.json`, builds the library with the PC's
+own compiler and CMake (about 40 MB downloaded, under a minute), and puts it
+with AMD's files in `~/.local/share/ttt2/fsr4` (`bridge.ini` there records
+what was built). Nothing of it is part of this project or a release. The
+building needs CMake 3.20 or newer, Ninja (or Make), pkg-config and the
+headers of OpenSSL, libdrm and Vulkan; when one is missing, the task says
+which and the command that installs them, for example
+`sudo pacman -S --needed cmake ninja pkgconf openssl libdrm vulkan-headers vulkan-icd-loader`
+(Arch), `sudo apt install cmake ninja-build pkg-config libssl-dev libdrm-dev libvulkan-dev`
+(Debian, Ubuntu), `sudo dnf install cmake ninja-build pkgconf-pkg-config openssl-devel libdrm-devel vulkan-loader-devel vulkan-headers`
+(Fedora), `sudo zypper install cmake ninja pkg-config libopenssl-devel libdrm-devel vulkan-devel vulkan-headers`
+(openSUSE). Downloads stay in `~/.cache/ttt2/fsr4/downloads` for the next
+time; Cancel stops it and changes nothing. Once the files are there the row
+says where and reads **Get FSR 4 Again**; a newer launcher that pins another
+version shows **Update FSR 4**. The game checks AMD's files and the library
+before it loads them, and uses FSR 3 (saying why in its log) without them.
 
 ### The launcher Set Up Game builds
 

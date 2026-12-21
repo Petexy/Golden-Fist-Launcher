@@ -3568,6 +3568,30 @@ the added fighters' detail, under [Added fighters](#added-fighters)) and
 `deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
 snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
 at High only).
+<a id="fsr-4-on-linux"></a>**FSR 4 on Linux.** AMD makes FSR 4 for Vulkan only as two signed Windows
+DLLs of its FidelityFX SDK (`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll`). On x86-64
+Linux the game runs them through [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux), a third-party
+MIT library that loads AMD's unchanged DLLs into a native Linux program (its own PE loader and Windows
+stand-ins, D3DKMT questions answered from libdrm_amdgpu, AMD's SPIR-V adapted to RADV at run time) and gives
+it AMD's FFX API. Neither is in this repository or a release: the launcher's Get FSR 4
+(`tools/characters/get_fsr4.py`, `ttt2char/fsr4.py`) downloads ffx-vk-linux's `portable` branch with the six
+files of its pull request #1 (RDNA 4's FP8 shaders on RADV), SPIRV-Tools and SPIRV-Headers at its submodules'
+commits, AMD's two DLLs and AMD's licence, every one pinned in `ttt2char/fsr4.lock.json` (an archive is taken
+when its SHA-256 is the pinned one, or else when the SHA-256 of its files is: GitHub may compress a commit's
+archive another way, never with other files), builds the library with the player's own CMake and compiler in
+`~/.cache/ttt2/fsr4` (`FFXVK_PORTABLE=OFF`, its target only), and puts it with AMD's files into
+`$XDG_DATA_HOME/ttt2/fsr4` (`TTT2_FSR4_DIR` for another folder) with `bridge.ini`, which names the library and
+its SHA-256 and the lock's. What the build lacks (CMake 3.20+, Ninja or Make, pkg-config, the headers of
+OpenSSL, libdrm with libdrm_amdgpu and Vulkan with `vk.xml`) is named first, with the command for the
+player's distribution. The game (`upscale::load_amd`, `gpu/vulkan/upscale_provider.cpp`) checks AMD's two
+files as on Windows (size and SHA-256), the library against `bridge.ini`, then `dlopen`s it, calls its
+`ffxvkLoad(<folder>)` and takes AMD's five entry points from it; the log line then names "through
+ffx-vk-linux". The device gets FSR 4's features as on Windows plus `vulkanMemoryModelDeviceScope`,
+`descriptorBindingPartiallyBound` and `separateDepthStencilLayouts` (AMD's FSR 4 code uses them), and on
+Linux `VK_EXT_cooperative_matrix_maintenance1`'s `cooperativeMatrixConversions`, which the game tells the
+library through `FFXVK_COOPMAT_MAINTENANCE1=1` (it rewrites AMD's FP8 matrix conversions to that form; RADV
+has no other). Without the files, on another processor or GPU, the game uses the built-in FSR 3.1 and says why.
+
 Booleans also take `true`/`false`, `on`/`off` and `1`/`0`, and values (not
 names) may be in any case; an unknown name or a bad value is left out with
 a warning, keeping that setting's default, and of a name given twice the
@@ -3594,8 +3618,9 @@ game's languages, `host::game::kLanguages`, by their English names, the one
 chosen being what the game's own reader makes of the file, and a note when the
 file names one the game does not have), a switch each and a list for the resolution
 (Automatic, 640 × 360 ... 5120 × 2880). On computers Upscaling (Off, FSR 3, and
-FSR 4 where `Caps::fsr4` offers it: Windows x86-64 for now, the one flag a Linux
-route switches on) and Upscale to follow Resolution; Upscale to lists Automatic
+FSR 4 where `Caps::fsr4` offers it: Windows and Linux on x86-64) and Upscale to
+follow Resolution (on x86-64 Linux with FSR 4 chosen, a Get FSR 4 button row
+between them: see [FSR 4 on Linux](#fsr-4-on-linux)); Upscale to lists Automatic
 and only the sizes at least Resolution's (`upscale_target_choices`), is greyed with
 the reason while Upscaling is Off, and moves up in the same save when Resolution is
 raised past it (`target_for`; a note on both rows says to what). While upscaling is
