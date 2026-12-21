@@ -974,7 +974,10 @@ public: // (upscale.cpp's helpers use them)
     };
 
 private:
+    // At the start: with an upscaler chosen, its FFX context made (FSR's
+    // shaders compiled the first time, kept in the cache folder after).
     void upscale_start();
+    void upscale_stop(); // (its FFX context destroyed, the GPU idle)
     // draw.cpp: a draw of the 3D scene (jittered, and noted: the slot comes
     // after the scene).
     void upscale_scene_draw(const Target* color, const Target* depth);
@@ -983,16 +986,23 @@ private:
     // place, the draw left out.
     bool upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
                       const Texture& picture);
-    // The upscaler itself (FSR: the integration's), in the slot: writes
-    // frame.output whole and says true, or false (our bilinear stretch).
+    // The upscaler itself (FSR), in the slot: writes frame.output whole and
+    // says true, or false (our bilinear stretch).
     bool upscale_dispatch(const UpscaleFrame& frame);
     // Into frame.output: 3 the picture stretched (bilinear), 1 and 2
     // TTT2_UPSCALE_MV_DEBUG's views of the vectors and the depth.
     bool upscale_show(const UpscaleFrame& frame, int mode);
     void upscale_swap();   // at the swap: the frame counted, the next frame's jitter
     void upscale_report(); // every 10 s (TTT2_UPSCALE_TRACE=1)
+    void upscale_statistics(); // every 10 s with an upscaler chosen: its frames, GPU time, fallbacks
     struct Upscale {
-        bool jitter_on = false;    // an upscaler runs (for now TTT2_UPSCALE_JITTER_TEST=1): the scene jittered
+        // FSR through AMD's FFX API (upscale.cpp): the implementation, its
+        // context, its sizes, GPU time.
+        struct Ffx;
+        Ffx* ffx = nullptr;
+        bool jitter_on = false;    // this frame's scene jittered: FSR runs (or TTT2_UPSCALE_JITTER_TEST=1)
+        bool jitter_test = false;  // TTT2_UPSCALE_JITTER_TEST=1: jittered with no upscaler to run
+        bool dynamic = false;      // it takes a new render size without losing its history
         int debug = 0;             // TTT2_UPSCALE_MV_DEBUG: 1 the vectors, 2 the depth, 3 the colour alone
         bool game_fallback = false; // TTT2_UPSCALE_FALLBACK=game: the game's stretch where the upscaler does not run
         // This frame's: its scene (the last scene draw's stamp, its target
@@ -1018,10 +1028,13 @@ private:
         // the upscaler run, scenes without a slot, jittered frames, resets.
         uint64_t frames = 0, scenes = 0, slots = 0, dispatched = 0, no_slot = 0, jittered_frames = 0, resets = 0;
         uint64_t fallbacks = 0; // slots where our bilinear stretch took the upscaler's place
+        uint64_t window_frames = 0, window_fallbacks = 0; // the same for upscale_statistics()
         uint64_t slot_shader = 0; // the last slot's pixel shader (TTT2_UPSCALE_TRACE: logged when it changes)
         uint64_t promoted = 0;
         const char* last_missed = nullptr;
     } upscale_;
+    // FSR's context for these largest sizes, from x.api (x.context: null when it cannot be made, and why).
+    bool upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D output, std::string& why);
     // Its motion vectors (upscale_motion.cpp): what the frame's draws give
     // (draw.cpp: the velocity pass's draws, the scene's camera, depth and
     // viewport), made in the slot.

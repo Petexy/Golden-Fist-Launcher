@@ -152,6 +152,7 @@ Renderer::Renderer() {
 Renderer::~Renderer() {
     stop_recorded_shaders();
     jobs_.stop();
+    upscale_stop();
     save_pipeline_cache();
 }
 
@@ -1001,6 +1002,7 @@ void Renderer::swap() {
         hint_busy_seconds_ = 0; // (busy_seconds_ starts again below)
 #endif
         if (shadows_on_) print_shadow_statistics(frames_);
+        if (upscaler_) upscale_statistics();
         if (upscale_trace_) upscale_report();
         if (gamepad_draws_ != 0) {
             std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",

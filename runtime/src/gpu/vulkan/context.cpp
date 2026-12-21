@@ -612,7 +612,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
                half;
         upscaler_half = half;
         take(af.shaderInt16, ef.shaderInt16, "shaderInt16");
-        take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");
+        upscaler_wave64 = take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");
         take(f13.computeFullSubgroups, e13.computeFullSubgroups, "computeFullSubgroups");
         take(af.shaderStorageImageExtendedFormats, ef.shaderStorageImageExtendedFormats,
              "shaderStorageImageExtendedFormats");
@@ -699,7 +699,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
         dci.ppEnabledExtensionNames = device_extensions.data();
         upscaler_features.clear();
-        upscaler_half = upscaler_fsr4 = false;
+        upscaler_half = upscaler_wave64 = upscaler_fsr4 = false;
         made = vkCreateDevice(physical, &dci, nullptr, &device);
     }
     if (made != VK_SUCCESS) check_failed("vkCreateDevice(physical, &dci, nullptr, &device)", made, __FILE__, __LINE__);
