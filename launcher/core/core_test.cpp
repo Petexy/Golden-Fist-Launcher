@@ -1325,7 +1325,12 @@ void test_display(const fs::path& root) {
     display::Settings up;
     up.upscaler = Upscaler::kFsr3;
     const std::string half = "With upscaling, Automatic draws at half of Upscale to's size";
-    check(upscaled_automatic_note(up, {{1440, 60000}}) == half + " (1280 × 720 here)." &&
+#if defined(__ANDROID__)
+    const std::string half_of_1440 = "960 × 540", most_of_1440 = "1920 × 1080"; // (a phone: 1920 x 1080 at most)
+#else
+    const std::string half_of_1440 = "1280 × 720", most_of_1440 = "2560 × 1440";
+#endif
+    check(upscaled_automatic_note(up, {{1440, 60000}}) == half + " (" + half_of_1440 + " here)." &&
               upscaled_automatic_note(up, {{1080, 60000}}) == half + " (960 × 540 here)." &&
               upscaled_automatic_note(up, {}) == half + "." &&
               upscaled_automatic_note(up, {{1080, 0}, {1440, 0}}) == half + ".",
@@ -1334,7 +1339,7 @@ void test_display(const fs::path& root) {
     check(upscaled_automatic_note(up, {}) == half + " (1920 × 1080 here)." &&
               upscaled_automatic_note(up, {{1080, 0}, {1440, 0}}) == half + " (1920 × 1080 here).",
           "display: Automatic with upscaling, a target chosen");
-    check(upscale_target_note({{1440, 60000}}) == "Automatic on this display: 2560 × 1440." &&
+    check(upscale_target_note({{1440, 60000}}) == "Automatic on this display: " + most_of_1440 + "." &&
               upscale_target_note({{1080, 60000}}) == "Automatic on this display: 1920 × 1080." &&
               upscale_target_note({{1080, 0}, {1440, 0}}) == "Automatic goes by the main display." &&
               upscale_target_note({}).empty() && upscale_target_note({{0, 60000}}).empty(),
