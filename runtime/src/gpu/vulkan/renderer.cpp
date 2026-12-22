@@ -124,7 +124,7 @@ Renderer::Renderer() {
     }
     if (upscaling_) {
         std::fprintf(stderr, "ttt2: GPU: upscaling to %ux%u (scale %g)%s\n", picture_w_, picture_h_,
-                     static_cast<double>(output_scale_), split_ ? "" : ": the same size (the upscaler's own anti-aliasing)");
+                     static_cast<double>(output_scale_), split_ ? "" : host::display::is_fsr(host::display::active().upscaler) ? ": the same size (the upscaler's own anti-aliasing)" : ": the same size");
     }
     compiler_ = shaderc_compiler_initialize();
     load_pipeline_cache();

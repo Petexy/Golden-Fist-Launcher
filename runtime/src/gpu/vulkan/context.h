@@ -65,7 +65,7 @@ struct Context {
     uint32_t present_family = UINT32_MAX;
     VkQueue present_queue = VK_NULL_HANDLE;
     bool storage_without_format = false;
-    // With an upscaler chosen (Context::init): FSR 3's half floats,
+    // With FSR chosen (Context::init): FSR 3's half floats,
     // 16-bit integers and storage enabled; subgroup size control enabled;
     // all of FSR 4's features enabled; the storage image formats, read and
     // written without naming them, that frame generation needs.

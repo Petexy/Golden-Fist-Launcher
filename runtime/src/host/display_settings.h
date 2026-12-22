@@ -11,9 +11,11 @@
 //                   1920x1080 | 2560x1440 | 3840x2160 | 5120x2880
 //                                the size the game draws at; auto (with an
 //                                upscaler: half of upscale_to's)
-//   upscaler      = off | fsr3 | fsr4  draw at the resolution and scale the
-//                                picture up to upscale_to with AMD FSR 3 or
-//                                FSR 4; off (Android: always off)
+//   upscaler      = off | bilinear | gsr1 | fsr3 | fsr4  draw at the
+//                                resolution and scale the picture up to
+//                                upscale_to: smoothly, with Snapdragon GSR 1,
+//                                or with AMD FSR 3 or FSR 4 (computers only:
+//                                on Android off); off
 //   upscale_to    = auto | 1280x720 | 1920x1080 | 2560x1440 | 3840x2160 |
 //                   5120x2880    the size the upscaler makes (the window's
 //                                size too); auto: the display's height (1.5
@@ -97,9 +99,16 @@ inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k36
 // What draws the picture at the size the player sees from the smaller one
 // the game draws: nothing (the picture is scaled to the window as it is),
 // AMD FSR 3 (our own build of FSR 3.1, on every computer) or FSR 4 (AMD's
-// own, where the GPU and system have it; else FSR 3).
-enum class Upscaler : uint8_t { kOff, kFsr3, kFsr4 };
-inline constexpr Upscaler kUpscalers[] = {Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4};
+// own, where the GPU and system have it; else FSR 3); or, from the one
+// picture alone and on every system, a smooth stretch or Qualcomm's
+// Snapdragon GSR 1 (cheap: for phones and handhelds). All of them leave the
+// HUD at the full size. (The launcher offers what suits the system.)
+enum class Upscaler : uint8_t { kOff, kFsr3, kFsr4, kBilinear, kGsr1 };
+inline constexpr Upscaler kUpscalers[] = {Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4, Upscaler::kBilinear,
+                                          Upscaler::kGsr1};
+// AMD's: they follow the picture from frame to frame (jitter, motion
+// vectors, optional features of the GPU). The others look at one picture.
+constexpr bool is_fsr(Upscaler upscaler) { return upscaler == Upscaler::kFsr3 || upscaler == Upscaler::kFsr4; }
 // The sizes an upscaler makes (kAuto: the display's).
 inline constexpr Resolution kUpscaleTargets[] = {Resolution::kAuto,  Resolution::k720,  Resolution::k1080,
                                                  Resolution::k1440, Resolution::k2160, Resolution::k2880};
@@ -171,7 +180,7 @@ std::optional<Resolution> resolution_named(std::string_view name);
 // TTT2_SCALE's value: 0.5, 0.667 (2/3, to three places or more), 0.75, 1,
 // 1.5, 2, 3 or 4 ("2.0" too); nullopt otherwise.
 std::optional<Resolution> resolution_of_scale(std::string_view text);
-// The upscaler's value in the file: "off", "fsr3", "fsr4"; and back (either
+// The upscaler's value in the file: "off", "bilinear", "gsr1", "fsr3", "fsr4"; and back (either
 // case; nullopt for none).
 std::string_view name_of(Upscaler upscaler);
 std::optional<Upscaler> upscaler_named(std::string_view name);
@@ -275,9 +284,9 @@ struct Active {
 // A run's scales on a display `display_height` pixels high (0: not known),
 // the automatic ones decided. Upscaler off: both the render scale (`scale`,
 // else auto_scale()). On: output = output_scale, else the display's height
-// over 720 exactly (1.5 on 1080p, 2 on 1440p, 3 on 4K; 1 to 4); render =
-// `scale`, else half the output (FSR's Performance), at most the output (at
-// the output FSR only smooths edges).
+// over 720 exactly (1.5 on 1080p, 2 on 1440p, 3 on 4K; 1 to 4; Android: 1.5
+// at most, as auto_scale()); render = `scale`, else half the output (FSR's
+// Performance), at most the output (at the output FSR only smooths edges).
 struct Scales {
     float render = 1;
     float output = 1;
@@ -293,7 +302,7 @@ inline constexpr uint32_t kMaxInputDelay = 15;
 // TTT2_FULLSCREEN=1 fullscreen (another value windowed), TTT2_SCALE a
 // render scale (resolution_of_scale), TTT2_FPS a frame rate (60, 120, 180,
 // 240), TTT2_INPUT_DELAY frames (0 to kMaxInputDelay), TTT2_ASYNC_SHADERS=1
-// or 0, TTT2_PICTURE=fill or 16:9, TTT2_UPSCALER=off, fsr3 or fsr4,
+// or 0, TTT2_PICTURE=fill or 16:9, TTT2_UPSCALER=one of kUpscalers' names,
 // TTT2_UPSCALE_TO an upscale target (upscale_target_of),
 // TTT2_EXTRA_FRAMES=drawn or fsr. Values that are not used get a line in `log`.
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
