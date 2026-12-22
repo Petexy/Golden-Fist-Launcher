@@ -369,6 +369,8 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
     } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
         wanted.picture = display::kPictures[value];
+    } else if (id == "extra-frames" && value >= 0 && static_cast<size_t>(value) < std::size(display::kExtraFrames)) {
+        wanted.extra_frames = display::kExtraFrames[value];
     } else if (id == "fighter-detail" && value >= 0 &&
                static_cast<size_t>(value) < std::size(display::kFighterDetails)) {
         wanted.fighter_detail = display::kFighterDetails[value];
@@ -413,11 +415,16 @@ std::string display_summary(const display::Settings& s) {
            ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
            std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no") +
            ", upscaler " + std::string(display::name_of(s.upscaler)) + ", upscale to " +
-           std::string(display::name_of(s.upscale_to));
+           std::string(display::name_of(s.upscale_to)) + ", extra frames " +
+           std::string(display::name_of(s.extra_frames));
 }
 
 std::string upscale_to_why(const display::Settings& s) {
     return s.upscaler == display::Upscaler::kOff ? tr("settings.upscaling_off", "Upscaling is off.") : std::string();
+}
+
+std::string extra_frames_why(const display::Settings& s) {
+    return s.interpolation ? std::string() : tr("settings.fps_off", "120 fps is off.");
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -906,6 +913,32 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                  s.interpolation);
         row_note(fps, refresh_note(in.monitors));
         v.display.push_back(fps);
+#if !defined(__ANDROID__)
+        // Extra frames (display.ini's extra_frames): how the frames between are made. Greyed while there are none.
+        SettingRow extra = setting("extra-frames", ActionKind::kChoice, tr("settings.extra_frames", "Extra frames"),
+                                   tr("settings.extra_frames_about",
+                                      "How the frames between are made. Drawn: the game draws the stage again on its "
+                                      "way, with the fighters as in the next frame: the cleanest picture. Generated: "
+                                      "AMD's FSR 3 frame generation makes them from the finished pictures: the fighters"
+                                      " move more smoothly too, but fast limbs and hits can show ghosts."),
+                                   false);
+        for (const display::ExtraFrames f : display::kExtraFrames)
+            extra.control.choices.push_back(extra_frames_label(f));
+        extra.control.chosen = static_cast<int>(
+            std::find(std::begin(display::kExtraFrames), std::end(display::kExtraFrames), s.extra_frames) -
+            std::begin(display::kExtraFrames));
+        extra.control.describe.state = extra_frames_label(s.extra_frames);
+        row_note(extra, tr("settings.extra_frames_cost",
+                           "On most graphics cards generated frames cost more than drawn ones, on integrated graphics "
+                           "far more: they spare the processor instead. With FSR 4 upscaling both cost about the same. "
+                           "Where they cannot run, the game draws them."));
+        if (const std::string why = extra_frames_why(s); !why.empty()) {
+            extra.control.enabled = false;
+            extra.control.why = why;
+            extra.control.describe.why = why;
+        }
+        v.display.push_back(extra);
+#endif
         // (Added fighters draw 2-4 times a stock fighter's vertices; reduced takes off those that can go within
         // 1 mm of their shape: title/fighter_detail.h.)
         SettingRow detail = setting("fighter-detail", ActionKind::kChoice,

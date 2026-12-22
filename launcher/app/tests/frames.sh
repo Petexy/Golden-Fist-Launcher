@@ -159,13 +159,14 @@ actions+=";resolution:1280x720;tab:home;resolution:3840x2160;tab:home;resolution
 # (Upscaling: on, a target, a low resolution under it, raised past it, FSR 4 where it is offered, off again.)
 actions+=";upscaler:fsr3;tab:home;upscale-to:1920x1080;tab:home;resolution:640x360;tab:home;resolution:854x480;tab:home"
 actions+=";resolution:960x540;tab:home;resolution:2560x1440;tab:home;resolution:auto;tab:home;upscaler:off;tab:home"
+actions+=";interpolation:yes;extra-frames:fsr;tab:home;extra-frames:drawn;tab:home"
 h=$(home f6-combinations installed)
 run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=$actions;quit" -- --size 1280x800 --scale 1.25
 clean "$h"
 steps=$(grep -c '@test .* ok' "$h/out.txt")
 [ "$steps" -ge 86 ] || fail "f6-combinations: $steps steps"
 all_on="fullscreen:yes;interpolation:yes;input-delay:yes;async-shaders:yes;precompile-shaders:yes;resolution:2560x1440"
-all_on+=";upscaler:fsr3;upscale-to:3840x2160"
+all_on+=";upscaler:fsr3;upscale-to:3840x2160;extra-frames:fsr"
 for state in none installed update older unfinished; do
     h=$(home "f6-$state" "$state")
     run "$h" "$(case_of "$state")" "TTT2_LAUNCHER_TEST_ACTIONS=$all_on;tab:home" -- --frames "$h/frames" \

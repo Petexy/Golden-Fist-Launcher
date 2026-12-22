@@ -150,7 +150,7 @@ public:
     // and the controls go back to what the file has.
     bool change(const display::Settings& wanted);
     // By element id: fullscreen, interpolation, input-delay, async-shaders, precompile-shaders (a switch: on/off),
-    // resolution (an index into display::kResolutions). False for any other id.
+    // resolution, extra-frames (an index into display::kResolutions, kExtraFrames). False for any other id.
     bool set(std::string_view id, int value);
     // Upscaling and its target (computers), by value: their choices depend on the system and on Resolution
     // (upscaler_choices, upscale_target_choices). A Resolution raised past the target moves the target up in the
@@ -186,6 +186,8 @@ private:
 std::string display_summary(const display::Settings& settings);
 // Why Upscale to cannot be changed now ("Upscaling is off."); empty when it can.
 std::string upscale_to_why(const display::Settings& settings);
+// Why Extra frames cannot be changed now ("120 fps is off."); empty when it can.
+std::string extra_frames_why(const display::Settings& settings);
 
 // ---------------------------------------------------------------- keyboard.ini
 

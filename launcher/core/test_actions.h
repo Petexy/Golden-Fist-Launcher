@@ -43,7 +43,8 @@
 // setting's switch or list set, which saves the file, then the file read
 // back; upscaler:<off|fsr3|fsr4> and upscale-to:<auto|1280x720|...|5120x2880>
 // the same, failing where the row's list has no such choice or the row is
-// greyed: Upscale to while upscaling is off), player-name:<name> (Settings > Game's player name set, "player-name:"
+// greyed: Upscale to while upscaling is off; extra-frames:<drawn|fsr> so too,
+// greyed while there are no extra frames), player-name:<name> (Settings > Game's player name set, "player-name:"
 // none, which saves game.ini, then the file read back), language:<code>
 // (Settings > Game's Language set to that one of the game's languages, en, fr,
 // ... in any case, which saves game.ini, then the file read back),
@@ -66,7 +67,7 @@ struct TestAction {
                                    // wait: the seconds; focus, toggle: the widget's id; bind: the input, the keycode;
                                    // fullscreen, interpolation, input-delay, async-shaders, precompile-shaders,
                                    // tag-transforms: yes/no; touch-gamepad: auto/always/off;
-                                   // resolution, picture, upscaler, upscale-to: as
+                                   // resolution, picture, upscaler, upscale-to, extra-frames: as
                                    // display.ini names it; language: the code, as the game's list has it
     std::string text;              // as given
 

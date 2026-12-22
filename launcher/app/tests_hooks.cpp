@@ -784,7 +784,7 @@ void App::test_tick(double t) {
         test_said(true, model_->said());
     } else if (n == "fullscreen" || n == "interpolation" || n == "input-delay" || n == "async-shaders" ||
                n == "precompile-shaders" || n == "resolution" || n == "picture" || n == "upscaler" ||
-               n == "upscale-to") {
+               n == "upscale-to" || n == "extra-frames") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
         if (n == "upscaler" || n == "upscale-to") {
@@ -810,6 +810,9 @@ void App::test_tick(double t) {
             const auto& all = display::kResolutions;
             handle(model_->choose("resolution",
                                   static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)), t));
+        } else if (n == "extra-frames") {
+            handle(model_->choose(n, arg == "fsr" ? 1 : 0, t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
         } else if (n == "picture") {
             const auto p = display::picture_named(arg).value_or(display::Picture::kFill);
             const auto& all = display::kPictures;

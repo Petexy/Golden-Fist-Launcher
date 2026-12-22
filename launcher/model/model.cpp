@@ -1388,6 +1388,19 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = "no language " + std::to_string(index);
         else if (!game_.set_language(cafe::host::game::kLanguages[index].code))
             said_ = game_.error();
+    } else if (id == "extra-frames") {
+        // (Computers only, and only while there are any, as its row.)
+#if defined(__ANDROID__)
+        said_ = "no " + id + " to choose";
+#else
+        const std::string why = extra_frames_why(display_.settings());
+        if (!why.empty())
+            said_ = why;
+        else if (index < 0 || static_cast<size_t>(index) >= std::size(display::kExtraFrames))
+            said_ = "no such choice " + std::to_string(index);
+        else if (!display_.set(id, index))
+            said_ = display_.error();
+#endif
     } else if (id == "upscaler" || id == "upscale-to") {
         // (Computers only; Upscale to only while upscaling is on, as its row. Their choices are the row's: the
         // system's upscalers, the targets at least Resolution's size.)
@@ -1810,6 +1823,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             n = static_cast<int>(all.size());
         }
         return choose(id, (at + 1) % n, now);
+    } else if (id == "extra-frames") {
+        return choose(id, display_.settings().extra_frames == display::ExtraFrames::kDrawn ? 1 : 0, now);
     } else if (id == "picture") {
         const auto& all = display::kPictures;
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().picture) -

@@ -355,6 +355,8 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
             const auto& all = display::kResolutions;
             model.choose("resolution", static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)),
                          now);
+        } else if (a.name == "extra-frames") {
+            model.choose("extra-frames", a.args[0] == "fsr" ? 1 : 0, now);
         } else if (a.name == "upscaler" || a.name == "upscale-to") {
             // (As the app's test action: the row's own list, refused where the row is.)
             const display::Settings& s = model.display().settings();

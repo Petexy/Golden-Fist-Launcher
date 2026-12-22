@@ -54,6 +54,9 @@ std::string refresh_note(const std::vector<Monitor>& monitors);
 // although the rate is below it ("99.98").
 std::string hertz_text(int millihertz);
 
+// How the frames between are made (display.ini's extra_frames): "Drawn", "FSR 3 frame generation".
+std::string extra_frames_label(display::ExtraFrames frames);
+
 // ---- Upscaling (computers): display.ini's upscaler and upscale_to.
 
 // As Settings names it: "Off", "FSR 3", "FSR 4".

@@ -121,6 +121,11 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto picture = display::picture_named(rest);
             ok = picture.has_value();
             if (ok) a.args = {std::string(display::name_of(*picture))};
+        } else if (a.name == "extra-frames") {
+            // extra-frames:drawn|fsr (as the file names it, whatever the case given).
+            const auto frames = display::extra_frames_named(rest);
+            ok = frames.has_value();
+            if (ok) a.args = {std::string(display::name_of(*frames))};
         } else if (a.name == "upscaler") {
             // upscaler:off|fsr3|fsr4 (as the file names it, whatever the case given).
             const auto upscaler = display::upscaler_named(rest);
