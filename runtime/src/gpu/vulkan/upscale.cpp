@@ -72,6 +72,18 @@
 // resource in the general layout (FFX's UNORDERED_ACCESS). A dispatch that
 // fails: our bilinear stretch, the next frame without history.
 //
+// Without FSR (upscaler gsr1 or bilinear: upscale_spatial) one picture is
+// all it takes: Snapdragon GSR 1 (gsr1.h) or a plain bilinear stretch, one
+// triangle drawn into the TV image in the slot. No jitter, no motion vectors,
+// no history, no image between (a phone's GPU would store and load it), and
+// the title's blur pass is not kept on for it; each drawn extra frame is
+// upscaled on its own. Generated extra frames (framegen.cpp) take the vectors,
+// the blur pass and a copy of the picture before the 2D layer as they do
+// without an upscaler, and only while they are made. The scene's width changes with the title's load (640 to 1280 for
+// 720 rows): both take the picture's columns and rows as they come, so the
+// stretch may be larger across than down. GSR 1 that cannot be made: the
+// bilinear stretch, said once.
+//
 //   TTT2_UPSCALE_TRACE=1        every 10 s: frames with a scene, slots found, scenes without one (and why), the
 //                               upscaler's runs and resets, jittered frames, the motion vectors' statistics
 //   TTT2_UPSCALE_JITTER_TEST=1  the scene jittered without an upscaler to run (a still scene shakes by less than
@@ -81,11 +93,13 @@
 //                               depth, 3 the picture alone (stretched by us, bilinear), as the output
 //   TTT2_UPSCALE_FALLBACK=game  where the upscaler does not run, the game's own stretch (nearest) instead of ours
 //   TTT2_UPSCALE_SHARPNESS=0..1 FSR's sharpening (RCAS; 0 none), over display.ini's sharpness
+//   TTT2_GSR=full,plain,fail    GSR 1 in full floats; without the edges' direction; as if it could not be made
 
 #include "gpu/vulkan/renderer.h"
 
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
+#include "gpu/vulkan/gsr1.h"
 #include "gpu/vulkan/upscale_provider.h"
 
 #include "cafe/runtime.h"
@@ -149,6 +163,24 @@ void main() {
     }
     imageStore(shown, p, vec4(o, c.a));
 }
+)";
+
+// An upscaler of one picture: a triangle over the whole picture, its
+// coordinates in the scene's image (y down, as the picture's rows).
+constexpr const char* kSpatialVertexShader = R"(#version 460
+layout(push_constant) uniform Spatial { vec4 rect; } spatial; // x, y, width, height, over the image's size
+layout(location = 0) out vec4 at;
+void main() {
+    vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
+    at = vec4(spatial.rect.xy + p * spatial.rect.zw, 0.0, 0.0);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+constexpr const char* kBilinearShader = R"(#version 460
+layout(set = 0, binding = 1) uniform sampler2D picture;
+layout(location = 0) in vec4 at;
+layout(location = 0) out vec4 colour;
+void main() { colour = textureLod(picture, at.xy, 0.0); }
 )";
 
 struct ShowPush {
@@ -226,6 +258,21 @@ struct Renderer::Upscale::Ffx {
     uint64_t failures = 0;
 };
 
+// GSR 1 or the bilinear stretch, chosen: one pipeline into the TV image.
+struct Renderer::Upscale::Spatial {
+    bool gsr = false; // else bilinear
+    VkDescriptorSetLayout set = VK_NULL_HANDLE; // gsr1.h's: a uniform block, the picture
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    // The passes' GPU time: timestamps in a ring of pairs.
+    static constexpr uint32_t kTimed = 32;
+    VkQueryPool queries = VK_NULL_HANDLE;
+    bool query_written[kTimed] = {};
+    uint32_t query_next = 0;
+    double gpu_ms = 0;
+    uint64_t timed = 0;
+};
+
 bool Renderer::upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D output, std::string& why) {
     ffxCreateBackendVKDesc backend{};
     backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
@@ -273,6 +320,10 @@ bool Renderer::upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D out
 
 void Renderer::upscale_start() {
     if (!upscaler_) return;
+    if (upscaling_ && !host::display::is_fsr(host::display::active().upscaler)) {
+        upscale_spatial_start();
+        if (!framegen_wanted_) return; // (generated frames take the vectors made below, whatever upscales)
+    }
     Upscale& u = upscale_;
     u.jitter_test = env_is("TTT2_UPSCALE_JITTER_TEST", "1");
     u.jitter_on = u.jitter_test;
@@ -283,7 +334,7 @@ void Renderer::upscale_start() {
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
-    VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear));
+    if (u.linear == VK_NULL_HANDLE) VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear)); // (else upscale_spatial_start's)
     sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
     VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.nearest));
     {
@@ -337,7 +388,8 @@ void Renderer::upscale_start() {
         return;
     }
 
-    if (!upscaling_) { // (frame generation alone: our stretch, whose picture before the 2D layer it takes)
+    // Frame generation without FSR's upscaler: it takes the picture before the 2D layer, our stretch's or GSR 1's.
+    if (!upscaling_ || u.spatial != nullptr) {
         u.dynamic = true;
         gpu::set_upscaling(true); // (the fighters' velocity pass kept)
         return;
@@ -421,6 +473,208 @@ void Renderer::upscale_start() {
                  static_cast<double>(x->sharpness), (now_seconds() - begin) * 1000.0);
 }
 
+void Renderer::upscale_spatial_start() {
+    Upscale& u = upscale_;
+    Upscale::Spatial* s = new Upscale::Spatial;
+    VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
+    VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear));
+    const VkDescriptorSetLayoutBinding bindings[2] = {
+        {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    dli.flags = set_layout_flags();
+    dli.bindingCount = 2;
+    dli.pBindings = bindings;
+    VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device, &dli, nullptr, &s->set));
+    const VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT, 0, 4 * sizeof(float)};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.setLayoutCount = 1;
+    pli.pSetLayouts = &s->set;
+    pli.pushConstantRangeCount = 1;
+    pli.pPushConstantRanges = &range;
+    VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &s->layout));
+    note_set_layout(s->layout, s->set);
+
+    const auto compiled = [&](const char* source, shaderc_shader_kind kind) {
+        shaderc_compile_options_t options = shaderc_compile_options_initialize();
+        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+        shaderc_compilation_result_t result =
+            shaderc_compile_into_spv(compiler_, source, std::strlen(source), kind, "upscale_spatial", "main", options);
+        shaderc_compile_options_release(options);
+        if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
+            fatal("Vulkan: the upscaler's stretch does not compile: %s", shaderc_result_get_error_message(result));
+        }
+        const uint32_t* words = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+        std::vector<uint32_t> code(words, words + shaderc_result_get_length(result) / 4);
+        shaderc_result_release(result);
+        return code;
+    };
+    const auto module = [&](const std::vector<uint32_t>& code, VkShaderModule& made) {
+        VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        mci.codeSize = code.size() * 4;
+        mci.pCode = code.data();
+        return vkCreateShaderModule(ctx_.device, &mci, nullptr, &made);
+    };
+    VkShaderModule vs = VK_NULL_HANDLE;
+    VK_CHECK(module(compiled(kSpatialVertexShader, shaderc_vertex_shader), vs));
+    const auto pipeline = [&](const std::vector<uint32_t>& code) -> VkResult {
+        VkShaderModule fs = VK_NULL_HANDLE;
+        if (const VkResult r = module(code, fs); r != VK_SUCCESS) return r;
+        const VkPipelineShaderStageCreateInfo stages[2] = {
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr},
+            {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr},
+        };
+        const VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+        VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+        ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+        vp.viewportCount = vp.scissorCount = 1;
+        VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+        rs.polygonMode = VK_POLYGON_MODE_FILL;
+        rs.cullMode = VK_CULL_MODE_NONE;
+        rs.lineWidth = 1.0f;
+        VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+        ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+        VkPipelineColorBlendAttachmentState blend{};
+        blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT |
+                               VK_COLOR_COMPONENT_A_BIT;
+        VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+        cb.attachmentCount = 1;
+        cb.pAttachments = &blend;
+        const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+        dyn.dynamicStateCount = 2;
+        dyn.pDynamicStates = dynamic;
+        const VkFormat colour = VK_FORMAT_R8G8B8A8_UNORM; // (the slot's TV image: upscale_slot)
+        VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+        ri.colorAttachmentCount = 1;
+        ri.pColorAttachmentFormats = &colour;
+        VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+        gpi.pNext = &ri;
+        gpi.stageCount = 2;
+        gpi.pStages = stages;
+        gpi.pVertexInputState = &vi;
+        gpi.pInputAssemblyState = &ia;
+        gpi.pViewportState = &vp;
+        gpi.pRasterizationState = &rs;
+        gpi.pMultisampleState = &ms;
+        gpi.pColorBlendState = &cb;
+        gpi.pDynamicState = &dyn;
+        gpi.layout = s->layout;
+        const VkResult r = vkCreateGraphicsPipelines(ctx_.device, pipeline_cache_, 1, &gpi, nullptr, &s->pipeline);
+        vkDestroyShaderModule(ctx_.device, fs, nullptr);
+        return r;
+    };
+    gsr1::Options options;
+    if (host::display::active().upscaler == host::display::Upscaler::kGsr1) {
+        const char* v = std::getenv("TTT2_GSR");
+        const std::string test = v != nullptr ? v : "";
+        options.half = test.find("full") == std::string::npos;
+        options.edge_direction = test.find("plain") == std::string::npos;
+        std::string why;
+        const std::vector<uint32_t> code = gsr1::fragment_code(options, why);
+        if (!code.empty()) {
+            const VkResult r = test.find("fail") != std::string::npos ? VK_ERROR_UNKNOWN : pipeline(code);
+            s->gsr = r == VK_SUCCESS;
+            if (!s->gsr) why = "the driver refused its pipeline (" + std::to_string(r) + ")";
+        }
+        if (!s->gsr) {
+            std::fprintf(stderr, "ttt2: upscale: Snapdragon GSR 1 cannot run: %s; a bilinear stretch instead\n",
+                         why.c_str());
+        }
+    }
+    if (!s->gsr) VK_CHECK(pipeline(compiled(kBilinearShader, shaderc_fragment_shader)));
+    vkDestroyShaderModule(ctx_.device, vs, nullptr);
+    VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    qci.queryCount = 2 * Upscale::Spatial::kTimed;
+    if (vkCreateQueryPool(ctx_.device, &qci, nullptr, &s->queries) != VK_SUCCESS) s->queries = VK_NULL_HANDLE;
+    u.spatial = s;
+    std::fprintf(stderr, "ttt2: upscale: %s, %ux%u -> %ux%u%s%s\n", s->gsr ? "Snapdragon GSR 1" : "a bilinear stretch",
+                 render_w_, render_h_, picture_w_, picture_h_, s->gsr && !options.half ? ", full floats" : "",
+                 s->gsr && !options.edge_direction ? ", without the edges' direction" : "");
+}
+
+// The scene over the whole picture in the TV image, in the game's stretch's
+// place (the caller has ended the pass that drew the scene).
+void Renderer::upscale_spatial(const Image& colour, VkRect2D part, Target& tv, VkExtent2D output) {
+    Upscale::Spatial& s = *upscale_.spatial;
+    const float width = static_cast<float>(colour.width), height = static_cast<float>(colour.height);
+    const float viewport_info[4] = {1.0f / width, 1.0f / height, width, height};
+    VkDeviceSize offset = 0;
+    std::memcpy(upload(sizeof viewport_info, std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16),
+                       offset),
+                viewport_info, sizeof viewport_info); // (may submit what was recorded: before cmd())
+    change_target(tv);
+    const bool whole = output.width == tv.image.width && output.height == tv.image.height;
+    if (whole) tv.clear_aspect &= ~VK_IMAGE_ASPECT_COLOR_BIT; // (every pixel is written)
+    else do_clear(tv);
+    if (rendering_) end_rendering();
+    barrier();
+    const VkCommandBuffer c = cmd();
+    uint32_t pair = UINT32_MAX;
+    if (s.queries != VK_NULL_HANDLE) {
+        pair = s.query_next;
+        s.query_next = (s.query_next + 1) % Upscale::Spatial::kTimed;
+        if (s.query_written[pair]) {
+            uint64_t ts[2];
+            if (vkGetQueryPoolResults(ctx_.device, s.queries, 2 * pair, 2, sizeof ts, ts, 8, VK_QUERY_RESULT_64_BIT) ==
+                    VK_SUCCESS &&
+                ts[1] >= ts[0]) {
+                s.gpu_ms += static_cast<double>(ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-6;
+                ++s.timed;
+            }
+        }
+        vkCmdResetQueryPool(c, s.queries, 2 * pair, 2);
+        vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, 2 * pair);
+        s.query_written[pair] = true;
+    }
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = tv.image.view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = whole ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    info.renderArea = {{0, 0}, output};
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &ca;
+    vkCmdBeginRendering(c, &info);
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, s.pipeline);
+    const VkViewport viewport{0, 0, static_cast<float>(output.width), static_cast<float>(output.height), 0, 1};
+    const VkRect2D scissor{{0, 0}, output};
+    vkCmdSetViewport(c, 0, 1, &viewport);
+    vkCmdSetScissor(c, 0, 1, &scissor);
+    const VkDescriptorBufferInfo buffer{ring_.buffer(), offset, sizeof viewport_info};
+    const VkDescriptorImageInfo image{upscale_.linear, colour.view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet writes[2]{};
+    writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    writes[0].dstBinding = 0;
+    writes[0].descriptorCount = 1;
+    writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    writes[0].pBufferInfo = &buffer;
+    writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    writes[1].dstBinding = 1;
+    writes[1].descriptorCount = 1;
+    writes[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[1].pImageInfo = &image;
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, s.layout, 2, writes);
+    const float rect[4] = {static_cast<float>(part.offset.x) / width, static_cast<float>(part.offset.y) / height,
+                           static_cast<float>(part.extent.width) / width, static_cast<float>(part.extent.height) / height};
+    vkCmdPushConstants(c, s.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof rect, rect);
+    vkCmdDraw(c, 3, 1, 0, 0);
+    vkCmdEndRendering(c);
+    barrier();
+    if (pair != UINT32_MAX) vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, s.queries, 2 * pair + 1);
+    tv.written = stamp();
+    note_target_written(&tv);
+    tv_wide_ = true;
+    bound_pipeline_ = nullptr; // (ours and its state are bound now)
+    dynamic_valid_ = false;
+}
+
 // (The game itself ends with std::_Exit, its GPU objects with it: this is for
 // a renderer taken down before that.)
 void Renderer::upscale_stop() {
@@ -481,11 +735,30 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     const Image& image = picture.viewed != nullptr ? origin->image : picture.image;
     const uint32_t width = ((picture.words[0] >> 19) & 0x1FFF) + 1, height = (picture.words[1] & 0x1FFF) + 1;
     u.slot_pass = u.pass;
+    u.window_narrow = u.window_wide == 0 ? width : std::min(u.window_narrow, width);
+    u.window_wide = std::max(u.window_wide, width);
     if (upscale_trace_ && ps != nullptr && ps->glsl_hash != u.slot_shader) {
         u.slot_shader = ps->glsl_hash;
         std::fprintf(stderr, "ttt2: upscale: the slot's pixel shader %016llx: textures 0x%X, registers %d, blocks 0x%X\n",
                      static_cast<unsigned long long>(ps->glsl_hash), ps->info.texture_mask, ps->info.uses_registers ? 1 : 0,
                      ps->info.constant_bank_mask);
+    }
+
+    if (u.spatial != nullptr && !generates_frames()) {
+        const VkRect2D part{{0, 0}, {std::min(scaled(width, scale.x), image.width), std::min(scaled(height, scale.y), image.height)}};
+        const VkExtent2D output{std::min(picture_w_, tv.image.width), std::min(picture_h_, tv.image.height)};
+        do_clear(*origin);
+        note_target_read(origin);
+        upscale_spatial(image, part, const_cast<Target&>(tv), output);
+        if (u.phase != 0) {
+            ++u.window_extra;
+        } else {
+            ++u.dispatched;
+            ++u.window_frames;
+        }
+        profile_mark("upscale", origin->address, part.extent.width << 16 | part.extent.height,
+                     output.width << 16 | output.height);
+        return true;
     }
 
     // The output in the TV image, in the stretch's place (as the draw would
@@ -582,6 +855,9 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
             ++u.dispatched;
             ++u.window_frames;
             if (u.ran_cut) ++u.resets;
+        } else if (u.spatial != nullptr) { // (generated frames, no FSR upscaler: below)
+            ++u.dispatched;
+            ++u.window_frames;
         } else {
             ++u.window_fallbacks;
             if (u.game_fallback) return false;
@@ -590,7 +866,16 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
         }
         u.output_frame = u.frame;
     }
-    show_output(u.output, f.output_size);
+    if (u.spatial != nullptr) {
+        // GSR 1 (or the bilinear stretch) into the TV image as ever, and a copy of it before the 2D layer.
+        upscale_spatial(image, f.colour_rect, const_cast<Target&>(tv), f.output_size);
+        const VkImageCopy region{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                 {0, 0, 0}, {f.output_size.width, f.output_size.height, 1}};
+        vkCmdCopyImage(cmd(), tv.image.image, VK_IMAGE_LAYOUT_GENERAL, u.output.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        barrier();
+    } else {
+        show_output(u.output, f.output_size);
+    }
     framegen_prepare(f);
     profile_mark("upscale", origin->address, f.render_size.width << 16 | f.render_size.height,
                  f.output_size.width << 16 | f.output_size.height);
@@ -787,22 +1072,28 @@ void Renderer::upscale_begin(uint32_t phase, uint64_t frame, bool active) {
     u.jitter[1] = halton(3, i) - 0.5f;
 }
 
-// Every 10 s with an upscaler chosen (with the gpu line): the frames FSR
-// made, its GPU time a frame, the slots where our stretch took its place.
+// Every 10 s with an upscaler chosen (with the gpu line): the frames it
+// made, its GPU time a frame, the slots where our stretch took FSR's place.
 void Renderer::upscale_statistics() {
     Upscale& u = upscale_;
     Upscale::Ffx* x = u.ffx;
-    const double ms = x != nullptr && x->timed != 0 ? x->gpu_ms / static_cast<double>(x->timed) : 0.0;
+    Upscale::Spatial* s = u.spatial;
+    const double ms = x != nullptr && x->timed != 0   ? x->gpu_ms / static_cast<double>(x->timed)
+                      : s != nullptr && s->timed != 0 ? s->gpu_ms / static_cast<double>(s->timed)
+                                                      : 0.0;
     char extra[128] = "";
     if (frames_per_frame_ > 1) {
         std::snprintf(extra, sizeof extra, "; %llu extra frames as well, %llu that show their title frame's picture",
                       static_cast<unsigned long long>(u.window_extra), static_cast<unsigned long long>(u.window_repeated));
     }
-    std::fprintf(stderr, "ttt2: upscale: %llu frames, %.3f ms each on the GPU, %llu fallbacks%s%s\n",
+    std::fprintf(stderr, "ttt2: upscale: %llu frames, %.3f ms each on the GPU, %llu fallbacks, the scene %u to %u wide "
+                         "for 720 rows%s%s\n",
                  static_cast<unsigned long long>(u.window_frames), ms, static_cast<unsigned long long>(u.window_fallbacks),
-                 extra, x != nullptr && x->context != nullptr ? "" : " (no upscaler running)");
+                 u.window_narrow, u.window_wide, extra, s != nullptr || (x != nullptr && x->context != nullptr) ? "" : " (no upscaler running)");
+    u.window_narrow = u.window_wide = 0;
     u.window_frames = u.window_fallbacks = u.window_extra = u.window_repeated = 0;
     if (x != nullptr) x->gpu_ms = 0, x->timed = 0;
+    if (s != nullptr) s->gpu_ms = 0, s->timed = 0;
 }
 
 void Renderer::upscale_report() {

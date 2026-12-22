@@ -61,14 +61,18 @@ std::string frame_rate_label(uint32_t frame_rate);
 // How the frames between are made (display.ini's extra_frames): "Drawn", "Generated" (by FSR 3).
 std::string extra_frames_label(display::ExtraFrames frames);
 
-// ---- Upscaling (computers): display.ini's upscaler and upscale_to.
+// ---- Upscaling: display.ini's upscaler and upscale_to.
 
-// As Settings names it: "Off", "FSR 3", "FSR 4".
+// As Settings names it: "Off", "Snapdragon GSR 1", "FSR 3", "FSR 4" ("Bilinear", which only the file can choose).
 std::string upscaler_label(display::Upscaler upscaler);
-// Upscaling's choices: Off, FSR 3, and FSR 4 where this launcher offers it
-// (`fsr4`: Caps::fsr4) or where the file has it already (what is shown is
-// what the game reads; the game uses FSR 3 where FSR 4 cannot run).
-std::vector<display::Upscaler> upscaler_choices(bool fsr4, display::Upscaler current);
+// Upscaling's choices: Off, and those this launcher offers (model::Caps
+// says which; PCs: no GSR 1, which only the file can choose there) or the
+// one the file has already (what is shown is what the game reads; the game
+// uses FSR 3 where FSR 4 cannot run).
+struct UpscalersOffered {
+    bool gsr1 = false, fsr3 = true, fsr4 = false;
+};
+std::vector<display::Upscaler> upscaler_choices(UpscalersOffered offered, display::Upscaler current);
 // Upscale to's choices with `resolution` drawn: Automatic, then every
 // target at least as large (FSR never makes a smaller picture than it is
 // given); a smaller `current` (a file written by hand) stays among them in

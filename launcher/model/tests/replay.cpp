@@ -366,7 +366,7 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
             const display::Settings& s = model.display().settings();
             int index = -1;
             if (a.name == "upscaler") {
-                const auto all = upscaler_choices(model.facts().caps.fsr4, s.upscaler);
+                const auto all = upscaler_choices(model.facts().caps.upscalers(), s.upscaler);
                 const auto u = display::upscaler_named(a.args[0]);
                 const auto it = u ? std::find(all.begin(), all.end(), *u) : all.end();
                 index = it == all.end() ? -1 : static_cast<int>(it - all.begin());

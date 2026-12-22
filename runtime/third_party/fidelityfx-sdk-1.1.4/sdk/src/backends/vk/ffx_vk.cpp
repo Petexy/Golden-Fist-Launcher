@@ -427,6 +427,20 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequiremen
         }
     }
 
+    // ttt2: where the GPU shares the processor's memory (phones, handhelds: Turnip, Mali) every device-local type can be
+    // host-visible: the first plain one of them then (not protected, lazily allocated or device-coherent).
+    if (bestCandidate == UINT32_MAX && requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+        const VkMemoryPropertyFlags special = ~(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
+            const VkMemoryPropertyFlags properties = memProperties.memoryTypes[i].propertyFlags;
+            if ((memRequirements.memoryTypeBits & (1 << i)) && (properties & requestedProperties) && !(properties & special)) {
+                outProperties = properties;
+                return i;
+            }
+        }
+    }
+
     return bestCandidate;
 }
 

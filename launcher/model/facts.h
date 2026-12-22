@@ -89,8 +89,14 @@ struct Caps {
     bool file_first = false;
     // Settings > Display's Upscaling offers FSR 4 (AMD's own upscaler, from AMD's files: Windows' Set Up Game and
     // Update download them; on Linux, x86-64 only, Get FSR 4 does, with the ffx-vk-linux library that runs them there).
-    // Elsewhere FSR 3 only; the game uses FSR 3 wherever FSR 4 cannot run.
+    // The game uses FSR 3 wherever FSR 4 cannot run.
     bool fsr4 = false;
+    // Upscaling offers FSR 3: every computer (a phone's game has none).
+    bool fsr3 = true;
+    // Upscaling offers Snapdragon GSR 1: ARM64 Linux (handhelds) and phones. The game has it everywhere, but a PC's
+    // graphics card has the time for FSR (display.ini's `upscaler = gsr1` chooses it there).
+    bool gsr1 = false;
+    UpscalersOffered upscalers() const { return {gsr1, fsr3, fsr4}; }
     // Linux x86-64: Upscaling's Get FSR 4 (with FSR 4 chosen): get_fsr4.py downloads AMD's files and ffx-vk-linux and
     // builds it on this PC, into the data folder's fsr4 (Facts::fsr4 says whether they are there).
     bool fsr4_get = false;

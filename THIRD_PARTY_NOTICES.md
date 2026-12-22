@@ -17,10 +17,11 @@ wrote them. `Golden_Fist_Launcher-x86_64.exe` carries all files of this reposito
 | Fira Sans, Fira Sans Condensed (The Mozilla Foundation and Telefonica S.A.), cut to their Cyrillic letters | `launcher/ui/fonts/FiraSans` | SIL Open Font License 1.1 (`OFL.txt` beside the fonts) | https://github.com/google/fonts (`def3b65c3d785d3b917af277975636915b2ad0a1`, `ofl/firasans`, `ofl/firasanscondensed`) |
 | AMD FidelityFX SDK 1.1.4: the FSR 3.1.4 upscaler, FSR 3 frame generation, its Vulkan backend, FFX API layer and GLSL shaders (Advanced Micro Devices), with our changes (`runtime/third_party/fidelityfx-sdk-1.1.4.patch`) | `runtime/third_party/fidelityfx-sdk-1.1.4` | MIT (`LICENSE.txt` there and `licenses/FidelityFX-SDK.txt`) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (`c6efa6bf7f2027b3ec94f28578bb5965eabb9e55`, tag v1.1.4) |
 | AMD FSR SDK 2.4.0's FFX API headers (Advanced Micro Devices) | `runtime/third_party/fidelityfx-api-2.4.0` | MIT (text at the start of each file) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (`7539ae8b6568ad29ed78a753404351daf3b5cca7`, tag v2.4.0) |
+| Snapdragon Game Super Resolution 1's shader (Qualcomm Innovation Center) | `runtime/third_party/snapdragon-gsr` | BSD 3-Clause (`LICENSE` there and `licenses/Snapdragon-GSR.txt`) | https://github.com/SnapdragonGameStudios/snapdragon-gsr (`d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e`) |
 
-The fonts and these libraries are built into the launcher program; the FidelityFX files into the game program (not on
-Android). File checksums: `launcher/ui/third_party/README.md`, `launcher/ui/fonts/README.md`,
-`runtime/third_party/fidelityfx-sdk-1.1.4/README.md`, `runtime/third_party/fidelityfx-api-2.4.0/README.md`.
+The fonts and these libraries are built into the launcher program; the FidelityFX files into the game program on
+computers (Android's has no FSR), Snapdragon GSR 1's shader into every system's. File checksums: `launcher/ui/third_party/README.md`, `launcher/ui/fonts/README.md`,
+`runtime/third_party/fidelityfx-sdk-1.1.4/README.md`, `runtime/third_party/fidelityfx-api-2.4.0/README.md`, `runtime/third_party/snapdragon-gsr/README.md`.
 
 ## SDL 3 in the release programs
 
@@ -49,6 +50,7 @@ licenses of their own:
 | ZArchive (Exzap) | the kit: the builder, and the game program built with it | MIT-0 (its sha_256.c, from amosnier/sha-2: Unlicense or 0BSD) | `licenses/ZArchive.txt` |
 | AMD's address library (Advanced Micro Devices; decaf-emu/addrlib) | the kit: the game program built with it | MIT | `licenses/addrlib.txt` |
 | AMD FidelityFX SDK 1.1.4's FSR 3.1 and frame generation, and SDK 2.4.0's FFX API headers (Advanced Micro Devices) | the kit: the game program built with it | MIT | `licenses/FidelityFX-SDK.txt` |
+| Snapdragon Game Super Resolution 1's shader (Qualcomm Innovation Center) | the kit: the game program built with it | BSD 3-Clause | `licenses/Snapdragon-GSR.txt` |
 | MinGW-w64's runtime | the kit's `t7helper.exe` and `t8helper.exe` | its own and others it lists | `licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt` |
 | AppImage type 2 runtime (probonopd), built from commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, the ARM64 AppImage's from `dd6cebedcbddde9c82f89b011e8e1d40b6e43868` (each runtime names its own) | the AppImage's first part (`runtime_sha256` in `launcher/appimage/make_appimage.sh`) | MIT | `licenses/appimage-runtime/type2-runtime.txt` |
 | libfuse 3.15.0, changed by the runtime's `patches/libfuse/mount.c.diff` | in that runtime | LGPL 2.1 | `licenses/appimage-runtime/libfuse-LGPL2.txt` |
@@ -82,7 +84,8 @@ https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b
 
 The game program a player builds for Android (`tools/android/build.sh`, never shipped) has SDL 3 (zlib), zstd (BSD
 3-Clause), OpenSSL's libcrypto (Apache-2.0), the NDK's shaderc with SPIRV-Tools and glslang (Apache-2.0, BSD 3-Clause
-and others), ZArchive (MIT-0), AMD's address library (MIT) and libc++ (Apache-2.0 with the LLVM exception) built in;
+and others), ZArchive (MIT-0), AMD's address library (MIT), Snapdragon GSR 1's shader (BSD 3-Clause) and libc++ (Apache-2.0 with
+the LLVM exception) built in;
 that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
 
 ## Fetched when building

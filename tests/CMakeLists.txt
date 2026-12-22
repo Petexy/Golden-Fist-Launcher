@@ -314,6 +314,23 @@ if(TARGET ttt2_fsr3)
     target_link_libraries(framegen_smoke PRIVATE ttt2_upscale ${SHADERC_LIBRARY})
 endif()
 
+# Snapdragon GSR 1's shader (gpu/vulkan/gsr1.h), no GPU: Qualcomm's file as the game compiles it.
+add_executable(gsr1_shader_test gsr1_shader_test.cpp)
+target_compile_features(gsr1_shader_test PRIVATE cxx_std_20)
+target_include_directories(gsr1_shader_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_options(gsr1_shader_test PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(gsr1_shader_test PRIVATE ttt2_gsr1)
+add_test(NAME gsr1_shader_test COMMAND gsr1_shader_test)
+if(NOT ANDROID)
+    # On a GPU, by hand (not a ctest: CI has none): its picture checked against a bilinear stretch, and its time.
+    add_executable(gsr1_smoke gsr1_smoke.cpp)
+    target_compile_features(gsr1_smoke PRIVATE cxx_std_20)
+    target_include_directories(gsr1_smoke PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_include_directories(gsr1_smoke SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/launcher/ui/third_party)
+    target_compile_options(gsr1_smoke PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_libraries(gsr1_smoke PRIVATE ttt2_gsr1 ttt2_upscale ${SHADERC_LIBRARY})
+endif()
+
 # Which draws may be left out while their shader is made in the background (gpu/vulkan/leave_out.h).
 add_executable(leave_out_test leave_out_test.cpp)
 target_include_directories(leave_out_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

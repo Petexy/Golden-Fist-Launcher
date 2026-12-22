@@ -34,7 +34,7 @@
 // (Renderer::box_, draw.cpp). On a 16:9 screen, or with `picture = 16:9`,
 // x = y = scale_: everything as before.
 //
-// With an upscaler (display.ini's upscaler: FSR) the TV image is larger
+// With an upscaler (display.ini's upscaler) the TV image is larger
 // than the rest: the TV image and the depth buffer of its 2D layer, and
 // targets copied from them (output targets: output_target()), are
 // output_scale_ times the title's size, every other screen-sized target the
@@ -924,6 +924,9 @@ private:
     // stretch is left out; or it does not (no upscaler running) and our
     // bilinear stretch writes `output` in its place (the game's samples the
     // nearest texel), the next frame starting without history.
+    // An upscaler of one picture (GSR 1, or the bilinear stretch chosen as
+    // such) needs none of that: upscale_spatial() draws the scene into the
+    // TV image itself, in the stretch's place.
 public: // (upscale.cpp's helpers use them)
     struct UpscaleFrame {
         // The game's finished scene: its image at the render scale, a view
@@ -1054,6 +1057,10 @@ private:
     bool framegen_make();
     void show_generated();
     void framegen_statistics();
+    // GSR 1 or the bilinear stretch, chosen (upscale_.spatial): `part` of
+    // `colour`'s image drawn over the whole picture in the TV image.
+    void upscale_spatial_start();
+    void upscale_spatial(const Image& colour, VkRect2D part, Target& tv, VkExtent2D output);
     void upscale_swap();   // at the swap: the frame counted, the next frame's jitter
     // A pass over a title frame's draws begins: the frame itself (phase 0),
     // or its extra frame `phase` (from begin_replay); not `active`, one the
@@ -1066,6 +1073,9 @@ private:
         // context, its sizes, GPU time.
         struct Ffx;
         Ffx* ffx = nullptr;
+        // An upscaler of one picture (upscale_spatial_start): its pipeline, GPU time. Null: not the one chosen.
+        struct Spatial;
+        Spatial* spatial = nullptr;
         bool jitter_on = false;    // this frame's scene jittered: FSR runs (or TTT2_UPSCALE_JITTER_TEST=1)
         bool jitter_test = false;  // TTT2_UPSCALE_JITTER_TEST=1: jittered with no upscaler to run
         bool dynamic = false;      // it takes a new render size without losing its history
@@ -1105,6 +1115,7 @@ private:
         uint64_t frames = 0, scenes = 0, slots = 0, dispatched = 0, no_slot = 0, jittered_frames = 0, resets = 0;
         uint64_t fallbacks = 0; // slots where our bilinear stretch took the upscaler's place
         uint64_t window_frames = 0, window_fallbacks = 0; // the same for upscale_statistics()
+        uint32_t window_narrow = 0, window_wide = 0; // the scene's width in it, in the title's columns (640 to 1280)
         // Extra frames (upscale_statistics()): upscaled, and those that showed their title frame's picture.
         uint64_t window_extra = 0, window_repeated = 0;
         uint64_t slot_shader = 0; // the last slot's pixel shader (TTT2_UPSCALE_TRACE: logged when it changes)

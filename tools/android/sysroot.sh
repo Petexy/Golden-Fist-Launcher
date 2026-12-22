@@ -175,7 +175,7 @@ fetch SPIRV-Headers-LICENSE https://raw.githubusercontent.com/KhronosGroup/SPIRV
 for archive in "$kit"/lib/*.a; do
     case $(basename "$archive") in
         libttt2_runtime.a|libcafe_latte.a|libcafe_rpx.a|libcafe_title.a|libSDL3.a|libcrypto.a|libzstd.a|libzarchive.a|\
-        libamd_addrlib.a|libshaderc_combined.a|libttt2_upscale.a) ;;
+        libamd_addrlib.a|libshaderc_combined.a|libttt2_upscale.a|libttt2_gsr1.a|libttt2_gsr_shaders.a) ;;
         *) echo "error: the kit holds $(basename "$archive"), which its NOTICE does not name: add it" >&2; exit 1 ;;
     esac
 done
@@ -212,8 +212,8 @@ of the system's libraries the program links (sysroot/usr/lib/$triple/$api/*.so: 
   libc/kernel/README.md).
 
 The game's libraries (lib/: the game is linked with them on the device)
-lib/libttt2_runtime.a, libcafe_latte.a, libcafe_rpx.a, libcafe_title.a, libttt2_upscale.a, lib/app.map,
-lib/generated_stub.o, include/cafe/
+lib/libttt2_runtime.a, libcafe_latte.a, libcafe_rpx.a, libcafe_title.a, libttt2_upscale.a, libttt2_gsr1.a,
+lib/app.map, lib/generated_stub.o, include/cafe/
   This project's own (Golden Fist Launcher). License: MIT (text below).
 lib/libSDL3.a
   SDL $sdl_version (Sam Lantinga and contributors). License: zlib (text below); parts others wrote for it under
@@ -228,6 +228,8 @@ lib/libzarchive.a
   ZArchive (Exzap). License: MIT-0; its sha_256.c (amosnier/sha-2): Unlicense or 0BSD (text below).
 lib/libamd_addrlib.a
   AMD's address library (Advanced Micro Devices; decaf-emu/addrlib). License: MIT (text below).
+lib/libttt2_gsr_shaders.a
+  Snapdragon Game Super Resolution 1's shader (Qualcomm Innovation Center). License: BSD 3-Clause (text below).
 lib/libshaderc_combined.a
   The Android NDK $ndk_version's shaderc $shaderc_version (Apache License 2.0) with SPIRV-Tools
   $spirv_tools_version (Apache License 2.0), SPIRV-Headers (Khronos, MIT-style) and glslang $glslang_version (BSD
@@ -245,6 +247,7 @@ EOF
     section "zstd: BSD 3-Clause (LICENSE)" "$deps/download/licenses/zstd-LICENSE"
     section "ZArchive" "$repo/licenses/ZArchive.txt"
     section "AMD's address library" "$repo/licenses/addrlib.txt"
+    section "Snapdragon Game Super Resolution: BSD 3-Clause (LICENSE)" "$repo/licenses/Snapdragon-GSR.txt"
     section "shaderc (LICENSE)" "$deps/download/licenses/shaderc-LICENSE"
     section "SPIRV-Tools (LICENSE)" "$deps/download/licenses/SPIRV-Tools-LICENSE"
     section "SPIRV-Headers (LICENSE)" "$deps/download/licenses/SPIRV-Headers-LICENSE"

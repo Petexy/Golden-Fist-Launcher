@@ -1403,13 +1403,10 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = display_.error();
 #endif
     } else if (id == "upscaler" || id == "upscale-to") {
-        // (Computers only; Upscale to only while upscaling is on, as its row. Their choices are the row's: the
-        // system's upscalers, the targets at least Resolution's size.)
-#if defined(__ANDROID__)
-        said_ = "no " + id + " to choose"; // (phones: the game keeps the upscaler off)
-#else
+        // (Upscale to only while upscaling is on, as its row. Their choices are the row's: the system's upscalers,
+        // the targets at least Resolution's size.)
         const display::Settings& s = display_.settings();
-        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts_.caps.fsr4, s.upscaler);
+        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts_.caps.upscalers(), s.upscaler);
         const std::vector<display::Resolution> targets = upscale_target_choices(s.resolution, s.upscale_to);
         const size_t n = id == "upscaler" ? upscalers.size() : targets.size();
         if (id == "upscale-to" && !upscale_to_why(s).empty())
@@ -1419,14 +1416,13 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
         else if (!(id == "upscaler" ? display_.set_upscaler(upscalers[static_cast<size_t>(index)])
                                     : display_.set_upscale_to(targets[static_cast<size_t>(index)])))
             said_ = display_.error();
-#endif
     } else if (id == "sharpness") {
-        // (Computers only, and only while upscaling is on, as its row.)
+        // (Computers only, and only while FSR upscales, as its row.)
 #if defined(__ANDROID__)
         said_ = "no " + id + " to choose";
 #else
         const std::vector<uint32_t> steps = sharpness_choices(display_.settings().sharpness);
-        if (const std::string why = upscale_to_why(display_.settings()); !why.empty())
+        if (const std::string why = sharpness_why(display_.settings()); !why.empty())
             said_ = why;
         else if (index < 0 || static_cast<size_t>(index) >= steps.size())
             said_ = "no such choice " + std::to_string(index);
@@ -1827,7 +1823,7 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         const display::Settings& s = display_.settings();
         int at = 0, n = 0;
         if (id == "upscaler") {
-            const auto all = upscaler_choices(facts_.caps.fsr4, s.upscaler);
+            const auto all = upscaler_choices(facts_.caps.upscalers(), s.upscaler);
             at = static_cast<int>(std::find(all.begin(), all.end(), s.upscaler) - all.begin());
             n = static_cast<int>(all.size());
         } else {

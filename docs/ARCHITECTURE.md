@@ -490,7 +490,7 @@ attachment formats and blend state.
   1280x720, both at 60 fps; High Automatic with 120 fps) and the first
   start picks one by the GPU its GPU check names. On a Snapdragon 732G
   (Adreno 618, Turnip) a fight runs at 50 fps at 960x540, 42 at 1280x720.
-- Upscaler (display.ini's upscaler, computers only; `gpu/vulkan/upscale.cpp`,
+- Upscaler (display.ini's upscaler; FSR on computers only; `gpu/vulkan/upscale.cpp`,
   `upscale_motion.cpp`, `upscale_provider.cpp`): the TV image and its HUD
   depth buffer are drawn at the output scale (`upscale_to`), every other
   screen-sized target at the render scale. The upscaler's slot is the
@@ -553,7 +553,8 @@ attachment formats and blend state.
   and without AMD's swapchain: it writes images of ours, which present.cpp
   shows as it shows drawn ones, the real frame last, so the delay is the
   same. Its inputs are the upscaler's: the picture before the HUD (the
-  slot's output; without an upscaler our own stretch makes it there), the
+  slot's output, with GSR 1 a copy of the TV image; without an upscaler our
+  own stretch makes it there), the
   finished TV image (where the two differ by more than 10 % in a channel is
   HUD, and this frame's pixel is taken as it is, so the HUD stays sharp and
   steps at 60), the scene's depth and the motion vectors with the fighters'
@@ -581,7 +582,7 @@ attachment formats and blend state.
   So at 120 it is no way to save GPU time, except a little with FSR 4; at
   240 it is one with either upscaler, as a drawn frame pays for the upscaler
   again and a generated one does not. Its share grows with the output's pixels and hardly shrinks with a simple
-  scene. On a Raphael integrated GPU it takes about 14 ms at 1920x1080: too
+  scene. On a Raphael integrated GPU it takes about 14 ms at 1920x1080, on an Adreno 740 10 to 11 (with GSR 1 from 960x540): too
   slow, extra frames are left out as with drawn ones, and when a try ten
   seconds later finds the same, they are drawn for a minute, then a try of 32
   frames decides again, with twice the rest after each that fails, up to 16
@@ -593,6 +594,35 @@ attachment formats and blend state.
   ...` at the start, `ttt2: frame generation: off: <why>; extra frames are
   drawn` or `rests for N minutes: <why>`, every 10 s its frames, GPU time and resets. `tests/framegen_smoke.cpp`
   checks and times it on a GPU without the game.
+- Upscalers of one picture (`gsr1`, `bilinear`; every system;
+  `upscale_spatial` in `gpu/vulkan/upscale.cpp`, `gpu/vulkan/gsr1.cpp`): in
+  the same slot, with the HUD at the output size, one triangle drawn straight
+  into the TV image in the stretch's place, so that a tiling GPU stores no
+  picture in between. No jitter, no motion vectors, no history, none of FSR's
+  device features, and the title's motion blur is left to the title (it goes
+  off where the main thread or the GPU is late, as without an upscaler). Each
+  drawn extra frame is upscaled on its own. With `extra_frames = fsr` the
+  vectors and the fighters' pass are made as without an upscaler, only while
+  frames are generated, and the TV image is copied before the HUD for the
+  generation. `gsr1` is Qualcomm's Snapdragon GSR 1, its
+  fragment shader as published (`runtime/third_party/snapdragon-gsr`) with a
+  few words of its text changed when it is compiled: Vulkan's GLSL version, its
+  uniform block and edge direction on, and two numbers held inside a half
+  float's range (Qualcomm's precision; on faint edges infinity times 0 would be
+  a broken pixel). Where the driver refuses it, the bilinear stretch with a line
+  saying why. The picture's columns and rows are taken as they come (the
+  title's scene is 640 to 1024 columns wide in a fight, by its load), so the
+  stretch can be larger across than down. On Android an automatic
+  output is 1920x1080 at most, and the swapchain is no larger than that. An
+  Adreno 740 at 680 MHz takes 0.24 ms for GSR 1 into 1920x1080 and 0.09 ms
+  for the bilinear stretch (`tests/gsr1_smoke.cpp`, which also counts pixels
+  further from the bilinear stretch than GSR 1 may go: none). A fight's
+  whole frame there (Tulip Festival, two of the title's fighters, 2026-12-22):
+  7.0 ms at 1280x720, 8.2 at 1920x1080, 6.8 with GSR 1 from 960x540 to
+  1920x1080, 12.0 with FSR 3 between the same sizes (FSR itself 4.3): FSR 3
+  costs such a GPU more than drawing the larger picture. On an Adreno 618,
+  to 1280x720: 18.4 ms native, 17.3 with GSR 1 from 960x540, 16.7 with the
+  bilinear stretch.
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,
   sched_setaffinity; phones' kernels mostly lack the uclamp that
@@ -3651,15 +3681,15 @@ auto`, `640x360`, `854x480`, `960x540`, `1280x720`, `1920x1080`,
 1, 1.5, 2, 3 or 4; default auto, the scale that covers the primary
 display's height in pixels; the launcher lists them all on computers,
 and Automatic, 640x360, 960x540 and 1280x720 to 2560x1440 on Android) and
-`upscaler = off`, `fsr3` or `fsr4` (default off: the game shows what it
-draws; on, AMD's FidelityFX Super Resolution makes the picture at
-`upscale_to`'s size from the one drawn at `resolution`; computers only,
-Android keeps it off) and `upscale_to = auto`, `1280x720`, `1920x1080`,
+`upscaler = off`, `bilinear`, `gsr1`, `fsr3` or `fsr4` (default off: the
+game shows what it draws; on, a smooth stretch, Snapdragon GSR 1 or AMD's
+FidelityFX Super Resolution makes the picture at `upscale_to`'s size from the
+one drawn at `resolution`; FSR on computers only, Android reads it as off) and `upscale_to = auto`, `1280x720`, `1920x1080`,
 `2560x1440`, `3840x2160` or `5120x2880` (default auto: the display's
 height over 720 exactly, so 1.5 on 1080p; with the upscaler on,
 `resolution = auto` is half of it and the game never draws larger than it
 shows; the window takes this size) and `sharpness = 0` to `100` (percent,
-default 50: FSR's RCAS sharpening, 0 none) and `frame_rate = 60`, `120`,
+default 50: FSR's RCAS sharpening, 0 none; the other upscalers do not read it) and `frame_rate = 60`, `120`,
 `180` or `240` (default 60; Android 120, and a higher one reads as 120
 there: frames shown a second, fitted to the primary display or the one the
 window opens on, whichever is faster, by `display::fitted_rate`) with
@@ -3710,7 +3740,7 @@ a warning, keeping that setting's default, and of a name given twice the
 later line counts. Only a regular file of at most 64 KiB is read; one that
 cannot be means the defaults. `TTT2_FULLSCREEN` (`1` fullscreen, another
 value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4; on computers also 0.5,
-0.667 and 0.75), `TTT2_UPSCALER` (off, fsr3, fsr4), `TTT2_UPSCALE_TO`
+0.667 and 0.75), `TTT2_UPSCALER` (off, bilinear, gsr1, fsr3, fsr4), `TTT2_UPSCALE_TO`
 (auto, a size such as 1920x1080 or a scale as `TTT2_SCALE`), `TTT2_UPSCALE_SHARPNESS`, `TTT2_FPS`, `TTT2_EXTRA_FRAMES`,
 `TTT2_INPUT_DELAY` (0 to 15 frames), `TTT2_ASYNC_SHADERS`, `TTT2_PICTURE`
 and `TTT2_FIGHTER_DETAIL` win over the file when set and not
@@ -3729,8 +3759,9 @@ section with the player's name and the language from game.ini: a list of the
 game's languages, `host::game::kLanguages`, by their English names, the one
 chosen being what the game's own reader makes of the file, and a note when the
 file names one the game does not have), a switch each and a list for the resolution
-(Automatic, 640 × 360 ... 5120 × 2880). On computers Upscaling (Off, FSR 3, and
-FSR 4 where `Caps::fsr4` offers it: Windows and Linux on x86-64) and Upscale to
+(Automatic, 640 × 360 ... 5120 × 2880). Upscaling (Off; FSR 3 on computers; FSR 4
+where `Caps::fsr4` offers it: Windows and Linux on x86-64; Snapdragon GSR 1 where
+`Caps::gsr1` does: ARM64 Linux and Android; another the file names is listed too) and Upscale to
 follow Resolution (on x86-64 Linux with FSR 4 chosen, a Get FSR 4 button row
 between them: see [FSR 4 on Linux](#fsr-4-on-linux)); Upscale to lists Automatic
 and only the sizes at least Resolution's (`upscale_target_choices`), is greyed with
@@ -3817,9 +3848,10 @@ debugging:
 | `TTT2_TRACE_TARGETS=1`, `TTT2_WATCH=<hex address>` | render target creation; writes and loads touching an address |
 | `TTT2_CHECK_TILING=1` | compare fast detiling with addrlib per element |
 | `TTT2_SCALE=1/1.5/2/3/4` | render scale of screen-sized targets (over display.ini's resolution; default from the display; computers also 0.5, 0.667, 0.75) |
-| `TTT2_UPSCALER=off/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
+| `TTT2_UPSCALER=off/bilinear/gsr1/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
 | `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
 | `TTT2_UPSCALE_SHARPNESS=0..1` | FSR's sharpening, 0 none (over display.ini's sharpness; default 0.5) |
+| `TTT2_GSR=full,plain,fail` | Snapdragon GSR 1 in full floats; without the edges' direction; as if the driver refused it (the bilinear stretch) |
 | `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for, on Linux with ffx-vk-linux and `bridge.ini` (default the data folder's `fsr4`) |
 | `TTT2_UPSCALE_TRACE=1` | every 10 s the upscaler's slot, runs, resets, jitter and motion vectors' statistics |
 | `TTT2_UPSCALE_MV_DEBUG=1/2/3` | in FSR's place: the motion vectors (a colour wheel), the depth, or the picture stretched by us |

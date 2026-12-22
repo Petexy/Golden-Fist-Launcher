@@ -85,10 +85,14 @@ constexpr std::string_view kResolutionValues = "auto, 640x360, 854x480, 960x540,
                                                "3840x2160 or 5120x2880";
 constexpr std::string_view kUpscaleTargetValues = "auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880";
 
-constexpr std::array<std::pair<Upscaler, std::string_view>, 3> kUpscalerNames{{
+constexpr std::string_view kUpscalerValues = "off, bilinear, gsr1, fsr3 or fsr4";
+
+constexpr std::array<std::pair<Upscaler, std::string_view>, 5> kUpscalerNames{{
     {Upscaler::kOff, "off"},
     {Upscaler::kFsr3, "fsr3"},
     {Upscaler::kFsr4, "fsr4"},
+    {Upscaler::kBilinear, "bilinear"},
+    {Upscaler::kGsr1, "gsr1"},
 }};
 
 constexpr std::array<std::pair<Picture, std::string_view>, 2> kPictureNames{{
@@ -256,9 +260,16 @@ Scales scales(const Active& active, uint32_t display_height) {
     }
     // (1 to 4 as auto_scale: never below the title's size, so that an
     // automatic render scale is never below 640x360.)
+    // (A phone's screen is small and its GPU slow: 1920x1080 at most, as
+    // auto_scale's.)
+#if !defined(__ANDROID__)
+    constexpr float kMost = 4.0f;
+#else
+    constexpr float kMost = 1.5f;
+#endif
     const float output = active.output_scale > 0
                              ? active.output_scale
-                             : std::clamp(static_cast<float>(display_height) / 720.0f, 1.0f, 4.0f);
+                             : std::clamp(static_cast<float>(display_height) / 720.0f, 1.0f, kMost);
     const float render = active.scale > 0 ? active.scale : output / 2;
     return {std::min(render, output), output};
 }
@@ -319,7 +330,7 @@ Parsed parse(std::string_view text) {
         } else if (which == kUpscaler) {
             const std::optional<Upscaler> upscaler = upscaler_named(value);
             if (!upscaler) {
-                parsed.warnings.push_back({number, "upscaler: " + quoted(value) + " is not off, fsr3 or fsr4"});
+                parsed.warnings.push_back({number, "upscaler: " + quoted(value) + " is not " + std::string(kUpscalerValues)});
                 continue;
             }
             parsed.settings.upscaler = *upscaler;
@@ -406,11 +417,12 @@ std::string format(const Settings& settings) {
     text += "resolution = " + std::string(name_of(settings.resolution)) + "  # " + std::string(kResolutionValues) +
             " (with an upscaler, auto: half of upscale_to)\n";
     text += "upscaler = " + std::string(name_of(settings.upscaler)) +
-            "  # off, fsr3 or fsr4: draw at the resolution, then AMD FSR makes the picture upscale_to's size\n";
+            "  # " + std::string(kUpscalerValues) +
+            ": draw at the resolution, then make the picture upscale_to's size (AMD FSR on computers only)\n";
     text += "upscale_to = " + std::string(name_of(settings.upscale_to)) + "  # " +
             std::string(kUpscaleTargetValues) + " (auto: the display's size), with an upscaler\n";
     text += "sharpness = " + std::to_string(settings.sharpness) +
-            "  # 0 to 100: how much the upscaler sharpens its picture, in percent\n";
+            "  # 0 to 100: how much FSR sharpens its picture, in percent (the other upscalers: not)\n";
     text += "frame_rate = " + std::to_string(settings.frame_rate) +
             "  # 60, 120, 180 or 240 pictures a second, or the most of these the display is fast enough for\n";
     text += std::string("interpolation = ") + (settings.frame_rate > 60 ? "yes" : "no") +
@@ -512,7 +524,8 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
             active.upscaler = *u;
             log.push_back(std::string("display: TTT2_UPSCALER=") + upscaler);
         } else {
-            log.push_back(std::string("display: TTT2_UPSCALER=") + upscaler + " is not off, fsr3 or fsr4, ignored");
+            log.push_back(std::string("display: TTT2_UPSCALER=") + upscaler + " is not " + std::string(kUpscalerValues) +
+                          ", ignored");
         }
     }
     if (set(upscale_to)) {
@@ -538,7 +551,7 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
         active.extra_frames = ExtraFrames::kDrawn;
     }
     // (No FSR on phones: a file from a computer must not halve the picture.)
-    if (active.upscaler != Upscaler::kOff) {
+    if (is_fsr(active.upscaler)) {
         log.push_back("display: upscaler " + std::string(name_of(active.upscaler)) + ": computers only, off");
         active.upscaler = Upscaler::kOff;
     }

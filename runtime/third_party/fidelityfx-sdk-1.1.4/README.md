@@ -33,8 +33,9 @@ Every changed line is marked `ttt2:` in the file; the whole diff against upstrea
 - `ffx_fsr3upscaler_callbacks_glsl.h`: the luma history image is declared `rgba16f`, the format the upscaler creates
   it in (`R16G16B16A16_FLOAT`); upstream says `rgba8`.
 - `ffx_vk.cpp`: the arrays in the backend's scratch memory start 32-byte aligned (one of them holds `alignas(32)`
-  structures; Clang's aligned stores crashed on them); a barrier on a depth + stencil image covers both aspects;
-  `vkGetBufferMemoryRequirements2` (Vulkan 1.1) where the KHR name is missing.
+  structures; Clang's aligned stores crashed on them); device-local memory that is also host-visible is taken where there
+  is no other (GPUs that share the processor's memory: without it no context on Turnip or Mali); a barrier on a depth +
+  stencil image covers both aspects; `vkGetBufferMemoryRequirements2` (Vulkan 1.1) where the KHR name is missing.
 - `ffx_message.cpp`: the application's message callback is called on every platform (upstream: Windows only).
 - Frame generation at any place between two frames, and more than one (upstream: one, halfway). `numGeneratedFrames` n
   (1 to 4) writes `outputs[0]` .. `outputs[n - 1]` at 1/(n + 1) .. n/(n + 1) of the way: `ffx_provider_framegeneration.cpp`
@@ -145,7 +146,7 @@ To update: copy the files from a newer commit, carry the changes over, then writ
 | `sdk/include/FidelityFX/host/ffx_types.h` | `057535d46b7241bb25163a21dc4e59b0029f2d3da6a474b1c1028f921d5eb6f8` | changed: `b6d3a31529555ac9f4067d135645bec5642ac4f43bd815518f2fd9a893c2134c` |
 | `sdk/include/FidelityFX/host/ffx_util.h` | `efe50400378277356116f0a3989ec69367b08aaae65892fdf3a4cf931a4c7bb8` | unchanged |
 | `sdk/src/backends/shared/ffx_shader_blobs.h` | `d139f399b80ebf2f232c3fd64139edd1ea62f4d5f28ff144c3971fffdc5771a4` | unchanged |
-| `sdk/src/backends/vk/ffx_vk.cpp` | `9fa430949184fadb357e6949d7564cf0f8e4653ead683a99755a6f15c4a76589` | changed: `054aee3315f566371e076b9366404be2714c23272db21b912df90f52f0c3b6ad` |
+| `sdk/src/backends/vk/ffx_vk.cpp` | `9fa430949184fadb357e6949d7564cf0f8e4653ead683a99755a6f15c4a76589` | changed: `b009497202162a5c0836d2e091dddcc4940e6562a983d4b2c1cf3c72f74a45f6` |
 | `sdk/src/backends/vk/shaders/frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass.glsl` | `0637a0d5ecf54a5e1b4161dc48db334c1cdf33a6cdd475b5262254d74d8dd506` | unchanged |
 | `sdk/src/backends/vk/shaders/frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid_pass.glsl` | `0641760d7ccc676c4cfbc8a5b958435933eb523bb736fcdd42d270d05e5cc180` | unchanged |
 | `sdk/src/backends/vk/shaders/frameinterpolation/ffx_frameinterpolation_debug_view_pass.glsl` | `a4bc6277a40c00b847ad9b3dbea2114344ddec7caa1b976d83777735d3fab19f` | unchanged |

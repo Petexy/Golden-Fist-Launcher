@@ -41,7 +41,7 @@
 // fullscreen:yes|no, resolution:<auto|640x360|854x480|960x540|1280x720|
 // 1920x1080|2560x1440|3840x2160|5120x2880>, picture:<fill|16:9>, frame-rate:<60|120|180|240>, input-delay:yes|no, async-shaders:yes|no and precompile-shaders:yes|no (that display.ini
 // setting's switch or list set, which saves the file, then the file read
-// back; upscaler:<off|fsr3|fsr4> and upscale-to:<auto|1280x720|...|5120x2880>
+// back; upscaler:<off|bilinear|gsr1|fsr3|fsr4> and upscale-to:<auto|1280x720|...|5120x2880>
 // the same, failing where the row's list has no such choice or the row is
 // greyed: Upscale to while upscaling is off, and sharpness:<0|25|50|75|100>
 // with it; extra-frames:<drawn|fsr> so too, greyed at 60 fps), player-name:<name> (Settings > Game's player name set, "player-name:"

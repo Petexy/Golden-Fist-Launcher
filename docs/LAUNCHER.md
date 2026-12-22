@@ -86,22 +86,26 @@ its last lines are shown on Home: attach that file to a report.
   whether fighters wait the Wii U version's two frames before acting on a button (Input delay), and whether buttons
   are drawn over the game to play by touch (On-screen gamepad: Automatic, Always or Off;
   [Playing](PLAYING.md#on-screen-gamepad)).
-- **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to
-  5120 × 2880), whether AMD's FidelityFX Super Resolution makes the picture larger (Upscaling: Off, FSR 3 or FSR 4)
-  and to what size (Upscale to) and how sharp (Sharpening), whether its picture fills a screen that is not 16:9
-  (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with (Added fighters' detail: Full or Reduced), whether
-  Arctic Dream has its deep snow (Deep snow), and whether its shaders are compiled in the background and prepared
-  before it starts. On a phone, Graphics chooses the resolution and 120 fps together (Low, Medium or High), only High
-  turns the deep snow on, and there is no Upscaling.
-- **Upscaling** on a computer: the game draws at Resolution's size and FSR makes the picture at Upscale to's size,
-  which is also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large
-  as Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
-  change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for
-  1920 × 1080). Sharpening is FSR's own: Off, 25 %, 50 % (the default), 75 % or 100 %. The higher frame rates work
-  with it: each drawn extra frame is upscaled too, so at 120 fps upscaling costs the graphics card twice as much. FSR 3 works on any graphics card. FSR 4 is offered on x86-64 computers; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own
-  files, [which Set Up Game and Update download on Windows](#amds-fsr-4-files) and
-  [Get FSR 4 gets on Linux](#fsr-4-on-linux-get-fsr-4); on any other card, or without them, the game uses FSR 3
-  and its log says why.
+- **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to 5120
+  × 2880), whether an upscaler makes the picture larger (Upscaling: Off, FSR 3 or FSR 4; on ARM64 Linux Off,
+  Snapdragon GSR 1 or FSR 3; on a phone Off or Snapdragon GSR 1) and to what size (Upscale to) and how sharp
+  (Sharpening), whether its picture fills a screen that is not 16:9 (Picture), how many frames a second it shows
+  (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
+  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
+  shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
+  and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling is a choice of its own.
+- **Upscaling**: the game draws at Resolution's size and the upscaler makes the picture at Upscale to's size, which is
+  also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large as
+  Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
+  change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for 1920 ×
+  1080). Sharpening is FSR's own: Off, 25 %, 50 % (the default), 75 % or 100 %; with Snapdragon GSR 1 it is greyed and
+  says so. The higher frame rates work with it: each drawn extra frame is upscaled too, so at 120 fps upscaling costs
+  the graphics card twice as much. FSR 3 works on any graphics card. FSR 4 is offered on x86-64 computers; it needs an
+  AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own files, [which Set Up Game and Update download on
+  Windows](#amds-fsr-4-files) and [Get FSR 4 gets on Linux](#fsr-4-on-linux-get-fsr-4); on any other card, or without
+  them, the game uses FSR 3 and its log says why. Snapdragon GSR 1 (Qualcomm's) is offered on ARM64 Linux and on
+  phones; it works on any graphics chip and costs little: it sharpens the edges of one picture, where FSR gathers
+  detail over several and takes far longer. On a phone, Automatic is the screen's size, 1920 × 1080 at most.
 - **Frame rate**: 60 (the default on a computer), 120, 180 or 240 fps; on a phone 60 or 120. The game itself always
   runs at 60; above that it shows extra frames between its own. 120 needs a display of 100 Hz or more, 180 one of 150 Hz
   and 240 one of 200 Hz: on a slower one the game shows the highest of the lower rates that fits, and the row says what
@@ -110,7 +114,7 @@ its last lines are shown on Home: attach that file to a report.
 - **Extra frames** on a computer: how the frames between the game's own are made. Drawn, the default, draws the stage
   again for each of them: the sharpest picture and a smooth camera and stage, but the fighters themselves stay at 60
   steps a second, and it costs performance: more work for the graphics card and the processor the higher the frame rate.
-  Generated makes them from the finished pictures with AMD's FSR 3 frame generation: the fighters move smoothly too, but
+  Generated makes them from the finished pictures with AMD's FSR 3 frame generation, whatever Upscaling is set to: the fighters move smoothly too, but
   the picture is softer, and fast limbs, hits and effects can show ghosts. It spares the processor. On the graphics card
   measured (a Radeon RX 9060 XT) it costs less than drawing at 240 fps with upscaling, more at 120 fps without it, about
   the same at 120 fps with FSR 4; on integrated graphics it costs far more. At 60 fps the row is greyed and says so; on

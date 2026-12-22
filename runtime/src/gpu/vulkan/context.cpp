@@ -39,10 +39,11 @@ void check_failed(const char* expression, VkResult result, const char* file, int
 
 namespace {
 
-// Whether the run has an upscaler or FSR's frame generation (display.ini's
-// upscaler and extra_frames, TTT2_UPSCALER and TTT2_EXTRA_FRAMES over them, as display::resolve takes them): the device can be made before
+// Whether the run upscales with FSR or generates frames with it (display.ini's
+// upscaler and extra_frames, TTT2_UPSCALER and TTT2_EXTRA_FRAMES over them,
+// as display::resolve takes them): the device can be made before
 // the window resolves the settings (prepare_guest_memory).
-bool upscaler_chosen() {
+bool fsr_chosen() {
 #if defined(__ANDROID__)
     return false;
 #else
@@ -58,7 +59,7 @@ bool upscaler_chosen() {
     // (Generated frames only where there are extra ones: the display is not known yet, its features do no harm.)
     const char* fps = std::getenv("TTT2_FPS");
     if (settings.frame_rate <= 60 && (fps == nullptr || *fps == '\0')) frames = host::display::ExtraFrames::kDrawn;
-    return upscaler != host::display::Upscaler::kOff || frames != host::display::ExtraFrames::kDrawn;
+    return host::display::is_fsr(upscaler) || frames != host::display::ExtraFrames::kDrawn;
 #endif
 }
 
@@ -551,11 +552,11 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
-    // An upscaler's (FSR's) optional features, only with one chosen and only
+    // FSR's optional features, only with it chosen and only
     // those the device has: FSR 3's half floats, 16-bit storage and integers,
     // subgroup size control, typed storage-image reads; FSR 4's cooperative
     // matrices, 8-bit floats, compute derivatives, 8-bit integers, the memory
-    // model, variable pointers, integer dot products. (Without an upscaler
+    // model, variable pointers, integer dot products. (Without FSR
     // the device is as before: features can change a driver's paths.) Should
     // the driver refuse the device with them, it is made without.
     const VkPhysicalDeviceFeatures2 e2_plain = e2;
@@ -579,7 +580,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
 #endif
     bool coopmat_conversions = false;
     std::string upscaler_features, upscaler_missing;
-    if (upscaler_chosen()) {
+    if (fsr_chosen()) {
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
         VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         query.pNext = &f11;
@@ -617,12 +618,12 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
         // FSR 3. (Its half-float shaders do their integers in 16 bits too. They use no group operation: the quad
         // swaps are in passes with full floats only, so shaderSubgroupExtendedTypes is not needed;
-        // tests/fsr3_shader_test.cpp checks both.)
+        // tests/fsr3_shader_test.cpp checks both, and that
+        // they keep nothing of 16 bits in buffers: no Adreno has that for uniform ones.)
         bool half = take(f12.shaderFloat16, e12.shaderFloat16, "shaderFloat16");
-        half = take(f11.storageBuffer16BitAccess, e11.storageBuffer16BitAccess, "storageBuffer16BitAccess") && half;
-        half = take(f11.uniformAndStorageBuffer16BitAccess, e11.uniformAndStorageBuffer16BitAccess,
-                    "uniformAndStorageBuffer16BitAccess") &&
-               half;
+        take(f11.storageBuffer16BitAccess, e11.storageBuffer16BitAccess, "storageBuffer16BitAccess");
+        take(f11.uniformAndStorageBuffer16BitAccess, e11.uniformAndStorageBuffer16BitAccess,
+             "uniformAndStorageBuffer16BitAccess");
         half = take(int16, ef.shaderInt16, "shaderInt16") && half;
         upscaler_half = half;
         upscaler_wave64 = take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");

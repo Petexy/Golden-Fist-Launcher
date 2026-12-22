@@ -291,8 +291,18 @@ void test_scales() {
         // Never drawn larger than shown.
         {"fsr3, 3840x2160 to automatic on 1080p", active(Upscaler::kFsr3, 3, 0), 1080, {1.5f, 1.5f}},
         {"fsr4, 1280x720 to 1280x720", active(Upscaler::kFsr4, 1, 1), 1080, {1, 1}},
+        // The upscalers of one picture: the same.
+        {"gsr1, automatic on 1080p", active(Upscaler::kGsr1, 0, 0), 1080, {0.75f, 1.5f}},
+        {"bilinear, 1280x720 to 1920x1080", active(Upscaler::kBilinear, 1, 1.5f), 2160, {1, 1.5f}},
+#if defined(__ANDROID__)
+        {"gsr1, automatic on a phone's 1440 lines", active(Upscaler::kGsr1, 0, 0), 1440, {0.75f, 1.5f}},
+#endif
     };
     for (const auto& e : expected) {
+#if defined(__ANDROID__)
+        // (Phones: an automatic target is 1920x1080 at most, below.)
+        if (e.active.output_scale == 0 && e.scales.output > 1.5f && e.active.upscaler != Upscaler::kOff) continue;
+#endif
         const display::Scales got = display::scales(e.active, e.height);
         check(got == e.scales, std::string("scales, ") + e.what + ": " + text_of(got));
     }
@@ -384,7 +394,9 @@ void test_parse_good() {
         }
     }
     check(display::name_of(display::Upscaler::kOff) == "off" && display::name_of(display::Upscaler::kFsr3) == "fsr3" &&
-              display::name_of(display::Upscaler::kFsr4) == "fsr4",
+              display::name_of(display::Upscaler::kFsr4) == "fsr4" &&
+              display::name_of(display::Upscaler::kBilinear) == "bilinear" &&
+              display::name_of(display::Upscaler::kGsr1) == "gsr1",
           "upscaler names");
 
     for (const char* empty : {"", "\n\n", "# nothing\n   \n\t# else\n"}) {
@@ -466,7 +478,7 @@ void test_bad() {
     }
     for (const auto& [line, value] :
          std::vector<std::pair<size_t, std::string>>{{17, "fsr"}, {18, "dlss"}, {19, "yes"}}) {
-        check(has_warning(parsed, line, "upscaler: \"" + value + "\" is not off, fsr3 or fsr4"),
+        check(has_warning(parsed, line, "upscaler: \"" + value + "\" is not off, bilinear, gsr1, fsr3 or fsr4"),
               "upscaler \"" + value + "\"");
     }
     for (const auto& [line, value] : std::vector<std::pair<size_t, std::string>>{
@@ -1053,12 +1065,27 @@ void test_resolve_upscaler() {
     };
 
 #if defined(__ANDROID__)
-    // Phones have no upscaler: always off, whatever the file or TTT2_UPSCALER says.
+    // Phones have no FSR: off, whatever the file or TTT2_UPSCALER says.
     const display::Active phone =
         resolved(settings(Resolution::k360, Upscaler::kFsr3, Resolution::k1080), nullptr, "fsr4", "2");
     check(phone.upscaler == Upscaler::kOff && phone.scale == 0.5f && phone.output_scale == 0.5f && log.size() == 3 &&
               log.back() == "display: upscaler fsr4: computers only, off",
-          "Android: no upscaler: " + text_of(phone) + ", " + joined(log));
+          "Android: no FSR: " + text_of(phone) + ", " + joined(log));
+#endif
+    // Everywhere: the upscalers of one picture, with the same sizes.
+    for (const Upscaler u : {Upscaler::kBilinear, Upscaler::kGsr1}) {
+        const std::string name(display::name_of(u));
+        display::Active one = resolved(settings(Resolution::k540, u, Resolution::k1080), nullptr, nullptr, nullptr);
+        check(!display::is_fsr(u) && one.upscaler == u && one.scale == 0.75f && one.output_scale == 1.5f && log.empty(),
+              name + ", 960x540 to 1920x1080: " + text_of(one));
+        one = resolved(settings(Resolution::k1440, u, Resolution::k1080), nullptr, nullptr, nullptr);
+        check(one.scale == 1.5f && one.output_scale == 1.5f, name + ", never drawn larger than shown: " + text_of(one));
+        one = resolved(settings(Resolution::k720, Upscaler::kOff, Resolution::k1080), "0.75", name.c_str(), nullptr);
+        check(one.upscaler == u && one.scale == 0.75f && one.output_scale == 1.5f &&
+                  log.back() == "display: TTT2_UPSCALER=" + name,
+              "TTT2_UPSCALER=" + name + ": " + text_of(one) + ", " + joined(log));
+    }
+#if defined(__ANDROID__)
     return;
 #endif
     // The file's.
@@ -1097,7 +1124,7 @@ void test_resolve_upscaler() {
         a = resolved(plain, nullptr, bad, nullptr);
         check(a.upscaler == Upscaler::kOff && a.output_scale == a.scale &&
                   log == std::vector<std::string>{std::string("display: TTT2_UPSCALER=") + bad +
-                                                  " is not off, fsr3 or fsr4, ignored"},
+                                                  " is not off, bilinear, gsr1, fsr3 or fsr4, ignored"},
               std::string("TTT2_UPSCALER=") + bad + ": " + text_of(a) + ", " + joined(log));
     }
 

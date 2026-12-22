@@ -51,6 +51,7 @@ Caps Caps::linux_caps(Processor processor) {
     c.file_first = processor == Processor::aarch64;
     // (AMD's FSR 4 DLLs are x86-64 Windows code: ffx-vk-linux runs them in an x86-64 Linux program only.)
     c.fsr4 = c.fsr4_get = processor == Processor::x86_64;
+    c.gsr1 = processor == Processor::aarch64;
     c.close_policy = ClosePolicy::kAskStopAndQuit;
     c.platform_name = "Linux";
     return c;
