@@ -83,6 +83,7 @@ add_library(cafe_runtime OBJECT
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp
+    src/title/fighter_vectors.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
     src/title/paint.cpp

@@ -56,6 +56,12 @@ bool gamepad_view();
 void set_picture_aspect(float aspect);
 float picture_aspect();
 
+// An upscaler makes the TV picture (FSR runs, or one of its debugging views
+// stands in): the title then keeps the pass that says how the fighters move
+// (title/fighter_vectors.cpp). Set by the renderer, read on any thread.
+void set_upscaling(bool on);
+bool upscaling();
+
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).
 uint64_t clock();

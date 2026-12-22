@@ -503,9 +503,11 @@ attachment formats and blend state.
   constants, and with the stage's own step: the title's camera does not turn
   in a fight, the stage does, in its draws' world matrices, while the ground
   of an endless stage does not, so the scene's stencil keeps which of the two
-  each pixel is; then the fighters' velocity pass drawn again over it; render
-  pixels, y down) and the jitter (FSR's Halton (2, 3) sequence, a viewport
-  offset on the scene's draws only, on while FSR runs). It comes through
+  each pixel is; then the fighters' velocity pass drawn again over it, which
+  the title leaves out with its motion blur where its main thread or the GPU
+  works 95 % of a 60 Hz frame or more, so `title/fighter_vectors.cpp` keeps
+  it while the upscaler runs; render pixels, y down) and the jitter (FSR's
+  Halton (2, 3) sequence, a viewport offset on the scene's draws only, on while FSR runs). It comes through
   AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in
   `runtime/third_party`, its shaders compiled with shaderc the first time
   and kept in the cache folder's `fsr`), the same on Linux and Windows;

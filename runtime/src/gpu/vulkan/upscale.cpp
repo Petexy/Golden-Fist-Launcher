@@ -314,6 +314,7 @@ void Renderer::upscale_start() {
     if (u.debug != 0) {
         std::fprintf(stderr, "ttt2: upscale: TTT2_UPSCALE_MV_DEBUG=%d: %s in the upscaler's place\n", u.debug,
                      u.debug == 1 ? "the motion vectors" : u.debug == 2 ? "the depth" : "the picture stretched by us");
+        gpu::set_upscaling(true);
         return;
     }
 
@@ -385,6 +386,7 @@ void Renderer::upscale_start() {
     u.ffx = x;
     u.jitter_on = true;
     u.dynamic = true;
+    gpu::set_upscaling(true);
     std::fprintf(stderr, "ttt2: upscale: %s, version %s, %ux%u -> %ux%u (sharpness %.2f; ready in %.0f ms)\n",
                  x->api.source.c_str(), x->version.c_str(), render.width, render.height, output.width, output.height,
                  static_cast<double>(x->sharpness), (now_seconds() - begin) * 1000.0);
@@ -397,6 +399,7 @@ void Renderer::upscale_stop() {
     if (x == nullptr) return;
     upscale_.ffx = nullptr;
     upscale_.jitter_on = upscale_.jitter_test;
+    gpu::set_upscaling(false);
     wait_value(submitted_); // (what was recorded and not submitted is never submitted)
     if (x->context != nullptr) x->api.destroy(&x->context, nullptr);
     if (x->queries != VK_NULL_HANDLE) vkDestroyQueryPool(ctx_.device, x->queries, nullptr);
@@ -559,6 +562,7 @@ bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
         const VkExtent2D render{std::max(f.render_size.width, render_w_), std::max(f.render_size.height, render_h_)};
         std::string why;
         if (!upscale_create(*x, render, f.output_size, why)) {
+            gpu::set_upscaling(false);
             std::fprintf(stderr, "ttt2: upscale: off: %s (our bilinear stretch in its place)\n", why.c_str());
             return false;
         }

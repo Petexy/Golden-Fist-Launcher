@@ -678,9 +678,13 @@ bool gamepad_view() {
 
 namespace {
 std::atomic<float> g_picture_aspect{16.0f / 9.0f};
+std::atomic<bool> g_upscaling{false};
 }
 void set_picture_aspect(float aspect) { g_picture_aspect.store(aspect, std::memory_order_relaxed); }
 float picture_aspect() { return g_picture_aspect.load(std::memory_order_relaxed); }
+
+void set_upscaling(bool on) { g_upscaling.store(on, std::memory_order_relaxed); }
+bool upscaling() { return g_upscaling.load(std::memory_order_relaxed); }
 
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;
