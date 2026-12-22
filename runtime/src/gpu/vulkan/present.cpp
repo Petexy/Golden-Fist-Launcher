@@ -720,6 +720,11 @@ void Renderer::show_extra_frame() {
             save_image(scan_image(0), std::string(dir) + name);
         }
     }
+    // TTT2_CAPTURE_FIGHT with TTT2_CAPTURE_EXTRA=1: those of its captures, as <capture>x<n>.png.
+    static const bool fight_extra = std::getenv("TTT2_CAPTURE_EXTRA") != nullptr;
+    if (fight_extra && !fight_capture_.empty() && fight_captured_frame_ + 1 == frame_number_) {
+        save_image(scan_image(0), fight_capture_ + "x" + std::to_string(extra_frames_ + 1) + ".png");
+    }
     if (sequence_saving_) save_sequence_image(extra_frames_ + 1);
     uint64_t ready = 0;
     const uint32_t image = copy_scan_to_present_image(ready);

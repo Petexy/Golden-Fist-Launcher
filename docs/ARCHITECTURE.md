@@ -521,10 +521,23 @@ attachment formats and blend state.
   later, so a dispatch waits for the one three before. Where FSR does not
   run (no vectors in a frame, a failure) our bilinear stretch takes its
   place and the next frame starts without history; where no slot is found
-  the title's own stretch draws. The game runs at 60 frames/s while
-  upscaling. Logs: `ttt2: upscale: <implementation>, version <v>,
+  the title's own stretch draws. Extra frames (Frame interpolation, below)
+  go through the same slot: their camera and world matrices come from the
+  blended constants the replay draws with, their fighters stand as in their
+  title frame, and the vectors go to the picture drawn last, whichever it
+  was. All pictures share one history and one context, in the order drawn (a
+  title frame, its extra frames, the next title frame): with a history for
+  each phase, still scenes flickered more at 60 Hz (each history settles a
+  little differently; in motion there was no difference to see), each took
+  its own video memory (45 MB for FSR 3 from 640x360 to 1920x1080), and one
+  had to start again whenever extra frames had been left out. The extra frames' jitter is a part of the sequence away from their
+  title frame's. Unblended extra frames and those of a cut show their title
+  frame's finished picture. The view window's replay stays out of it (the
+  title's stretch, no jitter), and FSR's time counts in the rules that leave
+  extra frames out. Logs: `ttt2: upscale: <implementation>, version <v>,
   <render> -> <output>` at the start and every 10 s `ttt2: upscale: N
-  frames, X ms a frame on the GPU, M fallbacks`.
+  frames, X ms each on the GPU, M fallbacks; E extra frames as well, R that
+  show their title frame's picture`.
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,
   sched_setaffinity; phones' kernels mostly lack the uclamp that
@@ -3659,9 +3672,8 @@ between them: see [FSR 4 on Linux](#fsr-4-on-linux)); Upscale to lists Automatic
 and only the sizes at least Resolution's (`upscale_target_choices`), is greyed with
 the reason while Upscaling is Off, and moves up in the same save when Resolution is
 raised past it (`target_for`; a note on both rows says to what). While upscaling is
-on, Resolution's note says Automatic draws at half the target and 120 fps's that
-the game runs at 60 fps. Resolution and 120 fps, focused,
-say what the game will do only as far as it can be sure, as the game goes by
+on, Resolution's note says Automatic draws at half the target. Resolution and
+120 fps, focused, say what the game will do only as far as it can be sure, as the game goes by
 its primary display, which the launcher does not look for (`automatic_note` and `refresh_note` in
 `launcher/core/display.h`). With one monitor: the size Automatic gives on
 it (its height in pixels from SDL's desktop mode) and, when it reports a refresh rate
@@ -3722,7 +3734,7 @@ debugging:
 | `TTT2_CAPTURE=<dir>` | TV/GamePad images as PNG every `TTT2_CAPTURE_INTERVAL` seconds (default 5); the GamePad's only where its picture is drawn (CUSTOMIZE > PAINT, or `TTT2_GAMEPAD_VIEW=1`) |
 | `TTT2_GAMEPAD_VIEW=1` | draw the Wii U GamePad's own picture (not drawn by default: nothing shows it) |
 | `TTT2_CAPTURE_SEQUENCE=<n>` | with `TTT2_CAPTURE`, also every image shown for the next n frames after each capture, in order (`seq_<capture>_<frame>_<n>.png`, the real image last) |
-| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Full and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each |
+| `TTT2_CAPTURE_FIGHT=<f>,<f>+<n>,...` | with `TTT2_CAPTURE` and `TTT2_FIGHT_INPUT`/`TTT2_FIGHT_LOG`, instead of the seconds: the TV image shown after battle frame f (`f<f>.png`), or once f is reached the n-th image in a row on the same battle frame (`f<f>_<n>.png`: a win pose, after the battle's frames stop; a KO holds one for about 120 images; these in their own order, so a match that ends early does not hold them up), so two runs (Full and Reduced) show the same frame; `TTT2_CAPTURE_FIGHT_RUN=<k>`: and the k - 1 images after each; `TTT2_CAPTURE_EXTRA=1`: and the extra frames before each (`<capture>x<n>.png`) |
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |

@@ -1721,8 +1721,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     bool redrawn = true, may_skip = false, cpu_reads = cpu_read_targets() != 0;
     const bool depth_tested = depth != nullptr && (depth_control & 2);
     // With an upscaler: a draw of the 3D scene (upscale.cpp), jittered and
-    // noted for the motion vectors and the slot.
-    const bool scene_draw = upscaler_ && !replaying_ && depth_tested && !rasterizer_discard &&
+    // noted for the motion vectors and the slot; also in an extra frame.
+    const bool scene_draw = upscaler_ && upscale_.active && depth_tested && !rasterizer_discard &&
                             (((depth_control >> 4) & 7) != 7 || (depth_control & 4)) && colors[0] != nullptr &&
                             colors[0]->height == 720 && depth->height == 720 && colors[0]->address != tv_address_ &&
                             !output_target(colors[0]->address, false) && !output_target(depth->address, true);
@@ -1880,7 +1880,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // The upscaler's slot (upscale.cpp): the game's stretch of its scene
     // into the TV image (one target, no depth buffer, a render target's
     // picture sampled), done in its place or drawn as it is.
-    if (upscaler_ && !replaying_ && !bench_.on && picture != nullptr && color_count == 1 && colors[0] != nullptr &&
+    if (upscaler_ && upscale_.active && !bench_.on && picture != nullptr && color_count == 1 && colors[0] != nullptr &&
         colors[0]->address == tv_address_ && depth == nullptr && !stream_out && !rasterizer_discard &&
         upscale_slot(regs, d, ps, *colors[0], *picture)) {
         return;
@@ -2303,9 +2303,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // The upscaler's motion vectors (upscale_motion.cpp): the scene's draws
     // (its depth, viewport, camera) and the velocity pass's, noted.
     upscale_mv_.mark = -1;
-    if (upscale_mv_.on && !replaying_ && colors[0] != nullptr && (scene_draw || colors[0]->format == 0x810)) {
+    if (upscale_mv_.on && upscale_.active && colors[0] != nullptr && (scene_draw || colors[0]->format == 0x810)) {
         upscale_motion_draw(regs, vs, dc, colors[0], depth, scene_draw, pass_scale, indexed, index_offset,
-                            indexed ? index_count : vertex_count, topology, restart_enabled);
+                            indexed ? index_count : vertex_count, topology, restart_enabled, draw_index);
     }
     if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);

@@ -199,13 +199,6 @@ void Renderer::init_interpolation() {
         fps = hz >= host::display::kInterpolationHz ? 120 : 60;
     }
     frames_per_frame_ = std::clamp((fps + 30) / 60, 1u, 4u);
-    if (upscaler_ && frames_per_frame_ > 1) {
-        // (An upscaler keeps a history of the frames it saw: the extra
-        // frames come between the title's, a history of their own each.)
-        std::fprintf(stderr, "ttt2: GPU: 60 frames/s while upscaling (%u asked): no interpolated frames\n",
-                     60 * frames_per_frame_);
-        frames_per_frame_ = 1;
-    }
     if (frames_per_frame_ > 1) create_records();
     std::fprintf(stderr, "ttt2: GPU: %u frames/s (%u per frame the title renders)\n", 60 * frames_per_frame_,
                  frames_per_frame_);
@@ -540,6 +533,7 @@ void Renderer::begin_replay(uint32_t n) {
     end_rendering();
     replaying_ = true;
     if (n == 0) { // the view window's
+        if (upscaler_) upscale_begin(0, frame_number_ - 1, false);
         view_replay_ = true;
         replay_draw_ = 0;
         view_replaced_ = 0;
@@ -602,7 +596,10 @@ void Renderer::begin_replay(uint32_t n) {
         copy_image(t->start_copy, t->image);
         t->written = stamp();
     }
-    if (n != 1) return; // the match holds for every extra frame of this frame
+    if (n != 1) { // the match holds for every extra frame of this frame
+        if (upscaler_) upscale_begin(n, frame_number_ - 1, !bench_.on);
+        return;
+    }
     const FrameRecord& cur = frame_records_[current_record_];
     const FrameRecord& prev = frame_records_[current_record_ ^ 1];
     match_.assign(cur.draws.size(), -1);
@@ -724,6 +721,7 @@ void Renderer::begin_replay(uint32_t n) {
     static const bool test = std::getenv("TTT2_INTERP_TEST") != nullptr; // replay without blending
     replay_blend_ = !test && !cur.overflow && !prev.overflow && scene > 0 && matched * 10 >= scene * 8 &&
                     rejected * 4 <= matched;
+    if (upscaler_) upscale_begin(n, frame_number_ - 1, !bench_.on);
     ++replays_;
     if (replay_blend_) ++blended_replays_;
     match_seconds_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -902,6 +900,7 @@ bool Renderer::extra_frames_unlogged() {
 void Renderer::end_replay() {
     end_rendering();
     replaying_ = false;
+    if (upscaler_) upscale_begin(0, frame_number_, true); // (the next frame)
     if (view_replay_) {
         view_replay_ = false;
         // Kept only when the camera was found: a frame the title rendered

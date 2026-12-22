@@ -39,6 +39,18 @@
 // (kMovedMark), written by the draws that write its depth: the title's scene
 // draws have no stencil test of their own.
 //
+// In an extra frame (interpolate.cpp: the frame's draws again, the camera and
+// the stage between the last frame's and this one's) all of it is the extra
+// frame's own: the camera and the world matrices come from the blended
+// constants the replayed draws read. The upscaler's last picture is then not
+// the last title frame's (upscale.cpp: the title frame itself, or an extra
+// frame), and the vectors go back to that one, with the camera and matrices
+// kept from it (UpscaleHistory). The fighters' skinned vertices are not
+// blended: all pictures of a title frame have its pose, so within one they
+// move with the camera alone. The velocity pass has no depth test, so its
+// camera is not blended: the scene's draw that has the same camera in the
+// title's frame gives it.
+//
 // No history (UpscaleFrame::reset) across a cut: the title's last view is
 // not the one the last frame had, or the camera jumped (moved more than
 // 1.5 m, turned more than 20 degrees or zoomed by more than a fifth).
@@ -258,11 +270,12 @@ bool finite(const float* m, int n) {
 }
 
 // A view: rotation rows of length 1, its last column 0 0 0 1.
-bool rigid(const float* m) {
+// (One between two frames' is a little shorter: by 0.4 % at 10 degrees apart.)
+bool rigid(const float* m, bool blended) {
     if (!finite(m, 16) || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) return false;
     for (int i = 0; i < 3; ++i) {
         const float l = m[i * 4] * m[i * 4] + m[i * 4 + 1] * m[i * 4 + 1] + m[i * 4 + 2] * m[i * 4 + 2];
-        if (std::fabs(l - 1.0f) > 1e-3f) return false;
+        if (std::fabs(l - 1.0f) > (blended ? 0.1f : 1e-3f)) return false;
     }
     return true;
 }
@@ -272,25 +285,27 @@ bool perspective(const float* m) {
     return finite(m, 16) && m[0] > 0 && m[5] > 0 && m[3] == 0 && m[7] == 0 && m[11] == -1 && m[15] == 0;
 }
 
-// The camera in a constant block 7 of the title's (16 rows of 4 floats).
-bool read_camera(const Registers& regs, Renderer::UpscaleCamera& camera) {
-    const uint32_t address = regs[reg::SQ_ALU_CONST_CACHE_VS_0 + kCameraBlock * 4] << 8;
-    const uint32_t size = regs[reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + kCameraBlock * 4] << 8;
-    if (address == 0 || size < 256 || !guest_memory_committed(address, 256)) return false;
-    // (Uniform blocks are in the GPU's byte order in guest memory.)
-    const uint8_t* block = guest_pointer(address);
+// A constant block of the title's vertex shader, `bytes` of it (null: not as large).
+const uint8_t* guest_block(const Registers& regs, uint32_t index, uint32_t bytes) {
+    const uint32_t address = regs[reg::SQ_ALU_CONST_CACHE_VS_0 + index * 4] << 8;
+    const uint32_t size = regs[reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + index * 4] << 8;
+    if (address == 0 || size < bytes || !guest_memory_committed(address, bytes)) return nullptr;
+    return guest_pointer(address); // (uniform blocks are in the GPU's byte order in guest memory)
+}
+
+// The camera in a constant block 7 (16 rows of 4 floats).
+bool read_camera(const uint8_t* block, bool blended, Renderer::UpscaleCamera& camera) {
+    if (block == nullptr) return false;
     std::memcpy(camera.view, block, 64);
     std::memcpy(camera.projection, block + 64, 64);
     std::memcpy(camera.last_view, block + 192, 64);
-    return rigid(camera.view) && rigid(camera.last_view) && perspective(camera.projection);
+    return rigid(camera.view, blended) && rigid(camera.last_view, blended) && perspective(camera.projection);
 }
 
 // A world matrix in the first rows of constant block 2 (last column 0 0 0 1).
-bool read_world(const Registers& regs, float* m) {
-    const uint32_t address = regs[reg::SQ_ALU_CONST_CACHE_VS_0 + kWorldBlock * 4] << 8;
-    const uint32_t size = regs[reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + kWorldBlock * 4] << 8;
-    if (address == 0 || size < 64 || !guest_memory_committed(address, 64)) return false;
-    std::memcpy(m, guest_pointer(address), 64);
+bool read_world(const uint8_t* block, float* m) {
+    if (block == nullptr) return false;
+    std::memcpy(m, block, 64);
     if (!finite(m, 16) || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) return false;
     for (int i = 0; i < 12; ++i) {
         if (std::fabs(m[i]) > 1e4f) return false;
@@ -490,24 +505,42 @@ VkPipeline Renderer::upscale_motion_pipeline(int which, VkFormat depth_format) {
 
 // ------------------------------------------------------- the frame's draws
 
+// (The record's copies, or blended ones in the upload ring: replace_constants.)
+const uint8_t* Renderer::replayed_constants(const latte::abi::Buffer& buffer, uint32_t size) const {
+    if (buffer.size < size) return nullptr;
+    const VkDeviceAddress a = (VkDeviceAddress{buffer.address_hi} << 32) | buffer.address_lo;
+    const auto in = [&](VkDeviceAddress base, VkDeviceSize bytes) { return a >= base && a + size <= base + bytes; };
+    if (in(ring_.address(), ring_.chunk_size() * UploadRing::kChunks)) return ring_.mapped() + (a - ring_.address());
+    const Buffer& record = frame_records_[current_record_].data;
+    if (record.mapped != nullptr && in(record.address, record.size)) return record.mapped + (a - record.address);
+    return nullptr;
+}
+
 // From Renderer::draw (its final constants, its indices in the upload ring):
 // a draw of the scene, or one into an RG16F target (the velocity pass's?).
 bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs, const latte::abi::DrawConstants& dc,
                                    const Target* color, const Target* depth, bool scene, Scale pass_scale, bool indexed,
                                    VkDeviceSize index_offset, uint32_t count, VkPrimitiveTopology topology,
-                                   bool restart) {
+                                   bool restart, uint32_t draw_index) {
     UpscaleMotion& m = upscale_mv_;
-    if (m.frame != frame_number_) {
-        m.frame = frame_number_;
+    const Upscale& u = upscale_;
+    const UpscaleHistory& h = u.history;
+    const bool extra = u.phase != 0;
+    if (m.pass != u.pass) {
+        m.pass = u.pass;
         m.draws.clear();
         m.indices.clear();
         m.cameras.clear();
         m.worlds.clear();
-        m.world_used.assign(m.last_worlds.size(), false);
+        m.world_used.assign(h.worlds.size(), false);
         m.world_next = 0;
         m.camera_from = 0;
         m.scene_depth = nullptr;
+        if (!extra) m.camera_draw = UINT32_MAX;
     }
+    const auto block = [&](uint32_t index, uint32_t bytes) {
+        return extra ? replayed_constants(dc.vs_cb[index], bytes) : guest_block(regs, index, bytes);
+    };
     if (scene) {
         if (m.scene_depth == nullptr) {
             // Its viewport, as Renderer::draw sets it: NDC -> the depth image's pixels.
@@ -520,15 +553,24 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
             m.depth_range[0] = f(20); // offset
             m.depth_range[1] = f(16); // scale
         }
-        if (m.camera_from == 0 && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) && read_camera(regs, m.camera)) {
-            m.camera_from = 2;
+        if ((vs->info.constant_bank_mask >> kCameraBlock) & 1) {
+            UpscaleCamera camera;
+            if (extra) {
+                const bool wanted = m.camera_draw == UINT32_MAX ? m.camera_from != 2 : draw_index == m.camera_draw;
+                if (wanted && read_camera(block(kCameraBlock, 256), true, camera)) m.camera = camera, m.camera_from = 2;
+            } else if (m.camera_from == 0 || (logging_ && m.camera_draw == UINT32_MAX)) {
+                if (read_camera(block(kCameraBlock, 256), false, camera)) {
+                    if (m.camera_from == 0) m.camera = camera, m.camera_from = 2;
+                    if (same_camera(camera, m.camera)) m.camera_draw = draw_index;
+                }
+            }
         }
         if ((vs->info.constant_bank_mask >> kWorldBlock) & 1) {
             UpscaleWorld world{vs, count, {}, -1, false};
-            if (read_world(regs, world.m)) {
+            if (read_world(block(kWorldBlock, 64), world.m)) {
                 // The same draw of the last frame: the next one like it after the last found.
-                const auto& last = m.last_worlds;
-                if (m.worlds_frame + 1 == frame_number_) {
+                const auto& last = h.worlds;
+                if (h.worlds_frame + 1 == u.frame || h.worlds_frame == u.frame) {
                     for (size_t i = 0; i < last.size(); ++i) {
                         const size_t k = (m.world_next + i) % last.size();
                         if (last[k].count != count || last[k].shader != vs || m.world_used[k]) continue;
@@ -553,7 +595,7 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
     if (hash != kVelocityProgram) return false;
     UpscaleCamera camera;
     if (dc.vb[1].size == 0 || dc.vb[2].size == 0 || dc.vb[1].stride < 16 || dc.vb[2].stride < 16 ||
-        !read_camera(regs, camera)) {
+        !read_camera(block(kCameraBlock, 256), extra, camera)) {
         return false;
     }
     if (m.cameras.empty() || !same_camera(m.cameras.back(), camera)) m.cameras.push_back(camera);
@@ -586,19 +628,34 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
 
 bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     UpscaleMotion& m = upscale_mv_;
-    const bool now = m.frame == frame_number_;
+    Upscale& u = upscale_;
+    UpscaleHistory& history = u.history;
+    const bool extra = u.phase != 0;
+    const bool now = m.pass == u.pass;
     const int from = now ? m.camera_from : 0;
-    const uint64_t last_frame = m.last_frame;
-    const UpscaleCamera last = m.last;
+    // The last picture: of this title frame (its fighters in the same pose) or the one before.
+    const bool pose_same = history.camera_frame == u.frame;
+    const bool follows = history.camera_frame + 1 == u.frame || pose_same;
+    const UpscaleCamera last = history.camera;
     double stage[16];
-    const bool stage_moves = now && m.worlds_frame + 1 == frame_number_ && stage_step(m.last_worlds, m.worlds, stage);
+    const bool stage_moves = now && (history.worlds_frame + 1 == u.frame || history.worlds_frame == u.frame) &&
+                             stage_step(history.worlds, m.worlds, stage);
     if (now) {
-        std::swap(m.last_worlds, m.worlds);
-        m.worlds_frame = frame_number_;
+        std::swap(history.worlds, m.worlds);
+        history.worlds_frame = u.frame;
     }
+    // The view of the last picture: the title's own word for its last
+    // frame's, or the one kept where either is an extra frame's.
+    const bool own_view = follows && (extra || history.extra);
+    const bool title_follows = !extra && history.title_frame + 1 == u.frame;
+    const UpscaleCamera title = history.title;
     if (from != 0) {
-        m.last = m.camera;
-        m.last_frame = frame_number_;
+        history.camera = m.camera;
+        history.camera_frame = u.frame;
+        if (!extra) {
+            history.title = m.camera;
+            history.title_frame = u.frame;
+        }
     }
     if (from == 0) {
         ++m.none;
@@ -671,8 +728,8 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         reproject[16], still[16];
     widen(cam.view, view);
     widen(cam.projection, projection);
-    widen(cam.last_view, last_view);
-    widen(last_frame + 1 == frame_number_ ? last.projection : cam.projection, last_projection);
+    widen(own_view ? last.view : cam.last_view, last_view);
+    widen(follows ? last.projection : cam.projection, last_projection);
     multiply(view, projection, now_vp);
     multiply(last_view, last_projection, last_vp);
     if (!invert(now_vp, inverse)) {
@@ -695,10 +752,10 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     // title starts its motion blur again), or the camera jumped: moved more
     // than kCutMove, turned (or the stage did) more than kCutTurn, zoomed by more than kCutZoom.
     bool title_cut = false;
-    if (last_frame + 1 == frame_number_) {
+    if (title_follows) {
         for (int i = 0; i < 16 && !title_cut; ++i) {
             const float tolerance = i >= 12 ? 1.0f : 1e-3f; // (the translation's row: world units)
-            title_cut = std::fabs(cam.last_view[i] - last.view[i]) > tolerance;
+            title_cut = std::fabs(cam.last_view[i] - title.view[i]) > tolerance;
         }
     }
     // (A view's rows: x R + t; the camera at -t R^T.)
@@ -707,15 +764,18 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     };
     double c_now[3], c_last[3], trace = 0;
     position(view, c_now);
-    position(last_view, c_last);
+    // (A title frame: over the title's own last step, whatever picture was last.)
+    double before[16];
+    widen(extra ? last.view : cam.last_view, before);
+    position(before, c_last);
     for (int i = 0; i < 3; ++i) {
-        for (int k = 0; k < 3; ++k) trace += view[i * 4 + k] * last_view[i * 4 + k];
+        for (int k = 0; k < 3; ++k) trace += view[i * 4 + k] * before[i * 4 + k];
     }
     const double moved = std::sqrt((c_now[0] - c_last[0]) * (c_now[0] - c_last[0]) +
                                    (c_now[1] - c_last[1]) * (c_now[1] - c_last[1]) +
                                    (c_now[2] - c_last[2]) * (c_now[2] - c_last[2]));
     const double turned = std::acos(std::clamp((trace - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
-    const double zoomed = std::fabs(projection[5] / last_projection[5] - 1.0);
+    const double zoomed = std::fabs(projection[5] / (title_follows ? title.projection[5] : last_projection[5]) - 1.0);
     const bool jump = moved > kCutMove || turned > kCutTurn || stage_turned > kCutTurn || zoomed > kCutZoom;
     const bool cut = title_cut || jump;
     if (!cut) { // (the statistics: the most the camera moved, turned)
@@ -738,16 +798,16 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         FighterDraw* out = reinterpret_cast<FighterDraw*>(upload(sizeof(FighterDraw) * m.draws.size(), 16, records));
         for (size_t i = 0; i < m.draws.size(); ++i) {
             const UpscaleMotionDraw& d = m.draws[i];
-            const UpscaleCamera& k = m.cameras[d.camera];
+            const UpscaleCamera& k = extra ? cam : m.cameras[d.camera]; // (theirs is not blended)
             FighterDraw& f = out[i];
             std::memcpy(f.current, d.current, 16);
-            std::memcpy(f.last, d.last, 16);
+            std::memcpy(f.last, pose_same ? d.current : d.last, 16);
             f.misc[0] = d.base_vertex;
             f.misc[1] = f.misc[2] = f.misc[3] = 0;
             std::memcpy(f.view, k.view, 64);
-            std::memcpy(f.last_view, k.last_view, 64);
+            std::memcpy(f.last_view, own_view ? last.view : k.last_view, 64);
             std::memcpy(f.projection, k.projection, 64);
-            std::memcpy(f.last_projection, last_frame + 1 == frame_number_ ? last.projection : k.projection, 64);
+            std::memcpy(f.last_projection, follows ? last.projection : k.projection, 64);
         }
         if (!m.indices.empty()) {
             std::memcpy(upload(m.indices.size() * 4, 4, indices), m.indices.data(), m.indices.size() * 4);
@@ -904,7 +964,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     dynamic_valid_ = false;
     ++m.frames;
     m.draws_drawn += drawn;
-    m.made = frame_number_;
+    m.made = extra ? UINT64_MAX : frame_number_; // (dumped: the title frames')
     m.colour = &colour;
     m.width = w;
     m.height = h;

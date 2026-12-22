@@ -24,8 +24,9 @@
 // into the TV image alone without a depth buffer whose pixel shader samples
 // a 720-row render target's picture at the render scale (the composite)
 // drawn after the scene, without blending, all four components written,
-// over the whole picture, 3 to 6 vertices, the texture unswizzled. Never in
-// a replay (interpolated frames, Practice's view from above), once a frame.
+// over the whole picture, 3 to 6 vertices, the texture unswizzled. Once a
+// frame, and once in each of its extra frames (below); never in the replay
+// for Practice's view from above.
 // There the motion vectors are made and upscale_dispatch() runs; when it
 // writes the output, that is copied into the TV image and the stretch left
 // out. Otherwise our own bilinear stretch takes the output's place (the
@@ -33,9 +34,29 @@
 // shown at 1080p) and the upscaler's next frame starts without history.
 // Where no slot is recognised the game's quad draws as it is.
 //
+// Extra frames (interpolate.cpp: 120, 180 and 240 frames/s): the frame's
+// draws again with their constants between the last frame's and this one's,
+// through the same slot, with vectors of their own. FSR has one history for
+// all pictures, in the order they are drawn: a title frame, then its extra
+// frames (from it back in time: the camera a part of a frame, the fighters
+// not at all, whose pose extra frames share), then the next title frame. A
+// history for each phase (every picture then follows one a whole title frame
+// older) was tried: in motion both look alike, but in still scenes the title
+// frames and the extra ones settled a little differently, a 60 Hz flicker a
+// third to a half stronger; each history took its own video memory, and one had
+// to start again whenever extra frames had been left out. The price of the
+// one: while the camera moves, an extra frame, close to the picture before
+// it, comes out a few per cent nearer to the native picture than its title
+// frame. With one, leaving extra frames out changes nothing but the length
+// of a step. An extra frame shows its title frame's finished picture, not
+// upscaled again, where its scene is that frame's: its constants not
+// blended, or a cut. The time of their FSR counts with their other work, on
+// the GPU and on the processor (want_replays).
+//
 // The jitter: FSR's sequence, Halton (2, 3) at (index % phases) + 1 minus
 // 0.5 for each axis, phases = 8 * (output width / render width)^2, the
-// index counting frames. Only while FSR runs: not in the frame after a scene
+// index counting title frames; extra frame n of K - 1 has a place about n / K
+// of the sequence further. Only while FSR runs: not in the frame after a scene
 // it did not take (the game's stretch or ours would show it shaking).
 //
 // FSR: through AMD's FFX API (upscale_provider.h) from one implementation:
@@ -198,7 +219,7 @@ struct Renderer::Upscale::Ffx {
     uint64_t in_flight[3] = {};
     uint64_t dispatches = 0;
     // The dispatches' GPU time: timestamps in a ring of pairs.
-    static constexpr uint32_t kTimed = 8;
+    static constexpr uint32_t kTimed = 32;
     VkQueryPool queries = VK_NULL_HANDLE;
     bool query_written[kTimed] = {};
     uint32_t query_next = 0;
@@ -384,7 +405,7 @@ void Renderer::upscale_start() {
     qci.queryCount = 2 * Upscale::Ffx::kTimed;
     if (vkCreateQueryPool(ctx_.device, &qci, nullptr, &x->queries) != VK_SUCCESS) x->queries = VK_NULL_HANDLE;
     u.ffx = x;
-    u.jitter_on = true;
+    u.jitter_on = u.next_jitter_on = true;
     u.dynamic = true;
     gpu::set_upscaling(true);
     std::fprintf(stderr, "ttt2: upscale: %s, version %s, %ux%u -> %ux%u (sharpness %.2f; ready in %.0f ms)\n",
@@ -398,7 +419,7 @@ void Renderer::upscale_stop() {
     Upscale::Ffx* x = upscale_.ffx;
     if (x == nullptr) return;
     upscale_.ffx = nullptr;
-    upscale_.jitter_on = upscale_.jitter_test;
+    upscale_.jitter_on = upscale_.next_jitter_on = upscale_.jitter_test;
     gpu::set_upscaling(false);
     wait_value(submitted_); // (what was recorded and not submitted is never submitted)
     if (x->context != nullptr) x->api.destroy(&x->context, nullptr);
@@ -408,7 +429,7 @@ void Renderer::upscale_stop() {
 
 void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {
     Upscale& u = upscale_;
-    u.scene_frame = frame_number_;
+    u.scene_pass = u.pass;
     u.scene_stamp = events_; // (the draw's own stamp comes after: what is written later is newer)
     u.scene_target = color;
     u.scene_width = color->image.width;
@@ -419,7 +440,7 @@ void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {
 bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
                             const Texture& picture) {
     Upscale& u = upscale_;
-    if (u.slot_frame == frame_number_ || u.scene_frame != frame_number_) return false;
+    if (u.slot_pass == u.pass || u.scene_pass != u.pass) return false;
     const auto r = [&](uint32_t address) { return regs[address]; };
     const auto miss = [&](const char* why) {
         u.missed = why;
@@ -451,13 +472,44 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     if (((picture.words[4] >> 16) & 0xFFF) != 03210) return miss("its texture's components are swizzled");
     const Image& image = picture.viewed != nullptr ? origin->image : picture.image;
     const uint32_t width = ((picture.words[0] >> 19) & 0x1FFF) + 1, height = (picture.words[1] & 0x1FFF) + 1;
-    u.slot_frame = frame_number_;
+    u.slot_pass = u.pass;
     if (upscale_trace_ && ps != nullptr && ps->glsl_hash != u.slot_shader) {
         u.slot_shader = ps->glsl_hash;
         std::fprintf(stderr, "ttt2: upscale: the slot's pixel shader %016llx: textures 0x%X, registers %d, blocks 0x%X\n",
                      static_cast<unsigned long long>(ps->glsl_hash), ps->info.texture_mask, ps->info.uses_registers ? 1 : 0,
                      ps->info.constant_bank_mask);
     }
+
+    // The output in the TV image, in the stretch's place (as the draw would
+    // leave it: written, as wide as the picture).
+    const auto show_output = [&](const Image& output, VkExtent2D size) {
+        Target& t = const_cast<Target&>(tv);
+        change_target(t);
+        do_clear(t);
+        if (rendering_) end_rendering();
+        barrier();
+        const VkImageCopy region{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                 {0, 0, 0}, {std::min(size.width, output.width), std::min(size.height, output.height), 1}};
+        vkCmdCopyImage(cmd(), output.image, VK_IMAGE_LAYOUT_GENERAL, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        barrier();
+        t.written = stamp();
+        note_target_written(&t);
+        tv_wide_ = true;
+        bound_pipeline_ = nullptr; // (the upscaler's pipelines and state are bound now)
+        dynamic_valid_ = false;
+    };
+    // An extra frame that has no picture of its own: its title frame's (which
+    // it repeats), or the game's stretch as in that frame.
+    const bool extra = u.phase != 0;
+    if (extra) {
+        if (u.output_frame != u.frame) return false;
+        if (!u.ran || u.ran_cut || !replay_blend_) {
+            show_output(u.output, {u.output.width, u.output.height});
+            ++u.window_repeated;
+            return true;
+        }
+    }
+    UpscaleHistory& h = u.history;
 
     UpscaleFrame f;
     f.colour = &image;
@@ -471,9 +523,10 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     }
     f.jitter_phases = u.jitter_phases;
     f.frame_ms = static_cast<float>(frame_seconds_ * 1000.0);
+    if (extra || h.extra) f.frame_ms /= static_cast<float>(frames_per_frame_); // (as many pictures in it)
     const auto same = [](VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; };
-    f.reset = !(u.dispatched_frame + 1 == frame_number_ && (u.dynamic || same(u.render_size, f.render_size)) &&
-                same(u.output_size, f.output_size));
+    f.reset = !((h.frame + 1 == u.frame || h.frame == u.frame) &&
+                (u.dynamic || same(h.render_size, f.render_size)) && same(h.output_size, f.output_size));
     // (The picture's writes before what reads it.)
     do_clear(*origin);
     if (rendering_) end_rendering();
@@ -503,36 +556,33 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
                      static_cast<double>(f.camera_far), static_cast<double>(f.camera_fov_y));
     }
     const bool ran = upscale_dispatch(f);
-    if (!ran) {
-        u.dispatched_frame = UINT64_MAX; // (the next frame it runs in starts again)
-        ++u.window_fallbacks;
-        if (u.game_fallback) return false;
-        upscale_show(f, 3); // (bilinear)
-        ++u.fallbacks;
-    }
-    // Its output in the TV image, in the stretch's place (as the draw would
-    // leave it: written, as wide as the picture).
-    Target& t = const_cast<Target&>(tv);
-    change_target(t);
-    do_clear(t);
-    barrier();
-    const VkImageCopy region{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
-                             {0, 0, 0}, {f.output_size.width, f.output_size.height, 1}};
-    vkCmdCopyImage(cmd(), u.output.image, VK_IMAGE_LAYOUT_GENERAL, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
-    barrier();
-    t.written = stamp();
-    note_target_written(&t);
-    tv_wide_ = true;
-    bound_pipeline_ = nullptr; // (the upscaler's pipelines and state are bound now)
-    dynamic_valid_ = false;
     if (ran) {
-        u.dispatched_frame = frame_number_;
-        u.render_size = f.render_size;
-        u.output_size = f.output_size;
-        ++u.dispatched;
-        ++u.window_frames;
-        if (f.reset) ++u.resets;
+        h.frame = u.frame;
+        h.extra = extra;
+        h.render_size = f.render_size;
+        h.output_size = f.output_size;
+    } else {
+        h.frame = UINT64_MAX; // (the next picture starts again)
     }
+    if (extra) {
+        if (ran) ++u.window_extra;
+        else upscale_show(f, 3); // (bilinear)
+    } else {
+        u.ran = ran;
+        u.ran_cut = ran && f.reset;
+        if (ran) {
+            ++u.dispatched;
+            ++u.window_frames;
+            if (f.reset) ++u.resets;
+        } else {
+            ++u.window_fallbacks;
+            if (u.game_fallback) return false;
+            upscale_show(f, 3); // (bilinear)
+            ++u.fallbacks;
+        }
+        u.output_frame = u.frame;
+    }
+    show_output(u.output, f.output_size);
     profile_mark("upscale", origin->address, f.render_size.width << 16 | f.render_size.height,
                  f.output_size.width << 16 | f.output_size.height);
     return true;
@@ -675,9 +725,10 @@ bool Renderer::upscale_show(const UpscaleFrame& f, int mode) {
 void Renderer::upscale_swap() {
     Upscale& u = upscale_;
     ++u.frames;
-    if (u.scene_frame == frame_number_) {
+    const bool scene = u.scene_pass == u.pass;
+    if (scene) {
         ++u.scenes;
-        if (u.slot_frame == frame_number_) {
+        if (u.slot_pass == u.pass) {
             ++u.slots;
         } else {
             ++u.no_slot;
@@ -685,21 +736,46 @@ void Renderer::upscale_swap() {
         }
     }
     if (u.jittered) ++u.jittered_frames;
-    u.jittered = false;
-    u.missed = nullptr;
+    u.shown_jittered = u.jittered;
+    u.shown_index = u.jitter_index == 0 ? 0 : u.jitter_index - 1;
     // The next frame's jitter: while FSR runs, but not after a frame whose
     // scene it did not take (the stretch in its place would show the scene
     // shaking); or as a test.
-    u.jitter_on = u.jitter_test || (u.ffx != nullptr && u.ffx->context != nullptr &&
-                                    (u.scene_frame != frame_number_ || u.dispatched_frame == frame_number_));
-    if (u.jitter_on) {
+    u.next_jitter_on = u.jitter_test || (u.ffx != nullptr && u.ffx->context != nullptr &&
+                                         (!scene || (u.output_frame == u.frame && u.ran)));
+    if (u.next_jitter_on) {
         const uint32_t render_w = u.scene_width != 0 ? u.scene_width : render_w_;
         const double ratio = static_cast<double>(picture_w_) / static_cast<double>(render_w);
         u.jitter_phases = std::max(1, static_cast<int>(8.0 * ratio * ratio));
         const uint32_t i = u.jitter_index++ % u.jitter_phases + 1;
-        u.jitter[0] = halton(2, i) - 0.5f;
-        u.jitter[1] = halton(3, i) - 0.5f;
+        u.next_jitter[0] = halton(2, i) - 0.5f;
+        u.next_jitter[1] = halton(3, i) - 0.5f;
     }
+    upscale_begin(0, frame_number_ + 1, true);
+}
+
+void Renderer::upscale_begin(uint32_t phase, uint64_t frame, bool active) {
+    Upscale& u = upscale_;
+    ++u.pass;
+    u.phase = phase;
+    u.frame = frame;
+    u.active = active;
+    u.jittered = false;
+    u.missed = nullptr;
+    if (phase == 0) {
+        std::copy(u.next_jitter, u.next_jitter + 2, u.jitter);
+        u.jitter_on = u.next_jitter_on;
+        return;
+    }
+    // (Not where the extra frame shows its title frame's picture anyway: the slot.)
+    u.jitter_on = active && u.shown_jittered && replay_blend_ && u.output_frame == frame && u.ran && !u.ran_cut;
+    // (Halton's places repeat their half of a pixel every 2, their third
+    // every 3: whole twelves of the way, and n more, so that a title frame
+    // and its extra frames each have another part of the pixel.)
+    const uint32_t way = phase * u.jitter_phases / frames_per_frame_ / 12 * 12 + phase;
+    const uint32_t i = (u.shown_index + way) % u.jitter_phases + 1;
+    u.jitter[0] = halton(2, i) - 0.5f;
+    u.jitter[1] = halton(3, i) - 0.5f;
 }
 
 // Every 10 s with an upscaler chosen (with the gpu line): the frames FSR
@@ -708,10 +784,15 @@ void Renderer::upscale_statistics() {
     Upscale& u = upscale_;
     Upscale::Ffx* x = u.ffx;
     const double ms = x != nullptr && x->timed != 0 ? x->gpu_ms / static_cast<double>(x->timed) : 0.0;
-    std::fprintf(stderr, "ttt2: upscale: %llu frames, %.3f ms a frame on the GPU, %llu fallbacks%s\n",
+    char extra[128] = "";
+    if (frames_per_frame_ > 1) {
+        std::snprintf(extra, sizeof extra, "; %llu extra frames as well, %llu that show their title frame's picture",
+                      static_cast<unsigned long long>(u.window_extra), static_cast<unsigned long long>(u.window_repeated));
+    }
+    std::fprintf(stderr, "ttt2: upscale: %llu frames, %.3f ms each on the GPU, %llu fallbacks%s%s\n",
                  static_cast<unsigned long long>(u.window_frames), ms, static_cast<unsigned long long>(u.window_fallbacks),
-                 x != nullptr && x->context != nullptr ? "" : " (no upscaler running)");
-    u.window_frames = u.window_fallbacks = 0;
+                 extra, x != nullptr && x->context != nullptr ? "" : " (no upscaler running)");
+    u.window_frames = u.window_fallbacks = u.window_extra = u.window_repeated = 0;
     if (x != nullptr) x->gpu_ms = 0, x->timed = 0;
 }
 

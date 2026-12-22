@@ -803,6 +803,9 @@ void Renderer::capture() {
             if (k == 0) std::snprintf(name + n, sizeof(name) - size_t(n), ".png");
             else std::snprintf(name + n, sizeof(name) - size_t(n), "+%u.png", k);
             save_image(scan_image(0), std::string(dir) + name);
+            fight_capture_ = std::string(dir) + name; // (its extra frames: show_extra_frame)
+            fight_capture_.resize(fight_capture_.size() - 4);
+            fight_captured_frame_ = frame_number_;
             std::fprintf(stderr, "ttt2: capture %s (battle frame %u shown, %u images after its first)\n", name + 1,
                          shown, same);
             if (upscale_trace_) {
