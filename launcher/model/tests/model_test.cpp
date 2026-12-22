@@ -718,12 +718,14 @@ const TkDifference kTkDifferences[] = {
      "Deep snow|Arctic Dream's snow lies deep, and the fighters' steps and falls push through it\\. Off: the stage's "
      "flat snow, as on the Wii U\\.",
      "I18"},
-    // I19 Display's Upscaling and Upscale to (Windows: FSR 4 offered).
+    // I19 Display's Upscaling and Upscale to (Windows: FSR 4 offered; not where these tests run on ARM64).
     {false, "settings",
      "Upscaling|Upscale to|AMD FidelityFX Super Resolution \\(FSR\\): the game draws at Resolution's size and FSR "
      "makes a sharp picture of it at Upscale to's size\\. For a slower graphics card, or a large screen\\.|FSR 3 "
      "works on any graphics card\\. FSR 4 needs an AMD Radeon RX 9000 or 7000 \\(RX 6000 too\\) and AMD's own "
-     "files, which Set Up Game and Update download; on other cards the game uses FSR 3\\.|The size FSR makes the picture at, and the window's\\. "
+     "files, which Set Up Game and Update download; on other cards the game uses FSR 3\\.|"
+     "FSR 3 works on any graphics card\\. FSR 4 \\(AMD Radeon RX 9000, 7000 and 6000\\) is offered on Windows and "
+     "x86-64 Linux: here the game uses FSR 3\\.|The size FSR makes the picture at, and the window's\\. "
      "Automatic: the display's size, and Resolution's Automatic then draws at half of it \\(960 × 540 for 1920 × "
      "1080\\)\\.|Automatic on this display: .+\\.",
      "I19"},

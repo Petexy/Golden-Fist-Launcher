@@ -175,7 +175,7 @@ fetch SPIRV-Headers-LICENSE https://raw.githubusercontent.com/KhronosGroup/SPIRV
 for archive in "$kit"/lib/*.a; do
     case $(basename "$archive") in
         libttt2_runtime.a|libcafe_latte.a|libcafe_rpx.a|libcafe_title.a|libSDL3.a|libcrypto.a|libzstd.a|libzarchive.a|\
-        libamd_addrlib.a|libshaderc_combined.a) ;;
+        libamd_addrlib.a|libshaderc_combined.a|libttt2_upscale.a) ;;
         *) echo "error: the kit holds $(basename "$archive"), which its NOTICE does not name: add it" >&2; exit 1 ;;
     esac
 done
@@ -212,8 +212,8 @@ of the system's libraries the program links (sysroot/usr/lib/$triple/$api/*.so: 
   libc/kernel/README.md).
 
 The game's libraries (lib/: the game is linked with them on the device)
-lib/libttt2_runtime.a, libcafe_latte.a, libcafe_rpx.a, libcafe_title.a, lib/app.map, lib/generated_stub.o,
-include/cafe/
+lib/libttt2_runtime.a, libcafe_latte.a, libcafe_rpx.a, libcafe_title.a, libttt2_upscale.a, lib/app.map,
+lib/generated_stub.o, include/cafe/
   This project's own (Golden Fist Launcher). License: MIT (text below).
 lib/libSDL3.a
   SDL $sdl_version (Sam Lantinga and contributors). License: zlib (text below); parts others wrote for it under

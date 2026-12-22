@@ -1141,7 +1141,7 @@ void test_display(const fs::path& root) {
     write(elsewhere, "fullscreen = yes\n");
     fs::remove(file, ec);
     fs::create_symlink("../../dotfiles/display.ini", file, ec);
-    const display::Settings big{true, display::Resolution::k2880, 240};
+    const display::Settings big{true, display::Resolution::k2880, *std::prev(std::end(display::kFrameRates))}; // (phones: 120)
     check(save_display(file, big) && fs::is_symlink(file, ec) && display::load(elsewhere).settings == big,
           "display: a link followed and kept");
     fs::remove(file, ec);
