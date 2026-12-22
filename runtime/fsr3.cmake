@@ -17,7 +17,7 @@ include("${fsr3_runtime}/../cmake/EmbedFiles.cmake")
 set(TTT2_FFX_API_DIR "${fsr3_runtime}/third_party/fidelityfx-api-2.4.0")
 add_library(ttt2_ffx_api INTERFACE)
 target_include_directories(ttt2_ffx_api SYSTEM INTERFACE "${TTT2_FFX_API_DIR}/api/include"
-    "${TTT2_FFX_API_DIR}/upscalers/include")
+    "${TTT2_FFX_API_DIR}/upscalers/include" "${TTT2_FFX_API_DIR}/framegeneration/include")
 
 set(TTT2_FSR3_BUILTIN OFF)
 if(NOT ANDROID)
@@ -26,13 +26,17 @@ if(NOT ANDROID)
 
     # The shaders' GLSL and the headers they include, built into the program (compiled at run time:
     # src/gpu/vulkan/fsr3/shader_blobs.cpp), by their path under sdk/.
-    file(GLOB fsr3_passes "${sdk}/sdk/src/backends/vk/shaders/fsr3upscaler/*.glsl")
+    file(GLOB fsr3_passes "${sdk}/sdk/src/backends/vk/shaders/fsr3upscaler/*.glsl"
+        "${sdk}/sdk/src/backends/vk/shaders/frameinterpolation/*.glsl"
+        "${sdk}/sdk/src/backends/vk/shaders/opticalflow/*.glsl")
     file(GLOB_RECURSE fsr3_gpu_headers "${sdk}/sdk/include/FidelityFX/gpu/*.h")
     ttt2_embed_files(ttt2_fsr3_shaders NAMESPACE ttt2_fsr3_shaders BASE_DIR "${sdk}/sdk"
         FILES ${fsr3_passes} ${fsr3_gpu_headers})
 
     set(fsr3_amd_sources
+        ${sdk}/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
         ${sdk}/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
+        ${sdk}/sdk/src/components/opticalflow/ffx_opticalflow.cpp
         ${sdk}/sdk/src/backends/vk/ffx_vk.cpp
         ${sdk}/sdk/src/shared/ffx_assert.cpp
         ${sdk}/sdk/src/shared/ffx_breadcrumbs_list.cpp
@@ -40,6 +44,7 @@ if(NOT ANDROID)
         ${sdk}/sdk/src/shared/ffx_object_management.cpp
         ${sdk}/ffx-api/src/ffx_api.cpp
         ${sdk}/ffx-api/src/backends.cpp
+        ${sdk}/ffx-api/src/ffx_provider_framegeneration.cpp
         ${sdk}/ffx-api/src/ffx_provider_fsr3upscale.cpp
         ${sdk}/ffx-api/src/validation.cpp)
     set(fsr3_own_sources

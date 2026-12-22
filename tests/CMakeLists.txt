@@ -304,6 +304,14 @@ if(TARGET ttt2_fsr3)
     target_include_directories(fsr3_smoke SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/launcher/ui/third_party)
     target_compile_options(fsr3_smoke PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
     target_link_libraries(fsr3_smoke PRIVATE ttt2_upscale ${SHADERC_LIBRARY})
+
+    # Its frame generation, the same way (by hand: it needs a GPU).
+    add_executable(framegen_smoke framegen_smoke.cpp)
+    target_compile_features(framegen_smoke PRIVATE cxx_std_20)
+    target_include_directories(framegen_smoke PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_include_directories(framegen_smoke SYSTEM PRIVATE ${CMAKE_SOURCE_DIR}/launcher/ui/third_party)
+    target_compile_options(framegen_smoke PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_libraries(framegen_smoke PRIVATE ttt2_upscale ${SHADERC_LIBRARY})
 endif()
 
 # Which draws may be left out while their shader is made in the background (gpu/vulkan/leave_out.h).

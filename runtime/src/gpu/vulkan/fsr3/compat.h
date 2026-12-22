@@ -30,6 +30,13 @@
 // The context's opaque storage: AMD sizes it for Windows, where wchar_t has 2 bytes; with 4 (Linux) the context's
 // pass names alone outgrow it (ffx_fsr3upscaler.h, patched to take this). 1 MiB, from the heap.
 #define FFX_FSR3UPSCALER_CONTEXT_SIZE (1024 * 256)
+#define FFX_FRAMEINTERPOLATION_CONTEXT_SIZE (1024 * 256)  // (frame generation's two, the same)
+#define FFX_OPTICALFLOW_CONTEXT_SIZE (1024 * 256)
+
+// How many dispatches of an effect may be on the GPU at once, one more (ffx_types.h, patched to take this): the
+// backend destroys a dispatch's image views that many less one later. AMD's 4 are a frame and a half of frame
+// generation, whose interpolation counts twice a frame.
+#define FFX_MAX_QUEUED_FRAMES (8)
 
 #ifndef _countof
 #define _countof(array) (sizeof(array) / sizeof((array)[0]))

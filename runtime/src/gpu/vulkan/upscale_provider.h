@@ -23,6 +23,7 @@
 #define TTT2_UPSCALE_PROVIDER_DECLSPEC
 #endif
 #include <ffx_api.h>
+#include <ffx_framegeneration.h>
 #include <ffx_upscale.h>
 #include <vk/ffx_api_vk.h>
 #ifdef TTT2_UPSCALE_PROVIDER_DECLSPEC

@@ -24,18 +24,19 @@ DeviceFeatures device_features();
 void set_cache_directory(const std::filesystem::path& directory);
 std::filesystem::path cache_directory();
 
-// One pass of FSR 3.1 (FfxFsr3UpscalerPass) with its permutation options (FSR3UPSCALER_SHADER_PERMUTATION_*), as
-// the upscaler asks for it; the GLSL file and defines it compiles to.
+// One pass of an effect (FfxEffect: FFX_EFFECT_FSR3UPSCALER with FfxFsr3UpscalerPass; frame generation's
+// FFX_EFFECT_OPTICALFLOW and FFX_EFFECT_FRAMEINTERPOLATION with theirs) with its permutation options
+// (FSR3UPSCALER_SHADER_PERMUTATION_* and so on), as AMD's code asks for it; the GLSL file and defines it compiles to.
 struct Permutation {
-    const char* file = nullptr;  // e.g. "ffx_fsr3upscaler_accumulate_pass.glsl"
+    const char* file = nullptr;  // e.g. "fsr3upscaler/ffx_fsr3upscaler_accumulate_pass.glsl"
     std::string defines;         // "NAME=value" lines
     bool half = false;           // FFX_HALF=1
     bool wave64 = false;
 };
-bool permutation(uint32_t pass, uint32_t options, Permutation& out);
+bool permutation(uint32_t effect, uint32_t pass, uint32_t options, Permutation& out);
 
 // The SPIR-V of a permutation: from memory, the disk cache or compiled now. Empty, with why, when it fails.
-const std::vector<uint32_t>& spirv(uint32_t pass, uint32_t options, std::string* why = nullptr);
+const std::vector<uint32_t>& spirv(uint32_t effect, uint32_t pass, uint32_t options, std::string* why = nullptr);
 
 struct BlobStats {
     unsigned compiled = 0;     // compiled with shaderc

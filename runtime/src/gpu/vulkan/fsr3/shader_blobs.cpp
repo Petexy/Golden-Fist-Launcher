@@ -8,9 +8,13 @@
 
 #include "spirv_reflect.h"
 
+#include <FidelityFX/host/ffx_frameinterpolation.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
+#include <FidelityFX/host/ffx_opticalflow.h>
 #include <ffx_shader_blobs.h>
+#include <frameinterpolation/ffx_frameinterpolation_private.h>
 #include <fsr3upscaler/ffx_fsr3upscaler_private.h>
+#include <opticalflow/ffx_opticalflow_private.h>
 #include <shaderc/shaderc.h>
 #include <ttt2_fsr3_shaders.h>
 
@@ -29,28 +33,79 @@ namespace {
 // Bumped when what is compiled changes in a way the sources and defines do not show (shaderc's options).
 constexpr const char* kCompileVersion = "ttt2-fsr3-blobs 2: vulkan1.2, size, names of an unoptimised build";
 
-constexpr const char* kShaderDirectory = "src/backends/vk/shaders/fsr3upscaler/";
-constexpr const char* kIncludeDirectories[] = {"include/FidelityFX/gpu/", "include/FidelityFX/gpu/fsr3upscaler/"};
+constexpr const char* kShaderDirectory = "src/backends/vk/shaders/";
+constexpr const char* kIncludeDirectories[] = {"include/FidelityFX/gpu/", "include/FidelityFX/gpu/fsr3upscaler/",
+                                               "include/FidelityFX/gpu/frameinterpolation/",
+                                               "include/FidelityFX/gpu/opticalflow/"};
 
 // Which passes have a half-precision build: on Vulkan the SDK's table (blob_accessors/
-// ffx_fsr3upscaler_shaderblobs.cpp) gives one to these four only.
+// ffx_fsr3upscaler_shaderblobs.cpp) gives one to these four only, and none to frame generation's (its optical flow
+// and its interpolation, two effects).
 struct Pass {
+    uint32_t effect;
     uint32_t id;
     const char* file;
     bool half;
 };
 constexpr Pass kPasses[] = {
-    {FFX_FSR3UPSCALER_PASS_PREPARE_INPUTS, "ffx_fsr3upscaler_prepare_inputs_pass.glsl", false},
-    {FFX_FSR3UPSCALER_PASS_LUMA_PYRAMID, "ffx_fsr3upscaler_luma_pyramid_pass.glsl", false},
-    {FFX_FSR3UPSCALER_PASS_SHADING_CHANGE_PYRAMID, "ffx_fsr3upscaler_shading_change_pyramid_pass.glsl", false},
-    {FFX_FSR3UPSCALER_PASS_SHADING_CHANGE, "ffx_fsr3upscaler_shading_change_pass.glsl", true},
-    {FFX_FSR3UPSCALER_PASS_PREPARE_REACTIVITY, "ffx_fsr3upscaler_prepare_reactivity_pass.glsl", true},
-    {FFX_FSR3UPSCALER_PASS_LUMA_INSTABILITY, "ffx_fsr3upscaler_luma_instability_pass.glsl", false},
-    {FFX_FSR3UPSCALER_PASS_ACCUMULATE, "ffx_fsr3upscaler_accumulate_pass.glsl", true},
-    {FFX_FSR3UPSCALER_PASS_ACCUMULATE_SHARPEN, "ffx_fsr3upscaler_accumulate_pass.glsl", true},
-    {FFX_FSR3UPSCALER_PASS_RCAS, "ffx_fsr3upscaler_rcas_pass.glsl", false},
-    {FFX_FSR3UPSCALER_PASS_DEBUG_VIEW, "ffx_fsr3upscaler_debug_view_pass.glsl", false},
-    {FFX_FSR3UPSCALER_PASS_GENERATE_REACTIVE, "ffx_fsr3upscaler_autogen_reactive_pass.glsl", true},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_PREPARE_INPUTS,
+     "fsr3upscaler/ffx_fsr3upscaler_prepare_inputs_pass.glsl", false},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_LUMA_PYRAMID,
+     "fsr3upscaler/ffx_fsr3upscaler_luma_pyramid_pass.glsl", false},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_SHADING_CHANGE_PYRAMID,
+     "fsr3upscaler/ffx_fsr3upscaler_shading_change_pyramid_pass.glsl", false},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_SHADING_CHANGE,
+     "fsr3upscaler/ffx_fsr3upscaler_shading_change_pass.glsl", true},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_PREPARE_REACTIVITY,
+     "fsr3upscaler/ffx_fsr3upscaler_prepare_reactivity_pass.glsl", true},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_LUMA_INSTABILITY,
+     "fsr3upscaler/ffx_fsr3upscaler_luma_instability_pass.glsl", false},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_ACCUMULATE,
+     "fsr3upscaler/ffx_fsr3upscaler_accumulate_pass.glsl", true},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_ACCUMULATE_SHARPEN,
+     "fsr3upscaler/ffx_fsr3upscaler_accumulate_pass.glsl", true},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_RCAS,
+     "fsr3upscaler/ffx_fsr3upscaler_rcas_pass.glsl", false},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_DEBUG_VIEW,
+     "fsr3upscaler/ffx_fsr3upscaler_debug_view_pass.glsl", false},
+    {FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_GENERATE_REACTIVE,
+     "fsr3upscaler/ffx_fsr3upscaler_autogen_reactive_pass.glsl", true},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_AND_DILATE,
+     "frameinterpolation/ffx_frameinterpolation_reconstruct_and_dilate_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_SETUP,
+     "frameinterpolation/ffx_frameinterpolation_setup_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_PREV_DEPTH,
+     "frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_GAME_MOTION_VECTOR_FIELD,
+     "frameinterpolation/ffx_frameinterpolation_game_motion_vector_field_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_OPTICAL_FLOW_VECTOR_FIELD,
+     "frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_DISOCCLUSION_MASK,
+     "frameinterpolation/ffx_frameinterpolation_disocclusion_mask_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_INTERPOLATION,
+     "frameinterpolation/ffx_frameinterpolation_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_INPAINTING_PYRAMID,
+     "frameinterpolation/ffx_frameinterpolation_compute_inpainting_pyramid_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_INPAINTING,
+     "frameinterpolation/ffx_frameinterpolation_inpainting_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_GAME_VECTOR_FIELD_INPAINTING_PYRAMID,
+     "frameinterpolation/ffx_frameinterpolation_compute_game_vector_field_inpainting_pyramid_pass.glsl", false},
+    {FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_DEBUG_VIEW,
+     "frameinterpolation/ffx_frameinterpolation_debug_view_pass.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_PREPARE_LUMA,
+     "opticalflow/ffx_opticalflow_prepare_luma_pass.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_GENERATE_OPTICAL_FLOW_INPUT_PYRAMID,
+     "opticalflow/ffx_opticalflow_compute_luminance_pyramid_pass.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_GENERATE_SCD_HISTOGRAM,
+     "opticalflow/ffx_opticalflow_generate_scd_histogram_pass.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_COMPUTE_SCD_DIVERGENCE,
+     "opticalflow/ffx_opticalflow_compute_scd_divergence_pass.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_COMPUTE_OPTICAL_FLOW_ADVANCED_V5,
+     "opticalflow/ffx_opticalflow_compute_optical_flow_advanced_pass_v5.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_FILTER_OPTICAL_FLOW_V5,
+     "opticalflow/ffx_opticalflow_filter_optical_flow_pass_v5.glsl", false},
+    {FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_SCALE_OPTICAL_FLOW_ADVANCED_V5,
+     "opticalflow/ffx_opticalflow_scale_optical_flow_advanced_pass_v5.glsl", false},
 };
 
 // A compiled permutation and its bindings in the form FfxShaderBlob points at.
@@ -174,9 +229,9 @@ void release_include(void*, shaderc_include_result* result) {
     delete static_cast<Include*>(result->user_data);
 }
 
-const Pass* find_pass(uint32_t pass) {
+const Pass* find_pass(uint32_t effect, uint32_t pass) {
     for (const Pass& p : kPasses)
-        if (p.id == pass) return &p;
+        if (p.effect == effect && p.id == pass) return &p;
     return nullptr;
 }
 
@@ -267,14 +322,14 @@ void store(const std::filesystem::path& path, const std::vector<uint32_t>& code)
 }
 
 // The blob of a permutation, made once (the caller holds the mutex).
-Blob& blob_for(State& s, uint32_t pass, uint32_t options) {
+Blob& blob_for(State& s, uint32_t effect, uint32_t pass, uint32_t options) {
     if (!s.cache_set) {
         s.cache = default_cache_directory();
         s.cache_set = true;
     }
     Permutation p;
-    const bool known = permutation(pass, options, p);
-    const std::string key = known ? std::string(p.file) + "\n" + p.defines : "unknown pass " + std::to_string(pass);
+    const bool known = permutation(effect, pass, options, p);
+    const std::string key = known ? std::string(p.file) + "\n" + p.defines : "unknown pass " + std::to_string(effect) + "/" + std::to_string(pass);
     std::unique_ptr<Blob>& slot = s.blobs[key];
     if (slot) {
         s.stats.from_memory++;
@@ -283,7 +338,7 @@ Blob& blob_for(State& s, uint32_t pass, uint32_t options) {
     slot = std::make_unique<Blob>();
     Blob& b = *slot;
     if (!known) {
-        b.error = "FSR 3.1 has no pass " + std::to_string(pass);
+        b.error = "FSR 3.1 has no pass " + std::to_string(pass) + " of effect " + std::to_string(effect);
         return b;
     }
     const std::filesystem::path file = cache_file(s, p);
@@ -357,12 +412,30 @@ std::filesystem::path cache_directory() {
     return s.cache;
 }
 
-bool permutation(uint32_t pass, uint32_t options, Permutation& out) {
-    const Pass* p = find_pass(pass);
+bool permutation(uint32_t effect, uint32_t pass, uint32_t options, Permutation& out) {
+    const Pass* p = find_pass(effect, pass);
     if (p == nullptr) return false;
     const DeviceFeatures features = state().features;  // (read without the lock: two bools, set before use)
     auto bit = [&](uint32_t flag) { return (options & flag) ? "1" : "0"; };
     out.file = p->file;
+    if (effect != FFX_EFFECT_FSR3UPSCALER) {
+        // Frame generation (CMakeCompileFrameinterpolationShaders.txt, CMakeCompileOpticalflowShaders.txt).
+        out.half = false;
+        out.defines = "FFX_GPU=1\nFFX_GLSL=1\nFFX_HALF=0\n";
+        if (effect == FFX_EFFECT_OPTICALFLOW) {
+            out.wave64 = (options & OPTICALFLOW_SHADER_PERMUTATION_FORCE_WAVE64) && features.wave64;
+            out.defines += "FFX_OPTICALFLOW_OPTION_HDR_COLOR_INPUT=0";
+        } else {
+            out.wave64 = (options & FRAMEINTERPOLATION_SHADER_PERMUTATION_FORCE_WAVE64) && features.wave64;
+            out.defines += std::string("FFX_FRAMEINTERPOLATION_OPTION_LOW_RES_MOTION_VECTORS=") +
+                           bit(FRAMEINTERPOLATION_SHADER_PERMUTATION_LOW_RES_MOTION_VECTORS) + "\n" +
+                           "FFX_FRAMEINTERPOLATION_OPTION_JITTER_MOTION_VECTORS=" +
+                           bit(FRAMEINTERPOLATION_SHADER_PERMUTATION_JITTER_MOTION_VECTORS) + "\n" +
+                           "FFX_FRAMEINTERPOLATION_OPTION_INVERTED_DEPTH=" +
+                           bit(FRAMEINTERPOLATION_SHADER_PERMUTATION_DEPTH_INVERTED);
+        }
+        return true;
+    }
     out.half = p->half && (options & FSR3UPSCALER_SHADER_PERMUTATION_ALLOW_FP16) && features.fp16;
     out.wave64 = (options & FSR3UPSCALER_SHADER_PERMUTATION_FORCE_WAVE64) && features.wave64;
     out.defines = std::string("FFX_GPU=1\nFFX_GLSL=1\n") + "FFX_HALF=" + (out.half ? "1" : "0") + "\n" +
@@ -384,10 +457,10 @@ bool permutation(uint32_t pass, uint32_t options, Permutation& out) {
     return true;
 }
 
-const std::vector<uint32_t>& spirv(uint32_t pass, uint32_t options, std::string* why) {
+const std::vector<uint32_t>& spirv(uint32_t effect, uint32_t pass, uint32_t options, std::string* why) {
     State& s = state();
     std::lock_guard lock(s.mutex);
-    Blob& b = blob_for(s, pass, options);
+    Blob& b = blob_for(s, effect, pass, options);
     if (why) *why = b.error;
     return b.spirv;
 }
@@ -406,10 +479,10 @@ using namespace cafe::gpu::vk::fsr3;
 FfxErrorCode ffxGetPermutationBlobByIndex(FfxEffect effectId, FfxPass passId, FfxBindStage, uint32_t permutationOptions,
                                           FfxShaderBlob* outBlob) {
     std::memset(static_cast<void*>(outBlob), 0, sizeof(FfxShaderBlob));
-    if (effectId != FFX_EFFECT_FSR3UPSCALER) return FFX_ERROR_INVALID_ARGUMENT;
+    if (find_pass(effectId, passId) == nullptr) return FFX_ERROR_INVALID_ARGUMENT;
     State& s = state();
     std::lock_guard lock(s.mutex);
-    const Blob& b = blob_for(s, passId, permutationOptions);
+    const Blob& b = blob_for(s, effectId, passId, permutationOptions);
     if (b.spirv.empty()) return FFX_ERROR_BACKEND_API_ERROR;
     const FfxShaderBlob blob = {
         reinterpret_cast<const uint8_t*>(b.spirv.data()),
@@ -439,7 +512,10 @@ FfxErrorCode ffxGetPermutationBlobByIndex(FfxEffect effectId, FfxPass passId, Ff
 }
 
 FfxErrorCode ffxIsWave64(FfxEffect effectId, uint32_t permutationOptions, bool& isWave64) {
-    isWave64 = effectId == FFX_EFFECT_FSR3UPSCALER && (permutationOptions & FSR3UPSCALER_SHADER_PERMUTATION_FORCE_WAVE64) &&
-               device_features().wave64;
+    uint32_t flag = 0;
+    if (effectId == FFX_EFFECT_FSR3UPSCALER) flag = FSR3UPSCALER_SHADER_PERMUTATION_FORCE_WAVE64;
+    if (effectId == FFX_EFFECT_FRAMEINTERPOLATION) flag = FRAMEINTERPOLATION_SHADER_PERMUTATION_FORCE_WAVE64;
+    if (effectId == FFX_EFFECT_OPTICALFLOW) flag = OPTICALFLOW_SHADER_PERMUTATION_FORCE_WAVE64;
+    isWave64 = (permutationOptions & flag) != 0 && device_features().wave64;
     return FFX_OK;
 }

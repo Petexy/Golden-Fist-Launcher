@@ -102,7 +102,9 @@
 /// Maximum number of queued frames in the backend
 ///
 /// @ingroup Defines
+#ifndef FFX_MAX_QUEUED_FRAMES // ttt2: more, set by the build (frame generation uses two a frame)
 #define FFX_MAX_QUEUED_FRAMES          (4)
+#endif
 
 /// Maximum number of resources per effect context
 ///

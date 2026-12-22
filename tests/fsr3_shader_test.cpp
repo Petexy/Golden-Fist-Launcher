@@ -1,14 +1,17 @@
 // The built-in FSR 3.1's shaders without a GPU (runtime/src/gpu/vulkan/fsr3/shader_blobs.cpp): every permutation
 // the game can ask for compiles with shaderc and reads back as AMD's Vulkan backend needs it (bindings by name,
-// half precision only when asked and allowed), and the disk cache gives the same SPIR-V on the next start.
+// half precision only when asked and allowed), frame generation's passes too, and the disk cache gives the same SPIR-V on the next start.
 //
 //   fsr3_shader_test <cache dir> fresh    empties the folder, compiles everything (and stores it)
 //   fsr3_shader_test <cache dir> cached   everything from the folder, nothing compiled
 #include "gpu/vulkan/fsr3/shader_blobs.h"
 #include "gpu/vulkan/fsr3/spirv_reflect.h"
 
+#include <FidelityFX/host/ffx_frameinterpolation.h>
 #include <FidelityFX/host/ffx_fsr3upscaler.h>
+#include <FidelityFX/host/ffx_opticalflow.h>
 #include <ffx_shader_blobs.h>
+#include <frameinterpolation/ffx_frameinterpolation_private.h>
 #include <fsr3upscaler/ffx_fsr3upscaler_private.h>
 
 #include <algorithm>
@@ -118,13 +121,13 @@ int main(int argc, char** argv) {
                 const std::string where = std::string(p.name) + (lut ? ", table" : ", formula") +
                                           (fp16 ? ", fp16" : ", fp32");
                 Permutation perm;
-                check(permutation(p.pass, options, perm), where + ": no permutation");
+                check(permutation(FFX_EFFECT_FSR3UPSCALER, p.pass, options, perm), where + ": no permutation");
                 check(perm.half == (fp16 && p.half), where + ": half precision " + (perm.half ? "on" : "off"));
                 const std::string key = std::string(perm.file) + "\n" + perm.defines;
                 if (std::find(distinct.begin(), distinct.end(), key) == distinct.end()) distinct.push_back(key);
 
                 std::string why;
-                const std::vector<uint32_t>& code = spirv(p.pass, options, &why);
+                const std::vector<uint32_t>& code = spirv(FFX_EFFECT_FSR3UPSCALER, p.pass, options, &why);
                 asked++;
                 check(!code.empty(), where + ": does not compile: " + why);
                 if (code.empty()) continue;
@@ -176,10 +179,41 @@ int main(int argc, char** argv) {
             }
         }
     }
+    // Frame generation's: its optical flow and its interpolation, as the game's context asks for them (motion vectors
+    // at render size, without jitter, depth not inverted); never in half precision on Vulkan.
+    set_device_features({true, false});
+    const auto generation = [&](FfxEffect effect, uint32_t count, uint32_t options, const char* name) {
+        for (uint32_t pass = 0; pass < count; ++pass) {
+            const std::string where = std::string(name) + " pass " + std::to_string(pass);
+            Permutation perm;
+            check(permutation(effect, pass, options, perm) && !perm.half && !perm.wave64, where + ": no plain permutation");
+            distinct.push_back(std::string(perm.file) + "\n" + perm.defines);
+            std::string why;
+            const std::vector<uint32_t>& code = spirv(effect, pass, options, &why);
+            asked++;
+            check(!code.empty(), where + ": does not compile: " + why);
+            if (code.empty()) continue;
+            SpirvReflection r;
+            check(reflect_spirv(code.data(), code.size(), r, why), where + ": not readable: " + why);
+            check(!has(r.capabilities, kSpirvFloat16) && !has(r.capabilities, kSpirvInt16), where + ": 16-bit numbers");
+            FfxShaderBlob blob{};
+            check(ffxGetPermutationBlobByIndex(effect, pass, FFX_BIND_COMPUTE_SHADER_STAGE, options, &blob) == FFX_OK,
+                  where + ": no blob");
+            check(blob.uavTextureCount + blob.uavBufferCount >= 1, where + ": writes nothing");
+            check_names(blob.boundConstantBufferNames, blob.cbvCount, "cb", where);
+            check_names(blob.boundSRVTextureNames, blob.srvTextureCount, "r_", where);
+            check_names(blob.boundUAVTextureNames, blob.uavTextureCount, "rw_", where);
+            check_names(blob.boundSRVBufferNames, blob.srvBufferCount, "r_", where);
+            check_names(blob.boundUAVBufferNames, blob.uavBufferCount, "rw_", where);
+        }
+    };
+    generation(FFX_EFFECT_OPTICALFLOW, FFX_OPTICALFLOW_PASS_COUNT, 0, "optical flow");
+    generation(FFX_EFFECT_FRAMEINTERPOLATION, FFX_FRAMEINTERPOLATION_PASS_COUNT,
+               FRAMEINTERPOLATION_SHADER_PERMUTATION_LOW_RES_MOTION_VECTORS, "frame interpolation");
     // Asked for again: from memory.
     set_device_features({true, false});
     std::string why;
-    check(!spirv(FFX_FSR3UPSCALER_PASS_ACCUMULATE, options_for(FFX_FSR3UPSCALER_PASS_ACCUMULATE, true, true), &why)
+    check(!spirv(FFX_EFFECT_FSR3UPSCALER, FFX_FSR3UPSCALER_PASS_ACCUMULATE, options_for(FFX_FSR3UPSCALER_PASS_ACCUMULATE, true, true), &why)
                .empty(),
           "accumulate again: " + why);
     // A pass FSR 3.1 does not have.

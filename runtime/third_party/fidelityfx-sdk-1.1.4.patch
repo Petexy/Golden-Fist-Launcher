@@ -31,17 +31,68 @@
  
  ffxReturnCode_t CreateBackend(const ffxCreateContextDescHeader* desc, bool& backendFound, FfxInterface* iface, size_t contexts, Allocator& alloc);
  
---- a/ffx-api/src/ffx_provider.h
-+++ b/ffx-api/src/ffx_provider.h
-@@ -23,7 +23,7 @@
- #pragma once
- #include <ffx_api/ffx_api.hpp>
- #include <ffx_api/ffx_api_types.h>
--#include <FidelityFx/host/ffx_types.h>
-+#include <FidelityFX/host/ffx_types.h> // ttt2: the folder's real case
+--- a/ffx-api/src/ffx_provider_framegeneration.cpp
++++ b/ffx-api/src/ffx_provider_framegeneration.cpp
+@@ -77,7 +77,7 @@
+ uint64_t ffxProvider_FrameGeneration::GetId() const
+ {
+     // FG, version from header
+-    return 0xF600'0000ui64 << 32u | (FFX_SDK_MAKE_VERSION(FFX_FRAMEINTERPOLATION_VERSION_MAJOR, FFX_FRAMEINTERPOLATION_VERSION_MINOR, FFX_FRAMEINTERPOLATION_VERSION_PATCH) & 0xFFFF'FFFF);
++    return 0xF600'0000ull << 32u | (FFX_SDK_MAKE_VERSION(FFX_FRAMEINTERPOLATION_VERSION_MAJOR, FFX_FRAMEINTERPOLATION_VERSION_MINOR, FFX_FRAMEINTERPOLATION_VERSION_PATCH) & 0xFFFF'FFFF); // ttt2: ull, not MSVC's ui64
+ }
  
- #define VERIFY(_cond, _retcode) \
-     if (!(_cond)) return _retcode
+ const char* ffxProvider_FrameGeneration::GetVersionName() const
+@@ -150,7 +150,7 @@
+             for (FfxUInt32 i = 0; i < 2; i++)
+             {
+                 FfxCreateResourceDescription dilD = fiResourceDescs.dilatedDepth;
+-                swprintf(Name, 255, L"%s%d", fiResourceDescs.dilatedDepth.name, i);
++                swprintf(Name, 255, L"%ls%d" /* ttt2: %ls, not %s */, fiResourceDescs.dilatedDepth.name, i);
+                 dilD.name = Name;
+                 TRY2(internal_context->backendInterfaceShared.fpCreateResource(
+                     &internal_context->backendInterfaceShared,
+@@ -159,7 +159,7 @@
+                     &internal_context->sharedResources[FFX_FSR3_RESOURCE_IDENTIFIER_DILATED_DEPTH_0 + (i * FFX_FSR3_RESOURCE_IDENTIFIER_UPSCALED_COUNT)]));
+ 
+                 FfxCreateResourceDescription dilMVs = fiResourceDescs.dilatedMotionVectors;
+-                swprintf(Name, 255, L"%s%d", fiResourceDescs.dilatedMotionVectors.name, i);
++                swprintf(Name, 255, L"%ls%d" /* ttt2: %ls, not %s */, fiResourceDescs.dilatedMotionVectors.name, i);
+                 dilMVs.name = Name;
+                 TRY2(internal_context->backendInterfaceShared.fpCreateResource(
+                     &internal_context->backendInterfaceShared,
+@@ -168,7 +168,7 @@
+                     &internal_context->sharedResources[FFX_FSR3_RESOURCE_IDENTIFIER_DILATED_MOTION_VECTORS_0 + (i * FFX_FSR3_RESOURCE_IDENTIFIER_UPSCALED_COUNT)]));
+ 
+                 FfxCreateResourceDescription recND = fiResourceDescs.reconstructedPrevNearestDepth;
+-                swprintf(Name, 255, L"%s%d", fiResourceDescs.reconstructedPrevNearestDepth.name, i);
++                swprintf(Name, 255, L"%ls%d" /* ttt2: %ls, not %s */, fiResourceDescs.reconstructedPrevNearestDepth.name, i);
+                 recND.name = Name;
+                 TRY2(internal_context->backendInterfaceShared.fpCreateResource(
+                     &internal_context->backendInterfaceShared,
+@@ -450,7 +450,6 @@
+ 
+             fiDispatchDesc.renderSize.width  = prepDesc->renderSize.width;
+             fiDispatchDesc.renderSize.height = prepDesc->renderSize.height;
+-            fiDispatchDesc.output = Convert(desc->outputs[0]);
+             fiDispatchDesc.opticalFlowVector = internal_context->backendInterfaceShared.fpGetResource(&internal_context->backendInterfaceShared, internal_context->sharedResources[FFX_FSR3_RESOURCE_IDENTIFIER_OPTICAL_FLOW_VECTOR]);
+             fiDispatchDesc.opticalFlowSceneChangeDetection = internal_context->backendInterfaceShared.fpGetResource(&internal_context->backendInterfaceShared, internal_context->sharedResources[FFX_FSR3_RESOURCE_IDENTIFIER_OPTICAL_FLOW_SCD_OUTPUT]);
+             fiDispatchDesc.opticalFlowBlockSize = 8;
+@@ -516,7 +515,14 @@
+             {
+                 fiDispatchDesc.distortionField = internal_context->distortionField;
+             }
+-            TRY2(ffxFrameInterpolationDispatch(&internal_context->fiContext, &fiDispatchDesc));
++            // ttt2: every frame asked for (upstream: outputs[0] alone, halfway)
++            fiDispatchDesc.generatedCount = desc->numGeneratedFrames < 1 ? 1 : desc->numGeneratedFrames > 4 ? 4 : desc->numGeneratedFrames;
++            for (uint32_t i = 0; i < fiDispatchDesc.generatedCount; ++i)
++            {
++                fiDispatchDesc.generatedIndex = i;
++                fiDispatchDesc.output         = Convert(desc->outputs[i]);
++                TRY2(ffxFrameInterpolationDispatch(&internal_context->fiContext, &fiDispatchDesc));
++            }
+         }
+ 
+         return FFX_API_RETURN_OK;
 --- a/ffx-api/src/ffx_provider_fsr3upscale.cpp
 +++ b/ffx-api/src/ffx_provider_fsr3upscale.cpp
 @@ -69,7 +69,7 @@
@@ -53,6 +104,167 @@
  }
  
  const char* ffxProvider_FSR3Upscale::GetVersionName() const
+--- a/ffx-api/src/ffx_provider.h
++++ b/ffx-api/src/ffx_provider.h
+@@ -23,7 +23,7 @@
+ #pragma once
+ #include <ffx_api/ffx_api.hpp>
+ #include <ffx_api/ffx_api_types.h>
+-#include <FidelityFx/host/ffx_types.h>
++#include <FidelityFX/host/ffx_types.h> // ttt2: the folder's real case
+ 
+ #define VERIFY(_cond, _retcode) \
+     if (!(_cond)) return _retcode
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_callbacks_glsl.h
+@@ -65,12 +65,27 @@
+ 
+         FfxFloat32x2    minMaxLuminance;
+         FfxFloat32      fTanHalfFOV;
+-        FfxInt32        _pad1;
++        FfxFloat32      fPhase; // ttt2: the generated frame's place between the last frame (0) and this one (1); upstream: _pad1, always halfway
+ 
+         FfxFloat32x2    fJitter;
+         FfxFloat32x2    fMotionVectorScale;
+     } cbFI;
+ 
++    // ttt2: a vector field entry is half the way from this frame's place back to the last frame's; from a pixel of the
++    // generated frame, what of it leads to the last frame and to this one (1 and 1 halfway, as upstream).
++    FfxFloat32 Phase()
++    {
++        return cbFI.fPhase;
++    }
++    FfxFloat32 ToPrevious()
++    {
++        return 2.0f * cbFI.fPhase;
++    }
++    FfxFloat32 ToCurrent()
++    {
++        return 2.0f - 2.0f * cbFI.fPhase;
++    }
++
+     FfxFloat32x2 Jitter()
+     {
+         return cbFI.fJitter;
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_common.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_common.h
+@@ -362,8 +362,8 @@
+         vfElement.bInPainted            = true;
+     }
+ 
+-    vfElement.bNegOutside = !IsUvInside(fUv - vfElement.fMotionVector);
+-    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector);
++    vfElement.bNegOutside = !IsUvInside(fUv - vfElement.fMotionVector * ToCurrent()); // ttt2: ToCurrent()
++    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector * ToPrevious()); // ttt2: ToPrevious()
+     vfElement.fVelocity   = length(vfElement.fMotionVector);
+ }
+ #endif
+@@ -409,8 +409,8 @@
+         vfElement.uLowPriorityFactor /= fWeightSum;
+     }
+ 
+-    vfElement.bNegOutside = !IsUvInside(fUv - vfElement.fMotionVector);
+-    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector);
++    vfElement.bNegOutside = !IsUvInside(fUv - vfElement.fMotionVector * ToCurrent()); // ttt2: ToCurrent()
++    vfElement.bPosOutside = !IsUvInside(fUv + vfElement.fMotionVector * ToPrevious()); // ttt2: ToPrevious()
+     vfElement.fVelocity   = length(vfElement.fMotionVector);
+ }
+ #endif
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_disocclusion_mask.h
+@@ -125,8 +125,8 @@
+     VectorFieldEntry gameMv;
+     LoadInpaintedGameFieldMv(fDepthUv, gameMv);
+ 
+-    const FfxFloat32 fDepthClipInterpolatedToPrevious   = 1.0f - ComputeDepthClip(0, fDepthUv + gameMv.fMotionVector, fDilatedDepth);
+-    const FfxFloat32 fDepthClipInterpolatedToCurrent    = 1.0f - ComputeDepthClip(1, fDepthUv - gameMv.fMotionVector, fDilatedDepth);
++    const FfxFloat32 fDepthClipInterpolatedToPrevious   = 1.0f - ComputeDepthClip(0, fDepthUv + gameMv.fMotionVector * ToPrevious() /* ttt2 */, fDilatedDepth);
++    const FfxFloat32 fDepthClipInterpolatedToCurrent    = 1.0f - ComputeDepthClip(1, fDepthUv - gameMv.fMotionVector * ToCurrent() /* ttt2 */, fDilatedDepth);
+     FfxFloat32x2 fDisocclusionMask = FfxFloat32x2(fDepthClipInterpolatedToPrevious, fDepthClipInterpolatedToCurrent);
+ 
+     fDisocclusionMask = FfxFloat32x2(FFX_GREATER_THAN_EQUAL(fDisocclusionMask, ffxBroadcast2(FFX_FRAMEINTERPOLATION_EPSILON)));
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_game_motion_vector_field.h
+@@ -46,7 +46,7 @@
+     const FfxFloat32 fDepthSample = LoadDilatedDepth(iPxPos + iDistortionPixelOffset);
+     const FfxFloat32x2 fGameMotionVector = LoadDilatedMotionVector(iPxPos + iDistortionPixelOffset);
+     const FfxFloat32x2 fMotionVectorHalf = fGameMotionVector * 0.5f;
+-    const FfxFloat32x2 fInterpolatedLocationUv = fUvInScreenSpace + fMotionVectorHalf;
++    const FfxFloat32x2 fInterpolatedLocationUv = fUvInScreenSpace + fMotionVectorHalf * ToCurrent(); // ttt2: ToCurrent()
+ 
+     const FfxFloat32 fViewSpaceDepth = ConvertFromDeviceDepthToViewSpace(fDepthSample);
+     const FfxUInt32 uHighPriorityFactorPrimary = getPriorityFactorFromViewSpaceDepth(fViewSpaceDepth);
+@@ -86,7 +86,7 @@
+         FfxUInt32 uNumPrimaryHits = 0;
+         const FfxFloat32 fSecondaryStepScale = length(1.0f / RenderSize());
+         const FfxFloat32x2 fStepMv = normalize(fGameMotionVector);
+-        const FfxFloat32 fBreakDist = ffxMin(length(fMotionVectorHalf), length(FfxFloat32x2(0.5f, 0.5f)));
++        const FfxFloat32 fBreakDist = ffxMin(length(fMotionVectorHalf * ToCurrent()) /* ttt2 */, length(FfxFloat32x2(0.5f, 0.5f)));
+ 
+         for (FfxFloat32 fMvScale = fSecondaryStepScale; fMvScale <= fBreakDist && bWriteSecondary; fMvScale += fSecondaryStepScale)
+         {
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation.h
+@@ -99,11 +99,11 @@
+     // Binarize disucclusion factor
+     FfxFloat32x2 fDisocclusionFactor = FfxFloat32x2(FFX_EQUAL(ffxSaturate(SampleDisocclusionMask(fLrUvInInterpolationRect).xy), FfxFloat32x2(1.0, 1.0)));
+ 
+-    InterpolationSourceColor fPrevColorGame = SampleTextureBilinear(false, fUvInScreenSpace, +gameMv.fMotionVector * fUvLetterBoxScale, DisplaySize()); // Get in previous frame buffer, the color of interpolated pixel
+-    InterpolationSourceColor fCurrColorGame = SampleTextureBilinear(true, fUvInScreenSpace, -gameMv.fMotionVector * fUvLetterBoxScale, DisplaySize()); // Get color in current framebuffer, of color of interpolated pixel
++    InterpolationSourceColor fPrevColorGame = SampleTextureBilinear(false, fUvInScreenSpace, +gameMv.fMotionVector * ToPrevious() /* ttt2 */ * fUvLetterBoxScale, DisplaySize()); // Get in previous frame buffer, the color of interpolated pixel
++    InterpolationSourceColor fCurrColorGame = SampleTextureBilinear(true, fUvInScreenSpace, -gameMv.fMotionVector * ToCurrent() /* ttt2 */ * fUvLetterBoxScale, DisplaySize()); // Get color in current framebuffer, of color of interpolated pixel
+ 
+-    InterpolationSourceColor fPrevColorOF = SampleTextureBilinear(false, fUvInScreenSpace, +ofMv.fMotionVector * fUvLetterBoxScale, DisplaySize());
+-    InterpolationSourceColor fCurrColorOF = SampleTextureBilinear(true, fUvInScreenSpace, -ofMv.fMotionVector * fUvLetterBoxScale, DisplaySize());
++    InterpolationSourceColor fPrevColorOF = SampleTextureBilinear(false, fUvInScreenSpace, +ofMv.fMotionVector * ToPrevious() /* ttt2 */ * fUvLetterBoxScale, DisplaySize());
++    InterpolationSourceColor fCurrColorOF = SampleTextureBilinear(true, fUvInScreenSpace, -ofMv.fMotionVector * ToCurrent() /* ttt2 */ * fUvLetterBoxScale, DisplaySize());
+ 
+     FfxFloat32 fDisoccludedFactor = 0.0f;
+ 
+@@ -115,9 +115,9 @@
+         // Inpaint in bi-directional disocclusion areas
+         updateInPaintingWeight(fInPaintingWeight, FfxFloat32(length(fDisocclusionFactor) <= FFX_FRAMEINTERPOLATION_EPSILON));
+ 
+-        FfxFloat32 t = 0.5f;
+-        t += 0.5f * (1 - (fDisocclusionFactor.x));
+-        t -= 0.5f * (1 - (fDisocclusionFactor.y));
++        FfxFloat32 t = Phase(); // ttt2: Phase(), not 0.5, here and below
++        t += (1.0f - Phase()) * (1 - (fDisocclusionFactor.x));
++        t -= Phase() * (1 - (fDisocclusionFactor.y));
+         // Say if fDisocclusionFactor.x is 1 and fDisocclusionFactor.y = 0, then t will be 0. fInterpolatedColor will be entirely from fPrevColorGame 
+         fInterpolatedColor = ffxLerp(fPrevColorGame.fRaw, fCurrColorGame.fRaw, ffxSaturate(t));
+         fDisoccludedFactor = ffxSaturate(1 - ffxMin(fDisocclusionFactor.x, fDisocclusionFactor.y));
+@@ -142,7 +142,7 @@
+ 
+         if (fPrevColorOF.fBilinearWeightSum > 0 && fCurrColorOF.fBilinearWeightSum > 0)
+         {
+-            ofT = 0.5f;
++            ofT = Phase(); // ttt2
+         }
+         else if (fPrevColorOF.fBilinearWeightSum > 0)
+         {
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_optical_flow_vector_field.h
+@@ -49,7 +49,7 @@
+ 
+         const FfxUInt32x2 packedVectorPrimary = PackVectorFieldEntries(true, uHighPriorityFactor, uLowPriorityFactor, fMotionVectorHalf);
+ 
+-        BilinearSamplingData bilinearInfo = GetBilinearSamplingData(fUv + fMotionVectorHalf, GetOpticalFlowSize2());
++        BilinearSamplingData bilinearInfo = GetBilinearSamplingData(fUv + fMotionVectorHalf * ToCurrent() /* ttt2 */, GetOpticalFlowSize2());
+         for (FfxInt32 iSampleIndex = 0; iSampleIndex < 4; iSampleIndex++)
+         {
+             const FfxInt32x2 iOffset = bilinearInfo.iOffsets[iSampleIndex];
+--- a/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
++++ b/sdk/include/FidelityFX/gpu/frameinterpolation/ffx_frameinterpolation_reconstruct_previous_depth.h
+@@ -57,7 +57,7 @@
+     FfxFloat32x2 fMotionVector = LoadDilatedMotionVector(iPxPos + iDistortionPixelOffset);
+     FfxFloat32   fDilatedDepth = LoadDilatedDepth(iPxPos + iDistortionPixelOffset);
+ 
+-    ReconstructPrevDepth(iPxPos, 1, fDilatedDepth, fMotionVector * 0.5f, RenderSize());
++    ReconstructPrevDepth(iPxPos, 1, fDilatedDepth, fMotionVector * (1.0f - Phase()), RenderSize()); // ttt2: Phase(), not halfway
+ }
+ 
+ #endif // FFX_FRAMEINTERPOLATION_RECONSTRUCT_PREVIOUS_DEPTH_H
 --- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
 +++ b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
 @@ -395,7 +395,7 @@
@@ -75,6 +287,28 @@
  #else
      const FfxFloat32x4 fReprojectedHistory = HistorySample(params.fReprojectedHrUv, PreviousFrameUpscaleSize());
  #endif
+--- a/sdk/include/FidelityFX/host/ffx_frameinterpolation.h
++++ b/sdk/include/FidelityFX/host/ffx_frameinterpolation.h
+@@ -52,7 +52,9 @@
+ /// The size of the context specified in 32bit values.
+ ///
+ /// @ingroup FRAMEINTERPOLATIONFRAMEINTERPOLATION
++#ifndef FFX_FRAMEINTERPOLATION_CONTEXT_SIZE // ttt2: larger where wchar_t has 4 bytes (Linux)
+ #define FFX_FRAMEINTERPOLATION_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
++#endif
+ 
+ #if defined(__cplusplus)
+ extern "C" {
+@@ -279,6 +281,9 @@
+     FfxResource                         reconstructedPrevDepth;             ///< The reconstructed depth buffer data
+ 
+     FfxResource                         distortionField;                    ///< A resource containing distortion offset data used when distortion post effects are enabled.
++
++    uint32_t                            generatedIndex; ///< ttt2: 0 to generatedCount - 1: this one of the frames generated between the last frame and this one, in the order they are shown.
++    uint32_t                            generatedCount; ///< ttt2: how many there are (0 is taken as 1: one frame, halfway, as upstream). All are recorded with the last.
+ } FfxFrameInterpolationDispatchDescription;
+ 
+ FFX_API FfxErrorCode ffxFrameInterpolationDispatch(FfxFrameInterpolationContext* context, const FfxFrameInterpolationDispatchDescription* params);
 --- a/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
 +++ b/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
 @@ -55,7 +55,9 @@
@@ -87,6 +321,30 @@
  
  #if defined(__cplusplus)
  extern "C" {
+--- a/sdk/include/FidelityFX/host/ffx_opticalflow.h
++++ b/sdk/include/FidelityFX/host/ffx_opticalflow.h
+@@ -52,7 +52,9 @@
+ /// The size of the context specified in 32bit size units.
+ ///
+ /// @ingroup ffxOpticalflow
++#ifndef FFX_OPTICALFLOW_CONTEXT_SIZE // ttt2: larger where wchar_t has 4 bytes (Linux)
+ #define FFX_OPTICALFLOW_CONTEXT_SIZE (FFX_SDK_DEFAULT_CONTEXT_SIZE)
++#endif
+ 
+ #if defined(__cplusplus)
+ extern "C" {
+--- a/sdk/include/FidelityFX/host/ffx_types.h
++++ b/sdk/include/FidelityFX/host/ffx_types.h
+@@ -102,7 +102,9 @@
+ /// Maximum number of queued frames in the backend
+ ///
+ /// @ingroup Defines
++#ifndef FFX_MAX_QUEUED_FRAMES // ttt2: more, set by the build (frame generation uses two a frame)
+ #define FFX_MAX_QUEUED_FRAMES          (4)
++#endif
+ 
+ /// Maximum number of resources per effect context
+ ///
 --- a/sdk/src/backends/vk/ffx_vk.cpp
 +++ b/sdk/src/backends/vk/ffx_vk.cpp
 @@ -272,6 +272,14 @@
@@ -178,6 +436,133 @@
          backendContext->vkFunctionTable.vkGetImageMemoryRequirements = (PFN_vkGetImageMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetImageMemoryRequirements");
          backendContext->vkFunctionTable.vkAllocateDescriptorSets = (PFN_vkAllocateDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkAllocateDescriptorSets");
          backendContext->vkFunctionTable.vkFreeDescriptorSets = (PFN_vkFreeDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkFreeDescriptorSets");
+@@ -1517,19 +1537,22 @@
+ 
+         // create a global descriptor pool to hold all descriptors we'll need
+         VkDescriptorPoolCreateInfo descriptorPoolCreateInfo = {};
++        // ttt2: room for 64 descriptors of a kind in every set there can be, more than any shader binds; upstream's
++        // FFX_MAX_RESOURCE_COUNT (512) took hundreds of megabytes of video memory with drivers that reserve it all
++        constexpr uint32_t TTT2_DESCRIPTORS_PER_SET = 64;
+         VkDescriptorPoolSize poolSizes[] = {
+-            { VK_DESCRIPTOR_TYPE_SAMPLER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+-            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+-            { VK_DESCRIPTOR_TYPE_SAMPLER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+-            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+-            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
++            { VK_DESCRIPTOR_TYPE_SAMPLER, backendContext->maxEffectContexts * TTT2_DESCRIPTORS_PER_SET * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
++            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, backendContext->maxEffectContexts * TTT2_DESCRIPTORS_PER_SET * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
++            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, backendContext->maxEffectContexts * TTT2_DESCRIPTORS_PER_SET * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
++            { VK_DESCRIPTOR_TYPE_SAMPLER, backendContext->maxEffectContexts * TTT2_DESCRIPTORS_PER_SET * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
++            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, backendContext->maxEffectContexts * TTT2_DESCRIPTORS_PER_SET * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
++            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, backendContext->maxEffectContexts * TTT2_DESCRIPTORS_PER_SET * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+         };
+ 
+         descriptorPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+         descriptorPoolCreateInfo.pNext = nullptr;
+         descriptorPoolCreateInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+-        descriptorPoolCreateInfo.poolSizeCount = 5;
++        descriptorPoolCreateInfo.poolSizeCount = _countof(poolSizes); // ttt2: all of them (upstream: 5, no storage buffers, which frame generation binds)
+         descriptorPoolCreateInfo.pPoolSizes = poolSizes;
+         descriptorPoolCreateInfo.maxSets = backendContext->maxEffectContexts * FFX_MAX_PASS_COUNT * MAX_PIPELINE_USAGE_PER_FRAME * FFX_MAX_QUEUED_FRAMES;
+ 
+--- a/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
++++ b/sdk/src/components/frameinterpolation/ffx_frameinterpolation.cpp
+@@ -131,7 +131,7 @@
+ // Lanczos
+ static float lanczos2(float value)
+ {
+-    return abs(value) < FFX_EPSILON ? 1.f : (sinf(FFX_PI * value) / (FFX_PI * value)) * (sinf(0.5f * FFX_PI * value) / (0.5f * FFX_PI * value));
++    return fabsf(value) < FFX_EPSILON ? 1.f : (sinf(FFX_PI * value) / (FFX_PI * value)) * (sinf(0.5f * FFX_PI * value) / (0.5f * FFX_PI * value));
+ }
+ 
+ // Calculate halton number for index and base.
+@@ -929,6 +929,10 @@
+     }
+ 
+     const bool bReset = (contextPrivate->dispatchCount == 0) || params->reset;
++    // ttt2: several frames between two: one dispatch each, all but the last only scheduled
++    const uint32_t generatedCount = params->generatedCount > 1 ? params->generatedCount : 1;
++    const bool     bLast          = params->generatedIndex + 1 >= generatedCount;
++    const int      firstReset     = contextPrivate->constants.Reset;
+ 
+     FFX_ASSERT_MESSAGE(!contextPrivate->asyncSupported || bReset || (params->frameID > contextPrivate->previousFrameID),
+                        "When async support is enabled, and the reset flag is not set, frame ID must increment in each dispatch");
+@@ -949,7 +953,8 @@
+     contextPrivate->constants.upscalerTargetSize[0] = params->interpolationRect.width;
+     contextPrivate->constants.upscalerTargetSize[1] = params->interpolationRect.height;
+     contextPrivate->constants.Mode                  = 0;
+-    contextPrivate->constants.Reset                 = bReset || bDisjointFrameID;
++    contextPrivate->constants.Reset                 = params->generatedIndex > 0 ? firstReset : (bReset || bDisjointFrameID); // ttt2
++    contextPrivate->constants.fPhase                = float(params->generatedIndex + 1) / float(generatedCount + 1);         // ttt2
+     contextPrivate->constants.deltaTime             = params->frameTimeDelta;
+     contextPrivate->constants.HUDLessAttachedFactor = params->currentBackBuffer_HUDLess.resource ? 1 : 0;
+ 
+@@ -1005,6 +1010,8 @@
+         sizeof(contextPrivate->constants),
+         &contextPrivate->constantBuffers[FFX_FRAMEINTERPOLATION_CONSTANTBUFFER_IDENTIFIER]);
+ 
++    if (params->generatedIndex == 0) // ttt2: (the inputs stay registered until the last one: a second time, and the backend loses track of their layouts)
++    {
+     if (contextPrivate->constants.HUDLessAttachedFactor == 1) {
+ 
+         FFX_ASSERT_MESSAGE(contextPrivate->contextDescription.previousInterpolationSourceFormat == params->currentBackBuffer_HUDLess.description.format,
+@@ -1045,10 +1052,14 @@
+             &contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_RECONSTRUCTED_DEPTH_PREVIOUS_FRAME]);
+     }
+ 
++    } // ttt2
++
+     // Register output as SRV and UAV
+     contextPrivate->contextDescription.backendInterface.fpRegisterResource(&contextPrivate->contextDescription.backendInterface, &params->output, contextPrivate->effectContextId, &contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OUTPUT]);
+     contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OUTPUT] = contextPrivate->uavResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_OUTPUT];
+ 
++    if (params->generatedIndex == 0) // ttt2
++    {
+     // set optical flow buffers
+     if (params->opticalFlowScale.x > 0)
+     {
+@@ -1076,6 +1087,8 @@
+         contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_DISTORTION_FIELD] = contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_DEFAULT_DISTORTION_FIELD];
+     }
+ 
++    } // ttt2
++
+     uint32_t displayDispatchSizeX = uint32_t(params->displaySize.width + 7) / 8;
+     uint32_t displayDispatchSizeY = uint32_t(params->displaySize.height + 7) / 8;
+ 
+@@ -1196,6 +1209,7 @@
+         }
+ 
+         // store current buffer
++        if (bLast) // ttt2
+         {
+             FfxGpuJobDescription copyJobs[] = { {FFX_GPU_JOB_COPY} };
+             FfxResourceInternal  copySources[_countof(copyJobs)] = { contextPrivate->srvResources[FFX_FRAMEINTERPOLATION_RESOURCE_IDENTIFIER_CURRENT_INTERPOLATION_SOURCE] };
+@@ -1244,10 +1258,12 @@
+         }
+ 
+         // schedule optical flow and frame interpolation
++        if (bLast) // ttt2: (the jobs and views of the ones before it stay until then)
+         contextPrivate->contextDescription.backendInterface.fpExecuteGpuJobs(&contextPrivate->contextDescription.backendInterface, params->commandList, contextPrivate->effectContextId);
+     }
+ 
+     // release dynamic resources
++    if (bLast) // ttt2
+     contextPrivate->contextDescription.backendInterface.fpUnregisterResources(&contextPrivate->contextDescription.backendInterface, params->commandList, contextPrivate->effectContextId);
+ 
+     return FFX_OK;
+--- a/sdk/src/components/frameinterpolation/ffx_frameinterpolation_private.h
++++ b/sdk/src/components/frameinterpolation/ffx_frameinterpolation_private.h
+@@ -76,7 +76,7 @@
+ 
+     float    minMaxLuminance[2];
+     float    fTanHalfFOV;
+-    float   _pad1;
++    float    fPhase; // ttt2: see ffx_frameinterpolation_callbacks_glsl.h (upstream: _pad1)
+ 
+     float   jitter[2];
+     float   motionVectorScale[2];
 --- a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
 +++ b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
 @@ -163,7 +163,7 @@

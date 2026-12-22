@@ -1,13 +1,15 @@
 // The provider list of the built-in FSR 3.1, in place of AMD's ffx-api/src/ffx_provider.cpp (left out: it asks the
-// D3D12 driver for providers of its own and lists FSR 2 and frame generation, none of which the game builds in).
-// One provider here: AMD's FSR 3.1 upscaler (ffx-api/src/ffx_provider_fsr3upscale.cpp) on its Vulkan backend.
+// D3D12 driver for providers of its own and lists FSR 2 and frame generation swapchains, none of which the game builds in).
+// Two providers here, on AMD's Vulkan backend: its FSR 3.1 upscaler (ffx-api/src/ffx_provider_fsr3upscale.cpp) and
+// its FSR 3 frame generation (ffx-api/src/ffx_provider_framegeneration.cpp), into images of ours only.
 #include "ffx_provider.h"
+#include "ffx_provider_framegeneration.h"
 #include "ffx_provider_fsr3upscale.h"
 
 #include <FidelityFX/host/backends/vk/ffx_vk.h>
 
 namespace {
-const ffxProvider* const kProviders[] = {&ffxProvider_FSR3Upscale::Instance};
+const ffxProvider* const kProviders[] = {&ffxProvider_FSR3Upscale::Instance, &ffxProvider_FrameGeneration::Instance};
 }
 
 const ffxProvider* GetffxProvider(ffxStructType_t descType, uint64_t overrideId, void*) {
@@ -37,7 +39,8 @@ uint64_t GetProviderVersions(ffxStructType_t descType, void*, uint64_t capacity,
     return count;
 }
 
-// The Vulkan backend points its frame generation hook here; frame generation is not built in.
+// The Vulkan backend points its frame generation hook here: AMD's swapchain is not built in, the game presents
+// generated frames as its own (FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY: never called).
 FfxErrorCode ffxSetFrameGenerationConfigToSwapchainVK(FfxFrameGenerationConfig const*) {
     return FFX_ERROR_INVALID_ARGUMENT;
 }
