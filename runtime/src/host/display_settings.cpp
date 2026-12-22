@@ -422,7 +422,7 @@ std::string format(const Settings& settings) {
     text += "upscale_to = " + std::string(name_of(settings.upscale_to)) + "  # " +
             std::string(kUpscaleTargetValues) + " (auto: the display's size), with an upscaler\n";
     text += "sharpness = " + std::to_string(settings.sharpness) +
-            "  # 0 to 100: how much the upscaler sharpens its picture, in percent\n";
+            "  # 0 to 100: how much FSR sharpens its picture, in percent (the other upscalers: not)\n";
     text += "frame_rate = " + std::to_string(settings.frame_rate) +
             "  # 60, 120, 180 or 240 pictures a second, or the most of these the display is fast enough for\n";
     text += std::string("interpolation = ") + (settings.frame_rate > 60 ? "yes" : "no") +

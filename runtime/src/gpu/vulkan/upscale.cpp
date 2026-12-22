@@ -76,8 +76,10 @@
 // all it takes: Snapdragon GSR 1 (gsr1.h) or a plain bilinear stretch, one
 // triangle drawn into the TV image in the slot. No jitter, no motion vectors,
 // no history, no image between (a phone's GPU would store and load it), and
-// the title's blur pass is not kept on for it; each extra frame is drawn on
-// its own. The scene's width changes with the title's load (640 to 1280 for
+// the title's blur pass is not kept on for it; each drawn extra frame is
+// upscaled on its own. Generated extra frames (framegen.cpp) take the vectors,
+// the blur pass and a copy of the picture before the 2D layer as they do
+// without an upscaler, and only while they are made. The scene's width changes with the title's load (640 to 1280 for
 // 720 rows): both take the picture's columns and rows as they come, so the
 // stretch may be larger across than down. GSR 1 that cannot be made: the
 // bilinear stretch, said once.
@@ -318,7 +320,10 @@ bool Renderer::upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D out
 
 void Renderer::upscale_start() {
     if (!upscaler_) return;
-    if (upscaling_ && !host::display::is_fsr(host::display::active().upscaler)) return upscale_spatial_start();
+    if (upscaling_ && !host::display::is_fsr(host::display::active().upscaler)) {
+        upscale_spatial_start();
+        if (!framegen_wanted_) return; // (generated frames take the vectors made below, whatever upscales)
+    }
     Upscale& u = upscale_;
     u.jitter_test = env_is("TTT2_UPSCALE_JITTER_TEST", "1");
     u.jitter_on = u.jitter_test;
@@ -329,7 +334,7 @@ void Renderer::upscale_start() {
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
-    VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear));
+    if (u.linear == VK_NULL_HANDLE) VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear)); // (else upscale_spatial_start's)
     sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
     VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.nearest));
     {
@@ -383,7 +388,8 @@ void Renderer::upscale_start() {
         return;
     }
 
-    if (!upscaling_) { // (frame generation alone: our stretch, whose picture before the 2D layer it takes)
+    // Frame generation without FSR's upscaler: it takes the picture before the 2D layer, our stretch's or GSR 1's.
+    if (!upscaling_ || u.spatial != nullptr) {
         u.dynamic = true;
         gpu::set_upscaling(true); // (the fighters' velocity pass kept)
         return;
@@ -738,7 +744,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
                      ps->info.constant_bank_mask);
     }
 
-    if (u.spatial != nullptr) {
+    if (u.spatial != nullptr && !generates_frames()) {
         const VkRect2D part{{0, 0}, {std::min(scaled(width, scale.x), image.width), std::min(scaled(height, scale.y), image.height)}};
         const VkExtent2D output{std::min(picture_w_, tv.image.width), std::min(picture_h_, tv.image.height)};
         do_clear(*origin);
@@ -849,6 +855,9 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
             ++u.dispatched;
             ++u.window_frames;
             if (u.ran_cut) ++u.resets;
+        } else if (u.spatial != nullptr) { // (generated frames, no FSR upscaler: below)
+            ++u.dispatched;
+            ++u.window_frames;
         } else {
             ++u.window_fallbacks;
             if (u.game_fallback) return false;
@@ -857,7 +866,16 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
         }
         u.output_frame = u.frame;
     }
-    show_output(u.output, f.output_size);
+    if (u.spatial != nullptr) {
+        // GSR 1 (or the bilinear stretch) into the TV image as ever, and a copy of it before the 2D layer.
+        upscale_spatial(image, f.colour_rect, const_cast<Target&>(tv), f.output_size);
+        const VkImageCopy region{{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+                                 {0, 0, 0}, {f.output_size.width, f.output_size.height, 1}};
+        vkCmdCopyImage(cmd(), tv.image.image, VK_IMAGE_LAYOUT_GENERAL, u.output.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        barrier();
+    } else {
+        show_output(u.output, f.output_size);
+    }
     framegen_prepare(f);
     profile_mark("upscale", origin->address, f.render_size.width << 16 | f.render_size.height,
                  f.output_size.width << 16 | f.output_size.height);

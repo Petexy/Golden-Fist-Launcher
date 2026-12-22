@@ -22,7 +22,7 @@
 //                                times the title's 720 lines on 1080p). Only
 //                                read with an upscaler; a resolution above it
 //                                draws at it
-//   sharpness     = 0 to 100     how much the upscaler sharpens its picture, in
+//   sharpness     = 0 to 100     how much FSR sharpens its picture, in
 //                                percent (0: not at all); 50
 //   frame_rate    = 60 | 120 | 180 | 240  pictures shown a second: the
 //                                title's 60, or 1 to 3 extra frames after
@@ -277,7 +277,7 @@ struct Active {
     Upscaler upscaler = Upscaler::kOff;
     ExtraFrames extra_frames = ExtraFrames::kDrawn;
     bool fps_forced = false; // TTT2_FPS: whatever the display
-    float sharpness = kDefaultSharpness / 100.0f; // the upscaler's sharpening, 0 to 1
+    float sharpness = kDefaultSharpness / 100.0f; // FSR's sharpening, 0 to 1
     bool operator==(const Active&) const = default;
 };
 

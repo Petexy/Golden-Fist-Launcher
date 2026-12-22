@@ -5,8 +5,8 @@
 //
 // It takes, of each title frame:
 //  - the picture before its 2D layer (upscale.cpp's slot: the upscaler's
-//    output; without an upscaler the composite, stretched by us as the game
-//    does), the picture with it (the TV image at the swap): where the two
+//    output, or GSR 1's; without an upscaler the composite, stretched by us as
+//    the game does), the picture with it (the TV image at the swap): where the two
 //    differ, the HUD is, and there this frame's pixel is taken as it is;
 //  - the scene's depth and motion vectors (upscale_motion.cpp), the
 //    fighters' own movement in them;
@@ -151,11 +151,13 @@ void Renderer::framegen_off(const std::string& why) {
     framegen_unused();
 }
 
-// Without an upscaler the slot, our stretch and the vectors were for the generation alone.
+// Without an upscaler the slot, our stretch and the vectors were for the
+// generation alone; with one that needs none (GSR 1, the bilinear stretch)
+// the vectors were.
 void Renderer::framegen_unused() {
     if (upscale_.ffx == nullptr) gpu::set_upscaling(false);
-    if (upscaling_) return;
-    upscaler_ = false;
+    if (upscaling_ && upscale_.spatial == nullptr) return;
+    upscaler_ = upscaling_;
     upscale_mv_.on = false;
 }
 
@@ -180,7 +182,7 @@ void Renderer::framegen_rest(const std::string& why) {
 void Renderer::framegen_wake() {
     if (framegen_rest_ == 0 || --framegen_rest_ != 0) return;
     std::fprintf(stderr, "ttt2: frame generation: tried again\n");
-    if (!upscaling_) {
+    if (!upscaling_ || upscale_.spatial != nullptr) {
         upscaler_ = true;
         upscale_mv_.on = true;
     }

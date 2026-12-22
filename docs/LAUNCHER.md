@@ -114,7 +114,7 @@ its last lines are shown on Home: attach that file to a report.
 - **Extra frames** on a computer: how the frames between the game's own are made. Drawn, the default, draws the stage
   again for each of them: the sharpest picture and a smooth camera and stage, but the fighters themselves stay at 60
   steps a second, and it costs performance: more work for the graphics card and the processor the higher the frame rate.
-  Generated makes them from the finished pictures with AMD's FSR 3 frame generation: the fighters move smoothly too, but
+  Generated makes them from the finished pictures with AMD's FSR 3 frame generation, whatever Upscaling is set to: the fighters move smoothly too, but
   the picture is softer, and fast limbs, hits and effects can show ghosts. It spares the processor. On the graphics card
   measured (a Radeon RX 9060 XT) it costs less than drawing at 240 fps with upscaling, more at 120 fps without it, about
   the same at 120 fps with FSR 4; on integrated graphics it costs far more. At 60 fps the row is greyed and says so; on

@@ -19,8 +19,8 @@ wrote them. `Golden_Fist_Launcher-x86_64.exe` carries all files of this reposito
 | AMD FSR SDK 2.4.0's FFX API headers (Advanced Micro Devices) | `runtime/third_party/fidelityfx-api-2.4.0` | MIT (text at the start of each file) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (`7539ae8b6568ad29ed78a753404351daf3b5cca7`, tag v2.4.0) |
 | Snapdragon Game Super Resolution 1's shader (Qualcomm Innovation Center) | `runtime/third_party/snapdragon-gsr` | BSD 3-Clause (`LICENSE` there and `licenses/Snapdragon-GSR.txt`) | https://github.com/SnapdragonGameStudios/snapdragon-gsr (`d926f074bcb9d714e179f1ce0fcb9ee2eeb5074e`) |
 
-The fonts and these libraries are built into the launcher program; the FidelityFX files into the game program (not on
-Android), the Snapdragon one too (everywhere). File checksums: `launcher/ui/third_party/README.md`, `launcher/ui/fonts/README.md`,
+The fonts and these libraries are built into the launcher program; the FidelityFX files into the game program on
+computers (Android's has no FSR), Snapdragon GSR 1's shader into every system's. File checksums: `launcher/ui/third_party/README.md`, `launcher/ui/fonts/README.md`,
 `runtime/third_party/fidelityfx-sdk-1.1.4/README.md`, `runtime/third_party/fidelityfx-api-2.4.0/README.md`, `runtime/third_party/snapdragon-gsr/README.md`.
 
 ## SDL 3 in the release programs
@@ -84,7 +84,8 @@ https://github.com/AppImage/type2-runtime/tree/dd6cebedcbddde9c82f89b011e8e1d40b
 
 The game program a player builds for Android (`tools/android/build.sh`, never shipped) has SDL 3 (zlib), zstd (BSD
 3-Clause), OpenSSL's libcrypto (Apache-2.0), the NDK's shaderc with SPIRV-Tools and glslang (Apache-2.0, BSD 3-Clause
-and others), ZArchive (MIT-0), AMD's address library (MIT) and libc++ (Apache-2.0 with the LLVM exception) built in;
+and others), ZArchive (MIT-0), AMD's address library (MIT), Snapdragon GSR 1's shader (BSD 3-Clause) and libc++ (Apache-2.0 with
+the LLVM exception) built in;
 that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
 
 ## Fetched when building

@@ -553,7 +553,8 @@ attachment formats and blend state.
   and without AMD's swapchain: it writes images of ours, which present.cpp
   shows as it shows drawn ones, the real frame last, so the delay is the
   same. Its inputs are the upscaler's: the picture before the HUD (the
-  slot's output; without an upscaler our own stretch makes it there), the
+  slot's output, with GSR 1 a copy of the TV image; without an upscaler our
+  own stretch makes it there), the
   finished TV image (where the two differ by more than 10 % in a channel is
   HUD, and this frame's pixel is taken as it is, so the HUD stays sharp and
   steps at 60), the scene's depth and the motion vectors with the fighters'
@@ -581,7 +582,7 @@ attachment formats and blend state.
   So at 120 it is no way to save GPU time, except a little with FSR 4; at
   240 it is one with either upscaler, as a drawn frame pays for the upscaler
   again and a generated one does not. Its share grows with the output's pixels and hardly shrinks with a simple
-  scene. On a Raphael integrated GPU it takes about 14 ms at 1920x1080: too
+  scene. On a Raphael integrated GPU it takes about 14 ms at 1920x1080, on an Adreno 740 10 to 11 (with GSR 1 from 960x540): too
   slow, extra frames are left out as with drawn ones, and when a try ten
   seconds later finds the same, they are drawn for a minute, then a try of 32
   frames decides again, with twice the rest after each that fails, up to 16
@@ -600,7 +601,10 @@ attachment formats and blend state.
   picture in between. No jitter, no motion vectors, no history, none of FSR's
   device features, and the title's motion blur is left to the title (it goes
   off where the main thread or the GPU is late, as without an upscaler). Each
-  extra frame is drawn on its own. `gsr1` is Qualcomm's Snapdragon GSR 1, its
+  drawn extra frame is upscaled on its own. With `extra_frames = fsr` the
+  vectors and the fighters' pass are made as without an upscaler, only while
+  frames are generated, and the TV image is copied before the HUD for the
+  generation. `gsr1` is Qualcomm's Snapdragon GSR 1, its
   fragment shader as published (`runtime/third_party/snapdragon-gsr`) with a
   few words of its text changed when it is compiled: Vulkan's GLSL version, its
   uniform block and edge direction on, and two numbers held inside a half
@@ -3677,15 +3681,15 @@ auto`, `640x360`, `854x480`, `960x540`, `1280x720`, `1920x1080`,
 1, 1.5, 2, 3 or 4; default auto, the scale that covers the primary
 display's height in pixels; the launcher lists them all on computers,
 and Automatic, 640x360, 960x540 and 1280x720 to 2560x1440 on Android) and
-`upscaler = off`, `fsr3` or `fsr4` (default off: the game shows what it
-draws; on, AMD's FidelityFX Super Resolution makes the picture at
-`upscale_to`'s size from the one drawn at `resolution`; computers only,
-Android keeps it off) and `upscale_to = auto`, `1280x720`, `1920x1080`,
+`upscaler = off`, `bilinear`, `gsr1`, `fsr3` or `fsr4` (default off: the
+game shows what it draws; on, a smooth stretch, Snapdragon GSR 1 or AMD's
+FidelityFX Super Resolution makes the picture at `upscale_to`'s size from the
+one drawn at `resolution`; FSR on computers only, Android reads it as off) and `upscale_to = auto`, `1280x720`, `1920x1080`,
 `2560x1440`, `3840x2160` or `5120x2880` (default auto: the display's
 height over 720 exactly, so 1.5 on 1080p; with the upscaler on,
 `resolution = auto` is half of it and the game never draws larger than it
 shows; the window takes this size) and `sharpness = 0` to `100` (percent,
-default 50: FSR's RCAS sharpening, 0 none) and `frame_rate = 60`, `120`,
+default 50: FSR's RCAS sharpening, 0 none; the other upscalers do not read it) and `frame_rate = 60`, `120`,
 `180` or `240` (default 60; Android 120, and a higher one reads as 120
 there: frames shown a second, fitted to the primary display or the one the
 window opens on, whichever is faster, by `display::fitted_rate`) with
