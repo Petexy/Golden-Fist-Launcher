@@ -970,6 +970,9 @@ public: // (upscale.cpp's helpers use them)
         float m[16];
         int32_t last; // the same draw of the last frame (its place in the list; -1: none)
         bool moved;   // its matrix is not that one's
+        bool skinned = false;    // its vertices are ones a stream-out draw made this frame:
+        uint32_t vertices[4] = {}; // where (latte::abi::Buffer), kept for the next frame's vectors
+        uint32_t base_vertex = 0;
     };
     // A camera as the title's constants hold it: 4 x 4, row vectors (a point
     // p is p x M), each row's four floats in turn.
@@ -993,6 +996,11 @@ public: // (upscale.cpp's helpers use them)
         VkCullModeFlags cull = VK_CULL_MODE_NONE;
         VkFrontFace front = VK_FRONT_FACE_COUNTER_CLOCKWISE;
         uint32_t camera = 0; // in UpscaleMotion::cameras
+        // Not the velocity pass's but a scene's draw (a person of the stage):
+        // its world matrix, the last frame's and that one's base vertex.
+        bool stage = false;
+        uint32_t last_base_vertex = 0;
+        float world[16] = {}, last_world[16] = {};
     };
     // What the upscaler has seen: its last picture (a title frame's or an
     // extra frame's: one history for both, in the order they are drawn), the
@@ -1129,10 +1137,13 @@ private:
     // viewport), made in the slot.
     void upscale_motion_start();
     // (True: one of the velocity pass's, noted.)
+    // `vertices`: vertex buffer 1's guest address.
     bool upscale_motion_draw(const Registers& regs, const ShaderModule* vs, const latte::abi::DrawConstants& dc,
-                             const Target* color, const Target* depth, bool scene, Scale pass_scale, bool indexed,
+                             uint32_t vertices, const Target* color, const Target* depth, bool scene, Scale pass_scale, bool indexed,
                              VkDeviceSize index_offset, uint32_t count, VkPrimitiveTopology topology, bool restart,
                              uint32_t draw_index);
+    // From a stream-out draw: it writes skinned vertices from this guest address on.
+    void upscale_motion_skinned(uint32_t address);
     // A replayed draw's constants where the CPU can read them (null: not there).
     const uint8_t* replayed_constants(const latte::abi::Buffer& buffer, uint32_t size) const;
     // Into upscale_mv_.image for `colour` (the slot's picture): motion,
@@ -1148,6 +1159,11 @@ private:
         // cameras they were drawn with.
         uint64_t pass = UINT64_MAX;
         std::vector<UpscaleMotionDraw> draws;
+        // The title frame's skinned vertices (guest addresses, sorted when
+        // asked), and those the velocity pass drew.
+        uint64_t skinned_frame = UINT64_MAX;
+        std::vector<uint32_t> skinned, fighter_vertices;
+        bool skinned_sorted = false;
         std::vector<UpscaleCamera> cameras;
         UpscaleCamera camera{}; // the frame's camera (its first velocity draw's, else a scene draw's)
         int camera_from = 0;    // 0 none, 1 the velocity pass, 2 a scene draw
@@ -1184,7 +1200,7 @@ private:
         VkQueryPool queries = VK_NULL_HANDLE;
         bool query_written[kTimed] = {};
         uint32_t query_next = 0;
-        uint64_t frames = 0, timed = 0, draws_drawn = 0, cuts_title = 0, cuts_jump = 0, none = 0, scene_cameras = 0;
+        uint64_t frames = 0, timed = 0, draws_drawn = 0, stage_drawn = 0, cuts_title = 0, cuts_jump = 0, none = 0, scene_cameras = 0;
         double gpu_ms = 0, gpu_max_ms = 0;
         double moved_max = 0, turned_max = 0; // the most the camera moved, turned in a frame (not a cut)
         double stage_turned_max = 0;          // and the stage under it

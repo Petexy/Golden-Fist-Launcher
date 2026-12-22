@@ -11,7 +11,16 @@
 //     and of the last one, both frames' camera in its constant block 7) drawn
 //     again at the picture's size with shaders of ours, tested against the
 //     scene's depth (a polygon hidden in the scene stays hidden), jittered
-//     as the scene was so that it covers the pixels the scene's depth has.
+//     as the scene was so that it covers the pixels the scene's depth has;
+//  3. with them, the people of the stage (a bar's guests, dancers): the title
+//     skins those it shows with stream-out draws as it does the fighters, but
+//     its velocity pass leaves them out. Their draws are the scene's whose
+//     vertex buffer 1 a stream-out draw of this frame wrote and the velocity
+//     pass has not drawn (positions first in it, four floats, as there). The
+//     last frame's vertices are those its same draw read (UpscaleWorld), still
+//     in the title's ring. Of two people of one model the wrong one can be
+//     taken in the frame one of them leaves the view: a vertex more than a
+//     metre from its last place is taken as not moved.
 // What it needs is noted as the frame draws (draw.cpp): the velocity pass's
 // draws (vertex shader kVelocityProgram), and of the scene's (upscale.cpp's
 // scene draws): its depth buffer, its viewport, and its camera when no
@@ -98,6 +107,7 @@ constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspe
 // surfaces: drawn a little nearer, by this fraction of their distance (about
 // 2 cm at a fighter's 5 m), the same pixels.
 constexpr float kPull = 0.004f;
+constexpr float kPersonStep = 100.0f; // the most a vertex of the stage's people moves in a frame (cm)
 
 // ------------------------------------------------------------- shaders (ours)
 
@@ -142,7 +152,7 @@ constexpr const char* kFighterVertexShader = R"(#version 460
 layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
 struct Draw {
     uvec4 current, last; // vertex buffers: address (low bits: the first byte's misalignment), size, stride
-    uvec4 misc;          // x: base vertex
+    uvec4 misc;          // base vertices: this frame's, the last one's; the most a vertex moves (float; 0: the title's rule)
     mat4 view, last_view, projection, last_projection; // (columns: the title's rows)
 };
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Draws { Draw d[]; };
@@ -163,13 +173,15 @@ vec4 position(uvec4 b, uint vertex) {
 }
 void main() {
     Draws draws = Draws(pass.draws);
-    uint vertex = uint(gl_VertexIndex) + draws.d[pass.index].misc.x;
-    vec4 p = position(draws.d[pass.index].current, vertex);
-    vec4 q = position(draws.d[pass.index].last, vertex);
+    uvec4 misc = draws.d[pass.index].misc;
+    vec4 p = position(draws.d[pass.index].current, uint(gl_VertexIndex) + misc.x);
+    vec4 q = position(draws.d[pass.index].last, uint(gl_VertexIndex) + misc.y);
+    float most = uintBitsToFloat(misc.z);
+    if (most > 0.0 && distance(p.xyz, q.xyz) > most) q = p;
     vec4 now = draws.d[pass.index].view * p;
     vec4 before = draws.d[pass.index].last_view * q;
     vec3 moved = now.xyz - before.xyz;
-    if (dot(moved, moved) > 1e6) before = draws.d[pass.index].last_view * p; // (the title's: put elsewhere)
+    if (most == 0.0 && dot(moved, moved) > 1e6) before = draws.d[pass.index].last_view * p; // (the title's: put elsewhere)
     last_clip = draws.d[pass.index].last_projection * before;
     gl_Position = draws.d[pass.index].projection * vec4(now.xyz * (1.0 - pass.pull), now.w);
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
@@ -187,7 +199,7 @@ void main() {
     vec2 v = vec2(0.0);
     if (last_clip.w > 0.0) v = (last_clip.xy / last_clip.w) * pass.viewport.xz + pass.viewport.yw - (gl_FragCoord.xy - pass.jitter.xy);
     motion = v;
-    fighter = 1.0;
+    fighter = pass.jitter.z;
 }
 )";
 
@@ -206,7 +218,7 @@ struct FighterPush {
     uint32_t index;
     float pull;
     float viewport[4];
-    float jitter[4];
+    float jitter[4]; // x, y; whether it is a fighter's (the mask)
 };
 static_assert(sizeof(FighterPush) == 48);
 
@@ -260,6 +272,15 @@ bool invert(const double* m, double* out) {
 
 void widen(const float* f, double* d) {
     for (int i = 0; i < 16; ++i) d[i] = f[i];
+}
+
+// `view` for vertices that have a world matrix of their own: world x view.
+void in_world(const float* world, float* view) {
+    double a[16], b[16], c[16];
+    widen(world, a);
+    widen(view, b);
+    multiply(a, b, c);
+    for (int i = 0; i < 16; ++i) view[i] = static_cast<float>(c[i]);
 }
 
 bool finite(const float* m, int n) {
@@ -516,10 +537,22 @@ const uint8_t* Renderer::replayed_constants(const latte::abi::Buffer& buffer, ui
     return nullptr;
 }
 
+void Renderer::upscale_motion_skinned(uint32_t address) {
+    UpscaleMotion& m = upscale_mv_;
+    if (m.skinned_frame != frame_number_) {
+        m.skinned_frame = frame_number_;
+        m.skinned.clear();
+        m.fighter_vertices.clear();
+    }
+    m.skinned.push_back(address);
+    m.skinned_sorted = false;
+}
+
 // From Renderer::draw (its final constants, its indices in the upload ring):
 // a draw of the scene, or one into an RG16F target (the velocity pass's?).
 bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs, const latte::abi::DrawConstants& dc,
-                                   const Target* color, const Target* depth, bool scene, Scale pass_scale, bool indexed,
+                                   uint32_t vertices, const Target* color, const Target* depth, bool scene,
+                                   Scale pass_scale, bool indexed,
                                    VkDeviceSize index_offset, uint32_t count, VkPrimitiveTopology topology,
                                    bool restart, uint32_t draw_index) {
     UpscaleMotion& m = upscale_mv_;
@@ -535,10 +568,31 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
         m.world_next = 0;
         m.camera_from = 0;
         m.scene_depth = nullptr;
+        if (!extra && m.skinned_frame != u.frame) m.skinned.clear();
         if (!extra) m.camera_draw = UINT32_MAX;
     }
     const auto block = [&](uint32_t index, uint32_t bytes) {
         return extra ? replayed_constants(dc.vs_cb[index], bytes) : guest_block(regs, index, bytes);
+    };
+    // This draw, to draw again (its last vertices still to be filled in).
+    const auto noted = [&] {
+        UpscaleMotionDraw d;
+        std::memcpy(d.current, &dc.vb[1], 16);
+        d.base_vertex = d.last_base_vertex = dc.base_vertex;
+        d.indexed = indexed;
+        d.count = count;
+        d.restart = restart;
+        d.topology = topology;
+        const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
+        d.cull = (mode & 1 ? VK_CULL_MODE_FRONT_BIT : 0) | (mode & 2 ? VK_CULL_MODE_BACK_BIT : 0);
+        d.front = (mode >> 2) & 1 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        if (indexed) {
+            // (32-bit, as drawn. Not copied: reading the ring, uncached memory,
+            // took the command processor 1.5 ms a picture.)
+            d.first = index_offset;
+            d.turn = ring_turns_[index_offset / ring_.chunk_size()];
+        }
+        return d;
     };
     if (scene) {
         if (m.scene_depth == nullptr) {
@@ -582,6 +636,31 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
                 // (One not drawn before: with the stage if it is turned.)
                 world.moved = world.last >= 0 ? !same_world(last[static_cast<size_t>(world.last)].m, world.m)
                                               : world.m[2] != 0 || world.m[8] != 0;
+                // (Its vertices skinned this frame, and no fighter's: a person of the stage.)
+                if (vertices != 0 && vs->info.vb_extent[1] >= 12 && dc.vb[1].size != 0 && dc.vb[1].stride >= 16 &&
+                    count != 0 && !m.skinned.empty() && (regs[reg::DB_DEPTH_CONTROL] & 4)) {
+                    if (!m.skinned_sorted) {
+                        std::sort(m.skinned.begin(), m.skinned.end());
+                        std::sort(m.fighter_vertices.begin(), m.fighter_vertices.end());
+                        m.skinned_sorted = true;
+                    }
+                    world.skinned = std::binary_search(m.skinned.begin(), m.skinned.end(), vertices) &&
+                                    !std::binary_search(m.fighter_vertices.begin(), m.fighter_vertices.end(), vertices);
+                }
+                if (world.skinned) {
+                    std::memcpy(world.vertices, &dc.vb[1], 16);
+                    world.base_vertex = dc.base_vertex;
+                    if (world.last >= 0 && h.worlds[static_cast<size_t>(world.last)].skinned) {
+                        const UpscaleWorld& before = h.worlds[static_cast<size_t>(world.last)];
+                        UpscaleMotionDraw d = noted();
+                        d.stage = true;
+                        std::memcpy(d.last, before.vertices, 16);
+                        d.last_base_vertex = before.base_vertex;
+                        std::memcpy(d.world, world.m, 64);
+                        std::memcpy(d.last_world, before.m, 64);
+                        m.draws.push_back(d);
+                    }
+                }
                 m.worlds.push_back(world);
                 m.mark = world.moved ? static_cast<int>(UpscaleMotion::kMark) : 0;
             }
@@ -602,25 +681,11 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
         m.camera = camera;
         m.camera_from = 1;
     }
-    UpscaleMotionDraw d;
-    std::memcpy(d.current, &dc.vb[1], 16);
+    UpscaleMotionDraw d = noted();
     std::memcpy(d.last, &dc.vb[2], 16);
-    d.base_vertex = dc.base_vertex;
-    d.indexed = indexed;
-    d.count = count;
-    d.restart = restart;
-    d.topology = topology;
-    const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
-    d.cull = (mode & 1 ? VK_CULL_MODE_FRONT_BIT : 0) | (mode & 2 ? VK_CULL_MODE_BACK_BIT : 0);
-    d.front = (mode >> 2) & 1 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
     d.camera = static_cast<uint32_t>(m.cameras.size() - 1);
-    if (indexed) {
-        // (32-bit, as drawn. Not copied: reading the ring, uncached memory,
-        // took the command processor 1.5 ms a picture.)
-        d.first = index_offset;
-        d.turn = ring_turns_[index_offset / ring_.chunk_size()];
-    }
     m.draws.push_back(d);
+    if (!extra) m.fighter_vertices.push_back(vertices), m.skinned_sorted = false;
     return true;
 }
 
@@ -805,14 +870,21 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         FighterDraw* out = reinterpret_cast<FighterDraw*>(upload(sizeof(FighterDraw) * m.draws.size(), 16, records));
         for (size_t i = 0; i < m.draws.size(); ++i) {
             const UpscaleMotionDraw& d = m.draws[i];
-            const UpscaleCamera& k = extra ? cam : m.cameras[d.camera]; // (theirs is not blended)
+            const UpscaleCamera& k = extra || d.stage ? cam : m.cameras[d.camera]; // (theirs is not blended)
             FighterDraw& f = out[i];
             std::memcpy(f.current, d.current, 16);
             std::memcpy(f.last, pose_same ? d.current : d.last, 16);
             f.misc[0] = d.base_vertex;
-            f.misc[1] = f.misc[2] = f.misc[3] = 0;
+            f.misc[1] = d.last_base_vertex;
+            f.misc[2] = f.misc[3] = 0;
             std::memcpy(f.view, k.view, 64);
             std::memcpy(f.last_view, own_view ? last.view : k.last_view, 64);
+            if (d.stage) { // (the last picture's own vertices, of the same pose or not)
+                std::memcpy(f.last, d.last, 16);
+                f.misc[2] = std::bit_cast<uint32_t>(kPersonStep);
+                in_world(d.world, f.view);
+                in_world(d.last_world, f.last_view);
+            }
             std::memcpy(f.projection, k.projection, 64);
             std::memcpy(f.last_projection, follows ? last.projection : k.projection, 64);
         }
@@ -898,7 +970,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     }
 
     // 2. The fighters' own, over it, where the scene shows them.
-    uint32_t drawn = 0;
+    uint32_t drawn = 0, people = 0;
     {
         VkRenderingAttachmentInfo ca[2]{};
         for (int i = 0; i < 2; ++i) {
@@ -956,6 +1028,8 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
                 vkCmdSetPrimitiveTopology(c, d.topology);
                 vkCmdSetPrimitiveRestartEnable(c, d.restart);
                 push.index = static_cast<uint32_t>(i);
+                push.jitter[2] = d.stage ? 0.0f : 1.0f;
+                people += d.stage;
                 vkCmdPushConstants(c, m.fighter_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                    sizeof push, &push);
                 if (d.indexed) vkCmdDrawIndexed(c, d.count, 1, static_cast<uint32_t>(d.first / 4), 0, 0);
@@ -974,7 +1048,8 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     bound_pipeline_ = nullptr;
     dynamic_valid_ = false;
     ++m.frames;
-    m.draws_drawn += drawn;
+    m.draws_drawn += drawn - people;
+    m.stage_drawn += people;
     m.made = extra ? UINT64_MAX : frame_number_; // (dumped: the title frames')
     m.colour = &colour;
     m.width = w;
@@ -1080,15 +1155,16 @@ void Renderer::upscale_motion_report() {
     UpscaleMotion& m = upscale_mv_;
     if (!m.on || (m.frames == 0 && m.none == 0)) return;
     std::fprintf(stderr, "ttt2: upscale: motion vectors in %llu frames (%llu with the scene's camera, %llu without a camera), "
-                         "%.1f fighter draws a frame; cuts: %llu by the title, %llu jumps; the camera moved at most %.1f "
+                         "%.1f fighter draws a frame and %.1f of the stage's people; cuts: %llu by the title, %llu jumps; the camera moved at most %.1f "
                          "(battle frame %u), turned %.2f degrees (%u), the stage turned %.2f; %.3f ms a frame on the GPU (%.3f max, %llu timed)\n",
                  static_cast<unsigned long long>(m.frames), static_cast<unsigned long long>(m.scene_cameras),
                  static_cast<unsigned long long>(m.none),
                  m.frames ? static_cast<double>(m.draws_drawn) / static_cast<double>(m.frames) : 0.0,
+                 m.frames ? static_cast<double>(m.stage_drawn) / static_cast<double>(m.frames) : 0.0,
                  static_cast<unsigned long long>(m.cuts_title), static_cast<unsigned long long>(m.cuts_jump), m.moved_max,
                  m.moved_at, m.turned_max, m.turned_at, m.stage_turned_max, m.timed ? m.gpu_ms / static_cast<double>(m.timed) : 0.0,
                  m.gpu_max_ms, static_cast<unsigned long long>(m.timed));
-    m.frames = m.none = m.scene_cameras = m.draws_drawn = m.cuts_title = m.cuts_jump = m.timed = 0;
+    m.frames = m.none = m.scene_cameras = m.draws_drawn = m.stage_drawn = m.cuts_title = m.cuts_jump = m.timed = 0;
     m.gpu_ms = m.gpu_max_ms = m.moved_max = m.turned_max = m.stage_turned_max = 0;
     m.moved_at = m.turned_at = 0;
 }
