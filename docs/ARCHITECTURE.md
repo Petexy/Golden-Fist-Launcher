@@ -612,7 +612,13 @@ attachment formats and blend state.
   output is 1920x1080 at most, and the swapchain is no larger than that. An
   Adreno 740 at 680 MHz takes 0.24 ms for GSR 1 into 1920x1080 and 0.09 ms
   for the bilinear stretch (`tests/gsr1_smoke.cpp`, which also counts pixels
-  further from the bilinear stretch than GSR 1 may go: none).
+  further from the bilinear stretch than GSR 1 may go: none). A fight's
+  whole frame there (Tulip Festival, two of the title's fighters, 2026-12-22):
+  7.0 ms at 1280x720, 8.2 at 1920x1080, 6.8 with GSR 1 from 960x540 to
+  1920x1080, 12.0 with FSR 3 between the same sizes (FSR itself 4.3): FSR 3
+  costs such a GPU more than drawing the larger picture. On an Adreno 618,
+  to 1280x720: 18.4 ms native, 17.3 with GSR 1 from 960x540, 16.7 with the
+  bilinear stretch.
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,
   sched_setaffinity; phones' kernels mostly lack the uclamp that

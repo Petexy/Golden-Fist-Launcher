@@ -213,6 +213,8 @@ for way in "greyed-enter press:Return" "greyed-pad pad:south" "greyed-right pres
     hasnt "$h" '@cue toggle'
     [ -z "$(display_value "$h" upscale_to)" ] || fail "$name: a greyed Upscale to was written"
 done
+first=fsr3 # (what Right on Off chooses; ARM64: Snapdragon GSR 1 comes first)
+[ "$(uname -m)" = aarch64 ] && first=gsr1
 for way in "upscale-right press:Right 1280x720" "upscale-left press:Left 5120x2880" "upscale-enter press:Return 1280x720" \
     "upscale-pad pad:south 1280x720" "upscale-click click:upscale-to 1280x720" "upscale-arrow tap:upscale-to@30 1280x720" \
     "upscale-chip tap:sv/chips/3 2560x1440"; do
@@ -221,7 +223,8 @@ for way in "upscale-right press:Right 1280x720" "upscale-left press:Left 5120x28
     run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:upscaler;wait:0.4;press:Right;focus:upscale-to;wait:0.4;$step;wait:0.5;quit"
     clean "$h"
     hasnt "$h" '@cue refuse'
-    [ "$(display_value "$h" upscaler)" = fsr3 ] || fail "$name: Upscaling is '$(display_value "$h" upscaler)', not fsr3"
+    [ "$(display_value "$h" upscaler)" = "$first" ] ||
+        fail "$name: Upscaling is '$(display_value "$h" upscaler)', not $first"
     [ "$(display_value "$h" upscale_to)" = "$want" ] ||
         fail "$name: Upscale to is '$(display_value "$h" upscale_to)' after $step, not $want"
 done
