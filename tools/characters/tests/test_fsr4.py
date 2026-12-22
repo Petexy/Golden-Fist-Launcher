@@ -47,7 +47,7 @@ def digest_of(files):
     try:
         for name, text in files.items():
             os.makedirs(os.path.dirname(os.path.join(folder, name)) or folder, exist_ok=True)
-            with open(os.path.join(folder, name), 'w') as f:
+            with open(os.path.join(folder, name), 'w', newline='') as f:  # (as the archive: no CRLF on Windows)
                 f.write(text)
         return fsr4.files_digest(folder)
     finally:
@@ -147,7 +147,8 @@ class Fsr4(unittest.TestCase):
         # (nothing left beside it or in the cache but the downloads)
         self.assertEqual(os.listdir(os.path.dirname(self.where)), ['fsr4'])
         self.assertEqual(os.listdir(self.work), ['downloads'])
-        self.assertEqual(oct(os.stat(self.where).st_mode & 0o777), '0o755')
+        if os.name == 'posix':
+            self.assertEqual(oct(os.stat(self.where).st_mode & 0o777), '0o755')
         # Again: the downloads kept are used, the folder replaced whole.
         values2, lines2, _ = self.get()
         self.assertEqual(sum('already downloaded' in line for line in lines2), 6)

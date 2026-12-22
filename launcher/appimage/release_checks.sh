@@ -33,6 +33,7 @@ release_license_files=(
     launcher/ui/fonts/BarlowCondensed/OFL.txt
     launcher/ui/fonts/JetBrainsMono/OFL.txt
     launcher/ui/fonts/FiraSans/OFL.txt
+    licenses/FidelityFX-SDK.txt
     licenses/SDL/LICENSE.txt
     licenses/SDL/edid.txt
     licenses/SDL/hidapi.txt
