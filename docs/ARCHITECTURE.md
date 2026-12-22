@@ -500,7 +500,10 @@ attachment formats and blend state.
   is drawn over it at the output size. FSR gets the composite, the scene's
   depth (not inverted, infinite far), motion vectors (the scene's depth
   reprojected with this and the last frame's camera from the title's
-  constants, then the fighters' velocity pass drawn again over it; render
+  constants, and with the stage's own step: the title's camera does not turn
+  in a fight, the stage does, in its draws' world matrices, while the ground
+  of an endless stage does not, so the scene's stencil keeps which of the two
+  each pixel is; then the fighters' velocity pass drawn again over it; render
   pixels, y down) and the jitter (FSR's Halton (2, 3) sequence, a viewport
   offset on the scene's draws only, on while FSR runs). It comes through
   AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in

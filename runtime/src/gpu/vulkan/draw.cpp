@@ -2302,6 +2302,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     give_addresses(dc);
     // The upscaler's motion vectors (upscale_motion.cpp): the scene's draws
     // (its depth, viewport, camera) and the velocity pass's, noted.
+    upscale_mv_.mark = -1;
     if (upscale_mv_.on && !replaying_ && colors[0] != nullptr && (scene_draw || colors[0]->format == 0x810)) {
         upscale_motion_draw(regs, vs, dc, colors[0], depth, scene_draw, pass_scale, indexed, index_offset,
                             indexed ? index_count : vertex_count, topology, restart_enabled);
@@ -2700,6 +2701,14 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         state.stencil_op[face] = {(v >> 11) & 7, (v >> 14) & 7, (v >> 17) & 7, (v >> 8) & 7};
         const uint32_t m = face ? ref_bf : ref;
         state.stencil_mask[face] = {m & 0xFF, (m >> 8) & 0xFF, (m >> 16) & 0xFF};
+    }
+    if (upscale_mv_.mark >= 0 && has_stencil_aspect && !stencil && state.depth_test && state.depth_write) {
+        // A draw of the scene leaves its mark for the upscaler's vectors (upscale_motion.cpp).
+        state.stencil_test = VK_TRUE;
+        for (int face = 0; face < 2; ++face) {
+            state.stencil_op[face] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS};
+            state.stencil_mask[face] = {static_cast<uint32_t>(upscale_mv_.mark), 0xFF, 0x80};
+        }
     }
     const bool all = !dynamic_valid_;
     const auto differs = [&](const auto& a, const auto& b) { return all || std::memcmp(&a, &b, sizeof(a)) != 0; };

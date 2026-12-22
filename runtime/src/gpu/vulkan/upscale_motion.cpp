@@ -3,8 +3,9 @@
 // the last frame minus where it is now, in the picture's pixels (y down,
 // without the jitter), made on the GPU in the upscaler's slot:
 //  1. the camera's, for every pixel: the scene's depth reprojected with this
-//     and the last frame's view-projection (a compute shader); a pixel
-//     without depth (the sky, the far plane) moves with the camera's turn;
+//     and the last frame's view-projection (a compute shader), and with the
+//     stage's own step (below); a pixel without depth (the sky, the far
+//     plane) moves with their turn;
 //  2. the fighters' own, over it: the title's velocity pass (its motion
 //     blur's, before the scene: the fighters' skinned vertices of this frame
 //     and of the last one, both frames' camera in its constant block 7) drawn
@@ -26,6 +27,18 @@
 // taken as not moved (a fighter put somewhere else); the map gets half the
 // difference of their NDC (y up), each polygon stretched along it.
 //
+// The title's world is the fight's, not the stage's: its camera only moves
+// along (its view has no turn in a fight), and where the camera circles, the
+// stage turns and slides under the fighters. A draw of the stage has that in
+// its world matrix (constant block 2, rows 0-3, object -> world); others,
+// the ground of an endless stage with what grows on it, keep theirs. Matched
+// with the same draw of the last frame (vertex shader, vertex count, order),
+// a matrix gives the draw's step, world(last)^-1 x world(now): the step most
+// draws share is the stage's (what moves by itself on it, a sail or a bird,
+// has another). Which of the two a pixel took is kept in the scene's stencil
+// (kMovedMark), written by the draws that write its depth: the title's scene
+// draws have no stencil test of their own.
+//
 // No history (UpscaleFrame::reset) across a cut: the title's last view is
 // not the one the last frame had, or the camera jumped (moved more than
 // 1.5 m, turned more than 20 degrees or zoomed by more than a fifth).
@@ -44,6 +57,7 @@
 #include <shaderc/shaderc.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -60,6 +74,9 @@ using namespace latte;
 constexpr uint64_t kVelocityProgram = 0xbad849ba2f9e0241ull; // the title's velocity pass (title/roster.cpp too)
 constexpr uint32_t kVelocityFormat = 0x810;                    // its map: RG16F (256x256)
 constexpr uint32_t kCameraBlock = 7;
+constexpr uint32_t kWorldBlock = 2;
+constexpr uint32_t kMovedMark = 0x80; // the stencil's bit: drawn with a world matrix that moved
+constexpr uint32_t kStencilViewKey = 0x80000001u;
 constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspect alone, as it is
 // The fighters' polygons are tested against the scene's depth of the same
 // surfaces: drawn a little nearer, by this fraction of their distance (about
@@ -74,15 +91,20 @@ constexpr double kCutMove = 150, kCutTurn = 20, kCutZoom = 0.2;
 
 // The camera's vectors: a pixel's NDC (its depth) reprojected.
 constexpr const char* kCameraShader = R"(#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D depth_map;
 layout(set = 0, binding = 1, rg16f) uniform writeonly image2D motion;
+layout(set = 0, binding = 2) uniform usampler2D mark_map;
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Reproject { mat4 m; };
 layout(push_constant) uniform Camera {
-    mat4 reproject; // this frame's NDC (x, y, z, 1) -> the last frame's clip position
+    mat4 reproject; // this frame's NDC (x, y, z, 1) -> the last frame's clip position, for what moved with the stage
     vec4 viewport;  // NDC -> picture pixels: x scale, x offset, y scale, y offset
     vec4 size;      // the picture's width and height; depth-map pixels a picture pixel, x and y
-    vec4 depth;     // depth -> NDC z: offset, scale; whether there is a depth map
-    vec4 jitter;    // the scene's jitter (picture pixels): a pixel's depth is of the point at its middle minus it
+    vec4 depth;     // depth -> NDC z: offset, scale; whether there is a depth map, and marks of what moved with the stage
+    vec2 jitter;    // the scene's jitter (picture pixels): a pixel's depth is of the point at its middle minus it
+    Reproject still; // `reproject` for what did not
 } cam;
 void main() {
     uvec2 p = gl_GlobalInvocationID.xy;
@@ -90,9 +112,10 @@ void main() {
     vec2 m = vec2(p) + 0.5;
     float d = 1.0;
     if (cam.depth.z != 0.0) d = texelFetch(depth_map, ivec2(m * cam.size.zw), 0).r;
-    vec2 c = m - cam.jitter.xy;
+    vec2 c = m - cam.jitter;
     vec4 ndc = vec4((c - cam.viewport.yw) / cam.viewport.xz, (d - cam.depth.x) / cam.depth.y, 1.0);
-    vec4 q = cam.reproject * ndc;
+    bool moved = cam.depth.w == 0.0 || d >= 1.0 || (texelFetch(mark_map, ivec2(m * cam.size.zw), 0).r & 0x80u) != 0u;
+    vec4 q = moved ? cam.reproject * ndc : cam.still.m * ndc;
     vec2 v = vec2(0.0);
     if (q.w > 0.0) v = (q.xy / q.w) * cam.viewport.xz + cam.viewport.yw - c;
     imageStore(motion, ivec2(p), vec4(v, 0.0, 0.0));
@@ -161,7 +184,8 @@ struct CameraPush {
     float viewport[4];
     float size[4];
     float depth[4];
-    float jitter[4];
+    float jitter[2];
+    uint32_t still[2]; // the buffer's address
 };
 static_assert(sizeof(CameraPush) == 128);
 
@@ -261,6 +285,61 @@ bool read_camera(const Registers& regs, Renderer::UpscaleCamera& camera) {
     return rigid(camera.view) && rigid(camera.last_view) && perspective(camera.projection);
 }
 
+// A world matrix in the first rows of constant block 2 (last column 0 0 0 1).
+bool read_world(const Registers& regs, float* m) {
+    const uint32_t address = regs[reg::SQ_ALU_CONST_CACHE_VS_0 + kWorldBlock * 4] << 8;
+    const uint32_t size = regs[reg::SQ_ALU_CONST_BUFFER_SIZE_VS_0 + kWorldBlock * 4] << 8;
+    if (address == 0 || size < 64 || !guest_memory_committed(address, 64)) return false;
+    std::memcpy(m, guest_pointer(address), 64);
+    if (!finite(m, 16) || m[3] != 0 || m[7] != 0 || m[11] != 0 || m[15] != 1) return false;
+    for (int i = 0; i < 12; ++i) {
+        if (std::fabs(m[i]) > 1e4f) return false;
+    }
+    return true;
+}
+
+bool same_world(const float* a, const float* b) {
+    for (int i = 0; i < 15; ++i) {
+        if (std::fabs(a[i] - b[i]) > (i < 12 ? 1e-6f : 1e-2f)) return false;
+    }
+    return true;
+}
+
+// The stage's step from the last frame to this one (row vectors: a point of
+// the stage at p is at p x step now): the one most of the draws whose world
+// matrix moved took. False when they do not agree on one.
+bool stage_step(const std::vector<Renderer::UpscaleWorld>& last, const std::vector<Renderer::UpscaleWorld>& now,
+                double* step) {
+    constexpr size_t kMost = 256, kTried = 32;
+    std::vector<std::array<double, 16>> steps;
+    for (const auto& n : now) {
+        if (!n.moved || n.last < 0) continue;
+        double a[16], b[16], inverse[16];
+        widen(last[static_cast<size_t>(n.last)].m, a);
+        widen(n.m, b);
+        if (!invert(a, inverse)) continue;
+        multiply(inverse, b, steps.emplace_back().data());
+        if (steps.size() == kMost) break;
+    }
+    const auto same = [](const std::array<double, 16>& a, const std::array<double, 16>& b) {
+        for (int i = 0; i < 15; ++i) {
+            if (std::fabs(a[i] - b[i]) > (i < 12 ? 2e-4 : 2.0)) return false; // (the translation's row: cm)
+        }
+        return true;
+    };
+    size_t best = 0, most = 0;
+    const size_t tried = std::min(steps.size(), kTried);
+    for (size_t k = 0; k < tried && most * 2 <= steps.size(); ++k) {
+        const size_t i = k * steps.size() / tried;
+        const size_t agree = static_cast<size_t>(
+            std::count_if(steps.begin(), steps.end(), [&](const auto& other) { return same(steps[i], other); }));
+        if (agree > most) most = agree, best = i;
+    }
+    if (most < 3 || most * 4 < steps.size()) return false;
+    std::copy(steps[best].begin(), steps[best].end(), step);
+    return true;
+}
+
 bool same_camera(const Renderer::UpscaleCamera& a, const Renderer::UpscaleCamera& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
 
 std::string env(const char* name) {
@@ -303,7 +382,7 @@ void Renderer::upscale_motion_start() {
     };
     const VkDescriptorType sampled = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, storage = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     VkDescriptorSetLayout none = VK_NULL_HANDLE;
-    m.camera_layout = layout({sampled, storage}, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(CameraPush),
+    m.camera_layout = layout({sampled, storage, sampled}, VK_SHADER_STAGE_COMPUTE_BIT, sizeof(CameraPush),
                              VK_SHADER_STAGE_COMPUTE_BIT, m.camera_set);
     m.fighter_layout = layout({}, 0, sizeof(FighterPush), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, none);
     m.camera_pipeline = upscale_motion_pipeline(0);
@@ -423,6 +502,9 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
         m.draws.clear();
         m.indices.clear();
         m.cameras.clear();
+        m.worlds.clear();
+        m.world_used.assign(m.last_worlds.size(), false);
+        m.world_next = 0;
         m.camera_from = 0;
         m.scene_depth = nullptr;
     }
@@ -440,6 +522,28 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
         }
         if (m.camera_from == 0 && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) && read_camera(regs, m.camera)) {
             m.camera_from = 2;
+        }
+        if ((vs->info.constant_bank_mask >> kWorldBlock) & 1) {
+            UpscaleWorld world{vs, count, {}, -1, false};
+            if (read_world(regs, world.m)) {
+                // The same draw of the last frame: the next one like it after the last found.
+                const auto& last = m.last_worlds;
+                if (m.worlds_frame + 1 == frame_number_) {
+                    for (size_t i = 0; i < last.size(); ++i) {
+                        const size_t k = (m.world_next + i) % last.size();
+                        if (last[k].count != count || last[k].shader != vs || m.world_used[k]) continue;
+                        world.last = static_cast<int32_t>(k);
+                        m.world_used[k] = true;
+                        m.world_next = k + 1;
+                        break;
+                    }
+                }
+                // (One not drawn before: with the stage if it is turned.)
+                world.moved = world.last >= 0 ? !same_world(last[static_cast<size_t>(world.last)].m, world.m)
+                                              : world.m[2] != 0 || world.m[8] != 0;
+                m.worlds.push_back(world);
+                m.mark = world.moved ? kMovedMark : 0;
+            }
         }
         return false;
     }
@@ -486,6 +590,12 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     const int from = now ? m.camera_from : 0;
     const uint64_t last_frame = m.last_frame;
     const UpscaleCamera last = m.last;
+    double stage[16];
+    const bool stage_moves = now && m.worlds_frame + 1 == frame_number_ && stage_step(m.last_worlds, m.worlds, stage);
+    if (now) {
+        std::swap(m.last_worlds, m.worlds);
+        m.worlds_frame = frame_number_;
+    }
     if (from != 0) {
         m.last = m.camera;
         m.last_frame = frame_number_;
@@ -517,19 +627,25 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     // up to here); a depth view of it, kept with the target.
     Target* depth = const_cast<Target*>(m.scene_depth);
     if (depth != nullptr && (depth->clear_aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) depth = nullptr;
-    VkImageView depth_view = VK_NULL_HANDLE;
-    if (depth != nullptr) {
+    VkImageView depth_view = VK_NULL_HANDLE, stencil_view = VK_NULL_HANDLE;
+    const auto aspect_view = [&](uint32_t key, VkImageAspectFlags aspect) {
         for (const auto& [k, v] : depth->views) {
-            if (k == kDepthViewKey) depth_view = v;
+            if (k == key) return v;
         }
-        if (depth_view == VK_NULL_HANDLE) {
-            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            vci.image = depth->image.image;
-            vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            vci.format = depth->image.format;
-            vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
-            VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &depth_view));
-            depth->views.emplace_back(kDepthViewKey, depth_view);
+        VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vci.image = depth->image.image;
+        vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vci.format = depth->image.format;
+        vci.subresourceRange = {aspect, 0, 1, 0, 1};
+        VkImageView view = VK_NULL_HANDLE;
+        VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &view));
+        depth->views.emplace_back(key, view);
+        return view;
+    };
+    if (depth != nullptr) {
+        depth_view = aspect_view(kDepthViewKey, VK_IMAGE_ASPECT_DEPTH_BIT);
+        if (stage_moves && (depth->image.aspect & VK_IMAGE_ASPECT_STENCIL_BIT)) {
+            stencil_view = aspect_view(kStencilViewKey, VK_IMAGE_ASPECT_STENCIL_BIT);
         }
     }
     // The scene's viewport in the picture's pixels (the picture: the scene
@@ -546,7 +662,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     // This frame's view-projection and the last frame's (its projection, if
     // it was the frame before, else this one's).
     double view[16], projection[16], last_view[16], last_projection[16], now_vp[16], last_vp[16], inverse[16],
-        reproject[16];
+        reproject[16], still[16];
     widen(cam.view, view);
     widen(cam.projection, projection);
     widen(cam.last_view, last_view);
@@ -557,10 +673,21 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         ++m.none;
         return false;
     }
-    multiply(inverse, last_vp, reproject);
+    // (A point of the picture is one of the stage's: back by the stage's step, then the last frame's camera.)
+    double back[16], stage_turned = 0;
+    if (stage_moves && invert(stage, back)) {
+        double was[16];
+        multiply(inverse, back, was);
+        multiply(was, last_vp, reproject);
+        multiply(inverse, last_vp, still);
+        stage_turned = std::acos(std::clamp((stage[0] + stage[5] + stage[10] - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
+    } else {
+        multiply(inverse, last_vp, reproject);
+        std::copy(reproject, reproject + 16, still);
+    }
     // A cut: the title's last view is not the view the last frame had (the
     // title starts its motion blur again), or the camera jumped: moved more
-    // than kCutMove, turned more than kCutTurn, zoomed by more than kCutZoom.
+    // than kCutMove, turned (or the stage did) more than kCutTurn, zoomed by more than kCutZoom.
     bool title_cut = false;
     if (last_frame + 1 == frame_number_) {
         for (int i = 0; i < 16 && !title_cut; ++i) {
@@ -583,11 +710,12 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
                                    (c_now[2] - c_last[2]) * (c_now[2] - c_last[2]));
     const double turned = std::acos(std::clamp((trace - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
     const double zoomed = std::fabs(projection[5] / last_projection[5] - 1.0);
-    const bool jump = moved > kCutMove || turned > kCutTurn || zoomed > kCutZoom;
+    const bool jump = moved > kCutMove || turned > kCutTurn || stage_turned > kCutTurn || zoomed > kCutZoom;
     const bool cut = title_cut || jump;
     if (!cut) { // (the statistics: the most the camera moved, turned)
         if (moved > m.moved_max) m.moved_max = moved, m.moved_at = gpu::shown_fight_frame();
         if (turned > m.turned_max) m.turned_max = turned, m.turned_at = gpu::shown_fight_frame();
+        m.stage_turned_max = std::max(m.stage_turned_max, stage_turned);
     }
     m.cuts_title += title_cut;
     m.cuts_jump += jump && !title_cut;
@@ -624,7 +752,21 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         if (!m.indices.empty()) chunks_touched_ |= 1u << (indices / ring_.chunk_size());
     }
 
+    VkDeviceSize still_at = 0;
+    {
+        float f[16];
+        for (int i = 0; i < 16; ++i) f[i] = static_cast<float>(still[i]);
+        std::memcpy(upload(sizeof f, 16, still_at), f, sizeof f);
+        chunks_touched_ |= 1u << (still_at / ring_.chunk_size());
+        if (fighters) chunks_touched_ |= 1u << (records / ring_.chunk_size());
+        if (fighters && !m.indices.empty()) chunks_touched_ |= 1u << (indices / ring_.chunk_size());
+    }
+
     end_rendering();
+    if (m.no_marks.image == VK_NULL_HANDLE) { // (bound where the scene has no stencil: not read)
+        m.no_marks = create_image(VK_FORMAT_R8_UINT, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, 1, 1,
+                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_VIEW_TYPE_2D);
+    }
     const VkCommandBuffer c = cmd();
     uint32_t pair = UINT32_MAX;
     if (m.queries != VK_NULL_HANDLE) {
@@ -659,19 +801,23 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         push.depth[2] = depth_view != VK_NULL_HANDLE ? 1.0f : 0.0f;
         push.jitter[0] = frame.jitter[0];
         push.jitter[1] = frame.jitter[1];
-        const VkDescriptorImageInfo images[2] = {
+        push.depth[3] = stencil_view != VK_NULL_HANDLE ? 1.0f : 0.0f;
+        const VkDeviceAddress still_address = ring_.address() + still_at;
+        std::memcpy(push.still, &still_address, sizeof still_address);
+        const VkDescriptorImageInfo images[3] = {
             {m.sampler, depth_view != VK_NULL_HANDLE ? depth_view : null_texture().view, VK_IMAGE_LAYOUT_GENERAL},
-            {VK_NULL_HANDLE, m.image.view, VK_IMAGE_LAYOUT_GENERAL}};
-        VkWriteDescriptorSet writes[2]{};
-        for (uint32_t i = 0; i < 2; ++i) {
+            {VK_NULL_HANDLE, m.image.view, VK_IMAGE_LAYOUT_GENERAL},
+            {m.sampler, stencil_view != VK_NULL_HANDLE ? stencil_view : m.no_marks.view, VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet writes[3]{};
+        for (uint32_t i = 0; i < 3; ++i) {
             writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             writes[i].dstBinding = i;
             writes[i].descriptorCount = 1;
-            writes[i].descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            writes[i].descriptorType = i != 1 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             writes[i].pImageInfo = &images[i];
         }
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, m.camera_pipeline);
-        bind_descriptors(c, VK_PIPELINE_BIND_POINT_COMPUTE, m.camera_layout, 2, writes);
+        bind_descriptors(c, VK_PIPELINE_BIND_POINT_COMPUTE, m.camera_layout, 3, writes);
         vkCmdPushConstants(c, m.camera_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof push, &push);
         vkCmdDispatch(c, (w + 7) / 8, (h + 7) / 8, 1);
         barrier();
@@ -859,15 +1005,15 @@ void Renderer::upscale_motion_report() {
     if (!m.on || (m.frames == 0 && m.none == 0)) return;
     std::fprintf(stderr, "ttt2: upscale: motion vectors in %llu frames (%llu with the scene's camera, %llu without a camera), "
                          "%.1f fighter draws a frame; cuts: %llu by the title, %llu jumps; the camera moved at most %.1f "
-                         "(battle frame %u), turned %.2f degrees (%u); %.3f ms a frame on the GPU (%.3f max, %llu timed)\n",
+                         "(battle frame %u), turned %.2f degrees (%u), the stage turned %.2f; %.3f ms a frame on the GPU (%.3f max, %llu timed)\n",
                  static_cast<unsigned long long>(m.frames), static_cast<unsigned long long>(m.scene_cameras),
                  static_cast<unsigned long long>(m.none),
                  m.frames ? static_cast<double>(m.draws_drawn) / static_cast<double>(m.frames) : 0.0,
                  static_cast<unsigned long long>(m.cuts_title), static_cast<unsigned long long>(m.cuts_jump), m.moved_max,
-                 m.moved_at, m.turned_max, m.turned_at, m.timed ? m.gpu_ms / static_cast<double>(m.timed) : 0.0,
+                 m.moved_at, m.turned_max, m.turned_at, m.stage_turned_max, m.timed ? m.gpu_ms / static_cast<double>(m.timed) : 0.0,
                  m.gpu_max_ms, static_cast<unsigned long long>(m.timed));
     m.frames = m.none = m.scene_cameras = m.draws_drawn = m.cuts_title = m.cuts_jump = m.timed = 0;
-    m.gpu_ms = m.gpu_max_ms = m.moved_max = m.turned_max = 0;
+    m.gpu_ms = m.gpu_max_ms = m.moved_max = m.turned_max = m.stage_turned_max = 0;
     m.moved_at = m.turned_at = 0;
 }
 

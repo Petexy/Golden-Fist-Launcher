@@ -952,6 +952,14 @@ public: // (upscale.cpp's helpers use them)
         float camera_near = 0, camera_far = 0, camera_fov_y = 0;
         float view_space_to_meters = 0.01f;
     };
+    // A scene draw's world matrix (upscale_motion.cpp), and which draw.
+    struct UpscaleWorld {
+        const ShaderModule* shader;
+        uint32_t count;
+        float m[16];
+        int32_t last; // the same draw of the last frame (its place in the list; -1: none)
+        bool moved;   // its matrix is not that one's
+    };
     // A camera as the title's constants hold it: 4 x 4, row vectors (a point
     // p is p x M), each row's four floats in turn.
     struct UpscaleCamera {
@@ -1063,6 +1071,13 @@ private:
         const Target* scene_depth = nullptr;
         float viewport[4] = {};    // the scene's: NDC x scale, x offset, y scale, y offset, in its depth image's pixels
         float depth_range[2] = {}; // and its depth's: NDC z 0 at offset, scale
+        // The scene's draws' world matrices (which draw: its vertex shader and
+        // vertex count), this frame's and the last scene's: how the stage moved.
+        std::vector<UpscaleWorld> worlds, last_worlds;
+        uint64_t worlds_frame = UINT64_MAX; // last_worlds': the frame they are from
+        std::vector<bool> world_used;       // last_worlds matched already, and where to look on from
+        size_t world_next = 0;
+        int mark = -1; // the draw being made: the bits to leave in the scene's stencil (-1: none)
         // The last frame with a camera (for the cut test, the last projection).
         uint64_t last_frame = UINT64_MAX;
         UpscaleCamera last{};
@@ -1071,6 +1086,7 @@ private:
         const Image* colour = nullptr;
         uint32_t width = 0, height = 0; // the picture's
         bool cut = false;
+        Image no_marks; // 1 x 1, for a scene without a stencil
         Image image, fighters; // vectors (RG16F), the fighters' mask (R8), the picture's size
         VkSampler sampler = VK_NULL_HANDLE;
         VkPipelineLayout camera_layout = VK_NULL_HANDLE, fighter_layout = VK_NULL_HANDLE;
@@ -1085,6 +1101,7 @@ private:
         uint64_t frames = 0, timed = 0, draws_drawn = 0, cuts_title = 0, cuts_jump = 0, none = 0, scene_cameras = 0;
         double gpu_ms = 0, gpu_max_ms = 0;
         double moved_max = 0, turned_max = 0; // the most the camera moved, turned in a frame (not a cut)
+        double stage_turned_max = 0;          // and the stage under it
         uint32_t moved_at = 0, turned_at = 0; // the battle frames shown then
     } upscale_mv_;
 
