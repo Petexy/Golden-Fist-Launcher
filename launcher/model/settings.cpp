@@ -839,8 +839,6 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                : tr("settings.upscaler_fsr3_only",
                                     "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is "
                                     "offered on Windows and x86-64 Linux: here the game uses FSR 3."));
-        row_note(upscaler, tr("settings.upscaler_60fps",
-                              "While upscaling is on, the game runs at 60 fps (120 fps comes later)."));
         v.display.push_back(upscaler);
         // Linux x86-64 with FSR 4 chosen: Get FSR 4, its own row under Upscaling (AMD's files and ffx-vk-linux, built
         // here; again to update them to this launcher's pins, or to make them anew). A row, as Windows' Performance:
@@ -907,8 +905,6 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                                           "smoother motion on displays of 100 Hz and more."),
                                  s.interpolation);
         row_note(fps, refresh_note(in.monitors));
-        if (upscaling)
-            row_note(fps, tr("settings.fps_upscaling", "Upscaling is on: the game runs at 60 fps for now."));
         v.display.push_back(fps);
         // (Added fighters draw 2-4 times a stock fighter's vertices; reduced takes off those that can go within
         // 1 mm of their shape: title/fighter_detail.h.)

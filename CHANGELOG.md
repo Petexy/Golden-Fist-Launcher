@@ -8,7 +8,7 @@ What changed for players in each release: the game program, the added fighters a
 
 ### The game
 
-- **Upscaling** (Settings > Display > Upscaling, on Linux and Windows computers). The game draws at Resolution's size, now from 640 × 360 up, and AMD FidelityFX Super Resolution (FSR) makes the picture at Upscale to's size: Automatic (your display's size) or 1280 × 720 up to 5120 × 2880. It is for slower graphics cards and large screens. FSR 3 works on any graphics card. FSR 4 is offered on Windows and x86-64 Linux; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own files, and on any other card the game uses FSR 3. While upscaling is on, the game runs at 60 fps; 120 fps with upscaling comes later. Off, the default, everything stays as before.
+- **Upscaling** (Settings > Display > Upscaling, on Linux and Windows computers). The game draws at Resolution's size, now from 640 × 360 up, and AMD FidelityFX Super Resolution (FSR) makes the picture at Upscale to's size: Automatic (your display's size) or 1280 × 720 up to 5120 × 2880. It is for slower graphics cards and large screens. FSR 3 works on any graphics card. FSR 4 is offered on Windows and x86-64 Linux; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own files, and on any other card the game uses FSR 3. 120 fps works with it: every extra frame is upscaled as well. Off, the default, everything stays as before.
 
 ### Golden Fist Launcher
 

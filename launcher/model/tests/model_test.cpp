@@ -335,8 +335,6 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
                     "uses FSR 3."},
               {"tone", "dim"}},
              {}},
-            {"label", {{"t", "While upscaling is on, the game runs at 60 fps (120 fps comes later)."}, {"tone", "dim"}},
-             {}},
             {"choice", {{"id", "upscaler"}, {"t", "Off"}}, {{"s", selectable}}},
             {"label", {{"t", "Upscale to"}}, {}},
             {"label",
@@ -668,8 +666,7 @@ const TkDifference kTkDifferences[] = {
      "Upscaling|Upscale to|AMD FidelityFX Super Resolution \\(FSR\\): the game draws at Resolution's size and FSR "
      "makes a sharp picture of it at Upscale to's size\\. For a slower graphics card, or a large screen\\.|FSR 3 "
      "works on any graphics card\\. FSR 4 needs an AMD Radeon RX 9000 or 7000 \\(RX 6000 too\\) and AMD's own "
-     "files, which Set Up Game and Update download; on other cards the game uses FSR 3\\.|While upscaling is on, the "
-     "game runs at 60 fps \\(120 fps comes later\\)\\.|The size FSR makes the picture at, and the window's\\. "
+     "files, which Set Up Game and Update download; on other cards the game uses FSR 3\\.|The size FSR makes the picture at, and the window's\\. "
      "Automatic: the display's size, and Resolution's Automatic then draws at half of it \\(960 × 540 for 1920 × "
      "1080\\)\\.|Automatic on this display: .+\\.",
      "I19"},

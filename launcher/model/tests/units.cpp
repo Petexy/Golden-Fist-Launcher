@@ -3607,7 +3607,7 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                                               : std::vector<std::string>{"Off", "FSR 3"})));
             CHECK_EQ(u.control.chosen, 0);
             CHECK(u.control.enabled);
-            CHECK_EQ(u.notes.size(), size_t{2});
+            CHECK_EQ(u.notes.size(), size_t{1});
             CHECK(!u.notes.empty() && u.notes[0].text.find(windows  ? "which Set Up Game and Update download"
                                                            : fsr4   ? "Get FSR 4 downloads both and builds the library"
                                                                     : "is offered on Windows and x86-64 Linux") !=
@@ -3623,13 +3623,14 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
             h.model.activate("upscale-to", h.now);
             CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
             CHECK(h.model.display().settings().upscale_to == display::Resolution::kAuto);
-            // On: FSR 3 by its index, then Upscale to takes choices; the 120 fps row says 60 fps.
+            // On: FSR 3 by its index, then Upscale to takes choices; 120 fps stays as it is.
             h.model.choose("upscaler", 1, h.now);
             CHECK(h.model.said().empty());
             CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
             CHECK(row("upscale-to").control.enabled);
-            CHECK(!row("interpolation").notes.empty() &&
-                  row("interpolation").notes.back().text == "Upscaling is on: the game runs at 60 fps for now.");
+            CHECK(row("interpolation").control.enabled);
+            for (const auto& note : row("interpolation").notes)
+                CHECK(note.text.find("pscaling") == std::string::npos);
             CHECK(!row("resolution").notes.empty() &&
                   row("resolution").notes[0].text.starts_with("With upscaling, Automatic draws at half of Upscale to's"));
             h.model.choose("upscale-to", 2, h.now); // (1920 x 1080)

@@ -97,8 +97,8 @@ its last lines are shown on Home: attach that file to a report.
   which is also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large
   as Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
   change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for
-  1920 × 1080), and the game runs at 60 fps (120 fps with upscaling comes later). FSR 3 works on any graphics card.
-  FSR 4 is offered on x86-64 computers; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own
+  1920 × 1080). 120 fps works with it: each extra frame is upscaled too, so upscaling costs the graphics card twice
+  as much. FSR 3 works on any graphics card. FSR 4 is offered on x86-64 computers; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own
   files, [which Set Up Game and Update download on Windows](#amds-fsr-4-files) and
   [Get FSR 4 gets on Linux](#fsr-4-on-linux-get-fsr-4); on any other card, or without them, the game uses FSR 3
   and its log says why.
