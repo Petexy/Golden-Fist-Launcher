@@ -44,7 +44,8 @@ std::string one_line(std::string s) {
 bool is_task_action(const std::string& n) {
     return n == "update" || n == "update-launcher" || n == "update-everything" || n == "update-continued" ||
            n == "add" || n == "add-all-base" || n == "add-all" ||
-           n == "add-all-owned" || n == "remove" || n == "remove-all" || n == "uninstall" || n == "get-packages";
+           n == "add-all-owned" || n == "remove" || n == "remove-all" || n == "uninstall" || n == "get-packages" ||
+           n == "get-fsr4";
 }
 
 } // namespace
@@ -666,7 +667,8 @@ void App::test_tick(double t) {
         test_task_seen_ = model_->in_update() || model_->update_shown();
         test_until_ = t + 60;
         test_wait_ = TestWait::kTask;
-    } else if (n == "update" || n == "get-packages" || n == "update-launcher" || n == "update-everything") {
+    } else if (n == "update" || n == "get-packages" || n == "get-fsr4" || n == "update-launcher" ||
+               n == "update-everything") {
         if (n == "update" && model_->facts().install.state != InstallState::kInstalled)
             return test_said(false, "no complete install to update");
         task_step(n);
@@ -780,15 +782,47 @@ void App::test_tick(double t) {
     } else if (n == "reset-keys") {
         handle(model_->activate("restore-keys", t));
         test_said(true, model_->said());
-    } else if (n == "fullscreen" || n == "interpolation" || n == "input-delay" || n == "async-shaders" ||
-               n == "precompile-shaders" || n == "resolution" || n == "picture") {
+    } else if (n == "fullscreen" || n == "input-delay" || n == "async-shaders" ||
+               n == "precompile-shaders" || n == "resolution" || n == "picture" || n == "upscaler" ||
+               n == "upscale-to" || n == "extra-frames" || n == "frame-rate" || n == "sharpness") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
-        if (n == "resolution") {
+        if (n == "upscaler" || n == "upscale-to") {
+            // (As the row's list has it: the system's upscalers, the targets at least Resolution's size. Refused as
+            // the row refuses: Upscale to while upscaling is off.)
+            int index = -1;
+            if (n == "upscaler") {
+                const auto all = launcher::upscaler_choices(model_->facts().caps.fsr4, s.upscaler);
+                const auto u = display::upscaler_named(arg);
+                const auto it = u ? std::find(all.begin(), all.end(), *u) : all.end();
+                index = it == all.end() ? -1 : static_cast<int>(it - all.begin());
+            } else {
+                const auto all = launcher::upscale_target_choices(s.resolution, s.upscale_to);
+                const auto target = display::upscale_target_named(arg);
+                const auto it = target ? std::find(all.begin(), all.end(), *target) : all.end();
+                index = it == all.end() ? -1 : static_cast<int>(it - all.begin());
+            }
+            if (index < 0) return test_said(false, "no " + n + " " + arg + " offered");
+            handle(model_->choose(n, index, t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
+        } else if (n == "resolution") {
             const auto r = display::resolution_named(arg).value_or(display::Resolution::kAuto);
             const auto& all = display::kResolutions;
             handle(model_->choose("resolution",
                                   static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)), t));
+        } else if (n == "frame-rate") {
+            const auto& all = display::kFrameRates;
+            const auto it = std::find(std::begin(all), std::end(all), static_cast<uint32_t>(std::atoi(arg.c_str())));
+            if (it == std::end(all)) return test_said(false, "no frame-rate " + arg + " offered"); // (a phone: 180)
+            handle(model_->choose(n, static_cast<int>(it - std::begin(all)), t));
+        } else if (n == "sharpness") {
+            const auto all = launcher::sharpness_choices(s.sharpness);
+            const auto it = std::find(all.begin(), all.end(), static_cast<uint32_t>(std::atoi(arg.c_str())));
+            handle(model_->choose(n, it == all.end() ? -1 : static_cast<int>(it - all.begin()), t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
+        } else if (n == "extra-frames") {
+            handle(model_->choose(n, arg == "fsr" ? 1 : 0, t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
         } else if (n == "picture") {
             const auto p = display::picture_named(arg).value_or(display::Picture::kFill);
             const auto& all = display::kPictures;
@@ -796,7 +830,6 @@ void App::test_tick(double t) {
                                   static_cast<int>(std::find(std::begin(all), std::end(all), p) - std::begin(all)), t));
         } else {
             const bool on = n == "fullscreen"      ? s.fullscreen
-                            : n == "interpolation" ? s.interpolation
                             : n == "input-delay"   ? s.input_delay
                             : n == "async-shaders" ? s.async_shaders
                                                    : s.precompile_shaders;

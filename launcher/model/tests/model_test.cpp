@@ -295,6 +295,38 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, detail.begin(), detail.end());
         break;
     }
+    // I20 Display's Extra frames (display.ini's extra_frames: Drawn or Generated, computers only) after the
+    // frame rate, greyed at 60 fps. (No case's display.ini has either: Drawn, 60 fps.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "interpolation") continue;
+        const Section extra = {
+            {"label", {{"t", "Extra frames"}}, {}},
+            {"label", {{"t", "How the frames between the game's own 60 are made."}, {"tone", "dim"}}, {}},
+            {"label",
+             {{"t", "Costs performance: the game draws the stage again for each extra frame, more work for the graphics "
+                    "card and the processor the higher the frame rate."},
+              {"tone", "warning"}},
+             {}},
+            {"label",
+             {{"t", "The sharpest picture. The camera and the stage move smoothly; the fighters stay at 60."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "extra-frames"}, {"t", "Drawn"}}, {{"s", false}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, extra.begin(), extra.end());
+        break;
+    }
+    // I21 Display's Frame rate (display.ini's frame_rate: 60, 120, 180 or 240 fps) in place of the 120 fps switch,
+    // 60 without a line of it. (No case chooses another.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        Element& e = settings[i];
+        if (is_label(e, "120 fps")) e.text["t"] = "Frame rate";
+        if (e.text.count("t") && e.text.at("t").starts_with("A frame between each two of the game's 60"))
+            e.text["t"] = "Pictures shown each second. The game itself runs at 60; above that, extra frames between its "
+                          "own make motion smoother on a fast display.";
+        if (e.kind == "switch" && e.text.count("id") && e.text.at("id") == "interpolation")
+            e = {"choice", {{"id", "frame-rate"}, {"t", "60 fps"}}, {{"s", e.flags.count("s") && e.flags.at("s")}}};
+    }
     // I18 Display's Deep snow (display.ini's deep_snow: Arctic Dream's) after Added fighters' detail. (No case's
     // display.ini has one: on, a computer's default.)
     for (size_t i = 0; i < settings.size(); ++i) {
@@ -310,6 +342,53 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
              {}},
             {"switch", {{"id", "deep-snow"}}, {{"on", true}, {"s", selectable}}}};
         settings.insert(settings.begin() + static_cast<long>(i) + 1, snow.begin(), snow.end());
+        break;
+    }
+    // I19 Display's Upscaling (display.ini's upscaler: Off, FSR 3; FSR 4 where Caps::fsr4 offers it: Windows, and the
+    // cases' x86-64 Linux, whose note says what Get FSR 4 does) and Upscale to (upscale_to: Automatic or a target at
+    // least Resolution's size, greyed while upscaling is off) after Resolution. (No case's display.ini has either: Off
+    // and Automatic, so no Get FSR 4 row. Upscale to's note names the one display's automatic size where Resolution's
+    // does: every case's display is 720 lines high, where both are 1280 x 720.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "resolution") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        Section upscaling = {
+            {"label", {{"t", "Upscaling"}}, {}},
+            {"label",
+             {{"t", "AMD FidelityFX Super Resolution (FSR): the game draws at Resolution's size and FSR makes a sharp "
+                    "picture of it at Upscale to's size. For a slower graphics card, or a large screen."},
+              {"tone", "dim"}},
+             {}},
+            {"label",
+             {{"t", "FSR 3 works on any graphics card. FSR 4 needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and "
+                    "AMD's own files, which run here through ffx-vk-linux, a library from outside this project: with "
+                    "FSR 4 chosen, Get FSR 4 downloads both and builds the library on this PC. On other cards the game "
+                    "uses FSR 3."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "upscaler"}, {"t", "Off"}}, {{"s", selectable}}},
+            {"label", {{"t", "Upscale to"}}, {}},
+            {"label",
+             {{"t", "The size FSR makes the picture at, and the window's. Automatic: the display's size, and "
+                    "Resolution's Automatic then draws at half of it (960 × 540 for 1920 × 1080)."},
+              {"tone", "dim"}},
+             {}}};
+        static const std::regex one_display("Automatic: enough to cover the display \\((.+) on this one\\)\\.");
+        std::smatch size;
+        if (i > 0 && settings[i - 1].kind == "label" && settings[i - 1].text.count("t") &&
+            std::regex_match(settings[i - 1].text.at("t"), size, one_display))
+            upscaling.push_back({"label", {{"t", "Automatic on this display: " + size[1].str() + "."}, {"tone", "dim"}}, {}});
+        upscaling.push_back({"choice", {{"id", "upscale-to"}, {"t", "Automatic"}}, {{"s", false}}});
+        // I22 Display's Sharpening (display.ini's sharpness: Off to 100 %, 50 % without a line of it), greyed with it.
+        upscaling.push_back({"label", {{"t", "Sharpening"}}, {}});
+        upscaling.push_back({"label",
+                             {{"t", "How much FSR sharpens its picture. More brings out fine detail, but also makes "
+                                    "edges harder."},
+                              {"tone", "dim"}},
+                             {}});
+        upscaling.push_back({"choice", {{"id", "sharpness"}, {"t", "50 %"}}, {{"s", false}}});
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, upscaling.begin(), upscaling.end());
         break;
     }
     // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
@@ -617,11 +696,37 @@ const TkDifference kTkDifferences[] = {
      "lighter models, leaving out only detail that cannot be seen: for phones whose graphics chip is the limit\\. "
      "Moves and hits stay exactly the same\\.|Full",
      "I16"},
+    // I20 Display's Extra frames.
+    {false, "settings",
+     "Extra frames|How the frames between the game's own 60 are made\\.|Costs performance: the game draws the stage "
+     "again for each extra frame, more work for the graphics card and the processor the higher the frame rate\\.|The sharpest picture\\. The camera and the stage move smoothly; the fighters stay at 60\\.|"
+     "Drawn",
+     "I20"},
+    // I21 Display's Frame rate in place of 120 fps.
+    {true, "settings",
+     "120 fps|1280 × 720 without 120 fps: for a slower graphics card\\.|.*every second.*smoother motion.*", "I21"},
+    {false, "settings",
+     "Frame rate|60 fps|Pictures shown each second\\. The game itself runs at 60; above that, extra frames between its "
+     "own make motion smoother on a fast display\\.|1280 × 720 at 60 fps: for a slower graphics card\\.",
+     "I21"},
+    // I22 Display's Sharpening.
+    {false, "settings",
+     "Sharpening|50 %|How much FSR sharpens its picture\\. More brings out fine detail, but also makes edges harder\\.",
+     "I22"},
     // I18 Display's Deep snow.
     {false, "settings",
      "Deep snow|Arctic Dream's snow lies deep, and the fighters' steps and falls push through it\\. Off: the stage's "
      "flat snow, as on the Wii U\\.",
      "I18"},
+    // I19 Display's Upscaling and Upscale to (Windows: FSR 4 offered).
+    {false, "settings",
+     "Upscaling|Upscale to|AMD FidelityFX Super Resolution \\(FSR\\): the game draws at Resolution's size and FSR "
+     "makes a sharp picture of it at Upscale to's size\\. For a slower graphics card, or a large screen\\.|FSR 3 "
+     "works on any graphics card\\. FSR 4 needs an AMD Radeon RX 9000 or 7000 \\(RX 6000 too\\) and AMD's own "
+     "files, which Set Up Game and Update download; on other cards the game uses FSR 3\\.|The size FSR makes the picture at, and the window's\\. "
+     "Automatic: the display's size, and Resolution's Automatic then draws at half of it \\(960 × 540 for 1920 × "
+     "1080\\)\\.|Automatic on this display: .+\\.",
+     "I19"},
     // I17 Settings > Game's On-screen gamepad.
     {false, "settings",
      "On-screen gamepad|Buttons drawn over the game, to play by touch\\. Automatic: shown while no controller is in "

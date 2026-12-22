@@ -207,6 +207,6 @@
  },
  "owned_cache": null,
  "main": null,
- "steps": "settings;fullscreen:yes;resolution:1920x1080;interpolation:no;bind:face_bottom:38;bind:face_right:38;bind:zl:64;reset-keys;back",
+ "steps": "settings;fullscreen:yes;resolution:1920x1080;frame-rate:60;bind:face_bottom:38;bind:face_right:38;bind:zl:64;reset-keys;back",
  "import_script": {}
 }

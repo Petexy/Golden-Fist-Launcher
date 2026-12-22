@@ -221,6 +221,36 @@ def ensure_tools(settings, run):
     return tools
 
 
+FSR4_FOLDER = 'fsr4'   # (in the data folder: where the game looks for AMD's FSR 4 files, as TTT2_FSR4_DIR says otherwise)
+
+
+def fsr4_folder(settings):
+    """Where the game looks for AMD's FSR 4 files: the data folder's fsr4 (%LOCALAPPDATA%\\TTT2Ultimate\\fsr4)."""
+    return Path(settings.values['data']) / FSR4_FOLDER
+
+
+def ensure_fsr4(settings, progress=say_progress):
+    """AMD's FSR 4 files in the data folder (fsr4_folder): its Vulkan loader and upscaler as AMD signed them, with
+    AMD's licence beside them, each pinned in the lock's fsr4 (the SDK's v2.4.0 tag on GitHub) and checked; never in
+    the project or a release. The game uses them when Settings > Display's Upscaling is FSR 4 and the graphics card
+    has it. Got when one is missing or not the pinned one; a download that fails is said and the setup goes on (the
+    game uses FSR 3 until an Update gets them). True when all of them are there."""
+    files = manifest(settings).get('fsr4') or {}
+    folder = fsr4_folder(settings)
+    missing = [(name, asset) for name, asset in files.items()
+               if not (folder / name).is_file() or digest(folder / name) != asset['sha256']]
+    if not missing: return True
+    print('@step tools ' + tr('setup.getting_fsr4', "Getting AMD's FSR 4 files"), flush=True)
+    try:
+        for name, asset in missing:
+            download(asset, folder / name, progress)
+    except ValueError as error:                 # (no internet, GitHub not answering, a damaged download)
+        print(tr('setup.fsr4_later', '{why} The game uses FSR 3 in place of FSR 4 until an Update gets it.',
+                 why=str(error)), flush=True)
+        return False
+    return True
+
+
 def verified_rpx(root, expected):
     for candidate in root.rglob('Tekken.rpx'):
         if digest(candidate) == expected: return candidate
@@ -350,6 +380,7 @@ def build_game(settings, run):
     validate_setup_paths(settings)
     print('@step tools ' + tr('setup.tools_ready', 'Getting the missing Windows tools ready'), flush=True)
     tools = ensure_tools(settings, run)
+    ensure_fsr4(settings)
     print('@step dependencies ' + tr('setup.libraries', 'Preparing graphics libraries'), flush=True)
     run(powershell(settings.root / 'tools/setup_windows_runtime.ps1', '-ToolsRoot', tools), settings)
     print('@step tools ' + tr('setup.building_tools', 'Building game preparation tools'), flush=True)

@@ -2,6 +2,24 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## [0.11.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.11.0) - unreleased
+
+**Upscaling with AMD's FSR 3 and FSR 4**: the game can draw at a lower resolution and let AMD FidelityFX Super Resolution make the picture at your screen's size.
+
+### The game
+
+- **Upscaling** (Settings > Display > Upscaling, on Linux and Windows computers). The game draws at Resolution's size, now from 640 × 360 up, and AMD FidelityFX Super Resolution (FSR) makes the picture at Upscale to's size: Automatic (your display's size) or 1280 × 720 up to 5120 × 2880. It is for slower graphics cards and large screens. FSR 3 works on any graphics card. FSR 4 is offered on Windows and x86-64 Linux; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own files, and on any other card the game uses FSR 3. How much FSR sharpens its picture is yours to set (Sharpening: Off to 100 %, 50 % at first). The higher frame rates work with it: every extra frame is upscaled as well. Off, the default, everything stays as before.
+- **60, 120, 180 or 240 fps** (Settings > Display > Frame rate, on Linux and Windows computers). **The default is now 60:** more than that is yours to turn on. A choice your settings file already has stays as it was, so 120 fps saved before stays on. On a display too slow for the rate you choose, the game shows the most the display is fast enough for, and the launcher says how much that is. Phones keep 60 and 120.
+- **Extra frames: Drawn or Generated** (Settings > Display > Extra frames, on Linux and Windows computers). Above 60 fps, Drawn (the default) draws the stage again for each extra frame: the sharpest picture, with a smooth camera and stage, but more work for the graphics card and the processor the higher the frame rate. Generated has AMD's FSR 3 frame generation make them from the finished pictures: the fighters move smoothly too, but the picture is softer and hits can show ghosts for a moment. It spares the processor; the graphics card has less to do than with Drawn at 240 fps with upscaling, but more at 120 fps without it, and far more on integrated graphics. While a graphics card is too slow for it, the game draws the frames, and tries again now and then.
+
+### Golden Fist Launcher
+
+- **Settings > Display: Frame rate** (60, 120, 180 or 240 fps) in place of the 120 fps switch, and **Extra frames** (Drawn or Generated) under it, greyed at 60 fps. With Drawn chosen it says that it costs performance.
+- **Settings > Display: Sharpening**, under Upscale to: Off, 25 %, 50 %, 75 % or 100 %. Greyed while Upscaling is Off.
+- **Settings > Display: lower resolutions, Upscaling and Upscale to.** Resolution offers 640 × 360, 854 × 480 and 960 × 540 on computers too. Upscale to is greyed while Upscaling is Off and lists only sizes at least as large as Resolution; raising Resolution past it moves it up and says so. With upscaling on, Resolution's Automatic draws at half of Upscale to's size (960 × 540 for 1920 × 1080). Phones have no Upscaling: their Graphics setting stays as it was.
+- **Linux: Get FSR 4** (Settings > Display, under Upscaling on FSR 4, x86-64 PCs). It downloads AMD's FSR 4 files and ffx-vk-linux, a library from outside this project (MIT) that runs AMD's Windows files on Linux, checks every file against its checksum, builds the library with your PC's compiler and CMake, and puts both in `~/.local/share/ttt2/fsr4`. When a tool it needs is missing, it names it with the command that installs it. Neither is part of this project or a release.
+- **Windows: Set Up Game and UPDATE download AMD's FSR 4 files** (36 MB, from AMD's FidelityFX SDK on GitHub, checked against their checksums) into the data folder's `fsr4`, with AMD's licence beside them. When they cannot be downloaded, the setup says why and goes on, and the game uses FSR 3 until a later UPDATE gets them.
+
 ## [0.10.2](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.10.2) - 2026-12-19
 
 **A fix for Windows: updating the game works again.** In 0.10.1, UPDATE on Windows stopped while preparing the game code, with "in rename: Access is denied" ("Acceso denegado", "Accesso negato" and so on in other languages). To get the fix, click **UPDATE** on Home: it updates the launcher to 0.10.2 and then builds the game, which takes a few minutes. Your saves and fighters stay as they are.

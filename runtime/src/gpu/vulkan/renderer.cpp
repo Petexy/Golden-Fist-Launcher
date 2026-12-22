@@ -40,6 +40,20 @@ double now_seconds() {
 
 constexpr VkDeviceSize kRingSize = 256ull << 20;
 
+// The scale giving exactly `pixels` image pixels for `title` of the title's
+// (scaled() rounds up).
+float fit(uint32_t pixels, uint32_t title) {
+    float f = static_cast<float>(static_cast<double>(pixels) / title);
+    while (scaled(title, f) > pixels) f = std::nextafter(f, 0.0f);
+    while (scaled(title, f) < pixels) f = std::nextafter(f, 8.0f);
+    return f;
+}
+
+// A scale fitted to its rows: 720 times it, rounded, exactly (2/3's float is
+// a little over 2/3, which gave 481 rows for 480p). The same at the scales
+// that are exact already (0.5, 0.75, 1, 1.5, 2, 3, 4).
+float fitted(float scale) { return fit(static_cast<uint32_t>(std::lround(720.0 * scale)), 720); }
+
 } // namespace
 
 Renderer::Renderer() {
@@ -84,22 +98,33 @@ Renderer::Renderer() {
     if (const char* f = std::getenv("TTT2_TRACE_FRAME")) trace_frame_ = std::strtoull(f, nullptr, 10);
     // Render scale: the run's (display.ini's resolution or TTT2_SCALE, set
     // by the window), else enough to cover the display (2 on 1080p and
-    // 1440p, 3 on 4K).
-    if (const float chosen = host::display::active().scale; chosen > 0) {
-        scale_ = chosen;
-    } else {
+    // 1440p, 3 on 4K); with an upscaler, half of what it makes
+    // (display::scales).
+    // With an upscaler the TV image at the output scale (display::scales).
+    {
         uint32_t dw = 0, dh = 0;
         host::display_size(dw, dh);
-        scale_ = host::display::auto_scale(dh);
+        const host::display::Active& active = host::display::active();
+        const host::display::Scales scales = host::display::scales(active, dh);
+        upscaling_ = active.upscaler != host::display::Upscaler::kOff;
+        framegen_wanted_ = active.extra_frames == host::display::ExtraFrames::kFsr && shown_per_frame() > 1;
+        upscaler_ = upscaling_ || framegen_wanted_;
+        scale_ = fitted(scales.render);
+        output_scale_ = upscaling_ ? fitted(scales.output) : scale_;
     }
+    upscale_trace_ = upscaler_ && std::getenv("TTT2_UPSCALE_TRACE") != nullptr && std::getenv("TTT2_UPSCALE_TRACE")[0] == '1';
     picture_aspect_ = host::picture_aspect();
     set_picture(picture_aspect_);
-    if (picture_w_ != scaled(1280, scale_) || picture_h_ != scaled(720, scale_)) {
+    if (picture_w_ != box_w_ || picture_h_ != box_h_) {
         std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g; the 2D layer at %ux%u in its middle)\n",
-                     picture_w_, picture_h_, static_cast<double>(scale_), scaled(1280, scale_), scaled(720, scale_));
+                     render_w_, render_h_, static_cast<double>(scale_), box_w_, box_h_);
     } else {
-        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", scaled(1280, scale_), scaled(720, scale_),
+        std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", render_w_, render_h_,
                      static_cast<double>(scale_));
+    }
+    if (upscaling_) {
+        std::fprintf(stderr, "ttt2: GPU: upscaling to %ux%u (scale %g)%s\n", picture_w_, picture_h_,
+                     static_cast<double>(output_scale_), split_ ? "" : ": the same size (the upscaler's own anti-aliasing)");
     }
     compiler_ = shaderc_compiler_initialize();
     load_pipeline_cache();
@@ -116,8 +141,10 @@ Renderer::Renderer() {
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
     prepare_recorded_shaders();
+    upscale_start();
     if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
+    framegen_start();
     start_presenter();
     window_start_ = now_seconds();
     thread_cpu_report(); // (the `ttt2: cpu:` line covers the same time as the statistics)
@@ -128,6 +155,8 @@ Renderer::Renderer() {
 Renderer::~Renderer() {
     stop_recorded_shaders();
     jobs_.stop();
+    framegen_stop();
+    upscale_stop();
     save_pipeline_cache();
 }
 
@@ -149,7 +178,7 @@ VkCommandBuffer Renderer::cmd() {
                 (slot.replay ? gpu_replay_window_ : gpu_work_window_) += seconds;
             }
         }
-        slot.replay = replaying_ && !view_replay_; // (the view window's replay is drawn regardless: the frame's work)
+        slot.replay = generating_ || (replaying_ && !view_replay_); // (the view window's replay is drawn regardless: the frame's work)
         cmd_ = slot.cmd;
         recording_time_ = now_seconds();
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -452,33 +481,30 @@ void Renderer::destroy_image(Image& img) {
 // than 16:9: as high as the 16:9 one, wider (the scene's view widened, the
 // same height of the world); higher: as wide, higher. Between 4:3 and
 // 32:9, a whole number of pixels each way; within 0.3 % of 16:9, 16:9.
+// (At the render scale and at the output scale alike: the TV image's.)
 void Renderer::set_picture(float aspect) {
     constexpr double k169 = 16.0 / 9.0;
     double a = aspect > 0 ? std::clamp<double>(aspect, 4.0 / 3.0, 32.0 / 9.0) : k169;
     if (std::abs(a / k169 - 1.0) < 0.003) a = k169;
-    const uint32_t bw = scaled(1280, scale_), bh = scaled(720, scale_);
-    if (a == k169) {
-        screen_scale_ = {scale_, scale_};
-        picture_w_ = bw, picture_h_ = bh;
-        box_x_ = box_y_ = 0;
-        gpu::set_picture_aspect(16.0f / 9.0f);
-        return;
-    }
-    uint32_t w = bw, h = bh;
-    if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
-    else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
-    // The scale giving exactly that many pixels (scaled() rounds up).
-    const auto fit = [](uint32_t pixels, uint32_t title) {
-        float f = static_cast<float>(static_cast<double>(pixels) / title);
-        while (scaled(title, f) > pixels) f = std::nextafter(f, 0.0f);
-        while (scaled(title, f) < pixels) f = std::nextafter(f, 8.0f);
-        return f;
+    const auto shape = [&](float scale, Scale& by_axis, uint32_t& w, uint32_t& h) {
+        const uint32_t bw = scaled(1280, scale), bh = scaled(720, scale);
+        w = bw, h = bh;
+        if (a == k169) {
+            by_axis = {scale, scale};
+            return;
+        }
+        if (a > k169) w = static_cast<uint32_t>(std::lround(bh * a / 2)) * 2;
+        else h = static_cast<uint32_t>(std::lround(bw / a / 2)) * 2;
+        by_axis = {fit(w, 1280), fit(h, 720)};
+        w = scaled(1280, by_axis.x), h = scaled(720, by_axis.y);
     };
-    screen_scale_ = {fit(w, 1280), fit(h, 720)};
-    picture_w_ = scaled(1280, screen_scale_.x), picture_h_ = scaled(720, screen_scale_.y);
-    box_x_ = static_cast<int32_t>(picture_w_ - bw) / 2;
-    box_y_ = static_cast<int32_t>(picture_h_ - bh) / 2;
-    gpu::set_picture_aspect(static_cast<float>(picture_w_) / static_cast<float>(picture_h_));
+    shape(scale_, screen_scale_, render_w_, render_h_);
+    shape(output_scale_, output_screen_scale_, picture_w_, picture_h_);
+    split_ = output_screen_scale_ != screen_scale_;
+    box_w_ = scaled(1280, output_scale_), box_h_ = scaled(720, output_scale_);
+    box_x_ = static_cast<int32_t>(picture_w_ - box_w_) / 2;
+    box_y_ = static_cast<int32_t>(picture_h_ - box_h_) / 2;
+    gpu::set_picture_aspect(a == k169 ? 16.0f / 9.0f : static_cast<float>(picture_w_) / static_cast<float>(picture_h_));
 }
 
 // Between frames (swap, before the frame is shown: its targets keep their
@@ -501,19 +527,35 @@ void Renderer::check_picture() {
     if (now - pending_since_ < 0.3) return;
     pending_aspect_ = 0;
     picture_aspect_ = aspect;
-    const Scale before = screen_scale_;
+    const Scale before = screen_scale_, output_before = output_screen_scale_;
     const uint32_t w = picture_w_, h = picture_h_;
     set_picture(aspect);
-    if (screen_scale_ == before) return;
+    if (screen_scale_ == before && output_screen_scale_ == output_before) return;
     std::fprintf(stderr, "ttt2: GPU: the screen's shape changed (%.3f): rendering at %ux%u, was %ux%u\n",
                  static_cast<double>(aspect), picture_w_, picture_h_, w, h);
-    end_rendering();
-    submit(true); // nothing recorded uses the old images any more
+    rescale_targets(true);
+}
+
+void Renderer::rescale_targets(bool all, uint32_t address, bool depth) {
+    bool any = false;
+    if (all) {
+        end_rendering();
+        submit(true);
+        any = true;
+    }
     for (const auto& owned : targets_) {
         Target& t = *owned;
-        const Scale want = upscaled_size(t.pitch, t.height) ? screen_scale_ : Scale{};
-        if (want != t.scale) rescale_target(t, want);
+        if (!all && (t.address != address || t.depth != depth)) continue;
+        const Scale want = target_scale(t.address, t.depth, t.pitch, t.height);
+        if (want == t.scale) continue;
+        if (!any) {
+            end_rendering();
+            submit(true); // nothing recorded uses the old images any more
+            any = true;
+        }
+        rescale_target(t, want);
     }
+    if (!any) return;
     // Textures shown from targets are found again at their next use;
     // copies of a target's content are copied again at the new size.
     for (auto& [key, x] : textures_) {
@@ -591,6 +633,7 @@ void Renderer::copy_to_scan_buffer(const gx2::ColorBuffer& buffer, uint32_t scan
         return;
     }
     end_rendering(); // (a draw into it from here on begins a pass: change_target)
+    if (index == 0 && split_) promote_to_output(*t, "the TV image");
     do_clear(*t);
     if (index == 0) tv_address_ = t->address;
     scan_source_[index] = {t, std::min(scaled(buffer.surface.width, t->scale.x), t->image.width),
@@ -764,8 +807,20 @@ void Renderer::capture() {
             if (k == 0) std::snprintf(name + n, sizeof(name) - size_t(n), ".png");
             else std::snprintf(name + n, sizeof(name) - size_t(n), "+%u.png", k);
             save_image(scan_image(0), std::string(dir) + name);
+            fight_capture_ = std::string(dir) + name; // (its extra frames: show_extra_frame)
+            fight_capture_.resize(fight_capture_.size() - 4);
+            fight_captured_frame_ = frame_number_;
             std::fprintf(stderr, "ttt2: capture %s (battle frame %u shown, %u images after its first)\n", name + 1,
                          shown, same);
+            if (upscale_trace_) {
+                std::fprintf(stderr, "ttt2: upscale: capture %s: jitter %s%.4f %.4f (of %u phases)\n", name + 1,
+                             upscale_.jittered ? "" : "none, would be ", static_cast<double>(upscale_.jitter[0]),
+                             static_cast<double>(upscale_.jitter[1]), upscale_.jitter_phases);
+            }
+            if (!upscale_mv_.dump.empty()) { // (its motion vectors, TTT2_UPSCALE_MV_DUMP: upscale_motion.cpp)
+                const std::string file(name);
+                upscale_motion_dump(upscale_mv_.dump + file.substr(0, file.size() - 4));
+            }
             --left;
             ++k;
         }
@@ -799,10 +854,10 @@ void Renderer::capture() {
     }
 }
 
-void Renderer::save_sequence_image(uint32_t n) {
+void Renderer::save_sequence_image(uint32_t n, const Image* instead) {
     char name[64];
     std::snprintf(name, sizeof(name), "/seq_%04u_%03u_%u.png", sequence_index_, sequence_frame_, n);
-    save_image(scan_image(0), std::string(std::getenv("TTT2_CAPTURE")) + name);
+    save_image(instead != nullptr ? *instead : scan_image(0), std::string(std::getenv("TTT2_CAPTURE")) + name);
 }
 
 // ------------------------------------------------------------ profiling
@@ -912,6 +967,7 @@ void Renderer::swap() {
         profiling_ = true;
         profile_mark("start");
     }
+    if (upscaler_) upscale_swap();
     if (tracing()) std::fprintf(stderr, "trace: swap (end of frame %llu)\n", static_cast<unsigned long long>(frame_number_));
     // TTT2_TRACE_AT=seconds: trace the first frame after that time.
     static const double trace_at = [] {
@@ -953,6 +1009,9 @@ void Renderer::swap() {
         hint_busy_seconds_ = 0; // (busy_seconds_ starts again below)
 #endif
         if (shadows_on_) print_shadow_statistics(frames_);
+        if (upscaling_) upscale_statistics();
+        framegen_statistics();
+        if (upscale_trace_) upscale_report();
         if (gamepad_draws_ != 0) {
             std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",
                          double(gamepad_draws_) / std::max<uint64_t>(frames_, 1));

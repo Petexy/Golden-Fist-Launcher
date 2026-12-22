@@ -1448,8 +1448,8 @@ void Renderer::spill_into_box(latte::abi::DrawConstants& dc, const ShaderModule*
     std::memcpy(out, from.host, bytes);
     float m[4][4];
     std::memcpy(m, out + 8 * 16, sizeof(m));
-    screen_cover::into_box(m, static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_),
-                           static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_));
+    screen_cover::into_box(m, static_cast<float>(box_w_) / static_cast<float>(picture_w_),
+                           static_cast<float>(box_h_) / static_cast<float>(picture_h_));
     std::memcpy(out + 8 * 16, m, sizeof(m));
     chunks_touched_ |= 1u << ring_.chunk();
     const VkDeviceAddress a = ring_.address() + offset;
@@ -1502,8 +1502,8 @@ uint32_t Renderer::out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uin
     for (uint32_t i = 0; i < 4; ++i) std::memcpy(corners[i], v[i], sizeof(corners[i]));
     const screen_cover::Bounds b = screen_cover::ndc_bounds(corners, m);
     if (!b.valid) return count;
-    const float share = axis == 0 ? static_cast<float>(scaled(1280, scale_)) / static_cast<float>(picture_w_)
-                                  : static_cast<float>(scaled(720, scale_)) / static_cast<float>(picture_h_);
+    const float share = axis == 0 ? static_cast<float>(box_w_) / static_cast<float>(picture_w_)
+                                  : static_cast<float>(box_h_) / static_cast<float>(picture_h_);
     // A vertex's place across in the picture's coordinates, and the place
     // of its own units that lands at `n` there.
     const auto rest = [&](const float* p) { return p[1 - axis] * m[1 - axis][axis] + p[2] * m[2][axis] + p[3] * m[3][axis]; };
@@ -1650,6 +1650,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     if ((depth_control & 7) != 0 && (r(reg::DB_DEPTH_INFO) & 7) != 0 && r(reg::DB_DEPTH_BASE) != 0) {
         depth = depth_target(r(reg::DB_DEPTH_BASE), r(reg::DB_DEPTH_SIZE), r(reg::DB_DEPTH_INFO));
     }
+    // With the TV image larger than the rest: the depth buffer its 2D layer
+    // is drawn with goes to the output scale too (not the scene's).
+    if (split_ && colors[0] != nullptr && depth != nullptr && depth->scale != colors[0]->scale &&
+        output_target(colors[0]->address, false) && depth->address != scene_depth_address_) {
+        promote_to_output(*depth, "the TV image's depth buffer");
+    }
     const bool rasterizer_discard = (r(reg::PA_CL_CLIP_CNTL) >> 22) & 1;
     const bool stream_out = r(reg::VGT_STRMOUT_EN) & 1;
     if (color_count == 0 && depth == nullptr && !stream_out) {
@@ -1714,6 +1720,18 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // trail) comes in ones and twos.
     bool redrawn = true, may_skip = false, cpu_reads = cpu_read_targets() != 0;
     const bool depth_tested = depth != nullptr && (depth_control & 2);
+    // With an upscaler: a draw of the 3D scene (upscale.cpp), jittered and
+    // noted for the motion vectors and the slot; also in an extra frame.
+    const bool scene_draw = upscaler_ && upscale_.active && depth_tested && !rasterizer_discard &&
+                            (((depth_control >> 4) & 7) != 7 || (depth_control & 4)) && colors[0] != nullptr &&
+                            colors[0]->height == 720 && depth->height == 720 && colors[0]->address != tv_address_ &&
+                            !output_target(colors[0]->address, false) && !output_target(depth->address, true);
+    // And one into its depth buffer alone (a glowing fighter's surfaces, a
+    // beam's), which the scene's draws are tested against or it against
+    // theirs: moved by the same jitter, or parts of the same surface hide
+    // each other.
+    const bool scene_depth_draw = upscaler_ && upscale_.active && depth_tested && !rasterizer_discard &&
+                                  colors[0] == nullptr && depth->height == 720 && depth->address == scene_depth_address_;
     if (async_shaders_ || trace_shaders_) {
         if (!replaying_) {
             const auto drawn = [&](const Target* target) {
@@ -1814,8 +1832,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         VkImageView view;
         VkSampler sampler;
         bool scaled;
+        Scale scale; // (scaled: its image's over the resource's)
     };
     bool samples_target = false; // a texture that a render target's content came from
+    const Texture* picture = nullptr; // the first such of the pixel shader's (the upscaler's slot)
     std::copy(colors.begin(), colors.end(), attached_.begin());
     attached_[8] = depth;
     Bound vs_textures[abi::kTextureSlots]{}, ps_textures[abi::kTextureSlots]{};
@@ -1847,18 +1867,28 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             // scales 0.5 and 0.75.)
             if (t->viewed) {
                 out[slot] = {t->target_view, sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1),
-                             t->viewed->scale.upscaled()};
+                             t->viewed->scale.upscaled(), t->viewed->scale};
             } else {
                 out[slot] = {draw_decoded_ && t->decoded_view ? t->decoded_view : t->view,
-                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale.upscaled()};
+                             sampler(sampler_words, border, (s->info.shadow_mask >> slot) & 1), t->scale.upscaled(),
+                             t->scale};
             }
             samples_target = samples_target || t->source != nullptr || t->viewed != nullptr;
+            if (out == ps_textures && picture == nullptr && (t->source != nullptr || t->viewed != nullptr)) picture = t;
         }
         return true;
     };
     if (!bind_textures(vs, resource::kVsTexture, sampler::kVs, reg::TD_VS_SAMPLER_BORDER0_RED, vs_textures) ||
         !bind_textures(ps, resource::kPsTexture, sampler::kPs, reg::TD_PS_SAMPLER_BORDER0_RED, ps_textures)) {
         ++skipped_draws_;
+        return;
+    }
+    // The upscaler's slot (upscale.cpp): the game's stretch of its scene
+    // into the TV image (one target, no depth buffer, a render target's
+    // picture sampled), done in its place or drawn as it is.
+    if (upscaler_ && upscale_.active && !bench_.on && picture != nullptr && color_count == 1 && colors[0] != nullptr &&
+        colors[0]->address == tv_address_ && depth == nullptr && !stream_out && !rasterizer_discard &&
+        upscale_slot(regs, d, ps, *colors[0], *picture)) {
         return;
     }
 
@@ -1997,7 +2027,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                     static_cast<uint32_t>(2 * pass_scale.y));
     }
     // The 2D layer of a picture that is not 16:9 (Lumen's HUD and menus):
-    // drawn into the 16:9 box in the middle of the TV image, at scale_ by
+    // drawn into the 16:9 box in the middle of the TV image, at output_scale_ by
     // both axes, rather than across the whole picture (Renderer::boxed).
     // But for a picture of the scene it shows (a texture copied from or
     // showing a screen-sized target: the pause menu's background, the last
@@ -2036,7 +2066,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         whole = whole || spill;
     }
     if (!shows_picture && !whole && boxed(colors[0], depth)) {
-        pass_scale = {scale_, scale_};
+        pass_scale = {output_scale_, output_scale_};
         pixel_offset[0] = box_x_;
         pixel_offset[1] = box_y_;
     }
@@ -2045,10 +2075,26 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
     dc.alpha_ref = std::bit_cast<float>(r(reg::SX_ALPHA_REF));
     dc.point_size = static_cast<float>((r(reg::PA_SU_POINT_SIZE) >> 16) & 0xFFFF) / 8.0f * pass_scale.y;
+    // The textures' scale: one for the draw (the shaders' tex_scale), its
+    // upscaled textures' (screen_scale_ or, with the TV image larger, the
+    // output's for those copied from it).
+    Scale texture_scale = screen_scale_;
+    bool texture_scale_taken = false;
+    for (const Bound* bound : {ps_textures, vs_textures}) {
+        for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
+            if (!bound[slot].scaled) continue;
+            if (!texture_scale_taken) texture_scale = bound[slot].scale, texture_scale_taken = true;
+            else if (bound[slot].scale != texture_scale) {
+                report_once("draw samples textures of two scales (render and output): the first's taken, x 1000",
+                            static_cast<uint32_t>(1000 * bound[slot].scale.y));
+                ++mixed_texture_draws_;
+            }
+        }
+    }
     dc.pixel_scale = pass_scale.y;
-    dc.texture_scale = screen_scale_.y;
+    dc.texture_scale = texture_scale.y;
     dc.pixel_scale_x = pass_scale.x;
-    dc.texture_scale_x = screen_scale_.x;
+    dc.texture_scale_x = texture_scale.x;
     dc.pixel_offset_x = static_cast<float>(pixel_offset[0]);
     dc.pixel_offset_y = static_cast<float>(pixel_offset[1]);
     for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
@@ -2260,6 +2306,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // (After the vertex buffers' redirection: the tile's vertices as drawn.)
     const uint32_t vertex_count = extend != 0 ? out_of_box(dc, d.count, extend) : d.count;
     give_addresses(dc);
+    // The upscaler's motion vectors (upscale_motion.cpp): the scene's draws
+    // (its depth, viewport, camera) and the velocity pass's, noted.
+    upscale_mv_.mark = -1;
+    if (upscale_mv_.on && upscale_.active && colors[0] != nullptr && (scene_draw || colors[0]->format == 0x810)) {
+        upscale_motion_draw(regs, vs, dc, colors[0], depth, scene_draw, pass_scale, indexed, index_offset,
+                            indexed ? index_count : vertex_count, topology, restart_enabled, draw_index);
+    }
     if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
     VkDeviceSize dc_offset = 0, check_offset = 0;
@@ -2578,6 +2631,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
     }
+    // The scene's draws jittered while an upscaler runs (upscale.cpp): the
+    // picture moved by the jitter, in image pixels.
+    if (scene_draw) {
+        upscale_scene_draw(colors[0], depth);
+    }
+    if ((scene_draw || scene_depth_draw) && upscale_.jitter_on) {
+        viewport.x += upscale_.jitter[0];
+        viewport.y += upscale_.jitter[1];
+    }
     if (vs_env.clip_space_dx) {
         viewport.minDepth = zoffset;
         viewport.maxDepth = zoffset + zscale;
@@ -2601,8 +2663,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     x1 = edge(x1, pass_scale.x) + pixel_offset[0];
     y1 = edge(y1, pass_scale.y) + pixel_offset[1];
     if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
-        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(scaled(1280, scale_)));
-        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(scaled(720, scale_)));
+        x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(box_w_));
+        y1 = std::min<int32_t>(y1, pixel_offset[1] + static_cast<int32_t>(box_h_));
     }
     x1 = std::min<int32_t>(x1, static_cast<int32_t>(pass_width_));
     y1 = std::min<int32_t>(y1, static_cast<int32_t>(pass_height_));
@@ -2645,6 +2707,25 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         state.stencil_op[face] = {(v >> 11) & 7, (v >> 14) & 7, (v >> 17) & 7, (v >> 8) & 7};
         const uint32_t m = face ? ref_bf : ref;
         state.stencil_mask[face] = {m & 0xFF, (m >> 8) & 0xFF, (m >> 16) & 0xFF};
+    }
+    if (stencil && depth->marked) {
+        // The title's own stencil, without the bit that holds the vectors'
+        // marks: it counts a fighter's surfaces in it and then draws a glow
+        // over the picture wherever the stencil is not 0 (a Tag Assault's
+        // partner), which a mark on the stage would turn white all over.
+        for (auto& mask : state.stencil_mask) {
+            mask[1] &= ~UpscaleMotion::kMark;
+            mask[2] &= ~UpscaleMotion::kMark;
+        }
+    }
+    if (upscale_mv_.mark >= 0 && has_stencil_aspect && !stencil && state.depth_test && state.depth_write) {
+        // A draw of the scene leaves its mark for the upscaler's vectors (upscale_motion.cpp).
+        const_cast<Target*>(depth)->marked = true;
+        state.stencil_test = VK_TRUE;
+        for (int face = 0; face < 2; ++face) {
+            state.stencil_op[face] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS};
+            state.stencil_mask[face] = {static_cast<uint32_t>(upscale_mv_.mark), 0xFF, UpscaleMotion::kMark};
+        }
     }
     const bool all = !dynamic_valid_;
     const auto differs = [&](const auto& a, const auto& b) { return all || std::memcmp(&a, &b, sizeof(a)) != 0; };

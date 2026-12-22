@@ -12,6 +12,7 @@
 #include "rules.h"
 #include "self_update.h"
 #include "settings.h"
+#include "sha256.h"
 #include "status.h"
 
 #include "host/game_settings.h"
@@ -183,16 +184,58 @@ void display(const fs::path& scratch) {
     // (No file: the game's defaults, no note.)
     CHECK(d.note().empty());
     CHECK(!d.settings().fullscreen);
-    CHECK(d.settings().interpolation);
+    CHECK(d.settings().frame_rate == 60);
     CHECK(d.set("fullscreen", 1));
     CHECK(d.settings().fullscreen);
     CHECK(read(file).find("fullscreen = yes") != std::string::npos);
-    CHECK(d.set("resolution", 2));
+    const int k1080 = static_cast<int>(std::find(std::begin(display::kResolutions), std::end(display::kResolutions),
+                                                 display::Resolution::k1080) -
+                                       std::begin(display::kResolutions));
+    CHECK(d.set("resolution", k1080));
     CHECK(d.settings().resolution == display::Resolution::k1080);
     CHECK(!d.set("volume", 1));
     CHECK(d.performance());
     CHECK(d.settings().resolution == display::Resolution::k720);
-    CHECK(!d.settings().interpolation);
+    CHECK(d.settings().frame_rate == 60);
+    CHECK(d.set("frame-rate", 3) && !d.set("frame-rate", 4) && !d.set("interpolation", 1));
+    CHECK(d.settings().frame_rate == 240);
+    CHECK(read(file).find("frame_rate = 240") != std::string::npos);
+    CHECK(read(file).find("interpolation = yes") != std::string::npos); // (what a version before 0.11.0 reads)
+    CHECK(d.performance() && d.settings().frame_rate == 60);
+    CHECK(read(file).find("interpolation = no") != std::string::npos);
+    CHECK(d.set_sharpness(75) && read(file).find("sharpness = 75") != std::string::npos);
+    // Upscaling: saved by value; a Resolution raised past the target moves the target up in the same save (said once).
+    CHECK(d.set_upscaler(display::Upscaler::kFsr3));
+    CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
+    CHECK(d.set_upscale_to(display::Resolution::k1080));
+    CHECK(read(file).find("upscale_to = 1920x1080") != std::string::npos);
+    CHECK(!d.moved());
+    const auto index_of = [](display::Resolution r) {
+        return static_cast<int>(std::find(std::begin(display::kResolutions), std::end(display::kResolutions), r) -
+                                std::begin(display::kResolutions));
+    };
+    CHECK(d.set("resolution", index_of(display::Resolution::k360)));
+    CHECK(d.settings().upscale_to == display::Resolution::k1080 && !d.moved());
+    CHECK(d.set("resolution", index_of(display::Resolution::k1440)));
+    CHECK(d.settings().upscale_to == display::Resolution::k1440);
+    CHECK(d.moved() && *d.moved() == display::Resolution::k1440);
+    CHECK(read(file).find("upscale_to = 2560x1440") != std::string::npos);
+    CHECK(d.set("fullscreen", 0));
+    CHECK(!d.moved());
+    CHECK(d.set("resolution", index_of(display::Resolution::kAuto)));
+    CHECK(d.settings().upscale_to == display::Resolution::k1440 && !d.moved());
+    CHECK(d.set_upscale_to(display::Resolution::kAuto));
+    CHECK(d.set("resolution", index_of(display::Resolution::k2880)));
+    CHECK(d.settings().upscale_to == display::Resolution::kAuto && !d.moved()); // (Automatic never moves)
+    CHECK_EQ(display_summary(d.settings()),
+             std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
+                         "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
+                         "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn"));
+    CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
+    CHECK(d.settings().extra_frames == display::ExtraFrames::kFsr);
+    CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
+    CHECK(d.set("extra-frames", 0));
+    CHECK(d.set_upscaler(display::Upscaler::kOff));
     // What Play reads is the file's, when it is read.
     CHECK(d.settings().precompile_shaders);  // (on by default)
     std::ofstream(file) << "precompile_shaders = no\n";
@@ -3538,11 +3581,267 @@ void new_exports(const fs::path& golden, const fs::path& scratch) {
     }});
 }
 
+// Settings > Display's Upscaling and Upscale to: the system's upscalers (FSR 4 where Caps::fsr4: Windows and x86-64
+// Linux), the targets at least Resolution's size, Upscale to greyed while upscaling is off (choosing it refused with the
+// row's reason), the notes; on x86-64 Linux with FSR 4 chosen, the Get FSR 4 row under Upscaling and its task.
+void upscaling(const fs::path& golden, const fs::path& scratch) {
+    const json::Value installed = fixture(golden, "installed");
+    enum System { kLinux, kLinuxArm, kWindows };
+    for (const System system : {kLinux, kLinuxArm, kWindows}) {
+        const bool windows = system == kWindows, fsr4 = system != kLinuxArm;
+        current = windows ? "upscaling (Windows)" : fsr4 ? "upscaling (Linux)" : "upscaling (Linux ARM64)";
+        const Caps caps = windows ? Caps::windows_caps()
+                                  : Caps::linux_caps(system == kLinux ? Processor::x86_64 : Processor::aarch64);
+        if (windows && !caps.fsr4) continue; // (Windows on ARM64: FSR 3 only, as ARM64 Linux)
+        const std::string dir = windows ? "w" : fsr4 ? "l" : "a";
+        replay(installed, caps, scratch / dir, {0, [&](Harness& h) {
+            const fs::path file = scratch / dir / "display.ini";
+            h.model.activate("settings", h.now);
+            const auto row = [&](const std::string& id) -> SettingRow {
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display)
+                    if (r.control.id == id) return r;
+                return {};
+            };
+            const auto ids = [&] {
+                std::vector<std::string> out;
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display) out.push_back(r.control.id);
+                return out;
+            };
+            const std::vector<std::string> order = ids();
+            const auto at = [&](const char* id) { return std::find(order.begin(), order.end(), id) - order.begin(); };
+            CHECK(at("upscaler") == at("resolution") + 1 && at("upscale-to") == at("resolution") + 2);
+            SettingRow u = row("upscaler"), t = row("upscale-to");
+            CHECK_EQ(u.name, std::string("Upscaling"));
+            CHECK((u.control.choices == (fsr4 ? std::vector<std::string>{"Off", "FSR 3", "FSR 4"}
+                                              : std::vector<std::string>{"Off", "FSR 3"})));
+            CHECK_EQ(u.control.chosen, 0);
+            CHECK(u.control.enabled);
+            CHECK_EQ(u.notes.size(), size_t{1});
+            CHECK(!u.notes.empty() && u.notes[0].text.find(windows  ? "which Set Up Game and Update download"
+                                                           : fsr4   ? "Get FSR 4 downloads both and builds the library"
+                                                                    : "is offered on Windows and x86-64 Linux") !=
+                                          std::string::npos);
+            CHECK(!t.control.enabled);
+            CHECK_EQ(t.control.why, std::string("Upscaling is off."));
+            CHECK_EQ(t.control.describe.why, std::string("Upscaling is off."));
+            CHECK((t.control.choices == std::vector<std::string>{"Automatic", "1280 × 720", "1920 × 1080", "2560 × 1440",
+                                                                  "3840 × 2160", "5120 × 2880"}));
+            // Greyed: refused with its reason, nothing written.
+            h.model.choose("upscale-to", 2, h.now);
+            CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
+            h.model.activate("upscale-to", h.now);
+            CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::kAuto);
+            // Sharpening, right under it, is greyed with it.
+            CHECK(at("sharpness") == at("upscale-to") + 1);
+            CHECK(!row("sharpness").control.enabled && row("sharpness").control.why == "Upscaling is off.");
+            CHECK((row("sharpness").control.choices == std::vector<std::string>{"Off", "25 %", "50 %", "75 %", "100 %"}));
+            CHECK_EQ(row("sharpness").control.chosen, 2);
+            h.model.choose("sharpness", 4, h.now);
+            CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
+            CHECK(h.model.display().settings().sharpness == 50);
+            // On: FSR 3 by its index, then Upscale to takes choices; the frame rate stays as it is.
+            h.model.choose("upscaler", 1, h.now);
+            CHECK(h.model.said().empty());
+            CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
+            CHECK(row("upscale-to").control.enabled);
+            h.model.choose("sharpness", 4, h.now);
+            CHECK(h.model.said().empty() && read(file).find("sharpness = 100") != std::string::npos);
+            h.model.activate("sharpness", h.now); // (the next: round to Off)
+            CHECK_EQ(row("sharpness").control.chosen, 0);
+            h.model.choose("sharpness", 5, h.now);
+            CHECK_EQ(h.model.said(), std::string("no such choice 5"));
+            CHECK(row("frame-rate").control.enabled);
+            for (const auto& note : row("frame-rate").notes)
+                CHECK(note.text.find("pscaling") == std::string::npos);
+            CHECK(!row("resolution").notes.empty() &&
+                  row("resolution").notes[0].text.starts_with("With upscaling, Automatic draws at half of Upscale to's"));
+            // Frame rate: 60 until the player chooses more; Extra frames, right under it, greyed at 60 fps and
+            // refused with its reason, its notes those of the kind chosen (Drawn's cost as a warning).
+            CHECK((row("frame-rate").control.choices == std::vector<std::string>{"60 fps", "120 fps", "180 fps", "240 fps"}));
+            CHECK_EQ(row("frame-rate").control.chosen, 0);
+            CHECK(!row("extra-frames").control.enabled);
+            h.model.choose("frame-rate", 3, h.now);
+            CHECK(h.model.said().empty() && read(file).find("frame_rate = 240") != std::string::npos);
+            CHECK(at("extra-frames") == at("frame-rate") + 1);
+            CHECK(row("extra-frames").notes.size() == 2 && row("extra-frames").notes[0].tone == Tone::kWarning &&
+                  row("extra-frames").notes[0].text.starts_with("Costs performance: "));
+            CHECK((row("extra-frames").control.choices == std::vector<std::string>{"Drawn", "Generated"}));
+            CHECK(row("extra-frames").control.enabled && row("extra-frames").control.chosen == 0);
+            h.model.activate("extra-frames", h.now);
+            CHECK(h.model.said().empty() && row("extra-frames").control.chosen == 1);
+            CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
+            for (const auto& note : row("extra-frames").notes) CHECK(note.tone != Tone::kWarning);
+            h.model.activate("frame-rate", h.now); // (the next: round to 60)
+            CHECK_EQ(row("frame-rate").control.chosen, 0);
+            CHECK(!row("extra-frames").control.enabled);
+            CHECK_EQ(row("extra-frames").control.why, std::string("At 60 fps there are no extra frames."));
+            h.model.choose("extra-frames", 0, h.now);
+            CHECK_EQ(h.model.said(), std::string("At 60 fps there are no extra frames."));
+            CHECK(h.model.display().settings().extra_frames == display::ExtraFrames::kFsr);
+            h.model.activate("frame-rate", h.now);
+            CHECK(h.model.display().settings().frame_rate == 120);
+            h.model.choose("extra-frames", 0, h.now);
+            CHECK(h.model.said().empty() && row("extra-frames").control.chosen == 0);
+            h.model.choose("upscale-to", 2, h.now); // (1920 x 1080)
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::k1080);
+            const SettingRow drawn = row("resolution");
+            CHECK(!drawn.notes.empty());
+            if (!drawn.notes.empty())
+                CHECK_EQ(drawn.notes[0].text,
+                         std::string("With upscaling, Automatic draws at half of Upscale to's size (960 × 540 here)."));
+            // Resolution 1920 x 1080: the targets from it on; raised to 2560 x 1440, the target moves with it, said.
+            const auto index_of = [](display::Resolution r) {
+                return static_cast<int>(std::find(std::begin(display::kResolutions), std::end(display::kResolutions), r) -
+                                        std::begin(display::kResolutions));
+            };
+            h.model.choose("resolution", index_of(display::Resolution::k1080), h.now);
+            CHECK((row("upscale-to").control.choices ==
+                   std::vector<std::string>{"Automatic", "1920 × 1080", "2560 × 1440", "3840 × 2160", "5120 × 2880"}));
+            CHECK(row("upscale-to").control.chosen == 1);
+            h.model.choose("resolution", index_of(display::Resolution::k1440), h.now);
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::k1440);
+            const std::string moved = "Upscale to moved up to 2560 × 1440: it is never below Resolution.";
+            CHECK(!row("resolution").notes.empty() && row("resolution").notes.back().text == moved);
+            CHECK(!row("upscale-to").notes.empty() && row("upscale-to").notes.back().text == moved);
+            // Accept takes the next choice, round to the first.
+            h.model.activate("upscale-to", h.now);
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::k2160);
+            CHECK(row("upscale-to").notes.empty() || row("upscale-to").notes.back().text != moved);
+            h.model.activate("upscale-to", h.now);
+            h.model.activate("upscale-to", h.now);
+            CHECK(h.model.display().settings().upscale_to == display::Resolution::kAuto);
+            // FSR 4 where it is offered; written by hand elsewhere, it is shown as it is.
+            CHECK(at("get-fsr4") == static_cast<long>(order.size())); // (no Get FSR 4 without FSR 4 chosen)
+            h.model.activate("upscaler", h.now);
+            CHECK(h.model.display().settings().upscaler == (fsr4 ? display::Upscaler::kFsr4 : display::Upscaler::kOff));
+            if (!fsr4) {
+                std::ofstream(file) << "upscaler = fsr4\n";
+                h.model.activate("back", h.now);
+                h.model.activate("settings", h.now);
+                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3", "FSR 4"}));
+                CHECK(row("upscaler").control.chosen == 2);
+                CHECK(row("get-fsr4").control.id.empty()); // (not here: the launcher cannot get it)
+                h.model.activate("get-fsr4", h.now);
+                CHECK_EQ(h.model.said(), std::string("The launcher gets FSR 4 only on x86-64 Linux."));
+                CHECK_EQ(h.model.task().last().title, std::string("Cannot get FSR 4"));
+                CHECK(!h.model.task().running());
+                h.model.activate("upscaler", h.now); // (the next: Off, and FSR 4 is no longer listed)
+                CHECK(h.model.display().settings().upscaler == display::Upscaler::kOff);
+                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3"}));
+            } else if (!windows) {
+                // Linux x86-64, FSR 4 chosen: Get FSR 4 right under Upscaling, saying the files are not here yet.
+                const std::vector<std::string> with = ids();
+                const auto get_at = std::find(with.begin(), with.end(), "get-fsr4") - with.begin();
+                const auto up_at = std::find(with.begin(), with.end(), "upscaler") - with.begin();
+                CHECK(get_at == up_at + 1);
+                SettingRow g = row("get-fsr4");
+                CHECK(g.control.kind == ActionKind::kButton && g.control.enabled);
+                CHECK_EQ(g.name, std::string("Get FSR 4"));
+                CHECK(!g.notes.empty() && g.notes[0].text.starts_with("FSR 4's files are not on this PC yet"));
+                // Its task: get_fsr4.py --progress with the importer's Python, a download's bar, Cancel offered.
+                h.starter.set_script([](Run& r) {
+                    r.lines = {{"@step download Downloading ffx-vk-linux and AMD's FSR 4 files", false},
+                               {"@progress 20000000 40000000", false},
+                               {"@step build Building ffx-vk-linux with clang++", false},
+                               {"@progress 50 99", false},
+                               {"@done", false}};
+                });
+                h.model.activate("get-fsr4", h.now);
+                CHECK(h.model.task().running());
+                CHECK(h.model.task().spec().kind == TaskKind::kFsr4);
+                CHECK_EQ(h.model.task().spec().title, std::string("Getting FSR 4"));
+                const Command c = h.model.task().spec().command;
+                CHECK(c.argv.size() >= 3 && c.argv[c.argv.size() - 2].ends_with("get_fsr4.py") &&
+                      c.argv.back() == "--progress");
+                CHECK(h.model.task().cancellable());
+                // Another press while it runs: refused, nothing more started.
+                const size_t started = h.starter.started.size();
+                h.model.activate("get-fsr4", h.now);
+                CHECK_EQ(h.model.said(), std::string("Wait for it to end, then get FSR 4."));
+                CHECK(h.model.view().dialog && h.model.view().dialog->title == "Another task is running");
+                CHECK_EQ(h.starter.started.size(), started);
+                h.model.activate("message-ok", h.now);
+                CHECK(!h.model.view().dialog);
+                h.starter.step();
+                h.starter.step();
+                CHECK_EQ(h.model.task().progress_state().detail(), std::string("20.0 of 40.0 MB"));
+                h.starter.step();
+                h.starter.step();
+                CHECK_EQ(h.model.task().progress_state().detail(), std::string("50 of 99"));
+                // Done: the files are there (the look after the task), the row says so and offers it again.
+                h.env.fsr4 = {"/home/u/.local/share/ttt2/fsr4", true, true};
+                h.settle();
+                CHECK(!h.model.task().running());
+                CHECK(h.model.task().last().ok && h.model.task().last().kind == TaskKind::kFsr4);
+                CHECK_EQ(h.model.task().last().title, std::string("FSR 4 is ready"));
+                g = row("get-fsr4");
+                CHECK_EQ(g.name, std::string("Get FSR 4 Again"));
+                CHECK(!g.notes.empty() && g.notes[0].text.starts_with("FSR 4's files are in "));
+                // Files of an older launcher's pins: Update FSR 4.
+                h.env.fsr4.current = false;
+                h.model.activate("back", h.now);
+                h.model.mutable_facts().fsr4 = h.env.fsr4;
+                h.model.activate("settings", h.now);
+                g = row("get-fsr4");
+                CHECK_EQ(g.name, std::string("Update FSR 4"));
+                CHECK(!g.notes.empty() && g.notes[0].text.starts_with("This launcher builds a newer FSR 4"));
+                // A failure says why (the missing packages, as get_fsr4.py words them); Try Again starts it again.
+                h.starter.set_script([](Run& r) {
+                    r.lines = {{"@error Building FSR 4 needs CMake 3.20 or newer. Install them with: sudo pacman -S "
+                                "--needed cmake", false}};
+                    r.code = 1;
+                });
+                h.model.activate("get-fsr4", h.now);
+                h.settle();
+                CHECK(!h.model.task().last().ok);
+                CHECK_EQ(h.model.task().last().title, std::string("Getting FSR 4 failed"));
+                CHECK(h.model.task().last().detail.find("sudo pacman -S --needed cmake") != std::string::npos);
+                const size_t before = h.starter.started.size();
+                h.model.activate("task-again", h.now);
+                CHECK(h.model.task().spec().kind == TaskKind::kFsr4);
+                CHECK_EQ(h.starter.started.size(), before + 1);
+                h.settle();
+                // Upscaling off again: the row goes.
+                h.model.choose("upscaler", 0, h.now);
+                CHECK(row("get-fsr4").control.id.empty());
+            } else {
+                CHECK(row("get-fsr4").control.id.empty()); // (Windows: Set Up Game and Update get the files)
+            }
+            h.model.choose("upscaler", 7, h.now);
+            CHECK_EQ(h.model.said(), std::string("no such choice 7"));
+        }});
+    }
+    // What Get FSR 4 left in a folder, as Linux's look reads it: ready with bridge.ini and the three files, current
+    // when bridge.ini's lock is the SHA-256 of the importer's fsr4.lock.json.
+    current = "upscaling: fsr4_files";
+    const fs::path folder = scratch / "fsr4", lock = scratch / "fsr4.lock.json";
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    std::ofstream(lock) << "{\"sdk\": \"2.4.0\"}\n";
+    CHECK(!fsr4_files(folder, lock).ready);
+    const auto pins = sha256(read(lock));
+    std::ofstream(folder / "bridge.ini") << "# made by get_fsr4.py\nbridge = libffx_vk_linux.so\nlock = "
+                                         << hex(pins.data(), pins.size()) << "\n";
+    for (const char* f : {"libffx_vk_linux.so", "amd_fidelityfx_loader_vk.dll"}) std::ofstream(folder / f) << "x";
+    CHECK(!fsr4_files(folder, lock).ready); // (the upscaler DLL is missing)
+    std::ofstream(folder / "amd_fidelityfx_upscaler_vk.dll") << "x";
+    Fsr4Files f = fsr4_files(folder, lock);
+    CHECK(f.ready && f.current && f.folder == folder);
+    std::ofstream(lock, std::ios::app) << " ";
+    f = fsr4_files(folder, lock);
+    CHECK(f.ready && !f.current);
+    CHECK(fsr4_files(folder, {}).ready && !fsr4_files(folder, {}).current);
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
     display(scratch / "display");
     game_settings(golden, scratch / "game");
+    upscaling(golden, scratch / "upscaling");
     task_runner();
     windows_worker_bar();
     self_update();

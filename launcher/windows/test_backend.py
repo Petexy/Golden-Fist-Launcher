@@ -170,9 +170,11 @@ class LauncherBackend(unittest.TestCase):
         with contextlib.redirect_stdout(out), mock.patch('backend.run_command', side_effect=run), \
              mock.patch.object(setup_game, 'validate_setup_paths'), \
              mock.patch.object(setup_game, 'ensure_tools', return_value=Path(self.settings.values['tools'])), \
+             mock.patch.object(setup_game, 'ensure_fsr4') as fsr4, \
              mock.patch.object(setup_game, 'prepare_rpx', return_value=self.root/'local/windows-setup/Tekken.rpx'), \
              mock.patch('self_update.files_id', return_value='0.9.0'):
             worker(self.settings, 'build', [])
+        fsr4.assert_called_once_with(self.settings)   # (AMD's FSR 4 files with the tools: test_setup.Fsr4Files)
         self.assertEqual(ran, [('dependencies', 'setup_windows_runtime.ps1'), ('tools', 'build_windows_tools.ps1'),
                                ('generate', 'ttt2-windows'), ('build', 'build_windows_runtime.ps1')])
     def test_only_release_exe_updates_itself(self):

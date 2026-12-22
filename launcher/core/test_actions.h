@@ -6,7 +6,7 @@
 //
 //   install:<GAME>:<FOLDER>   update   add:<name>[,<name>...]   add-all-base
 //   add-all-owned[:<game>|:all]   remove:<name>   uninstall:keep | uninstall:all   play   quit
-//   get-packages (the Download of numpy and Pillow)
+//   get-packages (the Download of numpy and Pillow)   get-fsr4 (Settings > Display's Get FSR 4: Linux x86-64)
 //
 // separated by ';'. (A path holding ':' or ';' cannot be given; GAME ends at
 // the last ':'.) For looking at the window in tests there are also
@@ -38,10 +38,13 @@
 // keycodes pressed one after another and let go the other way round,
 // through the window's key handler: bind:face_bottom:38, Left Alt alone
 // bind:zl:64, Alt+Tab bind:zl:64+23), reset-keys (its Restore Defaults), and
-// fullscreen:yes|no, resolution:<auto|1280x720|1920x1080|2560x1440|3840x2160|
-// 5120x2880>, picture:<fill|16:9>, interpolation:yes|no, input-delay:yes|no, async-shaders:yes|no and precompile-shaders:yes|no (that display.ini
+// fullscreen:yes|no, resolution:<auto|640x360|854x480|960x540|1280x720|
+// 1920x1080|2560x1440|3840x2160|5120x2880>, picture:<fill|16:9>, frame-rate:<60|120|180|240>, input-delay:yes|no, async-shaders:yes|no and precompile-shaders:yes|no (that display.ini
 // setting's switch or list set, which saves the file, then the file read
-// back), player-name:<name> (Settings > Game's player name set, "player-name:"
+// back; upscaler:<off|fsr3|fsr4> and upscale-to:<auto|1280x720|...|5120x2880>
+// the same, failing where the row's list has no such choice or the row is
+// greyed: Upscale to while upscaling is off, and sharpness:<0|25|50|75|100>
+// with it; extra-frames:<drawn|fsr> so too, greyed at 60 fps), player-name:<name> (Settings > Game's player name set, "player-name:"
 // none, which saves game.ini, then the file read back), language:<code>
 // (Settings > Game's Language set to that one of the game's languages, en, fr,
 // ... in any case, which saves game.ini, then the file read back),
@@ -62,9 +65,9 @@ struct TestAction {
     std::string name;              // "install", "add", ...
     std::vector<std::string> args; // install: GAME, FOLDER; add: names; remove: the name; uninstall: keep/all;
                                    // wait: the seconds; focus, toggle: the widget's id; bind: the input, the keycode;
-                                   // fullscreen, interpolation, input-delay, async-shaders, precompile-shaders,
+                                   // fullscreen, input-delay, async-shaders, precompile-shaders,
                                    // tag-transforms: yes/no; touch-gamepad: auto/always/off;
-                                   // resolution, picture: as
+                                   // resolution, picture, upscaler, upscale-to, sharpness, frame-rate, extra-frames: as
                                    // display.ini names it; language: the code, as the game's list has it
     std::string text;              // as given
 

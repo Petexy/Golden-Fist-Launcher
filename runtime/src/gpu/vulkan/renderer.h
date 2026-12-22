@@ -33,11 +33,20 @@
 // Lumen's draws into the TV image) kept in the 16:9 box in its middle
 // (Renderer::box_, draw.cpp). On a 16:9 screen, or with `picture = 16:9`,
 // x = y = scale_: everything as before.
+//
+// With an upscaler (display.ini's upscaler: FSR) the TV image is larger
+// than the rest: the TV image and the depth buffer of its 2D layer, and
+// targets copied from them (output targets: output_target()), are
+// output_scale_ times the title's size, every other screen-sized target the
+// render scale (scale_). The game's stretch of its finished scene into the
+// TV image is the upscaler's slot (upscale.cpp); without an upscaler, or
+// with both scales the same, output_scale_ == scale_ and nothing differs.
 
 #include "gpu/backend.h"
 #include "gpu/overlay.h"
 #include "gpu/screen_cover.h"
 #include "host/touch_screen.h"
+#include "gpu/vulkan/camera_cut.h"
 #include "gpu/vulkan/context.h"
 #include "gpu/vulkan/formats.h"
 #include "gpu/vulkan/jobs.h"
@@ -137,6 +146,9 @@ struct Target {
     // in the background).
     uint64_t drawn_frame = UINT64_MAX - 1;
     bool redrawn = false;
+    // A depth buffer whose stencil's top bit holds the upscaler's marks
+    // (Renderer::UpscaleMotion::kMark).
+    bool marked = false;
 };
 
 struct Texture {
@@ -220,6 +232,7 @@ public:
     void wait_for(uint64_t value) override;
     uint32_t frames_per_frame() const override { return frames_per_frame_; }
     bool want_replays() override;
+    bool draws_extra_frames() override { return !generates_frames(); }
     bool logs_frames() override;
     bool want_view_replay() override;
     void begin_replay(uint32_t n) override;
@@ -281,8 +294,30 @@ private:
     // when the scales differ.
     void copy_target_region(const Target& src, const Image& dst, Scale dst_scale, uint32_t dst_layer,
                             uint32_t width, uint32_t height);
-    bool upscaled_size(uint32_t width, uint32_t height) const;
+    // The screen's size (1280x720) or one of its halvings (targets.cpp).
+    bool screen_sized(uint32_t width, uint32_t height) const;
+    // The scale of a target's image: 1 but for screen-sized ones, which are
+    // screen_scale_, or output_screen_scale_ for output targets.
+    Scale target_scale(uint32_t address, bool depth, uint32_t width, uint32_t height) const;
     uint32_t image_rows(uint32_t height, Scale scale) const;
+    // With the TV image larger than the rest (split_): the targets at the
+    // output scale, by address (colour or depth): the TV image's, the depth
+    // buffer of its 2D layer, targets copied from them. promote_to_output
+    // adds one and makes its images again at the output scale.
+    bool output_target(uint32_t address, bool depth) const {
+        for (const auto& [a, d] : output_targets_) {
+            if (a == address && d == depth) return true;
+        }
+        return false;
+    }
+    void promote_to_output(const Target& t, const char* why);
+    std::vector<std::pair<uint32_t, bool>> output_targets_;
+    // Targets not at the scale target_scale() gives them, made again at it
+    // (all, or those at `address`), and what was copied from them found again.
+    void rescale_targets(bool all, uint32_t address = 0, bool depth = false);
+    uint32_t scene_depth_address_ = 0; // the 3D scene's depth buffer (upscale.cpp): never the TV image's
+    uint64_t mixed_texture_draws_ = 0; // draws sampling textures of two scales (statistics)
+    bool upscale_trace_ = false;       // TTT2_UPSCALE_TRACE=1: what the upscaler does, logged
     // A clear is kept with its target until something uses the image: a
     // pass into it begins with the clear (free on a tile-based GPU, which
     // else fills its tiles from an image just cleared); before anything
@@ -595,6 +630,7 @@ private:
     Difference difference(const FrameRecord& a_frame, const DrawRecord& a, const FrameRecord& b_frame,
                           const DrawRecord& b);
     std::unordered_map<uint64_t, Difference> block_differences_; // (previous, current offset) -> difference
+    static uint32_t shown_per_frame(); // frames to show per frame of the title's, by the settings and the display
     void init_interpolation();
     uint32_t begin_draw_record(const Registers& regs, const Draw& d);
     static constexpr uint32_t kMaxSnapshot = 256u << 10;
@@ -685,10 +721,10 @@ private:
     // ----------------------------------------------- presentation (present.cpp)
     void start_presenter();
     uint32_t take_present_image();
-    uint32_t copy_scan_to_present_image(uint64_t& ready);
+    uint32_t copy_scan_to_present_image(uint64_t& ready, const Image* instead = nullptr);
     void queue_present(uint32_t image, double time, uint64_t ready);
     void show_frame();
-    void show_extra_frame();
+    void show_extra_frame(const Image* generated = nullptr); // (null: the TV image, drawn again)
     void finish_frame_presentation();
     void presenter_main();
     void choose_presentation(double hz);
@@ -876,27 +912,309 @@ private:
     OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_, overlay_pad_atlas_;
     int64_t overlay_capture_ = -1; // TTT2_CAPTURE: the TV capture to save again with the overlay
 
+    // ------------------------------- upscaler (upscale.cpp, upscale_motion.cpp)
+    // With an upscaler chosen (upscaler_): its slot is the game's stretch of
+    // its finished 3D scene (the composite, at the render scale) into the
+    // TV image (at the output scale), once a frame that drew a scene, and
+    // once in each of its extra frames (interpolate.cpp's replays)
+    // (upscale.cpp says which draws are which). There the frame's motion
+    // vectors are made (upscale_motion.cpp) and upscale_dispatch() runs:
+    // the upscaler writes `output` (or a debugging view does:
+    // TTT2_UPSCALE_MV_DEBUG), which is copied into the TV image, and the
+    // stretch is left out; or it does not (no upscaler running) and our
+    // bilinear stretch writes `output` in its place (the game's samples the
+    // nearest texel), the next frame starting without history.
+public: // (upscale.cpp's helpers use them)
+    struct UpscaleFrame {
+        // The game's finished scene: its image at the render scale, a view
+        // of it (identity swizzle), the part of it the stretch shows (in
+        // image pixels: the title's dynamic width is the whole image's).
+        const Image* colour = nullptr;
+        VkImageView colour_view = VK_NULL_HANDLE;
+        VkRect2D colour_rect{};
+        // The scene's depth (D32_SFLOAT_S8_UINT: near 0, far 1, infinite
+        // far, not inverted) and a view of its depth aspect alone; null
+        // without one. As large as the colour.
+        const Image* depth = nullptr;
+        VkImageView depth_view = VK_NULL_HANDLE;
+        // Motion vectors (R16G16_SFLOAT, render_size): where each pixel's
+        // point was in the last frame minus where it is now, in render
+        // pixels, y down, without the jitter. Null without (no camera found).
+        const Image* motion = nullptr;
+        VkExtent2D render_size{}, output_size{};
+        // What the upscaler writes, all of it: R8G8B8A8_UNORM (storage,
+        // sampled, transfer), output_size, layout GENERAL; copied into the
+        // TV image after it.
+        const Image* output = nullptr;
+        // This frame's jitter (the scene's draws moved by it: +x right, +y
+        // down, in render pixels) and its count of steps; no history (a cut,
+        // a frame without vectors or slot before it, a new size), or none of
+        // the upscaler's alone (it did not make the last picture); the time
+        // since the last picture of its history.
+        float jitter[2] = {};
+        uint32_t jitter_phases = 1;
+        bool reset = true, restart = true;
+        float frame_ms = 0;
+        // The scene's camera: its near and far (world units, cm; far
+        // infinite: 0), vertical field of view (radians); 0 unknown.
+        float camera_near = 0, camera_far = 0, camera_fov_y = 0;
+        float view_space_to_meters = 0.01f;
+    };
+    // A scene draw's world matrix (upscale_motion.cpp), and which draw.
+    struct UpscaleWorld {
+        const ShaderModule* shader;
+        uint32_t count;
+        float m[16];
+        int32_t last; // the same draw of the last frame (its place in the list; -1: none)
+        bool moved;   // its matrix is not that one's
+    };
+    // A camera as the title's constants hold it: 4 x 4, row vectors (a point
+    // p is p x M), each row's four floats in turn.
+    struct UpscaleCamera {
+        float view[16];      // world -> view
+        float projection[16];
+        float last_view[16]; // the last frame's view
+    };
+    // One of the velocity pass's draws, to draw again (upscale_motion.cpp):
+    // its vertex buffers (latte::abi::Buffer: device address, size, stride),
+    // its indices (where they are in the upload ring, and the chunk's turn
+    // then: Renderer::ring_turns_) and the camera it was drawn with.
+    struct UpscaleMotionDraw {
+        uint32_t current[4], last[4]; // this frame's skinned vertices, the last frame's
+        uint32_t base_vertex = 0;
+        uint32_t count = 0;          // its indices; or vertices without them
+        VkDeviceSize first = 0;      // the first of them, in the ring (bytes)
+        uint64_t turn = 0;
+        bool indexed = false, restart = false;
+        VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        VkCullModeFlags cull = VK_CULL_MODE_NONE;
+        VkFrontFace front = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        uint32_t camera = 0; // in UpscaleMotion::cameras
+    };
+    // What the upscaler has seen: its last picture (a title frame's or an
+    // extra frame's: one history for both, in the order they are drawn), the
+    // title frame that is of, its sizes; its camera and its scene draws'
+    // world matrices (upscale_motion.cpp).
+    struct UpscaleHistory {
+        uint64_t frame = UINT64_MAX;
+        bool extra = false;
+        bool upscaled = false; // by the upscaler (else our stretch, its history not of it)
+        VkExtent2D render_size{}, output_size{};
+        uint64_t camera_frame = UINT64_MAX, worlds_frame = UINT64_MAX;
+        UpscaleCamera camera{};
+        std::vector<UpscaleWorld> worlds;
+        // The last title frame's camera and its step to it (for the cut test).
+        uint64_t title_frame = UINT64_MAX, step_frame = UINT64_MAX;
+        UpscaleCamera title{};
+        CameraStep step{};
+    };
+
+private:
+    // At the start: with an upscaler chosen, its FFX context made (FSR's
+    // shaders compiled the first time, kept in the cache folder after).
+    void upscale_start();
+    void upscale_stop(); // (its FFX context destroyed, the GPU idle)
+    // draw.cpp: a draw of the 3D scene (jittered, and noted: the slot comes
+    // after the scene).
+    void upscale_scene_draw(const Target* color, const Target* depth);
+    // draw.cpp: the slot's draw? (Into the TV image alone, without a depth
+    // buffer, sampling `picture`, a render target's.) True: done in its
+    // place, the draw left out.
+    bool upscale_slot(const Registers& regs, const Draw& d, const ShaderModule* ps, const Target& tv,
+                      const Texture& picture);
+    // The upscaler itself (FSR), in the slot: writes frame.output whole and
+    // says true, or false (our bilinear stretch).
+    bool upscale_dispatch(const UpscaleFrame& frame);
+    // Into frame.output: 3 the picture stretched (bilinear), 1 and 2
+    // TTT2_UPSCALE_MV_DEBUG's views of the vectors and the depth.
+    bool upscale_show(const UpscaleFrame& frame, int mode);
+    // Frame generation (framegen.cpp): the extra frames made by FSR from the
+    // finished ones instead of drawn.
+    struct FrameGen;
+    FrameGen* framegen_ = nullptr; // (null: extra frames are drawn, or there are none)
+    bool generates_frames() const { return framegen_ != nullptr && framegen_rest_ == 0; }
+    bool framegen_wanted_ = false; // asked for, with extra frames to make
+    bool generating_ = false;
+    void framegen_start();
+    void framegen_stop();
+    void framegen_off(const std::string& why); // (extra frames are drawn from here on)
+    std::string framegen_failed_;              // why it goes off at this swap; empty: it does not
+    // Too slow for the graphics card in two tries: drawn ones for a while
+    // (title frames left of it; 0: none), then one more try, which rests it
+    // twice as long if it does not fit either (at first a minute, at most 16).
+    static constexpr uint32_t kRest = 3600, kLongestRest = 16 * kRest;
+    uint32_t framegen_rest_ = 0, framegen_next_rest_ = kRest;
+    bool framegen_slow_ = false; // it goes to rest at this swap
+    void framegen_rest(const std::string& why);
+    void framegen_unused();
+    void framegen_wake(); // each frame of the rest: its end
+    void forget_extra_frame_times();
+    bool framegen_create(FrameGen& x, VkExtent2D render, VkExtent2D output, std::string& why);
+    void framegen_prepare(const UpscaleFrame& frame);
+    bool framegen_make();
+    void show_generated();
+    void framegen_statistics();
+    void upscale_swap();   // at the swap: the frame counted, the next frame's jitter
+    // A pass over a title frame's draws begins: the frame itself (phase 0),
+    // or its extra frame `phase` (from begin_replay); not `active`, one the
+    // upscaler stays out of (the view window's replay, a bench).
+    void upscale_begin(uint32_t phase, uint64_t frame, bool active);
+    void upscale_report(); // every 10 s (TTT2_UPSCALE_TRACE=1)
+    void upscale_statistics(); // every 10 s with an upscaler chosen: its frames, GPU time, fallbacks
+    struct Upscale {
+        // FSR through AMD's FFX API (upscale.cpp): the implementation, its
+        // context, its sizes, GPU time.
+        struct Ffx;
+        Ffx* ffx = nullptr;
+        bool jitter_on = false;    // this frame's scene jittered: FSR runs (or TTT2_UPSCALE_JITTER_TEST=1)
+        bool jitter_test = false;  // TTT2_UPSCALE_JITTER_TEST=1: jittered with no upscaler to run
+        bool dynamic = false;      // it takes a new render size without losing its history
+        int debug = 0;             // TTT2_UPSCALE_MV_DEBUG: 1 the vectors, 2 the depth, 3 the colour alone
+        bool game_fallback = false; // TTT2_UPSCALE_FALLBACK=game: the game's stretch where the upscaler does not run
+        // The pass being drawn (upscale_begin): each has a number; the title
+        // frame it draws; which of the frames shown for that.
+        uint64_t pass = 0, frame = 0;
+        uint32_t phase = 0;
+        bool active = true;
+        UpscaleHistory history;
+        uint64_t output_frame = UINT64_MAX; // the title frame whose picture `output` holds
+        bool ran = false, ran_cut = false;  // made by the upscaler; it was a cut
+        // This pass's: its scene (the last scene draw's stamp, its target
+        // and depth), its slot.
+        uint64_t scene_pass = UINT64_MAX, scene_stamp = 0;
+        const Target* scene_target = nullptr;
+        uint32_t scene_width = 0; // the scene target's image width (for the phase count)
+        uint64_t slot_pass = UINT64_MAX;
+        const char* missed = nullptr; // why a draw that might have been the slot was not
+        // The jitter of this pass's scene draws (a title frame's is set at
+        // the swap before it, an extra frame's as it begins).
+        float jitter[2] = {};
+        uint32_t jitter_index = 0, jitter_phases = 1;
+        bool jittered = false; // this frame's scene draws were
+        // The next title frame's; whether the last one was jittered, from which place in the sequence.
+        float next_jitter[2] = {};
+        bool next_jitter_on = false, shown_jittered = false;
+        uint32_t shown_index = 0;
+        Image output;              // UpscaleFrame::output
+        VkPipelineLayout show_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout show_set = VK_NULL_HANDLE;
+        VkPipeline show_pipeline = VK_NULL_HANDLE;
+        VkSampler linear = VK_NULL_HANDLE, nearest = VK_NULL_HANDLE;
+        // Counters (TTT2_UPSCALE_TRACE): frames, with a scene, slots found,
+        // the upscaler run, scenes without a slot, jittered frames, resets.
+        uint64_t frames = 0, scenes = 0, slots = 0, dispatched = 0, no_slot = 0, jittered_frames = 0, resets = 0;
+        uint64_t fallbacks = 0; // slots where our bilinear stretch took the upscaler's place
+        uint64_t window_frames = 0, window_fallbacks = 0; // the same for upscale_statistics()
+        // Extra frames (upscale_statistics()): upscaled, and those that showed their title frame's picture.
+        uint64_t window_extra = 0, window_repeated = 0;
+        uint64_t slot_shader = 0; // the last slot's pixel shader (TTT2_UPSCALE_TRACE: logged when it changes)
+        uint64_t promoted = 0;
+        const char* last_missed = nullptr;
+    } upscale_;
+    // FSR's context for these largest sizes, from x.api (x.context: null when it cannot be made, and why).
+    bool upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D output, std::string& why);
+    // Its motion vectors (upscale_motion.cpp): what the frame's draws give
+    // (draw.cpp: the velocity pass's draws, the scene's camera, depth and
+    // viewport), made in the slot.
+    void upscale_motion_start();
+    // (True: one of the velocity pass's, noted.)
+    bool upscale_motion_draw(const Registers& regs, const ShaderModule* vs, const latte::abi::DrawConstants& dc,
+                             const Target* color, const Target* depth, bool scene, Scale pass_scale, bool indexed,
+                             VkDeviceSize index_offset, uint32_t count, VkPrimitiveTopology topology, bool restart,
+                             uint32_t draw_index);
+    // A replayed draw's constants where the CPU can read them (null: not there).
+    const uint8_t* replayed_constants(const latte::abi::Buffer& buffer, uint32_t size) const;
+    // Into upscale_mv_.image for `colour` (the slot's picture): motion,
+    // depth, the camera, a reset for a cut. False: none this frame.
+    bool upscale_motion_make(const Image& colour, UpscaleFrame& frame);
+    void upscale_motion_dump(const std::string& stem); // TTT2_UPSCALE_MV_DUMP, at a fight capture
+    void upscale_motion_report();
+    VkPipeline upscale_motion_pipeline(int which, VkFormat depth = VK_FORMAT_UNDEFINED);
+    struct UpscaleMotion {
+        bool on = false;       // the draws are noted
+        std::string dump;      // TTT2_UPSCALE_MV_DUMP
+        // This pass's (Upscale::pass): the velocity pass's draws, the
+        // cameras they were drawn with.
+        uint64_t pass = UINT64_MAX;
+        std::vector<UpscaleMotionDraw> draws;
+        std::vector<UpscaleCamera> cameras;
+        UpscaleCamera camera{}; // the frame's camera (its first velocity draw's, else a scene draw's)
+        int camera_from = 0;    // 0 none, 1 the velocity pass, 2 a scene draw
+        // The title frame's scene draw that had its camera (UINT32_MAX: none
+        // seen): in an extra frame that draw's is the one (the velocity
+        // pass's draws keep the title frame's: not blended).
+        uint32_t camera_draw = UINT32_MAX;
+        const Target* scene_depth = nullptr;
+        float viewport[4] = {};    // the scene's: NDC x scale, x offset, y scale, y offset, in its depth image's pixels
+        float depth_range[2] = {}; // and its depth's: NDC z 0 at offset, scale
+        // The scene's draws' world matrices (which draw: its vertex shader and
+        // vertex count): with the history's, how the stage moved.
+        std::vector<UpscaleWorld> worlds;
+        std::vector<bool> world_used; // the history's matched already, and where to look on from
+        size_t world_next = 0;
+        // The bit of the scene's stencil the vectors keep a mark of their own
+        // in; the title's stencil is the other seven there (Renderer::draw).
+        static constexpr uint32_t kMark = 0x80;
+        int mark = -1; // the draw being made: the bits to leave in the scene's stencil (-1: none)
+        // Made in the slot: the frame, what with.
+        uint64_t made = UINT64_MAX;
+        const Image* colour = nullptr;
+        uint32_t width = 0, height = 0; // the picture's
+        bool cut = false;
+        Image no_marks; // 1 x 1, for a scene without a stencil
+        Image image, fighters; // vectors (RG16F), the fighters' mask (R8), the picture's size
+        VkSampler sampler = VK_NULL_HANDLE;
+        VkPipelineLayout camera_layout = VK_NULL_HANDLE, fighter_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout camera_set = VK_NULL_HANDLE;
+        VkPipeline camera_pipeline = VK_NULL_HANDLE;
+        std::vector<std::pair<VkFormat, VkPipeline>> fighter_pipelines; // by the depth format
+        // GPU time of the vectors' making: timestamps in a ring of pairs.
+        static constexpr uint32_t kTimed = 8;
+        VkQueryPool queries = VK_NULL_HANDLE;
+        bool query_written[kTimed] = {};
+        uint32_t query_next = 0;
+        uint64_t frames = 0, timed = 0, draws_drawn = 0, cuts_title = 0, cuts_jump = 0, none = 0, scene_cameras = 0;
+        double gpu_ms = 0, gpu_max_ms = 0;
+        double moved_max = 0, turned_max = 0; // the most the camera moved, turned in a frame (not a cut)
+        double stage_turned_max = 0;          // and the stage under it
+        uint32_t moved_at = 0, turned_at = 0; // the battle frames shown then
+    } upscale_mv_;
+
     // ------------------------------------------------------ misc (renderer.cpp)
     void load_pipeline_cache();
     void save_pipeline_cache();
     void capture();
     void save_image(const Image& image, const std::string& path);
     int64_t captured_frame_ = -1; // TTT2_CAPTURE: frame number and index of the last capture
+    std::string fight_capture_; // TTT2_CAPTURE_FIGHT: the last capture (without .png), and of which frame
+    uint64_t fight_captured_frame_ = 0;
     uint32_t captured_index_ = 0;
     uint32_t sequence_left_ = 0, sequence_frame_ = 0; // TTT2_CAPTURE_SEQUENCE: frames still to save
     uint32_t sequence_index_ = 0;                     // and the capture it follows
     bool sequence_saving_ = false;
-    void save_sequence_image(uint32_t n);
+    void save_sequence_image(uint32_t n, const Image* instead = nullptr);
 
-    float scale_ = 1; // upscaling factor of screen-sized targets: 1, 1.5, 2, 3 or 4
+    // Upscaling factor of screen-sized targets: 0.5, 2/3, 0.75, 1, 1.5, 2, 3
+    // or 4 (fitted: the largest float giving the title's 720 rows their
+    // pixels, 480 at 2/3), and of the TV image (the upscaler's output; the
+    // same without an upscaler).
+    float scale_ = 1, output_scale_ = 1;
     // The screen-sized targets' scale by axis: scale_ both on a 16:9
     // picture; x larger for a wider one, y for a higher one (set_picture).
-    Scale screen_scale_;
+    // And the TV image's (output_scale_'s); split_: they differ.
+    Scale screen_scale_, output_screen_scale_;
+    bool split_ = false;
+    bool upscaling_ = false; // an upscaler chosen (display.ini's upscaler)
+    // Its slot, vectors and picture before the 2D layer are wanted: with an
+    // upscaler, or for frame generation (then our stretch makes the picture).
+    bool upscaler_ = false;
     // The 16:9 box of the 2D layer in the TV image, in image pixels (its
-    // top left; scale_ times the title's 1280 x 720), and the picture
-    // (1280 x 720 times screen_scale_, rounded up).
+    // top left and size: output_scale_ times the title's 1280 x 720), and
+    // the picture (1280 x 720 times output_screen_scale_, rounded up).
     int32_t box_x_ = 0, box_y_ = 0;
+    uint32_t box_w_ = 1280, box_h_ = 720;
     uint32_t picture_w_ = 1280, picture_h_ = 720;
+    uint32_t render_w_ = 1280, render_h_ = 720; // the picture at the render scale (screen_scale_)
     void set_picture(float aspect); // (0 or 16/9: the 16:9 picture)
     // The screen's shape changed (the window resized, F11): once it has
     // kept its new shape for a moment, the screen-sized targets and what

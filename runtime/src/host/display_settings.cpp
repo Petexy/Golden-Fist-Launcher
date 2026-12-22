@@ -56,22 +56,21 @@ std::optional<bool> yes_no(std::string_view value) {
     return std::nullopt;
 }
 
+// Digits only.
+std::optional<uint32_t> whole_number(std::string_view value) {
+    uint32_t number = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+    if (value.empty() || error != std::errc{} || end != value.data() + value.size()) return std::nullopt;
+    return number;
+}
+
 struct Named {
     Resolution resolution;
     std::string_view name;
     float scale;
 };
-#if !defined(__ANDROID__)
-constexpr std::array<Named, 6> kNamed{{
-    {Resolution::kAuto, "auto", 0.0f},
-    {Resolution::k720, "1280x720", 1.0f},
-    {Resolution::k1080, "1920x1080", 1.5f},
-    {Resolution::k1440, "2560x1440", 2.0f},
-    {Resolution::k2160, "3840x2160", 3.0f},
-    {Resolution::k2880, "5120x2880", 4.0f},
-}};
-#else
-constexpr std::array<Named, 8> kNamed{{
+// (Every system reads every name; the launcher offers kResolutions.)
+constexpr std::array<Named, 9> kNamed{{
     {Resolution::kAuto, "auto", 0.0f},
     {Resolution::k720, "1280x720", 1.0f},
     {Resolution::k1080, "1920x1080", 1.5f},
@@ -80,8 +79,17 @@ constexpr std::array<Named, 8> kNamed{{
     {Resolution::k2880, "5120x2880", 4.0f},
     {Resolution::k360, "640x360", 0.5f},
     {Resolution::k540, "960x540", 0.75f},
+    {Resolution::k480, "854x480", 2.0f / 3},
 }};
-#endif
+constexpr std::string_view kResolutionValues = "auto, 640x360, 854x480, 960x540, 1280x720, 1920x1080, 2560x1440, "
+                                               "3840x2160 or 5120x2880";
+constexpr std::string_view kUpscaleTargetValues = "auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880";
+
+constexpr std::array<std::pair<Upscaler, std::string_view>, 3> kUpscalerNames{{
+    {Upscaler::kOff, "off"},
+    {Upscaler::kFsr3, "fsr3"},
+    {Upscaler::kFsr4, "fsr4"},
+}};
 
 constexpr std::array<std::pair<Picture, std::string_view>, 2> kPictureNames{{
     {Picture::kFill, "fill"},
@@ -97,7 +105,9 @@ const Named& named(Resolution resolution) {
 
 std::string summary(const Settings& s) {
     return std::string("fullscreen ") + (s.fullscreen ? "yes" : "no") + ", resolution " +
-           std::string(name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
+           std::string(name_of(s.resolution)) + ", upscaler " + std::string(name_of(s.upscaler)) + ", upscale to " +
+           std::string(name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) + ", frame rate " +
+           std::to_string(s.frame_rate) + ", extra frames " + std::string(name_of(s.extra_frames)) +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
            (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
@@ -133,8 +143,47 @@ std::optional<Resolution> resolution_of_scale(std::string_view text) {
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (text.empty() || error != std::errc{} || end != text.data() + text.size()) return std::nullopt;
     for (const Named& n : kNamed) {
-        if (n.scale > 0 && n.scale == value) return n.resolution;
+        // (Within half a thousandth: 2/3 as 0.667, 0.6667, ...)
+        if (n.scale > 0 && std::fabs(n.scale - value) < 0.0005f) return n.resolution;
     }
+    return std::nullopt;
+}
+
+std::string_view name_of(Upscaler upscaler) {
+    for (const auto& [u, name] : kUpscalerNames) {
+        if (u == upscaler) return name;
+    }
+    return kUpscalerNames[0].second;
+}
+
+std::optional<Upscaler> upscaler_named(std::string_view name) {
+    for (const auto& [u, n] : kUpscalerNames) {
+        if (same(trim(name), n)) return u;
+    }
+    return std::nullopt;
+}
+
+std::string_view name_of(ExtraFrames frames) { return frames == ExtraFrames::kFsr ? "fsr" : "drawn"; }
+
+std::optional<ExtraFrames> extra_frames_named(std::string_view name) {
+    for (const ExtraFrames frames : kExtraFrames) {
+        if (same(trim(name), name_of(frames))) return frames;
+    }
+    return std::nullopt;
+}
+
+std::optional<Resolution> upscale_target_named(std::string_view name) {
+    const std::optional<Resolution> r = resolution_named(trim(name));
+    if (r && std::find(std::begin(kUpscaleTargets), std::end(kUpscaleTargets), *r) != std::end(kUpscaleTargets))
+        return r;
+    return std::nullopt;
+}
+
+std::optional<Resolution> upscale_target_of(std::string_view text) {
+    if (const std::optional<Resolution> named = upscale_target_named(text)) return named;
+    const std::optional<Resolution> r = resolution_of_scale(text);
+    if (r && std::find(std::begin(kUpscaleTargets), std::end(kUpscaleTargets), *r) != std::end(kUpscaleTargets))
+        return r;
     return std::nullopt;
 }
 
@@ -192,11 +241,33 @@ float auto_scale(uint32_t display_height) {
 #endif
 }
 
-std::pair<int, int> window_size(int desktop_width, int desktop_height, float density, float scale) {
+uint32_t fitted_rate(uint32_t frame_rate, float hz) {
+    uint32_t most = 60;
+    for (const uint32_t rate : {120u, 180u, 240u}) {
+        if (rate <= frame_rate && hz >= least_refresh(rate)) most = rate;
+    }
+    return most;
+}
+
+Scales scales(const Active& active, uint32_t display_height) {
+    if (active.upscaler == Upscaler::kOff) {
+        const float render = active.scale > 0 ? active.scale : auto_scale(display_height);
+        return {render, render};
+    }
+    // (1 to 4 as auto_scale: never below the title's size, so that an
+    // automatic render scale is never below 640x360.)
+    const float output = active.output_scale > 0
+                             ? active.output_scale
+                             : std::clamp(static_cast<float>(display_height) / 720.0f, 1.0f, 4.0f);
+    const float render = active.scale > 0 ? active.scale : output / 2;
+    return {std::min(render, output), output};
+}
+
+std::pair<int, int> window_size(int desktop_width, int desktop_height, float density, float output_scale) {
     const int room_w = desktop_width - 64, room_h = desktop_height - 128;
-    if (scale > 0 && density > 0) {
-        const int w = static_cast<int>(std::lround(1280 * scale / density));
-        const int h = static_cast<int>(std::lround(720 * scale / density));
+    if (output_scale > 0 && density > 0) {
+        const int w = static_cast<int>(std::lround(1280 * output_scale / density));
+        const int h = static_cast<int>(std::lround(720 * output_scale / density));
         if (w <= room_w && h <= room_h) return {w, h};
     }
     const int fit = std::max(1, std::min(room_w / 640, room_h / 360));
@@ -206,12 +277,14 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 Parsed parse(std::string_view text) {
     enum Name : size_t {
         kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
-        kDeepSnow, kNames
+        kDeepSnow, kUpscaler, kUpscaleTo, kExtraFramesId, kFrameRate, kSharpness, kNames
     };
-    static constexpr std::array<std::string_view, kNames> kIds{"fullscreen",    "resolution",    "interpolation",
-                                                               "input_delay",   "async_shaders", "precompile_shaders",
-                                                               "picture",       "fighter_detail", "deep_snow"};
+    static constexpr std::array<std::string_view, kNames> kIds{
+        "fullscreen", "resolution",     "interpolation", "input_delay", "async_shaders", "precompile_shaders",
+        "picture",    "fighter_detail", "deep_snow",     "upscaler",    "upscale_to",
+        "extra_frames", "frame_rate",   "sharpness"};
     Parsed parsed;
+    std::optional<bool> interpolation; // (frame_rate's older name: only where there is no frame_rate)
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
     size_t number = 0;
@@ -238,18 +311,49 @@ Parsed parse(std::string_view text) {
         if (which == kResolution) {
             const std::optional<Resolution> resolution = resolution_named(value);
             if (!resolution) {
-#if !defined(__ANDROID__)
-                parsed.warnings.push_back({number, "resolution: " + quoted(value) +
-                                                       " is not auto, 1280x720, 1920x1080, 2560x1440, "
-                                                       "3840x2160 or 5120x2880"});
-#else
-                parsed.warnings.push_back({number, "resolution: " + quoted(value) +
-                                                       " is not auto, 640x360, 960x540, 1280x720, 1920x1080, "
-                                                       "2560x1440, 3840x2160 or 5120x2880"});
-#endif
+                parsed.warnings.push_back(
+                    {number, "resolution: " + quoted(value) + " is not " + std::string(kResolutionValues)});
                 continue;
             }
             parsed.settings.resolution = *resolution;
+        } else if (which == kUpscaler) {
+            const std::optional<Upscaler> upscaler = upscaler_named(value);
+            if (!upscaler) {
+                parsed.warnings.push_back({number, "upscaler: " + quoted(value) + " is not off, fsr3 or fsr4"});
+                continue;
+            }
+            parsed.settings.upscaler = *upscaler;
+        } else if (which == kUpscaleTo) {
+            const std::optional<Resolution> target = upscale_target_named(value);
+            if (!target) {
+                parsed.warnings.push_back(
+                    {number, "upscale_to: " + quoted(value) + " is not " + std::string(kUpscaleTargetValues)});
+                continue;
+            }
+            parsed.settings.upscale_to = *target;
+        } else if (which == kExtraFramesId) {
+            const std::optional<ExtraFrames> frames = extra_frames_named(value);
+            if (!frames) {
+                parsed.warnings.push_back({number, "extra_frames: " + quoted(value) + " is not drawn or fsr"});
+                continue;
+            }
+            parsed.settings.extra_frames = *frames;
+        } else if (which == kFrameRate) {
+            constexpr uint32_t kRates[] = {60, 120, 180, 240}; // (every system reads every rate)
+            const std::optional<uint32_t> rate = whole_number(value);
+            if (!rate || std::find(std::begin(kRates), std::end(kRates), *rate) == std::end(kRates)) {
+                parsed.warnings.push_back({number, "frame_rate: " + quoted(value) + " is not 60, 120, 180 or 240"});
+                continue;
+            }
+            // (A file from a computer: a phone's most.)
+            parsed.settings.frame_rate = std::min(*rate, *(std::end(kFrameRates) - 1));
+        } else if (which == kSharpness) {
+            const std::optional<uint32_t> percent = whole_number(value);
+            if (!percent || *percent > 100) {
+                parsed.warnings.push_back({number, "sharpness: " + quoted(value) + " is not 0 to 100"});
+                continue;
+            }
+            parsed.settings.sharpness = *percent;
         } else if (which == kPicture) {
             const std::optional<Picture> picture = picture_named(value);
             if (!picture) {
@@ -270,12 +374,14 @@ Parsed parse(std::string_view text) {
                 parsed.warnings.push_back({number, std::string(id) + ": " + quoted(value) + " is not yes or no"});
                 continue;
             }
-            (which == kFullscreen      ? parsed.settings.fullscreen
-             : which == kInterpolation ? parsed.settings.interpolation
-             : which == kInputDelay    ? parsed.settings.input_delay
-             : which == kAsyncShaders  ? parsed.settings.async_shaders
-             : which == kDeepSnow      ? parsed.settings.deep_snow
-                                       : parsed.settings.precompile_shaders) = *on;
+            if (which == kInterpolation)
+                interpolation = *on;
+            else
+                (which == kFullscreen     ? parsed.settings.fullscreen
+                 : which == kInputDelay   ? parsed.settings.input_delay
+                 : which == kAsyncShaders ? parsed.settings.async_shaders
+                 : which == kDeepSnow     ? parsed.settings.deep_snow
+                                          : parsed.settings.precompile_shaders) = *on;
         }
         // The earlier line is the one left out.
         if (set_on[which] != 0) {
@@ -286,6 +392,7 @@ Parsed parse(std::string_view text) {
         }
         set_on[which] = number;
     }
+    if (interpolation && set_on[kFrameRate] == 0) parsed.settings.frame_rate = *interpolation ? 120 : 60;
     std::stable_sort(parsed.warnings.begin(), parsed.warnings.end(),
                      [](const Warning& a, const Warning& b) { return a.line < b.line; });
     return parsed;
@@ -296,10 +403,20 @@ std::string format(const Settings& settings) {
                        "# The game reads them when it starts.\n";
     text += std::string("fullscreen = ") + (settings.fullscreen ? "yes" : "no") +
             "  # yes or no (F11 switches in the game)\n";
-    text += "resolution = " + std::string(name_of(settings.resolution)) +
-            "  # auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880\n";
-    text += std::string("interpolation = ") + (settings.interpolation ? "yes" : "no") +
-            "  # yes: 120 frames per second on displays of 100 Hz and more\n";
+    text += "resolution = " + std::string(name_of(settings.resolution)) + "  # " + std::string(kResolutionValues) +
+            " (with an upscaler, auto: half of upscale_to)\n";
+    text += "upscaler = " + std::string(name_of(settings.upscaler)) +
+            "  # off, fsr3 or fsr4: draw at the resolution, then AMD FSR makes the picture upscale_to's size\n";
+    text += "upscale_to = " + std::string(name_of(settings.upscale_to)) + "  # " +
+            std::string(kUpscaleTargetValues) + " (auto: the display's size), with an upscaler\n";
+    text += "sharpness = " + std::to_string(settings.sharpness) +
+            "  # 0 to 100: how much the upscaler sharpens its picture, in percent\n";
+    text += "frame_rate = " + std::to_string(settings.frame_rate) +
+            "  # 60, 120, 180 or 240 pictures a second, or the most of these the display is fast enough for\n";
+    text += std::string("interpolation = ") + (settings.frame_rate > 60 ? "yes" : "no") +
+            "  # for versions before 0.11.0, which have no frame_rate: yes is 120, no 60\n";
+    text += "extra_frames = " + std::string(name_of(settings.extra_frames)) +
+            "  # the frames between the game's 60: drawn, or fsr: made by AMD FSR 3 frame generation (computers)\n";
     text += std::string("input_delay = ") + (settings.input_delay ? "yes" : "no") +
             "  # yes: two frames between a button press and the game acting on it, as on the Wii U\n";
     text += std::string("async_shaders = ") + (settings.async_shaders ? "yes" : "no") +
@@ -360,10 +477,14 @@ Loaded load(const fs::path& file) {
 
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
                const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
-               const char* picture) {
-    Active active{settings.fullscreen, scale_of(settings.resolution), settings.interpolation ? 0u : 60u,
+               const char* picture, const char* upscaler, const char* upscale_to, const char* extra_frames) {
+    Active active{settings.fullscreen, scale_of(settings.resolution), settings.frame_rate,
                   settings.input_delay ? std::nullopt : std::optional<uint32_t>(0), settings.async_shaders,
                   settings.picture == Picture::kFill};
+    active.upscaler = settings.upscaler;
+    active.extra_frames = settings.extra_frames;
+    active.sharpness = static_cast<float>(settings.sharpness) / 100.0f;
+    float target = scale_of(settings.upscale_to);
     if (set(picture)) {
         if (const std::optional<Picture> p = picture_named(picture)) {
             active.fill = *p == Picture::kFill;
@@ -382,12 +503,53 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
             active.scale = scale_of(*resolution);
             log.push_back(std::string("display: TTT2_SCALE=") + scale + ": " + std::string(name_of(*resolution)));
         } else {
-#if !defined(__ANDROID__)
-            log.push_back(std::string("display: TTT2_SCALE=") + scale + " is not 1, 1.5, 2, 3 or 4, ignored");
-#else
-            log.push_back(std::string("display: TTT2_SCALE=") + scale + " is not 0.5, 0.75, 1, 1.5, 2, 3 or 4, ignored");
-#endif
+            log.push_back(std::string("display: TTT2_SCALE=") + scale +
+                          " is not 0.5, 0.667, 0.75, 1, 1.5, 2, 3 or 4, ignored");
         }
+    }
+    if (set(upscaler)) {
+        if (const std::optional<Upscaler> u = upscaler_named(upscaler)) {
+            active.upscaler = *u;
+            log.push_back(std::string("display: TTT2_UPSCALER=") + upscaler);
+        } else {
+            log.push_back(std::string("display: TTT2_UPSCALER=") + upscaler + " is not off, fsr3 or fsr4, ignored");
+        }
+    }
+    if (set(upscale_to)) {
+        if (const std::optional<Resolution> t = upscale_target_of(upscale_to)) {
+            target = scale_of(*t);
+            log.push_back(std::string("display: TTT2_UPSCALE_TO=") + upscale_to + ": " + std::string(name_of(*t)));
+        } else {
+            log.push_back(std::string("display: TTT2_UPSCALE_TO=") + upscale_to + " is not " +
+                          std::string(kUpscaleTargetValues) + ", 1, 1.5, 2, 3 or 4, ignored");
+        }
+    }
+    if (set(extra_frames)) {
+        if (const std::optional<ExtraFrames> f = extra_frames_named(extra_frames)) {
+            active.extra_frames = *f;
+            log.push_back(std::string("display: TTT2_EXTRA_FRAMES=") + extra_frames);
+        } else {
+            log.push_back(std::string("display: TTT2_EXTRA_FRAMES=") + extra_frames + " is not drawn or fsr, ignored");
+        }
+    }
+#if defined(__ANDROID__)
+    if (active.extra_frames != ExtraFrames::kDrawn) {
+        log.push_back("display: extra frames by FSR: computers only, drawn");
+        active.extra_frames = ExtraFrames::kDrawn;
+    }
+    // (No FSR on phones: a file from a computer must not halve the picture.)
+    if (active.upscaler != Upscaler::kOff) {
+        log.push_back("display: upscaler " + std::string(name_of(active.upscaler)) + ": computers only, off");
+        active.upscaler = Upscaler::kOff;
+    }
+#endif
+    // Off: what the player sees is what the game draws. On: never drawn
+    // larger than shown (FSR then only smooths the edges).
+    if (active.upscaler == Upscaler::kOff) {
+        active.output_scale = active.scale;
+    } else {
+        active.output_scale = target;
+        if (target > 0 && active.scale > target) active.scale = target;
     }
     if (set(fps)) {
         const std::string_view text = fps;
@@ -395,6 +557,7 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
         const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
         if (error == std::errc{} && end == text.data() + text.size() && value > 0) {
             active.fps = value;
+            active.fps_forced = true;
             log.push_back(std::string("display: TTT2_FPS=") + fps);
         } else {
             log.push_back(std::string("display: TTT2_FPS=") + fps + " is not a frame rate, ignored");

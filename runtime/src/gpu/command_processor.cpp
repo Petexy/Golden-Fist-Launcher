@@ -460,7 +460,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         if (g_log.enabled) {
             // The replays read the frame's guest memory again: the title
             // learns the frame is done (and may reuse its buffers) after them.
-            if (g_log.complete && g_backend->want_replays()) {
+            if (g_log.complete && g_backend->draws_extra_frames() && g_backend->want_replays()) {
                 for (uint32_t n = 1; n < g_backend->frames_per_frame(); ++n) replay_frame(n);
             }
             if (g_log.complete && g_backend->want_view_replay()) replay_frame(0);
@@ -678,9 +678,13 @@ bool gamepad_view() {
 
 namespace {
 std::atomic<float> g_picture_aspect{16.0f / 9.0f};
+std::atomic<bool> g_upscaling{false};
 }
 void set_picture_aspect(float aspect) { g_picture_aspect.store(aspect, std::memory_order_relaxed); }
 float picture_aspect() { return g_picture_aspect.load(std::memory_order_relaxed); }
+
+void set_upscaling(bool on) { g_upscaling.store(on, std::memory_order_relaxed); }
+bool upscaling() { return g_upscaling.load(std::memory_order_relaxed); }
 
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;

@@ -990,16 +990,12 @@ void Translator::emit_texture(const TexInstruction& t) {
         // Texel coordinates scale with the texture; an array layer does not.
         // floor(c * scale + 0.5) is c * scale at the whole scales, and at
         // 1.5 an image texel inside the title's texel c.
-        // (By axis: x, y, then the y scale for a third.)
-#if !defined(__ANDROID__)
-        constexpr const char* kScaled[3] = {"int(floor(float(%s.%c) * tex_scale2(%uu).x + 0.5))",
-                                            "int(floor(float(%s.%c) * tex_scale2(%uu).y + 0.5))",
-                                            "int(floor(float(%s.%c) * tex_scale(%uu) + 0.5))"};
-#else // (below 1 the image texel under the title's texel's middle: tex_texel)
+        // (By axis: x, y, then the y scale for a third. Below 1, the scales
+        // smaller than the title's (360p, 480p, 540p), the image texel under
+        // the title's texel's middle: tex_texel.)
         constexpr const char* kScaled[3] = {"tex_texel(float(%s.%c), tex_scale2(%uu).x)",
                                             "tex_texel(float(%s.%c), tex_scale2(%uu).y)",
                                             "tex_texel(float(%s.%c), tex_scale(%uu))"};
-#endif
         for (int i = 0; i < coords; ++i) {
             const bool texel = i < spatial;
             args += (i ? ", " : "") + format(texel ? kScaled[std::min(i, 2)] : "%s.%c",
@@ -1014,15 +1010,12 @@ void Translator::emit_texture(const TexInstruction& t) {
     }
     case kGetTextureInfo: {
         const std::string lod = format("%s.%c", gpr(t.src_gpr, t.src_rel, kLoopIndex).c_str(), kChan[t.src_sel[0] & 3]);
-        // (By axis: x, y, then the y scale for a 3D texture's depth.)
-#if !defined(__ANDROID__)
-        const std::string tx = format("int(tex_scale2(%uu).x)", slot), txy = format("ivec2(tex_scale2(%uu))", slot);
-        const std::string tz = format("int(tex_scale(%uu))", slot);
-#else // (below 1 the fractional case below gives the size; never a division by 0 first)
+        // (By axis: x, y, then the y scale for a 3D texture's depth. Below 1
+        // the fractional case below gives the size; never a division by 0
+        // first.)
         const std::string tx = format("max(1, int(tex_scale2(%uu).x))", slot),
                           txy = format("max(ivec2(1), ivec2(tex_scale2(%uu)))", slot);
         const std::string tz = format("max(1, int(tex_scale(%uu)))", slot);
-#endif
         if (coords == 1) call = format("ivec4(textureSize(%s, %s) / %s, 0, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), tx.c_str(), sampler.c_str());
         else if (coords == 2) call = format("ivec4(textureSize(%s, %s) / %s, 0, textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), txy.c_str(), sampler.c_str());
         else if (array) call = format("ivec4(textureSize(%s, %s) / ivec3(%s, 1), textureQueryLevels(%s))", sampler.c_str(), lod.c_str(), txy.c_str(), sampler.c_str());
@@ -1460,12 +1453,11 @@ std::string Translator::header() const {
     h += format("vec2 tex_scale2(uint slot) { return ((dc.scaled.%c >> slot) & 1u) != 0u ? vec2(dc.wide.y, dc.params.w) "
                 ": vec2(1.0); }\n",
                 vs_ ? 'x' : 'y');
-#if defined(__ANDROID__)
     // An image texel inside the title's texel c at the scale s: floor(c * s
-    // + 0.5) at the scales of 1 and more (as on the PC), floor((c + 0.5) * s)
-    // below 1, where an image texel covers more than one of the title's.
+    // + 0.5) at the scales of 1 and more, floor((c + 0.5) * s) below 1
+    // (Android's 0.5 and 0.75, the computers' 360p, 480p and 540p), where an
+    // image texel covers more than one of the title's.
     h += "int tex_texel(float c, float s) { return int(floor(c * s + min(0.5, 0.5 * s))); }\n";
-#endif
     h += "uint bswap(uint x) { return (x << 24) | ((x << 8) & 0xFF0000u) | ((x >> 8) & 0xFF00u) | (x >> 24); }\n";
     h += "uvec4 swap16(uvec4 x) { return ((x & 0x00FF00FFu) << 8) | ((x >> 8) & 0x00FF00FFu); }\n";
     h += "uvec4 swap32(uvec4 x) { return uvec4(bswap(x.x), bswap(x.y), bswap(x.z), bswap(x.w)); }\n";

@@ -88,7 +88,7 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
                      number < 1024;
                 from = plus + 1;
             }
-        } else if (a.name == "fullscreen" || a.name == "interpolation" || a.name == "input-delay" ||
+        } else if (a.name == "fullscreen" || a.name == "input-delay" ||
                    a.name == "async-shaders" || a.name == "precompile-shaders" || a.name == "tag-transforms") {
             a.args = {rest};
             ok = rest == "yes" || rest == "no";
@@ -121,6 +121,29 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto picture = display::picture_named(rest);
             ok = picture.has_value();
             if (ok) a.args = {std::string(display::name_of(*picture))};
+        } else if (a.name == "frame-rate") {
+            // frame-rate:60|120|180|240.
+            a.args = {rest};
+            ok = rest == "60" || rest == "120" || rest == "180" || rest == "240";
+        } else if (a.name == "sharpness") {
+            // sharpness:0|25|50|75|100 (percent).
+            a.args = {rest};
+            ok = rest == "0" || rest == "25" || rest == "50" || rest == "75" || rest == "100";
+        } else if (a.name == "extra-frames") {
+            // extra-frames:drawn|fsr (as the file names it, whatever the case given).
+            const auto frames = display::extra_frames_named(rest);
+            ok = frames.has_value();
+            if (ok) a.args = {std::string(display::name_of(*frames))};
+        } else if (a.name == "upscaler") {
+            // upscaler:off|fsr3|fsr4 (as the file names it, whatever the case given).
+            const auto upscaler = display::upscaler_named(rest);
+            ok = upscaler.has_value();
+            if (ok) a.args = {std::string(display::name_of(*upscaler))};
+        } else if (a.name == "upscale-to") {
+            // upscale-to:auto|1280x720|...|5120x2880 (as the file names it, whatever the case given).
+            const auto target = display::upscale_target_named(rest);
+            ok = target.has_value();
+            if (ok) a.args = {std::string(display::name_of(*target))};
         } else if (a.name == "press" || a.name == "pad" || a.name == "steam" || a.name == "steam-key" ||
                    a.name == "click" || a.name == "hover" || a.name == "tab") {
             // Input as the devices give it (the SDL launcher): press:<SDL key name>, pad:<button>, steam:<button>
@@ -169,7 +192,8 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
                  (a.name == "update" || a.name == "add-all-base" || a.name == "add-all-owned" || a.name == "play" ||
                   a.name == "quit" || a.name == "expand-dlc" || a.name == "expand-log" || a.name == "show-uninstall" ||
                   a.name == "refresh" || a.name == "settings" || a.name == "back" || a.name == "reset-keys" ||
-                  a.name == "update-launcher" || a.name == "get-packages" || a.name == "update-everything" ||
+                  a.name == "update-launcher" || a.name == "get-packages" || a.name == "get-fsr4" ||
+                  a.name == "update-everything" ||
                   a.name == "update-continued" || a.name == "ids" || a.name == "focused");
         }
         if (!ok) {

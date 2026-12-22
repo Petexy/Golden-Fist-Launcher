@@ -310,6 +310,13 @@ Command LinuxCommands::packages(const Facts& facts) {
     return c;
 }
 
+std::optional<Command> LinuxCommands::fsr4(const Facts& facts) {
+    if (facts.importer.empty() || facts.python.empty()) return std::nullopt;
+    Command c = script(facts, importer_env, "get_fsr4.py");
+    c.argv.push_back("--progress");
+    return c;
+}
+
 Command LinuxCommands::install(const Facts& facts, const fs::path& game, const fs::path& folder) {
     return Command{
         {path_utf8(facts.kit / "bin/ttt2-build"), "install", path_utf8(game), path_utf8(folder)}, {}, {}, {}, {}};
@@ -1362,7 +1369,8 @@ std::vector<Effect> LauncherModel::request_close(double now) {
 std::vector<Effect> LauncherModel::choose(const std::string& id, int index, double now) {
     (void)now;
     said_.clear(); // (as activate: what is said is about this choice)
-    if (id == "resolution" || id == "picture" || id == "fighter-detail") {
+    if (id == "resolution" || id == "picture" || id == "fighter-detail" || id == "frame-rate") {
+        // (Each a list of its own order: display.ini's values.)
         if (!display_.set(id, index)) said_ = display_.error();
 #if defined(__ANDROID__)
     } else if (id == "graphics") {
@@ -1381,6 +1389,50 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = "no language " + std::to_string(index);
         else if (!game_.set_language(cafe::host::game::kLanguages[index].code))
             said_ = game_.error();
+    } else if (id == "extra-frames") {
+        // (Computers only, and only while there are any, as its row.)
+#if defined(__ANDROID__)
+        said_ = "no " + id + " to choose";
+#else
+        const std::string why = extra_frames_why(display_.settings());
+        if (!why.empty())
+            said_ = why;
+        else if (index < 0 || static_cast<size_t>(index) >= std::size(display::kExtraFrames))
+            said_ = "no such choice " + std::to_string(index);
+        else if (!display_.set(id, index))
+            said_ = display_.error();
+#endif
+    } else if (id == "upscaler" || id == "upscale-to") {
+        // (Computers only; Upscale to only while upscaling is on, as its row. Their choices are the row's: the
+        // system's upscalers, the targets at least Resolution's size.)
+#if defined(__ANDROID__)
+        said_ = "no " + id + " to choose"; // (phones: the game keeps the upscaler off)
+#else
+        const display::Settings& s = display_.settings();
+        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts_.caps.fsr4, s.upscaler);
+        const std::vector<display::Resolution> targets = upscale_target_choices(s.resolution, s.upscale_to);
+        const size_t n = id == "upscaler" ? upscalers.size() : targets.size();
+        if (id == "upscale-to" && !upscale_to_why(s).empty())
+            said_ = upscale_to_why(s);
+        else if (index < 0 || static_cast<size_t>(index) >= n)
+            said_ = "no such choice " + std::to_string(index);
+        else if (!(id == "upscaler" ? display_.set_upscaler(upscalers[static_cast<size_t>(index)])
+                                    : display_.set_upscale_to(targets[static_cast<size_t>(index)])))
+            said_ = display_.error();
+#endif
+    } else if (id == "sharpness") {
+        // (Computers only, and only while upscaling is on, as its row.)
+#if defined(__ANDROID__)
+        said_ = "no " + id + " to choose";
+#else
+        const std::vector<uint32_t> steps = sharpness_choices(display_.settings().sharpness);
+        if (const std::string why = upscale_to_why(display_.settings()); !why.empty())
+            said_ = why;
+        else if (index < 0 || static_cast<size_t>(index) >= steps.size())
+            said_ = "no such choice " + std::to_string(index);
+        else if (!display_.set_sharpness(steps[static_cast<size_t>(index)]))
+            said_ = display_.error();
+#endif
     } else if (id == "touch-gamepad") {
         if (index < 0 || index > kTouchOff) said_ = "no such choice " + std::to_string(index);
         else if (!game_.set_touch_gamepad(index)) said_ = game_.error();
@@ -1574,6 +1626,24 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             spec.command = parts_.commands.packages(facts_);
             start_task(std::move(spec), now);
         }
+    } else if (id == "get-fsr4") {
+        // (Settings > Display > Upscaling with FSR 4 chosen, Linux x86-64: AMD's files and ffx-vk-linux, built here.)
+        const std::optional<Command> command = facts_.caps.fsr4_get ? parts_.commands.fsr4(facts_) : std::nullopt;
+        if (task)
+            refuse(tr("common.task_running", "Another task is running"),
+                   tr("settings.wait_fsr4", "Wait for it to end, then get FSR 4."), now);
+        else if (!command)
+            refuse(tr("settings.cannot_get_fsr4", "Cannot get FSR 4"),
+                   facts_.caps.fsr4_get ? tr("rules.no_importer", "The character importer or Python 3 is missing.")
+                                        : tr("settings.fsr4_not_here", "The launcher gets FSR 4 only on x86-64 Linux."),
+                   now);
+        else {
+            TaskSpec spec;
+            spec.kind = TaskKind::kFsr4;
+            spec.title = tr("settings.getting_fsr4", "Getting FSR 4");
+            spec.command = *command;
+            start_task(std::move(spec), now);
+        }
     } else if (id == "outfits-all") {
         if (!task) {
             const auto choices = outfit_choices(facts_);
@@ -1695,6 +1765,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             refuse(tr("common.task_running", "Another task is running"), tr("common.wait", "Wait for it to end."), now);
         else if (spec.kind == TaskKind::kPackages)
             return activate("get-packages", now);
+        else if (spec.kind == TaskKind::kFsr4)
+            return activate("get-fsr4", now);
         else if ((spec.kind == TaskKind::kImport || spec.kind == TaskKind::kRemove) && !spec.names.empty()) {
             runner_.close();
             if (spec.kind == TaskKind::kRemove) start_remove(spec.names, now);
@@ -1728,11 +1800,10 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             name_.begin(game_.shown(), now);
     } else if (id.starts_with("name:") || id.starts_with("name-key:")) {
         name_key(id, now);
-    } else if (id == "fullscreen" || id == "interpolation" || id == "input-delay" || id == "async-shaders" ||
+    } else if (id == "fullscreen" || id == "input-delay" || id == "async-shaders" ||
              id == "precompile-shaders" || id == "deep-snow") {
         const display::Settings& s = display_.settings();
         const bool on = id == "fullscreen"      ? s.fullscreen
-                        : id == "interpolation" ? s.interpolation
                         : id == "input-delay"   ? s.input_delay
                         : id == "async-shaders" ? s.async_shaders
                         : id == "deep-snow"     ? s.deep_snow
@@ -1751,6 +1822,31 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().resolution) -
                                         std::begin(all));
         return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "upscaler" || id == "upscale-to") {
+        // (The next of the row's choices: the system's upscalers, the targets at least Resolution's size.)
+        const display::Settings& s = display_.settings();
+        int at = 0, n = 0;
+        if (id == "upscaler") {
+            const auto all = upscaler_choices(facts_.caps.fsr4, s.upscaler);
+            at = static_cast<int>(std::find(all.begin(), all.end(), s.upscaler) - all.begin());
+            n = static_cast<int>(all.size());
+        } else {
+            const auto all = upscale_target_choices(s.resolution, s.upscale_to);
+            at = static_cast<int>(std::find(all.begin(), all.end(), s.upscale_to) - all.begin());
+            n = static_cast<int>(all.size());
+        }
+        return choose(id, (at + 1) % n, now);
+    } else if (id == "sharpness") {
+        const std::vector<uint32_t> steps = sharpness_choices(display_.settings().sharpness);
+        const auto at = std::find(steps.begin(), steps.end(), display_.settings().sharpness) - steps.begin();
+        return choose(id, static_cast<int>((at + 1) % static_cast<long>(steps.size())), now);
+    } else if (id == "frame-rate") {
+        const auto& all = display::kFrameRates;
+        const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().frame_rate) -
+                                        std::begin(all));
+        return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "extra-frames") {
+        return choose(id, display_.settings().extra_frames == display::ExtraFrames::kDrawn ? 1 : 0, now);
     } else if (id == "picture") {
         const auto& all = display::kPictures;
         const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().picture) -

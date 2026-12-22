@@ -994,6 +994,7 @@ model::Facts start_facts(const Places& places, const fs::path& chosen_game, std:
     f.caps.packages_download = false;
     f.caps.game_outside = false;         // (only the app starts the game)
     f.caps.file_first = true;            // (no Tekken 7/8 on a phone: a file of fighters made on a PC)
+    f.caps.fsr4 = f.caps.fsr4_get = false; // (no upscaling on a phone: the rows are not there)
     f.caps.cancellable = {model::TaskKind::kInstall, model::TaskKind::kUpdate, model::TaskKind::kFileImport};
     f.caps.platform_name = "Android";
     f.launcher_version = TTT2_LAUNCHER_VERSION;

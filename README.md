@@ -28,7 +28,7 @@ It also adds fighters from **Tekken 7** and **Tekken 8** to the roster, made fro
 your own **Tekken 3**.
 
 The port is not an emulator: the game's code is translated to C++ ahead of time and runs as a native program, with
-its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](docs/HOW_IT_WORKS.md)).
+its graphics on Vulkan, at up to 240 frames per second and 5K ([how it works](docs/HOW_IT_WORKS.md)).
 
 > [!IMPORTANT]
 > **No game files are included.** This repository holds only original tools
@@ -73,8 +73,8 @@ its graphics on Vulkan, at up to 120 frames per second and 5K ([how it works](do
 
 - **No emulation**: the intro, the menus, character select, arcade mode and versus matches, with sound and saves, run
   as native code; the Wii U's system libraries are rewritten as the port's own code.
-- **120 frames per second** on displays of 100 Hz and more, with the game's logic still at 60, and **even frame
-  pacing** on 120 Hz and 240 Hz displays.
+- **Up to 240 frames per second** if you turn it on and your display is fast enough, with the game's logic still at 60,
+  and **even frame pacing** on 120 Hz and 240 Hz displays.
 - **Higher resolutions**: up to 4x the original 720p (5120x2880), chosen for your display by default.
 - **No black bars** on ultrawide, 16:10 and phone screens: the fights fill the screen, the HUD stays 16:9 in the
   middle.
@@ -183,7 +183,7 @@ The `.exe` is not code-signed, so Windows Defender may flag a new release by gue
 5. To add fighters: start Steam, close Tekken 7 and Tekken 8, open **Fighters**, and choose **Add** on a fighter or
    **Add All Owned**. On a 64-bit ARM computer or a phone, use **Import from a File** with a file exported on your PC
    instead.
-6. In **Settings**, set your name, the game's language, the resolution, 120 fps and your keys.
+6. In **Settings**, set your name, the game's language, the resolution, the frame rate and your keys.
 
 When a new version is out, Home's big button becomes **UPDATE**: it brings the launcher, the game program and your
 added fighters up to date.

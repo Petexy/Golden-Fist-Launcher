@@ -23,7 +23,7 @@ namespace display = cafe::host::display;
 // replace_file writes it).
 bool save_display(const fs::path& file, const display::Settings& settings, std::string* error = nullptr);
 
-// As the Settings page names it: "Automatic", "1280 × 720", ...
+// As the Settings page names it: "Automatic", "854 × 480", "1280 × 720", ...
 std::string resolution_label(display::Resolution resolution);
 // What Automatic draws at on a display that many pixels high: "2560 × 1440".
 std::string automatic_size(uint32_t display_height);
@@ -36,23 +36,61 @@ struct Monitor {
 };
 
 // The game goes by its primary display (Automatic covers that one; it
-// shows 120 frames a second when that display or its window's refreshes at
-// kInterpolationHz or more, exactly), which Wayland does not name. So
-// the notes say only what is sure: with one monitor, that one's figures;
-// with more, no size, and the 60 fps note only when every monitor is below
-// kInterpolationHz.
+// shows the frame rate chosen as far as that display or its window's is fast
+// enough: display::fitted_rate), which Wayland does not name. So the notes
+// say only what is sure: with one monitor, that one's figures; with more, no
+// size, and what the fastest of them allows at most.
 //
 // Under Resolution: "Automatic: enough to cover the display (2560 × 1440 on
 // this one).", or "... the main display." when there are more.
 std::string automatic_note(const std::vector<Monitor>& monitors);
-// Under 120 fps: "This display refreshes at 60 Hz: the game stays at 60 fps
-// there." ("These displays refresh at ...: the game stays at 60 fps." with
-// more); empty when the game may show 120.
-std::string refresh_note(const std::vector<Monitor>& monitors);
+// Under Frame rate, with `frame_rate` chosen: "This display refreshes at 144
+// Hz: the game stays at 120 fps there." ("These displays refresh at ...: the
+// game stays at 60 fps." with more); where the game makes more pictures than
+// the display shows (180 fps at 165 Hz), that; empty when the display shows
+// them all, or its rate is not known. With 60 chosen: whether more would be
+// shown (what the note says with 120).
+std::string refresh_note(const std::vector<Monitor>& monitors, uint32_t frame_rate);
 // A refresh rate as the note says it, in Hz: "60", or with up to two
-// decimals where the whole number would read as kInterpolationHz or more
-// although the rate is below it ("99.98").
+// decimals where the whole number would read as fast enough for a frame rate
+// although the rate is not ("99.98", display::least_refresh).
 std::string hertz_text(int millihertz);
+
+// As Settings names it: "60 fps", "120 fps", ...
+std::string frame_rate_label(uint32_t frame_rate);
+// How the frames between are made (display.ini's extra_frames): "Drawn", "Generated" (by FSR 3).
+std::string extra_frames_label(display::ExtraFrames frames);
+
+// ---- Upscaling (computers): display.ini's upscaler and upscale_to.
+
+// As Settings names it: "Off", "FSR 3", "FSR 4".
+std::string upscaler_label(display::Upscaler upscaler);
+// Upscaling's choices: Off, FSR 3, and FSR 4 where this launcher offers it
+// (`fsr4`: Caps::fsr4) or where the file has it already (what is shown is
+// what the game reads; the game uses FSR 3 where FSR 4 cannot run).
+std::vector<display::Upscaler> upscaler_choices(bool fsr4, display::Upscaler current);
+// Upscale to's choices with `resolution` drawn: Automatic, then every
+// target at least as large (FSR never makes a smaller picture than it is
+// given); a smaller `current` (a file written by hand) stays among them in
+// its place, so that what is shown is what the file has.
+std::vector<display::Resolution> upscale_target_choices(display::Resolution resolution, display::Resolution current);
+// The target once Resolution is `resolution`: `target`, or where that is
+// smaller than `resolution` the smallest target at least as large (an
+// Automatic one or an Automatic resolution never moves).
+display::Resolution target_for(display::Resolution resolution, display::Resolution target);
+// Under Resolution while an upscaler is on, in place of automatic_note:
+// "With upscaling, Automatic draws at half of Upscale to's size (1280 × 720
+// here)." (no size where the target is Automatic and the display not known).
+std::string upscaled_automatic_note(const display::Settings& settings, const std::vector<Monitor>& monitors);
+// Under Upscale to: "Automatic on this display: 2560 × 1440." ("Automatic
+// goes by the main display." with more; empty when none is known).
+std::string upscale_target_note(const std::vector<Monitor>& monitors);
+
+// Sharpening's steps in percent: 0, 25, 50, 75, 100, and `current` in its
+// place among them where the file has another (written by hand).
+std::vector<uint32_t> sharpness_choices(uint32_t current);
+// As Settings names it: "Off", "25 %", ...
+std::string sharpness_label(uint32_t percent);
 
 // How much a phone's GPU can draw, from the device its GPU check names
 // ("Device: Adreno (TM) 618", Turnip's "Turnip Adreno (TM) 618"): Android

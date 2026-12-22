@@ -23,6 +23,8 @@ source](BUILDING.md#building-the-launcher).
   - [Test builds](#test-builds)
   - [Starting from a downloaded project ZIP](#starting-from-a-downloaded-project-zip)
   - [The first setup](#the-first-setup)
+  - [AMD's FSR 4 files](#amds-fsr-4-files)
+  - [FSR 4 on Linux: Get FSR 4](#fsr-4-on-linux-get-fsr-4)
   - [The launcher Set Up Game builds](#the-launcher-set-up-game-builds)
   - [Windows' own parts](#windows-own-parts)
   - [Folders and logs](#folders-and-logs)
@@ -84,11 +86,36 @@ its last lines are shown on Home: attach that file to a report.
   whether fighters wait the Wii U version's two frames before acting on a button (Input delay), and whether buttons
   are drawn over the game to play by touch (On-screen gamepad: Automatic, Always or Off;
   [Playing](PLAYING.md#on-screen-gamepad)).
-- **Display**: whether the game starts fullscreen, the resolution it draws at, whether its picture fills a screen
-  that is not 16:9 (Picture), its 120 frames per second, how much detail the fighters you added are drawn with
-  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
-  shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
-  and 120 fps together (Low, Medium or High), and only High turns the deep snow on.
+- **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to
+  5120 × 2880), whether AMD's FidelityFX Super Resolution makes the picture larger (Upscaling: Off, FSR 3 or FSR 4)
+  and to what size (Upscale to) and how sharp (Sharpening), whether its picture fills a screen that is not 16:9
+  (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with (Added fighters' detail: Full or Reduced), whether
+  Arctic Dream has its deep snow (Deep snow), and whether its shaders are compiled in the background and prepared
+  before it starts. On a phone, Graphics chooses the resolution and 120 fps together (Low, Medium or High), only High
+  turns the deep snow on, and there is no Upscaling.
+- **Upscaling** on a computer: the game draws at Resolution's size and FSR makes the picture at Upscale to's size,
+  which is also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large
+  as Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
+  change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for
+  1920 × 1080). Sharpening is FSR's own: Off, 25 %, 50 % (the default), 75 % or 100 %. The higher frame rates work
+  with it: each drawn extra frame is upscaled too, so at 120 fps upscaling costs the graphics card twice as much. FSR 3 works on any graphics card. FSR 4 is offered on x86-64 computers; it needs an AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own
+  files, [which Set Up Game and Update download on Windows](#amds-fsr-4-files) and
+  [Get FSR 4 gets on Linux](#fsr-4-on-linux-get-fsr-4); on any other card, or without them, the game uses FSR 3
+  and its log says why.
+- **Frame rate**: 60 (the default on a computer), 120, 180 or 240 fps; on a phone 60 or 120. The game itself always
+  runs at 60; above that it shows extra frames between its own. 120 needs a display of 100 Hz or more, 180 one of 150 Hz
+  and 240 one of 200 Hz: on a slower one the game shows the highest of the lower rates that fits, and the row says what
+  that is. A display slower than the rate (180 fps at 165 Hz) cannot show every picture, which the row says too. A
+  settings file from before 0.11.0 keeps its choice: its 120 fps on reads as 120, off as 60.
+- **Extra frames** on a computer: how the frames between the game's own are made. Drawn, the default, draws the stage
+  again for each of them: the sharpest picture and a smooth camera and stage, but the fighters themselves stay at 60
+  steps a second, and it costs performance: more work for the graphics card and the processor the higher the frame rate.
+  Generated makes them from the finished pictures with AMD's FSR 3 frame generation: the fighters move smoothly too, but
+  the picture is softer, and fast limbs, hits and effects can show ghosts. It spares the processor. On the graphics card
+  measured (a Radeon RX 9060 XT) it costs less than drawing at 240 fps with upscaling, more at 120 fps without it, about
+  the same at 120 fps with FSR 4; on integrated graphics it costs far more. At 60 fps the row is greyed and says so; on
+  a graphics card that is too slow for it or lacks what it needs, the game draws the frames and
+  its log says why.
 - **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
 - **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
 
@@ -302,6 +329,45 @@ Downloads are private to ignored `local/` folders. Python, LLVM-MinGW and MinGit
 archives are SHA-256 pinned; Python packages are version pinned. Existing
 project files are reused; the game and its assets are never downloaded.
 Setup logs remain under the selected data folder. The game archive is kept.
+
+### AMD's FSR 4 files
+
+Set Up Game, Update and More > Build also get AMD's FSR 4 files, as AMD
+signed them, from the FidelityFX SDK 2.4.0 on GitHub: `amd_fidelityfx_loader_vk.dll`
+(39 KB) and `amd_fidelityfx_upscaler_vk.dll` (36 MB), with AMD's licence for them
+(`license.md`) beside them, in the data folder's `fsr4`
+(`%LOCALAPPDATA%\TTT2Ultimate\fsr4`). Each is pinned to its SHA-256 in
+`tools/windows-bootstrap.lock.json` (`fsr4`) and checked; one that is there and
+right is not downloaded again. They are never part of this project or a
+release. When they cannot be downloaded, the setup says why and goes on: the
+game uses FSR 3 in place of FSR 4 until a later Update gets them. The game
+loads them only when Settings > Display > Upscaling is FSR 4.
+
+### FSR 4 on Linux: Get FSR 4
+
+AMD makes FSR 4 for Vulkan only for Windows (the two DLLs above). On x86-64
+Linux the game runs them through [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux),
+a library from outside this project (MIT) that loads AMD's unchanged Windows
+DLLs into a Linux program. With Settings > Display > Upscaling on FSR 4, a
+**Get FSR 4** row follows it: it downloads ffx-vk-linux (its `portable`
+branch with the RDNA 4 fixes of its pull request #1), the SPIRV-Tools it
+builds with, AMD's two DLLs and AMD's licence, checks every file against
+`tools/characters/ttt2char/fsr4.lock.json`, builds the library with the PC's
+own compiler and CMake (about 40 MB downloaded, under a minute), and puts it
+with AMD's files in `~/.local/share/ttt2/fsr4` (`bridge.ini` there records
+what was built). Nothing of it is part of this project or a release. The
+building needs CMake 3.20 or newer, Ninja (or Make), pkg-config and the
+headers of OpenSSL, libdrm and Vulkan; when one is missing, the task says
+which and the command that installs them, for example
+`sudo pacman -S --needed cmake ninja pkgconf openssl libdrm vulkan-headers vulkan-icd-loader`
+(Arch), `sudo apt install cmake ninja-build pkg-config libssl-dev libdrm-dev libvulkan-dev`
+(Debian, Ubuntu), `sudo dnf install cmake ninja-build pkgconf-pkg-config openssl-devel libdrm-devel vulkan-loader-devel vulkan-headers`
+(Fedora), `sudo zypper install cmake ninja pkg-config libopenssl-devel libdrm-devel vulkan-devel vulkan-headers`
+(openSUSE). Downloads stay in `~/.cache/ttt2/fsr4/downloads` for the next
+time; Cancel stops it and changes nothing. Once the files are there the row
+says where and reads **Get FSR 4 Again**; a newer launcher that pins another
+version shows **Update FSR 4**. The game checks AMD's files and the library
+before it loads them, and uses FSR 3 (saying why in its log) without them.
 
 ### The launcher Set Up Game builds
 

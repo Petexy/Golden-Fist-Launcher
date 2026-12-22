@@ -787,7 +787,9 @@ void activate_display_settings() {
     std::vector<std::string> log = loaded.log;
     display::set_active(display::resolve(loaded.settings, std::getenv("TTT2_FULLSCREEN"), std::getenv("TTT2_SCALE"),
                                          std::getenv("TTT2_FPS"), std::getenv("TTT2_INPUT_DELAY"),
-                                         std::getenv("TTT2_ASYNC_SHADERS"), log, std::getenv("TTT2_PICTURE")));
+                                         std::getenv("TTT2_ASYNC_SHADERS"), log, std::getenv("TTT2_PICTURE"),
+                                         std::getenv("TTT2_UPSCALER"), std::getenv("TTT2_UPSCALE_TO"),
+                                         std::getenv("TTT2_EXTRA_FRAMES")));
     for (const std::string& line : log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
 }
 
@@ -849,15 +851,16 @@ bool open_window(const char* title) {
 #endif
     activate_display_settings();
     const display::Active& active = display::active();
-    // The window starts at the render size when that fits on the desktop
-    // with room to spare, else at the largest multiple of 640x360 that does
+    // The window starts at the size the player sees (the render size, or
+    // with an upscaler the size it makes) when that fits on the desktop with
+    // room to spare, else at the largest multiple of 640x360 that does
     // (1280x720 on 1080p, 1920x1080 on 1440p, 3200x1800 on 4K at 100 %).
     int window_w = 1280, window_h = 720;
     if (const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay())) {
         g_display_width = static_cast<uint32_t>(mode->w * mode->pixel_density);
         g_display_height = static_cast<uint32_t>(mode->h * mode->pixel_density);
         if (const float hz = refresh_of(SDL_GetPrimaryDisplay()); hz > 0.0f) g_display_refresh = g_window_refresh = hz;
-        std::tie(window_w, window_h) = display::window_size(mode->w, mode->h, mode->pixel_density, active.scale);
+        std::tie(window_w, window_h) = display::window_size(mode->w, mode->h, mode->pixel_density, active.output_scale);
     }
     // Fullscreen keeps the desktop's mode (F11 switches it in the game; that is not saved).
     g_window = SDL_CreateWindow(title, window_w, window_h,

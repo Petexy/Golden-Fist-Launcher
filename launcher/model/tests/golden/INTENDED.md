@@ -1,7 +1,7 @@
 # Intended differences from the old launchers
 
 What `launcher::model` shows differently from the old GTK app on purpose.
-`model_test` applies I1-I18 to a GTK golden before comparing it (model_test.cpp,
+`model_test` applies I1-I19 to a GTK golden before comparing it (model_test.cpp,
 `intended()`) and accepts W0-W8 between the Tk goldens' texts and the model's
 Windows views (`kTkDifferences`); anything else that differs fails.
 
@@ -103,7 +103,7 @@ they differ in just that.
   after Resolution, "Picture" with Fill the screen (display.ini's default) or
   16:9 (`picture`).
 - **I16 Display's Added fighters' detail** (added fighters drawn without the
-  vertices that can go within 1 mm of their shape, for phones whose graphics chip is the limit): after 120 fps,
+  vertices that can go within 1 mm of their shape, for phones whose graphics chip is the limit): after Extra frames,
   "Added fighters' detail" with Full (display.ini's default) or Reduced
   (`fighter-detail`).
 - **I17 Settings > Game's On-screen gamepad** (buttons drawn over the game,
@@ -114,6 +114,29 @@ they differ in just that.
   push through): after Added fighters' detail, "Deep snow", a switch, on
   (display.ini's `deep_snow`; without it on on a computer, off on Android)
   (`deep-snow`).
+
+- **I19 Display's Upscaling and Upscale to** (the game draws at Resolution's
+  size and AMD's FSR makes the picture at a larger one): after Resolution,
+  "Upscaling" with Off (display.ini's default), FSR 3 and, where the launcher
+  offers it (Caps::fsr4: Windows and Linux on x86-64), FSR 4 (`upscaler`),
+  its note saying what FSR 4 needs (on Linux: AMD's files through
+  ffx-vk-linux, which Get FSR 4 downloads and builds; with FSR 4 chosen a
+  "Get FSR 4" button row follows, `get-fsr4`: no case chooses it); then
+  "Upscale to" with Automatic (the default) and only the targets at least
+  Resolution's size (`upscale-to`), greyed with the reason "Upscaling is
+  off." while it is off. Its note names the one display's automatic size.
+- **I20 Display's Extra frames** (how the frames above the game's 60 are
+  made): after Frame rate, "Extra frames" with Drawn (display.ini's default)
+  or Generated (`extra-frames`), greyed with the reason "At 60 fps
+  there are no extra frames." at 60 fps. Its notes say what the one chosen
+  gives and costs.
+- **I21 Display's Frame rate**: 60 (display.ini's default), 120, 180 or 240
+  fps (`frame-rate`) in place of the "120 fps" switch (`interpolation`), which
+  was on. The recording `04-frame-rate-60` is the old app's with the switch
+  turned off.
+- **I22 Display's Sharpening** (the upscaler's own): after Upscale to,
+  "Sharpening" with Off, 25 %, 50 % (display.ini's default), 75 % and 100 %
+  (`sharpness`), greyed with Upscale to's reason.
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -128,7 +151,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
   the shoulder buttons' glyphs (L, R, ZL, ZR) beside their keycaps.
 - **I2** as above: the launcher's own settings.
 - **W1 Display defaults are the game's**: no display.ini means windowed, Auto,
-  120 fps on (the runtime's `display::Settings`). Tk assumed fullscreen.
+  60 fps (the runtime's `display::Settings`). Tk assumed fullscreen.
 - **W2 Saving errors use Linux's words**: "The display settings cannot be
   saved: <why>" and "The keys cannot be saved: <why>", where Tk said "Cannot
   save: <why>" and "Cannot save the keys: <why>".
@@ -161,6 +184,10 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I16** as above: Display's Added fighters' detail.
 - **I17** as above: Settings > Game's On-screen gamepad.
 - **I18** as above: Display's Deep snow.
+- **I19** as above: Display's Upscaling (FSR 4 offered, with what it needs)
+  and Upscale to.
+- **I20**, **I21**, **I22** as above: Display's Extra frames, Frame rate and
+  Sharpening; Performance's text says "at 60 fps".
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

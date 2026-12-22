@@ -15,9 +15,12 @@ wrote them. `Golden_Fist_Launcher-x86_64.exe` carries all files of this reposito
 | Barlow, Barlow Condensed (The Barlow Project Authors) | `launcher/ui/fonts/Barlow`, `launcher/ui/fonts/BarlowCondensed` | SIL Open Font License 1.1 (`OFL.txt` beside the fonts) | https://github.com/jpt/barlow (`dc2940e2e04ef4ec96c07e23e0f02aefbddd343b`) |
 | JetBrains Mono (The JetBrains Mono Project Authors) | `launcher/ui/fonts/JetBrainsMono` | SIL Open Font License 1.1 (`OFL.txt` beside the fonts) | https://github.com/JetBrains/JetBrainsMono (`19371302b95d218af43299bce79ddbddd0bc364d`) |
 | Fira Sans, Fira Sans Condensed (The Mozilla Foundation and Telefonica S.A.), cut to their Cyrillic letters | `launcher/ui/fonts/FiraSans` | SIL Open Font License 1.1 (`OFL.txt` beside the fonts) | https://github.com/google/fonts (`def3b65c3d785d3b917af277975636915b2ad0a1`, `ofl/firasans`, `ofl/firasanscondensed`) |
+| AMD FidelityFX SDK 1.1.4: the FSR 3.1.4 upscaler, FSR 3 frame generation, its Vulkan backend, FFX API layer and GLSL shaders (Advanced Micro Devices), with our changes (`runtime/third_party/fidelityfx-sdk-1.1.4.patch`) | `runtime/third_party/fidelityfx-sdk-1.1.4` | MIT (`LICENSE.txt` there and `licenses/FidelityFX-SDK.txt`) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (`c6efa6bf7f2027b3ec94f28578bb5965eabb9e55`, tag v1.1.4) |
+| AMD FSR SDK 2.4.0's FFX API headers (Advanced Micro Devices) | `runtime/third_party/fidelityfx-api-2.4.0` | MIT (text at the start of each file) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK (`7539ae8b6568ad29ed78a753404351daf3b5cca7`, tag v2.4.0) |
 
-The fonts and these libraries are built into the launcher program. File checksums: `launcher/ui/third_party/README.md`,
-`launcher/ui/fonts/README.md`.
+The fonts and these libraries are built into the launcher program; the FidelityFX files into the game program (not on
+Android). File checksums: `launcher/ui/third_party/README.md`, `launcher/ui/fonts/README.md`,
+`runtime/third_party/fidelityfx-sdk-1.1.4/README.md`, `runtime/third_party/fidelityfx-api-2.4.0/README.md`.
 
 ## SDL 3 in the release programs
 
@@ -45,6 +48,7 @@ licenses of their own:
 |---|---|---|---|
 | ZArchive (Exzap) | the kit: the builder, and the game program built with it | MIT-0 (its sha_256.c, from amosnier/sha-2: Unlicense or 0BSD) | `licenses/ZArchive.txt` |
 | AMD's address library (Advanced Micro Devices; decaf-emu/addrlib) | the kit: the game program built with it | MIT | `licenses/addrlib.txt` |
+| AMD FidelityFX SDK 1.1.4's FSR 3.1 and frame generation, and SDK 2.4.0's FFX API headers (Advanced Micro Devices) | the kit: the game program built with it | MIT | `licenses/FidelityFX-SDK.txt` |
 | MinGW-w64's runtime | the kit's `t7helper.exe` and `t8helper.exe` | its own and others it lists | `licenses/mingw-w64/COPYING.MinGW-w64-runtime.txt` |
 | AppImage type 2 runtime (probonopd), built from commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, the ARM64 AppImage's from `dd6cebedcbddde9c82f89b011e8e1d40b6e43868` (each runtime names its own) | the AppImage's first part (`runtime_sha256` in `launcher/appimage/make_appimage.sh`) | MIT | `licenses/appimage-runtime/type2-runtime.txt` |
 | libfuse 3.15.0, changed by the runtime's `patches/libfuse/mount.c.diff` | in that runtime | LGPL 2.1 | `licenses/appimage-runtime/libfuse-LGPL2.txt` |
@@ -96,6 +100,8 @@ that script fetches each pinned to its SHA-256 (shaderc: the NDK's own source).
 | Mesa 26.3.2's Turnip Vulkan driver | MIT for the most part, parts Apache-2.0, BSD 3-Clause, BSL-1.0 (Mesa's `docs/license.rst`, `licenses/`) | `tools/android/turnip.sh` | the game on Adreno phones, loaded beside it (not built in) |
 | LLVM's clang and lld (one program, `libclang-ld-lld.so`) and the build kit's libraries | Apache-2.0 with the LLVM exception; the kit's libraries under their own (the kit's `NOTICE`) | `tools/android/toolchain.sh`, `tools/android/sysroot.sh` | building the game on Android phones (in the APK) |
 | llvm-mingw's libc++ and libunwind (Apache-2.0 with the LLVM exception) and winpthreads (MIT, parts BSD 3-Clause) | as named | `tools/windows-bootstrap.lock.json` | the programs built on a Windows PC (built in, or as DLLs beside the game) |
+| AMD FidelityFX SDK 2.4.0's signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR 4; Advanced Micro Devices) | AMD's binary licence (the SDK's `docs/license.md`, downloaded beside them) | `tools/windows-bootstrap.lock.json` (`fsr4`, the SDK's `v2.4.0` tag on GitHub); on Linux `tools/characters/ttt2char/fsr4.lock.json` (the same pins) | the game on Windows when Upscaling is FSR 4: Set Up Game and Update put them in the data folder's `fsr4`; on x86-64 Linux the launcher's Get FSR 4 does, on the player's request (never in this project or a release) |
+| ffx-vk-linux (DuIslingr; its `portable` branch with six files of its pull request #1 by MilqueAndToast), built with SPIRV-Tools (Apache-2.0) and SPIRV-Headers (MIT) inside it | MIT (its `LICENSE`, downloaded and put beside the library as `ffx-vk-linux-LICENSE`) | `tools/characters/ttt2char/fsr4.lock.json` (commits and SHA-256 on GitHub) | the game on x86-64 Linux when Upscaling is FSR 4: the launcher's Get FSR 4 downloads its source and builds it on the player's PC, on request; this project contains none of its code and no release ships it (it runs AMD's Windows DLLs above in a Linux program) |
 
 On Linux the game program and the kit's programs also link the system's SDL3 (zlib), shaderc (Apache-2.0), the Vulkan
 loader (Apache-2.0), OpenSSL (Apache-2.0), zstd (BSD) and zlib; see `README.md` (License).

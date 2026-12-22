@@ -57,6 +57,9 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/stream_out.cpp
     src/gpu/vulkan/targets.cpp
     src/gpu/vulkan/textures.cpp
+    src/gpu/vulkan/upscale.cpp
+    src/gpu/vulkan/framegen.cpp
+    src/gpu/vulkan/upscale_motion.cpp
     src/host/audio.cpp
     src/host/display_settings.cpp
     src/host/game_settings.cpp
@@ -81,6 +84,7 @@ add_library(cafe_runtime OBJECT
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp
+    src/title/fighter_vectors.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
     src/title/paint.cpp
@@ -163,8 +167,15 @@ else()
     find_library(SHADERC_LIBRARY NAMES shaderc_shared REQUIRED)
     target_link_libraries(cafe_runtime PUBLIC OpenSSL::Crypto)
 endif()
+if(WIN32)
+    set(TTT2_SHADERC_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/third_party/shaderc/libshaderc/include)
+elseif(ANDROID)
+    set(TTT2_SHADERC_INCLUDE_DIR ${SHADERC_INCLUDE_DIR})
+endif()
+# Upscaling (FSR) through AMD's FFX API: ttt2_upscale, with the built-in FSR 3.1 off Android.
+include(fsr3.cmake)
 target_link_libraries(cafe_runtime PUBLIC cafe_rpx cafe_title ZArchive::zarchive amd_addrlib cafe_latte
-    ${TTT2_VULKAN} SDL3::SDL3 ${SHADERC_LIBRARY})
+    ${TTT2_VULKAN} SDL3::SDL3 ${SHADERC_LIBRARY} ttt2_upscale)
 # Vulkan structures are initialised with only their sType.
 target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
