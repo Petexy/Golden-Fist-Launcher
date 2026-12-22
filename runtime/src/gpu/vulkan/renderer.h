@@ -944,6 +944,9 @@ public: // (upscale.cpp's helpers use them)
         // point was in the last frame minus where it is now, in render
         // pixels, y down, without the jitter. Null without (no camera found).
         const Image* motion = nullptr;
+        // Where this frame's picture has nothing of the last one's though the
+        // vectors do not say so (R8, 1 there; as large as the motion). Null: nowhere.
+        const Image* reactive = nullptr;
         VkExtent2D render_size{}, output_size{};
         // What the upscaler writes, all of it: R8G8B8A8_UNORM (storage,
         // sampled, transfer), output_size, layout GENERAL; copied into the
@@ -973,6 +976,7 @@ public: // (upscale.cpp's helpers use them)
         bool skinned = false;    // its vertices are ones a stream-out draw made this frame:
         uint32_t vertices[4] = {}; // where (latte::abi::Buffer), kept for the next frame's vectors
         uint32_t base_vertex = 0;
+        float cell[4] = {};      // the part of its texture it shows: offset x, y, size x, y
     };
     // A camera as the title's constants hold it: 4 x 4, row vectors (a point
     // p is p x M), each row's four floats in turn.
@@ -999,6 +1003,9 @@ public: // (upscale.cpp's helpers use them)
         // Not the velocity pass's but a scene's draw (a person of the stage):
         // its world matrix, the last frame's and that one's base vertex.
         bool stage = false;
+        // One of its flat pictures (a crowd's people) that changed to another
+        // cell of its texture: nothing of the last frame's is in it.
+        bool changed = false;
         uint32_t last_base_vertex = 0;
         float world[16] = {}, last_world[16] = {};
     };
@@ -1190,9 +1197,10 @@ private:
         bool cut = false;
         Image no_marks; // 1 x 1, for a scene without a stencil
         Image image, fighters; // vectors (RG16F), the fighters' mask (R8), the picture's size
+        Image changed;         // UpscaleFrame::reactive
         VkSampler sampler = VK_NULL_HANDLE;
         VkPipelineLayout camera_layout = VK_NULL_HANDLE, fighter_layout = VK_NULL_HANDLE;
-        VkDescriptorSetLayout camera_set = VK_NULL_HANDLE;
+        VkDescriptorSetLayout camera_set = VK_NULL_HANDLE, fighter_set = VK_NULL_HANDLE;
         VkPipeline camera_pipeline = VK_NULL_HANDLE;
         std::vector<std::pair<VkFormat, VkPipeline>> fighter_pipelines; // by the depth format
         // GPU time of the vectors' making: timestamps in a ring of pairs.

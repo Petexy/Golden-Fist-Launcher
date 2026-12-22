@@ -513,6 +513,9 @@ attachment formats and blend state.
   title skins with stream-out draws too but leaves out of that pass: a scene
   draw whose vertex buffer 1 was written by a stream-out draw of its frame is
   drawn again as well, against the vertices the same draw read a frame before;
+  people farther off are flat pictures stepping through a texture's cells, which
+  no vector describes: where such a draw changes its cell (constant block 8's
+  texture offset jumps), its pixels go into FSR's reactive mask;
   render pixels, y down) and the jitter (FSR's
   Halton (2, 3) sequence, a viewport offset on the scene's draws and those into its depth buffer alone, on while FSR runs). It comes through
   AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in
