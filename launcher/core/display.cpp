@@ -130,13 +130,22 @@ std::string upscaler_label(display::Upscaler upscaler) {
     case display::Upscaler::kOff: return i18n::tr("settings.off", "Off");
     case display::Upscaler::kFsr3: return "FSR 3"; // (AMD's names: the same in every language)
     case display::Upscaler::kFsr4: return "FSR 4";
+    case display::Upscaler::kBilinear: return i18n::tr("settings.upscaler_bilinear", "Bilinear");
+    case display::Upscaler::kGsr1: return "Snapdragon GSR 1"; // (Qualcomm's name)
     }
     return {};
 }
 
-std::vector<display::Upscaler> upscaler_choices(bool fsr4, display::Upscaler current) {
-    std::vector<display::Upscaler> choices = {display::Upscaler::kOff, display::Upscaler::kFsr3};
-    if (fsr4 || current == display::Upscaler::kFsr4) choices.push_back(display::Upscaler::kFsr4);
+std::vector<display::Upscaler> upscaler_choices(UpscalersOffered offered, display::Upscaler current) {
+    using display::Upscaler;
+    const std::pair<Upscaler, bool> all[] = {{Upscaler::kOff, true},
+                                             {Upscaler::kBilinear, false},
+                                             {Upscaler::kGsr1, offered.gsr1},
+                                             {Upscaler::kFsr3, offered.fsr3},
+                                             {Upscaler::kFsr4, offered.fsr4}};
+    std::vector<Upscaler> choices;
+    for (const auto& [upscaler, here] : all)
+        if (here || upscaler == current) choices.push_back(upscaler);
     return choices;
 }
 
@@ -145,7 +154,10 @@ std::vector<display::Resolution> upscale_target_choices(display::Resolution reso
     std::vector<display::Resolution> choices;
     for (const display::Resolution target : display::kUpscaleTargets) {
         const float scale = display::scale_of(target);
-        if (scale <= 0 || scale >= least || target == current) choices.push_back(target);
+        // (A phone: none larger than its Resolution has.)
+        const bool here = std::find(std::begin(display::kResolutions), std::end(display::kResolutions), target) !=
+                          std::end(display::kResolutions);
+        if ((here && (scale <= 0 || scale >= least)) || target == current) choices.push_back(target);
     }
     return choices;
 }
@@ -228,7 +240,7 @@ std::optional<GpuTier> graphics_of(const display::Settings& settings) {
     for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
         display::Settings preset = with_graphics(settings, tier);
         // (A preset sets these; either chosen after it stays the preset. The
-        // upscaler and its target are no part of one: computers only.)
+        // upscaler and its target are no part of one.)
         preset.fighter_detail = settings.fighter_detail;
         preset.deep_snow = settings.deep_snow;
         preset.upscaler = settings.upscaler;

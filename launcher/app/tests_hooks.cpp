@@ -792,7 +792,7 @@ void App::test_tick(double t) {
             // the row refuses: Upscale to while upscaling is off.)
             int index = -1;
             if (n == "upscaler") {
-                const auto all = launcher::upscaler_choices(model_->facts().caps.fsr4, s.upscaler);
+                const auto all = launcher::upscaler_choices(model_->facts().caps.upscalers(), s.upscaler);
                 const auto u = display::upscaler_named(arg);
                 const auto it = u ? std::find(all.begin(), all.end(), *u) : all.end();
                 index = it == all.end() ? -1 : static_cast<int>(it - all.begin());

@@ -153,7 +153,7 @@ public:
     // frame-rate, extra-frames (an index into display::kResolutions, kFrameRates, kExtraFrames). False for any other
     // id.
     bool set(std::string_view id, int value);
-    // Upscaling and its target (computers), by value: their choices depend on the system and on Resolution
+    // Upscaling and its target, by value: their choices depend on the system and on Resolution
     // (upscaler_choices, upscale_target_choices). A Resolution raised past the target moves the target up in the
     // same save (target_for; moved() says to what).
     bool set_upscaler(display::Upscaler upscaler);
@@ -187,8 +187,10 @@ private:
 
 // "display.ini: fullscreen yes, resolution auto, ..." (the test action's answer).
 std::string display_summary(const display::Settings& settings);
-// Why Upscale to and Sharpening cannot be changed now ("Upscaling is off."); empty when they can.
+// Why Upscale to cannot be changed now ("Upscaling is off."); empty when it can.
 std::string upscale_to_why(const display::Settings& settings);
+// Why Sharpening cannot: that, or another upscaler than FSR ("Only FSR has this setting.").
+std::string sharpness_why(const display::Settings& settings);
 // Why Extra frames cannot be changed now ("At 60 fps there are no extra frames."); empty when it can.
 std::string extra_frames_why(const display::Settings& settings);
 

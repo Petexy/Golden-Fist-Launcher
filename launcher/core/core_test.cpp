@@ -1278,12 +1278,29 @@ void test_display(const fs::path& root) {
     using display::Upscaler;
     check(upscaler_label(Upscaler::kOff) == "Off" && upscaler_label(Upscaler::kFsr3) == "FSR 3" &&
               upscaler_label(Upscaler::kFsr4) == "FSR 4" &&
-              upscaler_choices(false, Upscaler::kOff) == std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3} &&
-              upscaler_choices(true, Upscaler::kOff) ==
+              upscaler_label(Upscaler::kGsr1) == "Snapdragon GSR 1" && upscaler_label(Upscaler::kBilinear) == "Bilinear" &&
+              upscaler_choices({false, true, false}, Upscaler::kOff) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3} &&
+              upscaler_choices({false, true, true}, Upscaler::kOff) ==
                   std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4} &&
-              upscaler_choices(false, Upscaler::kFsr4) ==
-                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4},
+              upscaler_choices({false, true, false}, Upscaler::kFsr4) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4} &&
+              upscaler_choices({true, true, false}, Upscaler::kOff) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1, Upscaler::kFsr3} &&
+              upscaler_choices({true, false, false}, Upscaler::kGsr1) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1} &&
+              upscaler_choices({false, true, true}, Upscaler::kGsr1) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1, Upscaler::kFsr3, Upscaler::kFsr4} &&
+              upscaler_choices({true, false, false}, Upscaler::kBilinear) ==
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kBilinear, Upscaler::kGsr1},
           "display: the upscalers offered");
+#if defined(__ANDROID__) // (a phone: nothing larger than its Resolution has)
+    check(upscale_target_choices(Resolution::kAuto, Resolution::kAuto) ==
+                  std::vector<Resolution>{Resolution::kAuto, Resolution::k720, Resolution::k1080, Resolution::k1440} &&
+              upscale_target_choices(Resolution::k1080, Resolution::k2160) ==
+                  std::vector<Resolution>{Resolution::kAuto, Resolution::k1080, Resolution::k1440, Resolution::k2160},
+          "display: the upscale targets offered");
+#else
     check(upscale_target_choices(Resolution::kAuto, Resolution::kAuto) ==
                   std::vector<Resolution>(std::begin(display::kUpscaleTargets), std::end(display::kUpscaleTargets)) &&
               upscale_target_choices(Resolution::k360, Resolution::kAuto) ==
@@ -1297,6 +1314,7 @@ void test_display(const fs::path& root) {
                   std::vector<Resolution>{Resolution::kAuto, Resolution::k720, Resolution::k1440, Resolution::k2160,
                                           Resolution::k2880},
           "display: the upscale targets offered");
+#endif
     check(target_for(Resolution::k1440, Resolution::k1080) == Resolution::k1440 &&
               target_for(Resolution::k1080, Resolution::k1080) == Resolution::k1080 &&
               target_for(Resolution::k540, Resolution::k720) == Resolution::k720 &&

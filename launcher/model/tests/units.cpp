@@ -3582,7 +3582,7 @@ void new_exports(const fs::path& golden, const fs::path& scratch) {
 }
 
 // Settings > Display's Upscaling and Upscale to: the system's upscalers (FSR 4 where Caps::fsr4: Windows and x86-64
-// Linux), the targets at least Resolution's size, Upscale to greyed while upscaling is off (choosing it refused with the
+// Linux; Snapdragon GSR 1 on ARM64 Linux and phones, which have no FSR), the targets at least Resolution's size, Upscale to greyed while upscaling is off (choosing it refused with the
 // row's reason), the notes; on x86-64 Linux with FSR 4 chosen, the Get FSR 4 row under Upscaling and its task.
 void upscaling(const fs::path& golden, const fs::path& scratch) {
     const json::Value installed = fixture(golden, "installed");
@@ -3615,13 +3615,13 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
             SettingRow u = row("upscaler"), t = row("upscale-to");
             CHECK_EQ(u.name, std::string("Upscaling"));
             CHECK((u.control.choices == (fsr4 ? std::vector<std::string>{"Off", "FSR 3", "FSR 4"}
-                                              : std::vector<std::string>{"Off", "FSR 3"})));
+                                              : std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3"})));
             CHECK_EQ(u.control.chosen, 0);
             CHECK(u.control.enabled);
             CHECK_EQ(u.notes.size(), size_t{1});
             CHECK(!u.notes.empty() && u.notes[0].text.find(windows  ? "which Set Up Game and Update download"
                                                            : fsr4   ? "Get FSR 4 downloads both and builds the library"
-                                                                    : "is offered on Windows and x86-64 Linux") !=
+                                                                    : "FSR 4 is offered on Windows and x86-64 Linux") !=
                                           std::string::npos);
             CHECK(!t.control.enabled);
             CHECK_EQ(t.control.why, std::string("Upscaling is off."));
@@ -3643,7 +3643,22 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
             CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
             CHECK(h.model.display().settings().sharpness == 50);
             // On: FSR 3 by its index, then Upscale to takes choices; the frame rate stays as it is.
-            h.model.choose("upscaler", 1, h.now);
+            if (!fsr4) { // (ARM64 Linux: GSR 1 first, with words of its own)
+                CHECK(u.about.starts_with("The game draws at Resolution's size, and the upscaler makes"));
+                CHECK(t.about.starts_with("The size of the picture you see"));
+                h.model.choose("upscaler", 1, h.now);
+                CHECK(read(file).find("upscaler = gsr1") != std::string::npos);
+                CHECK(row("upscale-to").control.enabled);
+                // Sharpening is FSR's alone: greyed and refused with that reason, the saved value kept.
+                CHECK(!row("sharpness").control.enabled &&
+                      row("sharpness").control.why == "Only FSR has this setting.");
+                h.model.choose("sharpness", 4, h.now);
+                CHECK_EQ(h.model.said(), std::string("Only FSR has this setting."));
+                h.model.activate("sharpness", h.now);
+                CHECK_EQ(h.model.said(), std::string("Only FSR has this setting."));
+                CHECK(h.model.display().settings().sharpness == 50);
+            }
+            h.model.choose("upscaler", fsr4 ? 1 : 2, h.now);
             CHECK(h.model.said().empty());
             CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
             CHECK(row("upscale-to").control.enabled);
@@ -3721,8 +3736,9 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                 std::ofstream(file) << "upscaler = fsr4\n";
                 h.model.activate("back", h.now);
                 h.model.activate("settings", h.now);
-                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3", "FSR 4"}));
-                CHECK(row("upscaler").control.chosen == 2);
+                CHECK((row("upscaler").control.choices ==
+                       std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3", "FSR 4"}));
+                CHECK(row("upscaler").control.chosen == 3);
                 CHECK(row("get-fsr4").control.id.empty()); // (not here: the launcher cannot get it)
                 h.model.activate("get-fsr4", h.now);
                 CHECK_EQ(h.model.said(), std::string("The launcher gets FSR 4 only on x86-64 Linux."));
@@ -3730,8 +3746,27 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                 CHECK(!h.model.task().running());
                 h.model.activate("upscaler", h.now); // (the next: Off, and FSR 4 is no longer listed)
                 CHECK(h.model.display().settings().upscaler == display::Upscaler::kOff);
-                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3"}));
+                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3"}));
+                // A phone's: no FSR, the note says GSR 1 is for every phone.
+                h.model.mutable_facts().caps.fsr3 = false;
+                u = row("upscaler");
+                CHECK((u.control.choices == std::vector<std::string>{"Off", "Snapdragon GSR 1"}));
+                CHECK(!u.notes.empty() && u.notes[0].text.find("works on any phone's graphics chip") != std::string::npos);
+                CHECK(row("upscale-to").about.find("up to 1920 × 1080") != std::string::npos);
+                h.model.activate("upscaler", h.now);
+                CHECK(h.model.display().settings().upscaler == display::Upscaler::kGsr1);
+                h.model.activate("upscaler", h.now);
+                CHECK(h.model.display().settings().upscaler == display::Upscaler::kOff);
             } else if (!windows) {
+                // A PC offers no GSR 1; chosen in the file, it is shown as it is.
+                std::ofstream(file) << "upscaler = gsr1\n";
+                h.model.activate("back", h.now);
+                h.model.activate("settings", h.now);
+                CHECK((row("upscaler").control.choices ==
+                       std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3", "FSR 4"}));
+                CHECK(row("upscaler").control.chosen == 1);
+                h.model.choose("upscaler", 3, h.now);
+                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "FSR 3", "FSR 4"}));
                 // Linux x86-64, FSR 4 chosen: Get FSR 4 right under Upscaling, saying the files are not here yet.
                 const std::vector<std::string> with = ids();
                 const auto get_at = std::find(with.begin(), with.end(), "get-fsr4") - with.begin();

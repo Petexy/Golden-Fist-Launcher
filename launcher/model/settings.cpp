@@ -399,7 +399,7 @@ bool DisplayController::set_sharpness(uint32_t percent) {
 }
 
 bool DisplayController::performance() {
-    // (With upscaling on, FSR still makes its target from the 1280 x 720 drawn: every target is at least that.)
+    // (With upscaling on, its target is still made from the 1280 x 720 drawn: every target is at least that.)
     display::Settings wanted = settings_;
     wanted.resolution = display::Resolution::k720;
     wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
@@ -427,6 +427,11 @@ std::string display_summary(const display::Settings& s) {
 
 std::string upscale_to_why(const display::Settings& s) {
     return s.upscaler == display::Upscaler::kOff ? tr("settings.upscaling_off", "Upscaling is off.") : std::string();
+}
+
+std::string sharpness_why(const display::Settings& s) {
+    if (std::string why = upscale_to_why(s); !why.empty()) return why;
+    return display::is_fsr(s.upscaler) ? std::string() : tr("settings.sharpness_fsr_only", "Only FSR has this setting.");
 }
 
 std::string extra_frames_why(const display::Settings& s) {
@@ -805,11 +810,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         if (resolution.control.chosen < static_cast<int>(resolution.control.choices.size())) {
             resolution.control.describe.state = resolution.control.choices[resolution.control.chosen];
         }
-#if !defined(__ANDROID__)
         const bool upscaling = s.upscaler != display::Upscaler::kOff;
-#else
-        const bool upscaling = false; // (phones: the game keeps the upscaler off whatever the file says)
-#endif
         const auto row_note = [](SettingRow& row, const std::string& note) {
             if (note.empty()) return;
             row.notes.push_back(text_line(note, Tone::kDim, true));
@@ -824,16 +825,21 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         row_note(resolution, upscaling ? upscaled_automatic_note(s, in.monitors) : automatic_note(in.monitors));
         row_note(resolution, moved);
         v.display.push_back(resolution);
-#if !defined(__ANDROID__)
         // Upscaling (display.ini's upscaler): the game draws at Resolution and AMD's FSR makes the picture at Upscale
-        // to's size. FSR 4 where Caps::fsr4 offers it (else the game uses FSR 3: it says why in its log).
+        // to's size. FSR 4 where Caps::fsr4 offers it (else the game uses FSR 3: it says why in its log). Handhelds
+        // and phones: Snapdragon GSR 1 (Caps::gsr1), with words of its own.
+        const bool gsr = facts.caps.gsr1;
         SettingRow upscaler = setting("upscaler", ActionKind::kChoice, tr("settings.upscaler", "Upscaling"),
-                                      tr("settings.upscaler_about",
+                                      gsr ? tr("settings.upscaler_about_gsr1",
+                                               "The game draws at Resolution's size, and the upscaler makes the picture "
+                                               "at Upscale to's size, with the HUD and menus drawn at that size: "
+                                               "sharper than Resolution alone, for little of the graphics chip's time.")
+                                          : tr("settings.upscaler_about",
                                          "AMD FidelityFX Super Resolution (FSR): the game draws at Resolution's size "
                                          "and FSR makes a sharp picture of it at Upscale to's size. For a slower "
                                          "graphics card, or a large screen."),
                                       false);
-        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts.caps.fsr4, s.upscaler);
+        const std::vector<display::Upscaler> upscalers = upscaler_choices(facts.caps.upscalers(), s.upscaler);
         for (const display::Upscaler u : upscalers) upscaler.control.choices.push_back(upscaler_label(u));
         upscaler.control.chosen =
             static_cast<int>(std::find(upscalers.begin(), upscalers.end(), s.upscaler) - upscalers.begin());
@@ -849,6 +855,16 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                     "FSR 3 works on any graphics card. FSR 4 needs an AMD Radeon RX 9000 or 7000 (RX "
                                     "6000 too) and AMD's own files, which Set Up Game and Update download; on other "
                                     "cards the game uses FSR 3.")
+                           : gsr && !facts.caps.fsr3
+                               ? tr("settings.upscaler_gsr1_only",
+                                    "Snapdragon GSR 1 (Qualcomm's Game Super Resolution) works on any phone's graphics "
+                                    "chip, not only on Snapdragon's.")
+                           : gsr
+                               ? tr("settings.upscaler_gsr1_fsr3",
+                                    "Snapdragon GSR 1 (Qualcomm's Game Super Resolution) is quick and works on any "
+                                    "graphics chip. FSR 3 makes smoother edges but takes far longer: on a handheld, "
+                                    "drawing at the full size can be faster. FSR 4 is offered on Windows and x86-64 "
+                                    "Linux.")
                                : tr("settings.upscaler_fsr3_only",
                                     "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is "
                                     "offered on Windows and x86-64 Linux: here the game uses FSR 3."));
@@ -880,7 +896,17 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         }
         // Upscale to (display.ini's upscale_to): only targets at least Resolution's size; greyed while it is off.
         SettingRow target = setting("upscale-to", ActionKind::kChoice, tr("settings.upscale_to", "Upscale to"),
-                                    tr("settings.upscale_to_about",
+                                    gsr && !facts.caps.fsr3
+                                        ? tr("settings.upscale_to_about_phone",
+                                             "The size of the picture you see, the HUD and menus with it. Automatic: "
+                                             "the screen's size, up to 1920 × 1080, and Resolution's Automatic then "
+                                             "draws at half of it (960 × 540 for 1920 × 1080).")
+                                    : gsr
+                                        ? tr("settings.upscale_to_about_gsr1",
+                                             "The size of the picture you see, the HUD and menus with it, and the "
+                                             "window's. Automatic: the display's size, and Resolution's Automatic then "
+                                             "draws at half of it (960 × 540 for 1920 × 1080).")
+                                        : tr("settings.upscale_to_about",
                                        "The size FSR makes the picture at, and the window's. Automatic: the "
                                        "display's size, and Resolution's Automatic then draws at half of it (960 × "
                                        "540 for 1920 × 1080)."),
@@ -897,7 +923,8 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             target.control.describe.why = why;
         }
         v.display.push_back(target);
-        // Sharpening (display.ini's sharpness): FSR's own, in steps; greyed while upscaling is off.
+#if !defined(__ANDROID__) // (a phone's game has no FSR)
+        // Sharpening (display.ini's sharpness): FSR's own, in steps; greyed while upscaling is off, or not FSR's.
         SettingRow sharp = setting("sharpness", ActionKind::kChoice, tr("settings.sharpness", "Sharpening"),
                                    tr("settings.sharpness_about", "How much FSR sharpens its picture. More brings out "
                                                                   "fine detail, but also makes edges harder."),
@@ -906,7 +933,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         for (const uint32_t percent : steps) sharp.control.choices.push_back(sharpness_label(percent));
         sharp.control.chosen = static_cast<int>(std::find(steps.begin(), steps.end(), s.sharpness) - steps.begin());
         sharp.control.describe.state = sharpness_label(s.sharpness);
-        if (const std::string why = upscale_to_why(s); !why.empty()) {
+        if (const std::string why = sharpness_why(s); !why.empty()) {
             sharp.control.enabled = false;
             sharp.control.why = why;
             sharp.control.describe.why = why;
