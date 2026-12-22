@@ -703,7 +703,7 @@ void Renderer::show_frame() {
     pending_real_ = image;
     pending_ready_ = ready;
     extra_frames_ = 0;
-    if (framegen_ != nullptr) show_generated();
+    if (generates_frames()) show_generated();
     // Not logged (its extra frames left out, the GPU too slow for them): no
     // replays and no frame_shown() follow, it goes out as such frames do.
     if (!logging_) finish_frame_presentation();

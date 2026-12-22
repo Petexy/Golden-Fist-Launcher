@@ -390,7 +390,8 @@ bool Renderer::logs_frames() {
     // (A bench or A/B renders the logged frame again, whatever the GPU's speed.)
     static const bool bench = std::getenv("TTT2_GPU_BENCH") != nullptr || std::getenv("TTT2_GPU_AB") != nullptr;
     bool on = frames_per_frame_ > 1 || view;
-    if (framegen_ != nullptr && !view && !bench) {
+    framegen_wake();
+    if (generates_frames() && !view && !bench) {
         on = false; // (generated: nothing is drawn again)
     } else if (frames_per_frame_ > 1 && !view && !bench) {
         on = !extra_frames_unlogged();
@@ -794,14 +795,19 @@ bool Renderer::want_replays() {
             bool skipping = gpu_skipping_, by_window = false; // (by_window: this window's own figures decided)
             if (gpu_trying_ > 0) {
                 // Trying again: the second window decides on what it measured.
-                if (--gpu_trying_ == 0) {
+                // (Generated ones: once there was something to generate; a
+                // 2D menu, which has none, says nothing about a fight.)
+                const bool idle = generates_frames() && gpu_window_replays_ == 0 && gpu_window_behind_ == 0;
+                if (!idle && --gpu_trying_ == 0) {
                     skipping = window_need > budget - 0.001;
                     by_window = true;
-                    if (skipping && framegen_ != nullptr) {
+                    if (!skipping && generates_frames()) framegen_next_rest_ = kRest;
+                    if (skipping && generates_frames()) {
                         char why[96];
                         std::snprintf(why, sizeof why, "the graphics card is too slow for it (%.1f ms a frame with it)",
                                       window_need * 1000.0);
                         framegen_failed_ = why;
+                        framegen_slow_ = true;
                     }
                     if (skipping) {
                         gpu_retry_every_ = std::min(gpu_retry_every_ * 2, 7200u);

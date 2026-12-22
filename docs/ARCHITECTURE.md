@@ -502,12 +502,15 @@ attachment formats and blend state.
   reprojected with this and the last frame's camera from the title's
   constants, and with the stage's own step: the title's camera does not turn
   in a fight, the stage does, in its draws' world matrices, while the ground
-  of an endless stage does not, so the scene's stencil keeps which of the two
-  each pixel is; then the fighters' velocity pass drawn again over it, which
+  of an endless stage does not, so the top bit of the scene's stencil keeps
+  which of the two each pixel is, and the title's own use of that stencil gets
+  the other seven: it counts the surfaces of a Tag Assault's glowing partner
+  and of the menus' beams of light there and draws them where it is not 0;
+  then the fighters' velocity pass drawn again over it, which
   the title leaves out with its motion blur where its main thread or the GPU
   works 95 % of a 60 Hz frame or more, so `title/fighter_vectors.cpp` keeps
   it while the upscaler runs; render pixels, y down) and the jitter (FSR's
-  Halton (2, 3) sequence, a viewport offset on the scene's draws only, on while FSR runs). It comes through
+  Halton (2, 3) sequence, a viewport offset on the scene's draws and those into its depth buffer alone, on while FSR runs). It comes through
   AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in
   `runtime/third_party`, its shaders compiled with shaderc the first time
   and kept in the cache folder's `fsr`), the same on Linux and Windows;
@@ -520,8 +523,12 @@ attachment formats and blend state.
   FFX's Vulkan backend reuses its views and descriptors three dispatches
   later, so a dispatch waits for the one three before. Where FSR does not
   run (no vectors in a frame, a failure) our bilinear stretch takes its
-  place and the next frame starts without history; where no slot is found
-  the title's own stretch draws. Extra frames (Frame interpolation, below)
+  place and its next frame starts without history; where no slot is found
+  the title's own stretch draws. A cut starts it again too: the title's own
+  word for it, or a jump of the camera (`camera_cut.h`: more than 1.5 m in a
+  frame, but not up to 5 m with hardly a turn, nor where it goes on like the
+  frame before's step: a camera flies through intros and menus with 1.5 to 4 m
+  a frame, a cut is mostly 10 m and more). Extra frames (Frame interpolation, below)
   go through the same slot: their camera and world matrices come from the
   blended constants the replay draws with, their fighters stand as in their
   title frame, and the vectors go to the picture drawn last, whichever it
@@ -576,14 +583,15 @@ attachment formats and blend state.
   again and a generated one does not. Its share grows with the output's pixels and hardly shrinks with a simple
   scene. On a Raphael integrated GPU it takes about 14 ms at 1920x1080: too
   slow, extra frames are left out as with drawn ones, and when a try ten
-  seconds later finds the same, the run goes on with drawn ones (one log
-  line); so it does where its context cannot be made or the driver lacks
-  storage image formats. On the command processor a frame's extra pictures
+  seconds later finds the same, they are drawn for a minute, then a try of 32
+  frames decides again, with twice the rest after each that fails, up to 16
+  minutes (a log line each). Where its context cannot be made or the driver
+  lacks storage image formats they are drawn for the whole run. On the command processor a frame's extra pictures
   cost 0.6 ms in place of 1.3 to 1.6 at 120, 1.5 in place of 3.3 to 4.1 at
   240. AMD's machine-learning frame generation (FSR 4, a Windows DLL for the
   Radeon RX 9000) is not used. Logs: `ttt2: frame generation: <implementation>,
   ...` at the start, `ttt2: frame generation: off: <why>; extra frames are
-  drawn`, every 10 s its frames, GPU time and resets. `tests/framegen_smoke.cpp`
+  drawn` or `rests for N minutes: <why>`, every 10 s its frames, GPU time and resets. `tests/framegen_smoke.cpp`
   checks and times it on a GPU without the game.
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,

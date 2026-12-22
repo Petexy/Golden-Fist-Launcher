@@ -232,7 +232,7 @@ public:
     void wait_for(uint64_t value) override;
     uint32_t frames_per_frame() const override { return frames_per_frame_; }
     bool want_replays() override;
-    bool draws_extra_frames() override { return framegen_ == nullptr; }
+    bool draws_extra_frames() override { return !generates_frames(); }
     bool logs_frames() override;
     bool want_view_replay() override;
     void begin_replay(uint32_t n) override;
@@ -948,11 +948,12 @@ public: // (upscale.cpp's helpers use them)
         const Image* output = nullptr;
         // This frame's jitter (the scene's draws moved by it: +x right, +y
         // down, in render pixels) and its count of steps; no history (a cut,
-        // a frame without vectors or slot before it, a new size); the time
+        // a frame without vectors or slot before it, a new size), or none of
+        // the upscaler's alone (it did not make the last picture); the time
         // since the last picture of its history.
         float jitter[2] = {};
         uint32_t jitter_phases = 1;
-        bool reset = true;
+        bool reset = true, restart = true;
         float frame_ms = 0;
         // The scene's camera: its near and far (world units, cm; far
         // infinite: 0), vertical field of view (radians); 0 unknown.
@@ -997,6 +998,7 @@ public: // (upscale.cpp's helpers use them)
     struct UpscaleHistory {
         uint64_t frame = UINT64_MAX;
         bool extra = false;
+        bool upscaled = false; // by the upscaler (else our stretch, its history not of it)
         VkExtent2D render_size{}, output_size{};
         uint64_t camera_frame = UINT64_MAX, worlds_frame = UINT64_MAX;
         UpscaleCamera camera{};
@@ -1030,12 +1032,23 @@ private:
     // finished ones instead of drawn.
     struct FrameGen;
     FrameGen* framegen_ = nullptr; // (null: extra frames are drawn, or there are none)
+    bool generates_frames() const { return framegen_ != nullptr && framegen_rest_ == 0; }
     bool framegen_wanted_ = false; // asked for, with extra frames to make
     bool generating_ = false;
     void framegen_start();
     void framegen_stop();
     void framegen_off(const std::string& why); // (extra frames are drawn from here on)
     std::string framegen_failed_;              // why it goes off at this swap; empty: it does not
+    // Too slow for the graphics card in two tries: drawn ones for a while
+    // (title frames left of it; 0: none), then one more try, which rests it
+    // twice as long if it does not fit either (at first a minute, at most 16).
+    static constexpr uint32_t kRest = 3600, kLongestRest = 16 * kRest;
+    uint32_t framegen_rest_ = 0, framegen_next_rest_ = kRest;
+    bool framegen_slow_ = false; // it goes to rest at this swap
+    void framegen_rest(const std::string& why);
+    void framegen_unused();
+    void framegen_wake(); // each frame of the rest: its end
+    void forget_extra_frame_times();
     bool framegen_create(FrameGen& x, VkExtent2D render, VkExtent2D output, std::string& why);
     void framegen_prepare(const UpscaleFrame& frame);
     bool framegen_make();

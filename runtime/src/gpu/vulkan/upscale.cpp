@@ -405,6 +405,10 @@ void Renderer::upscale_start() {
     if (!made) {
         std::fprintf(stderr, "ttt2: upscale: off: %s (our bilinear stretch in its place)\n", why.c_str());
         delete x;
+        if (framegen_wanted_) { // (it needs the slot and the vectors all the same)
+            u.dynamic = true;
+            gpu::set_upscaling(true);
+        }
         return;
     }
     VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
@@ -534,6 +538,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     const auto same = [](VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; };
     f.reset = !((h.frame + 1 == u.frame || h.frame == u.frame) &&
                 (u.dynamic || same(h.render_size, f.render_size)) && same(h.output_size, f.output_size));
+    f.restart = !h.upscaled;
     // (The picture's writes before what reads it.)
     do_clear(*origin);
     if (rendering_) end_rendering();
@@ -559,28 +564,27 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
                      origin->address, origin->pitch, origin->height, f.render_size.width, f.render_size.height,
                      tv.address, f.output_size.width, f.output_size.height, static_cast<double>(f.jitter[0]),
                      static_cast<double>(f.jitter[1]), f.jitter_phases, motion ? "motion vectors" : "no motion vectors",
-                     f.reset ? ", no history" : "", static_cast<double>(f.camera_near),
+                     f.reset || f.restart ? ", no history" : "", static_cast<double>(f.camera_near),
                      static_cast<double>(f.camera_far), static_cast<double>(f.camera_fov_y));
     }
     const bool ran = upscale_dispatch(f);
-    if (ran || !upscaling_) {
-        h.frame = u.frame;
-        h.extra = extra;
-        h.render_size = f.render_size;
-        h.output_size = f.output_size;
-    } else {
-        h.frame = UINT64_MAX; // (the next picture starts again)
-    }
+    // (Not run: the upscaler's next picture starts again. The vectors still
+    // go back to this one, for frame generation.)
+    h.frame = u.frame;
+    h.extra = extra;
+    h.upscaled = ran;
+    h.render_size = f.render_size;
+    h.output_size = f.output_size;
     if (extra) {
         if (ran) ++u.window_extra;
         else upscale_show(f, 3); // (bilinear)
     } else {
         u.ran = ran;
-        u.ran_cut = ran && f.reset;
+        u.ran_cut = ran && (f.reset || f.restart);
         if (ran) {
             ++u.dispatched;
             ++u.window_frames;
-            if (f.reset) ++u.resets;
+            if (u.ran_cut) ++u.resets;
         } else {
             ++u.window_fallbacks;
             if (u.game_fallback) return false;
@@ -620,7 +624,7 @@ bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
         const VkExtent2D render{std::max(f.render_size.width, render_w_), std::max(f.render_size.height, render_h_)};
         std::string why;
         if (!upscale_create(*x, render, f.output_size, why)) {
-            gpu::set_upscaling(false);
+            gpu::set_upscaling(generates_frames());
             std::fprintf(stderr, "ttt2: upscale: off: %s (our bilinear stretch in its place)\n", why.c_str());
             return false;
         }
@@ -667,7 +671,7 @@ bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
     d.sharpness = x->sharpness;
     d.frameTimeDelta = f.frame_ms > 0 ? std::min(f.frame_ms, 100.0f) : 1000.0f / 60;
     d.preExposure = 1.0f;
-    d.reset = f.reset;
+    d.reset = f.reset || f.restart;
     // (cm: FSR 3.1 takes the nearer of the two as the near plane; the far
     // one only matters to a finite depth.)
     d.cameraNear = f.camera_near > 0 ? f.camera_near : 10.0f;

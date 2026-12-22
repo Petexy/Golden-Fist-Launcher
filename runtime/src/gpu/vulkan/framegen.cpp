@@ -22,7 +22,10 @@
 // as extra frames' does (want_replays): too slow for them, they are left out,
 // and when a try ten seconds later finds it too slow again (integrated
 // graphics: about 14 ms a picture at 1920x1080), drawn ones take their place
-// for the rest of the run.
+// for a minute. Then it is tried again for half a second, and rests twice as
+// long after each such try, up to 16 minutes: what kept the card busy (another
+// program, shaders compiled, a heavy scene) may be over. Its context and
+// images stay meanwhile, so that no try stops the game.
 //
 // Its images stay between the frames: no frame between is skipped without a
 // reset (frame ids that do not follow each other are one).
@@ -32,6 +35,7 @@
 #include "gpu/gpu.h"
 #include "gpu/vulkan/upscale_provider.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -144,11 +148,45 @@ void Renderer::framegen_start() {
 void Renderer::framegen_off(const std::string& why) {
     std::fprintf(stderr, "ttt2: frame generation: off: %s; extra frames are drawn\n", why.c_str());
     framegen_stop();
-    if (!upscaling_) { // (the slot, our stretch and the vectors were for the generation alone)
-        upscaler_ = false;
-        upscale_mv_.on = false;
-        gpu::set_upscaling(false);
+    framegen_unused();
+}
+
+// Without an upscaler the slot, our stretch and the vectors were for the generation alone.
+void Renderer::framegen_unused() {
+    if (upscale_.ffx == nullptr) gpu::set_upscaling(false);
+    if (upscaling_) return;
+    upscaler_ = false;
+    upscale_mv_.on = false;
+}
+
+// The extra frames' rule of what the GPU has time for (want_replays) begins
+// anew: its figures are of the other kind of extra frames.
+void Renderer::forget_extra_frame_times() {
+    gpu_work_window_ = gpu_replay_window_ = gpu_work_ = 0;
+    gpu_replay_ratio_ = 0.9;
+    gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = gpu_trying_ = 0;
+    gpu_retry_in_ = gpu_retry_every_ = 600;
+    gpu_skipping_ = gpu_logged_skipping_ = gpu_unlogged_ = false;
+}
+
+void Renderer::framegen_rest(const std::string& why) {
+    framegen_rest_ = framegen_next_rest_;
+    framegen_next_rest_ = std::min(2 * framegen_next_rest_, kLongestRest);
+    std::fprintf(stderr, "ttt2: frame generation: rests for %u minute%s: %s; extra frames are drawn\n", framegen_rest_ / kRest,
+                 framegen_rest_ == kRest ? "" : "s", why.c_str());
+    framegen_unused();
+}
+
+void Renderer::framegen_wake() {
+    if (framegen_rest_ == 0 || --framegen_rest_ != 0) return;
+    std::fprintf(stderr, "ttt2: frame generation: tried again\n");
+    if (!upscaling_) {
+        upscaler_ = true;
+        upscale_mv_.on = true;
     }
+    gpu::set_upscaling(true);
+    forget_extra_frame_times();
+    gpu_trying_ = 2; // (the second window decides: want_replays)
 }
 
 void Renderer::framegen_stop() {
@@ -168,7 +206,7 @@ void Renderer::framegen_stop() {
 // (their images may be drawn over later in the frame).
 void Renderer::framegen_prepare(const UpscaleFrame& f) {
     FrameGen* x = framegen_;
-    if (x == nullptr || x->context == nullptr || upscale_.phase != 0 || f.motion == nullptr || f.depth == nullptr) return;
+    if (!generates_frames() || x->context == nullptr || upscale_.phase != 0 || f.motion == nullptr || f.depth == nullptr) return;
     if (f.render_size.width > x->render.width || f.render_size.height > x->render.height ||
         f.output_size.width != x->output.width || f.output_size.height != x->output.height) {
         submit(true);
@@ -304,15 +342,12 @@ void Renderer::show_generated() {
     const auto started = std::chrono::steady_clock::now();
     const bool wanted = want_replays();
     if (!framegen_failed_.empty()) {
-        // Too slow for this GPU, twice (want_replays), or its context was not made again: the drawn ones start with
-        // the rule's figures anew.
-        framegen_off(framegen_failed_);
+        // Too slow for this GPU, twice (want_replays), or its context was not made again.
+        if (framegen_slow_ && framegen_->context != nullptr) framegen_rest(framegen_failed_);
+        else framegen_off(framegen_failed_);
         framegen_failed_.clear();
-        gpu_work_window_ = gpu_replay_window_ = gpu_work_ = 0;
-        gpu_replay_ratio_ = 0.9;
-        gpu_window_frames_ = gpu_window_replays_ = gpu_window_behind_ = gpu_trying_ = 0;
-        gpu_retry_in_ = gpu_retry_every_ = 600;
-        gpu_skipping_ = gpu_logged_skipping_ = false;
+        framegen_slow_ = false;
+        forget_extra_frame_times();
         return;
     }
     if (wanted) {
@@ -331,7 +366,7 @@ void Renderer::show_generated() {
 
 void Renderer::framegen_statistics() {
     FrameGen* x = framegen_;
-    if (x == nullptr) return;
+    if (!generates_frames()) return;
     std::fprintf(stderr, "ttt2: frame generation: %llu frames, %.3f ms each on the GPU (%u pictures), %llu without (no 3D "
                          "scene), %llu after a cut\n",
                  static_cast<unsigned long long>(x->window_frames), x->timed != 0 ? x->gpu_ms / static_cast<double>(x->timed) : 0.0,
