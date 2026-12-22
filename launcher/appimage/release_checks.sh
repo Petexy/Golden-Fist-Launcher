@@ -42,6 +42,7 @@ release_license_files=(
     licenses/SDL/xdg-user-dirs.txt
     licenses/SDL/xsettings-client.txt
     licenses/SDL/yuv2rgb.txt
+    licenses/Snapdragon-GSR.txt
     licenses/ZArchive.txt
     licenses/addrlib.txt
     licenses/appimage-runtime/libfuse-LGPL2.txt
