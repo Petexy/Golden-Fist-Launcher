@@ -88,7 +88,7 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
                      number < 1024;
                 from = plus + 1;
             }
-        } else if (a.name == "fullscreen" || a.name == "interpolation" || a.name == "input-delay" ||
+        } else if (a.name == "fullscreen" || a.name == "input-delay" ||
                    a.name == "async-shaders" || a.name == "precompile-shaders" || a.name == "tag-transforms") {
             a.args = {rest};
             ok = rest == "yes" || rest == "no";
@@ -121,6 +121,14 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto picture = display::picture_named(rest);
             ok = picture.has_value();
             if (ok) a.args = {std::string(display::name_of(*picture))};
+        } else if (a.name == "frame-rate") {
+            // frame-rate:60|120|180|240.
+            a.args = {rest};
+            ok = rest == "60" || rest == "120" || rest == "180" || rest == "240";
+        } else if (a.name == "sharpness") {
+            // sharpness:0|25|50|75|100 (percent).
+            a.args = {rest};
+            ok = rest == "0" || rest == "25" || rest == "50" || rest == "75" || rest == "100";
         } else if (a.name == "extra-frames") {
             // extra-frames:drawn|fsr (as the file names it, whatever the case given).
             const auto frames = display::extra_frames_named(rest);

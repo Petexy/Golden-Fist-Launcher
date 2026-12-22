@@ -235,26 +235,60 @@ has "$h" '@test upscale-to:1280x720 failed no upscale-to 1280x720 offered'
 has "$h" '@test resolution:2560x1440 ok .*resolution 2560x1440, .*upscale to 2560x1440'
 has "$h" '@test focused ok focus resolution'
 [ "$(display_value "$h" upscale_to)" = 2560x1440 ] || fail "upscale-actions: Upscale to did not move up"
-# Extra frames (under 120 fps): the same ways change it; greyed with 120 fps off, refused with its reason.
+# Sharpening (under Upscale to, greyed with it) and Frame rate (60 fps until the player chooses more): every way changes
+# them, to the next choice or the last one.
+for way in "right press:Right 75 120" "left press:Left 25 240" "enter press:Return 75 120" "pad pad:south 75 120" \
+    "click click:ROW 75 120" "arrow tap:ROW@30 75 120" "chip tap:sv/chips/3 75 240" "mouse-chip click:sv/chips/3 75 240"; do
+    read -r name step sharp rate <<< "$way"
+    h=$(home "sharp-$name")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=upscaler:fsr3;tap:sec:display;focus:sharpness;wait:0.4;${step/ROW/sharpness};wait:0.5;quit"
+    clean "$h"
+    hasnt "$h" '@cue refuse'
+    [ "$(display_value "$h" sharpness)" = "$sharp" ] ||
+        fail "sharp-$name: Sharpening is '$(display_value "$h" sharpness)' after $step, not $sharp"
+    h=$(home "sharp-$name-off")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:sharpness;wait:0.4;${step/ROW/sharpness};wait:0.5;quit"
+    clean "$h"
+    has "$h" '@cue refuse'
+    has "$h" '@toast Sharpening: Upscaling is off.'
+    [ -z "$(display_value "$h" sharpness)" ] || fail "sharp-$name-off: a greyed Sharpening was written"
+    h=$(home "rate-$name")
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:frame-rate;wait:0.4;${step/ROW/frame-rate};wait:0.5;quit"
+    clean "$h"
+    hasnt "$h" '@cue refuse'
+    [ "$(display_value "$h" frame_rate)" = "$rate" ] ||
+        fail "rate-$name: Frame rate is '$(display_value "$h" frame_rate)' after $step, not $rate"
+done
+# The choice a file from before frame_rate has is kept when another setting is saved.
+for old in "yes 120" "no 60"; do
+    read -r value rate <<< "$old"
+    h=$(home "old-rate-$value")
+    printf 'interpolation = %s\n' "$value" > "$h/.config/ttt2/display.ini"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=fullscreen:yes;quit"
+    has "$h" "@test fullscreen:yes ok .*fullscreen yes, .*frame rate $rate,"
+    [ "$(display_value "$h" frame_rate) $(display_value "$h" interpolation)" = "$rate $value" ] ||
+        fail "old-rate-$value: saved as $(display_value "$h" frame_rate), interpolation $(display_value "$h" interpolation)"
+done
+# Extra frames (under Frame rate): the same ways change it; greyed at 60 fps, refused with its reason.
 for way in "extra-right press:Right" "extra-left press:Left" "extra-enter press:Return" "extra-pad pad:south" \
     "extra-click click:extra-frames" "extra-arrow tap:extra-frames@30" "extra-chip tap:sv/chips/1"; do
     read -r name step <<< "$way"
     h=$(home "$name")
-    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=interpolation:yes;tap:sec:display;focus:extra-frames;wait:0.4;$step;wait:0.5;quit"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=frame-rate:120;tap:sec:display;focus:extra-frames;wait:0.4;$step;wait:0.5;quit"
     clean "$h"
     hasnt "$h" '@cue refuse'
     [ "$(display_value "$h" extra_frames)" = fsr ] || fail "$name: Extra frames is '$(display_value "$h" extra_frames)' after $step, not fsr"
     h=$(home "$name-off")
-    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=interpolation:no;tap:sec:display;focus:extra-frames;wait:0.4;$step;wait:0.5;quit"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=fullscreen:yes;tap:sec:display;focus:extra-frames;wait:0.4;$step;wait:0.5;quit"
     clean "$h"
     has "$h" '@cue refuse'
-    has "$h" '@toast Extra frames: 120 fps is off.'
+    has "$h" '@toast Extra frames: At 60 fps there are no extra frames.'
     [ "$(display_value "$h" extra_frames)" = drawn ] || fail "$name-off: a greyed Extra frames was written"
 done
 h=$(home extra-actions)
-run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=extra-frames:fsr;interpolation:no;extra-frames:drawn;quit"
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=frame-rate:180;extra-frames:fsr;frame-rate:60;extra-frames:drawn;quit"
 has "$h" '@test extra-frames:fsr ok .*extra frames fsr'
-has "$h" '@test extra-frames:drawn failed 120 fps is off.'
+has "$h" '@test extra-frames:drawn failed At 60 fps there are no extra frames.'
 # Get FSR 4 (x86-64 Linux with Upscaling on FSR 4): its own row under Upscaling, used by every route (Enter, the pad's
 # A, a click, a finger's tap, the test action), runs the stub worker, which leaves the files the launcher then sees as
 # its own (the row: Get FSR 4 Again); a failure says why (the packages to install), and nothing is left behind.
@@ -305,7 +339,7 @@ for how in touch keys; do
     printf 'text_size=150\n' > "$h/.config/ttt2/launcher.ini"
     back="tap:tab:home;tap:tab:settings"
     [ "$how" = keys ] && back="press:e;press:q"
-    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
     clean_but_view() { grep -q '@audit failed' "$1/out.txt" && fail "$1: $(grep -m 3 '@audit failed' "$1/out.txt")"; }
     clean_but_view "$h"
     if [ "$how" = touch ]; then

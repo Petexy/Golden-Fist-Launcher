@@ -1369,7 +1369,8 @@ std::vector<Effect> LauncherModel::request_close(double now) {
 std::vector<Effect> LauncherModel::choose(const std::string& id, int index, double now) {
     (void)now;
     said_.clear(); // (as activate: what is said is about this choice)
-    if (id == "resolution" || id == "picture" || id == "fighter-detail") {
+    if (id == "resolution" || id == "picture" || id == "fighter-detail" || id == "frame-rate") {
+        // (Each a list of its own order: display.ini's values.)
         if (!display_.set(id, index)) said_ = display_.error();
 #if defined(__ANDROID__)
     } else if (id == "graphics") {
@@ -1417,6 +1418,19 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
             said_ = "no such choice " + std::to_string(index);
         else if (!(id == "upscaler" ? display_.set_upscaler(upscalers[static_cast<size_t>(index)])
                                     : display_.set_upscale_to(targets[static_cast<size_t>(index)])))
+            said_ = display_.error();
+#endif
+    } else if (id == "sharpness") {
+        // (Computers only, and only while upscaling is on, as its row.)
+#if defined(__ANDROID__)
+        said_ = "no " + id + " to choose";
+#else
+        const std::vector<uint32_t> steps = sharpness_choices(display_.settings().sharpness);
+        if (const std::string why = upscale_to_why(display_.settings()); !why.empty())
+            said_ = why;
+        else if (index < 0 || static_cast<size_t>(index) >= steps.size())
+            said_ = "no such choice " + std::to_string(index);
+        else if (!display_.set_sharpness(steps[static_cast<size_t>(index)]))
             said_ = display_.error();
 #endif
     } else if (id == "touch-gamepad") {
@@ -1786,11 +1800,10 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             name_.begin(game_.shown(), now);
     } else if (id.starts_with("name:") || id.starts_with("name-key:")) {
         name_key(id, now);
-    } else if (id == "fullscreen" || id == "interpolation" || id == "input-delay" || id == "async-shaders" ||
+    } else if (id == "fullscreen" || id == "input-delay" || id == "async-shaders" ||
              id == "precompile-shaders" || id == "deep-snow") {
         const display::Settings& s = display_.settings();
         const bool on = id == "fullscreen"      ? s.fullscreen
-                        : id == "interpolation" ? s.interpolation
                         : id == "input-delay"   ? s.input_delay
                         : id == "async-shaders" ? s.async_shaders
                         : id == "deep-snow"     ? s.deep_snow
@@ -1823,6 +1836,15 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             n = static_cast<int>(all.size());
         }
         return choose(id, (at + 1) % n, now);
+    } else if (id == "sharpness") {
+        const std::vector<uint32_t> steps = sharpness_choices(display_.settings().sharpness);
+        const auto at = std::find(steps.begin(), steps.end(), display_.settings().sharpness) - steps.begin();
+        return choose(id, static_cast<int>((at + 1) % static_cast<long>(steps.size())), now);
+    } else if (id == "frame-rate") {
+        const auto& all = display::kFrameRates;
+        const int at = static_cast<int>(std::find(std::begin(all), std::end(all), display_.settings().frame_rate) -
+                                        std::begin(all));
+        return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
     } else if (id == "extra-frames") {
         return choose(id, display_.settings().extra_frames == display::ExtraFrames::kDrawn ? 1 : 0, now);
     } else if (id == "picture") {

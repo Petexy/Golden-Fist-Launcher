@@ -71,18 +71,23 @@ starts fullscreen is a [setting](#display-settings)).
 
 ## Picture and frame rate
 
-- **120 frames per second** on displays of 100 Hz and more: between each
-  two frames the game renders, the port shows one more, drawn from the same
-  frame with the camera, objects and character skeletons blended halfway.
+- **Up to 240 frames per second**, when you turn it on (Settings > Display >
+  Frame rate: 60, the default on a PC, 120, 180 or 240; phones have 60 and
+  120): between each two frames the game renders, the port shows one to
+  three more, drawn from the same frame with the camera and the objects of
+  the stage on their way. 120 needs a display of 100 Hz or more, 180 one of
+  150 Hz, 240 one of 200 Hz; on a slower one the game shows the highest rate
+  that fits.
   The game's logic, physics and hitboxes stay at 60 Hz. When the GPU cannot
   draw the extra frames in time (a weaker graphics chip, or other programs
   keeping it busy), they are left out and the game holds 60 rather than
-  slowing down; it tries them again every few seconds. The launcher's
-  Settings can turn it off. On a computer, Settings > Display > Extra frames
+  slowing down; it tries them again every few seconds. On a computer, Settings > Display > Extra frames
   can have AMD's FSR 3 frame generation make them from the finished pictures
-  instead: the fighters then move at 120 too (drawn extra frames move only
-  the camera and the stage), but fast limbs and hits can show ghosts, and
-  most graphics cards work harder for it, not less.
+  instead: the fighters then move smoothly too (drawn extra frames move only
+  the camera and the stage), but the picture is softer and hits can show
+  ghosts. Drawn ones cost more the higher the frame rate; generated ones
+  spare the processor, and the graphics card at 240 with upscaling, but at
+  120 without upscaling the graphics card works harder for them.
 - **Higher resolutions**: up to 4x the original 720p; by default the
   smallest scale that covers your main display (2x, 2560x1440, on 1080p and
   1440p displays; 3x on 4K), or the one chosen in the launcher's Settings
@@ -270,8 +275,8 @@ and recorded play; wins, ranks and rewards count as Ghost Battle's.
 
 The launcher's **Settings** also choose how the game starts: fullscreen or
 in a window, the resolution it draws at (Automatic, the default, is enough
-to cover your main display), whether it shows 120 frames per second on
-displays of 100 Hz and more (on by default) and whether fighters wait the
+to cover your main display), how many frames per second it shows (60, the
+default on a PC, 120, 180 or 240) and whether fighters wait the
 Wii U game's two frames before acting on a button (off by default), and
 whether the picture fills a screen that is not 16:9 (Picture: Fill the
 screen, the default, or 16:9 with black bars), and how much detail the
@@ -295,8 +300,11 @@ can be edited by hand too:
 
 ```ini
 fullscreen = no             # yes or no
-resolution = auto           # auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880
-interpolation = yes         # yes or no (no: 60 frames per second)
+resolution = auto           # auto, 640x360, 854x480, 960x540, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880
+upscaler = off              # off, fsr3 or fsr4: AMD FSR makes the picture larger (computers)
+upscale_to = auto           # the size it makes: auto (the display's), 1280x720 ... 5120x2880
+sharpness = 50              # 0 to 100: how much it sharpens the picture, in percent
+frame_rate = 60             # 60, 120, 180 or 240 frames per second (phones: 60 or 120)
 extra_frames = drawn        # the frames between: drawn, or fsr: made by AMD FSR 3 frame generation (computers)
 input_delay = no            # yes: two frames between a button press and the game acting on it, as on the Wii U
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
@@ -306,7 +314,10 @@ fighter_detail = full       # full, or reduced: added fighters with lighter mode
 deep_snow = yes             # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)
 ```
 
-The game reads it when it starts, so a change applies the next time. The
+The game reads it when it starts, so a change applies the next time. (The
+file also has a line `interpolation = yes` or `no`: what versions before
+0.11.0, which have no `frame_rate`, read as 120 or 60. A file with that line
+alone keeps its choice.) The
 window opens at the chosen resolution when that fits on the desktop,
 otherwise smaller (the picture is scaled to the window or the screen).
 Uninstalling keeps it, as it keeps `keyboard.ini`. The [environment
@@ -340,7 +351,8 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | Environment variable | Effect |
 | --- | --- |
 | `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display; Android also 0.5 and 0.75) |
-| `TTT2_FPS=60/120/180/240` | frames shown per second (default 120 on displays of 100 Hz and more, unless `display.ini` turns it off) |
+| `TTT2_FPS=60/120/180/240` | frames shown per second, whatever the display (default `display.ini`'s frame_rate, as far as the display is fast enough) |
+| `TTT2_UPSCALE_SHARPNESS=0..1` | how much FSR sharpens its picture (default from `display.ini`: 0.5) |
 | `TTT2_EXTRA_FRAMES=drawn/fsr` | the frames between the game's 60: drawn, or made by AMD FSR 3 frame generation (default from `display.ini`: drawn; computers) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
 | `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |

@@ -478,9 +478,14 @@ void App::setting_view(const m::SettingsView& sv, const std::string& id) {
         note(ui, "sv/why", Tone::Warn, a.why, fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect), "stroke:warn");
     int n = 0;
     for (const m::Line& l : row->notes)
-        text(ui, "sv/note" + std::to_string(n++),
-             TextSpec{.text = l.text, .style = tx::kParaSmall, .color = c::kBlueFaint, .wrap = true},
-             fit(Box{.margin = {0, 0, 0, 6}}, SeamFit::BlueRect));
+        if (l.tone == m::Tone::kWarning && a.enabled)
+            // (What the setting costs as it is now: seen before it is read.)
+            note(ui, "sv/note" + std::to_string(n++), Tone::Warn, l.text,
+                 fit(Box{.margin = {0, 0, 0, 8}}, SeamFit::BlueRect), "stroke:warn");
+        else
+            text(ui, "sv/note" + std::to_string(n++),
+                 TextSpec{.text = l.text, .style = tx::kParaSmall, .color = c::kBlueFaint, .wrap = true},
+                 fit(Box{.margin = {0, 0, 0, 6}}, SeamFit::BlueRect));
     // (Its choices: a click or a tap on one takes it, settings_choose.)
     if (a.kind == m::ActionKind::kSwitch) {
         const std::string opts[] = {tr("settings.off", "Off"), tr("settings.on", "On")};

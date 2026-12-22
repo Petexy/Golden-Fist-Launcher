@@ -354,8 +354,6 @@ bool DisplayController::set(std::string_view id, int value) {
     display::Settings wanted = settings_;
     if (id == "fullscreen")
         wanted.fullscreen = value != 0;
-    else if (id == "interpolation")
-        wanted.interpolation = value != 0;
     else if (id == "input-delay")
         wanted.input_delay = value != 0;
     else if (id == "async-shaders")
@@ -369,6 +367,8 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
     } else if (id == "picture" && value >= 0 && static_cast<size_t>(value) < std::size(display::kPictures)) {
         wanted.picture = display::kPictures[value];
+    } else if (id == "frame-rate" && value >= 0 && static_cast<size_t>(value) < std::size(display::kFrameRates)) {
+        wanted.frame_rate = display::kFrameRates[value];
     } else if (id == "extra-frames" && value >= 0 && static_cast<size_t>(value) < std::size(display::kExtraFrames)) {
         wanted.extra_frames = display::kExtraFrames[value];
     } else if (id == "fighter-detail" && value >= 0 &&
@@ -392,12 +392,18 @@ bool DisplayController::set_upscale_to(display::Resolution target) {
     return change(wanted);
 }
 
+bool DisplayController::set_sharpness(uint32_t percent) {
+    display::Settings wanted = settings_;
+    wanted.sharpness = percent;
+    return change(wanted);
+}
+
 bool DisplayController::performance() {
     // (With upscaling on, FSR still makes its target from the 1280 x 720 drawn: every target is at least that.)
     display::Settings wanted = settings_;
     wanted.resolution = display::Resolution::k720;
     wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
-    wanted.interpolation = false;
+    wanted.frame_rate = 60;
     return change(wanted);
 }
 
@@ -409,14 +415,14 @@ display::Settings DisplayController::read() const { return display::load(file_).
 
 std::string display_summary(const display::Settings& s) {
     return std::string("display.ini: fullscreen ") + (s.fullscreen ? "yes" : "no") + ", resolution " +
-           std::string(display::name_of(s.resolution)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
+           std::string(display::name_of(s.resolution)) + ", frame rate " + std::to_string(s.frame_rate) +
            ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
            ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
            std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no") +
            ", upscaler " + std::string(display::name_of(s.upscaler)) + ", upscale to " +
-           std::string(display::name_of(s.upscale_to)) + ", extra frames " +
-           std::string(display::name_of(s.extra_frames));
+           std::string(display::name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) +
+           ", extra frames " + std::string(display::name_of(s.extra_frames));
 }
 
 std::string upscale_to_why(const display::Settings& s) {
@@ -424,7 +430,7 @@ std::string upscale_to_why(const display::Settings& s) {
 }
 
 std::string extra_frames_why(const display::Settings& s) {
-    return s.interpolation ? std::string() : tr("settings.fps_off", "120 fps is off.");
+    return s.frame_rate > 60 ? std::string() : tr("settings.no_extra_frames", "At 60 fps there are no extra frames.");
 }
 
 // ---------------------------------------------------------------- keyboard.ini
@@ -781,7 +787,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             graphics.control.chosen = static_cast<int>(*tier);
             graphics.control.describe.state = graphics.control.choices[static_cast<size_t>(*tier)];
         } else {
-            graphics.control.chosen = -1; // (the resolution or 120 fps changed on its own)
+            graphics.control.chosen = -1; // (the resolution or the frame rate changed on its own)
             graphics.control.label = tr("settings.graphics_own", "Your own");
             graphics.control.describe.state = graphics.control.label;
         }
@@ -891,6 +897,21 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             target.control.describe.why = why;
         }
         v.display.push_back(target);
+        // Sharpening (display.ini's sharpness): FSR's own, in steps; greyed while upscaling is off.
+        SettingRow sharp = setting("sharpness", ActionKind::kChoice, tr("settings.sharpness", "Sharpening"),
+                                   tr("settings.sharpness_about", "How much FSR sharpens its picture. More brings out "
+                                                                  "fine detail, but also makes edges harder."),
+                                   false);
+        const std::vector<uint32_t> steps = sharpness_choices(s.sharpness);
+        for (const uint32_t percent : steps) sharp.control.choices.push_back(sharpness_label(percent));
+        sharp.control.chosen = static_cast<int>(std::find(steps.begin(), steps.end(), s.sharpness) - steps.begin());
+        sharp.control.describe.state = sharpness_label(s.sharpness);
+        if (const std::string why = upscale_to_why(s); !why.empty()) {
+            sharp.control.enabled = false;
+            sharp.control.why = why;
+            sharp.control.describe.why = why;
+        }
+        v.display.push_back(sharp);
 #endif
         // (On a screen of another shape than 16:9: the game's picture fills it, the HUD 16:9 in its middle.)
         SettingRow picture = setting("picture", ActionKind::kChoice, tr("settings.picture", "Picture"),
@@ -907,20 +928,24 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             picture.control.describe.state = picture.control.choices[picture.control.chosen];
         }
         v.display.push_back(picture);
-        SettingRow fps = setting("interpolation", ActionKind::kSwitch, tr("settings.fps", "120 fps"),
-                                 tr("settings.fps_about", "A frame between each two of the game's 60 every second: "
-                                                          "smoother motion on displays of 100 Hz and more."),
-                                 s.interpolation);
-        row_note(fps, refresh_note(in.monitors));
+        // Frame rate (display.ini's frame_rate): the title's 60, or more with extra frames between.
+        SettingRow fps = setting("frame-rate", ActionKind::kChoice, tr("settings.frame_rate", "Frame rate"),
+                                 tr("settings.frame_rate_about",
+                                    "Pictures shown each second. The game itself runs at 60; above that, extra frames "
+                                    "between its own make motion smoother on a fast display."),
+                                 false);
+        for (const uint32_t rate : display::kFrameRates) fps.control.choices.push_back(frame_rate_label(rate));
+        fps.control.chosen = static_cast<int>(
+            std::find(std::begin(display::kFrameRates), std::end(display::kFrameRates), s.frame_rate) -
+            std::begin(display::kFrameRates));
+        fps.control.describe.state = frame_rate_label(s.frame_rate);
+        row_note(fps, refresh_note(in.monitors, s.frame_rate));
         v.display.push_back(fps);
 #if !defined(__ANDROID__)
         // Extra frames (display.ini's extra_frames): how the frames between are made. Greyed while there are none.
         SettingRow extra = setting("extra-frames", ActionKind::kChoice, tr("settings.extra_frames", "Extra frames"),
                                    tr("settings.extra_frames_about",
-                                      "How the frames between are made. Drawn: the game draws the stage again on its "
-                                      "way, with the fighters as in the next frame: the cleanest picture. Generated: "
-                                      "AMD's FSR 3 frame generation makes them from the finished pictures: the fighters"
-                                      " move more smoothly too, but fast limbs and hits can show ghosts."),
+                                      "How the frames between the game's own 60 are made."),
                                    false);
         for (const display::ExtraFrames f : display::kExtraFrames)
             extra.control.choices.push_back(extra_frames_label(f));
@@ -928,10 +953,23 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             std::find(std::begin(display::kExtraFrames), std::end(display::kExtraFrames), s.extra_frames) -
             std::begin(display::kExtraFrames));
         extra.control.describe.state = extra_frames_label(s.extra_frames);
-        row_note(extra, tr("settings.extra_frames_cost",
-                           "On most graphics cards generated frames cost more than drawn ones, on integrated graphics "
-                           "far more: they spare the processor instead. With FSR 4 upscaling both cost about the same. "
-                           "Where they cannot run, the game draws them."));
+        // (What the one chosen costs and gives, as measured: docs/ARCHITECTURE.md, Frame generation.)
+        if (s.extra_frames == display::ExtraFrames::kDrawn) {
+            const std::string cost = tr("settings.extra_frames_drawn_cost",
+                                        "Costs performance: the game draws the stage again for each extra frame, more "
+                                        "work for the graphics card and the processor the higher the frame rate.");
+            extra.notes.push_back(text_line(cost, Tone::kWarning, true));
+            extra.control.describe.more.push_back(cost);
+            row_note(extra, tr("settings.extra_frames_drawn_gives",
+                               "The sharpest picture. The camera and the stage move smoothly; the fighters stay at 60."));
+        } else {
+            row_note(extra, tr("settings.extra_frames_fsr_gives",
+                               "AMD's FSR 3 makes them from the finished pictures. The fighters move smoothly too, but the "
+                               "picture is softer and hits can show ghosts."));
+            row_note(extra, tr("settings.extra_frames_fsr_cost",
+                               "Less work for the processor. For the graphics card, less than Drawn at 240 fps with "
+                               "upscaling, but more at 120 fps without it, and far more on integrated graphics."));
+        }
         if (const std::string why = extra_frames_why(s); !why.empty()) {
             extra.control.enabled = false;
             extra.control.why = why;
@@ -987,8 +1025,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                     s.precompile_shaders));
         if (facts.caps.performance_preset) {
             SettingRow p = setting("performance", ActionKind::kButton, tr("settings.performance", "Performance"),
-                                   tr("settings.performance_about", "1280 × 720 without 120 fps: for a slower graphics "
-                                                                    "card."),
+                                   tr("settings.performance_about", "1280 × 720 at 60 fps: for a slower graphics card."),
                                    false);
             p.control.label = tr("settings.use", "Use");
             v.display.push_back(p);

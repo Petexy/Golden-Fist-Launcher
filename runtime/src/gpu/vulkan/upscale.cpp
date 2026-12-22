@@ -80,7 +80,7 @@
 //                               the direction, full colour at 16 pixels; the fighters' pass outlined), 2 the
 //                               depth, 3 the picture alone (stretched by us, bilinear), as the output
 //   TTT2_UPSCALE_FALLBACK=game  where the upscaler does not run, the game's own stretch (nearest) instead of ours
-//   TTT2_UPSCALE_SHARPNESS=0..1 FSR's sharpening (RCAS; 0 none); default kSharpness
+//   TTT2_UPSCALE_SHARPNESS=0..1 FSR's sharpening (RCAS; 0 none), over display.ini's sharpness
 
 #include "gpu/vulkan/renderer.h"
 
@@ -177,9 +177,6 @@ bool env_is(const char* name, const char* value) {
     return v != nullptr && std::strcmp(v, value) == 0;
 }
 
-// FSR's sharpening (RCAS) unless TTT2_UPSCALE_SHARPNESS says: 0 none, 1 the most.
-constexpr float kSharpness = 0.5f;
-
 // FSR's own messages (errors, warnings), the first few.
 std::atomic<int> g_ffx_messages{0};
 void on_ffx_message(uint32_t type, const wchar_t* message) {
@@ -212,7 +209,7 @@ struct Renderer::Upscale::Ffx {
     uint64_t version_id = 0; // AMD's FSR 4, asked for by its id (0: the implementation's own)
     std::string version;     // the version that runs (ffxQueryGetProviderVersion)
     VkExtent2D render{}, output{}; // the largest render size, the output size
-    float sharpness = kSharpness;
+    float sharpness = host::display::active().sharpness; // (RCAS: 0 none, 1 the most)
     // FFX's Vulkan backend makes its image views, descriptor sets and
     // constants again three dispatches later (FFX_MAX_QUEUED_FRAMES 4; the
     // next frame's views destroyed at the end of a dispatch), assuming

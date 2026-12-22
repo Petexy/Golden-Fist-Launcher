@@ -184,7 +184,7 @@ void display(const fs::path& scratch) {
     // (No file: the game's defaults, no note.)
     CHECK(d.note().empty());
     CHECK(!d.settings().fullscreen);
-    CHECK(d.settings().interpolation);
+    CHECK(d.settings().frame_rate == 60);
     CHECK(d.set("fullscreen", 1));
     CHECK(d.settings().fullscreen);
     CHECK(read(file).find("fullscreen = yes") != std::string::npos);
@@ -196,7 +196,14 @@ void display(const fs::path& scratch) {
     CHECK(!d.set("volume", 1));
     CHECK(d.performance());
     CHECK(d.settings().resolution == display::Resolution::k720);
-    CHECK(!d.settings().interpolation);
+    CHECK(d.settings().frame_rate == 60);
+    CHECK(d.set("frame-rate", 3) && !d.set("frame-rate", 4) && !d.set("interpolation", 1));
+    CHECK(d.settings().frame_rate == 240);
+    CHECK(read(file).find("frame_rate = 240") != std::string::npos);
+    CHECK(read(file).find("interpolation = yes") != std::string::npos); // (what a version before 0.11.0 reads)
+    CHECK(d.performance() && d.settings().frame_rate == 60);
+    CHECK(read(file).find("interpolation = no") != std::string::npos);
+    CHECK(d.set_sharpness(75) && read(file).find("sharpness = 75") != std::string::npos);
     // Upscaling: saved by value; a Resolution raised past the target moves the target up in the same save (said once).
     CHECK(d.set_upscaler(display::Upscaler::kFsr3));
     CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
@@ -221,9 +228,9 @@ void display(const fs::path& scratch) {
     CHECK(d.set("resolution", index_of(display::Resolution::k2880)));
     CHECK(d.settings().upscale_to == display::Resolution::kAuto && !d.moved()); // (Automatic never moves)
     CHECK_EQ(display_summary(d.settings()),
-             std::string("display.ini: fullscreen no, resolution 5120x2880, interpolation no, input delay no, "
+             std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
                          "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
-                         "deep snow yes, upscaler fsr3, upscale to auto, extra frames drawn"));
+                         "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn"));
     CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
     CHECK(d.settings().extra_frames == display::ExtraFrames::kFsr);
     CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
@@ -3627,30 +3634,55 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
             h.model.activate("upscale-to", h.now);
             CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
             CHECK(h.model.display().settings().upscale_to == display::Resolution::kAuto);
-            // On: FSR 3 by its index, then Upscale to takes choices; 120 fps stays as it is.
+            // Sharpening, right under it, is greyed with it.
+            CHECK(at("sharpness") == at("upscale-to") + 1);
+            CHECK(!row("sharpness").control.enabled && row("sharpness").control.why == "Upscaling is off.");
+            CHECK((row("sharpness").control.choices == std::vector<std::string>{"Off", "25 %", "50 %", "75 %", "100 %"}));
+            CHECK_EQ(row("sharpness").control.chosen, 2);
+            h.model.choose("sharpness", 4, h.now);
+            CHECK_EQ(h.model.said(), std::string("Upscaling is off."));
+            CHECK(h.model.display().settings().sharpness == 50);
+            // On: FSR 3 by its index, then Upscale to takes choices; the frame rate stays as it is.
             h.model.choose("upscaler", 1, h.now);
             CHECK(h.model.said().empty());
             CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
             CHECK(row("upscale-to").control.enabled);
-            CHECK(row("interpolation").control.enabled);
-            for (const auto& note : row("interpolation").notes)
+            h.model.choose("sharpness", 4, h.now);
+            CHECK(h.model.said().empty() && read(file).find("sharpness = 100") != std::string::npos);
+            h.model.activate("sharpness", h.now); // (the next: round to Off)
+            CHECK_EQ(row("sharpness").control.chosen, 0);
+            h.model.choose("sharpness", 5, h.now);
+            CHECK_EQ(h.model.said(), std::string("no such choice 5"));
+            CHECK(row("frame-rate").control.enabled);
+            for (const auto& note : row("frame-rate").notes)
                 CHECK(note.text.find("pscaling") == std::string::npos);
             CHECK(!row("resolution").notes.empty() &&
                   row("resolution").notes[0].text.starts_with("With upscaling, Automatic draws at half of Upscale to's"));
-            // Extra frames: drawn or generated, under 120 fps; greyed with it off, refused with its reason.
-            CHECK(at("extra-frames") == at("interpolation") + 1);
-            CHECK((row("extra-frames").control.choices == std::vector<std::string>{"Drawn", "Generated by FSR 3"}));
+            // Frame rate: 60 until the player chooses more; Extra frames, right under it, greyed at 60 fps and
+            // refused with its reason, its notes those of the kind chosen (Drawn's cost as a warning).
+            CHECK((row("frame-rate").control.choices == std::vector<std::string>{"60 fps", "120 fps", "180 fps", "240 fps"}));
+            CHECK_EQ(row("frame-rate").control.chosen, 0);
+            CHECK(!row("extra-frames").control.enabled);
+            h.model.choose("frame-rate", 3, h.now);
+            CHECK(h.model.said().empty() && read(file).find("frame_rate = 240") != std::string::npos);
+            CHECK(at("extra-frames") == at("frame-rate") + 1);
+            CHECK(row("extra-frames").notes.size() == 2 && row("extra-frames").notes[0].tone == Tone::kWarning &&
+                  row("extra-frames").notes[0].text.starts_with("Costs performance: "));
+            CHECK((row("extra-frames").control.choices == std::vector<std::string>{"Drawn", "Generated"}));
             CHECK(row("extra-frames").control.enabled && row("extra-frames").control.chosen == 0);
             h.model.activate("extra-frames", h.now);
             CHECK(h.model.said().empty() && row("extra-frames").control.chosen == 1);
             CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
-            h.model.activate("interpolation", h.now);
+            for (const auto& note : row("extra-frames").notes) CHECK(note.tone != Tone::kWarning);
+            h.model.activate("frame-rate", h.now); // (the next: round to 60)
+            CHECK_EQ(row("frame-rate").control.chosen, 0);
             CHECK(!row("extra-frames").control.enabled);
-            CHECK_EQ(row("extra-frames").control.why, std::string("120 fps is off."));
+            CHECK_EQ(row("extra-frames").control.why, std::string("At 60 fps there are no extra frames."));
             h.model.choose("extra-frames", 0, h.now);
-            CHECK_EQ(h.model.said(), std::string("120 fps is off."));
+            CHECK_EQ(h.model.said(), std::string("At 60 fps there are no extra frames."));
             CHECK(h.model.display().settings().extra_frames == display::ExtraFrames::kFsr);
-            h.model.activate("interpolation", h.now);
+            h.model.activate("frame-rate", h.now);
+            CHECK(h.model.display().settings().frame_rate == 120);
             h.model.choose("extra-frames", 0, h.now);
             CHECK(h.model.said().empty() && row("extra-frames").control.chosen == 0);
             h.model.choose("upscale-to", 2, h.now); // (1920 x 1080)

@@ -1032,11 +1032,11 @@ void test_actions() {
               (*lines)[1].args == std::vector<std::string>{"remove:gon"},
           "actions: same-line and in-view (" + error + ")");
     const auto shown = parse_test_actions(
-        "fullscreen:yes;fullscreen:no;resolution:1920x1080;resolution:AUTO;interpolation:no;interpolation:yes;"
-        "input-delay:yes",
+        "fullscreen:yes;fullscreen:no;resolution:1920x1080;resolution:AUTO;frame-rate:60;frame-rate:240;"
+        "input-delay:yes;sharpness:25",
         &error);
-    check(shown && shown->size() == 7, "actions: display settings (" + error + ")");
-    if (shown && shown->size() == 7) {
+    check(shown && shown->size() == 8, "actions: display settings (" + error + ")");
+    if (shown && shown->size() == 8) {
         check((*shown)[0].name == "fullscreen" && (*shown)[0].args == std::vector<std::string>{"yes"} &&
                   (*shown)[0].label() == "fullscreen-yes" && (*shown)[1].args[0] == "no",
               "actions: fullscreen");
@@ -1045,9 +1045,10 @@ void test_actions() {
               "actions: resolution");
         check((*shown)[3].args == std::vector<std::string>{"auto"} && (*shown)[3].text == "resolution:AUTO",
               "actions: resolution as the file names it");
-        check((*shown)[4].name == "interpolation" && (*shown)[4].args[0] == "no" &&
-                  (*shown)[5].label() == "interpolation-yes",
-              "actions: interpolation");
+        check((*shown)[4].name == "frame-rate" && (*shown)[4].args[0] == "60" &&
+                  (*shown)[5].label() == "frame-rate-240",
+              "actions: frame-rate");
+        check((*shown)[7].name == "sharpness" && (*shown)[7].args[0] == "25", "actions: sharpness");
         check((*shown)[6].name == "input-delay" && (*shown)[6].args[0] == "yes" &&
                   (*shown)[6].label() == "input-delay-yes",
               "actions: input-delay");
@@ -1057,8 +1058,9 @@ void test_actions() {
                             "refresh:now", "bind", "bind:face_bottom", "bind:face_bottom:", "bind:nope:38",
                             "bind:face_bottom:x", "bind:face_bottom:0", "settings:now", "reset-keys:all",
                             "bind:zl:64+", "bind:zl:+64", "bind:zl:64++23", "bind:zl:64+x", "bind:zl:-1",
-                            "fullscreen", "fullscreen:", "fullscreen:on", "fullscreen:YES", "interpolation",
-                            "interpolation:1", "input-delay", "input-delay:2", "input_delay:yes", "async-shaders",
+                            "fullscreen", "fullscreen:", "fullscreen:on", "fullscreen:YES", "frame-rate",
+                            "frame-rate:", "frame-rate:yes", "frame-rate:90", "frame-rate:120fps", "interpolation:yes",
+                            "sharpness", "sharpness:10", "sharpness:50%", "input-delay", "input-delay:2", "input_delay:yes", "async-shaders",
                             "async-shaders:1", "async_shaders:yes", "precompile-shaders", "precompile-shaders:on", "resolution",
                             "resolution:", "resolution:1920", "resolution:1366x768",
                             "resolution:auto:x", "add-all", "add-all:", "add-all:tekken6", "remove-all",
@@ -1088,14 +1090,14 @@ void test_display(const fs::path& root) {
     int saved = 0;
     for (const bool fullscreen : {false, true}) {
         for (const display::Resolution resolution : display::kResolutions) {
-            for (const bool interpolation : {true, false}) {
+            for (const uint32_t frame_rate : display::kFrameRates) {
                 for (const bool input_delay : {false, true}) {
-                    const display::Settings settings{fullscreen, resolution, interpolation, input_delay};
+                    const display::Settings settings{fullscreen, resolution, frame_rate, input_delay};
                     std::string error;
                     const bool ok = save_display(file, settings, &error);
                     const display::Loaded loaded = display::load(file);
                     const std::string what = "display: round trip of " + std::string(display::name_of(resolution)) +
-                                             (fullscreen ? ", fullscreen" : "") + (interpolation ? "" : ", 60 fps") +
+                                             (fullscreen ? ", fullscreen" : "") + ", " + std::to_string(frame_rate) + " fps" +
                                              (input_delay ? ", input delay" : "");
                     check(ok && error.empty(), what + ", saved (" + error + ")");
                     check(loaded.error.empty() && loaded.settings == settings &&
@@ -1106,7 +1108,7 @@ void test_display(const fs::path& root) {
             }
         }
     }
-    const int every = static_cast<int>(2 * std::size(display::kResolutions) * 2 * 2);
+    const int every = static_cast<int>(2 * std::size(display::kResolutions) * std::size(display::kFrameRates) * 2);
     check(saved == every, "display: all " + std::to_string(every) + " saved");
     // The upscaler and its target, each value (written whole, as above).
     for (const display::Upscaler upscaler : display::kUpscalers) {
@@ -1118,6 +1120,12 @@ void test_display(const fs::path& root) {
                                      " to " + std::string(display::name_of(target));
             check(save_display(file, settings) && display::load(file).settings == settings, what);
         }
+    }
+    for (const uint32_t percent : sharpness_choices(30)) {
+        display::Settings settings;
+        settings.sharpness = percent;
+        check(save_display(file, settings) && display::load(file).settings == settings,
+              "display: round trip of sharpness " + std::to_string(percent));
     }
     std::error_code ec;
     size_t files = 0;
@@ -1133,7 +1141,7 @@ void test_display(const fs::path& root) {
     write(elsewhere, "fullscreen = yes\n");
     fs::remove(file, ec);
     fs::create_symlink("../../dotfiles/display.ini", file, ec);
-    const display::Settings big{true, display::Resolution::k2880, false};
+    const display::Settings big{true, display::Resolution::k2880, 240};
     check(save_display(file, big) && fs::is_symlink(file, ec) && display::load(elsewhere).settings == big,
           "display: a link followed and kept");
     fs::remove(file, ec);
@@ -1224,19 +1232,45 @@ void test_display(const fs::path& root) {
 #endif
     check(hertz_text(60000) == "60" && hertz_text(59940) == "60" && hertz_text(99499) == "99" &&
               hertz_text(99500) == "99.5" && hertz_text(99982) == "99.98" && hertz_text(99999) == "99.99" &&
-              hertz_text(99900) == "99.9" && hertz_text(100000) == "100" && hertz_text(143998) == "144",
+              hertz_text(99900) == "99.9" && hertz_text(100000) == "100" && hertz_text(143998) == "144" &&
+              hertz_text(149900) == "149.9" && hertz_text(150000) == "150" && hertz_text(199990) == "199.99" &&
+              hertz_text(239760) == "240",
           "display: refresh rates as said");
-    const auto note = [](std::vector<Monitor> monitors) { return refresh_note(monitors); };
-    check(note({{1080, 60000}}) == "This display refreshes at 60 Hz: the game stays at 60 fps there." &&
-              note({{1080, 99982}}) == "This display refreshes at 99.98 Hz: the game stays at 60 fps there." &&
-              note({{1080, 100000}}).empty() && note({{1080, 144000}}).empty() && note({{1080, 0}}).empty() &&
-              note({}).empty(),
-          "display: the 60 fps note, one monitor");
-    check(note({{1080, 60000}, {2160, 59940}}) == "These displays refresh at 60 Hz: the game stays at 60 fps." &&
-              note({{1080, 60000}, {1440, 75000}}) ==
-                  "These displays refresh at up to 75 Hz: the game stays at 60 fps." &&
-              note({{1080, 60000}, {1440, 144000}}).empty() && note({{1080, 60000}, {1440, 0}}).empty(),
-          "display: the 60 fps note, more monitors");
+    const auto at = [](uint32_t fps, std::vector<Monitor> monitors) { return refresh_note(monitors, fps); };
+    // (With 60 chosen the note says what 120 would: that this display shows no more.)
+    for (const uint32_t fps : {60u, 120u}) {
+        const auto note = [&](std::vector<Monitor> monitors) { return at(fps, std::move(monitors)); };
+        check(note({{1080, 60000}}) == "This display refreshes at 60 Hz: the game stays at 60 fps there." &&
+                  note({{1080, 99982}}) == "This display refreshes at 99.98 Hz: the game stays at 60 fps there." &&
+                  note({{1080, 120000}}).empty() && note({{1080, 144000}}).empty() && note({{1080, 0}}).empty() &&
+                  note({}).empty(),
+              "display: the 60 fps note, one monitor");
+        check(note({{1080, 60000}, {2160, 59940}}) == "These displays refresh at 60 Hz: the game stays at 60 fps." &&
+                  note({{1080, 60000}, {1440, 75000}}) ==
+                      "These displays refresh at up to 75 Hz: the game stays at 60 fps." &&
+                  note({{1080, 60000}, {1440, 144000}}).empty() && note({{1080, 60000}, {1440, 0}}).empty(),
+              "display: the 60 fps note, more monitors");
+    }
+    check(at(180, {{1080, 144000}}) == "This display refreshes at 144 Hz: the game stays at 120 fps there." &&
+              at(240, {{1080, 60000}}) == "This display refreshes at 60 Hz: the game stays at 60 fps there." &&
+              at(240, {{1080, 199990}}) == "This display refreshes at 199.99 Hz: the game stays at 180 fps there." &&
+              at(180, {{1080, 165000}}) ==
+                  "This display refreshes at 165 Hz: it shows at most 165 of the 180 pictures a second." &&
+              at(120, {{1080, 100000}}) ==
+                  "This display refreshes at 100 Hz: it shows at most 100 of the 120 pictures a second." &&
+              at(240, {{1080, 239760}}).empty() && at(180, {{1080, 240000}}).empty() && at(240, {{1080, 0}}).empty() &&
+              at(60, {{1080, 144000}}).empty(),
+          "display: the frame rate's note, one monitor");
+    check(at(240, {{1080, 60000}, {1440, 144000}}) ==
+                  "These displays refresh at up to 144 Hz: the game shows 120 fps at most." &&
+              at(180, {{1080, 60000}, {1440, 165000}}) ==
+                  "These displays refresh at up to 165 Hz: they show at most 165 of the 180 pictures a second." &&
+              at(240, {{1080, 60000}, {1440, 240000}}).empty(),
+          "display: the frame rate's note, more monitors");
+    check(sharpness_choices(50) == std::vector<uint32_t>{0, 25, 50, 75, 100} &&
+              sharpness_choices(30) == std::vector<uint32_t>{0, 25, 30, 50, 75, 100} && sharpness_label(0) == "Off" &&
+              sharpness_label(25) == "25 %" && frame_rate_label(180) == "180 fps",
+          "display: sharpening's steps, a frame rate's label");
 
     // Upscaling's choices and notes (computers): FSR 4 where offered or already chosen; targets at least the
     // resolution (a smaller one written by hand kept in its place); a resolution raised past the target moves it.

@@ -57,7 +57,7 @@ bool upscaler_chosen() {
     }
     // (Generated frames only where there are extra ones: the display is not known yet, its features do no harm.)
     const char* fps = std::getenv("TTT2_FPS");
-    if (!settings.interpolation && (fps == nullptr || *fps == '\0')) frames = host::display::ExtraFrames::kDrawn;
+    if (settings.frame_rate <= 60 && (fps == nullptr || *fps == '\0')) frames = host::display::ExtraFrames::kDrawn;
     return upscaler != host::display::Upscaler::kOff || frames != host::display::ExtraFrames::kDrawn;
 #endif
 }

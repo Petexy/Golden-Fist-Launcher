@@ -52,7 +52,7 @@ std::string joined(const std::vector<std::string>& lines) {
 std::string text_of(const display::Settings& s) {
     return std::string(s.fullscreen ? "fullscreen" : "windowed") + ", " + std::string(display::name_of(s.resolution)) +
            ", upscaler " + std::string(display::name_of(s.upscaler)) + " to " +
-           std::string(display::name_of(s.upscale_to)) + (s.interpolation ? ", interpolation" : ", no interpolation") +
+           std::string(display::name_of(s.upscale_to)) + ", " + std::to_string(s.frame_rate) + " fps" +
            (s.input_delay ? ", input delay" : ", no input delay") +
            (s.async_shaders ? ", shaders in the background" : "") +
            (s.precompile_shaders ? ", shaders prepared" : "");
@@ -73,6 +73,12 @@ display::Active drawn(bool fullscreen, float scale, uint32_t fps, std::optional<
                       bool async_shaders = false) {
     display::Active a{fullscreen, scale, fps, input_delay, async_shaders};
     a.output_scale = scale;
+    return a;
+}
+
+// The same with TTT2_FPS set: whatever the display.
+display::Active forced(display::Active a) {
+    a.fps_forced = true;
     return a;
 }
 
@@ -305,7 +311,7 @@ void test_parse_good() {
     check(parsed.given == 6, "good file: 6 given");
     check(parsed.settings.upscaler == display::Upscaler::kOff && parsed.settings.upscale_to == Resolution::kAuto,
           "good file: no upscaler unless told");
-    check(parsed.settings == display::Settings{true, Resolution::k1080, false, true, true, true},
+    check(parsed.settings == display::Settings{true, Resolution::k1080, 60, true, true, true},
           "good file: " + text_of(parsed.settings));
 
     // Every value, in either case.
@@ -320,24 +326,24 @@ void test_parse_good() {
     for (const auto& v : values) {
         const display::Parsed full = display::parse(std::string("fullscreen = ") + v.value + "\n");
         check(full.warnings.empty() && full.given == 1 && full.settings.fullscreen == v.on &&
-                  full.settings.resolution == Resolution::kAuto && full.settings.interpolation,
+                  full.settings.resolution == Resolution::kAuto && full.settings.frame_rate == 60,
               std::string("fullscreen = ") + v.value);
         const display::Parsed interpolation = display::parse(std::string("interpolation = ") + v.value + "\n");
         check(interpolation.warnings.empty() && interpolation.given == 1 &&
-                  interpolation.settings.interpolation == v.on && !interpolation.settings.fullscreen &&
+                  interpolation.settings.frame_rate == (v.on ? 120 : 60) && !interpolation.settings.fullscreen &&
                   interpolation.settings.resolution == Resolution::kAuto,
               std::string("interpolation = ") + v.value);
         const display::Parsed delay = display::parse(std::string("input_delay = ") + v.value + "\n");
         check(delay.warnings.empty() && delay.given == 1 && delay.settings.input_delay == v.on &&
-                  !delay.settings.fullscreen && delay.settings.interpolation,
+                  !delay.settings.fullscreen && delay.settings.frame_rate == 60,
               std::string("input_delay = ") + v.value);
         const display::Parsed shaders = display::parse(std::string("async_shaders = ") + v.value + "\n");
         check(shaders.warnings.empty() && shaders.given == 1 && shaders.settings.async_shaders == v.on &&
-                  !shaders.settings.fullscreen && shaders.settings.interpolation && !shaders.settings.input_delay,
+                  !shaders.settings.fullscreen && shaders.settings.frame_rate == 60 && !shaders.settings.input_delay,
               std::string("async_shaders = ") + v.value);
         const display::Parsed prepared = display::parse(std::string("precompile_shaders = ") + v.value + "\n");
         check(prepared.warnings.empty() && prepared.given == 1 && prepared.settings.precompile_shaders == v.on &&
-                  !prepared.settings.async_shaders && prepared.settings.interpolation,
+                  !prepared.settings.async_shaders && prepared.settings.frame_rate == 60,
               std::string("precompile_shaders = ") + v.value);
     }
     for (const Resolution r : display::kResolutions) {
@@ -348,7 +354,7 @@ void test_parse_good() {
             }
             const display::Parsed one = display::parse("resolution = " + name + "\n");
             check(one.warnings.empty() && one.given == 1 && one.settings.resolution == r &&
-                      !one.settings.fullscreen && one.settings.interpolation,
+                      !one.settings.fullscreen && one.settings.frame_rate == 60,
                   "resolution = " + name);
         }
     }
@@ -391,10 +397,10 @@ void test_parse_good() {
                                                    "\r\n"
                                                    "resolution = 3840x2160 # 4K\r\n");
     check(windows.warnings.empty() && windows.given == 2 &&
-              windows.settings == display::Settings{true, Resolution::k2160, true},
+              windows.settings == display::Settings{true, Resolution::k2160},
           "byte order mark and CRLF: " + text_of(windows.settings));
-    const display::Parsed last = display::parse("interpolation = off");
-    check(last.warnings.empty() && last.given == 1 && !last.settings.interpolation, "no newline at the end");
+    const display::Parsed last = display::parse("frame_rate = 180");
+    check(last.warnings.empty() && last.given == 1 && last.settings.frame_rate == 180, "no newline at the end");
 }
 
 void test_comments() {
@@ -407,7 +413,7 @@ void test_comments() {
     check(!parsed.settings.fullscreen, "commented-out line");
     check(has_warning(parsed, 3, "fullscreen: \"yes#\" is not yes or no"), "# inside a word is no comment");
     check(parsed.settings.resolution == Resolution::k720, "comment after a space");
-    check(has_warning(parsed, 5, "interpolation: \"\" is not yes or no") && parsed.settings.interpolation,
+    check(has_warning(parsed, 5, "interpolation: \"\" is not yes or no") && parsed.settings.frame_rate == 60,
           "only a comment as value");
     check(has_warning(parsed, 6, "not \"name = value\": \"interpolation\""), "the = inside a comment");
     check(parsed.given == 1 && parsed.warnings.size() == 3, "comments: counts " + std::to_string(parsed.given) +
@@ -511,10 +517,10 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 14, "a header of two lines and twelve settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 16, "a header of two lines and fourteen settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 14) {
+    if (lines.size() == 16) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
@@ -522,30 +528,32 @@ void test_format() {
         check(lines[3].starts_with("resolution = auto  # "), "resolution line: " + lines[3]);
         check(lines[4].starts_with("upscaler = off  # "), "upscaler line: " + lines[4]);
         check(lines[5].starts_with("upscale_to = auto  # "), "upscale_to line: " + lines[5]);
-        check(lines[6].starts_with("interpolation = yes  # "), "interpolation line: " + lines[6]);
-        check(lines[7].starts_with("extra_frames = drawn  # "), "extra frames line: " + lines[7]);
-        check(lines[8].starts_with("input_delay = no  # "), "input delay line: " + lines[8]);
-        check(lines[9].starts_with("async_shaders = no  # "), "shaders line: " + lines[9]);
-        check(lines[10].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[10]);
-        check(lines[11].starts_with("picture = fill  # "), "picture line: " + lines[11]);
-        check(lines[12].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[12]);
-        check(lines[13].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[13]);
+        check(lines[6].starts_with("sharpness = 50  # "), "sharpness line: " + lines[6]);
+        check(lines[7].starts_with("frame_rate = 60  # "), "frame rate line: " + lines[7]);
+        check(lines[8].starts_with("interpolation = no  # "), "interpolation line: " + lines[8]);
+        check(lines[9].starts_with("extra_frames = drawn  # "), "extra frames line: " + lines[9]);
+        check(lines[10].starts_with("input_delay = no  # "), "input delay line: " + lines[10]);
+        check(lines[11].starts_with("async_shaders = no  # "), "shaders line: " + lines[11]);
+        check(lines[12].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[12]);
+        check(lines[13].starts_with("picture = fill  # "), "picture line: " + lines[13]);
+        check(lines[14].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[14]);
+        check(lines[15].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[15]);
     }
 
     // Everything the launcher can write is read back as it was meant.
     for (const bool fullscreen : {false, true}) {
         for (const Resolution resolution : display::kResolutions) {
-            for (const bool interpolation : {false, true}) {
+            for (const uint32_t frame_rate : display::kFrameRates) {
                 for (const bool input_delay : {false, true}) {
                     for (const display::Picture picture : display::kPictures) {
                         for (const display::FighterDetail detail : display::kFighterDetails) {
                             for (const bool deep_snow : {false, true}) {
-                                display::Settings settings{fullscreen, resolution, interpolation, input_delay};
+                                display::Settings settings{fullscreen, resolution, frame_rate, input_delay};
                                 settings.picture = picture;
                                 settings.fighter_detail = detail;
                                 settings.deep_snow = deep_snow;
                                 const display::Parsed parsed = display::parse(display::format(settings));
-                                check(parsed.settings == settings && parsed.given == 12 && parsed.warnings.empty(),
+                                check(parsed.settings == settings && parsed.given == 14 && parsed.warnings.empty(),
                                       "round trip of " + text_of(settings) + ", picture " +
                                           std::string(display::name_of(picture)) + ", fighters' detail " +
                                           std::string(display::name_of(detail)) +
@@ -569,7 +577,7 @@ void test_format_upscaler() {
                 settings.upscaler = upscaler;
                 settings.upscale_to = target;
                 const display::Parsed parsed = display::parse(display::format(settings));
-                check(parsed.settings == settings && parsed.given == 12 && parsed.warnings.empty(),
+                check(parsed.settings == settings && parsed.given == 14 && parsed.warnings.empty(),
                       "round trip of " + text_of(settings));
             }
         }
@@ -613,6 +621,74 @@ void test_extra_frames() {
     check(resolved({}, "fsr4") == ExtraFrames::kDrawn &&
               log == std::vector<std::string>{"display: TTT2_EXTRA_FRAMES=fsr4 is not drawn or fsr, ignored"},
           "TTT2_EXTRA_FRAMES=fsr4: " + joined(log));
+}
+
+// The frame rate: display.ini's frame_rate, or interpolation in a file from before it; what older versions read of a
+// file with both; and what a display is fast enough for.
+void test_frame_rate() {
+    check(display::Settings{}.frame_rate == 60, "60 fps unless the player chooses more");
+    check(display::parse("").settings.frame_rate == 60 && display::parse("resolution = 1920x1080\n").settings.frame_rate == 60,
+          "a file without a frame rate: 60");
+    for (const uint32_t rate : {60u, 120u, 180u, 240u}) {
+        const std::string line = "frame_rate = " + std::to_string(rate) + "\n";
+        const display::Parsed one = display::parse(line);
+        check(one.settings.frame_rate == rate && one.given == 1 && one.warnings.empty(), line);
+        // (Whatever interpolation says, on either side of it.)
+        for (const char* old : {"interpolation = yes\n", "interpolation = no\n"}) {
+            check(display::parse(line + old).settings.frame_rate == rate &&
+                      display::parse(old + line).settings.frame_rate == rate && display::parse(old + line).warnings.empty(),
+                  line + old);
+        }
+        // What a version before frame_rate reads of it: 120 for more than 60.
+        display::Settings settings;
+        settings.frame_rate = rate;
+        check(display::format(settings).find(rate > 60 ? "\ninterpolation = yes  #" : "\ninterpolation = no  #") !=
+                  std::string::npos,
+              line + "for older versions");
+    }
+    // A choice saved before frame_rate stays what it was.
+    check(display::parse("interpolation = yes\n").settings.frame_rate == 120, "a saved 120 fps stays on");
+    check(display::parse("interpolation = no\n").settings.frame_rate == 60, "a saved 60 fps stays");
+    for (const char* bad : {"", "0", "90", "-120", "120fps", "120.0", "yes", "auto", "99999999999"}) {
+        const display::Parsed p = display::parse(std::string("frame_rate = ") + bad + "\ninterpolation = yes\n");
+        check(p.settings.frame_rate == 120 && p.given == 1 &&
+                  has_warning(p, 1, "frame_rate: \"" + std::string(bad) + "\" is not 60, 120, 180 or 240"),
+              std::string("frame_rate = ") + bad + " left out, interpolation read");
+    }
+    const struct {
+        uint32_t chosen;
+        float hz;
+        uint32_t shown;
+    } fits[] = {{60, 240, 60},     {120, 60, 60},      {120, 0, 60},       {120, 99.98f, 60},  {120, 100, 120},
+                {120, 240, 120},   {180, 120, 120},    {180, 144, 120},    {180, 149.9f, 120}, {180, 150, 180},
+                {180, 165, 180},   {240, 60, 60},      {240, 144, 120},    {240, 165, 180},    {240, 199.9f, 180},
+                {240, 200, 240},   {240, 239.76f, 240}, {240, 360, 240}};
+    for (const auto& f : fits) {
+        check(display::fitted_rate(f.chosen, f.hz) == f.shown,
+              std::to_string(f.chosen) + " fps at " + std::to_string(f.hz) + " Hz: " +
+                  std::to_string(display::fitted_rate(f.chosen, f.hz)));
+    }
+}
+
+// The upscaler's sharpening (display.ini's sharpness, in percent).
+void test_sharpness() {
+    check(display::Settings{}.sharpness == 50 && display::Active{}.sharpness == 0.5f, "sharpness: 50 % unless chosen");
+    std::vector<std::string> log;
+    for (const uint32_t percent : {0u, 1u, 25u, 50u, 75u, 100u}) {
+        display::Settings settings;
+        settings.sharpness = percent;
+        const display::Parsed back = display::parse(display::format(settings));
+        check(back.settings == settings && back.warnings.empty(), "sharpness " + std::to_string(percent) + " read back");
+        const display::Active a = display::resolve(settings, nullptr, nullptr, nullptr, nullptr, nullptr, log);
+        check(std::abs(a.sharpness - static_cast<float>(percent) / 100) < 1e-6f,
+              "sharpness " + std::to_string(percent) + " of the run");
+    }
+    for (const char* bad : {"", "101", "-1", "0.5", "50 %", "50%", "yes", "off"}) {
+        const display::Parsed p = display::parse(std::string("sharpness = ") + bad + "\n");
+        check(p.settings.sharpness == 50 && p.given == 0 &&
+                  has_warning(p, 1, "sharpness: \"" + std::string(bad) + "\" is not 0 to 100"),
+              std::string("sharpness = ") + bad + " left out");
+    }
 }
 
 // How added fighters are drawn (display.ini's fighter_detail; title/fighter_detail.h).
@@ -716,8 +792,8 @@ void test_path(const fs::path& scratch) {
 void test_load(const fs::path& scratch) {
     const fs::path file = scratch / "display.ini";
     const std::string name = file.string();
-    const std::string defaults = "fullscreen no, resolution auto, upscaler off, upscale to auto, interpolation yes, "
-                                 "extra frames drawn, input delay no, "
+    const std::string defaults = "fullscreen no, resolution auto, upscaler off, upscale to auto, sharpness 50, "
+                                 "frame rate 60, extra frames drawn, input delay no, "
                                  "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
                                  "detail full, deep snow yes";
     fs::remove(file);
@@ -735,21 +811,21 @@ void test_load(const fs::path& scratch) {
 
     write(file, "fullscreen = on\nvsync = yes\nresolution = 2560x1440\n");
     const display::Loaded loaded = display::load(file);
-    check(loaded.settings == display::Settings{true, Resolution::k1440, true} && loaded.error.empty(),
+    check(loaded.settings == display::Settings{true, Resolution::k1440} && loaded.error.empty(),
           "file: " + text_of(loaded.settings));
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
-        "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, interpolation yes, extra frames drawn, input delay no, "
+        "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, sharpness 50, frame rate 60, extra frames drawn, input delay no, "
         "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' detail full, deep "
         "snow yes (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
-    const display::Settings written{true, Resolution::k1080, false, true, true, true};
+    const display::Settings written{true, Resolution::k1080, 180, true, true, true};
     write(file, display::format(written));
     const display::Loaded launcher = display::load(file);
     check(launcher.settings == written && launcher.error.empty() &&
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, upscaler off, "
-                                                       "upscale to auto, interpolation no, extra frames drawn, input delay yes, shaders in "
+                                                       "upscale to auto, sharpness 50, frame rate 180, extra frames drawn, input delay yes, shaders in "
                                                        "the background yes, "
                                                        "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " +
                                                            name + ")"},
@@ -822,7 +898,7 @@ void test_load(const fs::path& scratch) {
 
 void test_resolve() {
     const display::Settings windowed{};
-    const display::Settings chosen{true, Resolution::k1080, false};
+    const display::Settings chosen{true, Resolution::k1080, 180};
     std::vector<std::string> log;
     const auto resolved = [&](const display::Settings& s, const char* fullscreen, const char* scale, const char* fps,
                               const char* input_delay = nullptr, const char* async_shaders = nullptr) {
@@ -832,27 +908,27 @@ void test_resolve() {
 
     // The file's settings when the environment says nothing.
     display::Active active = resolved(windowed, nullptr, nullptr, nullptr);
-    check(active == drawn(false, 0.0f, 0) && log.empty(), "defaults: " + text_of(active));
+    check(active == drawn(false, 0.0f, 60) && log.empty(), "defaults: " + text_of(active));
     active = resolved(chosen, nullptr, nullptr, nullptr);
-    check(active == drawn(true, 1.5f, 60) && log.empty(), "the file's settings: " + text_of(active));
+    check(active == drawn(true, 1.5f, 180) && log.empty(), "the file's settings: " + text_of(active));
     for (const Resolution r : display::kResolutions) {
-        active = resolved({false, r, true}, nullptr, nullptr, nullptr);
-        check(active == drawn(false, display::scale_of(r), 0),
+        active = resolved({false, r, 120}, nullptr, nullptr, nullptr);
+        check(active == drawn(false, display::scale_of(r), 120),
               "resolution " + std::string(display::name_of(r)) + ": " + text_of(active));
     }
     active = resolved(chosen, "", "", "", "");
-    check(active == drawn(true, 1.5f, 60) && log.empty(), "empty values are not set: " + text_of(active));
-    active = resolved({false, Resolution::kAuto, true, true}, nullptr, nullptr, nullptr);
-    check(active == drawn(false, 0.0f, 0, std::nullopt) && log.empty(),
+    check(active == drawn(true, 1.5f, 180) && log.empty(), "empty values are not set: " + text_of(active));
+    active = resolved({false, Resolution::kAuto, 60, true}, nullptr, nullptr, nullptr);
+    check(active == drawn(false, 0.0f, 60, std::nullopt) && log.empty(),
           "input_delay = yes: the game's own: " + text_of(active));
 
     // TTT2_FULLSCREEN: 1 is fullscreen, anything else windowed.
     active = resolved(windowed, "1", nullptr, nullptr);
-    check(active == drawn(true, 0.0f, 0) &&
+    check(active == drawn(true, 0.0f, 60) &&
               log == std::vector<std::string>{"display: TTT2_FULLSCREEN=1: fullscreen"},
           "TTT2_FULLSCREEN=1: " + text_of(active) + ", " + joined(log));
     active = resolved(chosen, "0", nullptr, nullptr);
-    check(active == drawn(false, 1.5f, 60) &&
+    check(active == drawn(false, 1.5f, 180) &&
               log == std::vector<std::string>{"display: TTT2_FULLSCREEN=0: windowed"},
           "TTT2_FULLSCREEN=0: " + text_of(active) + ", " + joined(log));
     for (const char* other : {"yes", "true", "2", "10", "1 ", " 1"}) {
@@ -863,20 +939,20 @@ void test_resolve() {
 
     // TTT2_SCALE: 0.5, 0.667, 0.75, 1, 1.5, 2, 3 or 4; other values leave the file's.
     active = resolved(windowed, nullptr, "0.667", nullptr);
-    check(active == drawn(false, 2.0f / 3, 0) && log == std::vector<std::string>{"display: TTT2_SCALE=0.667: 854x480"},
+    check(active == drawn(false, 2.0f / 3, 60) && log == std::vector<std::string>{"display: TTT2_SCALE=0.667: 854x480"},
           "TTT2_SCALE=0.667: " + text_of(active) + ", " + joined(log));
     active = resolved(windowed, nullptr, "1.5", nullptr);
-    check(active == drawn(false, 1.5f, 0) &&
+    check(active == drawn(false, 1.5f, 60) &&
               log == std::vector<std::string>{"display: TTT2_SCALE=1.5: 1920x1080"},
           "TTT2_SCALE=1.5: " + text_of(active) + ", " + joined(log));
-    active = resolved({false, Resolution::k2880, true}, nullptr, "1", nullptr);
+    active = resolved({false, Resolution::k2880}, nullptr, "1", nullptr);
     check(active.scale == 1.0f && log == std::vector<std::string>{"display: TTT2_SCALE=1: 1280x720"},
           "TTT2_SCALE=1 over 5120x2880: " + text_of(active));
     active = resolved(windowed, nullptr, "2.0", nullptr);
     check(active.scale == 2.0f, "TTT2_SCALE=2.0: " + text_of(active));
     for (const char* bad : {"0", "5", "2.5", "-1", "abc", "1,5", "0.25", "1280x720"}) {
         active = resolved(chosen, nullptr, bad, nullptr);
-        check(active == drawn(true, 1.5f, 60) &&
+        check(active == drawn(true, 1.5f, 180) &&
                   log == std::vector<std::string>{std::string("display: TTT2_SCALE=") + bad +
                                                   " is not 0.5, 0.667, 0.75, 1, 1.5, 2, 3 or 4, ignored"},
               std::string("TTT2_SCALE=") + bad + ": " + text_of(active) + ", " + joined(log));
@@ -884,28 +960,29 @@ void test_resolve() {
         check(active.scale == 0.0f, std::string("TTT2_SCALE=") + bad + " stays automatic: " + text_of(active));
     }
 
-    // TTT2_FPS: any rate, over interpolation either way.
+    // TTT2_FPS: any rate, over frame_rate either way and whatever the display.
     active = resolved(chosen, nullptr, nullptr, "120");
-    check(active == drawn(true, 1.5f, 120) && log == std::vector<std::string>{"display: TTT2_FPS=120"},
-          "TTT2_FPS=120 over interpolation = no: " + text_of(active) + ", " + joined(log));
+    check(active == forced(drawn(true, 1.5f, 120)) && log == std::vector<std::string>{"display: TTT2_FPS=120"},
+          "TTT2_FPS=120 over frame_rate = 180: " + text_of(active) + ", " + joined(log));
     active = resolved(windowed, nullptr, nullptr, "60");
-    check(active == drawn(false, 0.0f, 60) && log == std::vector<std::string>{"display: TTT2_FPS=60"},
-          "TTT2_FPS=60 over interpolation = yes: " + text_of(active));
+    check(active == forced(drawn(false, 0.0f, 60)) && log == std::vector<std::string>{"display: TTT2_FPS=60"},
+          "TTT2_FPS=60 over frame_rate = 60: " + text_of(active));
     for (const uint32_t fps : {90u, 180u, 240u}) {
         active = resolved(windowed, nullptr, nullptr, std::to_string(fps).c_str());
-        check(active.fps == fps, "TTT2_FPS=" + std::to_string(fps) + ": " + text_of(active));
+        check(active.fps == fps && active.fps_forced, "TTT2_FPS=" + std::to_string(fps) + ": " + text_of(active));
     }
     for (const char* bad : {"0", "-60", "abc", "120fps", "1e2", "12.5", "99999999999"}) {
         active = resolved(chosen, nullptr, nullptr, bad);
-        check(active.fps == 60 && log == std::vector<std::string>{std::string("display: TTT2_FPS=") + bad +
+        check(active.fps == 180 && !active.fps_forced &&
+                  log == std::vector<std::string>{std::string("display: TTT2_FPS=") + bad +
                                                                   " is not a frame rate, ignored"},
-              std::string("TTT2_FPS=") + bad + " over interpolation = no: " + text_of(active) + ", " + joined(log));
+              std::string("TTT2_FPS=") + bad + " over frame_rate = 180: " + text_of(active) + ", " + joined(log));
         active = resolved(windowed, nullptr, nullptr, bad);
-        check(active.fps == 0, std::string("TTT2_FPS=") + bad + " over interpolation = yes: " + text_of(active));
+        check(active.fps == 60, std::string("TTT2_FPS=") + bad + " over frame_rate = 60: " + text_of(active));
     }
 
     // TTT2_INPUT_DELAY: 0 to 15 frames, over input_delay either way.
-    const display::Settings delayed{false, Resolution::kAuto, true, true};
+    const display::Settings delayed{false, Resolution::kAuto, 60, true};
     active = resolved(delayed, nullptr, nullptr, nullptr, "0");
     check(active.input_delay == 0u && log == std::vector<std::string>{"display: TTT2_INPUT_DELAY=0"},
           "TTT2_INPUT_DELAY=0 over input_delay = yes: " + text_of(active) + ", " + joined(log));
@@ -945,15 +1022,15 @@ void test_resolve() {
 
     // All five, in that order in the log, after what it had.
     log = {"display: earlier"};
-    active = display::resolve({false, Resolution::k720, false, false}, "1", "3", "240", "1", "1", log);
-    check(active == drawn(true, 3.0f, 240, 1, true), "all five: " + text_of(active));
+    active = display::resolve({false, Resolution::k720, 60, false}, "1", "3", "240", "1", "1", log);
+    check(active == forced(drawn(true, 3.0f, 240, 1, true)), "all five: " + text_of(active));
     check(log == std::vector<std::string>{"display: earlier", "display: TTT2_FULLSCREEN=1: fullscreen",
                                           "display: TTT2_SCALE=3: 3840x2160", "display: TTT2_FPS=240",
                                           "display: TTT2_INPUT_DELAY=1",
                                           "display: TTT2_ASYNC_SHADERS=1: shaders compile in the background"},
           "all five: log " + joined(log));
-    active = resolved({true, Resolution::k1080, true}, "0", "8", "fast", "slow");
-    check(active == drawn(false, 1.5f, 0) && log.size() == 4, "all four, three of them bad: " +
+    active = resolved({true, Resolution::k1080, 120}, "0", "8", "fast", "slow");
+    check(active == drawn(false, 1.5f, 120) && log.size() == 4, "all four, three of them bad: " +
                                                                            text_of(active) + ", " + joined(log));
 }
 
@@ -1092,6 +1169,8 @@ int main(int argc, char** argv) {
     test_format_upscaler();
     test_picture();
     test_extra_frames();
+    test_frame_rate();
+    test_sharpness();
     test_fighter_detail();
     test_deep_snow();
     test_path(scratch);

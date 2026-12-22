@@ -782,9 +782,9 @@ void App::test_tick(double t) {
     } else if (n == "reset-keys") {
         handle(model_->activate("restore-keys", t));
         test_said(true, model_->said());
-    } else if (n == "fullscreen" || n == "interpolation" || n == "input-delay" || n == "async-shaders" ||
+    } else if (n == "fullscreen" || n == "input-delay" || n == "async-shaders" ||
                n == "precompile-shaders" || n == "resolution" || n == "picture" || n == "upscaler" ||
-               n == "upscale-to" || n == "extra-frames") {
+               n == "upscale-to" || n == "extra-frames" || n == "frame-rate" || n == "sharpness") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
         if (n == "upscaler" || n == "upscale-to") {
@@ -810,6 +810,16 @@ void App::test_tick(double t) {
             const auto& all = display::kResolutions;
             handle(model_->choose("resolution",
                                   static_cast<int>(std::find(std::begin(all), std::end(all), r) - std::begin(all)), t));
+        } else if (n == "frame-rate") {
+            const auto& all = display::kFrameRates;
+            const auto it = std::find(std::begin(all), std::end(all), static_cast<uint32_t>(std::atoi(arg.c_str())));
+            if (it == std::end(all)) return test_said(false, "no frame-rate " + arg + " offered"); // (a phone: 180)
+            handle(model_->choose(n, static_cast<int>(it - std::begin(all)), t));
+        } else if (n == "sharpness") {
+            const auto all = launcher::sharpness_choices(s.sharpness);
+            const auto it = std::find(all.begin(), all.end(), static_cast<uint32_t>(std::atoi(arg.c_str())));
+            handle(model_->choose(n, it == all.end() ? -1 : static_cast<int>(it - all.begin()), t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
         } else if (n == "extra-frames") {
             handle(model_->choose(n, arg == "fsr" ? 1 : 0, t));
             if (!model_->said().empty()) return test_said(false, model_->said());
@@ -820,7 +830,6 @@ void App::test_tick(double t) {
                                   static_cast<int>(std::find(std::begin(all), std::end(all), p) - std::begin(all)), t));
         } else {
             const bool on = n == "fullscreen"      ? s.fullscreen
-                            : n == "interpolation" ? s.interpolation
                             : n == "input-delay"   ? s.input_delay
                             : n == "async-shaders" ? s.async_shaders
                                                    : s.precompile_shaders;

@@ -145,28 +145,30 @@ clean "$h" 7
 grep -q '@frames idle ok (focus player-name,' "$h/out.txt" || fail "steam-key: $(grep -m 1 '@frames idle' "$h/out.txt")"
 
 # Home after every combination of the Display settings (changed in Settings, one at a time: a Gray code walk).
-settings=(fullscreen interpolation input-delay async-shaders precompile-shaders)
-actions="fullscreen:no;interpolation:no;input-delay:no;async-shaders:no;precompile-shaders:no;tab:home"
+settings=(fullscreen frame-rate input-delay async-shaders precompile-shaders)
+actions="fullscreen:no;frame-rate:60;input-delay:no;async-shaders:no;precompile-shaders:no;tab:home"
 for i in $(seq 1 31); do
     g=$((i ^ (i >> 1))) p=$(((i - 1) ^ ((i - 1) >> 1)))
     for b in 0 1 2 3 4; do
         if [ $(((g ^ p) >> b & 1)) = 1 ]; then
-            actions+=";${settings[$b]}:$([ $((g >> b & 1)) = 1 ] && echo yes || echo no);tab:home"
+            on=$((g >> b & 1))
+            if [ "$b" = 1 ]; then value=$((60 + 60 * on)); else value=$([ "$on" = 1 ] && echo yes || echo no); fi
+            actions+=";${settings[$b]}:$value;tab:home"
         fi
     done
 done
 actions+=";resolution:1280x720;tab:home;resolution:3840x2160;tab:home;resolution:auto;tab:home"
 # (Upscaling: on, a target, a low resolution under it, raised past it, FSR 4 where it is offered, off again.)
 actions+=";upscaler:fsr3;tab:home;upscale-to:1920x1080;tab:home;resolution:640x360;tab:home;resolution:854x480;tab:home"
-actions+=";resolution:960x540;tab:home;resolution:2560x1440;tab:home;resolution:auto;tab:home;upscaler:off;tab:home"
-actions+=";interpolation:yes;extra-frames:fsr;tab:home;extra-frames:drawn;tab:home"
+actions+=";resolution:960x540;tab:home;resolution:2560x1440;tab:home;resolution:auto;tab:home;sharpness:100;tab:home;upscaler:off;tab:home"
+actions+=";frame-rate:240;extra-frames:fsr;tab:home;extra-frames:drawn;tab:home;frame-rate:180;tab:home"
 h=$(home f6-combinations installed)
 run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=$actions;quit" -- --size 1280x800 --scale 1.25
 clean "$h"
 steps=$(grep -c '@test .* ok' "$h/out.txt")
 [ "$steps" -ge 86 ] || fail "f6-combinations: $steps steps"
-all_on="fullscreen:yes;interpolation:yes;input-delay:yes;async-shaders:yes;precompile-shaders:yes;resolution:2560x1440"
-all_on+=";upscaler:fsr3;upscale-to:3840x2160;extra-frames:fsr"
+all_on="fullscreen:yes;frame-rate:240;input-delay:yes;async-shaders:yes;precompile-shaders:yes;resolution:2560x1440"
+all_on+=";upscaler:fsr3;upscale-to:3840x2160;sharpness:75;extra-frames:fsr"
 for state in none installed update older unfinished; do
     h=$(home "f6-$state" "$state")
     run "$h" "$(case_of "$state")" "TTT2_LAUNCHER_TEST_ACTIONS=$all_on;tab:home" -- --frames "$h/frames" \

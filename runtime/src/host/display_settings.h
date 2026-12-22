@@ -20,8 +20,16 @@
 //                                times the title's 720 lines on 1080p). Only
 //                                read with an upscaler; a resolution above it
 //                                draws at it
-//   interpolation = yes | no     120 frames per second on displays of 100 Hz
-//                                and more (60 below); yes
+//   sharpness     = 0 to 100     how much the upscaler sharpens its picture, in
+//                                percent (0: not at all); 50
+//   frame_rate    = 60 | 120 | 180 | 240  pictures shown a second: the
+//                                title's 60, or 1 to 3 extra frames after
+//                                each; on a display too slow for it the most
+//                                it can show (fitted_rate); 60 (Android: 60
+//                                or 120; 120)
+//   interpolation = yes | no     frame_rate for games before 0.11.0: yes is
+//                                120, no 60. Written beside it for them, read
+//                                only where there is no frame_rate
 //   extra_frames  = drawn | fsr  how the frames between the title's 60 are
 //                                made: drawn, the title's frame drawn again
 //                                with the camera and the stage on their way;
@@ -55,7 +63,7 @@
 //                                (Android: no)
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_UPSCALER,
-// TTT2_UPSCALE_TO, TTT2_FPS, TTT2_EXTRA_FRAMES, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
+// TTT2_UPSCALE_TO, TTT2_UPSCALE_SHARPNESS, TTT2_FPS, TTT2_EXTRA_FRAMES, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
 // TTT2_PICTURE, TTT2_FIGHTER_DETAIL and TTT2_DEEP_SNOW still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
@@ -123,10 +131,23 @@ inline constexpr bool kDefaultDeepSnow = true;
 enum class ExtraFrames : uint8_t { kDrawn, kFsr };
 inline constexpr ExtraFrames kExtraFrames[] = {ExtraFrames::kDrawn, ExtraFrames::kFsr};
 
+// The frame rates a player can choose. More than the title's own 60 are for
+// the player to turn on; phones have at most 120 (their High graphics).
+#if defined(__ANDROID__)
+inline constexpr uint32_t kFrameRates[] = {60, 120};
+inline constexpr uint32_t kDefaultFrameRate = 120;
+#else
+inline constexpr uint32_t kFrameRates[] = {60, 120, 180, 240};
+inline constexpr uint32_t kDefaultFrameRate = 60;
+#endif
+
+// The upscaler's sharpening, in percent.
+inline constexpr uint32_t kDefaultSharpness = 50;
+
 struct Settings {
     bool fullscreen = false;
     Resolution resolution = Resolution::kAuto;
-    bool interpolation = true;
+    uint32_t frame_rate = kDefaultFrameRate; // one of kFrameRates
     bool input_delay = false;
     bool async_shaders = false;
     bool precompile_shaders = true; // (the launcher's: it runs `ttt2 --precompile` before the game)
@@ -136,6 +157,7 @@ struct Settings {
     Upscaler upscaler = Upscaler::kOff;
     Resolution upscale_to = Resolution::kAuto; // one of kUpscaleTargets
     ExtraFrames extra_frames = ExtraFrames::kDrawn;
+    uint32_t sharpness = kDefaultSharpness; // 0 to 100
     bool operator==(const Settings&) const = default;
 };
 
@@ -181,10 +203,14 @@ std::optional<float> aspect_of(std::string_view text);
 // slower than a PC's, and its screen is small.
 float auto_scale(uint32_t display_height);
 
-// Interpolation (120 frames per second) needs a display that refreshes at
-// least this often, in Hz, exactly (a 99.98 Hz display gets 60); the
-// launcher's note goes by the same rule.
-inline constexpr float kInterpolationHz = 100.0f;
+// A frame rate above 60 needs a display that refreshes at least this often,
+// in Hz, exactly: 5/6 of it, 100 Hz for 120 (a 99.98 Hz display gets 60),
+// 150 Hz for 180, 200 Hz for 240.
+constexpr float least_refresh(uint32_t frame_rate) { return static_cast<float>(frame_rate) * 5 / 6; }
+// The rate the game shows on a display of `hz` (0: not known) when
+// `frame_rate` is chosen: it, or the most of 180, 120 and 60 that the display
+// is fast enough for. The launcher's note goes by it.
+uint32_t fitted_rate(uint32_t frame_rate, float hz);
 
 // The window's size in the desktop's units (SDL sizes windows in them; a
 // unit is `density` pixels): the size the player sees (Active's
@@ -231,7 +257,7 @@ Loaded load(const std::filesystem::path& file);
 struct Active {
     bool fullscreen = false;
     float scale = 0;  // the render scale; 0: automatic (scales() says which)
-    uint32_t fps = 0; // 0: 120 on displays of 100 Hz and more, else 60
+    uint32_t fps = kDefaultFrameRate; // pictures a second, fitted to the display (fitted_rate) unless fps_forced
     std::optional<uint32_t> input_delay = 0; // frames in place of the title's own 2; nullopt: its own
     bool async_shaders = false;              // shaders compile in the background
     bool fill = true;                        // the picture fills a screen that is not 16:9
@@ -241,6 +267,8 @@ struct Active {
     float output_scale = 0;
     Upscaler upscaler = Upscaler::kOff;
     ExtraFrames extra_frames = ExtraFrames::kDrawn;
+    bool fps_forced = false; // TTT2_FPS: whatever the display
+    float sharpness = kDefaultSharpness / 100.0f; // the upscaler's sharpening, 0 to 1
     bool operator==(const Active&) const = default;
 };
 

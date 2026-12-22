@@ -189,14 +189,13 @@ void Renderer::FrameRecord::clear() {
 }
 
 uint32_t Renderer::shown_per_frame() {
-    // The run's frame rate (TTT2_FPS, or 60 when display.ini turns
-    // interpolation off), else smoother than the title's 60 only on displays
-    // that refresh faster (the window's, or the primary one it is likely
-    // moved to).
-    uint32_t fps = host::display::active().fps;
-    if (fps == 0) {
+    // TTT2_FPS as it is; display.ini's frame rate only as far as the display
+    // can show it (the window's, or the primary one it is likely moved to).
+    const host::display::Active& active = host::display::active();
+    uint32_t fps = active.fps;
+    if (!active.fps_forced) {
         const float hz = std::max(host::display_refresh_rate(), host::window_refresh_rate());
-        fps = hz >= host::display::kInterpolationHz ? 120 : 60;
+        fps = host::display::fitted_rate(fps, hz);
     }
     return std::clamp((fps + 30) / 60, 1u, 4u);
 }
