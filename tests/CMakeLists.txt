@@ -321,6 +321,13 @@ target_compile_features(leave_out_test PRIVATE cxx_std_20)
 target_compile_options(leave_out_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME leave_out_test COMMAND leave_out_test)
 
+# When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).
+add_executable(camera_cut_test camera_cut_test.cpp)
+target_include_directories(camera_cut_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(camera_cut_test PRIVATE cxx_std_20)
+target_compile_options(camera_cut_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME camera_cut_test COMMAND camera_cut_test)
+
 # Eliza's scoped native Tag Assault lifetime; no game assets required.
 add_executable(eliza_assist_test eliza_assist_test.cpp)
 target_include_directories(eliza_assist_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

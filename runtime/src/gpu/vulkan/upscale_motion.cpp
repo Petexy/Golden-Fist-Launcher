@@ -54,8 +54,10 @@
 // title's frame gives it.
 //
 // No history (UpscaleFrame::reset) across a cut: the title's last view is
-// not the one the last frame had, or the camera jumped (moved more than
-// 1.5 m, turned more than 20 degrees or zoomed by more than a fifth).
+// not the one the last frame had, or the camera jumped (camera_cut.h: moved
+// more than 1.5 m, not as a flight does, turned more than 20 degrees or
+// zoomed by more than a fifth). An extra frame's camera is between
+// two that were judged so already.
 //
 //   TTT2_UPSCALE_MV_DUMP  a directory: at each fight capture (TTT2_CAPTURE_FIGHT) the frame's vectors and depth
 //                         (f<frame>.pfm: x, y, depth; minus the depth where the fighters' pass wrote) and the
@@ -65,6 +67,7 @@
 
 #include "gpu/gpu.h"
 #include "gpu/latte.h"
+#include "gpu/vulkan/camera_cut.h"
 
 #include "cafe/runtime.h"
 
@@ -95,10 +98,6 @@ constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspe
 // surfaces: drawn a little nearer, by this fraction of their distance (about
 // 2 cm at a fighter's 5 m), the same pixels.
 constexpr float kPull = 0.004f;
-// A camera that moved further than this in a frame (world units: cm), turned
-// further (degrees) or zoomed by more: a cut (no history). (In a fight it
-// moves up to about 20 and turns up to about 4.)
-constexpr double kCutMove = 150, kCutTurn = 20, kCutZoom = 0.2;
 
 // ------------------------------------------------------------- shaders (ours)
 
@@ -750,8 +749,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         std::copy(reproject, reproject + 16, still);
     }
     // A cut: the title's last view is not the view the last frame had (the
-    // title starts its motion blur again), or the camera jumped: moved more
-    // than kCutMove, turned (or the stage did) more than kCutTurn, zoomed by more than kCutZoom.
+    // title starts its motion blur again), or the camera jumped (camera_cut).
     bool title_cut = false;
     if (title_follows) {
         for (int i = 0; i < 16 && !title_cut; ++i) {
@@ -772,12 +770,20 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     for (int i = 0; i < 3; ++i) {
         for (int k = 0; k < 3; ++k) trace += view[i * 4 + k] * before[i * 4 + k];
     }
-    const double moved = std::sqrt((c_now[0] - c_last[0]) * (c_now[0] - c_last[0]) +
-                                   (c_now[1] - c_last[1]) * (c_now[1] - c_last[1]) +
-                                   (c_now[2] - c_last[2]) * (c_now[2] - c_last[2]));
+    CameraStep step;
+    for (int i = 0; i < 3; ++i) step.move[i] = c_now[i] - c_last[i];
+    const double moved = step.distance();
     const double turned = std::acos(std::clamp((trace - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
     const double zoomed = std::fabs(projection[5] / (title_follows ? title.projection[5] : last_projection[5]) - 1.0);
-    const bool jump = moved > kCutMove || turned > kCutTurn || stage_turned > kCutTurn || zoomed > kCutZoom;
+    step.turn = std::max(turned, stage_turned);
+    step.zoom = zoomed;
+    step.known = true;
+    bool jump = false;
+    if (!extra) {
+        jump = camera_cut(history.step_frame + 1 == u.frame ? history.step : CameraStep{}, step);
+        history.step = step;
+        history.step_frame = u.frame;
+    }
     const bool cut = title_cut || jump;
     if (!cut) { // (the statistics: the most the camera moved, turned)
         if (moved > m.moved_max) m.moved_max = moved, m.moved_at = gpu::shown_fight_frame();

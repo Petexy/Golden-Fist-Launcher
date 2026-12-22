@@ -46,6 +46,7 @@
 #include "gpu/overlay.h"
 #include "gpu/screen_cover.h"
 #include "host/touch_screen.h"
+#include "gpu/vulkan/camera_cut.h"
 #include "gpu/vulkan/context.h"
 #include "gpu/vulkan/formats.h"
 #include "gpu/vulkan/jobs.h"
@@ -1000,9 +1001,10 @@ public: // (upscale.cpp's helpers use them)
         uint64_t camera_frame = UINT64_MAX, worlds_frame = UINT64_MAX;
         UpscaleCamera camera{};
         std::vector<UpscaleWorld> worlds;
-        // The last title frame's camera (for the cut test).
-        uint64_t title_frame = UINT64_MAX;
+        // The last title frame's camera and its step to it (for the cut test).
+        uint64_t title_frame = UINT64_MAX, step_frame = UINT64_MAX;
         UpscaleCamera title{};
+        CameraStep step{};
     };
 
 private:
