@@ -509,7 +509,11 @@ attachment formats and blend state.
   then the fighters' velocity pass drawn again over it, which
   the title leaves out with its motion blur where its main thread or the GPU
   works 95 % of a 60 Hz frame or more, so `title/fighter_vectors.cpp` keeps
-  it while the upscaler runs; render pixels, y down) and the jitter (FSR's
+  it while the upscaler runs, and with it the stage's own people, whom the
+  title skins with stream-out draws too but leaves out of that pass: a scene
+  draw whose vertex buffer 1 was written by a stream-out draw of its frame is
+  drawn again as well, against the vertices the same draw read a frame before;
+  render pixels, y down) and the jitter (FSR's
   Halton (2, 3) sequence, a viewport offset on the scene's draws and those into its depth buffer alone, on while FSR runs). It comes through
   AMD's FFX API: `fsr3` is the built-in FSR 3.1 (FidelityFX SDK 1.1.4 in
   `runtime/third_party`, its shaders compiled with shaderc the first time
