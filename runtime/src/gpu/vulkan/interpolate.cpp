@@ -188,7 +188,7 @@ void Renderer::FrameRecord::clear() {
     overflow = false;
 }
 
-void Renderer::init_interpolation() {
+uint32_t Renderer::shown_per_frame() {
     // The run's frame rate (TTT2_FPS, or 60 when display.ini turns
     // interpolation off), else smoother than the title's 60 only on displays
     // that refresh faster (the window's, or the primary one it is likely
@@ -198,8 +198,12 @@ void Renderer::init_interpolation() {
         const float hz = std::max(host::display_refresh_rate(), host::window_refresh_rate());
         fps = hz >= host::display::kInterpolationHz ? 120 : 60;
     }
-    frames_per_frame_ = std::clamp((fps + 30) / 60, 1u, 4u);
-    if (frames_per_frame_ > 1) create_records();
+    return std::clamp((fps + 30) / 60, 1u, 4u);
+}
+
+void Renderer::init_interpolation() {
+    frames_per_frame_ = shown_per_frame();
+    if (frames_per_frame_ > 1 && !framegen_wanted_) create_records(); // (else at the first frame logged)
     std::fprintf(stderr, "ttt2: GPU: %u frames/s (%u per frame the title renders)\n", 60 * frames_per_frame_,
                  frames_per_frame_);
 }
@@ -386,7 +390,9 @@ bool Renderer::logs_frames() {
     // (A bench or A/B renders the logged frame again, whatever the GPU's speed.)
     static const bool bench = std::getenv("TTT2_GPU_BENCH") != nullptr || std::getenv("TTT2_GPU_AB") != nullptr;
     bool on = frames_per_frame_ > 1 || view;
-    if (frames_per_frame_ > 1 && !view && !bench) {
+    if (framegen_ != nullptr && !view && !bench) {
+        on = false; // (generated: nothing is drawn again)
+    } else if (frames_per_frame_ > 1 && !view && !bench) {
         on = !extra_frames_unlogged();
     } else if (gpu_unlogged_) {
         gpu_unlogged_ = false; // (the view window logs: the windows' own figures decide again)
@@ -791,6 +797,12 @@ bool Renderer::want_replays() {
                 if (--gpu_trying_ == 0) {
                     skipping = window_need > budget - 0.001;
                     by_window = true;
+                    if (skipping && framegen_ != nullptr) {
+                        char why[96];
+                        std::snprintf(why, sizeof why, "the graphics card is too slow for it (%.1f ms a frame with it)",
+                                      window_need * 1000.0);
+                        framegen_failed_ = why;
+                    }
                     if (skipping) {
                         gpu_retry_every_ = std::min(gpu_retry_every_ * 2, 7200u);
                     } else {

@@ -80,6 +80,7 @@ public:
     // while the GPU has yet to finish the previous frame, as they would
     // make the title wait for its flips (its speed comes first).
     virtual bool want_replays() { return true; }
+    virtual bool draws_extra_frames() { return true; } // (false: made another way, no replays)
     virtual void begin_replay(uint32_t) {}
     virtual void end_replay() {}
     virtual void frame_shown() {}

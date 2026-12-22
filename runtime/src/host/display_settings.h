@@ -22,6 +22,12 @@
 //                                draws at it
 //   interpolation = yes | no     120 frames per second on displays of 100 Hz
 //                                and more (60 below); yes
+//   extra_frames  = drawn | fsr  how the frames between the title's 60 are
+//                                made: drawn, the title's frame drawn again
+//                                with the camera and the stage on their way;
+//                                fsr, AMD's FSR 3 frame generation from the
+//                                finished pictures (the fighters move too, a
+//                                rougher picture); drawn (Android: always)
 //   input_delay   = yes | no     the Wii U game's two frames between a button
 //                                press and the game acting on it; no
 //   async_shaders = yes | no     compile shaders in the background: what is
@@ -49,7 +55,7 @@
 //                                (Android: no)
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_UPSCALER,
-// TTT2_UPSCALE_TO, TTT2_FPS, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
+// TTT2_UPSCALE_TO, TTT2_FPS, TTT2_EXTRA_FRAMES, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
 // TTT2_PICTURE, TTT2_FIGHTER_DETAIL and TTT2_DEEP_SNOW still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
@@ -113,6 +119,10 @@ inline constexpr bool kDefaultDeepSnow = false;
 inline constexpr bool kDefaultDeepSnow = true;
 #endif
 
+// How the frames between the title's 60 a second are made.
+enum class ExtraFrames : uint8_t { kDrawn, kFsr };
+inline constexpr ExtraFrames kExtraFrames[] = {ExtraFrames::kDrawn, ExtraFrames::kFsr};
+
 struct Settings {
     bool fullscreen = false;
     Resolution resolution = Resolution::kAuto;
@@ -125,6 +135,7 @@ struct Settings {
     bool deep_snow = kDefaultDeepSnow;
     Upscaler upscaler = Upscaler::kOff;
     Resolution upscale_to = Resolution::kAuto; // one of kUpscaleTargets
+    ExtraFrames extra_frames = ExtraFrames::kDrawn;
     bool operator==(const Settings&) const = default;
 };
 
@@ -142,6 +153,10 @@ std::optional<Resolution> resolution_of_scale(std::string_view text);
 // case; nullopt for none).
 std::string_view name_of(Upscaler upscaler);
 std::optional<Upscaler> upscaler_named(std::string_view name);
+// The extra frames' value in the file: "drawn", "fsr"; and back (either
+// case; nullopt for none).
+std::string_view name_of(ExtraFrames frames);
+std::optional<ExtraFrames> extra_frames_named(std::string_view name);
 // upscale_to's value (letters in either case): one of kUpscaleTargets' names;
 // nullopt otherwise.
 std::optional<Resolution> upscale_target_named(std::string_view name);
@@ -225,6 +240,7 @@ struct Active {
     // 0 automatic; `scale` is then never above it when both are chosen.
     float output_scale = 0;
     Upscaler upscaler = Upscaler::kOff;
+    ExtraFrames extra_frames = ExtraFrames::kDrawn;
     bool operator==(const Active&) const = default;
 };
 
@@ -250,11 +266,12 @@ inline constexpr uint32_t kMaxInputDelay = 15;
 // render scale (resolution_of_scale), TTT2_FPS a frame rate (60, 120, 180,
 // 240), TTT2_INPUT_DELAY frames (0 to kMaxInputDelay), TTT2_ASYNC_SHADERS=1
 // or 0, TTT2_PICTURE=fill or 16:9, TTT2_UPSCALER=off, fsr3 or fsr4,
-// TTT2_UPSCALE_TO an upscale target (upscale_target_of). Values that are
-// not used get a line in `log`.
+// TTT2_UPSCALE_TO an upscale target (upscale_target_of),
+// TTT2_EXTRA_FRAMES=drawn or fsr. Values that are not used get a line in `log`.
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
                const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
-               const char* picture = nullptr, const char* upscaler = nullptr, const char* upscale_to = nullptr);
+               const char* picture = nullptr, const char* upscaler = nullptr, const char* upscale_to = nullptr,
+               const char* extra_frames = nullptr);
 
 // The window sets these before the renderer starts (defaults until then).
 const Active& active();

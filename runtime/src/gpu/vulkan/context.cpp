@@ -39,19 +39,26 @@ void check_failed(const char* expression, VkResult result, const char* file, int
 
 namespace {
 
-// Whether the run has an upscaler (display.ini's upscaler, TTT2_UPSCALER
-// over it, as display::resolve takes them): the device can be made before
+// Whether the run has an upscaler or FSR's frame generation (display.ini's
+// upscaler and extra_frames, TTT2_UPSCALER and TTT2_EXTRA_FRAMES over them, as display::resolve takes them): the device can be made before
 // the window resolves the settings (prepare_guest_memory).
 bool upscaler_chosen() {
 #if defined(__ANDROID__)
     return false;
 #else
+    const host::display::Settings settings = host::display::load(host::display::file_path()).settings;
+    host::display::Upscaler upscaler = settings.upscaler;
+    host::display::ExtraFrames frames = settings.extra_frames;
     if (const char* e = std::getenv("TTT2_UPSCALER"); e != nullptr && *e != '\0') {
-        if (const std::optional<host::display::Upscaler> u = host::display::upscaler_named(e)) {
-            return *u != host::display::Upscaler::kOff;
-        }
+        upscaler = host::display::upscaler_named(e).value_or(upscaler);
     }
-    return host::display::load(host::display::file_path()).settings.upscaler != host::display::Upscaler::kOff;
+    if (const char* e = std::getenv("TTT2_EXTRA_FRAMES"); e != nullptr && *e != '\0') {
+        frames = host::display::extra_frames_named(e).value_or(frames);
+    }
+    // (Generated frames only where there are extra ones: the display is not known yet, its features do no harm.)
+    const char* fps = std::getenv("TTT2_FPS");
+    if (!settings.interpolation && (fps == nullptr || *fps == '\0')) frames = host::display::ExtraFrames::kDrawn;
+    return upscaler != host::display::Upscaler::kOff || frames != host::display::ExtraFrames::kDrawn;
 #endif
 }
 
@@ -620,10 +627,11 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         upscaler_half = half;
         upscaler_wave64 = take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");
         take(f13.computeFullSubgroups, e13.computeFullSubgroups, "computeFullSubgroups");
-        take(af.shaderStorageImageExtendedFormats, ef.shaderStorageImageExtendedFormats,
-             "shaderStorageImageExtendedFormats");
-        take(af.shaderStorageImageReadWithoutFormat, ef.shaderStorageImageReadWithoutFormat,
-             "shaderStorageImageReadWithoutFormat");
+        upscaler_formats = take(af.shaderStorageImageExtendedFormats, ef.shaderStorageImageExtendedFormats,
+                                "shaderStorageImageExtendedFormats");
+        upscaler_formats = take(af.shaderStorageImageReadWithoutFormat, ef.shaderStorageImageReadWithoutFormat,
+                                "shaderStorageImageReadWithoutFormat") &&
+                           upscaler_formats && storage_without_format;
         // FSR 4.
         bool fsr4 = take(f12.shaderInt8, e12.shaderInt8, "shaderInt8");
         fsr4 = take(f12.vulkanMemoryModel, e12.vulkanMemoryModel, "vulkanMemoryModel") && fsr4;
@@ -705,7 +713,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
         dci.ppEnabledExtensionNames = device_extensions.data();
         upscaler_features.clear();
-        upscaler_half = upscaler_wave64 = upscaler_fsr4 = false;
+        upscaler_half = upscaler_wave64 = upscaler_fsr4 = upscaler_formats = false;
         made = vkCreateDevice(physical, &dci, nullptr, &device);
     }
     if (made != VK_SUCCESS) check_failed("vkCreateDevice(physical, &dci, nullptr, &device)", made, __FILE__, __LINE__);

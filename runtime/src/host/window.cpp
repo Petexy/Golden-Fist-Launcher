@@ -788,7 +788,8 @@ void activate_display_settings() {
     display::set_active(display::resolve(loaded.settings, std::getenv("TTT2_FULLSCREEN"), std::getenv("TTT2_SCALE"),
                                          std::getenv("TTT2_FPS"), std::getenv("TTT2_INPUT_DELAY"),
                                          std::getenv("TTT2_ASYNC_SHADERS"), log, std::getenv("TTT2_PICTURE"),
-                                         std::getenv("TTT2_UPSCALER"), std::getenv("TTT2_UPSCALE_TO")));
+                                         std::getenv("TTT2_UPSCALER"), std::getenv("TTT2_UPSCALE_TO"),
+                                         std::getenv("TTT2_EXTRA_FRAMES")));
     for (const std::string& line : log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
 }
 

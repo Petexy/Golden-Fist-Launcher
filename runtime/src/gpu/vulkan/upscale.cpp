@@ -339,6 +339,12 @@ void Renderer::upscale_start() {
         return;
     }
 
+    if (!upscaling_) { // (frame generation alone: our stretch, whose picture before the 2D layer it takes)
+        u.dynamic = true;
+        gpu::set_upscaling(true); // (the fighters' velocity pass kept)
+        return;
+    }
+
     // FSR: which implementation, its context (for the largest render size:
     // the picture at the render scale; the TV image's size).
     Upscale::Ffx* x = new Upscale::Ffx;
@@ -556,7 +562,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
                      static_cast<double>(f.camera_far), static_cast<double>(f.camera_fov_y));
     }
     const bool ran = upscale_dispatch(f);
-    if (ran) {
+    if (ran || !upscaling_) {
         h.frame = u.frame;
         h.extra = extra;
         h.render_size = f.render_size;
@@ -583,6 +589,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
         u.output_frame = u.frame;
     }
     show_output(u.output, f.output_size);
+    framegen_prepare(f);
     profile_mark("upscale", origin->address, f.render_size.width << 16 | f.render_size.height,
                  f.output_size.width << 16 | f.output_size.height);
     return true;

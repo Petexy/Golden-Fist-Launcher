@@ -228,6 +228,7 @@ public:
     void wait_for(uint64_t value) override;
     uint32_t frames_per_frame() const override { return frames_per_frame_; }
     bool want_replays() override;
+    bool draws_extra_frames() override { return framegen_ == nullptr; }
     bool logs_frames() override;
     bool want_view_replay() override;
     void begin_replay(uint32_t n) override;
@@ -625,6 +626,7 @@ private:
     Difference difference(const FrameRecord& a_frame, const DrawRecord& a, const FrameRecord& b_frame,
                           const DrawRecord& b);
     std::unordered_map<uint64_t, Difference> block_differences_; // (previous, current offset) -> difference
+    static uint32_t shown_per_frame(); // frames to show per frame of the title's, by the settings and the display
     void init_interpolation();
     uint32_t begin_draw_record(const Registers& regs, const Draw& d);
     static constexpr uint32_t kMaxSnapshot = 256u << 10;
@@ -715,10 +717,10 @@ private:
     // ----------------------------------------------- presentation (present.cpp)
     void start_presenter();
     uint32_t take_present_image();
-    uint32_t copy_scan_to_present_image(uint64_t& ready);
+    uint32_t copy_scan_to_present_image(uint64_t& ready, const Image* instead = nullptr);
     void queue_present(uint32_t image, double time, uint64_t ready);
     void show_frame();
-    void show_extra_frame();
+    void show_extra_frame(const Image* generated = nullptr); // (null: the TV image, drawn again)
     void finish_frame_presentation();
     void presenter_main();
     void choose_presentation(double hz);
@@ -1019,6 +1021,21 @@ private:
     // Into frame.output: 3 the picture stretched (bilinear), 1 and 2
     // TTT2_UPSCALE_MV_DEBUG's views of the vectors and the depth.
     bool upscale_show(const UpscaleFrame& frame, int mode);
+    // Frame generation (framegen.cpp): the extra frames made by FSR from the
+    // finished ones instead of drawn.
+    struct FrameGen;
+    FrameGen* framegen_ = nullptr; // (null: extra frames are drawn, or there are none)
+    bool framegen_wanted_ = false; // asked for, with extra frames to make
+    bool generating_ = false;
+    void framegen_start();
+    void framegen_stop();
+    void framegen_off(const std::string& why); // (extra frames are drawn from here on)
+    std::string framegen_failed_;              // why it goes off at this swap; empty: it does not
+    bool framegen_create(FrameGen& x, VkExtent2D render, VkExtent2D output, std::string& why);
+    void framegen_prepare(const UpscaleFrame& frame);
+    bool framegen_make();
+    void show_generated();
+    void framegen_statistics();
     void upscale_swap();   // at the swap: the frame counted, the next frame's jitter
     // A pass over a title frame's draws begins: the frame itself (phase 0),
     // or its extra frame `phase` (from begin_replay); not `active`, one the
@@ -1154,7 +1171,7 @@ private:
     uint32_t sequence_left_ = 0, sequence_frame_ = 0; // TTT2_CAPTURE_SEQUENCE: frames still to save
     uint32_t sequence_index_ = 0;                     // and the capture it follows
     bool sequence_saving_ = false;
-    void save_sequence_image(uint32_t n);
+    void save_sequence_image(uint32_t n, const Image* instead = nullptr);
 
     // Upscaling factor of screen-sized targets: 0.5, 2/3, 0.75, 1, 1.5, 2, 3
     // or 4 (fitted: the largest float giving the title's 720 rows their
@@ -1166,7 +1183,10 @@ private:
     // And the TV image's (output_scale_'s); split_: they differ.
     Scale screen_scale_, output_screen_scale_;
     bool split_ = false;
-    bool upscaler_ = false; // an upscaler chosen (display.ini's upscaler)
+    bool upscaling_ = false; // an upscaler chosen (display.ini's upscaler)
+    // Its slot, vectors and picture before the 2D layer are wanted: with an
+    // upscaler, or for frame generation (then our stretch makes the picture).
+    bool upscaler_ = false;
     // The 16:9 box of the 2D layer in the TV image, in image pixels (its
     // top left and size: output_scale_ times the title's 1280 x 720), and
     // the picture (1280 x 720 times output_screen_scale_, rounded up).

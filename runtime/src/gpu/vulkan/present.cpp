@@ -413,9 +413,9 @@ uint32_t Renderer::take_present_image() {
 
 // Copies the TV image into a presentation image, with the overlay
 // over it; `ready` is the timeline value at which the copy has finished.
-uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready) {
+uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready, const Image* instead) {
     const uint32_t i = take_present_image();
-    const Image& scan = scan_source_[0].target ? scan_source_[0].target->image : scan_[0];
+    const Image& scan = instead != nullptr ? *instead : scan_source_[0].target ? scan_source_[0].target->image : scan_[0];
     end_rendering();
     barrier();
     VkImageCopy region{};
@@ -703,6 +703,7 @@ void Renderer::show_frame() {
     pending_real_ = image;
     pending_ready_ = ready;
     extra_frames_ = 0;
+    if (framegen_ != nullptr) show_generated();
     // Not logged (its extra frames left out, the GPU too slow for them): no
     // replays and no frame_shown() follow, it goes out as such frames do.
     if (!logging_) finish_frame_presentation();
@@ -710,24 +711,26 @@ void Renderer::show_frame() {
 
 // A replay finished: the extra frames go out first in the frame's slot,
 // 1/K of a frame apart.
-void Renderer::show_extra_frame() {
+void Renderer::show_extra_frame(const Image* generated) {
     if (!scan_valid_[0]) return;
+    const uint64_t frame = generated != nullptr ? frame_number_ : frame_number_ - 1; // (replays: after the swap counted it)
+    const auto shown = [&]() -> const Image& { return generated != nullptr ? *generated : scan_image(0); };
     // TTT2_CAPTURE: the extra frames of a captured frame as tvx_<index>_<n>.png.
-    if (captured_frame_ >= 0 && static_cast<uint64_t>(captured_frame_) + 1 == frame_number_) {
+    if (captured_frame_ >= 0 && static_cast<uint64_t>(captured_frame_) == frame) {
         if (const char* dir = std::getenv("TTT2_CAPTURE")) {
             char name[64];
             std::snprintf(name, sizeof(name), "/tvx_%04u_%u.png", captured_index_, extra_frames_ + 1);
-            save_image(scan_image(0), std::string(dir) + name);
+            save_image(shown(), std::string(dir) + name);
         }
     }
     // TTT2_CAPTURE_FIGHT with TTT2_CAPTURE_EXTRA=1: those of its captures, as <capture>x<n>.png.
     static const bool fight_extra = std::getenv("TTT2_CAPTURE_EXTRA") != nullptr;
-    if (fight_extra && !fight_capture_.empty() && fight_captured_frame_ + 1 == frame_number_) {
-        save_image(scan_image(0), fight_capture_ + "x" + std::to_string(extra_frames_ + 1) + ".png");
+    if (fight_extra && !fight_capture_.empty() && fight_captured_frame_ == frame) {
+        save_image(shown(), fight_capture_ + "x" + std::to_string(extra_frames_ + 1) + ".png");
     }
-    if (sequence_saving_) save_sequence_image(extra_frames_ + 1);
+    if (sequence_saving_) save_sequence_image(extra_frames_ + 1, generated);
     uint64_t ready = 0;
-    const uint32_t image = copy_scan_to_present_image(ready);
+    const uint32_t image = copy_scan_to_present_image(ready, generated);
     if (every_refresh_) {
         if (extra_frames_ == 0) frame_base_due_ = frame_due();
         queue_frame_image(image, ready, extra_frames_, extra_frames_ == 0);

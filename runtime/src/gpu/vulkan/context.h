@@ -67,8 +67,9 @@ struct Context {
     bool storage_without_format = false;
     // With an upscaler chosen (Context::init): FSR 3's half floats,
     // 16-bit integers and storage enabled; subgroup size control enabled;
-    // all of FSR 4's features enabled.
-    bool upscaler_half = false, upscaler_wave64 = false, upscaler_fsr4 = false;
+    // all of FSR 4's features enabled; the storage image formats, read and
+    // written without naming them, that frame generation needs.
+    bool upscaler_half = false, upscaler_wave64 = false, upscaler_fsr4 = false, upscaler_formats = false;
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
     bool custom_border_color = false;

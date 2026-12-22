@@ -78,7 +78,11 @@ starts fullscreen is a [setting](#display-settings)).
   draw the extra frames in time (a weaker graphics chip, or other programs
   keeping it busy), they are left out and the game holds 60 rather than
   slowing down; it tries them again every few seconds. The launcher's
-  Settings can turn it off.
+  Settings can turn it off. On a computer, Settings > Display > Extra frames
+  can have AMD's FSR 3 frame generation make them from the finished pictures
+  instead: the fighters then move at 120 too (drawn extra frames move only
+  the camera and the stage), but fast limbs and hits can show ghosts, and
+  most graphics cards work harder for it, not less.
 - **Higher resolutions**: up to 4x the original 720p; by default the
   smallest scale that covers your main display (2x, 2560x1440, on 1080p and
   1440p displays; 3x on 4K), or the one chosen in the launcher's Settings
@@ -293,6 +297,7 @@ can be edited by hand too:
 fullscreen = no             # yes or no
 resolution = auto           # auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880
 interpolation = yes         # yes or no (no: 60 frames per second)
+extra_frames = drawn        # the frames between: drawn, or fsr: made by AMD FSR 3 frame generation (computers)
 input_delay = no            # yes: two frames between a button press and the game acting on it, as on the Wii U
 async_shaders = no          # yes: shaders compile in the background; new things may appear a few frames late
 precompile_shaders = yes    # yes: the launcher prepares the shaders seen on this PC before the game starts (also after a game update)
@@ -336,6 +341,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | --- | --- |
 | `TTT2_SCALE=1/1.5/2/3/4` | render scale: 1280x720 times this (default from `display.ini`, else from the display; Android also 0.5 and 0.75) |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (default 120 on displays of 100 Hz and more, unless `display.ini` turns it off) |
+| `TTT2_EXTRA_FRAMES=drawn/fsr` | the frames between the game's 60: drawn, or made by AMD FSR 3 frame generation (default from `display.ini`: drawn; computers) |
 | `TTT2_FULLSCREEN=1` | start fullscreen (another value: in a window) |
 | `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
 | `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or without those that can go within 1 mm of their shape (default from `display.ini`: full) |

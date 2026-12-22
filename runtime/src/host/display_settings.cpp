@@ -99,7 +99,7 @@ std::string summary(const Settings& s) {
     return std::string("fullscreen ") + (s.fullscreen ? "yes" : "no") + ", resolution " +
            std::string(name_of(s.resolution)) + ", upscaler " + std::string(name_of(s.upscaler)) + ", upscale to " +
            std::string(name_of(s.upscale_to)) + ", interpolation " + (s.interpolation ? "yes" : "no") +
-           ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
+           ", extra frames " + std::string(name_of(s.extra_frames)) + ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
            (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
            ", fighters' detail " + std::string(name_of(s.fighter_detail)) + ", deep snow " +
@@ -150,6 +150,15 @@ std::string_view name_of(Upscaler upscaler) {
 std::optional<Upscaler> upscaler_named(std::string_view name) {
     for (const auto& [u, n] : kUpscalerNames) {
         if (same(trim(name), n)) return u;
+    }
+    return std::nullopt;
+}
+
+std::string_view name_of(ExtraFrames frames) { return frames == ExtraFrames::kFsr ? "fsr" : "drawn"; }
+
+std::optional<ExtraFrames> extra_frames_named(std::string_view name) {
+    for (const ExtraFrames frames : kExtraFrames) {
+        if (same(trim(name), name_of(frames))) return frames;
     }
     return std::nullopt;
 }
@@ -251,11 +260,12 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 Parsed parse(std::string_view text) {
     enum Name : size_t {
         kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
-        kDeepSnow, kUpscaler, kUpscaleTo, kNames
+        kDeepSnow, kUpscaler, kUpscaleTo, kExtraFramesId, kNames
     };
     static constexpr std::array<std::string_view, kNames> kIds{
         "fullscreen", "resolution",     "interpolation", "input_delay", "async_shaders", "precompile_shaders",
-        "picture",    "fighter_detail", "deep_snow",     "upscaler",    "upscale_to"};
+        "picture",    "fighter_detail", "deep_snow",     "upscaler",    "upscale_to",
+        "extra_frames"};
     Parsed parsed;
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
     if (text.starts_with("\xEF\xBB\xBF")) text.remove_prefix(3); // a byte order mark from an editor
@@ -303,6 +313,13 @@ Parsed parse(std::string_view text) {
                 continue;
             }
             parsed.settings.upscale_to = *target;
+        } else if (which == kExtraFramesId) {
+            const std::optional<ExtraFrames> frames = extra_frames_named(value);
+            if (!frames) {
+                parsed.warnings.push_back({number, "extra_frames: " + quoted(value) + " is not drawn or fsr"});
+                continue;
+            }
+            parsed.settings.extra_frames = *frames;
         } else if (which == kPicture) {
             const std::optional<Picture> picture = picture_named(value);
             if (!picture) {
@@ -357,6 +374,8 @@ std::string format(const Settings& settings) {
             std::string(kUpscaleTargetValues) + " (auto: the display's size), with an upscaler\n";
     text += std::string("interpolation = ") + (settings.interpolation ? "yes" : "no") +
             "  # yes: 120 frames per second on displays of 100 Hz and more\n";
+    text += "extra_frames = " + std::string(name_of(settings.extra_frames)) +
+            "  # the frames between the game's 60: drawn, or fsr: made by AMD FSR 3 frame generation (computers)\n";
     text += std::string("input_delay = ") + (settings.input_delay ? "yes" : "no") +
             "  # yes: two frames between a button press and the game acting on it, as on the Wii U\n";
     text += std::string("async_shaders = ") + (settings.async_shaders ? "yes" : "no") +
@@ -417,11 +436,12 @@ Loaded load(const fs::path& file) {
 
 Active resolve(const Settings& settings, const char* fullscreen, const char* scale, const char* fps,
                const char* input_delay, const char* async_shaders, std::vector<std::string>& log,
-               const char* picture, const char* upscaler, const char* upscale_to) {
+               const char* picture, const char* upscaler, const char* upscale_to, const char* extra_frames) {
     Active active{settings.fullscreen, scale_of(settings.resolution), settings.interpolation ? 0u : 60u,
                   settings.input_delay ? std::nullopt : std::optional<uint32_t>(0), settings.async_shaders,
                   settings.picture == Picture::kFill};
     active.upscaler = settings.upscaler;
+    active.extra_frames = settings.extra_frames;
     float target = scale_of(settings.upscale_to);
     if (set(picture)) {
         if (const std::optional<Picture> p = picture_named(picture)) {
@@ -462,7 +482,19 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
                           std::string(kUpscaleTargetValues) + ", 1, 1.5, 2, 3 or 4, ignored");
         }
     }
+    if (set(extra_frames)) {
+        if (const std::optional<ExtraFrames> f = extra_frames_named(extra_frames)) {
+            active.extra_frames = *f;
+            log.push_back(std::string("display: TTT2_EXTRA_FRAMES=") + extra_frames);
+        } else {
+            log.push_back(std::string("display: TTT2_EXTRA_FRAMES=") + extra_frames + " is not drawn or fsr, ignored");
+        }
+    }
 #if defined(__ANDROID__)
+    if (active.extra_frames != ExtraFrames::kDrawn) {
+        log.push_back("display: extra frames by FSR: computers only, drawn");
+        active.extra_frames = ExtraFrames::kDrawn;
+    }
     // (No FSR on phones: a file from a computer must not halve the picture.)
     if (active.upscaler != Upscaler::kOff) {
         log.push_back("display: upscaler " + std::string(name_of(active.upscaler)) + ": computers only, off");

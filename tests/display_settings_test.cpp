@@ -511,10 +511,10 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 13, "a header of two lines and eleven settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 14, "a header of two lines and twelve settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 13) {
+    if (lines.size() == 14) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
@@ -523,12 +523,13 @@ void test_format() {
         check(lines[4].starts_with("upscaler = off  # "), "upscaler line: " + lines[4]);
         check(lines[5].starts_with("upscale_to = auto  # "), "upscale_to line: " + lines[5]);
         check(lines[6].starts_with("interpolation = yes  # "), "interpolation line: " + lines[6]);
-        check(lines[7].starts_with("input_delay = no  # "), "input delay line: " + lines[7]);
-        check(lines[8].starts_with("async_shaders = no  # "), "shaders line: " + lines[8]);
-        check(lines[9].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[9]);
-        check(lines[10].starts_with("picture = fill  # "), "picture line: " + lines[10]);
-        check(lines[11].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[11]);
-        check(lines[12].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[12]);
+        check(lines[7].starts_with("extra_frames = drawn  # "), "extra frames line: " + lines[7]);
+        check(lines[8].starts_with("input_delay = no  # "), "input delay line: " + lines[8]);
+        check(lines[9].starts_with("async_shaders = no  # "), "shaders line: " + lines[9]);
+        check(lines[10].starts_with("precompile_shaders = yes  # "), "prepared shaders line: " + lines[10]);
+        check(lines[11].starts_with("picture = fill  # "), "picture line: " + lines[11]);
+        check(lines[12].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[12]);
+        check(lines[13].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[13]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -544,7 +545,7 @@ void test_format() {
                                 settings.fighter_detail = detail;
                                 settings.deep_snow = deep_snow;
                                 const display::Parsed parsed = display::parse(display::format(settings));
-                                check(parsed.settings == settings && parsed.given == 11 && parsed.warnings.empty(),
+                                check(parsed.settings == settings && parsed.given == 12 && parsed.warnings.empty(),
                                       "round trip of " + text_of(settings) + ", picture " +
                                           std::string(display::name_of(picture)) + ", fighters' detail " +
                                           std::string(display::name_of(detail)) +
@@ -568,11 +569,50 @@ void test_format_upscaler() {
                 settings.upscaler = upscaler;
                 settings.upscale_to = target;
                 const display::Parsed parsed = display::parse(display::format(settings));
-                check(parsed.settings == settings && parsed.given == 11 && parsed.warnings.empty(),
+                check(parsed.settings == settings && parsed.given == 12 && parsed.warnings.empty(),
                       "round trip of " + text_of(settings));
             }
         }
     }
+}
+
+// How the frames between the title's are made (display.ini's extra_frames, TTT2_EXTRA_FRAMES).
+void test_extra_frames() {
+    using display::ExtraFrames;
+    check(display::Settings{}.extra_frames == ExtraFrames::kDrawn, "extra frames are drawn unless the player chooses otherwise");
+    check(display::name_of(ExtraFrames::kDrawn) == "drawn" && display::name_of(ExtraFrames::kFsr) == "fsr",
+          "extra frames' names");
+    check(display::extra_frames_named("FSR") == ExtraFrames::kFsr && display::extra_frames_named(" drawn ") == ExtraFrames::kDrawn,
+          "extra frames named, either case");
+    for (const char* name : {"", "yes", "fsr3", "generated"}) {
+        check(!display::extra_frames_named(name), std::string("no extra frames named \"") + name + "\"");
+    }
+    display::Settings settings;
+    settings.extra_frames = ExtraFrames::kFsr;
+    const display::Parsed back = display::parse(display::format(settings));
+    check(back.settings == settings && back.warnings.empty(), "extra_frames = fsr read back");
+    const display::Parsed bad = display::parse("extra_frames = dlss\n");
+    check(bad.settings.extra_frames == ExtraFrames::kDrawn && bad.warnings.size() == 1 &&
+              bad.warnings[0].text == "extra_frames: \"dlss\" is not drawn or fsr",
+          "extra_frames = dlss left out with a warning");
+    std::vector<std::string> log;
+    const auto resolved = [&](const display::Settings& s, const char* extra_frames) {
+        log.clear();
+        return display::resolve(s, nullptr, nullptr, nullptr, nullptr, nullptr, log, nullptr, nullptr, nullptr, extra_frames)
+            .extra_frames;
+    };
+#if defined(__ANDROID__)
+    check(resolved(settings, nullptr) == ExtraFrames::kDrawn && log.size() == 1, "Android: always drawn");
+    return;
+#endif
+    check(resolved(settings, nullptr) == ExtraFrames::kFsr && log.empty(), "the file's");
+    check(resolved(settings, "drawn") == ExtraFrames::kDrawn &&
+              log == std::vector<std::string>{"display: TTT2_EXTRA_FRAMES=drawn"},
+          "TTT2_EXTRA_FRAMES=drawn over fsr: " + joined(log));
+    check(resolved({}, "fsr") == ExtraFrames::kFsr, "TTT2_EXTRA_FRAMES=fsr over drawn");
+    check(resolved({}, "fsr4") == ExtraFrames::kDrawn &&
+              log == std::vector<std::string>{"display: TTT2_EXTRA_FRAMES=fsr4 is not drawn or fsr, ignored"},
+          "TTT2_EXTRA_FRAMES=fsr4: " + joined(log));
 }
 
 // How added fighters are drawn (display.ini's fighter_detail; title/fighter_detail.h).
@@ -677,7 +717,7 @@ void test_load(const fs::path& scratch) {
     const fs::path file = scratch / "display.ini";
     const std::string name = file.string();
     const std::string defaults = "fullscreen no, resolution auto, upscaler off, upscale to auto, interpolation yes, "
-                                 "input delay no, "
+                                 "extra frames drawn, input delay no, "
                                  "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
                                  "detail full, deep snow yes";
     fs::remove(file);
@@ -699,7 +739,7 @@ void test_load(const fs::path& scratch) {
           "file: " + text_of(loaded.settings));
     const std::vector<std::string> log{
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
-        "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, interpolation yes, input delay no, "
+        "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, interpolation yes, extra frames drawn, input delay no, "
         "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' detail full, deep "
         "snow yes (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
@@ -709,7 +749,7 @@ void test_load(const fs::path& scratch) {
     const display::Loaded launcher = display::load(file);
     check(launcher.settings == written && launcher.error.empty() &&
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, upscaler off, "
-                                                       "upscale to auto, interpolation no, input delay yes, shaders in "
+                                                       "upscale to auto, interpolation no, extra frames drawn, input delay yes, shaders in "
                                                        "the background yes, "
                                                        "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " +
                                                            name + ")"},
@@ -1051,6 +1091,7 @@ int main(int argc, char** argv) {
     test_format();
     test_format_upscaler();
     test_picture();
+    test_extra_frames();
     test_fighter_detail();
     test_deep_snow();
     test_path(scratch);

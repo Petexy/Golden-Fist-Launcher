@@ -106,9 +106,11 @@ Renderer::Renderer() {
         host::display_size(dw, dh);
         const host::display::Active& active = host::display::active();
         const host::display::Scales scales = host::display::scales(active, dh);
-        upscaler_ = active.upscaler != host::display::Upscaler::kOff;
+        upscaling_ = active.upscaler != host::display::Upscaler::kOff;
+        framegen_wanted_ = active.extra_frames == host::display::ExtraFrames::kFsr && shown_per_frame() > 1;
+        upscaler_ = upscaling_ || framegen_wanted_;
         scale_ = fitted(scales.render);
-        output_scale_ = upscaler_ ? fitted(scales.output) : scale_;
+        output_scale_ = upscaling_ ? fitted(scales.output) : scale_;
     }
     upscale_trace_ = upscaler_ && std::getenv("TTT2_UPSCALE_TRACE") != nullptr && std::getenv("TTT2_UPSCALE_TRACE")[0] == '1';
     picture_aspect_ = host::picture_aspect();
@@ -120,7 +122,7 @@ Renderer::Renderer() {
         std::fprintf(stderr, "ttt2: GPU: rendering at %ux%u (scale %g)\n", render_w_, render_h_,
                      static_cast<double>(scale_));
     }
-    if (upscaler_) {
+    if (upscaling_) {
         std::fprintf(stderr, "ttt2: GPU: upscaling to %ux%u (scale %g)%s\n", picture_w_, picture_h_,
                      static_cast<double>(output_scale_), split_ ? "" : ": the same size (the upscaler's own anti-aliasing)");
     }
@@ -142,6 +144,7 @@ Renderer::Renderer() {
     upscale_start();
     if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
+    framegen_start();
     start_presenter();
     window_start_ = now_seconds();
     thread_cpu_report(); // (the `ttt2: cpu:` line covers the same time as the statistics)
@@ -152,6 +155,7 @@ Renderer::Renderer() {
 Renderer::~Renderer() {
     stop_recorded_shaders();
     jobs_.stop();
+    framegen_stop();
     upscale_stop();
     save_pipeline_cache();
 }
@@ -174,7 +178,7 @@ VkCommandBuffer Renderer::cmd() {
                 (slot.replay ? gpu_replay_window_ : gpu_work_window_) += seconds;
             }
         }
-        slot.replay = replaying_ && !view_replay_; // (the view window's replay is drawn regardless: the frame's work)
+        slot.replay = generating_ || (replaying_ && !view_replay_); // (the view window's replay is drawn regardless: the frame's work)
         cmd_ = slot.cmd;
         recording_time_ = now_seconds();
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -850,10 +854,10 @@ void Renderer::capture() {
     }
 }
 
-void Renderer::save_sequence_image(uint32_t n) {
+void Renderer::save_sequence_image(uint32_t n, const Image* instead) {
     char name[64];
     std::snprintf(name, sizeof(name), "/seq_%04u_%03u_%u.png", sequence_index_, sequence_frame_, n);
-    save_image(scan_image(0), std::string(std::getenv("TTT2_CAPTURE")) + name);
+    save_image(instead != nullptr ? *instead : scan_image(0), std::string(std::getenv("TTT2_CAPTURE")) + name);
 }
 
 // ------------------------------------------------------------ profiling
@@ -1005,7 +1009,8 @@ void Renderer::swap() {
         hint_busy_seconds_ = 0; // (busy_seconds_ starts again below)
 #endif
         if (shadows_on_) print_shadow_statistics(frames_);
-        if (upscaler_) upscale_statistics();
+        if (upscaling_) upscale_statistics();
+        framegen_statistics();
         if (upscale_trace_) upscale_report();
         if (gamepad_draws_ != 0) {
             std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",

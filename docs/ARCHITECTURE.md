@@ -538,6 +538,53 @@ attachment formats and blend state.
   <render> -> <output>` at the start and every 10 s `ttt2: upscale: N
   frames, X ms each on the GPU, M fallbacks; E extra frames as well, R that
   show their title frame's picture`.
+- Frame generation (display.ini's `extra_frames = fsr`, computers only;
+  `gpu/vulkan/framegen.cpp`): the frames between the title's made by AMD's
+  FSR 3 frame generation from the finished pictures, in place of drawing the
+  frame again (Frame interpolation, below). It is the FidelityFX SDK 1.1.4's
+  in `runtime/third_party`, through the same FFX API as the built-in FSR 3.1
+  and without AMD's swapchain: it writes images of ours, which present.cpp
+  shows as it shows drawn ones, the real frame last, so the delay is the
+  same. Its inputs are the upscaler's: the picture before the HUD (the
+  slot's output; without an upscaler our own stretch makes it there), the
+  finished TV image (where the two differ by more than 10 % in a channel is
+  HUD, and this frame's pixel is taken as it is, so the HUD stays sharp and
+  steps at 60), the scene's depth and the motion vectors with the fighters'
+  own. AMD's shaders make one picture, halfway; ours take the place on the
+  way, so 180 and 240 work too, one optical flow for all pictures of a frame.
+  Nothing is logged and nothing drawn again. The fighters move in these
+  pictures (drawn extra frames show the real frame's pose), but what has no
+  vectors is guessed from the pictures: a fighter whose pose jumps within a
+  frame (a hit) shows twice, half transparent, in that one picture, hit
+  texts and sparks blend, swaying plants close to the camera double at their
+  edges. A cut or a frame before it without a 3D scene: the pictures are
+  this frame's own; no 3D scene (2D menus): none. GPU time of a title
+  frame, drawn against generated (RX 9060 XT, a fight on Tulip Festival,
+  2026-12-22; the title and all its extra frames):
+
+  | Picture | 120, drawn | 120, generated | 240, drawn | 240, generated |
+  |---|---|---|---|---|
+  | 1920x1080 | 2.0 ms | 3.4 ms | 3.7 ms | 4.8 ms |
+  | FSR 3, 640x360 to 1920x1080 | 2.7 ms | 3.2 ms | 5.0 ms | 4.0 ms |
+  | FSR 4, 640x360 to 1920x1080 | 4.2 ms | 3.9 ms | 7.9 ms | 4.7 ms |
+  | 2560x1440 | 2.5 ms | 5.1 ms | | |
+  | FSR 3, 1280x720 to 2560x1440 | 3.9 ms | 5.0 ms | | |
+  | FSR 4, 1280x720 to 2560x1440 | 6.3 ms | 6.2 ms | | |
+
+  So at 120 it is no way to save GPU time, except a little with FSR 4; at
+  240 it is one with either upscaler, as a drawn frame pays for the upscaler
+  again and a generated one does not. Its share grows with the output's pixels and hardly shrinks with a simple
+  scene. On a Raphael integrated GPU it takes about 14 ms at 1920x1080: too
+  slow, extra frames are left out as with drawn ones, and when a try ten
+  seconds later finds the same, the run goes on with drawn ones (one log
+  line); so it does where its context cannot be made or the driver lacks
+  storage image formats. On the command processor a frame's extra pictures
+  cost 0.6 ms in place of 1.3 to 1.6 at 120, 1.5 in place of 3.3 to 4.1 at
+  240. AMD's machine-learning frame generation (FSR 4, a Windows DLL for the
+  Radeon RX 9000) is not used. Logs: `ttt2: frame generation: <implementation>,
+  ...` at the start, `ttt2: frame generation: off: <why>; extra frames are
+  drawn`, every 10 s its frames, GPU time and resets. `tests/framegen_smoke.cpp`
+  checks and times it on a GPU without the game.
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,
   sched_setaffinity; phones' kernels mostly lack the uclamp that
@@ -616,7 +663,8 @@ attachment formats and blend state.
   fights). Particles whose geometry the CPU rebuilds each frame and the HUD
   move at 60 Hz, and so do models skinned through stream-out: in fights the
   fighters are (point draws that write their skinned vertices), so their
-  extra frames show the real frame's pose. A frame whose swap comes while
+  extra frames show the real frame's pose (frame generation, above, moves
+  them). A frame whose swap comes while
   the GPU has yet to finish the previous frame's images gets no extra
   frames (the previous image stays up through their part of its slot): the
   title learns a frame is done only after its replays, so on a shared or
@@ -3603,7 +3651,9 @@ height over 720 exactly, so 1.5 on 1080p; with the upscaler on,
 shows; the window takes this size) and `interpolation = yes` or `no`
 (default yes: 120 frames a second when the primary display or the one the
 window opens on refreshes at 100 Hz or more, compared exactly, 60 below;
-no: 60 always) and `input_delay = yes` or `no` (default no: fighters act on
+no: 60 always) and `extra_frames = drawn` or `fsr` (default drawn: the frames
+between are the title's drawn again; fsr: AMD FSR 3 frame generation makes them,
+computers only) and `input_delay = yes` or `no` (default no: fighters act on
 a button in the frame the game reads it; yes: two frames later, as the Wii
 U game does; see [Input delay](#input-delay)), `async_shaders = yes` or
 `no` (default no; yes: shaders compile in the background and what is seen
@@ -3647,7 +3697,7 @@ later line counts. Only a regular file of at most 64 KiB is read; one that
 cannot be means the defaults. `TTT2_FULLSCREEN` (`1` fullscreen, another
 value windowed), `TTT2_SCALE` (1, 1.5, 2, 3 or 4; on computers also 0.5,
 0.667 and 0.75), `TTT2_UPSCALER` (off, fsr3, fsr4), `TTT2_UPSCALE_TO`
-(auto, a size such as 1920x1080 or a scale as `TTT2_SCALE`), `TTT2_FPS`,
+(auto, a size such as 1920x1080 or a scale as `TTT2_SCALE`), `TTT2_FPS`, `TTT2_EXTRA_FRAMES`,
 `TTT2_INPUT_DELAY` (0 to 15 frames), `TTT2_ASYNC_SHADERS`, `TTT2_PICTURE`
 and `TTT2_FIGHTER_DETAIL` win over the file when set and not
 empty, and a value they cannot use is left out with a line in the log.
@@ -3672,7 +3722,8 @@ between them: see [FSR 4 on Linux](#fsr-4-on-linux)); Upscale to lists Automatic
 and only the sizes at least Resolution's (`upscale_target_choices`), is greyed with
 the reason while Upscaling is Off, and moves up in the same save when Resolution is
 raised past it (`target_for`; a note on both rows says to what). While upscaling is
-on, Resolution's note says Automatic draws at half the target. Resolution and
+on, Resolution's note says Automatic draws at half the target. Extra frames (Drawn or
+Generated by FSR 3, computers) follows 120 fps and is greyed while that is off. Resolution and
 120 fps, focused, say what the game will do only as far as it can be sure, as the game goes by
 its primary display, which the launcher does not look for (`automatic_note` and `refresh_note` in
 `launcher/core/display.h`). With one monitor: the size Automatic gives on
@@ -3758,6 +3809,8 @@ debugging:
 | `TTT2_UPSCALE_JITTER_TEST=1` | the scene jittered with no upscaler running (to see the jitter) |
 | `TTT2_UPSCALE_FALLBACK=game` | where FSR does not run, the title's own stretch (nearest) instead of ours |
 | `TTT2_FPS=60/120/180/240` | frames shown per second (over display.ini's interpolation; default 120 on displays of 100 Hz and more) |
+| `TTT2_EXTRA_FRAMES=drawn/fsr` | how the frames between are made (over display.ini's extra_frames; default drawn) |
+| `TTT2_FRAMEGEN_VIEW=1` | frame generation's own debugging view in its pictures (AMD's: vectors, masks, the inputs) |
 | `TTT2_INTERP_TEST=1` | replays without blending: extra frames must equal real ones |
 | `TTT2_INTERP_2D=1` | blend flat (not depth-tested) draws too |
 | `TTT2_PRESENT_TIMED=1` | present at chosen times instead of at every refresh |
