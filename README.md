@@ -241,7 +241,8 @@ the game, or anything generated from it.
 Fetched by `tools/setup_deps.py`, under their own licenses:
 [ZArchive](https://github.com/Exzap/ZArchive) (MIT-0) and AMD's address
 library ([decaf-emu/addrlib](https://github.com/decaf-emu/addrlib), MIT,
-built into the `ttt2` program). The port also links SDL3 (zlib), shaderc
+built into the `ttt2` program). The game's upscalers, AMD's FSR 3 (MIT) and
+Qualcomm's Snapdragon GSR 1 (BSD 3-Clause), are in `runtime/third_party`. The port also links SDL3 (zlib), shaderc
 (Apache-2.0), the Vulkan loader (Apache-2.0), OpenSSL (Apache-2.0), zstd
 (BSD) and zlib.
 

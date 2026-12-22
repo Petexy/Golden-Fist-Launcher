@@ -174,8 +174,10 @@ elseif(ANDROID)
 endif()
 # Upscaling (FSR) through AMD's FFX API: ttt2_upscale, with the built-in FSR 3.1 off Android.
 include(fsr3.cmake)
+# And with Snapdragon GSR 1: ttt2_gsr1, everywhere.
+include(gsr.cmake)
 target_link_libraries(cafe_runtime PUBLIC cafe_rpx cafe_title ZArchive::zarchive amd_addrlib cafe_latte
-    ${TTT2_VULKAN} SDL3::SDL3 ${SHADERC_LIBRARY} ttt2_upscale)
+    ${TTT2_VULKAN} SDL3::SDL3 ${SHADERC_LIBRARY} ttt2_upscale ttt2_gsr1)
 # Vulkan structures are initialised with only their sType.
 target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
