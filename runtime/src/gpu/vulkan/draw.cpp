@@ -1726,6 +1726,12 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                             (((depth_control >> 4) & 7) != 7 || (depth_control & 4)) && colors[0] != nullptr &&
                             colors[0]->height == 720 && depth->height == 720 && colors[0]->address != tv_address_ &&
                             !output_target(colors[0]->address, false) && !output_target(depth->address, true);
+    // And one into its depth buffer alone (a glowing fighter's surfaces, a
+    // beam's), which the scene's draws are tested against or it against
+    // theirs: moved by the same jitter, or parts of the same surface hide
+    // each other.
+    const bool scene_depth_draw = upscaler_ && upscale_.active && depth_tested && !rasterizer_discard &&
+                                  colors[0] == nullptr && depth->height == 720 && depth->address == scene_depth_address_;
     if (async_shaders_ || trace_shaders_) {
         if (!replaying_) {
             const auto drawn = [&](const Target* target) {
@@ -2629,10 +2635,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // picture moved by the jitter, in image pixels.
     if (scene_draw) {
         upscale_scene_draw(colors[0], depth);
-        if (upscale_.jitter_on) {
-            viewport.x += upscale_.jitter[0];
-            viewport.y += upscale_.jitter[1];
-        }
+    }
+    if ((scene_draw || scene_depth_draw) && upscale_.jitter_on) {
+        viewport.x += upscale_.jitter[0];
+        viewport.y += upscale_.jitter[1];
     }
     if (vs_env.clip_space_dx) {
         viewport.minDepth = zoffset;
@@ -2702,12 +2708,23 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         const uint32_t m = face ? ref_bf : ref;
         state.stencil_mask[face] = {m & 0xFF, (m >> 8) & 0xFF, (m >> 16) & 0xFF};
     }
+    if (stencil && depth->marked) {
+        // The title's own stencil, without the bit that holds the vectors'
+        // marks: it counts a fighter's surfaces in it and then draws a glow
+        // over the picture wherever the stencil is not 0 (a Tag Assault's
+        // partner), which a mark on the stage would turn white all over.
+        for (auto& mask : state.stencil_mask) {
+            mask[1] &= ~UpscaleMotion::kMark;
+            mask[2] &= ~UpscaleMotion::kMark;
+        }
+    }
     if (upscale_mv_.mark >= 0 && has_stencil_aspect && !stencil && state.depth_test && state.depth_write) {
         // A draw of the scene leaves its mark for the upscaler's vectors (upscale_motion.cpp).
+        const_cast<Target*>(depth)->marked = true;
         state.stencil_test = VK_TRUE;
         for (int face = 0; face < 2; ++face) {
             state.stencil_op[face] = {VK_STENCIL_OP_KEEP, VK_STENCIL_OP_REPLACE, VK_STENCIL_OP_KEEP, VK_COMPARE_OP_ALWAYS};
-            state.stencil_mask[face] = {static_cast<uint32_t>(upscale_mv_.mark), 0xFF, 0x80};
+            state.stencil_mask[face] = {static_cast<uint32_t>(upscale_mv_.mark), 0xFF, UpscaleMotion::kMark};
         }
     }
     const bool all = !dynamic_valid_;

@@ -145,6 +145,9 @@ struct Target {
     // in the background).
     uint64_t drawn_frame = UINT64_MAX - 1;
     bool redrawn = false;
+    // A depth buffer whose stencil's top bit holds the upscaler's marks
+    // (Renderer::UpscaleMotion::kMark).
+    bool marked = false;
 };
 
 struct Texture {
@@ -1134,6 +1137,9 @@ private:
         std::vector<UpscaleWorld> worlds;
         std::vector<bool> world_used; // the history's matched already, and where to look on from
         size_t world_next = 0;
+        // The bit of the scene's stencil the vectors keep a mark of their own
+        // in; the title's stencil is the other seven there (Renderer::draw).
+        static constexpr uint32_t kMark = 0x80;
         int mark = -1; // the draw being made: the bits to leave in the scene's stencil (-1: none)
         // Made in the slot: the frame, what with.
         uint64_t made = UINT64_MAX;

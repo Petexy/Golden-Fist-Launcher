@@ -35,9 +35,11 @@
 // with the same draw of the last frame (vertex shader, vertex count, order),
 // a matrix gives the draw's step, world(last)^-1 x world(now): the step most
 // draws share is the stage's (what moves by itself on it, a sail or a bird,
-// has another). Which of the two a pixel took is kept in the scene's stencil
-// (kMovedMark), written by the draws that write its depth: the title's scene
-// draws have no stencil test of their own.
+// has another). Which of the two a pixel took is kept in a bit of the scene's
+// stencil (UpscaleMotion::kMark), written by the draws that write its depth:
+// the title's scene draws have no stencil test of their own. What else the
+// title does with that stencil (it counts surfaces to mask a glow or a beam of
+// light: from 0, up to a few) gets the other seven bits.
 //
 // In an extra frame (interpolate.cpp: the frame's draws again, the camera and
 // the stage between the last frame's and this one's) all of it is the extra
@@ -87,7 +89,6 @@ constexpr uint64_t kVelocityProgram = 0xbad849ba2f9e0241ull; // the title's velo
 constexpr uint32_t kVelocityFormat = 0x810;                    // its map: RG16F (256x256)
 constexpr uint32_t kCameraBlock = 7;
 constexpr uint32_t kWorldBlock = 2;
-constexpr uint32_t kMovedMark = 0x80; // the stencil's bit: drawn with a world matrix that moved
 constexpr uint32_t kStencilViewKey = 0x80000001u;
 constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspect alone, as it is
 // The fighters' polygons are tested against the scene's depth of the same
@@ -583,7 +584,7 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
                 world.moved = world.last >= 0 ? !same_world(last[static_cast<size_t>(world.last)].m, world.m)
                                               : world.m[2] != 0 || world.m[8] != 0;
                 m.worlds.push_back(world);
-                m.mark = world.moved ? kMovedMark : 0;
+                m.mark = world.moved ? static_cast<int>(UpscaleMotion::kMark) : 0;
             }
         }
         return false;

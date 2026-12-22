@@ -18,7 +18,8 @@
 // "tests" with always is not one), not discarded, into a 720-row colour
 // target other than the TV image's with a 720-row depth buffer that is not
 // the TV image's. They are jittered (the viewport moved by the jitter, in
-// render pixels) when an upscaler runs.
+// render pixels) when an upscaler runs, and with them the draws into that
+// depth buffer alone.
 //
 // The slot (upscale_slot): in a frame that drew the scene, the first draw
 // into the TV image alone without a depth buffer whose pixel shader samples
