@@ -649,9 +649,15 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         }
     }
     // The scene's viewport in the picture's pixels (the picture: the scene
-    // composed, as wide as its depth image or stretched from it).
-    const float kx = depth != nullptr ? static_cast<float>(w) / static_cast<float>(depth->image.width) : 1.0f;
-    const float ky = depth != nullptr ? static_cast<float>(h) / static_cast<float>(depth->image.height) : 1.0f;
+    // composed, as wide as its depth image or stretched from it; or the
+    // depth image is wider than the scene, its rows being multiples of 32 of
+    // the title's pixels: 736 for its width of 720).
+    const auto stretch = [](uint32_t picture, uint32_t image, float half_viewport) {
+        if (image > picture && std::fabs(2.0f * std::fabs(half_viewport) - static_cast<float>(picture)) < 0.51f) return 1.0f;
+        return static_cast<float>(picture) / static_cast<float>(image);
+    };
+    const float kx = depth != nullptr ? stretch(w, depth->image.width, m.viewport[0]) : 1.0f;
+    const float ky = depth != nullptr ? stretch(h, depth->image.height, m.viewport[2]) : 1.0f;
     float viewport[4] = {m.viewport[0] * kx, m.viewport[1] * kx, m.viewport[2] * ky, m.viewport[3] * ky};
     float depth_range[2] = {m.depth_range[0], m.depth_range[1]};
     if (m.scene_depth == nullptr || viewport[0] == 0 || viewport[2] == 0 || depth_range[1] == 0) {
@@ -724,8 +730,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     // The fighters' draws' vertex buffers and cameras (read by the vertex
     // shader by address) and their indices, uploaded first (an upload may
     // send what was recorded: not within the pass).
-    const bool fighters = now && !m.draws.empty() && depth != nullptr && depth->image.width == w &&
-                          depth->image.height == h;
+    const bool fighters = now && !m.draws.empty() && depth != nullptr && kx == 1.0f && ky == 1.0f;
     VkDeviceSize records = 0, indices = 0;
     VkPipeline fighter_pipeline = VK_NULL_HANDLE;
     if (fighters) {
