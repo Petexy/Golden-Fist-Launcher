@@ -944,6 +944,7 @@ bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
     d.color = ffx_image(*f.colour, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     d.depth = ffx_image(*f.depth, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT);
     d.motionVectors = ffx_image(*f.motion, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+    if (f.reactive != nullptr) d.reactive = ffx_image(*f.reactive, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     d.output = ffx_image(*f.output, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
     d.jitterOffset = {f.jitter[0], f.jitter[1]}; // (as drawn: render pixels, +x right, +y down)
     d.motionVectorScale = {1.0f, 1.0f};           // (render pixels already)

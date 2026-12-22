@@ -2000,6 +2000,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             const uint32_t size = r(reg::VGT_STRMOUT_BUFFER_SIZE_0 + i * 16) * 4;
             if (base == 0 || size <= offset) continue;
             dc.so[i] = buffer_descriptor(base + offset, size - offset, 0);
+            if (upscale_mv_.on && !replaying_) upscale_motion_skinned(base + offset);
             if (shadows_on_ && (vs_env.stream_out_mask >> i) & 1 && dc.so[i].size != 0) {
                 stream_out_target(i, base, offset, size, vs_env.stream_out_stride[i],
                                   (vs->info.stream_out_complete >> i) & 1, indexed || instances > 1 ? 0 : d.count,
@@ -2310,8 +2311,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // (its depth, viewport, camera) and the velocity pass's, noted.
     upscale_mv_.mark = -1;
     if (upscale_mv_.on && upscale_.active && colors[0] != nullptr && (scene_draw || colors[0]->format == 0x810)) {
-        upscale_motion_draw(regs, vs, dc, colors[0], depth, scene_draw, pass_scale, indexed, index_offset,
-                            indexed ? index_count : vertex_count, topology, restart_enabled, draw_index);
+        upscale_motion_draw(regs, vs, dc, vb_address[1], colors[0], depth, scene_draw, pass_scale, indexed,
+                            index_offset, indexed ? index_count : vertex_count, topology, restart_enabled, draw_index);
     }
     if (check_draw) give_addresses(reference);
     const VkDeviceSize ubo_align = std::max<VkDeviceSize>(ctx_.properties.limits.minUniformBufferOffsetAlignment, 16);
