@@ -25,6 +25,7 @@
 #include "title/framedata.h"
 #include "title/gauge.h"
 #include "title/language.h"
+#include "title/test_weak.h"
 #include "title/transformation.h"
 #include "title/warp.h"
 
@@ -689,17 +690,15 @@ uint32_t added_slots(uint32_t id) {
     return table + 4 * ((id - kEasyInputFighters) % kAddedSlots);
 }
 
-// Developer switch TTT2_TEST_WEAK=<side>[:<select id>] (off unless set): the fighter that side (0: 1P's, 1: 2P's) has
-// in play is left one point of health, so the next hit knocks it out; with an id, only while the other side's fighter
-// in play is the one with that select id (so that a chosen member of a tag team lands the last hit). For test routes
-// that must win, or lose, a match.
+// Developer switch TTT2_TEST_WEAK (title/test_weak.h): a side's fighter in play left one point of health.
 void weaken(uint8_t* base, const uint32_t fighters[2]) {
-    static const char* const text = std::getenv("TTT2_TEST_WEAK");
-    if (!text || (text[0] != '0' && text[0] != '1')) return;
-    const uint32_t side = static_cast<uint32_t>(text[0] - '0');
-    if (!fighters[0] || !fighters[1]) return;
-    if (text[1] == ':' && load(base, fighters[1 - side] + 84) != std::strtoul(text + 2, nullptr, 10)) return;
-    if (static_cast<int16_t>(ppc::ld16(base, fighters[side] + 96)) > 1) ppc::st16(base, fighters[side] + 96, 1);
+    static const title::test_weak::Spec spec = title::test_weak::parse(std::getenv("TTT2_TEST_WEAK"));
+    if (spec.side < 0 || !fighters[0] || !fighters[1]) return;
+    const uint32_t fighter = fighters[spec.side], other = fighters[1 - spec.side];
+    if (title::test_weak::applies(spec, load(base, title::test_weak::kRoundState), load(base, other + 84),
+                                  static_cast<int16_t>(ppc::ld16(base, fighter + 96)))) {
+        ppc::st16(base, fighter + 96, 1);
+    }
 }
 
 } // namespace
