@@ -25,6 +25,8 @@
 //           shader on upload (textures.cpp)
 //   streamout  no vertexPipelineStoresAndAtomics: stream-out written by a
 //           compute pass, the vertex shader made a compute shader (draw.cpp)
+//   fullfloat  no half floats, 16-bit integers or 16-bit storage: FSR 3's
+//           shaders in full floats
 // TTT2_GPU=offscreen renders without a window: no surface, no swapchain,
 // frames "shown" at their time (captures work as usual).
 
@@ -63,9 +65,9 @@ struct Context {
     uint32_t present_family = UINT32_MAX;
     VkQueue present_queue = VK_NULL_HANDLE;
     bool storage_without_format = false;
-    // With an upscaler chosen (Context::init): FSR 3's half floats and
-    // 16-bit storage enabled; subgroup size control enabled; all of FSR 4's
-    // features enabled.
+    // With an upscaler chosen (Context::init): FSR 3's half floats,
+    // 16-bit integers and storage enabled; subgroup size control enabled;
+    // all of FSR 4's features enabled.
     bool upscaler_half = false, upscaler_wave64 = false, upscaler_fsr4 = false;
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};

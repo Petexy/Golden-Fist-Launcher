@@ -10,8 +10,8 @@
 namespace cafe::gpu::vk::fsr3 {
 
 // What the VkDevice given to FSR has enabled. The upscaler picks its shaders by what the GPU supports, which can
-// be more than the game enabled: half-precision shaders only with fp16 (shaderFloat16, set before a context is
-// made), wave64 pipelines only with wave64 (subgroupSizeControl). Both off until set.
+// be more than the game enabled: half-precision shaders only with fp16 (shaderFloat16 and shaderInt16, set
+// before a context is made), wave64 pipelines only with wave64 (subgroupSizeControl). Both off until set.
 struct DeviceFeatures {
     bool fp16 = false;
     bool wave64 = false;

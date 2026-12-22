@@ -604,14 +604,20 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             (have ? upscaler_features : upscaler_missing) += std::string(" ") + name;
             return have != VK_FALSE;
         };
-        // FSR 3.
+        VkBool32 int16 = af.shaderInt16;
+        if (forced("fullfloat")) {
+            f12.shaderFloat16 = f11.storageBuffer16BitAccess = f11.uniformAndStorageBuffer16BitAccess = int16 = VK_FALSE;
+        }
+        // FSR 3. (Its half-float shaders do their integers in 16 bits too. They use no group operation: the quad
+        // swaps are in passes with full floats only, so shaderSubgroupExtendedTypes is not needed;
+        // tests/fsr3_shader_test.cpp checks both.)
         bool half = take(f12.shaderFloat16, e12.shaderFloat16, "shaderFloat16");
         half = take(f11.storageBuffer16BitAccess, e11.storageBuffer16BitAccess, "storageBuffer16BitAccess") && half;
         half = take(f11.uniformAndStorageBuffer16BitAccess, e11.uniformAndStorageBuffer16BitAccess,
                     "uniformAndStorageBuffer16BitAccess") &&
                half;
+        half = take(int16, ef.shaderInt16, "shaderInt16") && half;
         upscaler_half = half;
-        take(af.shaderInt16, ef.shaderInt16, "shaderInt16");
         upscaler_wave64 = take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");
         take(f13.computeFullSubgroups, e13.computeFullSubgroups, "computeFullSubgroups");
         take(af.shaderStorageImageExtendedFormats, ef.shaderStorageImageExtendedFormats,

@@ -269,8 +269,8 @@ attachment formats and blend state.
 - Ways around what a driver lacks (phones, the Android emulator), each
   taken only then and named in a `ttt2: GPU: ways around` line; a PC's
   GPU has everything and takes none (`TTT2_GPU_FORCE=sets,mremap,bc,streamout`
-  forces them for tests). Without push descriptors, descriptor sets from
-  pools per command-buffer slot, reset when its submission is done.
+  forces them for tests, and `fullfloat` FSR 3's full-precision shaders).
+  Without push descriptors, descriptor sets from pools per command-buffer slot, reset when its submission is done.
   Without host import and placed mapping (VK_EXT_map_memory_placed;
   ARM64 Linux uses it), host-visible device memory whose mapping is moved
   onto the guest addresses with `mremap`: whole where the driver maps it

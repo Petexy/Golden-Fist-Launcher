@@ -61,9 +61,9 @@ inline constexpr AmdFile kAmdUpscaler = {"amd_fidelityfx_upscaler_vk.dll", 36135
                                          "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7"};
 
 // For the built-in FSR 3.1: what the VkDevice given to ffxCreateContext has enabled. It picks its shaders by what
-// the GPU supports, which may be more than the game enabled, so it is told: fp16 = shaderFloat16 (half-precision
-// shaders), wave64 = subgroupSizeControl (64-wide pipelines where FSR asks). Both off until set; set them before
-// creating a context. AMD's DLLs ignore this.
+// the GPU supports, which may be more than the game enabled, so it is told: fp16 = shaderFloat16 and
+// shaderInt16 (half-precision shaders), wave64 = subgroupSizeControl (64-wide pipelines where FSR asks). Both off
+// until set; set them before creating a context. AMD's DLLs ignore this.
 void set_builtin_features(bool fp16, bool wave64);
 
 // For AMD's DLLs on Linux: whether the device has VK_EXT_cooperative_matrix_maintenance1's cooperativeMatrixConversions

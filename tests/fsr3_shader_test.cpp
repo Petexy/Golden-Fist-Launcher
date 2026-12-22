@@ -38,6 +38,21 @@ bool has(const std::vector<uint32_t>& list, uint32_t value) {
     return std::find(list.begin(), list.end(), value) != list.end();
 }
 
+// Group operations (OpGroupNonUniform..., the quad swaps) on anything but 32-bit numbers: these need the device's
+// shaderSubgroupExtendedTypes (VUID-RuntimeSpirv-None-06275), which the game does not enable.
+bool small_group_operation(const std::vector<uint32_t>& code) {
+    std::vector<uint32_t> width(code.size() > 3 ? code[3] : 0); // by id: the numbers' bits (0: not numbers)
+    for (size_t at = 5; at < code.size();) {
+        const uint32_t op = code[at] & 0xFFFF, words = code[at] >> 16;
+        if (words == 0 || at + words > code.size()) return true; // (not readable)
+        if ((op == 21 || op == 22) && words >= 3) width[code[at + 1]] = code[at + 2];      // OpTypeInt, OpTypeFloat
+        else if (op == 23 && words >= 4) width[code[at + 1]] = width[code[at + 2]];        // OpTypeVector
+        else if (op >= 333 && op <= 366 && words >= 3 && width[code[at + 1]] != 0 && width[code[at + 1]] != 32) return true;
+        at += words;
+    }
+    return false;
+}
+
 struct PassInfo {
     FfxFsr3UpscalerPass pass;
     const char* name;
@@ -128,6 +143,7 @@ int main(int argc, char** argv) {
                 check(!has(r.capabilities, kSpirvStorageBuffer16BitAccess) &&
                           !has(r.capabilities, kSpirvUniformAndStorageBuffer16BitAccess),
                       where + ": 16-bit buffer access");
+                check(!small_group_operation(code), where + ": a group operation on other than 32-bit numbers");
 
                 FfxShaderBlob blob{};
                 check(ffxGetPermutationBlobByIndex(FFX_EFFECT_FSR3UPSCALER, p.pass, FFX_BIND_COMPUTE_SHADER_STAGE,
