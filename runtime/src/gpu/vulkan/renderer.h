@@ -970,11 +970,14 @@ public: // (upscale.cpp's helpers use them)
     };
     // One of the velocity pass's draws, to draw again (upscale_motion.cpp):
     // its vertex buffers (latte::abi::Buffer: device address, size, stride),
-    // its indices (in UpscaleMotion::indices) and the camera it was drawn with.
+    // its indices (where they are in the upload ring, and the chunk's turn
+    // then: Renderer::ring_turns_) and the camera it was drawn with.
     struct UpscaleMotionDraw {
         uint32_t current[4], last[4]; // this frame's skinned vertices, the last frame's
         uint32_t base_vertex = 0;
-        uint32_t first = 0, count = 0; // its indices; or vertices without them
+        uint32_t count = 0;          // its indices; or vertices without them
+        VkDeviceSize first = 0;      // the first of them, in the ring (bytes)
+        uint64_t turn = 0;
         bool indexed = false, restart = false;
         VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         VkCullModeFlags cull = VK_CULL_MODE_NONE;
@@ -1095,11 +1098,10 @@ private:
     struct UpscaleMotion {
         bool on = false;       // the draws are noted
         std::string dump;      // TTT2_UPSCALE_MV_DUMP
-        // This pass's (Upscale::pass): the velocity pass's draws, their
-        // indices (as drawn: 32-bit), the cameras they were drawn with.
+        // This pass's (Upscale::pass): the velocity pass's draws, the
+        // cameras they were drawn with.
         uint64_t pass = UINT64_MAX;
         std::vector<UpscaleMotionDraw> draws;
-        std::vector<uint32_t> indices;
         std::vector<UpscaleCamera> cameras;
         UpscaleCamera camera{}; // the frame's camera (its first velocity draw's, else a scene draw's)
         int camera_from = 0;    // 0 none, 1 the velocity pass, 2 a scene draw

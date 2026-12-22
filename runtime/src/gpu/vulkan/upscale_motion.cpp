@@ -529,7 +529,6 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
     if (m.pass != u.pass) {
         m.pass = u.pass;
         m.draws.clear();
-        m.indices.clear();
         m.cameras.clear();
         m.worlds.clear();
         m.world_used.assign(h.worlds.size(), false);
@@ -616,9 +615,10 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
     d.front = (mode >> 2) & 1 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
     d.camera = static_cast<uint32_t>(m.cameras.size() - 1);
     if (indexed) {
-        d.first = static_cast<uint32_t>(m.indices.size());
-        const uint32_t* in = reinterpret_cast<const uint32_t*>(ring_.mapped() + index_offset);
-        m.indices.insert(m.indices.end(), in, in + count);
+        // (32-bit, as drawn. Not copied: reading the ring, uncached memory,
+        // took the command processor 1.5 ms a picture.)
+        d.first = index_offset;
+        d.turn = ring_turns_[index_offset / ring_.chunk_size()];
     }
     m.draws.push_back(d);
     return true;
@@ -788,10 +788,10 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     m.cut = cut;
 
     // The fighters' draws' vertex buffers and cameras (read by the vertex
-    // shader by address) and their indices, uploaded first (an upload may
-    // send what was recorded: not within the pass).
+    // shader by address), uploaded first (an upload may send what was
+    // recorded: not within the pass).
     const bool fighters = now && !m.draws.empty() && depth != nullptr && kx == 1.0f && ky == 1.0f;
-    VkDeviceSize records = 0, indices = 0;
+    VkDeviceSize records = 0;
     VkPipeline fighter_pipeline = VK_NULL_HANDLE;
     if (fighters) {
         fighter_pipeline = upscale_motion_pipeline(2, depth->image.format);
@@ -809,12 +809,6 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
             std::memcpy(f.projection, k.projection, 64);
             std::memcpy(f.last_projection, follows ? last.projection : k.projection, 64);
         }
-        if (!m.indices.empty()) {
-            std::memcpy(upload(m.indices.size() * 4, 4, indices), m.indices.data(), m.indices.size() * 4);
-        }
-        // (Both in the commands recorded next, though the second upload sent the first's.)
-        chunks_touched_ |= 1u << (records / ring_.chunk_size());
-        if (!m.indices.empty()) chunks_touched_ |= 1u << (indices / ring_.chunk_size());
     }
 
     VkDeviceSize still_at = 0;
@@ -823,8 +817,16 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         for (int i = 0; i < 16; ++i) f[i] = static_cast<float>(still[i]);
         std::memcpy(upload(sizeof f, 16, still_at), f, sizeof f);
         chunks_touched_ |= 1u << (still_at / ring_.chunk_size());
-        if (fighters) chunks_touched_ |= 1u << (records / ring_.chunk_size());
-        if (fighters && !m.indices.empty()) chunks_touched_ |= 1u << (indices / ring_.chunk_size());
+        // (Also in the commands recorded next, though this upload may have
+        // sent those before; and the indices, where the draws left them:
+        // nothing is uploaded from here to the end of the pass.)
+        if (fighters) {
+            chunks_touched_ |= 1u << (records / ring_.chunk_size());
+            for (const UpscaleMotionDraw& d : m.draws) {
+                const size_t chunk = d.first / ring_.chunk_size();
+                if (d.indexed && ring_turns_[chunk] == d.turn) chunks_touched_ |= 1u << chunk;
+            }
+        }
     }
 
     end_rendering();
@@ -915,7 +917,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         // (Without the fighters the pass only clears their mask.)
         vkCmdBeginRendering(c, &info);
         if (fighters) {
-            if (!m.indices.empty()) vkCmdBindIndexBuffer(c, ring_.buffer(), indices, VK_INDEX_TYPE_UINT32);
+            vkCmdBindIndexBuffer(c, ring_.buffer(), 0, VK_INDEX_TYPE_UINT32);
             vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, fighter_pipeline);
             // The scene's viewport (in the depth image's pixels: the same as
             // the picture's here), jittered as the scene's draws were, and
@@ -940,6 +942,8 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
             push.jitter[1] = frame.jitter[1];
             for (size_t i = 0; i < m.draws.size(); ++i) {
                 const UpscaleMotionDraw& d = m.draws[i];
+                // (Its chunk written again since: a frame with uploads of the whole ring's size.)
+                if (d.indexed && ring_turns_[d.first / ring_.chunk_size()] != d.turn) continue;
                 vkCmdSetCullMode(c, d.cull);
                 vkCmdSetFrontFace(c, d.front);
                 vkCmdSetPrimitiveTopology(c, d.topology);
@@ -947,7 +951,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
                 push.index = static_cast<uint32_t>(i);
                 vkCmdPushConstants(c, m.fighter_layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                                    sizeof push, &push);
-                if (d.indexed) vkCmdDrawIndexed(c, d.count, 1, d.first, 0, 0);
+                if (d.indexed) vkCmdDrawIndexed(c, d.count, 1, static_cast<uint32_t>(d.first / 4), 0, 0);
                 else vkCmdDraw(c, d.count, 1, 0, 0);
                 ++drawn;
             }
