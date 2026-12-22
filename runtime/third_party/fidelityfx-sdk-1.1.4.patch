@@ -371,7 +371,28 @@
                          sizeof(uint64_t));
  }
  
-@@ -1203,6 +1211,9 @@
+@@ -419,6 +427,20 @@
+         }
+     }
+ 
++    // ttt2: where the GPU shares the processor's memory (phones, handhelds: Turnip, Mali) every device-local type can be
++    // host-visible: the first plain one of them then (not protected, lazily allocated or device-coherent).
++    if (bestCandidate == UINT32_MAX && requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
++        const VkMemoryPropertyFlags special = ~(VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
++        for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
++            const VkMemoryPropertyFlags properties = memProperties.memoryTypes[i].propertyFlags;
++            if ((memRequirements.memoryTypeBits & (1 << i)) && (properties & requestedProperties) && !(properties & special)) {
++                outProperties = properties;
++                return i;
++            }
++        }
++    }
++
+     return bestCandidate;
+ }
+ 
+@@ -1203,6 +1225,9 @@
  
          VkImageSubresourceRange range;
          range.aspectMask = getImageAspect(ffxResource.resourceDescription.usage);
@@ -381,7 +402,7 @@
          range.baseMipLevel = 0;
          range.levelCount = VK_REMAINING_MIP_LEVELS;
          range.baseArrayLayer = 0;
-@@ -1411,26 +1422,31 @@
+@@ -1411,26 +1436,31 @@
          uint8_t* pMem = (uint8_t*)((BackendContext_VK*)(backendContext + 1));
  
          // Map gpu job array
@@ -413,7 +434,7 @@
          backendContext->pResources = (BackendContext_VK::Resource*)pMem;
          memset(backendContext->pResources, 0, resourceArraySize);
          pMem += resourceArraySize;
-@@ -1441,11 +1457,13 @@
+@@ -1441,11 +1471,13 @@
          }
  
          // Map context array
@@ -427,7 +448,7 @@
          backendContext->extensionProperties = (VkExtensionProperties*)pMem;
  
          // if vkGetDeviceProcAddr is NULL, use the one from the vulkan header
-@@ -1485,6 +1503,8 @@
+@@ -1485,6 +1517,8 @@
          backendContext->vkFunctionTable.vkDestroyShaderModule = (PFN_vkDestroyShaderModule)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkDestroyShaderModule");
          backendContext->vkFunctionTable.vkGetBufferMemoryRequirements = (PFN_vkGetBufferMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements");
          backendContext->vkFunctionTable.vkGetBufferMemoryRequirements2KHR = (PFN_vkGetBufferMemoryRequirements2KHR)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetBufferMemoryRequirements2KHR");
@@ -436,7 +457,7 @@
          backendContext->vkFunctionTable.vkGetImageMemoryRequirements = (PFN_vkGetImageMemoryRequirements)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkGetImageMemoryRequirements");
          backendContext->vkFunctionTable.vkAllocateDescriptorSets = (PFN_vkAllocateDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkAllocateDescriptorSets");
          backendContext->vkFunctionTable.vkFreeDescriptorSets = (PFN_vkFreeDescriptorSets)vkDeviceContext->vkDeviceProcAddr(backendContext->device, "vkFreeDescriptorSets");
-@@ -1517,19 +1537,22 @@
+@@ -1517,19 +1551,22 @@
  
          // create a global descriptor pool to hold all descriptors we'll need
          VkDescriptorPoolCreateInfo descriptorPoolCreateInfo = {};

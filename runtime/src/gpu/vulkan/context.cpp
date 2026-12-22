@@ -618,12 +618,12 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
         // FSR 3. (Its half-float shaders do their integers in 16 bits too. They use no group operation: the quad
         // swaps are in passes with full floats only, so shaderSubgroupExtendedTypes is not needed;
-        // tests/fsr3_shader_test.cpp checks both.)
+        // tests/fsr3_shader_test.cpp checks both, and that
+        // they keep nothing of 16 bits in buffers: no Adreno has that for uniform ones.)
         bool half = take(f12.shaderFloat16, e12.shaderFloat16, "shaderFloat16");
-        half = take(f11.storageBuffer16BitAccess, e11.storageBuffer16BitAccess, "storageBuffer16BitAccess") && half;
-        half = take(f11.uniformAndStorageBuffer16BitAccess, e11.uniformAndStorageBuffer16BitAccess,
-                    "uniformAndStorageBuffer16BitAccess") &&
-               half;
+        take(f11.storageBuffer16BitAccess, e11.storageBuffer16BitAccess, "storageBuffer16BitAccess");
+        take(f11.uniformAndStorageBuffer16BitAccess, e11.uniformAndStorageBuffer16BitAccess,
+             "uniformAndStorageBuffer16BitAccess");
         half = take(int16, ef.shaderInt16, "shaderInt16") && half;
         upscaler_half = half;
         upscaler_wave64 = take(f13.subgroupSizeControl, e13.subgroupSizeControl, "subgroupSizeControl");
