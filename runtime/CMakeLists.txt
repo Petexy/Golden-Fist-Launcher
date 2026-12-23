@@ -185,6 +185,7 @@ target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missin
 # The title's file formats and the pictures and texts made from them
 # (title/): no runtime, so tests use them on synthetic data.
 add_library(cafe_title STATIC
+    src/gpu/stage_fireworks.cpp
     src/title/archive.cpp
     src/title/command_list.cpp
     src/title/draw.cpp
