@@ -71,6 +71,7 @@ static_assert(sizeof(TracedFrame) <= kSlice);
 constexpr uint32_t kMostThings = 512;  // (a triangle of the picture of what moves: 9 bits of this, 22 of its own)
 constexpr uint32_t kThingPictures = 128;
 constexpr uint32_t kMostLit = 1u << 21; // vertices with light of their own
+constexpr uint32_t kMostAtOnce = 65535 * 4; // those of one draw: four to a group, as many groups as every device takes
 
 // What the passes push.
 struct Job {
@@ -1587,6 +1588,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
 void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const abi::DrawConstants& dc, const uint32_t* vb_address,
                           const Target* color, const Target* depth) {
     RayLight& x = *light_;
+    if (rays_ == nullptr) return; // (given up, no memory: the title's light from here on)
     if (color == nullptr || depth == nullptr || color->height != 720 || ((vs->info.constant_bank_mask >> kWorldBlock) & 1) == 0) return;
     float world[16];
     DeviceBytes at;
@@ -1844,7 +1846,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
         if (!m.strands || m.triangles == 0 || m.stride == 0) continue;
         const uint64_t count = uint64_t{m.base_vertex} + m.last + 1; // (its buffer goes on, with what else the frame wrote)
         const auto same = std::find_if(x.lit.begin(), x.lit.end(), [&](const RayLight::Lit& l) { return l.buffer == m.buffer; });
-        if (count > kMostLit) continue;
+        if (count > kMostLit || m.last - m.first >= kMostAtOnce) continue;
         if (same == x.lit.end()) x.lit.push_back({m.buffer, 0, static_cast<uint32_t>(count)});
         else same->count = std::max(same->count, static_cast<uint32_t>(count));
     }
@@ -1974,6 +1976,9 @@ void Renderer::light_moving(const TracedFrame& t) {
     Job job{};
     job.frame = words(x.frames[x.frame].buffer.address);
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.layout, 0, 1, &x.size.set, 0, nullptr);
+    // (Here, whatever follows: with no burst and nothing that moves none of the
+    // passes below pushes it, and the last two write where it points.)
+    vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
     light_stamp(kHairPart, false);
     if (t.many[2] != 0) {
         job.count = x.air_count;
@@ -1984,7 +1989,7 @@ void Renderer::light_moving(const TracedFrame& t) {
     bool any = false;
     for (size_t i = 0; i < x.things.size(); ++i) {
         const MovingThing& m = x.things[i];
-        if (!m.strands || m.triangles == 0) continue;
+        if (!m.strands || m.triangles == 0 || m.last - m.first >= kMostAtOnce) continue;
         // (Its solid and its tested triangles share their vertices.)
         if (i != 0 && x.things[i - 1].vertices == m.vertices && x.things[i - 1].last == m.last && x.things[i - 1].index_address == m.index_address) continue;
         if (!any) vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.vertex_light);
