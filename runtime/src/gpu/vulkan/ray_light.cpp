@@ -10,14 +10,24 @@
 //
 //  1. the title draws its shadow map: its casters become the structure of
 //     what moves (ray_shadows.cpp), the map itself is left out;
-//  2. it draws the fighters: their shaders have the new light in the old one's
-//     place (latte/traced_light.h), by rays of their own;
+//  2. before its first draw of a fighter, light_moving(): light at the vertices
+//     of hair; our own drawing of the rest of what moves, which only says which
+//     triangle is at each pixel; rays from there, once a pixel however much
+//     lies over another there; and a light filter over what they say. The
+//     fighters' shaders have the new light in the old one's place
+//     (latte/traced_light.h) and read those numbers;
 //  3. at its first draw of the stage, light_room(): our own drawing of the
 //     room, which only says which triangle is at each pixel; a few rays from
-//     there past what moves; a light filter over what they say, no older frame
-//     in it; and the light of each pixel, into a buffer;
+//     there past what moves; a ray for four pixels where the stone or metal
+//     mirrors; a light filter over what they say, no older frame in it; and the
+//     light of each pixel, into a buffer;
 //  4. the stage's draws read it there in place of their vertex light, light
-//     maps and thrown pictures. Its painted shadows are not drawn.
+//     maps, thrown pictures and mirror pictures. Its painted shadows are not
+//     drawn. In place of its painted beams, light_beams(): one from each lamp
+//     that has one, as far as its light gets.
+//
+// The stage's fireworks (gpu/stage_fireworks.h) are lights like the others,
+// each burst with a share of its own at every point, as bright as it burns now.
 //
 // The stage turns under the fight as the title's camera circles: the room's
 // place in the world is taken from its own draws' matrices.
@@ -25,7 +35,9 @@
 #include "gpu/vulkan/renderer.h"
 
 #include "gpu/latte.h"
+#include "gpu/gpu.h"
 #include "gpu/room_light.h"
+#include "gpu/stage_fireworks.h"
 #include "latte/shadow_lookup.h"
 #include "latte/traced_light.h"
 
@@ -40,6 +52,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <iterator>
 
 namespace cafe::gpu::vk {
 namespace {
@@ -48,14 +64,18 @@ using namespace latte;
 
 constexpr uint32_t kFrames = 8;
 constexpr uint32_t kCameraBlock = 7, kWorldBlock = 2;
-constexpr uint32_t kStamps = 5; // of a frame: before the fighters, before and after each of the room's three passes
-constexpr VkDeviceSize kSlice = 1024; // of a frame's buffer: the fighters' numbers, then the room's
+// The times of a pass, each between two stamps.
+enum Part : uint32_t { kHairPart, kThingsPart, kThingRaysPart, kThingEvenPart, kFightersPart, kRoomPart, kRaysPart, kMirrorPart, kLightPart, kBeamsPart, kParts };
+constexpr VkDeviceSize kSlice = 1024; // of a frame's buffer: the fighters' numbers, then the room's, then the moving things
 static_assert(sizeof(TracedFrame) <= kSlice);
+constexpr uint32_t kMostThings = 512;  // (a triangle of the picture of what moves: 9 bits of this, 22 of its own)
+constexpr uint32_t kThingPictures = 128;
+constexpr uint32_t kMostLit = 1u << 21; // vertices with light of their own
 
-// What the room's passes push.
+// What the passes push.
 struct Job {
     TracedFrame::Address frame, list;
-    uint32_t first, tested;
+    uint32_t first, tested, thing, count;
 };
 
 double now_ms() {
@@ -64,7 +84,7 @@ double now_ms() {
 }
 
 constexpr std::string_view kJob = R"(
-layout(push_constant) uniform Job { uvec2 frame; uvec2 list; uint first; uint tested; } job;
+layout(push_constant) uniform Job { uvec2 frame; uvec2 list; uint first; uint tested; uint thing; uint count; } job;
 )";
 
 // The room's triangles (a list of their numbers), as the title's camera sees them.
@@ -93,6 +113,318 @@ vec4 picture(int i, int wrap, vec2 uv, vec2 dx, vec2 dy) {
     return textureGrad(sampler2D(pictures[nonuniformEXT(clamp(i, 0, PICTURES - 1))], samplers[nonuniformEXT(clamp(wrap, 0, 8))]), uv, dx, dy);
 }
 )";
+
+// The colours of what a mirror's ray meets, `wide` where it does (gpu/vulkan's own passes: the pictures themselves).
+constexpr std::string_view kColours = R"(
+layout(set = 1, binding = 0) uniform texture2D thing_pictures[THINGS];
+vec3 tl_room_colour(TlFrame f, uint t, vec2 b, float wide) {
+    uvec4 c = TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u];
+    uvec4 m = TlNumbers(f.meshes).v[min(c.w, f.counts.z - 1u) * 4u + 1u];
+    TlRows v = TlRows(f.vertices);
+    vec4 a0 = v.v[c.x * 5u], b0 = v.v[c.y * 5u], c0 = v.v[c.z * 5u];
+    vec2 u0 = vec2(a0.w, v.v[c.x * 5u + 1u].w), u1 = vec2(b0.w, v.v[c.y * 5u + 1u].w) - u0, u2 = vec2(c0.w, v.v[c.z * 5u + 1u].w) - u0;
+    float k = sqrt(abs(u1.x * u2.y - u1.y * u2.x) / max(length(cross(b0.xyz - a0.xyz, c0.xyz - a0.xyz)), 1e-3)) * wide;
+    return picture(int(m.y), int(m.z), u0 + u1 * b.x + u2 * b.y, vec2(k, 0.0), vec2(0.0, k)).xyz;
+}
+vec3 tl_thing_colour(TlFrame f, uint g, uint k, vec2 b, float wide) {
+    int i = int(tl_thing(f, g, 3u).x);
+    if (i < 0) return vec3(0.25);
+    vec3 p[3], n;
+    vec2 u[3];
+    for (uint j = 0u; j < 3u; ++j) {
+        uint v = tl_thing_vertex(f, g, k, j);
+        tl_thing_place(f, g, v, p[j], n);
+        u[j] = tl_thing_corner(f, g, v);
+    }
+    vec2 u1 = u[1] - u[0], u2 = u[2] - u[0];
+    float s = sqrt(abs(u1.x * u2.y - u1.y * u2.x) / max(length(cross(p[1] - p[0], p[2] - p[0])), 1e-3)) * wide;
+    return textureGrad(sampler2D(thing_pictures[nonuniformEXT(clamp(i, 0, THINGS - 1))], samplers[0]), u[0] + u1 * b.x + u2 * b.y, vec2(s, 0.0), vec2(0.0, s)).xyz;
+}
+)";
+
+// ------------------------------------------------------------ what moves
+
+// The bursts put into the light of the air.
+constexpr std::string_view kAir = R"(
+layout(local_size_x = 64) in;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    uint i = gl_GlobalInvocationID.x + job.first;
+    if (gl_GlobalInvocationID.x >= job.count || i >= f.more.y) return;
+    TlRows still = TlRows(f.air_still);
+    TlWords bursts = TlWords(f.air_bursts), now = TlWords(f.air);
+    for (uint k = 0u; k < 9u; ++k) {
+        vec4 c = still.v[i * 9u + k];
+        for (uint j = 0u; j < 4u; ++j) {
+            vec2 two = unpackHalf2x16(bursts.w[(i * 9u + k) * 4u + j]);
+            c.xyz += two.x * f.burst[2u * j].xyz + two.y * f.burst[2u * j + 1u].xyz;
+        }
+        uvec4 w = floatBitsToUint(c);
+        uint at = (i * 9u + k) * 4u;
+        now.w[at] = w.x; now.w[at + 1u] = w.y; now.w[at + 2u] = w.z; now.w[at + 3u] = w.w;
+    }
+}
+)";
+
+// The light at the vertices of hair (and lace): how much of the first lamp
+// arrives (eight rays, to every other bulb), of the two brightest others (one
+// each), and how open the place is (six). The same ways at every vertex and in
+// every frame: no grain, nothing that flickers. A ray is a thread of its own:
+// a long chain of them in one leaves the rest of the card idle.
+constexpr std::string_view kVertexLight = R"(
+layout(local_size_x = 64) in;
+shared uint sums[4][3];
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    uint g = gl_LocalInvocationIndex >> 4, j = gl_LocalInvocationIndex & 15u, i = gl_WorkGroupID.x * 4u + g;
+    if (j < 3u) sums[g][j] = 0u;
+    barrier();
+    uvec4 row = tl_thing(f, job.thing, 2u);
+    uint to = row.w + job.first + i;
+    bool wanted = i < job.count && row.w != ~0u && to < f.many.w;
+    if (wanted) {
+        vec3 p, n;
+        tl_thing_place(f, job.thing, job.first + i, p, n);
+        n = tl_unit(n);
+        vec3 from = p + 2.0 * n, q = tl_room_point(f, p);
+        TlAir a = tl_cell_lamps(f, q);
+        if (j < 8u) {
+            uint bulb = (j * 2u) % max(f.more.x, 1u);
+            vec3 way = tl_world_point(f, TlRows(f.bulbs).v[bulb].xyz) - p;
+            float far = max(length(way), 1e-3);
+            way /= far;
+            atomicAdd(sums[g][0], uint(tl_free(f, from + 15.0 * way, way, far - 150.0) * 4096.0 + 0.5));
+        } else if (j < 10u) {
+            float first = 0.0, second = 0.0;
+            uint l0 = 255u, l1 = 255u;
+            for (int k = 0; k < 8; ++k) {
+                uint l = tl_lamp_number(a.lamps, k);
+                if (l == 255u) break;
+                if (l == 0u) continue;
+                vec3 d;
+                float far, e = tl_bright(tl_lamp(f, l, q, d, far));
+                if (e > first) { second = first; l1 = l0; first = e; l0 = l; }
+                else if (e > second) { second = e; l1 = l; }
+            }
+            uint l = j == 8u ? l0 : l1;
+            float s = 1.0, share = (j == 8u ? first : second) / max(first + second, 1e-9);
+            if (l != 255u) {
+                vec3 way = tl_world_point(f, TlRows(f.lamps).v[min(l, f.counts.w - 1u) * 10u].xyz) - p;
+                float far = max(length(way), 1e-3);
+                way /= far;
+                s = tl_free(f, from + 15.0 * way, way, far - 150.0);
+            } else share = j == 8u ? 1.0 : 0.0;
+            atomicAdd(sums[g][1], uint(s * share * 32768.0 + 0.5));
+        } else {
+            float k = float(j - 10u);
+            vec3 way = tl_scatter(n, fract(0.31 + k * 0.7548777), (k + 0.5) / 6.0);
+            atomicAdd(sums[g][2], uint(tl_free(f, p + 12.0 * n, way, 700.0) * 4096.0 + 0.5));
+        }
+    }
+    barrier();
+    if (j == 0u && wanted) {
+        TlWords(f.vertex_lit).w[to] = packUnorm4x8(clamp(vec4(float(sums[g][0]) / 32768.0, float(sums[g][1]) / 32768.0, float(sums[g][2]) / 24576.0, 1.0), 0.0, 1.0));
+    }
+}
+)";
+
+// Which triangle of what moves is at each pixel (all but hair).
+constexpr std::string_view kThingVertex = R"(
+layout(location = 0) flat out uint number;
+layout(location = 1) out vec2 b;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    uint t = uint(gl_VertexIndex) / 3u, k = uint(gl_VertexIndex) % 3u;
+    number = t;
+    b = vec2(k == 1u ? 1.0 : 0.0, k == 2u ? 1.0 : 0.0);
+    vec3 p, n;
+    tl_thing_place(f, job.thing, tl_thing_vertex(f, job.thing, t, k), p, n);
+    vec3 d = p - f.eye.xyz;
+    float z = dot(d, f.back.xyz);
+    gl_Position = vec4(dot(d, f.right.xyz) / f.lens.x, dot(d, f.up.xyz) / f.lens.y, z * f.lens.z + f.lens.w, -z);
+    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+}
+)";
+constexpr std::string_view kThingFragment = R"(
+layout(location = 0) flat in uint number;
+layout(location = 1) in vec2 b;
+layout(location = 0) out uint triangle;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    if (job.tested != 0u && !ray_blocked(RayCasters(f.casters), job.thing, number, b)) discard;
+    triangle = ((job.thing << 22u) | min(number, 0x3FFFFEu)) + 1u;
+}
+)";
+
+constexpr std::string_view kTile = R"(
+uint small_normal(vec3 n, uint kind) {
+    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
+    vec2 e = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    uvec2 q = uvec2(clamp(e * 0.5 + 0.5, vec2(0.0), vec2(1.0)) * 4095.0 + 0.5);
+    return q.x | q.y << 12 | kind << 24;
+}
+vec3 from_small(uint p) {
+    vec2 e = vec2(p & 4095u, (p >> 12) & 4095u) / 4095.0 * 2.0 - 1.0;
+    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
+    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    return normalize(n);
+}
+shared uint in_tile;
+)";
+
+// What of the lamps' light still arrives at what moves, and how open it lies:
+// the first lamp's, by as many rays as asked for, to bulbs spread over the
+// picture; the others', by one to a lamp drawn by its strength; two short rays
+// for folds and for where it stands on the floor.
+//
+// A ray that starts on a flat triangle of a round body meets its neighbours:
+// the shadow's line would show them. It starts on the round body the normals
+// tell of (Hanika 2021), at most 6 cm off.
+constexpr std::string_view kThingRays = R"(
+layout(set = 0, binding = 2) uniform utexture2D triangles_seen;
+layout(local_size_x = 8, local_size_y = 8) in;
+void one(TlFrame f, ivec2 pixel) {
+    uint i = uint(pixel.y) * f.size.x + uint(pixel.x), t = texelFetch(triangles_seen, pixel, 0).x;
+    TlWords shadow = TlWords(f.shadow), normal = TlWords(f.normal), depth = TlWords(f.open_depth);
+    if (t == 0u) {
+        shadow.w[i] = ~0u;
+        normal.w[i] = 0u;
+        depth.w[i] = floatBitsToUint(1e9);
+        return;
+    }
+    uint g = (t - 1u) >> 22u, k = (t - 1u) & 0x3FFFFFu;
+    vec3 p[3], n[3];
+    for (uint c = 0u; c < 3u; ++c) tl_thing_place(f, g, tl_thing_vertex(f, g, k, c), p[c], n[c]);
+    vec3 e1 = p[1] - p[0], e2 = p[2] - p[0], across = cross(e1, e2), view = tl_view(f, vec2(pixel) + 0.5), r = f.eye.xyz - p[0];
+    float d0 = dot(across, view);
+    if (abs(d0) < 1e-9) d0 = 1e-9;
+    float deep = clamp(-dot(across, r) / d0, 1.0, 1e6), area = 1.0 / max(dot(across, across), 1e-20);
+    vec3 off = r + view * deep;
+    vec2 b = clamp(vec2(dot(cross(off, e2), across), dot(cross(e1, off), across)) * area, vec2(0.0), vec2(1.0));
+    vec3 w = vec3(max(0.0, 1.0 - b.x - b.y), b), at = f.eye.xyz + view * deep, flat_one = tl_unit(across);
+    if (dot(flat_one, view) > 0.0) flat_one = -flat_one;
+    vec3 m = n[0] * w.x + n[1] * w.y + n[2] * w.z;
+    m = dot(m, m) < 1e-6 ? flat_one : tl_unit(m);
+    float side = dot(m, flat_one) < 0.0 ? -1.0 : 1.0;
+    m *= side;
+    depth.w[i] = floatBitsToUint(deep);
+    normal.w[i] = small_normal(m, 1u);
+    vec3 lifted = vec3(0.0);
+    for (int c = 0; c < 3; ++c) {
+        vec3 up = tl_unit(n[c]) * side, from = at - p[c];
+        lifted += w[c] * (p[c] + from - min(0.0, dot(from, up)) * up);
+    }
+    vec3 lift = lifted - at;
+    float high = length(lift);
+    if (!(high < 1e4)) lift = vec3(0.0);
+    else if (high > 60.0) lift *= 60.0 / high;
+    vec3 start = at + lift + 2.0 * m, q = tl_room_point(f, at);
+    int cell = tl_cell(pixel);
+    tl_seed = tl_mix(uint(pixel.x) + uint(pixel.y) * 4099u);
+    vec4 open = vec4(1.0);
+    TlAir a = tl_cell_lamps(f, q);
+    float others = 0.0, each[8];
+    for (int l = 0; l < 8; ++l) {
+        each[l] = 0.0;
+        uint lamp = tl_lamp_number(a.lamps, l);
+        if (lamp == 255u) break;
+        if (lamp == 0u) continue;
+        vec3 d;
+        float far;
+        others += each[l] = tl_bright(tl_lamp(f, lamp, q, d, far)) * tl_air_seen(f, a, l);
+    }
+    uint rays = min(f.size.z, 4u);
+    if (rays != 0u) {
+        open.x = 0.0;
+        for (uint j = 0u; j < rays; ++j) {
+            vec3 way = tl_world_point(f, tl_lamp_part(f, 0u, (uint(cell) + j * 16u / rays) & 15u)) - at;
+            float far = max(length(way), 1e-3);
+            way /= far;
+            if (dot(m, way) > -0.25) open.x += tl_free(f, start + way * (dot(m, way) < 0.15 ? 12.0 : 2.0), way, far - 150.0) / float(rays);
+        }
+    }
+    if ((f.size.w & 2u) != 0u && others > 1e-4) {
+        float pick = tl_random() * others;
+        for (int l = 0; l < 8; ++l) {
+            pick -= each[l];
+            if (!(each[l] > 0.0) || pick > 0.0) continue;
+            vec3 way = tl_world_point(f, tl_lamp_part(f, tl_lamp_number(a.lamps, l), uint(cell))) - at;
+            float far = max(length(way), 1e-3);
+            way /= far;
+            open.y = dot(m, way) > 0.0 ? tl_free(f, start + 2.0 * way, way, far - 150.0) : 0.0;
+            break;
+        }
+    }
+    if ((f.size.w & 1u) != 0u) {
+        open.zw = vec2(0.0);
+        for (int j = 0; j < 2; ++j) {
+            int c = (cell + j * 8) & 15;
+            vec3 way = tl_scatter(m, (float(c) + tl_random()) / 16.0, fract(float(kTlOrder[c]) / 16.0 + tl_random() / 16.0));
+            if (dot(way, flat_one) <= 0.0) way -= flat_one * (2.0 * dot(way, flat_one));
+            open.zw += 0.5 * tl_close(f, at + 2.0 * flat_one, way);
+        }
+    }
+    shadow.w[i] = packUnorm4x8(clamp(open, 0.0, 1.0));
+    if (min(open.x, min(open.y, open.z)) < 0.998) atomicOr(in_tile, 1u);
+}
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    if (gl_LocalInvocationIndex == 0u) in_tile = 0u;
+    barrier();
+    if (gl_GlobalInvocationID.x < f.size.x && gl_GlobalInvocationID.y < f.size.y) one(f, ivec2(gl_GlobalInvocationID.xy));
+    barrier();
+    if (gl_LocalInvocationIndex == 0u) TlWords(f.tiles).w[gl_WorkGroupID.y * ((f.size.x + 7u) / 8u) + gl_WorkGroupID.x] = in_tile;
+}
+)";
+
+// The filter: the numbers of one flat piece evened out, five pixels wide, where there is a shadow at all.
+constexpr std::string_view kEven = R"(
+bool tl_shaded(TlFrame f, ivec2 pixel) { // (any within its reach)
+    uint across = (f.size.x + 7u) / 8u;
+    uvec2 a = uvec2(max(pixel - 2, ivec2(0))) >> 3u, b = min(uvec2(pixel + 2), f.size.xy - 1u) >> 3u;
+    TlWords t = TlWords(f.tiles);
+    return (t.w[a.y * across + a.x] | t.w[a.y * across + b.x] | t.w[b.y * across + a.x] | t.w[b.y * across + b.x]) != 0u;
+}
+vec4 tl_even(TlFrame f, TlWords depth, ivec2 pixel, vec4 own, vec3 n, vec3 way, float deep, float sharp) { // (way: the normal in the world)
+    if (!tl_shaded(f, pixel)) return own;
+    TlWords shadow = TlWords(f.shadow), normal = TlWords(f.normal);
+    vec3 p = tl_view(f, vec2(pixel) + 0.5) * deep;
+    vec4 sum = vec4(0.0);
+    float all = 0.0;
+    for (int y = -2; y <= 2; ++y) {
+        for (int x = -2; x <= 2; ++x) {
+            ivec2 at = pixel + ivec2(x, y);
+            if (at.x < 0 || at.y < 0 || at.x >= int(f.size.x) || at.y >= int(f.size.y)) continue;
+            uint k = uint(at.y) * f.size.x + uint(at.x), m = normal.w[k];
+            if (m >> 24 != 1u) continue;
+            vec3 away = tl_view(f, vec2(at) + 0.5) * uintBitsToFloat(depth.w[k]) - p;
+            float w = (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0) * exp(-abs(dot(away, way)) / (0.0012 * deep + 1e-3)) *
+                      pow(max(0.0, dot(n, from_small(m))), sharp);
+            sum += unpackUnorm4x8(shadow.w[k]) * w;
+            all += w;
+        }
+    }
+    return all > 1e-4 ? sum / all : own;
+}
+)";
+constexpr std::string_view kThingEven = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (uint(pixel.x) >= f.size.x || uint(pixel.y) >= f.size.y) return;
+    uint i = uint(pixel.y) * f.size.x + uint(pixel.x), m = TlWords(f.normal).w[i], own = TlWords(f.shadow).w[i];
+    if (m >> 24 == 1u) {
+        vec3 n = from_small(m);
+        TlWords depth = TlWords(f.open_depth);
+        own = packUnorm4x8(tl_even(f, depth, pixel, unpackUnorm4x8(own), n, n, uintBitsToFloat(depth.w[i]), 16.0));
+    }
+    TlWords(f.open).w[i] = own;
+}
+)";
+
+// -------------------------------------------------------------- the room
+
 
 constexpr std::string_view kDrawFragment = R"(
 layout(location = 0) flat in uint number;
@@ -180,28 +512,13 @@ Surface surface(TlFrame f, ivec2 pixel, uint t) {
     }
     return s;
 }
-uint small_normal(vec3 n, uint kind) {
-    n /= max(abs(n.x) + abs(n.y) + abs(n.z), 1e-6);
-    vec2 e = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    uvec2 q = uvec2(clamp(e * 0.5 + 0.5, vec2(0.0), vec2(1.0)) * 4095.0 + 0.5);
-    return q.x | q.y << 12 | kind << 24;
-}
-vec3 from_small(uint p) {
-    vec2 e = vec2(p & 4095u, (p >> 12) & 4095u) / 4095.0 * 2.0 - 1.0;
-    vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
-    if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
-    return normalize(n);
-}
 )";
 
 // How much of the first lamp, of the others and of what is around still
 // arrives past what moves: three numbers a pixel, a ray each where it matters.
 constexpr std::string_view kRays = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
-void main() {
-    TlFrame f = TlFrame(job.frame);
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-    if (uint(pixel.x) >= f.size.x || uint(pixel.y) >= f.size.y) return;
+void one(TlFrame f, ivec2 pixel) {
     uint i = uint(pixel.y) * f.size.x + uint(pixel.x), t = texelFetch(triangles_seen, pixel, 0).x;
     TlWords shadow = TlWords(f.shadow), normal = TlWords(f.normal), depth = TlWords(f.depth);
     if (t == 0u) {
@@ -257,6 +574,92 @@ void main() {
         if (dot(d, s.flat_one) > 0.0) open.z = tl_free(f, from, tl_world_way(f, d), 700.0);
     }
     shadow.w[i] = packUnorm4x8(open);
+    if (min(open.x, min(open.y, open.z)) < 0.998) atomicOr(in_tile, 1u);
+}
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    if (gl_LocalInvocationIndex == 0u) in_tile = 0u;
+    barrier();
+    if (gl_GlobalInvocationID.x < f.size.x && gl_GlobalInvocationID.y < f.size.y) one(f, ivec2(gl_GlobalInvocationID.xy));
+    barrier();
+    if (gl_LocalInvocationIndex == 0u) TlWords(f.tiles).w[gl_WorkGroupID.y * ((f.size.x + 7u) / 8u) + gl_WorkGroupID.x] = in_tile;
+}
+)";
+
+// What stone and metal mirror: one ray for each two by two pixels, from the
+// first of them that mirrors (another each turn), and their mean over the same
+// plane; the light's pass spreads it over the pixels.
+constexpr std::string_view kMirroring = R"(
+// How strongly it mirrors, as the title's shader takes it (its mask, less where it is looked at from above), and the extra gloss.
+float mirroring(TlFrame f, Surface s, vec3 way, out float gloss) {
+    int mask = int(s.mesh[2].z);
+    float turn = 1.0 - abs(dot(s.n, way) * uintBitsToFloat(s.mesh[3].y));
+    float w = clamp((mask >= 0 ? picture(mask, int(s.mesh[2].w), s.uv, s.along_x, s.along_y).y : uintBitsToFloat(s.mesh[3].x)) * turn, 0.0, 1.0);
+    gloss = 0.0;
+    if (w > 0.0 && s.flat_one.y > 0.9 && all(greaterThan(s.p, f.gloss[0].xyz)) && all(lessThan(s.p, f.gloss[1].xyz))) {
+        gloss = f.gloss[0].w * (0.04 + 0.96 * pow(1.0 - abs(dot(s.flat_one, way)), 5.0));
+    }
+    return w;
+}
+)";
+constexpr std::string_view kMirror = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    uvec2 half_size = (f.size.xy + 1u) / 2u;
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (uint(p.x) >= half_size.x || uint(p.y) >= half_size.y) return;
+    uint to = (uint(p.y) * half_size.x + uint(p.x)) * 4u;
+    TlWords words = TlWords(f.half_);
+    words.w[to] = 0u;
+    words.w[to + 1u] = 0u;
+    for (int j = 0; j < 4; ++j) {
+        int k = (p.x + p.y * 2 + j) & 3;
+        ivec2 pixel = min(p * 2 + ivec2(k & 1, k >> 1), ivec2(f.size.xy) - 1);
+        uint i = uint(pixel.y) * f.size.x + uint(pixel.x), t = texelFetch(triangles_seen, pixel, 0).x;
+        if (t == 0u || TlWords(f.normal).w[i] >> 24 != 1u) continue;
+        uint mesh = min(TlNumbers(f.triangles).v[min(t - 1u, f.counts.x - 1u) * 3u].w, f.counts.z - 1u) * 4u;
+        if (int(TlNumbers(f.meshes).v[mesh + 2u].z) < 0 && uintBitsToFloat(TlNumbers(f.meshes).v[mesh + 3u].x) <= 0.0) continue;
+        Surface s = surface(f, pixel, t - 1u);
+        vec3 way = tl_unit(tl_room_way(f, tl_view(f, vec2(pixel) + 0.5)));
+        float gloss, w = mirroring(f, s, way, gloss);
+        words.w[to + 1u] = floatBitsToUint(s.deep);
+        if (w <= 0.02) return;
+        tl_seed = tl_mix(uint(p.x) * 3u + uint(p.y) * 7919u + 77u);
+        float a = 6.2831853 * (float(tl_cell(p)) + tl_random()) / 16.0, r = 0.013 * sqrt(tl_random());
+        vec3 d = normalize(tl_basis(tl_unit(reflect(way, s.n))) * vec3(r * cos(a), r * sin(a), 1.0));
+        if (dot(d, s.flat_one) < 0.0) d = tl_unit(d - s.flat_one * (1.02 * dot(d, s.flat_one)));
+        words.w[to] = tl_pack(tl_look(f, tl_world_point(f, s.p + 2.0 * s.flat_one), tl_world_way(f, d), 0.011));
+        return;
+    }
+}
+)";
+constexpr std::string_view kMirrorEven = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    ivec2 size = ivec2((f.size.xy + 1u) / 2u), p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= size.x || p.y >= size.y) return;
+    TlWords words = TlWords(f.half_);
+    uint to = uint(p.y * size.x + p.x) * 4u;
+    float deep = uintBitsToFloat(words.w[to + 1u]);
+    words.w[to + 3u] = words.w[to + 1u];
+    vec4 sum = vec4(0.0);
+    if (deep > 0.0) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int x = -1; x <= 1; ++x) {
+                ivec2 at = p + ivec2(x, y);
+                if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
+                uint k = uint(at.y * size.x + at.x) * 4u;
+                float there = uintBitsToFloat(words.w[k + 1u]);
+                if (there <= 0.0 || abs(there - deep) > 0.03 * deep) continue;
+                vec3 c = tl_unpack(words.w[k]);
+                float w = exp(-0.7 * float(x * x + y * y)) / (1.0 + tl_top(c));
+                sum += vec4(c * w, w);
+            }
+        }
+    }
+    words.w[to + 2u] = tl_pack(sum.xyz / max(sum.w, 1e-6));
 }
 )";
 
@@ -270,6 +673,7 @@ void main() {
     if (pixel.x >= size.x || pixel.y >= size.y) return;
     uint i = uint(pixel.y * size.x + pixel.x), t = texelFetch(triangles_seen, pixel, 0).x;
     TlWords light = TlWords(f.light);
+    TlWords(f.mirror).w[i] = 0u;
     if (t == 0u) {
         light.w[i] = 0u;
         return;
@@ -282,23 +686,8 @@ void main() {
     }
     TlWords shadow = TlWords(f.shadow), normal = TlWords(f.normal), depth = TlWords(f.depth);
     vec4 open = unpackUnorm4x8(shadow.w[i]);
-    vec3 view = tl_view(f, vec2(pixel) + 0.5), p = view * s.deep, n = tl_world_way(f, s.n), g = tl_world_way(f, s.flat_one);
-    vec4 sum = vec4(0.0);
-    float all = 0.0;
-    for (int y = -2; y <= 2; ++y) {
-        for (int x = -2; x <= 2; ++x) {
-            ivec2 at = pixel + ivec2(x, y);
-            if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
-            uint k = uint(at.y * size.x + at.x), m = normal.w[k];
-            if (m >> 24 != 1u) continue;
-            vec3 away = tl_view(f, vec2(at) + 0.5) * uintBitsToFloat(depth.w[k]) - p;
-            float w = (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0) * exp(-abs(dot(away, g)) / (0.0012 * s.deep + 1e-3)) *
-                      pow(max(0.0, dot(s.n, from_small(m))), 32.0);
-            sum += unpackUnorm4x8(shadow.w[k]) * w;
-            all += w;
-        }
-    }
-    if (all > 1e-4) open = sum / all;
+    vec3 view = tl_view(f, vec2(pixel) + 0.5), g = tl_world_way(f, s.flat_one);
+    open = tl_even(f, depth, pixel, open, s.n, g, s.deep, 32.0);
     TlPoints q = tl_points(f, s.grid, s.b, s.behind);
     vec4 seen[2];
     tl_seen(f, q, seen[0], seen[1]);
@@ -329,7 +718,184 @@ void main() {
         float mean = clamp(picture(mask, int(s.mesh[2].w), s.uv, vec2(1.0 / 16.0, 0.0), vec2(0.0, 1.0 / 16.0)).y * turn, 0.0, 1.0);
         e *= (1.0 - mean) / max(1.0 - own, 0.25);
     }
+    if (mask >= 0 || uintBitsToFloat(s.mesh[3].x) > 0.0) { // the mirror: the four rays nearest on the same plane
+        float gloss, w = mirroring(f, s, tl_unit(tl_room_way(f, view)), gloss);
+        if (w > 0.002) {
+            ivec2 half_size = (size + 1) / 2;
+            vec2 at = (vec2(pixel) - 0.5) * 0.5;
+            ivec2 base = ivec2(floor(at));
+            at -= vec2(base);
+            TlWords words = TlWords(f.half_);
+            vec4 sum = vec4(0.0);
+            for (int k = 0; k < 4; ++k) {
+                ivec2 o = base + ivec2(k & 1, k >> 1);
+                if (o.x < 0 || o.y < 0 || o.x >= half_size.x || o.y >= half_size.y) continue;
+                uint from = uint(o.y * half_size.x + o.x) * 4u;
+                float there = uintBitsToFloat(words.w[from + 3u]);
+                if (there <= 0.0 || abs(there - s.deep) > 0.04 * s.deep) continue;
+                float part = ((k & 1) != 0 ? at.x : 1.0 - at.x) * ((k >> 1) != 0 ? at.y : 1.0 - at.y) + 0.001;
+                sum += vec4(tl_unpack(words.w[from + 2u]) * part, part);
+            }
+            // (The extra gloss goes through the title's own mirror: so much more in it.)
+            TlWords(f.mirror).w[i] = tl_pack(sum.xyz / max(sum.w, 1e-6) * (1.0 + gloss / (max(w, 0.05) * max(uintBitsToFloat(s.mesh[3].z), 0.5))));
+            e *= 1.0 - 0.4 * gloss;
+        }
+    }
     light.w[i] = tl_pack(e);
+}
+)";
+
+// ------------------------------------------------------------- the beams
+
+// How far the light of each lamp with a beam gets, 64 x 64 ways round its axis.
+constexpr std::string_view kReach = R"(
+layout(local_size_x = 64) in;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= min(f.many.y, 8u) * 4096u) return;
+    TlRows l = TlRows(f.lamps);
+    uint lamp = min(f.beam_lamps[i >> 14][(i >> 12) & 3u], f.counts.w - 1u) * 10u;
+    vec2 g = (vec2(i & 63u, (i >> 6) & 63u) + 0.5) / 32.0 - 1.0;
+    vec3 way = normalize(tl_basis(tl_unit(l.v[lamp + 1u].xyz)) * vec3(g * 0.56, 1.0)), from = l.v[lamp].xyz + 250.0 * way;
+    uint t, k;
+    vec2 b;
+    float far = 3200.0, near;
+    bool met = tl_room_nearest(f, from, way, 3200.0, t, b, far);
+    vec3 at = tl_world_point(f, from), d = tl_world_way(f, way);
+    if (tl_nearest(f, at, d, met ? far : 3200.0, t, k, b, near)) {
+        met = true;
+        far = near;
+    }
+    TlWords(f.reach).w[i] = floatBitsToUint(met ? far + 250.0 : 1e5);
+}
+)";
+// Their light in the haze, at half the picture's size: twelve steps through each cone.
+constexpr std::string_view kBeams = R"(
+layout(local_size_x = 8, local_size_y = 8) in;
+float speck(ivec3 v) {
+    uint h = uint(v.x) * 374761393u + uint(v.y) * 668265263u + uint(v.z) * 2147483647u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return float((h ^ (h >> 16)) & 65535u) / 65535.0;
+}
+float cloud(vec3 p) {
+    ivec3 v = ivec3(floor(p));
+    vec3 a = p - vec3(v);
+    a = a * a * (3.0 - 2.0 * a);
+    float o = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        ivec3 k = ivec3(i & 1, (i >> 1) & 1, i >> 2);
+        vec3 w = mix(1.0 - a, a, vec3(k));
+        o += speck(v + k) * w.x * w.y * w.z;
+    }
+    return o;
+}
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy), half_size = ivec2((f.size.xy + 1u) / 2u);
+    if (p.x >= half_size.x || p.y >= half_size.y) return;
+    ivec2 pixel = min(p * 2, ivec2(f.size.xy) - 1);
+    uint i = uint(pixel.y) * f.size.x + uint(pixel.x);
+    float deep = min(uintBitsToFloat(TlWords(f.depth).w[i]), uintBitsToFloat(TlWords(f.open_depth).w[i]));
+    vec3 view = tl_room_way(f, tl_view(f, vec2(pixel) + 0.5)), o = tl_room_point(f, f.eye.xyz), sum = vec3(0.0);
+    float longer = length(view), end = min(deep * longer, 1e6);
+    vec3 d = view / max(longer, 1e-6);
+    const float kLong = 3300.0, kWide = 0.55;
+    float start = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
+    TlRows lamps = TlRows(f.lamps);
+    for (uint c = 0u; c < min(f.many.y, 8u); ++c) {
+        uint lamp = min(f.beam_lamps[c >> 2][c & 3u], f.counts.w - 1u) * 10u;
+        vec3 place = lamps.v[lamp].xyz, axis = tl_unit(lamps.v[lamp + 1u].xyz);
+        int cones = clamp(int(lamps.v[lamp + 1u].w), 0, 4);
+        vec3 to = place - o;
+        float middle = dot(to, d);
+        vec3 off = to - d * middle;
+        float inside = kLong * kLong - dot(off, off);
+        if (inside <= 0.0) continue;
+        inside = sqrt(inside);
+        float t0 = max(1.0, middle - inside), t1 = min(end, middle + inside);
+        if (t1 <= t0) continue;
+        // The part of the way inside its cone.
+        float c2 = 1.0 / (1.0 + kWide * kWide), dv = dot(d, axis), cv = dot(-to, axis);
+        float A = dv * dv - c2, B = 2.0 * (dv * cv - dot(d, -to) * c2), C = cv * cv - dot(to, to) * c2, D = B * B - 4.0 * A * C;
+        if (D <= 0.0) {
+            if (A < 0.0) continue;
+        } else if (abs(A) > 1e-6) {
+            float root = sqrt(D), x0 = (-B - root) / (2.0 * A), x1 = (-B + root) / (2.0 * A);
+            if (x0 > x1) { float z = x0; x0 = x1; x1 = z; }
+            if (A < 0.0) {
+                if (cv + dv * x0 <= 0.0 && cv + dv * x1 <= 0.0) continue;
+                t0 = max(t0, x0);
+                t1 = min(t1, x1);
+            } else if (dv > 0.0) t0 = max(t0, x1);
+            else t1 = min(t1, x0);
+        }
+        if (t1 <= t0) continue;
+        mat3 turned = tl_basis(axis);
+        float each = (t1 - t0) / 12.0;
+        for (int k = 0; k < 12; ++k) {
+            vec3 x = o + d * (t0 + (float(k) + start) * each), v = x - place;
+            float far = max(length(v), 1.0);
+            vec3 u = v / far;
+            float a = dot(u, axis), fades = 1.0 - far / kLong;
+            if (fades <= 0.0 || a <= 0.01) continue;
+            vec3 e = vec3(0.0);
+            for (int j = 0; j < cones; ++j) {
+                vec4 cone = lamps.v[lamp + 2u + uint(j)];
+                if (cone.x <= 0.92 || a <= cone.y) continue;
+                float w = clamp((a - cone.y) / max(1e-4, cone.x - cone.y), 0.0, 1.0);
+                e += lamps.v[lamp + 6u + uint(j)].xyz * (w * w * (3.0 - 2.0 * w));
+            }
+            if (tl_top(e) <= 0.0) continue;
+            float seen = 1.0;
+            if (far >= 260.0) {
+                vec2 g = vec2(dot(u, turned[0]), dot(u, turned[1])) / (a * 0.56) * 32.0 + 31.5;
+                ivec2 g0 = ivec2(floor(g));
+                g -= vec2(g0);
+                seen = 0.0;
+                for (int j = 0; j < 4; ++j) {
+                    ivec2 z = clamp(g0 + ivec2(j & 1, j >> 1), ivec2(0), ivec2(63));
+                    float gets = uintBitsToFloat(TlWords(f.reach).w[c * 4096u + uint(z.y * 64 + z.x)]);
+                    seen += (gets > far ? 1.0 : 0.0) * ((j & 1) != 0 ? g.x : 1.0 - g.x) * ((j >> 1) != 0 ? g.y : 1.0 - g.y);
+                }
+            }
+            float soft = far < 450.0 ? far * far / (450.0 * 450.0) : pow(far / 450.0, 0.9);
+            float haze = 0.55 + 0.9 * (0.65 * cloud(x / 520.0) + 0.35 * cloud(x / 190.0));
+            sum += e * ((abs(place.x) > 3000.0 ? 0.7 : 1.0) * seen * 1e6 / max(far * far, 1e5) / 3.14159 * soft * fades * haze * each * 1e-3);
+        }
+    }
+    uint out_at = uint(p.y * half_size.x + p.x) * 2u;
+    TlWords words = TlWords(f.beams);
+    words.w[out_at] = tl_pack(sum * (0.0065 * f.strength.x));
+    words.w[out_at + 1u] = floatBitsToUint(min(deep, 1e6));
+}
+)";
+constexpr std::string_view kWholeVertex = R"(
+void main() {
+    gl_Position = vec4(gl_VertexIndex == 1 ? 3.0 : -1.0, gl_VertexIndex == 2 ? 3.0 : -1.0, 0.5, 1.0);
+}
+)";
+constexpr std::string_view kBeamsFragment = R"(
+layout(location = 0) out vec4 colour;
+void main() {
+    TlFrame f = TlFrame(job.frame);
+    ivec2 pixel = ivec2(gl_FragCoord.xy), half_size = ivec2((f.size.xy + 1u) / 2u);
+    if (uint(pixel.x) >= f.size.x || uint(pixel.y) >= f.size.y) discard;
+    uint i = uint(pixel.y) * f.size.x + uint(pixel.x);
+    float deep = min(min(uintBitsToFloat(TlWords(f.depth).w[i]), uintBitsToFloat(TlWords(f.open_depth).w[i])), 3e4);
+    vec2 at = (vec2(pixel) - 0.5) * 0.5;
+    ivec2 base = ivec2(floor(at));
+    at -= vec2(base);
+    TlWords words = TlWords(f.beams);
+    vec4 sum = vec4(0.0);
+    for (int k = 0; k < 4; ++k) {
+        ivec2 o = clamp(base + ivec2(k & 1, k >> 1), ivec2(0), half_size - 1);
+        uint from = uint(o.y * half_size.x + o.x) * 2u;
+        float there = min(uintBitsToFloat(words.w[from + 1u]), 3e4);
+        float w = (((k & 1) != 0 ? at.x : 1.0 - at.x) * ((k >> 1) != 0 ? at.y : 1.0 - at.y) + 0.001) / (1.0 + 20.0 * abs(there - deep) / max(deep, 1.0));
+        sum += vec4(tl_unpack(words.w[from]) * w, w);
+    }
+    colour = vec4(sum.xyz / max(sum.w, 1e-6), 0.0);
 }
 )";
 
@@ -393,10 +959,14 @@ struct Renderer::RayLight {
     };
     std::vector<List> draws;
 
-    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
-    VkDescriptorPool pool = VK_NULL_HANDLE;
+    VkDescriptorSetLayout set_layout = VK_NULL_HANDLE, things_layout = VK_NULL_HANDLE;
+    VkDescriptorPool pool = VK_NULL_HANDLE, things_pool = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkPipeline draw = VK_NULL_HANDLE, rays = VK_NULL_HANDLE, light = VK_NULL_HANDLE;
+    VkPipeline bursts_in_air = VK_NULL_HANDLE, vertex_light = VK_NULL_HANDLE, draw_things = VK_NULL_HANDLE, thing_rays = VK_NULL_HANDLE, thing_even = VK_NULL_HANDLE;
+    VkPipeline mirror = VK_NULL_HANDLE, mirror_even = VK_NULL_HANDLE, reach = VK_NULL_HANDLE, beam = VK_NULL_HANDLE;
+    std::string head; // (of every pass's text)
+    std::unordered_map<uint32_t, VkPipeline> lay_beams; // by the scene's format
 
     // For the picture: which triangle, its depth, and a buffer of four words a
     // pixel. As large as the largest so far: the title changes its scene's
@@ -411,7 +981,47 @@ struct Renderer::RayLight {
     struct Frame {
         Buffer buffer;
         uint64_t value = 0;
+        VkDescriptorSet pictures = VK_NULL_HANDLE; // the moving things'
     } frames[kFrames];
+
+    // What moves: this pass's, and what the scene's draws of each showed of it
+    // the last time (its culling, its picture, whether it is hair).
+    std::vector<MovingThing> things;
+    struct Shown {
+        uint64_t frame = 0;
+        uint8_t cull = 0;
+        bool clockwise = false;
+    };
+    std::unordered_map<uint64_t, Shown> shown_things;
+    Buffer vertex_lit;
+    struct Lit {
+        VkDeviceAddress buffer;
+        uint32_t first, count;
+    };
+    std::vector<Lit> lit;
+    uint32_t pictures_given = 0; // of this pass's things
+    struct Corner {
+        uint32_t buffer = UINT32_MAX, offset = 0;
+    };
+    std::unordered_map<const ShaderModule*, Corner> corners;
+    std::unordered_map<const ShaderModule*, bool> hair_shaders;
+    static uint64_t draw_key(uint32_t address, uint32_t count) { return uint64_t{address} << 32 | count; }
+
+    // The stage's fireworks: read beside the loading.
+    std::future<std::optional<fireworks::Show>> reading;
+    std::optional<fireworks::Show> show;
+    fireworks::StageFrames stage_frames;
+    double clock = 0, frames_now = 0;
+    uint64_t clocked = 0;
+    float burst_strength = 90.0f;
+    std::vector<fireworks::Light> burning;
+
+    uint32_t beam_lamps[8] = {}, beams = 0, bursts = 0;
+    float gloss[2][4] = {};
+    float grid_step[4] = {};
+    VkDeviceAddress burst_seen = 0, burst_air = 0;
+    Buffer air_now, reached;
+    uint64_t beams_done = 0;
     uint32_t frame = 0;
 
     // The pass being drawn (a frame's, or an extra frame's).
@@ -435,8 +1045,8 @@ struct Renderer::RayLight {
     uint32_t shown[2] = {}; // the last pass's size
     VkQueryPool queries = VK_NULL_HANDLE;
     bool query_written[kFrames] = {};
-    double window = 0, sum[kStamps - 1] = {}, most = 0;
-    uint64_t timed = 0, lit_draws = 0, plain_draws = 0, left_out = 0, passes = 0;
+    double window = 0, sum[kParts] = {}, whole = 0, most = 0;
+    uint64_t times[kParts] = {}, timed = 0, lit_draws = 0, plain_draws = 0, left_out = 0, passes = 0;
 };
 
 bool ray_light_asked() {
@@ -460,6 +1070,26 @@ void Renderer::light_start() {
     if (!read_room_light(path, room, why)) return off("the stage's room: " + why);
     const double start = now_ms();
     light_ = new RayLight;
+    // (The stage's own files, unpacked: for now a folder, in the archive's order by name.)
+    if (const char* files = std::getenv("TTT2_RT_LIGHT_SHOW"); files != nullptr && *files != '\0' && room.bursts != 0) {
+        light_->reading = std::async(std::launch::async, [folder = std::string(files)]() -> std::optional<fireworks::Show> {
+            std::vector<std::filesystem::path> names;
+            std::error_code error;
+            for (const auto& e : std::filesystem::directory_iterator(folder, error)) {
+                if (e.is_regular_file(error)) names.push_back(e.path());
+            }
+            std::sort(names.begin(), names.end());
+            std::vector<std::vector<uint8_t>> entries;
+            for (const auto& n : names) {
+                std::ifstream f(n, std::ios::binary);
+                entries.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            }
+            auto show = fireworks::Show::read(entries, {0, 8300, -2900});
+            std::fprintf(stderr, "ttt2: GPU: traced light: %zu bursts of fireworks\n", show ? show->size() : 0);
+            return show;
+        });
+    }
+    if (const char* s = std::getenv("TTT2_RT_LIGHT_BURSTS")) light_->burst_strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 1000.0f);
     light_->high = std::strcmp(std::getenv("TTT2_RT_LIGHT"), "2") == 0;
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) light_->strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
     if (!light_load(room)) {
@@ -484,6 +1114,15 @@ bool Renderer::light_load(const RoomLight& room) {
     x.air_count = static_cast<uint32_t>(room.air_lamps.size() / 2);
     for (int i = 0; i < 3; ++i) x.grid[i] = static_cast<int32_t>(room.grid[i]);
     std::memcpy(x.grid_at, room.grid_at, sizeof(x.grid_at));
+    std::memcpy(x.grid_step, room.grid_step, sizeof(x.grid_step));
+    x.bursts = room.bursts;
+    x.beams = static_cast<uint32_t>(room.beams.size());
+    std::copy(room.beams.begin(), room.beams.end(), x.beam_lamps);
+    for (int i = 0; i < 3; ++i) {
+        x.gloss[0][i] = room.gloss[i];
+        x.gloss[1][i] = room.gloss[3 + i];
+    }
+    x.gloss[0][3] = room.gloss[6];
 
     // The lists for our drawing: what is solid in the picture, by culling.
     std::vector<uint32_t> list;
@@ -520,6 +1159,8 @@ bool Renderer::light_load(const RoomLight& room) {
                           {room.air.data(), room.air.size() * 4, &x.air},
                           {room.air_lamps.data(), room.air_lamps.size() * 4, &x.air_lamps},
                           {room.air_seen.data(), room.air_seen.size() * 4, &x.air_seen},
+                          {room.burst_seen.data(), room.burst_seen.size() * 4, &x.burst_seen},
+                          {room.burst_air.data(), room.burst_air.size() * 4, &x.burst_air},
                           {list.data(), list.size() * 4, &x.lists},
                           {corners.data(), corners.size() * 4, &corners_at}};
     static_assert(sizeof(RoomLight::Vertex) == 80 && sizeof(RoomLight::Triangle) == 48 && sizeof(RoomLight::Mesh) == 64 && sizeof(RoomLight::Lamp) == 160);
@@ -540,7 +1181,7 @@ bool Renderer::light_load(const RoomLight& room) {
     }
     VkDeviceSize at = 0;
     for (const Part& p : parts) {
-        std::memcpy(staging.mapped + at, p.data, p.bytes);
+        if (p.bytes != 0) std::memcpy(staging.mapped + at, p.data, p.bytes);
         *p.at = x.tables.address + at;
         at += (p.bytes + 255) / 256 * 256;
     }
@@ -679,10 +1320,15 @@ bool Renderer::light_load(const RoomLight& room) {
     sci.bindingCount = 3;
     sci.pBindings = bindings;
     VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device, &sci, nullptr, &x.set_layout));
+    const VkDescriptorSetLayoutBinding thing_pictures{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kThingPictures, stages, nullptr};
+    sci.bindingCount = 1;
+    sci.pBindings = &thing_pictures;
+    VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device, &sci, nullptr, &x.things_layout));
     const VkPushConstantRange push{stages, 0, sizeof(Job)};
+    const VkDescriptorSetLayout both[2] = {x.set_layout, x.things_layout};
     VkPipelineLayoutCreateInfo lci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    lci.setLayoutCount = 1;
-    lci.pSetLayouts = &x.set_layout;
+    lci.setLayoutCount = 2;
+    lci.pSetLayouts = both;
     lci.pushConstantRangeCount = 1;
     lci.pPushConstantRanges = &push;
     VK_CHECK(vkCreatePipelineLayout(ctx_.device, &lci, nullptr, &x.layout));
@@ -693,26 +1339,66 @@ bool Renderer::light_load(const RoomLight& room) {
     pci.pPoolSizes = kinds;
     VK_CHECK(vkCreateDescriptorPool(ctx_.device, &pci, nullptr, &x.pool));
 
-    const std::string head = "#version 460\n" + std::string(traced_light_extensions()) + "#extension GL_EXT_nonuniform_qualifier : require\n" +
-                             "#extension GL_EXT_samplerless_texture_functions : require\n#define PICTURES " + std::to_string(many) + "\n" +
-                             std::string(ray_tables_text()) + std::string(traced_light_library()) + std::string(kJob);
-    const std::string looks(kPicturesText);
-    x.rays = ray_compute((head + looks + std::string(kSurface) + std::string(kRays)).c_str(), x.layout);
-    x.light = ray_compute((head + looks + std::string(kSurface) + std::string(kLight)).c_str(), x.layout);
+    const VkDescriptorPoolSize thing_kinds{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kThingPictures * kFrames};
+    pci.maxSets = kFrames;
+    pci.poolSizeCount = 1;
+    pci.pPoolSizes = &thing_kinds;
+    VK_CHECK(vkCreateDescriptorPool(ctx_.device, &pci, nullptr, &x.things_pool));
+
+    x.head = "#version 460\n" + std::string(traced_light_extensions()) + "#extension GL_EXT_nonuniform_qualifier : require\n" +
+             "#extension GL_EXT_samplerless_texture_functions : require\n#define PICTURES " + std::to_string(many) + "\n#define THINGS " + std::to_string(kThingPictures) + "\n" +
+             std::string(ray_tables_text()) + std::string(traced_light_library()) + std::string(kJob);
+    const std::string& head = x.head;
+    const std::string looks(kPicturesText), tile(kTile), even(kEven), surface(kSurface), mirroring(kMirroring);
+    const std::string seen = std::string(kColours) + std::string(traced_light_look());
+    const auto pass = [&](const std::string& text) { return ray_compute((head + text).c_str(), x.layout); };
+    x.rays = pass(looks + surface + tile + std::string(kRays));
+    x.light = pass(looks + surface + tile + even + mirroring + std::string(kLight));
+    x.mirror = pass(looks + seen + surface + mirroring + std::string(kMirror));
+    x.mirror_even = pass(std::string(kMirrorEven));
+    x.vertex_light = pass(std::string(kVertexLight));
+    x.thing_rays = pass(tile + std::string(kThingRays));
+    x.thing_even = pass(tile + even + std::string(kThingEven));
+    if (x.bursts != 0) x.bursts_in_air = pass(std::string(kAir));
+    if (x.beams != 0) {
+        x.reach = pass(std::string(kReach));
+        x.beam = pass(std::string(kBeams));
+    }
     x.draw = light_draw_pipeline(head + std::string(kDrawVertex), head + looks + std::string(kDrawFragment));
+    x.draw_things = light_draw_pipeline(head + std::string(kThingVertex), head + std::string(kThingFragment));
 
     for (RayLight::Frame& f : x.frames) {
-        f.buffer = ctx_.try_create_buffer(2 * kSlice, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        const VkDeviceSize bytes = 2 * kSlice + kMostThings * sizeof(LightThing);
+        f.buffer = ctx_.try_create_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (f.buffer.mapped == nullptr) {
+            ctx_.destroy_buffer(f.buffer);
+            f.buffer = ctx_.try_create_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        }
         if (f.buffer.mapped == nullptr) return false;
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool = x.things_pool;
+        ai.descriptorSetCount = 1;
+        ai.pSetLayouts = &x.things_layout;
+        VK_CHECK(vkAllocateDescriptorSets(ctx_.device, &ai, &f.pictures));
+    }
+    if (x.bursts != 0) {
+        x.air_now = device(room.air.size() * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (x.air_now.buffer == VK_NULL_HANDLE) return false;
+    }
+    if (x.beams != 0) {
+        x.reached = device(8 * 4096 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        if (x.reached.buffer == VK_NULL_HANDLE) return false;
     }
     VkQueryPoolCreateInfo qci{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    qci.queryCount = kStamps * kFrames;
+    qci.queryCount = 2 * kParts * kFrames;
     VK_CHECK(vkCreateQueryPool(ctx_.device, &qci, nullptr, &x.queries));
     return true;
 }
 
-VkPipeline Renderer::light_draw_pipeline(const std::string& vertex, const std::string& fragment) {
+// (`lay_on`: added to a picture of the scene, no depth.)
+VkPipeline Renderer::light_draw_pipeline(const std::string& vertex, const std::string& fragment, bool lay_on, VkFormat format) {
     shaderc_compile_options_t options = shaderc_compile_options_initialize();
     shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
     shaderc_compile_options_set_optimization_level(options, shaderc_optimization_level_performance);
@@ -746,22 +1432,26 @@ VkPipeline Renderer::light_draw_pipeline(const std::string& vertex, const std::s
     VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    ds.depthTestEnable = ds.depthWriteEnable = VK_TRUE;
+    ds.depthTestEnable = ds.depthWriteEnable = lay_on ? VK_FALSE : VK_TRUE;
     ds.depthCompareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     VkPipelineColorBlendAttachmentState blend{};
     blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT;
+    if (lay_on) {
+        blend.colorWriteMask |= VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+        blend.blendEnable = VK_TRUE;
+        blend.srcColorBlendFactor = blend.dstColorBlendFactor = blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    }
     VkPipelineColorBlendStateCreateInfo cb{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cb.attachmentCount = 1;
     cb.pAttachments = &blend;
-    const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE};
+    const VkDynamicState dynamic[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE};
     VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dyn.dynamicStateCount = 3;
+    dyn.dynamicStateCount = 4;
     dyn.pDynamicStates = dynamic;
-    const VkFormat number = VK_FORMAT_R32_UINT;
     VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     ri.colorAttachmentCount = 1;
-    ri.pColorAttachmentFormats = &number;
-    ri.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT;
+    ri.pColorAttachmentFormats = &format;
+    ri.depthAttachmentFormat = lay_on ? VK_FORMAT_UNDEFINED : VK_FORMAT_D32_SFLOAT;
     VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gpi.pNext = &ri;
     gpi.stageCount = 2;
@@ -790,10 +1480,15 @@ void Renderer::light_stop() {
     for (const VkAccelerationStructureKHR s : {x.top, x.bottom}) {
         if (s != VK_NULL_HANDLE) destroy(ctx_.device, s, nullptr);
     }
-    for (const VkPipeline p : {x.draw, x.rays, x.light}) vkDestroyPipeline(ctx_.device, p, nullptr);
+    for (const VkPipeline p : {x.draw, x.rays, x.light, x.bursts_in_air, x.vertex_light, x.draw_things, x.thing_rays, x.thing_even, x.mirror, x.mirror_even, x.reach, x.beam}) {
+        vkDestroyPipeline(ctx_.device, p, nullptr);
+    }
+    for (const auto& [format, p] : x.lay_beams) vkDestroyPipeline(ctx_.device, p, nullptr);
     vkDestroyPipelineLayout(ctx_.device, x.layout, nullptr);
     vkDestroyDescriptorPool(ctx_.device, x.pool, nullptr);
+    vkDestroyDescriptorPool(ctx_.device, x.things_pool, nullptr);
     vkDestroyDescriptorSetLayout(ctx_.device, x.set_layout, nullptr);
+    vkDestroyDescriptorSetLayout(ctx_.device, x.things_layout, nullptr);
     vkDestroyQueryPool(ctx_.device, x.queries, nullptr);
     for (const VkSampler s : x.samplers) vkDestroySampler(ctx_.device, s, nullptr);
     for (Image& i : x.pictures) destroy_image(i);
@@ -803,6 +1498,9 @@ void Renderer::light_stop() {
     for (RayLight::Frame& f : x.frames) ctx_.destroy_buffer(f.buffer);
     ctx_.destroy_buffer(x.structures);
     ctx_.destroy_buffer(x.tables);
+    ctx_.destroy_buffer(x.vertex_lit);
+    ctx_.destroy_buffer(x.air_now);
+    ctx_.destroy_buffer(x.reached);
     delete light_;
     light_ = nullptr;
 }
@@ -865,7 +1563,10 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
         const auto layer = std::find_if(x.added.begin(), x.added.end(), [&](const RoomLight::Added& a) { return a.indices == d.count; });
         const uint32_t what = layer != x.added.end() ? layer->what : 0;
         skip = what == RoomLight::kPaintedBeam;
-        if (skip) return false;
+        if (skip) {
+            light_beams(color);
+            return false;
+        }
         draw.in_the_air = what == RoomLight::kInTheAir;
         if (!draw.in_the_air) draw.vertex.colours = 0;
     }
@@ -967,6 +1668,23 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.air_lamps = words(x.air_lamps);
         t.room = words(x.top_address);
         t.air_seen = words(x.air_seen);
+        t.air_still = t.air;
+        t.bursts = words(x.burst_seen);
+        t.air_bursts = words(x.burst_air);
+        t.reach = words(x.reached.address);
+        // The bursts that burn now, by the stage's clock (the fourth row's third number of the vertex block 8).
+        light_clock(vs, dc);
+        if (x.show && !x.burning.empty()) {
+            t.many[2] = x.bursts;
+            for (const fireworks::Light& b : x.burning) {
+                if (b.burst >= x.bursts) continue;
+                for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
+            }
+            t.air = words(x.air_now.address);
+        }
+        t.many[1] = x.beams;
+        std::copy(x.beam_lamps, x.beam_lamps + 8, &t.beam_lamps[0][0]);
+        std::memcpy(t.gloss, x.gloss, sizeof(t.gloss));
         std::memcpy(t.counts, x.counts, sizeof(t.counts));
         t.more_counts[0] = x.bulb_count;
         t.more_counts[1] = x.air_count;
@@ -983,6 +1701,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.size[3] = options;
         std::memcpy(t.grid, x.grid, sizeof(t.grid));
         std::memcpy(t.grid_at, x.grid_at, sizeof(t.grid_at));
+        std::memcpy(t.grid_step, x.grid_step, sizeof(t.grid_step));
         for (int i = 0; i < 3; ++i) {
             t.right[i] = view[4 * i];
             t.up[i] = view[4 * i + 1];
@@ -1003,6 +1722,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         turned_back(x.stage, &t.to_room[0][0]);
         t.strength[0] = x.strength;
         if (!light_size(color->image.width, color->image.height)) return false;
+        if (!light_things(t, f->buffer)) return false;
         chunks_touched_ |= touched;
         video_chunks_touched_ |= video_touched;
         const VkDeviceSize plane = VkDeviceSize{x.size.width} * x.size.height * 4;
@@ -1012,21 +1732,37 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.depth = words(x.size.pixels.address + plane);
         t.shadow = words(x.size.pixels.address + 2 * plane);
         t.normal = words(x.size.pixels.address + 3 * plane);
+        t.open = words(x.size.pixels.address + 4 * plane);
+        t.open_depth = words(x.size.pixels.address + 5 * plane);
+        t.mirror = words(x.size.pixels.address + 6 * plane);
+        t.half = words(x.size.pixels.address + 7 * plane);
+        const VkDeviceSize halves = VkDeviceSize{(x.size.width + 1) / 2} * ((x.size.height + 1) / 2);
+        t.beams = words(x.size.pixels.address + 7 * plane + 16 * halves);
+        t.tiles = words(x.size.pixels.address + 7 * plane + 24 * halves);
         std::memcpy(f->buffer.mapped, &t, sizeof(t));
         std::memcpy(f->buffer.mapped + kSlice, &t, sizeof(t));
-        const uint32_t first = x.frame * kStamps;
+        const uint32_t first = x.frame * 2 * kParts;
         if (x.query_written[x.frame]) {
-            uint64_t v[kStamps] = {};
-            if (vkGetQueryPoolResults(ctx_.device, x.queries, first, kStamps, sizeof(v), v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-                const auto ms = [&](uint32_t a, uint32_t b) { return static_cast<double>(v[b] - v[a]) * ctx_.properties.limits.timestampPeriod / 1e6; };
-                for (uint32_t i = 0; i + 1 < kStamps; ++i) x.sum[i] += ms(i, i + 1);
-                x.most = std::max(x.most, ms(0, kStamps - 1));
+            uint64_t v[2 * kParts][2] = {};
+            const VkResult got = vkGetQueryPoolResults(ctx_.device, x.queries, first, 2 * kParts, sizeof(v), v, 16, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if (got == VK_SUCCESS || got == VK_NOT_READY) {
+                double all = 0;
+                for (uint32_t i = 0; i < kParts; ++i) {
+                    if (v[2 * i][1] == 0 || v[2 * i + 1][1] == 0) continue;
+                    const double ms = static_cast<double>(v[2 * i + 1][0] - v[2 * i][0]) * ctx_.properties.limits.timestampPeriod / 1e6;
+                    x.sum[i] += ms;
+                    ++x.times[i];
+                    all += ms;
+                }
+                x.whole += all;
+                x.most = std::max(x.most, all);
                 ++x.timed;
             }
         }
-        x.query_written[x.frame] = false;
-        vkCmdResetQueryPool(cmd(), x.queries, first, kStamps);
-        vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, first);
+        vkCmdResetQueryPool(cmd(), x.queries, first, 2 * kParts);
+        x.query_written[x.frame] = true;
+        light_moving(t);
+        light_stamp(kFightersPart, false);
         x.prepared = x.pass;
         x.lit_frame = frame_number_;
         ++x.passes;
@@ -1054,8 +1790,322 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         f->value = submitted_ + 1;
     }
     const VkDeviceAddress at = f->buffer.address + (stage && x.room_done == x.pass ? kSlice : 0);
+    // (A fighter's vertices: the light at each, if it was worked out.)
+    for (const RayLight::Lit& l : x.lit) {
+        for (const abi::Buffer& b : dc.vb) {
+            if (b.size == 0 || (b.address_lo | VkDeviceAddress{b.address_hi} << 32) != l.buffer) continue;
+            const VkDeviceAddress here = x.vertex_lit.address + VkDeviceSize{l.first} * 4;
+            dc.vs_buf[kLightBuffer] = {static_cast<uint32_t>(here), static_cast<uint32_t>(here >> 32), l.count, 0};
+        }
+    }
     dc.ps_buf[kLightBuffer] = {static_cast<uint32_t>(at), static_cast<uint32_t>(at >> 32), sizeof(TracedFrame), 0};
     return true;
+}
+
+// The stage's clock, and what burns.
+void Renderer::light_clock(const ShaderModule* vs, const abi::DrawConstants& dc) {
+    RayLight& x = *light_;
+    if (x.reading.valid() && x.reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) x.show = x.reading.get();
+    x.burning.clear();
+    if (!x.show) return;
+    float now[4];
+    DeviceBytes at;
+    const abi::Buffer& b = dc.vs_cb[8];
+    if (((vs->info.constant_bank_mask >> 8) & 1) != 0 && b.size >= 80 && locate_bytes((b.address_lo | uint64_t{b.address_hi} << 32) + 64, 16, at) && at.host != nullptr) {
+        std::memcpy(now, at.host, 16);
+        if (std::isfinite(now[2]) && now[2] > 0 && now[2] < 1e6f) x.clock = now[2];
+    }
+    if (!replaying_ && x.clocked != frame_number_) {
+        x.clocked = frame_number_;
+        x.frames_now = x.stage_frames.step(x.clock, shown_fight_frame());
+    }
+    x.show->at(x.clock, x.frames_now, x.burst_strength, x.burning);
+}
+
+// What moves, this pass: its table, and where the light at its vertices goes.
+bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
+    RayLight& x = *light_;
+    if (t.movers != TracedFrame::Address{}) ray_things(x.things);
+    else x.things.clear();
+    x.lit.clear();
+    x.pictures_given = 0;
+    // (More than there are numbers for; or, in the pass in which the stage is
+    // first seen, its own casters among them, which are in the room already:
+    // then nothing is in the light's way this once.)
+    if (x.things.size() > kMostThings || std::any_of(x.things.begin(), x.things.end(), [](const MovingThing& m) { return m.triangles == 0 || m.indices == 0 || m.vertices == 0 || m.stride < 12; })) {
+        x.things.clear();
+        t.movers = {};
+    }
+    uint32_t words_lit = 0;
+    for (const MovingThing& m : x.things) {
+        if (!m.strands || m.triangles == 0 || m.stride == 0) continue;
+        const uint64_t count = uint64_t{m.base_vertex} + m.last + 1; // (its buffer goes on, with what else the frame wrote)
+        const auto same = std::find_if(x.lit.begin(), x.lit.end(), [&](const RayLight::Lit& l) { return l.buffer == m.buffer; });
+        if (count > kMostLit) continue;
+        if (same == x.lit.end()) x.lit.push_back({m.buffer, 0, static_cast<uint32_t>(count)});
+        else same->count = std::max(same->count, static_cast<uint32_t>(count));
+    }
+    for (RayLight::Lit& l : x.lit) {
+        l.first = words_lit;
+        if (l.count > kMostLit - words_lit) l.count = 0;
+        words_lit += l.count;
+    }
+    if (words_lit != 0 && x.vertex_lit.size < VkDeviceSize{words_lit} * 4) {
+        if (x.vertex_lit.buffer != VK_NULL_HANDLE) {
+            submit(true);
+            vkDeviceWaitIdle(ctx_.device);
+            ctx_.destroy_buffer(x.vertex_lit);
+        }
+        x.vertex_lit = ctx_.try_create_buffer(VkDeviceSize{words_lit} * 6 + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (x.vertex_lit.buffer == VK_NULL_HANDLE) return false;
+    }
+    t.many[0] = static_cast<uint32_t>(x.things.size());
+    t.many[3] = words_lit;
+    t.vertex_lit = words(x.vertex_lit.address);
+    t.things = words(tables.address + 2 * kSlice);
+    LightThing* const table = reinterpret_cast<LightThing*>(tables.mapped + 2 * kSlice);
+    for (size_t i = 0; i < x.things.size(); ++i) {
+        const MovingThing& m = x.things[i];
+        LightThing row{};
+        const auto put = [](VkDeviceAddress a, uint32_t* to) {
+            to[0] = static_cast<uint32_t>(a);
+            to[1] = static_cast<uint32_t>(a >> 32);
+        };
+        put(m.vertices, row.vertices);
+        put(m.indices, row.indices);
+        row.stride = m.stride / 4;
+        row.count = m.triangles;
+        row.last = m.last;
+        row.flags = m.strands ? kThingHair : 0;
+        row.lit = ~0u;
+        row.picture = -1;
+        row.pad[0] = 0;
+        for (const RayLight::Lit& l : x.lit) {
+            if (l.buffer == m.buffer && uint64_t{m.base_vertex} + m.last < l.count) row.lit = l.first + m.base_vertex;
+        }
+        std::memcpy(row.world, m.world, sizeof(row.world));
+        std::memcpy(&table[i], &row, sizeof(row));
+    }
+    return true;
+}
+
+// A scene's draw of something that moves: what it shows of it, for the mirrors and for the next pass.
+void Renderer::light_fighter(const ShaderModule* vs, const ShaderModule* ps, const Registers& regs, const Draw& d, const abi::DrawConstants& dc, VkImageView picture) {
+    RayLight& x = *light_;
+    if (ps->lit_by != LitBy::kFighter || d.source != Draw::kIndexBuffer) return;
+    auto hair = x.hair_shaders.find(ps);
+    if (hair == x.hair_shaders.end()) hair = x.hair_shaders.emplace(ps, ps->info.glsl.find("kTlHair = true") != std::string::npos).first;
+    if (hair->second) ray_hair(d);
+    const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
+    x.shown_things[RayLight::draw_key(d.index_address, d.count)] = {frame_number_, static_cast<uint8_t>(mode & 3), ((mode >> 2) & 1) != 0};
+    if (x.prepared != x.pass || x.room_done == x.pass || picture == VK_NULL_HANDLE) return; // (the mirrors have looked already)
+    auto corner = x.corners.find(vs);
+    if (corner == x.corners.end()) { // (two half floats: the first such it reads)
+        RayLight::Corner c;
+        uint64_t hash = 0;
+        if (const Program* fetch = program(regs[reg::SQ_PGM_START_FS] << 8, regs[reg::SQ_PGM_START_FS + 4] << 3, hash)) {
+            for (const auto& clause : fetch->vtx_clauses) {
+                for (const VtxInstruction& v : clause) {
+                    const uint32_t buffer = v.buffer_id - 160;
+                    if (buffer >= 16 || v.data_format != 0x10 || v.endian != 1 || c.buffer != UINT32_MAX) continue;
+                    c = {buffer, v.offset};
+                }
+            }
+        }
+        corner = x.corners.emplace(vs, c).first;
+    }
+    if (corner->second.buffer == UINT32_MAX) return;
+    const abi::Buffer& b = dc.vb[corner->second.buffer];
+    if (b.size == 0 || b.stride == 0) return;
+    RayLight::Frame& f = x.frames[x.frame];
+    int32_t given = -1;
+    for (size_t i = 0; i < x.things.size(); ++i) {
+        const MovingThing& m = x.things[i];
+        if (m.index_address != d.index_address || m.index_count != d.count || m.triangles == 0) continue;
+        if ((uint64_t{m.last} + m.base_vertex + 1) * b.stride + corner->second.offset > b.size) continue;
+        LightThing row;
+        const VkDeviceSize at = 2 * kSlice + i * sizeof(row);
+        if (given < 0) {
+            if (x.pictures_given >= kThingPictures) return;
+            given = static_cast<int32_t>(x.pictures_given++);
+            const VkDescriptorImageInfo image{VK_NULL_HANDLE, picture, VK_IMAGE_LAYOUT_GENERAL};
+            VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            w.dstSet = f.pictures;
+            w.dstArrayElement = static_cast<uint32_t>(given);
+            w.descriptorCount = 1;
+            w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            w.pImageInfo = &image;
+            vkUpdateDescriptorSets(ctx_.device, 1, &w, 0, nullptr);
+        }
+        const VkDeviceAddress from = (b.address_lo | VkDeviceAddress{b.address_hi} << 32) + uint64_t{m.base_vertex} * b.stride + corner->second.offset;
+        const uint32_t corners[4] = {static_cast<uint32_t>(from), static_cast<uint32_t>(from >> 32), b.stride, 0};
+        std::memcpy(f.buffer.mapped + at + offsetof(LightThing, corners), corners, 12);
+        std::memcpy(f.buffer.mapped + at + offsetof(LightThing, picture), &given, 4);
+        const uint32_t flags = (m.strands ? kThingHair : 0) | kThingSwapped;
+        std::memcpy(f.buffer.mapped + at + offsetof(LightThing, flags), &flags, 4);
+    }
+}
+
+void Renderer::light_stamp(uint32_t part, bool end) {
+    vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, light_->queries, (light_->frame * kParts + part) * 2 + end);
+}
+
+// Before the first fighter: how much of the light arrives at what moves.
+void Renderer::light_moving(const TracedFrame& t) {
+    RayLight& x = *light_;
+    if (rendering_) end_rendering();
+    else barrier();
+    // (No picture of this pass's things yet: each has a plain one until its draw comes.)
+    {
+        const VkDescriptorImageInfo none{VK_NULL_HANDLE, null_texture().view, VK_IMAGE_LAYOUT_GENERAL};
+        const std::vector<VkDescriptorImageInfo> all(kThingPictures, none);
+        VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        w.dstSet = x.frames[x.frame].pictures;
+        w.descriptorCount = kThingPictures;
+        w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        w.pImageInfo = all.data();
+        vkUpdateDescriptorSets(ctx_.device, 1, &w, 0, nullptr);
+    }
+    VkCommandBuffer c = cmd();
+    const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    Job job{};
+    job.frame = words(x.frames[x.frame].buffer.address);
+    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.layout, 0, 1, &x.size.set, 0, nullptr);
+    light_stamp(kHairPart, false);
+    if (t.many[2] != 0) {
+        job.count = x.air_count;
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.bursts_in_air);
+        vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
+        vkCmdDispatch(c, (x.air_count + 63) / 64, 1, 1);
+    }
+    bool any = false;
+    for (size_t i = 0; i < x.things.size(); ++i) {
+        const MovingThing& m = x.things[i];
+        if (!m.strands || m.triangles == 0) continue;
+        // (Its solid and its tested triangles share their vertices.)
+        if (i != 0 && x.things[i - 1].vertices == m.vertices && x.things[i - 1].last == m.last && x.things[i - 1].index_address == m.index_address) continue;
+        if (!any) vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.vertex_light);
+        any = true;
+        job.thing = static_cast<uint32_t>(i);
+        job.first = m.first;
+        job.count = m.last - m.first + 1;
+        vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
+        vkCmdDispatch(c, (job.count + 3) / 4, 1, 1);
+    }
+    barrier();
+    light_stamp(kHairPart, true);
+    light_stamp(kThingsPart, false);
+    light_begin_draw(t, x.draw_things);
+    for (size_t i = 0; i < x.things.size(); ++i) {
+        const MovingThing& m = x.things[i];
+        if (m.strands || m.triangles == 0) continue;
+        // As the scene draws it, once that was seen; something it no longer draws casts its shadow and is not shown.
+        const auto shown = x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
+        if (shown != x.shown_things.end() && shown->second.frame + 3 < frame_number_) continue;
+        const uint8_t cull = shown != x.shown_things.end() ? shown->second.cull : 0;
+        if (cull == 3) continue;
+        job.thing = static_cast<uint32_t>(i);
+        job.tested = m.tested;
+        job.first = 0;
+        job.count = m.triangles;
+        vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
+        vkCmdSetCullMode(c, cull == 2 ? VK_CULL_MODE_BACK_BIT : cull == 1 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE);
+        vkCmdSetFrontFace(c, shown != x.shown_things.end() && shown->second.clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
+        vkCmdDraw(c, m.triangles * 3, 1, 0, 0);
+    }
+    vkCmdEndRendering(c);
+    barrier();
+    light_stamp(kThingsPart, true);
+    for (const auto& [pipeline, part] : {std::pair{x.thing_rays, kThingRaysPart}, std::pair{x.thing_even, kThingEvenPart}}) {
+        light_stamp(part, false);
+        vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdDispatch(c, (t.size[0] + 7) / 8, (t.size[1] + 7) / 8, 1);
+        barrier();
+        light_stamp(part, true);
+    }
+    std::erase_if(x.shown_things, [&](const auto& e) { return e.second.frame + 1800 < frame_number_; });
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
+}
+
+// A drawing of our own into the picture of triangles.
+void Renderer::light_begin_draw(const TracedFrame& t, VkPipeline pipeline) {
+    RayLight& x = *light_;
+    VkCommandBuffer c = cmd();
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = x.size.numbers.view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    da = ca;
+    da.imageView = x.size.depth.view;
+    da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    da.clearValue.depthStencil.depth = 1.0f;
+    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    info.renderArea = {{0, 0}, {t.size[0], t.size[1]}};
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &ca;
+    info.pDepthAttachment = &da;
+    vkCmdBeginRendering(c, &info);
+    const VkViewport viewport{t.viewport[0], t.viewport[1], t.viewport[2], t.viewport[3], 0.0f, 1.0f};
+    vkCmdSetViewport(c, 0, 1, &viewport);
+    vkCmdSetScissor(c, 0, 1, &info.renderArea);
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.layout, 0, 1, &x.size.set, 0, nullptr);
+}
+
+// In place of the title's painted beams: the first of them in a pass brings ours.
+void Renderer::light_beams(const Target* color) {
+    RayLight& x = *light_;
+    if (x.beams == 0 || x.beams_done == x.pass || x.room_done != x.pass || color->image.width != x.shown[0] || color->image.height != x.shown[1]) return;
+    x.beams_done = x.pass;
+    const uint32_t format = static_cast<uint32_t>(color->image.format);
+    auto lay = x.lay_beams.find(format);
+    if (lay == x.lay_beams.end()) {
+        lay = x.lay_beams.emplace(format, light_draw_pipeline(x.head + std::string(kWholeVertex), x.head + std::string(kBeamsFragment), true, color->image.format)).first;
+    }
+    if (rendering_) end_rendering();
+    else barrier();
+    x.frames[x.frame].value = submitted_ + 1;
+    VkCommandBuffer c = cmd();
+    const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+    Job job{};
+    job.frame = words(x.frames[x.frame].buffer.address + kSlice);
+    light_stamp(kBeamsPart, false);
+    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.layout, 0, 1, &x.size.set, 0, nullptr);
+    vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.reach);
+    vkCmdDispatch(c, x.beams * 64, 1, 1);
+    barrier();
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.beam);
+    vkCmdDispatch(c, ((x.shown[0] + 1) / 2 + 7) / 8, ((x.shown[1] + 1) / 2 + 7) / 8, 1);
+    barrier();
+    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = color->image.view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    info.renderArea = {{0, 0}, {x.shown[0], x.shown[1]}};
+    info.layerCount = 1;
+    info.colorAttachmentCount = 1;
+    info.pColorAttachments = &ca;
+    vkCmdBeginRendering(c, &info);
+    const VkViewport viewport{0, 0, static_cast<float>(x.shown[0]), static_cast<float>(x.shown[1]), 0.0f, 1.0f};
+    vkCmdSetViewport(c, 0, 1, &viewport);
+    vkCmdSetScissor(c, 0, 1, &info.renderArea);
+    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, lay->second);
+    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.layout, 0, 1, &x.size.set, 0, nullptr);
+    vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
+    vkCmdSetCullMode(c, VK_CULL_MODE_NONE);
+    vkCmdSetFrontFace(c, VK_FRONT_FACE_COUNTER_CLOCKWISE);
+    vkCmdDraw(c, 3, 1, 0, 0);
+    vkCmdEndRendering(c);
+    barrier();
+    light_stamp(kBeamsPart, true);
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
 }
 
 // The pictures and buffers for the scene's size.
@@ -1070,7 +2120,7 @@ bool Renderer::light_size(uint32_t width, uint32_t height) {
     destroy_image(x.size.depth);
     ctx_.destroy_buffer(x.size.pixels);
     x.size.width = x.size.height = 0;
-    x.size.pixels = ctx_.try_create_buffer(VkDeviceSize{width} * height * 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    x.size.pixels = ctx_.try_create_buffer(VkDeviceSize{width} * height * 28 + VkDeviceSize{(width + 1) / 2} * ((height + 1) / 2) * 24 + VkDeviceSize{(width + 7) / 8} * ((height + 7) / 8) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (x.size.pixels.buffer == VK_NULL_HANDLE) return false;
     x.size.numbers = create_image(VK_FORMAT_R32_UINT, VK_IMAGE_ASPECT_COLOR_BIT, width, height, 1, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_VIEW_TYPE_2D);
     x.size.depth = create_image(VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT, width, height, 1, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_VIEW_TYPE_2D);
@@ -1104,37 +2154,15 @@ void Renderer::light_room(const TracedFrame& t) {
     else barrier();
     x.shown[0] = t.size[0];
     x.shown[1] = t.size[1];
-    x.query_written[x.frame] = true;
     VkCommandBuffer c = cmd();
-    uint32_t stamp_at = x.frame * kStamps + 1;
-    const auto time = [&] { vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, stamp_at++); };
-    time();
+    light_stamp(kFightersPart, true);
+    light_stamp(kRoomPart, false);
     Job job{};
     job.frame = words(x.frames[x.frame].buffer.address + kSlice);
     job.list = words(x.lists);
     const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
-
-    VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO}, da{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    ca.imageView = x.size.numbers.view;
-    ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
-    ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    da = ca;
-    da.imageView = x.size.depth.view;
-    da.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    da.clearValue.depthStencil.depth = 1.0f;
-    VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    info.renderArea = {{0, 0}, {t.size[0], t.size[1]}};
-    info.layerCount = 1;
-    info.colorAttachmentCount = 1;
-    info.pColorAttachments = &ca;
-    info.pDepthAttachment = &da;
-    vkCmdBeginRendering(c, &info);
-    const VkViewport viewport{t.viewport[0], t.viewport[1], t.viewport[2], t.viewport[3], 0.0f, 1.0f};
-    vkCmdSetViewport(c, 0, 1, &viewport);
-    vkCmdSetScissor(c, 0, 1, &info.renderArea);
-    vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.draw);
-    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.layout, 0, 1, &x.size.set, 0, nullptr);
+    light_begin_draw(t, x.draw);
+    vkCmdSetFrontFace(c, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     for (const RayLight::List& l : x.draws) {
         job.first = l.first;
         job.tested = l.tested;
@@ -1144,15 +2172,25 @@ void Renderer::light_room(const TracedFrame& t) {
     }
     vkCmdEndRendering(c);
     barrier();
-    time();
-    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.layout, 0, 1, &x.size.set, 0, nullptr);
+    light_stamp(kRoomPart, true);
+    const VkDescriptorSet sets[2] = {x.size.set, x.frames[x.frame].pictures};
+    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.layout, 0, 2, sets, 0, nullptr);
     vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
-    for (const VkPipeline p : {x.rays, x.light}) {
+    const auto pass = [&](VkPipeline p, uint32_t cell) {
         vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, p);
-        vkCmdDispatch(c, (t.size[0] + 7) / 8, (t.size[1] + 7) / 8, 1);
+        vkCmdDispatch(c, (t.size[0] + cell - 1) / cell, (t.size[1] + cell - 1) / cell, 1);
         barrier();
-        time();
-    }
+    };
+    light_stamp(kRaysPart, false);
+    pass(x.rays, 8);
+    light_stamp(kRaysPart, true);
+    light_stamp(kMirrorPart, false);
+    pass(x.mirror, 16);
+    pass(x.mirror_even, 16);
+    light_stamp(kMirrorPart, true);
+    light_stamp(kLightPart, false);
+    pass(x.light, 8);
+    light_stamp(kLightPart, true);
     bound_pipeline_ = nullptr;
     dynamic_valid_ = false;
 }
@@ -1167,14 +2205,18 @@ void Renderer::light_statistics() {
     if (now - x.window < 5000) return;
     x.window = now;
     if (x.passes != 0 && x.timed != 0) {
-        const double n = static_cast<double>(x.timed), m = static_cast<double>(x.passes);
-        std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: the room drawn %.3f ms, rays %.3f, filter and light %.3f (all %.3f), the fighters' draws before them %.3f (with those %.3f the most); "
-                             "%.1f draws with the new light, %.1f painted shadows left out\n",
-                     static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], x.sum[1] / n, x.sum[2] / n, x.sum[3] / n,
-                     (x.sum[1] + x.sum[2] + x.sum[3]) / n, x.sum[0] / n, x.most, static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m);
+        const double m = static_cast<double>(x.passes);
+        const auto ms = [&](uint32_t part) { return x.times[part] != 0 ? x.sum[part] / static_cast<double>(x.times[part]) : 0.0; };
+        std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
+                             "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
+                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things, %u lit vertices, %zu bursts at %.2f s\n",
+                     static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], ms(kHairPart), ms(kThingsPart), ms(kThingRaysPart), ms(kThingEvenPart), ms(kFightersPart),
+                     ms(kRoomPart), ms(kRaysPart), ms(kMirrorPart), ms(kLightPart), ms(kBeamsPart), x.whole / static_cast<double>(x.timed), x.most,
+                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock);
     }
     std::fill(std::begin(x.sum), std::end(x.sum), 0.0);
-    x.most = 0;
+    std::fill(std::begin(x.times), std::end(x.times), 0);
+    x.most = x.whole = 0;
     x.timed = x.passes = x.lit_draws = x.left_out = x.plain_draws = 0;
 }
 

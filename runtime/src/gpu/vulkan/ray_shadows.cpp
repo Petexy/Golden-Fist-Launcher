@@ -237,7 +237,14 @@ struct Renderer::RayShadows {
         float bias = 0;
         uint8_t cull = 0; // 1 front, 2 back (the title's bits)
         bool counter_clockwise = true, up = true;
+        // For the traced light: which of the title's draws it is, its vertices'
+        // buffer, and whether it is a fighter's hair (seen at its scene's draw).
+        uint32_t index_address = 0, index_count = 0, base_vertex = 0;
+        uint64_t buffer_size = 0;
+        bool hair = false;
     };
+    std::vector<std::pair<uint32_t, bool>> entries; // the casters' table: which of `casters`, and whether its cut-out triangles
+    std::unordered_map<uint64_t, uint64_t> hair;    // draws of hair, by indices' address and number: the last frame
 
     PFN_vkGetAccelerationStructureBuildSizesKHR sizes = nullptr;
     PFN_vkCreateAccelerationStructureKHR create = nullptr;
@@ -642,6 +649,10 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
     c.draw = draw_index;
     c.world = world;
     c.bias = bias[2];
+    c.index_address = d.index_address;
+    c.index_count = d.count;
+    c.base_vertex = dc.base_vertex;
+    c.hair = x.hair.contains(uint64_t{d.index_address} << 32 | d.count);
     const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
     c.cull = mode & 3;
     // (Nothing of it is ever drawn: an extra frame has to know that too.)
@@ -875,6 +886,7 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
         }
         c.triangles = shape_memory;
         c.buffer = at;
+        c.buffer_size = b.size;
     } else {
         const uint8_t* at = guest_vertices(layout.position, layout.position_offset, 12);
         if (at == nullptr) return give_up("a caster's vertices");
@@ -1059,13 +1071,16 @@ bool Renderer::ray_build(const Target* picture) {
         out[1] = static_cast<uint32_t>(a >> 32);
     };
     // Hair, lace: most of it holes and strands.
-    const auto strands = [](const RayShadows::Caster& c) { return c.mesh == nullptr && c.tested > c.solid; };
+    const auto strands = [](const RayShadows::Caster& c) { return c.mesh == nullptr && (c.tested > c.solid || c.hair); };
+    x.entries.clear();
     const auto entry = [&](const RayShadows::Caster& c) { // (one for each of its geometries)
         RayCaster e{};
         e.bias = c.bias;
         e.kind = (c.mesh == nullptr ? 1u : 0u) | (strands(c) ? 2u : 0u);
-        if (c.solid != 0) table[entries++] = e;
+        const uint32_t which = static_cast<uint32_t>(&c - x.casters.data()); // (all of them are the list's own)
+        if (c.solid != 0) table[entries++] = e, x.entries.push_back({which, false});
         if (c.tested != 0) {
+            x.entries.push_back({which, true});
             address_words(x.at(x.data, *c.corners), e.corners);
             address_words(x.at(x.data, c.alpha->memory), e.alpha);
             e.size = c.alpha->width | c.alpha->height << 16;
@@ -1289,8 +1304,12 @@ bool Renderer::ray_build(const Target* picture) {
                 triangles(b, c->vertices, c->stride, c->indices->last, x.at(x.data, *c->triangles), c->solid,
                           c->tested);
             }
+            // (For the light of a whole room many more rays go through it. "Allow
+            // update" is never used: a driver builds those much faster, and
+            // rays cross them all but as fast.)
             prepare(b, x.skinned[n], VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-                    VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR);
+                    light_on() ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR
+                               : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR);
         }
         instance(*g.like, g.flags, entries, x.skinned[n].address);
         for (const auto* c : g.casters) entry(*c);
@@ -1558,6 +1577,7 @@ void Renderer::ray_free() {
             if (old(a.used) && a.back.buffer != VK_NULL_HANDLE) x.gone.push_back({submitted_ + 1, {}, {}, a.back});
         }
         sweep(x.alphas);
+        std::erase_if(x.hair, [&](const auto& e) { return old(e.second); });
     }
     if (x.gone.empty()) return;
     uint64_t done = 0;
@@ -1621,6 +1641,35 @@ void Renderer::ray_structure(VkDeviceAddress& structure, VkDeviceAddress& caster
     structure = head.structure[0] | VkDeviceAddress{head.structure[1]} << 32;
     casters = head.casters[0] | VkDeviceAddress{head.casters[1]} << 32;
 }
+
+// The same casters for the traced light, in their table's order.
+void Renderer::ray_things(std::vector<MovingThing>& out) const {
+    out.clear();
+    const RayShadows& x = *rays_;
+    for (const auto& [which, tested] : x.entries) {
+        const RayShadows::Caster& c = x.casters[which];
+        MovingThing& t = out.emplace_back();
+        t.vertices = c.vertices;
+        t.indices = c.triangles != nullptr ? x.at(x.data, *c.triangles) + (tested ? uint64_t{c.solid} * 12 : 0) : 0;
+        t.stride = c.stride;
+        t.triangles = c.mesh != nullptr ? 0 : tested ? c.tested : c.solid; // (a stage's: none, it is in the room)
+        t.first = c.indices->first;
+        t.last = c.indices->last;
+        t.buffer = c.buffer;
+        t.buffer_size = c.buffer_size;
+        t.index_address = c.index_address;
+        t.index_count = c.index_count;
+        t.base_vertex = c.base_vertex;
+        t.cull = c.cull;
+        t.counter_clockwise = c.counter_clockwise;
+        t.tested = tested;
+        t.strands = c.mesh == nullptr && (c.tested > c.solid || c.hair);
+        std::memcpy(t.world, c.world.data(), sizeof(t.world));
+    }
+}
+
+// A draw of the scene that is a fighter's hair: its shadow caster lets light through from the next frame on.
+void Renderer::ray_hair(const Draw& d) { rays_->hair[uint64_t{d.index_address} << 32 | d.count] = frame_number_; }
 
 RayLook Renderer::ray_look() const { return rays_->look; }
 

@@ -963,8 +963,29 @@ the player's own game and never part of the repository).
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of one known mesh of it, and from the step
   the frame's first stage draw took since the last frame.
-- **Fighters** (a plain form): rays to the chandelier's bulbs in the key
-  light's place, the light stored for points in the air in the ambient one's.
+- **Fighters**: before the first one is drawn, our own drawing of the shadow
+  map's casters says which of their triangles is at each pixel; from there go
+  two rays to the chandelier's bulbs, one to another lamp and two short ones
+  for folds and the floor, once a pixel however much lies over another there,
+  and the same filter evens them out. The title's shaders read the four
+  numbers. The chandelier stands in the key light's place, the light stored
+  for points in the air in one fill light's, the brightest other lamp in the
+  other's; skin, cloth, hair, highlights and rims are the title's formulas.
+- **Hair** has the light at its vertices, worked out by a compute pass and
+  handed on by the vertex shader (`hand_on_light()`): no grain and no filter
+  over its strands. What a shadow caster is (hair or not, how it is culled) is
+  learned from its draw in the scene and used from the next frame on.
+- **Mirrors**: a ray in the place of the painted cube maps. On the stage one
+  for four pixels, before its draws; on fighters one from the title's own
+  shader, only where the pixel is the one that is seen. Its light is worked
+  out where it ends, without rays of its own.
+- **Beams**: in place of the title's painted cones one for each lamp in the
+  room's list, twelve steps through its cone at half size, as far as its light
+  gets past the room and the fighters.
+- **Fireworks** (`gpu/stage_fireworks.cpp`): the bursts that burn at the
+  stage's clock, no others. Each has a share of its own at every point of the
+  room and of the air, multiplied by what it gives at that moment. Fighters
+  throw no shadow in their light.
 - Every number that leads behind an address is held inside its table, the
   file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
   looked at before it is sent, each loop ends.
@@ -974,11 +995,11 @@ the player's own game and never part of the repository).
   is at their place now.
 
 `TTT2_RT_STATS=1` prints what the passes and the fighters' draws take on the
-GPU (the fighters' rays are the dear part: one set for every pixel drawn,
-covered later or not); `TTT2_RT_LIGHT_RAYS` and `TTT2_RT_LIGHT_OPTIONS` (1
+GPU; `TTT2_RT_LIGHT_RAYS` and `TTT2_RT_LIGHT_OPTIONS` (1
 rays for close shade, 2 for the lamps besides the first) change them for a
-test. The whole game runs
-on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
+test, `TTT2_RT_LIGHT_BURSTS` the fireworks' strength, and `TTT2_RENDER_SCALE`
+draws at a size no setting has. `TTT2_RT_LIGHT_SHOW` is a folder with the
+stage's own files, for its fireworks. The whole game runs on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
 frames a second in a fight): a new build of this starts there, with the
 validation layer, before it sees a graphics card.
 

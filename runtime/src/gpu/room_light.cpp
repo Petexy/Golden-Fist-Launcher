@@ -1,5 +1,6 @@
 #include "gpu/room_light.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -8,7 +9,7 @@
 namespace cafe::gpu {
 namespace {
 
-constexpr uint32_t kMagic = 0x4D524C54u, kVersion = 1; // "TLRM"
+constexpr uint32_t kMagic = 0x4D524C54u, kVersion = 2; // "TLRM"
 constexpr uint32_t kMost = 1u << 26;                   // of anything
 
 struct Reader {
@@ -55,12 +56,17 @@ bool RoomLight::sound(std::string& why) const {
     const uint64_t cells = uint64_t{grid[0]} * grid[1] * grid[2];
     if (grid[0] < 2 || grid[1] < 2 || grid[2] < 2 || cells > kMost || air.size() != cells * 36 || air_lamps.size() != cells * 2 ||
         air_seen.size() != cells * 16 ||
-        !(grid_at[3] > 0)) {
+        !(grid_step[0] > 0) || !(grid_step[1] > 0) || !(grid_step[2] > 0)) {
         return no("the air's points");
     }
     if (!numbers(&vertices[0].place[0], vertices.size() * sizeof(Vertex) / 4) || !numbers(air.data(), air.size()) ||
-        !numbers(bulbs.data(), bulbs.size()) || !numbers(grid_at, 4)) {
+        !numbers(bulbs.data(), bulbs.size()) || !numbers(grid_at, 4) || !numbers(grid_step, 4) || !numbers(gloss, 7)) {
         return no("a number");
+    }
+    if (bursts > 8 || burst_seen.size() != (bursts != 0 ? rest.size() * 2 : 0) || burst_air.size() != (bursts != 0 ? cells * 36 : 0)) return no("the bursts");
+    if (beams.size() > 8) return no("too many beams");
+    for (const uint32_t b : beams) {
+        if (b >= lamps.size()) return no("a beam's lamp");
     }
     const auto known_lamps = [&](const uint32_t* two) {
         for (int k = 0; k < 8; ++k) {
@@ -94,6 +100,63 @@ bool RoomLight::sound(std::string& why) const {
     return true;
 }
 
+// Each triangle's colour: its picture's, over the 8 x 8 texels round its middle's.
+void RoomLight::mean_colours() {
+    struct Small {
+        uint32_t width = 0, height = 0;
+        std::vector<float> texels;
+    };
+    std::vector<Small> small(pictures.size());
+    for (size_t i = 0; i < pictures.size(); ++i) {
+        const Picture& p = pictures[i];
+        Small& s = small[i];
+        s.width = (p.width + 7) / 8;
+        s.height = (p.height + 7) / 8;
+        s.texels.assign(size_t{s.width} * s.height * 4, 0.0f);
+        for (uint32_t y = 0; y < p.height; ++y) {
+            for (uint32_t x = 0; x < p.width; ++x) {
+                float* const to = &s.texels[(size_t{y / 8} * s.width + x / 8) * 4];
+                const uint8_t* const from = &p.pixels[(size_t{y} * p.width + x) * 4];
+                for (int c = 0; c < 3; ++c) to[c] += static_cast<float>(from[c]) / 255.0f;
+                to[3] += 1;
+            }
+        }
+    }
+    const auto packed = [](const float* c) { // RGB9E5
+        const float most = std::max({c[0], c[1], c[2], 1.6e-5f});
+        int e = std::max(-16, static_cast<int>(std::floor(std::log2(most)))) + 16;
+        float unit = std::ldexp(1.0f, e - 24);
+        if (static_cast<int>(most / unit + 0.5f) == 512) unit *= 2, ++e;
+        const auto part = [&](float v) { return static_cast<uint32_t>(v / unit + 0.5f); };
+        return part(c[0]) | part(c[1]) << 9 | part(c[2]) << 18 | static_cast<uint32_t>(e) << 27;
+    };
+    for (Triangle& t : triangles) {
+        const Mesh& m = meshes[t.mesh];
+        float colour[3] = {1, 1, 1};
+        if (m.picture >= 0) {
+            const Small& s = small[static_cast<size_t>(m.picture)];
+            float u = 0, v = 0;
+            for (const uint32_t c : t.corner) {
+                u += vertices[c].u / 3;
+                v += vertices[c].v / 3;
+            }
+            const auto place = [](float x, uint32_t n, int32_t wrap) { // (0 repeats, 1 mirrors, 2 stays at the edge)
+                if (!std::isfinite(x)) x = 0;
+                if (wrap == 2) x = std::clamp(x, 0.0f, 1.0f);
+                else {
+                    const float turns = std::floor(x);
+                    x -= turns;
+                    if (wrap == 1 && std::fmod(std::fabs(turns), 2.0f) == 1.0f) x = 1 - x;
+                }
+                return std::min(static_cast<uint32_t>(x * static_cast<float>(n)), n - 1);
+            };
+            const float* const texel = &s.texels[(size_t{place(v, s.height, m.picture_wrap / 3)} * s.width + place(u, s.width, m.picture_wrap % 3)) * 4];
+            for (int c = 0; c < 3; ++c) colour[c] = texel[c] / std::max(texel[3], 1.0f);
+        }
+        t.colour = packed(colour);
+    }
+}
+
 bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::string& why) {
     room = {};
     Reader in{data, size};
@@ -110,6 +173,7 @@ bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::st
         }
     }
     in.take(room.grid_at, 16);
+    in.take(room.grid_step, 16);
     struct FileVertex {
         float place[3], normal[3], tangent[3], across[3], uv[2], colour[4];
     };
@@ -160,6 +224,17 @@ bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::st
     } else { // (all of each)
         room.air_seen.assign(in.ok ? size_t{head[9]} * 16 : 0, ~0u);
     }
+    if (in.ok && in.left != 0) {
+        uint32_t n = 0;
+        in.take(&n, 4);
+        in.table(room.beams, n);
+        in.take(room.gloss, sizeof(room.gloss));
+        in.take(&room.bursts, 4);
+        if (room.bursts != 0) {
+            in.table(room.burst_seen, size_t{head[8]} * 2);
+            in.table(room.burst_air, size_t{head[9]} * 36);
+        }
+    }
     if (!in.ok) {
         why = "cut short";
         return false;
@@ -194,7 +269,9 @@ bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::st
         o.cones = static_cast<float>(l.cones);
         room.lamps.push_back(o);
     }
-    return room.sound(why);
+    if (!room.sound(why)) return false;
+    room.mean_colours();
+    return true;
 }
 
 bool read_room_light(const std::string& path, RoomLight& room, std::string& why) {

@@ -28,13 +28,14 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Tl
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer TlWords { uint w[]; };
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TlFrame {
     uvec2 movers, casters, vertices, triangles, meshes, lamps, bulbs, rest, seen0, seen1, air, air_lamps, light, depth, shadow,
-        normal, room, air_seen;
-    uvec4 counts, more, size;
+        normal, room, air_seen, things, vertex_lit, open, open_depth, tiles, mirror, half_, beams, reach, air_still, bursts, air_bursts;
+    uvec4 counts, more, many, size;
     ivec4 grid;
-    vec4 grid_at;
+    vec4 grid_at, grid_step;
     vec4 eye, right, up, back, lens, viewport;
     vec4 to_room[4], to_world[4];
-    vec4 strength;
+    vec4 strength, burst[8], gloss[2];
+    uvec4 beam_lamps[2];
 };
 float tl_top(vec3 a) { return max(a.x, max(a.y, a.z)); }
 float tl_bright(vec3 a) { return dot(a, vec3(0.2126, 0.7152, 0.0722)); }
@@ -119,6 +120,15 @@ TlPoints tl_points(TlFrame f, uvec4 t, vec2 b, bool behind) {
 vec3 tl_rest(TlFrame f, TlPoints p) {
     vec3 e = vec3(0.0);
     for (int k = 0; k < 4; ++k) e += tl_unpack(TlWords(f.rest).w[p.i[k]]) * p.w[k];
+    if (f.many.z != 0u) { // the bursts: each one's share (its root, a byte) x what it gives now
+        vec4 a = vec4(0.0), b = vec4(0.0);
+        for (int k = 0; k < 4; ++k) {
+            vec4 low = unpackUnorm4x8(TlWords(f.bursts).w[2u * p.i[k]]), high = unpackUnorm4x8(TlWords(f.bursts).w[2u * p.i[k] + 1u]);
+            a += low * low * (2.0 * p.w[k]);
+            b += high * high * (2.0 * p.w[k]);
+        }
+        for (int k = 0; k < 4; ++k) e += a[k] * f.burst[k].xyz + b[k] * f.burst[k + 4].xyz;
+    }
     return e;
 }
 void tl_seen(TlFrame f, TlPoints p, out vec4 a, out vec4 b) {
@@ -155,7 +165,7 @@ vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
 // The light in the air: from all around, by direction, and which lamps reach there.
 struct TlAir { vec3 c[9]; uvec2 lamps; vec3 at; uint cell; };
 TlAir tl_air(TlFrame f, vec3 p) {
-    vec3 g = clamp((p - f.grid_at.xyz) / f.grid_at.w, vec3(0.0), vec3(f.grid.xyz - 1) - 0.001);
+    vec3 g = clamp((p - f.grid_at.xyz) / f.grid_step.xyz, vec3(0.0), vec3(f.grid.xyz - 1) - 0.001);
     if (!(dot(g, g) < 1e12)) g = vec3(0.0);
     ivec3 a = clamp(ivec3(g), ivec3(0), max(f.grid.xyz - 2, ivec3(0)));
     vec3 r = g - vec3(a);
@@ -177,6 +187,19 @@ TlAir tl_air(TlFrame f, vec3 p) {
     int cell = clamp((a.z * f.grid.y + a.y) * f.grid.x + a.x, 0, last) * 2;
     o.lamps = uvec2(TlWords(f.air_lamps).w[cell], TlWords(f.air_lamps).w[cell + 1]);
     o.at = r;
+    o.cell = uint(cell) * 8u;
+    return o;
+}
+// The same without the light from all around: which lamps, and where in the cell.
+TlAir tl_cell_lamps(TlFrame f, vec3 p) {
+    vec3 g = clamp((p - f.grid_at.xyz) / f.grid_step.xyz, vec3(0.0), vec3(f.grid.xyz - 1) - 0.001);
+    if (!(dot(g, g) < 1e12)) g = vec3(0.0);
+    ivec3 a = clamp(ivec3(g), ivec3(0), max(f.grid.xyz - 2, ivec3(0)));
+    TlAir o;
+    for (int k = 0; k < 9; ++k) o.c[k] = vec3(0.0);
+    int cell = clamp((a.z * f.grid.y + a.y) * f.grid.x + a.x, 0, int(f.more.y) - 1) * 2;
+    o.lamps = uvec2(TlWords(f.air_lamps).w[cell], TlWords(f.air_lamps).w[cell + 1]);
+    o.at = g - vec3(a);
     o.cell = uint(cell) * 8u;
     return o;
 }
@@ -235,8 +258,163 @@ bool tl_find(TlFrame f, vec3 p, vec3 way, out uint triangle, out vec2 b) {
     b = rayQueryGetIntersectionBarycentricsEXT(q, true);
     return true;
 }
+// The nearest moving thing on the way: which, which triangle, where on it, how far.
+bool tl_nearest(TlFrame f, vec3 from, vec3 way, float far, out uint thing, out uint triangle, out vec2 b, out float t) {
+    thing = triangle = 0u;
+    b = vec2(0.0);
+    t = far;
+    if (f.movers == uvec2(0u) || f.many.x == 0u || !tl_good(from, way, far)) return false;
+    RayCasters casters = RayCasters(f.casters);
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), 0u, 3u, from, 0.5, way, far);
+    int turns = 0;
+    while (turns++ < 160 && rayQueryProceedEXT(q)) {
+        if (tl_met(q, casters)) rayQueryConfirmIntersectionEXT(q);
+    }
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    thing = min(uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true)), f.many.x - 1u);
+    triangle = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
+    b = rayQueryGetIntersectionBarycentricsEXT(q, true);
+    t = rayQueryGetIntersectionTEXT(q, true);
+    return true;
+}
+// The nearest of the room's triangles (room space), solid all over.
+bool tl_room_nearest(TlFrame f, vec3 from, vec3 way, float far, out uint triangle, out vec2 b, out float t) {
+    triangle = 0u;
+    b = vec2(0.0);
+    t = far;
+    if (f.room == uvec2(0u) || !tl_good(from, way, far)) return false;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.room), gl_RayFlagsOpaqueEXT, 0xFFu, from, 0.5, way, far);
+    rayQueryProceedEXT(q);
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    triangle = min(uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true)), f.counts.x - 1u);
+    b = rayQueryGetIntersectionBarycentricsEXT(q, true);
+    t = rayQueryGetIntersectionTEXT(q, true);
+    return true;
+}
+// Where things are close together. x: whether the way is free; y: how lit what is in it is:
+// deep in a fold hardly, a hand or the floor a little off all but whole.
+vec2 tl_close(TlFrame f, vec3 from, vec3 way) {
+    uint g, k;
+    vec2 b;
+    float t = 700.0, r;
+    bool met = tl_nearest(f, from, way, 700.0, g, k, b, t);
+    vec3 at = tl_room_point(f, from);
+    if (at.y < f.grid_at.y + 700.0 && way.y < 0.0 && tl_room_nearest(f, at, tl_room_way(f, way), t, k, b, r)) {
+        met = true;
+        t = min(t, r);
+    }
+    return met ? vec2(0.0, 0.1 + 0.9 * clamp(t / 60.0, 0.0, 1.0)) : vec2(1.0);
+}
+
+// The moving things' own triangles.
+uvec4 tl_thing(TlFrame f, uint g, uint row) { return TlNumbers(f.things).v[min(g, max(f.many.x, 1u) - 1u) * 8u + row]; }
+uint tl_thing_vertex(TlFrame f, uint g, uint triangle, uint k) {
+    uvec4 a = tl_thing(f, g, 0u), b = tl_thing(f, g, 1u);
+    return min(TlWords(a.zw).w[min(triangle, max(b.y, 1u) - 1u) * 3u + k], b.z);
+}
+void tl_thing_place(TlFrame f, uint g, uint vertex, out vec3 p, out vec3 n) {
+    uvec4 a = tl_thing(f, g, 0u), b = tl_thing(f, g, 1u);
+    TlWords v = TlWords(a.xy);
+    uint i = min(vertex, b.z) * b.x;
+    p = uintBitsToFloat(uvec3(v.w[i], v.w[i + 1u], v.w[i + 2u]));
+    n = b.x >= 8u ? uintBitsToFloat(uvec3(v.w[i + 4u], v.w[i + 5u], v.w[i + 6u])) : vec3(0.0);
+    vec3 x = uintBitsToFloat(tl_thing(f, g, 4u).xyz), y = uintBitsToFloat(tl_thing(f, g, 5u).xyz), z = uintBitsToFloat(tl_thing(f, g, 6u).xyz);
+    p = p.x * x + p.y * y + p.z * z + uintBitsToFloat(tl_thing(f, g, 7u).xyz);
+    n = n.x * x + n.y * y + n.z * z;
+}
+vec2 tl_thing_corner(TlFrame f, uint g, uint vertex) {
+    uvec4 c = tl_thing(f, g, 2u);
+    if (c.xy == uvec2(0u)) return vec2(0.0);
+    uint at = (c.x & 3u) + min(vertex, tl_thing(f, g, 1u).z) * c.z, i = at >> 2u;
+    TlWords v = TlWords(uvec2(c.x & ~3u, c.y));
+    uint w = (at & 3u) == 0u ? v.w[i] : v.w[i] >> 16u | v.w[i + 1u] << 16u;
+    if ((tl_thing(f, g, 1u).w & 2u) != 0u) w = (w & 0x00FF00FFu) << 8u | (w >> 8u) & 0x00FF00FFu;
+    return unpackHalf2x16(w);
+}
+
 const int kTlOrder[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 int tl_cell(ivec2 p) { return kTlOrder[(p.x & 3) + 4 * (p.y & 3)]; }
+)";
+
+// What is seen along a ray, in the light there is now: for mirrors. The
+// colours of what it meets come from tl_room_colour() and tl_thing_colour(),
+// of which there are two kinds: means (in the title's shaders, which have no
+// other pictures at hand), and the pictures themselves (ray_light.cpp).
+constexpr std::string_view kMeans = R"(
+vec3 tl_room_colour(TlFrame f, uint t, vec2 b, float wide) { return tl_unpack(TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u + 2u].y); }
+vec3 tl_thing_colour(TlFrame f, uint g, uint k, vec2 b, float wide) { return tl_unpack(tl_thing(f, g, 3u).y); }
+)";
+constexpr std::string_view kLook = R"(
+vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
+    vec3 at = tl_room_point(f, from), d = tl_room_way(f, way), c = vec3(0.0);
+    uint t, g, k;
+    vec2 b, h;
+    float far, near;
+    bool room = tl_room_nearest(f, at, d, 9e5, t, b, far);
+    if (tl_nearest(f, from, way, min(far, 60000.0), g, k, h, near)) {
+        far = near;
+        vec3 p[3], n[3];
+        for (uint i = 0u; i < 3u; ++i) tl_thing_place(f, g, tl_thing_vertex(f, g, k, i), p[i], n[i]);
+        vec3 m = tl_unit(tl_room_way(f, n[0] * (1.0 - h.x - h.y) + n[1] * h.x + n[2] * h.y)), q = at + near * d;
+        if (dot(m, d) > 0.0) m = -m;
+        TlAir a = tl_air(f, q);
+        vec3 e = 0.8 * tl_around(a, m);
+        for (int i = 0; i < 8; ++i) {
+            uint l = tl_lamp_number(a.lamps, i);
+            if (l == 255u) break;
+            vec3 z;
+            float r;
+            vec3 l0 = tl_lamp(f, l, q, z, r);
+            e += l0 * (max(0.0, dot(m, z)) * tl_air_seen(f, a, i));
+        }
+        c = min(e, vec3(4.0)) * tl_thing_colour(f, g, k, h, wide * near) * f.strength.x;
+    } else if (room) {
+        TlNumbers all = TlNumbers(f.triangles), meshes = TlNumbers(f.meshes);
+        TlRows v = TlRows(f.vertices);
+        uvec4 o = all.v[t * 3u];
+        uint mesh = min(o.w, f.counts.z - 1u) * 4u;
+        uvec4 m = meshes.v[mesh];
+        float glow = uintBitsToFloat(meshes.v[mesh + 1u].x);
+        vec3 w = vec3(1.0 - b.x - b.y, b), q = at + far * d;
+        vec3 own = v.v[o.x * 5u + 4u].xyz * w.x + v.v[o.y * 5u + 4u].xyz * w.y + v.v[o.z * 5u + 4u].xyz * w.z;
+        c = tl_room_colour(f, t, b, wide * far);
+        if ((m.x & 3u) != 0u) c *= own * glow;
+        else {
+            vec3 n = tl_unit(v.v[o.x * 5u + 1u].xyz * w.x + v.v[o.y * 5u + 1u].xyz * w.y + v.v[o.z * 5u + 1u].xyz * w.z);
+            vec3 flat_one = cross(v.v[o.y * 5u].xyz - v.v[o.x * 5u].xyz, v.v[o.z * 5u].xyz - v.v[o.x * 5u].xyz);
+            if (dot(flat_one, n) < 0.0) flat_one = -flat_one;
+            bool behind = dot(flat_one, d) > 0.0;
+            vec3 e = tl_stored(f, t, b, behind, q, behind ? -n : n) * f.strength.x;
+            if ((m.x & 4u) != 0u) {
+                float part = clamp((tl_top(own) - 0.9) / 0.5, 0.0, 1.0);
+                e = mix(e, own * glow, part * part * (3.0 - 2.0 * part));
+            }
+            c *= e;
+        }
+    }
+    // (The lamps themselves: a bright spot as large as each.)
+    for (uint i = 1u; i < min(f.counts.w, 64u); ++i) {
+        TlRows l = TlRows(f.lamps);
+        vec4 a = l.v[i * 10u], z = l.v[i * 10u + 1u];
+        vec3 to = a.xyz - at;
+        float along = dot(to, d);
+        if (along <= 0.0 || along > far + 400.0) continue;
+        vec3 off = to - along * d;
+        if (dot(off, off) > a.w * a.w) continue;
+        float turn = -dot(d, z.xyz);
+        vec3 e = vec3(0.0);
+        int n = clamp(int(z.w), 0, 4);
+        for (int j = 0; j < n; ++j) {
+            vec4 cone = l.v[i * 10u + 2u + uint(j)];
+            if (turn > cone.y) e += l.v[i * 10u + 6u + uint(j)].xyz * clamp((turn - cone.y) / max(1e-4, cone.x - cone.y), 0.0, 1.0);
+        }
+        e *= 1e6 / (9.87 * max(a.w * a.w, 1.0));
+        c += e * (0.5 * min(1.0, 60.0 / max(tl_top(e), 1e-3)) * f.strength.x);
+    }
+    return min(c, vec3(60.0));
+}
 )";
 
 // ------------------------------------------------------- in the title's shaders
@@ -246,7 +424,8 @@ int tl_cell(ivec2 p) { return kTlOrder[(p.x & 3) + 4 * (p.y & 3)]; }
 // wall, a leaf's edge): the room's triangle is asked for its stored light;
 // none (a thing that moves with the title's vertex light): the air's.
 constexpr std::string_view kStage = R"(
-vec3 tl_here;
+vec3 tl_here, tl_there = vec3(0.0);
+ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(tl_there, 1.0)); } // (its ray was sent before, as the light's)
 void tl_begin() {
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     float deep = 1.0 / gl_FragCoord.w;
@@ -258,6 +437,7 @@ void tl_begin() {
         uint i = at.y * f.size.x + at.x;
         if (abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             tl_here = tl_unpack(TlWords(f.light).w[i]);
+            tl_there = tl_unpack(TlWords(f.mirror).w[i]);
             return;
         }
     }
@@ -300,15 +480,37 @@ void tl_begin() {
 vec4 tl_light(vec4 v) { return vec4(tl_here, v.w); }
 )";
 
-// Fighters and the stage's people, in the plain form: the first lamp (the
-// chandelier) in the key light's place, by rays to its bulbs, four a quad's
-// pixel each time; the air's light and the other lamps in the ambient one's.
+// Fighters and the stage's people. The first lamp (the chandelier) in the key
+// light's place, the air's light and the other lamps in the ambient one's.
+//
+// What of it arrives past the fighters was asked before their draws, once for
+// each pixel that shows them (ray_light.cpp): four numbers, those of the
+// surface that is there. Hair has them from its vertices: no grain, and
+// nothing evened out over its strands. A lash or a frill takes those of what
+// is close behind it. Only what is found in neither way sends rays here (the
+// people of the stage, whom no shadow map knows).
 constexpr std::string_view kMoving = R"(
-uvec4 tl_key = uvec4(0u), tl_way = uvec4(0u), tl_all = uvec4(0u);
-vec3 tl_soft = vec3(0.0);
-vec2 tl_quad(vec2 v) {
-    v += subgroupQuadSwapHorizontal(v);
-    return 0.25 * (v + subgroupQuadSwapVertical(v));
+uvec4 tl_key = uvec4(0u), tl_way = uvec4(0u), tl_all = uvec4(0u), tl_fill = uvec4(0u), tl_fill_way = uvec4(0u), tl_other = uvec4(0u), tl_other_way = uvec4(0u);
+vec3 tl_soft = vec3(0.0), tl_bulb = vec3(0.0), tl_from = vec3(0.0);
+bool tl_hidden = false;
+vec4 tl_ask(TlFrame f, vec3 p, vec3 q, vec3 n, vec3 flat_one) {
+    vec4 open = vec4(1.0);
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    int cell = tl_cell(pixel);
+    tl_seed = tl_mix(uint(pixel.x) + uint(pixel.y) * 4099u);
+    if (f.size.z != 0u) {
+        vec3 to = tl_world_point(f, tl_lamp_part(f, 0u, uint(cell))) - p;
+        float l = length(to);
+        to /= max(l, 1e-3);
+        if (kTlHair || dot(n, to) > 0.0) open.xy = vec2(tl_free(f, p + 2.0 * flat_one + to * (kTlHair ? 15.0 : 5.0), to, l - 150.0));
+        else open.xy = vec2(0.0);
+    }
+    if ((f.size.w & 1u) != 0u) {
+        vec3 s = tl_scatter(n, (float(cell) + tl_random()) / 16.0, fract(float(kTlOrder[cell]) / 16.0 + tl_random() / 16.0));
+        if (dot(s, flat_one) <= 0.0) s -= flat_one * (2.0 * dot(s, flat_one));
+        open.zw = tl_close(f, p + 3.0 * flat_one + 3.0 * s, s);
+    }
+    return open;
 }
 void tl_begin() {
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
@@ -318,39 +520,40 @@ void tl_begin() {
     if (dot(flat_one, view) > 0.0) flat_one = -flat_one;
     vec3 n = ray_normal(flat_one);
     n = n == vec3(0.0) ? flat_one : n;
+    float rough = tl_back(); // (a texture read: its size on the screen is known here alone)
     vec3 q = tl_room_point(f, p), m = tl_unit(tl_room_way(f, n));
+    tl_from = p + 3.0 * flat_one;
+    ivec2 pixel = ivec2(gl_FragCoord.xy), size = ivec2(f.size.xy);
+    vec4 open = vec4(-1.0);
+    if (kTlHair && tl_handed.x >= 0.0) open = tl_handed;
+    else if (pixel.x < size.x && pixel.y < size.y && f.many.x != 0u) {
+        TlWords there = TlWords(f.open_depth), numbers = TlWords(f.open);
+        int i = pixel.y * size.x + pixel.x;
+        float away = uintBitsToFloat(there.w[i]) - deep;
+        tl_hidden = away < -max(30.0, 0.006 * deep);
+        if (abs(away) < max(8.0, 0.002 * deep)) open = unpackUnorm4x8(numbers.w[i]);
+        else if (tl_handed.x >= 0.0) open = tl_handed;
+        else { // the nearest in depth of those close by, at most 15 cm off
+            float best = 150.0;
+            for (int k = 0; k < 9; ++k) {
+                ivec2 at = pixel + ivec2(k % 3 - 1, k / 3 - 1) * 2;
+                if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
+                i = at.y * size.x + at.x;
+                away = abs(uintBitsToFloat(there.w[i]) - deep);
+                if (away >= best) continue;
+                best = away;
+                open = unpackUnorm4x8(numbers.w[i]);
+            }
+        }
+    }
+    if (open.x < 0.0) open = tl_hidden || gl_HelperInvocation ? vec4(1.0) : tl_ask(f, p, q, n, flat_one);
     TlAir a = tl_air(f, q);
-    ivec2 pixel = ivec2(gl_FragCoord.xy);
-    ivec2 corner = pixel & 1;
-    int own = corner.x + 2 * corner.y, block = tl_cell(pixel >> 1);
-    tl_seed = tl_mix(uint(pixel.x) + uint(pixel.y) * 4099u);
     vec3 d;
     float far;
     vec3 first = tl_lamp(f, 0u, q, d, far);
-    vec3 way = tl_world_way(f, d);
-    // (Each quad's four pixels ask for bulbs of their own, and share the answer.)
-    vec2 open = vec2(0.0);
-    uint rays = min(f.size.z, 4u); // (0, a test's: nothing in the way)
-    if (rays == 0u) open.x = 1.0;
-    for (uint k = 0u; k < rays; ++k) {
-        vec3 to = tl_world_point(f, tl_lamp_part(f, 0u, uint(block + own * 4 + int(k) * 5) & 15u)) - p;
-        float l = length(to);
-        to /= max(l, 1e-3);
-        // (Turned away from the lamp: in its own shade. But light goes through hair.)
-        if (!kTlHair && dot(n, to) <= 0.0) continue;
-        vec3 from = p + 2.0 * flat_one + to * (dot(flat_one, to) < 0.15 ? 14.0 : 3.0);
-        open.x += tl_free(f, from, to, l - 150.0) / float(rays);
-    }
-    open.y = 1.0;
-    if ((f.size.w & 1u) != 0u) { // the shade where things are close together
-        // (The quad's four to four sides and four heights, turned a little from quad to quad.)
-        vec3 s = tl_scatter(n, (float(own) + float(block) / 16.0) / 4.0, (float(own ^ 1) + float(tl_cell(pixel.yx >> 1)) / 16.0) / 4.0);
-        if (dot(s, flat_one) <= 0.0) s -= flat_one * (2.0 * dot(s, flat_one));
-        open.y = tl_free(f, p + 3.0 * flat_one + 3.0 * s, s, 700.0);
-    }
-    open = tl_quad(open);
     vec3 e = tl_around(a, m);
-    float reach = 0.0; // (of the first lamp: past the room)
+    float reach = 0.0, most = 0.0; // (of the first lamp: past the room)
+    vec3 other = vec3(0.0), other_way = m;
     for (int k = 0; k < 8; ++k) {
         uint l = tl_lamp_number(a.lamps, k);
         if (l == 255u) break;
@@ -360,28 +563,54 @@ void tl_begin() {
         }
         vec3 z;
         float r;
-        vec3 c = tl_lamp(f, l, q, z, r);
-        e += c * (max(0.0, dot(m, z)) * tl_air_seen(f, a, k));
+        vec3 c = tl_lamp(f, l, q, z, r) * (tl_air_seen(f, a, k) * open.y);
+        float bright = tl_bright(c);
+        if (kTlTwoFills && !kTlHair && bright > most) { // (the brightest of them in a fill light's place, over the cloth's own relief)
+            e += other * max(0.0, dot(m, other_way));
+            other = c;
+            other_way = z;
+            most = bright;
+        } else e += c * max(0.0, dot(m, z));
     }
-    tl_soft = e * (mix(0.45, 1.0, open.y) * f.strength.x);
-    vec3 key = first * (reach * open.x * f.strength.x);
+    // (A fold: what is in the way throws some light back itself, the brighter the more.)
+    float fold = (open.z + rough * max(0.0, open.w - open.z)) * f.strength.x;
+    tl_soft = e * fold;
+    // (In a fill light's place, that shines square on: then hair, which the
+    // title lights by its key and fills alone, has it like all else. A card of
+    // hair has two sides, and the title does not turn its normal.)
+    vec3 up = tl_world_way(f, m);
+    tl_fill = floatBitsToUint(vec4(tl_soft, 1.0));
+    tl_fill_way = floatBitsToUint(vec4(-up, 0.0));
+    tl_other = floatBitsToUint(vec4(kTlHair ? tl_around(a, -m) * fold : other * f.strength.x, 1.0));
+    tl_other_way = floatBitsToUint(vec4(kTlHair ? up : -tl_world_way(f, other_way), 0.0));
+    tl_bulb = first * (reach * open.x * f.strength.x);
+    // The title lets its key light wrap round the body, by a power of its own;
+    // a lamp's falls off by the angle alone, a little further on skin.
+    float turn = dot(m, d), wrapped = pow(clamp(0.5 * turn + 0.5, 1e-3, 1.0), max(tl_wrap(), 0.01));
+    vec3 key = tl_bulb * (kTlHair ? 1.0 : min(max(0.0, kTlSkin ? (turn + 0.25) / 1.25 : turn) / max(wrapped, 0.02), 4.0));
     tl_key = floatBitsToUint(vec4(key, 1.0));
-    tl_way = floatBitsToUint(vec4(-way, 0.0));
-    tl_all = floatBitsToUint(vec4(tl_soft + key * max(0.0, dot(m, d)), 1.0));
+    tl_way = floatBitsToUint(vec4(-tl_world_way(f, d), 0.0));
+    tl_all = floatBitsToUint(vec4(tl_soft + tl_bulb * max(0.0, turn), 1.0));
+    if (kTlFills) tl_soft = vec3(0.0); // (it has its place)
+}
+// What it mirrors: a ray, where it is what the pixel shows.
+ivec4 tl_mirrored(vec3 way) {
+    if (tl_hidden || gl_HelperInvocation) return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0));
+    return floatBitsToInt(vec4(tl_look(TlFrame(dc.ps_buf[15].xy), tl_from, tl_unit(way), 0.05), 1.0));
 }
 vec4 tl_ambient(vec4 v) { return vec4(tl_soft, v.w); }
 vec4 tl_white(vec4 v) { return vec4(1.0, 1.0, 1.0, v.w); }
 // The title's highlights, rims and the glow in thin skin have strengths of
 // their own, whatever its light: here by how bright the new one is.
 float tl_strong(vec3 light) { return min(tl_bright(light), 1.6); }
-uvec4 tl_glint(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.x) * tl_strong(uintBitsToFloat(tl_key.xyz))), v.yzw); }
-uvec4 tl_glints(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * tl_strong(uintBitsToFloat(tl_key.xyz))), v.w); }
-uvec4 tl_rim(uvec4 v) { return uvec4(v.xyz, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(uintBitsToFloat(tl_key.xyz)))); }
+uvec4 tl_glint(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.x) * tl_strong(tl_bulb)), v.yzw); }
+uvec4 tl_glints(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * tl_strong(tl_bulb)), v.w); }
+uvec4 tl_rim(uvec4 v) { return uvec4(v.xyz, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(tl_bulb))); }
 uvec4 tl_thin(uvec4 v) {
     float light = tl_bright(uintBitsToFloat(tl_all.xyz));
     return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(light, 1.0)), floatBitsToUint(uintBitsToFloat(v.w) * smoothstep(0.0, 0.02, light)));
 }
-uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(min(uintBitsToFloat(tl_key.xyz), vec3(1.6))), v.w); }
+uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(min(tl_bulb, vec3(1.6))), v.w); }
 )";
 
 // What the old light's pictures are read as.
@@ -389,7 +618,10 @@ constexpr std::string_view kPictures = R"(
 ivec4 tl_half(vec4 t) { return floatBitsToInt(vec4(0.5, 0.5, 0.5, t.w)); } // (a light map, times 2)
 ivec4 tl_open(vec4 t) { return floatBitsToInt(vec4(1.0, 0.0, 1.0, 0.0)); } // (the shadow's: nothing in the way)
 const vec4 kTlOutside = vec4(0.0, 0.0, 0.0, -1.0);                          // (beside what slot 11 throws)
-ivec4 tl_mirror(vec4 t) { return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0)); } // (painted long ago: none; the mirror's own ray comes later)
+// (A mirror picture painted long ago: a ray's way in its place.)
+vec3 tl_first(vec3 way) { return way; }
+vec3 tl_first(vec3 way, float level) { return way; }
+vec3 tl_first(vec3 way, vec3 dx, vec3 dy) { return way; }
 )";
 
 size_t replace_all(std::string& s, std::string_view what, std::string_view by) {
@@ -473,9 +705,30 @@ int thrown_from(const std::string& glsl) {
     return found.size() == 1 && found.begin()->find_first_not_of("0123456789") == std::string::npos ? std::stoi(*found.begin()) : -1;
 }
 
+// Where slot 0's picture is read, as an expression of the shader's inputs: its
+// coordinates' register holds one unchanged. Empty: not plain to see.
+std::string first_picture(const std::string& glsl) {
+    constexpr std::string_view read = "texture(tex0, vec2(intBitsToFloat(R[";
+    const size_t start = main_at(glsl), at = glsl.find(read, start == std::string::npos ? 0 : start);
+    if (start == std::string::npos || at == std::string::npos || count(std::string_view(glsl).substr(start), "(tex0, ") != 1) return {};
+    const std::string line = glsl.substr(at + read.size() - 2, glsl.find('\n', at) - at - read.size() + 2); // "R[n].x), intBitsToFloat(R[n].y..."
+    const std::string reg = line.substr(0, line.find(']') + 1);
+    if (!line.starts_with(reg + ".x), intBitsToFloat(" + reg + ".y))")) return {};
+    const std::string_view before = std::string_view(glsl).substr(start, at - start);
+    const std::string whole = reg + " = floatBitsToInt(v";
+    const size_t in = before.rfind(whole);
+    if (in == std::string_view::npos) return {};
+    const std::string_view after = before.substr(in + whole.size());
+    if (after.find(reg + ".x = ") != std::string_view::npos || after.find(reg + ".y = ") != std::string_view::npos || after.find(reg + " = ") != std::string_view::npos) return {};
+    const std::string number(after.substr(0, after.find(')')));
+    if (number.empty() || number.find_first_not_of("0123456789") != std::string::npos) return {};
+    return "v" + number + ".xy";
+}
+
 } // namespace
 
 std::string_view traced_light_library() { return kLibrary; }
+std::string_view traced_light_look() { return kLook; }
 
 std::string_view traced_light_extensions() {
     return "#extension GL_EXT_ray_query : require\n#extension GL_EXT_buffer_reference : require\n#extension GL_EXT_buffer_reference_uvec2 : require\n";
@@ -493,9 +746,27 @@ LitBy lit_by(const std::string& glsl) {
     return LitBy::kStage;
 }
 
+bool hand_on_light(std::string& glsl) {
+    const size_t start = main_at(glsl), end = glsl.rfind('}');
+    if (start == std::string::npos || end == std::string::npos || end < start || glsl.find("vs_buf[15]") != std::string::npos ||
+        glsl.find("buffer GuestWords ") == std::string::npos) {
+        return false;
+    }
+    glsl.insert(end, "    uint tl_vertex = uint(gl_VertexIndex) + dc.vtx.x;\n"
+                     "    tl_handed = tl_vertex < dc.vs_buf[15].z ? unpackUnorm4x8(GuestWords(dc.vs_buf[15].xy).w[tl_vertex]) : vec4(-1.0);\n");
+    glsl.insert(start, "layout(location = " + std::to_string(kVertexLit) + ") out vec4 tl_handed;\n\n");
+    return true;
+}
+
 VertexLight vertex_light(const std::string& glsl) {
     VertexLight light;
     if (main_at(glsl) == std::string::npos) return light;
+    // (Four whole words as they are, the first things it reads: written by the GPU, not the title's file.)
+    if (const size_t fetch = glsl.find("w = uvec4(p.w[i], p.w[i + 1u], p.w[i + 2u], p.w[i + 3u]);", main_at(glsl)); fetch != std::string::npos) {
+        const size_t used = glsl.find("ivec4 f = ", fetch);
+        light.skinned = used != std::string::npos && glsl.compare(used, 19, "ivec4 f = ivec4(w);") == 0 &&
+                        glsl.substr(fetch, used - fetch).find("swap") == std::string::npos && glsl.find("vs_buf[15]") == std::string::npos;
+    }
     Flow flow;
     std::string attribute;
     int number = 0;
@@ -596,12 +867,11 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
     for (size_t at = s.find("samplerCube tex"); at != std::string::npos; at = s.find("samplerCube tex", at + 1)) {
         const size_t from = at + 12, stop = s.find(';', from);
         const std::string name = s.substr(from, stop - from);
-        const size_t body = main_at(s);
         size_t n = 0;
         for (const char* read : {"texture(", "textureLod(", "textureGrad("}) {
-            n += replace_all(s, std::string("floatBitsToInt(") + read + name + ", ", std::string("tl_mirror(") + read + name + ", ");
+            n += replace_all(s, std::string("floatBitsToInt(") + read + name + ", ", "tl_mirrored(tl_first(");
         }
-        if (n == 0 || n != count(std::string_view(s).substr(body), name + ", ")) return no("a mirror picture");
+        if (n == 0 || count(std::string_view(s).substr(main_at(s)), name + ", ") != 0) return no("a mirror picture");
     }
     if (by == LitBy::kStage) {
         size_t places = 0;
@@ -620,7 +890,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             }
         }
         // (None of them: it shines by itself.)
-        if (places == 0) s.insert(main_at(s), std::string(kPictures));
+        if (places == 0) s.insert(main_at(s), std::string(kPictures) + "ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0)); }\n");
         else s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") + std::string(kStage) +
                                       "ivec4 tl_mapped(vec4 t) { return floatBitsToInt(vec4(0.5 * tl_here, t.w)); }\n\n");
@@ -629,20 +899,36 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         const std::string normal = smooth_normal_function(s);
         // (Hair is lit without an ambient light of its own: it stands where the colour of the shadow was.)
         const bool hair = by == LitBy::kFighter && draw.vertex.ambient == 0;
+        // What the plain form takes from this shader: whether its lights are
+        // where they are looked for; skin; how far its key light wraps round;
+        // and how light its picture is, for what a fold throws back.
+        const std::string_view body = std::string_view(s).substr(main_at(s));
+        const bool fighter = by == LitBy::kFighter, fills = fighter && reads(body, 8, 1) && reads(body, 8, 5);
+        const bool two = fighter && reads(body, 8, 2) && reads(body, 8, 6), skin = fighter && !hair && reads(body, 4, 3);
+        std::string form = std::string("const bool kTlHair = ") + (hair ? "true" : "false") + ", kTlSkin = " + (skin ? "true" : "false") +
+                           ", kTlFills = " + (fills ? "true" : "false") + ", kTlTwoFills = " + (two ? "true" : "false") + ";\n";
+        form += draw.vertex.skinned ? "layout(location = " + std::to_string(kVertexLit) + ") in vec4 tl_handed;\n" : std::string("const vec4 tl_handed = vec4(-1.0);\n");
+        form += fighter && reads(body, 6, 11) ? std::string("float tl_wrap() { return uintBitsToFloat(cbp6.v[11u].x)") + (skin ? " * 0.75" : "") + "; }\n"
+                                              : std::string("float tl_wrap() { return 1.0; }\n");
+        const std::string at = first_picture(s);
+        form += at.empty() ? std::string("float tl_back() { return 0.3; }\n")
+                           : "float tl_back() { return min(0.85, pow(tl_bright(texture(tex0, " + at + ", 2.0).xyz), 2.2) + 0.1); }\n";
         replace_all(s, "cbp8.v[0u]", "tl_way");
         if (by == LitBy::kFighter) {
-            size_t ambient = 0;
             for (int v = 0; v < 28; ++v) {
-                if (draw.vertex.ambient >> v & 1) ambient += input(v, "tl_ambient($)");
+                if (draw.vertex.ambient >> v & 1) input(v, "tl_ambient($)");
             }
+            replace_all(s, "cbp8.v[1u]", "tl_fill_way");
+            replace_all(s, "cbp8.v[2u]", "tl_other_way");
+            replace_all(s, "cbp8.v[3u]", "tl_way");
             replace_all(s, "cbp8.v[4u]", "tl_key");
-            replace_all(s, "cbp8.v[5u]", "uvec4(0u)");
-            replace_all(s, "cbp8.v[6u]", "uvec4(0u)");
+            replace_all(s, "cbp8.v[5u]", fills ? "tl_fill" : "uvec4(0u)");
+            replace_all(s, "cbp8.v[6u]", two ? "tl_other" : "uvec4(0u)");
             replace_all(s, "cbp8.v[7u]", "tl_shine(cbp8.v[7u])");
             replace_all(s, "cbp4.v[0u]", "tl_glint(cbp4.v[0u])");
             replace_all(s, "cbp4.v[3u]", "tl_thin(cbp4.v[3u])");
             replace_all(s, "cbp6.v[16u]", "tl_rim(cbp6.v[16u])");
-            replace_all(s, "cbp8.v[12u]", ambient != 0 ? "uvec4(0u)" : "uvec4(floatBitsToUint(tl_soft), 0u)");
+            replace_all(s, "cbp8.v[12u]", hair && !fills ? "uvec4(floatBitsToUint(tl_soft), 0u)" : "uvec4(0u)");
         } else {
             for (int v = 0; v < 28; ++v) {
                 if (draw.vertex.colours >> v & 1) input(v, "tl_white($)");
@@ -652,7 +938,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp6.v[17u].z", "0x3F800000u");
             replace_all(s, "cbp4.v[0u]", "tl_glints(cbp4.v[0u])");
         }
-        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + (hair ? "const bool kTlHair = true;\n" : "const bool kTlHair = false;\n") + std::string(kMoving));
+        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving));
         s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
     }
     const size_t version_end = s.find('\n');

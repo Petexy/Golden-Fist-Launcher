@@ -974,7 +974,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     }
     rays = rays && use_ray_shadows(info.glsl, ray_share(), ray_look()); // (not of the known form: the shader as it is)
     LitBy lit = LitBy::kNothing;
-    if (light != nullptr && (lit = lit_by(info.glsl)) != LitBy::kNothing) {
+    if (light != nullptr && stage == Stage::kVertex) {
+        if (!hand_on_light(info.glsl)) return nullptr; // (it was looked through before: vertex_light())
+    } else if (light != nullptr && (lit = lit_by(info.glsl)) != LitBy::kNothing) {
         LightDraw how = *light;
         if (!multiplied_pictures(info.glsl)) how.light_map = -1;
         std::string why;
@@ -1862,6 +1864,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             return;
         }
         ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env, rays, lit ? &light_draw : nullptr);
+        if (lit && light_draw.vertex.skinned && !so_compute) { // (a fighter's: the light at its vertices goes with it)
+            vs = shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3, r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, vs_env, false, &light_draw);
+        }
     }
     if (vs == nullptr || ps == nullptr) {
         report_once(vs == nullptr ? "draw skipped: vertex shader failed, at" : "draw skipped: pixel shader failed, at",
@@ -2385,6 +2390,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             ++skipped_draws_;
             return;
         }
+        if (ps->light) light_fighter(vs, ps, regs, d, dc, ps_textures[0].view);
     }
 
     // Buffers the shaders may read: an address even where empty (zeros_).

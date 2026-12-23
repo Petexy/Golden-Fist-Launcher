@@ -3,6 +3,7 @@
 #include "gpu/room_light.h"
 #include "latte/traced_light.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -44,7 +45,7 @@ void stage() {
     assert(has(s, "R[0] = floatBitsToInt(tl_light(v0));") && !has(s, "R[0] = floatBitsToInt(v0);")); // the vertex light
     assert(has(s, "R[1] = floatBitsToInt(kTlOutside);"));                                            // beside slot 11's picture
     assert(has(s, "tl_half(texture(tex1, ") && !has(s, "floatBitsToInt(texture(tex1, "));            // the light map
-    assert(has(s, "tl_mirror(texture(tex4, ") && !has(s, "floatBitsToInt(texture(tex4, "));          // the mirror picture
+    assert(has(s, "tl_mirrored(tl_first(cube_dir(") && !has(s, "texture(tex4, "));          // the mirror picture
     assert(has(s, "floatBitsToInt(texture(tex0, ") && has(s, "R[2] = floatBitsToInt(v2);"));         // and nothing else
     assert(has(s, "void main() {\n    tl_begin();"));
     assert(!use_traced_light(s, {{1u, 0u}, 1}, why)); // once
@@ -78,6 +79,15 @@ void fighters() {
     assert(lit_by(s) == LitBy::kFighter && use_traced_light(s, {{0u, 4u}, -1}, why));
     assert(has(s, "int(tl_key.x)") && has(s, "R[2] = floatBitsToInt(tl_ambient(v2));") && has(s, "R[7].y = int(uvec4(0u).x);") &&
            has(s, "R[7].z = int(uvec4(0u).x);") && has(s, "R[7].w = int(uvec4(0u).x);") && !has(s, "cbp8.v[5u]") && !has(s, "cbp8.v[6u]"));
+    assert(has(s, "kTlFills = false") && has(s, "const vec4 tl_handed = vec4(-1.0);") && has(s, "return 0.3; }")); // (no fill's direction, no light from its vertices, no picture)
+    // With its fills' directions they carry the light from around and the other lamps; its picture says how light it is.
+    s = pixel("layout(binding = 32) uniform sampler2D tex0;\n", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp8.v[1u].x);\n"
+                                                                    "            R[8].y = int(cbp8.v[2u].x);\n            ivec4 r = floatBitsToInt(texture(tex0, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n");
+    LightDraw lit{{0u, 4u}, -1};
+    lit.vertex.skinned = true;
+    assert(use_traced_light(s, lit, why) && lit.key() != LightDraw({0u, 4u}, -1).key());
+    assert(has(s, "int(tl_fill.x)") && has(s, "int(tl_other.x)") && has(s, "int(tl_fill_way.x)") && has(s, "int(tl_other_way.x)") && has(s, "kTlTwoFills = true") &&
+           has(s, "layout(location = 28) in vec4 tl_handed;") && has(s, "texture(tex0, v2.xy, 2.0)"));
     assert(has(s, "vec3 n = v1.xyz")); // its smooth normal, by what meets the key light's direction
     // The strengths of highlight, rim and thin skin, which the title gives without asking its light.
     s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
@@ -104,7 +114,14 @@ void vertices() {
     // Turned by a matrix: no colour.
     s = "void main() {\n" + fetch(halves.c_str(), "R[1]") + "            int tx = floatBitsToInt(mul_ni(intBitsToFloat(R[1].x), intBitsToFloat(int(cbv2.v[0u].x))));\n            R[1].x = tx;\n    v0 = " + out + "}\n";
     l = vertex_light(s);
-    assert(l.colours == 0u && l.ambient == 0u);
+    assert(l.colours == 0u && l.ambient == 0u && !l.skinned);
+    // One that reads what the GPU wrote hands on the light at its vertices.
+    s = "#version 460\nlayout(buffer_reference) readonly buffer GuestWords { uint w[]; };\nvoid main() {\n            w = uvec4(p.w[i], p.w[i + 1u], p.w[i + 2u], p.w[i + 3u]);\n        }\n" +
+        fetch("ivec4(w)", "R[1]") + "}\n";
+    assert(vertex_light(s).skinned && hand_on_light(s) && has(s, "layout(location = 28) out vec4 tl_handed;") && s.ends_with("vec4(-1.0);\n}\n"));
+    assert(!vertex_light(s).skinned && !hand_on_light(s)); // once
+    s = "void main() {\n            w = uvec4(p.w[i], p.w[i + 1u], p.w[i + 2u], p.w[i + 3u]);\n        w = swap32(w);\n" + fetch("ivec4(w)", "R[1]") + "}\n";
+    assert(!vertex_light(s).skinned); // the title's own file
 }
 
 RoomLight small_room() {
@@ -130,7 +147,7 @@ RoomLight small_room() {
     r.seen[0].resize(12);
     r.seen[1].resize(12);
     r.grid[0] = r.grid[1] = r.grid[2] = 2;
-    r.grid_at[3] = 750;
+    r.grid_step[0] = r.grid_step[1] = r.grid_step[2] = 750;
     r.air.resize(8 * 36);
     r.air_lamps.assign(16, ~0u);
     r.air_seen.assign(8 * 16, ~0u);
@@ -161,12 +178,35 @@ void rooms() {
     assert(broken([](RoomLight& r) { r.lamps[0].cones = 5; }));
     assert(broken([](RoomLight& r) { r.vertices[2].place[1] = std::numeric_limits<float>::quiet_NaN(); }));
     assert(broken([](RoomLight& r) { r.seen[1].pop_back(); }));
+    assert(broken([](RoomLight& r) { r.grid_step[1] = 0; }));
+    assert(broken([](RoomLight& r) { r.beams = {1}; }));      // no such lamp
+    assert(broken([](RoomLight& r) { r.bursts = 1; }));       // and nothing of it
+    assert(broken([](RoomLight& r) { r.bursts = 9; }));
+    assert(!broken([](RoomLight& r) {
+        r.bursts = 8;
+        r.burst_seen.resize(24);
+        r.burst_air.resize(8 * 36);
+        r.beams = {0};
+    }));
+    { // a triangle's colour is its picture's mean there
+        RoomLight r = small_room();
+        r.pictures = {{16, 8, std::vector<uint8_t>(16 * 8 * 4, 255)}};
+        for (int y = 0; y < 8; ++y) std::fill_n(&r.pictures[0].pixels[static_cast<size_t>(y) * 64], 32, uint8_t{0});
+        for (auto& v : r.vertices) v.u = 1.25f, v.v = 0.5f; // (repeats: the left, black half)
+        assert(r.sound(why));
+        r.mean_colours();
+        const uint32_t black = r.triangles[0].colour;
+        for (auto& v : r.vertices) v.u = -0.25f;
+        r.mean_colours();
+        const uint32_t white = r.triangles[0].colour;
+        assert((black & 0x7FFFFFF) == 0 && (white & 511) * std::ldexp(1.0, static_cast<int>(white >> 27) - 24) == 1.0);
+    }
     // A file that is none, and one cut short.
     RoomLight r;
-    uint32_t head[20] = {};
+    uint32_t head[24] = {};
     assert(!cafe::gpu::parse_room_light(reinterpret_cast<const uint8_t*>(head), sizeof(head), r, why));
     head[0] = 0x4D524C54u;
-    head[1] = 1;
+    head[1] = 2;
     head[2] = 1000;
     assert(!cafe::gpu::parse_room_light(reinterpret_cast<const uint8_t*>(head), sizeof(head), r, why) && why == "cut short");
     head[2] = 0xFFFFFFFFu;

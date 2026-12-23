@@ -118,6 +118,8 @@ Renderer::Renderer() {
         framegen_wanted_ = active.extra_frames == host::display::ExtraFrames::kFsr && shown_per_frame() > 1;
         upscaler_ = upscaling_ || framegen_wanted_;
         scale_ = fitted(scales.render);
+        // (A size no setting has, to measure at: TTT2_RENDER_SCALE=1.3333 for 960 lines.)
+        if (const char* v = std::getenv("TTT2_RENDER_SCALE"); v != nullptr && std::atof(v) >= 0.5 && std::atof(v) <= 4) scale_ = fitted(static_cast<float>(std::atof(v)));
         output_scale_ = upscaling_ ? fitted(scales.output) : scale_;
     }
     upscale_trace_ = upscaler_ && std::getenv("TTT2_UPSCALE_TRACE") != nullptr && std::getenv("TTT2_UPSCALE_TRACE")[0] == '1';

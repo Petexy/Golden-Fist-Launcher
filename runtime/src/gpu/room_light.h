@@ -27,7 +27,7 @@ struct RoomLight {
     // (bits 0-1) and whether both of its faces have points (bit 2); the numbers
     // of up to eight lamps, a byte each, 255 none.
     struct Triangle {
-        uint32_t corner[3], mesh, first, steps, start, lamps[2], pad[3];
+        uint32_t corner[3], mesh, first, steps, start, lamps[2], colour, pad[2]; // colour: its picture's mean (RGB9E5)
     };
     enum Flags : uint32_t {
         kSky = 1,        // keeps the title's look, casts nothing
@@ -67,7 +67,18 @@ struct RoomLight {
     std::vector<uint32_t> air_seen;      // and how much of each reaches its eight corners: a byte each, 16 words a cell
     std::vector<Picture> pictures;
     uint32_t grid[3] = {};
-    float grid_at[4] = {}; // the first point's place, the step
+    float grid_at[4] = {}, grid_step[4] = {}; // the first point's place, the steps
+
+    // Bursts (fireworks: gpu/stage_fireworks.h) as eight lights more, that come
+    // and go: each one's share, for a light of 1 in the middle of the fight. At
+    // each point a byte a burst (the root of half of it), two words; at each
+    // point of the air nine numbers a burst as half floats, 36 words.
+    uint32_t bursts = 0;
+    std::vector<uint32_t> burst_seen, burst_air;
+    // Lamps whose beam shows in the haze; and polished stone that shines a
+    // little more than the title has it: a box, and how much.
+    std::vector<uint32_t> beams;
+    float gloss[7] = {};
 
     // What the title adds to the picture for the air in its lamps' light, by its
     // number of indices (a list by hand): cones painted under the lamps, which
@@ -86,6 +97,7 @@ struct RoomLight {
 
     // Whether every index leads into its table and every number is one.
     bool sound(std::string& why) const;
+    void mean_colours(); // (Triangle::colour, of a sound one)
 };
 
 // False (and `why`) if the file is not one, is cut short or not sound.

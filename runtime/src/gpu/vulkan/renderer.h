@@ -615,6 +615,17 @@ private:
     void ray_statistics();
     bool ray_on() const;
     void ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters);
+    struct MovingThing {
+        VkDeviceAddress vertices = 0, indices = 0, buffer = 0; // vertex 0's place; three words a triangle; the vertices' buffer
+        uint64_t buffer_size = 0;
+        uint32_t stride = 0, triangles = 0, first = 0, last = 0;
+        uint32_t index_address = 0, index_count = 0, base_vertex = 0; // the title's draw
+        uint8_t cull = 0; // 1 front, 2 back
+        bool counter_clockwise = true, tested = false, strands = false;
+        float world[16] = {};
+    };
+    void ray_things(std::vector<MovingThing>& out) const;
+    void ray_hair(const Draw& d);
 
     // --------------------------------------------- traced light (ray_light.cpp)
     // In place of all the title's, with TTT2_RT_LIGHT=1 or 2, a device that can
@@ -623,7 +634,14 @@ private:
     RayLight* light_ = nullptr;
     void light_start();
     bool light_load(const RoomLight& room);
-    VkPipeline light_draw_pipeline(const std::string& vertex, const std::string& fragment);
+    VkPipeline light_draw_pipeline(const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
+    void light_moving(const latte::TracedFrame& t);
+    void light_beams(const Target* color);
+    bool light_things(latte::TracedFrame& t, const Buffer& tables);
+    void light_clock(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
+    void light_fighter(const ShaderModule* vs, const ShaderModule* ps, const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc, VkImageView picture);
+    void light_stamp(uint32_t part, bool end);
+    void light_begin_draw(const latte::TracedFrame& t, VkPipeline pipeline);
     void light_stop();
     bool light_on() const;
     void light_failed(); // (this pass has the title's light)
