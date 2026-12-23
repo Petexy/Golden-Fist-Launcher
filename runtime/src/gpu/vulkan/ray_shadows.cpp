@@ -691,6 +691,8 @@ bool Renderer::ray_convert(const Target* picture) {
     RayCaster* const table = reinterpret_cast<RayCaster*>(f.buffer.mapped + casters_at);
     auto* const instances = reinterpret_cast<VkAccelerationStructureInstanceKHR*>(f.buffer.mapped + instances_at);
     uint32_t entries = 0, instance_count = 0;
+    for (const auto& c : x.casters) head.largest_bias = std::max(head.largest_bias, c.bias);
+    for (const auto& c : x.casters) head.two_biases |= c.bias != head.largest_bias;
     const auto address_words = [](VkDeviceAddress a, uint32_t* out) {
         out[0] = static_cast<uint32_t>(a);
         out[1] = static_cast<uint32_t>(a >> 32);
@@ -698,7 +700,6 @@ bool Renderer::ray_convert(const Target* picture) {
     const auto entry = [&](const RayShadows::Caster& c) {
         RayCaster e{};
         e.bias = c.bias;
-        head.largest_bias = std::max(head.largest_bias, c.bias);
         if (c.alpha != nullptr) {
             address_words(x.at(x.data, c.corners->memory), e.corners);
             address_words(x.at(x.data, c.alpha->memory), e.alpha);
@@ -720,7 +721,7 @@ bool Renderer::ray_convert(const Target* picture) {
             for (int column = 0; column < 4; ++column) i.transform.matrix[row][column] = c.world[4 * column + row];
         }
         i.instanceCustomIndex = first & 0xFFFFFF;
-        i.mask = 0xFF;
+        i.mask = c.bias == head.largest_bias ? 2 : 1;
         i.flags = flags & 0xFF;
         i.accelerationStructureReference = structure;
         instances[instance_count++] = i;
@@ -842,7 +843,7 @@ bool Renderer::ray_convert(const Target* picture) {
         instance(c, facing(c), entries, m.structure.address);
         entry(c);
     }
-    // The skinned ones: one structure for each way they are placed and met.
+    // The skinned ones: one structure for each way they are placed, met and biased.
     struct Group {
         const RayShadows::Caster* like;
         VkGeometryInstanceFlagsKHR flags;
@@ -852,7 +853,7 @@ bool Renderer::ray_convert(const Target* picture) {
     for (const auto& c : x.casters) {
         if (shown(c)) continue;
         const VkGeometryInstanceFlagsKHR flags = facing(c);
-        auto it = std::find_if(groups.begin(), groups.end(), [&](const Group& g) { return g.flags == flags && g.like->world == c.world; });
+        auto it = std::find_if(groups.begin(), groups.end(), [&](const Group& g) { return g.flags == flags && g.like->bias == c.bias && g.like->world == c.world; });
         if (it == groups.end()) it = groups.insert(groups.end(), Group{&c, flags, {}});
         it->casters.push_back(&c);
     }

@@ -112,15 +112,11 @@ bool ray_blocked(RayCasters casters, uint at, uint triangle, vec2 b) {
     for (int n = 0; n < 4; ++n) a[n] = float((alpha.w[k[n] >> 2] >> (8 * (k[n] & 3))) & 0xFFu);
     return mix(mix(a.x, a.y, f.x), mix(a.z, a.w, f.x), f.y) >= uintBitsToFloat(how.w) * 255.0;
 }
-float ray_depth(RayFrame f, vec2 uv) {
-    uv = clamp(uv, vec2(0.0), vec2(1.0));
-    vec4 p = (2.0 * uv.x - 1.0) * f.back[0] + (1.0 - 2.0 * uv.y) * f.back[1] + f.back[2];
-    if (f.tables.xy == uvec2(0u) || !(p.w > 0.0)) return 1.0;
-    float per_unit = f.depth.x * p.w;
+// The nearest caster of `mask` from t0 to t1 on the way: where, and its bias; false: none.
+bool ray_nearest(RayFrame f, vec3 from, uint mask, float t0, float t1, out float t, out float bias) {
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(f.tables.xy), gl_RayFlagsCullBackFacingTrianglesEXT, 0xFFu,
-                          p.xyz / p.w - f.light.xyz * f.light.w, 0.0, f.light.xyz,
-                          f.light.w + (1.0 + f.depth.y) / per_unit);
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.tables.xy), gl_RayFlagsCullBackFacingTrianglesEXT, mask, from, t0,
+                          f.light.xyz, t1);
     RayCasters casters = RayCasters(f.tables.zw);
     while (rayQueryProceedEXT(q)) {
         if (ray_blocked(casters, uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) +
@@ -130,11 +126,29 @@ float ray_depth(RayFrame f, vec2 uv) {
             rayQueryConfirmIntersectionEXT(q);
         }
     }
-    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return 1.0;
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+    t = rayQueryGetIntersectionTEXT(q, true);
     uint at = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) +
                    rayQueryGetIntersectionGeometryIndexEXT(q, true));
-    float bias = uintBitsToFloat(casters.v[2u * at + 1u].z);
-    return clamp(per_unit * (rayQueryGetIntersectionTEXT(q, true) - f.light.w) - bias, 0.0, 1.0);
+    bias = uintBitsToFloat(casters.v[2u * at + 1u].z);
+    return true;
+}
+float ray_depth(RayFrame f, vec2 uv) {
+    uv = clamp(uv, vec2(0.0), vec2(1.0));
+    vec4 p = (2.0 * uv.x - 1.0) * f.back[0] + (1.0 - 2.0 * uv.y) * f.back[1] + f.back[2];
+    if (f.tables.xy == uvec2(0u) || !(p.w > 0.0)) return 1.0;
+    float per_unit = f.depth.x * p.w, t, bias;
+    vec3 from = p.xyz / p.w - f.light.xyz * f.light.w;
+    if (!ray_nearest(f, from, 0xFFu, 0.0, f.light.w + (1.0 + f.depth.y) / per_unit, t, bias)) return 1.0;
+    float z = per_unit * (t - f.light.w) - bias;
+    // What the title draws nearer than it is (the fighters) may lie a little
+    // behind what it does not (the floor under one): the nearer in the map.
+    float t2, bias2;
+    if (f.rays.w != 0u && bias < f.depth.y &&
+        ray_nearest(f, from, 2u, t, t + (f.depth.y - bias) / per_unit, t2, bias2)) {
+        z = min(z, per_unit * (t2 - f.light.w) - bias2);
+    }
+    return clamp(z, 0.0, 1.0);
 }
 )";
 

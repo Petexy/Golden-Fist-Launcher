@@ -56,7 +56,7 @@ struct RayFrame {
     uint32_t rays;         // per pixel, 1 or 4
     uint32_t dither;       // 1: spread in turn over each two by two pixels
     float alike;           // four rays: the difference in depth up to which two are enough
-    uint32_t pad;
+    uint32_t two_biases;   // casters with less than the largest bias too (the others' instances: mask 2)
 };
 static_assert(sizeof(RayFrame) == 112);
 
