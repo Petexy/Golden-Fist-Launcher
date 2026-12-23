@@ -22,6 +22,7 @@
 #include "cafe/runtime.h"
 
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -202,6 +203,7 @@ struct Retirement {
     uint64_t data;
 };
 std::mutex g_retire_mutex;
+uint64_t g_untimed = 0; // leave_untimed(): ticks so far (the command processor's thread)
 std::condition_variable g_retire_cv;
 std::deque<Retirement> g_retire_queue;
 
@@ -232,7 +234,14 @@ void retirement_main() {
         case Retirement::kTimestamp: retire(r.data); break;
         case Retirement::kWrite32: wr32(r.address, static_cast<uint32_t>(r.data)); break;
         case Retirement::kWrite64: wr64(r.address, r.data); break;
-        case Retirement::kWriteClock: wr64(r.address, clock()); break;
+        case Retirement::kWriteClock: {
+            // (Without the work left untimed before it; never back.)
+            static uint64_t last = 0;
+            const uint64_t now = clock();
+            if (r.data != 0) last = std::max(last, now - std::min(now, r.data));
+            wr64(r.address, r.data != 0 ? last : now);
+            break;
+        }
         case Retirement::kFrame: frame_ready(); break;
         }
     }
@@ -402,7 +411,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         switch (arg(2) >> 29) {
         case 1: retire_later({Retirement::kWrite32, g_backend->flush(), target, arg(3)}); break;
         case 2: retire_later({Retirement::kWrite64, g_backend->flush(), target, (uint64_t{arg(4)} << 32) | arg(3)}); break;
-        case 3: retire_later({Retirement::kWriteClock, g_backend->flush(), target, 0}); break;
+        case 3: retire_later({Retirement::kWriteClock, g_backend->flush(), target, g_untimed}); break;
         default: break;
         }
         break;
@@ -472,6 +481,15 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         else g_log.complete = false;
         retire_later({Retirement::kFrame, g_backend->flush(), 0, 0});
         break;
+    case pm4::kHleFighterHeads: {
+        FighterHeads& heads = fighter_heads();
+        for (uint32_t i = 0; i < kFighterHeads; ++i) {
+            const auto f = [&](uint32_t k) { return std::bit_cast<float>(arg(5 * i + k)); };
+            heads.head[i] = {f(0), f(1), f(2), f(3), f(4)};
+        }
+        ++heads.count;
+        break;
+    }
     case pm4::kHleCopyColorToScan:
         g_log.op(LogEvent::kCopyToScan, CopyToScanArgs{*guest<gx2::ColorBuffer>(payload + 4), arg(0)});
         g_backend->copy_to_scan_buffer(*guest<gx2::ColorBuffer>(payload + 4), arg(0));
@@ -654,6 +672,8 @@ bool wait_timestamp(uint64_t timestamp, uint64_t timeout_ns) {
 
 uint64_t clock() { return cafe_ppc_timebase(); }
 
+void leave_untimed(double seconds) { g_untimed += static_cast<uint64_t>(seconds * 62156250.0); }
+
 namespace {
 std::atomic<uint32_t> g_cpu_read_targets{0};
 } // namespace
@@ -682,6 +702,16 @@ std::atomic<bool> g_upscaling{false};
 }
 void set_picture_aspect(float aspect) { g_picture_aspect.store(aspect, std::memory_order_relaxed); }
 float picture_aspect() { return g_picture_aspect.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<bool> g_heads_wanted{false};
+}
+void want_fighter_heads(bool on) { g_heads_wanted.store(on, std::memory_order_relaxed); }
+bool fighter_heads_wanted() { return g_heads_wanted.load(std::memory_order_relaxed); }
+FighterHeads& fighter_heads() {
+    static FighterHeads heads;
+    return heads;
+}
 
 void set_upscaling(bool on) { g_upscaling.store(on, std::memory_order_relaxed); }
 bool upscaling() { return g_upscaling.load(std::memory_order_relaxed); }

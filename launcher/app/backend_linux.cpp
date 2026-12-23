@@ -105,6 +105,15 @@ void LinuxEnvironment::look(model::Facts& facts) {
         const char* own = std::getenv("TTT2_FSR4_DIR");
         facts.fsr4 = model::fsr4_files(own && *own ? fs::path(own) : places_.data / "ttt2" / "fsr4",
                                        facts.importer.empty() ? fs::path() : facts.importer / "ttt2char" / "fsr4.lock.json");
+        facts.fsr4.work = places_.shader_cache() / "fsr4";
+    }
+    if (facts.caps.dlss5) {
+        // (Where the game looks: $TTT2_DLSS5_DIR, else the data folder's dlss5; get_dlss5.py puts them there.)
+        const char* own = std::getenv("TTT2_DLSS5_DIR");
+        facts.dlss5 = model::dlss5_files(own && *own ? fs::path(own) : places_.data / "ttt2" / "dlss5",
+                                         model::dlss5_recipe(facts.importer));
+        facts.dlss5.work = places_.shader_cache() / "dlss5";
+        facts.dlss5.cache = places_.shader_cache() / "nr"; // (runtime/src/gpu/dlss5.cpp cache_directory)
     }
 }
 

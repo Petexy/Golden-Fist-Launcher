@@ -362,6 +362,8 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.precompile_shaders = value != 0;
     else if (id == "deep-snow")
         wanted.deep_snow = value != 0;
+    else if (id == "dlss5")
+        wanted.dlss5 = value != 0;
     else if (id == "resolution" && value >= 0 && static_cast<size_t>(value) < std::size(display::kResolutions)) {
         wanted.resolution = display::kResolutions[value];
         wanted.upscale_to = target_for(wanted.resolution, wanted.upscale_to);
@@ -422,7 +424,7 @@ std::string display_summary(const display::Settings& s) {
            std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no") +
            ", upscaler " + std::string(display::name_of(s.upscaler)) + ", upscale to " +
            std::string(display::name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) +
-           ", extra frames " + std::string(display::name_of(s.extra_frames));
+           ", extra frames " + std::string(display::name_of(s.extra_frames)) + ", Neural Rendering " + (s.dlss5 ? "on" : "off");
 }
 
 std::string upscale_to_why(const display::Settings& s) {
@@ -676,6 +678,186 @@ std::vector<std::vector<NameKey>> name_keys(bool shifted) {
 
 } // namespace
 
+bool dlss5_broken(const Facts& facts) {
+    return facts.dlss5_check.state == Dlss5Check::State::kKnown && facts.dlss5_check.folder == "broken";
+}
+
+namespace {
+
+// With DLSS 5 on and extra frames drawn, the game stays at 60 (the network's picture cannot be drawn between).
+std::string dlss5_drawn_note(const display::Settings& s) {
+    if (!s.dlss5 || s.frame_rate <= 60 || s.extra_frames != display::ExtraFrames::kDrawn) return {};
+    return tr("settings.dlss5_drawn", "With Neural Rendering on, the game stays at 60 fps while Extra frames is Drawn: choose "
+                                      "Generated for {rate} fps.",
+              {{"rate", std::to_string(s.frame_rate)}});
+}
+
+// Why this PC cannot run DLSS 5, from what the game says of it.
+std::string dlss5_cannot(const Caps& caps, const Dlss5Check& c) {
+    const std::string gpu = c.gpu.empty() ? tr("settings.dlss5_other_gpu", "another graphics card") : c.gpu;
+    if (c.reason == "vendor" || c.reason == "architecture")
+        return tr("settings.dlss5_no_gpu", "Neural Rendering is not supported on this PC: it needs an RDNA 4 card (AMD Radeon RX 9000 series), and this "
+                                           "PC has {gpu}.",
+                  {{"gpu", gpu}});
+    if (c.reason == "driver" && caps.windows)
+        return tr("settings.dlss5_driver_windows", "The graphics driver is too old for Neural Rendering: it needs AMD Software "
+                                                   "{need} or newer, and this PC has {driver}.",
+                  {{"need", c.need}, {"driver", c.driver}});
+    if (c.reason == "driver")
+        return tr("settings.dlss5_driver_linux", "The graphics driver is too old for Neural Rendering: it needs Mesa {need} or "
+                                                 "newer, and this PC has {driver}.",
+                  {{"need", c.need}, {"driver", c.driver}});
+    if (c.reason == "system")
+        return tr("dlss5.only_x86_64", "Neural Rendering needs an RDNA 4 card (AMD Radeon RX 9000 series) in an x86-64 PC with Linux or Windows.");
+    return tr("settings.dlss5_feature", "The graphics driver lacks something Neural Rendering needs: {what}", {{"what", c.text}});
+}
+
+// Remove Neural Rendering and Remove FSR 4: there as long as any of their files are, whatever state those are in and
+// whether or not this PC can use them; greyed while the game or a task runs.
+SettingRow remove_made_row(const Facts& facts, Made what) {
+    const bool fsr4 = what == Made::kFsr4;
+    const std::string label = fsr4 ? tr("settings.remove_fsr4", "Remove FSR 4")
+                                   : tr("settings.remove_dlss5", "Remove Neural Rendering");
+    SettingRow row = setting(
+        fsr4 ? "remove-fsr4" : "remove-dlss5", ActionKind::kButton, label,
+        fsr4 ? tr("settings.remove_fsr4_about", "Deletes the files Get FSR 4 made and downloaded, to free their space. It "
+                                                "asks first.")
+             : tr("settings.remove_dlss5_about", "Turns Neural Rendering off and deletes the files Get Neural Rendering made "
+                                                 "and downloaded, to free their space. It asks first."),
+        false);
+    row.control.label = label;
+    const fs::path& folder = fsr4 ? facts.fsr4.folder : facts.dlss5.folder;
+    row.control.describe.path = path_utf8(folder);
+    const std::string where = tr("settings.remove_where", "The files are in {folder}.", {{"folder", shown_path(folder)}});
+    row.notes.push_back(text_line(where, Tone::kDim, true));
+    row.control.describe.more.push_back(where);
+    const std::string why =
+        facts.game_running ? tr("settings.remove_game_runs", "The game is running: quit it first.")
+        : facts.task       ? tr("settings.remove_task_runs", "Another task is running: wait for it to end.")
+                           : std::string();
+    if (!why.empty()) {
+        row.control.enabled = false;
+        row.control.why = why;
+        row.control.describe.why = why;
+    }
+    return row;
+}
+
+// DLSS 5 (display.ini's dlss5), greyed with its reason where the installed game says this PC cannot run it; under it,
+// where it can, Get Neural Rendering, and Remove Neural Rendering while its files are there. Off unless the player
+// turns it on. Windows: experimental, which both rows say under their names.
+void dlss5_rows(std::vector<SettingRow>& rows, const Facts& facts, const display::Settings& s) {
+    const Dlss5Files& f = facts.dlss5;
+    const Dlss5Check& c = facts.dlss5_check;
+    using State = Dlss5Check::State;
+    // (The marker file of a game that runs is only its start.)
+    const bool stopped = f.stopped && !facts.game_running;
+    const bool broken = dlss5_broken(facts), ready = f.ready && !broken;
+    const bool cannot = c.state == State::kKnown && !c.ok;
+    const bool on = s.dlss5 && !stopped;
+    SettingRow row = setting("dlss5", ActionKind::kSwitch, "Neural Rendering (DLSS 5)",
+                             tr("settings.dlss5_about",
+                                "Reworks the picture of the fight with the network of NVIDIA's DLSS 5, for more natural light "
+                                "and depth. Here it runs on RDNA 4 cards only (AMD Radeon RX 9000 series). Off unless you turn it on."),
+                             on);
+    const auto note = [&row](const std::string& text, Tone tone) {
+        row.notes.push_back(text_line(text, tone, true));
+        row.control.describe.more.push_back(text);
+    };
+    std::string why;
+    if (cannot)
+        why = dlss5_cannot(facts.caps, c);
+    else if (c.state == State::kNotAsked)
+        why = tr("settings.dlss5_older_game", "Neural Rendering needs this launcher's version of the game: update the game first.");
+    else if (c.state == State::kAsking)
+        why = tr("settings.dlss5_checking", "Checking whether this PC can run it…");
+    else if (!ready)
+        why = tr("settings.dlss5_get_first", "Its files are not on this PC yet: Get Neural Rendering, below, makes them.");
+    // (On, it can always be turned off, whatever the PC says by now.)
+    if (!why.empty() && !on) {
+        row.control.enabled = false;
+        row.control.why = why;
+        row.control.describe.why = why;
+    } else if (!why.empty()) {
+        note(why, Tone::kWarning);
+    }
+    if (stopped)
+        note(tr("settings.dlss5_stopped", "Neural Rendering was turned off because the game stopped while starting it. Turn it on to "
+                                          "try again; if the game stops again, leave it off."),
+             Tone::kWarning);
+    const std::string experimental =
+        facts.caps.windows ? tr("settings.dlss5_experimental", "Experimental on Windows: it was made and tested on "
+                                                               "Linux, and may not work.")
+                           : std::string();
+    const std::string mark = facts.caps.windows ? tr("settings.experimental", "Experimental") : std::string();
+    row.mark = mark;
+    if (!experimental.empty()) note(experimental, Tone::kWarning);
+    note(facts.caps.windows
+             ? tr("settings.dlss5_needs_windows",
+                  "Needs an RDNA 4 card (AMD Radeon RX 9000 series) with AMD Software 25.10.2 or newer, and your own nvngx_dlssnr.dll, version "
+                  "310.9.16 or 310.8.0, from a game with DLSS 5.")
+             : tr("settings.dlss5_needs_linux",
+                  "Needs an RDNA 4 card (AMD Radeon RX 9000 series) with Mesa 26.2 or newer, and your own nvngx_dlssnr.dll, version 310.9.16 or "
+                  "310.8.0, from a game with DLSS 5."),
+         Tone::kDim);
+    note(tr("settings.dlss5_origin", "It runs through DLSSNR-AMD, a community project: neither AMD nor NVIDIA makes or "
+                                     "supports it. NVIDIA licenses its file for use with its own graphics cards."),
+         Tone::kDim);
+    if (on) {
+        note(tr("settings.dlss5_cost", "Hard work for the graphics card: a Radeon RX 9060 XT just holds 60 fps at 2560 × "
+                                       "1440 on Linux."),
+             Tone::kDim);
+        if (const std::string stays = dlss5_drawn_note(s); !stays.empty()) {
+            note(stays, Tone::kWarning);
+        } else {
+            note(tr("settings.dlss5_frames", "With it, the game draws 60 pictures a second. For more, Extra frames must be "
+                                             "Generated, not Drawn."),
+                 Tone::kDim);
+        }
+    }
+    rows.push_back(row);
+    const auto remove = [&] {
+        if (f.there) rows.push_back(remove_made_row(facts, Made::kDlss5));
+    };
+    if (cannot || c.state == State::kNotAsked || c.state == State::kAsking) return remove();
+
+    const std::string label = !ready       ? tr("settings.get_dlss5", "Get Neural Rendering")
+                              : !f.current ? tr("settings.update_dlss5", "Update Neural Rendering")
+                                           : tr("settings.get_dlss5_again", "Get Neural Rendering Again");
+    const bool update = ready && !f.current;
+    SettingRow get =
+        setting("get-dlss5", ActionKind::kButton, label,
+                update ? tr("settings.update_dlss5_about",
+                            "Builds the plugin again for this version of the game. The network's files stay: your "
+                            "nvngx_dlssnr.dll is not needed.")
+                       : tr("settings.get_dlss5_about",
+                            "First you choose your nvngx_dlssnr.dll. Then the launcher downloads the source of DLSSNR-AMD, "
+                            "checks it, builds it on this PC and makes the network's files from your DLL, which stays as "
+                            "it is. It takes a few minutes and about 300 MB."),
+                false);
+    get.control.label = label;
+    get.control.describe.path = path_utf8(f.folder);
+    const std::string have =
+        broken ? tr("settings.dlss5_broken", "Neural Rendering's files in {folder} are damaged: get them again.",
+                    {{"folder", shown_path(f.folder)}})
+        : !f.ready   ? tr("settings.dlss5_missing", "Neural Rendering's files are not on this PC yet.")
+        : !f.current ? tr("settings.dlss5_outdated", "The plugin in {folder} is older than this launcher: until it is "
+                                                     "updated, the game may run without Neural Rendering.",
+                          {{"folder", shown_path(f.folder)}})
+                     : tr("settings.dlss5_ready", "Neural Rendering's files are in {folder}.", {{"folder", shown_path(f.folder)}});
+    get.notes.push_back(text_line(have, broken || update ? Tone::kWarning : Tone::kDim, true));
+    get.control.describe.more.push_back(have);
+    if (!experimental.empty()) {
+        get.mark = mark;
+        get.notes.push_back(text_line(experimental, Tone::kWarning, true));
+        get.control.describe.more.push_back(experimental);
+    }
+    rows.push_back(get);
+    remove();
+}
+
+} // namespace
+
 SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
     SettingsView v;
     const bool installed = facts.install.state == InstallState::kInstalled;
@@ -894,6 +1076,8 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                             {{"folder", shown_path(f.folder)}}));
             v.display.push_back(get);
         }
+        // (Its files, whatever Upscaling is on now.)
+        if (facts.caps.fsr4_get && facts.fsr4.there) v.display.push_back(remove_made_row(facts, Made::kFsr4));
         // Upscale to (display.ini's upscale_to): only targets at least Resolution's size; greyed while it is off.
         SettingRow target = setting("upscale-to", ActionKind::kChoice, tr("settings.upscale_to", "Upscale to"),
                                     gsr && !facts.caps.fsr3
@@ -940,6 +1124,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         }
         v.display.push_back(sharp);
 #endif
+        if (facts.caps.dlss5) dlss5_rows(v.display, facts, s);
         // (On a screen of another shape than 16:9: the game's picture fills it, the HUD 16:9 in its middle.)
         SettingRow picture = setting("picture", ActionKind::kChoice, tr("settings.picture", "Picture"),
                                      tr("settings.picture_about",
@@ -967,6 +1152,13 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
             std::begin(display::kFrameRates));
         fps.control.describe.state = frame_rate_label(s.frame_rate);
         row_note(fps, refresh_note(in.monitors, s.frame_rate));
+        const std::string dlss5_stays = facts.caps.dlss5 ? dlss5_drawn_note(s) : std::string();
+        const auto row_warning = [](SettingRow& row, const std::string& note) {
+            if (note.empty()) return;
+            row.notes.push_back(text_line(note, Tone::kWarning, true));
+            row.control.describe.more.push_back(note);
+        };
+        row_warning(fps, dlss5_stays);
         v.display.push_back(fps);
 #if !defined(__ANDROID__)
         // Extra frames (display.ini's extra_frames): how the frames between are made. Greyed while there are none.
@@ -997,6 +1189,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                "Less work for the processor. For the graphics card, less than Drawn at 240 fps with "
                                "upscaling, but more at 120 fps without it, and far more on integrated graphics."));
         }
+        row_warning(extra, dlss5_stays);
         if (const std::string why = extra_frames_why(s); !why.empty()) {
             extra.control.enabled = false;
             extra.control.why = why;

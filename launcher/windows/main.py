@@ -25,12 +25,13 @@ def main():
     parser.add_argument('--config', type=Path)
     parser.add_argument('--worker', choices=('setup', 'build', 'install', 'update', 'upgrade', 'import', 'shared',
                                                  'remove', 'export', 'import-file', 'launcher', 'files',
-                                                 'shaders'))
+                                                 'shaders', 'dlss5'))
     parser.add_argument('--cancel-file', type=Path)
     parser.add_argument('--ui-smoke-test', type=Path)
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--outfits', default='none')     # (an import: whose outfits, as import_character.py)
-    # (fighters in a file: the folder --worker export makes it in, the one import-file and --query file read)
+    # (fighters in a file: the folder --worker export makes it in, the one import-file and --query file read; dlss5:
+    # the player's nvngx_dlssnr.dll, none for an update of the plugin)
     parser.add_argument('--file', default='')
     parser.add_argument('--query', choices=query.NAMES)
     parser.add_argument('--action', choices=query.ACTIONS) # (--query check: before which task)

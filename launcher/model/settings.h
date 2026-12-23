@@ -149,7 +149,7 @@ public:
     // A control changed: saved at once; when that fails, the error is shown
     // and the controls go back to what the file has.
     bool change(const display::Settings& wanted);
-    // By element id: fullscreen, input-delay, async-shaders, precompile-shaders (a switch: on/off), resolution,
+    // By element id: fullscreen, input-delay, async-shaders, precompile-shaders, dlss5 (a switch: on/off), resolution,
     // frame-rate, extra-frames (an index into display::kResolutions, kFrameRates, kExtraFrames). False for any other
     // id.
     bool set(std::string_view id, int value);
@@ -310,6 +310,9 @@ struct SettingsInput {
     LauncherSettings launcher;
     std::string folders_note; // Windows: "Saved." for a moment, or why not
 };
+
+// The installed game found DLSS 5's files damaged (its --dlss5-check): Get Neural Rendering makes them anew, from the DLL.
+bool dlss5_broken(const Facts& facts);
 
 SettingsView settings_view(const Facts& facts, const SettingsInput& in);
 

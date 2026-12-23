@@ -203,6 +203,57 @@ class Fsr4Files(unittest.TestCase):
                 task(settings,mock.Mock())
             tools.assert_called_once();fsr4.assert_called_once_with(settings)
 
+class Dlss5(unittest.TestCase):
+    """Settings > Display's Get Neural Rendering: the tools and libraries Set Up Game prepared, or that they are missing; the
+    player's DLL and the data folder handed on, what refuses it said (ttt2char/dlss5.py has the rest:
+    tools/characters/tests/test_dlss5.py)."""
+    def setUp(self):
+        temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+        self.root=Path(temp.name);(self.root/'tools').mkdir()
+        repository=Path(__file__).resolve().parents[2]
+        (self.root/'tools/windows-bootstrap.lock.json').write_bytes((repository/'tools/windows-bootstrap.lock.json').read_bytes())
+        self.settings=Settings(self.root/'build-windows-tools',self.root/'config.json',self.root)
+        self.settings.values['data']=str(self.root/'data/TTT2Ultimate')
+        self.settings.values['tools']=''
+        path=mock.patch.object(sys,'path',[str(repository/'tools/characters')]+sys.path);path.start();self.addCleanup(path.stop)
+    def prepare(self):
+        import setup_game
+        compiler='local/windows-tools/'+setup_game.manifest(self.settings)['compiler']['folder']+'/bin/clang++.exe'
+        for name in (compiler,'local/windows-tools/python/cmake/data/bin/cmake.exe',
+                     'local/windows-tools/python/bin/ninja.exe','third_party/windows/libvulkan-1.dll.a',
+                     'third_party/Vulkan-Headers/include/vulkan/vulkan.h',setup_game.GLSLANG_SOURCE+'/CMakeLists.txt'):
+            (self.root/name).parent.mkdir(parents=True,exist_ok=True);(self.root/name).touch()
+    def test_without_set_up_games_tools_it_says_so(self):
+        import setup_game
+        with mock.patch.object(setup_game,'validate_build_paths'), self.assertRaisesRegex(ValueError,'Set Up Game'):
+            setup_game.get_dlss5(self.settings,'x.dll')
+        self.prepare();(self.root/'third_party/windows/libvulkan-1.dll.a').unlink()
+        with self.assertRaisesRegex(ValueError,'not complete here'):setup_game.dlss5_kit(self.settings)
+    def test_the_worker_hands_the_dll_and_the_tools_on(self):
+        import setup_game
+        from backend import worker
+        from ttt2char import InputError, dlss5
+        self.prepare()
+        with mock.patch.object(setup_game,'validate_build_paths'), mock.patch.object(dlss5,'get') as get, \
+             mock.patch.dict('os.environ',{'TTT2_DLSS5_DIR':''}):
+            worker(self.settings,'dlss5',[],file='C:/x/nvngx_dlssnr.dll')
+            self.assertEqual(get.call_args.args,('C:/x/nvngx_dlssnr.dll',str(self.root/'data/TTT2Ultimate/dlss5'),
+                                                 str(self.root/'local/dlss5')))
+            kit=get.call_args.kwargs['kit']
+            worker(self.settings,'dlss5',[])                  # (an update of the plugin: no DLL)
+            self.assertIsNone(get.call_args.args[0])
+            get.side_effect=InputError('worded for the player')
+            with self.assertRaisesRegex(ValueError,'worded for the player'):worker(self.settings,'dlss5',[])
+        # glslang is built from the source Set Up Game has, once asked for.
+        builder=mock.Mock()
+        def built(kit,source,build,options,target):
+            (Path(build)/'StandAlone').mkdir(parents=True);(Path(build)/'StandAlone/glslang.exe').touch()
+            self.assertEqual((Path(source),target),(self.root/setup_game.GLSLANG_SOURCE,'glslang-standalone'))
+            self.assertIn('-DCMAKE_EXE_LINKER_FLAGS=-static',options)
+            self.assertIn('-DPython3_EXECUTABLE='+Path(sys.executable).as_posix(),options)
+        builder.cmake.side_effect=built
+        self.assertEqual(Path(kit.glslang(str(self.root/'work'),builder)),self.root/'work/glslang/StandAlone/glslang.exe')
+
 class Progress(unittest.TestCase):
     """The audit's F9: getting the C compiler (~100 MB, then thousands of files) said only its step, so the launcher's
     bar stood still for minutes. Every download and unpacking says how far it is in bytes (@progress <done>

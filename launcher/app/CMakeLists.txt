@@ -12,6 +12,15 @@ if(NOT WIN32)
         PATTERN __pycache__ EXCLUDE
         PATTERN .pytest_cache EXCLUDE
         PATTERN "*.pyc" EXCLUDE)
+    # What Get Neural Rendering builds on an x86-64 player's PC (ttt2char/dlss5.py): our plugin's sources and the
+    # header it shares with the game, laid out as in the repository.
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+        install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../plugins/nr/ DESTINATION share/ttt2/dlss5/plugins/nr
+            PATTERN __pycache__ EXCLUDE
+            PATTERN "*.pyc" EXCLUDE)
+        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../../runtime/src/gpu/vulkan/nr_plugin.h
+            DESTINATION share/ttt2/dlss5/runtime/src/gpu/vulkan)
+    endif()
     # The launcher's catalogs and their reader, for the importer's texts (ttt2char/texts.py: ../i18n beside it).
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/../i18n/launcher_texts.py DESTINATION share/ttt2/i18n)
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../i18n/ DESTINATION share/ttt2/i18n FILES_MATCHING PATTERN "*.txt"

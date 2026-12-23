@@ -76,6 +76,17 @@ void show_pad(std::vector<Quad> quads) {
     g_state.pad_quads = std::move(shared);
 }
 
+void set_panel_atlas(std::shared_ptr<const Atlas> atlas) {
+    std::lock_guard lock(g_mutex);
+    g_state.panel_atlas = std::move(atlas);
+}
+
+void show_panel(std::vector<Quad> quads) {
+    auto shared = quads.empty() ? nullptr : std::make_shared<const std::vector<Quad>>(std::move(quads));
+    std::lock_guard lock(g_mutex);
+    g_state.panel_quads = std::move(shared);
+}
+
 State current() {
     std::lock_guard lock(g_mutex);
     State s = g_state;

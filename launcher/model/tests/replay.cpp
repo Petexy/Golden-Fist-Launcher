@@ -359,6 +359,8 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
             const auto rate = static_cast<uint32_t>(std::atoi(a.args[0].c_str()));
             model.choose(a.name, static_cast<int>(std::find(std::begin(all), std::end(all), rate) - std::begin(all)),
                          now);
+        } else if (a.name == "dlss5") {
+            if (model.display().settings().dlss5 != (a.args[0] == "on")) model.activate("dlss5", now);
         } else if (a.name == "extra-frames") {
             model.choose("extra-frames", a.args[0] == "fsr" ? 1 : 0, now);
         } else if (a.name == "upscaler" || a.name == "upscale-to") {

@@ -53,7 +53,8 @@ home() {
     mkdir -p "$h/.config/ttt2" "$h/run" "$h/Games" && chmod 700 "$h/run"
     local g="$h/Games/Tekken Tag Tournament 2"
     mkdir -p "$g"
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$g/Tekken Tag Tournament 2"
+    # (Asked about DLSS 5 it says $TTT2_STUB_DLSS5, one line of JSON as the game's: nothing without it.)
+    printf '#!/usr/bin/env bash\n[ "${1:-}" = --dlss5-check ] && echo "${TTT2_STUB_DLSS5:-}"\nexit 0\n' > "$g/Tekken Tag Tournament 2"
     chmod +x "$g/Tekken Tag Tournament 2"
     echo "$g" > "$h/.config/ttt2/installed"
     touch "$g/.ttt2-install"
@@ -317,6 +318,105 @@ if [ "$(uname -m)" = x86_64 ]; then
     [ -e "$h/.local/share/ttt2/fsr4" ] && fail "fsr4-fails: files left behind"
 fi
 
+# DLSS 5 (x86-64): greyed with its reason where the game says this PC cannot, or its files are missing; Get Neural Rendering by
+# every route opens the browser for the player's DLL, whose choice runs the stub worker with it; then the switch turns it
+# on by every route. A failure says why; an older plugin is updated without the browser; the game's marker file shows it
+# off with the reason, and switching it on again takes the file away.
+if [ "$(uname -m)" = x86_64 ]; then
+    can='{"dlss5": 1, "ok": true, "reason": "ok", "gpu": "AMD Radeon RX 9060 XT", "driver": "Mesa 26.3.1", "need": "", "folder": "missing", "text": ""}'
+    cannot='{"dlss5": 1, "ok": false, "reason": "architecture", "gpu": "AMD Radeon RX 7800 XT", "driver": "Mesa 26.3.1", "need": "", "folder": "missing", "text": ""}'
+    h=$(home dlss5-cannot)
+    run "$h" installed "TTT2_STUB_DLSS5=$cannot" "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:dlss5;wait:0.4;press:Return;wait:0.4;ids;quit"
+    clean "$h"
+    has "$h" '@toast Neural Rendering (DLSS 5): Neural Rendering is not supported on this PC: it needs an RDNA 4 card (AMD Radeon RX 9000 series), and this PC has AMD Radeon RX 7800 XT.'
+    hasnt "$h" 'get-dlss5'
+    [ -z "$(display_value "$h" dlss5)" ] || fail "dlss5-cannot: written"
+    for way in "dlss5-enter press:Return" "dlss5-pad pad:south" "dlss5-click click:ROW" "dlss5-tap tap:ROW@30"; do
+        read -r name step <<< "$way"
+        h=$(home "$name")
+        mkdir -p "$h/Downloads" && echo MZ > "$h/Downloads/nvngx_dlssnr.dll" && echo x > "$h/Downloads/a.txt"
+        run "$h" installed "TTT2_STUB_DLSS5=$can" "TTT2_STUB_DLSS5_LOG=$h/dlss5.log" \
+            "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:dlss5;wait:0.4;${step/ROW/dlss5};wait:0.4;focus:get-dlss5;wait:0.4;${step/ROW/get-dlss5};wait:0.8;press:Return;wait:2;focused;focus:dlss5;wait:0.4;${step/ROW/dlss5};wait:0.5;quit"
+        clean "$h"
+        has "$h" '@toast Neural Rendering (DLSS 5): Its files are not on this PC yet: Get Neural Rendering, below, makes them.'
+        has "$h" '@cue task-done'
+        has "$h" '@test focused ok focus get-dlss5'
+        [ "$(cat "$h/dlss5.log")" = "--progress --dll $h/Downloads/nvngx_dlssnr.dll --game $h/Games/Tekken Tag Tournament 2/Tekken Tag Tournament 2" ] || fail "$name: its worker got '$(cat "$h/dlss5.log")'"
+        [ "$(display_value "$h" dlss5)" = on ] || fail "$name: Neural Rendering is '$(display_value "$h" dlss5)' after $step"
+    done
+    h=$(home dlss5-actions)
+    run "$h" installed "TTT2_STUB_DLSS5=$can" "TTT2_STUB_DLSS5_LOG=$h/dlss5.log" \
+        "TTT2_LAUNCHER_TEST_ACTIONS=dlss5:on;get-dlss5:$h/x.dll;get-dlss5;dlss5:on;frame-rate:120;dlss5:off;quit"
+    has "$h" '@test dlss5:on failed '
+    has "$h" '@test get-dlss5:.* ok Neural Rendering is ready'
+    has "$h" '@test dlss5:on ok .*Neural Rendering on'
+    has "$h" '@test dlss5:off ok .*Neural Rendering off'
+    [ "$(tail -n 1 "$h/dlss5.log")" = "--progress --game $h/Games/Tekken Tag Tournament 2/Tekken Tag Tournament 2" ] || fail "dlss5-actions: the update asked for the DLL: $(tail -n 1 "$h/dlss5.log")"
+    echo x > "$h/.local/share/ttt2/dlss5/starting.txt"
+    sed -i 's/^dlss5 = off/dlss5 = on /' "$h/.config/ttt2/display.ini"
+    run "$h" installed "TTT2_STUB_DLSS5=$can" "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:dlss5;wait:0.4;press:Return;wait:0.5;quit"
+    clean "$h"
+    [ -e "$h/.local/share/ttt2/dlss5/starting.txt" ] && fail "dlss5-actions: the marker file stayed"
+    [ "$(display_value "$h" dlss5)" = on ] || fail "dlss5-actions: not on again"
+    h=$(home dlss5-fails)
+    run "$h" installed "TTT2_STUB_DLSS5=$can" TTT2_STUB_DLSS5_FAIL="Neural Rendering needs version 310.9.16 or 310.8.0 of nvngx_dlssnr.dll: the file you chose (x.dll) is another version or another file." \
+        "TTT2_LAUNCHER_TEST_ACTIONS=get-dlss5:$h/x.dll;quit"
+    has "$h" 'failed Getting Neural Rendering failed: Neural Rendering needs version 310.9.16 or 310.8.0 of nvngx_dlssnr.dll: '
+    [ -e "$h/.local/share/ttt2/dlss5" ] && fail "dlss5-fails: files left behind"
+
+    # Remove Neural Rendering and Remove FSR 4 by every route, with their question (Cancel focused): what Get made and
+    # the caches go, Neural Rendering is off, Upscaling stays, the focus is on Get; the player's own files stay.
+    # Cancel, Escape and B keep everything.
+    made() { # HOME: both got, Neural Rendering on, caches as Get and the game leave them, one file of the player's
+        run "$1" installed "TTT2_STUB_DLSS5=$can" "TTT2_LAUNCHER_TEST_ACTIONS=upscaler:fsr4;get-fsr4;get-dlss5:$1/x.dll;tab:settings;tap:sec:display;wait:0.6;dlss5:on;quit"
+        mkdir -p "$1/.cache/ttt2/dlss5/downloads" "$1/.cache/ttt2/fsr4/build-abcd1234/x" "$1/.cache/ttt2/nr/engine"
+        echo x > "$1/.cache/ttt2/dlss5/downloads/34bbefc099f8ffd2-dlssnr-amd.tar.gz"
+        echo x > "$1/.cache/ttt2/fsr4/build-abcd1234/x/a.o"
+        ln -s "$1/.local/share/ttt2/dlss5/model" "$1/.cache/ttt2/nr/engine/model"
+        echo x > "$1/.cache/ttt2/pipelines.bin"
+        [ "$(display_value "$1" dlss5)" = on ] || fail "$name: Neural Rendering was not on"
+    }
+    for way in "remove-enter press:Return" "remove-pad pad:south" "remove-click click:ROW" "remove-tap tap:ROW"; do
+        read -r name step <<< "$way"
+        h=$(home "$name")
+        made "$h"
+        echo mine > "$h/.local/share/ttt2/fsr4/mine.txt"
+        run "$h" installed "TTT2_STUB_DLSS5=$can" \
+            "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:remove-dlss5;wait:0.4;${step/ROW/remove-dlss5};wait:0.5;focused;focus:remove-made-confirm;wait:0.3;${step/ROW/remove-made-confirm};wait:1;focused;focus:remove-fsr4;wait:0.4;${step/ROW/remove-fsr4};wait:0.5;focus:remove-made-confirm;wait:0.3;${step/ROW/remove-made-confirm};wait:1;focused;quit"
+        clean "$h"
+        has "$h" '@cue task-done'
+        [ "$(grep -o '@test focused ok focus [a-z0-9-]*' "$h/out.txt" | sed 's/.* //' | tr '\n' ' ')" = "remove-made-cancel get-dlss5 get-fsr4 " ] || fail "$name: the focus: $(grep '@test focused' "$h/out.txt")"
+        [ -e "$h/.local/share/ttt2/dlss5" ] && fail "$name: Neural Rendering's files are still there"
+        [ "$(ls "$h/.local/share/ttt2/fsr4")" = mine.txt ] || fail "$name: in fsr4: $(ls "$h/.local/share/ttt2/fsr4")"
+        for left in dlss5 fsr4 nr; do [ -e "$h/.cache/ttt2/$left" ] && fail "$name: ~/.cache/ttt2/$left is still there"; done
+        [ -e "$h/.cache/ttt2/pipelines.bin" ] || fail "$name: the game's own cache is gone"
+        [ "$(display_value "$h" dlss5)" = off ] || fail "$name: Neural Rendering is still on"
+        [ "$(display_value "$h" upscaler)" = fsr4 ] || fail "$name: Upscaling was changed"
+    done
+    for way in "remove-cancel press:Return" "remove-escape press:Escape" "remove-b pad:east" "remove-no click:remove-made-cancel"; do
+        read -r name step <<< "$way"
+        h=$(home "$name")
+        made "$h"
+        run "$h" installed "TTT2_STUB_DLSS5=$can" \
+            "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:remove-dlss5;wait:0.4;press:Return;wait:0.5;$step;wait:0.8;focused;quit"
+        clean "$h"
+        has "$h" '@test focused ok focus remove-dlss5'
+        [ -e "$h/.local/share/ttt2/dlss5/dlss5.json" ] || fail "$name: the files are gone"
+        [ "$(display_value "$h" dlss5)" = on ] || fail "$name: switched off"
+    done
+    # On a PC that cannot run it (another card now), with its files damaged, and by the test actions.
+    h=$(home remove-actions)
+    made "$h"
+    echo '{"files": [' > "$h/.local/share/ttt2/dlss5/dlss5.json"
+    run "$h" installed "TTT2_STUB_DLSS5=$cannot" "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;ids;remove-dlss5;remove-dlss5;upscaler:off;remove-fsr4;wait:0.4;ids;quit"
+    grep -q '@audit failed' "$h/out.txt" && fail "remove-actions: $(grep -m 3 '@audit failed' "$h/out.txt")"
+    has "$h" '@ids .*remove-dlss5'
+    has "$h" '@test remove-dlss5 ok Neural Rendering is removed'
+    has "$h" '@test remove-dlss5 failed nothing to remove'
+    has "$h" '@test remove-fsr4 ok FSR 4 is removed'
+    [ -e "$h/.local/share/ttt2/dlss5" ] || [ -e "$h/.local/share/ttt2/fsr4" ] && fail "remove-actions: files left"
+fi
+
 # A key row: a tap reads about it (choosing its key takes a keyboard, whose Enter starts it); the mouse's click starts it.
 h=$(home touch-key)
 run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:keyboard;tap:key:face_right;wait:0.5;focused;quit"
@@ -337,12 +437,15 @@ hasnt "$h" '@cue toggle'
 grep -q '^language' "$h/.config/ttt2/game.ini" 2>/dev/null && fail "touch-unlock: the tap changed Language"
 # Settings by touch opens at its top (the section tabs where they were: a key's focus far down the list once
 # scrolled them away and put a row under the finger); keys come back to where they were.
+# (The rows down to Prepare shaders: two more on x86-64, DLSS 5 and Get Neural Rendering, once the game was asked about it.)
+downs="press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down"
+[ "$(uname -m)" = x86_64 ] && downs+=";press:Down;press:Down"
 for how in touch keys; do
     h=$(home "reopen-$how")
     printf 'text_size=150\n' > "$h/.config/ttt2/launcher.ini"
     back="tap:tab:home;tap:tab:settings"
     [ "$how" = keys ] && back="press:e;press:q"
-    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;$back;focused;in-view:sec:display;quit"
+    run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;press:c;wait:0.6;$downs;$back;focused;in-view:sec:display;quit"
     clean_but_view() { grep -q '@audit failed' "$1/out.txt" && fail "$1: $(grep -m 3 '@audit failed' "$1/out.txt")"; }
     clean_but_view "$h"
     if [ "$how" = touch ]; then

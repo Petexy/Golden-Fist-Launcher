@@ -1720,9 +1720,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // trail) comes in ones and twos.
     bool redrawn = true, may_skip = false, cpu_reads = cpu_read_targets() != 0;
     const bool depth_tested = depth != nullptr && (depth_control & 2);
-    // With an upscaler: a draw of the 3D scene (upscale.cpp), jittered and
-    // noted for the motion vectors and the slot; also in an extra frame.
-    const bool scene_draw = upscaler_ && upscale_.active && depth_tested && !rasterizer_discard &&
+    // With an upscaler or neural rendering: a draw of the 3D scene
+    // (upscale.cpp), jittered and noted for the motion vectors and the slot;
+    // also in an extra frame.
+    const bool scene_draw = notes_scene() && upscale_.active && depth_tested && !rasterizer_discard &&
                             (((depth_control >> 4) & 7) != 7 || (depth_control & 4)) && colors[0] != nullptr &&
                             colors[0]->height == 720 && depth->height == 720 && colors[0]->address != tv_address_ &&
                             !output_target(colors[0]->address, false) && !output_target(depth->address, true);
@@ -1730,8 +1731,11 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // beam's), which the scene's draws are tested against or it against
     // theirs: moved by the same jitter, or parts of the same surface hide
     // each other.
-    const bool scene_depth_draw = upscaler_ && upscale_.active && depth_tested && !rasterizer_discard &&
+    const bool scene_depth_draw = notes_scene() && upscale_.active && depth_tested && !rasterizer_discard &&
                                   colors[0] == nullptr && depth->height == 720 && depth->address == scene_depth_address_;
+    // Neural rendering (nr.h): which target is the scene's picture.
+    const bool nr_scene_draw = scene_draw && nr_.on() && !replaying_;
+    if (nr_scene_draw) neural_scene_draw(colors[0]);
     if (async_shaders_ || trace_shaders_) {
         if (!replaying_) {
             const auto drawn = [&](const Target* target) {
@@ -1878,10 +1882,38 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         }
         return true;
     };
+    // Neural rendering at the scene (nr.h): the first draw after the scene's
+    // that reads the scene's picture (not one of the scene's own draws) has
+    // the network run on it first, before its textures are bound: a copy of
+    // it made for this draw is of the network's picture then. (Level 0's
+    // address, as Renderer::texture finds the target holding it.)
+    if (nr_at_scene_ && !nr_scene_draw && !replaying_ && !bench_.on && nr_scene_frame_ == frame_number_ &&
+        nr_frame_ != frame_number_ && nr_scene_target_ != nullptr) {
+        const Target* scene = nr_scene_target_;
+        const auto reads_scene = [&](const ShaderModule* s, uint32_t resource_base) {
+            for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
+                if (!(s->info.texture_mask & (1u << slot))) continue;
+                const uint32_t at = kResourceBase + (resource_base + slot) * resource::kWords * 4;
+                if ((r(at + 24) >> 30) != (resource::kTypeValidTexture >> 30)) continue;
+                uint32_t address = r(at + 8) << 8;
+                if (gx2::is_macro_tiled((r(at) >> 3) & 0xF)) address &= ~0x700u;
+                if (address == scene->address && find_target(address, 0, false) == scene) return true;
+            }
+            return false;
+        };
+        if (reads_scene(vs, resource::kVsTexture) || reads_scene(ps, resource::kPsTexture)) neural_scene(*scene);
+    }
     if (!bind_textures(vs, resource::kVsTexture, sampler::kVs, reg::TD_VS_SAMPLER_BORDER0_RED, vs_textures) ||
         !bind_textures(ps, resource::kPsTexture, sampler::kPs, reg::TD_PS_SAMPLER_BORDER0_RED, ps_textures)) {
         ++skipped_draws_;
         return;
+    }
+    // Neural rendering at the finished picture (nr.h): before the game's
+    // stretch of it into the TV image, or the upscaler in its place.
+    if (nr_.on() && picture != nullptr && !replaying_ && !bench_.on && color_count == 1 && colors[0] != nullptr &&
+        colors[0]->address == tv_address_ && depth == nullptr && !stream_out) {
+        neural_stage(*picture);
+        neural_scenery(*picture);
     }
     // The upscaler's slot (upscale.cpp): the game's stretch of its scene
     // into the TV image (one target, no depth buffer, a render target's

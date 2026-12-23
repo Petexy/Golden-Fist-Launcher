@@ -45,7 +45,7 @@ bool is_task_action(const std::string& n) {
     return n == "update" || n == "update-launcher" || n == "update-everything" || n == "update-continued" ||
            n == "add" || n == "add-all-base" || n == "add-all" ||
            n == "add-all-owned" || n == "remove" || n == "remove-all" || n == "uninstall" || n == "get-packages" ||
-           n == "get-fsr4";
+           n == "get-fsr4" || n == "get-dlss5" || n == "remove-fsr4" || n == "remove-dlss5";
 }
 
 } // namespace
@@ -646,6 +646,7 @@ void App::test_tick(double t) {
         const std::optional<m::Dialog> asked = model_->view().dialog;
         if (asked && asked->id == "remove-all") handle(model_->activate("remove-all-confirm", t));
         if (asked && asked->id == "remove") handle(model_->activate("remove-confirm", t));
+        if (asked && asked->id == "remove-made") handle(model_->activate("remove-made-confirm", t));
         // (Home's UPDATE on Windows asks the files first, a check before each part's task: under way, not ended.)
         if (model_->task().running() || working_ > 0 || model_->in_update()) {
             test_wait_ = TestWait::kTask;
@@ -668,10 +669,24 @@ void App::test_tick(double t) {
         test_until_ = t + 60;
         test_wait_ = TestWait::kTask;
     } else if (n == "update" || n == "get-packages" || n == "get-fsr4" || n == "update-launcher" ||
-               n == "update-everything") {
+               n == "update-everything" || n == "remove-fsr4" || n == "remove-dlss5") {
         if (n == "update" && model_->facts().install.state != InstallState::kInstalled)
             return test_said(false, "no complete install to update");
         task_step(n);
+    } else if (n == "get-dlss5") {
+        if (args.empty()) {
+            task_step(n);
+        } else {
+            handle(model_->chosen_copy(m::kDlss5Dll, utf8_path(arg), t));
+            if (model_->task().running()) test_wait_ = TestWait::kTask;
+            else test_said(false, model_->said());
+        }
+    } else if (n == "dlss5") {
+        if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
+        if (model_->display().settings().dlss5 != (arg == "on")) handle(model_->activate(n, t));
+        const display::Loaded back = display::load(display_file_);
+        test_said(back.error.empty() && back.settings.dlss5 == (arg == "on"),
+                  back.settings.dlss5 == (arg == "on") ? m::display_summary(back.settings) : model_->said());
     } else if (n == "add") {
         if (args.size() != 1) return test_said(false, "only one character at a time in this version");
         task_step("fighter:" + arg);

@@ -552,6 +552,33 @@ attachment formats and blend state.
   <render> -> <output>` at the start and every 10 s `ttt2: upscale: N
   frames, X ms each on the GPU, M fallbacks; E extra frames as well, R that
   show their title frame's picture`.
+- Neural rendering, DLSS 5's (display.ini's `dlss5 = on`, on RDNA 4 (AMD
+  Radeon RX 9000 series) alone; `gpu/vulkan/nr.h` has the whole story,
+  `plugins/nr/README.md` the plugin, [DLSS 5](#dlss-5) where it comes from):
+  a plugin runs a network on the scene's own picture before the title's post effects,
+  at the render size and so before the upscaler. It takes the upscaler's
+  vectors and depth (`upscale_vectors()`: made once a pass for both), keeps
+  its own GPU time out of the title's clock samples
+  (`gpu::leave_untimed()`), and allows only generated extra frames. The
+  fighters' heads get a second run (`gpu/vulkan/nr_heads.h`, `nr_heads.cpp`):
+  the spheres the title tests hits on heads against (player +2168 + 8 * 24)
+  go with the frame's commands (`title/fighter_heads.cpp`, `kHleFighterHeads`),
+  each head's box is enlarged into a cell of a picture of its own (two side by
+  side, two by two in a tag), with an instance, vectors and history of its
+  own, and what the network changed there goes over the first run's by the
+  distance from the head. A partner waiting outside follows the lead with his
+  spheres though he is not drawn: his move (`Co_Change_Kam`) tells.
+  A third run (`gpu/vulkan/nr_scenery.cpp`) gives the
+  stage alone the network's natural look, on the title's finished picture
+  (before the upscaler) at 480 rows: the fighters (the mask the vectors' pass
+  leaves) are cut out of what the network is given and filled from round them,
+  or it lights them with a glow that stays on the sky beside them. It runs
+  in every second frame; in between the last change is moved along the
+  vectors. Together 12 to 13 ms of the GPU a frame on an RX 9060 XT at
+  2560x1440 (Mesa). Where the GPU steadily misses 60 frames a second the
+  speed guard (`gpu/vulkan/nr_guard.h`) leaves parts out for the rest of the
+  run, never the other way. A plugin that fails in play is out of the run too:
+  `Renderer::neural_off()`.
 - Frame generation (display.ini's `extra_frames = fsr`, computers only;
   `gpu/vulkan/framegen.cpp`): the frames between the title's made by AMD's
   FSR 3 frame generation from the finished pictures, in place of drawing the
@@ -3716,7 +3743,32 @@ and `fighter_detail = full` or `reduced` (default full, on Android reduced:
 the added fighters' detail, under [Added fighters](#added-fighters)) and
 `deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
 snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
-at High only).
+at High only) and `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)).
+<a id="dlss-5"></a>**DLSS 5.** `dlss5 = on` (default off; computers only) turns neural rendering on, on x86-64 Linux and
+Windows with RDNA 4 (AMD Radeon RX 9000 series). Nothing of it is in this repository or a release but our plugin's source
+(`plugins/nr`): the launcher builds that on the player's PC from DLSSNR-AMD's source (MIT), which it fetches, and has
+the network's model files made from the player's own `nvngx_dlssnr.dll`. The folder is `$XDG_DATA_HOME/ttt2/dlss5`,
+`%LOCALAPPDATA%\TTT2Ultimate\dlss5` on Windows (`TTT2_DLSS5_DIR` for another): the plugin, `root/` (SPIR-V, tables),
+`model/`, and `dlss5.json` with the plugin's interface version and every file's size and SHA-256. `gpu/dlss5.h` checks, in
+this order: the card (vendor and architecture by PCI's numbers and the name, before the driver is asked for anything of
+the network's), the driver's version (AMD Software 25.10.2, Mesa 26.2), its extensions; no `starting.txt`; the
+manifest and the files. `starting.txt` is written before the plugin is loaded and removed after 300 frames the GPU has
+finished, at a normal end, and when DLSS 5 goes off for a reason: found at a start, the start before crashed, and DLSS 5
+stays off until the launcher (or the player) deletes the file. Whatever fails, the game runs without it and says why in
+one line, `ttt2: dlss5: off: ...`. `ttt2 --dlss5-check` prints card, driver, reason and the folder's state as one line of
+JSON, for the launcher; `ttt2 --dlss5-prepare` makes the network once without the game, so that the driver's compiling of
+its shaders (15 to 30 s with Mesa on Linux, 70 s for the Windows ones with Mesa under Wine; not measured with AMD's driver)
+does not hold up the first start. While it is on: without an upscaler FSR 3 runs at the drawn size, for the edges; extra
+frames only generated (`extra_frames = fsr`), with drawn ones chosen 60 a second. The launcher's side
+(`tools/characters/get_dlss5.py`, `ttt2char/dlss5.py`; on Windows `setup_game.py`'s `get_dlss5`, worker `dlss5`) pins
+the engine's archive, glslang, the two DLL versions and the network's files in `ttt2char/dlss5.lock.json`; `recipe` in
+`dlss5.json`, the SHA-256 of that file and the plugin's sources, tells the launcher when to offer Update Neural Rendering.
+Remove Neural Rendering and Remove FSR 4 delete it again in the launcher's own process (`remove_made` in
+`launcher/core/made_files.cpp`, on both systems): the names each Get gives its files and those below `root/` and `model/`
+that `dlss5.json` lists, what killed runs left, the cache folder's `dlss5` or `fsr4` and the plugin's `nr`, and each folder
+once it is empty. No link inside them is followed, no listed path leaves the folder, nothing else is deleted. The library
+goes first (in use: nothing is changed) and `dlss5.json` or `bridge.ini` last, so that a failed removal can be repeated.
+
 <a id="fsr-4-on-linux"></a>**FSR 4 on Linux.** AMD makes FSR 4 for Vulkan only as two signed Windows
 DLLs of its FidelityFX SDK (`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll`). On x86-64
 Linux the game runs them through [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux), a third-party
@@ -3775,7 +3827,10 @@ and only the sizes at least Resolution's (`upscale_target_choices`), is greyed w
 the reason while Upscaling is Off, and moves up in the same save when Resolution is
 raised past it (`target_for`; a note on both rows says to what). While upscaling is
 on, Resolution's note says Automatic draws at half the target. Sharpening (Off, 25, 50, 75, 100 %, and a
-value written by hand in its place: `sharpness_choices`) follows Upscale to and is greyed with it. Frame rate
+value written by hand in its place: `sharpness_choices`) follows Upscale to and is greyed with it. Neural Rendering
+(DLSS 5) and Get Neural Rendering (`Caps::dlss5`: Windows and Linux on x86-64; `dlss5_rows` in
+`launcher/model/settings.cpp`: see [DLSS 5](#dlss-5)) come next, marked Experimental on Windows, with Remove Neural
+Rendering while any of its files are there; Remove FSR 4 (`Caps::fsr4_get`) follows Upscaling the same way. Frame rate
 lists `display::kFrameRates` (60, 120, 180 and 240 fps; Android 60 and 120); Extra frames (Drawn or
 Generated, computers) follows it, is greyed at 60 fps, and says what the one chosen gives and costs (Drawn's
 cost as a warning). Resolution and
@@ -3859,6 +3914,11 @@ debugging:
 | `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
 | `TTT2_UPSCALE_SHARPNESS=0..1` | FSR's sharpening, 0 none (over display.ini's sharpness; default 0.5) |
 | `TTT2_GSR=full,plain,fail` | Snapdragon GSR 1 in full floats; without the edges' direction; as if the driver refused it (the bilinear stretch) |
+| `TTT2_DLSS5=1/0` | DLSS 5's neural rendering (over display.ini's dlss5; default off). `gpu/vulkan/nr.h` lists the tests' `TTT2_NR...` |
+| `TTT2_DLSS5_DIR=<dir>` | where the launcher's DLSS 5 files are looked for (default the data folder's `dlss5`) |
+| `TTT2_DLSS5_TEST_GPU=1002:7480`, `TTT2_DLSS5_TEST_DRIVER=25.9.1` | another card and driver version for DLSS 5's check |
+| `TTT2_DLSS5_TEST_FAIL=<n>`, `TTT2_DLSS5_TEST_SLOW=<factor>` | the plugin fails after n runs; frames and GPU taken for that much slower by the speed guard |
+| `TTT2_DLSS5_TEST_REFUSE=1` | the graphics driver refuses the device with the network's features: made without them |
 | `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for, on Linux with ffx-vk-linux and `bridge.ini` (default the data folder's `fsr4`) |
 | `TTT2_UPSCALE_TRACE=1` | every 10 s the upscaler's slot, runs, resets, jitter and motion vectors' statistics |
 | `TTT2_UPSCALE_MV_DEBUG=1/2/3` | in FSR's place: the motion vectors (a colour wheel), the depth, or the picture stretched by us |
@@ -3925,7 +3985,7 @@ time). `TTT2_LAUNCHER_TEST_REAL_TIME=1` keeps real time and every frame
 
 | Variable | Effect |
 | --- | --- |
-| `TTT2_LAUNCHER_TEST_ACTIONS="install:<GAME>:<FOLDER>;add:kazumi;quit"` | actions one after another, each once the one before has ended: `install:<GAME>:<FOLDER>`, `update`, `add:<name>[,<name>...]`, `add-all-base`, `add-all-owned`, `remove:<name>`, `uninstall:keep`, `uninstall:all`, `play` (ends once the game has run 3 s), `quit`, `add-all:<game>` and `remove-all:<game>` (a game's Add All and Remove All, `tekken7` or `tekken8`, the latter without its question), and `expand-dlc`, `expand-log`, `show-uninstall`, `wait:<seconds>`, `focus:<id>` (the keyboard focus on `play`, `uninstall`, `fighter:<name>`, `add-all`, `dlc` ...), `ids` (logs `@ids` with every id that can take the focus now and, with the browser open, `@picker <game\|folder\|tekken3\|3ds>`), `focused` (logs the id focused now) and `refresh` (logs the id focused afterwards); for Settings `settings` (opens it through the gear), `back`, `bind:<input>:<XKB keycode>[+<XKB keycode>...]` (that input's key clicked unless it waits for one already, then those keys pressed one after another and let go the other way round through the window's key handler, e.g. `bind:face_bottom:39` gives it S, `bind:zl:64` Left Alt, `bind:zl:64+23` is Alt+Tab, which stops choosing; a refused key, Esc and a shortcut log `failed` with the reason) and `reset-keys` (Restore Defaults), and for its Display and Game sections `fullscreen:yes`/`no`, `frame-rate:60`/`120`/`180`/`240`, `sharpness:0`/`25`/`50`/`75`/`100`, `input-delay:yes`/`no`, `async-shaders:yes`/`no`, `precompile-shaders:yes`/`no` and `resolution:<value>` (a value of display.ini's `resolution`, in any case: `auto`, `1920x1080` ...), each setting that switch or list as a click does, which saves display.ini, then reading the file back (`ok` when it holds what was set; the text is what it holds, or why it could not be saved), `player-name:<name>` (Game's Player name typed as a player does: the old one cleared, `<name>` typed, Done, which saves game.ini, then read back; empty: none), `language:<code>` (Game's Language list set to the game's language of that code, `en`, `fr` ... in any case, which saves game.ini, then read back: `ok` when it holds that code) and `type:<text>` (`<text>` as the system's text input gives it, into the name being typed); each logs `@test <action> ok\|failed <why>` to stderr |
+| `TTT2_LAUNCHER_TEST_ACTIONS="install:<GAME>:<FOLDER>;add:kazumi;quit"` | actions one after another, each once the one before has ended: `install:<GAME>:<FOLDER>`, `update`, `add:<name>[,<name>...]`, `add-all-base`, `add-all-owned`, `remove:<name>`, `uninstall:keep`, `uninstall:all`, `get-dlss5[:<DLL>]` (Get Neural Rendering with that `nvngx_dlssnr.dll`, or Update without one), `remove-dlss5` and `remove-fsr4` (Remove Neural Rendering and, on x86-64 Linux, Remove FSR 4, without their question), `play` (ends once the game has run 3 s), `quit`, `add-all:<game>` and `remove-all:<game>` (a game's Add All and Remove All, `tekken7` or `tekken8`, the latter without its question), and `expand-dlc`, `expand-log`, `show-uninstall`, `wait:<seconds>`, `focus:<id>` (the keyboard focus on `play`, `uninstall`, `fighter:<name>`, `add-all`, `dlc` ...), `ids` (logs `@ids` with every id that can take the focus now and, with the browser open, `@picker <game\|folder\|tekken3\|3ds>`), `focused` (logs the id focused now) and `refresh` (logs the id focused afterwards); for Settings `settings` (opens it through the gear), `back`, `bind:<input>:<XKB keycode>[+<XKB keycode>...]` (that input's key clicked unless it waits for one already, then those keys pressed one after another and let go the other way round through the window's key handler, e.g. `bind:face_bottom:39` gives it S, `bind:zl:64` Left Alt, `bind:zl:64+23` is Alt+Tab, which stops choosing; a refused key, Esc and a shortcut log `failed` with the reason) and `reset-keys` (Restore Defaults), and for its Display and Game sections `fullscreen:yes`/`no`, `frame-rate:60`/`120`/`180`/`240`, `sharpness:0`/`25`/`50`/`75`/`100`, `dlss5:on`/`off`, `input-delay:yes`/`no`, `async-shaders:yes`/`no`, `precompile-shaders:yes`/`no` and `resolution:<value>` (a value of display.ini's `resolution`, in any case: `auto`, `1920x1080` ...), each setting that switch or list as a click does, which saves display.ini, then reading the file back (`ok` when it holds what was set; the text is what it holds, or why it could not be saved), `player-name:<name>` (Game's Player name typed as a player does: the old one cleared, `<name>` typed, Done, which saves game.ini, then read back; empty: none), `language:<code>` (Game's Language list set to the game's language of that code, `en`, `fr` ... in any case, which saves game.ini, then read back: `ok` when it holds that code) and `type:<text>` (`<text>` as the system's text input gives it, into the name being typed); each logs `@test <action> ok\|failed <why>` to stderr |
 | `TTT2_LAUNCHER_TEST_SHOTS=<dir>` | the window as `<dir>/NN-<action>.png` after each action (`00-start.png` first, `NN-<action>-running.png` half-way through its task) |
 | `TTT2_LAUNCHER_TEST_PAGE=1` | also all of the window's content, scrolled into view or not, as `...-page.png` |
 | `TTT2_LAUNCHER_TEST_SCALE=2`, `TTT2_LAUNCHER_TEST_SIZE=<w>x<h>` | pictures at twice the scale; the window's size |

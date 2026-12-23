@@ -52,6 +52,11 @@ struct Commands {
     virtual Command packages(const Facts& facts) = 0;
     // Linux x86-64: Get FSR 4 (get_fsr4.py --progress); none elsewhere.
     virtual std::optional<Command> fsr4(const Facts&) { return std::nullopt; }
+    // Get Neural Rendering with the player's nvngx_dlssnr.dll; empty: again with the network's files that are there.
+    virtual std::optional<Command> dlss5(const Facts&, const fs::path& /*dll*/) { return std::nullopt; }
+    // Whether this PC can run DLSS 5, asked of the installed game (--dlss5-check). None: it cannot be asked (a game
+    // of another build may not know the question, and would start instead).
+    virtual std::optional<Command> dlss5_check(const Facts&) { return std::nullopt; }
     virtual Command install(const Facts& facts, const fs::path& game, const fs::path& folder) = 0;
     virtual Command update(const Facts& facts) = 0;
     virtual Command shaders(const Facts& facts) = 0;
@@ -85,6 +90,8 @@ struct LinuxCommands : Commands {
                                        const fs::path& file) override;
     Command packages(const Facts& facts) override;
     std::optional<Command> fsr4(const Facts& facts) override;
+    std::optional<Command> dlss5(const Facts& facts, const fs::path& dll) override;
+    std::optional<Command> dlss5_check(const Facts& facts) override;
     Command install(const Facts& facts, const fs::path& game, const fs::path& folder) override;
     Command update(const Facts& facts) override;
     Command shaders(const Facts& facts) override;
@@ -123,6 +130,8 @@ struct WindowsCommands : Commands {
     std::optional<Command> import_file(const Facts& facts, const std::vector<std::string>& names,
                                        const fs::path& file) override;
     Command packages(const Facts&) override { return {}; }                                  // (Linux only)
+    std::optional<Command> dlss5(const Facts& facts, const fs::path& dll) override;
+    std::optional<Command> dlss5_check(const Facts& facts) override;
     Command install(const Facts&, const fs::path&, const fs::path&) override { return {}; } // (Linux only)
     Command update(const Facts& facts) override;
     Command shaders(const Facts& facts) override;
@@ -146,6 +155,8 @@ std::map<std::string, std::string> importer_environment(const fs::path& kit,
 // new one goes into.
 inline constexpr const char* kFightersFile = "fighters";
 inline constexpr const char* kExportFolder = "export";
+// ... and for Get Neural Rendering: the player's nvngx_dlssnr.dll.
+inline constexpr const char* kDlss5Dll = "dlss5";
 
 // What the app does for the model.
 struct Effect {
@@ -155,6 +166,7 @@ struct Effect {
                        // (then chosen_export()); Windows: folder:<key> (text = the key)
         kRunPreflight, // run_checks(path, path2, work) off the UI thread: then preflight_done(..., generation)
         kUninstall,    // uninstall(places, path, uninstall) off the UI thread: then uninstall_done()
+        kRemoveMade,   // remove_made(made, made_places) off the UI thread: then made_removed()
         kOpenUrl,      // text
         kOpenPath,     // a folder or a file (path)
         kCopy,         // text to the clipboard
@@ -163,7 +175,8 @@ struct Effect {
         kSaveFolders,  // Windows: Settings > Folders saved (main.py --query save-settings)
         kOpenUpdated,  // Windows: the updated launcher opened (then opened_updated()); go_on: Home's UPDATE goes on there
         kChooseCopy,   // a copy for Tekken 3's characters (text: "tekken3", the disc image; "3ds", the 3DS game's
-                       // image), or a file of fighters (kFightersFile): then chosen_copy()
+                       // image), a file of fighters (kFightersFile), or DLSS 5's DLL (kDlss5Dll): then
+                       // chosen_copy()
         kSaveLauncher, // launcher_settings() changed by the model (a copy chosen or forgotten): saved in launcher.ini
         kQuit,
     };
@@ -173,6 +186,8 @@ struct Effect {
     UninstallOptions uninstall{};
     uint64_t generation = 0; // kRunPreflight: the request its answer goes with (Preflight::generation)
     bool go_on = false;      // kOpenUpdated: opened with kContinueVariable (the rest of Home's UPDATE runs there)
+    Made made = Made::kDlss5; // kRemoveMade
+    MadePlaces made_places = {};
 };
 
 // What the model asks of the PC (the app's real one, a test's).
@@ -192,6 +207,11 @@ struct Environment {
     // Whether the installed game still runs (one cheap look: Linux /proc), asked every kGameWatchSeconds while a
     // game the launcher did not start runs. Unless an OS can tell: what the facts say.
     virtual bool game_runs(const Facts& facts) { return facts.game_running; }
+    // DLSS 5 tried again after the game ended while starting it: its marker file (kDlss5Marker) removed.
+    virtual void forget_dlss5_stop(const Facts& facts) {
+        std::error_code ec;
+        if (!facts.dlss5.folder.empty()) fs::remove(facts.dlss5.folder / kDlss5Marker, ec);
+    }
 };
 
 enum class Page { kMain, kSettings };
@@ -214,6 +234,7 @@ public:
     static constexpr double kStatusSeconds = 5;         // back in the window: looked at again after this
     static constexpr double kReleaseSeconds = 6 * 3600; // GitHub asked again after this
     static constexpr double kGameWatchSeconds = 2;      // a game started elsewhere: looked for again after this
+    static constexpr double kDlss5CheckSeconds = 10; // the game asked about DLSS 5: given up after this
     static constexpr double kContinueSeconds = 300;     // continue_update(): given up when the facts take longer
 
     struct Parts {
@@ -246,7 +267,8 @@ public:
     std::vector<Effect> chosen_game(const fs::path& game, double now);
     std::vector<Effect> chosen_folder(const fs::path& folder, double now);
     // kChooseCopy's answer ("tekken3" / "3ds"): kept in the launcher's settings, then the status asked again.
-    // A file of fighters (kFightersFile): its page opens, and the file is looked at.
+    // A file of fighters (kFightersFile): its page opens, and the file is looked at. DLSS 5's DLL (kDlss5Dll): Get
+    // Neural Rendering starts with it.
     std::vector<Effect> chosen_copy(const std::string& what, const fs::path& copy, double now);
     // The folder a new file of fighters goes into: the export of the ones ticked starts.
     std::vector<Effect> chosen_export(const fs::path& folder, double now);
@@ -254,6 +276,7 @@ public:
     // again since) is dropped; the install starts only when they pass and no task runs.
     std::vector<Effect> preflight_done(const std::vector<Check>& checks, double now, uint64_t generation);
     void uninstall_done(const UninstallReport& report, double now);
+    void made_removed(const RemoveMadeReport& report, double now); // kRemoveMade's answer
     void opened_updated(const std::string& error, double now); // Windows: "" when the new launcher opened
     // Keys while Settings is open: true when used.
     bool key_down(int usage, bool repeat, double now);
@@ -319,6 +342,12 @@ private:
     void check_ownership(double now);
     void check_release(double now);
     void check_main(double now);
+    // Asks the installed game whether this PC can run DLSS 5, once per build of it (again after Get Neural Rendering).
+    void check_dlss5(double now);
+    void get_dlss5(const fs::path& dll, double now);
+    // Remove Neural Rendering / Remove FSR 4: asks first (dialog "remove-made"), then deletes.
+    void ask_remove_made(Made what);
+    std::vector<Effect> remove_made_confirmed(double now);
     void refuse(const std::string& title, const std::string& why, double now);
     void start_task(TaskSpec spec, double now);
     void start_import(const std::vector<std::string>& names, double now);
@@ -367,6 +396,7 @@ private:
     std::optional<Dialog> dialog_;
     std::string remove_all_game_;
     std::string remove_name_; // the character Remove's question is about
+    Made remove_made_ = Made::kDlss5; // what the question "remove-made" is about
     UninstallChoice uninstall_;
     fs::path setup_source_;
 
@@ -374,6 +404,9 @@ private:
     std::unique_ptr<Job> file_job_; // a file of fighters looked at: its answer goes with file_serial_
     std::string file_out_, file_err_;
     int file_serial_ = 0;
+    std::unique_ptr<Job> dlss5_job_;
+    std::string dlss5_out_, dlss5_asked_; // ... the game's build the last answer is of
+    double dlss5_until_ = -1;
     fs::path last_file_; // the file chosen last: the browser starts there
     std::string status_out_, status_err_, owned_out_, main_out_, release_out_, release_err_;
     bool status_again_ = false, release_checking_ = false, main_checking_ = false;

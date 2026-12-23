@@ -230,7 +230,8 @@ void display(const fs::path& scratch) {
     CHECK_EQ(display_summary(d.settings()),
              std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
                          "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
-                         "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn"));
+                         "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn, "
+                         "Neural Rendering off"));
     CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
     CHECK(d.settings().extra_frames == display::ExtraFrames::kFsr);
     CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
@@ -3839,11 +3840,37 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                 CHECK(h.model.task().spec().kind == TaskKind::kFsr4);
                 CHECK_EQ(h.starter.started.size(), before + 1);
                 h.settle();
-                // Upscaling off again: the row goes.
+                // Remove FSR 4: under Get FSR 4 while any file of it is there; its question; Upscaling stays as it is.
+                CHECK(row("remove-fsr4").control.id.empty());
+                h.env.fsr4.there = true;
+                h.env.fsr4.work = "/home/u/.cache/ttt2/fsr4";
+                h.model.mutable_facts().fsr4 = h.env.fsr4;
+                const std::vector<std::string> rows = ids();
+                const auto at_get = std::find(rows.begin(), rows.end(), "get-fsr4");
+                CHECK(at_get != rows.end() && at_get + 1 != rows.end() && *(at_get + 1) == "remove-fsr4");
+                h.model.activate("remove-fsr4", h.now);
+                CHECK(h.model.view().dialog && h.model.view().dialog->title == "Remove FSR 4?");
+                const std::vector<Effect> e = h.model.activate("remove-made-confirm", h.now);
+                CHECK(e.size() == 1 && e[0].kind == Effect::Kind::kRemoveMade && e[0].made == Made::kFsr4 &&
+                      e[0].made_places == (MadePlaces{h.env.fsr4.folder, h.env.fsr4.work, {}}));
+                h.env.fsr4 = {h.env.fsr4.folder, false, false};
+                h.model.made_removed({true, {}, {}}, h.now);
+                h.settle();
+                CHECK(h.model.task().last().ok && h.model.task().last().title == "FSR 4 is removed");
+                CHECK(h.model.display().settings().upscaler == display::Upscaler::kFsr4);
+                CHECK(row("remove-fsr4").control.id.empty() && row("get-fsr4").name == "Get FSR 4");
+                // Upscaling off again: Get goes; Remove is there as long as the files are.
                 h.model.choose("upscaler", 0, h.now);
-                CHECK(row("get-fsr4").control.id.empty());
+                CHECK(row("get-fsr4").control.id.empty() && row("remove-fsr4").control.id.empty());
+                h.env.fsr4.there = true;
+                h.model.mutable_facts().fsr4 = h.env.fsr4;
+                CHECK(row("remove-fsr4").control.enabled);
             } else {
                 CHECK(row("get-fsr4").control.id.empty()); // (Windows: Set Up Game and Update get the files)
+                h.model.mutable_facts().fsr4.there = true;
+                CHECK(row("remove-fsr4").control.id.empty());
+                h.model.activate("remove-fsr4", h.now);
+                CHECK(!h.model.view().dialog);
             }
             h.model.choose("upscaler", 7, h.now);
             CHECK_EQ(h.model.said(), std::string("no such choice 7"));
@@ -3871,12 +3898,315 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
     CHECK(fsr4_files(folder, {}).ready && !fsr4_files(folder, {}).current);
 }
 
+// Settings > Display's DLSS 5 and Get Neural Rendering: greyed until the installed game (--dlss5-check) has said this PC can and
+// the files are there, with the reason; off by default; Get Neural Rendering asks for the DLL, an update of the plugin does not.
+void dlss5(const fs::path& golden, const fs::path& scratch) {
+    const json::Value installed = fixture(golden, "installed");
+    for (const bool windows : {false, true}) {
+        current = windows ? "dlss5 (Windows)" : "dlss5 (Linux)";
+        const Caps caps = windows ? Caps::windows_caps() : Caps::linux_caps(Processor::x86_64);
+        if (!caps.dlss5) continue; // (Windows on ARM64)
+        const std::string dir = windows ? "w" : "l";
+        replay(installed, caps, scratch / dir, {0, [&](Harness& h) {
+            const fs::path file = scratch / dir / "display.ini";
+            const auto row = [&](const std::string& id) -> SettingRow {
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display)
+                    if (r.control.id == id) return r;
+                return {};
+            };
+            const auto says = [&](const std::string& id, const std::string& text) {
+                const SettingRow r = row(id);
+                return std::any_of(r.notes.begin(), r.notes.end(),
+                                   [&](const Line& l) { return l.text.find(text) != std::string::npos; });
+            };
+            std::string answer;
+            int asked = 0;
+            const auto script = [&](Run& r) {
+                if (r.command.argv.back() == "--dlss5-check") {
+                    ++asked;
+                    if (!answer.empty()) r.lines = {{"vulkan: some line", true}, {answer, false}};
+                }
+            };
+            h.starter.set_script(script);
+            if (windows) {
+                Command play;
+                play.argv = {"C:/Games/TTT2/TTT2 Ultimate.exe"};
+                h.model.mutable_facts().windows.play = play;
+                h.model.mutable_facts().windows.root = "C:/ttt2";
+                h.model.mutable_facts().python = "C:/py/python.exe";
+            }
+            // A game another launcher built is not asked (it would start), and says to update it.
+            h.model.mutable_facts().this_build = "9.9.9-ffffffffffff";
+            h.model.activate("settings", h.now);
+            CHECK_EQ(asked, 0);
+            SettingRow d = row("dlss5");
+            CHECK(d.control.kind == ActionKind::kSwitch && !d.control.checked && !d.control.enabled);
+            CHECK(d.control.why.find("update the game first") != std::string::npos);
+            CHECK(row("get-dlss5").control.id.empty());
+            h.model.activate("dlss5", h.now);
+            CHECK(!h.model.display().settings().dlss5 && h.model.said() == d.control.why);
+            CHECK(says("dlss5", "neither AMD nor NVIDIA makes or supports it"));
+            CHECK(says("dlss5", "NVIDIA licenses its file for use with its own graphics cards"));
+            CHECK_EQ(says("dlss5", "Experimental on Windows"), windows);
+            CHECK_EQ(d.mark, std::string(windows ? "Experimental" : ""));
+            CHECK(says("dlss5", windows ? "AMD Software 25.10.2 or newer" : "Mesa 26.2 or newer"));
+            // This launcher's game: asked once, off the window's way.
+            const auto ask_again = [&](const std::string& with) {
+                answer = with;
+                h.model.mutable_facts().dlss5_check = {};
+                h.model.activate("back", h.now);
+                h.model.activate("settings", h.now);
+            };
+            h.env.built = "9.9.9-ffffffffffff";
+            h.model.mutable_facts().game_built = h.env.built;
+            ask_again(R"({"dlss5": 1, "ok": false, "reason": "architecture", "gpu": "AMD Radeon RX 7800 XT", "need": "", )"
+                      R"("driver": "26.12.1", "folder": "missing", "text": "x"})");
+            CHECK_EQ(asked, 1);
+            CHECK_EQ(row("dlss5").control.why, std::string("Checking whether this PC can run it…"));
+            h.settle();
+            CHECK_EQ(row("dlss5").control.why,
+                     std::string("Neural Rendering is not supported on this PC: it needs an RDNA 4 card (AMD Radeon RX 9000 series), and this PC has AMD "
+                                 "Radeon RX 7800 XT."));
+            CHECK(row("get-dlss5").control.id.empty());
+            h.model.activate("back", h.now);
+            h.model.activate("settings", h.now);
+            CHECK_EQ(asked, 1); // (its answer is kept)
+            ask_again(R"({"dlss5": 1, "ok": false, "reason": "driver", "gpu": "G", "driver": "D 1", "need": "N 2"})");
+            h.settle();
+            CHECK(row("dlss5").control.why.find("N 2 or newer, and this PC has D 1") != std::string::npos);
+            // A game that never answers is given up.
+            const std::string can = R"({"dlss5": 1, "ok": true, "reason": "ok", "gpu": "AMD Radeon RX 9060 XT", "need": "", )"
+                                    R"("driver": "Mesa 26.3.1", "folder": "missing", "text": "x"})";
+            ask_again(can);
+            h.model.tick(h.now + LauncherModel::kDlss5CheckSeconds + 1);
+            h.settle();
+            CHECK(h.model.facts().dlss5_check.state == Dlss5Check::State::kNoAnswer);
+            ask_again(can);
+            h.settle();
+            // It can, without the files: Get Neural Rendering right under it, the switch says so.
+            d = row("dlss5");
+            CHECK(!d.control.enabled && d.control.why.find("Get Neural Rendering, below") != std::string::npos);
+            SettingRow g = row("get-dlss5");
+            CHECK(g.control.enabled && g.name == "Get Neural Rendering" && g.control.kind == ActionKind::kButton);
+            CHECK(says("get-dlss5", "Experimental on Windows") == windows && g.mark == d.mark);
+            const std::vector<Effect> choose = h.model.activate("get-dlss5", h.now);
+            CHECK(choose.size() == 1 && choose[0].kind == Effect::Kind::kChooseCopy && choose[0].text == kDlss5Dll);
+            CHECK(!h.model.task().running());
+            CHECK(h.model.chosen_copy(kDlss5Dll, {}, h.now).empty() && !h.model.task().running()); // (none chosen)
+            h.model.chosen_copy(kDlss5Dll, "/games/x/nvngx_dlssnr.dll", h.now);
+            CHECK(h.model.task().running() && h.model.task().spec().kind == TaskKind::kDlss5);
+            const std::vector<std::string> argv = h.model.task().spec().command.argv;
+            CHECK(std::find(argv.begin(), argv.end(), "/games/x/nvngx_dlssnr.dll") != argv.end());
+            CHECK(std::find(argv.begin(), argv.end(), windows ? "dlss5" : "--dll") != argv.end());
+            CHECK(h.model.task().cancellable());
+            h.env.dlss5 = {"/data/dlss5", true, true, false};
+            h.model.mutable_facts().dlss5 = h.env.dlss5;
+            h.settle();
+            CHECK_EQ(h.model.task().last().title, std::string("Neural Rendering is ready"));
+            // There: it can be switched on, which display.ini says; Get Neural Rendering Again asks for the DLL as before.
+            CHECK(row("dlss5").control.enabled && !row("dlss5").control.checked);
+            CHECK_EQ(row("get-dlss5").name, std::string("Get Neural Rendering Again"));
+            h.model.activate("dlss5", h.now);
+            CHECK(row("dlss5").control.checked && read(file).find("\ndlss5 = on  # ") != std::string::npos);
+            CHECK(says("dlss5", "the game draws 60 pictures a second"));
+            h.model.choose("frame-rate", 1, h.now);
+            CHECK(h.model.display().settings().extra_frames == display::ExtraFrames::kDrawn);
+            for (const char* id : {"dlss5", "frame-rate", "extra-frames"})
+                CHECK(says(id, "the game stays at 60 fps while Extra frames is Drawn: choose Generated for 120 fps"));
+            h.model.choose("extra-frames", 1, h.now);
+            for (const char* id : {"dlss5", "frame-rate", "extra-frames"}) CHECK(!says(id, "stays at 60 fps while"));
+            // A PC that cannot run it any more: it can still be switched off.
+            h.model.mutable_facts().dlss5_check.ok = false;
+            h.model.mutable_facts().dlss5_check.reason = "vendor";
+            CHECK(row("dlss5").control.enabled && says("dlss5", "Neural Rendering is not supported on this PC"));
+            h.model.mutable_facts().dlss5_check.ok = true;
+            // The game stopped while starting it: shown off, with why; switched on again, the marker file goes.
+            const fs::path folder = scratch / dir / "dlss5";
+            fs::create_directories(folder);
+            std::ofstream(folder / kDlss5Marker) << "x";
+            h.env.dlss5 = {folder, true, true, true};
+            h.model.mutable_facts().dlss5 = h.env.dlss5;
+            CHECK(!row("dlss5").control.checked && row("dlss5").control.enabled);
+            CHECK(says("dlss5", "turned off because the game stopped while starting it"));
+            h.model.mutable_facts().game_running = true; // (while the game runs, the file is only its start)
+            CHECK(row("dlss5").control.checked);
+            h.model.mutable_facts().game_running = false;
+            h.model.activate("dlss5", h.now);
+            CHECK(row("dlss5").control.checked && !fs::exists(folder / kDlss5Marker));
+            CHECK(h.model.display().settings().dlss5);
+            h.model.activate("dlss5", h.now);
+            CHECK(!h.model.display().settings().dlss5 && read(file).find("\ndlss5 = off  # ") != std::string::npos);
+            // Files of an older launcher: updated at once, without the DLL.
+            h.env.dlss5 = {folder, true, false, false};
+            h.model.mutable_facts().dlss5 = h.env.dlss5;
+            CHECK_EQ(row("get-dlss5").name, std::string("Update Neural Rendering"));
+            h.model.mutable_facts().game_running = true;
+            CHECK(h.model.activate("get-dlss5", h.now).empty() && !h.model.task().running());
+            h.model.mutable_facts().game_running = false;
+            h.starter.set_script([](Run& r) {
+                r.lines = {{"@error Building Neural Rendering needs CMake", false}};
+                r.code = 1;
+            });
+            CHECK(h.model.activate("get-dlss5", h.now).empty() && h.model.task().running());
+            CHECK(h.model.task().spec().file.empty());
+            h.settle();
+            CHECK_EQ(h.model.task().last().title, std::string("Getting Neural Rendering failed"));
+            h.starter.set_script(script);
+            // Remove Neural Rendering: under Get while any file of it is there, also on a PC that cannot run it any more
+            // or while the game has not answered; its question; then it is off, and Get is offered.
+            CHECK(row("remove-dlss5").control.id.empty());
+            h.model.activate("remove-dlss5", h.now);
+            CHECK(!h.model.view().dialog && h.model.said() == "nothing to remove");
+            h.env.dlss5.there = true;
+            h.env.dlss5.work = scratch / dir / "work";
+            h.model.mutable_facts().dlss5 = h.env.dlss5;
+            for (const bool ready : {true, false}) {
+                h.model.mutable_facts().dlss5.ready = ready;
+                for (const char* reason : {"", "vendor", "driver"}) {
+                    h.model.mutable_facts().dlss5_check.state = Dlss5Check::State::kKnown;
+                    h.model.mutable_facts().dlss5_check.ok = !*reason;
+                    h.model.mutable_facts().dlss5_check.reason = reason;
+                    const std::vector<SettingRow> rows = h.model.view().settings->display;
+                    const auto at = [&](const std::string& id) {
+                        return std::find_if(rows.begin(), rows.end(), [&](const SettingRow& r) { return r.control.id == id; }) -
+                               rows.begin();
+                    };
+                    CHECK(at("remove-dlss5") == at("dlss5") + (*reason ? 1 : 2));
+                    CHECK(row("remove-dlss5").control.enabled && says("remove-dlss5", "The files are in "));
+                }
+            }
+            for (const auto state : {Dlss5Check::State::kNotAsked, Dlss5Check::State::kAsking, Dlss5Check::State::kNoAnswer}) {
+                h.model.mutable_facts().dlss5_check.state = state;
+                CHECK(row("remove-dlss5").control.enabled);
+            }
+            h.model.mutable_facts().dlss5_check = {Dlss5Check::State::kKnown, true, "ok", "", "", "", "broken", ""};
+            h.model.mutable_facts().dlss5 = h.env.dlss5;
+            h.model.mutable_facts().game_running = true;
+            CHECK(!row("remove-dlss5").control.enabled &&
+                  row("remove-dlss5").control.why == "The game is running: quit it first.");
+            h.model.activate("remove-dlss5", h.now);
+            CHECK(!h.model.view().dialog && h.model.said() == "The game is running: quit it first.");
+            h.model.mutable_facts().game_running = false;
+            h.model.mutable_facts().dlss5_check.folder = "ready";
+            h.model.activate("dlss5", h.now);
+            CHECK(h.model.display().settings().dlss5);
+            CHECK(h.model.activate("remove-dlss5", h.now).empty() && !h.model.task().running());
+            std::optional<Dialog> q = h.model.view().dialog;
+            CHECK(q && q->id == "remove-made" && q->title == "Remove Neural Rendering?" && q->default_id == q->cancel);
+            CHECK(q && q->lines.size() == 4 && q->lines[1].text == shown_path(folder) &&
+                  q->lines[2].text.starts_with("Your own nvngx_dlssnr.dll is not touched.") &&
+                  q->lines[3].text.starts_with("Get Neural Rendering brings it back"));
+            CHECK(h.model.activate("remove-made-cancel", h.now).empty() && !h.model.view().dialog);
+            CHECK(!h.model.task().running() && h.model.display().settings().dlss5);
+            // The game started while the question was open: refused.
+            h.model.activate("remove-dlss5", h.now);
+            h.model.mutable_facts().game_running = h.env.running_outside = true;
+            CHECK(h.model.activate("remove-made-confirm", h.now).empty() && !h.model.task().running());
+            CHECK_EQ(h.model.task().last().title, std::string("The game is running"));
+            h.model.mutable_facts().game_running = h.env.running_outside = false;
+            // In use: nothing changed, it stays on and Remove can be chosen again.
+            const auto confirm = [&] {
+                h.model.activate("remove-dlss5", h.now);
+                const std::vector<Effect> e = h.model.activate("remove-made-confirm", h.now);
+                CHECK(e.size() == 1 && e[0].kind == Effect::Kind::kRemoveMade && e[0].made == Made::kDlss5 &&
+                      e[0].made_places.folder == folder && e[0].made_places.work == scratch / dir / "work");
+                CHECK(h.model.task().running() && !h.model.task().cancellable());
+                CHECK_EQ(h.model.task().spec().title, std::string("Removing Neural Rendering"));
+            };
+            confirm();
+            CHECK_EQ(row("remove-dlss5").control.why, std::string("Another task is running: wait for it to end."));
+            h.model.made_removed({false, {}, {{folder / "ttt2_nr.dll", "in use"}}}, h.now);
+            CHECK(!h.model.task().last().ok && h.model.task().last().title == "Neural Rendering could not be removed");
+            CHECK(h.model.task().last().detail.find("ttt2_nr.dll: in use. Nothing was changed. Close what uses it") !=
+                  std::string::npos);
+            CHECK(h.model.display().settings().dlss5 && row("remove-dlss5").control.enabled);
+            // Try Again asks again; a part of it gone: off, and still there to remove.
+            h.model.activate("task-again", h.now);
+            CHECK(h.model.view().dialog && h.model.view().dialog->id == "remove-made");
+            h.model.activate("remove-made-cancel", h.now);
+            confirm();
+            h.env.dlss5.ready = h.env.dlss5.current = false;
+            h.model.made_removed({true, {}, {{folder / "model/a.bin", "in use"}}}, h.now);
+            CHECK(!h.model.task().last().ok && h.model.task().last().detail.find("Nothing was changed") == std::string::npos);
+            CHECK(!h.model.display().settings().dlss5 && read(file).find("\ndlss5 = off  # ") != std::string::npos);
+            CHECK(row("remove-dlss5").control.enabled);
+            // All of it: what the player put there is named, the game is asked again, Get is offered.
+            confirm();
+            h.env.dlss5.there = false;
+            answer = can;
+            const int before_asked = asked;
+            h.model.made_removed({true, {"mine.txt"}, {}}, h.now);
+            h.settle();
+            CHECK(h.model.task().last().ok && h.model.task().last().title == "Neural Rendering is removed");
+            CHECK(h.model.task().last().detail.find("as the launcher did not make them: mine.txt.") != std::string::npos);
+            CHECK_EQ(asked, before_asked + 1);
+            CHECK(row("remove-dlss5").control.id.empty() && row("get-dlss5").name == "Get Neural Rendering");
+            CHECK(!row("dlss5").control.checked && row("dlss5").control.why.find("Get Neural Rendering, below") != std::string::npos);
+            h.env.dlss5 = {folder, true, false, false};
+            h.model.mutable_facts().dlss5 = h.env.dlss5;
+            // Damaged ones: got anew, from the DLL.
+            h.model.mutable_facts().dlss5_check.state = Dlss5Check::State::kKnown;
+            h.model.mutable_facts().dlss5_check.ok = true;
+            h.model.mutable_facts().dlss5_check.folder = "broken";
+            CHECK_EQ(row("get-dlss5").name, std::string("Get Neural Rendering"));
+            CHECK(!row("dlss5").control.enabled && says("get-dlss5", "are damaged"));
+            CHECK_EQ(h.model.activate("get-dlss5", h.now).size(), size_t{1});
+        }});
+    }
+    current = "dlss5 (Linux ARM64)";
+    replay(installed, Caps::linux_caps(Processor::aarch64), scratch / "a", {0, [&](Harness& h) {
+        h.model.activate("settings", h.now);
+        const View v = h.model.view();
+        for (const SettingRow& r : v.settings->display) CHECK(!r.control.id.ends_with("dlss5"));
+    }});
+    // What Get Neural Rendering left in a folder: ready with every file dlss5.json lists, current when its recipe is this
+    // launcher's (the plugin's sources and the lock: any of them changed makes another).
+    current = "dlss5: dlss5_files";
+    const fs::path folder = scratch / "files", tree = scratch / "tree";
+    fs::remove_all(folder);
+    fs::remove_all(tree);
+    fs::create_directories(folder / "root");
+    CHECK(!dlss5_files(folder, "r").ready && !dlss5_files({}, "r").ready);
+    CHECK(!dlss5_files(folder, "r").there && !dlss5_files({}, "r").there);
+    std::ofstream(folder / "dlss5.json") << R"({"format": 1, "recipe": "r", "files": [{"path": "root/a", "size": 2}]})";
+    CHECK(!dlss5_files(folder, "r").ready);
+    std::ofstream(folder / "root/a") << "xy";
+    CHECK(dlss5_files(folder, "r").ready && dlss5_files(folder, "r").current && !dlss5_files(folder, "r").stopped);
+    CHECK(dlss5_files(folder, "q").ready && !dlss5_files(folder, "q").current && !dlss5_files(folder, {}).current);
+    std::ofstream(folder / kDlss5Marker) << "x";
+    CHECK(dlss5_files(folder, "r").stopped);
+    std::ofstream(folder / "root/a") << "xyz";
+    CHECK(!dlss5_files(folder, "r").ready && dlss5_files(folder, "r").there); // (damaged)
+    CHECK(dlss5_recipe(tree / "0/tools/characters").empty());
+    std::set<std::string> recipes;
+    for (int i = 0; i < 4; ++i) {
+        const fs::path root = tree / std::to_string(i + 1);
+        fs::create_directories(root / "tools/characters/ttt2char");
+        fs::create_directories(root / "plugins/nr/src/__pycache__");
+        fs::create_directories(root / "runtime/src/gpu/vulkan");
+        std::ofstream(root / "tools/characters/ttt2char/dlss5.lock.json") << (i == 1 ? "{ }" : "{}");
+        std::ofstream(root / "plugins/nr/CMakeLists.txt") << "project(x)\n";
+        std::ofstream(root / "plugins/nr/src/a.cpp") << (i == 2 ? "b" : "a");
+        std::ofstream(root / "plugins/nr/README.md") << i;
+        std::ofstream(root / "plugins/nr/src/__pycache__/x.py") << i;
+        std::ofstream(root / "runtime/src/gpu/vulkan/nr_plugin.h") << (i == 3 ? "#define A 2\n" : "#define A 1\n");
+        recipes.insert(dlss5_recipe(root / "tools/characters"));
+    }
+    CHECK_EQ(recipes.size(), size_t{4});
+    // (As dlss5.py's recipe_id has it: tools/characters/tests/test_dlss5.py works out the same tree.)
+    CHECK_EQ(dlss5_recipe(tree / "1/tools/characters"), std::string("471ac3805fb17b2ffb4ef02b2b52fc397d6d6855fd925afc7ea7bf5b0e326bf2"));
+    CHECK(parse_dlss5_check("").state == Dlss5Check::State::kNoAnswer);
+    CHECK(parse_dlss5_check("{\"other\": 1}\n").state == Dlss5Check::State::kNoAnswer);
+}
+
 void units(const fs::path& golden, const fs::path& scratch) {
     const int before = failures, made = checks;
     keys();
     display(scratch / "display");
     game_settings(golden, scratch / "game");
     upscaling(golden, scratch / "upscaling");
+    dlss5(golden, scratch / "dlss5");
     task_runner();
     windows_worker_bar();
     self_update();

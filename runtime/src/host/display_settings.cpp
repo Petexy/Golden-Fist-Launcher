@@ -112,7 +112,7 @@ std::string summary(const Settings& s) {
            std::string(name_of(s.resolution)) + ", upscaler " + std::string(name_of(s.upscaler)) + ", upscale to " +
            std::string(name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) + ", frame rate " +
            std::to_string(s.frame_rate) + ", extra frames " + std::string(name_of(s.extra_frames)) +
-           ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
+           (s.dlss5 ? ", Neural Rendering on" : "") + ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
            (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
            ", fighters' detail " + std::string(name_of(s.fighter_detail)) + ", deep snow " +
@@ -288,12 +288,12 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 Parsed parse(std::string_view text) {
     enum Name : size_t {
         kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
-        kDeepSnow, kUpscaler, kUpscaleTo, kExtraFramesId, kFrameRate, kSharpness, kNames
+        kDeepSnow, kUpscaler, kUpscaleTo, kExtraFramesId, kFrameRate, kSharpness, kDlss5, kNames
     };
     static constexpr std::array<std::string_view, kNames> kIds{
         "fullscreen", "resolution",     "interpolation", "input_delay", "async_shaders", "precompile_shaders",
         "picture",    "fighter_detail", "deep_snow",     "upscaler",    "upscale_to",
-        "extra_frames", "frame_rate",   "sharpness"};
+        "extra_frames", "frame_rate",   "sharpness",     "dlss5"};
     Parsed parsed;
     std::optional<bool> interpolation; // (frame_rate's older name: only where there is no frame_rate)
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
@@ -392,6 +392,7 @@ Parsed parse(std::string_view text) {
                  : which == kInputDelay   ? parsed.settings.input_delay
                  : which == kAsyncShaders ? parsed.settings.async_shaders
                  : which == kDeepSnow     ? parsed.settings.deep_snow
+                 : which == kDlss5        ? parsed.settings.dlss5
                                           : parsed.settings.precompile_shaders) = *on;
         }
         // The earlier line is the one left out.
@@ -441,6 +442,8 @@ std::string format(const Settings& settings) {
             "  # full, or reduced: added fighters with lighter models that look the same (phones: reduced)\n";
     text += std::string("deep_snow = ") + (settings.deep_snow ? "yes" : "no") +
             "  # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)\n";
+    text += std::string("dlss5 = ") + (settings.dlss5 ? "on" : "off") +
+            "  # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)\n";
     return text;
 }
 

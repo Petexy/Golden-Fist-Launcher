@@ -56,11 +56,37 @@ bool gamepad_view();
 void set_picture_aspect(float aspect);
 float picture_aspect();
 
+// GPU work the title's own timing is not to see: its clock samples (GX2Sample
+// BottomGPUCycle, from two of which a frame it takes the GPU's share of the
+// frame and from that its scene's width) stand still for `seconds`, for work
+// recorded before the samples that follow. For neural rendering, whose time
+// does not get shorter with a narrower scene. The command processor's thread.
+void leave_untimed(double seconds);
+
 // An upscaler makes the TV picture (FSR runs, or one of its debugging views
 // stands in): the title then keeps the pass that says how the fighters move
 // (title/fighter_vectors.cpp). Set by the renderer, read on any thread.
 void set_upscaling(bool on);
 bool upscaling();
+
+// The fighters' heads of the frame being drawn, for neural rendering's run of
+// their own (gpu/vulkan/nr_heads.h): the sphere the title tests hits on a
+// head against (title/fighter_heads.cpp), in the world its cameras view.
+// They come with the frame's commands (gx2/hooks.h: send_heads), as the
+// title makes ready the frame, so that they are of the poses it draws. Only
+// sent while the renderer wants them.
+struct FighterHead {
+    float x = 0, y = 0, z = 0;
+    float high = 0, radius = 0; // the sphere's (an upright cylinder's) half height, its radius; 0: no such fighter
+};
+constexpr uint32_t kFighterHeads = 4;
+void want_fighter_heads(bool on); // any thread
+bool fighter_heads_wanted();
+struct FighterHeads {
+    FighterHead head[kFighterHeads];
+    uint64_t count = 0; // how many times they came
+};
+FighterHeads& fighter_heads(); // the command processor's thread
 
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).

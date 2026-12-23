@@ -11,6 +11,7 @@
 #include "command.h"
 #include "display.h"
 #include "keymap.h"
+#include "made_files.h"
 #include "paths.h"
 #include "release.h"
 #include "status.h"
@@ -53,6 +54,9 @@ enum class TaskKind {
     kUpdateInstalled, // Windows: More > Update Installed Game (worker "update")
     kBootstrap,       // Windows: the first start's "Getting the launcher ready"
     kFsr4,            // Linux x86-64: Settings > Display > Upscaling's Get FSR 4 (get_fsr4.py)
+    kDlss5,           // Settings > Display's Get Neural Rendering (Linux get_dlss5.py, Windows worker "dlss5")
+    kRemoveDlss5,     // ... its Remove Neural Rendering (remove_made(), in-process, no Cancel)
+    kRemoveFsr4,      // Linux x86-64: ... its Remove FSR 4 (the same)
     kRefusal,         // no task: a refusal shown in the task panel (as a failed one)
 };
 const char* task_kind_name(TaskKind kind); // "install", ... (the Windows worker's name where there is one)
@@ -100,6 +104,9 @@ struct Caps {
     // Linux x86-64: Upscaling's Get FSR 4 (with FSR 4 chosen): get_fsr4.py downloads AMD's files and ffx-vk-linux and
     // builds it on this PC, into the data folder's fsr4 (Facts::fsr4 says whether they are there).
     bool fsr4_get = false;
+    // x86-64 Linux and Windows: Settings > Display's DLSS 5 (a Radeon RX 9000's: the game says whether this PC can,
+    // Facts::dlss5_check) and Get Neural Rendering, which makes the data folder's dlss5 (Facts::dlss5).
+    bool dlss5 = false;
     std::set<TaskKind> cancellable; // the tasks whose Cancel works
     ClosePolicy close_policy = ClosePolicy::kAskStopAndQuit;
     // The banner's note: "native Linux program" / "native Windows program".
@@ -217,13 +224,45 @@ inline constexpr const char* kPrompts[] = {"Automatic", "Keyboard", "Xbox", "Pla
 // Linux: the files Get FSR 4 puts in the data folder's fsr4 (tools/characters/ttt2char/fsr4.py): AMD's two DLLs, the
 // ffx-vk-linux library built here, bridge.ini naming it. current: put there from this launcher's pins (bridge.ini's
 // lock is the SHA-256 of the importer's ttt2char/fsr4.lock.json); else Get FSR 4 offers to update them.
+// there: any file of it is, whole or not; work: where Get FSR 4 downloads and builds (Remove FSR 4).
 struct Fsr4Files {
     fs::path folder;
     bool ready = false, current = false;
+    bool there = false;
+    fs::path work = {};
     bool operator==(const Fsr4Files&) const = default;
 };
 // What `folder` holds as Get FSR 4 leaves it, `lock` the importer's fsr4.lock.json (empty: none, never current).
 Fsr4Files fsr4_files(const fs::path& folder, const fs::path& lock);
+
+// What Get Neural Rendering puts in the data folder's dlss5 (tools/characters/ttt2char/dlss5.py): the plugin built here, the
+// engine's shaders, the network's files, dlss5.json with every file's size. current: made from this launcher's pins
+// and plugin sources (dlss5.json's recipe is dlss5_recipe()); else Update Neural Rendering makes it again. stopped: the game's
+// marker file is there, the game ended while it was starting DLSS 5 (it leaves DLSS 5 off until the file is gone).
+// there: any file of it is, whole or not; work: where Get Neural Rendering downloads and builds; cache: what the
+// plugin keeps between the game's runs (Remove Neural Rendering).
+struct Dlss5Files {
+    fs::path folder;
+    bool ready = false, current = false, stopped = false;
+    bool there = false;
+    fs::path work = {}, cache = {};
+    bool operator==(const Dlss5Files&) const = default;
+};
+inline constexpr const char* kDlss5Marker = "starting.txt";
+Dlss5Files dlss5_files(const fs::path& folder, const std::string& recipe);
+// What Get Neural Rendering would make it from, as dlss5.py's recipe_id says it: the plugin's sources below `importer`'s source
+// tree (or beside it, installed) and the importer's dlss5.lock.json. "" when they are not there. Read once per run.
+std::string dlss5_recipe(const fs::path& importer);
+
+// What the installed game says of this PC (its --dlss5-check, one line of JSON), asked when Settings opens.
+struct Dlss5Check {
+    enum class State { kNotAsked, kAsking, kNoAnswer, kKnown };
+    State state = State::kNotAsked;
+    bool ok = false;
+    std::string reason, gpu, driver, need, folder, text; // as the game says them ("vendor", ..., "ready", ...)
+    bool operator==(const Dlss5Check&) const = default;
+};
+Dlss5Check parse_dlss5_check(const std::string& output);
 
 struct Facts {
     Caps caps = Caps::linux_caps();
@@ -262,6 +301,8 @@ struct Facts {
     bool dlc_expanded = false;
     std::optional<Transfer> transfer; // Fighters' Export / Import page, while it is open
 
+    Dlss5Files dlss5;       // what Get Neural Rendering made (Environment::look)
+    Dlss5Check dlss5_check; // whether this PC can run it, as the game says
     Fsr4Files fsr4; // Linux: AMD's FSR 4 files and ffx-vk-linux, as Get FSR 4 put them (Environment::look)
 
     std::optional<TaskFacts> task;     // the task that runs

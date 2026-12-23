@@ -529,10 +529,10 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 16, "a header of two lines and fourteen settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 17, "a header of two lines and fifteen settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
-    if (lines.size() == 16) {
+    if (lines.size() == 17) {
         check(lines[0].starts_with("# ") && lines[1].starts_with("# "), "the header is a comment");
         check(text.find("Tekken Tag Tournament 2") != std::string::npos && text.find("ttt2") == std::string::npos,
               "the header names the game as players know it");
@@ -550,6 +550,7 @@ void test_format() {
         check(lines[13].starts_with("picture = fill  # "), "picture line: " + lines[13]);
         check(lines[14].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[14]);
         check(lines[15].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[15]);
+        check(lines[16].starts_with("dlss5 = off  # "), "dlss5 line: " + lines[16]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -565,7 +566,7 @@ void test_format() {
                                 settings.fighter_detail = detail;
                                 settings.deep_snow = deep_snow;
                                 const display::Parsed parsed = display::parse(display::format(settings));
-                                check(parsed.settings == settings && parsed.given == 14 && parsed.warnings.empty(),
+                                check(parsed.settings == settings && parsed.given == 15 && parsed.warnings.empty(),
                                       "round trip of " + text_of(settings) + ", picture " +
                                           std::string(display::name_of(picture)) + ", fighters' detail " +
                                           std::string(display::name_of(detail)) +
@@ -589,7 +590,7 @@ void test_format_upscaler() {
                 settings.upscaler = upscaler;
                 settings.upscale_to = target;
                 const display::Parsed parsed = display::parse(display::format(settings));
-                check(parsed.settings == settings && parsed.given == 14 && parsed.warnings.empty(),
+                check(parsed.settings == settings && parsed.given == 15 && parsed.warnings.empty(),
                       "round trip of " + text_of(settings));
             }
         }
@@ -723,6 +724,20 @@ void test_fighter_detail() {
     check(bad.settings.fighter_detail == display::FighterDetail::kFull && bad.warnings.size() == 1 &&
               bad.warnings[0].text.find("is not full or reduced") != std::string::npos,
           "fighter_detail = low left out with a warning");
+}
+
+// DLSS 5's neural rendering (display.ini's dlss5; gpu/dlss5.h).
+void test_dlss5() {
+    check(!display::Settings{}.dlss5, "dlss5 off unless the player chooses it");
+    check(display::format(display::Settings{}).find("\ndlss5 = off  # ") != std::string::npos, "dlss5 = off written");
+    display::Settings settings;
+    settings.dlss5 = true;
+    const display::Parsed back = display::parse(display::format(settings));
+    check(back.settings == settings && back.warnings.empty(), "dlss5 = on written and read back");
+    const display::Parsed yes = display::parse("dlss5 = yes\n");
+    check(yes.settings.dlss5 && yes.warnings.empty(), "dlss5 = yes read as on");
+    const display::Parsed bad = display::parse("dlss5 = best\n");
+    check(!bad.settings.dlss5 && bad.warnings.size() == 1, "dlss5 = best left out with a warning");
 }
 
 // Arctic Dream's deep snow (display.ini's deep_snow; title/snow_field.cpp).
@@ -1200,6 +1215,7 @@ int main(int argc, char** argv) {
     test_sharpness();
     test_fighter_detail();
     test_deep_snow();
+    test_dlss5();
     test_path(scratch);
     test_load(scratch);
     test_resolve();

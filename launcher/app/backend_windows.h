@@ -49,8 +49,9 @@ model::Command bootstrap_command(const WindowsFiles& files);
 class WindowsEnvironment final : public model::Environment {
 public:
     explicit WindowsEnvironment(fs::path build) : build_(std::move(build)) {}
-    // (The install, what built it and its icon are --query state's: the app asks it again after each task.)
-    void look(model::Facts&) override {}
+    // (The install, what built it and its icon are --query state's: the app asks it again after each task.) What Get
+    // Neural Rendering made in the data folder.
+    void look(model::Facts& facts) override;
     std::optional<fs::path> install_target(const fs::path& chosen, std::string*) override { return chosen; }
     void write_started_record(const fs::path&, const fs::path&) override {}
     bool started(const fs::path&) override { return false; }

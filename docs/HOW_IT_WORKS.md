@@ -47,6 +47,8 @@ can be replaced ([see below](#changing-the-game)).
   ([`docs/ARCHITECTURE.md`](ARCHITECTURE.md#added-fighters); how to use it:
   [Adding fighters](ADDING_FIGHTERS.md)).
 - `launcher/`: Golden Fist Launcher ([what it does](LAUNCHER.md)).
+- `plugins/nr/`: our plugin for Neural Rendering (DLSS 5), which is not part of the build: the launcher builds it on the
+  player's PC, on request, with a source it downloads ([what it needs](LAUNCHER.md#neural-rendering-dlss-5)).
 - `android/` and `tools/android/`: the launcher and the game as an Android app, and the scripts that build it
   ([the Android app](../android/README.md)).
 - `tests/`: a memory-model test (and on ARM64, litmus tests of the memory
