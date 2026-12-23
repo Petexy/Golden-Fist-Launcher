@@ -41,6 +41,28 @@ struct Point {
     float share = 0; // of the burst's light over its whole strip; all the points of a burst: 1
 };
 
+// What the title counts its scale waves by: the stage's own frames, from its
+// loading on. They go with the clock, slower in a slow replay and not at all
+// in a pause, but do not start again when the clock does (after the intro,
+// at a new round, for a replay). Fed with every frame drawn.
+class StageFrames {
+public:
+    // `clock`: the stage's, as Show::at takes it; `fight_frame`: the fight's
+    // frames so far, over all its rounds (0 before it). A fight that starts
+    // again is a new stage, and so is a clock set back before the fight (a
+    // menu's scene has a clock too).
+    double step(double clock, uint32_t fight_frame);
+
+private:
+    // How many frames of the stage come before its clock starts, and before
+    // the fight's first frame. While a splash hides the stage no clock is
+    // seen: then the fight's count helps.
+    static constexpr double kBeforeClock = 110, kBeforeFight = 127;
+    double frames_ = 0, clock_ = 0;
+    uint32_t fight_frame_ = 0;
+    bool started_ = false;
+};
+
 // A scale wave: from `low` up to `high` and back in `period` frames.
 struct Wave {
     float low = 1, high = 1, period = 0, offset = 0;
@@ -61,13 +83,11 @@ public:
     const std::vector<Point>& points(size_t burst) const { return bursts_[burst].points; }
 
     // The bursts that burn at the stage's clock (seconds: the fourth row's
-    // third number of the title's vertex block 8). `strength` is the
-    // stage's one number. A burst below `kDark` of its own peak is out.
-    void at(double clock, float strength, std::vector<Light>& out) const;
+    // third number of the title's vertex block 8) and after so many of its
+    // frames (StageFrames; they only size a burst). `strength` is the stage's
+    // one number. A burst below `kDark` of its own peak is out.
+    void at(double clock, double stage_frames, float strength, std::vector<Light>& out) const;
 
-    // What the title's scale wave counts, at a clock: it starts this many
-    // frames before the clock does.
-    static constexpr double kWaveLead = 110;
     static constexpr float kDark = 0.004f;
 
 private:

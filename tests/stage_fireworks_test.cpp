@@ -151,9 +151,9 @@ int main() {
     auto show = Show::read(stage({{1, 0.1f, 10000}}), from);
     assert(show && show->size() == 1 && std::fabs(show->period(0) - 10) < 1e-4);
     for (const double again : {0.0, 10.0, 500.0}) {
-        show->at(again + 5, 1, l);
+        show->at(again + 5, 0, 1, l);
         assert(l.empty()); // no burst, no light
-        show->at(again + 10, 1, l);
+        show->at(again + 10, 0, 1, l);
         assert(l.size() == 1 && l[0].burst == 0);
         // Half of the vertex colour (the scene's exposure) x 100 m2 at 100 m.
         assert(near(l[0].colour[0], 0.005f) && near(l[0].colour[1], 0.0025f) && near(l[0].colour[2], 0.00125f));
@@ -161,17 +161,17 @@ int main() {
         assert(near(l[0].radius, 10000 / std::sqrt(6.0f), 0.05f));
     }
     // The strength scales it; a clock before 0 is a clock too; nonsense gives nothing.
-    show->at(10, 96, l);
+    show->at(10, 0, 96, l);
     assert(near(l[0].colour[0], 0.48f));
-    show->at(-0.5, 1, l);
+    show->at(-0.5, 0, 1, l);
     assert(l.size() == 1);
-    show->at(std::nan(""), 1, l);
+    show->at(std::nan(""), 0, 1, l);
     assert(l.empty());
-    show->at(10, 0, l);
+    show->at(10, 0, 0, l);
     assert(l.empty());
     // The same clock gives the same light: a paused fight stands still, a frame drawn twice does not blink.
     std::vector<Light> again;
-    show->at(7.513, 1, l), show->at(7.513, 1, again);
+    show->at(7.513, 0, 1, l), show->at(7.513, 0, 1, again);
     assert(l.size() == again.size() && !l.empty() && (l[0].colour == again[0].colour));
 
     // Its points make one whole and lie on it.
@@ -185,17 +185,28 @@ int main() {
     // A cloud (two textures) begins a burst, the parts after it belong to it.
     show = Show::read(stage({{2, 0.1f, 10000}, {1, 0.1f, 5000}, {2, 0.2f, 10000}}), from);
     assert(show && show->size() == 2 && std::fabs(show->period(1) - 5) < 1e-4);
-    show->at(1.5, 1, l);
+    show->at(1.5, 0, 1, l);
     assert(l.size() == 1 && near(l[0].colour[0], 0.01f + 0.00125f, 0.03f)); // the second texture counts twice
 
-    // The scale wave: area with its square. 110 frames before the clock it starts at its low.
+    // The scale wave: area with its square.
     show = Show::read(stage({{1, 0.1f, 10000}}, 16, {0, 0, -100000}, 0.5f, 1.5f, 2000, 0), from);
     assert(show);
-    show->at((1000 - Show::kWaveLead) / 60, 1, l);
+    show->at(1, 1000, 1, l);
     assert(l.size() == 1 && near(l[0].colour[0], 0.005f * 2.25f));
-    show->at((2000 - Show::kWaveLead) / 60, 1, l);
+    show->at(1, 2000, 1, l);
     assert(l.size() == 1 && near(l[0].colour[0], 0.005f * 0.25f));
     assert(Wave{}.at(123) == 1);
+
+    // The stage's frames go with the clock, stand with it, and do not start again with it.
+    StageFrames count;
+    double at = count.step(1.0 / 60, 0);
+    for (int i = 2; i <= 600; ++i) assert(std::fabs(count.step(i / 60.0, i > 20 ? i - 20 : 0) - (at + i - 1)) < 1e-6);
+    at = count.step(10, 580);
+    assert(count.step(10, 580) == at);                  // paused, or the same frame again
+    assert(near(float(count.step(9.9, 580) - at), 1));  // a replay, or a new round
+    assert(near(float(count.step(9.9 + 0.5 / 60, 580) - at), 1.5f)); // and slowly on
+    assert(count.step(0.1, 1580) >= 1580);              // a splash hid the stage
+    assert(count.step(0, 0) < 200);                     // the next fight
 
     // Seen from behind it is not drawn, so it gives no light.
     assert(!Show::read(stage({{1, 0.1f, 10000}}), {0, 0, -200000}));

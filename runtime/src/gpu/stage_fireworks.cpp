@@ -407,6 +407,21 @@ float Wave::at(double frame) const {
     return std::lerp(low, high, float(turn < 0.5 ? 2 * turn : 2 - 2 * turn));
 }
 
+double StageFrames::step(double clock, uint32_t fight_frame) {
+    if (!std::isfinite(clock)) return frames_;
+    const bool back = clock < clock_;
+    if (!started_ || fight_frame < fight_frame_ || (back && fight_frame == 0)) {
+        started_ = true;
+        frames_ = kBeforeClock + clock * 60;
+    } else {
+        frames_ += back ? 1 : (clock - clock_) * 60; // (the clock set back: one frame on)
+    }
+    clock_ = clock;
+    fight_frame_ = fight_frame;
+    if (fight_frame != 0) frames_ = std::max(frames_, double(fight_frame) + kBeforeFight);
+    return frames_;
+}
+
 std::optional<Show> Show::read(std::span<const std::vector<uint8_t>> entries, const Vec3& from) {
     // The list of model files, and the packs of models and of placements,
     // which go in step.
@@ -521,9 +536,9 @@ std::optional<Show> Show::read(std::span<const std::vector<uint8_t>> entries, co
     return show;
 }
 
-void Show::at(double clock, float strength, std::vector<Light>& out) const {
+void Show::at(double clock, double stage_frames, float strength, std::vector<Light>& out) const {
     out.clear();
-    if (!std::isfinite(clock) || !(strength > 0)) return;
+    if (!std::isfinite(clock) || !std::isfinite(stage_frames) || !(strength > 0)) return;
     for (uint32_t b = 0; b < bursts_.size(); ++b) {
         const Burst& burst = bursts_[b];
         const size_t frames = burst.moments.size() - 1;
@@ -536,7 +551,7 @@ void Show::at(double clock, float strength, std::vector<Light>& out) const {
         Vec3 power;
         for (int c = 0; c < 3; ++c) power[c] = std::lerp(a.power[c], z.power[c], part);
         if (power[0] + power[1] + power[2] <= kDark * burst.peak) continue;
-        const float grown = burst.wave.at(clock * 60 + kWaveLead);
+        const float grown = burst.wave.at(stage_frames);
         Light l;
         l.burst = b;
         for (int c = 0; c < 3; ++c) l.place[c] = burst.origin[c] + grown * std::lerp(a.middle[c], z.middle[c], part);
