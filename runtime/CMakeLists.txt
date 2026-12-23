@@ -48,6 +48,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/draw.cpp
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/interpolate.cpp
+    src/gpu/vulkan/ray_shadows.cpp
     src/gpu/vulkan/bench.cpp
     src/gpu/vulkan/overlay.cpp
     src/gpu/vulkan/present.cpp
@@ -209,6 +210,7 @@ add_library(cafe_latte STATIC
     src/latte/decode.cpp
     src/latte/disassemble.cpp
     src/latte/environment.cpp
+    src/latte/shadow_lookup.cpp
     src/latte/translate.cpp)
 target_include_directories(cafe_latte PUBLIC src)
 target_compile_features(cafe_latte PUBLIC cxx_std_20)

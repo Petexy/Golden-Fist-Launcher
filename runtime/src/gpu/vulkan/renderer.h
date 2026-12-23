@@ -196,6 +196,7 @@ struct ShaderModule {
     bool cached = false; // its SPIR-V came from the disk cache
     uint64_t glsl_hash = 0; // of its GLSL: the name of its SPIR-V in the disk cache
     mutable JobPool::Ref job;
+    bool rays = false;       // a pixel shader with ray traced shadows (latte/shadow_lookup.h)
     uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
 };
 
@@ -431,7 +432,7 @@ private:
 
     // ---------------------------------------------------- draws (draw.cpp)
     const ShaderModule* shader(latte::Stage stage, uint32_t address, uint32_t size, uint32_t fetch_address,
-                               uint32_t fetch_size, const latte::ShaderEnvironment& env);
+                               uint32_t fetch_size, const latte::ShaderEnvironment& env, bool rays = false);
     const latte::Program* program(uint32_t address, uint32_t size, uint64_t& hash);
     // A draw of a polygon the title registered as still (gpu/still_draws.h): its pass's last-frame slot reads this frame's.
     bool keep_still(const Registers& regs, const Draw& d, latte::abi::DrawConstants& dc, uint32_t* vb_address);
@@ -554,6 +555,30 @@ private:
         uint64_t checked = 0, checked_bytes = 0, differ = 0;
     } shadow_stats_;
     uint64_t check_logged_ = 0;
+
+    // ----------------------------------------- ray traced shadows (ray_shadows.cpp)
+    // In place of the title's own, with TTT2_RT_SHADOWS=1 and a device that
+    // has them; else rays_ is null and nothing of it runs.
+    struct RayShadows;
+    RayShadows* rays_ = nullptr;
+    void ray_start();
+    void ray_stop();
+    bool ray_map(const Target* depth) const;
+    void ray_cleared(const Target* depth);
+    // draw.cpp: a draw into the title's shadow map (`plain`: its indices as they are, no quads or loops).
+    void ray_caster(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
+                    const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const Target* depth, bool plain,
+                    VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
+    // draw.cpp: the draw of the map into the picture the scene reads.
+    void ray_convert(const Target* depth, const Target* picture);
+    void ray_copy_alpha();
+    void ray_free();
+    void report_ray_failure(const char* why);
+    // draw.cpp: a draw that reads it, and what its shader with rays needs.
+    bool ray_wanted(const Registers& regs) const;
+    void ray_give(latte::abi::DrawConstants& dc);
+    void ray_kept(); // (one whose shader is not of the known form: the map)
+    void ray_statistics();
 
     // ---------------------------------------- interpolation (interpolate.cpp)
 public: // record types, shared with interpolate.cpp's helpers

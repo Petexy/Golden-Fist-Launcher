@@ -508,7 +508,7 @@ void Renderer::update_shadows() {
         if (total + size <= kShadowBudget && ctx_.video_memory_left() >= size + kVideoHeadroom) {
             b = ctx_.try_create_buffer(size,
                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                                           VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                           VK_BUFFER_USAGE_TRANSFER_DST_BIT | ctx_.build_input(),
                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
         }
         // (Its addresses keep guest memory's low bits, which shaders use.)

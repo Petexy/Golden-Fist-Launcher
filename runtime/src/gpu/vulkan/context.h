@@ -70,6 +70,14 @@ struct Context {
     // all of FSR 4's features enabled; the storage image formats, read and
     // written without naming them, that frame generation needs.
     bool upscaler_half = false, upscaler_wave64 = false, upscaler_fsr4 = false, upscaler_formats = false;
+    // With TTT2_RT_SHADOWS on (ray_shadows.cpp) and a device that has them:
+    // acceleration structures and ray queries enabled; and whether guest
+    // memory's buffers may be built from.
+    bool ray_query = false, guest_build_input = false;
+    // The usage of a buffer whose vertices a structure may be built from.
+    VkBufferUsageFlags build_input() const {
+        return ray_query ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0;
+    }
     VkPhysicalDeviceProperties properties{};
     VkPhysicalDeviceMemoryProperties memory{};
     bool custom_border_color = false;
@@ -169,6 +177,8 @@ bool take_prepared(Context& context, GuestMemory& memory);
 
 // TTT2_GPU=offscreen: Vulkan without a window.
 bool offscreen_asked();
+// TTT2_RT_SHADOWS: ray traced shadows asked for (0 or not set: no).
+bool ray_shadows_asked();
 // TTT2_GPU_FORCE names `way` (see above).
 bool forced(const char* way);
 

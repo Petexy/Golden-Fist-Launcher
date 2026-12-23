@@ -9,6 +9,7 @@
 #include "gpu/screen_cover.h"
 #include "gpu/still_draws.h"
 #include "gx2/types.h"
+#include "latte/shadow_lookup.h"
 
 #include "cafe/runtime.h"
 
@@ -928,14 +929,15 @@ const Program* Renderer::program(uint32_t address, uint32_t size, uint64_t& hash
 }
 
 const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t size, uint32_t fetch_address,
-                                     uint32_t fetch_size, const ShaderEnvironment& env) {
+                                     uint32_t fetch_size, const ShaderEnvironment& env, bool rays) {
     uint64_t program_hash = 0, fetch_hash = 0;
     const Program* p = program(address, size, program_hash);
     if (p == nullptr) return nullptr;
     const Program* fetch = nullptr;
     if (stage == Stage::kVertex && fetch_address != 0) fetch = program(fetch_address, fetch_size, fetch_hash);
     const uint64_t keys[3] = {program_hash, fetch_hash, environment_key(env)};
-    const uint64_t key = fnv(keys, sizeof(keys));
+    const uint64_t title_key = fnv(keys, sizeof(keys));
+    const uint64_t key = rays ? title_key ^ 0x7A75000000000000ull : title_key; // (with rays in the shadow map's place: its own)
     // (A module still compiling in the background is returned as it is,
     // its job set; one that failed there counts as failed from now on.)
     const auto settled = [](const ShaderModule* m) -> const ShaderModule* {
@@ -964,6 +966,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
                       static_cast<unsigned long long>(key));
         std::ofstream(std::filesystem::path(dir) / name) << info.glsl;
     }
+    rays = rays && use_ray_shadows(info.glsl); // (not of the known form: the shader as it is)
     // Environments that translate alike share a module, and so pipelines:
     // the key also covers state a shader does not depend on (textures the
     // title left bound to slots it does not sample, other stages' links).
@@ -984,6 +987,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     auto module = std::make_unique<ShaderModule>();
     module->info = std::move(info);
     module->glsl_hash = glsl_hash;
+    module->rays = rays;
     ShaderModule* const m = module.get();
     const shaderc_shader_kind kind_of = stage == Stage::kPixel   ? shaderc_fragment_shader
                                         : env.compute_stream_out ? shaderc_compute_shader
@@ -1022,9 +1026,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         }
         if (m->module == VK_NULL_HANDLE) return nullptr;
     }
-    m->record_key = key;
-    if (stage != Stage::kVertex || !env.compute_stream_out) {
-        record_shader(key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size,
+    m->record_key = rays ? 0 : title_key; // (the shaders' record holds the title's alone)
+    if (!rays && (stage != Stage::kVertex || !env.compute_stream_out)) {
+        record_shader(title_key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size,
                       fetch_hash, env);
     }
     entry = m;
@@ -1761,7 +1765,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     DrawRecord* const frame_draw = logging_ && draw_index < frame_records_[current_record_].draws.size()
                                   ? &frame_records_[current_record_].draws[draw_index]
                                   : nullptr;
-    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_;
+    const bool rays = rays_ != nullptr && ray_wanted(regs); // (its shadow by rays: ray_shadows.cpp)
+    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_ &&
+                       (rays || !frame_draw->ps->rays);
     ShaderEnvironment vs_env, ps_env;
     const ShaderModule* vs = nullptr;
     const ShaderModule* ps = nullptr;
@@ -1817,7 +1823,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             }
         }
         if (vs != nullptr && (looks::active() || replaying_)) ps_env.fighter_look = fighter_look(regs, vs, draw_index, look);
-        ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env);
+        ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env, rays);
     }
     if (vs == nullptr || ps == nullptr) {
         report_once(vs == nullptr ? "draw skipped: vertex shader failed, at" : "draw skipped: pixel shader failed, at",
@@ -1882,6 +1888,13 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         !bind_textures(ps, resource::kPsTexture, sampler::kPs, reg::TD_PS_SAMPLER_BORDER0_RED, ps_textures)) {
         ++skipped_draws_;
         return;
+    }
+    // The title's shadow map drawn into the picture its scene reads: its
+    // casters are all there (ray_shadows.cpp).
+    if (rays_ != nullptr && picture != nullptr && color_count == 1 && colors[0] != nullptr && depth == nullptr && !stream_out &&
+        d.count <= 4) {
+        const Target* const from = picture->viewed != nullptr ? picture->viewed : picture->source;
+        if (ray_map(from) && colors[0]->pitch == from->pitch && colors[0]->height == from->height) ray_convert(from, colors[0]);
     }
     // The upscaler's slot (upscale.cpp): the game's stretch of its scene
     // into the TV image (one target, no depth buffer, a render target's
@@ -2291,6 +2304,14 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     GuestRanges guest_reads;
     if (redirect) {
         redirect_vertex_buffers(vs, dc, vb_address, first_index, last_index, stream_out && !replaying_, guest_reads);
+    }
+
+    if (rays_ != nullptr) {
+        if (colors[0] == nullptr && !stream_out && !rasterizer_discard && ray_map(depth) && ((depth_control >> 2) & 1)) {
+            ray_caster(regs, d, vs, ps, dc, vb_address, depth, convert == Convert::kNone, topology, restart_enabled, draw_index);
+        }
+        if (ps->rays) ray_give(dc);
+        else if (rays && (ps->info.texture_mask >> kShadowSlot) & 1) ray_kept();
     }
 
     // Buffers the shaders may read: an address even where empty (zeros_).

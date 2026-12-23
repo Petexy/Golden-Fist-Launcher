@@ -338,6 +338,16 @@ target_compile_features(leave_out_test PRIVATE cxx_std_20)
 target_compile_options(leave_out_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME leave_out_test COMMAND leave_out_test)
 
+# The ray traced shadows' parts that need no GPU (latte/shadow_lookup.h, gpu/vulkan/ray_shadow_math.h).
+if(TARGET cafe_latte)
+    add_executable(ray_shadow_test ray_shadow_test.cpp)
+    target_include_directories(ray_shadow_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_compile_features(ray_shadow_test PRIVATE cxx_std_20)
+    target_compile_options(ray_shadow_test PRIVATE -UNDEBUG -Wall -Wextra)
+    target_link_libraries(ray_shadow_test PRIVATE cafe_latte)
+    add_test(NAME ray_shadow_test COMMAND ray_shadow_test)
+endif()
+
 # When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).
 add_executable(camera_cut_test camera_cut_test.cpp)
 target_include_directories(camera_cut_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

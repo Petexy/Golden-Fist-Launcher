@@ -39,6 +39,10 @@ void check_failed(const char* expression, VkResult result, const char* file, int
 
 namespace {
 
+constexpr VkBufferUsageFlags kGuestUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+                                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+
 // Whether the run upscales with FSR or generates frames with it (display.ini's
 // upscaler and extra_frames, TTT2_UPSCALER and TTT2_EXTRA_FRAMES over them,
 // as display::resolve takes them): the device can be made before
@@ -130,6 +134,11 @@ int guest_memory_type(const VkPhysicalDeviceMemoryProperties& memory, uint32_t b
 bool offscreen_asked() {
     const char* gpu = std::getenv("TTT2_GPU");
     return gpu != nullptr && std::strcmp(gpu, "offscreen") == 0;
+}
+
+bool ray_shadows_asked() {
+    const char* rays = std::getenv("TTT2_RT_SHADOWS");
+    return rays != nullptr && *rays != '\0' && std::strcmp(rays, "0") != 0;
 }
 
 bool forced(const char* way) {
@@ -552,6 +561,44 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
+    // Ray traced shadows (TTT2_RT_SHADOWS=1): ray queries and the structures
+    // they need, only when asked for and there. Refused by the driver, the
+    // device is made without them, before the upscaler's are given up.
+    const auto unlinked = [&e2](void* features) {
+        for (auto* at = reinterpret_cast<VkBaseOutStructure*>(&e2); at->pNext != nullptr; at = at->pNext) {
+            if (at->pNext != features) continue;
+            at->pNext = at->pNext->pNext;
+            return;
+        }
+    };
+    static constexpr const char* kRayExtensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+                                                     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                                     VK_KHR_RAY_QUERY_EXTENSION_NAME};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR estructure{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    if (ray_shadows_asked()) {
+        ray_query = std::all_of(std::begin(kRayExtensions), std::end(kRayExtensions),
+                                [&](const char* name) { return has_extension(available, name); });
+        if (ray_query) {
+            VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            estructure.pNext = &equery;
+            query.pNext = &estructure;
+            vkGetPhysicalDeviceFeatures2(physical, &query);
+            ray_query = estructure.accelerationStructure && equery.rayQuery;
+        }
+        if (ray_query) {
+            estructure = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+            estructure.accelerationStructure = VK_TRUE;
+            equery.rayQuery = VK_TRUE;
+            equery.pNext = e2.pNext;
+            estructure.pNext = &equery;
+            e2.pNext = &estructure;
+            device_extensions.insert(device_extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
+        } else {
+            std::fprintf(stderr, "ttt2: GPU: no ray traced shadows: %s has no ray queries\n", properties.deviceName);
+        }
+    }
     // FSR's optional features, only with it chosen and only
     // those the device has: FSR 3's half floats, 16-bit storage and integers,
     // subgroup size control, typed storage-image reads; FSR 4's cooperative
@@ -703,6 +750,23 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
     dci.ppEnabledExtensionNames = device_extensions.data();
     VkResult made = vkCreateDevice(physical, &dci, nullptr, &device);
+    size_t extensions_kept = extensions_plain;
+    if (made != VK_SUCCESS && ray_query) {
+        std::fprintf(stderr, "ttt2: GPU: the driver refused the device with ray queries (%d): made without them, the "
+                             "game's own shadows stay\n",
+                     static_cast<int>(made));
+        ray_query = false;
+        unlinked(&estructure);
+        unlinked(&equery);
+        std::erase_if(device_extensions, [](const char* name) {
+            return std::any_of(std::begin(kRayExtensions), std::end(kRayExtensions),
+                               [&](const char* ray) { return std::strcmp(name, ray) == 0; });
+        });
+        extensions_kept -= std::size(kRayExtensions);
+        dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+        dci.ppEnabledExtensionNames = device_extensions.data();
+        made = vkCreateDevice(physical, &dci, nullptr, &device);
+    }
     if (made != VK_SUCCESS && !upscaler_features.empty()) {
         std::fprintf(stderr, "ttt2: GPU: the driver refused the device with the upscaler's features (%d): made without "
                              "them\n",
@@ -710,7 +774,11 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         e2 = e2_plain;
         e12 = e12_plain;
         e13 = e13_plain;
-        device_extensions.resize(extensions_plain);
+        if (extensions_kept != extensions_plain) { // (refused without the rays too)
+            unlinked(&estructure);
+            unlinked(&equery);
+        }
+        device_extensions.resize(extensions_kept);
         dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
         dci.ppEnabledExtensionNames = device_extensions.data();
         upscaler_features.clear();
@@ -723,6 +791,16 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         std::fprintf(stderr, "ttt2: GPU: for the upscaler:%s%s%s (FSR 3 in half floats: %s; FSR 4's features: %s)\n",
                      upscaler_features.c_str(), upscaler_missing.empty() ? "" : "; the device lacks",
                      upscaler_missing.c_str(), upscaler_half ? "yes" : "no", upscaler_fsr4 ? "all" : "not all");
+    }
+    if (ray_query) {
+        // (Guest memory imported from the process: a driver may not build from such buffers.)
+        VkPhysicalDeviceExternalBufferInfo info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        info.usage = kGuestUsage | build_input();
+        info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+        VkExternalBufferProperties external{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkGetPhysicalDeviceExternalBufferProperties(physical, &info, &external);
+        guest_build_input = placed_memory || (external.externalMemoryProperties.externalMemoryFeatures &
+                                              VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0;
     }
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     if (present_family != UINT32_MAX) vkGetDeviceQueue(device, present_family, 0, &present_queue);
@@ -897,9 +975,6 @@ struct Range {
 // they hold every buffer the GPU reads.
 constexpr Range kRanges[] = {{layout::kMem2Base, layout::kMem2End - layout::kMem2Base},
                              {layout::kMem1Base, layout::kMem1Size}};
-constexpr VkBufferUsageFlags kGuestUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-                                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
 } // namespace
 
@@ -919,7 +994,7 @@ void GuestMemory::init(Context& c) {
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.pNext = &ext;
         bci.size = size;
-        bci.usage = kGuestUsage;
+        bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
         VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
@@ -957,7 +1032,7 @@ void GuestMemory::place(Context& c) {
         Region region{r.base, r.size, {}};
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = r.size;
-        bci.usage = kGuestUsage;
+        bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
         VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
@@ -1160,7 +1235,7 @@ void GuestMemory::move_here(Context& c) {
             size = r.size + room;
             VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             bci.size = size;
-            bci.usage = kGuestUsage;
+            bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
             VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
             VkMemoryRequirements req;
             vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);

@@ -237,6 +237,7 @@ void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buf
     aspect &= t->image.aspect;
     if (aspect == 0) return;
     if (bench_.flags & Bench::kNoClears) return;
+    if (rays_ != nullptr && (aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) ray_cleared(t);
     if (pass_depth_ == t) end_rendering();
     if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) t->clear_depth.depth = std::clamp(depth, 0.0f, 1.0f);
     if (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) t->clear_depth.stencil = stencil & 0xFF;

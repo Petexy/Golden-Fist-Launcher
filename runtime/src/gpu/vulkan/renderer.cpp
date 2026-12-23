@@ -140,6 +140,7 @@ Renderer::Renderer() {
         std::fprintf(stderr, "ttt2: GPU: shaders compile in the background (%u threads%s)\n", workers,
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
+    ray_start();
     prepare_recorded_shaders();
     upscale_start();
     if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
@@ -157,6 +158,7 @@ Renderer::~Renderer() {
     jobs_.stop();
     framegen_stop();
     upscale_stop();
+    ray_stop();
     save_pipeline_cache();
 }
 
@@ -979,6 +981,7 @@ void Renderer::swap() {
         trace_frame_ = frame_number_ + 1;
     }
     if (trace_shaders_) trace_shader_frame();
+    if (rays_ != nullptr) ray_statistics();
     frame_late_pipelines_ = 0;
     update_shadows();
     evict_unused();

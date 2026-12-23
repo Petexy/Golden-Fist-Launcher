@@ -1,0 +1,206 @@
+// The ray traced shadows' parts that need no GPU: a title shader's one read of the shadow picture found and replaced
+// (latte/shadow_lookup.h), triangles, the light's map turned round, facing, memory (gpu/vulkan/ray_shadow_math.h).
+#include "gpu/vulkan/ray_shadow_math.h"
+#include "latte/shadow_lookup.h"
+
+#include <cassert>
+#include <cmath>
+#include <random>
+#include <string>
+
+using namespace cafe::gpu::vk;
+using cafe::latte::receives_shadow;
+using cafe::latte::use_ray_shadows;
+
+namespace {
+
+// A receiver as the translator writes them, no title's: the picture read, both values unpacked, a bound and a test of
+// them, the larger taken.
+std::string shader(const char* test = "max(intBitsToFloat(PSv), intBitsToFloat(R[126].x))") {
+    return std::string("#version 460\n#extension GL_EXT_buffer_reference : require\n"
+                       "layout(set = 0, binding = 45) uniform sampler2D tex13;\n"
+                       "void main() {\n"
+                       "            ivec4 r = floatBitsToInt(texture(tex13, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n"
+                       "            R[1].x = r.x;\n            R[1].y = r.y;\n"
+                       "            int tx = floatBitsToInt(intBitsToFloat(R[1].x) * intBitsToFloat(int(0x477F0000u)));\n"
+                       "            int ty = floatBitsToInt(intBitsToFloat(R[1].y) * intBitsToFloat(int(0x437F0000u)));\n"
+                       "            PV.x = tx;\n            PSv = ty;\n"
+                       "            int tz = ((intBitsToFloat(PV.x) >= 0.0) ? 0x3F800000 : 0);\n"
+                       "            R[126].x = tz;\n"
+                       "            int tw = floatBitsToInt(") +
+           test + ");\n            R[127].w = tw;\n}\n";
+}
+
+void lookup() {
+    std::string s = shader();
+    assert(receives_shadow(s));
+    assert(use_ray_shadows(s));
+    assert(s.find("texture(tex13") == std::string::npos); // nothing of the map is left
+    assert(s.find("floatBitsToInt(ray_shadow(vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))))") != std::string::npos);
+    assert(s.starts_with("#version 460\n#extension GL_EXT_ray_query : require\n"));
+    assert(!receives_shadow(s) && !use_ray_shadows(s)); // once
+
+    // Not of the form: left as they are.
+    const auto same = [](std::string x) {
+        const std::string before = x;
+        assert(!use_ray_shadows(x) && x == before);
+    };
+    same("");
+    same(shader("max(intBitsToFloat(PSv), intBitsToFloat(R[3].x))"));  // something else's maximum
+    same(shader("max(intBitsToFloat(PSv), intBitsToFloat(PV.x))"));    // no test in it
+    same(shader("min(intBitsToFloat(PSv), intBitsToFloat(R[126].x))"));
+    std::string twice = shader();
+    twice.insert(twice.rfind('}'), "    tw = floatBitsToInt(max(intBitsToFloat(PSv), intBitsToFloat(R[126].x)));\n");
+    same(twice);
+    std::string two_reads = shader();
+    two_reads.insert(two_reads.rfind('}'), "    o0 = texture(tex13, vec2(0.0));\n");
+    same(two_reads);
+    std::string other = shader();
+    for (size_t at; (at = other.find("tex13")) != std::string::npos;) other.replace(at, 5, "tex12");
+    same(other);
+}
+
+void triangle_lists() {
+    using ray::Topology;
+    using V = std::vector<uint32_t>;
+    constexpr uint32_t kCut = 0xFFFFFFFFu;
+    assert(ray::triangles({0, 1, 2, 3, 4, 5}, Topology::kList, false) == (V{0, 1, 2, 3, 4, 5}));
+    assert(ray::triangles({0, 1, 2, 3, 4}, Topology::kStrip, true) == (V{0, 1, 2, 2, 1, 3, 2, 3, 4}));
+    // (Each strip starts with an even triangle again; the joints of long ones cover nothing.)
+    assert(ray::triangles({0, 1, 2, kCut, 3, 4, 5, 6}, Topology::kStrip, true) == (V{0, 1, 2, 3, 4, 5, 5, 4, 6}));
+    assert(ray::triangles({0, 1, 2, 2, 3, 3, 4, 5}, Topology::kStrip, true) == (V{0, 1, 2, 4, 3, 5}));
+    assert(ray::triangles({0, 1, 2, 3}, Topology::kFan, false) == (V{1, 2, 0, 2, 3, 0}));
+    assert(ray::triangles({0, 1}, Topology::kStrip, true).empty() && ray::triangles({}, Topology::kStrip, true).empty());
+    assert(ray::triangles({kCut, kCut, 0, 1, 2, kCut}, Topology::kStrip, true) == (V{0, 1, 2}));
+
+    uint8_t bytes[100] = {};
+    const uint64_t h = ray::hash(bytes, 100);
+    for (int i = 0; i < 100; ++i) {
+        bytes[i] = 1;
+        assert(ray::hash(bytes, 100) != h);
+        bytes[i] = 0;
+    }
+    assert(ray::hash(bytes, 99) != h && ray::hash(bytes, 100) == h);
+}
+
+struct V3 {
+    double x, y, z;
+};
+V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+double dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+ray::Matrix times(const ray::Matrix& a, const ray::Matrix& b) {
+    ray::Matrix r{};
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            for (int k = 0; k < 4; ++k) r[4 * i + j] += a[4 * i + k] * b[4 * k + j];
+        }
+    }
+    return r;
+}
+void clip(const ray::Matrix& m, V3 p, double* c) {
+    for (int k = 0; k < 4; ++k) c[k] = p.x * m[k] + p.y * m[4 + k] + p.z * m[8 + k] + m[12 + k];
+}
+
+// Maps such as the title's: a light's direction, a perspective across it (w grows along the view, never with the light).
+void maps() {
+    std::mt19937 random(7);
+    std::uniform_real_distribution<double> u(-1, 1);
+    for (int n = 0; n < 2000; ++n) {
+        V3 l{u(random), u(random), u(random)};
+        const double length = std::sqrt(dot(l, l));
+        if (length < 0.1) continue;
+        l = {l.x / length, l.y / length, l.z / length};
+        V3 a = cross(std::abs(l.x) < 0.5 ? V3{1, 0, 0} : V3{0, 1, 0}, l);
+        const double al = std::sqrt(dot(a, a));
+        a = {a.x / al, a.y / al, a.z / al};
+        const V3 b = cross(a, l);
+        // World -> light space (x across, y along the view, z with the light), then the perspective.
+        const ray::Matrix turned{float(a.x), float(b.x), float(l.x), 0, float(a.y), float(b.y), float(l.y), 0,
+                                 float(a.z), float(b.z), float(l.z), 0, float(300 * u(random)), float(300 * u(random)), 5000, 1};
+        const float s = u(random) < 0 ? -1.0f : 1.0f; // (either hand)
+        const ray::Matrix warp{s * 0.0007f, 0, 0, 0, 0, 0.0009f, 0, 0.0002f, 0, 0, 0.0001f, 0, 0, 0.1f, 0, 1.5f};
+        const ray::Matrix m = times(turned, warp);
+        const ray::Map map = ray::map_of(m);
+        assert(map.ok);
+        assert(std::abs(map.light[0] - l.x) < 1e-4 && std::abs(map.light[1] - l.y) < 1e-4 && std::abs(map.light[2] - l.z) < 1e-4);
+
+        // A point, its place in the map, and back along the light: what the shader does.
+        const V3 p{1000 * u(random), 1000 * u(random), 1000 * u(random)};
+        double c[4];
+        clip(m, p, c);
+        if (c[3] <= 0.1) continue;
+        double q[4];
+        for (int k = 0; k < 4; ++k) q[k] = c[0] / c[3] * map.back[0][k] + c[1] / c[3] * map.back[1][k] + map.back[2][k];
+        const V3 from{q[0] / q[3], q[1] / q[3], q[2] / q[3]};
+        const V3 way = p - from;
+        const V3 light{map.light[0], map.light[1], map.light[2]};
+        const double far = dot(way, light);
+        const V3 off = cross(way, light);
+        assert(std::sqrt(dot(off, off)) < 0.05);                                 // the same column of the map
+        assert(std::abs(map.depth_step * q[3] * far - c[2] / c[3]) < 1e-4);       // and its depth from the distance
+
+        // Facing: any triangle, any placing (mirrored too), drawn either way up with either front.
+        ray::Matrix world{};
+        for (int k = 0; k < 16; ++k) world[k] = float(u(random));
+        world[3] = world[7] = world[11] = 0;
+        world[15] = 1;
+        const V3 t[3] = {{100 * u(random), 100 * u(random), 100 * u(random)}, {100 * u(random), 100 * u(random), 100 * u(random)},
+                         {100 * u(random), 100 * u(random), 100 * u(random)}};
+        double x[3], y[3];
+        V3 placed[3];
+        bool seen = true;
+        const bool up = u(random) < 0, ccw = u(random) < 0;
+        for (int k = 0; k < 3; ++k) {
+            double w[4], e[4];
+            clip(world, t[k], w);
+            placed[k] = {w[0], w[1], w[2]};
+            clip(m, placed[k], e);
+            seen = seen && e[3] > 0.01;
+            x[k] = e[0] / e[3];
+            y[k] = (up ? -1 : 1) * e[1] / e[3];
+        }
+        double area = 0;
+        for (int k = 0; k < 3; ++k) area -= 0.5 * (x[k] * y[(k + 1) % 3] - x[(k + 1) % 3] * y[k]);
+        const double met = dot(cross(placed[1] - placed[0], placed[2] - placed[0]), light);
+        const double det = dot(cross({world[0], world[1], world[2]}, {world[4], world[5], world[6]}), {world[8], world[9], world[10]});
+        if (!seen || std::abs(area) < 1e-6 || std::abs(met) < 1 || std::abs(det) < 1e-3) continue;
+        const bool front = (area > 0) == ccw;                 // in the map's picture
+        const bool ray_front = (met < 0) != (det < 0);        // to the ray, taken before the placing
+        assert((front == ray_front) == ray::ray_front_is_front(m, world, up, ccw));
+    }
+    ray::Matrix flat{};
+    assert(!ray::map_of(flat).ok);
+    flat = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1}; // (a light with a place)
+    assert(!ray::map_of(flat).ok);
+    flat[0] = NAN;
+    assert(!ray::map_of(flat).ok);
+}
+
+void memory() {
+    ray::Pieces pieces(256);
+    assert(!pieces.take(1).valid());
+    pieces.add_block(4096);
+    const auto a = pieces.take(1000), b = pieces.take(256), c = pieces.take(2000);
+    assert(a.valid() && a.size == 1024 && b.offset == 1024 && c.offset == 1280 && c.size == 2048);
+    assert(!pieces.take(1024).valid() && pieces.used() == 3328);
+    pieces.give(b);
+    pieces.give(a); // (joined: one of 1280)
+    const auto d = pieces.take(1280);
+    assert(d.valid() && d.offset == 0);
+    pieces.give(d);
+    pieces.give(c);
+    assert(pieces.used() == 0 && pieces.take(4096).valid());
+    pieces.give({});
+}
+
+} // namespace
+
+int main() {
+    lookup();
+    triangle_lists();
+    maps();
+    memory();
+    return 0;
+}
