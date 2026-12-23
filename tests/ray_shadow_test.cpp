@@ -54,6 +54,53 @@ void lookup() {
     s.insert(s.find("            ivec4 r"), "            act = tx != 0;\n");
     assert(use_ray_shadows(s, true) && s.find("subgroupQuadSwapHorizontal") == std::string::npos);
 
+    // The natural look: the value of the title's tests replaced, not another beside it; from the surface itself, so only
+    // where its depth is known.
+    using cafe::latte::RayLook;
+    const std::string depth_known = "    R[4] = floatBitsToInt(v3);\n"
+             "            int tx = floatBitsToInt(intBitsToFloat(R[4].x) * intBitsToFloat(R[125].y));\n"
+             "            int ty = floatBitsToInt(intBitsToFloat(R[4].y) * intBitsToFloat(R[125].y));\n"
+             "            R[2].x = tx;\n            R[2].y = ty;\n";
+    s = shader();
+    s.insert(s.find("            ivec4 r"), depth_known);
+    assert(use_ray_shadows(s, true, RayLook::kNatural));
+    assert(s.find("int tw = floatBitsToInt(ray_lit);") != std::string::npos);
+    assert(s.find("max(intBitsToFloat(PSv), intBitsToFloat(R[126].x))") == std::string::npos);
+    assert(s.find("texture(tex13") == std::string::npos && s.find("v3.z / v3.w))") != std::string::npos);
+    assert(s.find("v5.xyz") == std::string::npos); // no key light in it: no normal looked for
+    s = shader();
+    s.insert(s.find("            ivec4 r"), depth_known);
+    assert(use_ray_shadows(s, false, RayLook::kNatural) && s.find("ray_lit") == std::string::npos); // needs the quad's rays
+    s = shader();
+    assert(use_ray_shadows(s, true, RayLook::kNatural) && s.find("ray_lit") == std::string::npos); // the title's look by rays
+    // On fighters by the smooth normal: the input that reaches the product with the key light, also through others.
+    s = shader();
+    s.insert(s.find("            ivec4 r"), depth_known + "    R[7] = floatBitsToInt(v5);\n    R[8] = floatBitsToInt(v6);\n"
+             "            R[9].x = R[7].x;\n            R[9].y = R[7].y;\n            R[9].z = R[8].x;\n            R[9].z = R[7].z;\n"
+             "            int tz = floatBitsToInt(mul_ni(intBitsToFloat(R[9].x), intBitsToFloat(int(cbp8.v[0u].x))) + "
+             "mul_ni(intBitsToFloat(R[9].y), intBitsToFloat(int(cbp8.v[0u].y))) + mul_ni(intBitsToFloat(R[9].z), "
+             "intBitsToFloat(int(cbp8.v[0u].z))));\n");
+    assert(use_ray_shadows(s, true, RayLook::kNatural));
+    assert(s.find("length(v5.xyz)") != std::string::npos && s.find("length(v6.xyz)") == std::string::npos && s.find("length(v3.xyz)") == std::string::npos);
+    // With a normal map three inputs make it up: the normal is the one the square root is multiplied with.
+    for (const bool told : {true, false}) {
+        s = shader();
+        std::string more = depth_known + "    R[7] = floatBitsToInt(v5);\n    R[8] = floatBitsToInt(v6);\n";
+        if (told) more += "            int tt = floatBitsToInt(sqrt(intBitsToFloat(R[1].w)));\n            R[10].w = tt;\n";
+        for (const char c : {'x', 'y', 'z'}) {
+            const std::string k(1, c);
+            more += "            R[9]." + k + " = floatBitsToInt(mul_ni(intBitsToFloat(R[7]." + k + "), intBitsToFloat(R[1].z)));\n";
+            more += "            R[10]." + k + " = floatBitsToInt(mul_ni(intBitsToFloat(R[8]." + k + "), intBitsToFloat(R[10].w)));\n";
+            more += "            R[9]." + k + " = floatBitsToInt(intBitsToFloat(R[9]." + k + ") + intBitsToFloat(R[10]." + k + "));\n";
+        }
+        more += "            int tz = floatBitsToInt(mul_ni(intBitsToFloat(R[9].x), intBitsToFloat(int(cbp8.v[0u].x))) + "
+                "mul_ni(intBitsToFloat(R[9].y), intBitsToFloat(int(cbp8.v[0u].y))) + mul_ni(intBitsToFloat(R[9].z), "
+                "intBitsToFloat(int(cbp8.v[0u].z))));\n";
+        s.insert(s.find("            ivec4 r"), more);
+        assert(use_ray_shadows(s, true, RayLook::kNatural));
+        assert((s.find("length(v6.xyz)") != std::string::npos) == told && s.find("length(v5.xyz)") == std::string::npos);
+    }
+
     // Not of the form: left as they are.
     const auto same = [](std::string x) {
         const std::string before = x;

@@ -53,6 +53,7 @@
 #include "gpu/vulkan/leave_out.h"
 #include "latte/program.h"
 #include "latte/shader_abi.h"
+#include "latte/shadow_lookup.h"
 #include "latte/translate.h"
 
 #include <algorithm>
@@ -557,7 +558,7 @@ private:
     uint64_t check_logged_ = 0;
 
     // ----------------------------------------- ray traced shadows (ray_shadows.cpp)
-    // In place of the title's own, with TTT2_RT_SHADOWS=1 and a device that
+    // In place of the title's own, with TTT2_RT_SHADOWS=1 or 2 and a device that
     // has them; else rays_ is null and nothing of it runs.
     struct RayShadows;
     RayShadows* rays_ = nullptr;
@@ -581,13 +582,23 @@ private:
     VkPipeline ray_compute(const char* glsl, VkPipelineLayout layout);
     // Images made and textures loaded, counted: work a command buffer holds besides its draws.
     uint64_t side_work_ = 0;
+    void ray_make_alpha();
     void ray_copy_alpha();
+    void ray_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
+                  const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const Target* depth, bool plain,
+                  VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
+    bool ray_build(const Target* picture);
+    void ray_make_picture();
+    void ray_give_up(const char* why);  // for good: rays_ is null then
+    void ray_forget(const Target* t);   // a target that goes
     void ray_free();
     void report_ray_failure(const char* why);
     // draw.cpp: a draw that reads it, and what its shader with rays needs.
     bool ray_wanted(const Registers& regs) const;
-    void ray_give(latte::abi::DrawConstants& dc);
+    void ray_give(const ShaderModule* vs, latte::abi::DrawConstants& dc);
+    bool ray_skinned(const ShaderModule* vs, const latte::abi::DrawConstants& dc) const;
     bool ray_share() const;
+    latte::RayLook ray_look() const;
     void ray_kept(); // (one whose shader is not of the known form: the map)
     void ray_statistics();
 

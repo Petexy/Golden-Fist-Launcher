@@ -954,6 +954,7 @@ void Renderer::drop_target(Target* t) {
         if (c == t) c = nullptr;
     }
     if (pass_depth_ == t) pass_depth_ = nullptr;
+    if (rays_ != nullptr) ray_forget(t);
     if (tv_target_ == t) tv_target_ = nullptr;
     if (gamepad_target_ == t) gamepad_target_ = nullptr;
     std::erase(write_back_targets_, t);

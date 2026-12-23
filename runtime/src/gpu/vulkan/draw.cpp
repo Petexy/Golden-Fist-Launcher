@@ -966,7 +966,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
                       static_cast<unsigned long long>(key));
         std::ofstream(std::filesystem::path(dir) / name) << info.glsl;
     }
-    rays = rays && use_ray_shadows(info.glsl, ray_share()); // (not of the known form: the shader as it is)
+    rays = rays && use_ray_shadows(info.glsl, ray_share(), ray_look()); // (not of the known form: the shader as it is)
     // Environments that translate alike share a module, and so pipelines:
     // the key also covers state a shader does not depend on (textures the
     // title left bound to slots it does not sample, other stages' links).
@@ -2315,7 +2315,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (colors[0] == nullptr && !stream_out && !rasterizer_discard && ray_map(depth) && ((depth_control >> 2) & 1)) {
             ray_caster(regs, d, vs, ps, dc, vb_address, depth, convert == Convert::kNone, topology, restart_enabled, draw_index);
         }
-        if (ps->rays) ray_give(dc);
+        if (rays_ == nullptr) {} // (given up just now: a caster's draw, the title's as before)
+        else if (ps->rays) ray_give(vs, dc);
         else if (rays && (ps->info.texture_mask >> kShadowSlot) & 1) ray_kept();
     }
 
