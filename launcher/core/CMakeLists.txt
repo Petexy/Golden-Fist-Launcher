@@ -29,6 +29,7 @@ add_library(ttt2_launcher_core STATIC
     i18n.cpp
     json.cpp
     keymap.cpp
+    made_files.cpp
     paths_common.cpp
     payload.cpp
     protocol.cpp
@@ -127,6 +128,7 @@ target_link_libraries(launcher_game_sounds_test PRIVATE ttt2_launcher_game_sound
 ttt2_launcher_platform_test(launcher_game_art_test game_art_test.cpp)
 target_link_libraries(launcher_game_art_test PRIVATE ttt2_launcher_game_art)
 ttt2_launcher_platform_test(launcher_startup_test startup_test.cpp)
+ttt2_launcher_platform_test(launcher_made_files_test made_files_test.cpp)
 # An old GTK launcher on the session bus: a private one (dbus-run-session), skipped without Python's gi.
 find_program(TTT2_DBUS_RUN_SESSION dbus-run-session)
 if(NOT WIN32 AND TTT2_DBUS_RUN_SESSION)

@@ -391,6 +391,32 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, upscaling.begin(), upscaling.end());
         break;
     }
+    // I23 Display's DLSS 5 (display.ini's dlss5, off) after Sharpening, greyed: the cases' game has no --dlss5-check to
+    // answer, and Get Neural Rendering has made nothing; under it Get Neural Rendering.
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "sharpness") continue;
+        const Section dlss5 = {
+            {"label", {{"t", "Neural Rendering (DLSS 5)"}}, {}},
+            {"label",
+             {{"t", "Reworks the picture of the fight with the network of NVIDIA's DLSS 5, for more natural light and "
+                    "depth. Here it runs on RDNA 4 cards only (AMD Radeon RX 9000 series). Off unless you turn it on."},
+              {"tone", "dim"}},
+             {}},
+            {"label",
+             {{"t", "Needs an RDNA 4 card (AMD Radeon RX 9000 series) with Mesa 26.2 or newer, and your own nvngx_dlssnr.dll, version 310.9.16 "
+                    "or 310.8.0, from a game with DLSS 5."},
+              {"tone", "dim"}},
+             {}},
+            {"label",
+             {{"t", "It runs through DLSSNR-AMD, a community project: neither AMD nor NVIDIA makes or supports it. NVIDIA "
+                    "licenses its file for use with its own graphics cards."},
+              {"tone", "dim"}},
+             {}},
+            {"switch", {{"id", "dlss5"}}, {{"on", false}, {"s", false}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, dlss5.begin(), dlss5.end());
+        break;
+    }
     // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
     // (No case has a game.ini: Off, a computer's default.)
     for (size_t i = 0; i < settings.size(); ++i) {
@@ -713,6 +739,12 @@ const TkDifference kTkDifferences[] = {
     {false, "settings",
      "Sharpening|50 %|How much FSR sharpens its picture\\. More brings out fine detail, but also makes edges harder\\.",
      "I22"},
+    // I23 Display's DLSS 5 (not where these tests run on ARM64).
+    {false, "settings",
+     "Neural Rendering \\(DLSS 5\\)|Reworks the picture of the fight with the network of NVIDIA's DLSS 5, .+|Experimental on Windows: .+|"
+     "Needs an RDNA 4 card \\(AMD Radeon RX 9000 series\\) with AMD Software .+|It runs through DLSSNR-AMD, a community project: .+|"
+     "(Get|Update) Neural Rendering( Again)?|First you choose your nvngx_dlssnr\\.dll\\. .+|Neural Rendering's files are not on this PC yet\\.",
+     "I23"},
     // I18 Display's Deep snow.
     {false, "settings",
      "Deep snow|Arctic Dream's snow lies deep, and the fighters' steps and falls push through it\\. Off: the stage's "

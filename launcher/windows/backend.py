@@ -391,6 +391,10 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none', fil
     elif action == 'shaders':
         # (Settings' "Prepare shaders before playing": the game program makes the shaders it has used on this PC.)
         run_command([settings.game_command()[0], '--precompile'], settings)
+    elif action == 'dlss5':
+        # (Settings > Display's Get Neural Rendering: the plugin and the network's files, built with Set Up Game's tools.)
+        from setup_game import get_dlss5
+        get_dlss5(settings, file)
     elif action in ('import', 'shared', 'remove'):
         from setup_game import ensure_importer
         compiler, packages = importer_needs(settings, action, names)

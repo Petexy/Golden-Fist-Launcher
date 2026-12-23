@@ -224,6 +224,14 @@ unexpected() {
             ./usr/share/ttt2/characters/ttt2char/python_packages.lock.json) ;;
             # (what Get FSR 4 downloads and builds on x86-64 Linux, pinned: get_fsr4.py, ttt2char/fsr4.py)
             ./usr/share/ttt2/characters/ttt2char/fsr4.lock.json) ;;
+            # (what Get Neural Rendering downloads there, pinned, and our plugin's sources, which it builds: get_dlss5.py)
+            ./usr/share/ttt2/characters/ttt2char/dlss5.lock.json) ;;
+            ./usr/share/ttt2/dlss5/plugins/nr/README.md | ./usr/share/ttt2/dlss5/plugins/nr/CMakeLists.txt) ;;
+            ./usr/share/ttt2/dlss5/plugins/nr/tools/*.py) ;;
+            ./usr/share/ttt2/dlss5/plugins/nr/src/*.cpp | ./usr/share/ttt2/dlss5/plugins/nr/src/*.h) ;;
+            ./usr/share/ttt2/dlss5/plugins/nr/src/*.comp | ./usr/share/ttt2/dlss5/plugins/nr/src/*.glsl) ;;
+            ./usr/share/ttt2/dlss5/plugins/nr/src/*.map | ./usr/share/ttt2/dlss5/plugins/nr/src/*.def) ;;
+            ./usr/share/ttt2/dlss5/runtime/src/gpu/vulkan/nr_plugin.h) ;;
             ./usr/share/ttt2/characters/t7helper/t7helper.c | ./usr/share/ttt2/characters/t8helper/t8helper.c) ;;
             # (the importer's C parts, compiled on the player's PC for Tekken 8's import: ttt2char/native.py)
             ./usr/share/ttt2/characters/ttt2char/tekken8/oodle.c | ./usr/share/ttt2/characters/ttt2char/tekken8/oodle_windows.h) ;;
@@ -249,10 +257,15 @@ release_check_licenses "$appdir/usr/share/licenses/ttt2-launcher"
 # with its C parts, and Tekken 8's helper (prebuilt, as Tekken 7's; without
 # it, it is built from its source on the player's PC).
 for file in import_character.py launcher.py get_python_packages.py ttt2char/python_packages.lock.json \
-    get_fsr4.py ttt2char/fsr4.lock.json \
+    get_fsr4.py ttt2char/fsr4.lock.json get_dlss5.py ttt2char/dlss5.lock.json \
     t8helper/t8helper.c ttt2char/tekken8/oodle.c ttt2char/tekken8/oodle_helper.c ttt2char/convert/decimate.c; do
     [ -f "$appdir/usr/share/ttt2/characters/$file" ] || die "the importer in the AppDir lacks $file"
 done
+if [ "$machine" = x86_64 ]; then
+    for file in plugins/nr/CMakeLists.txt plugins/nr/tools/build_nr_root.py runtime/src/gpu/vulkan/nr_plugin.h; do
+        [ -f "$appdir/usr/share/ttt2/dlss5/$file" ] || die "the AppDir lacks Get Neural Rendering's $file"
+    done
+fi
 if [ -n "$helpers" ]; then
     for helper in t7helper t8helper; do
         [ -f "$appdir/usr/lib/ttt2/kit/$helper.exe" ] || die "the kit lacks $helper.exe"

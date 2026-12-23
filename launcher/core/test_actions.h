@@ -7,6 +7,8 @@
 //   install:<GAME>:<FOLDER>   update   add:<name>[,<name>...]   add-all-base
 //   add-all-owned[:<game>|:all]   remove:<name>   uninstall:keep | uninstall:all   play   quit
 //   get-packages (the Download of numpy and Pillow)   get-fsr4 (Settings > Display's Get FSR 4: Linux x86-64)
+//   get-dlss5[:<DLL>] (its Get Neural Rendering with that nvngx_dlssnr.dll; without one its update)
+//   remove-dlss5   remove-fsr4 (its Remove Neural Rendering and, on x86-64 Linux, Remove FSR 4, the question answered)
 //
 // separated by ';'. (A path holding ':' or ';' cannot be given; GAME ends at
 // the last ':'.) For looking at the window in tests there are also
@@ -44,7 +46,7 @@
 // back; upscaler:<off|bilinear|gsr1|fsr3|fsr4> and upscale-to:<auto|1280x720|...|5120x2880>
 // the same, failing where the row's list has no such choice or the row is
 // greyed: Upscale to while upscaling is off, and sharpness:<0|25|50|75|100>
-// with it; extra-frames:<drawn|fsr> so too, greyed at 60 fps), player-name:<name> (Settings > Game's player name set, "player-name:"
+// with it; extra-frames:<drawn|fsr> so too, greyed at 60 fps; dlss5:<on|off> its DLSS 5, greyed where it cannot run), player-name:<name> (Settings > Game's player name set, "player-name:"
 // none, which saves game.ini, then the file read back), language:<code>
 // (Settings > Game's Language set to that one of the game's languages, en, fr,
 // ... in any case, which saves game.ini, then the file read back),

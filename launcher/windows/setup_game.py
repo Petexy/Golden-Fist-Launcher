@@ -251,6 +251,66 @@ def ensure_fsr4(settings, progress=say_progress):
     return True
 
 
+GLSLANG_SOURCE = 'third_party/shaderc/third_party/glslang'      # (dependencies.windows.lock.json)
+
+
+def dlss5_kit(settings):
+    """The tools Get Neural Rendering builds with (ttt2char/dlss5.py Kit): Set Up Game's compiler, CMake and Ninja, the Vulkan
+    headers and import library it prepared, and glslang, built from the source it has (the official glslang.exe needs
+    Microsoft's C++ runtime, which not every PC has). Where Set Up Game's libraries are missing, that is said."""
+    from ttt2char import dlss5
+    root, tools = settings.root, tools_folder(settings)
+    compiler = tools / manifest(settings)['compiler']['folder'] / 'bin'
+    cmake, ninja = tools / 'python/cmake/data/bin/cmake.exe', tools / 'python/bin/ninja.exe'
+    library, headers = root / 'third_party/windows/libvulkan-1.dll.a', root / 'third_party/Vulkan-Headers/include'
+    needed = (compiler / 'clang++.exe', cmake, ninja, library, headers / 'vulkan/vulkan.h',
+              root / GLSLANG_SOURCE / 'CMakeLists.txt')
+    if not all(path.is_file() for path in needed):
+        raise ValueError(tr('setup.dlss5_no_kit', 'Neural Rendering is built with the tools and libraries Set Up Game prepares, '
+                                                  'and they are not complete here. Use More > Build / Rebuild or Set Up '
+                                                  'Game first, then get Neural Rendering.'))
+    static = ['-static']
+
+    def glslang(work, builder):
+        build = Path(work) / 'glslang'
+        builder.cmake(kit, str(root / GLSLANG_SOURCE), str(build),
+                      ['-DENABLE_OPT=OFF', '-DGLSLANG_TESTS=OFF', '-DENABLE_GLSLANG_BINARIES=ON',
+                       '-DBUILD_SHARED_LIBS=OFF', '-DCMAKE_EXE_LINKER_FLAGS=-static',
+                       # (its scripts' Python: this one, as a player's PC may have no other)
+                       '-DPython3_EXECUTABLE=' + Path(sys.executable).as_posix()], 'glslang-standalone')
+        return next(str(p) for name in ('glslang.exe', 'glslangValidator.exe')
+                    for p in [build / 'StandAlone' / name] if p.is_file())
+    kit = dlss5.Kit(str(cmake), str(ninja), str(compiler / 'clang.exe'), str(compiler / 'clang++.exe'),
+                    configure=['-DVulkan_INCLUDE_DIR=' + str(headers), '-DVulkan_LIBRARY=' + str(library)],
+                    static=static, glslang=glslang)
+    return kit
+
+
+def get_dlss5(settings, dll=''):
+    """Settings > Display's Get Neural Rendering: see ttt2char/dlss5.py. Built in the project's local folder, whose path has only
+    letters the tools can read, into the data folder's dlss5. `dll`: the player's nvngx_dlssnr.dll; '' keeps the
+    network's files that are there (an update of the plugin)."""
+    from ttt2char import InputError, dlss5
+    validate_build_paths(settings)
+    if settings.values.get('data'): folder = Path(settings.values['data']) / 'dlss5'
+    else: folder = Path(dlss5.folder())
+    if os.environ.get('TTT2_DLSS5_DIR'): folder = Path(os.environ['TTT2_DLSS5_DIR'])
+
+    def progress(*words):
+        print('@' + ' '.join(str(word) for word in words).replace('\n', ' '), flush=True)
+    # (Its last step gets the graphics driver ready with the installed game, when these files built it: an older one
+    # would start instead.)
+    from backend import installed_by
+    from self_update import files_id
+    same = settings.installed() and installed_by(settings) == files_id(settings.root)
+    game = {'game': settings.game_command()[0], 'game_env': settings.environment()} if same else {}
+    try:
+        dlss5.get(dll or None, str(folder), str(settings.root / 'local/dlss5'), kit=dlss5_kit(settings),
+                  log=lambda text: print(text, flush=True), progress=progress, **game)
+    except InputError as error:                 # (worded for the player)
+        raise ValueError(str(error)) from error
+
+
 def verified_rpx(root, expected):
     for candidate in root.rglob('Tekken.rpx'):
         if digest(candidate) == expected: return candidate

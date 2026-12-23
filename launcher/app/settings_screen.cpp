@@ -261,6 +261,8 @@ void App::settings(const Box& crimson, const Box& blue) {
             for (const m::SettingRow& r : list) {
                 SettingRowSpec s;
                 s.title = r.name;
+                s.detail = r.mark;
+                s.detail_warn = true;
                 s.disabled = !r.control.enabled;
                 if (r.control.kind == m::ActionKind::kButton) {
                     s.chevron = true;

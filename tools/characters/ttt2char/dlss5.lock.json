@@ -1,0 +1,13 @@
+{
+  "recipe": 1,
+  "engine": {"name": "DLSSNR-AMD", "licence": "MIT", "version": "v0.1.1-alpha-hotfix", "commit": "94190508acf079c8aa330c7bd2d778fdc0ca24b9", "url": "https://gitlab.com/api/v4/projects/88319462/repository/archive.tar.gz?sha=94190508acf079c8aa330c7bd2d778fdc0ca24b9&exclude_paths=docs,linux/data,windows/data,linux/src/pe,windows/src/pe,linux/package/lang,linux/package/optiscaler,windows/package/lang,.github,.gitlab-ci.yml,CLAUDE.md", "file": "dlssnr-amd.tar.gz", "size": 2432797, "sha256": "34bbefc099f8ffd23d8bddd110ab39e7f29d7dba6e8237150ee9abc36cb376d4", "files_sha256": "41eddd8ec74e269ed6e93f5e8870212a071620fdc2d1f04e57cb994a889154de"},
+  "glslang": {"name": "glslang", "licence": "BSD-3-Clause and others", "version": "16.5.0", "url": "https://github.com/KhronosGroup/glslang/releases/download/16.5.0/glslang-16.5.0-linux-x86_64-release.tar.gz", "file": "glslang-16.5.0.tar.gz", "size": 7829786, "sha256": "b9b1f96acb898a62251b171f7695efcecfc206a530299054071919b06820f657", "program": "bin/glslang"},
+  "dlls": [
+    {"version": "310.9.16", "sha256": "2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f"},
+    {"version": "310.8.0", "sha256": "e16bcf15e16e13f527491cdf7845b2fe6521a738d8f7c9c721866a8496e1fc8e"}
+  ],
+  "models": [
+    {"name": "CC_SILVER_AARDWOLD.bin", "size": 147756560, "sha256": "2b41c888cf4155b8958c665ba64018ab0bd25c85fc71a2b6db86d0d04d1f7fbd", "needed": true},
+    {"name": "CC_SMALL_FP8.bin", "size": 113917248, "sha256": "7e966e2639dbec6596aa0bac3b8761137d2c40ca8cb4aca30df7ca10043c6e33", "needed": false}
+  ]
+}

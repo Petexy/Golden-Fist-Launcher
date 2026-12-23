@@ -74,9 +74,20 @@ const char* worker_action(TaskKind kind) {
     case TaskKind::kRemove: return "remove";
     case TaskKind::kExportFile: return "export";
     case TaskKind::kFileImport: return "import-file";
+    case TaskKind::kDlss5: return "dlss5";
     default: return "";
     }
 }
+
+namespace {
+
+// The installed game is the one this launcher builds: it knows what this launcher asks it.
+bool same_build(const Facts& facts) {
+    return facts.install.state == InstallState::kInstalled && !facts.this_build.empty() &&
+           facts.game_built == facts.this_build;
+}
+
+} // namespace
 
 Command WindowsCommands::query(const Facts& facts, const std::string& name) const {
     const WindowsState& w = facts.windows;
@@ -203,6 +214,20 @@ std::optional<Command> WindowsCommands::import_file(const Facts& facts, const st
     return worker_command(facts, "import-file", names, {}, file);
 }
 
+std::optional<Command> WindowsCommands::dlss5(const Facts& facts, const fs::path& dll) {
+    if (facts.python.empty() || facts.windows.root.empty()) return std::nullopt;
+    return worker_command(facts, "dlss5", {}, {}, dll);
+}
+
+std::optional<Command> WindowsCommands::dlss5_check(const Facts& facts) {
+    if (!same_build(facts) || !facts.windows.play || facts.windows.play->argv.empty()) return std::nullopt;
+    Command c;
+    c.argv = {facts.windows.play->argv[0], "--dlss5-check"};
+    c.cwd = facts.windows.play->cwd;
+    c.env = facts.windows.play->env;
+    return c;
+}
+
 Command WindowsCommands::update(const Facts& facts) { return worker_command(facts, "upgrade", {}, {}); }
 
 Command WindowsCommands::shaders(const Facts& facts) { return worker_command(facts, "shaders", {}, {}); }
@@ -317,6 +342,21 @@ std::optional<Command> LinuxCommands::fsr4(const Facts& facts) {
     return c;
 }
 
+std::optional<Command> LinuxCommands::dlss5(const Facts& facts, const fs::path& dll) {
+    if (facts.importer.empty() || facts.python.empty()) return std::nullopt;
+    Command c = script(facts, importer_env, "get_dlss5.py");
+    c.argv.push_back("--progress");
+    if (!dll.empty()) c.argv.insert(c.argv.end(), {"--dll", path_utf8(dll)});
+    // (Its last step: this launcher's game gets the graphics driver ready.)
+    if (same_build(facts)) c.argv.insert(c.argv.end(), {"--game", path_utf8(facts.install.folder / kProgramName)});
+    return c;
+}
+
+std::optional<Command> LinuxCommands::dlss5_check(const Facts& facts) {
+    if (!same_build(facts)) return std::nullopt;
+    return Command{{path_utf8(facts.install.folder / kProgramName), "--dlss5-check"}, {}, {}, {}, {}};
+}
+
 Command LinuxCommands::install(const Facts& facts, const fs::path& game, const fs::path& folder) {
     return Command{
         {path_utf8(facts.kit / "bin/ttt2-build"), "install", path_utf8(game), path_utf8(folder)}, {}, {}, {}, {}};
@@ -392,6 +432,10 @@ void LauncherModel::tick(double now) {
         facts_.game_running = parts_.environment.game_runs(facts_);
     }
     runner_.tick(now);
+    if (dlss5_job_ && dlss5_until_ >= 0 && now >= dlss5_until_) {
+        dlss5_until_ = -1;
+        dlss5_job_->terminate(); // (its end says it: no answer)
+    }
     keys_.tick(now);
     name_.tick(now);
     if (self_update_) self_update_->tick(now);
@@ -564,6 +608,7 @@ void LauncherModel::refresh(double now) {
     parts_.environment.look(facts_);
     // (Settings stays open when the game is gone: its launcher section is always there.)
     load_status(now);
+    if (page_ == Page::kSettings) check_dlss5(now);
 }
 
 void LauncherModel::check_again(double now) {
@@ -706,6 +751,152 @@ void LauncherModel::check_release(double now) {
          }},
         &error);
     if (!release_job_) release_checking_ = false;
+}
+
+void LauncherModel::check_dlss5(double now) {
+    if (!facts_.caps.dlss5 || dlss5_job_) return;
+    Dlss5Check& check = facts_.dlss5_check;
+    const std::string build = facts_.install.state == InstallState::kInstalled ? facts_.game_built : std::string();
+    if (check.state != Dlss5Check::State::kNotAsked && dlss5_asked_ == build) return;
+    // (The same game asked again, after Get Neural Rendering: its last answer stands until the new one, so that no row goes and
+    // comes back under the focus.)
+    const bool again = dlss5_asked_ == "-" && check.state == Dlss5Check::State::kKnown;
+    dlss5_asked_ = build;
+    if (!again) check = {};
+    const std::optional<Command> command = parts_.commands.dlss5_check(facts_);
+    if (!command) {
+        check = {};
+        return;
+    }
+    dlss5_out_.clear();
+    std::string error;
+    dlss5_job_ = parts_.starter.start(*command,
+                                      {[this](const std::string& line, bool is_error) {
+                                           if (!is_error) dlss5_out_ += line + "\n";
+                                       },
+                                       [this](int) {
+                                           facts_.dlss5_check = parse_dlss5_check(dlss5_out_);
+                                           done_job_ = std::move(dlss5_job_);
+                                           // (Its files changed while it was asked: asked again.)
+                                           if (dlss5_asked_ == "-" && page_ == Page::kSettings) check_dlss5(now_);
+                                       }},
+                                      &error);
+    if (!dlss5_job_) check.state = Dlss5Check::State::kNoAnswer;
+    else if (!again) check.state = Dlss5Check::State::kAsking;
+    dlss5_until_ = now + kDlss5CheckSeconds;
+}
+
+void LauncherModel::get_dlss5(const fs::path& dll, double now) {
+    const std::string cannot = tr("settings.cannot_get_dlss5", "Cannot get Neural Rendering");
+    if (runner_.running() || before_)
+        return refuse(tr("common.task_running", "Another task is running"),
+                      tr("settings.wait_dlss5", "Wait for it to end, then get Neural Rendering."), now);
+    if (facts_.game_running)
+        return refuse(tr("game.running_title", "The game is running"),
+                      tr("settings.quit_dlss5", "Quit it, then get Neural Rendering."), now);
+    const std::optional<Command> command = facts_.caps.dlss5 ? parts_.commands.dlss5(facts_, dll) : std::nullopt;
+    if (!command)
+        return refuse(cannot,
+                      facts_.caps.dlss5
+                          ? tr("rules.no_importer", "The character importer or Python 3 is missing.")
+                          : tr("dlss5.only_x86_64",
+                               "Neural Rendering needs an RDNA 4 card (AMD Radeon RX 9000 series) in an x86-64 PC with Linux or Windows."),
+                      now);
+    TaskSpec spec;
+    spec.kind = TaskKind::kDlss5;
+    spec.title = tr("settings.getting_dlss5", "Getting Neural Rendering");
+    spec.command = *command;
+    spec.file = dll;
+    start_task(std::move(spec), now);
+}
+
+namespace {
+
+MadePlaces made_places(const Facts& facts, Made what) {
+    if (what == Made::kFsr4) return {facts.fsr4.folder, facts.fsr4.work, {}};
+    return {facts.dlss5.folder, facts.dlss5.work, facts.dlss5.cache};
+}
+
+} // namespace
+
+void LauncherModel::ask_remove_made(Made what) {
+    const std::string id = what == Made::kFsr4 ? "remove-fsr4" : "remove-dlss5";
+    const SettingsView v = settings_view(facts_, settings_input());
+    const auto row = std::find_if(v.display.begin(), v.display.end(),
+                                  [&](const SettingRow& r) { return r.control.id == id; });
+    if (row == v.display.end() || !row->control.enabled) {
+        said_ = row == v.display.end() ? "nothing to remove" : row->control.why;
+        return;
+    }
+    remove_made_ = what;
+    dialog_ = remove_made_view(facts_, what, made_bytes(what, made_places(facts_, what)));
+}
+
+std::vector<Effect> LauncherModel::remove_made_confirmed(double now) {
+    dialog_.reset();
+    // (The game may have started while the question was open, here or elsewhere.)
+    if (runner_.running() || before_ || parts_.environment.game_runs(facts_)) {
+        const bool game = !runner_.running() && !before_;
+        refuse(game ? tr("game.running_title", "The game is running") : tr("common.task_running", "Another task is running"),
+               game ? tr("settings.remove_game_runs", "The game is running: quit it first.")
+                    : tr("common.wait", "Wait for it to end."),
+               now);
+        return {};
+    }
+    const bool fsr4 = remove_made_ == Made::kFsr4;
+    if (!fsr4 && dlss5_job_) dlss5_job_->terminate(); // (the game reads the files to answer)
+    TaskSpec spec;
+    spec.kind = fsr4 ? TaskKind::kRemoveFsr4 : TaskKind::kRemoveDlss5;
+    spec.title = fsr4 ? tr("settings.removing_fsr4", "Removing FSR 4")
+                      : tr("settings.removing_dlss5", "Removing Neural Rendering");
+    runner_.begin(spec, now);
+    Effect e{Effect::Kind::kRemoveMade, {}, {}, {}, {}};
+    e.made = remove_made_;
+    e.made_places = made_places(facts_, remove_made_);
+    runner_.add_log("Removing the files in " + path_utf8(e.made_places.folder));
+    sync();
+    return {e};
+}
+
+void LauncherModel::made_removed(const RemoveMadeReport& r, double now) {
+    now_ = now;
+    const bool fsr4 = runner_.spec().kind == TaskKind::kRemoveFsr4;
+    std::vector<std::string> problems;
+    for (const MadeProblem& p : r.problems) {
+        problems.push_back(p.text());
+        runner_.add_log("Not deleted: " + p.text());
+    }
+    for (const std::string& l : r.left) runner_.add_log("Left in the folder: " + l);
+    const auto and_then = [](const std::string& first, const std::string& second) {
+        return first.empty() ? second : tr("common.two_sentences", "{first} {second}", {{"first", first}, {"second", second}});
+    };
+    std::string detail;
+    if (!fsr4 && r.changed) {
+        // (Without its files it is off; the game's last word on them, "damaged" say, was about those.)
+        facts_.dlss5_check.folder.clear();
+        display_.load();
+        if (display_.settings().dlss5 && !display_.set("dlss5", false)) detail = full_sentence(display_.error());
+    }
+    if (problems.empty()) {
+        if (!r.left.empty())
+            detail = and_then(detail, tr("settings.removed_left", "Left in {folder}, as the launcher did not make them: {list}.",
+                                         {{"folder", shown_path(fsr4 ? facts_.fsr4.folder : facts_.dlss5.folder)},
+                                          {"list", joined_most(r.left, 6)}}));
+        detail = and_then(detail, fsr4 ? tr("settings.removed_fsr4_about", "With Upscaling on FSR 4, the game uses "
+                                                                           "FSR 3 until Get FSR 4 brings it back.")
+                                       : tr("settings.removed_dlss5_about", "It is off. Get Neural Rendering brings it "
+                                                                            "back."));
+        runner_.finish(true, fsr4 ? tr("settings.removed_fsr4", "FSR 4 is removed")
+                                  : tr("settings.removed_dlss5", "Neural Rendering is removed"),
+                       detail, false, now);
+        return;
+    }
+    detail = and_then(detail, tr("model.not_deleted", "Not deleted: {list}.", {{"list", joined_most(problems, 3)}}));
+    if (!r.changed) detail = and_then(detail, tr("task.nothing_changed", "Nothing was changed."));
+    detail = and_then(detail, tr("settings.remove_try_again", "Close what uses it, then choose Remove again."));
+    runner_.finish(false, fsr4 ? tr("settings.remove_fsr4_failed", "FSR 4 could not be removed")
+                               : tr("settings.remove_dlss5_failed", "Neural Rendering could not be removed"),
+                   detail, false, now);
 }
 
 void LauncherModel::check_main(double now) {
@@ -1127,6 +1318,8 @@ void LauncherModel::task_ended(const TaskResult& r) {
         return;
     }
     if (r.kind == TaskKind::kShaders && !r.cancelled) launch_game(now_);
+    // (The game looks at the new files, or finds none.)
+    if (r.kind == TaskKind::kDlss5 || r.kind == TaskKind::kRemoveDlss5) dlss5_asked_ = "-";
     refresh(now_);
 }
 
@@ -1219,6 +1412,12 @@ std::vector<Effect> LauncherModel::chosen_copy(const std::string& what, const fs
     if (what == kFightersFile) {
         now_ = now;
         if (!copy.empty()) look_at_file(copy, now);
+        return {};
+    }
+    if (what == kDlss5Dll) {
+        now_ = now;
+        said_.clear();
+        if (!copy.empty()) get_dlss5(copy, now);
         return {};
     }
     if (what != kTekken3 && what != kLook3ds) return {};
@@ -1355,9 +1554,10 @@ std::vector<Effect> LauncherModel::request_close(double now) {
         dialog_ = task_running_view();
         return {};
     }
-    // (An uninstall cannot be stopped half-way, and a task stopping already is cleaning up: the window closes
-    // once it is done.)
-    if (task.kind == TaskKind::kUninstall || task.cancelled) {
+    // (An uninstall or a removal of files cannot be stopped half-way, and a task stopping already is cleaning up: the
+    // window closes once it is done.)
+    if (task.kind == TaskKind::kUninstall || task.kind == TaskKind::kRemoveDlss5 || task.kind == TaskKind::kRemoveFsr4 ||
+        task.cancelled) {
         quit_after_task_ = true;
         return {};
     }
@@ -1473,6 +1673,8 @@ bool of_this_os(const Caps& caps, const std::string& id) {
         return caps.uninstall;
     }
     if (among({"get-packages"})) return caps.packages_download;
+    if (among({"remove-fsr4"})) return caps.fsr4_get;
+    if (among({"remove-dlss5"})) return caps.dlss5;
     if (among({"copy:"})) return caps.prerequisites_listed;
     return true;
 }
@@ -1503,6 +1705,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         } else if (id == "remove-confirm") {
             dialog_.reset();
             start_remove({remove_name_}, now);
+        } else if (id == "remove-made-confirm") {
+            return remove_made_confirmed(now);
         } else if (id == "stop-and-quit") {
             dialog_.reset();
             if (runner_.running()) {
@@ -1513,7 +1717,7 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             dialog_.reset();
             start_worker(TaskKind::kSetup, tr("model.setting_up", "Setting up the game"), now);
         } else if (id == dialog_->cancel || id == "message-ok" || id == "keep-running" || id == "remove-all-cancel" ||
-                   id == "remove-keep" || id == "uninstall-cancel" || id == "setup-cancel") {
+                   id == "remove-keep" || id == "remove-made-cancel" || id == "uninstall-cancel" || id == "setup-cancel") {
             dialog_.reset();
         }
         sync();
@@ -1540,6 +1744,7 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         display_.load();
         keys_.load();
         page_ = Page::kSettings;
+        check_dlss5(now);
     } else if (id == "update-launcher" || id == "notice-update") {
         if (facts_.caps.windows) {
             const bool files = !facts_.newer && !facts_.windows.branch.empty();
@@ -1639,6 +1844,31 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             spec.title = tr("settings.getting_fsr4", "Getting FSR 4");
             spec.command = *command;
             start_task(std::move(spec), now);
+        }
+    } else if (id == "get-dlss5") {
+        // (Settings > Display: the first time, and Again, with the player's DLL; an update of the plugin without it.)
+        const Dlss5Files& f = facts_.dlss5;
+        if (task || facts_.game_running || !facts_.caps.dlss5 || (f.ready && !f.current && !dlss5_broken(facts_)))
+            get_dlss5({}, now);
+        else
+            effects.push_back({Effect::Kind::kChooseCopy, kDlss5Dll, {}, {}, {}});
+    } else if (id == "remove-dlss5") {
+        ask_remove_made(Made::kDlss5);
+    } else if (id == "remove-fsr4") {
+        ask_remove_made(Made::kFsr4);
+    } else if (id == "dlss5") {
+        const SettingsView v = settings_view(facts_, settings_input());
+        const auto row = std::find_if(v.display.begin(), v.display.end(),
+                                      [](const SettingRow& r) { return r.control.id == "dlss5"; });
+        if (row == v.display.end() || !row->control.enabled)
+            said_ = row == v.display.end() ? "no Neural Rendering to switch" : row->control.why;
+        else {
+            const bool on = !row->control.checked;
+            if (on && facts_.dlss5.stopped) {
+                parts_.environment.forget_dlss5_stop(facts_);
+                facts_.dlss5.stopped = false;
+            }
+            if (!display_.set("dlss5", on)) said_ = display_.error();
         }
     } else if (id == "outfits-all") {
         if (!task) {
@@ -1763,6 +1993,10 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
             return activate("get-packages", now);
         else if (spec.kind == TaskKind::kFsr4)
             return activate("get-fsr4", now);
+        else if (spec.kind == TaskKind::kDlss5)
+            get_dlss5(spec.file, now);
+        else if (spec.kind == TaskKind::kRemoveDlss5 || spec.kind == TaskKind::kRemoveFsr4)
+            return activate(spec.kind == TaskKind::kRemoveFsr4 ? "remove-fsr4" : "remove-dlss5", now); // (asks again)
         else if ((spec.kind == TaskKind::kImport || spec.kind == TaskKind::kRemove) && !spec.names.empty()) {
             runner_.close();
             if (spec.kind == TaskKind::kRemove) start_remove(spec.names, now);
