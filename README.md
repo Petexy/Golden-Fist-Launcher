@@ -78,6 +78,10 @@ its graphics on Vulkan, at up to 240 frames per second and 5K ([how it works](do
 - **Higher resolutions**: up to 4x the original 720p (5120x2880), chosen for your display by default.
 - **No black bars** on ultrawide, 16:10 and phone screens: the fights fill the screen, the HUD stays 16:9 in the
   middle.
+- **Neural Rendering (DLSS 5)** for RDNA 4 (AMD Radeon RX 9000 series), an option, off by default: more natural light
+  and depth in the fights, made by the network in your own copy of NVIDIA's `nvngx_dlssnr.dll`, which the launcher sets
+  up with a community project's engine. Tested on Linux, experimental on Windows
+  ([what it needs](docs/LAUNCHER.md#neural-rendering-dlss-5)).
 - **No forced input delay**: the two frames the Wii U game waits after each button press are gone (a setting puts
   them back).
 - **Linux on 64-bit ARM** too, such as Apple silicon Macs with Asahi Linux: the launcher builds the game for that

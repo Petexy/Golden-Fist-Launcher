@@ -25,6 +25,7 @@ source](BUILDING.md#building-the-launcher).
   - [The first setup](#the-first-setup)
   - [AMD's FSR 4 files](#amds-fsr-4-files)
   - [FSR 4 on Linux: Get FSR 4](#fsr-4-on-linux-get-fsr-4)
+  - [Neural Rendering (DLSS 5)](#neural-rendering-dlss-5)
   - [The launcher Set Up Game builds](#the-launcher-set-up-game-builds)
   - [Windows' own parts](#windows-own-parts)
   - [Folders and logs](#folders-and-logs)
@@ -89,8 +90,8 @@ its last lines are shown on Home: attach that file to a report.
 - **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to 5120
   × 2880), whether an upscaler makes the picture larger (Upscaling: Off, FSR 3 or FSR 4; on ARM64 Linux Off,
   Snapdragon GSR 1 or FSR 3; on a phone Off or Snapdragon GSR 1) and to what size (Upscale to) and how sharp
-  (Sharpening), whether its picture fills a screen that is not 16:9 (Picture), how many frames a second it shows
-  (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
+  (Sharpening), Neural Rendering (DLSS 5; off; for RDNA 4 cards, the AMD Radeon RX 9000 series), whether its picture
+  fills a screen that is not 16:9 (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
   (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
   shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
   and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling is a choice of its own.
@@ -120,6 +121,13 @@ its last lines are shown on Home: attach that file to a report.
   the same at 120 fps with FSR 4; on integrated graphics it costs far more. At 60 fps the row is greyed and says so; on
   a graphics card that is too slow for it or lacks what it needs, the game draws the frames and
   its log says why.
+- **Neural Rendering (DLSS 5)** on an x86-64 computer with an RDNA 4 card (AMD Radeon RX 9000 series): the
+  network of NVIDIA's DLSS 5 reworks the fight's picture; off unless you turn it on. The row is greyed with the reason
+  where the game says this PC cannot run it (another graphics card, a driver that is too old) and until [Get Neural
+  Rendering](#neural-rendering-dlss-5), the row under it, has made its files. It is a community project's work and not
+  AMD's or NVIDIA's, needs your own `nvngx_dlssnr.dll`, and is experimental on Windows, which its row says there. With it
+  the game draws 60 pictures a second; above that, extra frames must be Generated: while they are Drawn the game stays at
+  60, which the rows say.
 - **Keyboard**: the game's keys ([Playing](PLAYING.md#keyboard)).
 - **Launcher**: the launcher's own language ([Languages](#languages)), sounds, motion, button prompts and text size.
 
@@ -345,7 +353,8 @@ signed them, from the FidelityFX SDK 2.4.0 on GitHub: `amd_fidelityfx_loader_vk.
 right is not downloaded again. They are never part of this project or a
 release. When they cannot be downloaded, the setup says why and goes on: the
 game uses FSR 3 in place of FSR 4 until a later Update gets them. The game
-loads them only when Settings > Display > Upscaling is FSR 4.
+loads them only when Settings > Display > Upscaling is FSR 4. There is nothing
+more to do for it on Windows, so Settings has no Get or Remove row for FSR 4 there.
 
 ### FSR 4 on Linux: Get FSR 4
 
@@ -370,8 +379,53 @@ which and the command that installs them, for example
 (openSUSE). Downloads stay in `~/.cache/ttt2/fsr4/downloads` for the next
 time; Cancel stops it and changes nothing. Once the files are there the row
 says where and reads **Get FSR 4 Again**; a newer launcher that pins another
-version shows **Update FSR 4**. The game checks AMD's files and the library
+version shows **Update FSR 4**. **Remove FSR 4**, under it and there as long as
+the files are, whatever Upscaling is on, deletes them and the downloads after a
+question; Upscaling keeps its choice. The game checks AMD's files and the library
 before it loads them, and uses FSR 3 (saying why in its log) without them.
+
+### Neural Rendering (DLSS 5)
+
+DLSS 5 is NVIDIA's neural rendering. [DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD), a community project
+(MIT), runs its network on RDNA 4 cards (AMD Radeon RX 9000 series); neither AMD nor NVIDIA makes or supports that.
+Nothing of it and nothing of NVIDIA's is part of this project or a release. The network itself is in `nvngx_dlssnr.dll`,
+which comes with games that have DLSS 5: you need your own copy, version **310.9.16** or **310.8.0** (no other works).
+NVIDIA licenses that file for use with its own graphics cards.
+
+**What it needs**: an x86-64 computer, an RDNA 4 card (AMD Radeon RX 9000 series) with Mesa 26.2 or newer (Linux) or AMD
+Software 25.10.2 or newer (Windows, where it is experimental: it has not been tried with AMD's own driver there yet).
+Other cards are not supported. The launcher asks the installed game whether this PC can run it when Settings opens
+(`--dlss5-check`), in the background. A Radeon RX 9060 XT just holds 60 fps with it at 2560 × 1440 on Linux; where the
+graphics card is too slow, the game leaves parts of it out for that run, and says so in its log.
+
+**Get Neural Rendering** (Settings > Display, under Neural Rendering) opens the file browser for your
+`nvngx_dlssnr.dll`, checks it, and only then downloads the pinned source of DLSSNR-AMD (2.4 MB, from GitLab) and on
+Linux the shader compiler glslang (7.8 MB, from GitHub), checks both against
+`tools/characters/ttt2char/dlss5.lock.json`, builds the game's plugin (`plugins/nr`) and the engine's shaders on your
+PC, and has the engine's own extractor make the network's files from your DLL, which is only read. Everything goes into
+the data folder's `dlss5` at once at the end (`~/.local/share/ttt2/dlss5`, `%LOCALAPPDATA%\TTT2Ultimate\dlss5`, about
+270 MB); `dlss5.json` there lists every file with its SHA-256, which the game checks at each start. Last, the installed
+game gets the graphics driver ready for it (`--dlss5-prepare`: half a minute on Linux, longer on Windows), so that its
+first start does not have to. Cancel stops it; up to that last step it changes nothing.
+
+- **Linux** builds it with the PC's own CMake 3.20 or newer, Ninja (or Make), C++ compiler and Vulkan headers; when one
+  is missing, the task says which and the command that installs them, for example `sudo pacman -S --needed cmake ninja
+  clang vulkan-headers vulkan-icd-loader`.
+- **Windows** builds it with the tools and libraries Set Up Game prepared, glslang among them; when they are not
+  complete, the task says so. Its log is with the other setup logs.
+
+After an update of the launcher and the game the plugin may have to be built again: the row then reads **Update Neural
+Rendering**, which keeps the network's files and does not ask for the DLL. When the game stops while it is starting it
+(a driver that crashes, say), it leaves Neural Rendering off from then on; the switch shows it off with the reason, and
+turning it on tries again. The downloads kept for the next time are in `~/.cache/ttt2/dlss5` (Windows: `local\dlss5` in
+the launcher's folder).
+
+**Remove Neural Rendering**, the row under it, is there as long as any of its files are, also when they are damaged or
+this PC cannot run it any more (another graphics card, say). It says how much space it frees and asks first. Then it
+turns Neural Rendering off and deletes what Get Neural Rendering made: the files in the `dlss5` folder, the downloads,
+and what the game prepared for it (`~/.cache/ttt2/nr`, `%LOCALAPPDATA%\TTT2Ultimate\cache\nr`). It does not touch your own
+`nvngx_dlssnr.dll`, and it leaves files in those folders that the launcher did not make. While the game or a task runs
+it is greyed. When a file is in use, the launcher says which; close what uses it and choose Remove again.
 
 ### The launcher Set Up Game builds
 
