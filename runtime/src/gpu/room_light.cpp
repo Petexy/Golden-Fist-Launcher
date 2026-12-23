@@ -1,0 +1,211 @@
+#include "gpu/room_light.h"
+
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+
+namespace cafe::gpu {
+namespace {
+
+constexpr uint32_t kMagic = 0x4D524C54u, kVersion = 1; // "TLRM"
+constexpr uint32_t kMost = 1u << 26;                   // of anything
+
+struct Reader {
+    const uint8_t* at;
+    size_t left;
+    bool ok = true;
+    void take(void* to, size_t bytes) {
+        if (!ok || bytes > left) {
+            ok = false;
+            return;
+        }
+        std::memcpy(to, at, bytes);
+        at += bytes;
+        left -= bytes;
+    }
+    template <typename T>
+    void table(std::vector<T>& to, size_t n) {
+        if (!ok || n > left / sizeof(T)) {
+            ok = false;
+            return;
+        }
+        to.resize(n);
+        take(to.data(), n * sizeof(T));
+    }
+};
+
+bool numbers(const float* v, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        if (!(std::fabs(v[i]) < 1e12f)) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool RoomLight::sound(std::string& why) const {
+    const auto no = [&](const char* what) {
+        why = what;
+        return false;
+    };
+    if (vertices.empty() || triangles.empty() || meshes.empty() || rest.empty() || lamps.empty() || bulbs.size() < 4) return no("a table is empty");
+    if (seen[0].size() != rest.size() || seen[1].size() != rest.size()) return no("the lamps' shares");
+    if (lamps.size() > 255) return no("too many lamps");
+    const uint64_t cells = uint64_t{grid[0]} * grid[1] * grid[2];
+    if (grid[0] < 2 || grid[1] < 2 || grid[2] < 2 || cells > kMost || air.size() != cells * 36 || air_lamps.size() != cells * 2 ||
+        !(grid_at[3] > 0)) {
+        return no("the air's points");
+    }
+    if (!numbers(&vertices[0].place[0], vertices.size() * sizeof(Vertex) / 4) || !numbers(air.data(), air.size()) ||
+        !numbers(bulbs.data(), bulbs.size()) || !numbers(grid_at, 4)) {
+        return no("a number");
+    }
+    const auto known_lamps = [&](const uint32_t* two) {
+        for (int k = 0; k < 8; ++k) {
+            const uint32_t l = two[k >> 2] >> (8 * (k & 3)) & 255;
+            if (l != 255 && l >= lamps.size()) return false;
+        }
+        return true;
+    };
+    for (const Triangle& t : triangles) {
+        if (t.corner[0] >= vertices.size() || t.corner[1] >= vertices.size() || t.corner[2] >= vertices.size() || t.mesh >= meshes.size()) return no("a triangle");
+        if ((t.start & 3) == 3) return no("a triangle's corner");
+        const uint64_t points = uint64_t{(t.steps & 0xFFFF) + 1} * ((t.steps >> 16) + 1) * (t.start & 4 ? 2 : 1);
+        if (t.steps != 0 && t.first + points > rest.size()) return no("a triangle's points");
+        if (!known_lamps(t.lamps)) return no("a triangle's lamps");
+    }
+    for (size_t i = 0; i < air_lamps.size(); i += 2) {
+        if (!known_lamps(&air_lamps[i])) return no("a cell's lamps");
+    }
+    for (const Mesh& m : meshes) {
+        const auto picture_ok = [&](int32_t p, int32_t wrap) { return p >= -1 && p < static_cast<int64_t>(pictures.size()) && wrap >= 0 && wrap < 9; };
+        if (!picture_ok(m.picture, m.picture_wrap) || !picture_ok(m.bumps, m.bumps_wrap) || !picture_ok(m.mask, m.mask_wrap)) return no("a mesh's picture");
+        const float all[] = {m.limit, m.alpha, m.glow, m.bumps_scale, m.mirror, m.mirror_turn, m.mirror_gain, m.mirror_power};
+        if (!numbers(all, std::size(all))) return no("a mesh's number");
+    }
+    for (const Lamp& l : lamps) {
+        if (!numbers(l.place, sizeof(Lamp) / 4) || !(l.cones >= 1 && l.cones <= 4)) return no("a lamp");
+    }
+    for (const Picture& p : pictures) {
+        if (p.width == 0 || p.height == 0 || p.width > 8192 || p.height > 8192 || p.pixels.size() != size_t{p.width} * p.height * 4) return no("a picture");
+    }
+    return true;
+}
+
+bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::string& why) {
+    room = {};
+    Reader in{data, size};
+    uint32_t head[16] = {};
+    in.take(head, sizeof(head));
+    if (!in.ok || head[0] != kMagic || head[1] != kVersion) {
+        why = "not a room of this version";
+        return false;
+    }
+    for (int i = 2; i < 13; ++i) {
+        if (head[i] > kMost) {
+            why = "too large";
+            return false;
+        }
+    }
+    in.take(room.grid_at, 16);
+    struct FileVertex {
+        float place[3], normal[3], tangent[3], across[3], uv[2], colour[4];
+    };
+    struct FileTriangle {
+        uint32_t corner[3], mesh, first, steps, start, lamps[2];
+    };
+    struct FileMesh {
+        uint32_t flags, test;
+        float limit, alpha, glow;
+        int32_t picture, picture_wrap, bumps, bumps_wrap;
+        float bumps_scale;
+        int32_t mask, mask_wrap;
+        float mirror, turn, gain, power, floor;
+    };
+    struct FileLamp {
+        float place[3], radius, way[3];
+        int32_t cones;
+        float cone[4][4], colour[4][4];
+    };
+    std::vector<FileVertex> vertices;
+    std::vector<FileTriangle> triangles;
+    std::vector<FileMesh> meshes;
+    std::vector<FileLamp> lamps;
+    in.table(vertices, head[2]);
+    in.table(triangles, head[3]);
+    in.table(meshes, head[4]);
+    in.table(lamps, head[6]);
+    in.table(room.bulbs, size_t{head[7]} * 4);
+    in.table(room.rest, head[8]);
+    in.table(room.seen[0], head[8]);
+    in.table(room.seen[1], head[8]);
+    in.table(room.air, size_t{head[9]} * 36);
+    in.table(room.air_lamps, size_t{head[9]} * 2);
+    for (uint32_t i = 0; i < head[5] && in.ok; ++i) {
+        RoomLight::Picture& p = room.pictures.emplace_back();
+        uint32_t wh[2] = {};
+        in.take(wh, 8);
+        if (wh[0] > 8192 || wh[1] > 8192) in.ok = false;
+        p.width = wh[0];
+        p.height = wh[1];
+        in.table(p.pixels, size_t{p.width} * p.height * 4);
+    }
+    if (in.ok && in.left != 0) { // (a file without: none)
+        uint32_t n = 0;
+        in.take(&n, 4);
+        in.table(room.added, n);
+    }
+    if (!in.ok) {
+        why = "cut short";
+        return false;
+    }
+    std::memcpy(room.grid, &head[10], 12);
+    room.mark_indices = head[13];
+    std::memcpy(room.mark_place, &head[14], 8);
+    room.vertices.reserve(vertices.size());
+    for (const FileVertex& v : vertices) {
+        RoomLight::Vertex o{};
+        std::memcpy(o.place, v.place, 12);
+        std::memcpy(o.normal, v.normal, 12);
+        std::memcpy(o.tangent, v.tangent, 12);
+        std::memcpy(o.across, v.across, 12);
+        o.u = v.uv[0];
+        o.v = v.uv[1];
+        std::memcpy(o.colour, v.colour, 16);
+        room.vertices.push_back(o);
+    }
+    for (const FileTriangle& t : triangles) {
+        RoomLight::Triangle o{};
+        std::memcpy(&o, &t, sizeof(t));
+        room.triangles.push_back(o);
+    }
+    for (const FileMesh& m : meshes) {
+        room.meshes.push_back({m.flags, m.test, m.limit, m.alpha, m.glow, m.picture, m.picture_wrap, m.bumps, m.bumps_wrap, m.bumps_scale,
+                               m.mask, m.mask_wrap, m.mirror, m.turn, m.gain, m.power});
+    }
+    for (const FileLamp& l : lamps) {
+        RoomLight::Lamp o{};
+        std::memcpy(&o, &l, sizeof(l));
+        o.cones = static_cast<float>(l.cones);
+        room.lamps.push_back(o);
+    }
+    return room.sound(why);
+}
+
+bool read_room_light(const std::string& path, RoomLight& room, std::string& why) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) {
+        why = "cannot be opened";
+        return false;
+    }
+    std::vector<uint8_t> data(static_cast<size_t>(file.tellg()));
+    file.seekg(0);
+    if (!file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) {
+        why = "cannot be read";
+        return false;
+    }
+    return parse_room_light(data.data(), data.size(), room, why);
+}
+
+} // namespace cafe::gpu

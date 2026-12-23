@@ -247,6 +247,7 @@ struct Renderer::RayShadows {
 
     uint32_t rays = 1;
     float spread = 1.5f; // of the title's map's texels to each side: the width of its own blur
+    bool shadows = false; // (else for the traced light alone)
     bool share = false;  // one ray a pixel, each quad's four together
     float alike = 0.001f;
     latte::RayLook look = latte::RayLook::kTitles;
@@ -364,14 +365,18 @@ void Renderer::ray_start() {
         const char* v = std::getenv(name);
         return v != nullptr && *v != '\0' ? std::clamp(static_cast<float>(std::atof(v)), least, most) : standard;
     };
-    if (std::atoi(std::getenv("TTT2_RT_SHADOWS")) >= 2) {
+    // (For the traced light alone, ray_light.cpp: the structures of what moves, everything where it is.)
+    x->shadows = ray_shadows_asked();
+    if (!x->shadows) {
+        x->look = RayLook::kNatural;
+    } else if (std::atoi(std::getenv("TTT2_RT_SHADOWS")) >= 2) {
         if (x->share) x->look = RayLook::kNatural;
         else std::fprintf(stderr, "ttt2: GPU: the natural look of the shadows needs shared rays: the game's look by rays\n");
     }
     // How wide the light is, in degrees (the sun is half a degree); how far
     // from the surface what is in the way begins to count, in world units
     // (mm): on fighters for fighters, and for the stage's parts everywhere.
-    x->light_size = std::tan(number("TTT2_RT_LIGHT", 2.0f, 0.0f, 20.0f) * 0.5f * 3.14159265f / 180.0f);
+    x->light_size = std::tan(number("TTT2_RT_LIGHT_WIDTH", 2.0f, 0.0f, 20.0f) * 0.5f * 3.14159265f / 180.0f);
     x->samples = static_cast<uint32_t>(number("TTT2_RT_SAMPLES", 4, 1, 32));
     const float body = number("TTT2_RT_START_BODY", 15.0f, 0.0f, 2000.0f), stage = number("TTT2_RT_START_STAGE", 400.0f, 0.0f, 2000.0f);
     const float starts[2][4] = {{0.25f * stage, stage, 1.0f, 6.0f}, {5.0f, 30.0f, 0.2f * body, body}};
@@ -391,7 +396,7 @@ void Renderer::ray_start() {
     qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qci.queryCount = 2 * RayShadows::kTimed;
     VK_CHECK(vkCreateQueryPool(ctx_.device, &qci, nullptr, &x->queries));
-    std::fprintf(stderr, "ttt2: GPU: ray traced shadows in place of the game's (%s look, %u ray%s a pixel%s)\n",
+    if (x->shadows) std::fprintf(stderr, "ttt2: GPU: ray traced shadows in place of the game's (%s look, %u ray%s a pixel%s)\n",
                  x->look == RayLook::kNatural ? "a natural" : "its own", x->rays, x->rays == 1 ? "" : "s",
                  x->share ? ", shared by four, more at edges" : "");
     rays_ = x.release();
@@ -600,6 +605,8 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
         known = x.layouts.emplace(vs, l).first;
     }
     const RayShadows::Layout& layout = known->second;
+    // (The traced light has the stage in its room.)
+    if (light_on() && layout.ok && !layout.skinned) return;
     if (!layout.ok) return give_up("a caster's vertex shader");
 
     ray::Matrix matrix, world{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -985,9 +992,12 @@ bool Renderer::RayShadows::together(Still& still, const std::vector<const Caster
 bool Renderer::ray_convert(const Target* picture) {
     try {
         if (rays_->no_memory) throw NoMemory{};
-        return ray_build(picture);
+        const bool left_out = ray_build(picture);
+        if (rays_->picture == nullptr) light_failed();
+        return left_out;
     } catch (const NoMemory&) { // (before anything of the title's was left out)
         ray_give_up("no memory for the structures");
+        light_failed();
         return false;
     }
 }
@@ -1594,6 +1604,21 @@ bool Renderer::ray_skinned(const ShaderModule* vs, const abi::DrawConstants& dc)
         if (b.size != 0 && vs->info.vb_extent[i] != 0 && std::binary_search(all.begin(), all.end(), b.address_lo | VkDeviceAddress{b.address_hi} << 32)) return true;
     }
     return false;
+}
+
+// Whether the title's shadow map has rays in its place now.
+bool Renderer::ray_on() const { return rays_ != nullptr && (rays_->shadows || light_on()); }
+
+// What moves, as this pass's structure and its casters' table (0: nothing).
+void Renderer::ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters) {
+    structure = casters = 0;
+    if (rays_ == nullptr || rays_->picture == nullptr) return;
+    RayShadows::Frame& f = rays_->frames[rays_->frame];
+    f.value = submitted_ + 1;
+    RayFrame head;
+    std::memcpy(&head, f.buffer.mapped, sizeof(head));
+    structure = head.structure[0] | VkDeviceAddress{head.structure[1]} << 32;
+    casters = head.casters[0] | VkDeviceAddress{head.casters[1]} << 32;
 }
 
 RayLook Renderer::ray_look() const { return rays_->look; }

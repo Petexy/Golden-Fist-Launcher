@@ -548,6 +548,7 @@ void Renderer::begin_replay(uint32_t n) {
     replay_started_ = started;
     end_rendering();
     replaying_ = true;
+    light_pass();
     if (n == 0) { // the view window's
         if (notes_scene()) upscale_begin(0, frame_number_ - 1, false);
         view_replay_ = true;

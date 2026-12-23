@@ -346,6 +346,14 @@ if(TARGET cafe_latte)
     target_compile_options(ray_shadow_test PRIVATE -UNDEBUG -Wall -Wextra)
     target_link_libraries(ray_shadow_test PRIVATE cafe_latte)
     add_test(NAME ray_shadow_test COMMAND ray_shadow_test)
+
+    # And the traced light's (latte/traced_light.h, gpu/room_light.h).
+    add_executable(traced_light_test traced_light_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/room_light.cpp)
+    target_include_directories(traced_light_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_compile_features(traced_light_test PRIVATE cxx_std_20)
+    target_compile_options(traced_light_test PRIVATE -UNDEBUG -Wall -Wextra)
+    target_link_libraries(traced_light_test PRIVATE cafe_latte)
+    add_test(NAME traced_light_test COMMAND traced_light_test)
 endif()
 
 # When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).

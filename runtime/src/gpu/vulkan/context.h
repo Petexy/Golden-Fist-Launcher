@@ -75,6 +75,8 @@ struct Context {
     // acceleration structures and ray queries enabled; and whether guest
     // memory's buffers may be built from.
     bool ray_query = false, guest_build_input = false;
+    // With traced light: shaders may choose a texture of many by a number that differs from pixel to pixel.
+    bool many_pictures = false;
     // The usage of a buffer whose vertices a structure may be built from.
     VkBufferUsageFlags build_input() const {
         return ray_query ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0;
@@ -184,6 +186,8 @@ bool take_prepared(Context& context, GuestMemory& memory);
 bool offscreen_asked();
 // TTT2_RT_SHADOWS: ray traced shadows asked for (0 or not set: no).
 bool ray_shadows_asked();
+// Traced light, TTT2_RT_LIGHT=1 or 2 (ray_light.cpp).
+bool ray_light_asked();
 // TTT2_GPU_FORCE names `way` (see above).
 bool forced(const char* way);
 

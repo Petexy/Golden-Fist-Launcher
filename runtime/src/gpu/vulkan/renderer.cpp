@@ -149,6 +149,7 @@ Renderer::Renderer() {
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
     ray_start();
+    light_start();
     prepare_recorded_shaders();
     upscale_start();
     init_neural(); // (before the frame rate is chosen, and the presentation thread)
@@ -167,6 +168,7 @@ Renderer::~Renderer() {
     jobs_.stop();
     framegen_stop();
     upscale_stop();
+    light_stop();
     ray_stop();
     save_pipeline_cache();
     neural_stop();
@@ -996,6 +998,8 @@ void Renderer::swap() {
     }
     if (trace_shaders_) trace_shader_frame();
     if (rays_ != nullptr) ray_statistics();
+    if (light_ != nullptr) light_statistics();
+    light_pass();
     frame_late_pipelines_ = 0;
     update_shadows();
     evict_unused();

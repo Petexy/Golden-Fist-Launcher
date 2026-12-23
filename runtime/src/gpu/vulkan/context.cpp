@@ -566,7 +566,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
-    // Ray traced shadows (TTT2_RT_SHADOWS=1): ray queries and the structures
+    // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (TTT2_RT_LIGHT=1): ray queries and the structures
     // they need, only when asked for and there. Refused by the driver, the
     // device is made without them, before the upscaler's are given up.
     const auto unlinked = [&e2](void* features) {
@@ -582,7 +582,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR estructure{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-    if (ray_shadows_asked()) {
+    if (ray_shadows_asked() || ray_light_asked()) {
         ray_query = !forced("rays") && std::all_of(std::begin(kRayExtensions), std::end(kRayExtensions),
                                                          [&](const char* name) { return has_extension(available, name); });
         if (ray_query) {
@@ -600,8 +600,12 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             estructure.pNext = &equery;
             e2.pNext = &estructure;
             device_extensions.insert(device_extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
+            if (ray_light_asked()) { // (it stays with the device should the rays be refused: core 1.2)
+                many_pictures = f12.shaderSampledImageArrayNonUniformIndexing != VK_FALSE;
+                e12.shaderSampledImageArrayNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
+            }
         } else {
-            std::fprintf(stderr, "ttt2: GPU: no ray traced shadows: %s has no ray queries\n", properties.deviceName);
+            std::fprintf(stderr, "ttt2: GPU: no ray traced shadows or light: %s has no ray queries\n", properties.deviceName);
         }
     }
     // FSR's optional features, only with it chosen and only

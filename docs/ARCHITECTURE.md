@@ -930,6 +930,50 @@ attachment formats and blend state.
   neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
   Android's background making regardless of the setting.
 
+### Traced light (experimental, off)
+
+`TTT2_RT_LIGHT=1` (low) or `2` (high) takes all of the title's own light out
+of a stage and puts light by rays in its place, from the lamps the stage
+shows. It needs ray queries (`VK_KHR_ray_query`, no vendor's extension) and
+the stage's room; where either is missing the title's light stays, whole.
+Without the switch no shader, device feature or draw is another. For now the
+room is a file a test program makes (`TTT2_RT_LIGHT_ROOM`; it is a stage of
+the player's own game and never part of the repository).
+
+- **The old light** (`latte/traced_light.cpp`) is found by the form of the
+  title's shaders, not by a list of them: the vertex light (a colour attribute
+  the vertex shader hands on as it is), light maps (a second picture times 2,
+  the one that stays at its edge), what texture slot 11 throws (its own switch
+  for a place beside it), the live shadow (slot 13), the mirror pictures (cube
+  maps), and on fighters the key light, both fills, the shadow's colour and
+  the ambient light from the vertex shader (constant block 8). Painted shadows
+  that are laid over the picture are not drawn. A light added to the picture
+  (a glow, haze) keeps its colour. `TTT2_RT_LIGHT_STRENGTH=0` shows what is
+  left: only what shines by itself.
+- **The stage's new light** (`gpu/vulkan/ray_light.cpp`): the room's tables
+  hold, for points every few centimetres, how much of each of up to eight
+  lamps arrives there and the light that walls and floor throw on. Before the
+  stage's first draw of a frame our own drawing of the room gives each pixel's
+  triangle; up to three short looks from there (to the chandelier, to one of
+  the other lamps, around) say what the fighters stand in the way of; a filter
+  over those three numbers alone, five pixels wide, on one flat piece, with no
+  older frame in it; then the light, a word a pixel, which the title's shader
+  finds by address where its vertex light was. What is not the room's nearest
+  surface (glass, a leaf's edge) finds its triangle by a ray of 6 cm.
+- **The room turns** under the fight (the title circles its camera so): its
+  place comes from the world matrix of one known mesh of it, and from the step
+  the frame's first stage draw took since the last frame.
+- **Fighters** (a plain form): rays to the chandelier's bulbs in the key
+  light's place, the light stored for points in the air in the ambient one's.
+- Every number that leads behind an address is held inside its table, the
+  file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
+  looked at before it is sent, each loop ends.
+
+`TTT2_RT_STATS=1` prints what the passes take on the GPU. The whole game runs
+on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
+frames a second in a fight): a new build of this starts there, with the
+validation layer, before it sees a graphics card.
+
 ## Presentation on a computer
 
 `runtime/src/title/` changes what the title shows, not how it plays, and

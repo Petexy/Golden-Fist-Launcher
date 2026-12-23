@@ -58,6 +58,7 @@
 #include "latte/program.h"
 #include "latte/shader_abi.h"
 #include "latte/shadow_lookup.h"
+#include "latte/traced_light.h"
 #include "latte/translate.h"
 
 #include <algorithm>
@@ -77,6 +78,10 @@
 #include <vector>
 
 struct shaderc_compiler;
+
+namespace cafe::gpu {
+struct RoomLight;
+}
 
 namespace cafe::gpu::vk {
 
@@ -202,6 +207,8 @@ struct ShaderModule {
     uint64_t glsl_hash = 0; // of its GLSL: the name of its SPIR-V in the disk cache
     mutable JobPool::Ref job;
     bool rays = false;       // a pixel shader with ray traced shadows (latte/shadow_lookup.h)
+    bool light = false;      // and one with the traced light in the title's place (latte/traced_light.h)
+    latte::LitBy lit_by = latte::LitBy::kNothing;
     uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
 };
 
@@ -437,7 +444,8 @@ private:
 
     // ---------------------------------------------------- draws (draw.cpp)
     const ShaderModule* shader(latte::Stage stage, uint32_t address, uint32_t size, uint32_t fetch_address,
-                               uint32_t fetch_size, const latte::ShaderEnvironment& env, bool rays = false);
+                               uint32_t fetch_size, const latte::ShaderEnvironment& env, bool rays = false,
+                               const latte::LightDraw* light = nullptr);
     const latte::Program* program(uint32_t address, uint32_t size, uint64_t& hash);
     // A draw of a polygon the title registered as still (gpu/still_draws.h): its pass's last-frame slot reads this frame's.
     bool keep_still(const Registers& regs, const Draw& d, latte::abi::DrawConstants& dc, uint32_t* vb_address);
@@ -605,6 +613,31 @@ private:
     latte::RayLook ray_look() const;
     void ray_kept(); // (one whose shader is not of the known form: the map)
     void ray_statistics();
+    bool ray_on() const;
+    void ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters);
+
+    // --------------------------------------------- traced light (ray_light.cpp)
+    // In place of all the title's, with TTT2_RT_LIGHT=1 or 2, a device that can
+    // and the stage's room; else light_ is null, or light_on() false.
+    struct RayLight;
+    RayLight* light_ = nullptr;
+    void light_start();
+    bool light_load(const RoomLight& room);
+    VkPipeline light_draw_pipeline(const std::string& vertex, const std::string& fragment);
+    void light_stop();
+    bool light_on() const;
+    void light_failed(); // (this pass has the title's light)
+    void light_pass();   // the next pass: a frame's, an extra frame's
+    // draw.cpp: whether a draw's pixel shader gets it; what the shader reads.
+    bool light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, latte::LightDraw& draw, bool& skip);
+    void light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
+                    const Target* color, const Target* depth);
+    bool light_give(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps, latte::abi::DrawConstants& dc,
+                    const Target* color, Scale scale, const float jitter[2]);
+    bool light_size(uint32_t width, uint32_t height);
+    void light_room(const latte::TracedFrame& t);
+    void light_left_out();
+    void light_statistics();
 
     // ---------------------------------------- interpolation (interpolate.cpp)
 public: // record types, shared with interpolate.cpp's helpers

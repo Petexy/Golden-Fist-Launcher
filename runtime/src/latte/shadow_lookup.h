@@ -23,6 +23,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace cafe::latte {
 
@@ -49,6 +50,15 @@ bool use_ray_shadows(std::string& glsl, bool share = false, RayLook look = RayLo
 // that reads it in a way not known where the map was left out: push constants
 // { the RayFrame's address, that of size x size texels of RGBA8, size }.
 std::string ray_picture_shader();
+
+// Parts of it for the traced light (traced_light.cpp), which has rays of its
+// own: the tables' types and the test of a cut-out caster (GLSL); the function
+// ray_normal(vec3), a skinned surface's smooth normal as the title lights it
+// (0: not known in this shader); and where the title's two tests of the
+// picture meet (empty: not as all known shaders do).
+std::string_view ray_tables_text();
+std::string smooth_normal_function(const std::string& glsl);
+std::string_view shadow_test(const std::string& glsl);
 
 // What the shader reads there. The map's coordinates (u, v, 0 to 1) and depth
 // (0 the front plane, 1 the far one) of a world point p are p x M divided by

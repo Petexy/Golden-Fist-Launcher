@@ -1,0 +1,182 @@
+// The traced light's parts that need no GPU: the title's old light taken out of its shaders and the new put in
+// (latte/traced_light.h), and the room's file looked through before a shader may follow its numbers (gpu/room_light.h).
+#include "gpu/room_light.h"
+#include "latte/traced_light.h"
+
+#include <cassert>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <string>
+
+using namespace cafe::latte;
+using cafe::gpu::RoomLight;
+
+namespace {
+
+bool has(const std::string& s, const char* what) { return s.find(what) != std::string::npos; }
+
+// Shaders as the translator writes them, none of the title's.
+std::string pixel(const std::string& textures, const std::string& body) {
+    return "#version 460\n" + textures + "layout(location = 0) in vec4 v0;\nvoid main() {\n" + body +
+           "            int tz = floatBitsToInt(mul_ni(intBitsToFloat(PV.x), intBitsToFloat(int(cbp8.v[10u].x))));\n}\n";
+}
+const std::string kInputs = "    R[0] = floatBitsToInt(v0);\n    R[1] = floatBitsToInt(v1);\n    R[2] = floatBitsToInt(v2);\n";
+
+void stage() {
+    const std::string whole = pixel("layout(binding = 32) uniform sampler2D tex0;\nlayout(binding = 33) uniform sampler2D tex1;\n"
+                                    "layout(binding = 36) uniform samplerCube tex4;\nlayout(binding = 43) uniform sampler2D tex11;\n",
+                                    kInputs +
+                                        "            int tx = floatBitsToInt(intBitsToFloat(R[1].x) * intBitsToFloat(PSv));\n"
+                                        "            R[3].x = tx;\n"
+                                        "            ivec4 r = floatBitsToInt(texture(tex11, vec2(intBitsToFloat(R[3].x), intBitsToFloat(R[1].y))));\n"
+                                        "            R[5].x = r.x;\n"
+                                        "            ivec4 r = floatBitsToInt(texture(tex1, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n"
+                                        "            R[4].x = r.x;\n            R[4].y = r.y;\n            R[4].z = r.z;\n"
+                                        "            int tx = floatBitsToInt((intBitsToFloat(R[4].x)) * 2.0);\n"
+                                        "            int ty = floatBitsToInt((intBitsToFloat(R[4].y)) * 2.0);\n"
+                                        "            int tz = floatBitsToInt((intBitsToFloat(R[4].z)) * 2.0);\n"
+                                        "            ivec4 r = floatBitsToInt(texture(tex0, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n"
+                                        "            ivec4 r = floatBitsToInt(texture(tex4, cube_dir(vec2(intBitsToFloat(R[2].x), 0.0), 0.0)));\n");
+    assert(lit_by(whole) == LitBy::kStage && multiplied_pictures(whole));
+    std::string s = whole, why;
+    assert(use_traced_light(s, {{1u, 0u}, 1}, why));
+    assert(has(s, "R[0] = floatBitsToInt(tl_light(v0));") && !has(s, "R[0] = floatBitsToInt(v0);")); // the vertex light
+    assert(has(s, "R[1] = floatBitsToInt(kTlOutside);"));                                            // beside slot 11's picture
+    assert(has(s, "tl_half(texture(tex1, ") && !has(s, "floatBitsToInt(texture(tex1, "));            // the light map
+    assert(has(s, "tl_mirror(texture(tex4, ") && !has(s, "floatBitsToInt(texture(tex4, "));          // the mirror picture
+    assert(has(s, "floatBitsToInt(texture(tex0, ") && has(s, "R[2] = floatBitsToInt(v2);"));         // and nothing else
+    assert(has(s, "void main() {\n    tl_begin();"));
+    assert(!use_traced_light(s, {{1u, 0u}, 1}, why)); // once
+    // A light map alone: the new light in its place.
+    s = whole;
+    assert(use_traced_light(s, {{0u, 0u}, 1}, why) && has(s, "tl_mapped(texture(tex1, ") && has(s, "tl_begin();"));
+    // Haze: by the light at its place.
+    s = whole;
+    LightDraw haze{{1u, 0u}, -1, true};
+    assert(use_traced_light(s, haze, why) && has(s, "kTlInTheAir = true;") && has(s, "tl_light(v0)") && haze.key() != LightDraw({1u, 0u}, -1).key());
+    // Neither: it shines by itself, and only loses what falls on it.
+    s = whole;
+    assert(use_traced_light(s, {{0u, 0u}, -1}, why) && !has(s, "tl_begin();") && has(s, "floatBitsToInt(texture(tex1, ") && has(s, "kTlOutside);"));
+    // Not to be understood: left as it was, whole.
+    s = whole;
+    s.insert(s.find("            int tz = floatBitsToInt(mul_ni"), "            R[6] = kc(8u, 4u);\n");
+    const std::string before = s;
+    assert(!use_traced_light(s, {{1u, 0u}, 1}, why) && s == before && !why.empty());
+}
+
+void fighters() {
+    const std::string body = kInputs + "            int tx = floatBitsToInt(mul_ni(intBitsToFloat(R[1].x), intBitsToFloat(int(cbp8.v[0u].x))));\n"
+                                       "            int ty = floatBitsToInt(mul_ni(intBitsToFloat(R[1].y), intBitsToFloat(int(cbp8.v[0u].y))) + intBitsToFloat(PV.x));\n"
+                                       "            int tz = floatBitsToInt(mul_ni(intBitsToFloat(R[1].z), intBitsToFloat(int(cbp8.v[0u].z))) + intBitsToFloat(PV.y));\n"
+                                       "            R[7].x = int(cbp8.v[4u].x);\n            R[7].y = int(cbp8.v[12u].x);\n";
+    std::string s = pixel("", body), why;
+    assert(lit_by(s) == LitBy::kPeople && use_traced_light(s, {}, why));
+    assert(!has(s, "cbp8.v[0u]") && !has(s, "cbp8.v[4u]") && !has(s, "cbp8.v[12u]") && has(s, "int(tl_all.x)") && has(s, "cbp8.v[10u]"));
+    const std::string fighter = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n");
+    s = fighter;
+    assert(lit_by(s) == LitBy::kFighter && use_traced_light(s, {{0u, 4u}, -1}, why));
+    assert(has(s, "int(tl_key.x)") && has(s, "R[2] = floatBitsToInt(tl_ambient(v2));") && has(s, "R[7].y = int(uvec4(0u).x);") &&
+           has(s, "R[7].z = int(uvec4(0u).x);") && has(s, "R[7].w = int(uvec4(0u).x);") && !has(s, "cbp8.v[5u]") && !has(s, "cbp8.v[6u]"));
+    assert(has(s, "vec3 n = v1.xyz")); // its smooth normal, by what meets the key light's direction
+    // The strengths of highlight, rim and thin skin, which the title gives without asking its light.
+    s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
+                         "            R[8].y = int(cbp4.v[3u].y);\n            R[8].z = int(cbp6.v[16u].w);\n");
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)"));
+    s = fighter; // (hair: no ambient light of its own)
+    assert(use_traced_light(s, {}, why) && has(s, "R[7].y = int(uvec4(floatBitsToUint(tl_soft), 0u).x);"));
+    s = "#version 460\nvoid main() {\n}\n";
+    assert(lit_by(s) == LitBy::kNothing && !use_traced_light(s, {}, why)); // a menu's
+}
+
+void vertices() {
+    const auto fetch = [](const char* f, const char* to) {
+        return std::string("        ivec4 f = ") + f + ";\n        " + to + ".x = f.x;\n        " + to + ".y = f.y;\n        " + to + ".z = f.z;\n        " + to + ".w = f.w;\n";
+    };
+    const std::string halves = "ivec4(uvec4(floatBitsToUint(unpackHalf2x16(w.x)), floatBitsToUint(unpackHalf2x16(w.y))))";
+    const std::string out = "vec4(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y), intBitsToFloat(R[1].z), intBitsToFloat(R[1].w));\n";
+    std::string s = "void main() {\n" + fetch("ivec4(w)", "R[2]") + fetch(halves.c_str(), "R[1]") +
+                    "            int tx = floatBitsToInt(mul_ni(intBitsToFloat(R[2].x), intBitsToFloat(int(cbv8.v[6u].x))));\n            R[3].x = tx;\n"
+                    "    v0 = " + out + "    v1 = vec4(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y), intBitsToFloat(R[2].z), intBitsToFloat(R[2].w));\n"
+                    "    v2 = vec4(intBitsToFloat(R[3].x), intBitsToFloat(R[3].x), intBitsToFloat(R[3].x), intBitsToFloat(R[3].x));\n}\n";
+    VertexLight l = vertex_light(s);
+    assert(l.colours == 1u && l.ambient == 4u);
+    // Turned by a matrix: no colour.
+    s = "void main() {\n" + fetch(halves.c_str(), "R[1]") + "            int tx = floatBitsToInt(mul_ni(intBitsToFloat(R[1].x), intBitsToFloat(int(cbv2.v[0u].x))));\n            R[1].x = tx;\n    v0 = " + out + "}\n";
+    l = vertex_light(s);
+    assert(l.colours == 0u && l.ambient == 0u);
+}
+
+RoomLight small_room() {
+    RoomLight r;
+    r.vertices.resize(3);
+    r.vertices[1].place[0] = r.vertices[2].place[2] = 100;
+    RoomLight::Triangle t{};
+    t.corner[1] = 1;
+    t.corner[2] = 2;
+    t.steps = 2 | 3 << 16;
+    t.lamps[0] = 0xFFFFFF00u;
+    t.lamps[1] = ~0u;
+    r.triangles = {t};
+    RoomLight::Mesh m{};
+    m.test = 7;
+    m.bumps = m.mask = -1;
+    r.meshes = {m};
+    RoomLight::Lamp l{};
+    l.cones = 1;
+    r.lamps = {l};
+    r.bulbs = {0, 0, 0, 0};
+    r.rest.resize(12);
+    r.seen[0].resize(12);
+    r.seen[1].resize(12);
+    r.grid[0] = r.grid[1] = r.grid[2] = 2;
+    r.grid_at[3] = 750;
+    r.air.resize(8 * 36);
+    r.air_lamps.assign(16, ~0u);
+    r.pictures = {{1, 1, {1, 2, 3, 4}}};
+    return r;
+}
+
+void rooms() {
+    std::string why;
+    assert(small_room().sound(why));
+    const auto broken = [&](auto change) {
+        RoomLight r = small_room();
+        change(r);
+        why.clear();
+        return !r.sound(why) && !why.empty();
+    };
+    assert(broken([](RoomLight& r) { r.triangles[0].corner[2] = 3; }));
+    assert(broken([](RoomLight& r) { r.triangles[0].mesh = 1; }));
+    assert(broken([](RoomLight& r) { r.triangles[0].first = 1; }));  // its points run past the table
+    assert(broken([](RoomLight& r) { r.triangles[0].start = 4; }));  // so do its back's
+    assert(broken([](RoomLight& r) { r.triangles[0].start = 3; }));
+    assert(broken([](RoomLight& r) { r.triangles[0].lamps[1] = 0x01FFFFFFu; }));
+    assert(broken([](RoomLight& r) { r.air_lamps[7] = 0x05FFFFFFu; }));
+    assert(broken([](RoomLight& r) { r.air.pop_back(); }));
+    assert(broken([](RoomLight& r) { r.meshes[0].picture = 1; }));
+    assert(broken([](RoomLight& r) { r.meshes[0].bumps_wrap = 9; }));
+    assert(broken([](RoomLight& r) { r.lamps[0].cones = 5; }));
+    assert(broken([](RoomLight& r) { r.vertices[2].place[1] = std::numeric_limits<float>::quiet_NaN(); }));
+    assert(broken([](RoomLight& r) { r.seen[1].pop_back(); }));
+    // A file that is none, and one cut short.
+    RoomLight r;
+    uint32_t head[20] = {};
+    assert(!cafe::gpu::parse_room_light(reinterpret_cast<const uint8_t*>(head), sizeof(head), r, why));
+    head[0] = 0x4D524C54u;
+    head[1] = 1;
+    head[2] = 1000;
+    assert(!cafe::gpu::parse_room_light(reinterpret_cast<const uint8_t*>(head), sizeof(head), r, why) && why == "cut short");
+    head[2] = 0xFFFFFFFFu;
+    assert(!cafe::gpu::parse_room_light(reinterpret_cast<const uint8_t*>(head), sizeof(head), r, why) && why == "too large");
+}
+
+} // namespace
+
+int main() {
+    stage();
+    fighters();
+    vertices();
+    rooms();
+    return 0;
+}
