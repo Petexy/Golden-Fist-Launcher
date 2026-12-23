@@ -25,6 +25,7 @@
 //           shader on upload (textures.cpp)
 //   streamout  no vertexPipelineStoresAndAtomics: stream-out written by a
 //           compute pass, the vertex shader made a compute shader (draw.cpp)
+//   rays    no ray queries: the title's own shadows with TTT2_RT_SHADOWS=1 too
 //   fullfloat  no half floats, 16-bit integers or 16-bit storage: FSR 3's
 //           shaders in full floats
 // TTT2_GPU=offscreen renders without a window: no surface, no swapchain,

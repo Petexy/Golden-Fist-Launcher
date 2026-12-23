@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 
 namespace cafe::gpu::vk {
 namespace {
@@ -94,6 +95,13 @@ struct Renderer::RayShadows {
     explicit RayShadows(Context& c) : ctx(c) {}
     Context& ctx;
 
+    // (Defined with the structures, below.)
+    struct Still;
+    struct Caster;
+    template <typename F>
+    bool together(Still& still, const std::vector<const Caster*>& casters, std::vector<bool>& in, bool replaying,
+                  uint64_t frame_number, F build);
+
     // Buffers handed out in pieces.
     struct Arena {
         VkBufferUsageFlags usage = 0;
@@ -134,9 +142,23 @@ struct Renderer::RayShadows {
     struct Mesh {
         Structure structure;
         ray::Pieces::Piece vertices, indices;
-        uint32_t vertex_count = 0, triangle_count = 0;
-        bool cut_out = false, built = false;
+        uint32_t vertex_count = 0, solid = 0, tested = 0; // (triangles: those, then those)
         uint64_t used = 0;
+    };
+    // Stage parts that keep their places to each other (all but what moves by
+    // itself), together in one structure: rays cross one tree, not a hundred
+    // that overlap. For each way of being met (culling, bias).
+    struct Part {
+        Mesh* mesh = nullptr;
+        ray::Matrix place{}; // in the first part's space
+    };
+    struct Still {
+        std::vector<Part> parts;  // built
+        Structure structure;
+        std::vector<Part> last;   // the last frame's, all of them
+        uint32_t frames = 0;      // for so many frames the same ones have not moved
+        uint64_t steady = 0, used = 0; // (a hash of which)
+        std::unordered_map<const Mesh*, uint64_t> movers; // parts that did move: left alone up to this frame
     };
     struct Alpha {
         uint64_t loaded = 0; // of the texture
@@ -144,6 +166,19 @@ struct Renderer::RayShadows {
         uint32_t width = 0, height = 0;
         VkImageView view = VK_NULL_HANDLE;
         bool copied = false;
+        // Read back once, to know which triangles never meet its holes.
+        Buffer back;
+        uint64_t back_value = 0;
+        bool known = false;
+        ray::AlphaBlocks blocks;
+        uint64_t used = 0;
+    };
+    // The triangles of a cut-out mesh where its texture is solid all over,
+    // then those where it is not; those where it is empty all over left out.
+    struct Split {
+        std::vector<uint32_t> triangles;
+        uint32_t solid = 0, tested = 0;
+        ray::Pieces::Piece memory, corners; // (corners: of the tested ones)
         uint64_t used = 0;
     };
     // How a caster's vertex shader finds a vertex, by the shader.
@@ -160,7 +195,11 @@ struct Renderer::RayShadows {
         Mesh* mesh = nullptr;          // null: skinned
         VkDeviceAddress vertices = 0;  // skinned: vertex 0's position
         uint32_t stride = 0;
-        Corners* corners = nullptr;
+        // Its triangles in turn: `solid` that block, `tested` against its
+        // texture; and where their indices (skinned) and coordinates are.
+        uint32_t solid = 0, tested = 0;
+        const ray::Pieces::Piece* triangles = nullptr;
+        const ray::Pieces::Piece* corners = nullptr;
         Alpha* alpha = nullptr;
         uint32_t wrap = 0;
         ray::Matrix world{};
@@ -177,7 +216,7 @@ struct Renderer::RayShadows {
 
     uint32_t rays = 1;
     float spread = 1.5f; // of the title's map's texels to each side: the width of its own blur
-    bool dither = false;
+    bool share = false;  // one ray a pixel, each quad's four together
     float alike = 0.001f;
     bool statistics = false;
     uint32_t scratch_alignment = 256;
@@ -188,8 +227,12 @@ struct Renderer::RayShadows {
     std::unordered_map<uint64_t, Corners> corners;
     std::unordered_map<uint64_t, Mesh> meshes;
     std::unordered_map<const Texture*, Alpha> alphas;
+    std::unordered_map<uint64_t, Split> splits;
+    uint64_t blocks_frame = 0; // the last frame that looked through a texture (one a frame: it takes a moment)
     std::unordered_map<const ShaderModule*, Layout> layouts;
     std::unordered_map<const ShaderModule*, Pixels> pixels;
+    std::map<std::array<uint32_t, 4>, Still> stills;
+    ray::Matrix still_world{}; // where the one just looked at stands
     // Skinned meshes, a structure for each way they are placed and culled.
     std::vector<Structure> skinned;
     uint64_t skinned_of = 0; // what they were built from
@@ -244,7 +287,7 @@ struct Renderer::RayShadows {
     bool query_written[kTimed] = {};
     uint32_t query_next = 0;
     double window = 0, gpu_ms = 0, gpu_max = 0, cpu_ms = 0, cpu_max = 0, note_ms = 0;
-    uint64_t timed = 0, builds = 0, casters_seen = 0, replaced = 0, kept = 0, new_meshes = 0, failures = 0, left = 0, fills = 0;
+    uint64_t timed = 0, builds = 0, casters_seen = 0, replaced = 0, kept = 0, new_meshes = 0, failures = 0, left = 0, fills = 0, solid = 0, tested = 0, instances = 0;
     uint64_t swept = 0;
 };
 
@@ -270,11 +313,17 @@ void Renderer::ray_start() {
     x->scratch_alignment = std::max(limits.minAccelerationStructureScratchOffsetAlignment, 256u);
     if (const char* n = std::getenv("TTT2_RT_RAYS")) x->rays = std::atoi(n) >= 4 ? 4 : 1;
     if (const char* s = std::getenv("TTT2_RT_SPREAD")) x->spread = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 8.0f);
-    if (const char* s = std::getenv("TTT2_RT_DITHER")) x->dither = *s == '1';
+    // One ray a pixel is shared by four where the device can (TTT2_RT_SHARE=0: each its own).
+    VkPhysicalDeviceSubgroupProperties subgroups{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    properties.pNext = &subgroups;
+    vkGetPhysicalDeviceProperties2(ctx_.physical, &properties);
+    const char* share = std::getenv("TTT2_RT_SHARE");
+    x->share = x->rays == 1 && !(share != nullptr && *share == '0') && (subgroups.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) &&
+               (subgroups.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT);
     if (const char* s = std::getenv("TTT2_RT_ALIKE")) x->alike = static_cast<float>(std::atof(s));
     x->keep_map = std::getenv("TTT2_RT_KEEP_MAP") != nullptr;
     x->statistics = std::getenv("TTT2_RT_STATS") != nullptr;
-    x->data.usage = kInput | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    x->data.usage = kInput | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     x->data.flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     x->data.preferred = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     x->structures.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
@@ -283,8 +332,8 @@ void Renderer::ray_start() {
     qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qci.queryCount = 2 * RayShadows::kTimed;
     VK_CHECK(vkCreateQueryPool(ctx_.device, &qci, nullptr, &x->queries));
-    std::fprintf(stderr, "ttt2: GPU: ray traced shadows in place of the game's (%u ray%s a pixel)\n", x->rays,
-                 x->rays == 1 ? "" : "s");
+    std::fprintf(stderr, "ttt2: GPU: ray traced shadows in place of the game's (%u ray%s a pixel%s)\n", x->rays,
+                 x->rays == 1 ? "" : "s", x->share ? ", shared by four" : "");
     rays_ = x.release();
 }
 
@@ -296,6 +345,7 @@ void Renderer::ray_stop() {
         if (s.handle != VK_NULL_HANDLE) x.destroy(ctx_.device, s.handle, nullptr);
     };
     for (auto& [key, m] : x.meshes) structure(m.structure);
+    for (auto& [key, m] : x.stills) structure(m.structure);
     for (auto& s : x.skinned) structure(s);
     for (auto& g : x.gone) {
         structure(g.structure);
@@ -306,6 +356,7 @@ void Renderer::ray_stop() {
         for (Buffer& b : a->blocks) ctx_.destroy_buffer(b);
     }
     for (auto& f : x.frames) ctx_.destroy_buffer(f.buffer);
+    for (auto& [t, a] : x.alphas) ctx_.destroy_buffer(a.back);
     ctx_.destroy_buffer(x.scratch);
     ctx_.destroy_buffer(x.fill_texels);
     if (x.fill_pipeline != VK_NULL_HANDLE) {
@@ -475,6 +526,7 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
         const auto it = x.noted.find(draw_index);
         if (it == x.noted.end()) return give_up("an extra frame's caster");
         c = it->second;
+        if (c.solid + c.tested == 0) return;
         c.world = world;
         x.casters.push_back(c);
         x.note_ms += now_ms() - start;
@@ -485,7 +537,11 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
     c.bias = bias[2];
     const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
     c.cull = mode & 3;
-    if (c.cull == 3) return; // (nothing of it is drawn)
+    // (Nothing of it is ever drawn: an extra frame has to know that too.)
+    const auto nothing = [&] {
+        if (logging_) x.noted[draw_index] = RayShadows::Caster{};
+    };
+    if (c.cull == 3) return nothing();
     c.counter_clockwise = !((mode >> 2) & 1);
     c.up = std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + 8]) < 0;
 
@@ -538,7 +594,7 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
         }
     }
     list.used = frame_number_;
-    if (list.triangles.empty()) return; // (covers nothing)
+    if (list.triangles.empty()) return nothing(); // (covers nothing)
     c.indices = &list;
 
     // Vertex `first` + base of a vertex buffer in guest memory; null if the draw reads past its end.
@@ -550,7 +606,10 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
         if (b.stride == 0 || at == 0 || to > b.size || !guest_memory_committed(at, static_cast<uint32_t>(to))) return nullptr;
         return guest_pointer(at) + from;
     };
-    uint64_t corner_key = 0;
+    const std::vector<uint32_t>* shape = &list.triangles; // (in the order they are built)
+    ray::Pieces::Piece* shape_memory = &list.memory;
+    c.solid = cut_out ? 0 : static_cast<uint32_t>(list.triangles.size() / 3);
+    uint64_t corner_key = 0, split_key = 0;
     const uint8_t* corner_at = nullptr;
     if (cut_out) {
         if (layout.corner == UINT32_MAX) return give_up("a cut-out caster without coordinates");
@@ -560,19 +619,6 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
         const uint32_t stride = dc.vb[layout.corner].stride;
         const uint32_t what[2] = {stride, 1};
         corner_key = ray::hash(corner_at, size_t{list.last - list.first} * stride + 4, ray::hash(what, 8, index_key));
-        RayShadows::Corners& corners = x.corners[corner_key];
-        if (!corners.memory.valid()) {
-            corners.memory = x.take(x.data, list.triangles.size() * 4);
-            uint32_t* out = reinterpret_cast<uint32_t*>(x.written(corners.memory));
-            for (size_t i = 0; i < list.triangles.size(); ++i) {
-                uint32_t v;
-                std::memcpy(&v, corner_at + size_t{list.triangles[i] - list.first} * stride, 4);
-                out[i] = ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
-            }
-        }
-        corners.used = frame_number_;
-        c.corners = &corners;
-
         // Its texture's alpha.
         uint32_t words[7];
         for (int i = 0; i < 7; ++i) words[i] = regs[kResourceBase + (resource::kPsTexture * resource::kWords + i) * 4];
@@ -592,13 +638,77 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
             alpha.height = image->height;
             alpha.view = view;
             alpha.memory = x.take(x.data, uint64_t{(alpha.width + 3) & ~3u} * alpha.height);
-            alpha.copied = false;
+            alpha.copied = alpha.known = false;
+            if (alpha.back.buffer != VK_NULL_HANDLE) x.gone.push_back({submitted_ + 1, {}, {}, alpha.back});
+            alpha.back = {};
         }
         alpha.used = frame_number_;
         c.alpha = &alpha;
         const uint32_t s = regs[kSamplerBase + sampler::kPs * sampler::kWords * 4];
         const auto wrap = [](uint32_t clamp) { return clamp == 0 ? 0u : clamp == 1 ? 1u : 2u; };
         c.wrap = wrap(s & 7) | wrap((s >> 3) & 7) << 4;
+
+        const auto corner = [&](uint32_t vertex) { // two half floats, low bytes first
+            uint32_t v;
+            std::memcpy(&v, corner_at + size_t{vertex - list.first} * stride, 4);
+            return ((v & 0x00FF00FFu) << 8) | ((v >> 8) & 0x00FF00FFu);
+        };
+        if (alpha.back.buffer != VK_NULL_HANDLE && x.blocks_frame != frame_number_) {
+            uint64_t done = 0;
+            VK_CHECK(vkGetSemaphoreCounterValue(ctx_.device, timeline_, &done));
+            if (done >= alpha.back_value) {
+                x.blocks_frame = frame_number_;
+                alpha.blocks = ray::AlphaBlocks::of(alpha.back.mapped, alpha.width, alpha.height, (alpha.width + 3) & ~3u);
+                alpha.known = true;
+                ctx_.destroy_buffer(alpha.back);
+            }
+        }
+        if (alpha.known) {
+            const uint64_t what_split[2] = {alpha.loaded, c.wrap};
+            split_key = ray::hash(what_split, sizeof(what_split), corner_key);
+            RayShadows::Split& split = x.splits[split_key];
+            if (split.used == 0) {
+                std::vector<uint32_t> tested, corners;
+                for (size_t i = 0; i < list.triangles.size(); i += 3) {
+                    float uv[6];
+                    uint32_t at[3];
+                    for (int k = 0; k < 3; ++k) {
+                        at[k] = corner(list.triangles[i + k]);
+                        uv[2 * k] = ray::half(static_cast<uint16_t>(at[k]));
+                        uv[2 * k + 1] = ray::half(static_cast<uint16_t>(at[k] >> 16));
+                    }
+                    const int met = alpha.blocks.triangle(uv, c.wrap & 15, c.wrap >> 4, kCutOut);
+                    if (met < 0) continue;
+                    auto& to = met > 0 ? split.triangles : tested;
+                    to.insert(to.end(), &list.triangles[i], &list.triangles[i] + 3);
+                    if (met == 0) corners.insert(corners.end(), at, at + 3);
+                }
+                split.solid = static_cast<uint32_t>(split.triangles.size() / 3);
+                split.tested = static_cast<uint32_t>(tested.size() / 3);
+                split.triangles.insert(split.triangles.end(), tested.begin(), tested.end());
+                if (!corners.empty()) {
+                    split.corners = x.take(x.data, corners.size() * 4);
+                    std::memcpy(x.written(split.corners), corners.data(), corners.size() * 4);
+                }
+            }
+            split.used = frame_number_;
+            c.solid = split.solid;
+            c.tested = split.tested;
+            c.corners = &split.corners;
+            shape = &split.triangles;
+            shape_memory = &split.memory;
+            if (split.triangles.empty()) return nothing(); // (holes alone)
+        } else {
+            RayShadows::Corners& corners = x.corners[corner_key];
+            if (!corners.memory.valid()) {
+                corners.memory = x.take(x.data, list.triangles.size() * 4);
+                uint32_t* out = reinterpret_cast<uint32_t*>(x.written(corners.memory));
+                for (const uint32_t v : list.triangles) *out++ = corner(v);
+            }
+            corners.used = frame_number_;
+            c.corners = &corners.memory;
+            c.tested = static_cast<uint32_t>(list.triangles.size() / 3);
+        }
     }
 
     if (layout.skinned) {
@@ -609,23 +719,24 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
         if (!ctx_.guest_build_input && guest_.guest_address(at, 16, guest)) return give_up("skinned vertices in guest memory");
         c.vertices = at + uint64_t{dc.base_vertex} * b.stride + layout.position_offset;
         c.stride = b.stride;
-        if (!list.memory.valid()) {
-            list.memory = x.take(x.data, list.triangles.size() * 4);
-            std::memcpy(x.written(list.memory), list.triangles.data(), list.triangles.size() * 4);
+        if (!shape_memory->valid()) {
+            *shape_memory = x.take(x.data, shape->size() * 4);
+            std::memcpy(x.written(*shape_memory), shape->data(), shape->size() * 4);
         }
+        c.triangles = shape_memory;
     } else {
         const uint8_t* at = guest_vertices(layout.position, layout.position_offset, 12);
         if (at == nullptr) return give_up("a caster's vertices");
         const uint32_t stride = dc.vb[layout.position].stride;
-        const uint32_t what[2] = {stride, cut_out};
-        const uint64_t key = ray::hash(at, size_t{list.last - list.first} * stride + 12, ray::hash(what, 8, index_key));
+        const uint64_t what[3] = {stride, cut_out, split_key};
+        const uint64_t key = ray::hash(at, size_t{list.last - list.first} * stride + 12, ray::hash(what, sizeof(what), index_key));
         RayShadows::Mesh& mesh = x.meshes[key];
-        if (mesh.triangle_count == 0) {
+        if (mesh.vertex_count == 0) {
             mesh.vertex_count = list.last - list.first + 1;
-            mesh.triangle_count = static_cast<uint32_t>(list.triangles.size() / 3);
-            mesh.cut_out = cut_out;
+            mesh.solid = c.solid;
+            mesh.tested = c.tested;
             mesh.vertices = x.take(x.data, uint64_t{mesh.vertex_count} * 12);
-            mesh.indices = x.take(x.data, list.triangles.size() * 4);
+            mesh.indices = x.take(x.data, shape->size() * 4);
             uint32_t* p = reinterpret_cast<uint32_t*>(x.written(mesh.vertices));
             for (uint32_t v = 0; v < mesh.vertex_count; ++v) {
                 uint32_t w[3];
@@ -633,7 +744,7 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
                 for (int k = 0; k < 3; ++k) *p++ = __builtin_bswap32(w[k]);
             }
             uint32_t* i = reinterpret_cast<uint32_t*>(x.written(mesh.indices));
-            for (const uint32_t v : list.triangles) *i++ = v - list.first;
+            for (const uint32_t v : *shape) *i++ = v - list.first;
         }
         mesh.used = frame_number_;
         c.mesh = &mesh;
@@ -644,6 +755,85 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
 }
 
 // -------------------------------------------------------------- structures
+
+// Which of `casters` (all met in one way) are in `still`'s structure, all of
+// whose parts stand to each other as they did when it was built, or none.
+// Made anew (`build`) once the ones that do not move against each other have
+// been the same for a moment. still_world: where it stands. False: none of them.
+template <typename F>
+bool Renderer::RayShadows::together(Still& still, const std::vector<const Caster*>& casters, std::vector<bool>& in, bool replaying,
+                                    uint64_t frame_number, F build) {
+    // All in the space of the place most of them share, or the first's.
+    size_t best = 0, most = 0;
+    for (size_t n = 0; n < casters.size() && most * 2 < casters.size(); ++n) {
+        size_t same = 0;
+        for (const Caster* c : casters) same += c->world == casters[n]->world;
+        if (same > most) most = same, best = n;
+    }
+    double back[16];
+    if (!ray::inverse(casters[best]->world, back)) return false;
+    still_world = casters[best]->world;
+    std::vector<Part> now(casters.size());
+    for (size_t n = 0; n < casters.size(); ++n) {
+        now[n].mesh = casters[n]->mesh;
+        const ray::Matrix& w = casters[n]->world;
+        for (int row = 0; row < 4; ++row) {
+            for (int column = 0; column < 4; ++column) {
+                double v = 0;
+                for (int k = 0; k < 4; ++k) v += w[4 * row + k] * back[4 * k + column];
+                now[n].place[4 * row + column] = static_cast<float>(v);
+            }
+        }
+    }
+    // (Half a millimetre, and what turns a point 5 m away by as much.)
+    const auto stays = [](const Part& a, const Part& b) {
+        if (a.mesh != b.mesh) return false;
+        for (int i = 0; i < 16; ++i) {
+            if (!(std::abs(a.place[i] - b.place[i]) <= (i >= 12 ? 0.5f : 1e-4f))) return false;
+        }
+        return true;
+    };
+    const auto take = [&] {
+        size_t k = 0;
+        for (size_t n = 0; n < now.size() && k < still.parts.size(); ++n) {
+            if (stays(now[n], still.parts[k])) in[n] = true, ++k;
+        }
+        if (k == still.parts.size() && k != 0) {
+            still.used = frame_number;
+            return true;
+        }
+        in.assign(in.size(), false);
+        if (!replaying && k != still.parts.size()) still.movers[still.parts[k].mesh] = frame_number + 600;
+        return false;
+    };
+    const bool whole = take();
+    if (replaying) return whole;
+    std::vector<size_t> steady;
+    uint64_t which = now.size();
+    if (still.last.size() == now.size()) {
+        for (size_t n = 0; n < now.size(); ++n) {
+            const auto mover = still.movers.find(now[n].mesh);
+            if (!stays(now[n], still.last[n]) || (mover != still.movers.end() && mover->second > frame_number)) continue;
+            steady.push_back(n);
+            const uint64_t what[2] = {n, reinterpret_cast<uintptr_t>(now[n].mesh)};
+            which = ray::hash(what, sizeof(what), which);
+        }
+    }
+    still.frames = which == still.steady ? still.frames + 1 : 0;
+    still.steady = which;
+    if (still.frames == 8 && steady.size() > 1 && (!whole || steady.size() > still.parts.size())) {
+        still.parts.clear();
+        for (const size_t n : steady) still.parts.push_back(now[n]);
+        build(still);
+        in.assign(in.size(), false);
+        for (const size_t n : steady) in[n] = true;
+        still.used = frame_number;
+        still.last = std::move(now);
+        return true;
+    }
+    still.last = std::move(now);
+    return whole;
+}
 
 // The title draws its map (`depth`) into the picture its scene reads
 // (`picture`): the casters noted since the map's clear become structures.
@@ -673,9 +863,10 @@ bool Renderer::ray_convert(const Target* picture) {
     if (f.value > submitted_) submit(false);
     wait_value(f.value);
     uint32_t geometries = 0;
-    for (const auto& c : x.casters) geometries += c.indices != nullptr;
+    for (const auto& c : x.casters) geometries += (c.solid != 0) + (c.tested != 0);
     const uint64_t casters_at = 256, instances_at = casters_at + (uint64_t{geometries} * sizeof(RayCaster) + 255) / 256 * 256;
-    const uint64_t bytes = instances_at + uint64_t{geometries} * sizeof(VkAccelerationStructureInstanceKHR) + 256;
+    const uint64_t places_at = instances_at + (uint64_t{geometries} * sizeof(VkAccelerationStructureInstanceKHR) + 255) / 256 * 256;
+    const uint64_t bytes = places_at + uint64_t{geometries} * sizeof(VkTransformMatrixKHR) + 256;
     if (f.buffer.size < bytes) {
         ctx_.destroy_buffer(f.buffer);
         f.buffer = ctx_.create_buffer(std::max<uint64_t>(bytes, 65536), kInput | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -685,29 +876,30 @@ bool Renderer::ray_convert(const Target* picture) {
     f.value = submitted_ + 1;
     RayFrame head{};
     head.rays = x.rays;
-    head.dither = x.dither;
     head.alike = x.alike;
     head.spread[0] = head.spread[1] = x.spread / static_cast<float>(depth->pitch);
     RayCaster* const table = reinterpret_cast<RayCaster*>(f.buffer.mapped + casters_at);
     auto* const instances = reinterpret_cast<VkAccelerationStructureInstanceKHR*>(f.buffer.mapped + instances_at);
     uint32_t entries = 0, instance_count = 0;
     for (const auto& c : x.casters) head.largest_bias = std::max(head.largest_bias, c.bias);
-    for (const auto& c : x.casters) head.two_biases |= c.bias != head.largest_bias;
+    // (The bias is of the depth divided by w, which changes over the map: its middle's.)
+    head.move = map.ok ? 1.0f / (map.depth_step * map.back[2][3]) : 0;
     const auto address_words = [](VkDeviceAddress a, uint32_t* out) {
         out[0] = static_cast<uint32_t>(a);
         out[1] = static_cast<uint32_t>(a >> 32);
     };
-    const auto entry = [&](const RayShadows::Caster& c) {
+    const auto entry = [&](const RayShadows::Caster& c) { // (one for each of its geometries)
         RayCaster e{};
         e.bias = c.bias;
-        if (c.alpha != nullptr) {
-            address_words(x.at(x.data, c.corners->memory), e.corners);
+        if (c.solid != 0) table[entries++] = e;
+        if (c.tested != 0) {
+            address_words(x.at(x.data, *c.corners), e.corners);
             address_words(x.at(x.data, c.alpha->memory), e.alpha);
             e.size = c.alpha->width | c.alpha->height << 16;
             e.wrap = c.wrap;
             e.limit = kCutOut;
+            table[entries++] = e;
         }
-        table[entries++] = e;
     };
     // How the instance is met: from both sides, or its front turned to what the title draws of it.
     const auto facing = [&](const RayShadows::Caster& c) -> VkGeometryInstanceFlagsKHR {
@@ -721,7 +913,8 @@ bool Renderer::ray_convert(const Target* picture) {
             for (int column = 0; column < 4; ++column) i.transform.matrix[row][column] = c.world[4 * column + row];
         }
         i.instanceCustomIndex = first & 0xFFFFFF;
-        i.mask = c.bias == head.largest_bias ? 2 : 1;
+        for (int row = 0; row < 3; ++row) i.transform.matrix[row][3] -= map.light[row] * head.move * c.bias;
+        i.mask = 0xFF;
         i.flags = flags & 0xFF;
         i.accelerationStructureReference = structure;
         instances[instance_count++] = i;
@@ -736,10 +929,9 @@ bool Renderer::ray_convert(const Target* picture) {
     };
     std::vector<Build> builds;
     const auto triangles = [&](Build& b, VkDeviceAddress vertices, uint32_t stride, uint32_t last, VkDeviceAddress indices,
-                               uint32_t count, bool cut_out) {
+                               uint32_t solid, uint32_t tested) {
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
         g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-        g.flags = cut_out ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR : VK_GEOMETRY_OPAQUE_BIT_KHR;
         auto& t = g.geometry.triangles;
         t = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
         t.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
@@ -748,8 +940,16 @@ bool Renderer::ray_convert(const Target* picture) {
         t.maxVertex = last;
         t.indexType = VK_INDEX_TYPE_UINT32;
         t.indexData.deviceAddress = indices;
-        b.geometries.push_back(g);
-        b.ranges.push_back({count, 0, 0, 0});
+        if (solid != 0) {
+            g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+            b.geometries.push_back(g);
+            b.ranges.push_back({solid, 0, 0, 0});
+        }
+        if (tested != 0) {
+            g.flags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
+            b.geometries.push_back(g);
+            b.ranges.push_back({tested, solid * 12, 0, 0});
+        }
     };
     // Sizes it, and its structure made or, if too small, made anew.
     const auto prepare = [&](Build& b, RayShadows::Structure& s, VkAccelerationStructureTypeKHR type,
@@ -823,26 +1023,74 @@ bool Renderer::ray_convert(const Target* picture) {
     vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, 2 * q);
     ray_copy_alpha();
 
-    // The stage's meshes; those not seen before are built.
+    // The stage's meshes: what stands still as one, the others each for itself.
     const auto shown = [](const RayShadows::Caster& c) { return c.mesh != nullptr; };
-    builds.reserve(x.casters.size());
+    builds.reserve(x.casters.size() + 64);
+    std::map<std::array<uint32_t, 4>, std::vector<const RayShadows::Caster*>> ways;
     for (const auto& c : x.casters) {
-        if (!shown(c)) continue;
-        RayShadows::Mesh& m = *c.mesh;
-        if (!m.built) {
-            Build& b = builds.emplace_back();
-            triangles(b, x.at(x.data, m.vertices), 12, m.vertex_count - 1, x.at(x.data, m.indices), m.triangle_count, m.cut_out);
-            prepare(b, m.structure, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
-                    VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR);
-            m.built = true;
-            ++x.new_meshes;
-            x.gone.push_back({submitted_ + 1, {}, m.vertices, {}});
-            x.gone.push_back({submitted_ + 1, {}, m.indices, {}});
-            m.vertices = m.indices = {};
-        }
-        instance(c, facing(c), entries, m.structure.address);
-        entry(c);
+        if (shown(c)) ways[{c.cull, std::bit_cast<uint32_t>(c.bias), c.up, c.counter_clockwise}].push_back(&c);
     }
+    std::vector<VkTransformMatrixKHR> places;
+    const auto build_still = [&](RayShadows::Still& still) {
+        // (The places are copied into the tables' buffer, behind the instances.)
+        Build& b = builds.emplace_back();
+        for (const RayShadows::Part& part : still.parts) {
+            const RayShadows::Mesh& m = *part.mesh;
+            const size_t from = b.geometries.size();
+            triangles(b, x.at(x.data, m.vertices), 12, m.vertex_count - 1, x.at(x.data, m.indices), m.solid, m.tested);
+            VkTransformMatrixKHR t;
+            for (int row = 0; row < 3; ++row) {
+                for (int column = 0; column < 4; ++column) t.matrix[row][column] = part.place[4 * column + row];
+            }
+            for (size_t g = from; g < b.geometries.size(); ++g) {
+                b.geometries[g].geometry.triangles.transformData.deviceAddress =
+                    f.buffer.address + places_at + places.size() * sizeof(VkTransformMatrixKHR);
+            }
+            places.push_back(t);
+        }
+        prepare(b, still.structure, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+                VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR);
+        ++x.new_meshes;
+    };
+    for (auto& [way, casters] : ways) {
+        // A stage can have more than one such body (what turns with the
+        // camera, what stands in the world): the largest first, then what it
+        // left. Each once the one before is there.
+        for (uint32_t body = 0; body < 4 && casters.size() > 1; ++body) {
+            std::vector<bool> in(casters.size(), false);
+            RayShadows::Still& still = x.stills[{way[0], way[1], way[2] | way[3] << 1, body}];
+            if (!x.together(still, casters, in, replaying_, frame_number_, build_still)) break;
+            std::vector<const RayShadows::Caster*> others;
+            bool first = true;
+            for (size_t n = 0; n < casters.size(); ++n) {
+                if (!in[n]) {
+                    others.push_back(casters[n]);
+                    continue;
+                }
+                if (first) {
+                    RayShadows::Caster whole = *casters[n];
+                    whole.world = x.still_world;
+                    instance(whole, facing(whole), entries, still.structure.address);
+                    first = false;
+                }
+                entry(*casters[n]);
+            }
+            casters = std::move(others);
+        }
+        for (const auto* c : casters) {
+            RayShadows::Mesh& m = *c->mesh;
+            if (m.structure.handle == VK_NULL_HANDLE) {
+                Build& b = builds.emplace_back();
+                triangles(b, x.at(x.data, m.vertices), 12, m.vertex_count - 1, x.at(x.data, m.indices), m.solid, m.tested);
+                prepare(b, m.structure, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
+                        VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR);
+                ++x.new_meshes;
+            }
+            instance(*c, facing(*c), entries, m.structure.address);
+            entry(*c);
+        }
+    }
+    if (!places.empty()) std::memcpy(f.buffer.mapped + places_at, places.data(), places.size() * sizeof(places[0]));
     // The skinned ones: one structure for each way they are placed, met and biased.
     struct Group {
         const RayShadows::Caster* like;
@@ -860,7 +1108,7 @@ bool Renderer::ray_convert(const Target* picture) {
     uint64_t of = groups.size();
     for (const Group& g : groups) {
         for (const auto* c : g.casters) {
-            const uint64_t what[3] = {c->vertices, reinterpret_cast<uintptr_t>(c->indices), c->stride};
+            const uint64_t what[4] = {c->vertices, reinterpret_cast<uintptr_t>(c->triangles), c->stride, uint64_t{c->solid} << 32 | c->tested};
             of = ray::hash(what, sizeof(what), of);
         }
         of = of * 31 + g.casters.size();
@@ -874,8 +1122,8 @@ bool Renderer::ray_convert(const Target* picture) {
         if (!again) {
             Build& b = builds.emplace_back();
             for (const auto* c : g.casters) {
-                triangles(b, c->vertices, c->stride, c->indices->last, x.at(x.data, c->indices->memory),
-                          static_cast<uint32_t>(c->indices->triangles.size() / 3), c->alpha != nullptr);
+                triangles(b, c->vertices, c->stride, c->indices->last, x.at(x.data, *c->triangles), c->solid,
+                          c->tested);
             }
             prepare(b, x.skinned[n], VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
                     VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR);
@@ -911,6 +1159,8 @@ bool Renderer::ray_convert(const Target* picture) {
     const double ms = now_ms() - start;
     ++x.builds;
     x.casters_seen += x.casters.size();
+    x.instances += instance_count;
+    for (const auto& c : x.casters) x.solid += c.solid, x.tested += c.tested;
     x.cpu_ms += ms;
     x.cpu_max = std::max(x.cpu_max, ms);
     return x.left_out;
@@ -999,6 +1249,7 @@ void Renderer::report_ray_failure(const char* why) {
 void Renderer::ray_copy_alpha() {
     RayShadows& x = *rays_;
     bool copied = false;
+    std::vector<RayShadows::Alpha*> backs;
     for (const auto& c : x.casters) {
         if (c.alpha == nullptr || c.alpha->copied) continue;
         if (x.alpha_pipeline == VK_NULL_HANDLE) {
@@ -1032,6 +1283,16 @@ void Renderer::ray_copy_alpha() {
         vkCmdPushConstants(cmd(), x.alpha_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(job), job);
         vkCmdDispatch(cmd(), ((c.alpha->width + 3) / 4 + 7) / 8, (c.alpha->height + 7) / 8, 1);
         c.alpha->copied = copied = true;
+        backs.push_back(c.alpha);
+    }
+    if (copied) barrier();
+    for (RayShadows::Alpha* a : backs) {
+        const VkBufferCopy region{a->memory.offset, 0, VkDeviceSize{(a->width + 3) & ~3u} * a->height};
+        a->back = ctx_.create_buffer(region.size, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                     VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+        vkCmdCopyBuffer(cmd(), x.data.blocks[a->memory.block].buffer, a->back.buffer, 1, &region);
+        a->back_value = submitted_ + 1;
     }
     if (copied) barrier();
 }
@@ -1045,6 +1306,11 @@ void Renderer::ray_free() {
         const auto data = [&](const ray::Pieces::Piece& p) {
             if (p.valid()) x.gone.push_back({submitted_ + 1, {}, p, {}});
         };
+        std::erase_if(x.stills, [&](auto& e) { // (before the meshes: its parts are used at least as long)
+            if (!old(e.second.used) || e.second.structure.handle == VK_NULL_HANDLE) return false;
+            x.gone.push_back({submitted_ + 1, e.second.structure, {}, {}});
+            return true;
+        });
         std::erase_if(x.meshes, [&](auto& e) {
             if (!old(e.second.used)) return false;
             if (e.second.structure.handle != VK_NULL_HANDLE) x.gone.push_back({submitted_ + 1, e.second.structure, {}, {}});
@@ -1061,6 +1327,13 @@ void Renderer::ray_free() {
         };
         sweep(x.indices);
         sweep(x.corners);
+        for (auto& [key, split] : x.splits) {
+            if (old(split.used)) data(split.corners);
+        }
+        sweep(x.splits);
+        for (auto& [t, a] : x.alphas) {
+            if (old(a.used) && a.back.buffer != VK_NULL_HANDLE) x.gone.push_back({submitted_ + 1, {}, {}, a.back});
+        }
         sweep(x.alphas);
     }
     if (x.gone.empty()) return;
@@ -1098,6 +1371,8 @@ void Renderer::ray_give(abi::DrawConstants& dc) {
     ++x.replaced;
 }
 
+bool Renderer::ray_share() const { return rays_->share; }
+
 void Renderer::ray_kept() { ++rays_->kept; }
 
 void Renderer::ray_statistics() {
@@ -1109,17 +1384,18 @@ void Renderer::ray_statistics() {
     if (x.builds != 0) {
         const double n = static_cast<double>(x.builds);
         std::fprintf(stderr, "ttt2: GPU: ray shadows: %llu passes, %.1f casters, structures %.3f ms on the GPU (%.3f the most), "
-                             "%.3f ms (%.3f) and noting %.3f ms on the processor; %.1f draws with rays, %.1f with the map; "
-                             "%llu meshes new, %zu kept; %llu passes without; the map left out %llu times, filled %llu; %.1f + %.1f MiB\n",
+                             "%.3f ms (%.3f) and noting %.3f ms on the processor; %.0f triangles solid, %.0f tested; %.1f draws with rays, %.1f with the map; "
+                             "%llu structures new, %zu meshes; %.0f instances; %llu passes without; the map left out %llu times, filled %llu; %.1f + %.1f MiB\n",
                      static_cast<unsigned long long>(x.builds), static_cast<double>(x.casters_seen) / n,
                      x.timed ? x.gpu_ms / static_cast<double>(x.timed) : 0, x.gpu_max, x.cpu_ms / n, x.cpu_max, x.note_ms / n,
+                     static_cast<double>(x.solid) / n, static_cast<double>(x.tested) / n,
                      static_cast<double>(x.replaced) / n, static_cast<double>(x.kept) / n,
-                     static_cast<unsigned long long>(x.new_meshes), x.meshes.size(), static_cast<unsigned long long>(x.failures),
+                     static_cast<unsigned long long>(x.new_meshes), x.meshes.size(), static_cast<double>(x.instances) / n, static_cast<unsigned long long>(x.failures),
                      static_cast<unsigned long long>(x.left), static_cast<unsigned long long>(x.fills),
                      static_cast<double>(x.data.pieces.used()) / 1048576, static_cast<double>(x.structures.pieces.used()) / 1048576);
     }
     x.gpu_ms = x.gpu_max = x.cpu_ms = x.cpu_max = x.note_ms = 0;
-    x.timed = x.builds = x.casters_seen = x.replaced = x.kept = x.new_meshes = x.failures = x.left = x.fills = 0;
+    x.timed = x.builds = x.casters_seen = x.replaced = x.kept = x.new_meshes = x.failures = x.left = x.fills = x.solid = x.tested = x.instances = 0;
 }
 
 } // namespace cafe::gpu::vk

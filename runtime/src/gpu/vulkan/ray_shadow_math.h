@@ -67,6 +67,83 @@ inline uint64_t hash(const void* data, size_t size, uint64_t h = 0x9E3779B97F4A7
     return x;
 }
 
+inline float half(uint16_t h) {
+    const int exponent = (h >> 10) & 31, fraction = h & 1023;
+    const float v = exponent == 0 ? std::ldexp(static_cast<float>(fraction), -24)
+                                  : std::ldexp(static_cast<float>(fraction + 1024), exponent - 25);
+    return h & 0x8000 ? -v : v; // (infinity and NaN: large)
+}
+
+// Where a texture's alpha lets the light through: the least and the most of
+// it in each block of 8 x 8 texels, and over the ones a filtered read at
+// their edge takes in.
+struct AlphaBlocks {
+    uint32_t width = 0, height = 0, across = 0, down = 0;
+    std::vector<uint8_t> least, most;
+
+    // `alpha`: rows `row` bytes apart.
+    static AlphaBlocks of(const uint8_t* alpha, uint32_t width, uint32_t height, uint32_t row) {
+        AlphaBlocks b;
+        b.width = width;
+        b.height = height;
+        b.across = (width + 7) / 8;
+        b.down = (height + 7) / 8;
+        b.least.assign(size_t{b.across} * b.down, 255);
+        b.most.assign(size_t{b.across} * b.down, 0);
+        for (uint32_t y = 0; y < height; ++y) {
+            for (uint32_t x = 0; x < width; ++x) {
+                const uint8_t a = alpha[size_t{y} * row + x];
+                uint8_t& lo = b.least[size_t{y / 8} * b.across + x / 8];
+                uint8_t& hi = b.most[size_t{y / 8} * b.across + x / 8];
+                lo = std::min(lo, a);
+                hi = std::max(hi, a);
+            }
+        }
+        return b;
+    }
+
+    // What a triangle with these corners (in the texture's 0 to 1, u and v in
+    // turn) can meet: 1 only alpha of `limit` and more, -1 only less, 0 both.
+    // From the box round it, so 0 for some that are 1 or -1. `wrap`: as
+    // latte::RayCaster's, by axis.
+    int triangle(const float uv[6], uint32_t wrap_u, uint32_t wrap_v, float limit) const {
+        uint32_t from[2], count[2];
+        const uint32_t sizes[2] = {width, height}, wraps[2] = {wrap_u, wrap_v};
+        for (int axis = 0; axis < 2; ++axis) {
+            const float n = static_cast<float>(sizes[axis]);
+            const float lo = std::min({uv[axis], uv[2 + axis], uv[4 + axis]}) * n, hi = std::max({uv[axis], uv[2 + axis], uv[4 + axis]}) * n;
+            if (!(std::abs(lo) < 1e6f && std::abs(hi) < 1e6f)) return 0;
+            int64_t a = static_cast<int64_t>(std::floor(lo - 0.51f)), b = static_cast<int64_t>(std::floor(hi + 0.51f));
+            const int64_t size = sizes[axis];
+            if (wraps[axis] == 2) {
+                a = std::clamp<int64_t>(a, 0, size - 1);
+                b = std::clamp<int64_t>(b, 0, size - 1);
+            } else if (b - a >= size || wraps[axis] == 1) { // (a mirrored one: all of it)
+                a = 0;
+                b = size - 1;
+            } else {
+                const int64_t turns = a >= 0 ? a / size : -((-a + size - 1) / size);
+                a -= turns * size;
+                b -= turns * size; // (may pass the end once)
+            }
+            const uint32_t blocks = (sizes[axis] + 7) / 8;
+            from[axis] = static_cast<uint32_t>(a / 8);
+            const uint32_t last = b < size ? static_cast<uint32_t>(b / 8) : blocks + static_cast<uint32_t>((b - size) / 8);
+            count[axis] = std::min(last - from[axis] + 1, blocks);
+        }
+        bool some = false, none = false;
+        for (uint32_t y = 0; y < count[1]; ++y) {
+            for (uint32_t x = 0; x < count[0]; ++x) {
+                const size_t at = size_t{(from[1] + y) % down} * across + (from[0] + x) % across;
+                some = some || static_cast<float>(most[at]) >= limit * 255.0f;
+                none = none || static_cast<float>(least[at]) < limit * 255.0f;
+                if (some && none) return 0;
+            }
+        }
+        return none ? -1 : 1;
+    }
+};
+
 // --------------------------------------------------------------- the map
 
 // Row vectors as the title has them: a point's place in the map's clip

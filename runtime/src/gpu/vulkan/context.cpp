@@ -578,8 +578,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
     if (ray_shadows_asked()) {
-        ray_query = std::all_of(std::begin(kRayExtensions), std::end(kRayExtensions),
-                                [&](const char* name) { return has_extension(available, name); });
+        ray_query = !forced("rays") && std::all_of(std::begin(kRayExtensions), std::end(kRayExtensions),
+                                                         [&](const char* name) { return has_extension(available, name); });
         if (ray_query) {
             VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
             estructure.pNext = &equery;

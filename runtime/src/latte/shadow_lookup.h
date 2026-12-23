@@ -33,9 +33,10 @@ bool receives_shadow(const std::string& glsl);
 // The same shader with rays in place of that read; false (and `glsl` as it
 // was) when it does not fit. The data for the rays (RayFrame, below) is found
 // through ps_buf[kRayBuffer] of the draw's constants, which none of these
-// shaders reads.
+// shaders reads. `share`: the four pixels of a quad share their rays, one
+// each (subgroup quad operations in fragment shaders), whatever RayFrame::rays.
 constexpr unsigned kRayBuffer = 15;
-bool use_ray_shadows(std::string& glsl);
+bool use_ray_shadows(std::string& glsl, bool share = false);
 
 // A compute shader that fills the shadow picture itself by rays, for a shader
 // that reads it in a way not known where the map was left out: push constants
@@ -54,9 +55,12 @@ struct RayFrame {
     uint32_t structure[2]; // the top level acceleration structure's address; 0: nothing casts
     uint32_t casters[2];   // the address of a RayCaster for each geometry
     uint32_t rays;         // per pixel, 1 or 4
-    uint32_t dither;       // 1: spread in turn over each two by two pixels
     float alike;           // four rays: the difference in depth up to which two are enough
-    uint32_t two_biases;   // casters with less than the largest bias too (the others' instances: mask 2)
+    // What the title draws nearer to the light than it is (a depth bias: the
+    // fighters) stands nearer in the structure as well, so that the nearest
+    // there is the nearest in the map: by this times its bias.
+    float move;
+    uint32_t pad;
 };
 static_assert(sizeof(RayFrame) == 112);
 

@@ -112,11 +112,16 @@ bool ray_blocked(RayCasters casters, uint at, uint triangle, vec2 b) {
     for (int n = 0; n < 4; ++n) a[n] = float((alpha.w[k[n] >> 2] >> (8 * (k[n] & 3))) & 0xFFu);
     return mix(mix(a.x, a.y, f.x), mix(a.z, a.w, f.x), f.y) >= uintBitsToFloat(how.w) * 255.0;
 }
-// The nearest caster of `mask` from t0 to t1 on the way: where, and its bias; false: none.
-bool ray_nearest(RayFrame f, vec3 from, uint mask, float t0, float t1, out float t, out float bias) {
+// (Up to a little behind the receiver, at `depth`: what is further, he does not see.)
+float ray_depth(RayFrame f, vec2 uv, float depth) {
+    uv = clamp(uv, vec2(0.0), vec2(1.0));
+    vec4 p = (2.0 * uv.x - 1.0) * f.back[0] + (1.0 - 2.0 * uv.y) * f.back[1] + f.back[2];
+    if (f.tables.xy == uvec2(0u) || !(p.w > 0.0)) return 1.0;
+    float per_unit = f.depth.x * p.w;
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(f.tables.xy), gl_RayFlagsCullBackFacingTrianglesEXT, mask, from, t0,
-                          f.light.xyz, t1);
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.tables.xy), gl_RayFlagsCullBackFacingTrianglesEXT, 0xFFu,
+                          p.xyz / p.w - f.light.xyz * f.light.w, 0.0, f.light.xyz,
+                          f.light.w + (min(depth + 0.05, 1.0) + f.depth.y) / per_unit);
     RayCasters casters = RayCasters(f.tables.zw);
     while (rayQueryProceedEXT(q)) {
         if (ray_blocked(casters, uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) +
@@ -126,55 +131,35 @@ bool ray_nearest(RayFrame f, vec3 from, uint mask, float t0, float t1, out float
             rayQueryConfirmIntersectionEXT(q);
         }
     }
-    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
-    t = rayQueryGetIntersectionTEXT(q, true);
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return 1.0;
     uint at = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) +
                    rayQueryGetIntersectionGeometryIndexEXT(q, true));
-    bias = uintBitsToFloat(casters.v[2u * at + 1u].z);
-    return true;
-}
-float ray_depth(RayFrame f, vec2 uv) {
-    uv = clamp(uv, vec2(0.0), vec2(1.0));
-    vec4 p = (2.0 * uv.x - 1.0) * f.back[0] + (1.0 - 2.0 * uv.y) * f.back[1] + f.back[2];
-    if (f.tables.xy == uvec2(0u) || !(p.w > 0.0)) return 1.0;
-    float per_unit = f.depth.x * p.w, t, bias;
-    vec3 from = p.xyz / p.w - f.light.xyz * f.light.w;
-    if (!ray_nearest(f, from, 0xFFu, 0.0, f.light.w + (1.0 + f.depth.y) / per_unit, t, bias)) return 1.0;
-    float z = per_unit * (t - f.light.w) - bias;
-    // What the title draws nearer than it is (the fighters) may lie a little
-    // behind what it does not (the floor under one): the nearer in the map.
-    float t2, bias2;
-    if (f.rays.w != 0u && bias < f.depth.y &&
-        ray_nearest(f, from, 2u, t, t + (f.depth.y - bias) / per_unit, t2, bias2)) {
-        z = min(z, per_unit * (t2 - f.light.w) - bias2);
-    }
-    return clamp(z, 0.0, 1.0);
+    // (Where it is without the move towards the light that its bias gave it.)
+    float bias = uintBitsToFloat(casters.v[2u * at + 1u].z);
+    return clamp(per_unit * (rayQueryGetIntersectionTEXT(q, true) + bias * uintBitsToFloat(f.rays.z) - f.light.w) - bias, 0.0, 1.0);
 }
 )";
 
-constexpr std::string_view kRayShadow = R"(vec4 ray_shadow(vec2 uv) {
+constexpr std::string_view kRayShadow = R"(vec4 ray_shadow(vec2 uv, float depth) {
     // (A helper's colour is seen by nobody, and no texture is looked up by it.)
     if (helperInvocationEXT()) return vec4(1.0, 1.0, 1.0, 1.0);
     RayFrame f = RayFrame(dc.ps_buf[15].xy);
     vec2 sum = vec2(0.0);
     uint n = f.rays.x;
-    // Neighbouring pixels, two by two, take other places of the square between
-    // them: the edge's few steps become a fine pattern.
-    vec2 turn = f.rays.y != 0u ? vec2(uvec2(gl_FragCoord.xy) & 1u) - 0.5 : vec2(0.0);
     if (n == 1u) {
-        float z = ray_depth(f, uv + turn * f.depth.zw);
+        float z = ray_depth(f, uv, depth);
         sum = vec2(z, z * z);
     } else {
-        // Four, on a square turned so that each has its own row and column
-        // (taking turns: at its corners). The second pair only where the
-        // first, across from each other, did not meet things as deep.
-        vec2 a = f.rays.y != 0u ? vec2(-0.5) : vec2(-0.25, -0.75), b = vec2(-a.y, a.x);
-        float za = ray_depth(f, uv + (0.5 * turn + a) * f.depth.zw), zb = ray_depth(f, uv + (0.5 * turn - a) * f.depth.zw);
+        // Four, on a square turned so that each has its own row and column.
+        // The second pair only where the first, across from each other, did
+        // not meet things as deep.
+        const vec2 a = vec2(-0.25, -0.75), b = vec2(0.75, -0.25);
+        float za = ray_depth(f, uv + a * f.depth.zw, depth), zb = ray_depth(f, uv - a * f.depth.zw, depth);
         sum = vec2(za + zb, za * za + zb * zb);
         n = 2u;
-        if (abs(za - zb) > uintBitsToFloat(f.rays.z)) {
-            za = ray_depth(f, uv + (0.5 * turn + b) * f.depth.zw);
-            zb = ray_depth(f, uv + (0.5 * turn - b) * f.depth.zw);
+        if (abs(za - zb) > uintBitsToFloat(f.rays.y)) {
+            za = ray_depth(f, uv + b * f.depth.zw, depth);
+            zb = ray_depth(f, uv - b * f.depth.zw, depth);
             sum += vec2(za + zb, za * za + zb * zb);
             n = 4u;
         }
@@ -184,6 +169,65 @@ constexpr std::string_view kRayShadow = R"(vec4 ray_shadow(vec2 uv) {
 }
 
 )";
+
+// One ray a pixel, shared: the four pixels of a quad each send theirs through
+// another of those four places, and take the mean of all. The softness of
+// four rays for the price of one. (Helper pixels send theirs too: a triangle's
+// edge would show where the quad across it has fewer.)
+constexpr std::string_view kRayShadowShared = R"(vec4 ray_shadow(vec2 uv, float depth) {
+    RayFrame f = RayFrame(dc.ps_buf[15].xy);
+    const vec2 at[4] = vec2[4](vec2(-0.25, -0.75), vec2(0.75, -0.25), vec2(-0.75, 0.25), vec2(0.25, 0.75));
+    uvec2 q = uvec2(gl_FragCoord.xy) & 1u;
+    float z = ray_depth(f, uv + at[q.x + 2u * q.y] * f.depth.zw, depth);
+    vec2 sum = vec2(z, z * z);
+    sum += subgroupQuadSwapHorizontal(sum);
+    sum += subgroupQuadSwapVertical(sum);
+    sum *= 65535.0 / 65280.0 / 4.0;
+    return vec4(sum.x, 0.0, sum.y, 0.0);
+}
+
+)";
+
+// The receiver's own depth in the map, as an expression of the shader's
+// inputs: the coordinates the picture is read at are x / w and y / w of one
+// of them, its z / w is the depth. Empty: not plain to see.
+std::string receiver_depth(const std::string& glsl) {
+    const size_t start = glsl.find("void main() {"), read = glsl.find(kRead);
+    const std::string_view before = std::string_view(glsl).substr(start, read - start);
+    const std::string_view at = std::string_view(glsl).substr(read + kRead.size(), 120);
+    const std::vector<std::string_view> uv = variables(at.substr(0, at.find(")))")));
+    if (uv.size() != 2) return {};
+    // The last value `name` got before `end`, and where.
+    const auto value = [&](std::string_view name, size_t& end) -> std::string_view {
+        const std::string assigned = std::string(name) + " = ";
+        for (size_t p = before.rfind(assigned, end); p != std::string_view::npos && p != 0; p = before.rfind(assigned, p - 1)) {
+            const char c = before[p - 1];
+            if (c != ' ') continue;
+            const size_t from = p + assigned.size(), stop = before.find(';', from);
+            if (stop == std::string_view::npos) return {};
+            end = p;
+            return before.substr(from, stop - from);
+        }
+        return {};
+    };
+    std::string_view reg[2];
+    for (int i = 0; i < 2; ++i) {
+        size_t end = before.size();
+        const std::string_view moved = value(uv[i], end);
+        if (moved.empty() || end == 0) return {};
+        --end;
+        for (const std::string_view v : variables(value(moved, end))) {
+            if (v.starts_with("R[") && v.back() == "xy"[i]) reg[i] = v.substr(0, v.find(']') + 1);
+        }
+    }
+    if (reg[0].empty() || reg[0] != reg[1]) return {};
+    const std::string input = std::string(reg[0]) + " = floatBitsToInt(v";
+    const size_t in = before.find(input);
+    if (in == std::string_view::npos) return {};
+    const size_t from = in + input.size() - 1, stop = before.find(')', from);
+    const std::string v(before.substr(from, stop - from));
+    return v + ".z / " + v + ".w";
+}
 
 } // namespace
 
@@ -240,13 +284,23 @@ bool receives_shadow(const std::string& glsl) {
     return places == 1;
 }
 
-bool use_ray_shadows(std::string& glsl) {
+bool use_ray_shadows(std::string& glsl, bool share) {
     if (!receives_shadow(glsl)) return false;
+    // Shared only where all four pixels come to the read: no thread has been
+    // switched off before it.
+    const size_t main_at = glsl.find("void main() {");
+    const std::string_view before = std::string_view(glsl).substr(main_at, glsl.find(kRead) - main_at);
+    share = share && count(before, "act = ") == count(before, "bool act = true;") + count(before, "act = st");
     const size_t version_end = glsl.find('\n'); // (#version, always first)
     if (!glsl.starts_with("#version") || version_end == std::string::npos) return false;
-    glsl.replace(glsl.find(kRead), kRead.size(), "ray_shadow(vec2(");
-    glsl.insert(glsl.find("void main() {"), std::string(kRayDepth) + std::string(kRayShadow));
-    glsl.insert(version_end + 1, "#extension GL_EXT_ray_query : require\n#extension GL_EXT_demote_to_helper_invocation : require\n");
+    const std::string depth = receiver_depth(glsl);
+    const size_t read = glsl.find(kRead), end = glsl.find("))", read + kRead.size()); // (vec2(a(R[1].x), a(R[1].y)))
+    if (end == std::string::npos || glsl.compare(end, 3, ")))") != 0) return false;
+    glsl.replace(end + 2, 1, ", " + (depth.empty() ? "1.0" : depth) + ")");
+    glsl.replace(read, kRead.size(), "ray_shadow(vec2(");
+    glsl.insert(glsl.find("void main() {"), std::string(kRayDepth) + std::string(share ? kRayShadowShared : kRayShadow));
+    glsl.insert(version_end + 1, std::string("#extension GL_EXT_ray_query : require\n#extension GL_EXT_demote_to_helper_invocation : require\n") +
+                                      (share ? "#extension GL_KHR_shader_subgroup_quad : require\n" : ""));
     return true;
 }
 
@@ -270,7 +324,7 @@ void main() {
     vec2 sum = vec2(0.0);
     for (int i = 0; i < 5; ++i) {
         vec2 step = i == 4 ? vec2(0.0) : vec2((i & 1) * 2 - 1, (i & 2) - 1);
-        float z = ray_depth(RayFrame(job.frame), (vec2(at) + 0.5 + step) / float(job.size));
+        float z = ray_depth(RayFrame(job.frame), (vec2(at) + 0.5 + step) / float(job.size), 1.0);
         sum += vec2(z, z * z) / 5.0;
     }
     Out(job.to).w[at.y * job.size + at.x] = two_bytes(sum.x) | two_bytes(sum.y) << 16;

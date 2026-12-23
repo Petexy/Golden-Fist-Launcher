@@ -966,7 +966,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
                       static_cast<unsigned long long>(key));
         std::ofstream(std::filesystem::path(dir) / name) << info.glsl;
     }
-    rays = rays && use_ray_shadows(info.glsl); // (not of the known form: the shader as it is)
+    rays = rays && use_ray_shadows(info.glsl, ray_share()); // (not of the known form: the shader as it is)
     // Environments that translate alike share a module, and so pipelines:
     // the key also covers state a shader does not depend on (textures the
     // title left bound to slots it does not sample, other stages' links).

@@ -3,6 +3,7 @@
 #include "gpu/vulkan/ray_shadow_math.h"
 #include "latte/shadow_lookup.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <random>
@@ -36,9 +37,22 @@ void lookup() {
     assert(receives_shadow(s));
     assert(use_ray_shadows(s));
     assert(s.find("texture(tex13") == std::string::npos); // nothing of the map is left
-    assert(s.find("floatBitsToInt(ray_shadow(vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))))") != std::string::npos);
+    assert(s.find("floatBitsToInt(ray_shadow(vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y)), 1.0))") != std::string::npos);
     assert(s.starts_with("#version 460\n#extension GL_EXT_ray_query : require\n"));
     assert(!receives_shadow(s) && !use_ray_shadows(s)); // once
+    // The receiver's own depth, where its place in the map is one of its inputs divided by w.
+    s = shader();
+    s.insert(s.find("            ivec4 r"), "    R[4] = floatBitsToInt(v3);\n"
+             "            int tx = floatBitsToInt(intBitsToFloat(R[4].x) * intBitsToFloat(PSv));\n"
+             "            int ty = floatBitsToInt(intBitsToFloat(R[4].y) * intBitsToFloat(PSv));\n"
+             "            R[2].x = tx;\n            R[2].y = ty;\n");
+    assert(use_ray_shadows(s) && s.find("intBitsToFloat(R[2].y)), v3.z / v3.w))") != std::string::npos);
+    // Shared by the quad, but not after a thread may have been switched off.
+    s = shader();
+    assert(use_ray_shadows(s, true) && s.find("subgroupQuadSwapHorizontal") != std::string::npos);
+    s = shader();
+    s.insert(s.find("            ivec4 r"), "            act = tx != 0;\n");
+    assert(use_ray_shadows(s, true) && s.find("subgroupQuadSwapHorizontal") == std::string::npos);
 
     // Not of the form: left as they are.
     const auto same = [](std::string x) {
@@ -178,6 +192,51 @@ void maps() {
     assert(!ray::map_of(flat).ok);
 }
 
+// Never wrong about a triangle, wherever its corners are and however the texture goes on past its edges.
+void cut_outs() {
+    std::mt19937 random(3);
+    std::uniform_real_distribution<float> u(0, 1);
+    size_t told = 0;
+    for (int n = 0; n < 300; ++n) {
+        const uint32_t w = 8u << (random() % 4), h = 4u << (random() % 5);
+        std::vector<uint8_t> alpha(w * h, 255);
+        const uint32_t x0 = random() % w, y0 = random() % h; // (a part of it empty, a part between)
+        for (uint32_t y = y0; y < h; ++y) {
+            for (uint32_t x = x0; x < w; ++x) alpha[y * w + x] = n % 3 == 0 ? 10 : 0;
+        }
+        const ray::AlphaBlocks blocks = ray::AlphaBlocks::of(alpha.data(), w, h, w);
+        for (int t = 0; t < 50; ++t) {
+            const float size = t % 5 == 0 ? 3.0f : 0.2f, ou = 6 * u(random) - 3, ov = 6 * u(random) - 3;
+            float uv[6];
+            for (int k = 0; k < 6; ++k) uv[k] = (k & 1 ? ov : ou) + size * u(random);
+            const uint32_t wrap = random() % 3;
+            const int what = blocks.triangle(uv, wrap, wrap, 0.1f);
+            told += what != 0;
+            for (int s = 0; s < 40 && what != 0; ++s) {
+                float a = u(random), b = u(random);
+                if (a + b > 1) a = 1 - a, b = 1 - b;
+                const float p[2] = {(uv[0] * (1 - a - b) + uv[2] * a + uv[4] * b) * float(w) - 0.5f,
+                                    (uv[1] * (1 - a - b) + uv[3] * a + uv[5] * b) * float(h) - 0.5f};
+                const auto place = [&](int i, int n_) { // (the shader's ray_wrap)
+                    if (wrap == 2) return std::clamp(i, 0, n_ - 1);
+                    if (wrap == 1) {
+                        const int m = i - 2 * n_ * int(std::floor(float(i) / float(2 * n_)));
+                        return m < n_ ? m : 2 * n_ - 1 - m;
+                    }
+                    return i - n_ * int(std::floor(float(i) / float(n_)));
+                };
+                const int ix = int(std::floor(p[0])), iy = int(std::floor(p[1]));
+                const float fx = p[0] - float(ix), fy = p[1] - float(iy);
+                const auto at = [&](int x, int y) { return float(alpha[size_t(place(y, int(h))) * w + size_t(place(x, int(w)))]); };
+                const float value = (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
+                assert((value >= 25.5f) == (what > 0) || std::abs(value - 25.5f) < 0.01f);
+            }
+        }
+    }
+    assert(told > 3000); // (and says something about most)
+    assert(ray::half(0x3C00) == 1 && ray::half(0xC000) == -2 && ray::half(0x3555) > 0.333f && ray::half(0x3555) < 0.3334f && ray::half(1) > 0 && ray::half(0) == 0);
+}
+
 void memory() {
     ray::Pieces pieces(256);
     assert(!pieces.take(1).valid());
@@ -201,6 +260,7 @@ int main() {
     lookup();
     triangle_lists();
     maps();
+    cut_outs();
     memory();
     return 0;
 }

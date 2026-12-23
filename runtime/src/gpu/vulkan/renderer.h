@@ -587,6 +587,7 @@ private:
     // draw.cpp: a draw that reads it, and what its shader with rays needs.
     bool ray_wanted(const Registers& regs) const;
     void ray_give(latte::abi::DrawConstants& dc);
+    bool ray_share() const;
     void ray_kept(); // (one whose shader is not of the known form: the map)
     void ray_statistics();
 
