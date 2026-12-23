@@ -12,6 +12,9 @@
 //    acceleration structures: the stage's meshes one each, kept by their
 //    contents; the skinned ones anew every frame from the vertices the
 //    stream-out draws just wrote; and a top level one of them all;
+//  - the title's draws of the map and the picture, which nobody reads then,
+//    go: they are recorded into a command buffer of their own (ray_open),
+//    which is not sent (ray_leave_out);
 //  - the scene's draws that read the picture get their shader with rays in
 //    the read's place (ray_wanted, ray_give), which find what the map would
 //    hold there: the depth of the thing nearest the light. What the title
@@ -19,8 +22,8 @@
 //
 // Whatever does not fit (a caster drawn in a way not known, a shader without
 // the one read, a driver that cannot build from guest memory) leaves the
-// title's map in use, whole: for that pass, or that shader. Never both in one
-// pixel.
+// title's map in use, whole: for that pass, or that shader (its picture filled
+// by rays where the map was left out: ray_fill). Never both in one pixel.
 //
 // An extra frame (interpolate.cpp) draws the same casters with places and a
 // map matrix between two frames': the skinned meshes are the frame's, only
@@ -175,6 +178,7 @@ struct Renderer::RayShadows {
     uint32_t rays = 1;
     float spread = 1.5f; // of the title's map's texels to each side: the width of its own blur
     bool dither = false;
+    float alike = 0.001f;
     bool statistics = false;
     uint32_t scratch_alignment = 256;
 
@@ -220,6 +224,14 @@ struct Renderer::RayShadows {
 
     // The picture the rays stand in for: its target; null: none (yet).
     const Target* picture = nullptr;
+    // The map's draws in a command buffer of their own: since which of the
+    // renderer's other work (side_work_); and whether they were left out, so
+    // that the picture holds nothing of this pass.
+    bool open = false, left_out = false, keep_map = false;
+    uint64_t open_side_work = 0;
+    Buffer fill_texels;
+    VkPipelineLayout fill_layout = VK_NULL_HANDLE;
+    VkPipeline fill_pipeline = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout alpha_set = VK_NULL_HANDLE;
     VkPipelineLayout alpha_layout = VK_NULL_HANDLE;
@@ -232,7 +244,7 @@ struct Renderer::RayShadows {
     bool query_written[kTimed] = {};
     uint32_t query_next = 0;
     double window = 0, gpu_ms = 0, gpu_max = 0, cpu_ms = 0, cpu_max = 0, note_ms = 0;
-    uint64_t timed = 0, builds = 0, casters_seen = 0, replaced = 0, kept = 0, new_meshes = 0, failures = 0;
+    uint64_t timed = 0, builds = 0, casters_seen = 0, replaced = 0, kept = 0, new_meshes = 0, failures = 0, left = 0, fills = 0;
     uint64_t swept = 0;
 };
 
@@ -259,6 +271,8 @@ void Renderer::ray_start() {
     if (const char* n = std::getenv("TTT2_RT_RAYS")) x->rays = std::atoi(n) >= 4 ? 4 : 1;
     if (const char* s = std::getenv("TTT2_RT_SPREAD")) x->spread = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 8.0f);
     if (const char* s = std::getenv("TTT2_RT_DITHER")) x->dither = *s == '1';
+    if (const char* s = std::getenv("TTT2_RT_ALIKE")) x->alike = static_cast<float>(std::atof(s));
+    x->keep_map = std::getenv("TTT2_RT_KEEP_MAP") != nullptr;
     x->statistics = std::getenv("TTT2_RT_STATS") != nullptr;
     x->data.usage = kInput | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     x->data.flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -293,6 +307,11 @@ void Renderer::ray_stop() {
     }
     for (auto& f : x.frames) ctx_.destroy_buffer(f.buffer);
     ctx_.destroy_buffer(x.scratch);
+    ctx_.destroy_buffer(x.fill_texels);
+    if (x.fill_pipeline != VK_NULL_HANDLE) {
+        vkDestroyPipeline(ctx_.device, x.fill_pipeline, nullptr);
+        vkDestroyPipelineLayout(ctx_.device, x.fill_layout, nullptr);
+    }
     vkDestroyQueryPool(ctx_.device, x.queries, nullptr);
     if (x.alpha_pipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(ctx_.device, x.alpha_pipeline, nullptr);
@@ -319,6 +338,52 @@ void Renderer::ray_cleared(const Target* depth) {
 // buffer of the title's own size (never one of the screen's).
 bool Renderer::ray_map(const Target* depth) const {
     return depth != nullptr && depth->format == 0x80E && depth->pitch == depth->height && !depth->scale.upscaled();
+}
+
+// Before the first draw into the map of a pass: what was recorded goes, and
+// the map's draws come into a command buffer of their own.
+void Renderer::ray_open() {
+    RayShadows& x = *rays_;
+    if (x.open || x.keep_map) return;
+    submit(false);
+    x.open = true;
+    x.open_side_work = side_work_;
+}
+
+bool Renderer::ray_opened() const { return rays_->open; }
+
+// The map's draws thrown away, if the command buffer holds nothing else (a
+// texture loaded on the way, an image made); false: they are sent.
+bool Renderer::ray_leave_out() {
+    RayShadows& x = *rays_;
+    if (!x.open || side_work_ != x.open_side_work) return false;
+    if (!recording_) return true;
+    if (rendering_) vkCmdEndRendering(cmd_);
+    rendering_ = false;
+    VK_CHECK(vkEndCommandBuffer(cmd_));
+    Slot& slot = slots_[slot_];
+    slot.value = 0; // (never sent: nothing to wait for, no time of it)
+    if (!slot.descriptors.pools.empty()) reset_descriptor_pools(slot.descriptors);
+    recording_ = false;
+    bound_pipeline_ = nullptr;
+    dynamic_valid_ = false;
+    chunks_touched_ = video_chunks_touched_ = 0;
+    return true;
+}
+
+// Whether a draw turns the map into the picture (one square of the map's
+// size, from the map alone): by what its registers name, its textures not
+// touched yet.
+bool Renderer::ray_converts(const Registers& regs, const Draw& d, const Target* color, uint32_t color_count,
+                            const Target* depth) const {
+    const RayShadows& x = *rays_;
+    if (x.map == nullptr || color == nullptr || color_count != 1 || depth != nullptr || d.count > 4 ||
+        color->pitch != x.map->pitch || color->height != x.map->height || color->image.format != VK_FORMAT_R8G8B8A8_UNORM) {
+        return false;
+    }
+    const uint32_t base = kResourceBase + resource::kPsTexture * resource::kWords * 4;
+    return (regs[base + 24] >> 30) == (resource::kTypeValidTexture >> 30) &&
+           ((regs[base + 8] << 8) & ~0x700u) == (x.map->address & ~0x700u);
 }
 
 void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
@@ -582,17 +647,23 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
 
 // The title draws its map (`depth`) into the picture its scene reads
 // (`picture`): the casters noted since the map's clear become structures.
-void Renderer::ray_convert(const Target* depth, const Target* picture) {
+// True: the map's draws were left out, and this one is to be.
+bool Renderer::ray_convert(const Target* picture) {
     RayShadows& x = *rays_;
+    const Target* const depth = x.map;
     x.picture = nullptr;
-    if (x.map != depth) return;
+    const bool open = x.open;
     const char* const failed = x.failed != nullptr ? x.failed : !x.casters.empty() && !x.matrix_set ? "no light" : nullptr;
     const ray::Map map = failed == nullptr && x.matrix_set ? ray::map_of(x.matrix) : ray::Map{};
     if (failed != nullptr || (!x.casters.empty() && !map.ok)) {
         ++x.failures;
         report_ray_failure(failed != nullptr ? failed : "the light's matrix");
-        return;
+        x.open = false;
+        return false;
     }
+    x.left_out = open && ray_leave_out();
+    x.left += x.left_out;
+    x.open = false;
     const double start = now_ms();
     ray_free();
 
@@ -615,6 +686,7 @@ void Renderer::ray_convert(const Target* depth, const Target* picture) {
     RayFrame head{};
     head.rays = x.rays;
     head.dither = x.dither;
+    head.alike = x.alike;
     head.spread[0] = head.spread[1] = x.spread / static_cast<float>(depth->pitch);
     RayCaster* const table = reinterpret_cast<RayCaster*>(f.buffer.mapped + casters_at);
     auto* const instances = reinterpret_cast<VkAccelerationStructureInstanceKHR*>(f.buffer.mapped + instances_at);
@@ -840,6 +912,79 @@ void Renderer::ray_convert(const Target* depth, const Target* picture) {
     x.casters_seen += x.casters.size();
     x.cpu_ms += ms;
     x.cpu_max = std::max(x.cpu_max, ms);
+    return x.left_out;
+}
+
+// The picture, for a shader that reads it as the title does though the map
+// was left out: made by rays, as large and as soft as the title's.
+bool Renderer::ray_missing(const Texture& t) const {
+    const RayShadows& x = *rays_;
+    const Target* const from = t.viewed != nullptr ? t.viewed : t.source;
+    return x.left_out && x.picture != nullptr && from == x.picture;
+}
+
+void Renderer::ray_fill() {
+    RayShadows& x = *rays_;
+    Target& t = const_cast<Target&>(*x.picture);
+    if (x.fill_pipeline == VK_NULL_HANDLE) {
+        const std::string glsl = ray_picture_shader();
+        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
+        VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pli.pushConstantRangeCount = 1;
+        pli.pPushConstantRanges = &range;
+        VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &x.fill_layout));
+        x.fill_pipeline = ray_compute(glsl.c_str(), x.fill_layout);
+    }
+    const VkDeviceSize bytes = VkDeviceSize{t.pitch} * t.height * 4;
+    if (x.fill_texels.size < bytes) {
+        if (x.fill_texels.buffer != VK_NULL_HANDLE) x.gone.push_back({submitted_ + 1, {}, {}, x.fill_texels});
+        x.fill_texels = ctx_.create_buffer(bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                           VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    }
+    if (rendering_) end_rendering();
+    else barrier();
+    RayShadows::Frame& f = x.frames[x.frame];
+    f.value = submitted_ + 1;
+    const uint32_t job[5] = {static_cast<uint32_t>(f.buffer.address), static_cast<uint32_t>(f.buffer.address >> 32),
+                             static_cast<uint32_t>(x.fill_texels.address), static_cast<uint32_t>(x.fill_texels.address >> 32), t.pitch};
+    vkCmdBindPipeline(cmd(), VK_PIPELINE_BIND_POINT_COMPUTE, x.fill_pipeline);
+    vkCmdPushConstants(cmd(), x.fill_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(job), job);
+    vkCmdDispatch(cmd(), (t.pitch + 7) / 8, (t.height + 7) / 8, 1);
+    barrier();
+    VkBufferImageCopy region{};
+    region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    region.imageExtent = {t.pitch, t.height, 1};
+    t.clear_aspect = 0;
+    vkCmdCopyBufferToImage(cmd(), x.fill_texels.buffer, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    barrier();
+    t.written = stamp();
+    note_target_written(&t);
+    x.left_out = false;
+    ++x.fills;
+}
+
+VkPipeline Renderer::ray_compute(const char* glsl, VkPipelineLayout layout) {
+    shaderc_compile_options_t options = shaderc_compile_options_initialize();
+    shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
+    shaderc_compilation_result_t result =
+        shaderc_compile_into_spv(compiler_, glsl, std::strlen(glsl), shaderc_compute_shader, "rays", "main", options);
+    shaderc_compile_options_release(options);
+    if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
+        fatal("Vulkan: a shader of the ray traced shadows does not compile: %s", shaderc_result_get_error_message(result));
+    }
+    VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mci.codeSize = shaderc_result_get_length(result);
+    mci.pCode = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
+    VkShaderModule module;
+    VK_CHECK(vkCreateShaderModule(ctx_.device, &mci, nullptr, &module));
+    shaderc_result_release(result);
+    VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", nullptr};
+    cpi.layout = layout;
+    VkPipeline pipeline;
+    VK_CHECK(vkCreateComputePipelines(ctx_.device, VK_NULL_HANDLE, 1, &cpi, nullptr, &pipeline));
+    vkDestroyShaderModule(ctx_.device, module, nullptr);
+    return pipeline;
 }
 
 void Renderer::report_ray_failure(const char* why) {
@@ -856,20 +1001,6 @@ void Renderer::ray_copy_alpha() {
     for (const auto& c : x.casters) {
         if (c.alpha == nullptr || c.alpha->copied) continue;
         if (x.alpha_pipeline == VK_NULL_HANDLE) {
-            shaderc_compile_options_t options = shaderc_compile_options_initialize();
-            shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
-            shaderc_compilation_result_t result = shaderc_compile_into_spv(
-                compiler_, kAlphaShader, std::strlen(kAlphaShader), shaderc_compute_shader, "alpha", "main", options);
-            shaderc_compile_options_release(options);
-            if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
-                fatal("Vulkan: the alpha copy's shader does not compile: %s", shaderc_result_get_error_message(result));
-            }
-            VkShaderModuleCreateInfo mci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-            mci.codeSize = shaderc_result_get_length(result);
-            mci.pCode = reinterpret_cast<const uint32_t*>(shaderc_result_get_bytes(result));
-            VkShaderModule module;
-            VK_CHECK(vkCreateShaderModule(ctx_.device, &mci, nullptr, &module));
-            shaderc_result_release(result);
             const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
             VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
             dci.flags = set_layout_flags();
@@ -884,11 +1015,7 @@ void Renderer::ray_copy_alpha() {
             pli.pPushConstantRanges = &range;
             VK_CHECK(vkCreatePipelineLayout(ctx_.device, &pli, nullptr, &x.alpha_layout));
             note_set_layout(x.alpha_layout, x.alpha_set);
-            VkComputePipelineCreateInfo cpi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-            cpi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, module, "main", nullptr};
-            cpi.layout = x.alpha_layout;
-            VK_CHECK(vkCreateComputePipelines(ctx_.device, VK_NULL_HANDLE, 1, &cpi, nullptr, &x.alpha_pipeline));
-            vkDestroyShaderModule(ctx_.device, module, nullptr);
+            x.alpha_pipeline = ray_compute(kAlphaShader, x.alpha_layout);
             VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
             VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &x.alpha_sampler));
         }
@@ -982,15 +1109,16 @@ void Renderer::ray_statistics() {
         const double n = static_cast<double>(x.builds);
         std::fprintf(stderr, "ttt2: GPU: ray shadows: %llu passes, %.1f casters, structures %.3f ms on the GPU (%.3f the most), "
                              "%.3f ms (%.3f) and noting %.3f ms on the processor; %.1f draws with rays, %.1f with the map; "
-                             "%llu meshes new, %zu kept; %llu passes without; %.1f + %.1f MiB\n",
+                             "%llu meshes new, %zu kept; %llu passes without; the map left out %llu times, filled %llu; %.1f + %.1f MiB\n",
                      static_cast<unsigned long long>(x.builds), static_cast<double>(x.casters_seen) / n,
                      x.timed ? x.gpu_ms / static_cast<double>(x.timed) : 0, x.gpu_max, x.cpu_ms / n, x.cpu_max, x.note_ms / n,
                      static_cast<double>(x.replaced) / n, static_cast<double>(x.kept) / n,
                      static_cast<unsigned long long>(x.new_meshes), x.meshes.size(), static_cast<unsigned long long>(x.failures),
+                     static_cast<unsigned long long>(x.left), static_cast<unsigned long long>(x.fills),
                      static_cast<double>(x.data.pieces.used()) / 1048576, static_cast<double>(x.structures.pieces.used()) / 1048576);
     }
     x.gpu_ms = x.gpu_max = x.cpu_ms = x.cpu_max = x.note_ms = 0;
-    x.timed = x.builds = x.casters_seen = x.replaced = x.kept = x.new_meshes = x.failures = 0;
+    x.timed = x.builds = x.casters_seen = x.replaced = x.kept = x.new_meshes = x.failures = x.left = x.fills = 0;
 }
 
 } // namespace cafe::gpu::vk

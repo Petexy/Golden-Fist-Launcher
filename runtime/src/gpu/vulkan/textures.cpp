@@ -580,6 +580,7 @@ bool Renderer::load_texture_from_targets(Texture& t) {
     profile_mark("texture from target", sources[0]->address, scaled(r.width, scale.x), scaled(r.height, scale.y));
     t.source = sources[0];
     t.loaded = stamp();
+    ++side_work_;
     t.dirty = false;
     return true;
 }
@@ -609,6 +610,7 @@ void Renderer::load_texture(Texture& t) {
                 copy_depth_to_texture(*src, t, r.width, r.height);
                 t.source = src;
                 t.loaded = stamp();
+                ++side_work_;
                 t.dirty = false;
             }
             return;
@@ -645,6 +647,7 @@ void Renderer::load_texture(Texture& t) {
     t.hash = h;
     t.source = nullptr;
     t.loaded = stamp();
+    ++side_work_;
 
     const uint32_t first_non_macro = (s.swizzle >> 16) & 0xFF;
     const uint32_t block = f.compressed ? 4 : 1;

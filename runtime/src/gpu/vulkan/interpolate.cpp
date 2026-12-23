@@ -523,6 +523,7 @@ void Renderer::note_target_read(const Target* c) {
 
 void Renderer::copy_image(const Image& src, const Image& dst) {
     if (bench_.flags & Bench::kNoCopies) return;
+    ++side_work_;
     end_rendering();
     barrier();
     VkImageCopy region{};

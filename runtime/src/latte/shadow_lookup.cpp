@@ -76,7 +76,7 @@ size_t count(std::string_view text, std::string_view what) {
 // front plane), and the mean and the mean square of the pixel's rays into
 // what the picture would give (unpacked by the shader as 65280 x + 255 y, over
 // 65535: all in x, and as fine as a float is).
-constexpr std::string_view kRays = R"(
+constexpr std::string_view kRayDepth = R"(
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer RayFrame {
     vec4 back[3];
     vec4 light;
@@ -96,6 +96,7 @@ int ray_wrap(int i, int n, uint how) {
 }
 bool ray_blocked(RayCasters casters, uint at, uint triangle, vec2 b) {
     uvec4 where = casters.v[2u * at], how = casters.v[2u * at + 1u];
+    if (where.zw == uvec2(0u)) return true;
     RayWords corners = RayWords(where.xy), alpha = RayWords(where.zw);
     vec2 a0 = unpackHalf2x16(corners.w[3u * triangle]), a1 = unpackHalf2x16(corners.w[3u * triangle + 1u]),
          a2 = unpackHalf2x16(corners.w[3u * triangle + 2u]);
@@ -135,20 +136,34 @@ float ray_depth(RayFrame f, vec2 uv) {
     float bias = uintBitsToFloat(casters.v[2u * at + 1u].z);
     return clamp(per_unit * (rayQueryGetIntersectionTEXT(q, true) - f.light.w) - bias, 0.0, 1.0);
 }
-vec4 ray_shadow(vec2 uv) {
+)";
+
+constexpr std::string_view kRayShadow = R"(vec4 ray_shadow(vec2 uv) {
+    // (A helper's colour is seen by nobody, and no texture is looked up by it.)
+    if (helperInvocationEXT()) return vec4(1.0, 1.0, 1.0, 1.0);
     RayFrame f = RayFrame(dc.ps_buf[15].xy);
     vec2 sum = vec2(0.0);
     uint n = f.rays.x;
     // Neighbouring pixels, two by two, take other places of the square between
     // them: the edge's few steps become a fine pattern.
     vec2 turn = f.rays.y != 0u ? vec2(uvec2(gl_FragCoord.xy) & 1u) - 0.5 : vec2(0.0);
-    for (uint i = 0u; i < n; ++i) {
-        // One in the middle; four on a square turned so that each has its own row and column.
-        vec2 at = n == 1u          ? turn
-                  : f.rays.y != 0u ? vec2(i & 1u, i >> 1u) - 0.5 + 0.5 * turn
-                                   : vec2[4](vec2(-0.25, -0.75), vec2(0.75, -0.25), vec2(-0.75, 0.25), vec2(0.25, 0.75))[i & 3u];
-        float z = ray_depth(f, uv + at * f.depth.zw);
-        sum += vec2(z, z * z);
+    if (n == 1u) {
+        float z = ray_depth(f, uv + turn * f.depth.zw);
+        sum = vec2(z, z * z);
+    } else {
+        // Four, on a square turned so that each has its own row and column
+        // (taking turns: at its corners). The second pair only where the
+        // first, across from each other, did not meet things as deep.
+        vec2 a = f.rays.y != 0u ? vec2(-0.5) : vec2(-0.25, -0.75), b = vec2(-a.y, a.x);
+        float za = ray_depth(f, uv + (0.5 * turn + a) * f.depth.zw), zb = ray_depth(f, uv + (0.5 * turn - a) * f.depth.zw);
+        sum = vec2(za + zb, za * za + zb * zb);
+        n = 2u;
+        if (abs(za - zb) > uintBitsToFloat(f.rays.z)) {
+            za = ray_depth(f, uv + (0.5 * turn + b) * f.depth.zw);
+            zb = ray_depth(f, uv + (0.5 * turn - b) * f.depth.zw);
+            sum += vec2(za + zb, za * za + zb * zb);
+            n = 4u;
+        }
     }
     sum *= 65535.0 / 65280.0 / float(n);
     return vec4(sum.x, 0.0, sum.y, 0.0);
@@ -216,9 +231,37 @@ bool use_ray_shadows(std::string& glsl) {
     const size_t version_end = glsl.find('\n'); // (#version, always first)
     if (!glsl.starts_with("#version") || version_end == std::string::npos) return false;
     glsl.replace(glsl.find(kRead), kRead.size(), "ray_shadow(vec2(");
-    glsl.insert(glsl.find("void main() {"), kRays);
-    glsl.insert(version_end + 1, "#extension GL_EXT_ray_query : require\n");
+    glsl.insert(glsl.find("void main() {"), std::string(kRayDepth) + std::string(kRayShadow));
+    glsl.insert(version_end + 1, "#extension GL_EXT_ray_query : require\n#extension GL_EXT_demote_to_helper_invocation : require\n");
     return true;
+}
+
+std::string ray_picture_shader() {
+    return "#version 460\n"
+           "#extension GL_EXT_ray_query : require\n"
+           "#extension GL_EXT_buffer_reference : require\n"
+           "#extension GL_EXT_buffer_reference_uvec2 : require\n"
+           "layout(local_size_x = 8, local_size_y = 8) in;\n" +
+           std::string(kRayDepth) + R"(
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Out { uint w[]; };
+layout(push_constant) uniform Job { uvec2 frame; uvec2 to; uint size; } job;
+uint two_bytes(float v) {
+    uint n = uint(clamp(v, 0.0, 1.0) * 65535.0 + 0.5);
+    return n >> 8 | (n & 0xFFu) << 8;
+}
+void main() {
+    uvec2 at = gl_GlobalInvocationID.xy;
+    if (at.x >= job.size || at.y >= job.size) return;
+    // The five places the title's own conversion takes: the texel and its four corners' neighbours.
+    vec2 sum = vec2(0.0);
+    for (int i = 0; i < 5; ++i) {
+        vec2 step = i == 4 ? vec2(0.0) : vec2((i & 1) * 2 - 1, (i & 2) - 1);
+        float z = ray_depth(RayFrame(job.frame), (vec2(at) + 0.5 + step) / float(job.size));
+        sum += vec2(z, z * z) / 5.0;
+    }
+    Out(job.to).w[at.y * job.size + at.x] = two_bytes(sum.x) | two_bytes(sum.y) << 16;
+}
+)";
 }
 
 } // namespace cafe::latte

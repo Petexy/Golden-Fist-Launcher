@@ -255,6 +255,7 @@ void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buf
 void Renderer::do_clear(const Target& target) {
     if (target.clear_aspect == 0) return;
     Target& t = const_cast<Target&>(target);
+    ++side_work_;
     end_rendering();
     barrier();
     const VkImageSubresourceRange range{t.clear_aspect, 0, 1, 0, 1};

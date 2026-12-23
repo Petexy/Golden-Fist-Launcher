@@ -411,6 +411,7 @@ void Renderer::end_rendering() {
 Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height,
                              uint32_t layers, uint32_t levels, VkImageUsageFlags usage, VkImageViewType view_type,
                              bool shared) {
+    ++side_work_;
     Image img;
     img.format = format;
     img.aspect = aspect;

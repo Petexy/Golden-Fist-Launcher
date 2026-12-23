@@ -1693,6 +1693,14 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // of the same draw, from the same data, compared.)
     const bool so_check = so_writes_now && replaying_ && !so_compute && (bench_.flags & Bench::kSoCheck);
 
+    // Ray traced shadows (ray_shadows.cpp): the title's draws into its shadow
+    // map, noted below; and that map drawn into the picture its scene reads,
+    // where all of them are there.
+    if (rays_ != nullptr && !stream_out && !rasterizer_discard) {
+        if (color_count == 0 && ray_map(depth) && ((depth_control >> 2) & 1)) ray_open();
+        else if (ray_converts(regs, d, colors[0], color_count, depth) && ray_convert(colors[0])) return;
+    }
+
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
     // appear once that is there. Only where that delays a part of the
@@ -1865,6 +1873,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 continue;
             }
             const Texture* t = texture(words);
+            if (rays_ != nullptr && t != nullptr && !(s->rays && slot == kShadowSlot) && ray_missing(*t)) {
+                ray_fill();
+                t = texture(words);
+            }
             if (t == nullptr) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
@@ -1888,13 +1900,6 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         !bind_textures(ps, resource::kPsTexture, sampler::kPs, reg::TD_PS_SAMPLER_BORDER0_RED, ps_textures)) {
         ++skipped_draws_;
         return;
-    }
-    // The title's shadow map drawn into the picture its scene reads: its
-    // casters are all there (ray_shadows.cpp).
-    if (rays_ != nullptr && picture != nullptr && color_count == 1 && colors[0] != nullptr && depth == nullptr && !stream_out &&
-        d.count <= 4) {
-        const Target* const from = picture->viewed != nullptr ? picture->viewed : picture->source;
-        if (ray_map(from) && colors[0]->pitch == from->pitch && colors[0]->height == from->height) ray_convert(from, colors[0]);
     }
     // The upscaler's slot (upscale.cpp): the game's stretch of its scene
     // into the TV image (one target, no depth buffer, a render target's
@@ -2451,7 +2456,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // GPU time (the fight's scene at 640 pixels instead of 1024 on an M1).
     // Not within a pass: that would store and load its targets.
     const bool new_pass = !rendering_ || pass_depth_ != depth || !std::equal(colors.begin(), colors.end(), pass_colors_.begin());
-    if (new_pass && recording_ && !bench_.on && !profiling_ && now_ms() / 1000.0 - recording_time_ >= 0.001) {
+    if (new_pass && recording_ && !bench_.on && !profiling_ && !(rays_ != nullptr && ray_opened()) && now_ms() / 1000.0 - recording_time_ >= 0.001) {
         const uint32_t touched = chunks_touched_; // (with the uploads for this draw, which the next command buffer reads)
         submit(false);
         chunks_touched_ = touched;

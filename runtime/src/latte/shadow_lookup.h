@@ -37,6 +37,11 @@ bool receives_shadow(const std::string& glsl);
 constexpr unsigned kRayBuffer = 15;
 bool use_ray_shadows(std::string& glsl);
 
+// A compute shader that fills the shadow picture itself by rays, for a shader
+// that reads it in a way not known where the map was left out: push constants
+// { the RayFrame's address, that of size x size texels of RGBA8, size }.
+std::string ray_picture_shader();
+
 // What the shader reads there. The map's coordinates (u, v, 0 to 1) and depth
 // (0 the front plane, 1 the far one) of a world point p are p x M divided by
 // w; along the light only the depth changes, linearly.
@@ -50,7 +55,8 @@ struct RayFrame {
     uint32_t casters[2];   // the address of a RayCaster for each geometry
     uint32_t rays;         // per pixel, 1 or 4
     uint32_t dither;       // 1: spread in turn over each two by two pixels
-    uint32_t pad[2];
+    float alike;           // four rays: the difference in depth up to which two are enough
+    uint32_t pad;
 };
 static_assert(sizeof(RayFrame) == 112);
 

@@ -569,8 +569,18 @@ private:
     void ray_caster(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
                     const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const Target* depth, bool plain,
                     VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
+    void ray_open(); // (before the first of them)
+    bool ray_opened() const;
     // draw.cpp: the draw of the map into the picture the scene reads.
-    void ray_convert(const Target* depth, const Target* picture);
+    bool ray_converts(const Registers& regs, const Draw& d, const Target* color, uint32_t color_count, const Target* depth) const;
+    bool ray_convert(const Target* picture);
+    bool ray_leave_out();
+    // draw.cpp: a texture that is the picture though it was left out, and the picture made after all.
+    bool ray_missing(const Texture& t) const;
+    void ray_fill();
+    VkPipeline ray_compute(const char* glsl, VkPipelineLayout layout);
+    // Images made and textures loaded, counted: work a command buffer holds besides its draws.
+    uint64_t side_work_ = 0;
     void ray_copy_alpha();
     void ray_free();
     void report_ray_failure(const char* why);
