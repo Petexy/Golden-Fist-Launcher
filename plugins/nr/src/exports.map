@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: MIT - only the plugin ABI (nr_plugin.h) leaves libttt2_nr.so */
+{
+  global:
+    ttt2_nr_abi;
+    ttt2_nr_supported;
+    ttt2_nr_patch_device_create;
+    ttt2_nr_create;
+    ttt2_nr_record;
+    ttt2_nr_set_controls;
+    ttt2_nr_destroy;
+    ttt2_nr_unload;
+  local:
+    *;
+};

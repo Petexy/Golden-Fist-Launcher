@@ -7,6 +7,8 @@
 
 #include "cafe/input.h"
 #include "cafe/runtime.h"
+#include "gpu/gpu.h"
+#include "gpu/nr_panel.h"
 #include "gpu/overlay.h"
 #include "host/display_settings.h"
 #include "host/keymap.h"
@@ -24,6 +26,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -156,6 +159,84 @@ void note_key(const SDL_Event& event) {
         break;
     case SDL_EVENT_WINDOW_FOCUS_LOST: g_keys.fill(false); break;
     default: break;
+    }
+}
+
+// Neural rendering's test panel (gpu/nr_panel.h), where there is one: F10,
+// and the arrows while it is open. True: the key is the panel's, the game
+// does not get it. An arrow held as it opens is let go in the game; one
+// pressed in it stays the panel's until it is let go, also when it closes.
+bool panel_key(const SDL_Event& event) {
+    namespace panel = gpu::nr_panel;
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) panel::release_all();
+    static std::array<bool, 4> taken{};
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) taken.fill(false);
+    if ((event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) || !panel::ready() ||
+        controller_keyboard(event.key.which)) {
+        return false;
+    }
+    constexpr std::array<SDL_Scancode, 4> kArrows{SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
+    const bool down = event.type == SDL_EVENT_KEY_DOWN;
+    if (event.key.scancode == SDL_SCANCODE_F10) {
+        if (down && !event.key.repeat) {
+            panel::toggle();
+            for (const SDL_Scancode a : kArrows) g_keys[a] = false;
+        }
+        return true;
+    }
+    for (size_t i = 0; i < kArrows.size(); ++i) {
+        if (event.key.scancode != kArrows[i]) continue;
+        const auto key = static_cast<panel::Key>(i);
+        if (!down) {
+            if (std::exchange(taken[i], false)) panel::release(key);
+            return false; // (let go in the game too, if it had it)
+        }
+        if (taken[i]) return true; // (held: the panel's own clock repeats it)
+        if (!panel::open()) return false;
+        if (!event.key.repeat) {
+            taken[i] = true;
+            panel::press(key);
+        }
+        return true;
+    }
+    return false;
+}
+
+// TTT2_FIGHT_KEYS="300:F10,320:Down,330:Right/30" (tests of the panel): keys
+// by SDL's names, pressed once the title shows that battle frame, for so
+// many of its frames (default 4), as if they came from the window.
+void test_keys() {
+    struct Press {
+        uint32_t frame, frames;
+        SDL_Scancode key;
+        bool down = false, done = false;
+    };
+    static std::vector<Press> presses = [] {
+        std::vector<Press> v;
+        for (const char* at = std::getenv("TTT2_FIGHT_KEYS"); at != nullptr && *at != '\0';) {
+            unsigned frame = 0, frames = 4;
+            char name[24] = "";
+            if (std::sscanf(at, "%u:%23[^,/]/%u", &frame, name, &frames) >= 2) {
+                if (const SDL_Scancode key = SDL_GetScancodeFromName(name); key != SDL_SCANCODE_UNKNOWN) {
+                    v.push_back({frame, frames, key});
+                }
+            }
+            at = std::strchr(at, ',');
+            if (at) ++at;
+        }
+        return v;
+    }();
+    const uint32_t shown = gpu::shown_fight_frame();
+    for (Press& p : presses) {
+        if (p.done || shown < p.frame) continue;
+        if (p.down && shown < p.frame + p.frames) continue;
+        SDL_Event event{};
+        event.type = p.down ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
+        event.key.scancode = p.key;
+        event.key.down = !p.down;
+        p.done = p.down;
+        p.down = !p.down;
+        if (!panel_key(event)) note_key(event);
     }
 }
 
@@ -693,8 +774,7 @@ bool leave_to_sdl(uint16_t vendor, uint16_t product) {
                             SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT));
 }
 
-void update_input() {
-    std::vector<DeviceState> devices;
+os::GamepadState keyboard_state() {
     os::GamepadState keyboard{};
     for (size_t i = 0; i < keymap::kInputCount; ++i) {
         if (!g_keys[g_keymap[i]]) continue;
@@ -702,7 +782,12 @@ void update_input() {
         keyboard.left_x += keymap::kInputs[i].stick_x;
         keyboard.left_y += keymap::kInputs[i].stick_y;
     }
-    devices.push_back({kKeyboard, keyboard});
+    return keyboard;
+}
+
+void update_input() {
+    std::vector<DeviceState> devices;
+    devices.push_back({kKeyboard, keyboard_state()});
 
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
@@ -892,6 +977,18 @@ void open_offscreen() {
 
 bool offscreen() { return g_offscreen; }
 
+void start_test_keys() {
+    if (std::getenv("TTT2_FIGHT_KEYS") == nullptr) return;
+    std::thread([] {
+        for (;;) {
+            gpu::nr_panel::tick();
+            test_keys();
+            assign({{kKeyboard, keyboard_state()}});
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        }
+    }).detach();
+}
+
 void set_window_icon(const std::vector<uint8_t>& rgba, uint32_t width, uint32_t height) {
     if (g_window == nullptr || rgba.size() < size_t{width} * height * 4) return;
     SDL_Surface* icon = SDL_CreateSurfaceFrom(static_cast<int>(width), static_cast<int>(height), SDL_PIXELFORMAT_RGBA32,
@@ -981,13 +1078,14 @@ bool run_event_loop(const std::function<bool()>& finished) {
         }
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (panel_key(event)) continue;
             note_controller(event);
             note_key(event);
             note_mouse(event);
             note_pad(event);
             switch (event.type) {
             case SDL_EVENT_QUIT:
-            case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return false;
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED: gpu::nr_panel::close(); return false;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             case SDL_EVENT_WINDOW_RESIZED: update_size(); break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
@@ -1003,6 +1101,8 @@ bool run_event_loop(const std::function<bool()>& finished) {
             default: break;
             }
         }
+        gpu::nr_panel::tick();
+        test_keys();
         update_input();
         std::this_thread::sleep_for(4ms);
     }

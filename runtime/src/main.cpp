@@ -8,6 +8,7 @@
 #include "cafe/vfs.h"
 
 #include "gpu/backend.h"
+#include "gpu/dlss5.h"
 
 #include "host/audio.h"
 #include "host/fast_cores.h"
@@ -136,6 +137,8 @@ int main(int argc, char** argv) {
         return install::run(std::vector<std::string>(argv + 1, argv + argc));
     }
     if (argc == 2 && std::strcmp(argv[1], "--precompile") == 0) return cafe::gpu::precompile_shaders();
+    if (argc == 2 && std::strcmp(argv[1], "--dlss5-check") == 0) return cafe::gpu::dlss5::check_command();
+    if (argc == 2 && std::strcmp(argv[1], "--dlss5-prepare") == 0) return cafe::gpu::dlss5::prepare_command();
     if (argc >= 2 && std::strcmp(argv[1], "--reduce-fighters") == 0) return cafe::title::fighter_detail::command_line(argc, argv);
     if (argc >= 2 && (std::strcmp(argv[1], "--help") == 0 || std::strcmp(argv[1], "-h") == 0)) {
         usage(argv[0]);
@@ -245,14 +248,23 @@ int main(int argc, char** argv) {
         }
     }
     host::open_audio();
-    if (headless) return run();
+    if (offscreen) host::start_test_keys();
+    if (headless) {
+        const int result = run();
+        gpu::dlss5::started(); // (a normal end: no crash, however soon)
+        return result;
+    }
     std::atomic<bool> finished{false};
     int result = 0;
     std::thread title([&] {
         result = run();
         finished = true;
     });
-    if (!host::run_event_loop([&] { return finished.load(); })) std::_Exit(0); // window closed
+    if (!host::run_event_loop([&] { return finished.load(); })) { // window closed
+        gpu::dlss5::started();
+        std::_Exit(0);
+    }
     title.join();
+    gpu::dlss5::started();
     return result;
 }

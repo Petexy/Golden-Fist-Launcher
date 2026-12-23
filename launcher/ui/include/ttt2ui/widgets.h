@@ -167,13 +167,14 @@ void group_header(Ui& ui, const std::string& id, const GroupHeaderSpec& spec, co
 // a finger's tap off the arrows only focuses it (Focus::tap_selects). `slide`: the direction of the last change
 // (-1/+1), the new value slides in from that side.
 struct SettingRowSpec {
-    std::string title{}, value{}, detail{};  // detail: a mono line under the title (folders)
+    std::string title{}, value{}, detail{};  // detail: a mono line under the title (a folder, "Experimental")
     // Every value it can show: its value box as wide as the widest, so that its arrows stay where they are when the
     // value changes (empty: as wide as this value).
     std::vector<std::string> values{};
     bool value_on = false;             // value shown as "on" (blue)
     bool chevron = false;              // a chevron instead of the selector (opens something)
     bool value_as_typed = false;       // the value in its own case (a name), not in capitals
+    bool detail_warn = false;          // the detail is a warning ("Experimental"), in its colour
     bool disabled = false;
     int slide = 1;
 };

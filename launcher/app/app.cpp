@@ -1274,6 +1274,9 @@ bool App::can_try_again() const {
     case m::TaskKind::kRemove: return !model_->task().spec().names.empty();
     case m::TaskKind::kPackages:
     case m::TaskKind::kFsr4:
+    case m::TaskKind::kDlss5:
+    case m::TaskKind::kRemoveDlss5:
+    case m::TaskKind::kRemoveFsr4:
     case m::TaskKind::kExportFile:
     case m::TaskKind::kFileImport: return true;
     default: return false;
@@ -1292,10 +1295,11 @@ void App::dialog_band() {
     // focus keeping its buttons in view.)
     L.crimson.scroll = L.blue.scroll = true;
     auto g = ttt2::ui::dialog_band(ui, "dlg", L);
+    const bool remove = d.id == "remove" || d.id == "remove-made"; // (a fighter; Settings' files)
     const std::string label = d.id == "uninstall"       ? tr("home.uninstall", "Uninstall")
                               : d.id == "stop-and-quit" ? tr("dialog.quit", "Quit")
                               : d.id == "remove-all"    ? tr("dialog.remove_all_label", "Remove all")
-                              : d.id == "remove"        ? tr("chars.remove", "Remove")
+                              : remove                  ? tr("chars.remove", "Remove")
                               : d.id == "setup"         ? tr("home.set_up", "Set Up")
                                                         : tr("dialog.message", "Message");
     {
@@ -1303,15 +1307,15 @@ void App::dialog_band() {
         section_label(ui, "dlg/label", label, Half::Crimson, {}, fitted({}, SeamFit::CrimsonRect));
         // (Set Up Game asks a question, its OK named for what it starts; the Tk window's words stay the model's.)
         const bool setup = d.id == "setup";
-        // (Remove's question: under it, what it does to them and whether they can be added again.)
-        const bool sub = d.id == "stop-and-quit" || setup || (d.id == "remove" && !d.text.empty());
+        // (Remove's question: under it, what it does and whether it can be undone.)
+        const bool sub = d.id == "stop-and-quit" || setup || (remove && !d.text.empty());
         text(ui, "dlg/title", TextSpec{.text = setup ? tr("dialog.setup_now", "Set up the game now?") : d.title, .style = tx::kDialogTitle,
                                        .wrap = true},
              fitted(Box{.margin = {0, 0, 0, sub ? 6.f : 14.f}}, SeamFit::CrimsonRect));
         if (sub)
             text(ui, "dlg/sub",
                  TextSpec{.text = setup ? tr("dialog.setup_needs", "It needs internet, at least 30 GB of free space, and a while.")
-                                  : d.id == "remove" ? d.text
+                                  : remove ? d.text
                                                      : tr("dialog.not_finished", "The task is not finished."),
                           .style = tx::kParaSmall, .color = c::kRedDim, .wrap = true},
                  fitted(Box{.margin = {0, 0, 0, 12}}, SeamFit::CrimsonRect));
@@ -1404,6 +1408,11 @@ void App::dialog_band() {
             what.push_back({tr("dialog.later", "Later"),
                             d.lines[1].tone == m::Tone::kWarning ? WhatTone::Removed : WhatTone::Kept,
                             {{d.lines[1].text}}});
+    } else if (d.id == "remove-made" && d.lines.size() == 4) {
+        what.push_back({tr("dialog.removed", "Removed"), WhatTone::Removed,
+                        {{d.lines[0].text + " "}, {d.lines[1].text, true}}});
+        what.push_back({tr("dialog.stays", "Stays"), WhatTone::Kept, {{d.lines[2].text}}});
+        what.push_back({tr("dialog.later", "Later"), WhatTone::Neutral, {{d.lines[3].text}}});
     } else if (d.id == "setup") {
         // (Windows: the archive and the folder just chosen, and what the setup does with them.)
         const auto& folders = model_->facts().windows.folders;
@@ -1806,7 +1815,8 @@ void App::activate(const std::string& id, ttt2::ui::Device device) {
         // (An add or remove: the same characters again, as the model kept them; then back to where Details was
         // pressed, where its strip shows it.)
         if (k == m::TaskKind::kImport || k == m::TaskKind::kRemove || k == m::TaskKind::kPackages ||
-            k == m::TaskKind::kFsr4 || k == m::TaskKind::kExportFile || k == m::TaskKind::kFileImport) {
+            k == m::TaskKind::kFsr4 || k == m::TaskKind::kDlss5 || k == m::TaskKind::kRemoveDlss5 ||
+            k == m::TaskKind::kRemoveFsr4 || k == m::TaskKind::kExportFile || k == m::TaskKind::kFileImport) {
             handle(model_->activate("task-again", t));
             if (back && *back != screen_) go(*back);
             else wipe_->start(t, -1, model_->launcher_settings().reduce_motion);
@@ -1887,6 +1897,7 @@ void App::handle(std::vector<m::Effect> effects) {
         case m::Effect::Kind::kSaveLauncher: apply_launcher_settings(); break;
         case m::Effect::Kind::kRunPreflight: run_preflight(e.path, e.path2, e.generation); break;
         case m::Effect::Kind::kUninstall: run_uninstall(e.path, e.uninstall); break;
+        case m::Effect::Kind::kRemoveMade: run_remove_made(e.made, e.made_places); break;
         case m::Effect::Kind::kOpenUrl:
         case m::Effect::Kind::kOpenPath: {
             const std::string url = e.kind == m::Effect::Kind::kOpenUrl ? e.text : file_url(e.path);
@@ -2065,6 +2076,18 @@ void App::run_uninstall(const fs::path& folder, UninstallOptions options) {
         });
     });
 #endif
+}
+
+void App::run_remove_made(Made what, const MadePlaces& places) {
+    ++working_;
+    spawn([this, what, places] {
+        RemoveMadeReport report = remove_made(what, places);
+        post([this, report = std::move(report)] {
+            --working_;
+            prune_threads();
+            model_->made_removed(report, now());
+        });
+    });
 }
 
 } // namespace launcher::app

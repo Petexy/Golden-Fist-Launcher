@@ -1359,7 +1359,8 @@ void setting_row(Ui& ui, const std::string& id, const SettingRowSpec& spec, Focu
                               {x, y + (ctx.text.line_height(tx::kSettingTitle) - ctx.text.line_height(ts)) / 2},
                               c::kText);
                 ctx.text.draw(cv, kCode, ctx.text.ellipsize(kCode, spec.detail, right - x, Ellipsis::Middle),
-                              {x, y + ctx.text.line_height(tx::kSettingTitle) + 6}, mix(c::kRedDim, rgb(0xffe3e9), f));
+                              {x, y + ctx.text.line_height(tx::kSettingTitle) + 6},
+                              spec.detail_warn ? c::kWarn : mix(c::kRedDim, rgb(0xffe3e9), f));
             } else {
                 const TextStyle ts = squeezed(ctx.text, tx::kSettingTitle, spec.title, right - x);
                 ctx.text.draw(cv, ts, ctx.text.ellipsize(ts, spec.title, right - x), {x, centred_y(ctx.text, ts, r)},

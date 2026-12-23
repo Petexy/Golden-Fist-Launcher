@@ -59,6 +59,7 @@ float fitted(float scale) { return fit(static_cast<uint32_t>(std::lround(720.0 *
 Renderer::Renderer() {
     if (!take_prepared(ctx_, guest_)) {
         ctx_.offscreen = offscreen_asked();
+        ctx_.neural = true;
         ctx_.init(ctx_.offscreen ? std::vector<const char*>{} : host::vulkan_instance_extensions());
     }
     init_formats(ctx_.physical);
@@ -104,6 +105,13 @@ Renderer::Renderer() {
     {
         uint32_t dw = 0, dh = 0;
         host::display_size(dw, dh);
+        if (nr::players() && nr::device_ready() && host::display::active().upscaler == host::display::Upscaler::kOff) {
+            // Neural rendering leaves the picture's edges as they were drawn: FSR 3 at the same size smooths them.
+            host::display::Active edges = host::display::active();
+            edges.scale = edges.output_scale = host::display::scales(edges, dh).render;
+            edges.upscaler = host::display::Upscaler::kFsr3;
+            host::display::set_active(edges);
+        }
         const host::display::Active& active = host::display::active();
         const host::display::Scales scales = host::display::scales(active, dh);
         upscaling_ = active.upscaler != host::display::Upscaler::kOff;
@@ -143,6 +151,7 @@ Renderer::Renderer() {
     ray_start();
     prepare_recorded_shaders();
     upscale_start();
+    init_neural(); // (before the frame rate is chosen, and the presentation thread)
     if (!ctx_.offscreen) surface_ = host::create_vulkan_surface(ctx_.instance);
     init_interpolation();
     framegen_start();
@@ -160,6 +169,7 @@ Renderer::~Renderer() {
     upscale_stop();
     ray_stop();
     save_pipeline_cache();
+    neural_stop();
 }
 
 // ------------------------------------------------------------- commands
@@ -178,6 +188,7 @@ VkCommandBuffer Renderer::cmd() {
                 const double seconds = (ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-9;
                 busy_seconds_ += seconds;
                 (slot.replay ? gpu_replay_window_ : gpu_work_window_) += seconds;
+                if (!slot.replay) nr_guard_busy_ += seconds;
             }
         }
         slot.replay = generating_ || (replaying_ && !view_replay_); // (the view window's replay is drawn regardless: the frame's work)
@@ -812,6 +823,7 @@ void Renderer::capture() {
             save_image(scan_image(0), std::string(dir) + name);
             fight_capture_ = std::string(dir) + name; // (its extra frames: show_extra_frame)
             fight_capture_.resize(fight_capture_.size() - 4);
+            if (overlay::current().panel_quads) panel_capture_ = fight_capture_ + "p.png";
             fight_captured_frame_ = frame_number_;
             std::fprintf(stderr, "ttt2: capture %s (battle frame %u shown, %u images after its first)\n", name + 1,
                          shown, same);
@@ -943,6 +955,7 @@ void Renderer::swap() {
 #endif
     copy_write_backs(); // the frame's, before its replays render into the same targets
     check_picture();
+    neural_apply();
     if (shadow_check_) check_shadows();
     capture();
     show_frame();
@@ -970,7 +983,7 @@ void Renderer::swap() {
         profiling_ = true;
         profile_mark("start");
     }
-    if (upscaler_) upscale_swap();
+    if (notes_scene()) upscale_swap();
     if (tracing()) std::fprintf(stderr, "trace: swap (end of frame %llu)\n", static_cast<unsigned long long>(frame_number_));
     // TTT2_TRACE_AT=seconds: trace the first frame after that time.
     static const double trace_at = [] {
@@ -1015,6 +1028,7 @@ void Renderer::swap() {
         if (shadows_on_) print_shadow_statistics(frames_);
         if (upscaling_) upscale_statistics();
         framegen_statistics();
+        neural_report();
         if (upscale_trace_) upscale_report();
         if (gamepad_draws_ != 0) {
             std::fprintf(stderr, "ttt2: gpu: the GamePad's own picture, which nothing shows, left out: %.1f draws per frame\n",

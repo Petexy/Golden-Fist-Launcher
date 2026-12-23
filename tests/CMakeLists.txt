@@ -355,6 +355,41 @@ target_compile_features(camera_cut_test PRIVATE cxx_std_20)
 target_compile_options(camera_cut_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME camera_cut_test COMMAND camera_cut_test)
 
+# Which heads get neural rendering's run of their own, their boxes and cells (gpu/vulkan/nr_heads.h).
+add_executable(nr_heads_test nr_heads_test.cpp)
+target_include_directories(nr_heads_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(nr_heads_test PRIVATE cxx_std_20)
+target_compile_options(nr_heads_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME nr_heads_test COMMAND nr_heads_test)
+
+# Its speed guard (gpu/vulkan/nr_guard.h).
+add_executable(nr_guard_test nr_guard_test.cpp)
+target_include_directories(nr_guard_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(nr_guard_test PRIVATE cxx_std_20)
+target_compile_options(nr_guard_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME nr_guard_test COMMAND nr_guard_test)
+
+# DLSS 5's folder, the cards that can, the marker file (gpu/dlss5.h).
+add_executable(dlss5_test dlss5_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/dlss5.cpp)
+target_include_directories(dlss5_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(dlss5_test PRIVATE cxx_std_20)
+target_compile_options(dlss5_test PRIVATE -UNDEBUG -Wall -Wextra)
+if(WIN32)
+    target_link_libraries(dlss5_test PRIVATE bcrypt)
+else()
+    find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+    target_link_libraries(dlss5_test PRIVATE OpenSSL::Crypto)
+endif()
+add_test(NAME dlss5_test COMMAND dlss5_test)
+
+# Neural rendering's test panel: its steps, keys and the line it prints (gpu/nr_panel.h).
+add_executable(nr_panel_test nr_panel_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/nr_panel.cpp
+               ${CMAKE_SOURCE_DIR}/runtime/src/gpu/overlay.cpp)
+target_include_directories(nr_panel_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(nr_panel_test PRIVATE cxx_std_20)
+target_compile_options(nr_panel_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME nr_panel_test COMMAND nr_panel_test)
+
 # Eliza's scoped native Tag Assault lifetime; no game assets required.
 add_executable(eliza_assist_test eliza_assist_test.cpp)
 target_include_directories(eliza_assist_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

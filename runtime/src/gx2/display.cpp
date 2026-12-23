@@ -6,6 +6,7 @@
 // The copy is a command the backend performs; the display clock (gpu/)
 // decides when the frame flips.
 
+#include "gx2/hooks.h"
 #include "gx2/internal.h"
 
 #include "gpu/gpu.h"
@@ -114,6 +115,9 @@ void GX2CopyColorBufferToScanBuffer(ColorBuffer* buffer, uint32_t target) {
     HlePacket(pm4::kHleCopyColorToScan).u32(target).guest_struct(*buffer).write();
 }
 
+bool g_heads_sent = false; // with this frame's commands (under the ApiLock)
+HeadsHook g_heads_hook = nullptr;
+
 void GX2SwapScanBuffers() {
     {
         ApiLock lock;
@@ -121,6 +125,8 @@ void GX2SwapScanBuffers() {
         // (the battle frame the title has run when it shows this one: TTT2_CAPTURE_FIGHT, a test's; 0 without it)
         static const bool fight_frames = std::getenv("TTT2_CAPTURE_FIGHT") != nullptr;
         write_packet(pm4::kHleSwapBuffers, {fight_frames ? static_cast<uint32_t>(os::fight_frame()) : 0u});
+        if (gpu::fighter_heads_wanted() && g_heads_hook != nullptr && !g_heads_sent) g_heads_hook(guest_base());
+        g_heads_sent = false;
         flush();
     }
     for (;;) {
@@ -174,6 +180,16 @@ void GX2SubmitUserTimeStamp(be<uint64_t>* out, uint64_t value, uint32_t event, b
 }
 
 } // namespace
+
+void send_heads(const float (&heads)[20]) {
+    ApiLock lock;
+    HlePacket packet(pm4::kHleFighterHeads);
+    for (float v : heads) packet.f32(v);
+    packet.write();
+    g_heads_sent = true;
+}
+
+void set_heads_hook(HeadsHook hook) { g_heads_hook = hook; }
 
 void init_display() {
     g_tv = {};

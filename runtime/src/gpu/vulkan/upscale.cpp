@@ -814,7 +814,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     if (rendering_) end_rendering();
     else barrier();
     note_target_read(origin);
-    const bool motion = upscale_mv_.on && upscale_motion_make(image, f);
+    const bool motion = upscale_mv_.on && upscale_vectors(image, f, true);
     if (!motion) f.reset = true;
     if (u.output.image == VK_NULL_HANDLE || !same({u.output.width, u.output.height}, f.output_size)) {
         if (u.output.image != VK_NULL_HANDLE) {
@@ -882,6 +882,10 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
     return true;
 }
 
+float* Renderer::upscale_sharpness() {
+    return upscale_.ffx != nullptr && upscale_.ffx->context != nullptr ? &upscale_.ffx->sharpness : nullptr;
+}
+
 // FSR: frame.output written whole, true. No upscaler running, no motion
 // vectors or depth this frame, or FSR failed: false (our bilinear stretch in
 // its place, the next frame without history).
@@ -906,7 +910,7 @@ bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
         const VkExtent2D render{std::max(f.render_size.width, render_w_), std::max(f.render_size.height, render_h_)};
         std::string why;
         if (!upscale_create(*x, render, f.output_size, why)) {
-            gpu::set_upscaling(generates_frames());
+            gpu::set_upscaling(generates_frames() || nr_vectors_);
             std::fprintf(stderr, "ttt2: upscale: off: %s (our bilinear stretch in its place)\n", why.c_str());
             return false;
         }

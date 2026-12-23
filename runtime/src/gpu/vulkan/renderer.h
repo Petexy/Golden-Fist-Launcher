@@ -43,6 +43,7 @@
 // with both scales the same, output_scale_ == scale_ and nothing differs.
 
 #include "gpu/backend.h"
+#include "gpu/nr_panel.h"
 #include "gpu/overlay.h"
 #include "gpu/screen_cover.h"
 #include "host/touch_screen.h"
@@ -51,6 +52,9 @@
 #include "gpu/vulkan/formats.h"
 #include "gpu/vulkan/jobs.h"
 #include "gpu/vulkan/leave_out.h"
+#include "gpu/vulkan/nr.h"
+#include "gpu/vulkan/nr_guard.h"
+#include "gpu/vulkan/nr_heads.h"
 #include "latte/program.h"
 #include "latte/shader_abi.h"
 #include "latte/shadow_lookup.h"
@@ -956,7 +960,8 @@ private:
     VkPipelineLayout overlay_layout_ = VK_NULL_HANDLE;
     VkSampler overlay_sampler_ = VK_NULL_HANDLE;
     std::map<std::pair<VkFormat, bool>, VkPipeline> overlay_pipelines_;
-    OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_, overlay_pad_atlas_;
+    OverlayAtlas overlay_atlas_, overlay_hud_atlas_, overlay_pointer_atlas_, overlay_pad_atlas_, overlay_panel_atlas_;
+    std::string panel_capture_;    // TTT2_CAPTURE_FIGHT: the capture to save again with neural rendering's panel
     int64_t overlay_capture_ = -1; // TTT2_CAPTURE: the TV capture to save again with the overlay
 
     // ------------------------------- upscaler (upscale.cpp, upscale_motion.cpp)
@@ -1090,6 +1095,7 @@ private:
     // The upscaler itself (FSR), in the slot: writes frame.output whole and
     // says true, or false (our bilinear stretch).
     bool upscale_dispatch(const UpscaleFrame& frame);
+    float* upscale_sharpness(); // FSR's sharpening, 0 to 1, from the next frame on; null: no FSR
     // Into frame.output: 3 the picture stretched (bilinear), 1 and 2
     // TTT2_UPSCALE_MV_DEBUG's views of the vectors and the depth.
     bool upscale_show(const UpscaleFrame& frame, int mode);
@@ -1200,8 +1206,17 @@ private:
     void upscale_motion_skinned(uint32_t address);
     // A replayed draw's constants where the CPU can read them (null: not there).
     const uint8_t* replayed_constants(const latte::abi::Buffer& buffer, uint32_t size) const;
-    // Into upscale_mv_.image for `colour` (the slot's picture): motion,
-    // depth, the camera, a reset for a cut. False: none this frame.
+    // Whether the scene's draws are noted: for the upscaler's slot, or for
+    // neural rendering's vectors alone.
+    bool notes_scene() const { return upscaler_ || nr_.on(); }
+    // The pass's vectors for `frame` (motion, depth, the camera, a reset for
+    // a cut), made the first time they are asked for: by neural rendering at
+    // the scene, by the slot for its composed picture, of the same size.
+    // False: none this frame.
+    // `upscaler`: it asks, which has the mask of flat pictures that changed (UpscaleFrame::reactive). The network has
+    // not: its vectors lead out of the picture there, where it finds no history (UpscaleMotion::network).
+    bool upscale_vectors(const Image& colour, UpscaleFrame& frame, bool upscaler = false);
+    // Into upscale_mv_.image for `colour`: what upscale_vectors() keeps.
     bool upscale_motion_make(const Image& colour, UpscaleFrame& frame);
     void upscale_motion_dump(const std::string& stem); // TTT2_UPSCALE_MV_DUMP, at a fight capture
     void upscale_motion_report();
@@ -1237,14 +1252,22 @@ private:
         // in; the title's stencil is the other seven there (Renderer::draw).
         static constexpr uint32_t kMark = 0x80;
         int mark = -1; // the draw being made: the bits to leave in the scene's stencil (-1: none)
-        // Made in the slot: the frame, what with.
+        // The pass whose vectors `kept` are (upscale_vectors); whether there are any.
+        uint64_t kept_pass = UINT64_MAX;
+        bool kept_made = false;
+        UpscaleFrame kept;
+        // Made: the frame, what with.
         uint64_t made = UINT64_MAX;
         const Image* colour = nullptr;
         uint32_t width = 0, height = 0; // the picture's
         bool cut = false;
+        // Their camera's way into the picture: NDC -> its pixels (x scale, x offset, y scale, y offset), and its depth's.
+        float picture_viewport[4] = {}, picture_depth[2] = {};
         Image no_marks; // 1 x 1, for a scene without a stencil
         Image image, fighters; // vectors (RG16F), the fighters' mask (R8), the picture's size
         Image changed;         // UpscaleFrame::reactive
+        Image network;         // the vectors for the neural network, where that is on and a flat picture changed
+        bool network_made = false;
         VkSampler sampler = VK_NULL_HANDLE;
         VkPipelineLayout camera_layout = VK_NULL_HANDLE, fighter_layout = VK_NULL_HANDLE;
         VkDescriptorSetLayout camera_set = VK_NULL_HANDLE, fighter_set = VK_NULL_HANDLE;
@@ -1261,6 +1284,143 @@ private:
         double stage_turned_max = 0;          // and the stage under it
         uint32_t moved_at = 0, turned_at = 0; // the battle frames shown then
     } upscale_mv_;
+
+    // --------------------------------------- neural rendering (nr.h, nr.cpp)
+    // TTT2_NR=1: the plugin's network over the 3D scene before the title's
+    // post effects, or (TTT2_NR_AT=final) over the finished scene, at the
+    // title's stretch of it into the TV image; at the render scale, before
+    // an upscaler.
+    void init_neural();
+    void neural_stop();
+    // draw.cpp: a draw of the 3D scene into `color`: which target is the scene's picture.
+    void neural_scene_draw(const Target* color);
+    // draw.cpp: the first draw after the scene's that reads its picture: on the scene's colour target itself.
+    void neural_scene(const Target& scene);
+    // draw.cpp: the title's stretch of its finished picture, where the network did not run at the scene.
+    void neural_stage(const Texture& picture);
+    // Both: the network over `image` (`origin`'s picture: the target itself,
+    // or a texture's copy of it) whose content stamp is `content`.
+    void neural_run(const Target& origin, const Image& image, uint64_t content, bool itself, bool at_scene);
+    void neural_report(); // the 10 s lines
+    // swap: the test panel's settings (gpu/nr_panel.h) for the next frame, all at once.
+    void neural_apply();
+    void neural_watch();
+    void neural_off(const std::string& why); // no network from here on
+    nr::Guard nr_guard_;
+    bool nr_guard_on_ = false;
+    bool nr_starting_ = true;  // the marker file (gpu/dlss5.h) may still be there
+    double nr_guard_busy_ = 0; // the GPU's time for the title's own frames, read back since the last swap (seconds)
+    nr_panel::Values nr_set_ = nr_panel::kDefaults; // as they are now
+    ttt2_nr_host nr_host_{};
+    double nr_busy_seen_ = 0; // busy_seconds_ at the last frame, for the panel's figure
+    // What comes instead of generated extra frames where there are none: drawn ones would go without the network.
+    const char* instead_of_generated() const {
+        return nr_.on() ? "no extra frames while neural rendering is on" : "extra frames are drawn";
+    }
+    nr::Stage nr_;
+    bool nr_vectors_ = false;              // it takes motion vectors (TTT2_NR_MOTION not 0)
+    bool nr_at_scene_ = true;              // TTT2_NR_AT not final
+    uint64_t nr_scene_frame_ = UINT64_MAX; // the last frame that drew a 3D scene
+    // Its picture: the target most of its scene draws went into (that frame only).
+    const Target* nr_scene_target_ = nullptr;
+    std::array<std::pair<const Target*, uint32_t>, 4> nr_scene_counts_{}; // scene draws a target, this frame
+    const Target* nr_run_target_ = nullptr; // the target the network ran on (in nr_frame_)
+    uint64_t nr_frame_ = UINT64_MAX;       // the last frame the stage took a picture in
+    int nr_last_place_ = -1;               // the last run's: 1 at the scene, 0 at the finished picture
+    float nr_last_jitter_[2] = {};         // and its picture's jitter
+    // The 10 s report: frames that drew a scene, runs at the scene and at
+    // the finished picture, scene draws into the picture after the run.
+    uint64_t nr_scene_frames_ = 0, nr_scene_runs_ = 0, nr_final_runs_ = 0, nr_late_draws_ = 0, nr_late_frames_ = 0;
+    uint64_t nr_late_frame_ = UINT64_MAX;
+    std::unordered_map<VkImage, uint64_t> nr_processed_; // a picture's image -> its content stamp, processed
+    // The heads' run of their own (nr_heads.h, nr_heads.cpp): their picture
+    // made from the scene's before the first run, the network on it in an
+    // instance of its own, its change put back over the first run's.
+    void neural_heads_start(const ttt2_nr_host& host, bool asked = false); // `asked`: whatever TTT2_NR_HEADS says
+    void neural_heads_stop();
+    // Which heads this frame, their picture and its vectors. False: none.
+    bool neural_heads_make(const Image& image, const UpscaleFrame& vectors, const float (&jitter)[2], bool cut);
+    void neural_heads_run(const Image& image, const UpscaleFrame& vectors, const float (&jitter)[2]);
+    void neural_heads_report();
+    struct NeuralHeads {
+        bool on = false;
+        uint32_t width = 1280, height = 720; // their picture (TTT2_NR_HEADS_ROWS)
+        int show = 0;                        // TTT2_NR_HEADS_SHOW
+        bool wanted = true;                  // the panel's switch: without it no head is taken (the bodies may still be)
+        float body = 1;                      // TTT2_NR_BODY: how much of the first run's darkening the fighters keep
+        bool trace = false;
+        nr::Stage stage;
+        nr::HeadBoxes boxes;
+        float distance[nr::kHeads] = {};
+        float shown[nr::kHeads] = {-1, -1, -1, -1};
+        uint64_t made = UINT64_MAX; // the title frame whose heads are in the picture
+        Image before, given, picture, motion, result;
+        // How much of each head shows: counted on the GPU, read some frames later.
+        static constexpr uint32_t kCounts = 4;
+        Buffer counts;
+        uint64_t count_frames = 0;
+        uint32_t counted[kCounts] = {}; // which heads were
+        VkSampler linear = VK_NULL_HANDLE, nearest = VK_NULL_HANDLE;
+        VkPipelineLayout make_layout = VK_NULL_HANDLE, blend_layout = VK_NULL_HANDLE, count_layout = VK_NULL_HANDLE;
+        VkDescriptorSetLayout make_set = VK_NULL_HANDLE, blend_set = VK_NULL_HANDLE, count_set = VK_NULL_HANDLE;
+        VkPipeline make_pipeline = VK_NULL_HANDLE, blend_pipeline = VK_NULL_HANDLE, count_pipeline = VK_NULL_HANDLE;
+        VkDeviceSize records = 0; // this frame's, in the upload ring
+        uint64_t frames = 0, runs = 0, resets = 0, seen[nr::kHeads + 1] = {};
+    } nr_heads_;
+    // The stage's run of its own (nr_scenery.cpp): over the finished picture,
+    // in another look, the fighters left as they are.
+    void neural_scenery_start(const ttt2_nr_host& host, bool asked = false); // `asked`: whatever TTT2_NR_STAGE says
+    void neural_scenery_stop();
+    // draw.cpp: the title's stretch of its finished picture, the network's other runs done.
+    void neural_scenery(const Texture& picture);
+    void neural_scenery_report();
+    // After the first run, at the scene: its glow on the stage beside the fighters. `before`: the picture as drawn.
+    void neural_scenery_edges(const Image& image, const Image& before, const UpscaleFrame& vectors, const float (&jitter)[2]);
+    bool neural_scenery_result(const Image& like); // n.result, of its size
+    VkPipeline neural_pipeline(const char* source, uint32_t sampled, uint32_t storage, uint32_t push,
+                               VkDescriptorSetLayout& set, VkPipelineLayout& layout);
+    struct NeuralScenery {
+        bool on = false;
+        bool wanted = true;   // the panel's switch
+        uint32_t rows = 480;  // TTT2_NR_STAGE_ROWS
+        uint32_t every = 1;   // TTT2_NR_STAGE_EVERY: a run in every so many frames
+        float strength = 1;   // TTT2_NR_STAGE_STRENGTH
+        int show = 0;         // TTT2_NR_STAGE_SHOW
+        nr::Stage stage;
+        uint32_t width = 0, height = 0; // the network's picture
+        // The picture without the fighters, and its vectors, each level half the one before.
+        static constexpr uint32_t kLevels = 9;
+        uint32_t levels = 0;
+        Image colour[kLevels], vectors[kLevels];
+        Image given, picture;  // what the last run was given, and made of it
+        Image motion[2];       // where each point was in the last run's picture, the last frame's and this one's
+        Image trusted;         // those for the network: out of the picture where it has no history
+        int now = 0;
+        Image result;          // the picture's size
+        uint64_t frame = UINT64_MAX, done = UINT64_MAX; // the last frame with it; the last looked at
+        uint64_t sequence = 0; // runs, as the network's history counts them
+        uint32_t since = 0;    // frames since the last run
+        float fade = 0;
+        VkSampler linear = VK_NULL_HANDLE, nearest = VK_NULL_HANDLE;
+        struct Pass {
+            VkDescriptorSetLayout set = VK_NULL_HANDLE;
+            VkPipelineLayout layout = VK_NULL_HANDLE;
+            VkPipeline pipeline = VK_NULL_HANDLE;
+            uint32_t sampled = 0, storage = 0;
+        } make, down, up, give, blend, near, mend;
+        bool edges = true;     // TTT2_NR_STAGE_EDGES
+        Image beside;          // how much of a pixel's change comes from farther out
+        Image before;          // the picture as drawn, where the heads' run keeps none
+        std::unordered_map<VkImage, uint64_t> processed; // as nr_processed_
+        uint64_t frames = 0, runs = 0, resets = 0, skipped = 0;
+    } nr_scenery_;
+    void neural_scenery_pass(const NeuralScenery::Pass& pass, std::initializer_list<VkDescriptorImageInfo> images,
+                             const void* push, uint32_t bytes, uint32_t across, uint32_t down);
+    void neural_scenery_fill(const void* push, uint32_t bytes);
+    // TTT2_NR_SPLIT=1 (comparison shots): the left half of the picture is put
+    // back as it was before the network, so one frame shows both.
+    Image nr_split_;
+    std::vector<Image> nr_split_old_;
 
     // ------------------------------------------------------ misc (renderer.cpp)
     void load_pipeline_cache();

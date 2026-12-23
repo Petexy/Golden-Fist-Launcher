@@ -95,6 +95,10 @@ struct Context {
     // memory is still empty (prepare_guest_memory: it may be moved in place).
     bool offscreen = false;
     bool early = false;
+    // The game's own device: with what neural rendering needs, where that is on (nr.h).
+    bool neural = false;
+    // Only `instance`, `physical` and `properties`: the GPU the game would take, no device.
+    bool only_choose = false;
     // The ways around what the driver lacks (see above), after init():
     bool push_descriptors = true;       // false: descriptor sets ("sets")
     bool moved_memory = false;          // placed_memory by mremap ("mremap")

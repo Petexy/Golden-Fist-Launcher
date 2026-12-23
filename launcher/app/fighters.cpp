@@ -326,6 +326,10 @@ std::string App::focus_fallback(const std::string& lost) const {
     // Forget 3DS Image pressed (it goes with the image): Choose 3DS Image... takes its place.
     for (const std::string& pre : {kPanelCopy, std::string()})
         if (lost == pre + "forget-3ds" && there(pre + "choose-3ds")) return pre + "choose-3ds";
+    // Settings' Remove Neural Rendering and Remove FSR 4 done (their rows go with the files): what gets them again,
+    // else their setting.
+    if (lost == "remove-dlss5") return there("get-dlss5") ? "get-dlss5" : "dlss5";
+    if (lost == "remove-fsr4") return there("get-fsr4") ? "get-fsr4" : "upscaler";
     // An item of a fighter's panel gone: another of the panel, never what removes them; else their tile (drilled in:
     // the app then goes back to it).
     if (screen_ != Screen::kFighters || picker_ || view_.dialog) return {};

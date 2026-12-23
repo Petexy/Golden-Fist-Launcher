@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+// The host's motion vectors and depth onto the network's grid (the scaled path: the network sees a smaller picture,
+// at another aspect, of the whole colour region). One network pixel covers a footprint of colour pixels; its vector is
+// the one of the footprint's nearest surface (the smallest depth, the largest when reversed), so a fighter's edge carries
+// the fighter's motion and not a blend of it and the background's - without depth (or TTT2_NR_MV_PICK=centre), the
+// colour pixel under the network pixel's centre. The vector is converted from colour pixels to network pixels per axis
+// (the aspect change scales x and y differently); the meaning stays the host's: where the surface was last frame,
+// minus here. Depth: the picked texel's, as R32F (the host's values).
+#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D host_motion;   // texelFetch only: the host's vectors, colour pixels
+layout(binding = 1) uniform sampler2D host_depth;    // texelFetch only: the depth aspect (or a 1x1 stand-in)
+layout(binding = 2, rg16f) writeonly uniform image2D net_motion;
+layout(binding = 3, r32f) writeonly uniform image2D net_depth;
+layout(push_constant) uniform Push {
+    uvec2 motion_size;   // the host's motion region (colour pixels)
+    uvec2 depth_size;    // the host's depth region (0: no depth)
+    uvec2 net_size;      // the network's grid
+    uint flags;          // 1: the footprint's nearest surface (else the centre's texel); 2: reversed depth (near = 1)
+    uint pad;
+    vec2 to_net;         // the host's units to network pixels, per axis (its motion scale times the network's size)
+    vec2 offset;         // added to every vector first, in the host's units (how the jitter changed since its last frame)
+} pc;
+
+void main() {
+    const uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.net_size.x || p.y >= pc.net_size.y) return;
+    const vec2 ratio = vec2(pc.motion_size) / vec2(pc.net_size);
+    const ivec2 last = ivec2(pc.motion_size) - 1;
+    const ivec2 centre = min(ivec2((vec2(p) + 0.5) * ratio), last);
+    const bool depth = pc.depth_size.x != 0u && pc.depth_size.y != 0u;
+    const vec2 to_depth = depth ? vec2(pc.depth_size) / vec2(pc.motion_size) : vec2(0.0);
+    const ivec2 depth_last = ivec2(pc.depth_size) - 1;
+    ivec2 pick = centre;
+    float best = depth ? texelFetch(host_depth, min(ivec2((vec2(centre) + 0.5) * to_depth), depth_last), 0).r : 1.0;
+    const bool reversed = (pc.flags & 2u) != 0u;
+    if (depth && (pc.flags & 1u) != 0u) {
+        // The footprint [p, p + 1) * ratio, at most 4 x 4 texels (the network at a quarter of the colour's rows).
+        const ivec2 lo = min(ivec2(floor(vec2(p) * ratio)), last);
+        const ivec2 hi = clamp(ivec2(ceil((vec2(p) + 1.0) * ratio)) - 1, lo, min(lo + 3, last));
+        for (int y = lo.y; y <= hi.y; ++y)
+            for (int x = lo.x; x <= hi.x; ++x) {
+                const float d = texelFetch(host_depth, min(ivec2((vec2(x, y) + 0.5) * to_depth), depth_last), 0).r;
+                if (reversed ? d > best : d < best) { best = d; pick = ivec2(x, y); }   // (strictly: a flat one keeps the centre)
+            }
+    }
+    vec2 v = texelFetch(host_motion, pick, 0).xy;
+    if (any(isnan(v)) || any(isinf(v))) v = vec2(0.0);
+    imageStore(net_motion, ivec2(p), vec4((v + pc.offset) * pc.to_net, 0.0, 0.0));
+    imageStore(net_depth, ivec2(p), vec4(best, 0.0, 0.0, 0.0));
+}

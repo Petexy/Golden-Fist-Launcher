@@ -146,7 +146,7 @@ void Renderer::framegen_start() {
 
 // No generation from here on: extra frames are drawn (interpolate.cpp).
 void Renderer::framegen_off(const std::string& why) {
-    std::fprintf(stderr, "ttt2: frame generation: off: %s; extra frames are drawn\n", why.c_str());
+    std::fprintf(stderr, "ttt2: frame generation: off: %s; %s\n", why.c_str(), instead_of_generated());
     framegen_stop();
     framegen_unused();
 }
@@ -155,10 +155,10 @@ void Renderer::framegen_off(const std::string& why) {
 // generation alone; with one that needs none (GSR 1, the bilinear stretch)
 // the vectors were.
 void Renderer::framegen_unused() {
-    if (upscale_.ffx == nullptr) gpu::set_upscaling(false);
+    if (upscale_.ffx == nullptr && !nr_vectors_) gpu::set_upscaling(false);
     if (upscaling_ && upscale_.spatial == nullptr) return;
     upscaler_ = upscaling_;
-    upscale_mv_.on = false;
+    upscale_mv_.on = nr_vectors_;
 }
 
 // The extra frames' rule of what the GPU has time for (want_replays) begins
@@ -174,8 +174,8 @@ void Renderer::forget_extra_frame_times() {
 void Renderer::framegen_rest(const std::string& why) {
     framegen_rest_ = framegen_next_rest_;
     framegen_next_rest_ = std::min(2 * framegen_next_rest_, kLongestRest);
-    std::fprintf(stderr, "ttt2: frame generation: rests for %u minute%s: %s; extra frames are drawn\n", framegen_rest_ / kRest,
-                 framegen_rest_ == kRest ? "" : "s", why.c_str());
+    std::fprintf(stderr, "ttt2: frame generation: rests for %u minute%s: %s; %s\n", framegen_rest_ / kRest,
+                 framegen_rest_ == kRest ? "" : "s", why.c_str(), instead_of_generated());
     framegen_unused();
 }
 

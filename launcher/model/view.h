@@ -258,6 +258,7 @@ struct SettingRow {
     Action control; // fullscreen, resolution, ...
     std::string name, about;
     std::vector<Line> notes; // automatic note, refresh note
+    std::string mark = {};   // a word under the name, always in view: "Experimental"
     bool operator==(const SettingRow&) const = default;
 };
 
@@ -375,7 +376,7 @@ struct TaskView {
 // ---------------------------------------------------------------- dialogs
 
 struct Dialog {
-    std::string id; // "uninstall", "remove-all", "stop-and-quit", "setup", "refusal", "message"
+    std::string id; // "uninstall", "remove", "remove-all", "remove-made", "stop-and-quit", "setup", "refusal", "message"
     std::string title, text;
     // Further texts (paths, notes) and the check boxes (uninstall-saves, uninstall-characters: a line's action),
     // in order.

@@ -167,6 +167,7 @@ private:
     void toast(const std::string& title, const std::string& text, bool bad = true);
     void run_preflight(const fs::path& game, const fs::path& folder, uint64_t generation);
     void run_uninstall(const fs::path& folder, UninstallOptions options);
+    void run_remove_made(Made what, const MadePlaces& places);
     // Work on a thread of its own, joined at the end (the preflight, the uninstall); threads that have ended are
     // joined and forgotten whenever another one starts.
     void spawn(std::function<void()> work);
@@ -500,6 +501,7 @@ private:
 #endif
     bool transfer_shown_ = false;                    // Import's or Export's page is open
     std::string transfer_opener_;                    // what it was opened from ("import-file", "export-file")
+    fs::path dlss5_folder_;                          // where DLSS 5's DLL was chosen last
     fs::path fighters_folder_;                       // where a file of fighters was chosen or made last
     // Settings
     std::string settings_section_ = "game";    // game / display / keyboard / launcher / folders

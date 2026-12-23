@@ -26,3 +26,6 @@ hidden through Steam, the real builder takes 16 GB and an hour):
 - importer/get_fsr4.py prints Get FSR 4's progress lines and leaves what the real one does in the data folder's fsr4
   (empty stand-ins and bridge.ini naming importer/ttt2char/fsr4.lock.json's SHA-256); $TTT2_STUB_FSR4_FAIL=<text>
   makes it fail with "@error <text>".
+- importer/get_dlss5.py prints Get Neural Rendering's progress lines and leaves stand-ins of its files in the data folder's dlss5;
+  $TTT2_STUB_DLSS5_FAIL=<text> makes it fail with "@error <text>", $TTT2_STUB_DLSS5_SECONDS makes its build last,
+  $TTT2_STUB_DLSS5_LOG gets each run's arguments. A test's stub game answers --dlss5-check with $TTT2_STUB_DLSS5.

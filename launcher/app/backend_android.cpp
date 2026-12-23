@@ -995,6 +995,7 @@ model::Facts start_facts(const Places& places, const fs::path& chosen_game, std:
     f.caps.game_outside = false;         // (only the app starts the game)
     f.caps.file_first = true;            // (no Tekken 7/8 on a phone: a file of fighters made on a PC)
     f.caps.fsr3 = f.caps.fsr4 = f.caps.fsr4_get = false; // (a phone's game has no FSR)
+    f.caps.dlss5 = false;
     f.caps.gsr1 = true;
     f.caps.cancellable = {model::TaskKind::kInstall, model::TaskKind::kUpdate, model::TaskKind::kFileImport};
     f.caps.platform_name = "Android";

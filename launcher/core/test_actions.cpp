@@ -144,6 +144,14 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto target = display::upscale_target_named(rest);
             ok = target.has_value();
             if (ok) a.args = {std::string(display::name_of(*target))};
+        } else if (a.name == "dlss5") {
+            // dlss5:on|off (as the file names it).
+            a.args = {rest};
+            ok = rest == "on" || rest == "off";
+        } else if (a.name == "get-dlss5") {
+            // get-dlss5[:<DLL>]: with the player's DLL, or without (an update of the plugin).
+            if (colon != std::string::npos) a.args = {rest};
+            ok = colon == std::string::npos || !rest.empty();
         } else if (a.name == "press" || a.name == "pad" || a.name == "steam" || a.name == "steam-key" ||
                    a.name == "click" || a.name == "hover" || a.name == "tab") {
             // Input as the devices give it (the SDL launcher): press:<SDL key name>, pad:<button>, steam:<button>
@@ -193,6 +201,7 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
                   a.name == "quit" || a.name == "expand-dlc" || a.name == "expand-log" || a.name == "show-uninstall" ||
                   a.name == "refresh" || a.name == "settings" || a.name == "back" || a.name == "reset-keys" ||
                   a.name == "update-launcher" || a.name == "get-packages" || a.name == "get-fsr4" ||
+                  a.name == "remove-fsr4" || a.name == "remove-dlss5" ||
                   a.name == "update-everything" ||
                   a.name == "update-continued" || a.name == "ids" || a.name == "focused");
         }

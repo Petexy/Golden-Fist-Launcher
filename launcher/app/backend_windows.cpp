@@ -127,6 +127,23 @@ model::Facts windows_start_facts(const WindowsFiles& files, const fs::path& chos
     return f;
 }
 
+void WindowsEnvironment::look(model::Facts& facts) {
+    if (!facts.caps.dlss5) return;
+    // (The game looks in %TTT2_DLSS5_DIR%, else beside its other data: Settings > Folders' data folder.)
+    fs::path folder = env_wide(L"TTT2_DLSS5_DIR");
+    const auto data = facts.windows.folders.find("data");
+    if (folder.empty() && data != facts.windows.folders.end() && !data->second.empty())
+        folder = utf8_path(data->second) / "dlss5";
+    facts.dlss5 = model::dlss5_files(folder, model::dlss5_recipe(facts.importer));
+    facts.dlss5.work = facts.windows.root / "local" / "dlss5"; // (setup_game.py get_dlss5)
+    // (The plugin's cache: runtime/src/gpu/dlss5.cpp cache_directory, with the LOCALAPPDATA the game is started with:
+    // backend.py Settings.environment.)
+    fs::path local = env_wide(L"LOCALAPPDATA");
+    if (data != facts.windows.folders.end() && utf8_path(data->second).filename() == "TTT2Ultimate")
+        local = utf8_path(data->second).parent_path();
+    if (!local.empty()) facts.dlss5.cache = local / "TTT2Ultimate" / "cache" / "nr";
+}
+
 model::Command first_state_query(const WindowsFiles& files) {
     model::Command c;
     c.argv = {u8(files.python), "-u", u8(files.root / "launcher" / "windows" / "main.py"), "--build-dir",

@@ -336,6 +336,9 @@ void fighters_frame(PPCContext& ctx, uint8_t* base);
 // Whether some fighter, or this one, is not drawn (title/roster.cpp).
 bool hiding();
 bool hidden(uint32_t player);
+// Whether a fighter is out of the picture though the title keeps him: a team's member waiting outside (his body goes
+// on close behind the other's, not drawn), the partner of a fighter who plays alone.
+bool outside(uint32_t player);
 
 // Whether the fighter's move is kOut or kIn as `prepare` has them, and the
 // frame it goes on from there for kContinueProp's `value` (title/roster.cpp:
