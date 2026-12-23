@@ -625,8 +625,11 @@ void main() {
         float gloss, w = mirroring(f, s, way, gloss);
         words.w[to + 1u] = floatBitsToUint(s.deep);
         if (w <= 0.02) return;
-        tl_seed = tl_mix(uint(p.x) * 3u + uint(p.y) * 7919u + 77u);
-        float a = 6.2831853 * (float(tl_cell(p)) + tl_random()) / 16.0, r = 0.013 * sqrt(tl_random());
+        // (Four by four such rays fill the soft mirror's cone, each its own
+        // sixteenth of it, the same in every such square: the mean over them
+        // has next to no grain.)
+        int cell = tl_cell(p);
+        float a = 2.3999632 * float(cell), r = 0.013 * sqrt((float(cell) + 0.5) / 16.0);
         vec3 d = normalize(tl_basis(tl_unit(reflect(way, s.n))) * vec3(r * cos(a), r * sin(a), 1.0));
         if (dot(d, s.flat_one) < 0.0) d = tl_unit(d - s.flat_one * (1.02 * dot(d, s.flat_one)));
         words.w[to] = tl_pack(tl_look(f, tl_world_point(f, s.p + 2.0 * s.flat_one), tl_world_way(f, d), 0.011));
@@ -646,15 +649,15 @@ void main() {
     words.w[to + 3u] = words.w[to + 1u];
     vec4 sum = vec4(0.0);
     if (deep > 0.0) {
-        for (int y = -1; y <= 1; ++y) {
-            for (int x = -1; x <= 1; ++x) {
+        for (int y = -2; y <= 2; ++y) {
+            for (int x = -2; x <= 2; ++x) {
                 ivec2 at = p + ivec2(x, y);
                 if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
                 uint k = uint(at.y * size.x + at.x) * 4u;
                 float there = uintBitsToFloat(words.w[k + 1u]);
                 if (there <= 0.0 || abs(there - deep) > 0.03 * deep) continue;
                 vec3 c = tl_unpack(words.w[k]);
-                float w = exp(-0.7 * float(x * x + y * y)) / (1.0 + tl_top(c));
+                float w = (abs(x) == 2 ? 0.5 : 1.0) * (abs(y) == 2 ? 0.5 : 1.0) / (1.0 + tl_top(c)); // (each of the sixteen counts once)
                 sum += vec4(c * w, w);
             }
         }
