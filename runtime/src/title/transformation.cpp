@@ -601,6 +601,15 @@ void fighters_frame(PPCContext& ctx, uint8_t* base) {
     }
 }
 
+bool outside(uint32_t player) {
+    if (!load(player + kPlayerActive) && load(player + kPlayerAlone)) return true;
+    // (Asked in menus too, where the title keeps fighters whose movesets are gone.)
+    const uint32_t move = load(player + kPlayerMove);
+    if (!move || !guest_memory_committed(move, kMoveName + 4)) return false;
+    const uint32_t name = load(move + kMoveName);
+    return name && guest_memory_committed(name, kWaiting.size() + 1) && name_of(move) == kWaiting;
+}
+
 bool hiding() { return g_hidden[0] || g_hidden[1]; }
 bool hidden(uint32_t player) { return player && (player == g_hidden[0] || player == g_hidden[1]); }
 

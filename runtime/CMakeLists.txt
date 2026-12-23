@@ -38,7 +38,9 @@ add_library(cafe_runtime OBJECT
     ${TTT2_INSTALL_SOURCE}
     src/gpu/command_processor.cpp
     src/gpu/display.cpp
+    src/gpu/dlss5.cpp
     src/gpu/looks.cpp
+    src/gpu/nr_panel.cpp
     src/gpu/null_backend.cpp
     src/gpu/overlay.cpp
     src/gpu/replacements.cpp
@@ -48,6 +50,9 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/draw.cpp
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/interpolate.cpp
+    src/gpu/vulkan/nr.cpp
+    src/gpu/vulkan/nr_heads.cpp
+    src/gpu/vulkan/nr_scenery.cpp
     src/gpu/vulkan/bench.cpp
     src/gpu/vulkan/overlay.cpp
     src/gpu/vulkan/present.cpp
@@ -84,6 +89,7 @@ add_library(cafe_runtime OBJECT
     src/title/giant_body.cpp
     src/title/framedata.cpp
     src/title/gauge.cpp
+    src/title/fighter_heads.cpp
     src/title/fighter_vectors.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp

@@ -38,6 +38,12 @@
 //                                fsr, AMD's FSR 3 frame generation from the
 //                                finished pictures (the fighters move too, a
 //                                rougher picture); drawn (Android: always)
+//   dlss5         = on | off     DLSS 5's neural rendering, on RDNA 4 (AMD
+//                                Radeon RX 9000 series) with what the launcher's
+//                                Get Neural Rendering made (gpu/dlss5.h;
+//                                computers only). Without an
+//                                upscaler FSR 3 then smooths the edges at the
+//                                drawn size; no extra frames but fsr's; off
 //   input_delay   = yes | no     the Wii U game's two frames between a button
 //                                press and the game acting on it; no
 //   async_shaders = yes | no     compile shaders in the background: what is
@@ -66,7 +72,7 @@
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_UPSCALER,
 // TTT2_UPSCALE_TO, TTT2_UPSCALE_SHARPNESS, TTT2_FPS, TTT2_EXTRA_FRAMES, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
-// TTT2_PICTURE, TTT2_FIGHTER_DETAIL and TTT2_DEEP_SNOW still win.
+// TTT2_PICTURE, TTT2_FIGHTER_DETAIL, TTT2_DEEP_SNOW and TTT2_DLSS5 (1 or 0) still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
 
@@ -167,6 +173,7 @@ struct Settings {
     Resolution upscale_to = Resolution::kAuto; // one of kUpscaleTargets
     ExtraFrames extra_frames = ExtraFrames::kDrawn;
     uint32_t sharpness = kDefaultSharpness; // 0 to 100
+    bool dlss5 = false;
     bool operator==(const Settings&) const = default;
 };
 

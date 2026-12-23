@@ -431,6 +431,10 @@ uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready, const Image* inst
         save_image(present_images_[i], std::string(std::getenv("TTT2_CAPTURE")) + name);
         overlay_capture_ = -1;
     }
+    if (!panel_capture_.empty()) { // (a fight capture again, with neural rendering's panel as shown)
+        save_image(present_images_[i], panel_capture_);
+        panel_capture_.clear();
+    }
     ready = submit(false);
     if (early_copy_ && !copy_into_swapchain(i, ready)) late_copies_.fetch_add(1);
     last_image_ready_ = ready;

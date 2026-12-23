@@ -19,6 +19,7 @@
 
 #include "cafe/ppc_ops.h"
 #include "gpu/gpu.h"
+#include "title/fighter_heads.h"
 
 #include <cstdint>
 
@@ -29,6 +30,7 @@ constexpr uint32_t kTurnedOff = 8, kFrames = 92;
 PPC_FUNC(sub_03507258_orig);
 PPC_FUNC(sub_03507258) {
     const uint32_t blur = ctx.r[3];
+    if (cafe::gpu::fighter_heads_wanted()) cafe::title::send_fighter_heads(base);
     sub_03507258_orig(ctx, base);
     if (ctx.r[3] != 0 || !cafe::gpu::upscaling()) return;
     if (cafe::ppc::ld32(base, blur + kFrames) != 0 && cafe::ppc::ld32(base, blur + kTurnedOff) == 0) ctx.r[3] = 1;

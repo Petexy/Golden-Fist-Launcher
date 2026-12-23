@@ -550,6 +550,7 @@ void Renderer::draw_overlay(const Image& target) {
         if (state.scene) draw_overlay_solids(target, state.scene.get(), w.view_projection, w.rect, box);
     }
     draw_overlay_quads(target, overlay_pointer_atlas_, state.pointer_atlas, state.pointer_quads, box);
+    draw_overlay_quads(target, overlay_panel_atlas_, state.panel_atlas, state.panel_quads, box, true);
 }
 
 void Renderer::draw_overlay_quads(const Image& target, OverlayAtlas& cached,

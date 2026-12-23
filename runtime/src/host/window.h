@@ -99,6 +99,8 @@ void set_touch_gamepad(touch_pad::Mode mode);
 // Runs the event loop until `finished` returns true or the window closes.
 // Returns false if the user closed the window.
 bool run_event_loop(const std::function<bool()>& finished);
+// TTT2_FIGHT_KEYS with TTT2_GPU=offscreen (tests, gpu/nr_panel.h): its keys as the window's, on a thread of their own.
+void start_test_keys();
 
 // For the renderer (any thread).
 std::vector<const char*> vulkan_instance_extensions();

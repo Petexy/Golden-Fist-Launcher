@@ -79,6 +79,11 @@ void show_pointer(std::vector<Quad> quads, double seconds);
 void set_pad_atlas(std::shared_ptr<const Atlas> atlas);
 void show_pad(std::vector<Quad> quads);
 
+// The settings panel of neural rendering's test build (gpu/nr_panel.h):
+// over everything else, until shown again; none hides it.
+void set_panel_atlas(std::shared_ptr<const Atlas> atlas);
+void show_panel(std::vector<Quad> quads);
+
 // For the renderer.
 struct State {
     std::shared_ptr<const Atlas> atlas;
@@ -91,6 +96,8 @@ struct State {
     std::shared_ptr<const std::vector<Quad>> pointer_quads; // null: nothing to draw
     std::shared_ptr<const Atlas> pad_atlas;
     std::shared_ptr<const std::vector<Quad>> pad_quads; // null: nothing to draw
+    std::shared_ptr<const Atlas> panel_atlas;
+    std::shared_ptr<const std::vector<Quad>> panel_quads; // null: nothing to draw
 };
 State current(); // the quads, solids and window only while they are to be drawn
 // The windows shown lately, newest first: the frame the renderer renders

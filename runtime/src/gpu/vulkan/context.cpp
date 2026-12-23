@@ -3,6 +3,7 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "gpu/backend.h"
+#include "gpu/vulkan/nr.h"
 #include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
 #if defined(__ANDROID__)
@@ -17,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 
 #include <shaderc/shaderc.h>
 
@@ -59,6 +61,8 @@ bool fsr_chosen() {
     // (Generated frames only where there are extra ones: the display is not known yet, its features do no harm.)
     const char* fps = std::getenv("TTT2_FPS");
     if (settings.frame_rate <= 60 && (fps == nullptr || *fps == '\0')) frames = host::display::ExtraFrames::kDrawn;
+    // (Neural rendering without an upscaler takes FSR 3: Renderer's constructor.)
+    if (nr::players() && upscaler == host::display::Upscaler::kOff) return true;
     return host::display::is_fsr(upscaler) || frames != host::display::ExtraFrames::kDrawn;
 #endif
 }
@@ -316,6 +320,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     physical = devices[best];
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
     std::fprintf(stderr, "ttt2: GPU: %s\n", properties.deviceName);
+    if (only_choose) return;
     swiftshader = std::strstr(properties.deviceName, "SwiftShader") != nullptr;
     // (Measured on the emulator over RADV: of buffers with a device address,
     // only those in cached memory always showed the GPU what the processor
@@ -702,7 +707,43 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     dci.pQueueCreateInfos = qci;
     dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
     dci.ppEnabledExtensionNames = device_extensions.data();
+    // The optional neural-rendering plugin's extensions and features
+    // (gpu/vulkan/nr.h), added to these structures in place.
+    // Should it fail, or the driver refuse the device with them, the device
+    // is made from these copies, as without it.
+    const auto chain = [&] {
+        return std::make_tuple(dci, e2, e11, e12, e13, eborder, eid2, ewait2, eds, placing, executables
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+                               , ecoop
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+                               , efloat8
+#endif
+        );
+    };
+    std::optional<decltype(chain())> plain;
+    const auto restore = [&] {
+        std::tie(dci, e2, e11, e12, e13, eborder, eid2, ewait2, eds, placing, executables
+#ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
+                 , ecoop
+#endif
+#ifdef VK_EXT_SHADER_FLOAT8_EXTENSION_NAME
+                 , efloat8
+#endif
+                 ) = *plain;
+    };
+    bool nr_patched = false;
+    if (neural && nr::wanted()) {
+        plain = chain();
+        nr_patched = nr::patch_device(instance, physical, dci);
+        if (!nr_patched) restore();
+    }
     VkResult made = vkCreateDevice(physical, &dci, nullptr, &device);
+    if (made != VK_SUCCESS && nr_patched) {
+        nr::device_refused();
+        restore();
+        made = vkCreateDevice(physical, &dci, nullptr, &device);
+    }
     if (made != VK_SUCCESS && !upscaler_features.empty()) {
         std::fprintf(stderr, "ttt2: GPU: the driver refused the device with the upscaler's features (%d): made without "
                              "them\n",
@@ -1370,6 +1411,7 @@ void cafe::gpu::prepare_guest_memory() {
     auto prepared = std::make_unique<Prepared>();
     prepared->context.offscreen = offscreen;
     prepared->context.early = true;
+    prepared->context.neural = true;
     prepared->context.init(extensions);
     if (prepared->context.moved_memory) prepared->memory.move_here(prepared->context);
     else if (prepared->context.placed_memory) prepared->memory.place(prepared->context);
