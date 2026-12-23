@@ -969,7 +969,15 @@ the player's own game and never part of the repository).
   file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
   looked at before it is sent, each loop ends.
 
-`TTT2_RT_STATS=1` prints what the passes take on the GPU. The whole game runs
+- The title adds pictures for the air in its lamps' light. A short list by hand
+  in the room says which: painted beams go, haze and dust take the light that
+  is at their place now.
+
+`TTT2_RT_STATS=1` prints what the passes and the fighters' draws take on the
+GPU (the fighters' rays are the dear part: one set for every pixel drawn,
+covered later or not); `TTT2_RT_LIGHT_RAYS` and `TTT2_RT_LIGHT_OPTIONS` (1
+rays for close shade, 2 for the lamps besides the first) change them for a
+test. The whole game runs
 on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
 frames a second in a fight): a new build of this starts there, with the
 validation layer, before it sees a graphics card.

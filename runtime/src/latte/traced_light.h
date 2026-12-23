@@ -79,7 +79,7 @@ struct TracedFrame {
     Address air, air_lamps;
     Address light, depth;        // a word a pixel: the light on the room there (RGB9E5), and how far it is (a float)
     Address shadow, normal;      // a word a pixel, between the passes
-    Address room, unused;        // the room's structure
+    Address room, air_seen;      // the room's structure; the shares of the air's lamps
     uint32_t counts[4];          // triangles, points, meshes, lamps
     uint32_t more_counts[4];     // bulbs, the air's points, pictures, frame number
     uint32_t size[4];            // width, height; rays to the first lamp from a fighter's pixel; options (kLight..)

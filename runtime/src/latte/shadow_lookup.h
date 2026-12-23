@@ -102,7 +102,7 @@ struct RayCaster {
     // much as the corner says: its corners are of two words, the second a
     // half float. It is read at the moved coordinates, the first at the plain.
     uint32_t sway_size;  // 0: none
-    uint32_t kind;       // 1: skinned
+    uint32_t kind;       // bit 0: skinned; bit 1: hair or lace (kRayStrands)
     uint32_t sway[2][2];
 };
 static_assert(sizeof(RayCaster) == 64);

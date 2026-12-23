@@ -48,7 +48,7 @@ using namespace latte;
 
 constexpr uint32_t kFrames = 8;
 constexpr uint32_t kCameraBlock = 7, kWorldBlock = 2;
-constexpr uint32_t kStamps = 5; // of a frame's passes
+constexpr uint32_t kStamps = 5; // of a frame: before the fighters, before and after each of the room's three passes
 constexpr VkDeviceSize kSlice = 1024; // of a frame's buffer: the fighters' numbers, then the room's
 static_assert(sizeof(TracedFrame) <= kSlice);
 
@@ -377,7 +377,7 @@ struct Renderer::RayLight {
 
     // The room on the GPU: one buffer of all its tables, its structure, its pictures.
     Buffer tables, structures;
-    VkDeviceAddress vertices = 0, triangles = 0, meshes = 0, lamps = 0, bulbs = 0, rest = 0, seen[2] = {}, air = 0, air_lamps = 0, lists = 0;
+    VkDeviceAddress vertices = 0, triangles = 0, meshes = 0, lamps = 0, bulbs = 0, rest = 0, seen[2] = {}, air = 0, air_lamps = 0, air_seen = 0, lists = 0;
     uint32_t counts[4] = {}, bulb_count = 0, air_count = 0;
     int32_t grid[4] = {};
     float grid_at[4] = {};
@@ -519,6 +519,7 @@ bool Renderer::light_load(const RoomLight& room) {
                           {room.seen[1].data(), room.seen[1].size() * 4, &x.seen[1]},
                           {room.air.data(), room.air.size() * 4, &x.air},
                           {room.air_lamps.data(), room.air_lamps.size() * 4, &x.air_lamps},
+                          {room.air_seen.data(), room.air_seen.size() * 4, &x.air_seen},
                           {list.data(), list.size() * 4, &x.lists},
                           {corners.data(), corners.size() * 4, &corners_at}};
     static_assert(sizeof(RoomLight::Vertex) == 80 && sizeof(RoomLight::Triangle) == 48 && sizeof(RoomLight::Mesh) == 64 && sizeof(RoomLight::Lamp) == 160);
@@ -938,6 +939,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         };
         float camera[32];
         if (((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 || !constants(kCameraBlock, 128, camera) || !finite(camera, 32)) return false;
+        if (rendering_) end_rendering(); // (its queries are reset outside a pass)
         const float* view = camera;
         const float* lens = camera + 16;
         if (!rigid(view) || !(lens[0] > 0) || !(lens[5] > 0) || lens[11] != -1 || lens[15] != 0) return false;
@@ -949,7 +951,6 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         x.frame = next;
         f = &x.frames[next];
         TracedFrame t{};
-        const VkDeviceAddress none = 0;
         VkDeviceAddress movers = 0, casters = 0;
         ray_structure(movers, casters);
         t.movers = words(movers);
@@ -965,14 +966,21 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.air = words(x.air);
         t.air_lamps = words(x.air_lamps);
         t.room = words(x.top_address);
-        t.unused = words(none);
+        t.air_seen = words(x.air_seen);
         std::memcpy(t.counts, x.counts, sizeof(t.counts));
         t.more_counts[0] = x.bulb_count;
         t.more_counts[1] = x.air_count;
         t.more_counts[2] = static_cast<uint32_t>(x.pictures.size());
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
-        t.size[2] = x.high ? 4 : 2;
-        t.size[3] = x.high ? kLightContact | kLightOthers : 0;
+        // (TTT2_RT_LIGHT_RAYS and _OPTIONS: others, to see what each part takes.)
+        static const auto number_of = [](const char* name, uint32_t standard) {
+            const char* v = std::getenv(name);
+            return v != nullptr && *v != '\0' ? static_cast<uint32_t>(std::atoi(v)) : standard;
+        };
+        static const uint32_t rays = number_of("TTT2_RT_LIGHT_RAYS", x.high ? 2 : 1);
+        static const uint32_t options = number_of("TTT2_RT_LIGHT_OPTIONS", x.high ? kLightContact | kLightOthers : 0);
+        t.size[2] = std::min(rays, 4u);
+        t.size[3] = options;
         std::memcpy(t.grid, x.grid, sizeof(t.grid));
         std::memcpy(t.grid_at, x.grid_at, sizeof(t.grid_at));
         for (int i = 0; i < 3; ++i) {
@@ -1006,6 +1014,19 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.normal = words(x.size.pixels.address + 3 * plane);
         std::memcpy(f->buffer.mapped, &t, sizeof(t));
         std::memcpy(f->buffer.mapped + kSlice, &t, sizeof(t));
+        const uint32_t first = x.frame * kStamps;
+        if (x.query_written[x.frame]) {
+            uint64_t v[kStamps] = {};
+            if (vkGetQueryPoolResults(ctx_.device, x.queries, first, kStamps, sizeof(v), v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
+                const auto ms = [&](uint32_t a, uint32_t b) { return static_cast<double>(v[b] - v[a]) * ctx_.properties.limits.timestampPeriod / 1e6; };
+                for (uint32_t i = 0; i + 1 < kStamps; ++i) x.sum[i] += ms(i, i + 1);
+                x.most = std::max(x.most, ms(0, kStamps - 1));
+                ++x.timed;
+            }
+        }
+        x.query_written[x.frame] = false;
+        vkCmdResetQueryPool(cmd(), x.queries, first, kStamps);
+        vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, first);
         x.prepared = x.pass;
         x.lit_frame = frame_number_;
         ++x.passes;
@@ -1083,20 +1104,9 @@ void Renderer::light_room(const TracedFrame& t) {
     else barrier();
     x.shown[0] = t.size[0];
     x.shown[1] = t.size[1];
-    const uint32_t first = x.frame * kStamps;
-    if (x.query_written[x.frame]) {
-        uint64_t v[kStamps] = {};
-        if (vkGetQueryPoolResults(ctx_.device, x.queries, first, kStamps, sizeof(v), v, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-            const auto ms = [&](int a, int b) { return static_cast<double>(v[b] - v[a]) * ctx_.properties.limits.timestampPeriod / 1e6; };
-            for (uint32_t i = 0; i + 1 < kStamps; ++i) x.sum[i] += ms(static_cast<int>(i), static_cast<int>(i) + 1);
-            x.most = std::max(x.most, ms(0, kStamps - 1));
-            ++x.timed;
-        }
-    }
     x.query_written[x.frame] = true;
     VkCommandBuffer c = cmd();
-    vkCmdResetQueryPool(c, x.queries, first, kStamps);
-    uint32_t stamp_at = first;
+    uint32_t stamp_at = x.frame * kStamps + 1;
     const auto time = [&] { vkCmdWriteTimestamp2(c, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, stamp_at++); };
     time();
     Job job{};
@@ -1143,7 +1153,6 @@ void Renderer::light_room(const TracedFrame& t) {
         barrier();
         time();
     }
-    time();
     bound_pipeline_ = nullptr;
     dynamic_valid_ = false;
 }
@@ -1159,10 +1168,10 @@ void Renderer::light_statistics() {
     x.window = now;
     if (x.passes != 0 && x.timed != 0) {
         const double n = static_cast<double>(x.timed), m = static_cast<double>(x.passes);
-        std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: the room drawn %.3f ms, rays %.3f, filter and light %.3f (all %.3f, %.3f the most); "
+        std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: the room drawn %.3f ms, rays %.3f, filter and light %.3f (all %.3f), the fighters' draws before them %.3f (with those %.3f the most); "
                              "%.1f draws with the new light, %.1f painted shadows left out\n",
-                     static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], x.sum[0] / n, x.sum[1] / n, x.sum[2] / n,
-                     (x.sum[0] + x.sum[1] + x.sum[2]) / n, x.most, static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m);
+                     static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], x.sum[1] / n, x.sum[2] / n, x.sum[3] / n,
+                     (x.sum[1] + x.sum[2] + x.sum[3]) / n, x.sum[0] / n, x.most, static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m);
     }
     std::fill(std::begin(x.sum), std::end(x.sum), 0.0);
     x.most = 0;

@@ -64,6 +64,7 @@ struct RoomLight {
     std::vector<uint32_t> rest, seen[2]; // a point each: light as RGB9E5; the lamps' shares, a byte each
     std::vector<float> air;              // a point of the air: nine rows of four
     std::vector<uint32_t> air_lamps;     // a cell's lamps: two words
+    std::vector<uint32_t> air_seen;      // and how much of each reaches its eight corners: a byte each, 16 words a cell
     std::vector<Picture> pictures;
     uint32_t grid[3] = {};
     float grid_at[4] = {}; // the first point's place, the step

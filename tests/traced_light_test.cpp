@@ -133,6 +133,7 @@ RoomLight small_room() {
     r.grid_at[3] = 750;
     r.air.resize(8 * 36);
     r.air_lamps.assign(16, ~0u);
+    r.air_seen.assign(8 * 16, ~0u);
     r.pictures = {{1, 1, {1, 2, 3, 4}}};
     return r;
 }
@@ -154,6 +155,7 @@ void rooms() {
     assert(broken([](RoomLight& r) { r.triangles[0].lamps[1] = 0x01FFFFFFu; }));
     assert(broken([](RoomLight& r) { r.air_lamps[7] = 0x05FFFFFFu; }));
     assert(broken([](RoomLight& r) { r.air.pop_back(); }));
+    assert(broken([](RoomLight& r) { r.air_seen.pop_back(); }));
     assert(broken([](RoomLight& r) { r.meshes[0].picture = 1; }));
     assert(broken([](RoomLight& r) { r.meshes[0].bumps_wrap = 9; }));
     assert(broken([](RoomLight& r) { r.lamps[0].cones = 5; }));

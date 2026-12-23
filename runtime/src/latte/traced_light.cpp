@@ -28,7 +28,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Tl
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer TlWords { uint w[]; };
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TlFrame {
     uvec2 movers, casters, vertices, triangles, meshes, lamps, bulbs, rest, seen0, seen1, air, air_lamps, light, depth, shadow,
-        normal, room, unused;
+        normal, room, air_seen;
     uvec4 counts, more, size;
     ivec4 grid;
     vec4 grid_at;
@@ -153,7 +153,7 @@ vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
 }
 
 // The light in the air: from all around, by direction, and which lamps reach there.
-struct TlAir { vec3 c[9]; uvec2 lamps; };
+struct TlAir { vec3 c[9]; uvec2 lamps; vec3 at; uint cell; };
 TlAir tl_air(TlFrame f, vec3 p) {
     vec3 g = clamp((p - f.grid_at.xyz) / f.grid_at.w, vec3(0.0), vec3(f.grid.xyz - 1) - 0.001);
     if (!(dot(g, g) < 1e12)) g = vec3(0.0);
@@ -176,7 +176,17 @@ TlAir tl_air(TlFrame f, vec3 p) {
     for (int k = 0; k < 9; ++k) o.c[k] /= max(sum, 1e-5);
     int cell = clamp((a.z * f.grid.y + a.y) * f.grid.x + a.x, 0, last) * 2;
     o.lamps = uvec2(TlWords(f.air_lamps).w[cell], TlWords(f.air_lamps).w[cell + 1]);
+    o.at = r;
+    o.cell = uint(cell) * 8u;
     return o;
+}
+// How much of the cell's lamp k gets there past the room: between its corners' shares.
+float tl_air_seen(TlFrame f, TlAir a, int k) {
+    uint i = a.cell + uint(k & 7) * 2u;
+    vec4 low = unpackUnorm4x8(TlWords(f.air_seen).w[i]), high = unpackUnorm4x8(TlWords(f.air_seen).w[i + 1u]);
+    vec4 z = mix(low, high, a.at.z);
+    vec2 y = mix(z.xy, z.zw, a.at.y);
+    return mix(y.x, y.y, a.at.x);
 }
 vec3 tl_around(TlAir a, vec3 n) { // on a surface that faces n
     vec3 e = a.c[0] * 0.282095;
@@ -196,19 +206,20 @@ float tl_free(TlFrame f, vec3 from, vec3 way, float far) {
     if (f.movers == uvec2(0u) || !tl_good(from, way, far)) return 1.0;
     RayCasters casters = RayCasters(f.casters);
     rayQueryEXT q;
-    int turns = 0;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsTerminateOnFirstHitEXT, 1u, from, 0.5, way, far);
-    while (turns++ < 128 && rayQueryProceedEXT(q)) {
-        if (tl_met(q, casters)) rayQueryConfirmIntersectionEXT(q);
-    }
-    if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) return 0.0;
     float left = 1.0;
-    turns = 0;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsNoOpaqueEXT, 2u, from, 0.5, way, far);
-    while (turns++ < 64 && left > 0.05 && rayQueryProceedEXT(q)) {
-        if (tl_met(q, casters)) left *= 0.5;
+    int turns = 0;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsTerminateOnFirstHitEXT, 3u, from, 0.5, way, far);
+    while (turns++ < 160 && rayQueryProceedEXT(q)) {
+        if (!tl_met(q, casters)) continue;
+        uint at = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false));
+        if ((casters.v[4u * at + 2u].w & 2u) == 0u) {
+            rayQueryConfirmIntersectionEXT(q);
+        } else {
+            left *= 0.5;
+            if (left < 0.05) return 0.0;
+        }
     }
-    return left > 0.05 ? left : 0.0;
+    return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? left : 0.0;
 }
 // The room's triangle right here (a ray of a few centimetres, in room space).
 bool tl_find(TlFrame f, vec3 p, vec3 way, out uint triangle, out vec2 b) {
@@ -261,7 +272,7 @@ void tl_begin() {
             if (l == 255u) break;
             vec3 d;
             float far;
-            e += 0.25 * tl_lamp(f, l, q, d, far);
+            e += tl_lamp(f, l, q, d, far) * (0.25 * tl_air_seen(f, a, k));
         }
         tl_here = min(e, vec3(4.0)) * f.strength.x;
         return;
@@ -281,7 +292,7 @@ void tl_begin() {
             vec3 d;
             float far;
             vec3 c0 = tl_lamp(f, l, q, d, far);
-            e += c0 * max(0.0, dot(m, d));
+            e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k));
         }
         tl_here = e * f.strength.x;
     }
@@ -319,7 +330,8 @@ void tl_begin() {
     vec3 way = tl_world_way(f, d);
     // (Each quad's four pixels ask for bulbs of their own, and share the answer.)
     vec2 open = vec2(0.0);
-    uint rays = clamp(f.size.z, 1u, 4u);
+    uint rays = min(f.size.z, 4u); // (0, a test's: nothing in the way)
+    if (rays == 0u) open.x = 1.0;
     for (uint k = 0u; k < rays; ++k) {
         vec3 to = tl_world_point(f, tl_lamp_part(f, 0u, uint(block + own * 4 + int(k) * 5) & 15u)) - p;
         float l = length(to);
@@ -338,17 +350,21 @@ void tl_begin() {
     }
     open = tl_quad(open);
     vec3 e = tl_around(a, m);
+    float reach = 0.0; // (of the first lamp: past the room)
     for (int k = 0; k < 8; ++k) {
         uint l = tl_lamp_number(a.lamps, k);
         if (l == 255u) break;
-        if (l == 0u) continue;
+        if (l == 0u) {
+            reach = tl_air_seen(f, a, k);
+            continue;
+        }
         vec3 z;
         float r;
         vec3 c = tl_lamp(f, l, q, z, r);
-        e += c * max(0.0, dot(m, z));
+        e += c * (max(0.0, dot(m, z)) * tl_air_seen(f, a, k));
     }
     tl_soft = e * (mix(0.45, 1.0, open.y) * f.strength.x);
-    vec3 key = first * (open.x * f.strength.x);
+    vec3 key = first * (reach * open.x * f.strength.x);
     tl_key = floatBitsToUint(vec4(key, 1.0));
     tl_way = floatBitsToUint(vec4(-way, 0.0));
     tl_all = floatBitsToUint(vec4(tl_soft + key * max(0.0, dot(m, d)), 1.0));

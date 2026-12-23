@@ -1058,10 +1058,12 @@ bool Renderer::ray_build(const Target* picture) {
         out[0] = static_cast<uint32_t>(a);
         out[1] = static_cast<uint32_t>(a >> 32);
     };
+    // Hair, lace: most of it holes and strands.
+    const auto strands = [](const RayShadows::Caster& c) { return c.mesh == nullptr && c.tested > c.solid; };
     const auto entry = [&](const RayShadows::Caster& c) { // (one for each of its geometries)
         RayCaster e{};
         e.bias = c.bias;
-        e.kind = c.mesh == nullptr;
+        e.kind = (c.mesh == nullptr ? 1u : 0u) | (strands(c) ? 2u : 0u);
         if (c.solid != 0) table[entries++] = e;
         if (c.tested != 0) {
             address_words(x.at(x.data, *c.corners), e.corners);
@@ -1078,8 +1080,6 @@ bool Renderer::ray_build(const Target* picture) {
             table[entries++] = e;
         }
     };
-    // Hair, lace: most of it holes and strands.
-    const auto strands = [](const RayShadows::Caster& c) { return c.mesh == nullptr && c.tested > c.solid; };
     // How the instance is met: from both sides, or its front turned to what the title draws of it.
     const auto facing = [&](const RayShadows::Caster& c) -> VkGeometryInstanceFlagsKHR {
         if (c.cull == 0) return VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
@@ -1094,7 +1094,8 @@ bool Renderer::ray_build(const Target* picture) {
         i.instanceCustomIndex = first & 0xFFFFFF;
         for (int row = 0; row < 3; ++row) i.transform.matrix[row][3] -= map.light[row] * head.move * c.bias;
         i.mask = strands(c) ? kRayStrands : kRaySolid;
-        i.flags = flags & 0xFF;
+        // (The traced light asks every layer of it, in one search with what is solid.)
+        i.flags = (flags | (strands(c) && light_on() ? VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR : 0)) & 0xFF;
         i.accelerationStructureReference = structure;
         instances[instance_count++] = i;
     };

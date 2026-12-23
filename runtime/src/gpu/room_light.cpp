@@ -54,6 +54,7 @@ bool RoomLight::sound(std::string& why) const {
     if (lamps.size() > 255) return no("too many lamps");
     const uint64_t cells = uint64_t{grid[0]} * grid[1] * grid[2];
     if (grid[0] < 2 || grid[1] < 2 || grid[2] < 2 || cells > kMost || air.size() != cells * 36 || air_lamps.size() != cells * 2 ||
+        air_seen.size() != cells * 16 ||
         !(grid_at[3] > 0)) {
         return no("the air's points");
     }
@@ -151,10 +152,13 @@ bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::st
         p.height = wh[1];
         in.table(p.pixels, size_t{p.width} * p.height * 4);
     }
-    if (in.ok && in.left != 0) { // (a file without: none)
+    if (in.ok && in.left != 0) { // (a file may end before)
         uint32_t n = 0;
         in.take(&n, 4);
         in.table(room.added, n);
+        in.table(room.air_seen, size_t{head[9]} * 16);
+    } else { // (all of each)
+        room.air_seen.assign(in.ok ? size_t{head[9]} * 16 : 0, ~0u);
     }
     if (!in.ok) {
         why = "cut short";
