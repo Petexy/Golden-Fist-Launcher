@@ -356,6 +356,12 @@ if(TARGET cafe_latte)
     add_test(NAME traced_light_test COMMAND traced_light_test)
 endif()
 
+# A stage's fireworks as light sources, on files made by the test (gpu/stage_fireworks.h).
+add_executable(stage_fireworks_test stage_fireworks_test.cpp)
+target_link_libraries(stage_fireworks_test PRIVATE cafe_title)
+target_compile_options(stage_fireworks_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME stage_fireworks_test COMMAND stage_fireworks_test)
+
 # When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).
 add_executable(camera_cut_test camera_cut_test.cpp)
 target_include_directories(camera_cut_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
