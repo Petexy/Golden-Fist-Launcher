@@ -91,7 +91,8 @@ static_assert(sizeof(TracedFrame) <= kSlice);
 constexpr uint32_t kMostThings = 512;  // (a triangle of the picture of what moves: 9 bits of this, 22 of its own)
 constexpr uint32_t kThingPictures = 128;
 constexpr uint32_t kMostLit = 1u << 21; // vertices with light of their own
-constexpr uint32_t kMostAtOnce = 65535 * 4; // those of one draw: four to a group, as many groups as every device takes
+constexpr uint32_t kMostAtOnce = 65535 * 4; // those of one draw: four to a group at least, as many groups as every device takes
+constexpr uint32_t kDense = 12000;     // more than so many lit vertices: half the rays for each, and seven to a group
 
 // What the passes push.
 struct Job {
@@ -218,34 +219,39 @@ void main() {
 // every frame: no grain, nothing that flickers. A ray is a thread of its own:
 // a long chain of them in one leaves the rest of the card idle. Where hair has
 // very many vertices (Tekken 8's), they lie close together: every other one
-// takes the other half of the ways.
+// takes the other half of the ways, and seven of them share a group of threads
+// (nine rays each) in place of four, so that none stands idle.
 constexpr std::string_view kVertexLight = R"(
 layout(local_size_x = 64) in;
-shared uint sums[4][3];
+shared uint sums[7][3];
 void main() {
     TlFrame f = TlFrame(job.frame);
-    uint g = gl_LocalInvocationIndex >> 4, j = gl_LocalInvocationIndex & 15u, i = gl_WorkGroupID.x * 4u + g;
+    bool dense = f.many.w > DENSE;
+    uint each = dense ? 9u : 16u, at_once = dense ? 7u : 4u;
+    uint g = min(gl_LocalInvocationIndex / each, 6u), j = gl_LocalInvocationIndex % each, i = gl_WorkGroupID.x * at_once + g;
+    bool first_ray = j == 0u;
     if (j < 3u) sums[g][j] = 0u;
     barrier();
     uvec4 row = tl_thing(f, job.thing, 2u);
     uint to = row.w + job.first + i;
-    bool wanted = i < job.count && row.w != ~0u && to < f.many.w;
+    bool wanted = gl_LocalInvocationIndex < each * at_once && i < job.count && row.w != ~0u && to < f.many.w;
     if (wanted) {
         vec3 p, n;
         tl_thing_place(f, job.thing, job.first + i, p, n);
         n = tl_unit(n);
         vec3 from = p + 2.0 * n, q = tl_room_point(f, p);
         TlAir a = tl_cell_lamps(f, q);
-        bool dense = f.many.w > 12000u;
         uint half_of = dense ? 2u : 1u;
-        if (dense && (j < 8u || j > 9u) && ((j ^ (job.first + i)) & 1u) != 0u) {
-            // (its neighbour's)
-        } else if (j < 8u) {
+        if (dense) { // (the even ways or the odd ones, its neighbour has the others)
+            uint odd = (job.first + i) & 1u;
+            j = j < 4u ? 2u * j + odd : j < 6u ? j + 4u : 2u * j - 2u + odd;
+        }
+        if (j < 8u) {
             uint bulb = (j * 2u) % max(f.more.x, 1u);
             vec3 way = tl_world_point(f, TlRows(f.bulbs).v[bulb].xyz) - p;
             float far = max(length(way), 1e-3);
             way /= far;
-            atomicAdd(sums[g][0], half_of * uint(tl_free(f, from + 15.0 * way, way, far - 150.0) * 4096.0 + 0.5));
+            atomicAdd(sums[g][0], half_of * uint(tl_free(f, from + 15.0 * way, way, far - 150.0, true) * 4096.0 + 0.5));
         } else if (j < 10u) {
             float first = 0.0, second = 0.0;
             uint l0 = 255u, l1 = 255u;
@@ -265,22 +271,22 @@ void main() {
             float s = 1.0, share = (j == 8u ? first : second) / max(first + second, 1e-9);
             if (l == 254u) {
                 vec3 way = tl_world_way(f, a.burst_way);
-                s = tl_free(f, from + 15.0 * way, way, 3e4);
+                s = tl_free(f, from + 15.0 * way, way, 3e4, true);
             } else if (l != 255u) {
                 vec3 way = tl_world_point(f, TlRows(f.lamps).v[min(l, f.counts.w - 1u) * 10u].xyz) - p;
                 float far = max(length(way), 1e-3);
                 way /= far;
-                s = tl_free(f, from + 15.0 * way, way, far - 150.0);
+                s = tl_free(f, from + 15.0 * way, way, far - 150.0, true);
             } else share = j == 8u ? 1.0 : 0.0;
             atomicAdd(sums[g][1], uint(s * share * 32768.0 + 0.5));
         } else {
             float k = float(j - 10u);
             vec3 way = tl_scatter(n, fract(0.31 + k * 0.7548777), (k + 0.5) / 6.0);
-            atomicAdd(sums[g][2], half_of * uint(tl_free(f, p + 12.0 * n, way, 700.0) * 4096.0 + 0.5));
+            atomicAdd(sums[g][2], half_of * uint(tl_free(f, p + 12.0 * n, way, 700.0, true) * 4096.0 + 0.5));
         }
     }
     barrier();
-    if (j == 0u && wanted) {
+    if (first_ray && wanted) {
         TlWords(f.vertex_lit).w[to] = packUnorm4x8(clamp(vec4(float(sums[g][0]) / 32768.0, float(sums[g][1]) / 32768.0, float(sums[g][2]) / 24576.0, 1.0), 0.0, 1.0));
     }
 }
@@ -403,7 +409,7 @@ void one(TlFrame f, ivec2 pixel) {
             vec3 way = tl_world_point(f, tl_lamp_part(f, 0u, (uint(cell) + j * 16u / rays) & 15u)) - at;
             float far = max(length(way), 1e-3);
             way /= far;
-            if (dot(m, way) > -0.25) open.x += tl_free(f, start + way * (dot(m, way) < 0.15 ? 12.0 : 2.0), way, far - 150.0) / float(rays);
+            if (dot(m, way) > -0.25) open.x += tl_free(f, start + way * (dot(m, way) < 0.15 ? 12.0 : 2.0), way, far - 150.0, true) / float(rays);
         }
     }
     if ((f.size.w & 2u) != 0u && others > 1e-4) {
@@ -411,7 +417,7 @@ void one(TlFrame f, ivec2 pixel) {
         float pick = (float((cell * 7 + 3) & 15) + tl_random()) / 16.0 * others - burst;
         if (pick <= 0.0) {
             vec3 way = tl_world_way(f, tl_burst_part(a.burst_way));
-            open.y = tl_free(f, start + 2.0 * way, way, 3e4);
+            open.y = tl_free(f, start + 2.0 * way, way, 3e4, true);
         }
         else for (int l = 0; l < 8; ++l) {
             pick -= each[l];
@@ -419,7 +425,7 @@ void one(TlFrame f, ivec2 pixel) {
             vec3 way = tl_world_point(f, tl_lamp_part(f, tl_lamp_number(a.lamps, l), uint(cell))) - at;
             float far = max(length(way), 1e-3);
             way /= far;
-            open.y = dot(m, way) > 0.0 ? tl_free(f, start + 2.0 * way, way, far - 150.0) : 0.0;
+            open.y = dot(m, way) > 0.0 ? tl_free(f, start + 2.0 * way, way, far - 150.0, true) : 0.0;
             break;
         }
     }
@@ -1532,7 +1538,7 @@ void Renderer::light_passes(RayLight& x, uint32_t many, bool bursts, bool beams)
     VK_CHECK(vkCreateDescriptorPool(ctx_.device, &pci, nullptr, &x.things_pool));
 
     x.head = "#version 460\n" + std::string(traced_light_extensions()) + "#extension GL_EXT_nonuniform_qualifier : require\n" +
-             "#extension GL_EXT_samplerless_texture_functions : require\n#define PICTURES " + std::to_string(many) + "\n#define THINGS " + std::to_string(kThingPictures) + "\n" +
+             "#extension GL_EXT_samplerless_texture_functions : require\n#define PICTURES " + std::to_string(many) + "\n#define THINGS " + std::to_string(kThingPictures) + "\n#define DENSE " + std::to_string(kDense) + "u\n" +
              std::string(ray_tables_text()) + std::string(traced_light_library()) + std::string(kJob);
     const std::string& head = x.head;
     const std::string looks(kPicturesText), tile(kTile), even(kEven), surface(kSurface), mirroring(kMirroring);
@@ -2539,7 +2545,8 @@ void Renderer::light_moving(const TracedFrame& t) {
         job.first = m.first;
         job.count = m.last - m.first + 1;
         vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
-        vkCmdDispatch(c, (job.count + 3) / 4, 1, 1);
+        const uint32_t at_once = t.many[3] > kDense ? 7 : 4;
+        vkCmdDispatch(c, (job.count + at_once - 1) / at_once, 1, 1);
     }
     barrier();
     light_stamp(kHairPart, true);

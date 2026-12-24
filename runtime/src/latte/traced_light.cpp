@@ -246,6 +246,14 @@ vec3 tl_around(TlAir a, vec3 n) { // on a surface that faces n
     return max(e, vec3(0.0));
 }
 
+// What comes from one side of it.
+vec3 tl_from_side(TlAir a, vec3 d) {
+    vec3 e = a.c[0] * 0.282095 + (a.c[1] * d.y + a.c[2] * d.z + a.c[3] * d.x) * 0.488603;
+    e += (a.c[4] * (d.x * d.y) + a.c[5] * (d.y * d.z) + a.c[7] * (d.x * d.z)) * 1.092548;
+    e += a.c[6] * (0.315392 * (3.0 * d.z * d.z - 1.0)) + a.c[8] * (0.546274 * (d.x * d.x - d.y * d.y));
+    return max(e, vec3(0.0));
+}
+
 // What of that is the burst's own, on a surface that faces n: the same nine numbers' of a light from one side.
 vec3 tl_around_burst(TlAir a, vec3 n) {
     float c = dot(a.burst_way, n);
@@ -263,32 +271,43 @@ bool tl_met(rayQueryEXT q, RayCasters casters) {
     return ray_blocked(casters, uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false)),
                        uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false));
 }
-float tl_free(TlFrame f, vec3 from, vec3 way, float far) {
+// `solid_first`: what is solid is asked for alone before (where the ray starts
+// on a fighter it often ends the search: hair costs a look at its picture for
+// each layer). The same answer.
+float tl_free(TlFrame f, vec3 from, vec3 way, float far, bool solid_first) {
     if (f.movers == uvec2(0u) || !tl_good(from, way, far)) return 1.0;
     RayCasters casters = RayCasters(f.casters);
     rayQueryEXT q;
     float left = 1.0;
     int turns = 0;
     bool close = false;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsTerminateOnFirstHitEXT, 3u, from, 0.5, way, far);
+    if (solid_first) {
+        rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsTerminateOnFirstHitEXT, 1u, from, 0.5, way, far);
+        while (turns++ < 160 && rayQueryProceedEXT(q)) {
+            if (tl_met(q, casters)) rayQueryConfirmIntersectionEXT(q);
+        }
+        if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) return 0.0;
+        turns = 0;
+    }
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsTerminateOnFirstHitEXT, solid_first ? 2u : 3u, from, 0.5, way, far);
     while (turns++ < 160 && rayQueryProceedEXT(q)) {
-        if (!tl_met(q, casters)) continue;
         uint at = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false));
-        if ((casters.v[4u * at + 2u].w & 2u) == 0u) {
+        bool strands = (casters.v[4u * at + 2u].w & 2u) != 0u;
+        if (strands && close && rayQueryGetIntersectionTEXT(q, false) < 45.0) continue; // (see below: one with that)
+        if (!tl_met(q, casters)) continue;
+        if (!strands) {
             rayQueryConfirmIntersectionEXT(q);
         } else {
             // (Fur is many layers one just over the other: those within a few
             // centimetres of the place are one, or it stands in its own night.)
-            if (rayQueryGetIntersectionTEXT(q, false) < 45.0) {
-                if (close) continue;
-                close = true;
-            }
+            close = close || rayQueryGetIntersectionTEXT(q, false) < 45.0;
             left *= 0.5;
             if (left < 0.05) return 0.0;
         }
     }
     return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? left : 0.0;
 }
+float tl_free(TlFrame f, vec3 from, vec3 way, float far) { return tl_free(f, from, way, far, false); }
 // The room's triangle right here (a ray of a few centimetres, in room space).
 bool tl_find(TlFrame f, vec3 p, vec3 way, out uint triangle, out vec2 b) {
     triangle = 0u;
@@ -567,7 +586,7 @@ vec3 tl_glowing() { return min(0.45 + 0.8 * tl_here, vec3(1.0)); }
 constexpr std::string_view kMoving = R"(
 uvec4 tl_key = uvec4(0u), tl_way = uvec4(0u), tl_all = uvec4(0u), tl_fill = uvec4(0u), tl_fill_way = uvec4(0u), tl_other = uvec4(0u), tl_other_way = uvec4(0u);
 uvec4 tl_shine_way = uvec4(0u);
-vec3 tl_soft = vec3(0.0), tl_bulb = vec3(0.0), tl_from = vec3(0.0), tl_shining = vec3(0.0);
+vec3 tl_soft = vec3(0.0), tl_bulb = vec3(0.0), tl_from = vec3(0.0), tl_shining = vec3(0.0), tl_dim = vec3(0.0);
 float tl_glinting = 0.0;
 bool tl_hidden = false;
 vec4 tl_ask(TlFrame f, vec3 p, vec3 q, vec3 n, vec3 flat_one) {
@@ -672,6 +691,7 @@ void tl_begin() {
     // (A fold: what is in the way throws some light back itself, the brighter the more.)
     float fold = (open.z + rough * max(0.0, open.w - open.z)) * f.strength.x;
     tl_soft = e * fold;
+    tl_dim = tl_from_side(a, mirrored) * fold;
     // (In a fill light's place, that shines square on: then hair, which the
     // title lights by its key and fills alone, has it like all else. A card of
     // hair has two sides, and the title does not turn its normal.)
@@ -699,11 +719,6 @@ void tl_begin() {
     tl_all = floatBitsToUint(vec4(tl_soft + tl_bulb * max(0.0, turn), 1.0));
     if (kTlFills) tl_soft = vec3(0.0); // (it has its place)
 }
-// What it mirrors: a ray, where it is what the pixel shows.
-ivec4 tl_mirrored(vec3 way) {
-    if (tl_hidden || gl_HelperInvocation) return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0));
-    return floatBitsToInt(vec4(tl_look(TlFrame(dc.ps_buf[15].xy), tl_from, tl_unit(way), 0.05), 1.0));
-}
 vec4 tl_ambient(vec4 v) { return vec4(tl_soft, v.w); }
 vec4 tl_white(vec4 v) { return vec4(1.0, 1.0, 1.0, v.w); }
 // The title's highlights, rims and the glow in thin skin have strengths of
@@ -716,6 +731,34 @@ uvec4 tl_thin(uvec4 v) {
     return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(light, 1.0)), floatBitsToUint(uintBitsToFloat(v.w) * smoothstep(0.0, 0.02, light)));
 }
 uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(tl_shining), v.w); }
+)";
+
+// What it mirrors: a ray, where it is what the pixel shows.
+constexpr std::string_view kMirrorsHere = R"(
+ivec4 tl_mirrored(vec3 way) {
+    if (tl_hidden || gl_HelperInvocation) return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0));
+    return floatBitsToInt(vec4(tl_look(TlFrame(dc.ps_buf[15].xy), tl_from, tl_unit(way), 0.05), 1.0));
+}
+)";
+// The same behind the title's own shader, which has one such read: how strongly
+// a part mirrors is in its pictures and its angle, and most parts of a fighter
+// (skin, cloth) do by a trace. So the shader is worked out with nothing in the
+// mirror and with white: only where that changes the pixel by more than a 64th
+// is a ray worth its price. Elsewhere, and going over by a 48th, stands the
+// light that comes from that side. (What does not depend on the mirror the
+// compiler works out once.)
+constexpr std::string_view kMirrorsLast = R"(
+vec3 tl_there = vec3(0.0), tl_there_way = vec3(0.0, 1.0, 0.0);
+ivec4 tl_mirrored(vec3 way) {
+    tl_there_way = way;
+    return floatBitsToInt(vec4(tl_there, 1.0));
+}
+vec3 tl_mirror(vec3 change) {
+    if (tl_hidden || gl_HelperInvocation) return vec3(0.0);
+    float most = tl_top(change);
+    if (!(most > 1.0 / 64.0)) return tl_dim;
+    return mix(tl_dim, tl_look(TlFrame(dc.ps_buf[15].xy), tl_from, tl_unit(tl_there_way), 0.05), smoothstep(1.0 / 64.0, 1.0 / 48.0, most));
+}
 )";
 
 // What the old light's pictures are read as.
@@ -840,6 +883,20 @@ void fur_strands(std::string& glsl) {
     const size_t start = main_at(glsl);
     if (count(std::string_view(glsl).substr(start), key) != 9) return;
     for (int k = 0; k < 3; ++k) glsl.replace(glsl.rfind(key), key.size(), "tl_all");
+}
+
+// The title's shader as a function, worked out three times: see kMirrorsLast.
+// Its variables, as the translator writes them, start anew each time.
+void mirror_last(std::string& glsl) {
+    const size_t start = main_at(glsl);
+    std::string again;
+    for (const std::string_view v : {"ivec4 PV = ivec4(0);", "int PSv = 0;", "bool pred = false;", "ivec4 AR = ivec4(0);", "ivec4 ARn = ivec4(0);",
+                                     "int AL = 0;", "vec4 gradH = vec4(0.0);", "vec4 gradV = vec4(0.0);"}) {
+        if (glsl.find("\n" + std::string(v)) < start) again += "\n    " + std::string(v.substr(v.find(' ') + 1));
+    }
+    glsl.replace(start, std::strlen("void main() {"), std::string(kMirrorsLast) + "void tl_title() {" + again);
+    glsl += "void main() {\n    tl_begin();\n    tl_title();\n    vec3 tl_none = o0.xyz;\n    tl_there = vec3(1.0);\n    tl_title();\n"
+            "    tl_there = tl_mirror(abs(o0.xyz - tl_none));\n    tl_title();\n}\n";
 }
 
 } // namespace
@@ -1072,7 +1129,12 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp4.v[0u]", "tl_glints(cbp4.v[0u])");
         }
         s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving));
-        s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
+        if (count(std::string_view(s).substr(main_at(s)), "tl_mirrored(") == 1 && s.find("    o0 = ", main_at(s)) != std::string::npos) {
+            mirror_last(s);
+        } else {
+            s.insert(main_at(s), std::string(kMirrorsHere));
+            s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
+        }
     }
     const size_t version_end = s.find('\n');
     if (!s.starts_with("#version") || version_end == std::string::npos) return no("no version");

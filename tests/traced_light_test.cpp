@@ -105,6 +105,19 @@ void fighters() {
     s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
                          "            R[8].y = int(cbp8.v[3u].y);\n");
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "kTlGlints = true") && has(s, "int(tl_shine_way.y)") && !has(s, "cbp8.v[3u]"));
+    // What it mirrors: worked out with nothing there, with white, and with what the ray found where that counts.
+    const std::string mirrors = "layout(binding = 39) uniform samplerCube tex7;\nivec4 PV = ivec4(0);\nint PSv = 0;\n";
+    const std::string read = "            ivec4 r = floatBitsToInt(texture(tex7, cube_dir(vec2(intBitsToFloat(R[2].x), 0.0), 0.0)));\n";
+    const std::string both = "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n", colour = "    o0 = vec4(intBitsToFloat(r.x));\n";
+    s = pixel(mirrors, body + both + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "void tl_title() {\n    PV = ivec4(0);\n    PSv = 0;\n    R[0]") && has(s, "tl_there = tl_mirror(") && !has(s, "texture(tex7, "));
+    assert(s.find("void main() {\n    tl_begin();\n    tl_title();") > s.find("void tl_title() {") && s.ends_with("    tl_title();\n}\n"));
+    assert(!use_traced_light(s, {{0u, 4u}, -1}, why)); // once
+    // (Two of them, or no colour that is known: its ray where the picture was read.)
+    s = pixel(mirrors, body + both + read + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && !has(s, "tl_title") && has(s, "void main() {\n    tl_begin();\n"));
+    s = pixel(mirrors, body + both + read);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && !has(s, "tl_title") && has(s, "ivec4 tl_mirrored(vec3 way) {\n    if (tl_hidden"));
     s = fighter; // (hair: no ambient light of its own)
     assert(use_traced_light(s, {}, why) && has(s, "R[7].y = int(uvec4(floatBitsToUint(tl_soft), 0u).x);"));
     // Feathers with a glow of their own: no light but slot 11's picture and the shadow.
