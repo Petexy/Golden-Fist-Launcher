@@ -139,6 +139,7 @@ void tl_seen(TlFrame f, TlPoints p, out vec4 a, out vec4 b) {
         b += unpackUnorm4x8(TlWords(f.seen1).w[p.i[k]]) * p.w[k];
     }
 }
+vec3 tl_in_air(TlFrame f, vec3 p, vec3 n);
 // All of it on triangle `t` of the room, seen from its front or from behind.
 vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
     TlNumbers all = TlNumbers(f.triangles);
@@ -146,6 +147,7 @@ vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
     uvec4 grid = all.v[t + 1u];
     uvec2 lamps = uvec2(grid.w, all.v[t + 2u].x);
     if (grid.y == 0u) return vec3(0.0);
+    if ((grid.z & 16u) != 0u) return tl_in_air(f, p, n); // (no light was found on it: what is before it is hidden)
     TlPoints q = tl_points(f, grid, b, behind);
     vec3 e = tl_rest(f, q);
     vec4 s[2];
@@ -255,6 +257,21 @@ vec3 tl_around(TlAir a, vec3 n) { // on a surface that faces n
     e += (a.c[4] * (n.x * n.y) + a.c[5] * (n.y * n.z) + a.c[7] * (n.x * n.z)) * (1.092548 * 0.25);
     e += a.c[6] * (0.315392 * 0.25 * (3.0 * n.z * n.z - 1.0)) + a.c[8] * (0.546274 * 0.25 * (n.x * n.x - n.y * n.y));
     return max(e, vec3(0.0));
+}
+
+// A surface that has no light of its own takes the air's.
+vec3 tl_in_air(TlFrame f, vec3 p, vec3 n) {
+    TlAir a = tl_air(f, p);
+    vec3 e = tl_around(a, n);
+    for (int k = 0; k < 8; ++k) {
+        uint l = tl_lamp_number(a.lamps, k);
+        if (l == 255u) break;
+        vec3 d;
+        float far;
+        vec3 c = tl_lamp(f, l, p, d, far);
+        e += c * (max(0.0, dot(n, d)) * tl_air_seen(f, a, k));
+    }
+    return e;
 }
 
 // What comes from one side of it.

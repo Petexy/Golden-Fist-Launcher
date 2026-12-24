@@ -173,6 +173,27 @@ void RoomLight::mean_colours() {
     }
 }
 
+void RoomLight::mark_dark() {
+    // (RGB9E5: below a hundredth, where the stage's darkest corners have some.)
+    const auto none = [](uint32_t c) { return static_cast<float>(std::max({c & 511u, c >> 9 & 511u, c >> 18 & 511u})) * std::ldexp(1.0f, static_cast<int>(c >> 27) - 24) < 0.01f; };
+    for (Triangle& t : triangles) {
+        t.start &= ~kInTheDark;
+        if (t.steps == 0) continue;
+        const uint32_t u = t.steps & 0xFFFF, v = t.steps >> 16;
+        bool dark = true;
+        for (uint32_t side = 0; dark && side < (t.start & 4 ? 2u : 1u); ++side) {
+            const size_t first = t.first + size_t{side} * (u + 1) * (v + 1);
+            for (uint32_t y = 0; dark && y <= v; ++y) {
+                for (uint32_t x = 0; dark && x <= u && uint64_t{x} * v + uint64_t{y} * u <= uint64_t{u} * v; ++x) {
+                    const size_t i = first + size_t{y} * (u + 1) + x;
+                    dark = none(rest[i]) && seen[0][i] == 0 && seen[1][i] == 0;
+                }
+            }
+        }
+        if (dark) t.start |= kInTheDark;
+    }
+}
+
 ShownMeshes::ShownMeshes(const RoomLight& room) {
     if (room.drawn.empty()) return;
     meshes_.resize(room.meshes.size());

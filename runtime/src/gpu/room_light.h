@@ -25,8 +25,8 @@ struct RoomLight {
     };
     // Its three corners and mesh; its grid of points: the first, how many steps
     // along two of its sides (low and high half), which corner they start at
-    // (bits 0-1) and whether both of its faces have points (bit 2); the numbers
-    // of up to eight lamps, a byte each, 255 none.
+    // (bits 0-1), whether both of its faces have points (bit 2) and whether no
+    // light at all was found there (kInTheDark); the numbers of up to eight lamps, a byte each, 255 none.
     struct Triangle {
         uint32_t corner[3], mesh, first, steps, start, lamps[2], colour, pad[2]; // colour: its picture's mean (RGB9E5)
     };
@@ -179,6 +179,11 @@ struct RoomLight {
     // Whether every index leads into its table and every number is one.
     bool sound(std::string& why) const;
     void mean_colours(); // (Triangle::colour, of a sound one)
+    // Which triangles have no light at any of their points: the joint of two
+    // walls, the inside of a closed thing. Nobody sees them, until the title
+    // hides what stands before them: then they have the air's light.
+    static constexpr uint32_t kInTheDark = 16; // (of Triangle::start)
+    void mark_dark(); // (of a sound one)
 };
 
 // Which of a room's meshes the title shows. It leaves out whole models that
