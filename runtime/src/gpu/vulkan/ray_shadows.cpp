@@ -34,6 +34,7 @@
 
 #include "gpu/vulkan/ray_shadow_math.h"
 #include "gpu/vulkan/renderer.h"
+#include "gpu/vulkan/memory_watch.h"
 
 #include "gpu/gpu.h"
 
@@ -313,6 +314,8 @@ struct Renderer::RayShadows {
     struct Frame {
         Buffer buffer;
         uint64_t value = 0;
+        uint64_t instances_at = 0; // (for ray_check)
+        uint32_t instances = 0, entries = 0;
     };
     Frame frames[kFrames];
     uint32_t frame = 0;
@@ -455,7 +458,9 @@ void Renderer::ray_stop() {
     RayShadows& x = *rays_;
     wait_value(submitted_); // (not for the whole device: a room may be traced on a queue of its own)
     const auto structure = [&](RayShadows::Structure& s) {
-        if (s.handle != VK_NULL_HANDLE) x.destroy(ctx_.device, s.handle, nullptr);
+        if (s.handle == VK_NULL_HANDLE) return;
+        if (memory_watched() != 0) living_memory().structure_dead(s.address);
+        x.destroy(ctx_.device, s.handle, nullptr);
     };
     for (auto& [key, m] : x.meshes) structure(m.structure);
     for (auto& [key, m] : x.stills) structure(m.structure);
@@ -1482,6 +1487,7 @@ bool Renderer::ray_build(const Target* picture) {
             VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
             ai.accelerationStructure = s.handle;
             s.address = x.address(ctx_.device, &ai);
+            if (memory_watched() != 0) living_memory().structure_born(s.address);
         }
         b.info.dstAccelerationStructure = s.handle;
         b.scratch = (size.buildScratchSize + x.scratch_alignment - 1) / x.scratch_alignment * x.scratch_alignment;
@@ -1504,6 +1510,12 @@ bool Renderer::ray_build(const Target* picture) {
             at += b.scratch;
             infos.push_back(b.info);
             ranges.push_back(b.ranges.data());
+            for (size_t i = 0; memory_watched() != 0 && i < b.geometries.size(); ++i) {
+                if (b.geometries[i].geometryType != VK_GEOMETRY_TYPE_TRIANGLES_KHR) continue;
+                const auto& t = b.geometries[i].geometry.triangles;
+                check_bytes("a structure's vertices", t.vertexData.deviceAddress, VkDeviceSize{t.maxVertex} * t.vertexStride + 12);
+                check_bytes("a structure's indices", t.indexData.deviceAddress, b.ranges[i].primitiveOffset + VkDeviceSize{b.ranges[i].primitiveCount} * 12);
+            }
         }
         x.build(cmd(), static_cast<uint32_t>(infos.size()), infos.data(), ranges.data());
         barrier();
@@ -1658,6 +1670,9 @@ bool Renderer::ray_build(const Target* picture) {
         head.depth_step = map.depth_step;
     }
     address_words(f.buffer.address + casters_at, head.casters);
+    f.instances_at = instances_at;
+    f.instances = instance_count;
+    f.entries = entries;
     std::memcpy(f.buffer.mapped, &head, sizeof(head));
     x.skinned_vertices.clear();
     for (const auto& c : x.casters) {
@@ -1910,6 +1925,7 @@ void Renderer::ray_free() {
     std::erase_if(x.gone, [&](RayShadows::Gone& g) {
         if (g.value > done) return false;
         if (g.structure.handle != VK_NULL_HANDLE) {
+            if (memory_watched() != 0) living_memory().structure_dead(g.structure.address);
             x.destroy(ctx_.device, g.structure.handle, nullptr);
             x.structures.pieces.give(g.structure.memory);
         }
@@ -1965,6 +1981,31 @@ void Renderer::ray_structure(VkDeviceAddress& structure, VkDeviceAddress& caster
     std::memcpy(&head, f.buffer.mapped, sizeof(head));
     structure = head.structure[0] | VkDeviceAddress{head.structure[1]} << 32;
     casters = head.casters[0] | VkDeviceAddress{head.casters[1]} << 32;
+}
+
+// What this submission's rays read (memory_watch.h).
+void Renderer::ray_check() {
+    const RayShadows& x = *rays_;
+    const RayShadows::Frame& f = x.frames[x.frame];
+    if (f.value != submitted_ + 1 || f.buffer.mapped == nullptr) return;
+    RayFrame head;
+    std::memcpy(&head, f.buffer.mapped, sizeof(head));
+    const auto address = [](const uint32_t* w) { return w[0] | VkDeviceAddress{w[1]} << 32; };
+    if (address(head.structure) == 0) return;
+    check_structure("what moves", address(head.structure));
+    check_bytes("the casters' table", address(head.casters), VkDeviceSize{f.entries} * sizeof(RayCaster));
+    for (uint32_t i = 0; i < f.instances; ++i) {
+        VkAccelerationStructureInstanceKHR one;
+        std::memcpy(&one, f.buffer.mapped + f.instances_at + i * sizeof(one), sizeof(one));
+        check_structure("one of what moves", one.accelerationStructureReference);
+    }
+    for (uint32_t i = 0; i < f.entries; ++i) {
+        RayCaster c;
+        std::memcpy(&c, f.buffer.mapped + (address(head.casters) - f.buffer.address) + i * sizeof(c), sizeof(c));
+        if (address(c.alpha) == 0) continue;
+        check_bytes("a caster's picture", address(c.alpha), VkDeviceSize{((c.size & 0xFFFF) + 3) & ~3u} * (c.size >> 16));
+        check_bytes("a caster's corners", address(c.corners), 12);
+    }
 }
 
 // The same casters for the traced light, in their table's order.

@@ -713,6 +713,14 @@ private:
     size_t light_shows() const;
     bool light_from_stage(const float world[16], float out[16]) const;
     void light_statistics();
+    // With TTT2_CHECK_ADDRESSES (memory_watch.h), before each submission: every
+    // address in the tables its commands read is one that lives.
+    void check_addresses();
+    void ray_check();
+    void light_check();
+    void check_found(const std::string& what);
+    void check_bytes(const char* what, VkDeviceAddress address, VkDeviceSize bytes);
+    void check_structure(const char* what, VkDeviceAddress address);
     // A view as wide as its picture, at a size where that is no whole number of
     // pixels: the last column's middle would be outside, and stay black.
     static float light_width(float x, float width, float picture) {

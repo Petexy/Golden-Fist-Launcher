@@ -3,6 +3,7 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "gpu/backend.h"
+#include "gpu/vulkan/memory_watch.h"
 #include "gpu/vulkan/nr.h"
 #include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
@@ -15,7 +16,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -925,6 +928,7 @@ Buffer Context::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMem
     VkBufferDeviceAddressInfo bai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     bai.buffer = b.buffer;
     b.address = vkGetBufferDeviceAddress(device, &bai);
+    if (memory_watched() != 0) living_memory().born(b.address, size);
     return b;
 }
 
@@ -972,6 +976,7 @@ Buffer Context::try_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, V
     VkBufferDeviceAddressInfo bai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     bai.buffer = b.buffer;
     b.address = vkGetBufferDeviceAddress(device, &bai);
+    if (memory_watched() != 0) living_memory().born(b.address, size);
     return b;
 }
 
@@ -1000,7 +1005,40 @@ VkDeviceSize Context::video_memory_left() const {
     return budget.heapBudget[heap] > budget.heapUsage[heap] ? budget.heapBudget[heap] - budget.heapUsage[heap] : 0;
 }
 
+// (Under watch, memory_watch.h: kept for a while, and with a processor's driver out of reach.)
+static void keep_given_back(VkDevice device, const Buffer& b) {
+    static std::mutex mutex;
+    static std::deque<Buffer> kept;
+    static VkDeviceSize bytes = 0;
+    living_memory().dead(b.address);
+#if !defined(_WIN32)
+    if (memory_watched() >= 2 && b.mapped != nullptr && b.address == reinterpret_cast<uintptr_t>(b.mapped)) {
+        const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE)), start = reinterpret_cast<uintptr_t>(b.mapped);
+        const uintptr_t first = (start + page - 1) / page * page, last = (start + b.size) / page * page;
+        std::memset(b.mapped, 0xFB, std::min<size_t>(first - start, b.size)); // (its last page's rest is another's, perhaps)
+        if (last > first) {
+            madvise(reinterpret_cast<void*>(first), last - first, MADV_DONTNEED);
+            if (mprotect(reinterpret_cast<void*>(first), last - first, PROT_NONE) == 0) return; // (for good)
+        }
+    }
+#endif
+    std::lock_guard lock(mutex);
+    kept.push_back(b);
+    bytes += b.size;
+    while (bytes > VkDeviceSize{2} << 30) {
+        vkDestroyBuffer(device, kept.front().buffer, nullptr);
+        vkFreeMemory(device, kept.front().memory, nullptr);
+        bytes -= kept.front().size;
+        kept.pop_front();
+    }
+}
+
 void Context::destroy_buffer(Buffer& b) {
+    if (memory_watched() != 0 && b.buffer != VK_NULL_HANDLE && b.memory != VK_NULL_HANDLE && b.address != 0) {
+        keep_given_back(device, b);
+        b = Buffer{};
+        return;
+    }
     if (b.buffer) vkDestroyBuffer(device, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(device, b.memory, nullptr);
     b = Buffer{};
@@ -1069,6 +1107,7 @@ void GuestMemory::init(Context& c) {
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
         region.buffer.size = size;
+        if (memory_watched() != 0) living_memory().born(region.buffer.address, region.buffer.size);
         // (Whether the GPU caches it, HOST_CACHED 0x8, decides much of what reading it costs.)
         const VkMemoryHeap& heap = c.memory.memoryHeaps[type.heapIndex];
         std::fprintf(stderr,
@@ -1121,6 +1160,7 @@ void GuestMemory::place(Context& c) {
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
         region.buffer.size = r.size;
+        if (memory_watched() != 0) living_memory().born(region.buffer.address, region.buffer.size);
         std::fprintf(stderr, "ttt2: GPU: guest memory 0x%08X-0x%08X is the device's, mapped in place (memory type %u, flags 0x%X)\n",
                      r.base, r.base + r.size - 1, mai.memoryTypeIndex, c.memory.memoryTypes[mai.memoryTypeIndex].propertyFlags);
         regions_.push_back(region);
@@ -1335,6 +1375,7 @@ void GuestMemory::move_here(Context& c) {
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
         region.buffer.size = size;
+        if (memory_watched() != 0) living_memory().born(region.buffer.address, region.buffer.size);
         region.offset = first;
         // Both directions, on the first 64 KiB: the GPU's fill seen by the
         // processor, the processor's writes copied by the GPU.

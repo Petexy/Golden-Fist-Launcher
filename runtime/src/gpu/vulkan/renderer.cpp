@@ -2,6 +2,7 @@
 // presentation.
 
 #include "gpu/vulkan/renderer.h"
+#include "gpu/vulkan/memory_watch.h"
 
 #include "gpu/gpu.h"
 #include "gpu/overlay.h"
@@ -297,6 +298,7 @@ uint64_t Renderer::submit(bool wait) {
         copy_write_backs();
         vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, busy_pool_, 2 * slot_ + 1);
         VK_CHECK(vkEndCommandBuffer(cmd_));
+        if (memory_watched() != 0) check_addresses();
         const uint64_t value = ++submitted_;
         // (A copy into a swapchain image: after its acquire, telling the present.)
         const VkSemaphore signals[2] = {timeline_, submit_signal_};
@@ -350,6 +352,37 @@ uint64_t Renderer::submit(bool wait) {
 }
 
 uint64_t Renderer::flush() { return submit(false); }
+
+// ------------------------------------------ the addresses in it (memory_watch.h)
+
+void Renderer::check_addresses() {
+    if (rays_ != nullptr) ray_check();
+    if (light_ != nullptr) light_check();
+}
+
+void Renderer::check_found(const std::string& what) {
+    static uint32_t lines = 0;
+    if (lines++ < 60) {
+        std::fprintf(stderr, "ttt2: GPU: ADDRESS CHECK: frame %llu%s, submission %llu: %s\n", static_cast<unsigned long long>(frame_number_),
+                     replaying_ ? " (an extra frame of the one before)" : "", static_cast<unsigned long long>(submitted_ + 1), what.c_str());
+    }
+    if (memory_watched() < 3) fatal("Vulkan: a submission would read memory that is not there: %s", what.c_str());
+}
+
+void Renderer::check_bytes(const char* what, VkDeviceAddress address, VkDeviceSize bytes) {
+    std::string why;
+    if (bytes == 0 || living_memory().lives(address, bytes, &why)) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "%s: %llu bytes at 0x%llX: ", what, static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(address));
+    check_found(text + why);
+}
+
+void Renderer::check_structure(const char* what, VkDeviceAddress address) {
+    if (living_memory().structure_lives(address)) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "%s: no structure lives at 0x%llX", what, static_cast<unsigned long long>(address));
+    check_found(text);
+}
 
 // From the command processor's retirement thread.
 void Renderer::wait_for(uint64_t value) {

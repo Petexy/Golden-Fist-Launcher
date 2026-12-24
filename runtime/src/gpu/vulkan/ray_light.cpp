@@ -34,6 +34,7 @@
 // place in the world is taken from its own draws' matrices.
 
 #include "gpu/vulkan/renderer.h"
+#include "gpu/vulkan/memory_watch.h"
 #include "gpu/vulkan/room_tracer.h"
 
 #include "gpu/latte.h"
@@ -1879,6 +1880,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
         ai.accelerationStructure = *made[i];
         where[i] = address(ctx_.device, &ai);
+        if (memory_watched() != 0) living_memory().structure_born(where[i]);
         info[i].dstAccelerationStructure = *made[i];
         info[i].scratchData.deviceAddress = (scratch.address + 1023) / 1024 * 1024;
     }
@@ -2117,6 +2119,10 @@ void Renderer::light_free(LightPlace* place) {
     if (place == nullptr) return;
     LightPlace& x = *place;
     const auto destroy = reinterpret_cast<PFN_vkDestroyAccelerationStructureKHR>(vkGetDeviceProcAddr(ctx_.device, "vkDestroyAccelerationStructureKHR"));
+    if (memory_watched() != 0) {
+        if (x.top_address != 0) living_memory().structure_dead(x.top_address);
+        for (const LightPlace::Ground& g : x.ground) living_memory().structure_dead(g.structure);
+    }
     for (const VkAccelerationStructureKHR s : {x.top, x.bottom}) {
         if (s != VK_NULL_HANDLE) destroy(ctx_.device, s, nullptr);
     }
@@ -2453,6 +2459,7 @@ bool Renderer::light_ground_build(LightPlace& x, const std::function<void(const 
         VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
         ai.accelerationStructure = x.ground[i].handle;
         x.ground[i].structure = address(ctx_.device, &ai);
+        if (memory_watched() != 0) living_memory().structure_born(x.ground[i].structure);
         infos[i].dstAccelerationStructure = x.ground[i].handle;
         infos[i].scratchData.deviceAddress = (scratch.address + 1023) / 1024 * 1024 + work[i] - 1024;
     }
@@ -3240,6 +3247,54 @@ void Renderer::light_room(const TracedFrame& t) {
     light_stamp(kLightPart, true);
     bound_pipeline_ = nullptr;
     dynamic_valid_ = false;
+}
+
+// What this submission's passes and lit draws read (memory_watch.h).
+void Renderer::light_check() {
+    const RayLight& x = *light_;
+    for (const RayLight::Frame& f : x.frames) {
+        if (f.value != submitted_ + 1 || f.buffer.mapped == nullptr) continue;
+        for (VkDeviceSize slice = 0; slice < kSlices; ++slice) {
+            TracedFrame t;
+            std::memcpy(&t, f.buffer.mapped + slice * kSlice, sizeof(t));
+            const auto address = [](const auto& w) { return w[0] | VkDeviceAddress{w[1]} << 32; };
+            const auto table = [&](const char* what, const TracedFrame::Address& a, VkDeviceSize bytes) { check_bytes(what, address(a), bytes); };
+            const VkDeviceSize pixels = VkDeviceSize{t.size[0]} * t.size[1] * 4, halves = VkDeviceSize{(t.size[0] + 1) / 2} * ((t.size[1] + 1) / 2);
+            table("the room's vertices", t.vertices, sizeof(RoomLight::Vertex));
+            table("the room's triangles", t.triangles, VkDeviceSize{t.counts[0]} * sizeof(RoomLight::Triangle));
+            table("the room's points", t.rest, VkDeviceSize{t.counts[1]} * 4);
+            table("the room's meshes", t.meshes, VkDeviceSize{t.counts[2]} * sizeof(RoomLight::Mesh));
+            table("the room's lamps", t.lamps, VkDeviceSize{t.counts[3]} * sizeof(RoomLight::Lamp));
+            table("the room's bulbs", t.bulbs, VkDeviceSize{t.more_counts[0]} * 16);
+            table("the air", t.air, VkDeviceSize{t.more_counts[1]} * 144);
+            table("the still air", t.air_still, VkDeviceSize{t.more_counts[1]} * 144);
+            table("the air's lamps", t.air_lamps, VkDeviceSize{t.more_counts[1]} * 8);
+            check_structure("the room", address(t.room));
+            table("light on the room", t.light, pixels);
+            table("depth", t.depth, pixels);
+            table("shadow", t.shadow, pixels);
+            table("normals", t.normal, pixels);
+            table("light on what moves", t.open, pixels);
+            table("depth of what moves", t.open_depth, pixels);
+            table("mirrors", t.mirror, pixels);
+            table("half the size", t.half, halves * 16);
+            table("beams", t.beams, halves * 8);
+            table("tiles", t.tiles, VkDeviceSize{(t.size[0] + 7) / 8} * ((t.size[1] + 7) / 8) * 4);
+            if (address(t.field) != 0) table("the field's light", t.field, pixels);
+            if (t.many[1] != 0) table("the beams' reach", t.reach, VkDeviceSize{t.many[1]} * 4096 * 4);
+            table("light at vertices", t.vertex_lit, VkDeviceSize{t.many[3]} * 4);
+            if (address(t.movers) != 0) check_structure("what moves (light)", address(t.movers));
+            table("things", t.things, VkDeviceSize{t.many[0]} * sizeof(LightThing));
+            for (uint32_t i = 0; slice == 0 && i < t.many[0]; ++i) {
+                LightThing one;
+                std::memcpy(&one, f.buffer.mapped + kSlices * kSlice + i * sizeof(one), sizeof(one));
+                const std::string name = "thing " + std::to_string(i) + " of " + std::to_string(t.many[0]);
+                check_bytes((name + "'s vertices").c_str(), address(one.vertices), VkDeviceSize{one.last} * one.stride * 4 + 12);
+                check_bytes((name + "'s indices").c_str(), address(one.indices), VkDeviceSize{one.count} * 12);
+                if (one.picture >= 0) check_bytes((name + "'s corners").c_str(), address(one.corners), VkDeviceSize{one.last} * one.corner_stride + 4);
+            }
+        }
+    }
 }
 
 void Renderer::light_left_out() { ++light_->left_out; }
