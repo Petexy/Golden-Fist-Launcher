@@ -23,9 +23,10 @@ Hand whole() {
     h.shades = {{1, 5, 0, 0}}; // painted under the people's pictures
     h.sheets = {{{1, 3, 0, 0}, 4, 16}, {{1, 4, 0, 0}, 4, 16}}; // one of 64 pictures at a time
     h.bodies = h.cards; // round, not boards
-    // The yard's own ground begins under the last tiles and comes up from there: its slope stands in no tile's shade.
-    for (uint32_t m = 1; m <= 36; ++m) h.lids.push_back({0, m, 0, 0});
-    h.under_lids = {{1, 2, 2, 2}};
+    // The yard's own ground is a sheet with a hole, 12 m off, 3 cm over the tiles that go on under it: one sees between
+    // the two, and there the tiles must not lie in its shade.
+    h.lids = {{1, 2, 2, 2}};
+    for (uint32_t m = 1; m <= 36; ++m) h.under_lids.push_back({0, m, 0, 0});
     h.water = {{1, 2, 3, 3}}; // the garden's pond
     h.loose = {{2, 0, 15}};
     h.marks = {{0, 0, 0}, {1, 1, 2}, {1, 6, 6}};
