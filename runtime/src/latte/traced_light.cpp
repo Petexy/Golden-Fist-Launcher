@@ -163,7 +163,9 @@ vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
 }
 
 // The light in the air: from all around, by direction, and which lamps reach there.
-struct TlAir { vec3 c[9]; uvec2 lamps; vec3 at; uint cell; };
+// (burst: what the bursts throw straight there, and from where: rows 1 to 6
+// have it in their fourth numbers, with the way as long as it is bright.)
+struct TlAir { vec3 c[9]; uvec2 lamps; vec3 at; uint cell; vec3 burst, burst_way; };
 TlAir tl_air(TlFrame f, vec3 p) {
     vec3 g = clamp((p - f.grid_at.xyz) / f.grid_step.xyz, vec3(0.0), vec3(f.grid.xyz - 1) - 0.001);
     if (!(dot(g, g) < 1e12)) g = vec3(0.0);
@@ -171,6 +173,7 @@ TlAir tl_air(TlFrame f, vec3 p) {
     vec3 r = g - vec3(a);
     TlAir o;
     for (int k = 0; k < 9; ++k) o.c[k] = vec3(0.0);
+    o.burst = o.burst_way = vec3(0.0);
     float sum = 0.0;
     TlRows air = TlRows(f.air);
     int last = int(f.more.y) - 1;
@@ -181,9 +184,16 @@ TlAir tl_air(TlFrame f, vec3 p) {
         int c = clamp((at.z * f.grid.y + at.y) * f.grid.x + at.x, 0, last) * 9;
         float w = w3.x * w3.y * w3.z * air.v[c].w;
         sum += w;
-        for (int k = 0; k < 9; ++k) o.c[k] += air.v[c + k].xyz * w;
+        for (int k = 0; k < 9; ++k) {
+            vec4 v = air.v[c + k];
+            o.c[k] += v.xyz * w;
+            if (k >= 1 && k < 4) o.burst_way[k - 1] += v.w * w;
+            else if (k >= 4 && k < 7) o.burst[k - 4] += v.w * w;
+        }
     }
     for (int k = 0; k < 9; ++k) o.c[k] /= max(sum, 1e-5);
+    o.burst = f.many.z != 0u ? max(o.burst / max(sum, 1e-5), vec3(0.0)) : vec3(0.0);
+    o.burst_way = tl_unit(o.burst_way);
     int cell = clamp((a.z * f.grid.y + a.y) * f.grid.x + a.x, 0, last) * 2;
     o.lamps = uvec2(TlWords(f.air_lamps).w[cell], TlWords(f.air_lamps).w[cell + 1]);
     o.at = r;
@@ -197,6 +207,23 @@ TlAir tl_cell_lamps(TlFrame f, vec3 p) {
     ivec3 a = clamp(ivec3(g), ivec3(0), max(f.grid.xyz - 2, ivec3(0)));
     TlAir o;
     for (int k = 0; k < 9; ++k) o.c[k] = vec3(0.0);
+    o.burst = o.burst_way = vec3(0.0);
+    if (f.many.z != 0u) {
+        vec3 r = g - vec3(a);
+        float sum = 0.0;
+        TlRows air = TlRows(f.air);
+        for (int i = 0; i < 8; ++i) {
+            ivec3 step = ivec3(i & 1, (i >> 1) & 1, i >> 2), at = a + step;
+            vec3 w3 = mix(1.0 - r, r, vec3(step));
+            int c = clamp((at.z * f.grid.y + at.y) * f.grid.x + at.x, 0, int(f.more.y) - 1) * 9;
+            float w = w3.x * w3.y * w3.z * air.v[c].w;
+            sum += w;
+            o.burst_way += w * vec3(air.v[c + 1].w, air.v[c + 2].w, air.v[c + 3].w);
+            o.burst += w * vec3(air.v[c + 4].w, air.v[c + 5].w, air.v[c + 6].w);
+        }
+        o.burst = max(o.burst / max(sum, 1e-5), vec3(0.0));
+        o.burst_way = tl_unit(o.burst_way);
+    }
     int cell = clamp((a.z * f.grid.y + a.y) * f.grid.x + a.x, 0, int(f.more.y) - 1) * 2;
     o.lamps = uvec2(TlWords(f.air_lamps).w[cell], TlWords(f.air_lamps).w[cell + 1]);
     o.at = g - vec3(a);
@@ -217,6 +244,17 @@ vec3 tl_around(TlAir a, vec3 n) { // on a surface that faces n
     e += (a.c[4] * (n.x * n.y) + a.c[5] * (n.y * n.z) + a.c[7] * (n.x * n.z)) * (1.092548 * 0.25);
     e += a.c[6] * (0.315392 * 0.25 * (3.0 * n.z * n.z - 1.0)) + a.c[8] * (0.546274 * 0.25 * (n.x * n.x - n.y * n.y));
     return max(e, vec3(0.0));
+}
+
+// What of that is the burst's own, on a surface that faces n: the same nine numbers' of a light from one side.
+vec3 tl_around_burst(TlAir a, vec3 n) {
+    float c = dot(a.burst_way, n);
+    return a.burst * max(0.0, 0.25 + 0.5 * c + 0.15625 * (3.0 * c * c - 1.0));
+}
+// To a place of a burst's glow, hundreds of metres off (as wide as they are at the most: 6 cm a metre).
+vec3 tl_burst_part(vec3 way) {
+    float a = 6.2831853 * tl_random(), r = 0.06 * sqrt(tl_random());
+    return normalize(tl_basis(way) * vec3(r * cos(a), r * sin(a), 1.0));
 }
 
 // Rays (world). What moves alone: how much of the light comes along; each layer of hair or lace takes half.
@@ -445,7 +483,8 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
 // The stage: the light is worked out before (ray_light.cpp), for the room's
 // nearest surface at each pixel. Something else there (glass in front of a
 // wall, a leaf's edge): the room's triangle is asked for its stored light;
-// none (a thing that moves with the title's vertex light): the air's.
+// none (a thing that moves with the title's vertex light, one of the stage's
+// people): the air's, with what the rays found for it, as a fighter.
 constexpr std::string_view kStage = R"(
 vec3 tl_here, tl_there = vec3(0.0);
 ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(tl_there, 1.0)); } // (its ray was sent before, as the light's)
@@ -456,12 +495,18 @@ void tl_begin() {
     vec3 n = tl_unit(cross(dFdy(p), dFdx(p)));
     if (dot(n, view) > 0.0) n = -n;
     uvec2 at = uvec2(gl_FragCoord.xy);
+    vec4 open = vec4(1.0); // (one of the stage's people: what still arrives there, as a fighter's)
+    bool person = false;
     if (!kTlInTheAir && at.x < f.size.x && at.y < f.size.y) {
         uint i = at.y * f.size.x + at.x;
         if (abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             tl_here = tl_unpack(TlWords(f.light).w[i]);
             tl_there = tl_unpack(TlWords(f.mirror).w[i]);
             return;
+        }
+        if (f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
+            person = true;
+            open = unpackUnorm4x8(TlWords(f.open).w[i]);
         }
     }
     uint t;
@@ -480,7 +525,7 @@ void tl_begin() {
         tl_here = min(e, vec3(4.0)) * f.strength.x;
         return;
     }
-    if (tl_find(f, q, tl_room_way(f, view), t, b)) {
+    if (!person && tl_find(f, q, tl_room_way(f, view), t, b)) {
         uvec4 c = TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u];
         TlRows v = TlRows(f.vertices);
         vec3 s = tl_unit(v.v[c.x * 5u + 1u].xyz * (1.0 - b.x - b.y) + v.v[c.y * 5u + 1u].xyz * b.x + v.v[c.z * 5u + 1u].xyz * b.y);
@@ -489,15 +534,16 @@ void tl_begin() {
     } else {
         TlAir a = tl_air(f, q);
         vec3 e = tl_around(a, m);
+        if (person && f.many.z != 0u) e = max(e - tl_around_burst(a, m) * (1.0 - open.y), vec3(0.0));
         for (int k = 0; k < 8; ++k) {
             uint l = tl_lamp_number(a.lamps, k);
             if (l == 255u) break;
             vec3 d;
             float far;
             vec3 c0 = tl_lamp(f, l, q, d, far);
-            e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k));
+            e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
         }
-        tl_here = e * f.strength.x;
+        tl_here = e * ((open.z + 0.3 * max(0.0, open.w - open.z)) * f.strength.x);
     }
 }
 vec4 tl_light(vec4 v) { return vec4(tl_here, v.w); }
@@ -517,11 +563,12 @@ vec3 tl_glowing() { return min(0.45 + 0.8 * tl_here, vec3(1.0)); }
 // each pixel that shows them (ray_light.cpp): four numbers, those of the
 // surface that is there. Hair has them from its vertices: no grain, and
 // nothing evened out over its strands. A lash or a frill takes those of what
-// is close behind it. Only what is found in neither way sends rays here (the
-// people of the stage, whom no shadow map knows).
+// is close behind it. Only what is found in neither way sends rays here.
 constexpr std::string_view kMoving = R"(
 uvec4 tl_key = uvec4(0u), tl_way = uvec4(0u), tl_all = uvec4(0u), tl_fill = uvec4(0u), tl_fill_way = uvec4(0u), tl_other = uvec4(0u), tl_other_way = uvec4(0u);
-vec3 tl_soft = vec3(0.0), tl_bulb = vec3(0.0), tl_from = vec3(0.0);
+uvec4 tl_shine_way = uvec4(0u);
+vec3 tl_soft = vec3(0.0), tl_bulb = vec3(0.0), tl_from = vec3(0.0), tl_shining = vec3(0.0);
+float tl_glinting = 0.0;
 bool tl_hidden = false;
 vec4 tl_ask(TlFrame f, vec3 p, vec3 q, vec3 n, vec3 flat_one) {
     vec4 open = vec4(1.0);
@@ -542,6 +589,7 @@ vec4 tl_ask(TlFrame f, vec3 p, vec3 q, vec3 n, vec3 flat_one) {
     }
     return open;
 }
+float tl_strong(vec3 light) { return min(tl_bright(light), 1.6); }
 void tl_begin() {
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     float deep = 1.0 / gl_FragCoord.w;
@@ -582,6 +630,11 @@ void tl_begin() {
     float far;
     vec3 first = tl_lamp(f, 0u, q, d, far);
     vec3 e = tl_around(a, m);
+    if (f.many.z != 0u) e = max(e - tl_around_burst(a, m) * (1.0 - open.y), vec3(0.0));
+    // The title has one highlight. It is that of the light whose own would be
+    // the brightest here (so none of them jumps where another takes over).
+    vec3 mirrored = reflect(tl_unit(tl_room_way(f, view)), m), glint = a.burst * open.y, glint_way = a.burst_way;
+    float gloss = tl_gloss(), glints = tl_bright(glint) * pow(max(dot(mirrored, glint_way), 0.0), gloss);
     float reach = 0.0, most = 0.0; // (of the first lamp: past the room)
     vec3 other = vec3(0.0), other_way = m;
     for (int k = 0; k < 8; ++k) {
@@ -594,7 +647,12 @@ void tl_begin() {
         vec3 z;
         float r;
         vec3 c = tl_lamp(f, l, q, z, r) * (tl_air_seen(f, a, k) * open.y);
-        float bright = tl_bright(c);
+        float bright = tl_bright(c), shines = bright * pow(max(dot(mirrored, z), 0.0), gloss);
+        if (shines > glints) {
+            glints = shines;
+            glint = c;
+            glint_way = z;
+        }
         if (kTlTwoFills && !kTlHair && bright > most) { // (the brightest of them in a fill light's place, over the cloth's own relief)
             e += other * max(0.0, dot(m, other_way));
             other = c;
@@ -620,6 +678,15 @@ void tl_begin() {
     vec3 key = tl_bulb * (kTlHair ? 1.0 : min(max(0.0, kTlSkin ? (turn + 0.25) / 1.25 : turn) / max(wrapped, 0.02), 4.0));
     tl_key = floatBitsToUint(vec4(key, 1.0));
     tl_way = floatBitsToUint(vec4(-tl_world_way(f, d), 0.0));
+    tl_shining = min(tl_bulb, vec3(1.6));
+    tl_glinting = tl_strong(tl_bulb);
+    tl_shine_way = tl_way;
+    if (!kTlHair && kTlGlints && glints * f.strength.x > tl_bright(tl_shining) * tl_glinting * pow(max(dot(mirrored, d), 0.0), gloss)) {
+        glint = min(glint * f.strength.x, vec3(1.6));
+        tl_glinting = max(tl_glinting, tl_strong(glint));
+        tl_shining = glint / max(tl_glinting, 1e-4);
+        tl_shine_way = floatBitsToUint(vec4(-tl_world_way(f, glint_way), 0.0));
+    }
     tl_all = floatBitsToUint(vec4(tl_soft + tl_bulb * max(0.0, turn), 1.0));
     if (kTlFills) tl_soft = vec3(0.0); // (it has its place)
 }
@@ -632,15 +699,14 @@ vec4 tl_ambient(vec4 v) { return vec4(tl_soft, v.w); }
 vec4 tl_white(vec4 v) { return vec4(1.0, 1.0, 1.0, v.w); }
 // The title's highlights, rims and the glow in thin skin have strengths of
 // their own, whatever its light: here by how bright the new one is.
-float tl_strong(vec3 light) { return min(tl_bright(light), 1.6); }
-uvec4 tl_glint(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.x) * tl_strong(tl_bulb)), v.yzw); }
+uvec4 tl_glint(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.x) * tl_glinting), v.yzw); }
 uvec4 tl_glints(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * tl_strong(tl_bulb)), v.w); }
 uvec4 tl_rim(uvec4 v) { return uvec4(v.xyz, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(tl_bulb))); }
 uvec4 tl_thin(uvec4 v) {
     float light = tl_bright(uintBitsToFloat(tl_all.xyz));
     return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(light, 1.0)), floatBitsToUint(uintBitsToFloat(v.w) * smoothstep(0.0, 0.02, light)));
 }
-uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(min(tl_bulb, vec3(1.6))), v.w); }
+uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(tl_shining), v.w); }
 )";
 
 // What the old light's pictures are read as.
@@ -963,6 +1029,10 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         form += draw.vertex.skinned ? "layout(location = " + std::to_string(kVertexLit) + ") in vec4 tl_handed;\n" : std::string("const vec4 tl_handed = vec4(-1.0);\n");
         form += fighter && reads(body, 6, 11) ? std::string("float tl_wrap() { return uintBitsToFloat(cbp6.v[11u].x)") + (skin ? " * 0.75" : "") + "; }\n"
                                               : std::string("float tl_wrap() { return 1.0; }\n");
+        // (How narrow its highlight is, as far as that is a number and no picture.)
+        const bool glints = fighter && reads(body, 4, 0) && reads(body, 8, 3);
+        form += std::string("const bool kTlGlints = ") + (glints ? "true" : "false") + ";\nfloat tl_gloss() { return " +
+                (glints ? "clamp(uintBitsToFloat(cbp4.v[0u].w), 2.0, 40.0)" : "10.0") + "; }\n";
         const std::string at = first_picture(s);
         form += at.empty() ? std::string("float tl_back() { return 0.3; }\n")
                            : "float tl_back() { return min(0.85, pow(tl_bright(texture(tex0, " + at + ", 2.0).xyz), 2.2) + 0.1); }\n";
@@ -973,7 +1043,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             }
             replace_all(s, "cbp8.v[1u]", "tl_fill_way");
             replace_all(s, "cbp8.v[2u]", "tl_other_way");
-            replace_all(s, "cbp8.v[3u]", "tl_way");
+            replace_all(s, "cbp8.v[3u]", "tl_shine_way");
             fur_strands(s);
             replace_all(s, "cbp8.v[4u]", "tl_key");
             replace_all(s, "cbp8.v[5u]", fills ? "tl_fill" : "uvec4(0u)");

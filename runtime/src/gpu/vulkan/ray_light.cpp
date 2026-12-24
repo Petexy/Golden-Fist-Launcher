@@ -9,7 +9,8 @@
 // kept apart, and a frame only asks what is in the way now:
 //
 //  1. the title draws its shadow map: its casters become the structure of
-//     what moves (ray_shadows.cpp), the map itself is left out;
+//     what moves (ray_shadows.cpp), the map itself is left out; with them the
+//     stage's own people, whom that map does not have;
 //  2. before its first draw of a fighter, light_moving(): light at the vertices
 //     of hair; our own drawing of the rest of what moves, which only says which
 //     triangle is at each pixel; rays from there, once a pixel however much
@@ -153,7 +154,10 @@ vec3 tl_thing_colour(TlFrame f, uint g, uint k, vec2 b, float wide) {
 
 // ------------------------------------------------------------ what moves
 
-// The bursts put into the light of the air.
+// The bursts put into the light of the air; and what they throw straight there,
+// as one light, by which the brightest of them count most (for its shadow and
+// its shine): rows 1 to 3 have its way, as long as it is bright, rows 4 to 6 its
+// colour, each in its fourth number.
 constexpr std::string_view kAir = R"(
 layout(local_size_x = 64) in;
 void main() {
@@ -162,8 +166,30 @@ void main() {
     if (gl_GlobalInvocationID.x >= job.count || i >= f.more.y) return;
     TlRows still = TlRows(f.air_still);
     TlWords bursts = TlWords(f.air_bursts), now = TlWords(f.air);
+    vec4 first[8];
+    vec3 way = vec3(0.0), colour = vec3(0.0);
+    for (uint j = 0u; j < 4u; ++j) {
+        vec2 y[4];
+        for (uint k = 0u; k < 4u; ++k) y[k] = unpackHalf2x16(bursts.w[(i * 9u + k) * 4u + j]);
+        first[2u * j] = vec4(y[3].x, y[1].x, y[2].x, y[0].x);
+        first[2u * j + 1u] = vec4(y[3].y, y[1].y, y[2].y, y[0].y);
+    }
+    float all = 0.0;
+    for (uint j = 0u; j < 8u; ++j) {
+        float one = length(first[j].xyz) / 0.488603, bright = tl_bright(f.burst[j].xyz) * one;
+        if (!(bright > 1e-5)) continue;
+        // (Light from one side alone: the two numbers are the same. From all round the first is nothing.)
+        float w = smoothstep(0.5, 0.85, one / max(first[j].w / 0.282095, 1e-6)), much = bright * bright;
+        way += first[j].xyz / (one * 0.488603) * (much * bright * w);
+        colour += f.burst[j].xyz * (one / 3.14159 * w * much);
+        all += much;
+    }
+    way /= max(all, 1e-12);
+    colour /= max(all, 1e-12);
+    float extra[9] = float[9](0.0, way.x, way.y, way.z, colour.x, colour.y, colour.z, 0.0, 0.0);
     for (uint k = 0u; k < 9u; ++k) {
         vec4 c = still.v[i * 9u + k];
+        if (k != 0u) c.w = extra[k];
         for (uint j = 0u; j < 4u; ++j) {
             vec2 two = unpackHalf2x16(bursts.w[(i * 9u + k) * 4u + j]);
             c.xyz += two.x * f.burst[2u * j].xyz + two.y * f.burst[2u * j + 1u].xyz;
@@ -221,9 +247,15 @@ void main() {
                 if (e > first) { second = first; l1 = l0; first = e; l0 = l; }
                 else if (e > second) { second = e; l1 = l; }
             }
+            float burst = tl_bright(a.burst); // (one of them: 254)
+            if (burst > first) { second = first; l1 = l0; first = burst; l0 = 254u; }
+            else if (burst > second) { second = burst; l1 = 254u; }
             uint l = j == 8u ? l0 : l1;
             float s = 1.0, share = (j == 8u ? first : second) / max(first + second, 1e-9);
-            if (l != 255u) {
+            if (l == 254u) {
+                vec3 way = tl_world_way(f, a.burst_way);
+                s = tl_free(f, from + 15.0 * way, way, 3e4);
+            } else if (l != 255u) {
                 vec3 way = tl_world_point(f, TlRows(f.lamps).v[min(l, f.counts.w - 1u) * 10u].xyz) - p;
                 float far = max(length(way), 1e-3);
                 way /= far;
@@ -339,6 +371,7 @@ void one(TlFrame f, ivec2 pixel) {
     vec4 open = vec4(1.0);
     TlAir a = tl_cell_lamps(f, q);
     float others = 0.0, each[8];
+    vec3 facing = tl_room_way(f, m);
     for (int l = 0; l < 8; ++l) {
         each[l] = 0.0;
         uint lamp = tl_lamp_number(a.lamps, l);
@@ -346,9 +379,13 @@ void one(TlFrame f, ivec2 pixel) {
         if (lamp == 0u) continue;
         vec3 d;
         float far;
-        others += each[l] = tl_bright(tl_lamp(f, lamp, q, d, far)) * tl_air_seen(f, a, l);
+        float bright = tl_bright(tl_lamp(f, lamp, q, d, far));
+        others += each[l] = bright * max(0.0, dot(facing, d)) * tl_air_seen(f, a, l);
     }
-    uint rays = min(f.size.z, 4u);
+    float burst = tl_bright(a.burst) * max(0.0, dot(facing, a.burst_way));
+    others += burst;
+    bool person = (tl_thing(f, g, 1u).w & 4u) != 0u; // (the stage's: far off, one ray each)
+    uint rays = min(f.size.z, person ? 1u : 4u);
     if (rays != 0u) {
         open.x = 0.0;
         for (uint j = 0u; j < rays; ++j) {
@@ -359,8 +396,13 @@ void one(TlFrame f, ivec2 pixel) {
         }
     }
     if ((f.size.w & 2u) != 0u && others > 1e-4) {
-        float pick = tl_random() * others;
-        for (int l = 0; l < 8; ++l) {
+        // (Each by its share of four by four pixels, not by chance alone: less grain.)
+        float pick = (float((cell * 7 + 3) & 15) + tl_random()) / 16.0 * others - burst;
+        if (pick <= 0.0) {
+            vec3 way = tl_world_way(f, tl_burst_part(a.burst_way));
+            open.y = tl_free(f, start + 2.0 * way, way, 3e4);
+        }
+        else for (int l = 0; l < 8; ++l) {
             pick -= each[l];
             if (!(each[l] > 0.0) || pick > 0.0) continue;
             vec3 way = tl_world_point(f, tl_lamp_part(f, tl_lamp_number(a.lamps, l), uint(cell))) - at;
@@ -372,11 +414,11 @@ void one(TlFrame f, ivec2 pixel) {
     }
     if ((f.size.w & 1u) != 0u) {
         open.zw = vec2(0.0);
-        for (int j = 0; j < 2; ++j) {
+        for (int j = 0; j < (person ? 1 : 2); ++j) {
             int c = (cell + j * 8) & 15;
             vec3 way = tl_scatter(m, (float(c) + tl_random()) / 16.0, fract(float(kTlOrder[c]) / 16.0 + tl_random() / 16.0));
             if (dot(way, flat_one) <= 0.0) way -= flat_one * (2.0 * dot(way, flat_one));
-            open.zw += 0.5 * tl_close(f, at + 2.0 * flat_one, way);
+            open.zw += (person ? 1.0 : 0.5) * tl_close(f, at + 2.0 * flat_one, way);
         }
     }
     shadow.w[i] = packUnorm4x8(clamp(open, 0.0, 1.0));
@@ -574,7 +616,7 @@ void one(TlFrame f, ivec2 pixel) {
         open.x = tl_free(f, from, tl_world_way(f, d / max(far, 1e-3)), far - 150.0);
     }
     if ((f.size.w & 2u) != 0u && others > 0.03 * all) {
-        float r = tl_random() * others;
+        float r = (float((cell * 7 + 3) & 15) + tl_random()) / 16.0 * others; // (each by its share of four by four pixels: less grain)
         for (int k = 0; k < 8; ++k) {
             r -= each[k];
             if (!(each[k] > 0.0) || r > 0.0) continue;
@@ -1754,6 +1796,18 @@ void Renderer::light_pass() {
     x.marked_now = false;
 }
 
+// Where the stage stands, as last seen.
+void Renderer::light_stage(float out[16]) const { std::memcpy(out, light_->stage, 64); }
+
+// A place in the world as one in the stage.
+bool Renderer::light_from_stage(const float world[16], float out[16]) const {
+    if (!rigid(world)) return false;
+    float back[16];
+    turned_back(light_->marked_now ? light_->marked : light_->stage, back);
+    multiply(world, back, out);
+    return true;
+}
+
 // What the title lays over the picture as shadow: painted ones (nothing of
 // their own, what is there times their alpha) and the discs under people (what
 // is there times theirs).
@@ -2102,7 +2156,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
         row.stride = m.stride / 4;
         row.count = m.triangles;
         row.last = m.last;
-        row.flags = m.strands ? kThingHair : 0;
+        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0);
         row.lit = ~0u;
         row.picture = -1;
         row.pad[0] = 0;
@@ -2192,6 +2246,23 @@ void Renderer::light_moving(const TracedFrame& t) {
         w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         w.pImageInfo = all.data();
         vkUpdateDescriptorSets(ctx_.device, 1, &w, 0, nullptr);
+        // (But the stage's people: their draws come after the mirrors have looked.)
+        const Buffer& tables = x.frames[x.frame].buffer;
+        uint8_t* const table = tables.mapped + ((VkDeviceAddress{t.things[1]} << 32 | t.things[0]) - tables.address);
+        for (size_t i = 0; i < x.things.size() && x.pictures_given < kThingPictures; ++i) {
+            const MovingThing& m = x.things[i];
+            if (!m.person || m.picture == VK_NULL_HANDLE || m.corners == 0) continue;
+            const VkDescriptorImageInfo image{VK_NULL_HANDLE, m.picture, VK_IMAGE_LAYOUT_GENERAL};
+            w.dstArrayElement = x.pictures_given;
+            w.descriptorCount = 1;
+            w.pImageInfo = &image;
+            vkUpdateDescriptorSets(ctx_.device, 1, &w, 0, nullptr);
+            const int32_t given = static_cast<int32_t>(x.pictures_given++);
+            const uint32_t corners[3] = {static_cast<uint32_t>(m.corners), static_cast<uint32_t>(m.corners >> 32), m.corner_stride}, flags = kThingPerson | kThingSwapped;
+            std::memcpy(table + i * sizeof(LightThing) + offsetof(LightThing, corners), corners, 12);
+            std::memcpy(table + i * sizeof(LightThing) + offsetof(LightThing, picture), &given, 4);
+            std::memcpy(table + i * sizeof(LightThing) + offsetof(LightThing, flags), &flags, 4);
+        }
     }
     VkCommandBuffer c = cmd();
     const VkShaderStageFlags stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
@@ -2439,10 +2510,10 @@ void Renderer::light_statistics() {
         const auto ms = [&](uint32_t part) { return x.times[part] != 0 ? x.sum[part] / static_cast<double>(x.times[part]) : 0.0; };
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
-                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things, %u lit vertices, %zu bursts at %.2f s\n",
+                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s\n",
                      static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], ms(kHairPart), ms(kThingsPart), ms(kThingRaysPart), ms(kThingEvenPart), ms(kFightersPart),
                      ms(kRoomPart), ms(kRaysPart), ms(kMirrorPart), ms(kLightPart), ms(kBeamsPart), x.whole / static_cast<double>(x.timed), x.most,
-                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock);
+                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), static_cast<size_t>(std::count_if(x.things.begin(), x.things.end(), [](const MovingThing& t) { return t.person; })), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock);
     }
     std::fill(std::begin(x.sum), std::end(x.sum), 0.0);
     std::fill(std::begin(x.times), std::end(x.times), 0);

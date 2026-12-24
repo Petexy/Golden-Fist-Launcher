@@ -100,7 +100,11 @@ void fighters() {
     // The strengths of highlight, rim and thin skin, which the title gives without asking its light.
     s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
                          "            R[8].y = int(cbp4.v[3u].y);\n            R[8].z = int(cbp6.v[16u].w);\n");
-    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)"));
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "kTlGlints = false") && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)"));
+    // (With the way its highlight's light comes from: whichever light shines brightest there.)
+    s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
+                         "            R[8].y = int(cbp8.v[3u].y);\n");
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "kTlGlints = true") && has(s, "int(tl_shine_way.y)") && !has(s, "cbp8.v[3u]"));
     s = fighter; // (hair: no ambient light of its own)
     assert(use_traced_light(s, {}, why) && has(s, "R[7].y = int(uvec4(floatBitsToUint(tl_soft), 0u).x);"));
     // Feathers with a glow of their own: no light but slot 11's picture and the shadow.

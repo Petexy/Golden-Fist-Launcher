@@ -2082,6 +2082,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             if (base == 0 || size <= offset) continue;
             dc.so[i] = buffer_descriptor(base + offset, size - offset, 0);
             if (upscale_mv_.on && !replaying_) upscale_motion_skinned(base + offset);
+            if ((light_ != nullptr || light_making_ != nullptr) && rays_ != nullptr && !replaying_ && !indexed) ray_written(base + offset, vs_env.stream_out_stride[i], d.count);
             if (shadows_on_ && (vs_env.stream_out_mask >> i) & 1 && dc.so[i].size != 0) {
                 stream_out_target(i, base, offset, size, vs_env.stream_out_stride[i],
                                   (vs->info.stream_out_complete >> i) & 1, indexed || instances > 1 ? 0 : d.count,
@@ -2391,6 +2392,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             return;
         }
         if (ps->light) light_fighter(vs, ps, regs, d, dc, ps_textures[0].view);
+        if (ps->light && (ps->lit_by == LitBy::kStage || ps->lit_by == LitBy::kPeople) && rays_ != nullptr && !replaying_) {
+            ray_person(regs, d, vs, dc, vb_address, convert == Convert::kNone, topology, restart_enabled);
+        }
     }
 
     // Buffers the shaders may read: an address even where empty (zeros_).

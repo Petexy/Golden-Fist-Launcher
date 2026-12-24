@@ -965,12 +965,20 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   the frame's first stage draw took since the last frame.
 - **Fighters**: before the first one is drawn, our own drawing of the shadow
   map's casters says which of their triangles is at each pixel; from there go
-  two rays to the chandelier's bulbs, one to another lamp and two short ones
+  two rays to the chandelier's bulbs, one to another lamp (or the brightest
+  burst of the stage's fireworks, drawn by what each gives there) and two short ones
   for folds and the floor, once a pixel however much lies over another there,
   and the same filter evens them out. The title's shaders read the four
   numbers. The chandelier stands in the key light's place, the light stored
   for points in the air in one fill light's, the brightest other lamp in the
   other's; skin, cloth, hair, highlights and rims are the title's formulas.
+  The title has one highlight: it is that of the light, chandelier, other lamp
+  or burst, whose own is the brightest at the pixel.
+- **The stage's people** are in no shadow map of the title's. Its GPU writes
+  their vertices before that map is drawn, in one order; a draw of the scene
+  that reads them tells which writing is whose, and from the next frame on
+  they are casters with the pose of that very frame, and lit as fighters are
+  by one ray of each kind (`ray_people()`; `TTT2_RT_LIGHT_PEOPLE=0`: without).
 - **Hair** has the light at its vertices, worked out by a compute pass and
   handed on by the vertex shader (`hand_on_light()`): no grain and no filter
   over its strands. What a shadow caster is (hair or not, how it is culled) is
