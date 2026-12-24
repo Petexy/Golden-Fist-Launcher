@@ -641,6 +641,7 @@ private:
     struct LightMaking; // a stage's room made from its files while the title loads it
     LightMaking* light_making_ = nullptr;
     void light_make();
+    void light_scene();
     void light_made(); // (at a pass's start: what is ready is taken into use)
     RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
     void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
