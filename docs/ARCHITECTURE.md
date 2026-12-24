@@ -1070,7 +1070,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   On the processor's driver with `TTT2_SHADOWS=1`: stream-out buffers in video
   memory, as on a graphics card; without it they do not exist there, and
   nothing of theirs can be missed (`TTT2_RT_LIGHT_QUICK=2`: a very rough room,
-  there before the fight begins).
+  there before the fight begins; `TTT2_TEST_EXTRA_FRAMES_ALWAYS=1` with
+  `TTT2_FPS=120`: every extra frame drawn, however slow).
 - **Outdoors** (`Hand::sun`): the sun is the first lamp, 10 km off, its bulbs
   places on its disc, so all that is said of the chandelier here holds for
   it. The sky gives the light of its own picture times three numbers.
