@@ -181,10 +181,15 @@ RoomLight::Lamp sun(const Hand::Sun& s, std::vector<float>& bulbs) {
 bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::Field& field, const std::function<int32_t(uint32_t)>& picture) {
     field.period = hand.field_period;
     for (const Model& model : models) {
-        if (std::none_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& h) { return h.pack == model.pack && model.number >= h.first && model.number <= h.last; })) continue;
+        const auto among = [&](const std::vector<Hand::Models>& list) {
+            return std::any_of(list.begin(), list.end(), [&](const Hand::Models& h) { return h.pack == model.pack && model.number >= h.first && model.number <= h.last; });
+        };
+        const bool moves = among(hand.movers);
+        if (!moves && !among(hand.field)) continue;
         const auto parts = read_model(Reader{*model.file}, model.at);
         if (!parts || !model.placement) return false;
         RoomLight::Field::Tile& tile = field.tiles.emplace_back();
+        tile.moves = moves;
         tile.first_piece = static_cast<uint32_t>(field.pieces.size());
         tile.first_vertex = static_cast<uint32_t>(field.vertices.size());
         const Matrix& m = model.placement->matrix;
@@ -223,7 +228,8 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
         }
         tile.pieces = static_cast<uint32_t>(field.pieces.size()) - tile.first_piece;
         tile.vertices = static_cast<uint32_t>(field.vertices.size()) - tile.first_vertex;
-        if (tile.pieces == 0) return false;
+        if (tile.pieces == 0 && !moves) return false;
+        if (tile.pieces == 0 || tile.known.indices == 0) field.tiles.pop_back(); // (all of it laid over, smoke; or too small to know again)
     }
     return hand.field.empty() || !field.tiles.empty();
 }

@@ -16,7 +16,7 @@ Hand whole() {
     h.first_entry = 0xC947CBE3;
     h.entries = 35;
     h.twins = {0x6036F00B, 0x9DCF087E}; // (with a ring's side round it; at another hour)
-    // (Not here: what moves by itself, 1/1-16, 2/1-4, the flags 3/0-2, 3/10-13 and the engine 3/27-30.)
+    // (The flags, 3/0-2, hang from bones: the air's light.)
     h.models = {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {3, 3, 9}, {3, 14, 26}};
     h.sky = {{0, 0, 13, 14}};
     for (uint32_t m = 14; m <= 26; ++m) h.cards.push_back({3, m, 0, 0});
@@ -25,6 +25,7 @@ Hand whole() {
     for (uint32_t m = 16; m <= 47; ++m) h.painted.push_back({4, m, 0, 4});
     h.field = {{4, 0, 47}};
     h.field_period = 15000;
+    h.movers = {{1, 1, 16}, {2, 1, 4}, {3, 10, 13}, {3, 27, 30}}; // cars and boats, sails, the clock's hand, balloons, the engine
     h.loose = {{5, 3, 14}};
     h.marks = {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}};
     h.sun = Hand::Sun{270, 56, {1.25f, 1.18f, 1.06f}};

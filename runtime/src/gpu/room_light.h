@@ -111,7 +111,8 @@ struct RoomLight {
 
     // Ground in tiles that stand in the world and repeat for ever, while the
     // rest of the stage goes and turns with the fight: each is drawn where it
-    // is the nearest to the fight's middle. No light is stored for it.
+    // is the nearest to the fight's middle. No light is stored for it. (And
+    // what moves by itself, which has as little.)
     struct Field {
         struct Vertex {
             float place[3];
@@ -130,6 +131,7 @@ struct RoomLight {
             uint32_t first_piece = 0, pieces = 0, first_vertex = 0, vertices = 0;
             float world[4][4] = {}; // rows; where it stands first
             OwnLook known;          // one of its draws, to see how it sways
+            bool moves = false;     // no ground: a part of the stage that goes its own way (a mill's sails, a train), there where it is drawn
         };
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices; // three a triangle, from its tile's first vertex on

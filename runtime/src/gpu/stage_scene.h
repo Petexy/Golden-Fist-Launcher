@@ -51,7 +51,7 @@ struct Hand {
 
     const char* archive;             // where the stage's files are,
     uint32_t first_entry, entries;   // from the entry of that name hash on
-    std::vector<uint32_t> twins;     // first entries of the same place in another dress: its marks are theirs too, our numbers not
+    std::vector<uint32_t> twins = {};   // first entries of the same place in another dress: its marks are theirs too, our numbers not
     std::vector<Models> models;      // the title shows in this state, and what else is still there
     std::vector<Parts> left_out;     // of those
     std::vector<Parts> sky, lamp_parts, far; // (far: RoomLight::kFar)
@@ -79,12 +79,13 @@ struct Hand {
     } points;
     // A stage outdoors. The sun is its first lamp (it needs no bulbs then) and
     // the sky gives the light of its own picture, times `night`.
-    std::optional<Sun> sun;
+    std::optional<Sun> sun = {};
     bool sky_picture = false;
-    std::vector<Parts> cards;        // flat pictures of people and such: the title's look, but they throw back light and give none
-    std::vector<Parts> painted;      // vertex colours that are paint: their hue stays
-    std::vector<Models> field;       // tiles of ground that repeat (RoomLight::Field), and after how far
+    std::vector<Parts> cards = {};    // flat pictures of people and such: the title's look, but they throw back light and give none
+    std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays
+    std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
+    std::vector<Models> movers = {};    // what moves by itself (Field::Tile::moves)
     float sight = 9e5f;              // RoomLight's
     bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one

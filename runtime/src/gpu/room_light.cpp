@@ -102,7 +102,7 @@ bool RoomLight::sound(std::string& why) const {
             if (std::any_of(field.indices.begin() + p.first * size_t{3}, field.indices.begin() + (p.first + size_t{p.count}) * 3, [&](uint32_t i) { return i >= t.vertices; })) return no("a tile's corner");
         }
     }
-    if (!field.tiles.empty() && !(field.period > 0 && field.period < 1e6f)) return no("a tile's step");
+    if (std::any_of(field.tiles.begin(), field.tiles.end(), [](const Field::Tile& t) { return !t.moves; }) && !(field.period > 0 && field.period < 1e6f)) return no("a tile's step");
     for (const Lamp& l : lamps) {
         if (!numbers(l.place, sizeof(Lamp) / 4) || !(l.cones >= 1 && l.cones <= 4)) return no("a lamp");
     }

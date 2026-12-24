@@ -1140,6 +1140,8 @@ struct Renderer::LightPlace {
         float world[16] = {}, seen[16] = {}; // as the file has it; as the title drew it the last time
         uint64_t seen_frame = 0;
         RoomLight::OwnLook known;
+        bool moves = false;
+        float place[3] = {}; // (then: in the stage, the last time)
     };
     std::vector<GroundPart> ground_parts;
     std::vector<Ground> ground;
@@ -1874,6 +1876,8 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         g_.first = static_cast<uint32_t>(x.ground_parts.size());
         g_.parts = tile.pieces;
         g_.known = tile.known;
+        g_.moves = tile.moves;
+        std::copy(tile.world[3], tile.world[3] + 3, g_.place);
         std::memcpy(g_.world, tile.world, sizeof(g_.world));
         for (uint32_t k = tile.first_piece; k < tile.first_piece + tile.pieces; ++k) {
             const RoomLight::Field::Piece& p = field.pieces[k];
@@ -2246,10 +2250,15 @@ void Renderer::light_ground(std::vector<GroundTile>& out) const {
     float stage[16];
     light_stage(stage);
     for (const LightPlace::Ground& g : p.ground) {
+        if (g.moves && g.seen_frame + 2 < frame_number_) continue;
         GroundTile& t = out.emplace_back();
         t.structure = g.structure;
         t.first = g.first;
         t.parts = g.parts;
+        if (g.moves) {
+            std::memcpy(t.world, g.seen, sizeof(t.world));
+            continue;
+        }
         nearest_step(g.world, stage, p.ground_step, t.world);
         // (Tulips sway a little: as they were drawn a moment ago, if that was here.)
         if (g.seen_frame + 2 >= frame_number_ && std::fabs(g.seen[12] - t.world[12]) < 500 && std::fabs(g.seen[14] - t.world[14]) < 500) std::memcpy(t.world, g.seen, sizeof(t.world));
@@ -2281,7 +2290,8 @@ bool Renderer::light_ground_note(const Draw& d, const float* world) {
     LightPlace::Ground* best = nullptr;
     float least = 500;
     uint32_t strip = 0;
-    bool read = false;
+    bool read = false, placed = false;
+    float in_stage[16];
     for (LightPlace::Ground& g : p.ground) {
         if (g.known.indices != d.count) continue;
         if (!read) {
@@ -2291,6 +2301,14 @@ bool Renderer::light_ground_note(const Draw& d, const float* world) {
         }
         if (g.known.strip != strip) continue;
         float off = 0;
+        if (g.moves) { // (the one of those alike that was nearest to here)
+            if (!placed && !light_from_stage(world, in_stage)) return false;
+            placed = true;
+            if (g.seen_frame == frame_number_) continue;
+            for (int c = 0; c < 3; ++c) off += std::fabs(in_stage[12 + c] - g.place[c]);
+            if (best == nullptr || off < least) least = off, best = &g;
+            continue;
+        }
         for (const int c : {12, 14}) {
             const float steps = (world[c] - g.world[c]) / p.ground_step;
             off = std::max(off, std::fabs(steps - std::round(steps)) * p.ground_step);
@@ -2300,6 +2318,7 @@ bool Renderer::light_ground_note(const Draw& d, const float* world) {
     if (best == nullptr) return false;
     std::memcpy(best->seen, world, sizeof(best->seen));
     best->seen_frame = frame_number_;
+    if (best->moves) std::copy(in_stage + 12, in_stage + 15, best->place);
     return true;
 }
 
