@@ -44,7 +44,15 @@ uint32_t g_pool_base = 0;
 uint32_t g_pool_end = 0;
 Buffer g_main;
 std::deque<InFlight> g_in_flight; // main-ring buffers the GPU has not retired, oldest first
-uint32_t g_timeout_ms = 10000;
+
+// How long the title (its own swap counts this in vertical blanks, then
+// asserts: 10 s on the console) and the waits here give the GPU. What they
+// wait for is more than a GPU's work here: the gpu thread also translates and
+// compiles shaders and reads its caches, and a slow disk can hold it for many
+// seconds while nothing is wrong. A GPU that hangs is not found by this: the
+// renderer gives each submission 10 s of its own (Renderer::wait_for) and
+// ends the game with that message.
+uint32_t g_timeout_ms = 120000;
 
 // The display list this guest thread is recording.
 thread_local bool t_recording = false;
@@ -259,7 +267,15 @@ uint64_t GX2GetLastSubmittedTimeStamp() { return gpu::last_submitted_timestamp()
 uint64_t GX2GetRetiredTimeStamp() { return gpu::retired_timestamp(); }
 
 bool GX2WaitTimeStamp(uint64_t timestamp) {
-    return gpu::wait_timestamp(timestamp, uint64_t{g_timeout_ms} * 1000000);
+    if (gpu::wait_timestamp(timestamp, uint64_t{g_timeout_ms} * 1000000)) return true;
+    if (timestamp > gpu::last_submitted_timestamp()) return false;
+    // (The title does not look at the result: it would go on and write over
+    // what the GPU still reads.)
+    const gpu::AtWork at = gpu::gpu_thread_at_work();
+    fatal("GX2: the GPU did not retire command buffer %llu within %u ms (%s %llu, %.0f s)",
+          static_cast<unsigned long long>(timestamp), g_timeout_ms,
+          at.timestamp != 0 ? "the gpu thread is at" : "the gpu thread has done all of it",
+          static_cast<unsigned long long>(at.timestamp), at.seconds);
 }
 
 bool GX2DrawDone() {

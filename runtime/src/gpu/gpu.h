@@ -22,6 +22,16 @@ void start();
 uint64_t submit(uint32_t buffer, uint32_t words);
 uint64_t last_submitted_timestamp();
 uint64_t retired_timestamp();
+// The submission the gpu thread is carrying out and for how long; 0 when it
+// waits for commands (what is not retired then is the GPU's). Any thread.
+struct AtWork {
+    uint64_t timestamp;
+    double seconds;
+};
+AtWork gpu_thread_at_work();
+// Says so in the log, once each, when a submission has held the gpu thread
+// for ten seconds (the display thread looks at every blank).
+void report_slow_submission();
 // Blocks the calling guest thread until `timestamp` has retired. Returns
 // false if `timeout_ns` passed first.
 bool wait_timestamp(uint64_t timestamp, uint64_t timeout_ns);
