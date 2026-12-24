@@ -59,6 +59,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <memory>
@@ -402,7 +403,7 @@ void one(TlFrame f, ivec2 pixel) {
     }
     float burst = tl_bright(a.burst) * max(0.0, dot(facing, a.burst_way));
     others += burst;
-    bool person = (tl_thing(f, g, 1u).w & 4u) != 0u; // (the stage's: far off, one ray each)
+    bool person = (tl_thing(f, g, 1u).w & 12u) != 0u; // (the stage's: far off, one ray each; so has its ground)
     uint rays = min(f.size.z, person ? 1u : 4u);
     if (rays != 0u) {
         open.x = 0.0;
@@ -483,6 +484,7 @@ vec4 tl_even(TlFrame f, TlWords depth, ivec2 pixel, vec4 own, vec3 n, vec3 way, 
 }
 )";
 constexpr std::string_view kThingEven = R"(
+layout(set = 0, binding = 2) uniform utexture2D triangles_seen;
 layout(local_size_x = 8, local_size_y = 8) in;
 void main() {
     TlFrame f = TlFrame(job.frame);
@@ -495,6 +497,25 @@ void main() {
         own = packUnorm4x8(tl_even(f, depth, pixel, unpackUnorm4x8(own), n, n, uintBitsToFloat(depth.w[i]), 16.0));
     }
     TlWords(f.open).w[i] = own;
+    if (f.field == uvec2(0u)) return;
+    // (Ground that repeats: the light on it, whole, for the title's shader.)
+    uint t = texelFetch(triangles_seen, pixel, 0).x, ground = 0u;
+    if (t != 0u && m >> 24 == 1u && (tl_thing(f, (t - 1u) >> 22u, 1u).w & 8u) != 0u) {
+        vec4 open = unpackUnorm4x8(own);
+        vec3 q = tl_room_point(f, f.eye.xyz + tl_view(f, vec2(pixel) + 0.5) * uintBitsToFloat(TlWords(f.open_depth).w[i])), n = tl_room_way(f, from_small(m));
+        TlAir a = tl_air(f, q);
+        vec3 e = tl_around(a, n) * (open.z + 0.3 * max(0.0, open.w - open.z));
+        for (int k = 0; k < 8; ++k) {
+            uint l = tl_lamp_number(a.lamps, k);
+            if (l == 255u) break;
+            vec3 d;
+            float far;
+            vec3 c = tl_lamp(f, l, q, d, far);
+            e += c * (max(0.0, dot(n, d)) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
+        }
+        ground = max(tl_pack(e * f.strength.x), 1u);
+    }
+    TlWords(f.field).w[i] = ground;
 }
 )";
 
@@ -1101,6 +1122,29 @@ struct Renderer::LightPlace {
         bool tested;
     };
     std::vector<List> draws;
+    std::vector<RoomLight::OwnLook> painted;
+    float sight = 9e5f;
+    // Its field, if it has one: each tile with a structure of its own.
+    struct GroundPart {
+        VkDeviceAddress vertices = 0, indices = 0;
+        uint32_t triangles = 0, last = 0;
+        uint8_t cull = 0;
+        bool tested = false;
+        int32_t picture = 0;
+        latte::RayCaster row{};
+    };
+    struct Ground {
+        VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+        VkDeviceAddress structure = 0;
+        uint32_t first = 0, parts = 0;
+        float world[16] = {}, seen[16] = {}; // as the file has it; as the title drew it the last time
+        uint64_t seen_frame = 0;
+        RoomLight::OwnLook known;
+    };
+    std::vector<GroundPart> ground_parts;
+    std::vector<Ground> ground;
+    float ground_step = 0;
+    Buffer ground_structures;
     uint32_t beam_lamps[8] = {}, beams = 0, bursts = 0;
     float gloss[2][4] = {};
     float grid_step[4] = {};
@@ -1111,6 +1155,7 @@ struct Renderer::LightPlace {
 };
 
 struct Renderer::RayLight {
+    const stage::Hand* hand = nullptr; // which stage's it is (none: a test's file)
     bool high = false;
     float strength = 1.0f, haze = 0.012f; // (haze: what the air throws back of a beam, for each metre of it)
 
@@ -1241,8 +1286,9 @@ void Renderer::light_start() {
     }
 }
 
-// The room of a stage, made when the title reads the stage's files: read
-// from them, its light traced (room_tracer.h), all of it brought to the card.
+// The room of a stage with numbers of its own (gpu/stages/), made when the
+// title reads the stage's files; that of the stage before is let go first.
+// It is read from them, its light traced (room_tracer.h), all of it brought to the card.
 // All that on a thread of its own, the work for the card in small pieces:
 // no frame waits. Until it is there, the stage has the title's light.
 struct Renderer::LightMaking {
@@ -1250,11 +1296,16 @@ struct Renderer::LightMaking {
     struct Wanted {
         std::mutex mutex;
         std::condition_variable changed;
-        bool wanted = false, over = false;
+        const stage::Hand* wanted = nullptr; // the last whose files were read; what is there or being made: `making`
+        const stage::Hand* making = nullptr;
+        bool over = false, stopped = false; // (stopped: in the middle of making one, for another)
         double since = 0;
+        RoomTracer* tracer = nullptr;
+        std::atomic<const stage::Hand*> twin{nullptr}; // one was read that looks like this stage and is not
     };
     std::shared_ptr<Wanted> state = std::make_shared<Wanted>();
-    std::atomic<RoomTracer*> tracer{nullptr};
+    bool given = false;              // (the thread's own) the last it made was
+    std::atomic<bool> let_go{false}; // asked of the renderer: whatever it has of a stage
     std::atomic<RayLight*> made{nullptr};
     std::atomic<LightPlace*> made_broken{nullptr};
     // The scene that is on, by its frames: so many without one end it, so many of it are its beginning.
@@ -1270,146 +1321,177 @@ struct Renderer::LightMaking {
 
 void Renderer::light_make() {
     light_making_ = new LightMaking;
-    const stage::Hand& hand = stage::bar();
-    vfs::watch_entry_reads([state = light_making_->state, first = hand.first_entry](uint32_t entry) {
-        if (entry != first) return;
-        std::lock_guard lock(state->mutex);
-        if (state->wanted) return;
-        state->wanted = true;
-        state->since = now_ms();
-        state->changed.notify_all();
+    vfs::watch_entry_reads([state = light_making_->state](uint32_t entry) {
+        for (const stage::Hand* const hand : stage::all_hands()) {
+            if (std::find(hand->twins.begin(), hand->twins.end(), entry) != hand->twins.end()) state->twin = hand;
+            if (entry != hand->first_entry) continue;
+            state->twin = nullptr;
+            std::lock_guard lock(state->mutex);
+            state->wanted = hand;
+            if (state->making == hand) return;
+            state->since = now_ms();
+            if (state->tracer != nullptr) state->tracer->stop(), state->stopped = true; // (another stage's: nobody waits for it any more)
+            state->changed.notify_all();
+        }
     });
-    light_making_->thread = std::thread([this, &making = *light_making_, &hand] {
+    light_making_->thread = std::thread([this, &making = *light_making_] {
         LightMaking::Wanted& state = *making.state;
-        {
-            std::unique_lock lock(state.mutex);
-            state.changed.wait(lock, [&] { return state.wanted || state.over; });
-            if (state.over) return;
+        for (;;) {
+            const stage::Hand* hand = nullptr;
+            {
+                std::unique_lock lock(state.mutex);
+                state.changed.wait(lock, [&] { return state.wanted != state.making || state.over; });
+                if (state.over) return;
+                hand = state.making = state.wanted;
+                state.stopped = false;
+                making.let_go = true;
+                state.changed.wait(lock, [&] { return !making.let_go || state.over; });
+                if (state.over) return;
+                if (state.wanted != hand) continue;
+            }
+            making.given = false;
+            light_make_one(*hand);
+            if (making.given) continue;
+            std::lock_guard lock(state.mutex); // (tried again the next time its files are read, or at once if only another came between)
+            state.making = nullptr;
+            if (!state.stopped && state.wanted == hand) state.wanted = nullptr;
         }
-        const auto over = [&] {
-            std::lock_guard lock(state.mutex);
-            return state.over;
-        };
-        const auto fail = [&](const std::string& why) {
-            if (!over()) no_light(why);
-        };
-        const bool own_queue = ctx_.trace_queue != VK_NULL_HANDLE;
-        RoomTracer tracer({ctx_.physical, ctx_.device, own_queue ? ctx_.present_family : ctx_.queue_family, [&](VkCommandBuffer commands, VkFence fence) {
-                               VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-                               si.commandBufferCount = 1;
-                               si.pCommandBuffers = &commands;
-                               if (own_queue) return vkQueueSubmit(ctx_.trace_queue, 1, &si, fence);
-                               std::lock_guard lock(queue_mutex_);
-                               return vkQueueSubmit(ctx_.queue, 1, &si, fence);
-                           }});
-        making.tracer = &tracer;
-        const auto done = [&] { // (light_stop() may be about to stop it)
-            std::lock_guard lock(state.mutex);
-            making.tracer = nullptr;
-        };
-        // (Its passes are compiled while the files are read.)
-        auto passes = std::async(std::launch::async, [&] {
-            std::string why;
-            tracer.prepare(why);
-            return why;
-        });
-        const double start = now_ms();
-        std::string why;
-        auto loaded = stage::load(hand, why);
-        const std::string refused = passes.get();
-        const double read = now_ms();
-        const bool two = loaded && loaded->broken;
-        if (ctx_.video_memory_left() < kRoomMemory) { // (the title's own things would have to make way)
-            done();
-            return fail("not enough video memory is left for a stage's room");
-        }
-        RoomLight room;
-        TracerSettings settings;
-        std::copy(hand.fight.begin(), hand.fight.end(), settings.burst_middle); // (the show's place, for both)
-        const auto points = [&](const stage::Hand& h) {
-            std::copy(h.points.middle.begin(), h.points.middle.end(), settings.points.middle);
-            std::copy(h.points.low.begin(), h.points.low.end(), settings.points.low);
-            std::copy(h.points.high.begin(), h.points.high.end(), settings.points.high);
-            settings.points.near = h.points.near;
-            if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr) settings.points.far_step = h.points.out_of_it;
-        };
-        points(hand);
-        settings.pause = own_queue ? 0.0f : 0.25f;
-        settings.say_times = std::getenv("TTT2_RT_STATS") != nullptr;
-        if (std::getenv("TTT2_RT_LIGHT_QUICK") != nullptr) { // (a rough one, for tests on a processor's driver)
-            settings.points.step = 1000;
-            settings.points.far_step = 6000;
-            settings.points.finer = 1.5f;
-            settings.rays = 0.1f;
-            settings.piece_ms = 100;
-            settings.pause = 0;
-        }
-        RayLight* light = nullptr;
-        bool good = loaded && refused.empty() && !over();
-        if (good) {
-            light = new RayLight;
-            auto drawing = std::async(std::launch::async, [&, many = static_cast<uint32_t>(std::max(loaded->scene.pictures.size(), two ? loaded->broken->pictures.size() : 0)), bursts = !loaded->scene.bursts.empty(),
-                                                           beams = !loaded->scene.beams.empty()] { light_passes(*light, many, bursts, beams); });
-            good = tracer.trace(loaded->scene, settings, room, why);
-            drawing.get();
-        }
-        if (!good) {
-            done();
-            light_free(light);
-        }
-        if (!loaded) return fail("the stage's files: " + why);
-        if (!refused.empty()) return fail(refused);
-        if (!good) return fail("the stage's room: " + why);
-        const double traced = now_ms();
-        if (ctx_.video_memory_left() < room_bytes(room) + kRoomSpare) { // (the title took some of it meanwhile)
-            done();
-            light_free(light);
-            return fail("not enough video memory is left for the stage's room");
-        }
-        light = light_load(room, why, light);
-        if (light == nullptr) {
-            done();
-            return fail(why);
-        }
-        light->show = std::move(loaded->fireworks);
-        const LightPlace& first = *light->places[0];
-        RayLight& whole = *light;
-        making.made = light; // (the renderer's from here on; the first place's pictures stay as they are)
-        std::fprintf(stderr, "ttt2: GPU: traced light: a room made from the stage's files in %.0f ms: read %.0f, traced %.0f, brought to the card %.0f\n",
-                     now_ms() - state.since, read - start, traced - read, now_ms() - traced);
-
-        // What a break opens, right after it.
-        const auto without = [&](const std::string& reason) {
-            done();
-            if (!over()) std::fprintf(stderr, "ttt2: GPU: traced light: only until something of the stage breaks: %s\n", reason.c_str());
-        };
-        if (hand.broken == nullptr) return done();
-        if (!two) return without("the stage's files: " + loaded->why_broken);
-        // (Tests: TTT2_RT_LIGHT_LATER=<ms>: a slower card's; TTT2_RT_LIGHT_REFUSE=<n>: its n-th memory is not given, 0: that for what stays.)
-        if (const char* s = std::getenv("TTT2_RT_LIGHT_LATER")) {
-            std::unique_lock lock(state.mutex);
-            state.changed.wait_for(lock, std::chrono::milliseconds(std::max(0, std::atoi(s))), [&] { return state.over; });
-        }
-        const char* const refuse = std::getenv("TTT2_RT_LIGHT_REFUSE");
-        if (refuse != nullptr) settings.refuse = static_cast<uint32_t>(std::max(0, std::atoi(refuse)));
-        if (ctx_.video_memory_left() < kRoomMemory) return without("not enough video memory is left");
-        const double next = now_ms();
-        points(*hand.broken);
-        if (const char* s = std::getenv("TTT2_RT_LIGHT_NIGHT")) { // (the sky's light there, to choose it by)
-            for (float& n : loaded->broken->night) n *= std::clamp(static_cast<float>(std::atof(s)), 0.0f, 4.0f);
-        }
-        room = {};
-        loaded->scene = {};
-        if (!tracer.trace(*loaded->broken, settings, room, why)) return without(why);
-        const double next_traced = now_ms();
-        if (ctx_.video_memory_left() < room_bytes(room) + kRoomSpare) return without("not enough video memory is left for what was traced");
-        LightPlace* const broken = light_fill(whole, room, &first, refuse != nullptr && settings.refuse == 0);
-        done();
-        if (broken == nullptr) return without("no memory");
-        making.made_broken = broken;
-        std::fprintf(stderr, "ttt2: GPU: traced light: the place behind the break: %u triangles, %u points, %u lamps, %.0f MiB; traced %.0f ms, brought to the card %.0f; ready %.0f ms after the stage's first file\n",
-                     broken->counts[0], broken->counts[1], broken->counts[3], static_cast<double>(broken->memory) / 1048576, next_traced - next, now_ms() - next_traced, now_ms() - state.since);
     });
+}
+
+void Renderer::light_make_one(const stage::Hand& hand) {
+    LightMaking& making = *light_making_;
+    LightMaking::Wanted& state = *making.state;
+    const auto over = [&] { // (the program ends, or another stage comes)
+        std::lock_guard lock(state.mutex);
+        return state.over || state.wanted != &hand;
+    };
+    const auto fail = [&](const std::string& why) {
+        if (!over()) no_light(why);
+    };
+    const bool own_queue = ctx_.trace_queue != VK_NULL_HANDLE;
+    RoomTracer tracer({ctx_.physical, ctx_.device, own_queue ? ctx_.present_family : ctx_.queue_family, [&](VkCommandBuffer commands, VkFence fence) {
+                           VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+                           si.commandBufferCount = 1;
+                           si.pCommandBuffers = &commands;
+                           if (own_queue) return vkQueueSubmit(ctx_.trace_queue, 1, &si, fence);
+                           std::lock_guard lock(queue_mutex_);
+                           return vkQueueSubmit(ctx_.queue, 1, &si, fence);
+                       }});
+    {
+        std::lock_guard lock(state.mutex);
+        state.tracer = &tracer;
+    }
+    const auto done = [&] { // (light_stop() may be about to stop it)
+        std::lock_guard lock(state.mutex);
+        state.tracer = nullptr;
+    };
+    // (Its passes are compiled while the files are read.)
+    auto passes = std::async(std::launch::async, [&] {
+        std::string why;
+        tracer.prepare(why);
+        return why;
+    });
+    const double start = now_ms();
+    std::string why;
+    auto loaded = stage::load(hand, why);
+    const std::string refused = passes.get();
+    const double read = now_ms();
+    const bool two = loaded && loaded->broken;
+    if (ctx_.video_memory_left() < kRoomMemory) { // (the title's own things would have to make way)
+        done();
+        return fail("not enough video memory is left for a stage's room");
+    }
+    RoomLight room;
+    TracerSettings settings;
+    std::copy(hand.fight.begin(), hand.fight.end(), settings.burst_middle); // (the show's place, for both)
+    const auto points = [&](const stage::Hand& h) {
+        std::copy(h.points.middle.begin(), h.points.middle.end(), settings.points.middle);
+        std::copy(h.points.low.begin(), h.points.low.end(), settings.points.low);
+        std::copy(h.points.high.begin(), h.points.high.end(), settings.points.high);
+        settings.points.near = h.points.near;
+        settings.points.corners = h.points.corners;
+        if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr) settings.points.far_step = h.points.out_of_it, settings.points.step = h.points.step;
+    };
+    points(hand);
+    settings.pause = own_queue ? 0.0f : 0.25f;
+    settings.say_times = std::getenv("TTT2_RT_STATS") != nullptr;
+    if (std::getenv("TTT2_RT_LIGHT_QUICK") != nullptr) { // (a rough one, for tests on a processor's driver)
+        settings.points.step = 1000;
+        settings.points.far_step = 6000;
+        settings.points.finer = 1.5f;
+        settings.rays = 0.1f;
+        settings.piece_ms = 100;
+        settings.pause = 0;
+    }
+    RayLight* light = nullptr;
+    bool good = loaded && refused.empty() && !over();
+    if (good) {
+        light = new RayLight;
+        auto drawing = std::async(std::launch::async, [&, many = static_cast<uint32_t>(std::max(loaded->scene.pictures.size(), two ? loaded->broken->pictures.size() : 0)), bursts = !loaded->scene.bursts.empty(),
+                                                       beams = !loaded->scene.beams.empty()] { light_passes(*light, many, bursts, beams); });
+        good = tracer.trace(loaded->scene, settings, room, why);
+        drawing.get();
+    }
+    if (!good) {
+        done();
+        light_free(light);
+    }
+    if (!loaded) return fail("the stage's files: " + why);
+    if (!refused.empty()) return fail(refused);
+    if (!good) return fail("the stage's room: " + why);
+    const double traced = now_ms();
+    if (ctx_.video_memory_left() < room_bytes(room) + kRoomSpare) { // (the title took some of it meanwhile)
+        done();
+        light_free(light);
+        return fail("not enough video memory is left for the stage's room");
+    }
+    light = light_load(room, why, light);
+    if (light == nullptr) {
+        done();
+        return fail(why);
+    }
+    light->show = std::move(loaded->fireworks);
+    light->hand = &hand;
+    const LightPlace& first = *light->places[0];
+    RayLight& whole = *light;
+    making.given = true;
+    making.made = light; // (the renderer's from here on; the first place's pictures stay as they are)
+    std::fprintf(stderr, "ttt2: GPU: traced light: a room made from the stage's files in %.0f ms: read %.0f, traced %.0f, brought to the card %.0f\n",
+                 now_ms() - state.since, read - start, traced - read, now_ms() - traced);
+
+    // What a break opens, right after it.
+    const auto without = [&](const std::string& reason) {
+        done();
+        if (!over()) std::fprintf(stderr, "ttt2: GPU: traced light: only until something of the stage breaks: %s\n", reason.c_str());
+    };
+    if (hand.broken == nullptr) return done();
+    if (!two) return without("the stage's files: " + loaded->why_broken);
+    // (Tests: TTT2_RT_LIGHT_LATER=<ms>: a slower card's; TTT2_RT_LIGHT_REFUSE=<n>: its n-th memory is not given, 0: that for what stays.)
+    if (const char* s = std::getenv("TTT2_RT_LIGHT_LATER")) {
+        std::unique_lock lock(state.mutex);
+        state.changed.wait_for(lock, std::chrono::milliseconds(std::max(0, std::atoi(s))), [&] { return state.over; });
+    }
+    const char* const refuse = std::getenv("TTT2_RT_LIGHT_REFUSE");
+    if (refuse != nullptr) settings.refuse = static_cast<uint32_t>(std::max(0, std::atoi(refuse)));
+    if (ctx_.video_memory_left() < kRoomMemory) return without("not enough video memory is left");
+    const double next = now_ms();
+    points(*hand.broken);
+    if (const char* s = std::getenv("TTT2_RT_LIGHT_NIGHT")) { // (the sky's light there, to choose it by)
+        for (float& n : loaded->broken->night) n *= std::clamp(static_cast<float>(std::atof(s)), 0.0f, 4.0f);
+    }
+    room = {};
+    loaded->scene = {};
+    if (!tracer.trace(*loaded->broken, settings, room, why)) return without(why);
+    const double next_traced = now_ms();
+    if (ctx_.video_memory_left() < room_bytes(room) + kRoomSpare) return without("not enough video memory is left for what was traced");
+    LightPlace* const broken = light_fill(whole, room, &first, refuse != nullptr && settings.refuse == 0);
+    done();
+    if (broken == nullptr) return without("no memory");
+    if (over()) return light_free(broken);
+    making.made_broken = broken;
+    std::fprintf(stderr, "ttt2: GPU: traced light: the place behind the break: %u triangles, %u points, %u lamps, %.0f MiB; traced %.0f ms, brought to the card %.0f; ready %.0f ms after the stage's first file\n",
+                 broken->counts[0], broken->counts[1], broken->counts[3], static_cast<double>(broken->memory) / 1048576, next_traced - next, now_ms() - next_traced, now_ms() - state.since);
 }
 
 // (A draw into the title's shadow map: a scene with fighters is on.)
@@ -1449,6 +1531,19 @@ void Renderer::light_watch(const ShaderModule* vs, const abi::DrawConstants& dc)
 
 void Renderer::light_made() {
     if (light_making_ == nullptr) return;
+    if (light_making_->let_go && !light_on() && !replaying_) { // (another stage is on its way, and this one no longer shown)
+        if (light_ != nullptr) submit(true); // (waits)
+        light_free(light_);
+        light_ = nullptr;
+        light_free(light_making_->made.exchange(nullptr));
+        light_free(light_making_->made_broken.exchange(nullptr));
+        {
+            std::lock_guard lock(light_making_->state->mutex);
+            light_making_->let_go = false;
+        }
+        light_making_->state->changed.notify_all();
+        return;
+    }
     if (light_ != nullptr) {
         // (Its second place. Something may have broken before it was there: the title shows it in its own light
         // then, and goes on so until the scene ends or its camera jumps, so that nobody sees the light change.)
@@ -1577,6 +1672,8 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.own_looks = room.own_looks;
     x.loose = room.loose;
     x.strongest_leads = room.strongest_leads;
+    x.painted = room.painted;
+    x.sight = room.sight;
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
     x.counts[2] = static_cast<uint32_t>(room.meshes.size());
@@ -1619,6 +1716,25 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         VkDeviceAddress* at;
     };
     VkDeviceAddress corners_at = 0;
+    // The field's: its triangles' corners in their pictures, and those pictures' alpha, for the rays.
+    const RoomLight::Field& field = room.field;
+    VkDeviceAddress field_vertices = 0, field_indices = 0, field_corners = 0, field_alphas = 0;
+    std::vector<uint32_t> tile_corners(field.indices.size());
+    std::vector<uint8_t> alphas;
+    std::unordered_map<int32_t, size_t> alpha_at;
+    for (const RoomLight::Field::Tile& tile : field.tiles) {
+        for (uint32_t k = tile.first_piece; k < tile.first_piece + tile.pieces; ++k) {
+            const RoomLight::Field::Piece& p = field.pieces[k];
+            for (size_t i = p.first * size_t{3}; i < (p.first + size_t{p.count}) * 3; ++i) tile_corners[i] = field.vertices[tile.first_vertex + field.indices[i]].corner;
+            if (p.test == 7 || !alpha_at.emplace(p.picture, alphas.size()).second) continue;
+            const RoomLight::Picture& picture = room.pictures[static_cast<size_t>(p.picture)];
+            const size_t row = (picture.width + 3) & ~3u, from = alphas.size();
+            alphas.resize(from + (row * picture.height + 15) / 16 * 16);
+            for (size_t y = 0; y < picture.height; ++y) {
+                for (size_t c = 0; c < picture.width; ++c) alphas[from + y * row + c] = picture.pixels[(y * picture.width + c) * 4 + 3];
+            }
+        }
+    }
     const Part parts[] = {{room.vertices.data(), room.vertices.size() * sizeof(room.vertices[0]), &x.vertices},
                           {room.triangles.data(), room.triangles.size() * sizeof(room.triangles[0]), &x.triangles},
                           {room.meshes.data(), room.meshes.size() * sizeof(room.meshes[0]), &x.meshes},
@@ -1633,7 +1749,12 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
                           {room.burst_seen.data(), room.burst_seen.size() * 4, &x.burst_seen},
                           {room.burst_air.data(), room.burst_air.size() * 4, &x.burst_air},
                           {list.data(), list.size() * 4, &x.lists},
-                          {corners.data(), corners.size() * 4, &corners_at}};
+                          {corners.data(), corners.size() * 4, &corners_at},
+                          {field.vertices.data(), field.vertices.size() * sizeof(RoomLight::Field::Vertex), &field_vertices},
+                          {field.indices.data(), field.indices.size() * 4, &field_indices},
+                          {tile_corners.data(), tile_corners.size() * 4, &field_corners},
+                          {alphas.data(), alphas.size(), &field_alphas}};
+    static_assert(sizeof(RoomLight::Field::Vertex) == 32);
     static_assert(sizeof(RoomLight::Vertex) == 80 && sizeof(RoomLight::Triangle) == 48 && sizeof(RoomLight::Mesh) == 64 && sizeof(RoomLight::Lamp) == 160);
     VkDeviceSize total = 0;
     for (const Part& p : parts) total += (p.bytes + 255) / 256 * 256;
@@ -1739,6 +1860,43 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     }
     let_go();
 
+    // The field's tiles, each a structure of its own.
+    x.ground_step = field.period;
+    const auto solid = [&](const RoomLight::Field::Piece& p) { // (tested, but its picture has no hole)
+        const std::vector<uint8_t>& all = room.pictures[static_cast<size_t>(p.picture)].pixels;
+        for (size_t i = 3; i < all.size(); i += 4) {
+            if (static_cast<float>(all[i]) < std::max(p.limit * 255, 1.0f)) return false;
+        }
+        return true;
+    };
+    for (const RoomLight::Field::Tile& tile : field.tiles) {
+        LightPlace::Ground& g_ = x.ground.emplace_back();
+        g_.first = static_cast<uint32_t>(x.ground_parts.size());
+        g_.parts = tile.pieces;
+        g_.known = tile.known;
+        std::memcpy(g_.world, tile.world, sizeof(g_.world));
+        for (uint32_t k = tile.first_piece; k < tile.first_piece + tile.pieces; ++k) {
+            const RoomLight::Field::Piece& p = field.pieces[k];
+            LightPlace::GroundPart& o = x.ground_parts.emplace_back();
+            o.vertices = field_vertices + VkDeviceSize{tile.first_vertex} * 32;
+            o.indices = field_indices + VkDeviceSize{p.first} * 12;
+            o.triangles = p.count;
+            o.last = tile.vertices - 1;
+            o.cull = static_cast<uint8_t>(p.cull);
+            o.tested = p.test != 7 && !solid(p);
+            o.picture = p.picture;
+            if (!o.tested) continue;
+            const RoomLight::Picture& picture = room.pictures[static_cast<size_t>(p.picture)];
+            const VkDeviceAddress corner = field_corners + VkDeviceSize{p.first} * 12, alpha = field_alphas + alpha_at.at(p.picture);
+            o.row.corners[0] = static_cast<uint32_t>(corner), o.row.corners[1] = static_cast<uint32_t>(corner >> 32);
+            o.row.alpha[0] = static_cast<uint32_t>(alpha), o.row.alpha[1] = static_cast<uint32_t>(alpha >> 32);
+            o.row.size = picture.width | picture.height << 16;
+            o.row.wrap = static_cast<uint32_t>(p.wrap % 3) | static_cast<uint32_t>(p.wrap / 3) << 4;
+            o.row.limit = std::clamp(p.limit, 0.004f, 0.996f); // (above nothing: the first step there is)
+        }
+    }
+    if (!light_ground_build(x, [&](const std::function<void(VkCommandBuffer)>& record) { errands.run(record); })) return no();
+
     // Its pictures, with all their smaller levels.
     for (const RoomLight::Picture& p : room.pictures) {
         uint32_t levels = 1;
@@ -1785,7 +1943,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         x.air_now = device(room.air.size() * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
         if (x.air_now.buffer == VK_NULL_HANDLE) return no();
     }
-    x.memory += x.tables.size + x.structures.size + x.air_now.size;
+    x.memory += x.tables.size + x.structures.size + x.air_now.size + x.ground_structures.size;
     return fresh;
 }
 
@@ -1898,7 +2056,7 @@ void Renderer::light_stop() {
         {
             std::lock_guard lock(making.state->mutex);
             making.state->over = true;
-            if (RoomTracer* const t = making.tracer; t != nullptr) t->stop();
+            if (making.state->tracer != nullptr) making.state->tracer->stop();
         }
         making.state->changed.notify_all();
         making.thread.join();
@@ -1920,7 +2078,11 @@ void Renderer::light_free(LightPlace* place) {
     for (const VkAccelerationStructureKHR s : {x.top, x.bottom}) {
         if (s != VK_NULL_HANDLE) destroy(ctx_.device, s, nullptr);
     }
+    for (const LightPlace::Ground& g : x.ground) {
+        if (g.handle != VK_NULL_HANDLE) destroy(ctx_.device, g.handle, nullptr);
+    }
     for (Image& i : x.images) destroy_image(i);
+    ctx_.destroy_buffer(x.ground_structures);
     ctx_.destroy_buffer(x.structures);
     ctx_.destroy_buffer(x.tables);
     ctx_.destroy_buffer(x.air_now);
@@ -1954,6 +2116,7 @@ void Renderer::light_free(RayLight* light) {
 
 // The stage's room was drawn in the last frame, or this one: this pass has the new light.
 bool Renderer::light_on() const {
+    if (light_ != nullptr && light_making_ != nullptr && light_making_->state->twin == light_->hand && light_->hand != nullptr) return false; // (the same place in another dress)
     return light_ != nullptr && rays_ != nullptr && !light_->failed && light_->marked_frame != 0 && light_->marked_frame + 1 >= frame_number_;
 }
 
@@ -2044,6 +2207,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
             draw.light_map = -1;
         }
     }
+    if (draw.vertex.colours != 0) draw.painted = light_painted(d);
     return true;
 }
 
@@ -2056,6 +2220,156 @@ bool Renderer::light_own_look(const Draw& d) const {
         if (guest_memory_committed(d.index_address, bytes) && RoomLight::strip_hash(guest_pointer(d.index_address), d.count) == o.strip) return true;
     }
     return false;
+}
+
+// A part of the stage whose vertex colours are paint.
+bool Renderer::light_painted(const Draw& d) const {
+    if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
+    const auto& list = light_->place().painted;
+    if (std::none_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count; })) return false;
+    if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return false;
+    const uint32_t strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count);
+    return std::any_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count && o.strip == strip; });
+}
+
+// ------------------------------------------------------- ground that repeats
+
+// Where a tile stands: at its place in the file and as many steps on as bring it nearest to the stage's middle.
+static void nearest_step(const float* file, const float* middle, float step, float* out) {
+    std::memcpy(out, file, 64);
+    for (const int c : {12, 14}) out[c] += step * std::round((middle[c] - file[c]) / step);
+}
+
+void Renderer::light_ground(std::vector<GroundTile>& out) const {
+    const LightPlace& p = light_->place();
+    if (p.ground.empty()) return;
+    float stage[16];
+    light_stage(stage);
+    for (const LightPlace::Ground& g : p.ground) {
+        GroundTile& t = out.emplace_back();
+        t.structure = g.structure;
+        t.first = g.first;
+        t.parts = g.parts;
+        nearest_step(g.world, stage, p.ground_step, t.world);
+        // (Tulips sway a little: as they were drawn a moment ago, if that was here.)
+        if (g.seen_frame + 2 >= frame_number_ && std::fabs(g.seen[12] - t.world[12]) < 500 && std::fabs(g.seen[14] - t.world[14]) < 500) std::memcpy(t.world, g.seen, sizeof(t.world));
+    }
+}
+
+const latte::RayCaster& Renderer::light_ground_part(uint32_t part, MovingThing& t) const {
+    const LightPlace& place = light_->place();
+    const LightPlace::GroundPart& p = place.ground_parts[part];
+    t.ground = true;
+    t.vertices = p.vertices;
+    t.indices = p.indices;
+    t.stride = 32;
+    t.triangles = p.triangles;
+    t.first = 0;
+    t.last = p.last;
+    t.cull = p.cull;
+    t.tested = p.tested;
+    t.picture = place.pictures[static_cast<size_t>(p.picture)];
+    t.corners = p.vertices + 12;
+    t.corner_stride = 32;
+    return p.row;
+}
+
+// A draw of the scene that is a tile's: where the title has it. False: none.
+bool Renderer::light_ground_note(const Draw& d, const float* world) {
+    LightPlace& p = light_->place();
+    if (p.ground.empty() || d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
+    LightPlace::Ground* best = nullptr;
+    float least = 500;
+    uint32_t strip = 0;
+    bool read = false;
+    for (LightPlace::Ground& g : p.ground) {
+        if (g.known.indices != d.count) continue;
+        if (!read) {
+            if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return false;
+            strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count);
+            read = true;
+        }
+        if (g.known.strip != strip) continue;
+        float off = 0;
+        for (const int c : {12, 14}) {
+            const float steps = (world[c] - g.world[c]) / p.ground_step;
+            off = std::max(off, std::fabs(steps - std::round(steps)) * p.ground_step);
+        }
+        if (off < least) least = off, best = &g;
+    }
+    if (best == nullptr) return false;
+    std::memcpy(best->seen, world, sizeof(best->seen));
+    best->seen_frame = frame_number_;
+    return true;
+}
+
+// The tiles' structures. False: no memory.
+bool Renderer::light_ground_build(LightPlace& x, const std::function<void(const std::function<void(VkCommandBuffer)>&)>& run) {
+    if (x.ground.empty()) return true;
+    const auto sizes = reinterpret_cast<PFN_vkGetAccelerationStructureBuildSizesKHR>(vkGetDeviceProcAddr(ctx_.device, "vkGetAccelerationStructureBuildSizesKHR"));
+    const auto create = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(vkGetDeviceProcAddr(ctx_.device, "vkCreateAccelerationStructureKHR"));
+    const auto address = reinterpret_cast<PFN_vkGetAccelerationStructureDeviceAddressKHR>(vkGetDeviceProcAddr(ctx_.device, "vkGetAccelerationStructureDeviceAddressKHR"));
+    const auto build = reinterpret_cast<PFN_vkCmdBuildAccelerationStructuresKHR>(vkGetDeviceProcAddr(ctx_.device, "vkCmdBuildAccelerationStructuresKHR"));
+    const size_t n = x.ground.size();
+    std::vector<std::vector<VkAccelerationStructureGeometryKHR>> geometries(n);
+    std::vector<std::vector<VkAccelerationStructureBuildRangeInfoKHR>> ranges(n);
+    std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos(n);
+    std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> all_ranges(n);
+    std::vector<VkDeviceSize> at(n), size(n), work(n);
+    VkDeviceSize total = 0, scratch_size = 1024;
+    for (size_t i = 0; i < n; ++i) {
+        std::vector<uint32_t> counts;
+        for (uint32_t k = x.ground[i].first; k < x.ground[i].first + x.ground[i].parts; ++k) {
+            const LightPlace::GroundPart& p = x.ground_parts[k];
+            VkAccelerationStructureGeometryKHR& g = geometries[i].emplace_back(VkAccelerationStructureGeometryKHR{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR});
+            g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+            g.flags = p.tested ? VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR : VK_GEOMETRY_OPAQUE_BIT_KHR;
+            auto& t = g.geometry.triangles;
+            t = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
+            t.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+            t.vertexData.deviceAddress = p.vertices;
+            t.vertexStride = 32;
+            t.maxVertex = p.last;
+            t.indexType = VK_INDEX_TYPE_UINT32;
+            t.indexData.deviceAddress = p.indices;
+            ranges[i].push_back({p.triangles, 0, 0, 0});
+            counts.push_back(p.triangles);
+        }
+        VkAccelerationStructureBuildGeometryInfoKHR& info = infos[i];
+        info = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+        info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        info.geometryCount = static_cast<uint32_t>(geometries[i].size());
+        info.pGeometries = geometries[i].data();
+        all_ranges[i] = ranges[i].data();
+        VkAccelerationStructureBuildSizesInfoKHR need{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        sizes(ctx_.device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, counts.data(), &need);
+        at[i] = total;
+        size[i] = need.accelerationStructureSize;
+        total += (need.accelerationStructureSize + 255) / 256 * 256;
+        work[i] = scratch_size;
+        scratch_size += (need.buildScratchSize + 1023) / 1024 * 1024;
+    }
+    x.ground_structures = ctx_.try_create_buffer(total, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    Buffer scratch = ctx_.try_create_buffer(scratch_size, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    bool good = x.ground_structures.buffer != VK_NULL_HANDLE && scratch.buffer != VK_NULL_HANDLE;
+    for (size_t i = 0; good && i < n; ++i) {
+        VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
+        ci.buffer = x.ground_structures.buffer;
+        ci.offset = at[i];
+        ci.size = size[i];
+        ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
+        good = create(ctx_.device, &ci, nullptr, &x.ground[i].handle) == VK_SUCCESS;
+        if (!good) break;
+        VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+        ai.accelerationStructure = x.ground[i].handle;
+        x.ground[i].structure = address(ctx_.device, &ai);
+        infos[i].dstAccelerationStructure = x.ground[i].handle;
+        infos[i].scratchData.deviceAddress = (scratch.address + 1023) / 1024 * 1024 + work[i] - 1024;
+    }
+    if (good) run([&](VkCommandBuffer c) { build(c, static_cast<uint32_t>(n), infos.data(), all_ranges.data()); });
+    ctx_.destroy_buffer(scratch);
+    return good;
 }
 
 // A draw of the scene, its constants known: where the stage's marks and parts stand.
@@ -2081,6 +2395,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         p.count = d.count;
         std::memcpy(p.world, world, 64);
     }
+    if (!map && light_ground_note(d, world)) return;
     // The marks: so many indices, the first one's vertex at its place. They say
     // which place the title shows, and where it stands.
     if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return;
@@ -2239,6 +2554,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.mirror = words(x.size.pixels.address + 6 * plane);
         t.half = words(x.size.pixels.address + 7 * plane);
         const VkDeviceSize halves = VkDeviceSize{(x.size.width + 1) / 2} * ((x.size.height + 1) / 2);
+        if (!x.place().ground.empty()) t.field = words(x.size.pixels.address + 7 * plane + 24 * halves + (VkDeviceSize{(x.size.width + 7) / 8} * ((x.size.height + 7) / 8) * 4 + 255) / 256 * 256);
         t.beams = words(x.size.pixels.address + 7 * plane + 16 * halves);
         t.tiles = words(x.size.pixels.address + 7 * plane + 24 * halves);
         for (VkDeviceSize i = 0; i < kSlices; ++i) std::memcpy(f->buffer.mapped + i * kSlice, &t, sizeof(t));
@@ -2327,6 +2643,7 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.many[2] = p.bursts != 0 && light_->show && !light_->burning.empty() ? p.bursts : 0;
     if (t.many[2] != 0 && bursts_in_air) t.air = words(p.air_now.address);
     t.many[1] = p.beams;
+    t.strength[2] = p.sight;
     t.size[3] = (t.size[3] & ~latte::kLightLeads) | (p.strongest_leads ? latte::kLightLeads : 0);
     std::copy(p.beam_lamps, p.beam_lamps + 8, &t.beam_lamps[0][0]);
     std::memcpy(t.gloss, p.gloss, sizeof(t.gloss));
@@ -2412,7 +2729,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
         row.stride = m.stride / 4;
         row.count = m.triangles;
         row.last = m.last;
-        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0);
+        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0) | (m.ground ? kThingGround : 0);
         row.lit = ~0u;
         row.picture = -1;
         row.pad[0] = 0;
@@ -2505,6 +2822,24 @@ void Renderer::light_moving(const TracedFrame& t) {
         // (But the stage's people: their draws come after the mirrors have looked.)
         const Buffer& tables = x.frames[x.frame].buffer;
         uint8_t* const table = tables.mapped + ((VkDeviceAddress{t.things[1]} << 32 | t.things[0]) - tables.address);
+        std::vector<std::pair<VkImageView, int32_t>> ground; // (many tiles, few pictures)
+        for (size_t i = 0; i < x.things.size(); ++i) {
+            const MovingThing& m = x.things[i];
+            if (!m.ground) continue;
+            auto known = std::find_if(ground.begin(), ground.end(), [&](const auto& g) { return g.first == m.picture; });
+            if (known == ground.end()) {
+                if (x.pictures_given >= kThingPictures) break;
+                const VkDescriptorImageInfo image{VK_NULL_HANDLE, m.picture, VK_IMAGE_LAYOUT_GENERAL};
+                w.dstArrayElement = x.pictures_given;
+                w.descriptorCount = 1;
+                w.pImageInfo = &image;
+                vkUpdateDescriptorSets(ctx_.device, 1, &w, 0, nullptr);
+                known = ground.insert(ground.end(), {m.picture, static_cast<int32_t>(x.pictures_given++)});
+            }
+            const uint32_t corners[3] = {static_cast<uint32_t>(m.corners), static_cast<uint32_t>(m.corners >> 32), m.corner_stride};
+            std::memcpy(table + i * sizeof(LightThing) + offsetof(LightThing, corners), corners, 12);
+            std::memcpy(table + i * sizeof(LightThing) + offsetof(LightThing, picture), &known->second, 4);
+        }
         for (size_t i = 0; i < x.things.size() && x.pictures_given < kThingPictures; ++i) {
             const MovingThing& m = x.things[i];
             if (!m.person || m.picture == VK_NULL_HANDLE || m.corners == 0) continue;
@@ -2558,9 +2893,9 @@ void Renderer::light_moving(const TracedFrame& t) {
         const MovingThing& m = x.things[i];
         if (m.strands || m.loose || m.triangles == 0) continue;
         // As the scene draws it, once that was seen; something it no longer draws casts its shadow and is not shown.
-        const auto shown = x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
+        const auto shown = m.ground ? x.shown_things.end() : x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
         if (shown != x.shown_things.end() && shown->second.frame + 3 < frame_number_) continue;
-        const uint8_t cull = shown != x.shown_things.end() ? shown->second.cull : 0;
+        const uint8_t cull = shown != x.shown_things.end() ? shown->second.cull : m.ground ? m.cull : 0;
         if (cull == 3) continue;
         job.thing = static_cast<uint32_t>(i);
         job.tested = m.tested;
@@ -2677,7 +3012,8 @@ bool Renderer::light_size(uint32_t width, uint32_t height) {
     destroy_image(x.size.depth);
     ctx_.destroy_buffer(x.size.pixels);
     x.size.width = x.size.height = 0;
-    x.size.pixels = ctx_.try_create_buffer(VkDeviceSize{width} * height * 28 + VkDeviceSize{(width + 1) / 2} * ((height + 1) / 2) * 24 + VkDeviceSize{(width + 7) / 8} * ((height + 7) / 8) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    x.size.pixels = ctx_.try_create_buffer(VkDeviceSize{width} * height * 28 + VkDeviceSize{(width + 1) / 2} * ((height + 1) / 2) * 24 + VkDeviceSize{(width + 7) / 8} * ((height + 7) / 8) * 4 +
+                                              (x.place().ground.empty() ? 0 : VkDeviceSize{width} * height * 4 + 256), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (x.size.pixels.buffer == VK_NULL_HANDLE) return false;
     x.size.numbers = create_image(VK_FORMAT_R32_UINT, VK_IMAGE_ASPECT_COLOR_BIT, width, height, 1, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_VIEW_TYPE_2D);
     x.size.depth = create_image(VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT, width, height, 1, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_VIEW_TYPE_2D);

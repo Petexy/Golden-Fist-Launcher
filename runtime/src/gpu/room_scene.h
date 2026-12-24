@@ -52,16 +52,21 @@ struct RoomScene {
     std::vector<RoomLight::Picture> pictures; // RGBA, as large as the title has them
     std::vector<RoomLight::Lamp> lamps;       // the first shines from `bulbs`
     std::vector<float> bulbs;                 // rows of four: place, radius of its glow (0: the usual)
+    bool sun = false;                         // the first lamp is the sun, far off; the bulbs, places on its disc
     std::vector<uint32_t> beams;              // lamps whose beam shows
     bool strongest_leads = false;             // as RoomLight's
     float night[3] = {}; // what a ray brings that meets the sky (kSky)
+    bool sky_picture = false; // (then `night` times the sky's own colour there)
     std::vector<Burst> bursts;
     Air air;
     float gloss[7] = {};                      // as RoomLight's
     std::vector<RoomLight::Added> added;      // as RoomLight's
     std::vector<RoomLight::Mark> marks;       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
+    std::vector<RoomLight::OwnLook> painted;
     std::vector<RoomLight::Loose> loose;
+    RoomLight::Field field;                   // (its light is worked out while the game runs)
+    float sight = 9e5f;                       // as RoomLight's
 };
 
 } // namespace cafe::gpu

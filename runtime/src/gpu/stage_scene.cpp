@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <future>
 #include <map>
 
@@ -14,6 +16,9 @@ constexpr size_t kHelpers = 4;                    // threads at once
 constexpr size_t kMostVertices = 4u << 20;        // of a room
 constexpr uint32_t kMarkIndices = 64;             // a mesh of fewer is too like others to know a stage by
 constexpr uint32_t kOwnLookIndices = 32;          // (the same, by the numbers of its strip)
+constexpr uint32_t kMostPicture = 1024;           // texels: of a flat card's picture (the smaller levels are made of it)
+constexpr float kSunFar = 1e7f;                   // mm: so far off the sun stands
+constexpr float kSunWide = 0.00465f;              // the tangent of half the angle it is wide
 constexpr float kHaze = 40000;                    // added things nearer than that are the room's own air
 
 bool in(const std::vector<Hand::Parts>& list, uint32_t pack, uint32_t model, uint32_t part) {
@@ -103,6 +108,14 @@ Vec3 unit(const Vec3& v) {
     return {v[0] / l, v[1] / l, v[2] / l};
 }
 
+uint32_t half(float v) { // (nearest; what is too small for one is 0)
+    const uint32_t b = std::bit_cast<uint32_t>(v), sign = b >> 16 & 0x8000;
+    const int32_t e = static_cast<int32_t>(b >> 23 & 255) - 112;
+    if (e <= 0) return sign;
+    if (e >= 31) return sign | 0x7BFF;
+    return sign | std::min(static_cast<uint32_t>(e) << 10 | (b >> 13 & 1023), 0x7BFFu) + (b >> 12 & 1);
+}
+
 // The middles of a lamp's bulbs: of a part's separate pieces (what hangs
 // together by a place), those that are alike. A piece of another make, a
 // chain or a socket, is none.
@@ -140,6 +153,95 @@ std::vector<Vec3> bulbs_of(const Part& part, const Matrix& matrix) {
         for (int c = 0; c < 3; ++c) o[c] = static_cast<float>(p.sum[c] / static_cast<double>(p.corners));
     }
     return out;
+}
+
+// The sun as a lamp far off, whose light is `light` on what faces it, and places on its disc.
+RoomLight::Lamp sun(const Hand::Sun& s, std::vector<float>& bulbs) {
+    constexpr float kDegree = 0.0174533f;
+    const Vec3 to = {std::sin(s.heading * kDegree) * std::cos(s.height * kDegree), std::sin(s.height * kDegree), std::cos(s.heading * kDegree) * std::cos(s.height * kDegree)};
+    RoomLight::Lamp o{};
+    for (int c = 0; c < 3; ++c) o.place[c] = to[c] * kSunFar, o.way[c] = -to[c];
+    o.radius = kSunFar * kSunWide;
+    o.cones = 1;
+    o.cone[0][0] = std::cos(179 * kDegree);
+    o.cone[0][1] = -2;
+    for (int c = 0; c < 3; ++c) o.colour[0][c] = s.light[c] * 3.14159265f * (kSunFar * 1e-3f) * (kSunFar * 1e-3f);
+    const Vec3 across = unit({to[2], 0, -to[0]}); // (it is never overhead)
+    const Vec3 up = {to[1] * across[2] - to[2] * across[1], to[2] * across[0] - to[0] * across[2], to[0] * across[1] - to[1] * across[0]};
+    constexpr int kPlaces = 16;
+    for (int i = 0; i < kPlaces; ++i) {
+        const float a = 2.3999632f * static_cast<float>(i), r = o.radius * 0.875f * std::sqrt((static_cast<float>(i) + 0.5f) / kPlaces);
+        for (int c = 0; c < 3; ++c) bulbs.push_back(o.place[c] + r * (std::cos(a) * across[c] + std::sin(a) * up[c]));
+        bulbs.push_back(o.radius * 0.125f);
+    }
+    return o;
+}
+
+// The tiles of a field: each part's triangles behind those of the same look.
+bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::Field& field, const std::function<int32_t(uint32_t)>& picture) {
+    field.period = hand.field_period;
+    for (const Model& model : models) {
+        if (std::none_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& h) { return h.pack == model.pack && model.number >= h.first && model.number <= h.last; })) continue;
+        const auto parts = read_model(Reader{*model.file}, model.at);
+        if (!parts || !model.placement) return false;
+        RoomLight::Field::Tile& tile = field.tiles.emplace_back();
+        tile.first_piece = static_cast<uint32_t>(field.pieces.size());
+        tile.first_vertex = static_cast<uint32_t>(field.vertices.size());
+        const Matrix& m = model.placement->matrix;
+        for (int row = 0; row < 4; ++row) std::copy(m.m[row], m.m[row] + 3, tile.world[row]);
+        tile.world[3][3] = 1;
+        std::vector<uint32_t> bases;
+        for (const Part& p : *parts) {
+            bases.push_back(static_cast<uint32_t>(field.vertices.size()) - tile.first_vertex);
+            for (const Vertex& v : p.vertices) {
+                RoomLight::Field::Vertex& o = field.vertices.emplace_back();
+                const Vec3 n = unit(v.normal);
+                std::copy(v.place.begin(), v.place.end(), o.place);
+                std::copy(n.begin(), n.end(), o.normal);
+                o.corner = half(v.uv[0][0]) | half(v.uv[0][1]) << 16;
+                o.pad = 0;
+            }
+            if (tile.known.indices == 0 && p.indices >= kOwnLookIndices) tile.known = {p.indices, RoomLight::strip_hash(model.file->data() + p.strip, p.indices)};
+        }
+        std::vector<bool> done(parts->size(), false);
+        for (size_t i = 0; i < parts->size(); ++i) {
+            const Material& look = (*parts)[i].material;
+            if (done[i] || look.source != 0 || look.pictures.empty()) continue; // (nothing of a field is laid over)
+            RoomLight::Field::Piece& o = field.pieces.emplace_back();
+            o = {static_cast<uint32_t>(field.indices.size() / 3), 0, look.test, look.limit, look.cull, picture(look.pictures[0].id), static_cast<int32_t>(look.pictures[0].wrap)};
+            for (size_t k = i; k < parts->size(); ++k) {
+                const Material& other = (*parts)[k].material;
+                if (done[k] || other.source != 0 || other.pictures.empty() || other.pictures[0].id != look.pictures[0].id || other.pictures[0].wrap != look.pictures[0].wrap || other.test != look.test ||
+                    other.limit != look.limit || other.cull != look.cull) continue;
+                done[k] = true;
+                for (const auto& t : (*parts)[k].triangles) {
+                    for (const uint32_t c : t) field.indices.push_back(bases[k] + c);
+                }
+            }
+            o.count = static_cast<uint32_t>(field.indices.size() / 3) - o.first;
+            if (o.count == 0) field.pieces.pop_back();
+        }
+        tile.pieces = static_cast<uint32_t>(field.pieces.size()) - tile.first_piece;
+        tile.vertices = static_cast<uint32_t>(field.vertices.size()) - tile.first_vertex;
+        if (tile.pieces == 0) return false;
+    }
+    return hand.field.empty() || !field.tiles.empty();
+}
+
+// Half as large, until it is no larger than that.
+void shrink(RoomLight::Picture& p, uint32_t most) {
+    while (std::max(p.width, p.height) > most && std::min(p.width, p.height) > 1) {
+        const uint32_t w = p.width / 2, h = p.height / 2;
+        std::vector<uint8_t> to(size_t{w} * h * 4);
+        for (uint32_t y = 0; y < h; ++y) {
+            const uint8_t *const a = &p.pixels[size_t{2 * y} * p.width * 4], *const b = a + size_t{p.width} * 4;
+            for (uint32_t x = 0; x < w * 4; ++x) {
+                const uint32_t l = (x / 4) * 8 + x % 4;
+                to[size_t{y} * w * 4 + x] = static_cast<uint8_t>((a[l] + a[l + 4] + b[l] + b[l + 4] + 2) / 4);
+            }
+        }
+        p = {w, h, std::move(to), p.id};
+    }
 }
 
 RoomLight::Lamp lamp(const Hand::Kind& kind, const Hand::Lamp& at) {
@@ -180,14 +282,24 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
             scene.loose.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
         }
+        if (std::none_of(hand.painted.begin(), hand.painted.end(), [&](const Hand::Parts& p) { return p.pack == m.pack && p.model == m.number; })) continue;
+        const auto all = read_model(Reader{*m.file}, m.at);
+        for (uint32_t k = 0; all && k < all->size(); ++k) {
+            const Part& p = (*all)[k];
+            if (!in(hand.painted, m.pack, m.number, k) || p.indices < kOwnLookIndices) continue;
+            const RoomLight::OwnLook one{p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices)};
+            if (std::none_of(scene.painted.begin(), scene.painted.end(), [&](const RoomLight::OwnLook& o) { return o.indices == one.indices && o.strip == one.strip; })) scene.painted.push_back(one);
+        }
     }
+    std::map<uint32_t, int32_t> picture_numbers;
+    const auto picture = [&](uint32_t id) { return picture_numbers.try_emplace(id, static_cast<int32_t>(picture_numbers.size())).first->second; };
+    if (!read_field(models, hand, scene.field, picture)) return no("a tile of its ground is damaged");
     std::erase_if(models, [&](const Model& m) { return !one_of(hand.models, m); });
     if (models.empty()) return no("its models are not there");
     std::vector<std::optional<std::vector<Part>>> read(models.size());
     side_by_side(models.size(), [&](size_t i) { read[i] = read_model(Reader{*models[i].file}, models[i].at); });
 
-    std::map<uint32_t, int32_t> picture_numbers;
-    const auto picture = [&](uint32_t id) { return picture_numbers.try_emplace(id, static_cast<int32_t>(picture_numbers.size())).first->second; };
+    std::vector<bool> cards; // a picture's: a card's alone
     std::vector<RoomScene::Triangle> layers[4]; // room solid, room cut out, glow solid, glow cut out
     for (size_t i = 0; i < models.size(); ++i) {
         const Model& model = models[i];
@@ -231,7 +343,14 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (sky) material.mesh.flags |= RoomLight::kSky;
             if (lamp_part) material.mesh.flags |= RoomLight::kLampPart;
             if (in(hand.far, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kFar;
-            if ((material.mesh.flags & (RoomLight::kSky | RoomLight::kFar)) != 0 && part.indices >= kOwnLookIndices) { // (read whole above)
+            if (in(hand.painted, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kPainted;
+            const bool card = in(hand.cards, model.pack, model.number, k); // (its program knows no light: nothing to keep in it)
+            if (card) material.mesh.flags = (material.mesh.flags & ~uint32_t{RoomLight::kShines}) | RoomLight::kFar;
+            if (cards.size() < picture_numbers.size()) cards.resize(picture_numbers.size(), true);
+            for (const int32_t p : {material.mesh.picture, material.mesh.bumps, material.mesh.mask}) {
+                if (p >= 0 && !card) cards[static_cast<size_t>(p)] = false;
+            }
+            if (!card && (material.mesh.flags & (RoomLight::kSky | RoomLight::kFar)) != 0 && part.indices >= kOwnLookIndices) { // (read whole above)
                 scene.own_looks.push_back({part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices)});
             }
             const uint32_t base = static_cast<uint32_t>(scene.vertices.size());
@@ -256,8 +375,13 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         *counts[i] = static_cast<uint32_t>(layers[i].size());
         scene.triangles.insert(scene.triangles.end(), layers[i].begin(), layers[i].end());
     }
-    if (scene.triangles.size() != hand.triangles || scene.marks.empty()) {
+    if ((hand.triangles != 0 && scene.triangles.size() != hand.triangles) || scene.marks.empty()) {
         return no(("its files are another version's (" + std::to_string(scene.triangles.size()) + " triangles)").c_str());
+    }
+    if (hand.sun) {
+        scene.sun = true;
+        scene.bulbs.clear();
+        scene.lamps.push_back(sun(*hand.sun, scene.bulbs));
     }
     if (scene.bulbs.empty()) return no("its first lamp is not there");
 
@@ -269,7 +393,10 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     side_by_side(ids.size(), [&](size_t i) {
         const auto t = textures.find(ids[i]);
         if (t == textures.end() || !decode(t->second, scene.pictures[i])) all = false;
-        else scene.pictures[i].id = ids[i];
+        else {
+            scene.pictures[i].id = ids[i];
+            if (i < cards.size() && cards[i]) shrink(scene.pictures[i], kMostPicture);
+        }
     });
     if (!all) return no("a texture of it is missing or of another kind");
 
@@ -282,6 +409,8 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     std::copy(std::begin(hand.gloss), std::end(hand.gloss), scene.gloss);
     scene.air = hand.air;
     scene.strongest_leads = hand.strongest_leads;
+    scene.sky_picture = hand.sky_picture;
+    scene.sight = hand.sight;
     return true;
 }
 

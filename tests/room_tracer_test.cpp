@@ -83,6 +83,10 @@ void points() {
     // One of them three times finer.
     assert(lay_points(s, want, {0, 1, 0, 0}, grids, n));
     assert(grids[0].steps == (40u | 40u << 16) && grids[1].steps == (120u | 120u << 16));
+    // From so far off, the corners alone.
+    RoomPoints near_by = want;
+    near_by.corners = 20000;
+    assert(lay_points(s, near_by, {}, grids, n) && grids[0].steps == (40u | 40u << 16) && grids[2].steps == (1u | 1u << 16));
     // No more than the card's memory should hold.
     RoomScene large = s;
     large.triangles.assign(20, s.triangles[0]);
@@ -115,6 +119,7 @@ void edges() {
     };
     assert((of(1, 1) == std::vector<uint8_t>{0, 1}));
     assert((of(0, 1) == std::vector<uint8_t>{0, 0}));     // the first lamp: many bulbs, a soft edge
+    assert((shadow_edges(grids, {0xFFFFFF00u, UINT32_MAX, 0xFFFFFF00u, UINT32_MAX}, shares, {1, 1}, seen.data(), none.data(), true) == std::vector<uint8_t>{0, 1})); // (but the sun)
     assert((of(1, 0.01f) == std::vector<uint8_t>{0, 0})); // too weak to be seen
 }
 

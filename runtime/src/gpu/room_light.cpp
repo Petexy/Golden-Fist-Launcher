@@ -92,6 +92,17 @@ bool RoomLight::sound(std::string& why) const {
         const float all[] = {m.limit, m.alpha, m.glow, m.bumps_scale, m.mirror, m.mirror_turn, m.mirror_gain, m.mirror_power};
         if (!numbers(all, std::size(all))) return no("a mesh's number");
     }
+    for (const Field::Piece& p : field.pieces) {
+        if (p.count == 0 || (uint64_t{p.first} + p.count) * 3 > field.indices.size() || p.picture < 0 || p.picture >= static_cast<int64_t>(pictures.size()) || p.wrap < 0 || p.wrap >= 9 || !numbers(&p.limit, 1)) return no("a tile's part");
+    }
+    for (const Field::Tile& t : field.tiles) {
+        if (t.vertices == 0 || uint64_t{t.first_vertex} + t.vertices > field.vertices.size() || t.pieces == 0 || uint64_t{t.first_piece} + t.pieces > field.pieces.size() || !numbers(&t.world[0][0], 16)) return no("a tile");
+        for (uint32_t k = t.first_piece; k < t.first_piece + t.pieces; ++k) {
+            const Field::Piece& p = field.pieces[k];
+            if (std::any_of(field.indices.begin() + p.first * size_t{3}, field.indices.begin() + (p.first + size_t{p.count}) * 3, [&](uint32_t i) { return i >= t.vertices; })) return no("a tile's corner");
+        }
+    }
+    if (!field.tiles.empty() && !(field.period > 0 && field.period < 1e6f)) return no("a tile's step");
     for (const Lamp& l : lamps) {
         if (!numbers(l.place, sizeof(Lamp) / 4) || !(l.cones >= 1 && l.cones <= 4)) return no("a lamp");
     }

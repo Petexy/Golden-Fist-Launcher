@@ -193,12 +193,37 @@ target_link_libraries(cafe_runtime PUBLIC cafe_rpx cafe_title ZArchive::zarchive
 # Vulkan structures are initialised with only their sType.
 target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
+# The stages with traced light: a file each in gpu/stages/, whose function has its name.
+file(GLOB TTT2_STAGES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/stages CONFIGURE_DEPENDS src/gpu/stages/*.cpp)
+set(TTT2_STAGE_FILES)
+set(TTT2_STAGE_NAMES)
+set(TTT2_STAGE_LIST)
+foreach(file IN LISTS TTT2_STAGES)
+    get_filename_component(name ${file} NAME_WE)
+    list(APPEND TTT2_STAGE_FILES src/gpu/stages/${file})
+    string(APPEND TTT2_STAGE_NAMES "const Hand& ${name}();\n")
+    string(APPEND TTT2_STAGE_LIST "&${name}(), ")
+endforeach()
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/stages/all_hands.cpp CONTENT "// (runtime/CMakeLists.txt)
+#include \"gpu/stage_scene.h\"
+
+namespace cafe::gpu::stage {
+@TTT2_STAGE_NAMES@
+std::span<const Hand* const> all_hands() {
+    static const Hand* const all[] = {@TTT2_STAGE_LIST@};
+    return all;
+}
+
+} // namespace cafe::gpu::stage
+" @ONLY)
+
 # The title's file formats and the pictures and texts made from them
 # (title/): no runtime, so tests use them on synthetic data.
 add_library(cafe_title STATIC
     src/gpu/stage_files.cpp
     src/gpu/stage_fireworks.cpp
-    src/gpu/stage_hands.cpp
+    ${TTT2_STAGE_FILES}
+    ${CMAKE_CURRENT_BINARY_DIR}/stages/all_hands.cpp
     src/gpu/stage_scene.cpp
     src/title/archive.cpp
     src/title/command_list.cpp

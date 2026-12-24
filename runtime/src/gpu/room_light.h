@@ -37,6 +37,7 @@ struct RoomLight {
         kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
+        kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays
     };
     struct Mesh {
         uint32_t flags, test; // alpha test (SX_ALPHA_TEST_CONTROL's function), 7 none
@@ -100,12 +101,45 @@ struct RoomLight {
         uint32_t indices = 0, strip = 0;
     };
     std::vector<OwnLook> own_looks;
+    std::vector<OwnLook> painted; // (the same of what has kPainted)
     // The pieces that break off: known so, and by their first vertex.
     struct Loose {
         uint32_t indices = 0, strip = 0;
         float place[3] = {};
     };
     std::vector<Loose> loose;
+
+    // Ground in tiles that stand in the world and repeat for ever, while the
+    // rest of the stage goes and turns with the fight: each is drawn where it
+    // is the nearest to the fight's middle. No light is stored for it.
+    struct Field {
+        struct Vertex {
+            float place[3];
+            uint32_t corner; // its picture's coordinates: two half floats
+            float normal[3];
+            uint32_t pad;
+        };
+        struct Piece { // of a tile: what has one picture
+            uint32_t first, count; // triangles
+            uint32_t test;         // as Mesh's
+            float limit;
+            uint32_t cull;         // 0 none, 1 front, 2 back faces
+            int32_t picture, wrap;
+        };
+        struct Tile {
+            uint32_t first_piece = 0, pieces = 0, first_vertex = 0, vertices = 0;
+            float world[4][4] = {}; // rows; where it stands first
+            OwnLook known;          // one of its draws, to see how it sways
+        };
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices; // three a triangle, from its tile's first vertex on
+        std::vector<Piece> pieces;
+        std::vector<Tile> tiles;
+        float period = 0;
+    } field;
+
+    // How far a mirror looks (mm).
+    float sight = 9e5f;
     static constexpr uint32_t kStripStart = 64;
     // `at`: 16-bit indices, high byte first; `count`: of the whole strip.
     static uint32_t strip_hash(const uint8_t* at, uint32_t count) {

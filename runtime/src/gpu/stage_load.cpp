@@ -64,7 +64,7 @@ static std::optional<Loaded> load_all(const Hand& hand, std::string& why) {
         return std::nullopt;
     }
     Loaded out;
-    auto show = std::async(std::launch::async, [&] { return fireworks::Show::read(files, hand.fight); });
+    auto show = std::async(std::launch::async, [&] { return hand.fireworks ? fireworks::Show::read(files, hand.fight) : std::nullopt; });
     const bool read = read_scene(files, hand, out.scene, why);
     out.fireworks = show.get();
     if (!read) return std::nullopt;

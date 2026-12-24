@@ -31,6 +31,7 @@ struct RoomPoints {
     float step = 50;
     float low[3] = {-16000, -1e9f, -16000}, high[3] = {16000, 16500, 14000}; // the room; what reaches out of it: `far_step`
     float far_step = 1500;
+    float corners = 1e9f; // so far from there and further: a triangle's corners alone
     float finer = 3; // so much finer where the edge of a small lamp's shadow lies
 };
 
@@ -97,8 +98,8 @@ bool lay_points(const RoomScene& scene, const RoomPoints& points, const std::vec
 // Up to eight lamps a triangle by what each gives (`reached`: triangle x lamp; what is kept is set to 0 there).
 // `shares`: each kept one's part of all; `sums`: all.
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums);
-// Which triangles have the edge of a small lamp's shadow on them.
+// Which triangles have the edge of a small lamp's shadow on them. (`first_too`: the first is small as well, the sun.)
 std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
-                                  const uint32_t* seen0, const uint32_t* seen1);
+                                  const uint32_t* seen0, const uint32_t* seen1, bool first_too = false);
 
 } // namespace cafe::gpu::vk

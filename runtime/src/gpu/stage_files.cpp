@@ -196,10 +196,10 @@ std::optional<std::vector<Part>> read_model(const Reader& r, uint64_t at) {
         Part& part = parts.emplace_back();
         if (!read_material(r, f, material, part.material)) return false;
         // Not skinned; the place in whole floats, the rest in halves: the
-        // normal (kind 7: two tangents more), the colour, the coordinates.
+        // normal (kind 7: two tangents more), the colour (or that in bytes), the coordinates.
         const uint32_t kind = r.u8(p + 14), look = r.u8(p + 15), sets = look >> 4, colour = look & 0xF;
-        if ((kind != 6 && kind != 7) || (colour != 0 && colour != 4) || sets > 4) return false;
-        const uint32_t to_colour = kind == 7 ? 36 : 20, to_uv = to_colour + (colour != 0 ? 8 : 0), stride = to_uv + 4 * sets;
+        if ((kind != 6 && kind != 7) || (colour != 0 && colour != 2 && colour != 4) || sets > 4) return false;
+        const uint32_t to_colour = kind == 7 ? 36 : 20, to_uv = to_colour + 2 * colour, stride = to_uv + 4 * sets;
         const uint32_t total = r.u16(p + 12);
         const uint64_t v = f.vertices + r.u32(p + 4);
         if (!r.holds(v, uint64_t{total} * stride)) return false;
@@ -215,7 +215,8 @@ std::optional<std::vector<Part>> read_model(const Reader& r, uint64_t at) {
                     x.across[c] = r.f16(a + 28 + 2 * c);
                 }
             }
-            for (int c = 0; c < 4 && colour != 0; ++c) x.colour[c] = r.f16(a + to_colour + 2 * c);
+            for (int c = 0; c < 4 && colour == 4; ++c) x.colour[c] = r.f16(a + to_colour + 2 * c);
+            for (int c = 0; c < 4 && colour == 2; ++c) x.colour[c] = static_cast<float>(r.u8(a + to_colour + c)) / 255.0f; // (four bytes)
             for (uint32_t s = 0; s < 2 && sets != 0; ++s) {
                 const uint32_t set = std::min(s, sets - 1);
                 x.uv[s] = {r.f16(a + to_uv + 4 * set), r.f16(a + to_uv + 2 + 4 * set)};

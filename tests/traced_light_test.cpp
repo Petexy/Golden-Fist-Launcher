@@ -56,6 +56,11 @@ void stage() {
     s = whole;
     LightDraw haze{{1u, 0u}, -1, true};
     assert(use_traced_light(s, haze, why) && has(s, "kTlInTheAir = true;") && has(s, "tl_light(v0)") && haze.key() != LightDraw({1u, 0u}, -1).key());
+    // Paint in the vertex light: another shader, which keeps the hue.
+    s = whole;
+    LightDraw painted{{1u, 0u}, 1};
+    painted.painted = true;
+    assert(use_traced_light(s, painted, why) && has(s, "kTlPainted = true;") && painted.key() != LightDraw({1u, 0u}, 1).key());
     // Neither: it shines by itself, and only loses what falls on it.
     s = whole;
     assert(use_traced_light(s, {{0u, 0u}, -1}, why) && !has(s, "tl_begin();") && has(s, "floatBitsToInt(texture(tex1, ") && has(s, "kTlOutside);"));

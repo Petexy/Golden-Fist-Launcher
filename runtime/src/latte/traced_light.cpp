@@ -28,7 +28,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Tl
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer TlWords { uint w[]; };
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TlFrame {
     uvec2 movers, casters, vertices, triangles, meshes, lamps, bulbs, rest, seen0, seen1, air, air_lamps, light, depth, shadow,
-        normal, room, air_seen, things, vertex_lit, open, open_depth, tiles, mirror, half_, beams, reach, air_still, bursts, air_bursts;
+        normal, room, air_seen, things, vertex_lit, open, open_depth, tiles, mirror, half_, beams, reach, air_still, bursts, air_bursts, field, more_tables;
     uvec4 counts, more, many, size;
     ivec4 grid;
     vec4 grid_at, grid_step;
@@ -89,14 +89,14 @@ vec3 tl_lamp(TlFrame f, uint i, vec3 p, out vec3 d, out float far) {
     }
     return e * (1e6 / max(q, 1e5) / 3.14159);
 }
-// A place on the lamp: bulb `k` of the first one, any part of another.
+// A place on the lamp: bulb `k` of the first one (its glow as wide as its fourth number says), any part of another.
 vec3 tl_lamp_part(TlFrame f, uint i, uint k) {
     float z = 1.0 - 2.0 * tl_random(), s = sqrt(max(0.0, 1.0 - z * z)), a = 6.2831853 * tl_random();
     vec3 j = vec3(s * cos(a), z, s * sin(a)) * pow(tl_random(), 1.0 / 3.0);
     vec4 l = TlRows(f.lamps).v[min(i, f.counts.w - 1u) * 10u];
     if (i != 0u) return l.xyz + j * l.w;
-    vec3 b = TlRows(f.bulbs).v[k % max(f.more.x, 1u)].xyz;
-    return b + j * (b.y > 13700.0 ? 300.0 : 190.0);
+    vec4 b = TlRows(f.bulbs).v[k % max(f.more.x, 1u)];
+    return b.xyz + j * (b.w > 0.0 ? b.w : b.y > 13700.0 ? 300.0 : 190.0);
 }
 uint tl_lamp_number(uvec2 two, int k) { return ((k < 4 ? two.x : two.y) >> (8 * (k & 3))) & 255u; }
 
@@ -266,7 +266,7 @@ vec3 tl_burst_part(vec3 way) {
 }
 
 // Rays (world). What moves alone: how much of the light comes along; each layer of hair or lace takes half.
-bool tl_good(vec3 from, vec3 way, float far) { return far > 1.0 && far < 1e6 && dot(from, from) < 1e14 && dot(way, way) > 0.5 && dot(way, way) < 2.0; }
+bool tl_good(vec3 from, vec3 way, float far) { return far > 1.0 && far < 2e7 && dot(from, from) < 1e14 && dot(way, way) > 0.5 && dot(way, way) < 2.0; }
 bool tl_met(rayQueryEXT q, RayCasters casters) {
     return ray_blocked(casters, uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false)),
                        uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), rayQueryGetIntersectionBarycentricsEXT(q, false));
@@ -276,6 +276,7 @@ bool tl_met(rayQueryEXT q, RayCasters casters) {
 // each layer). The same answer.
 float tl_free(TlFrame f, vec3 from, vec3 way, float far, bool solid_first) {
     if (f.movers == uvec2(0u) || !tl_good(from, way, far)) return 1.0;
+    far = min(far, 1e6); // (the sun)
     RayCasters casters = RayCasters(f.casters);
     rayQueryEXT q;
     float left = 1.0;
@@ -432,7 +433,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
     uint t, g, k;
     vec2 b, h;
     float far, near;
-    bool room = tl_room_nearest(f, at, d, 9e5, t, b, far);
+    bool room = tl_room_nearest(f, at, d, f.strength.z, t, b, far);
     if (tl_nearest(f, from, way, min(far, 60000.0), g, k, h, near)) {
         far = near;
         vec3 p[3], n[3];
@@ -462,6 +463,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         c = tl_room_colour(f, t, b, wide * far);
         if ((m.x & 11u) != 0u) c *= own * glow;
         else {
+            if ((m.x & 1024u) != 0u) c *= own / max(tl_top(own), 1e-3);
             vec3 n = tl_unit(v.v[o.x * 5u + 1u].xyz * w.x + v.v[o.y * 5u + 1u].xyz * w.y + v.v[o.z * 5u + 1u].xyz * w.z);
             vec3 flat_one = cross(v.v[o.y * 5u].xyz - v.v[o.x * 5u].xyz, v.v[o.z * 5u].xyz - v.v[o.x * 5u].xyz);
             if (dot(flat_one, n) < 0.0) flat_one = -flat_one;
@@ -526,6 +528,11 @@ void tl_begin() {
         if (f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             person = true;
             open = unpackUnorm4x8(TlWords(f.open).w[i]);
+            uint ground = f.field == uvec2(0u) ? 0u : TlWords(f.field).w[i];
+            if (ground != 0u) {
+                tl_here = tl_unpack(ground);
+                return;
+            }
         }
     }
     uint t;
@@ -565,7 +572,7 @@ void tl_begin() {
         tl_here = e * ((open.z + 0.3 * max(0.0, open.w - open.z)) * f.strength.x);
     }
 }
-vec4 tl_light(vec4 v) { return vec4(tl_here, v.w); }
+vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0)) / max(tl_top(v.xyz), 1e-3) : tl_here, v.w); }
 )";
 
 // Fighters and the stage's people. The first lamp (the chandelier) in the key
@@ -1103,7 +1110,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         // (None of them: it shines by itself.)
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
         else s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
-                                      (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") + std::string(kStage) +
+                                      (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") +
+                                      (draw.painted ? "const bool kTlPainted = true;\n" : "const bool kTlPainted = false;\n") + std::string(kStage) +
                                       "ivec4 tl_mapped(vec4 t) { return floatBitsToInt(vec4(0.5 * tl_here, t.w)); }\n\n");
         if (places != 0) s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
     } else {

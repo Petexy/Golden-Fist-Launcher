@@ -61,7 +61,8 @@ struct LightDraw {
     bool in_the_air = false; // haze, dust: lit from all sides by the light at its place
     bool glass = false;      // a fighter's part one sees through: it has rays of its own
     bool wide = false;       // solid and of many triangles: no small lamp
-    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
+    bool painted = false;    // the stage's, and its vertex light has paint in it: the hue stays
+    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
 // The same for a draw: some of a fighter's parts are told from the stage's only so.
@@ -99,6 +100,7 @@ struct TracedFrame {
     Address half, beams;         // for 2 x 2 pixels: the mirror's rays and their mean (2 + 2 words); the beams' light and depth (2 words)
     Address reach, air_still;    // how far each beam's lamp shines (64 x 64 ways each); the air's light without the bursts
     Address bursts, air_bursts;  // the bursts' shares: two words a point; nine times eight half floats a point of the air
+    Address field, more_tables;  // a word a pixel: the finished light on ground that repeats (RoomLight::Field; 0: something else); none: no such ground
     uint32_t counts[4];          // triangles, points, meshes, lamps
     uint32_t more_counts[4];     // bulbs, the air's points, pictures, frame number
     uint32_t many[4];            // moving things, beams, bursts, words of the vertices' light
@@ -110,12 +112,12 @@ struct TracedFrame {
     float viewport[4];   // x, y, width, height in pixels (the height negative: y up)
     float to_room[4][4]; // rows: a world point p is at p x these
     float to_world[4][4];
-    float strength[4];   // of all of it: 1 (0: to see what is left); of the beams in the haze
+    float strength[4];   // of all of it: 1 (0: to see what is left); of the beams in the haze; how far a mirror looks
     float burst[8][4];   // what each burst gives now
     float gloss[2][4];   // stone that shines a little more than the title has it: a box, how much
     uint32_t beam_lamps[2][4];
 };
-static_assert(sizeof(TracedFrame) == 30 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2));
+static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2));
 
 // A moving thing: what one of the title's draws into its shadow map covers.
 struct LightThing {
@@ -127,7 +129,7 @@ struct LightThing {
     float world[4][4];
 };
 static_assert(sizeof(LightThing) == 128);
-constexpr uint32_t kThingHair = 1, kThingSwapped = 2, kThingPerson = 4; // (coordinates: high byte first; one of the stage's people)
+constexpr uint32_t kThingHair = 1, kThingSwapped = 2, kThingPerson = 4, kThingGround = 8; // (coordinates: high byte first; one of the stage's people; of a field's)
 constexpr uint32_t kLightContact = 1; // rays for the shade where things meet
 constexpr uint32_t kLightOthers = 2;  // and to the lamps besides the first
 constexpr uint32_t kLightLeads = 4;   // the strongest lamp is a fighter's key light, not always the first

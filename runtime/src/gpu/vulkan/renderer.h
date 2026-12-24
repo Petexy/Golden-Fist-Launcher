@@ -69,6 +69,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -80,6 +81,9 @@
 struct shaderc_compiler;
 
 namespace cafe::gpu {
+namespace stage {
+struct Hand;
+}
 struct RoomLight;
 }
 
@@ -626,6 +630,7 @@ private:
         uint8_t cull = 0; // 1 front, 2 back
         bool counter_clockwise = true, tested = false, strands = false;
         bool loose = false; // a broken piece of the stage
+        bool ground = false; // of a tile of the stage's field: `picture` and `corners` are known
         float world[16] = {};
         // One of the stage's people: with its picture, and where its coordinates in it are.
         bool person = false;
@@ -634,6 +639,17 @@ private:
         uint32_t corner_stride = 0;
     };
     void ray_things(std::vector<MovingThing>& out) const;
+    // A tile of ground that repeats (RoomLight::Field), where it is now: its
+    // structure and its parts, from `first` on (light_ground_part).
+    struct GroundTile {
+        VkDeviceAddress structure = 0;
+        uint32_t first = 0, parts = 0;
+        float world[16] = {};
+    };
+    void light_ground(std::vector<GroundTile>& out) const;
+    const latte::RayCaster& light_ground_part(uint32_t part, MovingThing& thing) const;
+    bool light_ground_note(const Draw& d, const float* world);
+    bool light_painted(const Draw& d) const;
     void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);
     // The stage's people, whom the title's shadow map does not know (traced light).
@@ -653,6 +669,7 @@ private:
     struct LightMaking; // a stage's room made from its files while the title loads it
     LightMaking* light_making_ = nullptr;
     void light_make();
+    void light_make_one(const stage::Hand& hand); // (the making's thread)
     void light_scene();
     void light_watch(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
     void light_made(); // (at a pass's start: what is ready is taken into use)
@@ -662,6 +679,7 @@ private:
     void light_free(RayLight* light);
     void light_free(LightPlace* place);
     LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other, bool refuse);
+    bool light_ground_build(LightPlace& place, const std::function<void(const std::function<void(VkCommandBuffer)>&)>& run);
     bool light_frames(RayLight& light);
     void light_set(LightPlace& place);
     void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;

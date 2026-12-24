@@ -44,8 +44,14 @@ struct Hand {
         Vec3 place, way;
     };
 
+    struct Sun {
+        float heading, height; // degrees: from +z towards +x; over the horizon
+        float light[3];        // on what faces it
+    };
+
     const char* archive;             // where the stage's files are,
     uint32_t first_entry, entries;   // from the entry of that name hash on
+    std::vector<uint32_t> twins;     // first entries of the same place in another dress: its marks are theirs too, our numbers not
     std::vector<Models> models;      // the title shows in this state, and what else is still there
     std::vector<Parts> left_out;     // of those
     std::vector<Parts> sky, lamp_parts, far; // (far: RoomLight::kFar)
@@ -68,11 +74,27 @@ struct Hand {
         float near = 13500;
         Vec3 low{-16000, -1e9f, -16000}, high{16000, 16500, 14000};
         float out_of_it = 1500;      // how far apart they lie on what reaches out of the box
+        float step = 50;             // near the fight; 2.5 times that in the rest of the box
+        float corners = 1e9f;        // from so far off a triangle has its corners alone
     } points;
+    // A stage outdoors. The sun is its first lamp (it needs no bulbs then) and
+    // the sky gives the light of its own picture, times `night`.
+    std::optional<Sun> sun;
+    bool sky_picture = false;
+    std::vector<Parts> cards;        // flat pictures of people and such: the title's look, but they throw back light and give none
+    std::vector<Parts> painted;      // vertex colours that are paint: their hue stays
+    std::vector<Models> field;       // tiles of ground that repeat (RoomLight::Field), and after how far
+    float field_period = 0;
+    float sight = 9e5f;              // RoomLight's
+    bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one
 };
+// Every stage with numbers of its own: a file each in gpu/stages/, named as its function here.
+std::span<const Hand* const> all_hands();
 // Rosa Flamenco: the room, and the yard below its balcony once the rail broke.
 const Hand& bar();
+// Tulip Festival: a village and its meadow on a sunny day.
+const Hand& tulip();
 
 // `files`: the stage's, unpacked, in the archive's order. False (and `why`) if
 // something is missing or damaged; then the scene is not to be used.

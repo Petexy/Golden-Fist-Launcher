@@ -49,7 +49,7 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64 };
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -674,7 +674,8 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
         };
         std::vector<Row> m;
         for (const RoomScene::Material& f : scene.materials) {
-            uint32_t flags = f.mesh.flags & (RoomLight::kSky | RoomLight::kShines | RoomLight::kLampPart);
+            uint32_t flags = (f.mesh.flags & RoomLight::kPainted) != 0 ? kPainted : 0;
+            flags |= f.mesh.flags & (RoomLight::kSky | RoomLight::kShines | RoomLight::kLampPart);
             static_assert(kSky == uint32_t{RoomLight::kSky} && kShines == uint32_t{RoomLight::kShines} && kLampPart == uint32_t{RoomLight::kLampPart});
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
@@ -701,6 +702,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     b.lamps = to(lamp_rows.address);
     b.bulbs = to(bulbs.address);
     std::memcpy(b.night, scene.night, 12);
+    b.night[3] = scene.sky_picture ? 1.0f : 0.0f;
     std::memcpy(b.air_at, scene.air.at, 12);
     std::memcpy(b.air_step, scene.air.step, 12);
     std::memcpy(b.air_count, scene.air.count, 12);
@@ -751,6 +753,10 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::vector<uint32_t> listed;
     get(reached, gives.data(), gives.size() * 4);
     step("each triangle's lamps chosen");
+    // (The sun is on every triangle's list: a few rays may miss the patch of it that falls through leaves.)
+    for (uint32_t t = 0; scene.sun && t < triangles; ++t) {
+        if (grids[t].steps != 0) gives[size_t{t} * lamps] = std::max(gives[size_t{t} * lamps], 2e-3f);
+    }
     choose_lamps(lamps, gives, listed, shares, sums);
     std::vector<uint8_t> more_lamps(triangles, 0);
     for (uint32_t t = 0; t < triangles; ++t) {
@@ -792,7 +798,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             had[i].resize(points);
             get(seen[i], had[i].data(), size_t{points} * 4);
         }
-        const std::vector<uint8_t> finer = shadow_edges(grids, listed, shares, sums, had[0].data(), had[1].data());
+        const std::vector<uint8_t> finer = shadow_edges(grids, listed, shares, sums, had[0].data(), had[1].data(), scene.sun);
         if (std::find(finer.begin(), finer.end(), 1) != finer.end()) {
             std::vector<RoomGrid> again;
             const uint32_t before_points = points;
@@ -991,6 +997,9 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.marks = scene.marks;
     out.own_looks = scene.own_looks;
     out.loose = scene.loose;
+    out.painted = scene.painted;
+    out.field = scene.field;
+    out.sight = scene.sight;
     out.strongest_leads = scene.strongest_leads;
     std::string why;
     if (!out.sound(why)) throw Failed{"what came out is not sound: " + why};

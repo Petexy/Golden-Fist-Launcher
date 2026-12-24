@@ -222,6 +222,28 @@ int main() {
     const uint8_t strip[4] = {0, 1, 0, 2}, another[4] = {0, 1, 0, 3};
     assert(RoomLight::strip_hash(strip, 2) != RoomLight::strip_hash(another, 2) && RoomLight::strip_hash(strip, 1) == RoomLight::strip_hash(another, 1));
 
+    // Outdoors: the sun is the first lamp, far off, and stands for the bulbs; the sky's own picture; a card gives no light;
+    // paint is known; and a field of tiles, each part of one look together.
+    other = h;
+    other.bulbs = {9, 9, 0, 0};
+    other.sun = Hand::Sun{90, 30, {2, 1, 0.5f}};
+    other.sky_picture = true;
+    other.cards = {{0, 0, 0, 0}};
+    other.painted = {{0, 0, 1, 1}};
+    other.field = {{0, 0, 0}};
+    other.field_period = 15000;
+    assert(read_scene(files, other, s, why) && s.sun && s.sky_picture && s.lamps.size() == 3 && s.bulbs.size() == 64);
+    const RoomLight::Lamp& sun = s.lamps[0];
+    const float far = std::sqrt(sun.place[0] * sun.place[0] + sun.place[1] * sun.place[1] + sun.place[2] * sun.place[2]);
+    assert(sun.place[0] > 0.86f * far && std::fabs(sun.place[1] - 0.5f * far) < 1e-3f * far && std::fabs(sun.place[2]) < 1e-3f * far && near(sun.way[1], -0.5f));
+    assert(near(sun.colour[0][0] * 1e6f / (far * far) / 3.14159265f, 2)); // (as every lamp's light is worked out)
+    for (size_t i = 0; i < 64; i += 4) assert(std::hypot(s.bulbs[i] - sun.place[0], s.bulbs[i + 1] - sun.place[1], s.bulbs[i + 2] - sun.place[2]) + s.bulbs[i + 3] < 1.001f * sun.radius);
+    assert((s.materials[0].mesh.flags & (RoomLight::kFar | RoomLight::kShines)) == RoomLight::kFar && s.own_looks.empty());
+    assert((s.materials[1].mesh.flags & RoomLight::kPainted) != 0 && s.painted.size() == 1 && s.painted[0].indices == 65);
+    assert(s.field.tiles.size() == 1 && s.field.pieces.size() == 2 && s.field.tiles[0].known.indices == 65); // (what is laid over is none of it)
+    assert(s.field.pieces[0].count == 2 && s.field.pieces[1].first == 2 && s.field.pieces[1].count == 26 && s.field.pieces[1].test == 6);
+    assert(near(s.field.tiles[0].world[3][2], -5000) && near(s.field.tiles[0].world[3][1], 1000) && s.field.vertices[1].corner == half(1.0f) << 16);
+
     // Damaged files never read outside themselves and never give an index that leads out of its table.
     uint32_t dice = 1;
     int read = 0;
@@ -242,6 +264,15 @@ int main() {
         for (const auto& m : s.materials) assert(m.mesh.picture < int32_t(s.pictures.size()) && m.mesh.mask < int32_t(s.pictures.size()));
     }
     assert(read > 100); // (most bytes do no harm)
+    // Every stage's own files, and what only looks like it.
+    std::vector<uint32_t> entries;
+    for (const Hand* one : all_hands()) {
+        entries.push_back(one->first_entry);
+        entries.insert(entries.end(), one->twins.begin(), one->twins.end());
+        assert((one->sun || !one->lamps.empty()) && !one->marks.empty() && !one->models.empty() && one->triangles != 0);
+    }
+    std::sort(entries.begin(), entries.end());
+    assert(entries.size() >= 4 && std::adjacent_find(entries.begin(), entries.end()) == entries.end());
     // The lists by hand for the bar, whole and broken, hold together.
     assert(bar().broken != nullptr && bar().broken->broken == nullptr);
     for (const Hand* one : {&bar(), bar().broken}) {

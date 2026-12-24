@@ -252,6 +252,8 @@ struct Renderer::RayShadows {
     std::vector<Caster> loose, loose_next; // those of the last frame; those this one has drawn so far
     uint64_t loose_frame = 0;
     std::vector<std::pair<uint32_t, bool>> entries; // the casters' table: which of `casters`, and whether its cut-out triangles
+    std::vector<GroundTile> ground; // the stage's field, behind them: kGround + a tile's number x kGroundParts + its part's
+    static constexpr uint32_t kGround = 1u << 31, kGroundParts = 64;
     std::unordered_map<uint64_t, uint64_t> hair;    // draws of hair, by indices' address and number: the last frame
     struct Drawn {
         uint64_t solid = 0, blended = 0; // the last frame that drew it so
@@ -1321,6 +1323,9 @@ bool Renderer::ray_build(const Target* picture) {
     wait_value(f.value);
     uint32_t geometries = 0;
     for (const auto& c : x.casters) geometries += (c.solid != 0) + (c.tested != 0);
+    x.ground.clear();
+    if (light_on() && !x.casters.empty()) light_ground(x.ground);
+    for (const GroundTile& g : x.ground) geometries += g.parts;
     const uint64_t casters_at = 256, instances_at = casters_at + (uint64_t{geometries} * sizeof(RayCaster) + 255) / 256 * 256;
     const uint64_t places_at = instances_at + (uint64_t{geometries} * sizeof(VkAccelerationStructureInstanceKHR) + 255) / 256 * 256;
     const uint64_t bytes = places_at + uint64_t{geometries} * sizeof(VkTransformMatrixKHR) + 256;
@@ -1599,6 +1604,23 @@ bool Renderer::ray_build(const Target* picture) {
     }
     x.skinned_of = of;
     x.skinned_frame = vertices_of;
+    // The ground's tiles: their structures are there.
+    for (const GroundTile& g : x.ground) {
+        VkAccelerationStructureInstanceKHR i{};
+        for (int row = 0; row < 3; ++row) {
+            for (int column = 0; column < 4; ++column) i.transform.matrix[row][column] = g.world[4 * column + row];
+        }
+        i.instanceCustomIndex = entries & 0xFFFFFF;
+        i.mask = kRaySolid;
+        i.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        i.accelerationStructureReference = g.structure;
+        instances[instance_count++] = i;
+        for (uint32_t k = 0; k < g.parts; ++k) {
+            MovingThing thing;
+            table[entries++] = light_ground_part(g.first + k, thing);
+            x.entries.push_back({RayShadows::kGround | static_cast<uint32_t>(&g - x.ground.data()) * RayShadows::kGroundParts | k, thing.tested});
+        }
+    }
 
     // All of them.
     std::vector<Build> all(instance_count != 0 ? 1 : 0);
@@ -1931,6 +1953,13 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
     out.clear();
     const RayShadows& x = *rays_;
     for (const auto& [which, tested] : x.entries) {
+        if ((which & RayShadows::kGround) != 0) {
+            const GroundTile& g = x.ground[(which & ~RayShadows::kGround) / RayShadows::kGroundParts];
+            MovingThing& t = out.emplace_back();
+            light_ground_part(g.first + which % RayShadows::kGroundParts, t);
+            std::memcpy(t.world, g.world, sizeof(t.world));
+            continue;
+        }
         const RayShadows::Caster& c = x.casters[which];
         MovingThing& t = out.emplace_back();
         t.vertices = c.vertices;

@@ -84,7 +84,7 @@ bool lay_points(const RoomScene& s, const RoomPoints& want, const std::vector<ui
             const float d = std::clamp(want.middle[a], low, high) - want.middle[a];
             away += d * d;
         }
-        float step = !inside ? want.far_step : std::sqrt(away) < want.near ? want.step : want.step * 2.5f;
+        float step = std::sqrt(away) >= want.corners ? 1e9f : !inside ? want.far_step : std::sqrt(away) < want.near ? want.step : want.step * 2.5f;
         if (!finer.empty() && finer[i] != 0) step /= want.finer;
         const auto steps = [&](float length) { return static_cast<uint32_t>(std::clamp(std::ceil(length / step - 1e-3f), 1.0f, static_cast<float>(kMostSteps))); };
         const uint32_t u = steps(side[(c + 2) % 3]), v = steps(side[(c + 1) % 3]);
@@ -127,7 +127,7 @@ void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint3
 }
 
 std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
-                                  const uint32_t* seen0, const uint32_t* seen1) {
+                                  const uint32_t* seen0, const uint32_t* seen1, bool first_too) {
     std::vector<uint8_t> edges(grids.size(), 0);
     for (size_t t = 0; t < grids.size(); ++t) {
         if (grids[t].steps == 0) continue;
@@ -136,7 +136,7 @@ std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std:
         for (int k = 0; k < 8; ++k) {
             const uint32_t l = listed[t * 2 + (k >> 2)] >> (8 * (k & 3)) & 255;
             // (Not the first lamp: many bulbs, a soft edge. Not a lamp too weak to be seen here.)
-            if (l == 255 || l == 0 || !(shares[t * 8 + k] > 0.1f) || sums[t] * shares[t * 8 + k] < 0.03f) continue;
+            if (l == 255 || (l == 0 && !first_too) || !(shares[t * 8 + k] > 0.1f) || sums[t] * shares[t * 8 + k] < 0.03f) continue;
             which[some] = k;
             weight[some++] = shares[t * 8 + k];
         }

@@ -58,7 +58,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -312,8 +312,12 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     if (!meets(o, d, 1e7, ALL, t, b, at)) return;
     Face f = face(t);
     Material m = material(f.material);
-    if ((m.flags & SKY) != 0u) { light = B.night.xyz; return; }
     vec3 w = vec3(1.0 - b.x - b.y, b);
+    if ((m.flags & SKY) != 0u) {
+        light = B.night.xyz;
+        if (B.night.w != 0.0) light *= picture(m, f.u[0] * w.x + f.u[1] * w.y + f.u[2] * w.z, 1.0).xyz * (f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z);
+        return;
+    }
     vec3 c = picture(m, f.u[0] * w.x + f.u[1] * w.y + f.u[2] * w.z, 1.0).xyz;
     vec3 n = f.n[0] * w.x + f.n[1] * w.y + f.n[2] * w.z, flat_one = unit(cross(f.p[1] - f.p[0], f.p[2] - f.p[0]));
     if (dot(flat_one, n) < 0.0) flat_one = -flat_one;
@@ -331,6 +335,10 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     if (first) return;
     Grid g = grid_of(t);
     if (g.steps.x == 0u) return;
+    if ((m.flags & PAINTED) != 0u) {
+        vec3 k = f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z;
+        c *= k / max(most(k), 1e-3);
+    }
     vec3 thrown = min(pow(max(c, vec3(0.0)), vec3(2.2)), vec3(0.85));
     Four p = four(g, b, back);
     if (bursts) {
