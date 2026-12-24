@@ -187,6 +187,8 @@ struct RoomLight {
 // must leave out too, or it gives the light of the thing in the way to all
 // that is seen behind it. Known by the title's own draws, a picture late: a
 // mesh that was in view and was not drawn is left out of the next picture.
+// (Nothing jumps by that: they fade first, and what is half faded counts as
+// not drawn.)
 class ShownMeshes {
 public:
     struct View { // of the picture that was drawn, in the room

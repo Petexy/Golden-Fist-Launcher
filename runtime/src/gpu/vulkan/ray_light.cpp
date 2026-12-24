@@ -2478,7 +2478,18 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         p.count = d.count;
         std::memcpy(p.world, world, 64);
     }
-    if (!map && light_ground_note(d, world, ((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) != 0)) return;
+    // (What stands before the camera fades away first: blended, by the fourth
+    // number of its pixel block 8's row 10. What is behind it is seen then.)
+    const auto faded = [&] {
+        constexpr uint32_t kRow = 160;
+        const abi::Buffer& p = dc.ps_cb[8];
+        float row[4];
+        DeviceBytes there;
+        if (!((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) || p.size < kRow + 16 || !locate_bytes((p.address_lo | uint64_t{p.address_hi} << 32) + kRow, 16, there) || there.host == nullptr) return false;
+        std::memcpy(row, there.host, sizeof(row));
+        return row[3] < 0.999f;
+    };
+    if (!map && !x.place().ground.empty() && light_ground_note(d, world, faded())) return;
     // The marks: so many indices, the first one's vertex at its place. They say
     // which place the title shows, and where it stands.
     if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return;
@@ -2512,7 +2523,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             return;
         }
     }
-    if (!map && x.drew.size() < 4096 && first_vertex()) {
+    if (!map && x.drew.size() < 4096 && !faded() && first_vertex()) {
         RayLight::Drew& o = x.drew.emplace_back();
         o.indices = d.count;
         std::memcpy(o.start, place, sizeof(place));
