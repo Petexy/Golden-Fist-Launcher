@@ -103,6 +103,13 @@ void fighters() {
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)"));
     s = fighter; // (hair: no ambient light of its own)
     assert(use_traced_light(s, {}, why) && has(s, "R[7].y = int(uvec4(floatBitsToUint(tl_soft), 0u).x);"));
+    // Feathers with a glow of their own: no light but slot 11's picture and the shadow.
+    s = pixel("layout(binding = 43) uniform sampler2D tex11;\nlayout(binding = 45) uniform sampler2D tex13;\n",
+              kInputs + "            int tx = floatBitsToInt(mul_ni(intBitsToFloat(R[1].x), intBitsToFloat(int(cbp8.v[0u].x))));\n"
+                        "            ivec4 r = floatBitsToInt(texture(tex11, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))));\n"
+                        "    o0 = vec4(1.0);\n");
+    assert(lit_by(s) == LitBy::kGlowing && use_traced_light(s, {}, why));
+    assert(has(s, "kTlInTheAir = true;") && has(s, "tl_begin();") && has(s, "o0.xyz *= tl_glowing();\n}") && has(s, "kTlOutside);"));
     s = "#version 460\nvoid main() {\n}\n";
     assert(lit_by(s) == LitBy::kNothing && !use_traced_light(s, {}, why)); // a menu's
 }

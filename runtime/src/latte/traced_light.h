@@ -35,6 +35,7 @@ enum class LitBy : uint8_t {
     kStage,   // vertex light, light maps
     kPeople,  // one key light and a shadow colour
     kFighter, // key, two fills, shadow colour, ambient
+    kGlowing, // a fighter's part with a glow of its own (feathers): only slot 11's picture and a shadow on it
 };
 LitBy lit_by(const std::string& pixel_glsl);
 

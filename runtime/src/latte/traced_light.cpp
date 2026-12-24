@@ -503,6 +503,13 @@ void tl_begin() {
 vec4 tl_light(vec4 v) { return vec4(tl_here, v.w); }
 )";
 
+// A part that shines a little by itself, and has the light of the air at its
+// place besides (kStage's, as haze has it). The old light's picture kept it
+// from its full strength everywhere: that is what it has beside a lamp alone.
+constexpr std::string_view kGlowing = R"(
+vec3 tl_glowing() { return min(0.45 + 0.8 * tl_here, vec3(1.0)); }
+)";
+
 // Fighters and the stage's people. The first lamp (the chandelier) in the key
 // light's place, the air's light and the other lamps in the ambient one's.
 //
@@ -777,6 +784,9 @@ LitBy lit_by(const std::string& glsl) {
     if (reads(body, 8, 0) && reads(body, 8, 4)) {
         if (reads(body, 8, 5) && reads(body, 8, 6)) return LitBy::kFighter;
         if (reads(body, 8, 12)) return LitBy::kPeople;
+    } else if (reads(body, 8, 0) && !reads(body, 8, 12) && glsl.find("sampler2D tex11;") != std::string::npos &&
+               glsl.find("sampler2D tex13;") != std::string::npos) {
+        return LitBy::kGlowing;
     }
     return LitBy::kStage;
 }
@@ -908,7 +918,14 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         }
         if (n == 0 || count(std::string_view(s).substr(main_at(s)), name + ", ") != 0) return no("a mirror picture");
     }
-    if (by == LitBy::kStage) {
+    if (by == LitBy::kGlowing) {
+        const size_t end = s.rfind('}');
+        if (end == std::string::npos || s.find("    o0 = ") == std::string::npos) return no("its colour");
+        s.insert(end, "    o0.xyz *= tl_glowing();\n");
+        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) + "const bool kTlInTheAir = true;\n" +
+                                 std::string(kStage) + std::string(kGlowing));
+        s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
+    } else if (by == LitBy::kStage) {
         size_t places = 0;
         for (int v = 0; v < 28; ++v) {
             if (draw.vertex.colours >> v & 1) places += input(v, "tl_light($)");
