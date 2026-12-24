@@ -15,15 +15,20 @@
 // and nothing between them. No timing, count or limit of our own. read()
 // takes seconds: beside the title's own loading, not in a frame.
 
+#include "gpu/stage_files.h"
+
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <vector>
 
 namespace cafe::gpu::fireworks {
 
-using Vec3 = std::array<float, 3>;
+using stage::Vec3;
+using stage::Wave;
+struct Texture;
 
 // One burst as it burns now. Lengths in millimetres, as the stage's.
 struct Light {
@@ -63,12 +68,6 @@ private:
     bool started_ = false;
 };
 
-// A scale wave: from `low` up to `high` and back in `period` frames.
-struct Wave {
-    float low = 1, high = 1, period = 0, offset = 0;
-    float at(double frame) const;
-};
-
 class Show {
 public:
     // `entries`: the files of one stage as the title's archive holds them,
@@ -104,6 +103,8 @@ private:
         std::vector<Moment> moments; // evenly over the strip, the first again at the end
         std::vector<Point> points;
     };
+    static std::optional<Burst> read_burst(std::span<const stage::Part> parts, const stage::Placement& put,
+                                           const std::map<uint32_t, Texture>& textures, const Vec3& from);
     std::vector<Burst> bursts_;
     Vec3 from_{};
 };

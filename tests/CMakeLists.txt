@@ -354,6 +354,16 @@ if(TARGET cafe_latte)
     target_compile_options(traced_light_test PRIVATE -UNDEBUG -Wall -Wextra)
     target_link_libraries(traced_light_test PRIVATE cafe_latte)
     add_test(NAME traced_light_test COMMAND traced_light_test)
+
+    # What the processor does of tracing a room's light (gpu/vulkan/room_tracer.h).
+    find_package(Vulkan)
+    if(Vulkan_FOUND)
+        add_executable(room_tracer_test room_tracer_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/vulkan/room_tracer_points.cpp)
+        target_include_directories(room_tracer_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${Vulkan_INCLUDE_DIRS})
+        target_compile_features(room_tracer_test PRIVATE cxx_std_20)
+        target_compile_options(room_tracer_test PRIVATE -UNDEBUG -Wall -Wextra)
+        add_test(NAME room_tracer_test COMMAND room_tracer_test)
+    endif()
 endif()
 
 # A stage's fireworks as light sources, on files made by the test (gpu/stage_fireworks.h).
@@ -361,6 +371,12 @@ add_executable(stage_fireworks_test stage_fireworks_test.cpp)
 target_link_libraries(stage_fireworks_test PRIVATE cafe_title)
 target_compile_options(stage_fireworks_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME stage_fireworks_test COMMAND stage_fireworks_test)
+
+# And its room and lamps for the traced light (gpu/stage_scene.h).
+add_executable(stage_scene_test stage_scene_test.cpp)
+target_link_libraries(stage_scene_test PRIVATE cafe_title)
+target_compile_options(stage_scene_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME stage_scene_test COMMAND stage_scene_test)
 
 # When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).
 add_executable(camera_cut_test camera_cut_test.cpp)

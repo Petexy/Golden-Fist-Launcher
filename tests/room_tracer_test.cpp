@@ -1,0 +1,128 @@
+// The processor's part of tracing a stage's room (gpu/vulkan/room_tracer.h), on a room made here. No card, no game file.
+#include "gpu/vulkan/room_tracer.h"
+
+#include <cassert>
+#include <cmath>
+#include <limits>
+
+using namespace cafe::gpu;
+using namespace cafe::gpu::vk;
+
+namespace {
+
+// A floor of two triangles, 2 m wide, a sheet seen from one side, a sky.
+RoomScene room() {
+    RoomScene s;
+    const auto corner = [&](float x, float y, float z) {
+        RoomScene::Vertex v{};
+        v.place[0] = x, v.place[1] = y, v.place[2] = z;
+        v.normal[1] = 1;
+        for (float& c : v.colour) c = 1;
+        s.vertices.push_back(v);
+    };
+    for (const float x : {0.0f, 2000.0f}) corner(x, 8000, 0), corner(x, 8000, 2000);
+    corner(50000, 8000, 0), corner(56000, 8000, 0), corner(50000, 11000, 0);
+    s.materials.resize(3);
+    s.materials[1].mesh.flags = 2u << RoomLight::kCullShift;
+    s.materials[2].mesh.flags = RoomLight::kSky;
+    for (auto& m : s.materials) m.mesh.test = 7, m.mesh.picture = -1;
+    s.triangles = {{{0, 1, 2}, 0}, {{1, 3, 2}, 0}, {{4, 5, 6}, 1}, {{4, 5, 6}, 2}};
+    s.room_solid = 3, s.glow_solid = 1;
+    RoomLight::Lamp lamp{};
+    lamp.place[1] = 12000, lamp.way[1] = -1, lamp.cones = 1, lamp.colour[0][0] = 5;
+    s.lamps.assign(3, lamp);
+    s.bulbs = {0, 12000, 0, 100};
+    s.air = {{2, 2, 2}, {0, 8000, 0}, {1000, 1000, 1000}};
+    s.bursts.resize(1);
+    s.bursts[0].points = {0, 100000, 0, 1};
+    return s;
+}
+
+template <typename Change>
+bool sound(const Change& change) {
+    RoomScene s = room();
+    change(s);
+    std::string why;
+    const bool good = scene_sound(s, why);
+    assert(good == why.empty());
+    return good;
+}
+
+void bad_scenes() {
+    assert(sound([](RoomScene&) {}));
+    assert(!sound([](RoomScene& s) { s.triangles[1].corner[2] = 7; }));
+    assert(!sound([](RoomScene& s) { s.triangles[1].material = 3; }));
+    assert(!sound([](RoomScene& s) { s.room_solid = 4; }));
+    assert(!sound([](RoomScene& s) { s.materials[0].mesh.picture = 0; }));
+    assert(!sound([](RoomScene& s) { s.materials[0].mesh.picture_wrap = 9; }));
+    assert(!sound([](RoomScene& s) { s.pictures.push_back({2, 2, std::vector<uint8_t>(15)}); }));
+    assert(!sound([](RoomScene& s) { s.vertices[3].place[1] = std::numeric_limits<float>::quiet_NaN(); }));
+    assert(!sound([](RoomScene& s) { s.lamps[2].cones = 5; }));
+    assert(!sound([](RoomScene& s) { s.lamps.resize(255, s.lamps[0]); }));
+    assert(!sound([](RoomScene& s) { s.bulbs.pop_back(); }));
+    assert(!sound([](RoomScene& s) { s.bursts.resize(9, s.bursts[0]); }));
+    assert(!sound([](RoomScene& s) { s.bursts[0].points.clear(); }));
+    assert(!sound([](RoomScene& s) { s.air.count[1] = 1; }));
+    assert(!sound([](RoomScene& s) { s.air.count[0] = s.air.count[1] = s.air.count[2] = 4096; }));
+    assert(!sound([](RoomScene& s) { s.air.step[2] = 0; }));
+}
+
+void points() {
+    const RoomScene s = room();
+    const RoomPoints want;
+    std::vector<RoomGrid> grids;
+    uint32_t n = 0;
+    assert(lay_points(s, want, {}, grids, n));
+    // The floor, near the fight: 5 cm along both short sides, from the corner between them; both faces.
+    assert(grids[0].first == 0 && grids[0].steps == (40u | 40u << 16) && grids[0].start == (0u | 4u));
+    assert(grids[1].first == 41 * 41 * 2 && grids[1].steps == (40u | 40u << 16) && (grids[1].start & 3) == 1);
+    // Far away, and one face only. The sky has none.
+    assert(grids[2].first == 2 * 41 * 41 * 2 && grids[2].steps == (4u | 2u << 16) && grids[2].start == 0);
+    assert(grids[3].steps == 0);
+    assert(n == 2 * 41 * 41 * 2 + 5 * 3);
+    // One of them three times finer.
+    assert(lay_points(s, want, {0, 1, 0, 0}, grids, n));
+    assert(grids[0].steps == (40u | 40u << 16) && grids[1].steps == (120u | 120u << 16));
+    // No more than the card's memory should hold.
+    RoomScene large = s;
+    large.triangles.assign(20, s.triangles[0]);
+    RoomPoints close = want;
+    close.step = 0.5f;
+    assert(!lay_points(large, close, {}, grids, n));
+}
+
+void lamps() {
+    // 10 lamps: the strongest eight, strongest first; too weak ones not; nothing arrives: none.
+    std::vector<float> reached = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 0, 50, 0, 0.1f, 0, 0, 0, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, shares, sums;
+    std::vector<uint32_t> listed;
+    choose_lamps(10, reached, listed, shares, sums);
+    assert(listed[0] == 0x06070809u && listed[1] == 0x02030405u);
+    assert(reached[0] == 1 && reached[1] == 2 && reached[2] == 0 && reached[9] == 0); // (what is left goes with the rest)
+    assert(std::fabs(shares[0] - 10.0f / 55) < 1e-6f && sums[0] == 55);
+    assert(listed[2] == 0xFFFF0902u && listed[3] == UINT32_MAX && reached[14] == 0.1f && reached[12] == 0);
+    assert(listed[4] == UINT32_MAX && listed[5] == UINT32_MAX && shares[16] == 0);
+}
+
+void edges() {
+    // Two triangles of 2 x 2 steps; lamp 1 lights both, half of the second.
+    const std::vector<RoomGrid> grids = {{0, 2u | 2u << 16, 0, UINT32_MAX}, {9, 2u | 2u << 16, 0, UINT32_MAX}};
+    std::vector<uint32_t> seen(18, 255), none(18, 0);
+    seen[9] = seen[12] = seen[15] = 0;
+    const std::vector<float> shares = {1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+    const auto of = [&](uint32_t lamp, float sum) {
+        const uint32_t l = 0xFFFFFF00u | lamp;
+        return shadow_edges(grids, {l, UINT32_MAX, l, UINT32_MAX}, shares, {sum, sum}, seen.data(), none.data());
+    };
+    assert((of(1, 1) == std::vector<uint8_t>{0, 1}));
+    assert((of(0, 1) == std::vector<uint8_t>{0, 0}));     // the first lamp: many bulbs, a soft edge
+    assert((of(1, 0.01f) == std::vector<uint8_t>{0, 0})); // too weak to be seen
+}
+
+} // namespace
+
+int main() {
+    bad_scenes();
+    points();
+    lamps();
+    edges();
+}
