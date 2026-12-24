@@ -3015,7 +3015,9 @@ void Renderer::light_moving(const TracedFrame& t) {
             const LightPlace::GroundPart& part = x.place().ground_parts[m.ground_part];
             for (uint32_t d = part.first_draw; d < part.first_draw + part.draws; ++d) {
                 const LightPlace::GroundDraw& one = x.place().ground_draws[d];
-                if (one.of.count != 0 && !(one.faded && one.seen_frame + 2 >= frame_number_)) vkCmdDraw(c, one.of.count * 3, 1, one.of.first * 3, 0);
+                // (Tulips right before the camera are not drawn at all: one that was seen before and was not in the last picture is none of this.)
+                const bool now = one.seen_frame + 2 >= frame_number_;
+                if (one.of.count != 0 && (one.seen_frame == 0 || (now && !one.faded))) vkCmdDraw(c, one.of.count * 3, 1, one.of.first * 3, 0);
             }
             continue;
         }
@@ -3240,13 +3242,13 @@ void Renderer::light_statistics() {
     if (x.passes != 0 && x.timed != 0) {
         const double m = static_cast<double>(x.passes);
         const auto ms = [&](uint32_t part) { return x.times[part] != 0 ? x.sum[part] / static_cast<double>(x.times[part]) : 0.0; };
-        size_t tiles = 0, moving = 0, faded = 0;
+        size_t tiles = 0, moving = 0, faded = 0, never = 0;
         for (const LightPlace::Ground& g : x.place().ground) {
             if (g.seen_frame + 2 < frame_number_) continue;
             ++(g.moves ? moving : tiles);
         }
-        for (const LightPlace::GroundDraw& d : x.place().ground_draws) faded += d.faded && d.seen_frame + 2 >= frame_number_;
-        if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu draws of them faded), %zu parts\n", x.place().ground.size(), tiles, faded, moving);
+        for (const LightPlace::GroundDraw& d : x.place().ground_draws) faded += d.faded && d.seen_frame + 2 >= frame_number_, never += d.seen_frame == 0;
+        if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu draws of them faded), %zu parts; %zu of %zu draws never seen\n", x.place().ground.size(), tiles, faded, moving, never, x.place().ground_draws.size());
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
                              "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s\n",

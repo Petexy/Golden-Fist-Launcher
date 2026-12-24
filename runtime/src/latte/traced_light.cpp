@@ -567,7 +567,7 @@ void tl_begin() {
     uint t;
     vec2 b;
     vec3 q = tl_room_point(f, p), m = tl_room_way(f, n);
-    if (kTlLaid && !person && m.y > 0.7 && f.field != uvec2(0u) && at.x < f.size.x && at.y < f.size.y) {
+    if (kTlLaid && !person && !kTlPainted && m.y > 0.7 && f.field != uvec2(0u) && at.x < f.size.x && at.y < f.size.y) {
         // (A layer over the ground, a hand's breadth above or below it: whatever stands there now shades both.)
         uint i = at.y * f.size.x + at.x, ground = TlWords(f.field).w[i];
         float slant = abs(dot(view, n)), over_room = abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) * slant,
@@ -600,6 +600,8 @@ void tl_begin() {
     } else {
         TlAir a = tl_air(f, q);
         vec3 e = tl_around(a, m);
+        float through = kTlLaid && kTlPainted ? kTlThrough : 0.0; // (a tulip that fades before the camera)
+        e += through * tl_around(a, -m);
         if (person && f.many.z != 0u) e = max(e - tl_around_burst(a, m) * (1.0 - open.y), vec3(0.0));
         for (int k = 0; k < 8; ++k) {
             uint l = tl_lamp_number(a.lamps, k);
@@ -607,7 +609,7 @@ void tl_begin() {
             vec3 d;
             float far;
             vec3 c0 = tl_lamp(f, l, q, d, far);
-            e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
+            e += c0 * ((max(0.0, dot(m, d)) + through * max(0.0, -dot(m, d))) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
         }
         tl_here = e * ((open.z + 0.3 * max(0.0, open.w - open.z)) * f.strength.x);
         if (kTlMark) tl_here = person ? vec3(0.0, 2.0, 0.0) : vec3(2.0, 2.0, 0.0);
