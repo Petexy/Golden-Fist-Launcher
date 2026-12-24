@@ -113,7 +113,7 @@ struct TracedFrame {
     float viewport[4];   // x, y, width, height in pixels (the height negative: y up)
     float to_room[4][4]; // rows: a world point p is at p x these
     float to_world[4][4];
-    float strength[4];   // of all of it: 1 (0: to see what is left); of the beams in the haze; how far a mirror looks
+    float strength[4];   // of all of it: 1 (0: to see what is left); of the beams in the haze; how far a mirror looks; the least a lock of hair has of the light around it
     float burst[8][4];   // what each burst gives now
     float gloss[2][4];   // stone that shines a little more than the title has it: a box, how much
     uint32_t beam_lamps[2][4];

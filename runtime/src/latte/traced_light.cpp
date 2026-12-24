@@ -750,6 +750,7 @@ void tl_begin() {
         reach = open.x = 1.0;
     }
     // (A fold: what is in the way throws some light back itself, the brighter the more.)
+    if (kTlHair) rough = max(rough, f.strength.w);
     float fold = (open.z + rough * max(0.0, open.w - open.z)) * f.strength.x;
     tl_soft = e * fold;
     tl_dim = tl_from_side(a, mirrored) * fold;

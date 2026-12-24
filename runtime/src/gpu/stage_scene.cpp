@@ -426,6 +426,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.strongest_leads = hand.strongest_leads;
     scene.sky_picture = hand.sky_picture;
     scene.sight = hand.sight;
+    scene.hair = hand.hair;
     return true;
 }
 

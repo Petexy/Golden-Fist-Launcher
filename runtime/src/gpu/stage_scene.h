@@ -87,7 +87,7 @@ struct Hand {
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
     std::vector<Models> movers = {};    // what moves by itself (Field::Tile::moves)
-    float sight = 9e5f;              // RoomLight's
+    float sight = 9e5f, hair = 0;    // RoomLight's
     bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one
 };

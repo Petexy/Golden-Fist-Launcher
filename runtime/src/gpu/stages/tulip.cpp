@@ -37,6 +37,7 @@ Hand whole() {
     h.fight = {0, 1300, 0};
     h.points = {{0, 500, 0}, 15000, {-40000, -1e9f, -40000}, {40000, 1e9f, 40000}, 1500, 100, 120000};
     h.sight = 5e6f;
+    h.hair = 0.5f;
     h.fireworks = false; // (by day, 160 m off: a glow, no light worth the name)
     h.triangles = 160208;
     // (TTT2_RT_LIGHT_SUN=heading,height[,strength]: another sun, to choose it by.)

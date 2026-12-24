@@ -1131,7 +1131,7 @@ struct Renderer::LightPlace {
     };
     std::vector<List> draws;
     std::vector<RoomLight::OwnLook> painted;
-    float sight = 9e5f;
+    float sight = 9e5f, hair = 0;
     // Its field, if it has one: each tile with a structure of its own.
     struct GroundPart {
         VkDeviceAddress vertices = 0, indices = 0;
@@ -1702,6 +1702,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.strongest_leads = room.strongest_leads;
     x.painted = room.painted;
     x.sight = room.sight;
+    x.hair = room.hair;
     x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
@@ -2753,6 +2754,7 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     if (t.many[2] != 0 && bursts_in_air) t.air = words(p.air_now.address);
     t.many[1] = p.beams;
     t.strength[2] = p.sight;
+    t.strength[3] = p.hair;
     t.size[3] = (t.size[3] & ~latte::kLightLeads) | (p.strongest_leads ? latte::kLightLeads : 0);
     std::copy(p.beam_lamps, p.beam_lamps + 8, &t.beam_lamps[0][0]);
     std::memcpy(t.gloss, p.gloss, sizeof(t.gloss));

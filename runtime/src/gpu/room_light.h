@@ -150,6 +150,9 @@ struct RoomLight {
 
     // How far a mirror looks (mm).
     float sight = 9e5f;
+    // What a dense lock of hair has at least of the light around it: it goes
+    // on from strand to strand. (0: what its picture's lightness says.)
+    float hair = 0;
     // Each mesh as one of the title's draws: so many indices, the first one's
     // vertex in its model, and where that stands in the room. As many as
     // meshes; none for a room from a file.
