@@ -1035,12 +1035,18 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   frame waits for it. Until then, and if any of it fails (one line in the
   log), the stage has the title's light. A room that is ready only when
   a fight has gone on for a second waits for the next one: no fight changes
-  its light in the middle. `TTT2_RT_LIGHT_QUICK=1` makes a rough
+  its light in the middle. The place behind a break comes after the room; if
+  something broke before it was ready, or there is no memory for it, that
+  place has the title's light, and gets the new one where the scene ends or
+  its camera jumps. Tests: `TTT2_RT_LIGHT_LATER=<ms>` holds it back,
+  `TTT2_RT_LIGHT_REFUSE=<n>` refuses the n-th memory for it (0: that for what
+  stays), `TTT2_VIDEO_MEMORY=<MiB>` lets the card seem smaller.
+  `TTT2_RT_LIGHT_QUICK=1` makes a rough
   room, for a processor's driver.
 - **Fireworks** (`gpu/stage_fireworks.cpp`): the bursts that burn at the
   stage's clock, no others. Each has a share of its own at every point of the
   room and of the air, multiplied by what it gives at that moment. Fighters
-  throw no shadow in their light.
+  shade each other from them, but throw no shadow into the room in their light.
 - Every number that leads behind an address is held inside its table, the
   file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
   looked at before it is sent, each loop ends.
