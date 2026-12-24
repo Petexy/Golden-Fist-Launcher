@@ -120,13 +120,72 @@ void fighters() {
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && !has(s, "tl_title") && has(s, "ivec4 tl_mirrored(vec3 way) {\n    if (tl_hidden"));
     s = fighter; // (hair: no ambient light of its own)
     assert(use_traced_light(s, {}, why) && has(s, "R[7].y = int(uvec4(floatBitsToUint(tl_soft), 0u).x);"));
-    // Feathers with a glow of their own: no light but slot 11's picture and the shadow.
+    // A liquid on the skin: its colour and shine are lit as well, by the rows that hold them, all three together.
+    const std::string rows = body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[21u].x);\n            R[8].y = int(cbp4.v[22u].w);\n";
+    s = pixel("", rows + "            R[8].z = int(cbp4.v[19u].x);\n");
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "int(tl_wet(cbp4.v[21u]).x)") && has(s, "int(tl_liquid(cbp4.v[22u]).w)"));
+    // (One that mirrors as well: lit in each of the three times it is worked out.)
+    s = pixel(mirrors, rows + "            R[8].z = int(cbp4.v[19u].x);\n" + read + colour);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && s.find("int(tl_liquid(cbp4.v[22u]).w)") > s.find("void tl_title() {") && s.find("int(tl_liquid(cbp4.v[22u]).w)") < s.find("void main() {"));
+    s = pixel("", rows);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && !has(s, "int(tl_wet(") && has(s, "int(cbp4.v[22u].w)"));
+    // A part with highlights of its own is no hair, though it has no ambient light (all of a fighter's parts on some stages).
+    s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp8.v[3u].x);\n            R[8].y = int(cbp4.v[0u].x);\n");
+    assert(use_traced_light(s, {}, why) && has(s, "kTlHair = false") && !has(s, "cbp8.v[12u]"));
+    assert((s = fighter, use_traced_light(s, {}, why)) && has(s, "kTlHair = true"));
+    // Fur: the last factor of the key light, but for the rim's, is the strands' whole light. Read in place or moved first, in any order.
+    const auto use = [](const char* c, const char* how) { return std::string("            int t = floatBitsToInt(") + how + "intBitsToFloat(int(cbp8.v[4u]." + c + "))"; };
+    std::string lit_by_key, rim, strands, moved;
+    for (const char* c : {"x", "y", "z"}) {
+        lit_by_key += use(c, "mul_ni(") + ", intBitsToFloat(PV.w)));\n";
+        rim += use(c, "") + " + 1.0);\n";
+        strands += use(c, "mul_ni(") + ", intBitsToFloat(R[12].x)));\n";
+        moved += std::string("            int ty = int(cbp8.v[4u].") + c + ");\n";
+    }
+    const std::string fur = kInputs + "            int tx = int(cbp8.v[0u].x);\n            R[7].y = int(cbp8.v[12u].x);\n            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n"
+                                      "            R[8].x = int(cbp4.v[3u].w);\n            R[8].y = int(cbp4.v[4u].w);\n";
+    const auto count_of = [](const std::string& t, const char* what) {
+        int n = 0;
+        for (size_t at = t.rfind("void main() {"); (at = t.find(what, at + 1)) != std::string::npos;) ++n;
+        return n;
+    };
+    for (const std::string& uses : {lit_by_key + rim + strands, lit_by_key + strands + rim, lit_by_key + rim + moved}) {
+        s = pixel("", fur + uses);
+        assert(use_traced_light(s, {{0u, 4u}, -1}, why) && count_of(s, "int(tl_all.") == 3 && count_of(s, "int(tl_key.") == 6);
+        assert(count_of(s, "int(tl_all.x)) + 1.0") == 0 && count_of(s, "int(tl_key.x))") >= 2);
+    }
+    s = pixel("", fur + "            R[8].z = int(cbp8.v[3u].x);\n" + lit_by_key + rim + strands); // (cloth that takes the key light as often)
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && count_of(s, "int(tl_all.") == 0);
+    // Parts that shine by themselves: no light but slot 11's picture and the shadow.
     s = pixel("layout(binding = 43) uniform sampler2D tex11;\nlayout(binding = 45) uniform sampler2D tex13;\n",
               kInputs + "            int tx = floatBitsToInt(mul_ni(intBitsToFloat(R[1].x), intBitsToFloat(int(cbp8.v[0u].x))));\n"
                         "            ivec4 r = floatBitsToInt(texture(tex11, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))));\n"
                         "    o0 = vec4(1.0);\n");
-    assert(lit_by(s) == LitBy::kGlowing && use_traced_light(s, {}, why));
-    assert(has(s, "kTlInTheAir = true;") && has(s, "tl_begin();") && has(s, "o0.xyz *= tl_glowing();\n}") && has(s, "kTlOutside);"));
+    const std::string lamp = s;
+    LightDraw wings;
+    assert(lit_by(s) == LitBy::kGlowing && lit_by(s, wings) == LitBy::kGlowing && use_traced_light(s, wings, why));
+    assert(!has(s, "tl_begin") && !has(s, "tl_glowing") && has(s, "kTlOutside);")); // a small lamp shines whatever falls on it
+    wings.wide = true;
+    s = lamp;
+    assert(use_traced_light(s, wings, why) && wings.key() != LightDraw{}.key());
+    assert(has(s, "vec4 tl_ask(") && has(s, "tl_begin();") && has(s, "o0.xyz *= tl_glowing(o0.xyz);\n}") && has(s, "kTlOutside);") && has(s, "kTlHair = false") && !has(s, "cbp8.v[0u]"));
+    // One with a mirror: its glow is dimmed before the mirror's weight in the pixel is asked.
+    s = lamp;
+    s.replace(s.find("layout("), 0, "layout(binding = 39) uniform samplerCube tex7;\nivec4 PV = ivec4(0);\n");
+    s.replace(s.find("    o0 = "), 0, "            ivec4 r2 = floatBitsToInt(texture(tex7, cube_dir(vec2(intBitsToFloat(R[2].x), 0.0), 0.0)));\n");
+    assert(use_traced_light(s, wings, why) && s.find("o0.xyz *= tl_glowing(o0.xyz);\n}") > s.find("void tl_title() {") && s.find("o0.xyz *= tl_glowing(o0.xyz);\n}") < s.find("void main() {"));
+    // The same where a stage throws no picture: no light at all is asked. A fighter's by the vertices the GPU wrote and by its haze.
+    const std::string plain = pixel("layout(binding = 32) uniform sampler2D tex0;\n",
+                                    kInputs + "            ivec4 r = floatBitsToInt(texture(tex0, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n"
+                                              "            int ty = floatBitsToInt(abs(intBitsToFloat(R[1].x)) * intBitsToFloat(int(0x3E4CCCCDu)));\n    o0 = vec4(1.0);\n");
+    assert(lit_by(plain) == LitBy::kStage && lit_by(plain, wings) == LitBy::kStage);
+    wings.vertex.skinned = true;
+    assert(lit_by(plain, wings) == LitBy::kGlowing && (s = plain, use_traced_light(s, wings, why)) && has(s, "o0.xyz *= tl_glowing(o0.xyz);\n}"));
+    wings.wide = false;
+    assert(lit_by(plain, wings) == LitBy::kStage);
+    wings.wide = true;
+    wings.vertex.colours = 1; // (a thing of the stage that sways: its light is in its vertices)
+    assert(lit_by(plain, wings) == LitBy::kStage);
     s = "#version 460\nvoid main() {\n}\n";
     assert(lit_by(s) == LitBy::kNothing && !use_traced_light(s, {}, why)); // a menu's
 }

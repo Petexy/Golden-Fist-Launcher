@@ -88,6 +88,7 @@ enum Part : uint32_t { kHairPart, kThingsPart, kThingRaysPart, kThingEvenPart, k
 constexpr VkDeviceSize kSlice = 1024; // of a frame's buffer: the fighters' numbers, then the room's, then the room's again if the title shows
 constexpr VkDeviceSize kSlices = 3;   // another place than when the frame began; then the moving things
 static_assert(sizeof(TracedFrame) <= kSlice);
+constexpr uint32_t kWidePart = 1000; // indices: the title's own lamps and lit blades have up to 600, a wing 16,000
 constexpr uint32_t kMostThings = 512;  // (a triangle of the picture of what moves: 9 bits of this, 22 of its own)
 constexpr uint32_t kThingPictures = 128;
 constexpr uint32_t kMostLit = 1u << 21; // vertices with light of their own
@@ -2015,6 +2016,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     draw.light_map = -1;
     draw.in_the_air = false;
     draw.glass = blends && ray_see_through(d);
+    draw.wide = !blends && draw.vertex.skinned && d.count >= kWidePart;
     if (blends && darkens(blend)) {
         skip = true;
         return false;

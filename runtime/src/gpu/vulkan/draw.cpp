@@ -976,9 +976,10 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     LitBy lit = LitBy::kNothing;
     if (light != nullptr && stage == Stage::kVertex) {
         if (!hand_on_light(info.glsl)) return nullptr; // (it was looked through before: vertex_light())
-    } else if (light != nullptr && (lit = lit_by(info.glsl)) != LitBy::kNothing) {
+    } else if (light != nullptr && lit_by(info.glsl) != LitBy::kNothing) {
         LightDraw how = *light;
         if (!multiplied_pictures(info.glsl)) how.light_map = -1;
+        lit = lit_by(info.glsl, how);
         std::string why;
         if (!use_traced_light(info.glsl, how, why)) {
             std::fprintf(stderr, "ttt2: gpu: ps %016llx keeps the game's light: %s\n", static_cast<unsigned long long>(program_hash), why.c_str());
