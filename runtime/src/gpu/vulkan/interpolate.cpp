@@ -928,6 +928,7 @@ bool Renderer::extra_frames_unlogged() {
 void Renderer::end_replay() {
     end_rendering();
     replaying_ = false;
+    light_pass(); // (the title's next frame: not lit by this picture's light)
     if (notes_scene()) upscale_begin(0, frame_number_, true); // (the next frame)
     if (view_replay_) {
         view_replay_ = false;
