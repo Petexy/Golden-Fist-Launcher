@@ -972,7 +972,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   first vertex, place): one that was in view and was not drawn whole in the
   last picture is not in our next one. One that moves, or that cannot be told
   from another of its make, stays. They still throw their shadow into the
-  stored light: they are there, only not shown.
+  stored light: they are there, only not shown. The end faces where two
+  pieces of the stage meet have no light at all; they are known at load by
+  lying in one plane and looking at each other (`RoomLight::mark_joints`),
+  and take the air's light when one of the two is hidden.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into

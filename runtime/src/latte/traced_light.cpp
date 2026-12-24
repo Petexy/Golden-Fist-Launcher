@@ -147,7 +147,7 @@ vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
     uvec4 grid = all.v[t + 1u];
     uvec2 lamps = uvec2(grid.w, all.v[t + 2u].x);
     if (grid.y == 0u) return vec3(0.0);
-    if ((grid.z & 16u) != 0u) return tl_in_air(f, p, n); // (no light was found on it: what is before it is hidden)
+    if ((grid.z & 16u) != 0u) return tl_in_air(f, p, n); // (a joint: the piece before it is hidden)
     TlPoints q = tl_points(f, grid, b, behind);
     vec3 e = tl_rest(f, q);
     vec4 s[2];
