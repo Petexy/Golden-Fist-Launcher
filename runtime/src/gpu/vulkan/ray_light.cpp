@@ -179,7 +179,9 @@ void main() {
 // arrives (eight rays, to every other bulb), of the two brightest others (one
 // each), and how open the place is (six). The same ways at every vertex and in
 // every frame: no grain, nothing that flickers. A ray is a thread of its own:
-// a long chain of them in one leaves the rest of the card idle.
+// a long chain of them in one leaves the rest of the card idle. Where hair has
+// very many vertices (Tekken 8's), they lie close together: every other one
+// takes the other half of the ways.
 constexpr std::string_view kVertexLight = R"(
 layout(local_size_x = 64) in;
 shared uint sums[4][3];
@@ -197,12 +199,16 @@ void main() {
         n = tl_unit(n);
         vec3 from = p + 2.0 * n, q = tl_room_point(f, p);
         TlAir a = tl_cell_lamps(f, q);
-        if (j < 8u) {
+        bool dense = f.many.w > 12000u;
+        uint half_of = dense ? 2u : 1u;
+        if (dense && (j < 8u || j > 9u) && ((j ^ (job.first + i)) & 1u) != 0u) {
+            // (its neighbour's)
+        } else if (j < 8u) {
             uint bulb = (j * 2u) % max(f.more.x, 1u);
             vec3 way = tl_world_point(f, TlRows(f.bulbs).v[bulb].xyz) - p;
             float far = max(length(way), 1e-3);
             way /= far;
-            atomicAdd(sums[g][0], uint(tl_free(f, from + 15.0 * way, way, far - 150.0) * 4096.0 + 0.5));
+            atomicAdd(sums[g][0], half_of * uint(tl_free(f, from + 15.0 * way, way, far - 150.0) * 4096.0 + 0.5));
         } else if (j < 10u) {
             float first = 0.0, second = 0.0;
             uint l0 = 255u, l1 = 255u;
@@ -227,7 +233,7 @@ void main() {
         } else {
             float k = float(j - 10u);
             vec3 way = tl_scatter(n, fract(0.31 + k * 0.7548777), (k + 0.5) / 6.0);
-            atomicAdd(sums[g][2], uint(tl_free(f, p + 12.0 * n, way, 700.0) * 4096.0 + 0.5));
+            atomicAdd(sums[g][2], half_of * uint(tl_free(f, p + 12.0 * n, way, 700.0) * 4096.0 + 0.5));
         }
     }
     barrier();
