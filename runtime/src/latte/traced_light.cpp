@@ -665,14 +665,15 @@ void tl_begin() {
     tl_from = p + 3.0 * flat_one;
     ivec2 pixel = ivec2(gl_FragCoord.xy), size = ivec2(f.size.xy);
     vec4 open = vec4(-1.0);
-    if (kTlHair && tl_handed.x >= 0.0) open = tl_handed;
+    bool handed = tl_handed.x >= 0.0 && tl_handed.w > 0.98; // (0 there: nobody worked it out this time)
+    if (kTlHair && handed) open = tl_handed;
     else if (pixel.x < size.x && pixel.y < size.y && f.many.x != 0u) {
         TlWords there = TlWords(f.open_depth), numbers = TlWords(f.open);
         int i = pixel.y * size.x + pixel.x;
         float away = uintBitsToFloat(there.w[i]) - deep;
         tl_hidden = away < -max(30.0, 0.006 * deep);
         if (abs(away) < max(8.0, 0.002 * deep)) open = unpackUnorm4x8(numbers.w[i]);
-        else if (tl_handed.x >= 0.0) open = tl_handed;
+        else if (handed) open = tl_handed;
         else { // the nearest in depth of those close by, at most 15 cm off
             float best = 150.0;
             for (int k = 0; k < 9; ++k) {
@@ -760,6 +761,7 @@ void tl_begin() {
         tl_shine_way = floatBitsToUint(vec4(-tl_world_way(f, glint_way), 0.0));
     }
     tl_all = floatBitsToUint(vec4(tl_soft + tl_bulb * max(0.0, turn), 1.0));
+    if (kTlMark && kTlHair && !handed) tl_key = tl_fill = floatBitsToUint(vec4(2.0, 0.0, 2.0, 1.0));
     if (kTlFills) tl_soft = vec3(0.0); // (it has its place)
 }
 vec4 tl_ambient(vec4 v) { return vec4(tl_soft, v.w); }
@@ -1103,7 +1105,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
     if (glsl.find("ps_buf[15]") != std::string::npos) return no("the constants' last buffer is the title's");
     if (glsl.find("kc(8u") != std::string::npos || glsl.find("cbp8.v[int") != std::string::npos) return no("the lights are read by number");
     // (TTT2_RT_LIGHT_MARK=1, a test: the stage's pixels whose light is not the one worked out for their place in loud
-    // colours: yellow the air's, magenta that of a triangle close by, green one of its people; blue: the room's own.)
+    // colours: yellow the air's, magenta that of a triangle close by, green one of its people; blue: the room's own; magenta
+    // on hair: without light of its vertices.)
     static const bool mark = [] {
         const char* const v = std::getenv("TTT2_RT_LIGHT_MARK");
         return v != nullptr && *v == '1';
@@ -1178,7 +1181,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         const bool fighter = by == LitBy::kFighter, fills = fighter && reads(body, 8, 1) && reads(body, 8, 5);
         const bool two = fighter && reads(body, 8, 2) && reads(body, 8, 6), skin = fighter && !hair && reads(body, 4, 3);
         const bool liquid = fighter && reads(body, 4, 19) && reads(body, 4, 21) && reads(body, 4, 22);
-        std::string form = std::string("const bool kTlHair = ") + (hair ? "true" : "false") + ", kTlSkin = " + (skin ? "true" : "false") +
+        std::string form = std::string(mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") + "const bool kTlHair = " + (hair ? "true" : "false") + ", kTlSkin = " + (skin ? "true" : "false") +
                            ", kTlFills = " + (fills ? "true" : "false") + ", kTlTwoFills = " + (two ? "true" : "false") +
                            ", kTlGlass = " + (draw.glass && fighter && !hair ? "true" : "false") + ";\n";
         form += draw.vertex.skinned ? "layout(location = " + std::to_string(kVertexLit) + ") in vec4 tl_handed;\n" : std::string("const vec4 tl_handed = vec4(-1.0);\n");

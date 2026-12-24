@@ -2816,7 +2816,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
             submit(true); // (waits; not for the whole device: another thread's queue may be at work, a room's)
             ctx_.destroy_buffer(x.vertex_lit);
         }
-        x.vertex_lit = ctx_.try_create_buffer(VkDeviceSize{words_lit} * 6 + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        x.vertex_lit = ctx_.try_create_buffer((VkDeviceSize{words_lit} * 6 + 259) / 4 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if (x.vertex_lit.buffer == VK_NULL_HANDLE) return false;
     }
     t.many[0] = static_cast<uint32_t>(x.things.size());
@@ -2977,6 +2977,10 @@ void Renderer::light_moving(const TracedFrame& t) {
         vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
         vkCmdDispatch(c, (x.place().air_count + 63) / 64, 1, 1);
     }
+    if (t.many[3] != 0) { // (what nobody works out this time is 0: hair that the title's shadow map does not have, or not yet as hair)
+        vkCmdFillBuffer(c, x.vertex_lit.buffer, 0, VkDeviceSize{t.many[3]} * 4, 0);
+        barrier();
+    }
     bool any = false;
     for (size_t i = 0; i < x.things.size(); ++i) {
         const MovingThing& m = x.things[i];
@@ -3015,9 +3019,9 @@ void Renderer::light_moving(const TracedFrame& t) {
             const LightPlace::GroundPart& part = x.place().ground_parts[m.ground_part];
             for (uint32_t d = part.first_draw; d < part.first_draw + part.draws; ++d) {
                 const LightPlace::GroundDraw& one = x.place().ground_draws[d];
-                // (Tulips right before the camera are not drawn at all: one that was seen before and was not in the last picture is none of this.)
+                // (Tulips right before the camera are not drawn at all: what was not in the last picture is not in this. A draw too small to be known again always is.)
                 const bool now = one.seen_frame + 2 >= frame_number_;
-                if (one.of.count != 0 && (one.seen_frame == 0 || (now && !one.faded))) vkCmdDraw(c, one.of.count * 3, 1, one.of.first * 3, 0);
+                if (one.of.count != 0 && (one.of.known.indices == 0 || (now && !one.faded))) vkCmdDraw(c, one.of.count * 3, 1, one.of.first * 3, 0);
             }
             continue;
         }
