@@ -224,6 +224,7 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
                 draw.first = static_cast<uint32_t>(field.indices.size() / 3) - o.first;
                 draw.count = static_cast<uint32_t>(p.triangles.size());
                 if (p.indices >= kOwnLookIndices) draw.known = {p.indices, RoomLight::strip_hash(model.file->data() + p.strip, p.indices)};
+                if (p.first < p.vertices.size()) std::copy(p.vertices[p.first].place.begin(), p.vertices[p.first].place.end(), draw.start);
                 ++o.draws;
                 for (const auto& t : p.triangles) {
                     for (const uint32_t c : t) field.indices.push_back(bases[k] + c);

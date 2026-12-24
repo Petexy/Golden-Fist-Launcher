@@ -134,6 +134,7 @@ struct RoomLight {
         struct Draw { // one of those: its triangles in the piece
             uint32_t first, count;
             OwnLook known; // (0 indices: too small to be known again)
+            float start[3] = {}; // its first index's vertex: two tulips of a tile can have one strip
         };
         struct Tile {
             uint32_t first_piece = 0, pieces = 0, first_vertex = 0, vertices = 0;

@@ -650,7 +650,7 @@ private:
     };
     void light_ground(std::vector<GroundTile>& out) const;
     const latte::RayCaster& light_ground_part(uint32_t part, MovingThing& thing) const;
-    bool light_ground_note(const Draw& d, const float* world, bool faded);
+    bool light_ground_note(const Draw& d, const float* world, bool faded, const std::function<const float*()>& start);
     bool light_painted(const Draw& d) const;
     void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);

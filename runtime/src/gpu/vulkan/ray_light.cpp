@@ -2346,7 +2346,7 @@ const latte::RayCaster& Renderer::light_ground_part(uint32_t part, MovingThing& 
 }
 
 // A draw of the scene that is a tile's: where the title has it. False: none.
-bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded) {
+bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded, const std::function<const float*()>& start) {
     LightPlace& p = light_->place();
     if (p.ground.empty() || d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
     LightPlace::Ground* best = nullptr;
@@ -2364,6 +2364,8 @@ bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded) 
             read = true;
         }
         if (one.of.known.strip != strip) continue;
+        const float* const at = start();
+        if (at == nullptr || std::fabs(at[0] - one.of.start[0]) > 0.01f || std::fabs(at[1] - one.of.start[1]) > 0.01f || std::fabs(at[2] - one.of.start[2]) > 0.01f) continue;
         float off = 0;
         if (g.moves) { // (the one of those alike that was nearest to here)
             if (!placed && !light_from_stage(world, in_stage)) return false;
@@ -2483,19 +2485,6 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         std::memcpy(row, there.host, sizeof(row));
         return row[3] < 0.999f;
     };
-    // (Before the next line: a tile may be smaller there than in its file.)
-    if (!map && !x.place().ground.empty() && finite(world, 16) && light_ground_note(d, world, faded())) return;
-    if (!rigid(world)) return;
-    if (dc.vb[1].size != 0 && ray_skinned(vs, dc)) return;
-    if (!map && x.parts.size() < 1024 && d.count >= 64) {
-        RayLight::Part& p = x.parts.emplace_back();
-        p.vs = vs;
-        p.count = d.count;
-        std::memcpy(p.world, world, 64);
-    }
-    // The marks: so many indices, the first one's vertex at its place. They say
-    // which place the title shows, and where it stands.
-    if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return;
     bool read = false, there = false;
     float place[3] = {};
     const auto first_vertex = [&] {
@@ -2513,6 +2502,19 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         for (int c = 0; c < 3; ++c) place[c] = std::bit_cast<float>(__builtin_bswap32(raw[c]));
         return there = true;
     };
+    // (Before the next line: a tile may be smaller there than in its file.)
+    if (!map && !x.place().ground.empty() && finite(world, 16) && light_ground_note(d, world, faded(), [&]() -> const float* { return first_vertex() ? place : nullptr; })) return;
+    if (!rigid(world)) return;
+    if (dc.vb[1].size != 0 && ray_skinned(vs, dc)) return;
+    if (!map && x.parts.size() < 1024 && d.count >= 64) {
+        RayLight::Part& p = x.parts.emplace_back();
+        p.vs = vs;
+        p.count = d.count;
+        std::memcpy(p.world, world, 64);
+    }
+    // The marks: so many indices, the first one's vertex at its place. They say
+    // which place the title shows, and where it stands.
+    if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return;
     const auto starts_at = [&](const float* at) {
         return first_vertex() && !(std::fabs(place[0] - at[0]) > 0.01f || std::fabs(place[1] - at[1]) > 0.01f || std::fabs(place[2] - at[2]) > 0.01f);
     };
