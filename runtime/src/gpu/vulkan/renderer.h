@@ -631,6 +631,7 @@ private:
         bool counter_clockwise = true, tested = false, strands = false;
         bool loose = false; // a broken piece of the stage
         bool ground = false; // of a tile of the stage's field: `picture` and `corners` are known
+        bool faded = false;  // (GroundTile's)
         float world[16] = {};
         // One of the stage's people: with its picture, and where its coordinates in it are.
         bool person = false;
@@ -645,10 +646,11 @@ private:
         VkDeviceAddress structure = 0;
         uint32_t first = 0, parts = 0;
         float world[16] = {};
+        bool faded = false; // the title shows what is behind it
     };
     void light_ground(std::vector<GroundTile>& out) const;
     const latte::RayCaster& light_ground_part(uint32_t part, MovingThing& thing) const;
-    bool light_ground_note(const Draw& d, const float* world);
+    bool light_ground_note(const Draw& d, const float* world, bool faded);
     bool light_painted(const Draw& d) const;
     void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);

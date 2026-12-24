@@ -1958,6 +1958,7 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
             MovingThing& t = out.emplace_back();
             light_ground_part(g.first + which % RayShadows::kGroundParts, t);
             std::memcpy(t.world, g.world, sizeof(t.world));
+            t.faded = g.faded;
             continue;
         }
         const RayShadows::Caster& c = x.casters[which];

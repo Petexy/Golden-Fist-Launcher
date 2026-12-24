@@ -238,7 +238,7 @@ int main() {
     assert(sun.place[0] > 0.86f * far && std::fabs(sun.place[1] - 0.5f * far) < 1e-3f * far && std::fabs(sun.place[2]) < 1e-3f * far && near(sun.way[1], -0.5f));
     assert(near(sun.colour[0][0] * 1e6f / (far * far) / 3.14159265f, 2)); // (as every lamp's light is worked out)
     for (size_t i = 0; i < 64; i += 4) assert(std::hypot(s.bulbs[i] - sun.place[0], s.bulbs[i + 1] - sun.place[1], s.bulbs[i + 2] - sun.place[2]) + s.bulbs[i + 3] < 1.001f * sun.radius);
-    assert((s.materials[0].mesh.flags & (RoomLight::kFar | RoomLight::kShines)) == RoomLight::kFar && s.own_looks.empty());
+    assert((s.materials[0].mesh.flags & (RoomLight::kFar | RoomLight::kShines)) == 0 && s.own_looks.empty());
     assert((s.materials[1].mesh.flags & RoomLight::kPainted) != 0 && s.painted.size() == 1 && s.painted[0].indices == 65);
     assert(s.field.tiles.size() == 1 && s.field.pieces.size() == 2 && s.field.tiles[0].known.indices == 65); // (what is laid over is none of it)
     assert(s.field.pieces[0].count == 2 && s.field.pieces[1].first == 2 && s.field.pieces[1].count == 26 && s.field.pieces[1].test == 6);

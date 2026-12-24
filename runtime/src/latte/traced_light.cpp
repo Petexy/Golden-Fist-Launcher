@@ -4,6 +4,7 @@
 #include "latte/shadow_lookup.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <set>
@@ -523,6 +524,7 @@ void tl_begin() {
         if (abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             tl_here = tl_unpack(TlWords(f.light).w[i]);
             tl_there = tl_unpack(TlWords(f.mirror).w[i]);
+            if (kTlMark) tl_here *= vec3(0.2, 0.2, 2.0);
             return;
         }
         if (f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
@@ -538,6 +540,16 @@ void tl_begin() {
     uint t;
     vec2 b;
     vec3 q = tl_room_point(f, p), m = tl_room_way(f, n);
+    if (kTlLaid && !person && m.y > 0.7 && f.field != uvec2(0u) && at.x < f.size.x && at.y < f.size.y) {
+        // (A layer over the ground, a hand's breadth above or below it: whatever stands there now shades both.)
+        uint i = at.y * f.size.x + at.x, ground = TlWords(f.field).w[i];
+        float slant = abs(dot(view, n)), over_room = abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) * slant,
+              over_ground = ground != 0u ? abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) * slant : 1e9;
+        if (min(over_room, over_ground) < 400.0) {
+            tl_here = tl_unpack(over_ground < over_room + 100.0 ? ground : TlWords(f.light).w[i]);
+            return;
+        }
+    }
     if (kTlInTheAir) { // (a quarter of what comes from every side, as a small ball catches it)
         TlAir a = tl_air(f, q);
         vec3 e = a.c[0] * 0.282095;
@@ -557,6 +569,7 @@ void tl_begin() {
         vec3 s = tl_unit(v.v[c.x * 5u + 1u].xyz * (1.0 - b.x - b.y) + v.v[c.y * 5u + 1u].xyz * b.x + v.v[c.z * 5u + 1u].xyz * b.y);
         bool behind = dot(s, m) < 0.0;
         tl_here = tl_stored(f, t, b, behind, q, behind ? -s : s) * f.strength.x;
+        if (kTlMark) tl_here = vec3(2.0, 0.0, 2.0);
     } else {
         TlAir a = tl_air(f, q);
         vec3 e = tl_around(a, m);
@@ -570,6 +583,7 @@ void tl_begin() {
             e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
         }
         tl_here = e * ((open.z + 0.3 * max(0.0, open.w - open.z)) * f.strength.x);
+        if (kTlMark) tl_here = person ? vec3(0.0, 2.0, 0.0) : vec3(2.0, 2.0, 0.0);
     }
 }
 vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0)) / max(tl_top(v.xyz), 1e-3) : tl_here, v.w); }
@@ -1059,6 +1073,12 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
     if (by == LitBy::kNothing) return no("no shader of the scene");
     if (glsl.find("ps_buf[15]") != std::string::npos) return no("the constants' last buffer is the title's");
     if (glsl.find("kc(8u") != std::string::npos || glsl.find("cbp8.v[int") != std::string::npos) return no("the lights are read by number");
+    // (TTT2_RT_LIGHT_MARK=1, a test: the stage's pixels whose light is not the one worked out for their place in loud
+    // colours: yellow the air's, magenta that of a triangle close by, green one of its people; blue: the room's own.)
+    static const bool mark = [] {
+        const char* const v = std::getenv("TTT2_RT_LIGHT_MARK");
+        return v != nullptr && *v == '1';
+    }();
     constexpr std::string_view kNoMirror = "ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0)); }\n";
     std::string s = glsl;
     const auto input = [&](int v, std::string_view as) {
@@ -1111,6 +1131,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
         else s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") +
+                                      (draw.laid ? "const bool kTlLaid = true;\n" : "const bool kTlLaid = false;\n") +
+                                      (mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") +
                                       (draw.painted ? "const bool kTlPainted = true;\n" : "const bool kTlPainted = false;\n") + std::string(kStage) +
                                       "ivec4 tl_mapped(vec4 t) { return floatBitsToInt(vec4(0.5 * tl_here, t.w)); }\n\n");
         if (places != 0) s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");

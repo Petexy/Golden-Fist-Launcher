@@ -61,8 +61,9 @@ struct LightDraw {
     bool in_the_air = false; // haze, dust: lit from all sides by the light at its place
     bool glass = false;      // a fighter's part one sees through: it has rays of its own
     bool wide = false;       // solid and of many triangles: no small lamp
+    bool laid = false;       // the stage's, blended, where its ground repeats: a layer over that ground has the ground's light
     bool painted = false;    // the stage's, and its vertex light has paint in it: the hue stays
-    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
+    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
 // The same for a draw: some of a fighter's parts are told from the stage's only so.

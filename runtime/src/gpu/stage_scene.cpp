@@ -351,7 +351,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (in(hand.far, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kFar;
             if (in(hand.painted, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kPainted;
             const bool card = in(hand.cards, model.pack, model.number, k); // (its program knows no light: nothing to keep in it)
-            if (card) material.mesh.flags = (material.mesh.flags & ~uint32_t{RoomLight::kShines}) | RoomLight::kFar;
+            if (card) material.mesh.flags &= ~uint32_t{RoomLight::kShines};
             if (cards.size() < picture_numbers.size()) cards.resize(picture_numbers.size(), true);
             for (const int32_t p : {material.mesh.picture, material.mesh.bumps, material.mesh.mask}) {
                 if (p >= 0 && !card) cards[static_cast<size_t>(p)] = false;

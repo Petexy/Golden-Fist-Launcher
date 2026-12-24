@@ -1140,7 +1140,7 @@ struct Renderer::LightPlace {
         float world[16] = {}, seen[16] = {}; // as the file has it; as the title drew it the last time
         uint64_t seen_frame = 0;
         RoomLight::OwnLook known;
-        bool moves = false;
+        bool moves = false, faded = false;
         float place[3] = {}; // (then: in the stage, the last time)
     };
     std::vector<GroundPart> ground_parts;
@@ -2211,6 +2211,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
             draw.light_map = -1;
         }
     }
+    draw.laid = blends && !x.place().ground.empty() && !draw.vertex.skinned;
     if (draw.vertex.colours != 0) draw.painted = light_painted(d);
     return true;
 }
@@ -2255,6 +2256,7 @@ void Renderer::light_ground(std::vector<GroundTile>& out) const {
         t.structure = g.structure;
         t.first = g.first;
         t.parts = g.parts;
+        t.faded = g.faded && g.seen_frame + 2 >= frame_number_; // (tulips close to the camera)
         if (g.moves) {
             std::memcpy(t.world, g.seen, sizeof(t.world));
             continue;
@@ -2284,7 +2286,7 @@ const latte::RayCaster& Renderer::light_ground_part(uint32_t part, MovingThing& 
 }
 
 // A draw of the scene that is a tile's: where the title has it. False: none.
-bool Renderer::light_ground_note(const Draw& d, const float* world) {
+bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded) {
     LightPlace& p = light_->place();
     if (p.ground.empty() || d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
     LightPlace::Ground* best = nullptr;
@@ -2318,6 +2320,7 @@ bool Renderer::light_ground_note(const Draw& d, const float* world) {
     if (best == nullptr) return false;
     std::memcpy(best->seen, world, sizeof(best->seen));
     best->seen_frame = frame_number_;
+    best->faded = faded;
     if (best->moves) std::copy(in_stage + 12, in_stage + 15, best->place);
     return true;
 }
@@ -2414,7 +2417,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         p.count = d.count;
         std::memcpy(p.world, world, 64);
     }
-    if (!map && light_ground_note(d, world)) return;
+    if (!map && light_ground_note(d, world, ((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) != 0)) return;
     // The marks: so many indices, the first one's vertex at its place. They say
     // which place the title shows, and where it stands.
     if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return;
@@ -2910,7 +2913,7 @@ void Renderer::light_moving(const TracedFrame& t) {
     light_begin_draw(t, x.draw_things);
     for (size_t i = 0; i < x.things.size(); ++i) {
         const MovingThing& m = x.things[i];
-        if (m.strands || m.loose || m.triangles == 0) continue;
+        if (m.strands || m.loose || m.faded || m.triangles == 0) continue;
         // As the scene draws it, once that was seen; something it no longer draws casts its shadow and is not shown.
         const auto shown = m.ground ? x.shown_things.end() : x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
         if (shown != x.shown_things.end() && shown->second.frame + 3 < frame_number_) continue;
@@ -3130,6 +3133,13 @@ void Renderer::light_statistics() {
     if (x.passes != 0 && x.timed != 0) {
         const double m = static_cast<double>(x.passes);
         const auto ms = [&](uint32_t part) { return x.times[part] != 0 ? x.sum[part] / static_cast<double>(x.times[part]) : 0.0; };
+        size_t tiles = 0, moving = 0, faded = 0;
+        for (const LightPlace::Ground& g : x.place().ground) {
+            if (g.seen_frame + 2 < frame_number_) continue;
+            ++(g.moves ? moving : tiles);
+            faded += g.faded;
+        }
+        if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu faded), %zu parts\n", x.place().ground.size(), tiles, faded, moving);
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
                              "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s\n",

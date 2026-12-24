@@ -81,7 +81,7 @@ struct Hand {
     // the sky gives the light of its own picture, times `night`.
     std::optional<Sun> sun = {};
     bool sky_picture = false;
-    std::vector<Parts> cards = {};    // flat pictures of people and such: the title's look, but they throw back light and give none
+    std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
