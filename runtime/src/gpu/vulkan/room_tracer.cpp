@@ -986,8 +986,10 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.beams = scene.beams;
     std::memcpy(out.gloss, scene.gloss, sizeof(out.gloss));
     out.added = scene.added;
-    out.mark_indices = scene.mark_indices;
-    std::memcpy(out.mark_place, scene.mark_place, sizeof(out.mark_place));
+    out.marks = scene.marks;
+    out.own_looks = scene.own_looks;
+    out.loose = scene.loose;
+    out.strongest_leads = scene.strongest_leads;
     std::string why;
     if (!out.sound(why)) throw Failed{"what came out is not sound: " + why};
     out.mean_colours();

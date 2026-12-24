@@ -53,13 +53,15 @@ struct RoomScene {
     std::vector<RoomLight::Lamp> lamps;       // the first shines from `bulbs`
     std::vector<float> bulbs;                 // rows of four: place, radius of its glow (0: the usual)
     std::vector<uint32_t> beams;              // lamps whose beam shows
+    bool strongest_leads = false;             // as RoomLight's
     float night[3] = {}; // what a ray brings that meets the sky (kSky)
     std::vector<Burst> bursts;
     Air air;
     float gloss[7] = {};                      // as RoomLight's
     std::vector<RoomLight::Added> added;      // as RoomLight's
-    uint32_t mark_indices = 0;                // as RoomLight's
-    float mark_place[2] = {};
+    std::vector<RoomLight::Mark> marks;       // as RoomLight's
+    std::vector<RoomLight::OwnLook> own_looks;
+    std::vector<RoomLight::Loose> loose;
 };
 
 } // namespace cafe::gpu

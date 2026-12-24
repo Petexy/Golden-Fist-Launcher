@@ -18,8 +18,10 @@
 
 namespace cafe::gpu::stage {
 
-// Our own numbers for one stage. Models and their parts are named by where
-// they stand in the stage's lists: pack, number, part.
+// Our own numbers for one stage in one of its states: whole, or after a wall,
+// a floor or a rail of it broke and the fight went on in the place behind.
+// Models and their parts are named by where they stand in the stage's lists:
+// pack, number, part.
 struct Hand {
     struct Models {
         uint32_t pack, first, last;
@@ -44,9 +46,9 @@ struct Hand {
 
     const char* archive;             // where the stage's files are,
     uint32_t first_entry, entries;   // from the entry of that name hash on
-    std::vector<Models> models;      // shown before a floor breaks
+    std::vector<Models> models;      // the title shows in this state, and what else is still there
     std::vector<Parts> left_out;     // of those
-    std::vector<Parts> sky, lamp_parts;
+    std::vector<Parts> sky, lamp_parts, far; // (far: RoomLight::kFar)
     Parts bulbs;                     // each piece of it is a bulb of the first lamp
     float bulb, high_bulb, high;     // mm: how far its glow goes round one; round those above that height
     std::vector<Kind> kinds;
@@ -56,11 +58,20 @@ struct Hand {
     RoomScene::Air air;
     Vec3 fight;                      // its middle, at chest height
     std::vector<float> burst_seen;   // what far houses leave of each burst
-    Parts mark;                      // the part the stage is known by among a frame's draws
+    std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
+    std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
+    bool strongest_leads = false;    // RoomLight's
     bool flat_mirror;                // floors mirror as strongly from above as from the side
     uint32_t triangles;              // the room's: another number is another version of the game
+    struct Points {                  // where the stored light lies closest (mm): round the place of the fight, and in the box of the place
+        Vec3 middle{0, 8000, -1000};
+        float near = 13500;
+        Vec3 low{-16000, -1e9f, -16000}, high{16000, 16500, 14000};
+        float out_of_it = 1500;      // how far apart they lie on what reaches out of the box
+    } points;
+    const Hand* broken = nullptr;    // the state after this one
 };
-// Rosa Flamenco.
+// Rosa Flamenco: the room, and the yard below its balcony once the rail broke.
 const Hand& bar();
 
 // `files`: the stage's, unpacked, in the archive's order. False (and `why`) if

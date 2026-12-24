@@ -12,6 +12,8 @@ namespace cafe::gpu::stage {
 
 struct Loaded {
     RoomScene scene;
+    std::optional<RoomScene> broken; // of hand.broken
+    std::string why_broken;          // none though there is such a state
     std::optional<fireworks::Show> fireworks;
 };
 // None (and `why`) if a file is missing, damaged or of another version of the

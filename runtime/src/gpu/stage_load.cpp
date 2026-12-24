@@ -69,6 +69,13 @@ static std::optional<Loaded> load_all(const Hand& hand, std::string& why) {
     out.fireworks = show.get();
     if (!read) return std::nullopt;
     if (out.fireworks) put_bursts(*out.fireworks, hand, out.scene);
+    if (hand.broken != nullptr) {
+        if (read_scene(files, *hand.broken, out.broken.emplace(), out.why_broken)) {
+            if (out.fireworks) put_bursts(*out.fireworks, *hand.broken, *out.broken);
+        } else {
+            out.broken.reset();
+        }
+    }
     return out;
 }
 

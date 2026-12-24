@@ -33,6 +33,8 @@ struct RoomLight {
         kSky = 1,        // keeps the title's look, casts nothing
         kShines = 2,     // by itself: no light of the title's on it
         kLampPart = 4,   // where the title's own light on it is above 1
+        kFar = 8,        // scenery far off, in the light of lamps of its own: keeps the title's look, and is in the light's way like all else
+        kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
     };
@@ -54,6 +56,7 @@ struct RoomLight {
     struct Picture {
         uint32_t width = 0, height = 0;
         std::vector<uint8_t> pixels; // RGBA
+        uint32_t id = 0;             // the title's number for it; 0: none known
     };
 
     std::vector<Vertex> vertices;
@@ -78,6 +81,7 @@ struct RoomLight {
     // Lamps whose beam shows in the haze; and polished stone that shines a
     // little more than the title has it: a box, and how much.
     std::vector<uint32_t> beams;
+    bool strongest_leads = false; // no lamp reaches all of the place: a fighter's key light is the strongest where it stands
     float gloss[7] = {};
 
     // What the title adds to the picture for the air in its lamps' light, by its
@@ -90,10 +94,35 @@ struct RoomLight {
     };
     std::vector<Added> added;
 
-    // How the stage is known among a frame's draws: a mesh of so many indices
-    // that starts at this place.
-    uint32_t mark_indices = 0;
-    float mark_place[2] = {}; // x and z
+    // What keeps the title's look (kSky, kFar), by its indices: the title's own
+    // light stays in its shader. A hash of its strip's start says which it is.
+    struct OwnLook {
+        uint32_t indices = 0, strip = 0;
+    };
+    std::vector<OwnLook> own_looks;
+    // The pieces that break off: known so, and by their first vertex.
+    struct Loose {
+        uint32_t indices = 0, strip = 0;
+        float place[3] = {};
+    };
+    std::vector<Loose> loose;
+    static constexpr uint32_t kStripStart = 64;
+    // `at`: 16-bit indices, high byte first; `count`: of the whole strip.
+    static uint32_t strip_hash(const uint8_t* at, uint32_t count) {
+        uint32_t h = 2166136261u;
+        for (uint32_t i = 0; i < 2 * (count < kStripStart ? count : kStripStart); ++i) h = (h ^ at[i]) * 16777619u;
+        return h;
+    }
+
+    // How the stage, and which state of it (before or after something of it
+    // broke), is known among a frame's draws: any of these meshes, of so many
+    // indices, whose first vertex is at this place of the model.
+    struct Mark {
+        uint32_t indices = 0;
+        float place[3] = {}; // (y no number: any)
+        float turned[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, at[3] = {}; // the model in the stage: rows
+    };
+    std::vector<Mark> marks;
 
     // Whether every index leads into its table and every number is one.
     bool sound(std::string& why) const;

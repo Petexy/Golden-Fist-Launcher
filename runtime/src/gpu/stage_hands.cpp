@@ -3,21 +3,29 @@
 
 #include "gpu/stage_scene.h"
 
+#include <initializer_list>
+#include <utility>
+
 namespace cafe::gpu::stage {
 
-const Hand& bar() {
+namespace {
+
+constexpr Vec3 kDown{0, -1, 0};
+
+// Rosa Flamenco, whole: a hall on the first floor with its balcony.
+Hand bar_whole() {
     enum : uint32_t { kChandelier, kSpot, kOuterSpot, kSignSpot, kPendant, kSconce, kLantern, kCorridor, kNeonGreen, kNeonViolet, kNeonRed,
                       kSmallSign, kBottles, kBottlesDim, kShelf, kStreet };
-    constexpr Vec3 kDown{0, -1, 0};
-    static const Hand hand{
+    return {
         .archive = "content/hdd/data001",
         .first_entry = 0xEBBD1F11,
         .entries = 34,
-        .models = {{0, 2, 2}, {1, 0, 0}, {1, 2, 8}, {1, 11, 17}, {1, 33, 33}, {2, 6, 13}, {3, 0, 0}, {3, 37, 37}, {3, 39, 39}, {3, 43, 45},
-                   {4, 1, 2}, {4, 4, 5}, {4, 8, 8}},
+        .models = {{0, 2, 2}, {1, 0, 0}, {1, 2, 17}, {1, 33, 33}, {2, 6, 13}, {3, 0, 0}, {3, 37, 37}, {3, 39, 39}, {3, 41, 45},
+                   {4, 1, 2}, {4, 4, 5}, {4, 7, 8}},
         .left_out = {{4, 1, 14, 14}},
         .sky = {{0, 2, 0, 1}, {0, 2, 9, 9}, {0, 2, 28, 29}, {1, 33, 0, 3}, {1, 33, 5, 5}},
         .lamp_parts = {{1, 8, 0, 1}, {1, 11, 5, 5}, {1, 16, 5, 5}, {1, 12, 6, 6}, {1, 14, 6, 6}, {2, 6, 4, 5}, {2, 7, 18, 19}, {2, 9, 1, 1}},
+        .far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {1, 33, 4, 7}}, // (1/3, 1/4: chains of bulbs over the yard)
         .bulbs = {1, 8, 1, 1},
         .bulb = 190, .high_bulb = 300, .high = 13700,
         .kinds = {
@@ -86,11 +94,67 @@ const Hand& bar() {
         .air = {{57, 13, 71}, {-10500, 7040, -13700}, {375, 250, 25500.0f / 70}},
         .fight = {0, 8300, -2900},
         .burst_seen = {1, 1, 0.805f, 0.975f, 1, 0.432f, 0.955f, 0.785f},
-        .mark = {4, 1, 0, 0},
+        .loose = {{5, 0, 21}, {5, 23, 38}, {5, 40, 55}, {5, 57, 72}, {5, 74, 89}, {5, 95, 110}},
+        .marks = {{1, 33, 33}, {2, 6, 9}, {3, 37, 37}, {3, 39, 39}, {3, 43, 45}, {4, 1, 2}, {4, 4, 5}, {4, 7, 8}},
         .flat_mirror = true,
-        .triangles = 170765,
+        .triangles = 177839,
+        .points = {},
     };
-    return hand;
+}
+
+// The rail of the balcony broke: the fight goes on in the yard in front of the
+// house, 7 m below. The hall is still there (the title leaves its furniture and
+// floor out; its light falls out as before). The lamps' places are those of
+// their meshes: small ones in the ground, lanterns on the garden's wall, the
+// lit windows.
+Hand bar_broken() {
+    Hand h = bar_whole();
+    h.models = {{0, 2, 2}, {1, 0, 32}, {2, 0, 9}, {3, 0, 21}, {3, 35, 35}, {4, 0, 2}, {4, 4, 5}};
+    h.left_out.push_back({4, 0, 16, 16}); // (as the hall's: a sheet for its mirror picture)
+    h.left_out.push_back({4, 1, 15, 48}); // (the yard as it is seen from the balcony before)
+    h.sky = {{0, 2, 0, 1}, {0, 2, 9, 9}, {0, 2, 28, 29}};
+    h.far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {2, 0, 0, 0}, {2, 3, 0, 2}, {2, 4, 0, 2}, {2, 5, 0, 5}, {4, 0, 0, 2}, {3, 3, 6, 6}, {3, 4, 4, 4}, {3, 5, 4, 4}, {3, 6, 4, 4}}; // (and the rooms behind the lit windows: seen through their curtains alone, lit from inside; their light is kWindow's)
+    for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 0, 14, 15}, {1, 19, 0, 0}, {1, 20, 0, 0}, {1, 22, 0, 0}, {1, 24, 0, 0}, {1, 25, 1, 1}, {1, 26, 0, 0}, {1, 27, 0, 0},
+                                                                    {1, 29, 0, 0}, {1, 31, 0, 0}, {1, 32, 0, 0}, {2, 3, 2, 2}, {2, 4, 2, 2}, {2, 5, 3, 5}}) {
+        h.lamp_parts.push_back(p);
+    }
+    h.marks = {{1, 18, 32}, {2, 0, 5}, {3, 2, 21}, {3, 35, 35}, {4, 0, 0}};
+    // (Of the hall's own lamps those whose light gets out of it.)
+    std::erase_if(h.lamps, [](const Hand::Lamp& l) { return l.place[0] > 11000 && l.place[2] > -20000; });
+    std::erase_if(h.lamps, [](const Hand::Lamp& l) { return l.place[0] < -20000 || (l.place[0] == 10120 && l.place[1] < 10000); });
+    const uint32_t kGround = static_cast<uint32_t>(h.kinds.size()), kGarden = kGround + 1, kWindow = kGround + 2;
+    h.kinds.push_back({100, false, {{45, {3.5f, 2.3f, 1.0f}}, {75, {1.2f, 0.8f, 0.36f}}}});
+    h.kinds.push_back({100, false, {{180, {1.2f, 0.75f, 0.32f}}}});
+    h.kinds.push_back({600, false, {{40, {11, 7.2f, 3.3f}}, {65, {11, 7.4f, 3.3f}}, {88, {5.5f, 3.6f, 1.65f}}}}); // (the lamps behind it, spread by glass and curtain)
+    for (const auto& [x, z] : std::initializer_list<std::pair<float, float>>{{-12530, -17400}, {-12530, -11350}, {-12270, -23000}, {-9980, -26920}, {-6590, -11350}, {-4950, -28580}, {0, -28580},
+                                                                             {20, -11350}, {4960, -28580}, {6610, -11350}, {10000, -26930}, {12270, -23020}, {12530, -17420}, {12530, -11390}}) {
+        h.lamps.push_back({kGround, {x, 60, z}, {0, 1, 0}});
+    }
+    for (const auto& [x, z] : std::initializer_list<std::pair<float, float>>{{-14920, -14500}, {-14920, -20510}, {-13590, -26430}, {-8850, -30560}, {-2800, -30560},
+                                                                             {2660, -30560}, {8820, -30490}, {13520, -26600}, {14980, -20450}, {14980, -14470}}) {
+        h.lamps.push_back({kGarden, {x, 1270, z}, kDown});
+    }
+    for (int i = 0; i < 7; ++i) h.lamps.push_back({kWindow, {-9000 + 3600.0f * static_cast<float>(i), 2500, -9750}, {0, 0, -1}});
+    for (float& g : h.gloss) g = 0;
+    h.air = {{58, 22, 43}, {-14250, 40, -30500}, {500, 400, 500}}; // (up to the balcony: the fall)
+    h.points = {{0, 500, -20000}, 12500, {-18500, -1e9f, -36500}, {18500, 16900, -8900}, 700};
+    h.burst_seen = {0.97f, 0.96f, 0.84f, 0.98f, 0.98f, 0.42f, 0.98f, 0.73f}; // (what the tracer lets through: the cathedral)
+    h.flat_mirror = false;
+    h.strongest_leads = true;
+    h.triangles = 227166;
+    return h;
+}
+
+} // namespace
+
+const Hand& bar() {
+    static const Hand broken = bar_broken();
+    static const Hand whole = [] {
+        Hand h = bar_whole();
+        h.broken = &broken;
+        return h;
+    }();
+    return whole;
 }
 
 } // namespace cafe::gpu::stage

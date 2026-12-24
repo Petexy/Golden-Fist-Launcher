@@ -625,6 +625,7 @@ private:
         uint32_t index_address = 0, index_count = 0, base_vertex = 0; // the title's draw
         uint8_t cull = 0; // 1 front, 2 back
         bool counter_clockwise = true, tested = false, strands = false;
+        bool loose = false; // a broken piece of the stage
         float world[16] = {};
         // One of the stage's people: with its picture, and where its coordinates in it are.
         bool person = false;
@@ -633,6 +634,7 @@ private:
         uint32_t corner_stride = 0;
     };
     void ray_things(std::vector<MovingThing>& out) const;
+    void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);
     // The stage's people, whom the title's shadow map does not know (traced light).
     void ray_written(uint32_t address, uint32_t stride, uint32_t vertices); // vertices the GPU writes
@@ -655,8 +657,14 @@ private:
     void light_made(); // (at a pass's start: what is ready is taken into use)
     RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
     void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
+    struct LightPlace;
     void light_free(RayLight* light);
-    bool light_fill(RayLight& light, const RoomLight& room);
+    void light_free(LightPlace* place);
+    LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other);
+    bool light_frames(RayLight& light);
+    void light_set(LightPlace& place);
+    void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;
+    bool light_own_look(const Draw& d) const;
     VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
     void light_moving(const latte::TracedFrame& t);
     void light_beams(const Target* color);
@@ -680,6 +688,7 @@ private:
     void light_left_out();
     // Where the stage stands, as last seen; a place in the world -> one in it.
     void light_stage(float out[16]) const;
+    size_t light_shows() const;
     bool light_from_stage(const float world[16], float out[16]) const;
     void light_statistics();
     // A view as wide as its picture, at a size where that is no whole number of
