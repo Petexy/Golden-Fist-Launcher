@@ -748,6 +748,18 @@ std::string first_picture(const std::string& glsl) {
     return "v" + number + ".xy";
 }
 
+// Fur (the bears'): a vertex colour chooses between the light all the others
+// have and the key light on the strands alone. Where it is all strands (their
+// backs and bellies) nothing would be there but the lamp: the strands get what
+// comes from around as well. Its shader takes the key light nine times (others
+// three or six times), the last three for the strands.
+void fur_strands(std::string& glsl) {
+    constexpr std::string_view key = "cbp8.v[4u]";
+    const size_t start = main_at(glsl);
+    if (count(std::string_view(glsl).substr(start), key) != 9) return;
+    for (int k = 0; k < 3; ++k) glsl.replace(glsl.rfind(key), key.size(), "tl_all");
+}
+
 } // namespace
 
 std::string_view traced_light_library() { return kLibrary; }
@@ -945,6 +957,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp8.v[1u]", "tl_fill_way");
             replace_all(s, "cbp8.v[2u]", "tl_other_way");
             replace_all(s, "cbp8.v[3u]", "tl_way");
+            fur_strands(s);
             replace_all(s, "cbp8.v[4u]", "tl_key");
             replace_all(s, "cbp8.v[5u]", fills ? "tl_fill" : "uvec4(0u)");
             replace_all(s, "cbp8.v[6u]", two ? "tl_other" : "uvec4(0u)");
