@@ -113,7 +113,7 @@ Hand bar_broken() {
     h.left_out.push_back({4, 0, 16, 16}); // (as the hall's: a sheet for its mirror picture)
     h.left_out.push_back({4, 1, 15, 48}); // (the yard as it is seen from the balcony before)
     h.sky = {{0, 2, 0, 1}, {0, 2, 9, 9}, {0, 2, 28, 29}};
-    h.far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {2, 0, 0, 0}, {2, 3, 0, 2}, {2, 4, 0, 2}, {2, 5, 0, 5}, {4, 0, 0, 2}}; // (and the rooms behind the lit windows: seen through their curtains alone, their light is kWindow's)
+    h.far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {2, 0, 0, 0}, {2, 3, 0, 2}, {2, 4, 0, 2}, {2, 5, 0, 5}, {4, 0, 0, 2}, {3, 3, 6, 6}, {3, 4, 4, 4}, {3, 5, 4, 4}, {3, 6, 4, 4}}; // (and the rooms behind the lit windows: seen through their curtains alone, lit from inside; their light is kWindow's)
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 0, 14, 15}, {1, 19, 0, 0}, {1, 20, 0, 0}, {1, 22, 0, 0}, {1, 24, 0, 0}, {1, 25, 1, 1}, {1, 26, 0, 0}, {1, 27, 0, 0},
                                                                     {1, 29, 0, 0}, {1, 31, 0, 0}, {1, 32, 0, 0}, {2, 3, 2, 2}, {2, 4, 2, 2}, {2, 5, 3, 5}}) {
         h.lamp_parts.push_back(p);
