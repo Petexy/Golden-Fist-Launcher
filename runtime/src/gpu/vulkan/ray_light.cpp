@@ -2837,6 +2837,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
         x.things.clear();
         t.movers = {};
     }
+    if (x.things.empty()) t.movers = {}; // (a ray that met one of them would look for its row)
     uint32_t words_lit = 0;
     for (const MovingThing& m : x.things) {
         if (!m.strands || m.triangles == 0 || m.stride == 0) continue;

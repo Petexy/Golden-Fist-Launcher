@@ -1056,8 +1056,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   pass they were built in and no other (`ray::ThisPass`, `ray_structure()`).
   The pass in which a stage's mark is seen first builds none, the light being
   off when its shadow map was drawn: nothing stands in the light's way that
-  once. An extra frame uses what was noted in its own frame, or the title's
-  light. (2) Who gives back a buffer or a picture the tables may name says so
+  once. The title's shadow picture is filled by rays in such a pass alone
+  too (`ray_missing()`): with the light off the title draws it itself. An
+  extra frame uses what was noted in its own frame, or the title's light. (2) Who gives back a buffer or a picture the tables may name says so
   first (`ray_let_go()`, `picture_gone()`). (3) A room goes after the last
   submission noted in one of its frames' tables; every pass and lit draw notes
   its own there (`light_free()` waits for it, whoever calls).

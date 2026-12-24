@@ -1739,6 +1739,9 @@ bool Renderer::ray_build(const Target* picture) {
 bool Renderer::ray_missing(const Texture& t) const {
     const RayShadows& x = *rays_;
     const Target* const from = t.viewed != nullptr ? t.viewed : t.source;
+    // (Of another pass: the title has drawn the picture itself since, the light being off, or will. With the
+    // shadows by rays every map is noted, and the last one's structures stay a while: but a stage's tiles do not.)
+    if (!x.structures_of.there() && (!x.shadows || !x.ground.empty() || x.built_frame + 2 < frame_number_)) return false;
     return x.left_out && x.picture != nullptr && from == x.picture;
 }
 
@@ -1954,7 +1957,7 @@ void Renderer::ray_free() {
 bool Renderer::ray_wanted(const Registers& regs) const {
     const RayShadows& x = *rays_;
     // (Built long ago: meshes not drawn since are let go, ray_free.)
-    if (x.picture == nullptr || x.built_frame + kUnused / 2 < frame_number_) return false;
+    if (x.picture == nullptr || x.built_frame + kUnused / 2 < frame_number_ || (!x.structures_of.there() && !x.ground.empty())) return false;
     const uint32_t base = kResourceBase + (resource::kPsTexture + kShadowSlot) * resource::kWords * 4;
     if ((regs[base + 24] >> 30) != (resource::kTypeValidTexture >> 30)) return false;
     return ((regs[base + 8] << 8) & ~0x700u) == (x.picture->address & ~0x700u);
@@ -1986,7 +1989,16 @@ bool Renderer::ray_skinned(const ShaderModule* vs, const abi::DrawConstants& dc)
 bool Renderer::ray_on() const { return rays_ != nullptr && (rays_->shadows || light_on()); }
 
 void Renderer::ray_pass() {
-    if (rays_ != nullptr) rays_->structures_of.next();
+    if (rays_ == nullptr) return;
+    RayShadows& x = *rays_;
+    x.structures_of.next();
+    if (x.shadows) return;
+    // (With the traced light alone nobody notes a map while the light is off:
+    // what the last lit one had stands for nothing in this pass.)
+    x.open = x.left_out = false;
+    x.casters.clear();
+    x.matrix_set = false;
+    x.failed = nullptr;
 }
 
 void Renderer::ray_used() {
@@ -2066,6 +2078,11 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
             light_ground_part(*g.place, g.first + which % RayShadows::kGroundParts, t);
             std::memcpy(t.world, g.world, sizeof(t.world));
             continue;
+        }
+        if (which >= x.casters.size()) { // (the map was cleared again since: nothing is known of them any more)
+            if (memory_watched() != 0) std::fprintf(stderr, "ttt2: GPU: ADDRESS CHECK: frame %llu: the casters of this pass are gone, %zu of them listed\n", static_cast<unsigned long long>(frame_number_), x.entries.size());
+            out.clear();
+            return;
         }
         const RayShadows::Caster& c = x.casters[which];
         MovingThing& t = out.emplace_back();
