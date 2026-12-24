@@ -1011,7 +1011,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   and shine, which ask no light in the title, are lit.
 - **Mirrors**: a ray in the place of the painted cube maps. On the stage one
   for four pixels, before its draws; on fighters one from the title's own
-  shader, only where the pixel is the one that is seen. Its light is worked
+  shader, only where the pixel is the one that is seen and the mirror
+  would change it by more than a 64th of white (elsewhere the air's light from
+  that side). Its light is worked
   out where it ends, without rays of its own.
 - **Beams**: in place of the title's painted cones one for each lamp in the
   room's list, twelve steps through its cone at half size, as far as its light
