@@ -251,6 +251,7 @@ int main(int argc, char** argv) {
     if (offscreen) host::start_test_keys();
     if (headless) {
         const int result = run();
+        gpu::finish_cache_writes();
         gpu::dlss5::started(); // (a normal end: no crash, however soon)
         return result;
     }
@@ -261,10 +262,12 @@ int main(int argc, char** argv) {
         finished = true;
     });
     if (!host::run_event_loop([&] { return finished.load(); })) { // window closed
+        gpu::finish_cache_writes();
         gpu::dlss5::started();
         std::_Exit(0);
     }
     title.join();
+    gpu::finish_cache_writes();
     gpu::dlss5::started();
     return result;
 }

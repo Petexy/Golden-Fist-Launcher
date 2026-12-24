@@ -299,6 +299,13 @@ void GX2PrintGPUStatus() {
     const uint64_t retired = gpu::retired_timestamp();
     std::fprintf(stderr, "ttt2: GX2PrintGPUStatus: submitted %llu, retired %llu\n",
                  static_cast<unsigned long long>(submitted), static_cast<unsigned long long>(retired));
+    // (The title asks just before it gives up: which side did not answer.)
+    if (const gpu::AtWork at = gpu::gpu_thread_at_work(); at.timestamp != 0) {
+        std::fprintf(stderr, "ttt2: GX2PrintGPUStatus: the gpu thread has been at submission %llu for %.1f s\n",
+                     static_cast<unsigned long long>(at.timestamp), at.seconds);
+    } else {
+        std::fprintf(stderr, "ttt2: GX2PrintGPUStatus: the gpu thread has done all of it, the GPU has not finished\n");
+    }
 }
 
 } // namespace

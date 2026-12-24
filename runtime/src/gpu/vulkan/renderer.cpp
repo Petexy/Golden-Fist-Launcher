@@ -166,7 +166,9 @@ Renderer::~Renderer() {
     jobs_.stop();
     framegen_stop();
     upscale_stop();
+    drain_cache_writes();
     save_pipeline_cache();
+    drain_cache_writes();
     neural_stop();
 }
 
