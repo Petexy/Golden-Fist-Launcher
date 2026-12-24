@@ -1147,6 +1147,11 @@ struct Renderer::LightPlace {
     std::vector<Ground> ground;
     float ground_step = 0;
     Buffer ground_structures;
+    struct Run { // of one mesh, in those
+        uint32_t first, count, mesh;
+    };
+    std::vector<Run> runs;
+    ShownMeshes meshes_shown;
     uint32_t beam_lamps[8] = {}, beams = 0, bursts = 0;
     float gloss[2][4] = {};
     float grid_step[4] = {};
@@ -1243,6 +1248,12 @@ struct Renderer::RayLight {
         float world[16];
     };
     std::vector<Part> parts, last_parts; // the stage's draws with a place, this pass's and the last one's
+    struct Drew {
+        uint32_t indices;
+        float start[3], at[3]; // its first vertex: in the model, in the world
+    };
+    std::vector<Drew> drew; // the scene's draws of this pass
+    ShownMeshes::View view{}; // its camera, in the world
     float marked[16] = {};
     bool marked_now = false, stage_now = false; // (stage_now: `stage` is this pass's)
 
@@ -1676,6 +1687,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.strongest_leads = room.strongest_leads;
     x.painted = room.painted;
     x.sight = room.sight;
+    x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
     x.counts[2] = static_cast<uint32_t>(room.meshes.size());
@@ -1706,6 +1718,11 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
             }
             const VkCullModeFlags modes[3] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT};
             if (list.size() != first) x.draws.push_back({first, static_cast<uint32_t>(list.size()) - first, modes[cull], tested});
+            for (uint32_t i = first; i < list.size(); ++i) {
+                const uint32_t mesh = room.triangles[list[i]].mesh;
+                if (i == first || x.runs.back().mesh != mesh) x.runs.push_back({i, 0, mesh});
+                ++x.runs.back().count;
+            }
         }
     }
     std::vector<uint32_t> corners;
@@ -2134,6 +2151,29 @@ void Renderer::light_pass() {
     RayLight& x = *light_;
     ++x.pass;
     x.failed = false;
+    // What of the room the title left out of the last picture, though it was in view.
+    if (x.marked_now && x.prepared + 1 == x.pass && x.prepared_place == x.here && !x.drew.empty()) {
+        float back[16];
+        turned_back(x.marked, back);
+        const auto turned = [&](const float* v, float w, float* out) {
+            for (int c = 0; c < 3; ++c) out[c] = v[0] * back[c] + v[1] * back[4 + c] + v[2] * back[8 + c] + w * back[12 + c];
+        };
+        ShownMeshes& shown = x.place().meshes_shown;
+        for (const RayLight::Drew& d : x.drew) {
+            float at[3];
+            turned(d.at, 1, at);
+            shown.drew(d.indices, d.start, at);
+        }
+        ShownMeshes::View v = x.view;
+        turned(x.view.eye, 1, v.eye);
+        turned(x.view.right, 0, v.right);
+        turned(x.view.up, 0, v.up);
+        turned(x.view.back, 0, v.back);
+        shown.next(v);
+    } else {
+        x.place().meshes_shown.forget();
+    }
+    x.drew.clear();
     // (The room's place comes from its mark; the parts' step from that pass
     // carries it into the next one, before the mark is drawn.)
     if (x.marked_now) {
@@ -2451,6 +2491,12 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             return;
         }
     }
+    if (!map && x.drew.size() < 4096 && first_vertex()) {
+        RayLight::Drew& o = x.drew.emplace_back();
+        o.indices = d.count;
+        std::memcpy(o.start, place, sizeof(place));
+        for (int c = 0; c < 3; ++c) o.at[c] = place[0] * world[c] + place[1] * world[4 + c] + place[2] * world[8 + c] + world[12 + c];
+    }
     if (x.marked_now) return;
     for (size_t i = 0; i < RayLight::kPlaces; ++i) {
         const size_t which = (x.here + i) % RayLight::kPlaces;
@@ -2544,6 +2590,13 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             t.back[i] = view[4 * i + 2];
             t.eye[i] = -(view[12] * view[4 * i] + view[13] * view[4 * i + 1] + view[14] * view[4 * i + 2]);
         }
+        std::copy(t.eye, t.eye + 3, x.view.eye);
+        std::copy(t.right, t.right + 3, x.view.right);
+        std::copy(t.up, t.up + 3, x.view.up);
+        std::copy(t.back, t.back + 3, x.view.back);
+        x.view.wide = 1 / lens[0];
+        x.view.high = 1 / lens[5];
+        x.view.near = std::max(0.0f, lens[14] / (lens[10] - 1));
         t.lens[0] = 1 / lens[0];
         t.lens[1] = 1 / lens[5];
         t.lens[2] = lens[10];
@@ -3094,7 +3147,21 @@ void Renderer::light_room(const TracedFrame& t) {
         job.tested = l.tested;
         vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
         vkCmdSetCullMode(c, l.cull);
-        vkCmdDraw(c, l.count * 3, 1, 0, 0);
+        const ShownMeshes& shown = x.place().meshes_shown;
+        if (shown.left_out() == 0) {
+            vkCmdDraw(c, l.count * 3, 1, 0, 0);
+            continue;
+        }
+        uint32_t from = l.first; // (all but what the title leaves out)
+        const auto draw = [&](uint32_t to) {
+            if (to != from) vkCmdDraw(c, (to - from) * 3, 1, (from - l.first) * 3, 0);
+        };
+        for (const LightPlace::Run& r : x.place().runs) {
+            if (r.first < l.first || r.first >= l.first + l.count || !shown.left_out(r.mesh)) continue;
+            draw(r.first);
+            from = r.first + r.count;
+        }
+        draw(l.first + l.count);
     }
     vkCmdEndRendering(c);
     barrier();

@@ -67,6 +67,7 @@ struct RoomScene {
     std::vector<RoomLight::Loose> loose;
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f;                       // as RoomLight's
+    std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
 };
 
 } // namespace cafe::gpu

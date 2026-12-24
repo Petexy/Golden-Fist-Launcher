@@ -310,19 +310,36 @@ float tl_free(TlFrame f, vec3 from, vec3 way, float far, bool solid_first) {
     return rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT ? left : 0.0;
 }
 float tl_free(TlFrame f, vec3 from, vec3 way, float far) { return tl_free(f, from, way, far, false); }
-// The room's triangle right here (a ray of a few centimetres, in room space).
+// The room's triangle right here (a ray of a few centimetres, in room space):
+// of all that lie so near the one nearest to the place. Not one that is never
+// drawn from this side (the back of a sheet that lies in a wall's own plane
+// has the night inside of the wall), nor one without light of its own.
 bool tl_find(TlFrame f, vec3 p, vec3 way, out uint triangle, out vec2 b) {
     triangle = 0u;
     b = vec2(0.0);
     way = tl_unit(way);
     if (f.room == uvec2(0u) || !tl_good(p, way, 60.0)) return false;
+    TlNumbers all = TlNumbers(f.triangles), meshes = TlNumbers(f.meshes);
+    TlRows v = TlRows(f.vertices);
     rayQueryEXT q;
-    rayQueryInitializeEXT(q, accelerationStructureEXT(f.room), gl_RayFlagsOpaqueEXT, 0xFFu, p - 30.0 * way, 0.0, way, 60.0);
-    rayQueryProceedEXT(q);
-    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
-    triangle = uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
-    b = rayQueryGetIntersectionBarycentricsEXT(q, true);
-    return true;
+    rayQueryInitializeEXT(q, accelerationStructureEXT(f.room), gl_RayFlagsNoOpaqueEXT, 0xFFu, p - 30.0 * way, 0.0, way, 60.0);
+    float best = 1e9;
+    int turns = 0;
+    while (turns++ < 64 && rayQueryProceedEXT(q)) {
+        uint t = min(uint(rayQueryGetIntersectionPrimitiveIndexEXT(q, false)), f.counts.x - 1u);
+        if (all.v[t * 3u + 1u].y == 0u) continue;
+        uvec4 c = all.v[t * 3u];
+        uint what = meshes.v[min(c.w, f.counts.z - 1u) * 4u].x, unseen = (what >> 4) & 3u;
+        vec3 o = v.v[c.x * 5u].xyz;
+        float side = dot(cross(v.v[c.y * 5u].xyz - o, v.v[c.z * 5u].xyz - o), way);
+        if ((unseen == 2u && side > 0.0) || (unseen == 1u && side < 0.0)) continue;
+        float off = abs(rayQueryGetIntersectionTEXT(q, false) - 30.0) + ((what & 0x300u) != 0u ? 0.5 : 0.0); // (of two in one plane the solid one)
+        if (off >= best) continue;
+        best = off;
+        triangle = t;
+        b = rayQueryGetIntersectionBarycentricsEXT(q, false);
+    }
+    return best < 1e9;
 }
 // The nearest moving thing on the way: which, which triangle, where on it, how far.
 bool tl_nearest(TlFrame f, vec3 from, vec3 way, float far, out uint thing, out uint triangle, out vec2 b, out float t) {

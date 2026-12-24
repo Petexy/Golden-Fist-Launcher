@@ -183,6 +183,9 @@ int main() {
     float there[3];
     for (int c = 0; c < 3; ++c) there[c] = mark.place[0] * mark.turned[0][c] + mark.place[1] * mark.turned[1][c] + mark.place[2] * mark.turned[2][c] + mark.at[c];
     assert(near(there[0], -1000) && near(there[1], 1000) && near(there[2], -4000));
+    // Each material as the title's own draw: its indices, its first vertex, where that stands.
+    assert(s.drawn.size() == 4 && s.drawn[0].indices == 5 && s.drawn[1].indices == 65 && near(s.drawn[1].start[1], 0));
+    for (int c = 0; c < 3; ++c) assert(near(s.drawn[1].at[c], there[c]));
     const RoomLight::Mesh& floor = s.materials[0].mesh;
     assert(floor.flags == 2u << RoomLight::kCullShift && floor.test == 7 && floor.picture == 0 && floor.picture_wrap == 6);
     assert(floor.mask == 0 && floor.bumps == -1 && near(floor.mirror, 1) && near(floor.mirror_turn, 0.5f));

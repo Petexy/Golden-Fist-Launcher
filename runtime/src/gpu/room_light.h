@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace cafe::gpu {
@@ -142,6 +143,14 @@ struct RoomLight {
 
     // How far a mirror looks (mm).
     float sight = 9e5f;
+    // Each mesh as one of the title's draws: so many indices, the first one's
+    // vertex in its model, and where that stands in the room. As many as
+    // meshes; none for a room from a file.
+    struct Drawn {
+        uint32_t indices = 0;
+        float start[3] = {}, at[3] = {};
+    };
+    std::vector<Drawn> drawn;
     static constexpr uint32_t kStripStart = 64;
     // `at`: 16-bit indices, high byte first; `count`: of the whole strip.
     static uint32_t strip_hash(const uint8_t* at, uint32_t count) {
@@ -163,6 +172,41 @@ struct RoomLight {
     // Whether every index leads into its table and every number is one.
     bool sound(std::string& why) const;
     void mean_colours(); // (Triangle::colour, of a sound one)
+};
+
+// Which of a room's meshes the title shows. It leaves out whole models that
+// stand between its camera and the fighters (a wall, a flower bed, the front
+// of a house when the camera is behind them): what our drawing of the room
+// must leave out too, or it gives the light of the thing in the way to all
+// that is seen behind it. Known by the title's own draws, a picture late: a
+// mesh that was in view and was not drawn is left out of the next picture.
+class ShownMeshes {
+public:
+    struct View { // of the picture that was drawn, in the room
+        float eye[3], right[3], up[3], back[3];
+        float wide, high, near; // the half picture's size one unit deep; the nearest depth it shows
+    };
+    ShownMeshes() = default;
+    explicit ShownMeshes(const RoomLight& room);
+
+    // One of the title's draws of the scene: `start` the place of its first
+    // vertex in the model, `at` that in the room.
+    void drew(uint32_t indices, const float start[3], const float at[3]);
+    // The picture is over.
+    void next(const View& view);
+    void forget(); // nothing is known of the picture before: all of them are drawn
+    bool left_out(uint32_t mesh) const { return mesh < meshes_.size() && meshes_[mesh].left_out; }
+    uint32_t left_out() const { return out_; } // how many
+
+private:
+    struct Mesh {
+        RoomLight::Drawn as;
+        float low[3], high[3];
+        bool seen = false, elsewhere = false, left_out = false; // (elsewhere: drawn, but not at its place: one that moves)
+    };
+    std::vector<Mesh> meshes_;
+    std::unordered_multimap<uint32_t, uint32_t> by_indices_;
+    uint32_t out_ = 0;
 };
 
 // False (and `why`) if the file is not one, is cut short or not sound.
