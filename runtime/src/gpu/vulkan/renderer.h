@@ -587,6 +587,7 @@ private:
                     VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
     void ray_open(); // (before the first of them)
     bool ray_opened() const;
+    void ray_other_draw(bool stream_out); // (one that is not the map's, among them)
     // draw.cpp: the draw of the map into the picture the scene reads.
     bool ray_converts(const Registers& regs, const Draw& d, const Target* color, uint32_t color_count, const Target* depth) const;
     bool ray_convert(const Target* picture);

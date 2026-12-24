@@ -1750,6 +1750,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (color_count == 0 && ray_map(depth) && ((depth_control >> 2) & 1)) ray_open();
         else if (ray_converts(regs, d, colors[0], color_count, depth) && ray_convert(colors[0])) return;
     }
+    if (rays_ != nullptr && ray_opened() && (stream_out || color_count != 0 || !ray_map(depth))) ray_other_draw(stream_out);
 
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
