@@ -971,6 +971,11 @@ the player's own game and never part of the repository).
   numbers. The chandelier stands in the key light's place, the light stored
   for points in the air in one fill light's, the brightest other lamp in the
   other's; skin, cloth, hair, highlights and rims are the title's formulas.
+- **The stage's people** are in no shadow map of the title's. Its GPU writes
+  their vertices before that map is drawn, in one order; a draw of the scene
+  that reads them tells which writing is whose, and from the next frame on
+  they are casters with the pose of that very frame, and lit as fighters are
+  by one ray of each kind (`ray_people()`; `TTT2_RT_LIGHT_PEOPLE=0`: without).
 - **Hair** has the light at its vertices, worked out by a compute pass and
   handed on by the vertex shader (`hand_on_light()`): no grain and no filter
   over its strands. What a shadow caster is (hair or not, how it is culled) is

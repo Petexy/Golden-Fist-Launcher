@@ -143,7 +143,7 @@ struct Renderer::RayShadows {
         return p;
     }
     static VkDeviceAddress at(const Arena& a, const ray::Pieces::Piece& p) { return a.blocks[p.block].address + p.offset; }
-    uint8_t* written(const ray::Pieces::Piece& p) { return data.blocks[p.block].mapped + p.offset; }
+    uint8_t* written_at(const ray::Pieces::Piece& p) { return data.blocks[p.block].mapped + p.offset; }
 
     struct Structure {
         VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
@@ -157,6 +157,7 @@ struct Renderer::RayShadows {
         ray::Pieces::Piece memory;
         uint64_t used = 0;
     };
+    Indices* list_of(const Registers& regs, const Draw& d, VkPrimitiveTopology topology, bool restart, uint64_t& key);
     // Coordinates in the texture at the triangles' corners.
     struct Corners {
         ray::Pieces::Piece memory;
@@ -242,6 +243,10 @@ struct Renderer::RayShadows {
         uint32_t index_address = 0, index_count = 0, base_vertex = 0;
         uint64_t buffer_size = 0;
         bool hair = false;
+        bool person = false; // the stage's; then:
+        VkImageView picture = VK_NULL_HANDLE;
+        VkDeviceAddress corners_at = 0;
+        uint32_t corner_stride = 0;
     };
     std::vector<std::pair<uint32_t, bool>> entries; // the casters' table: which of `casters`, and whether its cut-out triangles
     std::unordered_map<uint64_t, uint64_t> hair;    // draws of hair, by indices' address and number: the last frame
@@ -311,6 +316,30 @@ struct Renderer::RayShadows {
     bool matrix_set = false;
     std::vector<Caster> casters;
     const char* failed = nullptr; // why the title's map stays in use
+    // The stage's people (the traced light alone): the title draws them into no
+    // shadow map. What the scene's draws of them showed the last time; their
+    // vertices are written before the map is drawn, in one order, at an address
+    // of its own each frame: known again as the n-th writing of so many.
+    struct Written {
+        uint32_t address, stride, vertices;
+    };
+    std::vector<Written> written;
+    uint64_t written_frame = UINT64_MAX;
+    struct Person {
+        uint32_t stride = 0, vertices = 0, nth = 0; // the writing
+        uint32_t index_address = 0, index_count = 0, base_vertex = 0;
+        uint64_t indices = 0; // (their list's key)
+        uint8_t cull = 0;
+        bool counter_clockwise = true, up = true;
+        ray::Matrix place{};  // in the stage
+        uint32_t picture[7] = {};
+        uint32_t corners = 0, corner_stride = 0, corner_bytes = 0; // (guest memory)
+        uint64_t seen = 0;
+    };
+    std::vector<Person> people;
+    std::vector<Caster> cast_people; // this frame's: its extra frames have them again
+    std::vector<Person> cast_as;
+
     // The title frame's, for its extra frames, by their place among its draws.
     uint64_t noted_frame = UINT64_MAX;
     std::unordered_map<uint32_t, Caster> noted;
@@ -547,6 +576,43 @@ void Renderer::ray_caster(const Registers& regs, const Draw& d, const ShaderModu
     }
 }
 
+// The draw's index list as triangles (guest memory); null: of no known form.
+Renderer::RayShadows::Indices* Renderer::RayShadows::list_of(const Registers& regs, const Draw& d, VkPrimitiveTopology topology, bool restart, uint64_t& key) {
+    const uint32_t type = regs[reg::VGT_DMA_INDEX_TYPE], swap = (type >> 2) & 3;
+    const bool wide = type & 1;
+    if (wide && swap == 1) return nullptr;
+    const uint32_t marker = regs[reg::VGT_MULTI_PRIM_IB_RESET_INDX];
+    const uint8_t* source = guest_pointer(d.index_address);
+    const uint32_t how[4] = {type, static_cast<uint32_t>(topology), restart, restart ? marker : 0};
+    key = ray::hash(source, size_t{d.count} * (wide ? 4 : 2), ray::hash(how, sizeof(how)));
+    Indices& list = indices[key];
+    if (!list.memory.valid() && list.used == 0) {
+        std::vector<uint32_t> in(d.count);
+        for (uint32_t i = 0; i < d.count; ++i) {
+            uint32_t v;
+            if (wide) {
+                std::memcpy(&v, source + 4 * size_t{i}, 4);
+                if (swap == 2) v = __builtin_bswap32(v);
+            } else {
+                uint16_t h;
+                std::memcpy(&h, source + 2 * size_t{i}, 2);
+                v = swap != 0 ? static_cast<uint16_t>((h >> 8) | (h << 8)) : h;
+            }
+            in[i] = restart && v == marker ? 0xFFFFFFFFu : v;
+        }
+        list.triangles = ray::triangles(in, topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST    ? ray::Topology::kList
+                                            : topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP ? ray::Topology::kStrip
+                                                                                               : ray::Topology::kFan,
+                                        restart);
+        if (!list.triangles.empty()) {
+            const auto [lo, hi] = std::minmax_element(list.triangles.begin(), list.triangles.end());
+            list.first = *lo;
+            list.last = *hi;
+        }
+    }
+    return &list;
+}
+
 void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
                         const abi::DrawConstants& dc, const uint32_t* vb_address, const Target* depth, bool plain,
                         VkPrimitiveTopology topology, bool restart, uint32_t draw_index) {
@@ -699,38 +765,10 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
          topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN)) {
         return give_up("a caster without an index buffer");
     }
-    const uint32_t type = regs[reg::VGT_DMA_INDEX_TYPE], swap = (type >> 2) & 3;
-    const bool wide = type & 1;
-    if (wide ? swap == 1 : false) return give_up("a caster's index format");
-    const uint32_t marker = regs[reg::VGT_MULTI_PRIM_IB_RESET_INDX];
-    const uint8_t* source = guest_pointer(d.index_address);
-    const uint32_t how[4] = {type, static_cast<uint32_t>(topology), restart, restart ? marker : 0};
-    const uint64_t index_key = ray::hash(source, size_t{d.count} * (wide ? 4 : 2), ray::hash(how, sizeof(how)));
-    RayShadows::Indices& list = x.indices[index_key];
-    if (!list.memory.valid() && list.used == 0) {
-        std::vector<uint32_t> in(d.count);
-        for (uint32_t i = 0; i < d.count; ++i) {
-            uint32_t v;
-            if (wide) {
-                std::memcpy(&v, source + 4 * size_t{i}, 4);
-                if (swap == 2) v = __builtin_bswap32(v);
-            } else {
-                uint16_t h;
-                std::memcpy(&h, source + 2 * size_t{i}, 2);
-                v = swap != 0 ? static_cast<uint16_t>((h >> 8) | (h << 8)) : h;
-            }
-            in[i] = restart && v == marker ? 0xFFFFFFFFu : v;
-        }
-        list.triangles = ray::triangles(in, topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST    ? ray::Topology::kList
-                                            : topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP ? ray::Topology::kStrip
-                                                                                               : ray::Topology::kFan,
-                                        restart);
-        if (!list.triangles.empty()) {
-            const auto [lo, hi] = std::minmax_element(list.triangles.begin(), list.triangles.end());
-            list.first = *lo;
-            list.last = *hi;
-        }
-    }
+    uint64_t index_key = 0;
+    RayShadows::Indices* const listed = x.list_of(regs, d, topology, restart, index_key);
+    if (listed == nullptr) return give_up("a caster's index format");
+    RayShadows::Indices& list = *listed;
     list.used = frame_number_;
     if (list.triangles.empty()) return nothing(); // (covers nothing)
     c.indices = &list;
@@ -849,7 +887,7 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
                 split.triangles.insert(split.triangles.end(), tested.begin(), tested.end());
                 if (!corners.empty()) {
                     split.corners = x.take(x.data, corners.size() * 4);
-                    std::memcpy(x.written(split.corners), corners.data(), corners.size() * 4);
+                    std::memcpy(x.written_at(split.corners), corners.data(), corners.size() * 4);
                 }
             }
             split.used = frame_number_;
@@ -863,7 +901,7 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
             RayShadows::Corners& corners = x.corners[corner_key];
             if (!corners.memory.valid()) {
                 corners.memory = x.take(x.data, list.triangles.size() * (swayed ? 8 : 4));
-                uint32_t* out = reinterpret_cast<uint32_t*>(x.written(corners.memory));
+                uint32_t* out = reinterpret_cast<uint32_t*>(x.written_at(corners.memory));
                 for (const uint32_t v : list.triangles) {
                     *out++ = corner(v);
                     if (swayed) {
@@ -888,7 +926,7 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
         c.stride = b.stride;
         if (!shape_memory->valid()) {
             *shape_memory = x.take(x.data, shape->size() * 4);
-            std::memcpy(x.written(*shape_memory), shape->data(), shape->size() * 4);
+            std::memcpy(x.written_at(*shape_memory), shape->data(), shape->size() * 4);
         }
         c.triangles = shape_memory;
         c.buffer = at;
@@ -906,13 +944,13 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
             mesh.tested = c.tested;
             mesh.vertices = x.take(x.data, uint64_t{mesh.vertex_count} * 12);
             mesh.indices = x.take(x.data, shape->size() * 4);
-            uint32_t* p = reinterpret_cast<uint32_t*>(x.written(mesh.vertices));
+            uint32_t* p = reinterpret_cast<uint32_t*>(x.written_at(mesh.vertices));
             for (uint32_t v = 0; v < mesh.vertex_count; ++v) {
                 uint32_t w[3];
                 std::memcpy(w, at + size_t{v} * stride, 12);
                 for (int k = 0; k < 3; ++k) *p++ = __builtin_bswap32(w[k]);
             }
-            uint32_t* i = reinterpret_cast<uint32_t*>(x.written(mesh.indices));
+            uint32_t* i = reinterpret_cast<uint32_t*>(x.written_at(mesh.indices));
             for (const uint32_t v : *shape) *i++ = v - list.first;
         }
         mesh.used = frame_number_;
@@ -921,6 +959,163 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
     x.casters.push_back(c);
     if (logging_) x.noted[draw_index] = c;
     x.note_ms += now_ms() - start;
+}
+
+// ------------------------------------------------------- the stage's people
+
+void Renderer::ray_written(uint32_t address, uint32_t stride, uint32_t vertices) {
+    RayShadows& x = *rays_;
+    if (x.written_frame != frame_number_) {
+        x.written_frame = frame_number_;
+        x.written.clear();
+    }
+    if (x.written.size() < 1024) x.written.push_back({address, stride, vertices});
+}
+
+// A draw of the scene that is no fighter's: with vertices the GPU wrote in this
+// frame it is one of the stage's people, and stands in the light's way from the
+// next frame on. (All of it solid: what is cut out of a skirt is not seen in a
+// shadow so far off.)
+void Renderer::ray_person(const Registers& regs, const Draw& d, const ShaderModule* vs, const abi::DrawConstants& dc, const uint32_t* vb_address,
+                          bool plain, VkPrimitiveTopology topology, bool restart) {
+    RayShadows& x = *rays_;
+    if (x.written_frame != frame_number_ || vs->info.vb_extent[1] < 16 || dc.vb[1].size == 0 || vb_address[1] == 0 || !light_on()) return;
+    if (((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) != 0 || ((regs[reg::DB_DEPTH_CONTROL] >> 2) & 1) == 0) return; // (blended, or leaves no depth)
+    const auto at = std::find_if(x.written.begin(), x.written.end(), [&](const RayShadows::Written& w) { return w.address == vb_address[1]; });
+    if (at == x.written.end() || at->stride != dc.vb[1].stride || (at->stride & 3) != 0 || at->stride < 32) return;
+    if (!plain || d.source != Draw::kIndexBuffer || d.host_indices != nullptr || d.num_instances > 1 || d.count > 1u << 18 ||
+        (topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP && topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST && topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN)) return;
+    float world[16];
+    DeviceBytes bytes;
+    const abi::Buffer& b = dc.vs_cb[2];
+    if (((vs->info.constant_bank_mask >> 2) & 1) == 0 || b.size < 64 || !locate_bytes(b.address_lo | uint64_t{b.address_hi} << 32, 64, bytes) || bytes.host == nullptr) return;
+    std::memcpy(world, bytes.host, 64);
+    RayShadows::Person p;
+    if (!light_from_stage(world, p.place.data())) return;
+    p.stride = at->stride;
+    p.vertices = at->vertices;
+    p.nth = static_cast<uint32_t>(std::count_if(x.written.begin(), at, [&](const RayShadows::Written& w) { return w.stride == p.stride && w.vertices == p.vertices; }));
+    p.index_address = d.index_address;
+    p.index_count = d.count;
+    p.base_vertex = dc.base_vertex;
+    const RayShadows::Indices* const list = x.list_of(regs, d, topology, restart, p.indices);
+    if (list == nullptr || list->triangles.empty() || uint64_t{list->last} + p.base_vertex >= p.vertices) return;
+    const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
+    p.cull = mode & 3;
+    p.counter_clockwise = !((mode >> 2) & 1);
+    p.up = std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + 8]) < 0;
+    if (p.cull == 3) return;
+    // Its picture and its coordinates there (two half floats: the first such it reads), for the mirrors.
+    for (int i = 0; i < 7; ++i) p.picture[i] = regs[kResourceBase + (resource::kPsTexture * resource::kWords + i) * 4];
+    uint64_t hash = 0;
+    if (const Program* fetch = program(regs[reg::SQ_PGM_START_FS] << 8, regs[reg::SQ_PGM_START_FS + 4] << 3, hash)) {
+        for (const auto& clause : fetch->vtx_clauses) {
+            for (const VtxInstruction& v : clause) {
+                const uint32_t buffer = v.buffer_id - 160;
+                if (p.corners != 0 || buffer >= 16 || v.data_format != 0x10 || v.endian != 1 || dc.vb[buffer].stride == 0 || vb_address[buffer] == 0) continue;
+                const uint64_t end = (uint64_t{p.vertices}) * dc.vb[buffer].stride;
+                if (end > dc.vb[buffer].size || v.offset + 4 > dc.vb[buffer].stride || ((vb_address[buffer] | v.offset | dc.vb[buffer].stride) & 3) != 0) continue;
+                p.corners = vb_address[buffer] + v.offset;
+                p.corner_stride = dc.vb[buffer].stride;
+                p.corner_bytes = static_cast<uint32_t>(end) - v.offset;
+            }
+        }
+    }
+    p.seen = frame_number_;
+    const auto same = std::find_if(x.people.begin(), x.people.end(), [&](const RayShadows::Person& o) {
+        return o.index_address == p.index_address && o.index_count == p.index_count && o.stride == p.stride && o.vertices == p.vertices && o.nth == p.nth;
+    });
+    if (same != x.people.end()) *same = p;
+    else if (x.people.size() < 128) x.people.push_back(p);
+}
+
+// Before the structures are built: this frame's people among the casters.
+void Renderer::ray_people() {
+    RayShadows& x = *rays_;
+    static const bool wanted = [] { // (TTT2_RT_LIGHT_PEOPLE=0: without them, to see what they take)
+        const char* v = std::getenv("TTT2_RT_LIGHT_PEOPLE");
+        return v == nullptr || *v != '0';
+    }();
+    if (!wanted || x.failed != nullptr || x.casters.empty() || !x.matrix_set) return;
+    float stage[16];
+    light_stage(stage);
+    const auto placed = [&](RayShadows::Caster c, const RayShadows::Person& p) {
+        // (Its picture looked up anew each time: the title may have let it go.)
+        const Texture* const t = p.corners == 0 || (p.picture[6] >> 30) != (resource::kTypeValidTexture >> 30) ? nullptr : texture(p.picture);
+        const Image* const image = t == nullptr ? nullptr : t->viewed != nullptr ? &t->viewed->image : &t->image;
+        if (image != nullptr && image->view_type == VK_IMAGE_VIEW_TYPE_2D && guest_memory_committed(p.corners, p.corner_bytes)) {
+            const abi::Buffer b = buffer_descriptor(p.corners, p.corner_bytes, p.corner_stride);
+            if (b.size == p.corner_bytes) {
+                c.picture = t->viewed != nullptr ? t->target_view : t->view;
+                c.corners_at = (b.address_lo | uint64_t{b.address_hi} << 32) + uint64_t{p.base_vertex} * p.corner_stride;
+                c.corner_stride = p.corner_stride;
+            }
+        }
+        const ray::Matrix& place = p.place;
+        for (int r = 0; r < 4; ++r) {
+            for (int k = 0; k < 4; ++k) {
+                c.world[4 * r + k] = place[4 * r] * stage[k] + place[4 * r + 1] * stage[4 + k] + place[4 * r + 2] * stage[8 + k] + place[4 * r + 3] * stage[12 + k];
+            }
+        }
+        x.casters.push_back(c);
+    };
+    if (replaying_) {
+        for (size_t i = 0; i < x.cast_people.size(); ++i) placed(x.cast_people[i], x.cast_as[i]);
+        return;
+    }
+    x.cast_people.clear();
+    x.cast_as.clear();
+    std::erase_if(x.people, [&](const RayShadows::Person& p) { return p.seen + 8 < frame_number_; });
+    if (x.written_frame != frame_number_) return;
+    for (const RayShadows::Person& p : x.people) {
+        uint32_t nth = 0;
+        const auto at = std::find_if(x.written.begin(), x.written.end(), [&](const RayShadows::Written& w) {
+            return w.stride == p.stride && w.vertices == p.vertices && nth++ == p.nth;
+        });
+        const auto list = x.indices.find(p.indices);
+        if (at == x.written.end() || list == x.indices.end() || list->second.triangles.empty()) continue;
+        // Where the GPU put them: video memory if this very frame wrote all of them there, else the title's own.
+        const uint32_t begin = at->address, end = begin + p.vertices * p.stride;
+        VkDeviceAddress from = 0;
+        for (const auto& s : shadows_) {
+            if (begin < s->begin || end > s->end) continue;
+            const auto span = s->written.upper_bound(begin);
+            if (span == s->written.begin()) continue;
+            const auto& [first, w] = *std::prev(span);
+            if (first > begin || w.end < end || w.frame != frame_number_) continue;
+            from = s->buffer.address + (begin - s->begin);
+            s->used_frame = frame_number_;
+        }
+        if (from == 0 && ctx_.guest_build_input && !touches_shadow(begin, end) && guest_memory_committed(begin, end - begin)) {
+            const abi::Buffer b = buffer_descriptor(begin, end - begin, p.stride);
+            if (b.size == end - begin) from = b.address_lo | uint64_t{b.address_hi} << 32;
+        }
+        if (from == 0 || (from & 3) != 0) continue;
+        RayShadows::Indices& l = list->second;
+        l.used = frame_number_;
+        if (!l.memory.valid()) {
+            l.memory = x.take(x.data, l.triangles.size() * 4);
+            std::memcpy(x.written_at(l.memory), l.triangles.data(), l.triangles.size() * 4);
+        }
+        RayShadows::Caster c;
+        c.person = true;
+        c.indices = &l;
+        c.triangles = &l.memory;
+        c.solid = static_cast<uint32_t>(l.triangles.size() / 3);
+        c.buffer = from;
+        c.buffer_size = end - begin;
+        c.vertices = from + uint64_t{p.base_vertex} * p.stride;
+        c.stride = p.stride;
+        c.cull = p.cull;
+        c.counter_clockwise = p.counter_clockwise;
+        c.up = p.up;
+        c.index_address = p.index_address;
+        c.index_count = p.index_count;
+        c.base_vertex = p.base_vertex;
+        x.cast_people.push_back(c);
+        x.cast_as.push_back(p);
+        placed(c, p);
+    }
 }
 
 // -------------------------------------------------------------- structures
@@ -1010,6 +1205,7 @@ bool Renderer::RayShadows::together(Still& still, const std::vector<const Caster
 bool Renderer::ray_convert(const Target* picture) {
     try {
         if (rays_->no_memory) throw NoMemory{};
+        if (light_on()) ray_people();
         const bool left_out = ray_build(picture);
         if (rays_->picture == nullptr) light_failed();
         return left_out;
@@ -1672,6 +1868,10 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
         t.tested = tested;
         t.strands = c.mesh == nullptr && (c.tested > c.solid || c.hair);
         std::memcpy(t.world, c.world.data(), sizeof(t.world));
+        t.person = c.person;
+        t.picture = c.picture;
+        t.corners = c.corners_at;
+        t.corner_stride = c.corner_stride;
     }
 }
 

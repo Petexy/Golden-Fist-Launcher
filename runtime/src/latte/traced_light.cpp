@@ -445,7 +445,8 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
 // The stage: the light is worked out before (ray_light.cpp), for the room's
 // nearest surface at each pixel. Something else there (glass in front of a
 // wall, a leaf's edge): the room's triangle is asked for its stored light;
-// none (a thing that moves with the title's vertex light): the air's.
+// none (a thing that moves with the title's vertex light, one of the stage's
+// people): the air's, with what the rays found for it, as a fighter.
 constexpr std::string_view kStage = R"(
 vec3 tl_here, tl_there = vec3(0.0);
 ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(tl_there, 1.0)); } // (its ray was sent before, as the light's)
@@ -456,12 +457,18 @@ void tl_begin() {
     vec3 n = tl_unit(cross(dFdy(p), dFdx(p)));
     if (dot(n, view) > 0.0) n = -n;
     uvec2 at = uvec2(gl_FragCoord.xy);
+    vec4 open = vec4(1.0); // (one of the stage's people: what still arrives there, as a fighter's)
+    bool person = false;
     if (!kTlInTheAir && at.x < f.size.x && at.y < f.size.y) {
         uint i = at.y * f.size.x + at.x;
         if (abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             tl_here = tl_unpack(TlWords(f.light).w[i]);
             tl_there = tl_unpack(TlWords(f.mirror).w[i]);
             return;
+        }
+        if (f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
+            person = true;
+            open = unpackUnorm4x8(TlWords(f.open).w[i]);
         }
     }
     uint t;
@@ -480,7 +487,7 @@ void tl_begin() {
         tl_here = min(e, vec3(4.0)) * f.strength.x;
         return;
     }
-    if (tl_find(f, q, tl_room_way(f, view), t, b)) {
+    if (!person && tl_find(f, q, tl_room_way(f, view), t, b)) {
         uvec4 c = TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u];
         TlRows v = TlRows(f.vertices);
         vec3 s = tl_unit(v.v[c.x * 5u + 1u].xyz * (1.0 - b.x - b.y) + v.v[c.y * 5u + 1u].xyz * b.x + v.v[c.z * 5u + 1u].xyz * b.y);
@@ -495,9 +502,9 @@ void tl_begin() {
             vec3 d;
             float far;
             vec3 c0 = tl_lamp(f, l, q, d, far);
-            e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k));
+            e += c0 * (max(0.0, dot(m, d)) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
         }
-        tl_here = e * f.strength.x;
+        tl_here = e * ((open.z + 0.3 * max(0.0, open.w - open.z)) * f.strength.x);
     }
 }
 vec4 tl_light(vec4 v) { return vec4(tl_here, v.w); }

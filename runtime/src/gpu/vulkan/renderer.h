@@ -623,9 +623,19 @@ private:
         uint8_t cull = 0; // 1 front, 2 back
         bool counter_clockwise = true, tested = false, strands = false;
         float world[16] = {};
+        // One of the stage's people: with its picture, and where its coordinates in it are.
+        bool person = false;
+        VkImageView picture = VK_NULL_HANDLE;
+        VkDeviceAddress corners = 0;
+        uint32_t corner_stride = 0;
     };
     void ray_things(std::vector<MovingThing>& out) const;
     void ray_hair(const Draw& d);
+    // The stage's people, whom the title's shadow map does not know (traced light).
+    void ray_written(uint32_t address, uint32_t stride, uint32_t vertices); // vertices the GPU writes
+    void ray_person(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
+                    bool plain, VkPrimitiveTopology topology, bool restart);
+    void ray_people();
     void ray_drawn(const Draw& d, bool blended);
     bool ray_see_through(const Draw& d) const;
 
@@ -657,6 +667,9 @@ private:
     bool light_size(uint32_t width, uint32_t height);
     void light_room(const latte::TracedFrame& t);
     void light_left_out();
+    // Where the stage stands, as last seen; a place in the world -> one in it.
+    void light_stage(float out[16]) const;
+    bool light_from_stage(const float world[16], float out[16]) const;
     void light_statistics();
     // A view as wide as its picture, at a size where that is no whole number of
     // pixels: the last column's middle would be outside, and stay black.
