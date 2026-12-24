@@ -702,6 +702,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     b.lamps = to(lamp_rows.address);
     b.bulbs = to(bulbs.address);
     std::memcpy(b.night, scene.night, 12);
+    b.burst_middle[3] = scene.throws;
     b.night[3] = scene.sky_picture ? 1.0f : 0.0f;
     std::memcpy(b.air_at, scene.air.at, 12);
     std::memcpy(b.air_step, scene.air.step, 12);

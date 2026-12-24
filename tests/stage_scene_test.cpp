@@ -235,6 +235,7 @@ int main() {
     other.painted = {{0, 0, 1, 1}};
     other.field = {{0, 0, 0}};
     other.field_period = 15000;
+    other.triangles = 38; // (and the tile's solid part once more, for the light alone)
     assert(read_scene(files, other, s, why) && s.sun && s.sky_picture && s.lamps.size() == 3 && s.bulbs.size() == 64);
     const RoomLight::Lamp& sun = s.lamps[0];
     const float far = std::sqrt(sun.place[0] * sun.place[0] + sun.place[1] * sun.place[1] + sun.place[2] * sun.place[2]);
@@ -245,6 +246,9 @@ int main() {
     assert((s.materials[1].mesh.flags & RoomLight::kPainted) != 0 && s.painted.size() == 1 && s.painted[0].indices == 65);
     assert(s.field.tiles.size() == 1 && s.field.pieces.size() == 2 && s.field.draws.size() == 2 && s.field.draws[1].known.indices == 65 && s.field.draws[0].known.indices == 0); // (what is laid over is none of it)
     assert(s.field.pieces[0].count == 2 && s.field.pieces[1].first == 2 && s.field.pieces[1].count == 26 && s.field.pieces[1].test == 6);
+    const RoomScene::Material& soil = s.materials.back();
+    assert(soil.mesh.flags == (RoomLight::kUnseen | 2u << RoomLight::kCullShift) && s.drawn.size() == s.materials.size() && near(s.vertices.back().normal[1], 1) && near(s.vertices.back().place[1], 1000) &&
+           near(s.vertices.back().uv[0], 1));
     assert(near(s.field.tiles[0].world[3][2], -5000) && near(s.field.tiles[0].world[3][1], 1000) && s.field.vertices[1].corner == half(1.0f) << 16);
 
     // Damaged files never read outside themselves and never give an index that leads out of its table.

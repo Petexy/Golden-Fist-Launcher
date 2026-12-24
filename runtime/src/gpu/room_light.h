@@ -38,6 +38,7 @@ struct RoomLight {
         kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
+        kUnseen = 1 << 12,  // ground for the light alone, where the title lays its tiles: never drawn from here
         kThin = 1 << 11,    // leaves, petals: what falls on the other side comes through
         kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays
     };

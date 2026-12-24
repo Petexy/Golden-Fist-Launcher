@@ -81,6 +81,7 @@ struct Hand {
     // the sky gives the light of its own picture, times `night`.
     std::optional<Sun> sun = {};
     bool sky_picture = false;
+    float throws = 2.2f;             // RoomScene's
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays
     std::vector<Parts> thin = {};    // leaves, petals (RoomLight::kThin): what is drawn from both sides of those models

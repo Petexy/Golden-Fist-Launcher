@@ -56,6 +56,7 @@ struct RoomScene {
     std::vector<uint32_t> beams;              // lamps whose beam shows
     bool strongest_leads = false;             // as RoomLight's
     float night[3] = {}; // what a ray brings that meets the sky (kSky)
+    float throws = 2.2f;      // what a surface throws on: its colour to that power (1: as the title multiplies, in daylight)
     bool sky_picture = false; // (then `night` times the sky's own colour there)
     std::vector<Burst> bursts;
     Air air;

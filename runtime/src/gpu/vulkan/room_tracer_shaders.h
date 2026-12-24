@@ -50,7 +50,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bl
     uvec4 more;       // points, bulbs, bursts, points before
     uvec4 lone;       // bits: lamps in no cell's list
     uvec4 lone_more;
-    vec4 burst_middle;
+    vec4 burst_middle; // (and to which power of its colour a surface throws light on)
     vec4 burst_left[2]; // how much of each the far houses leave
 } ;
 layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint rays; uint turn; } job;
@@ -341,7 +341,7 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
         vec3 k = f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z;
         c *= k / max(most(k), 1e-3);
     }
-    vec3 thrown = min(pow(max(c, vec3(0.0)), vec3(2.2)), vec3(0.85));
+    vec3 thrown = min(pow(max(c, vec3(0.0)), vec3(B.burst_middle.w)), vec3(0.85));
     Four p = four(g, b, back);
     if (bursts) {
         float k = bright(thrown) * share;

@@ -116,6 +116,11 @@ uint32_t half(float v) { // (nearest; what is too small for one is 0)
     return sign | std::min(static_cast<uint32_t>(e) << 10 | (b >> 13 & 1023), 0x7BFFu) + (b >> 12 & 1);
 }
 
+float unhalf(uint32_t h) {
+    const float m = std::ldexp(static_cast<float>(h & 1023) + ((h >> 10 & 31) != 0 ? 1024.0f : 0.0f), static_cast<int>(std::max(h >> 10 & 31, 1u)) - 25);
+    return (h & 0x8000) != 0 ? -m : m;
+}
+
 // The middles of a lamp's bulbs: of a part's separate pieces (what hangs
 // together by a place), those that are alike. A piece of another make, a
 // chain or a socket, is none.
@@ -386,6 +391,37 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             for (const auto& t : part.triangles) layer.push_back({{base + t[0], base + t[1], base + t[2]}, number});
         }
     }
+    // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)
+    for (const RoomLight::Field::Tile& tile : scene.field.tiles) {
+        for (uint32_t k = tile.first_piece; !tile.moves && k < tile.first_piece + tile.pieces; ++k) {
+            const RoomLight::Field::Piece& p = scene.field.pieces[k];
+            if (p.test != 7 || p.thin) continue;
+            RoomScene::Material& material = scene.materials.emplace_back();
+            RoomLight::Mesh& m = material.mesh;
+            m.flags = RoomLight::kUnseen | p.cull << RoomLight::kCullShift;
+            m.test = 7;
+            m.alpha = m.glow = 1;
+            m.picture = p.picture;
+            m.picture_wrap = p.wrap;
+            m.bumps = m.mask = -1;
+            scene.drawn.emplace_back();
+            const uint32_t base = static_cast<uint32_t>(scene.vertices.size()), number = static_cast<uint32_t>(scene.materials.size() - 1);
+            for (uint32_t i = p.first * 3; i < (p.first + p.count) * 3; ++i) {
+                const RoomLight::Field::Vertex& v = scene.field.vertices[tile.first_vertex + scene.field.indices[i]];
+                RoomScene::Vertex& o = scene.vertices.emplace_back();
+                Vec3 n;
+                for (int c = 0; c < 3; ++c) {
+                    o.place[c] = v.place[0] * tile.world[0][c] + v.place[1] * tile.world[1][c] + v.place[2] * tile.world[2][c] + tile.world[3][c];
+                    n[c] = v.normal[0] * tile.world[0][c] + v.normal[1] * tile.world[1][c] + v.normal[2] * tile.world[2][c];
+                }
+                n = unit(n);
+                std::copy(n.begin(), n.end(), o.normal);
+                o.uv[0] = unhalf(v.corner & 0xFFFF), o.uv[1] = unhalf(v.corner >> 16);
+                std::fill_n(o.colour, 4, 1.0f);
+            }
+            for (uint32_t t = 0; t < p.count; ++t) layers[0].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
+        }
+    }
     uint32_t* const counts[4] = {&scene.room_solid, &scene.room_cut, &scene.glow_solid, &scene.glow_cut};
     for (int i = 0; i < 4; ++i) {
         *counts[i] = static_cast<uint32_t>(layers[i].size());
@@ -426,6 +462,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.air = hand.air;
     scene.strongest_leads = hand.strongest_leads;
     scene.sky_picture = hand.sky_picture;
+    scene.throws = hand.throws;
     scene.sight = hand.sight;
     scene.hair = hand.hair;
     scene.backs = hand.backs;
