@@ -1218,6 +1218,9 @@ struct Renderer::LightMaking {
     std::shared_ptr<Wanted> state = std::make_shared<Wanted>();
     std::atomic<RoomTracer*> tracer{nullptr};
     std::atomic<RayLight*> made{nullptr};
+    // The scene that is on, by its frames: so many without one end it, so many of it are its beginning.
+    static constexpr uint64_t kGap = 5, kBegun = 60;
+    uint64_t scene_first = 0, scene_last = 0;
     std::thread thread;
 };
 
@@ -1312,11 +1315,18 @@ void Renderer::light_make() {
     });
 }
 
+// (A draw into the title's shadow map: a scene with fighters is on.)
+void Renderer::light_scene() {
+    LightMaking& m = *light_making_;
+    if (m.scene_last + LightMaking::kGap < frame_number_) m.scene_first = frame_number_;
+    m.scene_last = frame_number_;
+}
+
 void Renderer::light_made() {
     if (light_making_ == nullptr || light_ != nullptr || light_making_->made == nullptr) return;
     // (Late, on a slow card: a fight that has begun in the title's light keeps it to its end.)
-    constexpr uint32_t kBegun = 60;
-    if (gpu::shown_fight_frame() > kBegun) return;
+    const LightMaking& m = *light_making_;
+    if (m.scene_last + LightMaking::kGap >= frame_number_ && m.scene_first + LightMaking::kBegun < frame_number_) return;
     light_ = light_making_->made.exchange(nullptr);
 }
 

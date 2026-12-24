@@ -2383,6 +2383,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         else if (ps->rays) ray_give(vs, dc);
         else if (rays && (ps->info.texture_mask >> kShadowSlot) & 1) ray_kept();
     }
+    if (light_making_ != nullptr && light_ == nullptr && ray_map(depth)) light_scene();
     if (light_ != nullptr && !stream_out && !rasterizer_discard) {
         light_note(regs, d, vs, dc, vb_address, colors[0], depth);
         constexpr float still[2] = {0, 0};
