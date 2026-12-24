@@ -633,6 +633,9 @@ uvec4 tl_thin(uvec4 v) {
     float light = tl_bright(uintBitsToFloat(tl_all.xyz));
     return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(light, 1.0)), floatBitsToUint(uintBitsToFloat(v.w) * smoothstep(0.0, 0.02, light)));
 }
+// (A liquid that covers a part of the skin has a colour and a shine that ask no light at all.)
+uvec4 tl_liquid(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(uintBitsToFloat(tl_all.xyz), vec3(1.6))), v.w); }
+uvec4 tl_wet(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * tl_strong(max(tl_bulb, uintBitsToFloat(tl_all.xyz)))), v.w); }
 uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(min(tl_bulb, vec3(1.6))), v.w); }
 )";
 
@@ -983,6 +986,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         const bool hair = by == LitBy::kFighter && draw.vertex.ambient == 0 && !reads(body, 8, 3) && !reads(body, 4, 0) && !reads(body, 4, 3);
         const bool fighter = by == LitBy::kFighter, fills = fighter && reads(body, 8, 1) && reads(body, 8, 5);
         const bool two = fighter && reads(body, 8, 2) && reads(body, 8, 6), skin = fighter && !hair && reads(body, 4, 3);
+        const bool liquid = fighter && reads(body, 4, 19) && reads(body, 4, 21) && reads(body, 4, 22);
         std::string form = std::string("const bool kTlHair = ") + (hair ? "true" : "false") + ", kTlSkin = " + (skin ? "true" : "false") +
                            ", kTlFills = " + (fills ? "true" : "false") + ", kTlTwoFills = " + (two ? "true" : "false") +
                            ", kTlGlass = " + (draw.glass && fighter && !hair ? "true" : "false") + ";\n";
@@ -1008,6 +1012,10 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp4.v[0u]", "tl_glint(cbp4.v[0u])");
             replace_all(s, "cbp4.v[3u]", "tl_thin(cbp4.v[3u])");
             replace_all(s, "cbp6.v[16u]", "tl_rim(cbp6.v[16u])");
+            if (liquid) {
+                replace_all(s, "cbp4.v[21u]", "tl_wet(cbp4.v[21u])");
+                replace_all(s, "cbp4.v[22u]", "tl_liquid(cbp4.v[22u])");
+            }
             replace_all(s, "cbp8.v[12u]", hair && !fills ? "uvec4(floatBitsToUint(tl_soft), 0u)" : "uvec4(0u)");
         } else if (by == LitBy::kGlowing) {
             const size_t end = s.rfind('}');

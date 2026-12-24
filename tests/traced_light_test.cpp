@@ -103,6 +103,12 @@ void fighters() {
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)"));
     s = fighter; // (hair: no ambient light of its own)
     assert(use_traced_light(s, {}, why) && has(s, "R[7].y = int(uvec4(floatBitsToUint(tl_soft), 0u).x);"));
+    // A liquid on the skin: its colour and shine are lit as well, by the rows that hold them, all three together.
+    const std::string rows = body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[21u].x);\n            R[8].y = int(cbp4.v[22u].w);\n";
+    s = pixel("", rows + "            R[8].z = int(cbp4.v[19u].x);\n");
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "int(tl_wet(cbp4.v[21u]).x)") && has(s, "int(tl_liquid(cbp4.v[22u]).w)"));
+    s = pixel("", rows);
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && !has(s, "int(tl_wet(") && has(s, "int(cbp4.v[22u].w)"));
     // A part with highlights of its own is no hair, though it has no ambient light (all of a fighter's parts on some stages).
     s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp8.v[3u].x);\n            R[8].y = int(cbp4.v[0u].x);\n");
     assert(use_traced_light(s, {}, why) && has(s, "kTlHair = false") && !has(s, "cbp8.v[12u]"));

@@ -983,7 +983,8 @@ the player's own game and never part of the repository).
   eyes, blades of light, summons): only the old light's picture and shadow are
   taken off them. A solid one of 1,000 indices or more is no lamp (Angel Jin's
   wings; the title's own have 607 at most): it is lit like the body and glows
-  only where its colour is strong.
+  only where its colour is strong. A liquid on the skin (Unknown's): its colour
+  and shine, which ask no light in the title, are lit.
 - **Mirrors**: a ray in the place of the painted cube maps. On the stage one
   for four pixels, before its draws; on fighters one from the title's own
   shader, only where the pixel is the one that is seen. Its light is worked
