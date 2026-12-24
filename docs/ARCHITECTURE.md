@@ -936,9 +936,9 @@ attachment formats and blend state.
 of a stage and puts light by rays in its place, from the lamps the stage
 shows. It needs ray queries (`VK_KHR_ray_query`, no vendor's extension) and
 the stage's room; where either is missing the title's light stays, whole.
-Without the switch no shader, device feature or draw is another. For now the
-room is a file a test program makes (`TTT2_RT_LIGHT_ROOM`; it is a stage of
-the player's own game and never part of the repository).
+Without the switch no shader, device feature or draw is another. The room is
+made on the player's PC from the player's own game (a file of one can be given
+for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
 
 - **The old light** (`latte/traced_light.cpp`) is found by the form of the
   title's shaders, not by a list of them: the vertex light (a colour attribute
@@ -982,6 +982,27 @@ the player's own game and never part of the repository).
 - **Beams**: in place of the title's painted cones one for each lamp in the
   room's list, twelve steps through its cone at half size, as far as its light
   gets past the room and the fighters.
+- **The stage's files** (`gpu/stage_load.cpp`): the room (triangles, places,
+  materials, pictures) and its fireworks are read from the player's own game
+  when the title reads the stage's first file, on a thread of its own (about
+  a second). `stage_files`
+  reads the formats, `stage_scene` puts a `RoomScene` together, and
+  `stage_hands.cpp` holds what no file says: which models a fight shows, which
+  are sky or lamps, where the lamps hang and how strong each kind is. Another
+  version of the files is refused (their number of triangles).
+- **The light that stands still** (`gpu/vulkan/room_tracer.cpp`) is then
+  traced on the player's card: which lamps reach each triangle, how much of
+  each arrives at each point (finer points where a lamp's shadow has its
+  edge), three turns of light thrown on, the same for the bursts by the same
+  rays, and the light in the air. Two and a half seconds on an RX 9060 XT, so
+  nothing of it is kept on disk. It goes to a second compute queue in pieces
+  of some 4 ms, or to the drawing queue with pauses where the device has no
+  other, and the finished room is brought to the card by the same thread: no
+  frame waits for it. Until then, and if any of it fails (one line in the
+  log), the stage has the title's light. A room that is ready only when
+  a fight has gone on for a second waits for the next one: no fight changes
+  its light in the middle. `TTT2_RT_LIGHT_QUICK=1` makes a rough
+  room, for a processor's driver.
 - **Fireworks** (`gpu/stage_fireworks.cpp`): the bursts that burn at the
   stage's clock, no others. Each has a share of its own at every point of the
   room and of the air, multiplied by what it gives at that moment. Fighters
@@ -998,8 +1019,7 @@ the player's own game and never part of the repository).
 GPU; `TTT2_RT_LIGHT_RAYS` and `TTT2_RT_LIGHT_OPTIONS` (1
 rays for close shade, 2 for the lamps besides the first) change them for a
 test, `TTT2_RT_LIGHT_BURSTS` the fireworks' strength, and `TTT2_RENDER_SCALE`
-draws at a size no setting has. `TTT2_RT_LIGHT_SHOW` is a folder with the
-stage's own files, for its fireworks. The whole game runs on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
+draws at a size no setting has. The whole game runs on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
 frames a second in a fight): a new build of this starts there, with the
 validation layer, before it sees a graphics card.
 

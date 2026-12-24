@@ -1,0 +1,167 @@
+// The part of room_tracer.h that needs no card.
+
+#include "gpu/vulkan/room_tracer.h"
+
+#include "gpu/vulkan/room_tracer_shaders.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace cafe::gpu::vk {
+namespace {
+
+constexpr uint32_t kMostPoints = 1u << 25; // (some 1.6 GiB while it works: nothing a stage needs)
+constexpr uint32_t kMostSteps = 2000;
+
+bool numbers(const float* v, size_t n) {
+    return std::all_of(v, v + n, [](float x) { return std::fabs(x) < 1e9f; });
+}
+
+} // namespace
+
+bool scene_sound(const RoomScene& s, std::string& why) {
+    const auto no = [&](const char* what) {
+        why = what;
+        return false;
+    };
+    if (s.vertices.empty() || s.triangles.empty() || s.materials.empty() || s.lamps.empty() || s.bulbs.size() < 4 || s.bulbs.size() % 4 != 0) return no("a table is empty");
+    if (s.vertices.size() > 1u << 24 || s.triangles.size() > 1u << 24 || s.materials.size() > 1u << 20 || s.bulbs.size() > 1u << 16) return no("a table is too large");
+    if (s.lamps.size() > 254) return no("too many lamps");
+    if (s.triangles.size() * s.lamps.size() > 1u << 27) return no("too many triangles for so many lamps");
+    if (s.pictures.size() > tracer_text::kPictures) return no("too many pictures");
+    if (s.bursts.size() > 8) return no("too many bursts");
+    if (s.beams.size() > 8) return no("too many beams");
+    if (uint64_t{s.room_solid} + s.room_cut + s.glow_solid + s.glow_cut != s.triangles.size() || s.room_solid + uint64_t{s.room_cut} == 0) return no("the triangles' order");
+    static_assert(sizeof(RoomScene::Vertex) == 18 * 4 && sizeof(RoomLight::Lamp) == 40 * 4);
+    if (!numbers(s.vertices[0].place, s.vertices.size() * 18) || !numbers(s.lamps[0].place, s.lamps.size() * 40) || !numbers(s.bulbs.data(), s.bulbs.size())) return no("a number");
+    for (const RoomLight::Lamp& l : s.lamps) {
+        if (!(l.cones >= 1 && l.cones <= 4)) return no("a lamp's cones");
+    }
+    for (const auto& t : s.triangles) {
+        if (t.corner[0] >= s.vertices.size() || t.corner[1] >= s.vertices.size() || t.corner[2] >= s.vertices.size() || t.material >= s.materials.size()) return no("a triangle");
+    }
+    for (const auto& m : s.materials) {
+        const auto picture_ok = [&](int32_t p, int32_t wrap) { return p >= -1 && p < static_cast<int64_t>(s.pictures.size()) && wrap >= 0 && wrap < 9; };
+        if (!picture_ok(m.mesh.picture, m.mesh.picture_wrap)) return no("a material's picture");
+        const float all[] = {m.mesh.limit, m.mesh.alpha, m.mesh.glow};
+        if (!numbers(all, 3)) return no("a material's number");
+    }
+    for (const RoomLight::Picture& p : s.pictures) {
+        if (p.width == 0 || p.height == 0 || p.width > 8192 || p.height > 8192 || p.pixels.size() != size_t{p.width} * p.height * 4) return no("a picture");
+    }
+    for (const auto& b : s.bursts) {
+        if (b.points.empty() || b.points.size() % 4 != 0 || !numbers(b.points.data(), b.points.size()) || !(b.seen >= 0 && b.seen <= 1)) return no("a burst");
+    }
+    const uint64_t cells = uint64_t{s.air.count[0]} * s.air.count[1] * s.air.count[2];
+    if (s.air.count[0] < 2 || s.air.count[1] < 2 || s.air.count[2] < 2 || s.air.count[0] > 4096 || s.air.count[1] > 4096 || s.air.count[2] > 4096 || cells > 1u << 20 ||
+        cells * s.lamps.size() > 1u << 27 || !numbers(s.air.at, 3) || !numbers(s.air.step, 3) || !(s.air.step[0] > 0) || !(s.air.step[1] > 0) || !(s.air.step[2] > 0)) {
+        return no("the air's points");
+    }
+    if (!numbers(s.night, 3)) return no("the night");
+    return true;
+}
+
+bool lay_points(const RoomScene& s, const RoomPoints& want, const std::vector<uint8_t>& finer, std::vector<RoomGrid>& grids, uint32_t& count) {
+    grids.assign(s.triangles.size(), {});
+    uint64_t all = 0;
+    for (size_t i = 0; i < s.triangles.size(); ++i) {
+        const RoomLight::Mesh& m = s.materials[s.triangles[i].material].mesh;
+        if ((m.flags & (RoomLight::kSky | RoomLight::kShines)) != 0) continue;
+        const float* p[3];
+        for (int k = 0; k < 3; ++k) p[k] = s.vertices[s.triangles[i].corner[k]].place;
+        float side[3]; // opposite corner k
+        for (int k = 0; k < 3; ++k) {
+            const float *a = p[(k + 1) % 3], *b = p[(k + 2) % 3];
+            side[k] = std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+        }
+        // It starts at the corner that faces the longest side.
+        const uint32_t c = side[0] >= side[1] && side[0] >= side[2] ? 0 : side[1] >= side[2] ? 1 : 2;
+        bool inside = true;
+        float away = 0;
+        for (int a = 0; a < 3; ++a) {
+            const float low = std::min({p[0][a], p[1][a], p[2][a]}), high = std::max({p[0][a], p[1][a], p[2][a]});
+            inside = inside && low > want.low[a] && high < want.high[a];
+            const float d = std::clamp(want.middle[a], low, high) - want.middle[a];
+            away += d * d;
+        }
+        float step = !inside ? want.far_step : std::sqrt(away) < want.near ? want.step : want.step * 2.5f;
+        if (!finer.empty() && finer[i] != 0) step /= want.finer;
+        const auto steps = [&](float length) { return static_cast<uint32_t>(std::clamp(std::ceil(length / step - 1e-3f), 1.0f, static_cast<float>(kMostSteps))); };
+        const uint32_t u = steps(side[(c + 2) % 3]), v = steps(side[(c + 1) % 3]);
+        const bool both = (m.flags >> RoomLight::kCullShift & 3) == 0;
+        grids[i].first = static_cast<uint32_t>(all);
+        grids[i].steps = u | v << 16;
+        grids[i].start = c | (both ? 4u : 0u);
+        all += (uint64_t{u} + 1) * (v + 1) * (both ? 2 : 1);
+        if (all > kMostPoints) return false;
+    }
+    count = static_cast<uint32_t>(all);
+    return all != 0;
+}
+
+void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums) {
+    const size_t n = reached.size() / lamps;
+    listed.assign(n * 2, UINT32_MAX);
+    shares.assign(n * 8, 0.0f);
+    sums.assign(n, 0.0f);
+    std::vector<uint32_t> order(lamps);
+    for (size_t t = 0; t < n; ++t) {
+        float* const e = &reached[t * lamps];
+        float sum = 0;
+        for (uint32_t l = 0; l < lamps; ++l) sum += e[l];
+        sums[t] = sum;
+        if (!(sum > 0)) continue;
+        uint32_t some = 0;
+        for (uint32_t l = 0; l < lamps; ++l) {
+            if (e[l] > 0.01f * sum && e[l] > 1e-4f) order[some++] = l;
+        }
+        const uint32_t kept = std::min(some, 8u);
+        std::partial_sort(order.begin(), order.begin() + kept, order.begin() + some, [&](uint32_t a, uint32_t b) { return e[a] != e[b] ? e[a] > e[b] : a < b; });
+        for (uint32_t k = 0; k < kept; ++k) {
+            const uint32_t shift = 8 * (k & 3);
+            listed[t * 2 + (k >> 2)] = (listed[t * 2 + (k >> 2)] & ~(255u << shift)) | order[k] << shift;
+            shares[t * 8 + k] = e[order[k]] / sum;
+            e[order[k]] = 0;
+        }
+    }
+}
+
+std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
+                                  const uint32_t* seen0, const uint32_t* seen1) {
+    std::vector<uint8_t> edges(grids.size(), 0);
+    for (size_t t = 0; t < grids.size(); ++t) {
+        if (grids[t].steps == 0) continue;
+        int which[8], some = 0;
+        float weight[8];
+        for (int k = 0; k < 8; ++k) {
+            const uint32_t l = listed[t * 2 + (k >> 2)] >> (8 * (k & 3)) & 255;
+            // (Not the first lamp: many bulbs, a soft edge. Not a lamp too weak to be seen here.)
+            if (l == 255 || l == 0 || !(shares[t * 8 + k] > 0.1f) || sums[t] * shares[t * 8 + k] < 0.03f) continue;
+            which[some] = k;
+            weight[some++] = shares[t * 8 + k];
+        }
+        if (some == 0) continue;
+        const uint32_t u = grids[t].steps & 0xFFFF, v = grids[t].steps >> 16;
+        float most = 0;
+        for (uint32_t side = 0; side < ((grids[t].start & 4) != 0 ? 2u : 1u); ++side) {
+            const uint32_t first = grids[t].first + side * (u + 1) * (v + 1);
+            for (int i = 0; i < some; ++i) {
+                const uint32_t* const from = (which[i] < 4 ? seen0 : seen1) + first;
+                const uint32_t shift = 8 * (which[i] & 3);
+                const auto at = [&](uint32_t x, uint32_t y) { return static_cast<int>(from[y * (u + 1) + x] >> shift & 255); };
+                int jump = 0;
+                for (uint32_t y = 0; y <= v; ++y) {
+                    for (uint32_t x = 0; x <= u && uint64_t{x} * v + uint64_t{y} * u <= uint64_t{u} * v; ++x) {
+                        if (x < u) jump = std::max(jump, std::abs(at(x, y) - at(x + 1, y)));
+                        if (y < v) jump = std::max(jump, std::abs(at(x, y) - at(x, y + 1)));
+                    }
+                }
+                most = std::max(most, static_cast<float>(jump) * weight[i]);
+            }
+        }
+        edges[t] = most > 0.15f * 255;
+    }
+    return edges;
+}
+
+} // namespace cafe::gpu::vk

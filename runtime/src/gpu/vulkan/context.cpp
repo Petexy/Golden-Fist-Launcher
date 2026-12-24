@@ -538,7 +538,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     qci[0].pQueuePriorities = &priority;
     qci[1].queueFamilyIndex = present_family;
     qci[1].queueCount = 1;
-    qci[1].pQueuePriorities = &priority;
+    const float compute_priorities[2] = {1.0f, 0.0f};
+    qci[1].pQueuePriorities = compute_priorities;
 #if defined(__linux__)
     {
         // Mesa's Turnip (Adreno) draws each render pass either in tiles of the
@@ -601,6 +602,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             e2.pNext = &estructure;
             device_extensions.insert(device_extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
             if (ray_light_asked()) { // (it stays with the device should the rays be refused: core 1.2)
+                if (present_family != UINT32_MAX && families[present_family].queueCount > 1 && !forced("oneline")) qci[1].queueCount = 2;
                 many_pictures = f12.shaderSampledImageArrayNonUniformIndexing != VK_FALSE;
                 e12.shaderSampledImageArrayNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
             }
@@ -849,6 +851,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     }
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     if (present_family != UINT32_MAX) vkGetDeviceQueue(device, present_family, 0, &present_queue);
+    if (qci[1].queueCount > 1) vkGetDeviceQueue(device, present_family, 1, &trace_queue);
     if (moved_memory) {
         // (vkMapMemory)
     } else if (placed_memory) {
