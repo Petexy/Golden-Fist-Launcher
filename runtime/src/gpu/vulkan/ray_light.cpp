@@ -2471,14 +2471,6 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     const abi::Buffer& b = dc.vs_cb[kWorldBlock];
     if (b.size < 64 || !locate_bytes(b.address_lo | uint64_t{b.address_hi} << 32, 64, at) || at.host == nullptr) return;
     std::memcpy(world, at.host, 64);
-    if (!rigid(world)) return;
-    if (dc.vb[1].size != 0 && ray_skinned(vs, dc)) return;
-    if (!map && x.parts.size() < 1024 && d.count >= 64) {
-        RayLight::Part& p = x.parts.emplace_back();
-        p.vs = vs;
-        p.count = d.count;
-        std::memcpy(p.world, world, 64);
-    }
     // (What stands before the camera fades away first: blended, by the fourth
     // number of its pixel block 8's row 10. What is behind it is seen then.)
     const auto faded = [&] {
@@ -2490,7 +2482,16 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         std::memcpy(row, there.host, sizeof(row));
         return row[3] < 0.999f;
     };
-    if (!map && !x.place().ground.empty() && light_ground_note(d, world, faded())) return;
+    // (Before the next line: a tile may be smaller there than in its file.)
+    if (!map && !x.place().ground.empty() && finite(world, 16) && light_ground_note(d, world, faded())) return;
+    if (!rigid(world)) return;
+    if (dc.vb[1].size != 0 && ray_skinned(vs, dc)) return;
+    if (!map && x.parts.size() < 1024 && d.count >= 64) {
+        RayLight::Part& p = x.parts.emplace_back();
+        p.vs = vs;
+        p.count = d.count;
+        std::memcpy(p.world, world, 64);
+    }
     // The marks: so many indices, the first one's vertex at its place. They say
     // which place the title shows, and where it stands.
     if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return;
