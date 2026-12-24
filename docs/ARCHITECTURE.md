@@ -1049,6 +1049,13 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   stage's clock, no others. Each has a share of its own at every point of the
   room and of the air, multiplied by what it gives at that moment. Fighters
   shade each other from them, but throw no shadow into the room in their light.
+- **The title's motion blur over a jump of its camera**: at some hits the
+  title's camera stands near the fighters from one frame to the next, and its
+  blur, which knows no cut there, draws a fighter out over half the screen
+  for one frame (so does the game without the light). While the new light is
+  shown, the velocity pass of such a frame is left out
+  (`Renderer::blurs_a_jump`, by the upscaler's rule for a cut, `camera_cut.h`).
+  `TTT2_STRETCH_BLUR=1` leaves it in.
 - Every number that leads behind an address is held inside its table, the
   file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
   looked at before it is sent, each loop ends.
