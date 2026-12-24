@@ -1750,6 +1750,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (color_count == 0 && ray_map(depth) && ((depth_control >> 2) & 1)) ray_open();
         else if (ray_converts(regs, d, colors[0], color_count, depth) && ray_convert(colors[0])) return;
     }
+    if (rays_ != nullptr && ray_opened() && (stream_out || color_count != 0 || !ray_map(depth))) ray_other_draw(stream_out);
 
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
@@ -2098,6 +2099,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         dc.vb[i] = buffer(resource::kVsAttrib + i, -1, 0);
         if (dc.vb[i].size != 0) vb_address[i] = r(kResourceBase + (resource::kVsAttrib + i) * resource::kWords * 4);
     }
+    if (light_on() && colors[0] != nullptr && blurs_a_jump(regs, *colors[0])) return;
     keep_still(regs, d, dc, vb_address);
     // Stream-out writes guest memory, which a replay must not touch (the
     // draws that read it use what the frame wrote): a replayed draw keeps
