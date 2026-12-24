@@ -331,6 +331,15 @@ if(NOT ANDROID)
     target_link_libraries(gsr1_smoke PRIVATE ttt2_gsr1 ttt2_upscale ${SHADERC_LIBRARY})
 endif()
 
+# The thread that writes the shader caches to the disk (gpu/vulkan/write_behind.h).
+find_package(Threads REQUIRED)
+add_executable(write_behind_test write_behind_test.cpp)
+target_include_directories(write_behind_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(write_behind_test PRIVATE cxx_std_20)
+target_compile_options(write_behind_test PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(write_behind_test PRIVATE Threads::Threads)
+add_test(NAME write_behind_test COMMAND write_behind_test)
+
 # Which draws may be left out while their shader is made in the background (gpu/vulkan/leave_out.h).
 add_executable(leave_out_test leave_out_test.cpp)
 target_include_directories(leave_out_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
