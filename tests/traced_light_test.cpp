@@ -292,6 +292,24 @@ void rooms() {
         const uint32_t white = r.triangles[0].colour;
         assert((black & 0x7FFFFFF) == 0 && (white & 511) * std::ldexp(1.0, static_cast<int>(white >> 27) - 24) == 1.0);
     }
+    { // a triangle without any light is known: it takes the air's
+        RoomLight r = small_room();
+        r.rest.resize(24), r.seen[0].resize(24), r.seen[1].resize(24);
+        r.mark_dark();
+        assert((r.triangles[0].start & RoomLight::kInTheDark) != 0 && r.sound(why));
+        r.rest[11] = 0x80000001u; // (beside the triangle, in no use)
+        r.mark_dark();
+        assert((r.triangles[0].start & RoomLight::kInTheDark) != 0);
+        r.rest[3] = 256u | 16u << 27; // 1
+        r.mark_dark();
+        assert((r.triangles[0].start & RoomLight::kInTheDark) == 0);
+        r.rest[3] = 0, r.seen[1][0] = 1; // a lamp reaches one of its points
+        r.mark_dark();
+        assert((r.triangles[0].start & RoomLight::kInTheDark) == 0);
+        r.seen[1][0] = 0, r.triangles[0].start |= 4, r.seen[0][12] = 255; // or its back
+        r.mark_dark();
+        assert(r.triangles[0].start == 4u);
+    }
     // A file that is none, and one cut short.
     RoomLight r;
     uint32_t head[24] = {};

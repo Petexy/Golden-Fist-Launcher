@@ -780,6 +780,7 @@ void main() {
         vec3 c = tl_lamp(f, l, s.p, d, far);
         e += c * (max(0.0, dot(s.n, d)) * part * (l == 0u ? open.x : open.y));
     }
+    if ((s.grid.z & 16u) != 0u) e = tl_in_air(f, s.p, s.n) * mix(0.45, 1.0, open.z);
     e *= f.strength.x;
     if ((what & 4u) != 0u) { // (a lamp's own parts glow where the title's light on them is above 1)
         float glow = clamp((tl_top(s.colour.xyz) - 0.9) / 0.5, 0.0, 1.0);
