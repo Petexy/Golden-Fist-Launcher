@@ -39,6 +39,10 @@ struct RoomLight {
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
         kThin = 1 << 11,    // leaves, petals: what falls on the other side comes through
+        kWater = 1 << 12,   // clear, and yet a surface one sees: it mirrors, waves and the sun's glint in it, and lets the lamps' light through
+        kCloth = 1 << 13,   // an awning: some of what falls on the other side comes through, in its own colour (two sheets a hand apart are one)
+        kLid = 1 << 14,     // the title may hide it
+        kUnderLid = 1 << 15, // ground that is seen then
         kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays
     };
     struct Mesh {
@@ -104,12 +108,15 @@ struct RoomLight {
     };
     std::vector<OwnLook> own_looks;
     std::vector<OwnLook> painted; // (the same of what has kPainted)
+    std::vector<OwnLook> water;    // (what has kWater)
+    std::vector<OwnLook> plain;    // outdoors: those the title draws without any light: their picture is lit as all else
     // The pieces that break off: known so, and by their first vertex.
     struct Loose {
         uint32_t indices = 0, strip = 0;
         float place[3] = {};
     };
     std::vector<Loose> loose;
+    std::vector<Loose> shades; // light and shadow painted on layers of their own (known the same way): not drawn
 
     // Ground in tiles that stand in the world and repeat for ever, while the
     // rest of the stage goes and turns with the fight: each is drawn where it
@@ -149,6 +156,8 @@ struct RoomLight {
         float period = 0;
     } field;
 
+    bool outdoors = false; // its first lamp is the sun
+    float sky[3] = {};     // (then: the sky low down, as one sees it: what a mirror has where the stage has no sky)
     // How far a mirror looks (mm).
     float sight = 9e5f;
     // What a dense lock of hair has at least of the light around it: it goes

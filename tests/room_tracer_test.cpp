@@ -65,6 +65,7 @@ void bad_scenes() {
     assert(!sound([](RoomScene& s) { s.air.count[1] = 1; }));
     assert(!sound([](RoomScene& s) { s.air.count[0] = s.air.count[1] = s.air.count[2] = 4096; }));
     assert(!sound([](RoomScene& s) { s.air.step[2] = 0; }));
+    assert(!sound([](RoomScene& s) { s.sky_low[1] = std::numeric_limits<float>::infinity(); }));
 }
 
 void points() {
@@ -86,6 +87,8 @@ void points() {
     // One face drawn, but thin: the light on the other counts as well.
     RoomScene leaf = s;
     leaf.materials[s.triangles[2].material].mesh.flags |= RoomLight::kThin;
+    assert(lay_points(leaf, want, {}, grids, n) && grids[2].start == 4);
+    leaf.materials[s.triangles[2].material].mesh.flags = 2u << RoomLight::kCullShift | RoomLight::kCloth;
     assert(lay_points(leaf, want, {}, grids, n) && grids[2].start == 4);
     // From so far off, the corners alone.
     RoomPoints near_by = want;

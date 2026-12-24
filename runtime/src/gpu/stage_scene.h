@@ -81,9 +81,26 @@ struct Hand {
     // the sky gives the light of its own picture, times `night`.
     std::optional<Sun> sun = {};
     bool sky_picture = false;
+    float sky_colour = 1;             // how much of its colour counts (0: its lightness alone): some skies are painted bluer than air
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
+    // One sheet of many pictures, of which the title shows one at a time: so many across and down.
+    struct Sheet {
+        Parts parts;
+        uint32_t across, down;
+    };
+    std::vector<Sheet> sheets = {};
+    std::vector<Parts> bodies = {};   // flat pictures that stand for something round (a tree, a person): lit as that
+    std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
+    std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
+    std::vector<Parts> shining = {};  // by day nothing shines for having no light of the title's, but these
     std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays
     std::vector<Parts> thin = {};    // leaves, petals (RoomLight::kThin): what is drawn from both sides of those models
+    std::vector<Parts> thin_one_sided = {}; // (the same of what is drawn from one side alone)
+    std::vector<Parts> cloth = {};   // awnings, parasols (RoomLight::kCloth)
+    // Ground under a model that the title hides when it stands before its
+    // camera: dark as long as the lid is there. Where the lid is right over it,
+    // its light is worked out as if there was none.
+    std::vector<Parts> lids = {}, under_lids = {};
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
     std::vector<Models> movers = {};    // what moves by itself (Field::Tile::moves)
@@ -92,12 +109,17 @@ struct Hand {
     bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one
 };
-// Every stage with numbers of its own: a file each in gpu/stages/, named as its function here.
+// Every stage with numbers of its own: a file each in gpu/stages/, whose
+// function has its name (x.cpp: const Hand& x()). The build finds them
+// (runtime/CMakeLists.txt): a new stage is a new file and no other line.
 std::span<const Hand* const> all_hands();
 // Rosa Flamenco: the room, and the yard below its balcony once the rail broke.
 const Hand& bar();
 // Tulip Festival: a village and its meadow on a sunny day.
 const Hand& tulip();
+
+// (TTT2_RT_LIGHT_SUN=heading,height[,strength]: another sun for whichever stage has one, to choose it by.)
+Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked);
 
 // `files`: the stage's, unpacked, in the archive's order. False (and `why`) if
 // something is missing or damaged; then the scene is not to be used.

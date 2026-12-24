@@ -4,9 +4,6 @@
 
 #include "gpu/stage_scene.h"
 
-#include <cstdio>
-#include <cstdlib>
-
 namespace cafe::gpu::stage {
 namespace {
 
@@ -41,13 +38,6 @@ Hand whole() {
     h.backs = true;
     h.fireworks = false; // (by day, 160 m off: a glow, no light worth the name)
     h.triangles = 160208;
-    // (TTT2_RT_LIGHT_SUN=heading,height[,strength]: another sun, to choose it by.)
-    if (const char* s = std::getenv("TTT2_RT_LIGHT_SUN")) {
-        float strength = 1;
-        if (std::sscanf(s, "%f,%f,%f", &h.sun->heading, &h.sun->height, &strength) == 3) {
-            for (float& c : h.sun->light) c *= strength;
-        }
-    }
     return h;
 }
 

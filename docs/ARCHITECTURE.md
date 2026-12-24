@@ -1053,6 +1053,25 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   Leaves, petals and flat pictures of people (`RoomLight::kThin`) let through
   most of the light on their other side. Where vertex colours are paint, not
   light alone (`kPainted`), their hue stays.
+- **What stages outdoors have in common** (`stage::Hand`'s lists, all empty for
+  a stage that has none of it). By day nothing shines for having no light of
+  the title's but the sky and what `shining` names; the picture of such a
+  part is lit where its shader reads it. `sky_colour` says how much of a
+  painted sky's colour counts. A way up that meets nothing brings the sky's
+  colour low down, not black. `shades`: light and shadow painted on layers of
+  their own are not drawn, however small (known by strip and first vertex).
+  `sheets`: one of many pictures on a sheet stands for all. `bodies`: flat
+  trees and people have the normals of something round. `water` mirrors, is
+  the surface one sees, and stops no lamp's ray. Its mirror ray asks for the
+  holes in the pictures of trees, the title's own waves move what it found,
+  and the sun is a soft glint in it. `cloth`: an awning lets a third of the light
+  on its other side through, in its own colour, and its two sheets count as
+  one. `lids` and `under_lids`: ground under a model that the title may hide
+  before its camera has its light worked out as if that was not there, but
+  only where the lid is right over it. Far parts keep the title's picture and
+  the picture it mirrors. A layer blended over the ground takes the light of
+  that ground at its pixel. Still parts that the title gives a key light of
+  its own, as people have, take the room's light with the title's relief.
 - **Ground that repeats and what moves** (`RoomLight::Field`): on such a stage
   the scenery goes and turns with the fight, only the ground's tiles stand
   still in the world, each where it is the nearest to the fight. No light can

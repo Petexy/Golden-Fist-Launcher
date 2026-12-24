@@ -57,14 +57,16 @@ struct RoomScene {
     bool strongest_leads = false;             // as RoomLight's
     float night[3] = {}; // what a ray brings that meets the sky (kSky)
     bool sky_picture = false; // (then `night` times the sky's own colour there)
+    float sky_colour = 1;     // how much of that colour counts, above 0; the rest is its lightness
+    float sky_low[3] = {};    // the sky's own colour low down: for a way up that meets nothing at all
     std::vector<Burst> bursts;
     Air air;
     float gloss[7] = {};                      // as RoomLight's
     std::vector<RoomLight::Added> added;      // as RoomLight's
     std::vector<RoomLight::Mark> marks;       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
-    std::vector<RoomLight::OwnLook> painted;
-    std::vector<RoomLight::Loose> loose;
+    std::vector<RoomLight::OwnLook> painted, plain, water;
+    std::vector<RoomLight::Loose> loose, shades;
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f, hair = 0;             // as RoomLight's
     bool backs = false;

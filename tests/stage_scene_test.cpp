@@ -30,11 +30,13 @@ uint32_t half(float v) { // of 0 and of numbers from 2^-14 on
 }
 
 struct Square { // 2 m wide, looking up
-    uint32_t bits = Material::kVertexLight, source = 0, target = 0, test = 0;
+    uint32_t bits = 0x400, source = 0, target = 0, test = 0;
     std::vector<uint32_t> textures{7};
     std::array<float, 4> shape{}, mirror{};
     float scroll = 0;
     uint32_t squares = 1; // side by side, 3 m apart
+    std::vector<uint32_t> wraps{}; // of its textures: 1 repeats, 3 stays (none given: across it repeats, down it stays)
+    uint32_t cull = 0x405;
 };
 
 File model(const std::vector<Square>& parts) {
@@ -56,11 +58,12 @@ File model(const std::vector<Square>& parts) {
         zeros(b, m + 32);
         put32(b, m, s.bits), put16(b, m + 8, s.source), put16(b, m + 10, uint32_t(s.textures.size())), put16(b, m + 12, s.target);
         if (s.test != 0) b[m + 14] = 2, b[m + 15] = uint8_t(s.test), put16(b, m + 16, 128);
-        put16(b, m + 18, 0x405);
-        for (const uint32_t t : s.textures) {
+        put16(b, m + 18, s.cull);
+        for (size_t k = 0; k < s.textures.size(); ++k) {
             const size_t q = b.size();
             zeros(b, q + 24);
-            put32(b, q, t), b[q + 12] = 1, b[q + 13] = 3;
+            put32(b, q, s.textures[k]), b[q + 12] = 1, b[q + 13] = 3;
+            if (k < s.wraps.size()) b[q + 12] = b[q + 13] = uint8_t(s.wraps[k]);
         }
         const std::array<float, 4> numbers[3] = {s.shape, s.mirror, {s.scroll, 0, 0, 0}};
         for (int k = 0; k < 3; ++k) {
@@ -111,7 +114,7 @@ File placements() {
     return b;
 }
 
-File textures() { // number 7: 8 x 4, its left half white, the right black
+File textures(uint32_t number = 7) { // number 7: 8 x 4, its left half white, the right black
     File b;
     letters(b, "NTP3");
     u16(b, 0x100), u16(b, 1);
@@ -119,7 +122,7 @@ File textures() { // number 7: 8 x 4, its left half white, the right black
     u32(b, 0x50 + 16), u32(b, 0), u32(b, 16), u16(b, 0x50), u16(b, 0), u8(b, 0), u8(b, 1), u8(b, 0), u8(b, 0), u16(b, 8), u16(b, 4);
     zeros(b, 16 + 0x40);
     letters(b, "GIDX");
-    u32(b, 16), u32(b, 7), u32(b, 0);
+    u32(b, 16), u32(b, number), u32(b, 0);
     for (const uint32_t v : {0xFFFF0000u, 0u, 0u, 0u}) u32(b, v);
     return b;
 }
@@ -163,9 +166,99 @@ Hand hand() {
 
 bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
+// What stages outdoors need besides a sun: each of it by a short list, or by what the files say.
+void outdoors() {
+    constexpr uint32_t kHidden = 2u << RoomLight::kCullShift, kBlended = 1u << RoomLight::kLayerShift;
+    Square bytes, plain, film, water, tree, people, mapped, shine;
+    bytes.bits = 0x100;                                                   // 0: vertex light kept in bytes
+    plain.bits = 0, plain.squares = 13;                                   // 1: no light of the title's at all
+    film.source = 1, film.target = 1, film.squares = 1;                   // 2: a shade painted before a wall
+    water.bits = 0x100 | Material::kMirrors, water.source = 1, water.target = 1, water.squares = 9; // 3
+    tree.source = 1, tree.target = 1, tree.squares = 2;                   // 4: two flat pictures of trees
+    people.test = 6;                                                      // 5: one of many pictures on a sheet
+    mapped.bits = Material::kLightPicture, mapped.textures = {8, 7}, mapped.wraps = {3, 1}; // 6: its light first, then its colour
+    shine.source = 1, shine.target = 2;                                   // 7: added: the shine on a window
+    const std::string list = "0,0,a.nud,0,1,b.nud,";
+    Square sky;
+    sky.bits = 0;
+    const std::vector<File> files = {File(list.begin(), list.end()), pack("NUD ", {model({bytes, plain, film, water, tree, people, mapped, shine}), model({sky})}), pack("ALOB", {placements()}), textures(), textures(8)};
+    Hand h{};
+    h.models = {{0, 0, 1}};
+    h.sky = {{0, 1, 0, 0}};
+    h.sun = Hand::Sun{90, 30, {2, 1, 0.5f}};
+    h.sky_picture = true;
+    h.sky_colour = 0.25f;
+    h.marks = {{0, 0, 0}};
+    h.air = {{2, 3, 4}, {0, 0, 0}, {1, 1, 1}};
+    RoomScene s;
+    std::string why;
+    // By day nothing shines but the sky; what has no light of its own is known by its draw. Nothing that is added is taken for a lamp's beam.
+    assert(read_scene(files, h, s, why) && s.materials.size() == 8 && s.sky_colour == 0.25f);
+    for (size_t i = 0; i < 7; ++i) assert((s.materials[i].mesh.flags & RoomLight::kShines) == 0);
+    assert((s.materials[7].mesh.flags & RoomLight::kSky) != 0 && s.plain.size() == 1 && s.plain[0].indices == 65 && s.added.empty());
+    // (The picture that stays at its edge is the light, wherever it stands in the list.)
+    assert(s.pictures[size_t(s.materials[6].mesh.picture)].id == 7 && s.materials[6].mesh.picture_wrap == 0);
+    // Unless the list names it; and indoors as ever, but for the light in bytes.
+    Hand other = h;
+    other.shining = {{0, 0, 1, 1}};
+    assert(read_scene(files, other, s, why) && (s.materials[1].mesh.flags & RoomLight::kShines) != 0 && s.plain.empty());
+    other = h;
+    other.sun.reset();
+    other.bulbs = {0, 0, 1, 1};
+    assert(read_scene(files, other, s, why) && (s.materials[1].mesh.flags & RoomLight::kShines) != 0 && (s.materials[0].mesh.flags & RoomLight::kShines) == 0 && s.plain.empty());
+
+    // A painted shade is no part of the room, however small, and known by its strip and place.
+    other = h;
+    other.shades = {{0, 0, 2, 2}};
+    assert(read_scene(files, other, s, why) && s.materials.size() == 7 && s.shades.size() == 1 && s.shades[0].indices == 5 && near(s.shades[0].place[0], -1000) && near(s.shades[0].place[2], -1000));
+    // Water: no lamp's ray stops at it (it is among what glows), it mirrors, and its draw is known.
+    const uint32_t cut = s.glow_cut;
+    other = h;
+    other.water = {{0, 0, 3, 3}};
+    assert(read_scene(files, other, s, why) && s.glow_cut == cut + 18 && s.materials[3].mesh.flags == (RoomLight::kWater | kHidden | kBlended) && near(s.materials[3].mesh.mirror, 1) && s.water.size() == 1 && s.water[0].indices == 45);
+    // One of 4 x 2 pictures; and flat trees as round ones: each piece's normals away from its own middle.
+    other = h;
+    other.sheets = {{{0, 0, 5, 5}, 4, 2}};
+    other.bodies = {{0, 0, 4, 4}};
+    assert(read_scene(files, other, s, why));
+    const auto first_of = [&](uint32_t material) { return std::find_if(s.triangles.begin(), s.triangles.end(), [&](const auto& t) { return t.material == material; }); };
+    const uint32_t sheet = first_of(5)->corner[0], trees = first_of(4)->corner[0];
+    float most[2] = {};
+    for (uint32_t v = sheet; v < sheet + 4; ++v) most[0] = std::max(most[0], s.vertices[v].uv[0]), most[1] = std::max(most[1], s.vertices[v].uv[1]);
+    assert(near(most[0], 0.25f) && near(most[1], 0.5f));
+    for (uint32_t piece = 0; piece < 2; ++piece) {
+        float middle[3] = {};
+        for (uint32_t v = trees + 4 * piece; v < trees + 4 * piece + 4; ++v) {
+            for (int c = 0; c < 3; ++c) middle[c] += s.vertices[v].place[c] / 4;
+        }
+        for (uint32_t v = trees + 4 * piece; v < trees + 4 * piece + 4; ++v) {
+            const float* const n = s.vertices[v].normal;
+            assert(near(n[0] * n[0] + n[1] * n[1] + n[2] * n[2], 1) && n[1] > 0.4f);
+            assert(n[0] * (s.vertices[v].place[0] - middle[0]) + n[2] * (s.vertices[v].place[2] - middle[2]) > 500);
+        }
+    }
+    // Leaves drawn from one side, cloth, a lid and the ground under it. (What rays have to ask about is no solid triangle.)
+    const uint32_t solid = s.room_solid;
+    other = h;
+    other.thin = {{0, 0, 0, 0}};
+    other.thin_one_sided = {{0, 0, 5, 5}};
+    other.cloth = {{0, 0, 0, 0}};
+    other.lids = {{0, 0, 1, 1}};
+    other.under_lids = {{0, 0, 6, 6}};
+    assert(read_scene(files, other, s, why) && s.room_solid == solid - 2 - 26);
+    assert(s.materials[0].mesh.flags == (RoomLight::kCloth | kHidden)); // (`thin` is for what is drawn from both sides alone)
+    assert(s.materials[1].mesh.flags == (RoomLight::kLid | kHidden) && s.materials[5].mesh.flags == (RoomLight::kThin | kHidden) && s.materials[6].mesh.flags == (RoomLight::kUnderLid | kHidden));
+
+    // Another sun, to choose it by.
+    const Hand::Sun sun{90, 30, {2, 1, 0.5f}}, two = chosen_sun(sun, "10,20"), three = chosen_sun(sun, "10,20,0.5");
+    assert(two.heading == 10 && two.height == 20 && two.light[0] == 2 && three.light[0] == 1 && three.light[2] == 0.25f);
+    assert(chosen_sun(sun, nullptr).heading == 90 && chosen_sun(sun, "10").heading == 90 && chosen_sun(sun, "").height == 30);
+}
+
 } // namespace
 
 int main() {
+    outdoors();
     const std::vector<File> files = stage_files();
     const Hand h = hand();
     RoomScene s;
@@ -275,7 +368,7 @@ int main() {
         assert((one->sun || !one->lamps.empty()) && !one->marks.empty() && !one->models.empty() && one->triangles != 0);
     }
     std::sort(entries.begin(), entries.end());
-    assert(entries.size() >= 4 && std::adjacent_find(entries.begin(), entries.end()) == entries.end());
+    assert(entries.size() >= 10 && std::adjacent_find(entries.begin(), entries.end()) == entries.end());
     // The lists by hand for the bar, whole and broken, hold together.
     assert(bar().broken != nullptr && bar().broken->broken == nullptr);
     for (const Hand* one : {&bar(), bar().broken}) {

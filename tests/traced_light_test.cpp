@@ -61,6 +61,27 @@ void stage() {
     LightDraw painted{{1u, 0u}, 1};
     painted.painted = true;
     assert(use_traced_light(s, painted, why) && has(s, "kTlPainted = true;") && painted.key() != LightDraw({1u, 0u}, 1).key());
+    // Outdoors. Water: what it mirrors goes with its waves.
+    s = whole;
+    LightDraw way{{1u, 0u}, 1};
+    const uint64_t usual = way.key();
+    way.water = true;
+    assert(use_traced_light(s, way, why) && has(s, "kTlWater = true;") && has(s, "tl_mirrored(tl_first(cube_dir(") && way.key() != usual);
+    // The far sea keeps the title's own picture, and the picture it mirrors.
+    s = whole;
+    way = {{0u, 0u}, -1};
+    const uint64_t dark = way.key();
+    way.own_look = true;
+    assert(use_traced_light(s, way, why) && has(s, "floatBitsToInt(texture(tex4, ") && !has(s, "tl_begin();") && has(s, "kTlOutside);") && way.key() != dark);
+    // What the title draws without any light: its picture has the new one, once.
+    s = whole;
+    way.own_look = false;
+    way.plain = true;
+    assert(use_traced_light(s, way, why) && has(s, "tl_plain(texture(tex0, ") && !has(s, "floatBitsToInt(texture(tex0, ") && has(s, "tl_begin();") && way.key() != dark);
+    s = whole;
+    s.replace(s.find("floatBitsToInt(texture(tex0, "), 29, "floatBitsToInt(texture(tex9, ");
+    const std::string no_picture = s;
+    assert(!use_traced_light(s, way, why) && s == no_picture);
     // Neither: it shines by itself, and only loses what falls on it.
     s = whole;
     assert(use_traced_light(s, {{0u, 0u}, -1}, why) && !has(s, "tl_begin();") && has(s, "floatBitsToInt(texture(tex1, ") && has(s, "kTlOutside);"));
@@ -79,6 +100,17 @@ void fighters() {
     std::string s = pixel("", body), why;
     assert(lit_by(s) == LitBy::kPeople && use_traced_light(s, {}, why));
     assert(!has(s, "cbp8.v[0u]") && !has(s, "cbp8.v[4u]") && !has(s, "cbp8.v[12u]") && has(s, "int(tl_all.x)") && has(s, "cbp8.v[10u]"));
+    // A still part of a stage outdoors with a key light of the title's: from its shadow's colour to its key's by its own relief.
+    const std::string still = pixel("", body + "            R[7].z = int(cbp6.v[11u].z);\n");
+    LightDraw stone;
+    s = still;
+    assert(use_traced_light(s, stone, why) && has(s, "kTlStands = false") && has(s, "int(tl_all.x)"));
+    stone.stands = true;
+    s = still;
+    assert(use_traced_light(s, stone, why) && has(s, "kTlStands = true") && has(s, "R[7].x = int(tl_key.x);") && has(s, "R[7].y = int(tl_fill.x);") && has(s, "return uintBitsToFloat(cbp6.v[11u].z);") && stone.key() != LightDraw{}.key());
+    stone.vertex.skinned = true; // (one of its people)
+    s = still;
+    assert(use_traced_light(s, stone, why) && has(s, "kTlStands = false"));
     const std::string fighter = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n");
     s = fighter;
     assert(lit_by(s) == LitBy::kFighter && use_traced_light(s, {{0u, 4u}, -1}, why));

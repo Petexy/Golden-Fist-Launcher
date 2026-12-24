@@ -40,16 +40,16 @@ struct Block {
     Address burst_places, burst_direct, burst_next, burst_now, air, air_bursts, unused;
     float night[4], air_at[4], air_step[4];
     uint32_t air_count[4], first[4], many[4], more[4], lone[4], lone_more[4];
-    float burst_middle[4], burst_left[8];
+    float burst_middle[4], burst_left[8], sky[4];
 };
-static_assert(sizeof(Block) == 24 * 8 + 12 * 16);
+static_assert(sizeof(Block) == 24 * 8 + 13 * 16);
 
 struct Job {
     Address block;
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512 };
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -677,6 +677,9 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             uint32_t flags = (f.mesh.flags & RoomLight::kPainted) != 0 ? kPainted : 0;
             flags |= f.mesh.flags & (RoomLight::kSky | RoomLight::kShines | RoomLight::kLampPart);
             static_assert(kSky == uint32_t{RoomLight::kSky} && kShines == uint32_t{RoomLight::kShines} && kLampPart == uint32_t{RoomLight::kLampPart});
+            if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
+            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid;
+            if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
             if ((f.mesh.flags >> RoomLight::kCullShift & 3) == 2) flags |= kBacksHidden;
@@ -702,7 +705,11 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     b.lamps = to(lamp_rows.address);
     b.bulbs = to(bulbs.address);
     std::memcpy(b.night, scene.night, 12);
-    b.night[3] = scene.sky_picture ? 1.0f : 0.0f;
+    b.night[3] = scene.sky_picture ? std::clamp(scene.sky_colour, 0.01f, 1.0f) : 0.0f;
+    if (scene.sky_picture) {
+        const float grey = 0.2126f * scene.sky_low[0] + 0.7152f * scene.sky_low[1] + 0.0722f * scene.sky_low[2];
+        for (int c = 0; c < 3; ++c) b.sky[c] = scene.night[c] * (grey + (scene.sky_low[c] - grey) * b.night[3]);
+    }
     std::memcpy(b.air_at, scene.air.at, 12);
     std::memcpy(b.air_step, scene.air.step, 12);
     std::memcpy(b.air_count, scene.air.count, 12);
@@ -998,7 +1005,12 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.own_looks = scene.own_looks;
     out.loose = scene.loose;
     out.painted = scene.painted;
+    out.plain = scene.plain;
+    out.water = scene.water;
+    out.shades = scene.shades;
+    std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
+    out.outdoors = scene.sun;
     out.sight = scene.sight;
     out.hair = scene.hair;
     out.backs = scene.backs;

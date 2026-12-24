@@ -166,6 +166,25 @@ vec3 tl_thing_colour(TlFrame f, uint g, uint k, vec2 b, float wide) {
 }
 )";
 
+// (For what water mirrors: whether a triangle of the room is there, by its picture's holes.)
+constexpr std::string_view kHoles = R"(
+bool tl_holes = false;
+bool tl_room_there(TlFrame f, uint t, vec2 b) {
+    uvec4 c = TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u];
+    uint k = min(c.w, f.counts.z - 1u) * 4u;
+    uvec4 m = TlNumbers(f.meshes).v[k], look = TlNumbers(f.meshes).v[k + 1u];
+    if (m.y == 7u && (m.x & 0x300u) == 0u) return true;
+    TlRows v = TlRows(f.vertices);
+    vec3 w = vec3(1.0 - b.x - b.y, b);
+    vec2 uv = vec2(v.v[c.x * 5u].w, v.v[c.x * 5u + 1u].w) * w.x + vec2(v.v[c.y * 5u].w, v.v[c.y * 5u + 1u].w) * w.y + vec2(v.v[c.z * 5u].w, v.v[c.z * 5u + 1u].w) * w.z;
+    float a = (v.v[c.x * 5u + 4u].w * w.x + v.v[c.y * 5u + 4u].w * w.y + v.v[c.z * 5u + 4u].w * w.z) * picture(int(look.y), int(look.z), uv, vec2(1.0 / 256.0, 0.0), vec2(0.0, 1.0 / 256.0)).w;
+    float limit = uintBitsToFloat(m.z), more = uintBitsToFloat(m.w);
+    if (more > 0.0) a *= more;
+    if ((m.x & 0x300u) != 0u && a <= 0.5) return false;
+    return m.y == 4u ? a > limit : m.y == 6u ? a >= limit : m.y == 1u ? a < limit : m.y == 3u ? a <= limit : true;
+}
+)";
+
 // ------------------------------------------------------------ what moves
 
 // The bursts put into the light of the air; and what they throw straight there,
@@ -655,7 +674,7 @@ void one(TlFrame f, ivec2 pixel) {
         if (l == 0u) first = e;
         else others += each[k] = e;
     }
-    if (first > 0.02 * all || (s.mesh[0].x & 2048u) != 0u) {
+    if (first > 0.02 * all || tl_through(s.mesh[0].x) > 0.0) {
         vec3 d = tl_lamp_part(f, 0u, uint(cell)) - s.p;
         float far = length(d);
         open.x = tl_free(f, from, tl_world_way(f, d / max(far, 1e-3)), far - 150.0);
@@ -734,7 +753,17 @@ void main() {
         float a = 2.3999632 * float(cell), r = 0.013 * sqrt((float(cell) + 0.5) / 16.0);
         vec3 d = normalize(tl_basis(tl_unit(reflect(way, s.n))) * vec3(r * cos(a), r * sin(a), 1.0));
         if (dot(d, s.flat_one) < 0.0) d = tl_unit(d - s.flat_one * (1.02 * dot(d, s.flat_one)));
-        words.w[to] = tl_pack(tl_look(f, tl_world_point(f, s.p + 2.0 * s.flat_one), tl_world_way(f, d), 0.011));
+        tl_holes = (s.mesh[0].x & 4096u) != 0u;
+        vec3 c = tl_look(f, tl_world_point(f, s.p + 2.0 * s.flat_one), tl_world_way(f, d), 0.011);
+        if (tl_holes && tl_lamp_number(s.lamps, 0) == 0u) { // (water: the sun in its small waves, a soft glint as wide as they are steep)
+            vec3 to_sun;
+            float far;
+            vec4 seen[2];
+            tl_seen(f, tl_points(f, s.grid, s.b, s.behind), seen[0], seen[1]);
+            vec3 sun = tl_lamp(f, 0u, s.p, to_sun, far);
+            c += sun * (f.strength.x * 5.0 * seen[0].x * unpackUnorm4x8(TlWords(f.shadow).w[i]).x * pow(max(dot(reflect(way, s.n), to_sun), 0.0), 300.0));
+        }
+        words.w[to] = tl_pack(c);
         return;
     }
 }
@@ -807,7 +836,8 @@ void main() {
         vec3 c = tl_lamp(f, l, s.p, d, far);
         e += c * (max(0.0, dot(s.n, d)) * part * (l == 0u ? open.x : open.y));
     }
-    if ((what & 2048u) != 0u) e += kTlThrough * open.x * tl_stored(f, s.t, s.b, !s.behind, s.p, -s.n);
+    float through = tl_through(what);
+    if (through > 0.0) e += through * open.x * tl_stored(f, s.t, s.b, !s.behind, s.p, -s.n);
     if ((s.grid.z & 16u) != 0u) e = tl_in_air(f, s.p, s.n) * mix(0.45, 1.0, open.z);
     e *= f.strength.x;
     if ((what & 4u) != 0u) { // (a lamp's own parts glow where the title's light on them is above 1)
@@ -1130,7 +1160,10 @@ struct Renderer::LightPlace {
         bool tested;
     };
     std::vector<List> draws;
-    std::vector<RoomLight::OwnLook> painted;
+    std::vector<RoomLight::OwnLook> painted, plain, water;
+    std::vector<RoomLight::Loose> shades;
+    bool outdoors = false;
+    float sky[3] = {};
     float sight = 9e5f, hair = 0;
     bool backs = false;
     // Its field, if it has one: each tile with a structure of its own.
@@ -1667,7 +1700,7 @@ void Renderer::light_passes(RayLight& x, uint32_t many, bool bursts, bool beams)
              std::string(ray_tables_text()) + std::string(traced_light_library()) + std::string(kJob);
     const std::string& head = x.head;
     const std::string looks(kPicturesText), tile(kTile), even(kEven), surface(kSurface), mirroring(kMirroring);
-    const std::string seen = std::string(kColours) + std::string(traced_light_look());
+    const std::string seen = std::string(kColours) + std::string(kHoles) + std::string(traced_light_look());
     const auto pass = [&](const std::string& text) { return ray_compute((head + text).c_str(), x.layout); };
     x.rays = pass(looks + surface + tile + std::string(kRays));
     x.light = pass(looks + surface + tile + even + mirroring + std::string(kLight));
@@ -1702,6 +1735,11 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.loose = room.loose;
     x.strongest_leads = room.strongest_leads;
     x.painted = room.painted;
+    x.plain = room.plain;
+    x.water = room.water;
+    x.shades = room.shades;
+    x.outdoors = room.outdoors;
+    std::copy(room.sky, room.sky + 3, x.sky);
     x.sight = room.sight;
     x.hair = room.hair;
     x.backs = room.backs;
@@ -1731,7 +1769,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
             const uint32_t first = static_cast<uint32_t>(list.size());
             for (uint32_t t = 0; t < x.counts[0]; ++t) {
                 const RoomLight::Mesh& m = room.meshes[room.triangles[t].mesh];
-                if ((m.flags >> RoomLight::kLayerShift & 3) != 0 || (m.flags >> RoomLight::kCullShift & 3) != cull || (m.test != 7) != tested) continue;
+                if (((m.flags >> RoomLight::kLayerShift & 3) != 0 && (m.flags & (RoomLight::kWater | RoomLight::kOwnLook)) != RoomLight::kWater) || (m.flags >> RoomLight::kCullShift & 3) != cull || (m.test != 7) != tested) continue;
                 list.push_back(t);
             }
             const VkCullModeFlags modes[3] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT};
@@ -2228,6 +2266,15 @@ static bool darkens(uint32_t blend) {
     return (from == 0 && there >= 2) || (from == 8 && there == 0);
 }
 
+// Whether a draw is one of those: by its indices, then its strip's start.
+static bool among(const std::vector<RoomLight::OwnLook>& list, const Draw& d) {
+    if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
+    if (std::none_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count; })) return false;
+    if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return false;
+    const uint32_t strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count);
+    return std::any_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count && o.strip == strip; });
+}
+
 // What the draw's pixel shader is to be: false, the title's (no part of the
 // scene). `skip`: nothing is to be drawn at all.
 bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, LightDraw& draw,
@@ -2245,7 +2292,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     draw.in_the_air = false;
     draw.glass = blends && ray_see_through(d);
     draw.wide = !blends && draw.vertex.skinned && d.count >= kWidePart;
-    if (blends && darkens(blend)) {
+    if (blends && (darkens(blend) || light_shade(regs, d))) {
         skip = true;
         return false;
     }
@@ -2270,10 +2317,14 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
         if (light_own_look(d)) {
             draw.vertex.colours = 0;
             draw.light_map = -1;
+            draw.own_look = x.place().outdoors;
         }
     }
-    draw.laid = blends && !x.place().ground.empty() && !draw.vertex.skinned;
+    draw.laid = blends && x.place().outdoors && !draw.vertex.skinned;
     if (draw.vertex.colours != 0) draw.painted = light_painted(d);
+    else if (!draw.own_look) draw.plain = among(x.place().plain, d);
+    draw.water = among(x.place().water, d);
+    draw.stands = x.place().outdoors && !draw.vertex.skinned;
     return true;
 }
 
@@ -2289,13 +2340,32 @@ bool Renderer::light_own_look(const Draw& d) const {
 }
 
 // A part of the stage whose vertex colours are paint.
-bool Renderer::light_painted(const Draw& d) const {
+bool Renderer::light_painted(const Draw& d) const { return among(light_->place().painted, d); }
+
+// Light or shadow that is painted on a layer of its own: known by its strip and, as many are but a square or two, its first vertex.
+bool Renderer::light_shade(const Registers& regs, const Draw& d) const {
+    const auto& list = light_->place().shades;
     if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
-    const auto& list = light_->place().painted;
-    if (std::none_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count; })) return false;
+    if (std::none_of(list.begin(), list.end(), [&](const RoomLight::Loose& o) { return o.indices == d.count; })) return false;
     if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return false;
-    const uint32_t strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count);
-    return std::any_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count && o.strip == strip; });
+    const uint32_t strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count), type = regs[reg::VGT_DMA_INDEX_TYPE];
+    constexpr uint32_t kFirst = kResourceBase + resource::kVsAttrib * resource::kWords * 4;
+    const uint32_t vertices = regs[kFirst], stride = (regs[kFirst + 8] >> 8) & 0x7FF;
+    if ((type & 1) != 0 || vertices == 0 || stride < 12 || (regs[kFirst + 24] >> 30) != (resource::kTypeValidBuffer >> 30)) return false;
+    uint16_t index;
+    std::memcpy(&index, guest_pointer(d.index_address), 2);
+    if (((type >> 2) & 3) != 0) index = __builtin_bswap16(index);
+    const uint64_t offset = (uint64_t{index} + regs[reg::SQ_VTX_BASE_VTX_LOC]) * stride;
+    if (offset + 12 > uint64_t{regs[kFirst + 4]} + 1 || !guest_memory_committed(vertices, static_cast<uint32_t>(offset) + 12)) return false;
+    uint32_t raw[3];
+    std::memcpy(raw, guest_pointer(vertices) + offset, 12);
+    return std::any_of(list.begin(), list.end(), [&](const RoomLight::Loose& o) {
+        if (o.indices != d.count || o.strip != strip) return false;
+        for (int c = 0; c < 3; ++c) {
+            if (!(std::fabs(std::bit_cast<float>(__builtin_bswap32(raw[c])) - o.place[c]) < 0.01f)) return false;
+        }
+        return true;
+    });
 }
 
 // ------------------------------------------------------- ground that repeats
@@ -2506,7 +2576,17 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     };
     // (Before the next line: a tile may be smaller there than in its file.)
     if (!map && !x.place().ground.empty() && finite(world, 16) && light_ground_note(d, world, faded(), [&]() -> const float* { return first_vertex() ? place : nullptr; })) return;
-    if (!rigid(world)) return;
+    const auto drawn = [&] { // (for what the title leaves out; a flat square may be larger there than in its file)
+        if (map || x.drew.size() >= 4096 || faded() || !first_vertex()) return;
+        RayLight::Drew& o = x.drew.emplace_back();
+        o.indices = d.count;
+        std::memcpy(o.start, place, sizeof(place));
+        for (int c = 0; c < 3; ++c) o.at[c] = place[0] * world[c] + place[1] * world[4 + c] + place[2] * world[8 + c] + world[12 + c];
+    };
+    if (!rigid(world)) {
+        if (d.source == Draw::kIndexBuffer && d.host_indices == nullptr && finite(world, 16) && !(dc.vb[1].size != 0 && ray_skinned(vs, dc))) drawn();
+        return;
+    }
     if (dc.vb[1].size != 0 && ray_skinned(vs, dc)) return;
     if (!map && x.parts.size() < 1024 && d.count >= 64) {
         RayLight::Part& p = x.parts.emplace_back();
@@ -2530,12 +2610,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             return;
         }
     }
-    if (!map && x.drew.size() < 4096 && !faded() && first_vertex()) {
-        RayLight::Drew& o = x.drew.emplace_back();
-        o.indices = d.count;
-        std::memcpy(o.start, place, sizeof(place));
-        for (int c = 0; c < 3; ++c) o.at[c] = place[0] * world[c] + place[1] * world[4 + c] + place[2] * world[8 + c] + world[12 + c];
-    }
+    drawn();
     if (x.marked_now) return;
     for (size_t i = 0; i < RayLight::kPlaces; ++i) {
         const size_t which = (x.here + i) % RayLight::kPlaces;
@@ -2759,6 +2834,7 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.many[1] = p.beams;
     t.strength[2] = p.sight;
     t.strength[3] = p.hair;
+    std::copy(p.sky, p.sky + 3, t.sky);
     t.size[3] = (t.size[3] & ~(latte::kLightLeads | latte::kLightBacks)) | (p.strongest_leads ? latte::kLightLeads : 0) | (p.backs ? latte::kLightBacks : 0);
     std::copy(p.beam_lamps, p.beam_lamps + 8, &t.beam_lamps[0][0]);
     std::memcpy(t.gloss, p.gloss, sizeof(t.gloss));

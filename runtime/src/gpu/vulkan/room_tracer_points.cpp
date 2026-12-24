@@ -58,7 +58,7 @@ bool scene_sound(const RoomScene& s, std::string& why) {
         cells * s.lamps.size() > 1u << 27 || !numbers(s.air.at, 3) || !numbers(s.air.step, 3) || !(s.air.step[0] > 0) || !(s.air.step[1] > 0) || !(s.air.step[2] > 0)) {
         return no("the air's points");
     }
-    if (!numbers(s.night, 3)) return no("the night");
+    if (!numbers(s.night, 3) || !numbers(s.sky_low, 3) || !numbers(&s.sky_colour, 1)) return no("the night");
     return true;
 }
 
@@ -89,7 +89,7 @@ bool lay_points(const RoomScene& s, const RoomPoints& want, const std::vector<ui
         if (!finer.empty() && finer[i] != 0) step /= want.finer;
         const auto steps = [&](float length) { return static_cast<uint32_t>(std::clamp(std::ceil(length / step - 1e-3f), 1.0f, static_cast<float>(kMostSteps))); };
         const uint32_t u = steps(side[(c + 2) % 3]), v = steps(side[(c + 1) % 3]);
-        const bool both = (m.flags >> RoomLight::kCullShift & 3) == 0 || (m.flags & RoomLight::kThin) != 0;
+        const bool both = (m.flags >> RoomLight::kCullShift & 3) == 0 || (m.flags & (RoomLight::kThin | RoomLight::kCloth)) != 0;
         grids[i].first = static_cast<uint32_t>(all);
         grids[i].steps = u | v << 16;
         grids[i].start = c | (both ? 4u : 0u);

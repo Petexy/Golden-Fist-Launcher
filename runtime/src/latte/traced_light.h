@@ -61,9 +61,15 @@ struct LightDraw {
     bool in_the_air = false; // haze, dust: lit from all sides by the light at its place
     bool glass = false;      // a fighter's part one sees through: it has rays of its own
     bool wide = false;       // solid and of many triangles: no small lamp
-    bool laid = false;       // the stage's, blended, where its ground repeats: a layer over that ground has the ground's light
+    bool laid = false;       // the stage's, blended, outdoors: a layer over the ground has the ground's light
     bool painted = false;    // the stage's, and its vertex light has paint in it: the hue stays
-    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
+    // Of a stage outdoors:
+    bool own_look = false;   // the sky, what is far off: the title's own picture of it, the picture it mirrors too
+    bool plain = false;      // the title draws it without any light: its picture is lit
+    bool water = false;      // what it mirrors moves with its waves
+    bool stands = false;     // no fighter and none of its people: what the title gives a key light of its own there is a part of the stage
+    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3) * 0x9E3779B97F4A7C15ull; }
+    uint64_t base_key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
 // The same for a draw: some of a fighter's parts are told from the stage's only so.
@@ -117,8 +123,9 @@ struct TracedFrame {
     float burst[8][4];   // what each burst gives now
     float gloss[2][4];   // stone that shines a little more than the title has it: a box, how much
     uint32_t beam_lamps[2][4];
+    float sky[4];        // outdoors: what is seen where a way up meets nothing
 };
-static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2));
+static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2 + 1));
 
 // A moving thing: what one of the title's draws into its shadow map covers.
 struct LightThing {

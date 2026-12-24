@@ -74,7 +74,7 @@ struct Material {
         kBumps = 0x8,           // a normal map
         kMask = 0x10,           // the last texture: how strongly it mirrors
         kLightPicture = 0x200,  // a texture of its light, by the second coordinates
-        kVertexLight = 0x400,   // the vertex colour is its light
+        kVertexLight = 0x500,   // the vertex colour is its light: 0x400 in half floats, 0x100 in bytes (1 at most; the same programs)
         kMirrors = 0x200000,
     };
     uint32_t bits = 0;
