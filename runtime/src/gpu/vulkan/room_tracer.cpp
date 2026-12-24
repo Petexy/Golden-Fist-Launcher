@@ -996,7 +996,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::string why;
     if (!out.sound(why)) throw Failed{"what came out is not sound: " + why};
     out.mean_colours();
-    out.mark_dark();
+    out.mark_joints();
     end();
 }
 

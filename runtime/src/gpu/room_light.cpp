@@ -6,6 +6,8 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
+#include <utility>
 
 namespace cafe::gpu {
 namespace {
@@ -159,24 +161,100 @@ void RoomLight::mean_colours() {
     }
 }
 
-void RoomLight::mark_dark() {
-    // (RGB9E5: below a hundredth, where the stage's darkest corners have some.)
-    const auto none = [](uint32_t c) { return static_cast<float>(std::max({c & 511u, c >> 9 & 511u, c >> 18 & 511u})) * std::ldexp(1.0f, static_cast<int>(c >> 27) - 24) < 0.01f; };
-    for (Triangle& t : triangles) {
-        t.start &= ~kInTheDark;
-        if (t.steps == 0) continue;
+void RoomLight::mark_joints() {
+    struct V {
+        double x, y, z;
+    };
+    const auto place = [&](uint32_t v) { return V{vertices[v].place[0], vertices[v].place[1], vertices[v].place[2]}; };
+    const auto less = [](const V& a, const V& b) { return V{a.x - b.x, a.y - b.y, a.z - b.z}; };
+    const auto cross = [](const V& a, const V& b) { return V{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; };
+    const auto dot = [](const V& a, const V& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
+    // (RGB9E5: next to nothing, and no lamp.)
+    const auto dark = [&](const Triangle& t) {
         const uint32_t u = t.steps & 0xFFFF, v = t.steps >> 16;
-        bool dark = true;
-        for (uint32_t side = 0; dark && side < (t.start & 4 ? 2u : 1u); ++side) {
+        for (uint32_t side = 0; side < (t.start & 4 ? 2u : 1u); ++side) {
             const size_t first = t.first + size_t{side} * (u + 1) * (v + 1);
-            for (uint32_t y = 0; dark && y <= v; ++y) {
-                for (uint32_t x = 0; dark && x <= u && uint64_t{x} * v + uint64_t{y} * u <= uint64_t{u} * v; ++x) {
+            for (uint32_t y = 0; y <= v; ++y) {
+                for (uint32_t x = 0; x <= u && uint64_t{x} * v + uint64_t{y} * u <= uint64_t{u} * v; ++x) {
                     const size_t i = first + size_t{y} * (u + 1) + x;
-                    dark = none(rest[i]) && seen[0][i] == 0 && seen[1][i] == 0;
+                    const uint32_t c = rest[i];
+                    const float most = static_cast<float>(std::max({c & 511u, c >> 9 & 511u, c >> 18 & 511u})) * std::ldexp(1.0f, static_cast<int>(c >> 27) - 24);
+                    if (most >= 0.01f || seen[0][i] != 0 || seen[1][i] != 0) return false;
                 }
             }
         }
-        if (dark) t.start |= kInTheDark;
+        return true;
+    };
+    // The planes the triangles lie in, by a rounded normal (the same for both
+    // ways it may look) and steps of 5 mm.
+    struct Flat {
+        uint32_t triangle;
+        V n;
+        double d;
+    };
+    std::vector<bool> some(meshes.size()); // (has a dark one: all others are no joint)
+    std::vector<uint8_t> is_dark(triangles.size());
+    for (size_t i = 0; i < triangles.size(); ++i) {
+        triangles[i].start &= ~kJoint;
+        if (triangles[i].steps != 0 && dark(triangles[i])) is_dark[i] = 1, some[triangles[i].mesh] = true;
+    }
+    const auto key = [](const V& n, double d, int off) {
+        const auto r = [](double v) { return static_cast<uint64_t>(static_cast<int64_t>(std::floor(v * 16 + 0.5)) & 63); };
+        const bool turned = std::fabs(n.x) > 0.5 ? n.x < 0 : std::fabs(n.y) > 0.5 ? n.y < 0 : n.z < 0;
+        const double s = turned ? -1 : 1;
+        return r(s * n.x) | r(s * n.y) << 6 | r(s * n.z) << 12 | static_cast<uint64_t>(static_cast<int64_t>(std::floor(s * d / 5)) + off) << 18;
+    };
+    std::unordered_map<uint64_t, std::vector<Flat>> planes;
+    std::vector<Flat> flats;
+    for (uint32_t i = 0; i < triangles.size(); ++i) {
+        const Triangle& t = triangles[i];
+        if (t.steps == 0 || !some[t.mesh] || (meshes[t.mesh].flags >> kLayerShift & 3) != 0) continue;
+        const V a = place(t.corner[0]), g = cross(less(place(t.corner[1]), a), less(place(t.corner[2]), a));
+        const double l = std::sqrt(dot(g, g));
+        if (!(l > 1)) continue;
+        const V n{g.x / l, g.y / l, g.z / l};
+        flats.push_back({i, n, dot(n, a)});
+        planes[key(n, dot(n, a), 0)].push_back(flats.back());
+    }
+    // Which other mesh covers each of them from the front: at its middle and near its corners.
+    struct Pair {
+        uint32_t dark = 0, all = 0;
+        std::vector<uint32_t> of;
+    };
+    std::map<std::pair<uint32_t, uint32_t>, Pair> pairs;
+    for (const Flat& f : flats) {
+        const Triangle& t = triangles[f.triangle];
+        const V c[3] = {place(t.corner[0]), place(t.corner[1]), place(t.corner[2])};
+        std::map<uint32_t, uint32_t> covered; // mesh: which of the four places
+        for (int off = -1; off <= 1; ++off) {
+            const auto there = planes.find(key(f.n, f.d, off));
+            if (there == planes.end()) continue;
+            for (const Flat& o : there->second) {
+                const Triangle& b = triangles[o.triangle];
+                if (b.mesh == t.mesh || dot(o.n, f.n) > -0.999 || std::fabs(o.d + f.d) > 3) continue;
+                const V q[3] = {place(b.corner[0]), place(b.corner[1]), place(b.corner[2])};
+                for (int k = 0; k < 4; ++k) {
+                    double w[3] = {1 / 3.0, 1 / 3.0, 1 / 3.0};
+                    if (k < 3) w[0] = w[1] = w[2] = 0.06, w[k] = 0.88;
+                    const V p{c[0].x * w[0] + c[1].x * w[1] + c[2].x * w[2], c[0].y * w[0] + c[1].y * w[1] + c[2].y * w[2], c[0].z * w[0] + c[1].z * w[1] + c[2].z * w[2]};
+                    bool in = true;
+                    for (int e = 0; e < 3; ++e) in = in && dot(cross(less(q[(e + 1) % 3], q[e]), less(p, q[e])), o.n) >= -100;
+                    if (in) covered[b.mesh] |= 1u << k;
+                }
+            }
+        }
+        for (const auto& [mesh, places] : covered) {
+            if (places != 15) continue;
+            Pair& pair = pairs[{std::min(mesh, t.mesh), std::max(mesh, t.mesh)}];
+            pair.dark += is_dark[f.triangle];
+            ++pair.all;
+            pair.of.push_back(f.triangle);
+        }
+    }
+    // (A little light gets into some at their rims: most of them tell.)
+    for (const auto& [_, pair] : pairs) {
+        if (pair.dark * 2 < pair.all) continue;
+        for (const uint32_t t : pair.of) triangles[t].start |= kJoint;
     }
 }
 
