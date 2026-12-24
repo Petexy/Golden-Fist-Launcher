@@ -83,6 +83,7 @@ struct Hand {
     bool sky_picture = false;
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays
+    std::vector<Parts> thin = {};    // leaves, petals (RoomLight::kThin): what is drawn from both sides of those models
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
     std::vector<Models> movers = {};    // what moves by itself (Field::Tile::moves)

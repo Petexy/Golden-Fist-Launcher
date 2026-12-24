@@ -206,20 +206,26 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
                 o.corner = half(v.uv[0][0]) | half(v.uv[0][1]) << 16;
                 o.pad = 0;
             }
-            if (tile.known.indices == 0 && p.indices >= kOwnLookIndices) tile.known = {p.indices, RoomLight::strip_hash(model.file->data() + p.strip, p.indices)};
         }
+        const size_t first_draw = field.draws.size();
         std::vector<bool> done(parts->size(), false);
         for (size_t i = 0; i < parts->size(); ++i) {
             const Material& look = (*parts)[i].material;
             if (done[i] || look.source != 0 || look.pictures.empty()) continue; // (nothing of a field is laid over)
             RoomLight::Field::Piece& o = field.pieces.emplace_back();
-            o = {static_cast<uint32_t>(field.indices.size() / 3), 0, look.test, look.limit, look.cull, picture(look.pictures[0].id), static_cast<int32_t>(look.pictures[0].wrap)};
+            o = {static_cast<uint32_t>(field.indices.size() / 3), 0, look.test, look.limit, look.cull, picture(look.pictures[0].id), static_cast<int32_t>(look.pictures[0].wrap), look.cull == 0 && in(hand.thin, model.pack, model.number, static_cast<uint32_t>(i)), static_cast<uint32_t>(field.draws.size()), 0};
             for (size_t k = i; k < parts->size(); ++k) {
                 const Material& other = (*parts)[k].material;
                 if (done[k] || other.source != 0 || other.pictures.empty() || other.pictures[0].id != look.pictures[0].id || other.pictures[0].wrap != look.pictures[0].wrap || other.test != look.test ||
                     other.limit != look.limit || other.cull != look.cull) continue;
                 done[k] = true;
-                for (const auto& t : (*parts)[k].triangles) {
+                const Part& p = (*parts)[k];
+                RoomLight::Field::Draw& draw = field.draws.emplace_back();
+                draw.first = static_cast<uint32_t>(field.indices.size() / 3) - o.first;
+                draw.count = static_cast<uint32_t>(p.triangles.size());
+                if (p.indices >= kOwnLookIndices) draw.known = {p.indices, RoomLight::strip_hash(model.file->data() + p.strip, p.indices)};
+                ++o.draws;
+                for (const auto& t : p.triangles) {
                     for (const uint32_t c : t) field.indices.push_back(bases[k] + c);
                 }
             }
@@ -229,7 +235,7 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
         tile.pieces = static_cast<uint32_t>(field.pieces.size()) - tile.first_piece;
         tile.vertices = static_cast<uint32_t>(field.vertices.size()) - tile.first_vertex;
         if (tile.pieces == 0 && !moves) return false;
-        if (tile.pieces == 0 || tile.known.indices == 0) field.tiles.pop_back(); // (all of it laid over, smoke; or too small to know again)
+        if (tile.pieces == 0 || std::all_of(field.draws.begin() + static_cast<std::ptrdiff_t>(first_draw), field.draws.end(), [](const auto& d) { return d.known.indices == 0; })) field.tiles.pop_back(); // (all of it laid over, smoke; or too small to know again)
     }
     return hand.field.empty() || !field.tiles.empty();
 }
@@ -353,7 +359,8 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (in(hand.far, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kFar;
             if (in(hand.painted, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kPainted;
             const bool card = in(hand.cards, model.pack, model.number, k); // (its program knows no light: nothing to keep in it)
-            if (card) material.mesh.flags &= ~uint32_t{RoomLight::kShines};
+            if (card) material.mesh.flags = (material.mesh.flags & ~uint32_t{RoomLight::kShines}) | RoomLight::kThin; // (of a body that is not there: lit from either side)
+            if (in(hand.thin, model.pack, model.number, k) && m.cull == 0) material.mesh.flags |= RoomLight::kThin;
             if (cards.size() < picture_numbers.size()) cards.resize(picture_numbers.size(), true);
             for (const int32_t p : {material.mesh.picture, material.mesh.bumps, material.mesh.mask}) {
                 if (p >= 0 && !card) cards[static_cast<size_t>(p)] = false;

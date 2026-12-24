@@ -38,6 +38,7 @@ struct RoomLight {
         kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
+        kThin = 1 << 11,    // leaves, petals: what falls on the other side comes through
         kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays
     };
     struct Mesh {
@@ -127,16 +128,22 @@ struct RoomLight {
             float limit;
             uint32_t cull;         // 0 none, 1 front, 2 back faces
             int32_t picture, wrap;
+            bool thin;             // as kThin
+            uint32_t first_draw, draws; // the title's
+        };
+        struct Draw { // one of those: its triangles in the piece
+            uint32_t first, count;
+            OwnLook known; // (0 indices: too small to be known again)
         };
         struct Tile {
             uint32_t first_piece = 0, pieces = 0, first_vertex = 0, vertices = 0;
             float world[4][4] = {}; // rows; where it stands first
-            OwnLook known;          // one of its draws, to see how it sways
             bool moves = false;     // no ground: a part of the stage that goes its own way (a mill's sails, a train), there where it is drawn
         };
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices; // three a triangle, from its tile's first vertex on
         std::vector<Piece> pieces;
+        std::vector<Draw> draws;
         std::vector<Tile> tiles;
         float period = 0;
     } field;

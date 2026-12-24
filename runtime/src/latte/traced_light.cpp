@@ -163,6 +163,16 @@ vec3 tl_stored(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
     return e;
 }
 
+// Leaves and petals: so much of what falls on their other side comes through.
+const float kTlThrough = 0.7;
+bool tl_thin(TlFrame f, uint t) { return (TlNumbers(f.meshes).v[min(TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u].w, f.counts.z - 1u) * 4u].x & 2048u) != 0u; }
+// (With that.)
+vec3 tl_stored_all(TlFrame f, uint t, vec2 b, bool behind, vec3 p, vec3 n) {
+    vec3 e = tl_stored(f, t, b, behind, p, n);
+    if (tl_thin(f, t)) e += kTlThrough * tl_stored(f, t, b, !behind, p, -n);
+    return e;
+}
+
 // The light in the air: from all around, by direction, and which lamps reach there.
 // (burst: what the bursts throw straight there, and from where: rows 1 to 6
 // have it in their fourth numbers, with the way as long as it is bright.)
@@ -486,7 +496,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
             vec3 flat_one = cross(v.v[o.y * 5u].xyz - v.v[o.x * 5u].xyz, v.v[o.z * 5u].xyz - v.v[o.x * 5u].xyz);
             if (dot(flat_one, n) < 0.0) flat_one = -flat_one;
             bool behind = dot(flat_one, d) > 0.0;
-            vec3 e = tl_stored(f, t, b, behind, q, behind ? -n : n) * f.strength.x;
+            vec3 e = tl_stored_all(f, t, b, behind, q, behind ? -n : n) * f.strength.x;
             if ((m.x & 4u) != 0u) {
                 float part = clamp((tl_top(own) - 0.9) / 0.5, 0.0, 1.0);
                 e = mix(e, own * glow, part * part * (3.0 - 2.0 * part));
@@ -585,7 +595,7 @@ void tl_begin() {
         TlRows v = TlRows(f.vertices);
         vec3 s = tl_unit(v.v[c.x * 5u + 1u].xyz * (1.0 - b.x - b.y) + v.v[c.y * 5u + 1u].xyz * b.x + v.v[c.z * 5u + 1u].xyz * b.y);
         bool behind = dot(s, m) < 0.0;
-        tl_here = tl_stored(f, t, b, behind, q, behind ? -s : s) * f.strength.x;
+        tl_here = tl_stored_all(f, t, b, behind, q, behind ? -s : s) * f.strength.x;
         if (kTlMark) tl_here = vec3(2.0, 0.0, 2.0);
     } else {
         TlAir a = tl_air(f, q);

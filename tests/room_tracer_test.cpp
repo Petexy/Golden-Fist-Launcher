@@ -83,6 +83,10 @@ void points() {
     // One of them three times finer.
     assert(lay_points(s, want, {0, 1, 0, 0}, grids, n));
     assert(grids[0].steps == (40u | 40u << 16) && grids[1].steps == (120u | 120u << 16));
+    // One face drawn, but thin: the light on the other counts as well.
+    RoomScene leaf = s;
+    leaf.materials[s.triangles[2].material].mesh.flags |= RoomLight::kThin;
+    assert(lay_points(leaf, want, {}, grids, n) && grids[2].start == 4);
     // From so far off, the corners alone.
     RoomPoints near_by = want;
     near_by.corners = 20000;

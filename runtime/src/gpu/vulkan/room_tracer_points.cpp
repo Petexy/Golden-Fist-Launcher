@@ -89,7 +89,7 @@ bool lay_points(const RoomScene& s, const RoomPoints& want, const std::vector<ui
         if (!finer.empty() && finer[i] != 0) step /= want.finer;
         const auto steps = [&](float length) { return static_cast<uint32_t>(std::clamp(std::ceil(length / step - 1e-3f), 1.0f, static_cast<float>(kMostSteps))); };
         const uint32_t u = steps(side[(c + 2) % 3]), v = steps(side[(c + 1) % 3]);
-        const bool both = (m.flags >> RoomLight::kCullShift & 3) == 0;
+        const bool both = (m.flags >> RoomLight::kCullShift & 3) == 0 || (m.flags & RoomLight::kThin) != 0;
         grids[i].first = static_cast<uint32_t>(all);
         grids[i].steps = u | v << 16;
         grids[i].start = c | (both ? 4u : 0u);

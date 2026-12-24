@@ -404,6 +404,7 @@ void one(TlFrame f, ivec2 pixel) {
     float burst = tl_bright(a.burst) * max(0.0, dot(facing, a.burst_way));
     others += burst;
     bool person = (tl_thing(f, g, 1u).w & 12u) != 0u; // (the stage's: far off, one ray each; so has its ground)
+    bool thin = (tl_thing(f, g, 1u).w & 16u) != 0u;
     uint rays = min(f.size.z, person ? 1u : 4u);
     if (rays != 0u) {
         open.x = 0.0;
@@ -411,6 +412,10 @@ void one(TlFrame f, ivec2 pixel) {
             vec3 way = tl_world_point(f, tl_lamp_part(f, 0u, (uint(cell) + j * 16u / rays) & 15u)) - at;
             float far = max(length(way), 1e-3);
             way /= far;
+            if (thin && dot(m, way) < 0.0) { // (what comes through from behind)
+                open.x += tl_free(f, at - 2.0 * m + 12.0 * way, way, far - 150.0, true) / float(rays);
+                continue;
+            }
             if (dot(m, way) > -0.25) open.x += tl_free(f, start + way * (dot(m, way) < 0.15 ? 12.0 : 2.0), way, far - 150.0, true) / float(rays);
         }
     }
@@ -504,14 +509,15 @@ void main() {
         vec4 open = unpackUnorm4x8(own);
         vec3 q = tl_room_point(f, f.eye.xyz + tl_view(f, vec2(pixel) + 0.5) * uintBitsToFloat(TlWords(f.open_depth).w[i])), n = tl_room_way(f, from_small(m));
         TlAir a = tl_air(f, q);
-        vec3 e = tl_around(a, n) * (open.z + 0.3 * max(0.0, open.w - open.z));
+        float through = (tl_thing(f, (t - 1u) >> 22u, 1u).w & 16u) != 0u ? kTlThrough : 0.0;
+        vec3 e = (tl_around(a, n) + through * tl_around(a, -n)) * (open.z + 0.3 * max(0.0, open.w - open.z));
         for (int k = 0; k < 8; ++k) {
             uint l = tl_lamp_number(a.lamps, k);
             if (l == 255u) break;
             vec3 d;
             float far;
             vec3 c = tl_lamp(f, l, q, d, far);
-            e += c * (max(0.0, dot(n, d)) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
+            e += c * ((max(0.0, dot(n, d)) + through * max(0.0, -dot(n, d))) * tl_air_seen(f, a, k) * (l == 0u ? open.x : open.y));
         }
         ground = max(tl_pack(e * f.strength.x), 1u);
     }
@@ -649,7 +655,7 @@ void one(TlFrame f, ivec2 pixel) {
         if (l == 0u) first = e;
         else others += each[k] = e;
     }
-    if (first > 0.02 * all) {
+    if (first > 0.02 * all || (s.mesh[0].x & 2048u) != 0u) {
         vec3 d = tl_lamp_part(f, 0u, uint(cell)) - s.p;
         float far = length(d);
         open.x = tl_free(f, from, tl_world_way(f, d / max(far, 1e-3)), far - 150.0);
@@ -801,6 +807,7 @@ void main() {
         vec3 c = tl_lamp(f, l, s.p, d, far);
         e += c * (max(0.0, dot(s.n, d)) * part * (l == 0u ? open.x : open.y));
     }
+    if ((what & 2048u) != 0u) e += kTlThrough * open.x * tl_stored(f, s.t, s.b, !s.behind, s.p, -s.n);
     e *= f.strength.x;
     if ((what & 4u) != 0u) { // (a lamp's own parts glow where the title's light on them is above 1)
         float glow = clamp((tl_top(s.colour.xyz) - 0.9) / 0.5, 0.0, 1.0);
@@ -1129,18 +1136,25 @@ struct Renderer::LightPlace {
         VkDeviceAddress vertices = 0, indices = 0;
         uint32_t triangles = 0, last = 0;
         uint8_t cull = 0;
-        bool tested = false;
+        bool tested = false, thin = false;
         int32_t picture = 0;
         latte::RayCaster row{};
+        uint32_t first_draw = 0, draws = 0;
     };
+    struct GroundDraw { // one of the title's
+        RoomLight::Field::Draw of;
+        uint32_t tile;
+        uint64_t seen_frame = 0;
+        bool faded = false; // the last time: the title shows what is behind it (tulips close to the camera)
+    };
+    std::vector<GroundDraw> ground_draws;
     struct Ground {
         VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
         VkDeviceAddress structure = 0;
         uint32_t first = 0, parts = 0;
         float world[16] = {}, seen[16] = {}; // as the file has it; as the title drew it the last time
         uint64_t seen_frame = 0;
-        RoomLight::OwnLook known;
-        bool moves = false, faded = false;
+        bool moves = false;
         float place[3] = {}; // (then: in the stage, the last time)
     };
     std::vector<GroundPart> ground_parts;
@@ -1892,7 +1906,6 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         LightPlace::Ground& g_ = x.ground.emplace_back();
         g_.first = static_cast<uint32_t>(x.ground_parts.size());
         g_.parts = tile.pieces;
-        g_.known = tile.known;
         g_.moves = tile.moves;
         std::copy(tile.world[3], tile.world[3] + 3, g_.place);
         std::memcpy(g_.world, tile.world, sizeof(g_.world));
@@ -1904,6 +1917,10 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
             o.triangles = p.count;
             o.last = tile.vertices - 1;
             o.cull = static_cast<uint8_t>(p.cull);
+            o.thin = p.thin;
+            o.first_draw = static_cast<uint32_t>(x.ground_draws.size());
+            o.draws = p.draws;
+            for (uint32_t d = p.first_draw; d < p.first_draw + p.draws; ++d) x.ground_draws.push_back({field.draws[d], static_cast<uint32_t>(x.ground.size() - 1)});
             o.tested = p.test != 7 && !solid(p);
             o.picture = p.picture;
             if (!o.tested) continue;
@@ -2296,7 +2313,6 @@ void Renderer::light_ground(std::vector<GroundTile>& out) const {
         t.structure = g.structure;
         t.first = g.first;
         t.parts = g.parts;
-        t.faded = g.faded && g.seen_frame + 2 >= frame_number_; // (tulips close to the camera)
         if (g.moves) {
             std::memcpy(t.world, g.seen, sizeof(t.world));
             continue;
@@ -2319,6 +2335,8 @@ const latte::RayCaster& Renderer::light_ground_part(uint32_t part, MovingThing& 
     t.last = p.last;
     t.cull = p.cull;
     t.tested = p.tested;
+    t.thin = p.thin;
+    t.ground_part = part;
     t.picture = place.pictures[static_cast<size_t>(p.picture)];
     t.corners = p.vertices + 12;
     t.corner_stride = 32;
@@ -2330,37 +2348,40 @@ bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded) 
     LightPlace& p = light_->place();
     if (p.ground.empty() || d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
     LightPlace::Ground* best = nullptr;
+    LightPlace::GroundDraw* drawn = nullptr;
     float least = 500;
     uint32_t strip = 0;
     bool read = false, placed = false;
     float in_stage[16];
-    for (LightPlace::Ground& g : p.ground) {
-        if (g.known.indices != d.count) continue;
+    for (LightPlace::GroundDraw& one : p.ground_draws) {
+        if (one.of.known.indices != d.count) continue;
+        LightPlace::Ground& g = p.ground[one.tile];
         if (!read) {
             if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return false;
             strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count);
             read = true;
         }
-        if (g.known.strip != strip) continue;
+        if (one.of.known.strip != strip) continue;
         float off = 0;
         if (g.moves) { // (the one of those alike that was nearest to here)
             if (!placed && !light_from_stage(world, in_stage)) return false;
             placed = true;
-            if (g.seen_frame == frame_number_) continue;
+            if (one.seen_frame == frame_number_) continue;
             for (int c = 0; c < 3; ++c) off += std::fabs(in_stage[12 + c] - g.place[c]);
-            if (best == nullptr || off < least) least = off, best = &g;
+            if (best == nullptr || off < least) least = off, best = &g, drawn = &one;
             continue;
         }
         for (const int c : {12, 14}) {
             const float steps = (world[c] - g.world[c]) / p.ground_step;
             off = std::max(off, std::fabs(steps - std::round(steps)) * p.ground_step);
         }
-        if (off < least) least = off, best = &g;
+        if (off < least) least = off, best = &g, drawn = &one;
     }
     if (best == nullptr) return false;
     std::memcpy(best->seen, world, sizeof(best->seen));
     best->seen_frame = frame_number_;
-    best->faded = faded;
+    drawn->seen_frame = frame_number_;
+    drawn->faded = faded;
     if (best->moves) std::copy(in_stage + 12, in_stage + 15, best->place);
     return true;
 }
@@ -2804,7 +2825,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
         row.stride = m.stride / 4;
         row.count = m.triangles;
         row.last = m.last;
-        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0) | (m.ground ? kThingGround : 0);
+        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0) | (m.ground ? kThingGround : 0) | (m.thin ? kThingThin : 0);
         row.lit = ~0u;
         row.picture = -1;
         row.pad[0] = 0;
@@ -2966,7 +2987,7 @@ void Renderer::light_moving(const TracedFrame& t) {
     light_begin_draw(t, x.draw_things);
     for (size_t i = 0; i < x.things.size(); ++i) {
         const MovingThing& m = x.things[i];
-        if (m.strands || m.loose || m.faded || m.triangles == 0) continue;
+        if (m.strands || m.loose || m.triangles == 0) continue;
         // As the scene draws it, once that was seen; something it no longer draws casts its shadow and is not shown.
         const auto shown = m.ground ? x.shown_things.end() : x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
         if (shown != x.shown_things.end() && shown->second.frame + 3 < frame_number_) continue;
@@ -2979,6 +3000,14 @@ void Renderer::light_moving(const TracedFrame& t) {
         vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
         vkCmdSetCullMode(c, cull == 2 ? VK_CULL_MODE_BACK_BIT : cull == 1 ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_NONE);
         vkCmdSetFrontFace(c, shown != x.shown_things.end() && shown->second.clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE);
+        if (m.ground) { // (all of it but what the title shows faded, with the ground behind it)
+            const LightPlace::GroundPart& part = x.place().ground_parts[m.ground_part];
+            for (uint32_t d = part.first_draw; d < part.first_draw + part.draws; ++d) {
+                const LightPlace::GroundDraw& one = x.place().ground_draws[d];
+                if (one.of.count != 0 && !(one.faded && one.seen_frame + 2 >= frame_number_)) vkCmdDraw(c, one.of.count * 3, 1, one.of.first * 3, 0);
+            }
+            continue;
+        }
         vkCmdDraw(c, m.triangles * 3, 1, 0, 0);
     }
     vkCmdEndRendering(c);
@@ -3204,9 +3233,9 @@ void Renderer::light_statistics() {
         for (const LightPlace::Ground& g : x.place().ground) {
             if (g.seen_frame + 2 < frame_number_) continue;
             ++(g.moves ? moving : tiles);
-            faded += g.faded;
         }
-        if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu faded), %zu parts\n", x.place().ground.size(), tiles, faded, moving);
+        for (const LightPlace::GroundDraw& d : x.place().ground_draws) faded += d.faded && d.seen_frame + 2 >= frame_number_;
+        if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu draws of them faded), %zu parts\n", x.place().ground.size(), tiles, faded, moving);
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
                              "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s\n",

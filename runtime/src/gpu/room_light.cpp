@@ -93,7 +93,10 @@ bool RoomLight::sound(std::string& why) const {
         if (!numbers(all, std::size(all))) return no("a mesh's number");
     }
     for (const Field::Piece& p : field.pieces) {
-        if (p.count == 0 || (uint64_t{p.first} + p.count) * 3 > field.indices.size() || p.picture < 0 || p.picture >= static_cast<int64_t>(pictures.size()) || p.wrap < 0 || p.wrap >= 9 || !numbers(&p.limit, 1)) return no("a tile's part");
+        if (p.count == 0 || (uint64_t{p.first} + p.count) * 3 > field.indices.size() || p.picture < 0 || p.picture >= static_cast<int64_t>(pictures.size()) || p.wrap < 0 || p.wrap >= 9 || !numbers(&p.limit, 1) || uint64_t{p.first_draw} + p.draws > field.draws.size()) return no("a tile's part");
+        for (uint32_t d = p.first_draw; d < p.first_draw + p.draws; ++d) {
+            if (uint64_t{field.draws[d].first} + field.draws[d].count > p.count) return no("a tile's draw");
+        }
     }
     for (const Field::Tile& t : field.tiles) {
         if (t.vertices == 0 || uint64_t{t.first_vertex} + t.vertices > field.vertices.size() || t.pieces == 0 || uint64_t{t.first_piece} + t.pieces > field.pieces.size() || !numbers(&t.world[0][0], 16)) return no("a tile");
