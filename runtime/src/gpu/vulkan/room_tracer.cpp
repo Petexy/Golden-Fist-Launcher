@@ -1001,6 +1001,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.field = scene.field;
     out.sight = scene.sight;
     out.hair = scene.hair;
+    out.backs = scene.backs;
     out.drawn = scene.drawn;
     out.strongest_leads = scene.strongest_leads;
     std::string why;

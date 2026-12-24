@@ -778,6 +778,15 @@ void tl_begin() {
         tl_shining = glint / max(tl_glinting, 1e-4);
         tl_shine_way = floatBitsToUint(vec4(-tl_world_way(f, glint_way), 0.0));
     }
+    // (The title keeps such a part's normal, that looks away: the lights are
+    // turned over with it, or it would stand in the dark whatever falls on it.)
+    if ((f.size.w & 8u) != 0u && !kTlHair && tl_side(n) < 0.0) {
+        tl_way = floatBitsToUint(vec4(-tl_world_way(f, reflect(d, m)), 0.0));
+        tl_fill_way = floatBitsToUint(vec4(up, 0.0));
+        tl_other_way = floatBitsToUint(vec4(-tl_world_way(f, reflect(other_way, m)), 0.0));
+        tl_shine_way = tl_way;
+        if (kTlGlints) tl_shining = min(tl_bulb, vec3(1.6));
+    }
     tl_all = floatBitsToUint(vec4(tl_soft + tl_bulb * max(0.0, turn), 1.0));
     if (kTlMark && kTlHair && !handed) tl_key = tl_fill = floatBitsToUint(vec4(2.0, 0.0, 2.0, 1.0));
     if (kTlFills) tl_soft = vec3(0.0); // (it has its place)
@@ -1205,6 +1214,10 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         form += draw.vertex.skinned ? "layout(location = " + std::to_string(kVertexLit) + ") in vec4 tl_handed;\n" : std::string("const vec4 tl_handed = vec4(-1.0);\n");
         form += fighter && reads(body, 6, 11) ? std::string("float tl_wrap() { return uintBitsToFloat(cbp6.v[11u].x)") + (skin ? " * 0.75" : "") + "; }\n"
                                               : std::string("float tl_wrap() { return 1.0; }\n");
+        // (Whether the title's normal looks to where `n` does.)
+        const size_t own = normal.find("length(v");
+        const std::string from = own == std::string::npos ? std::string() : normal.substr(own + 7, normal.find('.', own) - own - 7);
+        form += from.empty() ? std::string("float tl_side(vec3 n) { return 1.0; }\n") : "float tl_side(vec3 n) { return dot(" + from + ".xyz, n); }\n";
         // (How narrow its highlight is, as far as that is a number and no picture.)
         const bool glints = fighter && reads(body, 4, 0) && reads(body, 8, 3);
         form += std::string("const bool kTlGlints = ") + (glints ? "true" : "false") + ";\nfloat tl_gloss() { return " +

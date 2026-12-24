@@ -88,6 +88,7 @@ struct Hand {
     float field_period = 0;
     std::vector<Models> movers = {};    // what moves by itself (Field::Tile::moves)
     float sight = 9e5f, hair = 0;    // RoomLight's
+    bool backs = false;
     bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one
 };
