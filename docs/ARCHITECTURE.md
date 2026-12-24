@@ -1075,6 +1075,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   the picture it mirrors. A layer blended over the ground takes the light of
   that ground at its pixel. Still parts that the title gives a key light of
   its own, as people have, take the room's light with the title's relief.
+  `plain_mirrors`: the title raises what a surface mirrors to a power, made
+  for small painted pictures; a real sky would turn deep blue by that, so it
+  is undone before.
 - **Ground that repeats and what moves** (`RoomLight::Field`): on such a stage
   the scenery goes and turns with the fight, only the ground's tiles stand
   still in the world, each where it is the nearest to the fight. No light can

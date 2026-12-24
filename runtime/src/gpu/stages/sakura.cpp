@@ -32,12 +32,14 @@ Hand whole() {
     h.sun = Hand::Sun{285, 40, {1.25f, 1.156f, 1.0f}};
     h.sky_picture = true;
     h.throws = 1;
+    h.plain_mirrors = true;
     h.night[0] = 0.8f, h.night[1] = 0.7f, h.night[2] = 0.6f;
     h.air = {{25, 9, 25}, {-12000, 150, -12000}, {1000, 750, 1000}};
     h.fight = {0, 1300, 0};
     h.points = {{0, 500, 0}, 15000, {-40000, -1e9f, -40000}, {40000, 1e9f, 40000}, 1500, 100, 120000};
     h.sight = 5e6f;
-    h.hair = 0.5f;
+    h.hair = 0.4f;
+    h.backs = true;
     h.fireworks = false;
     h.triangles = 28079;
     return h;

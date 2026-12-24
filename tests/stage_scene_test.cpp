@@ -188,12 +188,13 @@ void outdoors() {
     h.sun = Hand::Sun{90, 30, {2, 1, 0.5f}};
     h.sky_picture = true;
     h.sky_colour = 0.25f;
+    h.plain_mirrors = true;
     h.marks = {{0, 0, 0}};
     h.air = {{2, 3, 4}, {0, 0, 0}, {1, 1, 1}};
     RoomScene s;
     std::string why;
     // By day nothing shines but the sky; what has no light of its own is known by its draw. Nothing that is added is taken for a lamp's beam.
-    assert(read_scene(files, h, s, why) && s.materials.size() == 8 && s.sky_colour == 0.25f);
+    assert(read_scene(files, h, s, why) && s.materials.size() == 8 && s.sky_colour == 0.25f && s.plain_mirrors);
     for (size_t i = 0; i < 7; ++i) assert((s.materials[i].mesh.flags & RoomLight::kShines) == 0);
     assert((s.materials[7].mesh.flags & RoomLight::kSky) != 0 && s.plain.size() == 1 && s.plain[0].indices == 65 && s.added.empty());
     // (The picture that stays at its edge is the light, wherever it stands in the list.)

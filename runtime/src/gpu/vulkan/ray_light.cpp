@@ -874,7 +874,11 @@ void main() {
                 sum += vec4(tl_unpack(words.w[from + 2u]) * part, part);
             }
             // (The extra gloss goes through the title's own mirror: so much more in it.)
-            TlWords(f.mirror).w[i] = tl_pack(sum.xyz / max(sum.w, 1e-6) * (1.0 + gloss / (max(w, 0.05) * max(uintBitsToFloat(s.mesh[3].z), 0.5))));
+            vec3 seen_there = sum.xyz / max(sum.w, 1e-6) * (1.0 + gloss / (max(w, 0.05) * max(uintBitsToFloat(s.mesh[3].z), 0.5)));
+            // (So that the title's gain and power over it give that colour again.)
+            float gain = uintBitsToFloat(s.mesh[3].z), power = uintBitsToFloat(s.mesh[3].w);
+            if (f.sky.w != 0.0 && gain > 0.1 && power > 0.25) seen_there = pow(max(seen_there / gain, vec3(1e-5)), vec3(1.0 / power));
+            TlWords(f.mirror).w[i] = tl_pack(seen_there);
             e *= 1.0 - 0.4 * gloss;
         }
     }
@@ -1163,7 +1167,7 @@ struct Renderer::LightPlace {
     std::vector<RoomLight::OwnLook> painted, plain, water;
     std::vector<RoomLight::Loose> shades;
     bool outdoors = false;
-    float sky[3] = {};
+    float sky[4] = {}; // (the fourth: plain_mirrors)
     float sight = 9e5f, hair = 0;
     bool backs = false;
     // Its field, if it has one: each tile with a structure of its own.
@@ -1743,6 +1747,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.sight = room.sight;
     x.hair = room.hair;
     x.backs = room.backs;
+    x.sky[3] = room.plain_mirrors ? 1.0f : 0.0f;
     x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
@@ -2834,7 +2839,7 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.many[1] = p.beams;
     t.strength[2] = p.sight;
     t.strength[3] = p.hair;
-    std::copy(p.sky, p.sky + 3, t.sky);
+    std::copy(p.sky, p.sky + 4, t.sky);
     t.size[3] = (t.size[3] & ~(latte::kLightLeads | latte::kLightBacks)) | (p.strongest_leads ? latte::kLightLeads : 0) | (p.backs ? latte::kLightBacks : 0);
     std::copy(p.beam_lamps, p.beam_lamps + 8, &t.beam_lamps[0][0]);
     std::memcpy(t.gloss, p.gloss, sizeof(t.gloss));

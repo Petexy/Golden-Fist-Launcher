@@ -29,12 +29,13 @@ Hand terrace() {
     h.sun = Hand::Sun{51.15f, 32.2f, {1.35f, 1.29f, 1.24f}}; // the title's own key light x 1.25
     h.sky_picture = true;
     h.throws = 1;
+    h.plain_mirrors = true;
     h.night[0] = 1.8f, h.night[1] = 1.6f, h.night[2] = 1.3f;
     h.air = {{36, 9, 42}, {-13125, 150, -12750}, {750, 750, 750}};
     h.fight = {0, 1300, 0};
     h.points = {{0, 500, 2000}, 15000, {-40000, -1e9f, -45000}, {40000, 1e9f, 42000}, 1500, 100, 120000};
     h.sight = 4e6f;
-    h.hair = 0.5f;
+    h.hair = 0.4f;
     h.backs = true;
     h.fireworks = false;
     h.triangles = 74495;

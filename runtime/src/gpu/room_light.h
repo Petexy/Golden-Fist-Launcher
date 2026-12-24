@@ -166,6 +166,10 @@ struct RoomLight {
     // on from strand to strand. (0: what its picture's lightness says.)
     float hair = 0;
     bool backs = false; // latte::kLightBacks
+    // The title raises what a surface mirrors to a power of its own and
+    // multiplies it: made for small painted pictures. A real sky would turn
+    // deep blue by that. With this it shows what is there.
+    bool plain_mirrors = false;
     // Each mesh as one of the title's draws: so many indices, the first one's
     // vertex in its model, and where that stands in the room. As many as
     // meshes; none for a room from a file.

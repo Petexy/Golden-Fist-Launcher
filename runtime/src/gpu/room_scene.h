@@ -70,7 +70,7 @@ struct RoomScene {
     std::vector<RoomLight::Loose> loose, shades;
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f, hair = 0;             // as RoomLight's
-    bool backs = false;
+    bool backs = false, plain_mirrors = false;
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
 };
 

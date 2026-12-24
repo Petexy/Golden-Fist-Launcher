@@ -123,7 +123,7 @@ struct TracedFrame {
     float burst[8][4];   // what each burst gives now
     float gloss[2][4];   // stone that shines a little more than the title has it: a box, how much
     uint32_t beam_lamps[2][4];
-    float sky[4];        // outdoors: what is seen where a way up meets nothing
+    float sky[4];        // outdoors: what is seen where a way up meets nothing; whether mirrors show it plain
 };
 static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2 + 1));
 
