@@ -194,6 +194,8 @@ float alpha_at(uint t, vec2 b, out Material m) {
     a *= picture(m, uv, 0.0).w;
     return m.alpha > 0.0 ? a * m.alpha : a;
 }
+// Outdoors a blended sheet right over the ground is a path or some grass laid on it, and shades nothing there.
+bool layer(Material m, float at) { return B.night.w != 0.0 && (m.flags & BLENDED) != 0u && at < 600.0; }
 // How much light comes along a ray.
 float passes(vec3 o, vec3 d, float far) {
     if (!fit(o, d, far)) return 1.0;
@@ -204,7 +206,7 @@ float passes(vec3 o, vec3 d, float far) {
         Material m;
         float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
                            rayQueryGetIntersectionBarycentricsEXT(q, false), m);
-        if (!there(m.test, m.limit, a)) continue;
+        if (!there(m.test, m.limit, a) || layer(m, rayQueryGetIntersectionTEXT(q, false))) continue;
         if ((m.flags & BLENDED) != 0u) left *= 1.0 - a;
         else rayQueryConfirmIntersectionEXT(q);
         if (left < 0.02) return 0.0;
@@ -222,7 +224,7 @@ bool meets(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out fl
         Material m;
         float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
                            rayQueryGetIntersectionBarycentricsEXT(q, false), m);
-        if (there(m.test, m.limit, a) && ((m.flags & BLENDED) == 0u || a > 0.5)) rayQueryConfirmIntersectionEXT(q);
+        if (there(m.test, m.limit, a) && !layer(m, rayQueryGetIntersectionTEXT(q, false)) && ((m.flags & BLENDED) == 0u || a > 0.5)) rayQueryConfirmIntersectionEXT(q);
     }
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
     t = triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true), rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
