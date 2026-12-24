@@ -949,7 +949,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   the ambient light from the vertex shader (constant block 8). Painted shadows
   that are laid over the picture are not drawn. A light added to the picture
   (a glow, haze) keeps its colour. `TTT2_RT_LIGHT_STRENGTH=0` shows what is
-  left: only what shines by itself.
+  left: only what shines by itself. `TTT2_RT_LIGHT_MARK=1` shows where the
+  stage's light came from: blue the room's own, unchanged a field's, magenta
+  a triangle close by, yellow the air, green the stage's people.
 - **The stage's new light** (`gpu/vulkan/ray_light.cpp`): the room's tables
   hold, for points every few centimetres, how much of each of up to eight
   lamps arrives there and the light that walls and floor throw on. Before the
@@ -1034,9 +1036,31 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   when the title reads the stage's first file, on a thread of its own (about
   a second). `stage_files`
   reads the formats, `stage_scene` puts a `RoomScene` together, and
-  `stage_hands.cpp` holds what no file says: which models a fight shows, which
-  are sky or lamps, where the lamps hang and how strong each kind is. Another
-  version of the files is refused (their number of triangles).
+  `gpu/stages/` holds what no file says, a file for each stage: which models
+  a fight shows, which are sky or lamps, where the lamps hang and how strong
+  each kind is. CMake puts the files' functions in one list (`all_hands()`):
+  a new stage is a new file and changes no other. Another version of the
+  files is refused (their number of triangles).
+- **One stage at a time**: the first file the title reads of a stage in that
+  list says that it is wanted. The room of the stage before is let go once
+  it is no longer shown, then the new one is made. A place that exists in
+  another dress as well (`Hand::twins`) would be taken for this one by its
+  marks: once the twin's files were read, the title's light is on.
+- **Outdoors** (`Hand::sun`): the sun is the first lamp, 10 km off, its bulbs
+  places on its disc, so all that is said of the chandelier here holds for
+  it. The sky gives the light of its own picture times three numbers.
+  `TTT2_RT_LIGHT_SUN=<heading>,<height>[,<strength>]` tries another sun.
+  Leaves, petals and flat pictures of people (`RoomLight::kThin`) let through
+  most of the light on their other side. Where vertex colours are paint, not
+  light alone (`kPainted`), their hue stays.
+- **Ground that repeats and what moves** (`RoomLight::Field`): on such a stage
+  the scenery goes and turns with the fight, only the ground's tiles stand
+  still in the world, each where it is the nearest to the fight. No light can
+  be stored for them. Each tile, and each part that goes its own way (sails, a
+  train), has a structure of its own among what moves, is drawn and asked by
+  rays like the fighters, and its finished light goes to the title's shader a
+  word a pixel. Tulips the title fades before its camera are not in that
+  drawing, only in the light's way.
 - **The light that stands still** (`gpu/vulkan/room_tracer.cpp`) is then
   traced on the player's card: which lamps reach each triangle, how much of
   each arrives at each point (finer points where a lamp's shadow has its
