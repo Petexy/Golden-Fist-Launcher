@@ -591,6 +591,7 @@ private:
                     VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
     void ray_open(); // (before the first of them)
     bool ray_opened() const;
+    void ray_other_draw(bool stream_out); // (one that is not the map's, among them)
     // draw.cpp: the draw of the map into the picture the scene reads.
     bool ray_converts(const Registers& regs, const Draw& d, const Target* color, uint32_t color_count, const Target* depth) const;
     bool ray_convert(const Target* picture);
@@ -1334,6 +1335,21 @@ private:
     bool upscale_motion_make(const Image& colour, UpscaleFrame& frame);
     void upscale_motion_dump(const std::string& stem); // TTT2_UPSCALE_MV_DUMP, at a fight capture
     void upscale_motion_report();
+    // draw.cpp: a draw of the title's velocity pass in a frame whose camera jumped (upscale_motion.cpp): to be left out.
+    bool blurs_a_jump(const Registers& regs, const Target& color);
+    struct BlurCamera {
+        uint64_t frame = UINT64_MAX;
+        CameraStep step; // the title's camera's, over its own last frame
+        bool jump = false;
+    } blur_camera_;
+    // TTT2_STRETCH_CHECK (stretch_check.cpp): the vectors' sizes and the fighters' vertices of every title frame looked at.
+    void stretch_check(uint32_t width, uint32_t height, const Target* depth, float kx, float ky, bool fighters, const UpscaleFrame& frame,
+                       bool cut);
+    void stretch_check_draws(VkDeviceSize records);
+    void stretch_check_report();
+    void stretch_picture(const Image& picture, bool generated); // TTT2_STRETCH_PICTURES
+    struct StretchCheck;
+    StretchCheck* stretch_ = nullptr;
     VkPipeline upscale_motion_pipeline(int which, VkFormat depth = VK_FORMAT_UNDEFINED);
     struct UpscaleMotion {
         bool on = false;       // the draws are noted

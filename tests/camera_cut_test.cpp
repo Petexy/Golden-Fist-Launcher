@@ -39,6 +39,13 @@ int main() {
     assert(camera_cut(step(10, 0, 0), step(10, 0, 0, 25)));
     assert(camera_cut(step(10, 0, 0), step(10, 0, 0, 0, 0.3)));
 
+    // A hit's camera, near the fighters from one frame to the next (the title's blur is left out over it), and
+    // the steps of a side step and of a fall from a balcony, which keep theirs.
+    assert(camera_cut(still, step(1221, 0, 0, 6.2)));
+    assert(camera_cut(still, step(573, 0, 0, 1.5)));
+    assert(!camera_cut(step(121, 0, 0, 1.6), step(134, 0, 0, 1.8)));
+    assert(!camera_cut(step(152, 0, 0, 0.3), step(154, 0, 0, 0.3)));
+
     // A flight at full speed right after a cut: one more cut, then it goes on.
     assert(camera_cut(step(12678, 0, 0), step(900, 0, 0)));
     assert(!camera_cut(step(900, 0, 0), step(950, 0, 0)));

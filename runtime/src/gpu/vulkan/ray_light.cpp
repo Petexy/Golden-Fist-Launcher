@@ -1769,7 +1769,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
             const uint32_t first = static_cast<uint32_t>(list.size());
             for (uint32_t t = 0; t < x.counts[0]; ++t) {
                 const RoomLight::Mesh& m = room.meshes[room.triangles[t].mesh];
-                if (((m.flags >> RoomLight::kLayerShift & 3) != 0 && (m.flags & (RoomLight::kWater | RoomLight::kOwnLook)) != RoomLight::kWater) || (m.flags >> RoomLight::kCullShift & 3) != cull || (m.test != 7) != tested) continue;
+                if ((m.flags & RoomLight::kUnseen) != 0 || ((m.flags >> RoomLight::kLayerShift & 3) != 0 && (m.flags & (RoomLight::kWater | RoomLight::kOwnLook)) != RoomLight::kWater) || (m.flags >> RoomLight::kCullShift & 3) != cull || (m.test != 7) != tested) continue;
                 list.push_back(t);
             }
             const VkCullModeFlags modes[3] = {VK_CULL_MODE_NONE, VK_CULL_MODE_FRONT_BIT, VK_CULL_MODE_BACK_BIT};

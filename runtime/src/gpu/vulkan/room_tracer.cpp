@@ -710,6 +710,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
         const float grey = 0.2126f * scene.sky_low[0] + 0.7152f * scene.sky_low[1] + 0.0722f * scene.sky_low[2];
         for (int c = 0; c < 3; ++c) b.sky[c] = scene.night[c] * (grey + (scene.sky_low[c] - grey) * b.night[3]);
     }
+    b.burst_middle[3] = scene.throws;
     std::memcpy(b.air_at, scene.air.at, 12);
     std::memcpy(b.air_step, scene.air.step, 12);
     std::memcpy(b.air_count, scene.air.count, 12);

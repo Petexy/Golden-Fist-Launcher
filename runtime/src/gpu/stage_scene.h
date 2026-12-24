@@ -82,6 +82,7 @@ struct Hand {
     std::optional<Sun> sun = {};
     bool sky_picture = false;
     float sky_colour = 1;             // how much of its colour counts (0: its lightness alone): some skies are painted bluer than air
+    float throws = 2.2f;             // RoomScene's
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     // One sheet of many pictures, of which the title shows one at a time: so many across and down.
     struct Sheet {

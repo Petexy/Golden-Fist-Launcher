@@ -1103,6 +1103,13 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   stage's clock, no others. Each has a share of its own at every point of the
   room and of the air, multiplied by what it gives at that moment. Fighters
   shade each other from them, but throw no shadow into the room in their light.
+- **The title's motion blur over a jump of its camera**: at some hits the
+  title's camera stands near the fighters from one frame to the next, and its
+  blur, which knows no cut there, draws a fighter out over half the screen
+  for one frame (so does the game without the light). While the new light is
+  shown, the velocity pass of such a frame is left out
+  (`Renderer::blurs_a_jump`, by the upscaler's rule for a cut, `camera_cut.h`).
+  `TTT2_STRETCH_BLUR=1` leaves it in.
 - Every number that leads behind an address is held inside its table, the
   file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
   looked at before it is sent, each loop ends.
@@ -4111,6 +4118,9 @@ debugging:
 | `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for, on Linux with ffx-vk-linux and `bridge.ini` (default the data folder's `fsr4`) |
 | `TTT2_UPSCALE_TRACE=1` | every 10 s the upscaler's slot, runs, resets, jitter and motion vectors' statistics |
 | `TTT2_UPSCALE_MV_DEBUG=1/2/3` | in FSR's place: the motion vectors (a colour wheel), the depth, or the picture stretched by us |
+| `TTT2_STRETCH_CHECK=1` | looks for a fighter drawn out over the picture for one frame (`gpu/vulkan/stretch_check.cpp`): a line for a frame whose fighters' vertices jump or whose triangles are longer than their draw's ever were, and for one whose motion vectors do not fit the picture; totals with `TTT2_UPSCALE_TRACE=1` (2: a line a frame) |
+| `TTT2_STRETCH_PICTURES=<dir>` | every picture shown, extra frames too, compared small with the ones before and after it: a line and the three side by side (PPM) for one unlike both, 60 at most (hit flashes are among them); `TTT2_STRETCH_ALL=1` keeps all in `all.raw` |
+| `TTT2_STRETCH_WIDTHS=<n>` | tells the title for every other n frames that the GPU is slow, so that its scene's width keeps changing |
 | `TTT2_UPSCALE_MV_DUMP=<dir>` | the motion vectors and depth at fight captures, as PFM |
 | `TTT2_UPSCALE_JITTER_TEST=1` | the scene jittered with no upscaler running (to see the jitter) |
 | `TTT2_UPSCALE_FALLBACK=game` | where FSR does not run, the title's own stretch (nearest) instead of ours |

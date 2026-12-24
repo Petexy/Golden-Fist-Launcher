@@ -35,6 +35,8 @@
 #include "gpu/vulkan/ray_shadow_math.h"
 #include "gpu/vulkan/renderer.h"
 
+#include "gpu/gpu.h"
+
 #include "gpu/latte.h"
 #include "latte/shadow_lookup.h"
 
@@ -537,6 +539,23 @@ void Renderer::ray_open() {
 }
 
 bool Renderer::ray_opened() const { return rays_->open; }
+
+// A draw that is not the map's comes between its draws and the picture's: the
+// command buffer holds more than the map now, and is sent. (A fighter's
+// skinning thrown away with it would leave last frames' vertices in its
+// buffer: other meshes' where the draws changed.)
+void Renderer::ray_other_draw(bool stream_out) {
+    RayShadows& x = *rays_;
+    if (side_work_ == x.open_side_work) {
+        static const bool told = std::getenv("TTT2_STRETCH_CHECK") != nullptr;
+        static uint32_t lines = 0;
+        if (told && lines++ < 200) {
+            std::fprintf(stderr, "ttt2: stretch check: frame %llu, battle %u: a draw of another kind among the shadow map's%s\n",
+                         static_cast<unsigned long long>(frame_number_), gpu::shown_fight_frame(), stream_out ? ": SKINNING" : "");
+        }
+        ++side_work_;
+    }
+}
 
 // The map's draws thrown away, if the command buffer holds nothing else (a
 // texture loaded on the way, an image made); false: they are sent.

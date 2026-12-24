@@ -38,6 +38,7 @@ struct RoomLight {
         kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
+        kUnseen = 1 << 16,  // ground for the light alone, where the title lays its tiles: never drawn from here
         kThin = 1 << 11,    // leaves, petals: what falls on the other side comes through
         kWater = 1 << 12,   // clear, and yet a surface one sees: it mirrors, waves and the sun's glint in it, and lets the lamps' light through
         kCloth = 1 << 13,   // an awning: some of what falls on the other side comes through, in its own colour (two sheets a hand apart are one)
