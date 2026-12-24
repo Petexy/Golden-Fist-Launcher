@@ -51,7 +51,7 @@ struct RoomScene {
     std::vector<Material> materials;
     std::vector<RoomLight::Picture> pictures; // RGBA, as large as the title has them
     std::vector<RoomLight::Lamp> lamps;       // the first shines from `bulbs`
-    std::vector<float> bulbs;                 // rows of four
+    std::vector<float> bulbs;                 // rows of four: place, radius of its glow (0: the usual)
     std::vector<uint32_t> beams;              // lamps whose beam shows
     float night[3] = {}; // what a ray brings that meets the sky (kSky)
     std::vector<Burst> bursts;

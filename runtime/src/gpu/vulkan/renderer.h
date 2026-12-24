@@ -267,6 +267,9 @@ private:
     // `shared`: used by the presentation queue too (concurrent sharing).
     Image create_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height, uint32_t layers,
                        uint32_t levels, VkImageUsageFlags usage, VkImageViewType view_type, bool shared = false);
+    // Without the renderer's own commands, for another thread's: `ready` turns it to the general layout.
+    Image make_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height, uint32_t layers, uint32_t levels,
+                     VkImageUsageFlags usage, VkImageViewType view_type, bool shared, VkImageMemoryBarrier2& ready);
     void destroy_image(Image& image);
     void end_rendering();
     uint64_t stamp() { return ++events_; }
@@ -633,8 +636,15 @@ private:
     struct RayLight;
     RayLight* light_ = nullptr;
     void light_start();
-    bool light_load(const RoomLight& room);
-    VkPipeline light_draw_pipeline(const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
+    struct LightMaking; // a stage's room made from its files while the title loads it
+    LightMaking* light_making_ = nullptr;
+    void light_make();
+    void light_made(); // (at a pass's start: what is ready is taken into use)
+    RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
+    void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
+    void light_free(RayLight* light);
+    bool light_fill(RayLight& light, const RoomLight& room);
+    VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
     void light_moving(const latte::TracedFrame& t);
     void light_beams(const Target* color);
     bool light_things(latte::TracedFrame& t, const Buffer& tables);

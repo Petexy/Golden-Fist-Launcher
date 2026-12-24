@@ -48,6 +48,7 @@ struct Hand {
     std::vector<Parts> left_out;     // of those
     std::vector<Parts> sky, lamp_parts;
     Parts bulbs;                     // each piece of it is a bulb of the first lamp
+    float bulb, high_bulb, high;     // mm: how far its glow goes round one; round those above that height
     std::vector<Kind> kinds;
     std::vector<Lamp> lamps;         // the first lamp first
     float night[3];

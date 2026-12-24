@@ -354,6 +354,16 @@ if(TARGET cafe_latte)
     target_compile_options(traced_light_test PRIVATE -UNDEBUG -Wall -Wextra)
     target_link_libraries(traced_light_test PRIVATE cafe_latte)
     add_test(NAME traced_light_test COMMAND traced_light_test)
+
+    # What the processor does of tracing a room's light (gpu/vulkan/room_tracer.h).
+    find_package(Vulkan)
+    if(Vulkan_FOUND)
+        add_executable(room_tracer_test room_tracer_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/vulkan/room_tracer_points.cpp)
+        target_include_directories(room_tracer_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${Vulkan_INCLUDE_DIRS})
+        target_compile_features(room_tracer_test PRIVATE cxx_std_20)
+        target_compile_options(room_tracer_test PRIVATE -UNDEBUG -Wall -Wextra)
+        add_test(NAME room_tracer_test COMMAND room_tracer_test)
+    endif()
 endif()
 
 # A stage's fireworks as light sources, on files made by the test (gpu/stage_fireworks.h).

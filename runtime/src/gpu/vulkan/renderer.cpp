@@ -427,6 +427,18 @@ Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_
                              uint32_t layers, uint32_t levels, VkImageUsageFlags usage, VkImageViewType view_type,
                              bool shared) {
     ++side_work_;
+    VkImageMemoryBarrier2 ready;
+    const Image img = make_image(format, aspect, width, height, layers, levels, usage, view_type, shared, ready);
+    end_rendering();
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.imageMemoryBarrierCount = 1;
+    di.pImageMemoryBarriers = &ready;
+    vkCmdPipelineBarrier2(cmd(), &di);
+    return img;
+}
+
+Image Renderer::make_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height, uint32_t layers, uint32_t levels,
+                           VkImageUsageFlags usage, VkImageViewType view_type, bool shared, VkImageMemoryBarrier2& ready) {
     Image img;
     img.format = format;
     img.aspect = aspect;
@@ -468,8 +480,8 @@ Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_
     VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &img.view));
 
     // Every image lives in the general layout.
-    end_rendering();
-    VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    VkImageMemoryBarrier2& ib = ready;
+    ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
     ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     ib.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -478,10 +490,6 @@ Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     ib.image = img.image;
     ib.subresourceRange = vci.subresourceRange;
-    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.imageMemoryBarrierCount = 1;
-    di.pImageMemoryBarriers = &ib;
-    vkCmdPipelineBarrier2(cmd(), &di);
     return img;
 }
 

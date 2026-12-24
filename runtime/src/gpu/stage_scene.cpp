@@ -196,7 +196,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (is(hand.bulbs)) {
                 std::vector<Vec3> bulbs = bulbs_of(part, matrix);
                 std::sort(bulbs.begin(), bulbs.end(), [](const Vec3& a, const Vec3& b) { return std::atan2(a[0], a[2]) < std::atan2(b[0], b[2]); });
-                for (const Vec3& b : bulbs) scene.bulbs.insert(scene.bulbs.end(), {b[0], b[1], b[2], 0});
+                for (const Vec3& b : bulbs) scene.bulbs.insert(scene.bulbs.end(), {b[0], b[1], b[2], b[1] > hand.high ? hand.high_bulb : hand.bulb});
             }
             if (in(hand.left_out, model.pack, model.number, k)) continue;
             if (m.source != 0 && m.target != 1) {

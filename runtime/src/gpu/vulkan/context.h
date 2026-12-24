@@ -26,6 +26,8 @@
 //   streamout  no vertexPipelineStoresAndAtomics: stream-out written by a
 //           compute pass, the vertex shader made a compute shader (draw.cpp)
 //   rays    no ray queries: the title's own shadows with TTT2_RT_SHADOWS=1 too
+//   oneline no second compute queue: a room's light traced on the drawing
+//           queue, with pauses (ray_light.cpp)
 //   fullfloat  no half floats, 16-bit integers or 16-bit storage: FSR 3's
 //           shaders in full floats
 // TTT2_GPU=offscreen renders without a window: no surface, no swapchain,
@@ -65,6 +67,9 @@ struct Context {
     // UINT32_MAX / null if the GPU has none.
     uint32_t present_family = UINT32_MAX;
     VkQueue present_queue = VK_NULL_HANDLE;
+    // With traced light: a second queue of that family, on which a room's
+    // light is traced (room_tracer.h) beside the drawing. Null: none.
+    VkQueue trace_queue = VK_NULL_HANDLE;
     bool storage_without_format = false;
     // With FSR chosen (Context::init): FSR 3's half floats,
     // 16-bit integers and storage enabled; subgroup size control enabled;
