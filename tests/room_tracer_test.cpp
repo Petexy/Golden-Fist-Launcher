@@ -60,6 +60,8 @@ void bad_scenes() {
     assert(!sound([](RoomScene& s) { s.lamps[2].cones = 5; }));
     assert(!sound([](RoomScene& s) { s.lamps.resize(255, s.lamps[0]); }));
     assert(!sound([](RoomScene& s) { s.bulbs.pop_back(); }));
+    assert(sound([](RoomScene& s) { s.lamps[0].colour[0][0] = 6e9f; }));  // a strong sun, 10 km off
+    assert(!sound([](RoomScene& s) { s.lamps[0].colour[0][0] = 1e13f; }));
     assert(!sound([](RoomScene& s) { s.bursts.resize(9, s.bursts[0]); }));
     assert(!sound([](RoomScene& s) { s.bursts[0].points.clear(); }));
     assert(!sound([](RoomScene& s) { s.air.count[1] = 1; }));

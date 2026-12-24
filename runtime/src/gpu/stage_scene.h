@@ -55,6 +55,16 @@ struct Hand {
     std::vector<Models> models;      // the title shows in this state, and what else is still there
     std::vector<Parts> left_out;     // of those
     std::vector<Parts> sky, lamp_parts, far; // (far: RoomLight::kFar)
+    std::vector<Parts> dull_lamps = {}; // of the lamp parts: lit ones the title draws no brighter than its brightest wall (their glass at 1)
+    std::vector<Parts> unseen = {};  // what is there, and the title leaves out in this state (RoomLight::kUnseen): the lamps of a room behind a window
+    // One piece of a lamp part (what hangs together by a place) that burns, though the title draws it dark:
+    // the one whose middle is there. `light`: its glass (1.5 and more shines).
+    struct Glass {
+        Parts part;
+        Vec3 place;
+        float light;
+    };
+    std::vector<Glass> lit = {};
     Parts bulbs;                     // each piece of it is a bulb of the first lamp
     float bulb, high_bulb, high;     // mm: how far its glow goes round one; round those above that height
     std::vector<Kind> kinds;
@@ -64,8 +74,17 @@ struct Hand {
     RoomScene::Air air;
     Vec3 fight;                      // its middle, at chest height
     std::vector<float> burst_seen;   // what far houses leave of each burst
+    // Lamps the title puts on and off by drawing their glow or not: one light for the glows of those
+    // models, from where they stand (RoomLight::Flash), and what it throws on a surface `from` mm off (times pi) when all of them show.
+    struct Flash {
+        std::vector<Models> glows;
+        float colour[3];
+        float from = 4000;
+    };
+    std::vector<Flash> flashes = {};
     std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
     std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
+    std::vector<Models> stands = {}; // shown in both states: where the stage stands is known by them as well (needed where nothing of `marks` is in the title's shadow picture)
     bool strongest_leads = false;    // RoomLight's
     bool flat_mirror;                // floors mirror as strongly from above as from the side
     uint32_t triangles;              // the room's: another number is another version of the game
@@ -80,9 +99,12 @@ struct Hand {
     // A stage outdoors. The sun is its first lamp (it needs no bulbs then) and
     // the sky gives the light of its own picture, times `night`.
     std::optional<Sun> sun = {};
+    bool overcast = false;            // outdoors without a sun: the clouds' light and the lamps' (its first lamp shines from a ball of its own)
     bool sky_picture = false;
     float sky_colour = 1;             // how much of its colour counts (0: its lightness alone): some skies are painted bluer than air
     float throws = 2.2f;             // RoomScene's
+    float shown = 1;                 // RoomLight's
+    bool curtains = true;            // RoomScene's: not where a wall is one sheet of rock with the daylight behind it
     bool plain_mirrors = false;      // RoomLight's
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     // One sheet of many pictures, of which the title shows one at a time: so many across and down.
@@ -95,7 +117,7 @@ struct Hand {
     std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
     std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
     std::vector<Parts> shining = {};  // by day nothing shines for having no light of the title's, but these
-    std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays
+    std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays (and of water its darkness)
     std::vector<Parts> thin = {};    // leaves, petals (RoomLight::kThin): what is drawn from both sides of those models
     std::vector<Parts> thin_one_sided = {}; // (the same of what is drawn from one side alone)
     std::vector<Parts> cloth = {};   // awnings, parasols (RoomLight::kCloth)
@@ -127,7 +149,7 @@ Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked);
 // something is missing or damaged; then the scene is not to be used.
 bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene, std::string& why);
 
-// The fireworks' points and shares into the scene.
+// The fireworks' points and shares into the scene, before its flashes.
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene);
 
 } // namespace cafe::gpu::stage

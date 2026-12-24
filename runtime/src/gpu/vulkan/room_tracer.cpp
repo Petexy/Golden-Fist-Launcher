@@ -49,7 +49,7 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048 };
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -675,6 +675,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
         std::vector<Row> m;
         for (const RoomScene::Material& f : scene.materials) {
             uint32_t flags = (f.mesh.flags & RoomLight::kPainted) != 0 ? kPainted : 0;
+            if ((f.mesh.flags & RoomLight::kWater) != 0) flags |= kWater;
             flags |= f.mesh.flags & (RoomLight::kSky | RoomLight::kShines | RoomLight::kLampPart);
             static_assert(kSky == uint32_t{RoomLight::kSky} && kShines == uint32_t{RoomLight::kShines} && kLampPart == uint32_t{RoomLight::kLampPart});
             if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
@@ -682,7 +683,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
-            if ((f.mesh.flags >> RoomLight::kCullShift & 3) == 2) flags |= kBacksHidden;
+            if ((f.mesh.flags >> RoomLight::kCullShift & 3) == 2) flags |= kBacksHidden | (scene.curtains ? kCurtain : 0);
             m.push_back({flags, f.mesh.test, f.mesh.picture, static_cast<uint32_t>(f.mesh.picture_wrap), f.mesh.limit, f.mesh.alpha, f.mesh.glow, 0});
         }
         make_of(materials, m.data(), m.size() * sizeof(Row));
@@ -735,6 +736,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
                 const float at = (static_cast<float>(j) + 0.5f) / kBurstPlaces * sum;
                 while (k + 4 < p.size() && so_far + std::max(p[k + 3], 0.0f) < at) so_far += std::max(p[k + 3], 0.0f), k += 4;
                 std::memcpy(&list[(size_t{i} * kBurstPlaces + j) * 4], &p[k], 12);
+                list[(size_t{i} * kBurstPlaces + j) * 4 + 3] = scene.bursts[i].from;
             }
             b.burst_left[i] = scene.bursts[i].seen;
         }
@@ -1003,6 +1005,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::memcpy(out.gloss, scene.gloss, sizeof(out.gloss));
     out.added = scene.added;
     out.marks = scene.marks;
+    out.shown = scene.shown;
     out.own_looks = scene.own_looks;
     out.loose = scene.loose;
     out.painted = scene.painted;
@@ -1011,7 +1014,8 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.shades = scene.shades;
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
-    out.outdoors = scene.sun;
+    out.flashes = scene.flashes;
+    out.outdoors = scene.outdoors;
     out.sight = scene.sight;
     out.hair = scene.hair;
     out.backs = scene.backs;
@@ -1021,7 +1025,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::string why;
     if (!out.sound(why)) throw Failed{"what came out is not sound: " + why};
     out.mean_colours();
-    if (!scene.sun) out.mark_joints(); // (by day such a place is the inside of a stall, and its air would be the meadow's)
+    if (!out.outdoors) out.mark_joints(); // (by day such a place is the inside of a stall, and its air would be the meadow's)
     end();
 }
 

@@ -39,13 +39,13 @@ struct RoomLight {
         kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
         kLayerShift = 8, // 2 bits: 0 solid, else blended
-        kUnseen = 1 << 16,  // ground for the light alone, where the title lays its tiles: never drawn from here
+        kUnseen = 1 << 16,  // for the light alone (ground where the title lays its tiles, what a state of the stage leaves out): never drawn from here
         kThin = 1 << 11,    // leaves, petals: what falls on the other side comes through
         kWater = 1 << 12,   // clear, and yet a surface one sees: it mirrors, waves and the sun's glint in it, and lets the lamps' light through
         kCloth = 1 << 13,   // an awning: some of what falls on the other side comes through, in its own colour (two sheets a hand apart are one)
         kLid = 1 << 14,     // the title may hide it
         kUnderLid = 1 << 15, // ground that is seen then
-        kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays
+        kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays (and of water its darkness)
     };
     struct Mesh {
         uint32_t flags, test; // alpha test (SX_ALPHA_TEST_CONTROL's function), 7 none
@@ -110,7 +110,6 @@ struct RoomLight {
     };
     std::vector<OwnLook> own_looks;
     std::vector<OwnLook> painted; // (the same of what has kPainted)
-    std::vector<OwnLook> water;    // (what has kWater)
     std::vector<OwnLook> plain;    // outdoors: those the title draws without any light: their picture is lit as all else
     // The pieces that break off: known so, and by their first vertex.
     struct Loose {
@@ -119,6 +118,17 @@ struct RoomLight {
     };
     std::vector<Loose> loose;
     std::vector<Loose> shades; // light and shadow painted on layers of their own (known the same way): not drawn
+    std::vector<Loose> water;  // what has kWater (a small pane has too few indices to be known by them alone)
+    // Lamps the title itself puts on and off: the glow it draws for each, known
+    // by its strip and where it stands. As bright as the glow is, now and then:
+    // so much of a burst's light (below), whose share stands on every point.
+    struct Flash {
+        uint32_t indices = 0, strip = 0;
+        float at[3] = {};
+        uint32_t burst = 0;
+        float colour[3] = {};
+    };
+    std::vector<Flash> flashes;
 
     // Ground in tiles that stand in the world and repeat for ever, while the
     // rest of the stage goes and turns with the fight: each is drawn where it
@@ -158,7 +168,7 @@ struct RoomLight {
         float period = 0;
     } field;
 
-    bool outdoors = false; // its first lamp is the sun
+    bool outdoors = false; // under the sky
     float sky[3] = {};     // (then: the sky low down, as one sees it: what a mirror has where the stage has no sky)
     // How far a mirror looks (mm).
     float sight = 9e5f;
@@ -170,6 +180,11 @@ struct RoomLight {
     // multiplies it: made for small painted pictures. A real sky would turn
     // deep blue by that. With this it shows what is there.
     bool plain_mirrors = false;
+    // The title multiplies light and picture as the screen shows them. Where
+    // much more light falls on one part of a place than on another (daylight at
+    // the mouth of a cave) the dim part would be black: there the light is
+    // worked out as it is (throws 2.2) and shown to that power (1 / 2.2).
+    float shown = 1;
     // Each mesh as one of the title's draws: so many indices, the first one's
     // vertex in its model, and where that stands in the room. As many as
     // meshes; none for a room from a file.
@@ -193,6 +208,7 @@ struct RoomLight {
         uint32_t indices = 0;
         float place[3] = {}; // (y no number: any)
         float turned[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, at[3] = {}; // the model in the stage: rows
+        bool alone = true; // (else shown in the other state too: it says where the stage stands, not which state it is)
     };
     std::vector<Mark> marks;
 

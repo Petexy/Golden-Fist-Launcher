@@ -59,7 +59,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -242,7 +242,7 @@ bool meets(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out fl
 // A sheet whose back the camera skips (a curtain) must not keep the light off
 // the same mesh's sheet behind it: how far a ray goes on past such ones.
 float past_sheets(vec3 o, vec3 d, uint own, float far) {
-    if ((material(own).flags & BACKS_HIDDEN) == 0u) return 0.0;
+    if ((material(own).flags & CURTAIN) == 0u) return 0.0;
     float s = 0.0;
     for (int i = 0; i < 3; ++i) {
         uint t;
@@ -388,7 +388,7 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     if (g.steps.x == 0u) return;
     if ((m.flags & PAINTED) != 0u) {
         vec3 k = f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z;
-        c *= k / max(most(k), 1e-3);
+        c *= (m.flags & WATER) != 0u ? k : k / max(most(k), 1e-3); // (dark water: its darkness is its own)
     }
     vec3 thrown = min(pow(max(c, vec3(0.0)), vec3(B.burst_middle.w)), vec3(0.85));
     Four p = four(g, b, back);
@@ -408,11 +408,12 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
 // Sample j of n of a burst from o: the way, how far, and what it gives square on.
 float burst_light(uint b, uint j, uint n, vec3 o, out vec3 way, out float far) {
     uint k = min(uint((float(j) + any()) / float(n) * BURST_PLACES), uint(BURST_PLACES) - 1u);
-    vec3 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k].xyz, m = q - B.burst_middle.xyz;
-    way = q - o;
+    vec4 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k];
+    vec3 m = q.xyz - B.burst_middle.xyz;
+    way = q.xyz - o;
     far = max(length(way), 1.0);
     way /= far;
-    return dot(m, m) / (far * far);
+    return (q.w > 0.0 ? q.w * q.w : dot(m, m)) / (far * far);
 }
 vec3 air_place(uint c) {
     uvec3 n = B.air_count.xyz;

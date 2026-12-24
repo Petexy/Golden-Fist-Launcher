@@ -216,7 +216,9 @@ void outdoors() {
     const uint32_t cut = s.glow_cut;
     other = h;
     other.water = {{0, 0, 3, 3}};
-    assert(read_scene(files, other, s, why) && s.glow_cut == cut + 18 && s.materials[3].mesh.flags == (RoomLight::kWater | kHidden | kBlended) && near(s.materials[3].mesh.mirror, 1) && s.water.size() == 1 && s.water[0].indices == 45);
+    assert(read_scene(files, other, s, why) && s.glow_cut == cut + 18 && s.materials[3].mesh.flags == (RoomLight::kWater | kHidden | kBlended) && near(s.materials[3].mesh.mirror, 1) && s.water.size() == 1 && s.water[0].indices == 45 && near(s.water[0].place[0], -1000));
+    other.water = {{0, 0, 2, 2}}; // (a pane of one square is known by its first vertex as well)
+    assert(read_scene(files, other, s, why) && s.water.size() == 1 && s.water[0].indices == 5 && near(s.water[0].place[2], -1000));
     // One of 4 x 2 pictures; and flat trees as round ones: each piece's normals away from its own middle.
     other = h;
     other.sheets = {{{0, 0, 5, 5}, 4, 2}};
@@ -250,6 +252,37 @@ void outdoors() {
     assert(s.materials[0].mesh.flags == (RoomLight::kCloth | kHidden)); // (`thin` is for what is drawn from both sides alone)
     assert(s.materials[1].mesh.flags == (RoomLight::kLid | kHidden) && s.materials[5].mesh.flags == (RoomLight::kThin | kHidden) && s.materials[6].mesh.flags == (RoomLight::kUnderLid | kHidden));
 
+    // Under clouds: outdoors without a sun. The first lamp shines from a ball of its own, and nothing dark shines for being dark.
+    assert(s.outdoors && s.sun && s.shown == 1 && s.curtains);
+    other = h;
+    other.sun.reset();
+    other.bulbs = {9, 9, 0, 0};
+    other.shown = 0.5f;
+    other.curtains = false;
+    assert(!read_scene(files, other, s, why) && !why.empty()); // (neither sun nor clouds nor bulbs)
+    other.overcast = true;
+    other.kinds = {{150, false, {{180, {3, 2, 1}}}}};
+    assert(!read_scene(files, other, s, why)); // (and no lamp)
+    other.lamps = {{0, {1, 5000, 2}, {0, -1, 0}}};
+    assert(read_scene(files, other, s, why) && s.outdoors && !s.sun && s.lamps.size() == 1 && s.shown == 0.5f && !s.curtains);
+    assert(s.bulbs.size() == 4 && near(s.bulbs[1], 5000) && near(s.bulbs[3], 150) && (s.materials[1].mesh.flags & RoomLight::kShines) == 0 && s.plain.size() == 1);
+    // Lamp glass the title draws no brighter than a wall: brighter for us, all of a part; or one piece of it, the one that is there.
+    other = h;
+    other.lamp_parts = other.dull_lamps = {{0, 0, 0, 0}};
+    other.lit = {{{0, 0, 4, 4}, {0, 1000, -8000}, 1.5f}, {{0, 0, 3, 3}, {0, 1000, -5500}, 9}}; // (nothing within 60 mm of the second)
+    assert(read_scene(files, other, s, why));
+    const auto colour_of = [&](uint32_t material, uint32_t vertex) { return s.vertices[first_of(material)->corner[0] + vertex].colour; };
+    assert(near(colour_of(0, 0)[0], 1.4f) && near(colour_of(0, 0)[1], 0.7f) && near(colour_of(0, 0)[3], 1));
+    assert(near(colour_of(4, 0)[1], 0.5f) && near(colour_of(4, 4)[0], 1.5f) && near(colour_of(4, 7)[2], 1.5f) && near(colour_of(3, 0)[0], 1) && near(colour_of(3, 4)[1], 0.5f));
+    // Lamps that go on and off with the glow the title draws: a burst's share for each group, from where its glows stand; behind the fireworks'.
+    other = h;
+    other.flashes = {{{{0, 0, 1}}, {4, 2, 0}, 3000}};
+    assert(read_scene(files, other, s, why) && s.bursts.size() == 1 && s.bursts[0].points.size() == 8 && s.bursts[0].from == 3000 && near(s.bursts[0].points[3], 0.5f));
+    assert(s.flashes.size() == 2 && s.flashes[0].indices == 5 && s.flashes[0].burst == 0 && near(s.flashes[0].colour[0], 2) && near(s.flashes[0].at[2], -5000) && near(s.flashes[0].at[1], 1000));
+    assert(near(s.flashes[1].at[0], 0) && near(s.bursts[0].points[2], -5000));
+    other.flashes = {{{{3, 0, 1}}, {4, 2, 0}}};
+    assert(!read_scene(files, other, s, why) && !why.empty());
+
     // Another sun, to choose it by.
     const Hand::Sun sun{90, 30, {2, 1, 0.5f}}, two = chosen_sun(sun, "10,20"), three = chosen_sun(sun, "10,20,0.5");
     assert(two.heading == 10 && two.height == 20 && two.light[0] == 2 && three.light[0] == 1 && three.light[2] == 0.25f);
@@ -277,6 +310,15 @@ int main() {
     float there[3];
     for (int c = 0; c < 3; ++c) there[c] = mark.place[0] * mark.turned[0][c] + mark.place[1] * mark.turned[1][c] + mark.place[2] * mark.turned[2][c] + mark.at[c];
     assert(near(there[0], -1000) && near(there[1], 1000) && near(there[2], -4000));
+    // What both of a stage's states show says where it stands, but not which state it is.
+    {
+        Hand both = hand();
+        std::swap(both.marks, both.stands);
+        both.unseen = {{0, 0, 0, 0}};
+        RoomScene other;
+        assert(mark.alone && read_scene(files, both, other, why) && other.marks.size() == 1 && !other.marks[0].alone && other.marks[0].indices == 65);
+        assert((other.materials[0].mesh.flags & RoomLight::kUnseen) != 0 && (other.materials[1].mesh.flags & RoomLight::kUnseen) == 0);
+    }
     // Each material as the title's own draw: its indices, its first vertex, where that stands.
     assert(s.drawn.size() == 4 && s.drawn[0].indices == 5 && s.drawn[1].indices == 65 && near(s.drawn[1].start[1], 0));
     for (int c = 0; c < 3; ++c) assert(near(s.drawn[1].at[c], there[c]));

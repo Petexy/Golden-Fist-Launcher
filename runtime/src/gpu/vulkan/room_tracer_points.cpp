@@ -14,7 +14,7 @@ constexpr uint32_t kMostPoints = 1u << 25; // (some 1.6 GiB while it works: noth
 constexpr uint32_t kMostSteps = 2000;
 
 bool numbers(const float* v, size_t n) {
-    return std::all_of(v, v + n, [](float x) { return std::fabs(x) < 1e9f; });
+    return std::all_of(v, v + n, [](float x) { return std::fabs(x) < 1e12f; }); // (the sun stands 10 km off: its light at a metre is a large number)
 }
 
 } // namespace

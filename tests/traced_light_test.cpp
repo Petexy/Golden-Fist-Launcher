@@ -68,6 +68,16 @@ void stage() {
     const uint64_t usual = way.key();
     way.water = true;
     assert(use_traced_light(s, way, why) && has(s, "kTlWater = true;") && has(s, "tl_mirrored(tl_first(cube_dir(") && way.key() != usual);
+    // Glass or a wet film before the room: a ray of its own where none was sent before; not water, whose ray was; not what is solid.
+    LightDraw pane{{1u, 0u}, 1};
+    s = whole;
+    assert(use_traced_light(s, pane, why) && !has(s, "#define TL_PANE"));
+    pane.laid = true;
+    s = whole;
+    assert(use_traced_light(s, pane, why) && has(s, "#define TL_PANE") && has(s, "return tl_look(f, f.eye.xyz") && s.find("bool tl_look_room(") < s.find("vec3 tl_pane(vec3 way) {"));
+    pane.water = pane.painted = true; // (painted water keeps its darkness: kTlWater in tl_light())
+    s = whole;
+    assert(use_traced_light(s, pane, why) && !has(s, "#define TL_PANE") && has(s, "kTlWater = true;") && has(s, "kTlPainted = true;"));
     // The far sea keeps the title's own picture, and the picture it mirrors.
     s = whole;
     way = {{0u, 0u}, -1};

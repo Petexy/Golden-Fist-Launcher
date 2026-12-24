@@ -653,7 +653,7 @@ private:
     const latte::RayCaster& light_ground_part(uint32_t part, MovingThing& thing) const;
     bool light_ground_note(const Draw& d, const float* world, bool faded, const std::function<const float*()>& start);
     bool light_painted(const Draw& d) const;
-    bool light_shade(const Registers& regs, const Draw& d) const;
+    void light_glow(const Draw& d, const float* world, const std::function<float()>& bright);
     void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);
     // The stage's people, whom the title's shadow map does not know (traced light).

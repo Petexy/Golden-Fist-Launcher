@@ -37,6 +37,7 @@ struct RoomScene {
     struct Burst {
         std::vector<float> points; // rows of four
         float seen = 1;
+        float from = 0; // mm: how far off its light counts as 1 (0: as far as the middle of the fight is)
     };
     struct Air { // the grid of points in the air
         uint32_t count[3] = {};
@@ -53,6 +54,7 @@ struct RoomScene {
     std::vector<RoomLight::Lamp> lamps;       // the first shines from `bulbs`
     std::vector<float> bulbs;                 // rows of four: place, radius of its glow (0: the usual)
     bool sun = false;                         // the first lamp is the sun, far off; the bulbs, places on its disc
+    bool outdoors = false;                    // under the sky, with a sun or without
     std::vector<uint32_t> beams;              // lamps whose beam shows
     bool strongest_leads = false;             // as RoomLight's
     float night[3] = {}; // what a ray brings that meets the sky (kSky)
@@ -66,12 +68,15 @@ struct RoomScene {
     std::vector<RoomLight::Added> added;      // as RoomLight's
     std::vector<RoomLight::Mark> marks;       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
-    std::vector<RoomLight::OwnLook> painted, plain, water;
-    std::vector<RoomLight::Loose> loose, shades;
+    std::vector<RoomLight::OwnLook> painted, plain;
+    std::vector<RoomLight::Loose> loose, shades, water;
+    std::vector<RoomLight::Flash> flashes;    // (each of a burst of its own among `bursts`)
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f, hair = 0;             // as RoomLight's
     bool backs = false, plain_mirrors = false;
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
+    float shown = 1;                          // as RoomLight's
+    bool curtains = true;                     // light goes past a sheet of the same mesh less than 40 cm before a one-sided surface
 };
 
 } // namespace cafe::gpu
