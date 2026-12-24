@@ -982,6 +982,13 @@ the player's own game and never part of the repository).
 - **Beams**: in place of the title's painted cones one for each lamp in the
   room's list, twelve steps through its cone at half size, as far as its light
   gets past the room and the fighters.
+- **The stage's files** (`gpu/stage_load.cpp`): the room (triangles, places,
+  materials, pictures) and its fireworks are read from the player's own game
+  at the start, on a thread of its own (a third of a second). `stage_files`
+  reads the formats, `stage_scene` puts a `RoomScene` together, and
+  `stage_hands.cpp` holds what no file says: which models a fight shows, which
+  are sky or lamps, where the lamps hang and how strong each kind is. Another
+  version of the files is refused (their number of triangles).
 - **Fireworks** (`gpu/stage_fireworks.cpp`): the bursts that burn at the
   stage's clock, no others. Each has a share of its own at every point of the
   room and of the air, multiplied by what it gives at that moment. Fighters
@@ -998,8 +1005,7 @@ the player's own game and never part of the repository).
 GPU; `TTT2_RT_LIGHT_RAYS` and `TTT2_RT_LIGHT_OPTIONS` (1
 rays for close shade, 2 for the lamps besides the first) change them for a
 test, `TTT2_RT_LIGHT_BURSTS` the fireworks' strength, and `TTT2_RENDER_SCALE`
-draws at a size no setting has. `TTT2_RT_LIGHT_SHOW` is a folder with the
-stage's own files, for its fireworks. The whole game runs on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
+draws at a size no setting has. The whole game runs on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
 frames a second in a fight): a new build of this starts there, with the
 validation layer, before it sees a graphics card.
 

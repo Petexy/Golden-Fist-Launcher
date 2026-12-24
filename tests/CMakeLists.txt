@@ -362,6 +362,12 @@ target_link_libraries(stage_fireworks_test PRIVATE cafe_title)
 target_compile_options(stage_fireworks_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME stage_fireworks_test COMMAND stage_fireworks_test)
 
+# And its room and lamps for the traced light (gpu/stage_scene.h).
+add_executable(stage_scene_test stage_scene_test.cpp)
+target_link_libraries(stage_scene_test PRIVATE cafe_title)
+target_compile_options(stage_scene_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME stage_scene_test COMMAND stage_scene_test)
+
 # When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).
 add_executable(camera_cut_test camera_cut_test.cpp)
 target_include_directories(camera_cut_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

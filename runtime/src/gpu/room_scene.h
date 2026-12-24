@@ -1,0 +1,65 @@
+#pragma once
+
+// A stage as the traced light needs it before anything is worked out: what
+// stage_scene.h reads from the player's own game files and what the light of
+// a room (gpu/room_light.h) is traced from.
+//
+// Lengths in millimetres, y up, as the title's stage with no turn. Colours of
+// lamps are linear light; pictures and vertex colours are the title's own
+// display values.
+
+#include "gpu/room_light.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace cafe::gpu {
+
+struct RoomScene {
+    struct Vertex {
+        float place[3], normal[3], tangent[3], across[3], uv[2], colour[4];
+    };
+    struct Triangle {
+        uint32_t corner[3], material;
+    };
+    // What the light's room keeps of it (flags, alpha test, glow, pictures,
+    // mirror: RoomLight::Mesh; its picture numbers lead into `pictures`). What
+    // throws light by itself: kShines its picture x glow, kLampPart picture x
+    // vertex colour x glow where that colour is bright, kSky the night's.
+    struct Material {
+        RoomLight::Mesh mesh{};
+        bool cut_out = false; // rays ask its picture's alpha (test or blended)
+        bool blended = false; // lets 1 - alpha through
+    };
+    // A burst of fireworks: at most 8; its points (place, share of its light;
+    // all of a burst: 1), and how much of it the far houses leave.
+    struct Burst {
+        std::vector<float> points; // rows of four
+        float seen = 1;
+    };
+    struct Air { // the grid of points in the air
+        uint32_t count[3] = {};
+        float at[3] = {}, step[3] = {};
+    };
+
+    std::vector<Vertex> vertices;
+    // In this order: the room's solid ones, its cut-out ones, what glows (sky
+    // and lamp parts, rays for lamps leave it out) solid, then cut out.
+    std::vector<Triangle> triangles;
+    uint32_t room_solid = 0, room_cut = 0, glow_solid = 0, glow_cut = 0;
+    std::vector<Material> materials;
+    std::vector<RoomLight::Picture> pictures; // RGBA, as large as the title has them
+    std::vector<RoomLight::Lamp> lamps;       // the first shines from `bulbs`
+    std::vector<float> bulbs;                 // rows of four
+    std::vector<uint32_t> beams;              // lamps whose beam shows
+    float night[3] = {}; // what a ray brings that meets the sky (kSky)
+    std::vector<Burst> bursts;
+    Air air;
+    float gloss[7] = {};                      // as RoomLight's
+    std::vector<RoomLight::Added> added;      // as RoomLight's
+    uint32_t mark_indices = 0;                // as RoomLight's
+    float mark_place[2] = {};
+};
+
+} // namespace cafe::gpu

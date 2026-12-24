@@ -51,6 +51,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/interpolate.cpp
     src/gpu/room_light.cpp
+    src/gpu/stage_load.cpp
     src/gpu/vulkan/ray_light.cpp
     src/gpu/vulkan/ray_shadows.cpp
     src/gpu/vulkan/nr.cpp
@@ -193,7 +194,10 @@ target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missin
 # The title's file formats and the pictures and texts made from them
 # (title/): no runtime, so tests use them on synthetic data.
 add_library(cafe_title STATIC
+    src/gpu/stage_files.cpp
     src/gpu/stage_fireworks.cpp
+    src/gpu/stage_hands.cpp
+    src/gpu/stage_scene.cpp
     src/title/archive.cpp
     src/title/command_list.cpp
     src/title/draw.cpp

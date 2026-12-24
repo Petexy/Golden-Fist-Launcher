@@ -38,6 +38,7 @@
 #include "gpu/gpu.h"
 #include "gpu/room_light.h"
 #include "gpu/stage_fireworks.h"
+#include "gpu/stage_load.h"
 #include "latte/shadow_lookup.h"
 #include "latte/traced_light.h"
 
@@ -52,7 +53,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <future>
 #include <iterator>
@@ -1074,23 +1074,18 @@ void Renderer::light_start() {
     if (!read_room_light(path, room, why)) return off("the stage's room: " + why);
     const double start = now_ms();
     light_ = new RayLight;
-    // (The stage's own files, unpacked: for now a folder, in the archive's order by name.)
-    if (const char* files = std::getenv("TTT2_RT_LIGHT_SHOW"); files != nullptr && *files != '\0' && room.bursts != 0) {
-        light_->reading = std::async(std::launch::async, [folder = std::string(files)]() -> std::optional<fireworks::Show> {
-            std::vector<std::filesystem::path> names;
-            std::error_code error;
-            for (const auto& e : std::filesystem::directory_iterator(folder, error)) {
-                if (e.is_regular_file(error)) names.push_back(e.path());
+    if (room.bursts != 0) {
+        light_->reading = std::async(std::launch::async, []() -> std::optional<fireworks::Show> {
+            const double start = now_ms();
+            std::string why;
+            auto stage = stage::load(stage::bar(), why);
+            if (!stage) {
+                std::fprintf(stderr, "ttt2: GPU: traced light: no fireworks: the stage: %s\n", why.c_str());
+                return std::nullopt;
             }
-            std::sort(names.begin(), names.end());
-            std::vector<std::vector<uint8_t>> entries;
-            for (const auto& n : names) {
-                std::ifstream f(n, std::ios::binary);
-                entries.emplace_back(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-            }
-            auto show = fireworks::Show::read(entries, {0, 8300, -2900});
-            std::fprintf(stderr, "ttt2: GPU: traced light: %zu bursts of fireworks\n", show ? show->size() : 0);
-            return show;
+            std::fprintf(stderr, "ttt2: GPU: traced light: the stage's files: %zu triangles, %zu lamps, %zu bursts of fireworks, read in %.0f ms\n",
+                         stage->scene.triangles.size(), stage->scene.lamps.size(), stage->scene.bursts.size(), now_ms() - start);
+            return std::move(stage->fireworks);
         });
     }
     if (const char* s = std::getenv("TTT2_RT_LIGHT_BURSTS")) light_->burst_strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 1000.0f);
