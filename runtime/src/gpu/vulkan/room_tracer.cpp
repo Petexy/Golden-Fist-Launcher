@@ -1020,7 +1020,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::string why;
     if (!out.sound(why)) throw Failed{"what came out is not sound: " + why};
     out.mean_colours();
-    if (!scene.sun) out.mark_dark(); // (by day that is the inside of a stall, and its air would be the meadow's)
+    if (!scene.sun) out.mark_joints(); // (by day such a place is the inside of a stall, and its air would be the meadow's)
     end();
 }
 

@@ -4,6 +4,7 @@
 #include "latte/traced_light.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -329,23 +330,41 @@ void rooms() {
         const uint32_t white = r.triangles[0].colour;
         assert((black & 0x7FFFFFF) == 0 && (white & 511) * std::ldexp(1.0, static_cast<int>(white >> 27) - 24) == 1.0);
     }
-    { // a triangle without any light is known: it takes the air's
+    { // the joint of two pieces: end face against end face, no light between them
         RoomLight r = small_room();
-        r.rest.resize(24), r.seen[0].resize(24), r.seen[1].resize(24);
-        r.mark_dark();
-        assert((r.triangles[0].start & RoomLight::kInTheDark) != 0 && r.sound(why));
-        r.rest[11] = 0x80000001u; // (beside the triangle, in no use)
-        r.mark_dark();
-        assert((r.triangles[0].start & RoomLight::kInTheDark) != 0);
-        r.rest[3] = 256u | 16u << 27; // 1
-        r.mark_dark();
-        assert((r.triangles[0].start & RoomLight::kInTheDark) == 0);
-        r.rest[3] = 0, r.seen[1][0] = 1; // a lamp reaches one of its points
-        r.mark_dark();
-        assert((r.triangles[0].start & RoomLight::kInTheDark) == 0);
-        r.seen[1][0] = 0, r.triangles[0].start |= 4, r.seen[0][12] = 255; // or its back
-        r.mark_dark();
-        assert(r.triangles[0].start == 4u);
+        r.vertices.clear(), r.triangles.clear();
+        r.meshes.resize(4, r.meshes[0]);
+        const auto sheet = [&](uint32_t mesh, float x, bool turned) { // 1 m square of two triangles, across x
+            const uint32_t v = static_cast<uint32_t>(r.vertices.size());
+            for (int k = 0; k < 4; ++k) {
+                RoomLight::Vertex& o = r.vertices.emplace_back();
+                o.place[0] = x, o.place[1] = k & 1 ? 1000.0f : 0.0f, o.place[2] = k & 2 ? 1000.0f : 0.0f;
+            }
+            for (const auto& c : {std::array<uint32_t, 3>{0, 1, 2}, std::array<uint32_t, 3>{1, 3, 2}}) {
+                RoomLight::Triangle& t = r.triangles.emplace_back();
+                t.corner[0] = v + c[0], t.corner[1] = v + c[turned ? 2 : 1], t.corner[2] = v + c[turned ? 1 : 2];
+                t.mesh = mesh, t.steps = 1 | 1 << 16, t.lamps[0] = t.lamps[1] = ~0u;
+                t.first = static_cast<uint32_t>(r.triangles.size() - 1) * 4;
+            }
+        };
+        sheet(0, 0, false), sheet(1, 0.5f, true); // one against the other
+        sheet(2, 500, false), sheet(3, 500, false); // both look the same way
+        r.rest.assign(32, 0), r.seen[0].assign(32, 0), r.seen[1].assign(32, 0);
+        const auto joints = [&] {
+            r.mark_joints();
+            uint32_t bits = 0;
+            for (size_t i = 0; i < r.triangles.size(); ++i) bits |= (r.triangles[i].start & RoomLight::kJoint ? 1u : 0u) << i;
+            return bits;
+        };
+        assert(r.sound(why) && joints() == 0x0F);
+        r.rest[0] = 256u | 16u << 27; // a little light at the rim of one: they stay together
+        assert(joints() == 0x0F);
+        for (int t = 0; t < 4; ++t) r.seen[1][static_cast<size_t>(t) * 4] = 255; // a banner with two sides, lit
+        assert(joints() == 0);
+        for (auto& w : r.seen[1]) w = 0;
+        r.rest[0] = 0;
+        for (size_t v = 4; v < 8; ++v) r.vertices[v].place[1] *= 0.5f; // it covers half: the other half is seen
+        assert(joints() == 0x0C);
     }
     // A file that is none, and one cut short.
     RoomLight r;
