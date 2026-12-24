@@ -1321,6 +1321,8 @@ struct Renderer::RayLight {
     uint32_t shown[2] = {}; // the last pass's size
     VkQueryPool queries = VK_NULL_HANDLE;
     bool query_written[kFrames] = {};
+    uint32_t stamped = 0; // this pass's, a bit each: what is done twice (the room, when something broke in the middle) is timed once
+    static_assert(2 * kParts <= 32);
     double window = 0, sum[kParts] = {}, whole = 0, most = 0;
     uint64_t times[kParts] = {}, timed = 0, lit_draws = 0, plain_draws = 0, left_out = 0, passes = 0;
 };
@@ -2815,6 +2817,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         }
         vkCmdResetQueryPool(cmd(), x.queries, first, 2 * kParts);
         x.query_written[x.frame] = true;
+        x.stamped = 0;
         light_moving(t);
         light_stamp(kFightersPart, false);
         x.prepared = x.pass;
@@ -3041,6 +3044,8 @@ void Renderer::light_fighter(const ShaderModule* vs, const ShaderModule* ps, con
 }
 
 void Renderer::light_stamp(uint32_t part, bool end) {
+    const uint32_t bit = 1u << (part * 2 + end);
+    if ((std::exchange(light_->stamped, light_->stamped | bit) & bit) != 0) return;
     vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, light_->queries, (light_->frame * kParts + part) * 2 + end);
 }
 
