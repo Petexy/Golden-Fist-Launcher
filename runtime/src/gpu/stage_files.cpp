@@ -225,6 +225,7 @@ std::optional<std::vector<Part>> read_model(const Reader& r, uint64_t at) {
         const uint32_t length = r.u16(p + 32);
         if (!r.holds(strip, uint64_t{length} * 2)) return false;
         part.indices = length;
+        part.strip = strip;
         part.first = length != 0 ? r.u16(strip) : 0;
         uint32_t start = 0; // of the strip under way: 0xFFFF begins the next
         for (uint32_t i = 0; i < length; ++i) {

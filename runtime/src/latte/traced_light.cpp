@@ -403,7 +403,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         vec3 w = vec3(1.0 - b.x - b.y, b), q = at + far * d;
         vec3 own = v.v[o.x * 5u + 4u].xyz * w.x + v.v[o.y * 5u + 4u].xyz * w.y + v.v[o.z * 5u + 4u].xyz * w.z;
         c = tl_room_colour(f, t, b, wide * far);
-        if ((m.x & 3u) != 0u) c *= own * glow;
+        if ((m.x & 11u) != 0u) c *= own * glow;
         else {
             vec3 n = tl_unit(v.v[o.x * 5u + 1u].xyz * w.x + v.v[o.y * 5u + 1u].xyz * w.y + v.v[o.z * 5u + 1u].xyz * w.z);
             vec3 flat_one = cross(v.v[o.y * 5u].xyz - v.v[o.x * 5u].xyz, v.v[o.z * 5u].xyz - v.v[o.x * 5u].xyz);
@@ -594,6 +594,15 @@ void tl_begin() {
             other_way = z;
             most = bright;
         } else e += c * max(0.0, dot(m, z));
+    }
+    // (Where the first lamp hardly gets, the strongest other one takes its place: highlights and rims answer to it.)
+    if (kTlTwoFills && !kTlHair && (f.size.w & 4u) != 0u && most > tl_bright(first) * reach * open.x) {
+        vec3 c = other, z = other_way;
+        other = first * (reach * open.x);
+        other_way = d;
+        first = c;
+        d = z;
+        reach = open.x = 1.0;
     }
     // (A fold: what is in the way throws some light back itself, the brighter the more.)
     float fold = (open.z + rough * max(0.0, open.w - open.z)) * f.strength.x;

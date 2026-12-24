@@ -97,6 +97,7 @@ struct Part { // one draw
     std::vector<std::array<uint32_t, 3>> triangles;
     uint32_t indices = 0; // as the title draws it: a strip with cuts
     uint32_t first = 0;   // the vertex of the first
+    uint64_t strip = 0;   // where they lie in the file
 };
 // A model's draws in the file's order. None if the model is damaged or of a kind no stage
 // has (skinned, or without half-float normals).

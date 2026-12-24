@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <limits>
 
 namespace cafe::gpu {
 namespace {
@@ -240,8 +241,12 @@ bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::st
         return false;
     }
     std::memcpy(room.grid, &head[10], 12);
-    room.mark_indices = head[13];
-    std::memcpy(room.mark_place, &head[14], 8);
+    RoomLight::Mark mark;
+    mark.indices = head[13];
+    std::memcpy(&mark.place[0], &head[14], 4);
+    std::memcpy(&mark.place[2], &head[15], 4);
+    mark.place[1] = std::numeric_limits<float>::quiet_NaN();
+    if (mark.indices != 0) room.marks.push_back(mark);
     room.vertices.reserve(vertices.size());
     for (const FileVertex& v : vertices) {
         RoomLight::Vertex o{};

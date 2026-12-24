@@ -12,6 +12,8 @@ namespace {
 
 constexpr size_t kHelpers = 4;                    // threads at once
 constexpr size_t kMostVertices = 4u << 20;        // of a room
+constexpr uint32_t kMarkIndices = 64;             // a mesh of fewer is too like others to know a stage by
+constexpr uint32_t kOwnLookIndices = 32;          // (the same, by the numbers of its strip)
 constexpr float kHaze = 40000;                    // added things nearer than that are the room's own air
 
 bool in(const std::vector<Hand::Parts>& list, uint32_t pack, uint32_t model, uint32_t part) {
@@ -167,11 +169,19 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         return false;
     };
     std::vector<Model> models = find_models(files);
-    std::erase_if(models, [&](const Model& m) {
-        return std::none_of(hand.models.begin(), hand.models.end(), [&](const Hand::Models& h) {
-            return h.pack == m.pack && m.number >= h.first && m.number <= h.last;
-        });
-    });
+    const auto one_of = [](const std::vector<Hand::Models>& list, const Model& m) {
+        return std::any_of(list.begin(), list.end(), [&](const Hand::Models& h) { return h.pack == m.pack && m.number >= h.first && m.number <= h.last; });
+    };
+    for (const Model& m : models) { // (one that is damaged is none)
+        const auto parts = one_of(hand.loose, m) ? read_model(Reader{*m.file}, m.at) : std::nullopt;
+        for (size_t k = 0; parts && k < parts->size(); ++k) {
+            const Part& p = (*parts)[k];
+            if (p.material.source != 0 || p.vertices.empty() || p.triangles.empty()) continue;
+            const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
+            scene.loose.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
+        }
+    }
+    std::erase_if(models, [&](const Model& m) { return !one_of(hand.models, m); });
     if (models.empty()) return no("its models are not there");
     std::vector<std::optional<std::vector<Part>>> read(models.size());
     side_by_side(models.size(), [&](size_t i) { read[i] = read_model(Reader{*models[i].file}, models[i].at); });
@@ -183,15 +193,18 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         const Model& model = models[i];
         if (!read[i] || !model.placement) return no("a model of it is damaged");
         const Matrix& matrix = model.placement->matrix;
+        const bool mark = one_of(hand.marks, model);
         for (uint32_t k = 0; k < read[i]->size(); ++k) {
             const Part& part = (*read[i])[k];
             const Material& m = part.material;
             const auto is = [&](const Hand::Parts& p) { return p.pack == model.pack && p.model == model.number && p.first == k; };
-            if (is(hand.mark) && !part.vertices.empty()) {
-                const Vec3 at = matrix.placed(part.vertices[part.first < part.vertices.size() ? part.first : 0].place);
-                scene.mark_indices = part.indices;
-                scene.mark_place[0] = at[0];
-                scene.mark_place[1] = at[2];
+            if (mark && part.indices >= kMarkIndices && !part.vertices.empty()) {
+                const Vec3& at = part.vertices[part.first < part.vertices.size() ? part.first : 0].place;
+                RoomLight::Mark& o = scene.marks.emplace_back();
+                o.indices = part.indices;
+                std::copy(at.begin(), at.end(), o.place);
+                std::memcpy(o.turned, matrix.m, sizeof(o.turned));
+                std::memcpy(o.at, matrix.m[3], sizeof(o.at));
             }
             if (is(hand.bulbs)) {
                 std::vector<Vec3> bulbs = bulbs_of(part, matrix);
@@ -216,6 +229,10 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             const bool sky = in(hand.sky, model.pack, model.number, k), lamp_part = in(hand.lamp_parts, model.pack, model.number, k);
             if (sky) material.mesh.flags |= RoomLight::kSky;
             if (lamp_part) material.mesh.flags |= RoomLight::kLampPart;
+            if (in(hand.far, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kFar;
+            if ((material.mesh.flags & (RoomLight::kSky | RoomLight::kFar)) != 0 && part.indices >= kOwnLookIndices) { // (read whole above)
+                scene.own_looks.push_back({part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices)});
+            }
             const uint32_t base = static_cast<uint32_t>(scene.vertices.size());
             if (scene.vertices.size() + part.vertices.size() > kMostVertices) return no("it is too large");
             for (const Vertex& v : part.vertices) {
@@ -238,7 +255,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         *counts[i] = static_cast<uint32_t>(layers[i].size());
         scene.triangles.insert(scene.triangles.end(), layers[i].begin(), layers[i].end());
     }
-    if (scene.triangles.size() != hand.triangles || scene.mark_indices == 0) {
+    if (scene.triangles.size() != hand.triangles || scene.marks.empty()) {
         return no(("its files are another version's (" + std::to_string(scene.triangles.size()) + " triangles)").c_str());
     }
     if (scene.bulbs.empty()) return no("its first lamp is not there");
@@ -251,6 +268,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     side_by_side(ids.size(), [&](size_t i) {
         const auto t = textures.find(ids[i]);
         if (t == textures.end() || !decode(t->second, scene.pictures[i])) all = false;
+        else scene.pictures[i].id = ids[i];
     });
     if (!all) return no("a texture of it is missing or of another kind");
 
@@ -262,6 +280,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     std::copy(std::begin(hand.night), std::end(hand.night), scene.night);
     std::copy(std::begin(hand.gloss), std::end(hand.gloss), scene.gloss);
     scene.air = hand.air;
+    scene.strongest_leads = hand.strongest_leads;
     return true;
 }
 

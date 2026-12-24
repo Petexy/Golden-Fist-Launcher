@@ -625,9 +625,11 @@ private:
         uint32_t index_address = 0, index_count = 0, base_vertex = 0; // the title's draw
         uint8_t cull = 0; // 1 front, 2 back
         bool counter_clockwise = true, tested = false, strands = false;
+        bool loose = false; // a broken piece of the stage
         float world[16] = {};
     };
     void ray_things(std::vector<MovingThing>& out) const;
+    void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);
     void ray_drawn(const Draw& d, bool blended);
     bool ray_see_through(const Draw& d) const;
@@ -644,8 +646,14 @@ private:
     void light_made(); // (at a pass's start: what is ready is taken into use)
     RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
     void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
+    struct LightPlace;
     void light_free(RayLight* light);
-    bool light_fill(RayLight& light, const RoomLight& room);
+    void light_free(LightPlace* place);
+    LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other);
+    bool light_frames(RayLight& light);
+    void light_set(LightPlace& place);
+    void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;
+    bool light_own_look(const Draw& d) const;
     VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
     void light_moving(const latte::TracedFrame& t);
     void light_beams(const Target* color);

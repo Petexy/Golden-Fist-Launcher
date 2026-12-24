@@ -136,7 +136,7 @@ File pack(const char* what, const std::vector<File>& inside) {
 std::vector<File> stage_files() {
     Square floor, grating, sky, glass, beam;
     floor.bits |= Material::kMirrors | Material::kMask, floor.textures = {7, 7}, floor.shape = {0, 0.5f, 0, 0}, floor.mirror = {1, 2, 0, 0.25f};
-    grating.test = 6;
+    grating.test = 6, grating.squares = 13;
     sky.bits = 0;
     glass.squares = 3;
     beam.source = 1, beam.target = 2;
@@ -156,8 +156,8 @@ Hand hand() {
     h.kinds = {{1000, false, {{180, {3, 2, 1}}}}, {50, true, {{20, {1, 1, 1}}, {30, {2, 2, 2}}}}};
     h.lamps = {{0, {0, 5000, 0}, {0, -1, 0}}, {1, {1, 2, 3}, {0, -2, 0}}};
     h.air = {{2, 3, 4}, {0, 0, 0}, {1, 1, 1}};
-    h.mark = {0, 0, 0, 0};
-    h.triangles = 12;
+    h.marks = {{0, 0, 0}};
+    h.triangles = 36;
     return h;
 }
 
@@ -171,13 +171,18 @@ int main() {
     RoomScene s;
     std::string why;
     assert(read_scene(files, h, s, why));
-    assert(s.room_solid == 2 && s.room_cut == 2 && s.glow_solid == 8 && s.glow_cut == 0 && s.materials.size() == 4);
+    assert(s.room_solid == 2 && s.room_cut == 26 && s.glow_solid == 8 && s.glow_cut == 0 && s.materials.size() == 4);
 
     // The floor: 5 m along the parent's x, which the quarter turn makes -z, and 1 m up.
     const RoomScene::Vertex& v = s.vertices[0];
     assert(near(v.place[0], -1000) && near(v.place[1], 1000) && near(v.place[2], -4000));
     assert(near(v.normal[1], 1) && near(v.colour[1], 0.5f) && near(s.vertices[1].uv[1], 1));
-    assert(s.mark_indices == 5 && near(s.mark_place[0], -1000) && near(s.mark_place[1], -4000));
+    // Too small to know a stage by, every one: only the grating is a mark, with its own place and how the model stands.
+    assert(s.marks.size() == 1 && s.marks[0].indices == 65 && near(s.marks[0].place[0], -1000) && near(s.marks[0].place[1], 0) && near(s.marks[0].place[2], -1000));
+    const RoomLight::Mark& mark = s.marks[0];
+    float there[3];
+    for (int c = 0; c < 3; ++c) there[c] = mark.place[0] * mark.turned[0][c] + mark.place[1] * mark.turned[1][c] + mark.place[2] * mark.turned[2][c] + mark.at[c];
+    assert(near(there[0], -1000) && near(there[1], 1000) && near(there[2], -4000));
     const RoomLight::Mesh& floor = s.materials[0].mesh;
     assert(floor.flags == 2u << RoomLight::kCullShift && floor.test == 7 && floor.picture == 0 && floor.picture_wrap == 6);
     assert(floor.mask == 0 && floor.bumps == -1 && near(floor.mirror, 1) && near(floor.mirror_turn, 0.5f));
@@ -206,6 +211,17 @@ int main() {
     assert(!read_scene(files, other, s, why) && !why.empty());
     assert(!read_scene({files.data(), 3}, h, s, why) && !read_scene({files.data() + 1, 3}, h, s, why) && !read_scene({}, h, s, why));
 
+    // What keeps the title's look: known by its strip (none of fewer than 32), and marked for the shaders.
+    other = h;
+    other.far = {{0, 0, 0, 1}};
+    other.loose = {{0, 1, 1}};
+    assert(read_scene(files, other, s, why) && s.own_looks.size() == 1 && s.own_looks[0].indices == 65);
+    assert((s.materials[0].mesh.flags & RoomLight::kFar) != 0 && (s.materials[1].mesh.flags & RoomLight::kFar) != 0 && (s.materials[2].mesh.flags & RoomLight::kFar) == 0);
+    // Pieces that may break off, by strip and first vertex: every solid part of their models.
+    assert(s.loose.size() == 2 && s.loose[0].indices == 5 && s.loose[1].indices == 15 && near(s.loose[1].place[0], -1000) && s.loose[0].strip != s.loose[1].strip);
+    const uint8_t strip[4] = {0, 1, 0, 2}, another[4] = {0, 1, 0, 3};
+    assert(RoomLight::strip_hash(strip, 2) != RoomLight::strip_hash(another, 2) && RoomLight::strip_hash(strip, 1) == RoomLight::strip_hash(another, 1));
+
     // Damaged files never read outside themselves and never give an index that leads out of its table.
     uint32_t dice = 1;
     int read = 0;
@@ -226,8 +242,19 @@ int main() {
         for (const auto& m : s.materials) assert(m.mesh.picture < int32_t(s.pictures.size()) && m.mesh.mask < int32_t(s.pictures.size()));
     }
     assert(read > 100); // (most bytes do no harm)
-    // The list by hand for the bar holds together.
-    for (const Hand::Lamp& l : bar().lamps) assert(l.kind < bar().kinds.size());
-    for (const Hand::Kind& k : bar().kinds) assert(!k.rings.empty() && k.rings.size() <= 4);
-    assert(bar().kinds[bar().lamps[0].kind].radius >= 999);
+    // The lists by hand for the bar, whole and broken, hold together.
+    assert(bar().broken != nullptr && bar().broken->broken == nullptr);
+    for (const Hand* one : {&bar(), bar().broken}) {
+        size_t beams = 0;
+        for (const Hand::Lamp& l : one->lamps) {
+            assert(l.kind < one->kinds.size());
+            beams += one->kinds[l.kind].beam;
+        }
+        for (const Hand::Kind& k : one->kinds) assert(!k.rings.empty() && k.rings.size() <= 4);
+        assert(one->kinds[one->lamps[0].kind].radius >= 999 && one->lamps.size() <= 64 && beams <= 8);
+        // (A mark of one is shown in no other.)
+        for (const Hand::Models& a : one->marks) {
+            for (const Hand::Models& b : (one == &bar() ? bar().broken : &bar())->marks) assert(a.pack != b.pack || a.last < b.first || b.last < a.first);
+        }
+    }
 }

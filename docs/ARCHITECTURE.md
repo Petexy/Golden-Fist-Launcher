@@ -961,8 +961,24 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   finds by address where its vertex light was. What is not the room's nearest
   surface (glass, a leaf's edge) finds its triangle by a ray of 6 cm.
 - **The room turns** under the fight (the title circles its camera so): its
-  place comes from the world matrix of one known mesh of it, and from the step
-  the frame's first stage draw took since the last frame.
+  place comes from the world matrix of any mesh known by its number of indices
+  and first vertex (`RoomLight::marks`). The title draws some of the stage into
+  its shadow map before anything else, so it is this frame's place.
+- **What breaks**: a stage has a list by hand for each of its states
+  (`Hand::broken`; Rosa Flamenco: the hall, and the yard below once the
+  balcony's rail broke). Each is a whole scene with light of its own (the
+  hall is still there above the yard, and its lamps shine out of it), traced
+  one after the other, the second beside the first seconds of the fight. The
+  marks are meshes that only one state has: the draws themselves say which one
+  is lit, from the frame of the break on, and back again at a new round, in a
+  replay or after a position reset. Pictures both have are on the card once.
+  Pieces that fly are in no table: their draws are known by strip and first
+  vertex (`RoomLight::loose`) and stand in the light's way from the next frame
+  on; they have the air's light. Should the second place not be ready, the
+  title's light takes over there, whole, and stays.
+- **Scenery far off** (`RoomLight::kFar`: houses with lit windows, chains of
+  bulbs) keeps the title's own light in the title's shader, and is in the
+  light's way like all else.
 - **Fighters**: before the first one is drawn, our own drawing of the shadow
   map's casters says which of their triangles is at each pixel; from there go
   two rays to the chandelier's bulbs, one to another lamp and two short ones
