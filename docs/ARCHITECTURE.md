@@ -959,7 +959,18 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   over those three numbers alone, five pixels wide, on one flat piece, with no
   older frame in it; then the light, a word a pixel, which the title's shader
   finds by address where its vertex light was. What is not the room's nearest
-  surface (glass, a leaf's edge) finds its triangle by a ray of 6 cm.
+  surface (glass, a leaf's edge) finds its triangle by a ray of 6 cm: the
+  nearest to it that can be seen from there and has points; without one it
+  takes the air's light.
+- **What the title hides** (`gpu/room_light.h`, `ShownMeshes`): walls, flower
+  beds and the front of a house that stand between the camera and the
+  fighters fade away and are then not drawn. Our drawing of the room has to
+  leave them out too, or all that is behind them gets the depth of the thing
+  in the way. Every mesh of the room is known as the title's draw (indices,
+  first vertex, place): one that was in view and was not drawn whole in the
+  last picture is not in our next one. One that moves, or that cannot be told
+  from another of its make, stays. They still throw their shadow into the
+  stored light: they are there, only not shown.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into
