@@ -35,7 +35,7 @@ enum class LitBy : uint8_t {
     kStage,   // vertex light, light maps
     kPeople,  // one key light and a shadow colour
     kFighter, // key, two fills, shadow colour, ambient
-    kGlowing, // a fighter's part with a glow of its own (feathers): only slot 11's picture and a shadow on it
+    kGlowing, // a fighter's part that shines by itself (small lamps, blades of light): only slot 11's picture and a shadow on it
 };
 LitBy lit_by(const std::string& pixel_glsl);
 
@@ -60,8 +60,12 @@ struct LightDraw {
     int light_map = -1;
     bool in_the_air = false; // haze, dust: lit from all sides by the light at its place
     bool glass = false;      // a fighter's part one sees through: it has rays of its own
-    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62; }
+    bool wide = false;       // solid and of many triangles: no small lamp
+    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
+
+// The same for a draw: some of a fighter's parts are told from the stage's only so.
+LitBy lit_by(const std::string& pixel_glsl, const LightDraw& draw);
 
 // Whether slot 1's picture, times 2, multiplies slot 0's (a light map or a detail picture).
 bool multiplied_pictures(const std::string& pixel_glsl);

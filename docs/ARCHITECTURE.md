@@ -975,6 +975,15 @@ the player's own game and never part of the repository).
   handed on by the vertex shader (`hand_on_light()`): no grain and no filter
   over its strands. What a shadow caster is (hair or not, how it is culled) is
   learned from its draw in the scene and used from the next frame on.
+- **Odd materials** are told from the title's shader and the draw, never by a
+  fighter's name. Hair: no ambient light and no highlight strengths of its own
+  (on some stages all of a fighter's parts lack the ambient light). Fur (Kuma,
+  Panda, Roger Jr.): its strands, which the title lights by its key light
+  alone, get all the light. Parts that shine by themselves (lamps on clothes,
+  eyes, blades of light, summons): only the old light's picture and shadow are
+  taken off them. A solid one of 1,000 indices or more is no lamp (Angel Jin's
+  wings; the title's own have 607 at most): it is lit like the body and glows
+  only where its colour is strong.
 - **Mirrors**: a ray in the place of the painted cube maps. On the stage one
   for four pixels, before its draws; on fighters one from the title's own
   shader, only where the pixel is the one that is seen. Its light is worked

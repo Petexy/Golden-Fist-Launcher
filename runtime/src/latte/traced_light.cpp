@@ -503,13 +503,6 @@ void tl_begin() {
 vec4 tl_light(vec4 v) { return vec4(tl_here, v.w); }
 )";
 
-// A part that shines a little by itself, and has the light of the air at its
-// place besides (kStage's, as haze has it). The old light's picture kept it
-// from its full strength everywhere: that is what it has beside a lamp alone.
-constexpr std::string_view kGlowing = R"(
-vec3 tl_glowing() { return min(0.45 + 0.8 * tl_here, vec3(1.0)); }
-)";
-
 // Fighters and the stage's people. The first lamp (the chandelier) in the key
 // light's place, the air's light and the other lamps in the ambient one's.
 //
@@ -643,6 +636,17 @@ uvec4 tl_thin(uvec4 v) {
 uvec4 tl_shine(uvec4 v) { return uvec4(floatBitsToUint(min(tl_bulb, vec3(1.6))), v.w); }
 )";
 
+// Feathers: a wide part the title draws as if it shone by itself (kMoving's
+// light besides). White does not: it has a little of that still and light like
+// all else, a part of the lamp's comes through it. Strong colours are a glow
+// (fire), and keep it.
+constexpr std::string_view kGlowing = R"(
+vec3 tl_glowing(vec3 c) {
+    float top = tl_top(c), strong = smoothstep(0.35, 0.7, (top - min(c.x, min(c.y, c.z))) / max(top, 1e-3));
+    return min(mix(0.12, 1.0, strong) + 0.9 * uintBitsToFloat(tl_all.xyz) + 0.2 * tl_bulb, vec3(1.0));
+}
+)";
+
 // What the old light's pictures are read as.
 constexpr std::string_view kPictures = R"(
 ivec4 tl_half(vec4 t) { return floatBitsToInt(vec4(0.5, 0.5, 0.5, t.w)); } // (a light map, times 2)
@@ -758,13 +762,24 @@ std::string first_picture(const std::string& glsl) {
 // Fur (the bears'): a vertex colour chooses between the light all the others
 // have and the key light on the strands alone. Where it is all strands (their
 // backs and bellies) nothing would be there but the lamp: the strands get what
-// comes from around as well. Its shader takes the key light nine times (others
-// three or six times), the last three for the strands.
+// comes from around as well. That is the shader's last use of the key light,
+// once a channel, but for the one in its rim ("+ 1.0"). Known by the strengths
+// of its two kinds of strands (block 4's rows 3 and 4) without a light for
+// highlights (block 8's row 3).
 void fur_strands(std::string& glsl) {
-    constexpr std::string_view key = "cbp8.v[4u]";
     const size_t start = main_at(glsl);
-    if (count(std::string_view(glsl).substr(start), key) != 9) return;
-    for (int k = 0; k < 3; ++k) glsl.replace(glsl.rfind(key), key.size(), "tl_all");
+    const std::string_view body = std::string_view(glsl).substr(start);
+    if (reads(body, 8, 3) || !reads(body, 4, 3) || !reads(body, 4, 4) || count(body, "cbp8.v[4u]") < 9) return;
+    for (const char c : std::string_view("xyz")) {
+        const std::string key = std::string("intBitsToFloat(int(cbp8.v[4u].") + c + "))", moved = std::string("= int(cbp8.v[4u].") + c + ");";
+        size_t last = std::string::npos;
+        for (size_t at = glsl.find("cbp8.v[4u]", start); at != std::string::npos; at = glsl.find("cbp8.v[4u]", at + 1)) {
+            const bool whole = at >= 6 && glsl.compare(at - 6, moved.size(), moved) == 0;
+            const bool read = at >= 19 && glsl.compare(at - 19, key.size(), key) == 0;
+            if (whole || (read && glsl.compare(at - 19 + key.size(), 6, " + 1.0") != 0)) last = at;
+        }
+        if (last != std::string::npos) glsl.replace(last, 10, "tl_all");
+    }
 }
 
 } // namespace
@@ -789,6 +804,18 @@ LitBy lit_by(const std::string& glsl) {
         return LitBy::kGlowing;
     }
     return LitBy::kStage;
+}
+
+LitBy lit_by(const std::string& glsl, const LightDraw& draw) {
+    const LitBy by = lit_by(glsl);
+    // (Such a part where a stage throws no picture from its ceiling: one picture
+    // of its own and no light at all. A fighter's by its vertices, which the
+    // GPU wrote, and by the fifth of the haze its parts take.)
+    if (by == LitBy::kStage && draw.wide && draw.vertex.skinned && draw.vertex.colours == 0 && draw.light_map < 0 && count(glsl, "uniform sampler") == 1 &&
+        glsl.find("sampler2D tex0;") != std::string::npos && glsl.find("0x3E4CCCCDu", main_at(glsl)) != std::string::npos) {
+        return LitBy::kGlowing;
+    }
+    return by;
 }
 
 bool hand_on_light(std::string& glsl) {
@@ -886,10 +913,11 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         why = what;
         return false;
     };
-    const LitBy by = lit_by(glsl);
+    const LitBy by = lit_by(glsl, draw);
     if (by == LitBy::kNothing) return no("no shader of the scene");
     if (glsl.find("ps_buf[15]") != std::string::npos) return no("the constants' last buffer is the title's");
     if (glsl.find("kc(8u") != std::string::npos || glsl.find("cbp8.v[int") != std::string::npos) return no("the lights are read by number");
+    constexpr std::string_view kNoMirror = "ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0)); }\n";
     std::string s = glsl;
     const auto input = [&](int v, std::string_view as) {
         const std::string name = "v" + std::to_string(v);
@@ -918,13 +946,9 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         }
         if (n == 0 || count(std::string_view(s).substr(main_at(s)), name + ", ") != 0) return no("a mirror picture");
     }
-    if (by == LitBy::kGlowing) {
-        const size_t end = s.rfind('}');
-        if (end == std::string::npos || s.find("    o0 = ") == std::string::npos) return no("its colour");
-        s.insert(end, "    o0.xyz *= tl_glowing();\n");
-        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) + "const bool kTlInTheAir = true;\n" +
-                                 std::string(kStage) + std::string(kGlowing));
-        s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
+    if (by == LitBy::kGlowing && !draw.wide) {
+        // (A lamp, an eye, a blade of light: it shines whatever falls on it.)
+        s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
     } else if (by == LitBy::kStage) {
         size_t places = 0;
         for (int v = 0; v < 28; ++v) {
@@ -942,19 +966,21 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             }
         }
         // (None of them: it shines by itself.)
-        if (places == 0) s.insert(main_at(s), std::string(kPictures) + "ivec4 tl_mirrored(vec3 way) { return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0)); }\n");
+        if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
         else s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") + std::string(kStage) +
                                       "ivec4 tl_mapped(vec4 t) { return floatBitsToInt(vec4(0.5 * tl_here, t.w)); }\n\n");
         if (places != 0) s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
     } else {
         const std::string normal = smooth_normal_function(s);
-        // (Hair is lit without an ambient light of its own: it stands where the colour of the shadow was.)
-        const bool hair = by == LitBy::kFighter && draw.vertex.ambient == 0;
         // What the plain form takes from this shader: whether its lights are
         // where they are looked for; skin; how far its key light wraps round;
         // and how light its picture is, for what a fold throws back.
         const std::string_view body = std::string_view(s).substr(main_at(s));
+        // (Hair is lit without an ambient light of its own: it stands where the
+        // colour of the shadow was. So are all of a fighter's parts on some
+        // stages: those have highlights with strengths of their own.)
+        const bool hair = by == LitBy::kFighter && draw.vertex.ambient == 0 && !reads(body, 8, 3) && !reads(body, 4, 0) && !reads(body, 4, 3);
         const bool fighter = by == LitBy::kFighter, fills = fighter && reads(body, 8, 1) && reads(body, 8, 5);
         const bool two = fighter && reads(body, 8, 2) && reads(body, 8, 6), skin = fighter && !hair && reads(body, 4, 3);
         std::string form = std::string("const bool kTlHair = ") + (hair ? "true" : "false") + ", kTlSkin = " + (skin ? "true" : "false") +
@@ -968,13 +994,13 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
                            : "float tl_back() { return min(0.85, pow(tl_bright(texture(tex0, " + at + ", 2.0).xyz), 2.2) + 0.1); }\n";
         replace_all(s, "cbp8.v[0u]", "tl_way");
         if (by == LitBy::kFighter) {
+            fur_strands(s);
             for (int v = 0; v < 28; ++v) {
                 if (draw.vertex.ambient >> v & 1) input(v, "tl_ambient($)");
             }
             replace_all(s, "cbp8.v[1u]", "tl_fill_way");
             replace_all(s, "cbp8.v[2u]", "tl_other_way");
             replace_all(s, "cbp8.v[3u]", "tl_way");
-            fur_strands(s);
             replace_all(s, "cbp8.v[4u]", "tl_key");
             replace_all(s, "cbp8.v[5u]", fills ? "tl_fill" : "uvec4(0u)");
             replace_all(s, "cbp8.v[6u]", two ? "tl_other" : "uvec4(0u)");
@@ -983,6 +1009,10 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp4.v[3u]", "tl_thin(cbp4.v[3u])");
             replace_all(s, "cbp6.v[16u]", "tl_rim(cbp6.v[16u])");
             replace_all(s, "cbp8.v[12u]", hair && !fills ? "uvec4(floatBitsToUint(tl_soft), 0u)" : "uvec4(0u)");
+        } else if (by == LitBy::kGlowing) {
+            const size_t end = s.rfind('}');
+            if (end == std::string::npos || s.find("    o0 = ") == std::string::npos) return no("its colour");
+            s.insert(end, "    o0.xyz *= tl_glowing(o0.xyz);\n");
         } else {
             for (int v = 0; v < 28; ++v) {
                 if (draw.vertex.colours >> v & 1) input(v, "tl_white($)");
@@ -992,7 +1022,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp6.v[17u].z", "0x3F800000u");
             replace_all(s, "cbp4.v[0u]", "tl_glints(cbp4.v[0u])");
         }
-        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving));
+        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving) +
+                                 (by == LitBy::kGlowing ? std::string(kGlowing) : std::string()));
         s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
     }
     const size_t version_end = s.find('\n');
