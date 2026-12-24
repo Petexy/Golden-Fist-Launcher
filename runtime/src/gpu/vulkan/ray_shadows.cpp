@@ -449,7 +449,7 @@ void Renderer::ray_start() {
 void Renderer::ray_stop() {
     if (rays_ == nullptr) return;
     RayShadows& x = *rays_;
-    vkDeviceWaitIdle(ctx_.device);
+    wait_value(submitted_); // (not for the whole device: a room may be traced on a queue of its own)
     const auto structure = [&](RayShadows::Structure& s) {
         if (s.handle != VK_NULL_HANDLE) x.destroy(ctx_.device, s.handle, nullptr);
     };

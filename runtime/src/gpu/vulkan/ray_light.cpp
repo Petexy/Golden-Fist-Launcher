@@ -64,6 +64,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace cafe::gpu::vk {
 namespace {
@@ -72,6 +73,15 @@ using namespace latte;
 
 constexpr uint32_t kFrames = 8;
 constexpr VkDeviceSize kRoomMemory = 768u << 20; // while a room is made; a third of it stays
+constexpr VkDeviceSize kRoomSpare = 192u << 20;  // left to the title once it is there
+
+// What a room takes on the card, about.
+VkDeviceSize room_bytes(const RoomLight& r) {
+    VkDeviceSize n = r.vertices.size() * sizeof(r.vertices[0]) + r.triangles.size() * (sizeof(r.triangles[0]) + 200) + r.rest.size() * 4 + r.seen[0].size() * 4 + r.seen[1].size() * 4 +
+                     r.air.size() * 8 + r.air_lamps.size() * 4 + r.air_seen.size() * 4 + r.burst_seen.size() * 4 + r.burst_air.size() * 4;
+    for (const RoomLight::Picture& p : r.pictures) n += p.pixels.size() * 4 / 3;
+    return n;
+}
 constexpr uint32_t kCameraBlock = 7, kWorldBlock = 2;
 // The times of a pass, each between two stamps.
 enum Part : uint32_t { kHairPart, kThingsPart, kThingRaysPart, kThingEvenPart, kFightersPart, kRoomPart, kRaysPart, kMirrorPart, kLightPart, kBeamsPart, kParts };
@@ -1243,6 +1253,11 @@ struct Renderer::LightMaking {
     // The scene that is on, by its frames: so many without one end it, so many of it are its beginning.
     static constexpr uint64_t kGap = 5, kBegun = 60;
     uint64_t scene_first = 0, scene_last = 0;
+    // Its camera, while a second place waits.
+    float view[16] = {};
+    uint64_t viewed = 0;
+    CameraStep step;
+    bool jumped = false;
     std::thread thread;
 };
 
@@ -1339,6 +1354,11 @@ void Renderer::light_make() {
         if (!refused.empty()) return fail(refused);
         if (!good) return fail("the stage's room: " + why);
         const double traced = now_ms();
+        if (ctx_.video_memory_left() < room_bytes(room) + kRoomSpare) { // (the title took some of it meanwhile)
+            done();
+            light_free(light);
+            return fail("not enough video memory is left for the stage's room");
+        }
         light = light_load(room, why, light);
         if (light == nullptr) {
             done();
@@ -1358,6 +1378,13 @@ void Renderer::light_make() {
         };
         if (hand.broken == nullptr) return done();
         if (!two) return without("the stage's files: " + loaded->why_broken);
+        // (Tests: TTT2_RT_LIGHT_LATER=<ms>: a slower card's; TTT2_RT_LIGHT_REFUSE=<n>: its n-th memory is not given, 0: that for what stays.)
+        if (const char* s = std::getenv("TTT2_RT_LIGHT_LATER")) {
+            std::unique_lock lock(state.mutex);
+            state.changed.wait_for(lock, std::chrono::milliseconds(std::max(0, std::atoi(s))), [&] { return state.over; });
+        }
+        const char* const refuse = std::getenv("TTT2_RT_LIGHT_REFUSE");
+        if (refuse != nullptr) settings.refuse = static_cast<uint32_t>(std::max(0, std::atoi(refuse)));
         if (ctx_.video_memory_left() < kRoomMemory) return without("not enough video memory is left");
         const double next = now_ms();
         points(*hand.broken);
@@ -1368,7 +1395,8 @@ void Renderer::light_make() {
         loaded->scene = {};
         if (!tracer.trace(*loaded->broken, settings, room, why)) return without(why);
         const double next_traced = now_ms();
-        LightPlace* const broken = light_fill(whole, room, &first);
+        if (ctx_.video_memory_left() < room_bytes(room) + kRoomSpare) return without("not enough video memory is left for what was traced");
+        LightPlace* const broken = light_fill(whole, room, &first, refuse != nullptr && settings.refuse == 0);
         done();
         if (broken == nullptr) return without("no memory");
         making.made_broken = broken;
@@ -1384,10 +1412,42 @@ void Renderer::light_scene() {
     m.scene_last = frame_number_;
 }
 
+// (A draw of the scene, its second place there but not in use yet.)
+void Renderer::light_watch(const ShaderModule* vs, const abi::DrawConstants& dc) {
+    LightMaking& m = *light_making_;
+    if (m.viewed == frame_number_ || replaying_ || ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0) return;
+    const abi::Buffer& b = dc.vs_cb[kCameraBlock];
+    DeviceBytes at;
+    float view[16];
+    if (b.size < 128 || !locate_bytes(b.address_lo | uint64_t{b.address_hi} << 32, 64, at) || at.host == nullptr) return;
+    std::memcpy(view, at.host, 64);
+    if (!rigid(view)) return;
+    CameraStep step;
+    if (m.viewed + 1 == frame_number_) {
+        double turned = 0; // (the trace of the turn between the two)
+        for (int c = 0; c < 3; ++c) {
+            double moved = 0;
+            for (int i = 0; i < 3; ++i) moved += double{view[12 + i]} * view[4 * c + i] - double{m.view[12 + i]} * m.view[4 * c + i];
+            step.move[c] = moved;
+            for (int i = 0; i < 3; ++i) turned += double{view[4 * c + i]} * m.view[4 * c + i];
+        }
+        step.turn = std::acos(std::clamp((turned - 1) / 2, -1.0, 1.0)) * 57.29577951;
+        step.known = true;
+        if (camera_cut(m.step, step)) m.jumped = true;
+    }
+    m.step = step;
+    m.viewed = frame_number_;
+    std::memcpy(m.view, view, sizeof(view));
+}
+
 void Renderer::light_made() {
     if (light_making_ == nullptr) return;
-    if (light_ != nullptr) { // (its second place: not while the title shows that one, in its own light)
-        if (light_making_->made_broken == nullptr || light_->places[1] != nullptr || !light_on()) return;
+    if (light_ != nullptr) {
+        // (Its second place. Something may have broken before it was there: the title shows it in its own light
+        // then, and goes on so until the scene ends or its camera jumps, so that nobody sees the light change.)
+        LightMaking& making = *light_making_;
+        if (making.made_broken == nullptr || light_->places[1] != nullptr) return;
+        if (!light_on() && making.scene_last + LightMaking::kGap >= frame_number_ && !std::exchange(making.jumped, false)) return;
         light_->places[1] = light_making_->made_broken.exchange(nullptr);
         light_set(*light_->places[1]);
         return;
@@ -1410,7 +1470,7 @@ Renderer::RayLight* Renderer::light_load(const RoomLight& room, std::string& why
     x.high = std::strcmp(std::getenv("TTT2_RT_LIGHT"), "2") == 0;
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) x.strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
     if (const char* s = std::getenv("TTT2_RT_LIGHT_HAZE")) x.haze = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 0.1f);
-    x.places[0] = light_fill(x, room, nullptr);
+    x.places[0] = light_fill(x, room, nullptr, false);
     if (x.places[0] == nullptr || !light_frames(x)) {
         light_free(fresh.release());
         why = "no memory for the stage's room";
@@ -1496,7 +1556,7 @@ void Renderer::light_passes(RayLight& x, uint32_t many, bool bursts, bool beams)
 
 // A place brought to the card, on any thread; what the `other` one, which
 // stays, has of its pictures is taken from there. None: no memory.
-Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLight& room, const LightPlace* other) {
+Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLight& room, const LightPlace* other, bool refuse) {
     LightPlace* const fresh = new LightPlace;
     LightPlace& x = *fresh;
     const auto no = [&]() -> LightPlace* {
@@ -1635,7 +1695,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         ctx_.destroy_buffer(scratch);
         ctx_.destroy_buffer(instance);
     };
-    if (x.structures.buffer == VK_NULL_HANDLE || scratch.buffer == VK_NULL_HANDLE || instance.mapped == nullptr) {
+    if (refuse || x.structures.buffer == VK_NULL_HANDLE || scratch.buffer == VK_NULL_HANDLE || instance.mapped == nullptr) {
         let_go();
         return no();
     }
@@ -1999,6 +2059,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     // drawn into it: so the place is known before the first fighter.)
     const bool map = color == nullptr && ray_map(depth);
     if (depth == nullptr || (!map && (color == nullptr || color->height != 720)) || ((vs->info.constant_bank_mask >> kWorldBlock) & 1) == 0) return;
+    if (!map && light_making_ != nullptr && light_making_->made_broken != nullptr && x.places[1] == nullptr && !light_on()) light_watch(vs, dc);
     float world[16];
     DeviceBytes at;
     const abi::Buffer& b = dc.vs_cb[kWorldBlock];
@@ -2320,8 +2381,7 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
     }
     if (words_lit != 0 && x.vertex_lit.size < VkDeviceSize{words_lit} * 4) {
         if (x.vertex_lit.buffer != VK_NULL_HANDLE) {
-            submit(true);
-            vkDeviceWaitIdle(ctx_.device);
+            submit(true); // (waits; not for the whole device: another thread's queue may be at work, a room's)
             ctx_.destroy_buffer(x.vertex_lit);
         }
         x.vertex_lit = ctx_.try_create_buffer(VkDeviceSize{words_lit} * 6 + 256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
@@ -2604,7 +2664,6 @@ bool Renderer::light_size(uint32_t width, uint32_t height) {
     width = std::max({width, x.size.width, render_w_});
     height = std::max({height, x.size.height, render_h_});
     submit(true);
-    vkDeviceWaitIdle(ctx_.device);
     destroy_image(x.size.numbers);
     destroy_image(x.size.depth);
     ctx_.destroy_buffer(x.size.pixels);

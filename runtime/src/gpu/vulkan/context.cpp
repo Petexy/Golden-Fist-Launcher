@@ -991,6 +991,12 @@ VkDeviceSize Context::video_memory_left() const {
         }
     }
     if (heap < 0) return UINT64_MAX;
+    // (TTT2_VIDEO_MEMORY=<MiB>, a test: as if the card had so much for this program.)
+    static const VkDeviceSize most = [] {
+        const char* v = std::getenv("TTT2_VIDEO_MEMORY");
+        return v != nullptr && *v != '\0' ? static_cast<VkDeviceSize>(std::strtoull(v, nullptr, 10)) << 20 : VkDeviceSize{UINT64_MAX};
+    }();
+    budget.heapBudget[heap] = std::min(budget.heapBudget[heap], most);
     return budget.heapBudget[heap] > budget.heapUsage[heap] ? budget.heapBudget[heap] - budget.heapUsage[heap] : 0;
 }
 

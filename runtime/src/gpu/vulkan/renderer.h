@@ -654,13 +654,14 @@ private:
     LightMaking* light_making_ = nullptr;
     void light_make();
     void light_scene();
+    void light_watch(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
     void light_made(); // (at a pass's start: what is ready is taken into use)
     RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
     void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
     struct LightPlace;
     void light_free(RayLight* light);
     void light_free(LightPlace* place);
-    LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other);
+    LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other, bool refuse);
     bool light_frames(RayLight& light);
     void light_set(LightPlace& place);
     void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;

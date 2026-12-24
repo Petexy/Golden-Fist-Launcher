@@ -202,6 +202,7 @@ struct RoomTracer::Work {
     VkDescriptorPool sets = VK_NULL_HANDLE;
     VkDescriptorSet set = VK_NULL_HANDLE;
     VkDeviceAddress block_address = 0;
+    uint32_t asked = 0; // for memory
 
     Work(RoomTracer& t, const TracerSettings& s) : tracer(t), settings(s), device(t.device_.device) {
         vkGetPhysicalDeviceMemoryProperties(t.device_.physical, &memory);
@@ -265,6 +266,7 @@ struct RoomTracer::Work {
     }
     void make(Store& s, VkDeviceSize size, VkBufferUsageFlags usage = kUse, bool host = false) {
         let_go(s);
+        if (settings.refuse != 0 && ++asked == settings.refuse) throw Failed{"no memory (a test)"};
         s.size = std::max<VkDeviceSize>(size, 256);
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = s.size;
