@@ -623,6 +623,15 @@ private:
     void ray_statistics();
     bool ray_on() const;
     void ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters);
+    // What the structures and their tables name (the fighters' vertices, a
+    // stage's tiles, pictures) is the title's or the stage's, and goes when a
+    // fight is over. So all of it counts for the pass it was built in, and no longer:
+    void ray_pass();                  // the next pass: nothing is built for it yet
+    void ray_used();                  // (what is recorded now reads them)
+    void ray_let_go(const Buffer& b); // that buffer goes: an extra frame of the last one is not to look for it
+    void picture_gone(VkImageView view); // (a texture's or target's)
+    void ray_picture_gone(VkImageView view);
+    struct LightPlace;
     struct MovingThing {
         VkDeviceAddress vertices = 0, indices = 0, buffer = 0; // vertex 0's place; three words a triangle; the vertices' buffer
         uint64_t buffer_size = 0;
@@ -633,6 +642,7 @@ private:
         bool loose = false; // a broken piece of the stage
         bool ground = false; // of a tile of the stage's field: `picture` and `corners` are known
         uint32_t ground_part = 0;
+        const LightPlace* place = nullptr; // (whose tile it is: the title may show another of the stage's by now)
         bool thin = false;   // light comes through it
         float world[16] = {};
         // One of the stage's people: with its picture, and where its coordinates in it are.
@@ -645,12 +655,13 @@ private:
     // A tile of ground that repeats (RoomLight::Field), where it is now: its
     // structure and its parts, from `first` on (light_ground_part).
     struct GroundTile {
+        const LightPlace* place = nullptr;
         VkDeviceAddress structure = 0;
         uint32_t first = 0, parts = 0;
         float world[16] = {};
     };
     void light_ground(std::vector<GroundTile>& out) const;
-    const latte::RayCaster& light_ground_part(uint32_t part, MovingThing& thing) const;
+    const latte::RayCaster& light_ground_part(const LightPlace& place, uint32_t part, MovingThing& thing) const;
     bool light_ground_note(const Draw& d, const float* world, bool faded, const std::function<const float*()>& start);
     bool light_painted(const Draw& d) const;
     void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
@@ -678,8 +689,7 @@ private:
     void light_made(); // (at a pass's start: what is ready is taken into use)
     RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
     void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
-    struct LightPlace;
-    void light_free(RayLight* light);
+    void light_free(RayLight* light); // (once every submission that read any of it is done: it waits for those)
     void light_free(LightPlace* place);
     LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other, bool refuse);
     bool light_ground_build(LightPlace& place, const std::function<void(const std::function<void(VkCommandBuffer)>&)>& run);

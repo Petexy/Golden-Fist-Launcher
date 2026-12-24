@@ -349,7 +349,7 @@ add_test(NAME leave_out_test COMMAND leave_out_test)
 
 # The ray traced shadows' parts that need no GPU (latte/shadow_lookup.h, gpu/vulkan/ray_shadow_math.h).
 if(TARGET cafe_latte)
-    add_executable(ray_shadow_test ray_shadow_test.cpp)
+    add_executable(ray_shadow_test ray_shadow_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/vulkan/memory_watch.cpp)
     target_include_directories(ray_shadow_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
     target_compile_features(ray_shadow_test PRIVATE cxx_std_20)
     target_compile_options(ray_shadow_test PRIVATE -UNDEBUG -Wall -Wextra)

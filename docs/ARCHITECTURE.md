@@ -1049,6 +1049,28 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   it is no longer shown, then the new one is made. A place that exists in
   another dress as well (`Hand::twins`) would be taken for this one by its
   marks: once the twin's files were read, the title's light is on.
+- **What the card may read, and how long.** The tables name memory by address:
+  the room's, but also the title's own (fighters' vertices in the stream-out
+  buffers in video memory, their pictures), which goes in the menus after a
+  fight. So: (1) the structures of what moves and their tables count for the
+  pass they were built in and no other (`ray::ThisPass`, `ray_structure()`).
+  The pass in which a stage's mark is seen first builds none, the light being
+  off when its shadow map was drawn: nothing stands in the light's way that
+  once. An extra frame uses what was noted in its own frame, or the title's
+  light. (2) Who gives back a buffer or a picture the tables may name says so
+  first (`ray_let_go()`, `picture_gone()`). (3) A room goes after the last
+  submission noted in one of its frames' tables; every pass and lit draw notes
+  its own there (`light_free()` waits for it, whoever calls).
+  `TTT2_CHECK_ADDRESSES=1` proves it at each submission
+  (`gpu/vulkan/memory_watch.h`): an address in the tables that lies in no
+  living buffer, or a structure that is gone, ends the program before the card
+  sees it. `2`, on a processor's driver: what was given back cannot be read at
+  all. A new build that changes any of this first plays two lit fights in one
+  session that way: one fight alone never has anything old to read.
+  On the processor's driver with `TTT2_SHADOWS=1`: stream-out buffers in video
+  memory, as on a graphics card; without it they do not exist there, and
+  nothing of theirs can be missed (`TTT2_RT_LIGHT_QUICK=2`: a very rough room,
+  there before the fight begins).
 - **Outdoors** (`Hand::sun`): the sun is the first lamp, 10 km off, its bulbs
   places on its disc, so all that is said of the chandelier here holds for
   it. The sky gives the light of its own picture times three numbers.

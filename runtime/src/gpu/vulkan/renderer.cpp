@@ -663,7 +663,10 @@ void Renderer::rescale_target(Target& t, Scale scale) {
         t.clear_aspect |= t.image.aspect;
         t.clear_depth = {1.0f, 0};
     }
-    for (const auto& [key, view] : t.views) vkDestroyImageView(ctx_.device, view, nullptr);
+    for (const auto& [key, view] : t.views) {
+        picture_gone(view);
+        vkDestroyImageView(ctx_.device, view, nullptr);
+    }
     t.views.clear();
     Image gone = old;
     destroy_image(gone);

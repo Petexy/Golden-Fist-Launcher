@@ -79,6 +79,9 @@ constexpr VkBufferUsageFlags kInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUI
 // with the title's shadows.
 struct NoMemory {};
 
+// (Nothing unknown about the draws: not reported.)
+constexpr char kNotNoted[] = "an extra frame whose own had no rays";
+
 // A texture's alpha (or another component, level 0) into a buffer, a byte a texel, rows a multiple of 4 long.
 constexpr char kAlphaShader[] = R"(#version 460
 #extension GL_EXT_buffer_reference : require
@@ -350,13 +353,17 @@ struct Renderer::RayShadows {
     std::vector<Person> people;
     std::vector<Caster> cast_people; // this frame's: its extra frames have them again
     std::vector<Person> cast_as;
+    uint64_t cast_frame = UINT64_MAX;
 
     // The title frame's, for its extra frames, by their place among its draws.
+    // (Only of the frame right before: ray_note.)
     uint64_t noted_frame = UINT64_MAX;
     std::unordered_map<uint32_t, Caster> noted;
 
     // The picture the rays stand in for: its target; null: none (yet).
     const Target* picture = nullptr;
+    ray::ThisPass structures_of;  // the pass they were built in,
+    uint64_t built_frame = 0;     // and its frame
     // The map's draws in a command buffer of their own: since which of the
     // renderer's other work (side_work_); and whether they were left out, so
     // that the picture holds nothing of this pass.
@@ -804,6 +811,9 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
 
     RayShadows::Caster c;
     if (replaying_) {
+        // (The frame it belongs to had none noted, the light being off when its map was
+        // drawn: what is there is a former frame's, or a former fight's, long gone.)
+        if (x.noted_frame + 1 != frame_number_) return give_up(kNotNoted);
         const auto it = x.noted.find(draw_index);
         if (it == x.noted.end()) return give_up("an extra frame's caster");
         c = it->second;
@@ -1159,9 +1169,10 @@ void Renderer::ray_people() {
         x.casters.push_back(c);
     };
     if (replaying_) {
-        for (size_t i = 0; i < x.cast_people.size(); ++i) placed(x.cast_people[i], x.cast_as[i]);
+        for (size_t i = 0; x.cast_frame + 1 == frame_number_ && i < x.cast_people.size(); ++i) placed(x.cast_people[i], x.cast_as[i]);
         return;
     }
+    x.cast_frame = frame_number_;
     x.cast_people.clear();
     x.cast_as.clear();
     std::erase_if(x.people, [&](const RayShadows::Person& p) { return p.seen + 8 < frame_number_; });
@@ -1325,7 +1336,7 @@ bool Renderer::ray_build(const Target* picture) {
     const ray::Map map = failed == nullptr && x.matrix_set ? ray::map_of(x.matrix) : ray::Map{};
     if (failed != nullptr || (!x.casters.empty() && !map.ok)) {
         ++x.failures;
-        report_ray_failure(failed != nullptr ? failed : "the light's matrix");
+        if (failed != kNotNoted) report_ray_failure(failed != nullptr ? failed : "the light's matrix");
         x.open = false;
         ray_free();
         return false;
@@ -1648,7 +1659,7 @@ bool Renderer::ray_build(const Target* picture) {
         instances[instance_count++] = i;
         for (uint32_t k = 0; k < g.parts; ++k) {
             MovingThing thing;
-            table[entries++] = light_ground_part(g.first + k, thing);
+            table[entries++] = light_ground_part(*g.place, g.first + k, thing);
             x.entries.push_back({RayShadows::kGround | static_cast<uint32_t>(&g - x.ground.data()) * RayShadows::kGroundParts | k, thing.tested});
         }
     }
@@ -1711,6 +1722,8 @@ bool Renderer::ray_build(const Target* picture) {
     record(all);
     vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, 2 * q + 1);
     x.picture = picture;
+    x.structures_of.done();
+    x.built_frame = frame_number_;
     const double ms = now_ms() - start;
     ++x.builds;
     x.casters_seen += x.casters.size();
@@ -1940,7 +1953,8 @@ void Renderer::ray_free() {
 // Whether the draw's pixel shader reads the picture the rays stand in for.
 bool Renderer::ray_wanted(const Registers& regs) const {
     const RayShadows& x = *rays_;
-    if (x.picture == nullptr) return false;
+    // (Built long ago: meshes not drawn since are let go, ray_free.)
+    if (x.picture == nullptr || x.built_frame + kUnused / 2 < frame_number_) return false;
     const uint32_t base = kResourceBase + (resource::kPsTexture + kShadowSlot) * resource::kWords * 4;
     if ((regs[base + 24] >> 30) != (resource::kTypeValidTexture >> 30)) return false;
     return ((regs[base + 8] << 8) & ~0x700u) == (x.picture->address & ~0x700u);
@@ -1971,10 +1985,43 @@ bool Renderer::ray_skinned(const ShaderModule* vs, const abi::DrawConstants& dc)
 // Whether the title's shadow map has rays in its place now.
 bool Renderer::ray_on() const { return rays_ != nullptr && (rays_->shadows || light_on()); }
 
+void Renderer::ray_pass() {
+    if (rays_ != nullptr) rays_->structures_of.next();
+}
+
+void Renderer::ray_used() {
+    if (rays_ != nullptr && rays_->structures_of.there()) rays_->frames[rays_->frame].value = submitted_ + 1;
+}
+
+void Renderer::ray_picture_gone(VkImageView view) {
+    for (RayShadows::Caster& c : rays_->casters) {
+        if (c.picture == view) c.picture = VK_NULL_HANDLE;
+    }
+}
+
+void Renderer::ray_let_go(const Buffer& b) {
+    if (rays_ == nullptr) return;
+    RayShadows& x = *rays_;
+    const auto in = [&](const RayShadows::Caster& c) { return c.mesh == nullptr && c.vertices >= b.address && c.vertices < b.address + b.size; };
+    if (std::any_of(x.noted.begin(), x.noted.end(), [&](const auto& e) { return in(e.second); })) {
+        x.noted.clear();
+        x.noted_frame = UINT64_MAX - 1;
+    }
+    if (std::any_of(x.cast_people.begin(), x.cast_people.end(), in)) x.cast_frame = UINT64_MAX - 1;
+    if (std::any_of(x.casters.begin(), x.casters.end(), in)) {
+        x.casters.clear();
+        x.structures_of.forget();
+    }
+    x.skinned_frame = UINT64_MAX; // (another may come to lie there)
+}
+
 // What moves, as this pass's structure and its casters' table (0: nothing).
+// Never a former pass's: the one in which a stage's mark is seen first builds
+// none, as the light was off when its map was drawn, and the last there is
+// belongs to the fight before, whose vertices were given back in the menus.
 void Renderer::ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters) {
     structure = casters = 0;
-    if (rays_ == nullptr || rays_->picture == nullptr) return;
+    if (rays_ == nullptr || rays_->picture == nullptr || !rays_->structures_of.there()) return;
     RayShadows::Frame& f = rays_->frames[rays_->frame];
     f.value = submitted_ + 1;
     RayFrame head;
@@ -2016,7 +2063,7 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
         if ((which & RayShadows::kGround) != 0) {
             const GroundTile& g = x.ground[(which & ~RayShadows::kGround) / RayShadows::kGroundParts];
             MovingThing& t = out.emplace_back();
-            light_ground_part(g.first + which % RayShadows::kGroundParts, t);
+            light_ground_part(*g.place, g.first + which % RayShadows::kGroundParts, t);
             std::memcpy(t.world, g.world, sizeof(t.world));
             continue;
         }
