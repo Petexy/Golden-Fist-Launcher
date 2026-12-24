@@ -225,7 +225,9 @@ uint32_t scripted_buttons(int port) {
 // the same frames however fast each runs (tests: the same fight with a
 // setting on and off, compared by TTT2_FIGHT_LOG, title/fight_replay.cpp).
 // Each item holds a GamePad button (the script's names) from the battle
-// frame it names, for as many frames as it says (default kHeldReads).
+// frame it names, for as many frames as it says (default kHeldReads);
+// "60:down/30#2" on the second controller, as in the script. "900:script"
+// gives the GamePad back to the script from that frame on (to leave the fight).
 // Frames count the fighters' frames that ran (set_fight_frame); the reads
 // made after n of them take frame n's buttons; none before the first.
 // Meant to follow TTT2_INPUT_SCRIPT's route into the fight: from the
@@ -234,8 +236,10 @@ struct FightPress {
     uint64_t frame;
     uint64_t frames;
     uint32_t button;
+    int port; // as ScriptedPress's
 };
 std::vector<FightPress> g_fight_presses;
+uint64_t g_script_again = UINT64_MAX;
 bool g_fight_started = false;
 uint64_t g_fight_frame = 0;
 uint32_t g_fight_reads = 0, g_fight_hold = 0; // reads since the last frame, the last one's buttons
@@ -252,18 +256,21 @@ void load_fight_input() {
         unsigned long long frame = 0, frames = kHeldReads;
         char name[16] = "";
         if (std::sscanf(item.c_str(), "%llu:%15[a-z]/%llu", &frame, name, &frames) < 2) continue;
+        const size_t hash = item.find('#');
+        const int port = hash == std::string::npos ? 0 : std::clamp(std::atoi(item.c_str() + hash + 1), 1, kProControllers + 1) - 1;
+        if (std::string(name) == "script") g_script_again = frame;
         for (const auto& [n, bit] : kNames) {
-            if (std::string(name) == n) g_fight_presses.push_back({frame, frames, bit});
+            if (std::string(name) == n) g_fight_presses.push_back({frame, frames, bit, port});
         }
     }
 }
 
-uint32_t fight_buttons() {
+uint32_t fight_buttons(int port) {
     load_fight_input();
     if (!g_fight_started) return 0;
     uint32_t buttons = 0;
     for (const FightPress& p : g_fight_presses) {
-        if (g_fight_frame >= p.frame && g_fight_frame < p.frame + p.frames) buttons |= p.button;
+        if (p.port == port && g_fight_frame >= p.frame && g_fight_frame < p.frame + p.frames) buttons |= p.button;
     }
     return buttons;
 }
@@ -429,10 +436,10 @@ int32_t VPADRead(int32_t channel, VPADStatus* status, uint32_t count, be<int32_t
     GamepadState state = g_gamepad;
     state.buttons |= g_latched;
     g_latched = 0;
-    const uint32_t fight = fight_buttons();
+    const uint32_t fight = fight_buttons(0);
     // (From the fighters' first frame on only these: the route's timed
     // presses would land on other frames in each run.)
-    const bool fight_only = g_fight_started && !g_fight_presses.empty();
+    const bool fight_only = g_fight_started && !g_fight_presses.empty() && g_fight_frame < g_script_again;
     state.buttons |= (fight_only ? 0u : scripted_buttons(0)) | fight;
     state = movement_state(state);
     uint32_t hold = gate_select(state.buttons);
@@ -551,7 +558,7 @@ int32_t KPADReadEx(int32_t channel, KPADStatus* status, uint32_t count, be<int32
     }
     // (Movement as on the GamePad: each player's D-pad and stick agree the same way.)
     GamepadState pad = g_pro[channel].value_or(GamepadState{});
-    pad.buttons |= scripted_buttons(channel + 1);
+    pad.buttons |= scripted_buttons(channel + 1) | fight_buttons(channel + 1);
     pad = movement_state(pad);
     ProReads& r = g_pro_reads[channel];
     uint32_t hold = pro_buttons(pad.buttons);
