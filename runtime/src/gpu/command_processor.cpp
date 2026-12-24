@@ -21,6 +21,7 @@
 #include "cafe/guest.h"
 #include "cafe/runtime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -584,6 +585,18 @@ void retire(uint64_t timestamp) {
     os::wake(os::kWaitGpu);
 }
 
+// The submission being executed (0: none) and since when (steady clock, ns).
+std::atomic<uint64_t> g_executing{0};
+std::atomic<int64_t> g_executing_since{0};
+
+// Seconds after which a submission still being executed is worth a line in
+// the log (a slow disk, a driver's compiler, or the gpu thread hangs).
+constexpr double kSlowSubmission = 10;
+
+int64_t steady_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 // Time the command processor waited for commands (its thread's).
 std::chrono::steady_clock::duration g_idle{};
 
@@ -605,6 +618,8 @@ void command_processor_main() {
             s = g_queue.front();
             g_queue.pop_front();
         }
+        g_executing_since.store(steady_ns());
+        g_executing.store(s.timestamp);
         {
             std::vector<std::pair<uint32_t, uint32_t>> written;
             {
@@ -615,6 +630,12 @@ void command_processor_main() {
         }
         execute(s.buffer, s.words, 0);
         retire_later({Retirement::kTimestamp, g_backend->flush(), 0, s.timestamp});
+        const double seconds = (steady_ns() - g_executing_since.load()) * 1e-9;
+        g_executing.store(0);
+        if (seconds >= kSlowSubmission) {
+            std::fprintf(stderr, "ttt2: gpu: submission %llu done after %.1f s\n",
+                         static_cast<unsigned long long>(s.timestamp), seconds);
+        }
     }
 }
 
@@ -665,9 +686,32 @@ uint64_t retired_timestamp() {
     return g_retired;
 }
 
+AtWork gpu_thread_at_work() {
+    const uint64_t timestamp = g_executing.load();
+    return {timestamp, timestamp != 0 ? (steady_ns() - g_executing_since.load()) * 1e-9 : 0.0};
+}
+
+void report_slow_submission() {
+    static uint64_t reported = 0;
+    const AtWork at = gpu_thread_at_work();
+    if (at.timestamp == 0 || at.timestamp == reported || at.seconds < kSlowSubmission) return;
+    reported = at.timestamp;
+    std::fprintf(stderr, "ttt2: gpu: submission %llu has held the gpu thread for %.0f s: a slow disk or driver, or it hangs\n",
+                 static_cast<unsigned long long>(at.timestamp), at.seconds);
+}
+
 bool wait_timestamp(uint64_t timestamp, uint64_t timeout_ns) {
     os::KernelLock lock(os::kernel_mutex());
-    return os::wait_until_for(lock, os::kWaitGpu, timeout_ns, [&] { return g_retired >= timestamp; });
+    // A second at a time, so that only time in which the game runs counts: the
+    // clock may go on while the computer sleeps or Android holds the app still,
+    // and the GPU's side stood still as well.
+    constexpr uint64_t kSlice = 1'000'000'000;
+    for (uint64_t left = timeout_ns;;) {
+        const uint64_t slice = std::min(left, kSlice);
+        if (os::wait_until_for(lock, os::kWaitGpu, slice, [&] { return g_retired >= timestamp; })) return true;
+        left -= slice;
+        if (left == 0) return false;
+    }
 }
 
 uint64_t clock() { return cafe_ppc_timebase(); }

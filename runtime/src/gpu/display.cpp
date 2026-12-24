@@ -69,6 +69,7 @@ void display_main() {
     for (;;) {
         next += kRefreshPeriod;
         std::this_thread::sleep_until(next);
+        report_slow_submission();
 #if defined(__ANDROID__)
         // The app in the background: no blanks, so the title's main loop,
         // which waits for them, holds still (no processor or GPU time spent

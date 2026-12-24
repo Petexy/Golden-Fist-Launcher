@@ -1377,7 +1377,8 @@ private:
 
     // ------------------------------------------------------ misc (renderer.cpp)
     void load_pipeline_cache();
-    void save_pipeline_cache();
+    void save_pipeline_cache(); // returns at once: written on a thread of its own
+    void drain_cache_writes();
     void capture();
     void save_image(const Image& image, const std::string& path);
     int64_t captured_frame_ = -1; // TTT2_CAPTURE: frame number and index of the last capture
@@ -1535,6 +1536,7 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<Pipeline>> pipelines_;
     VkPipelineCache pipeline_cache_ = VK_NULL_HANDLE;
     std::atomic<uint32_t> new_pipelines_{0}; // (workers count too)
+    std::atomic<bool> saving_pipelines_{false}; // being written to the disk (draw.cpp: cache_writer)
 
     // Shaders compiled in the background (display.ini's async_shaders):
     // the compiler and the driver's pipeline compile run on workers, and
