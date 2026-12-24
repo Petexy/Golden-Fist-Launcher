@@ -245,6 +245,10 @@ struct Renderer::RayShadows {
     };
     std::vector<std::pair<uint32_t, bool>> entries; // the casters' table: which of `casters`, and whether its cut-out triangles
     std::unordered_map<uint64_t, uint64_t> hair;    // draws of hair, by indices' address and number: the last frame
+    struct Drawn {
+        uint64_t solid = 0, blended = 0; // the last frame that drew it so
+    };
+    std::unordered_map<uint64_t, Drawn> drawn;      // a fighter's draws, with the traced light, by the same
 
     PFN_vkGetAccelerationStructureBuildSizesKHR sizes = nullptr;
     PFN_vkCreateAccelerationStructureKHR create = nullptr;
@@ -660,6 +664,8 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
         if (logging_) x.noted[draw_index] = RayShadows::Caster{};
     };
     if (c.cull == 3) return nothing();
+    // (Glass stands in no light's way: neither the lamps', nor what it lies on.)
+    if (light_on() && ray_see_through(d)) return nothing();
     c.counter_clockwise = !((mode >> 2) & 1);
     c.up = std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + 8]) < 0;
 
@@ -1578,6 +1584,7 @@ void Renderer::ray_free() {
         }
         sweep(x.alphas);
         std::erase_if(x.hair, [&](const auto& e) { return old(e.second); });
+        std::erase_if(x.drawn, [&](const auto& e) { return old(std::max(e.second.solid, e.second.blended)); });
     }
     if (x.gone.empty()) return;
     uint64_t done = 0;
@@ -1670,6 +1677,18 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
 
 // A draw of the scene that is a fighter's hair: its shadow caster lets light through from the next frame on.
 void Renderer::ray_hair(const Draw& d) { rays_->hair[uint64_t{d.index_address} << 32 | d.count] = frame_number_; }
+
+// How the scene draws a part of a fighter; and whether it is glass: always laid over what is
+// behind it, never solid as well (cloth's soft edge is drawn once more over the solid cloth).
+void Renderer::ray_drawn(const Draw& d, bool blended) {
+    RayShadows::Drawn& one = rays_->drawn[uint64_t{d.index_address} << 32 | d.count];
+    (blended ? one.blended : one.solid) = frame_number_;
+}
+bool Renderer::ray_see_through(const Draw& d) const {
+    if (rays_ == nullptr) return false;
+    const auto it = rays_->drawn.find(uint64_t{d.index_address} << 32 | d.count);
+    return it != rays_->drawn.end() && it->second.blended != 0 && it->second.solid + 60 < it->second.blended;
+}
 
 RayLook Renderer::ray_look() const { return rays_->look; }
 

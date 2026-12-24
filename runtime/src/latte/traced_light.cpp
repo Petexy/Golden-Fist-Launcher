@@ -231,6 +231,7 @@ float tl_free(TlFrame f, vec3 from, vec3 way, float far) {
     rayQueryEXT q;
     float left = 1.0;
     int turns = 0;
+    bool close = false;
     rayQueryInitializeEXT(q, accelerationStructureEXT(f.movers), gl_RayFlagsTerminateOnFirstHitEXT, 3u, from, 0.5, way, far);
     while (turns++ < 160 && rayQueryProceedEXT(q)) {
         if (!tl_met(q, casters)) continue;
@@ -238,6 +239,12 @@ float tl_free(TlFrame f, vec3 from, vec3 way, float far) {
         if ((casters.v[4u * at + 2u].w & 2u) == 0u) {
             rayQueryConfirmIntersectionEXT(q);
         } else {
+            // (Fur is many layers one just over the other: those within a few
+            // centimetres of the place are one, or it stands in its own night.)
+            if (rayQueryGetIntersectionTEXT(q, false) < 45.0) {
+                if (close) continue;
+                close = true;
+            }
             left *= 0.5;
             if (left < 0.05) return 0.0;
         }
@@ -293,21 +300,6 @@ bool tl_room_nearest(TlFrame f, vec3 from, vec3 way, float far, out uint triangl
     t = rayQueryGetIntersectionTEXT(q, true);
     return true;
 }
-// Where things are close together. x: whether the way is free; y: how lit what is in it is:
-// deep in a fold hardly, a hand or the floor a little off all but whole.
-vec2 tl_close(TlFrame f, vec3 from, vec3 way) {
-    uint g, k;
-    vec2 b;
-    float t = 700.0, r;
-    bool met = tl_nearest(f, from, way, 700.0, g, k, b, t);
-    vec3 at = tl_room_point(f, from);
-    if (at.y < f.grid_at.y + 700.0 && way.y < 0.0 && tl_room_nearest(f, at, tl_room_way(f, way), t, k, b, r)) {
-        met = true;
-        t = min(t, r);
-    }
-    return met ? vec2(0.0, 0.1 + 0.9 * clamp(t / 60.0, 0.0, 1.0)) : vec2(1.0);
-}
-
 // The moving things' own triangles.
 uvec4 tl_thing(TlFrame f, uint g, uint row) { return TlNumbers(f.things).v[min(g, max(f.many.x, 1u) - 1u) * 8u + row]; }
 uint tl_thing_vertex(TlFrame f, uint g, uint triangle, uint k) {
@@ -332,6 +324,37 @@ vec2 tl_thing_corner(TlFrame f, uint g, uint vertex) {
     uint w = (at & 3u) == 0u ? v.w[i] : v.w[i] >> 16u | v.w[i + 1u] << 16u;
     if ((tl_thing(f, g, 1u).w & 2u) != 0u) w = (w & 0x00FF00FFu) << 8u | (w >> 8u) & 0x00FF00FFu;
     return unpackHalf2x16(w);
+}
+
+// Where things are close together. x: whether the way is free; y: how lit what is in it is:
+// deep in a fold hardly, a hand or the floor a little off all but whole.
+vec2 tl_close(TlFrame f, vec3 from, vec3 way) {
+    uint g, k;
+    vec2 b;
+    float t = 700.0, r;
+    // (Cloth in layers a few millimetres apart, that sink into each other: what
+    // lies on it so near is the same cloth, and one that is met from its inside
+    // is one the place has come through. Neither shuts it in.)
+    const float kSkin = 8.0;
+    bool met = tl_nearest(f, from + kSkin * way, way, 700.0 - kSkin, g, k, b, t);
+    t += kSkin;
+    if (met && t < 45.0) {
+        vec3 p, n, sum = vec3(0.0);
+        for (uint c = 0u; c < 3u; ++c) {
+            tl_thing_place(f, g, tl_thing_vertex(f, g, k, c), p, n);
+            sum += n;
+        }
+        if (dot(sum, way) > 0.0) {
+            met = tl_nearest(f, from + 45.0 * way, way, 655.0, g, k, b, t);
+            t += 45.0;
+        }
+    }
+    vec3 at = tl_room_point(f, from);
+    if (at.y < f.grid_at.y + 700.0 && way.y < 0.0 && tl_room_nearest(f, at, tl_room_way(f, way), t, k, b, r)) {
+        met = true;
+        t = min(t, r);
+    }
+    return met ? vec2(0.0, 0.2 + 0.8 * clamp(t / 60.0, 0.0, 1.0)) : vec2(1.0);
 }
 
 const int kTlOrder[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
@@ -546,7 +569,7 @@ void tl_begin() {
             }
         }
     }
-    if (open.x < 0.0) open = tl_hidden || gl_HelperInvocation ? vec4(1.0) : tl_ask(f, p, q, n, flat_one);
+    if (open.x < 0.0 || (kTlGlass && !tl_hidden)) open = tl_hidden || gl_HelperInvocation ? vec4(1.0) : tl_ask(f, p, q, n, flat_one);
     TlAir a = tl_air(f, q);
     vec3 d;
     float far;
@@ -906,7 +929,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         const bool fighter = by == LitBy::kFighter, fills = fighter && reads(body, 8, 1) && reads(body, 8, 5);
         const bool two = fighter && reads(body, 8, 2) && reads(body, 8, 6), skin = fighter && !hair && reads(body, 4, 3);
         std::string form = std::string("const bool kTlHair = ") + (hair ? "true" : "false") + ", kTlSkin = " + (skin ? "true" : "false") +
-                           ", kTlFills = " + (fills ? "true" : "false") + ", kTlTwoFills = " + (two ? "true" : "false") + ";\n";
+                           ", kTlFills = " + (fills ? "true" : "false") + ", kTlTwoFills = " + (two ? "true" : "false") +
+                           ", kTlGlass = " + (draw.glass && fighter && !hair ? "true" : "false") + ";\n";
         form += draw.vertex.skinned ? "layout(location = " + std::to_string(kVertexLit) + ") in vec4 tl_handed;\n" : std::string("const vec4 tl_handed = vec4(-1.0);\n");
         form += fighter && reads(body, 6, 11) ? std::string("float tl_wrap() { return uintBitsToFloat(cbp6.v[11u].x)") + (skin ? " * 0.75" : "") + "; }\n"
                                               : std::string("float tl_wrap() { return 1.0; }\n");

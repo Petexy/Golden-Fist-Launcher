@@ -626,6 +626,8 @@ private:
     };
     void ray_things(std::vector<MovingThing>& out) const;
     void ray_hair(const Draw& d);
+    void ray_drawn(const Draw& d, bool blended);
+    bool ray_see_through(const Draw& d) const;
 
     // --------------------------------------------- traced light (ray_light.cpp)
     // In place of all the title's, with TTT2_RT_LIGHT=1 or 2, a device that can
@@ -656,6 +658,12 @@ private:
     void light_room(const latte::TracedFrame& t);
     void light_left_out();
     void light_statistics();
+    // A view as wide as its picture, at a size where that is no whole number of
+    // pixels: the last column's middle would be outside, and stay black.
+    static float light_width(float x, float width, float picture) {
+        const float left = picture - (x + width);
+        return x > -1 && x < 1 && left > 0 && left < 1 ? width + left : width;
+    }
 
     // ---------------------------------------- interpolation (interpolate.cpp)
 public: // record types, shared with interpolate.cpp's helpers

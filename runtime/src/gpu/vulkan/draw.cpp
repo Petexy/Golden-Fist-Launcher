@@ -2728,6 +2728,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     viewport.width = 2.0f * xscale * pass_scale.x;
     viewport.y = (yoffset - yscale) * pass_scale.y + oy;
     viewport.height = 2.0f * yscale * pass_scale.y;
+    if (light_ != nullptr) viewport.width = light_width(viewport.x, viewport.width, static_cast<float>(pass_width_));
     if (viewport.width <= 0.0f) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
@@ -2761,7 +2762,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const auto edge = [&](int32_t e, float scale) { return static_cast<int32_t>(std::ceil(e * scale - 0.5f)); };
     x0 = edge(x0, pass_scale.x) + pixel_offset[0];
     y0 = edge(y0, pass_scale.y) + pixel_offset[1];
+    const float right = static_cast<float>(x1) * pass_scale.x;
     x1 = edge(x1, pass_scale.x) + pixel_offset[0];
+    if (light_ != nullptr && pixel_offset[0] == 0 && x1 + 1 == static_cast<int32_t>(pass_width_) && right > static_cast<float>(x1)) ++x1; // (light_width())
     y1 = edge(y1, pass_scale.y) + pixel_offset[1];
     if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
         x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(box_w_));

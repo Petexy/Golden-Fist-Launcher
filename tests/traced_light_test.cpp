@@ -80,6 +80,14 @@ void fighters() {
     assert(has(s, "int(tl_key.x)") && has(s, "R[2] = floatBitsToInt(tl_ambient(v2));") && has(s, "R[7].y = int(uvec4(0u).x);") &&
            has(s, "R[7].z = int(uvec4(0u).x);") && has(s, "R[7].w = int(uvec4(0u).x);") && !has(s, "cbp8.v[5u]") && !has(s, "cbp8.v[6u]"));
     assert(has(s, "kTlFills = false") && has(s, "const vec4 tl_handed = vec4(-1.0);") && has(s, "return 0.3; }")); // (no fill's direction, no light from its vertices, no picture)
+    // Glass has rays of its own.
+    s = fighter;
+    LightDraw lens{{0u, 4u}, -1};
+    const uint64_t cloth = lens.key();
+    assert(has(fighter, "R[7]") && use_traced_light(s, lens, why) && has(s, "kTlGlass = false;"));
+    s = fighter;
+    lens.glass = true;
+    assert(use_traced_light(s, lens, why) && has(s, "kTlGlass = true;") && lens.key() != cloth);
     // With its fills' directions they carry the light from around and the other lamps; its picture says how light it is.
     s = pixel("layout(binding = 32) uniform sampler2D tex0;\n", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp8.v[1u].x);\n"
                                                                     "            R[8].y = int(cbp8.v[2u].x);\n            ivec4 r = floatBitsToInt(texture(tex0, vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n");

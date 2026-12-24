@@ -870,7 +870,7 @@ void main() {
     }
     uint out_at = uint(p.y * half_size.x + p.x) * 2u;
     TlWords words = TlWords(f.beams);
-    words.w[out_at] = tl_pack(sum * (0.0065 * f.strength.x));
+    words.w[out_at] = tl_pack(sum * (f.strength.y * f.strength.x));
     words.w[out_at + 1u] = floatBitsToUint(min(deep, 1e6));
 }
 )";
@@ -940,7 +940,7 @@ TracedFrame::Address words(VkDeviceAddress a) { return {static_cast<uint32_t>(a)
 
 struct Renderer::RayLight {
     bool high = false;
-    float strength = 1.0f;
+    float strength = 1.0f, haze = 0.012f; // (haze: what the air throws back of a beam, for each metre of it)
     uint32_t mark_indices = 0;
     float mark_place[2] = {};
     std::vector<RoomLight::Added> added;
@@ -1096,6 +1096,7 @@ void Renderer::light_start() {
     if (const char* s = std::getenv("TTT2_RT_LIGHT_BURSTS")) light_->burst_strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 1000.0f);
     light_->high = std::strcmp(std::getenv("TTT2_RT_LIGHT"), "2") == 0;
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) light_->strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
+    if (const char* s = std::getenv("TTT2_RT_LIGHT_HAZE")) light_->haze = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 0.1f);
     if (!light_load(room)) {
         light_stop();
         return off("no memory for the stage's room");
@@ -1558,6 +1559,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     draw.vertex = known->second;
     draw.light_map = -1;
     draw.in_the_air = false;
+    draw.glass = blends && ray_see_through(d);
     if (blends && darkens(blend)) {
         skip = true;
         return false;
@@ -1720,12 +1722,13 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         const auto number = [&](uint32_t at) { return std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + at]); };
         t.viewport[0] = (number(4) - number(0)) * scale.x + dc.pixel_offset_x + jitter[0];
         t.viewport[1] = (number(12) - number(8)) * scale.y + dc.pixel_offset_y + jitter[1];
-        t.viewport[2] = 2 * number(0) * scale.x;
+        t.viewport[2] = light_width(t.viewport[0] - jitter[0], 2 * number(0) * scale.x, static_cast<float>(color->image.width));
         t.viewport[3] = 2 * number(8) * scale.y;
         if (!(t.viewport[2] > 0) || !(std::fabs(t.viewport[3]) > 0) || !finite(t.viewport, 4)) return false;
         std::memcpy(t.to_world, x.stage, 64);
         turned_back(x.stage, &t.to_room[0][0]);
         t.strength[0] = x.strength;
+        t.strength[1] = x.haze;
         if (!light_size(color->image.width, color->image.height)) return false;
         if (!light_things(t, f->buffer)) return false;
         chunks_touched_ |= touched;
@@ -1901,6 +1904,7 @@ void Renderer::light_fighter(const ShaderModule* vs, const ShaderModule* ps, con
     auto hair = x.hair_shaders.find(ps);
     if (hair == x.hair_shaders.end()) hair = x.hair_shaders.emplace(ps, ps->info.glsl.find("kTlHair = true") != std::string::npos).first;
     if (hair->second) ray_hair(d);
+    else ray_drawn(d, ((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) != 0);
     const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
     x.shown_things[RayLight::draw_key(d.index_address, d.count)] = {frame_number_, static_cast<uint8_t>(mode & 3), ((mode >> 2) & 1) != 0};
     if (x.prepared != x.pass || x.room_done == x.pass || picture == VK_NULL_HANDLE) return; // (the mirrors have looked already)

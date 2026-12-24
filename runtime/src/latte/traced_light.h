@@ -58,7 +58,8 @@ struct LightDraw {
     VertexLight vertex;
     int light_map = -1;
     bool in_the_air = false; // haze, dust: lit from all sides by the light at its place
-    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61; }
+    bool glass = false;      // a fighter's part one sees through: it has rays of its own
+    uint64_t key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62; }
 };
 
 // Whether slot 1's picture, times 2, multiplies slot 0's (a light map or a detail picture).
@@ -104,7 +105,7 @@ struct TracedFrame {
     float viewport[4];   // x, y, width, height in pixels (the height negative: y up)
     float to_room[4][4]; // rows: a world point p is at p x these
     float to_world[4][4];
-    float strength[4];   // of all of it: 1 (0: to see what is left)
+    float strength[4];   // of all of it: 1 (0: to see what is left); of the beams in the haze
     float burst[8][4];   // what each burst gives now
     float gloss[2][4];   // stone that shines a little more than the title has it: a box, how much
     uint32_t beam_lamps[2][4];
