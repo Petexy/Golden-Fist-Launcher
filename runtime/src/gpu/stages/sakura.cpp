@@ -23,11 +23,15 @@ Hand whole() {
     h.shades = {{1, 5, 0, 0}}; // painted under the people's pictures
     h.sheets = {{{1, 3, 0, 0}, 4, 16}, {{1, 4, 0, 0}, 4, 16}}; // one of 64 pictures at a time
     h.bodies = h.cards; // round, not boards
+    // The yard's own ground begins under the last tiles and comes up from there: its slope stands in no tile's shade.
+    for (uint32_t m = 1; m <= 36; ++m) h.lids.push_back({0, m, 0, 0});
+    h.under_lids = {{1, 2, 2, 2}};
     h.water = {{1, 2, 3, 3}}; // the garden's pond
     h.loose = {{2, 0, 15}};
     h.marks = {{0, 0, 0}, {1, 1, 2}, {1, 6, 6}};
     h.sun = Hand::Sun{285, 40, {1.25f, 1.156f, 1.0f}};
     h.sky_picture = true;
+    h.throws = 1;
     h.night[0] = 0.8f, h.night[1] = 0.7f, h.night[2] = 0.6f;
     h.air = {{25, 9, 25}, {-12000, 150, -12000}, {1000, 750, 1000}};
     h.fight = {0, 1300, 0};

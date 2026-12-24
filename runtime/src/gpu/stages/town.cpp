@@ -29,6 +29,7 @@ Hand whole() {
     h.marks = {{1, 0, 0}, {2, 1, 10}};
     h.sun = Hand::Sun{45, 60, {1.15f, 1.10f, 0.99f}};
     h.sky_picture = true;
+    h.throws = 1;
     h.sky_colour = 0.15f; // (painted a deep blue: .07 .18 .78)
     for (float& n : h.night) n = 4.3f;
     h.air = {{49, 9, 53}, {-12000, 150, -13000}, {500, 600, 500}};

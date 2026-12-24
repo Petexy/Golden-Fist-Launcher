@@ -27,6 +27,7 @@ Hand whole() {
     h.marks = {{3, 0, 0}};
     h.sun = Hand::Sun{167.5f, 32.3f, {1.26f, 1.26f, 1.16f}};
     h.sky_picture = true;
+    h.throws = 1;
     h.night[0] = 1.0f, h.night[1] = 0.8f, h.night[2] = 0.68f;
     h.air = {{27, 9, 35}, {-9750, 150, -12750}, {750, 750, 750}};
     h.fight = {0, 1300, 0};

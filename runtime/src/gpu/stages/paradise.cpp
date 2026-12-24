@@ -28,6 +28,7 @@ Hand terrace() {
     h.marks = {{2, 2, 3}, {2, 8, 8}, {2, 14, 14}, {2, 17, 17}};
     h.sun = Hand::Sun{51.15f, 32.2f, {1.35f, 1.29f, 1.24f}}; // the title's own key light x 1.25
     h.sky_picture = true;
+    h.throws = 1;
     h.night[0] = 1.8f, h.night[1] = 1.6f, h.night[2] = 1.3f;
     h.air = {{36, 9, 42}, {-13125, 150, -12750}, {750, 750, 750}};
     h.fight = {0, 1300, 0};
