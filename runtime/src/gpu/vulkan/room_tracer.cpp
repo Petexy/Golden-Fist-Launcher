@@ -991,6 +991,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.marks = scene.marks;
     out.own_looks = scene.own_looks;
     out.loose = scene.loose;
+    out.drawn = scene.drawn;
     out.strongest_leads = scene.strongest_leads;
     std::string why;
     if (!out.sound(why)) throw Failed{"what came out is not sound: " + why};

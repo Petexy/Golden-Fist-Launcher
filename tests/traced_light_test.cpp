@@ -304,9 +304,66 @@ void rooms() {
     assert(!cafe::gpu::parse_room_light(reinterpret_cast<const uint8_t*>(head), sizeof(head), r, why) && why == "too large");
 }
 
+// What the title leaves out of its picture is not in ours: a wall between its camera and the fighters.
+void left_out() {
+    using cafe::gpu::ShownMeshes;
+    RoomLight r;
+    const auto mesh = [&](uint32_t indices, float x, float z, float start) { // a sheet 2 m wide and 1 m high across the way
+        const uint32_t first = static_cast<uint32_t>(r.vertices.size());
+        for (int k = 0; k < 3; ++k) {
+            RoomLight::Vertex& v = r.vertices.emplace_back();
+            v.place[0] = x + (k == 1 ? 1000.0f : -1000.0f), v.place[1] = k == 2 ? 1500.0f : 500.0f, v.place[2] = z;
+        }
+        RoomLight::Triangle& t = r.triangles.emplace_back();
+        for (uint32_t k = 0; k < 3; ++k) t.corner[k] = first + k;
+        t.mesh = static_cast<uint32_t>(r.meshes.size());
+        r.meshes.emplace_back();
+        r.drawn.push_back({indices, {start, 0, 0}, {x - 1000, 500, z}});
+    };
+    mesh(100, 0, -2000, 7);     // 0: between the camera and the others
+    mesh(200, 0, -10000, 1);    // 1 and 2: two of the same make
+    mesh(200, 3000, -10000, 1);
+    mesh(300, 0, 5000, 2);      // 3: behind the camera
+    mesh(400, 40000, -9000, 3); // 4: beside the picture
+    const ShownMeshes::View view{{0, 1000, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 0.47f, 0.26f, 50};
+    ShownMeshes shown(r);
+    const auto draw = [&](uint32_t m, float off = 0) {
+        const RoomLight::Drawn& d = r.drawn[m];
+        const float at[3] = {d.at[0] + off, d.at[1], d.at[2]};
+        shown.drew(d.indices, d.start, at);
+    };
+    const auto out = [&] {
+        uint32_t bits = 0;
+        for (uint32_t m = 0; m < 5; ++m) bits |= (shown.left_out(m) ? 1u : 0u) << m;
+        return bits;
+    };
+    assert(out() == 0 && shown.left_out() == 0);
+    draw(0), draw(1), draw(2), shown.next(view);
+    assert(out() == 0); // what is not in view need not be drawn
+    draw(1), draw(2), shown.next(view);
+    assert(out() == 1 && shown.left_out() == 1); // the wall
+    draw(0), draw(1, 10), shown.next(view);
+    assert(out() == 4); // it is back, and one of the two alike is gone
+    draw(0), draw(1), draw(2, 500), shown.next(view);
+    assert(out() == 0); // one of them moves: nobody knows which
+    shown.next(view);
+    assert(out() == 7);
+    shown.forget();
+    assert(out() == 0 && shown.left_out() == 0);
+    // A draw with as many indices of another make says nothing; a room from a file knows no draws.
+    const float start[3] = {9, 0, 0};
+    shown.drew(100, start, r.drawn[0].at), draw(1), draw(2), shown.next(view);
+    assert(out() == 1);
+    r.drawn.clear();
+    ShownMeshes none(r);
+    none.next(view);
+    assert(none.left_out() == 0 && !none.left_out(0));
+}
+
 } // namespace
 
 int main() {
+    left_out();
     stage();
     fighters();
     vertices();

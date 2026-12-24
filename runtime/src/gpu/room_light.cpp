@@ -95,6 +95,7 @@ bool RoomLight::sound(std::string& why) const {
     for (const Lamp& l : lamps) {
         if (!numbers(l.place, sizeof(Lamp) / 4) || !(l.cones >= 1 && l.cones <= 4)) return no("a lamp");
     }
+    if (!drawn.empty() && drawn.size() != meshes.size()) return no("the title's draws");
     for (const Picture& p : pictures) {
         if (p.width == 0 || p.height == 0 || p.width > 8192 || p.height > 8192 || p.pixels.size() != size_t{p.width} * p.height * 4) return no("a picture");
     }
@@ -155,6 +156,77 @@ void RoomLight::mean_colours() {
             for (int c = 0; c < 3; ++c) colour[c] = texel[c] / std::max(texel[3], 1.0f);
         }
         t.colour = packed(colour);
+    }
+}
+
+ShownMeshes::ShownMeshes(const RoomLight& room) {
+    if (room.drawn.empty()) return;
+    meshes_.resize(room.meshes.size());
+    for (size_t i = 0; i < meshes_.size(); ++i) {
+        Mesh& m = meshes_[i];
+        m.as = room.drawn[i];
+        std::fill_n(m.low, 3, std::numeric_limits<float>::max());
+        std::fill_n(m.high, 3, std::numeric_limits<float>::lowest());
+        by_indices_.emplace(m.as.indices, static_cast<uint32_t>(i));
+    }
+    for (const RoomLight::Triangle& t : room.triangles) {
+        Mesh& m = meshes_[t.mesh];
+        for (const uint32_t c : t.corner) {
+            for (int a = 0; a < 3; ++a) {
+                m.low[a] = std::min(m.low[a], room.vertices[c].place[a]);
+                m.high[a] = std::max(m.high[a], room.vertices[c].place[a]);
+            }
+        }
+    }
+}
+
+void ShownMeshes::drew(uint32_t indices, const float start[3], const float at[3]) {
+    const auto near = [](const float* a, const float* b, float most) {
+        return std::fabs(a[0] - b[0]) < most && std::fabs(a[1] - b[1]) < most && std::fabs(a[2] - b[2]) < most;
+    };
+    const auto [first, last] = by_indices_.equal_range(indices);
+    bool there = false;
+    for (auto i = first; i != last; ++i) {
+        Mesh& m = meshes_[i->second];
+        if (!near(m.as.start, start, 0.01f) || !near(m.as.at, at, 30.0f)) continue;
+        m.seen = there = true;
+    }
+    if (there) return;
+    // (One of the same make that stands at none of their places: it may be any of them.)
+    for (auto i = first; i != last; ++i) {
+        Mesh& m = meshes_[i->second];
+        if (near(m.as.start, start, 0.01f)) m.elsewhere = true;
+    }
+}
+
+void ShownMeshes::forget() {
+    if (out_ != 0) {
+        for (Mesh& m : meshes_) m.left_out = false;
+    }
+    out_ = 0;
+}
+
+void ShownMeshes::next(const View& v) {
+    out_ = 0;
+    for (Mesh& m : meshes_) {
+        // (Not in view if all of its box is beside one of the picture's sides, or behind the eye: those the title need not draw.)
+        const auto in_view = [&] {
+            uint32_t beside = 31;
+            for (int k = 0; k < 8 && beside != 0; ++k) {
+                float x = 0, y = 0, deep = 0;
+                for (int a = 0; a < 3; ++a) {
+                    const float d = (k >> a & 1 ? m.high[a] : m.low[a]) - v.eye[a];
+                    x += d * v.right[a];
+                    y += d * v.up[a];
+                    deep -= d * v.back[a];
+                }
+                beside &= (x < -v.wide * deep ? 1u : 0u) | (x > v.wide * deep ? 2u : 0u) | (y < -v.high * deep ? 4u : 0u) | (y > v.high * deep ? 8u : 0u) | (deep < v.near ? 16u : 0u);
+            }
+            return beside == 0;
+        };
+        m.left_out = !m.seen && !m.elsewhere && m.low[0] <= m.high[0] && in_view();
+        out_ += m.left_out;
+        m.seen = m.elsewhere = false;
     }
 }
 

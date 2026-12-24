@@ -31,6 +31,7 @@ bool scene_sound(const RoomScene& s, std::string& why) {
     if (s.pictures.size() > tracer_text::kPictures) return no("too many pictures");
     if (s.bursts.size() > 8) return no("too many bursts");
     if (s.beams.size() > 8) return no("too many beams");
+    if (!s.drawn.empty() && s.drawn.size() != s.materials.size()) return no("the title's draws");
     if (uint64_t{s.room_solid} + s.room_cut + s.glow_solid + s.glow_cut != s.triangles.size() || s.room_solid + uint64_t{s.room_cut} == 0) return no("the triangles' order");
     static_assert(sizeof(RoomScene::Vertex) == 18 * 4 && sizeof(RoomLight::Lamp) == 40 * 4);
     if (!numbers(s.vertices[0].place, s.vertices.size() * 18) || !numbers(s.lamps[0].place, s.lamps.size() * 40) || !numbers(s.bulbs.data(), s.bulbs.size())) return no("a number");

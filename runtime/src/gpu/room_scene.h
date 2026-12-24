@@ -62,6 +62,7 @@ struct RoomScene {
     std::vector<RoomLight::Mark> marks;       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
     std::vector<RoomLight::Loose> loose;
+    std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
 };
 
 } // namespace cafe::gpu

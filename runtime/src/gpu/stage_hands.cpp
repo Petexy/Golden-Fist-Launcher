@@ -112,6 +112,7 @@ Hand bar_broken() {
     h.models = {{0, 2, 2}, {1, 0, 32}, {2, 0, 9}, {3, 0, 21}, {3, 35, 35}, {4, 0, 2}, {4, 4, 5}};
     h.left_out.push_back({4, 0, 16, 16}); // (as the hall's: a sheet for its mirror picture)
     h.left_out.push_back({4, 1, 15, 48}); // (the yard as it is seen from the balcony before)
+    h.left_out.push_back({3, 1, 0, 0});   // (light painted on the garden's wall, as 3/22 to 3/34, which are not in the list: in the wall's plane, and facing into it)
     h.sky = {{0, 2, 0, 1}, {0, 2, 9, 9}, {0, 2, 28, 29}};
     h.far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {2, 0, 0, 0}, {2, 3, 0, 2}, {2, 4, 0, 2}, {2, 5, 0, 5}, {4, 0, 0, 2}, {3, 3, 6, 6}, {3, 4, 4, 4}, {3, 5, 4, 4}, {3, 6, 4, 4}}; // (and the rooms behind the lit windows: seen through their curtains alone, lit from inside; their light is kWindow's)
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 0, 14, 15}, {1, 19, 0, 0}, {1, 20, 0, 0}, {1, 22, 0, 0}, {1, 24, 0, 0}, {1, 25, 1, 1}, {1, 26, 0, 0}, {1, 27, 0, 0},
@@ -141,7 +142,7 @@ Hand bar_broken() {
     h.burst_seen = {0.97f, 0.96f, 0.84f, 0.98f, 0.98f, 0.42f, 0.98f, 0.73f}; // (what the tracer lets through: the cathedral)
     h.flat_mirror = false;
     h.strongest_leads = true;
-    h.triangles = 227166;
+    h.triangles = 227140;
     return h;
 }
 
