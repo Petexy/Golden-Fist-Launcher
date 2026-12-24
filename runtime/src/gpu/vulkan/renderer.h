@@ -1314,6 +1314,14 @@ private:
     bool upscale_motion_make(const Image& colour, UpscaleFrame& frame);
     void upscale_motion_dump(const std::string& stem); // TTT2_UPSCALE_MV_DUMP, at a fight capture
     void upscale_motion_report();
+    // TTT2_STRETCH_CHECK (stretch_check.cpp): the vectors' sizes and the fighters' vertices of every title frame looked at.
+    void stretch_check(uint32_t width, uint32_t height, const Target* depth, float kx, float ky, bool fighters, const UpscaleFrame& frame,
+                       bool cut);
+    void stretch_check_draws(VkDeviceSize records);
+    void stretch_check_report();
+    void stretch_picture(const Image& picture, bool generated); // TTT2_STRETCH_PICTURES
+    struct StretchCheck;
+    StretchCheck* stretch_ = nullptr;
     VkPipeline upscale_motion_pipeline(int which, VkFormat depth = VK_FORMAT_UNDEFINED);
     struct UpscaleMotion {
         bool on = false;       // the draws are noted

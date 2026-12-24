@@ -418,6 +418,7 @@ uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready, const Image* inst
     const Image& scan = instead != nullptr ? *instead : scan_source_[0].target ? scan_source_[0].target->image : scan_[0];
     end_rendering();
     barrier();
+    stretch_picture(scan, instead != nullptr);
     VkImageCopy region{};
     region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
