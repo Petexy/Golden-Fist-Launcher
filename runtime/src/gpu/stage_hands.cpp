@@ -25,7 +25,7 @@ Hand bar_whole() {
         .left_out = {{4, 1, 14, 14}},
         .sky = {{0, 2, 0, 1}, {0, 2, 9, 9}, {0, 2, 28, 29}, {1, 33, 0, 3}, {1, 33, 5, 5}},
         .lamp_parts = {{1, 8, 0, 1}, {1, 11, 5, 5}, {1, 16, 5, 5}, {1, 12, 6, 6}, {1, 14, 6, 6}, {2, 6, 4, 5}, {2, 7, 18, 19}, {2, 9, 1, 1}},
-        .far = {{0, 2, 2, 33}, {1, 33, 4, 7}},
+        .far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {1, 33, 4, 7}}, // (1/3, 1/4: chains of bulbs over the yard)
         .bulbs = {1, 8, 1, 1},
         .bulb = 190, .high_bulb = 300, .high = 13700,
         .kinds = {
@@ -110,10 +110,11 @@ Hand bar_whole() {
 Hand bar_broken() {
     Hand h = bar_whole();
     h.models = {{0, 2, 2}, {1, 0, 32}, {2, 0, 9}, {3, 0, 21}, {3, 35, 35}, {4, 0, 2}, {4, 4, 5}};
-    h.left_out.push_back({4, 0, 16, 16});
+    h.left_out.push_back({4, 0, 16, 16}); // (as the hall's: a sheet for its mirror picture)
+    h.left_out.push_back({4, 1, 15, 48}); // (the yard as it is seen from the balcony before)
     h.sky = {{0, 2, 0, 1}, {0, 2, 9, 9}, {0, 2, 28, 29}};
-    h.far = {{0, 2, 2, 33}, {2, 0, 0, 0}, {2, 3, 0, 2}, {2, 4, 0, 2}, {2, 5, 0, 5}, {4, 0, 0, 2}}; // (and the rooms behind the lit windows: seen through their curtains alone, their light is kWindow's)
-    for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 0, 14, 14}, {1, 19, 0, 0}, {1, 20, 0, 0}, {1, 22, 0, 0}, {1, 24, 0, 0}, {1, 25, 1, 1}, {1, 26, 0, 0}, {1, 27, 0, 0},
+    h.far = {{0, 2, 2, 33}, {1, 3, 0, 2}, {1, 4, 0, 2}, {2, 0, 0, 0}, {2, 3, 0, 2}, {2, 4, 0, 2}, {2, 5, 0, 5}, {4, 0, 0, 2}}; // (and the rooms behind the lit windows: seen through their curtains alone, their light is kWindow's)
+    for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 0, 14, 15}, {1, 19, 0, 0}, {1, 20, 0, 0}, {1, 22, 0, 0}, {1, 24, 0, 0}, {1, 25, 1, 1}, {1, 26, 0, 0}, {1, 27, 0, 0},
                                                                     {1, 29, 0, 0}, {1, 31, 0, 0}, {1, 32, 0, 0}, {2, 3, 2, 2}, {2, 4, 2, 2}, {2, 5, 3, 5}}) {
         h.lamp_parts.push_back(p);
     }
@@ -122,9 +123,9 @@ Hand bar_broken() {
     std::erase_if(h.lamps, [](const Hand::Lamp& l) { return l.place[0] > 11000 && l.place[2] > -20000; });
     std::erase_if(h.lamps, [](const Hand::Lamp& l) { return l.place[0] < -20000 || (l.place[0] == 10120 && l.place[1] < 10000); });
     const uint32_t kGround = static_cast<uint32_t>(h.kinds.size()), kGarden = kGround + 1, kWindow = kGround + 2;
-    h.kinds.push_back({100, false, {{60, {2.0f, 1.05f, 0.30f}}, {100, {2.0f, 1.07f, 0.32f}}}});
-    h.kinds.push_back({100, false, {{180, {2.0f, 1.08f, 0.40f}}}});
-    h.kinds.push_back({600, false, {{40, {5.6f, 3.64f, 1.68f}}, {65, {5.6f, 3.78f, 1.68f}}, {88, {2.8f, 1.82f, 0.84f}}}}); // (the lamps behind it, spread by glass and curtain)
+    h.kinds.push_back({100, false, {{45, {3.5f, 2.3f, 1.0f}}, {75, {1.2f, 0.8f, 0.36f}}}});
+    h.kinds.push_back({100, false, {{180, {1.2f, 0.75f, 0.32f}}}});
+    h.kinds.push_back({600, false, {{40, {11, 7.2f, 3.3f}}, {65, {11, 7.4f, 3.3f}}, {88, {5.5f, 3.6f, 1.65f}}}}); // (the lamps behind it, spread by glass and curtain)
     for (const auto& [x, z] : std::initializer_list<std::pair<float, float>>{{-12530, -17400}, {-12530, -11350}, {-12270, -23000}, {-9980, -26920}, {-6590, -11350}, {-4950, -28580}, {0, -28580},
                                                                              {20, -11350}, {4960, -28580}, {6610, -11350}, {10000, -26930}, {12270, -23020}, {12530, -17420}, {12530, -11390}}) {
         h.lamps.push_back({kGround, {x, 60, z}, {0, 1, 0}});
@@ -140,7 +141,7 @@ Hand bar_broken() {
     h.burst_seen = {0.97f, 0.96f, 0.84f, 0.98f, 0.98f, 0.42f, 0.98f, 0.73f}; // (what the tracer lets through: the cathedral)
     h.flat_mirror = false;
     h.strongest_leads = true;
-    h.triangles = 244074;
+    h.triangles = 227166;
     return h;
 }
 

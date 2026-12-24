@@ -1310,6 +1310,9 @@ void Renderer::light_make() {
         if (ctx_.video_memory_left() < kRoomMemory) return without("not enough video memory is left");
         const double next = now_ms();
         points(*hand.broken);
+        if (const char* s = std::getenv("TTT2_RT_LIGHT_NIGHT")) { // (the sky's light there, to choose it by)
+            for (float& n : loaded->broken->night) n *= std::clamp(static_cast<float>(std::atof(s)), 0.0f, 4.0f);
+        }
         room = {};
         loaded->scene = {};
         if (!tracer.trace(*loaded->broken, settings, room, why)) return without(why);

@@ -222,7 +222,8 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 });
                 const uint32_t what = m.scroll[0] != 0 || m.scroll[1] != 0 ? RoomLight::kInTheAir : RoomLight::kPaintedBeam;
                 const auto known = [&](const RoomLight::Added& a) { return a.indices == part.indices; };
-                if (m.target == 2 && here && std::none_of(scene.added.begin(), scene.added.end(), known)) scene.added.push_back({part.indices, what});
+                // (What a lamp's part adds is its own glow: it stays.)
+                if (m.target == 2 && here && !in(hand.lamp_parts, model.pack, model.number, k) && std::none_of(scene.added.begin(), scene.added.end(), known)) scene.added.push_back({part.indices, what});
                 continue;
             }
             RoomScene::Material& material = scene.materials.emplace_back(look(m, hand.flat_mirror, picture));
