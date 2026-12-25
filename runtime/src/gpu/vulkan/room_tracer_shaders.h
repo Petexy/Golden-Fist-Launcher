@@ -57,7 +57,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14, WALL = 1u << 15;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -77,7 +77,7 @@ vec3 unit(vec3 v) {
     return q > 1e-30 && q < 1e30 ? v * inversesqrt(q) : vec3(0.0, 1.0, 0.0);
 }
 // RGB9E5; all bits set is no colour of it: the point lies inside something.
-const uint INSIDE = ~0u;
+const uint THICK = ~0u;
 uint packed(vec3 c) {
     c = clamp(c, vec3(0.0), vec3(60000.0));
     float m = max(most(c), 1.6e-5);
@@ -202,7 +202,7 @@ bool layer(Material m, float at) { return B.night.w != 0.0 && (m.flags & BLENDED
 // whole models: not the others, which still stand there then.
 bool on_cloth = false, uncovered = false;
 uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from bit 16 on), 0 none
-const float SHEETS = 400.0, UNDER = 3000.0, AGAINST = 1000.0; // mm
+const float SHEETS = 400.0, UNDER = 3000.0, AGAINST = 1000.0, IN_CORNER = 5000.0; // mm
 bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> 16)))); }
 // How much light comes along a ray.
 float passes(vec3 o, vec3 d, float far) {
@@ -277,34 +277,40 @@ void find_lids(vec3 o, vec3 d, float far, uint own) {
 // A wall the title may hide, where another such wall stands against it: hidden
 // there as long as both stand, and in the middle of the picture when the other
 // one is taken away. It lies inside the other then: a ray out of it meets that
-// one's back first. (Up to four, one round another.)
-void find_walls(uint own, vec3 o, vec3 d) {
+// one's back first, for a wall itself close by, for a part that is never hidden
+// as deep as a corner is thick. (Up to four, one round another.)
+uint inside_of(uint own, vec3 o, vec3 d, float far) { // (its lid's number, 0 none)
+    uint t;
+    vec2 b;
+    float at;
+    if (!meets(o, d, far, LAMPS_ALONE, t, b, at)) return 0u;
+    uvec4 q = corners(t);
+    uint m = material(q.w).flags;
+    Rows v = Rows(B.vertices);
+    vec3 p = v.v[q.x * 3u].xyz;
+    return (m & LID) == 0u || m >> 16 == material(own).flags >> 16 || dot(cross(v.v[q.y * 3u].xyz - p, v.v[q.z * 3u].xyz - p), d) <= 0.0 ? 0u : m >> 16;
+}
+void find_walls(uint own, vec3 o, vec3 d, float far) {
     for (int i = 0; i < 4; ++i) {
-        uint t;
-        vec2 b;
-        float at;
-        if (!meets(o, d, AGAINST, LAMPS_ALONE, t, b, at)) return;
-        uvec4 q = corners(t);
-        uint m = material(q.w).flags;
-        Rows v = Rows(B.vertices);
-        vec3 p = v.v[q.x * 3u].xyz;
-        if ((m & LID) == 0u || m >> 16 == material(own).flags >> 16 || dot(cross(v.v[q.y * 3u].xyz - p, v.v[q.z * 3u].xyz - p), d) <= 0.0) return;
-        lids_over[i] = m >> 16;
+        uint lid = inside_of(own, o, d, far);
+        if (lid == 0u) return;
+        lids_over[i] = lid;
         uncovered = true;
     }
 }
 // (For all the rays from a place on such a surface.)
 void starts_on(uint own, vec3 p, vec3 flat_one) {
-    uint what = material(own).flags, lid = (what & LID) != 0u ? what >> 16 : 0u;
+    uint what = material(own).flags, lid = (what & WALL) != 0u ? what >> 16 : 0u;
     on_cloth = (what & CLOTH) != 0u;
     uncovered = false;
     if ((what & UNDER_LID) == 0u) return;
     bool side = abs(flat_one.y) < 0.5; // (of a hole under a lid: it looks into the hole, which may have a lid below as well)
     vec3 o = p + 2.0 * flat_one, up = side ? vec3(0.0, 1.0, 0.0) : flat_one;
-    if (side && (what & LID) != 0u) {
+    if (side) {
         lids_over = uvec4(0u);
-        find_walls(own, o, flat_one);
-        return;
+        // (What is never hidden itself: only where that one is round it on top as well, not at the back of a thin wall.)
+        if (lid != 0u || inside_of(own, o, up, IN_CORNER) != 0u) find_walls(own, o, flat_one, lid != 0u ? AGAINST : IN_CORNER);
+        if (uncovered || lid != 0u) return;
     }
     if (passes(o, up, UNDER) > 0.5) return;
     lids_over = uvec4(0u);
@@ -630,7 +636,7 @@ void main() {
         if (behind) ++behind_ones;
     }
     bool inside = behind_ones * 2u > n;
-    Words(B.next).v[i] = inside ? INSIDE : packed(s * share + colour(Words(B.others).v[i]));
+    Words(B.next).v[i] = inside ? THICK : packed(s * share + colour(Words(B.others).v[i]));
     if (bursts) Numbers(B.burst_next).v[i] = halves(burst);
 }
 )";
@@ -651,7 +657,7 @@ void main() {
     if (k >= all) { k -= all; first += all; }
     ivec2 at = ivec2(k % n.x, k / n.x);
     uint own = next.v[i];
-    bool inside = own == INSIDE;
+    bool inside = own == THICK;
     vec3 c = inside ? vec3(0.0) : colour(own), s = vec3(0.0);
     float w = 0.0, burst[8], sums[8], weights[8];
     from_halves(bursts && !inside ? bursts_next.v[i] : uvec4(0u), burst);
@@ -663,7 +669,7 @@ void main() {
                 for (int x = max(-r, -at.x); x <= min(r, n.x - 1 - at.x); ++x) {
                     int j = min(first + (at.y + y) * n.x + at.x + x, last);
                     uint e = next.v[j];
-                    if (e == INSIDE) continue;
+                    if (e == THICK) continue;
                     s += colour(e);
                     ++w;
                     if (!bursts) continue;
@@ -682,7 +688,7 @@ void main() {
                 if (h.x * (n.y - 1) + h.y * (n.x - 1) > (n.x - 1) * (n.y - 1)) continue;
                 int j = min(first + h.y * n.x + h.x, last);
                 uint e = next.v[j];
-                if (e == INSIDE) continue;
+                if (e == THICK) continue;
                 vec3 q = colour(e);
                 float far = float(x * x + y * y), a = exp(wide * far) / (1.0 + most(q) * 4.0);
                 s += q * a;
