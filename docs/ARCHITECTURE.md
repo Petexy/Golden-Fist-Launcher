@@ -1111,8 +1111,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   Water that is `painted` as well keeps its darkness, not its hue alone (a
   puddle, a dark river), also where that stands in its light map. `clear`
   water has its bed lit through it. The title's own pond water mirrors by a
-  small flat picture of the sky and the fighters: the traced mirror is read in
-  its place. Ice reads its mirror picture twice, once for what is behind it:
+  small flat picture of the sky and the fighters: the traced mirror is laid
+  over what the title makes of the water's body, by Fresnel's share for water
+  (the title's own share of it is next to nothing). Ice reads its mirror picture twice, once for what is behind it:
   that gets a ray of its own. Glass and wet films are not in the picture of the
   room's nearest surfaces: such a part sends its mirror ray itself.
 - **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no

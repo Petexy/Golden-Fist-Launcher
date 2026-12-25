@@ -102,15 +102,13 @@ void stage() {
     const uint64_t usual = way.key();
     way.water = true;
     assert(use_traced_light(s, way, why) && has(s, "kTlWater = true;") && has(s, "tl_mirrored(tl_first(cube_dir(") && way.key() != usual);
-    // The title's own water mirrors by a small flat picture (slot 3): our ray's in its place, and what the title makes of it undone in the program that raises it.
-    const std::string read = "floatBitsToInt(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))));\n", raise = "            PV.x = int(0x3FE00000u) + int(0x3F900000u);\n";
-    const std::string rings = "layout(binding = 35) uniform sampler2D tex3;\nlayout(binding = 37) uniform sampler2D tex5;\n", pond = pixel(rings, kInputs + "            ivec4 r = " + read);
+    // The title's own water mirrors by a small flat picture (slot 3): our ray's, laid over what the title makes of the water at its end.
+    const std::string read = "floatBitsToInt(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))));\n";
+    const std::string rings = "layout(binding = 35) uniform sampler2D tex3;\nlayout(binding = 37) uniform sampler2D tex5;\n", pond = pixel(rings, kInputs + "            ivec4 r = " + read + "    o0 = vec4(1.0);\n");
     LightDraw lake{{1u, 0u}, -1};
     lake.water = true;
     s = pond;
-    assert(use_traced_light(s, lake, why) && has(s, "ivec4 r = tl_flat_mirror(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))), vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y)), 1.0, 1.0);") && has(s, "tl_begin();"));
-    s = pixel(rings, kInputs + "            ivec4 r = " + read + raise + raise + raise);
-    assert(use_traced_light(s, lake, why) && has(s, ", 1.75, 1.125);"));
+    assert(use_traced_light(s, lake, why) && has(s, "ivec4 r = tl_flat_mirror(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))), vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y)));") && has(s, "    o0.xyz = tl_on_water(o0.xyz, uintBitsToFloat(cbp8.v[10u].xyz));\n}") && has(s, "tl_begin();"));
     s = pond;
     assert(use_traced_light(s, {{1u, 0u}, -1}, why) && !has(s, "tl_flat_mirror(texture")); // (not water)
     // Glass or a wet film before the room: a ray of its own where none was sent before; not water, whose ray was; not what is solid.

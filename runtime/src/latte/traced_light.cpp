@@ -713,9 +713,15 @@ vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0))
 // Water whose mirror is no cube map: the title draws what stands over it (the
 // sky and the fighters alone) into a small flat picture and reads that where
 // the pixel is, moved by the waves. What our ray found lies there as well.
-// `power`, `gain`: what the title makes of it then, undone where mirrors show
-// what is there. Where the water is not what our picture shows: the title's.
-ivec4 tl_flat_mirror(vec4 t, vec2 at, float power, float gain) {
+// The title puts next to nothing of it on the water (a twentieth, or what the
+// sides of the waves have): water seen from low down is a mirror first and
+// shows its body after. So the title's shader gets none, and what it made of
+// the body and what is mirrored are laid together at its end, as light, by
+// Fresnel's share for water. The wave's side is half as steep as it bends the
+// mirrored way; a tenth more for the waves that are smaller than a pixel.
+// Where the water is not what our picture shows: the title's.
+vec4 tl_water = vec4(0.0); // what is mirrored, its share
+ivec4 tl_flat_mirror(vec4 t, vec2 at) {
     if (tl_still == vec3(0.0)) return floatBitsToInt(t);
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     vec2 size = vec2(f.size.xy), off = at * size - gl_FragCoord.xy;
@@ -724,8 +730,14 @@ ivec4 tl_flat_mirror(vec4 t, vec2 at, float power, float gain) {
     uint i = uint(to.y) * f.size.x + uint(to.x), there = TlWords(f.mirror).w[i];
     vec3 p = f.eye.xyz + uintBitsToFloat(TlWords(f.depth).w[i]) * tl_view(f, vec2(to) + 0.5);
     vec3 c = there != 0u && abs(dot(p - tl_at, tl_still)) < 20.0 ? tl_unpack(there) : tl_there; // (on the same water)
-    if (f.sky.w != 0.0) c = pow(max(c / gain, vec3(1e-5)), vec3(1.0 / power));
-    return floatBitsToInt(vec4(c, t.w));
+    vec3 look = tl_unit(tl_unit(tl_view(f, gl_FragCoord.xy)) + tl_unit(tl_view(f, vec2(to) + 0.5)));
+    float into = abs(dot(look, tl_still));
+    tl_water = vec4(c, 0.02 + 0.98 * pow(1.0 - min(sqrt(into * into + 0.01), 1.0), 5.0));
+    return floatBitsToInt(vec4(vec3(0.0), t.w));
+}
+vec3 tl_on_water(vec3 body, vec3 all) { // (`all`: what the title multiplies every colour by at the end)
+    if (tl_water.w == 0.0) return body;
+    return pow(mix(pow(max(body, vec3(0.0)), vec3(2.2)), pow(max(tl_water.xyz * all, vec3(0.0)), vec3(2.2)), tl_water.w), vec3(1.0 / 2.2));
 }
 )";
 
@@ -1107,9 +1119,7 @@ std::string first_picture(const std::string& glsl) {
 }
 
 // The title's own water (a stage's pond): slot 3 its flat mirror picture, slot
-// 5 the rings the fighters' steps make on it, no cube map. One of its two
-// programs raises the mirror's picture to 1.75 and multiplies it by 1.125.
-// False: no such read.
+// 5 the rings the fighters' steps make on it, no cube map. False: no such read.
 bool flat_mirror(std::string& glsl) {
     constexpr std::string_view read = "floatBitsToInt(texture(tex3, ";
     if (glsl.find("samplerCube") != std::string::npos || glsl.find("sampler2D tex5;") == std::string::npos || count(glsl, read) != 1) return false;
@@ -1118,8 +1128,10 @@ bool flat_mirror(std::string& glsl) {
     for (int deep = 0; to < glsl.size() && (deep > 0 || glsl[to] != ')'); ++to) deep += glsl[to] == '(' ? 1 : glsl[to] == ')' ? -1 : 0;
     if (glsl.compare(to, 2, "))") != 0) return false;
     const std::string where = glsl.substr(from, to - from);
-    const bool raised = count(std::string_view(glsl).substr(to), "0x3FE00000u") == 3 && count(std::string_view(glsl).substr(to), "0x3F900000u") == 3;
-    glsl.replace(at, to + 2 - at, "tl_flat_mirror(texture(tex3, " + where + "), " + where + (raised ? ", 1.75, 1.125)" : ", 1.0, 1.0)"));
+    const size_t end = glsl.rfind('}');
+    if (end == std::string::npos || glsl.find("    o0 = ") == std::string::npos) return false;
+    glsl.insert(end, std::string("    o0.xyz = tl_on_water(o0.xyz, ") + (reads(std::string_view(glsl).substr(main_at(glsl)), 8, 10) ? "uintBitsToFloat(cbp8.v[10u].xyz)" : "vec3(1.0)") + ");\n");
+    glsl.replace(at, to + 2 - at, "tl_flat_mirror(texture(tex3, " + where + "), " + where + ")");
     return true;
 }
 
