@@ -387,6 +387,13 @@ target_link_libraries(stage_scene_test PRIVATE cafe_title)
 target_compile_options(stage_scene_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME stage_scene_test COMMAND stage_scene_test)
 
+# Which picture a frame belongs to, and where what moves is then: with extra frames too (gpu/picture_time.h).
+add_executable(picture_time_test picture_time_test.cpp)
+target_include_directories(picture_time_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(picture_time_test PRIVATE cxx_std_20)
+target_compile_options(picture_time_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME picture_time_test COMMAND picture_time_test)
+
 # When the upscaler's history starts again: a cut, not a fast flight of the camera (gpu/vulkan/camera_cut.h).
 add_executable(camera_cut_test camera_cut_test.cpp)
 target_include_directories(camera_cut_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
