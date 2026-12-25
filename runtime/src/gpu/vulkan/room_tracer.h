@@ -109,7 +109,7 @@ void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint3
 // Triangles so far off that they have light at their corners alone share it with those they meet there, if those lie much
 // the same way up: each had a few rays of its own, and the grain of those showed as a tone a triangle. (The rest holds
 // the lamps past a triangle's eight too, which may be others next door: the weakest, so far off as good as none.)
-void join_corners(const RoomScene& scene, const std::vector<RoomGrid>& grids, std::vector<uint32_t>& rest);
+void join_corners(const RoomScene& scene, const RoomPoints& points, const std::vector<RoomGrid>& grids, std::vector<uint32_t>& rest);
 // Which triangles have the edge of a small lamp's shadow on them. (`first_too`: the first is small as well, the sun.)
 std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
                                   const uint32_t* seen0, const uint32_t* seen1, bool first_too = false);

@@ -962,7 +962,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     step("back from the card");
     out.rest.resize(points);
     get(now, out.rest.data(), size_t{points} * 4);
-    join_corners(scene, grids, out.rest);
+    join_corners(scene, settings.points, grids, out.rest);
     for (int i = 0; i < 2; ++i) {
         out.seen[i].resize(points);
         get(seen[i], out.seen[i].data(), size_t{points} * 4);

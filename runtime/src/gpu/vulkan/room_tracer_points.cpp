@@ -18,6 +18,16 @@ bool numbers(const float* v, size_t n) {
     return std::all_of(v, v + n, [](float x) { return std::fabs(x) < 1e12f; }); // (the sun stands 10 km off: its light at a metre is a large number)
 }
 
+// Whether a triangle has light at its corners alone for being so far off.
+bool corners_alone(const RoomPoints& want, const float* const p[3]) {
+    float away = 0;
+    for (int a = 0; a < 3; ++a) {
+        const float d = std::clamp(want.middle[a], std::min({p[0][a], p[1][a], p[2][a]}), std::max({p[0][a], p[1][a], p[2][a]})) - want.middle[a];
+        away += d * d;
+    }
+    return std::sqrt(away) >= want.corners;
+}
+
 } // namespace
 
 uint32_t light_word(const float* c) {
@@ -95,7 +105,7 @@ bool lay_points(const RoomScene& s, const RoomPoints& want, const std::vector<ui
             const float d = std::clamp(want.middle[a], low, high) - want.middle[a];
             away += d * d;
         }
-        float step = std::sqrt(away) >= want.corners ? 1e9f : !inside ? want.far_step : std::sqrt(away) < want.near ? want.step : want.step * 2.5f;
+        float step = corners_alone(want, p) ? 1e9f : !inside ? want.far_step : std::sqrt(away) < want.near ? want.step : want.step * 2.5f;
         if (!finer.empty() && finer[i] != 0) step /= want.finer;
         const auto steps = [&](float length) { return static_cast<uint32_t>(std::clamp(std::ceil(length / step - 1e-3f), 1.0f, static_cast<float>(kMostSteps))); };
         const uint32_t u = steps(side[(c + 2) % 3]), v = steps(side[(c + 1) % 3]);
@@ -146,7 +156,7 @@ void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint3
     }
 }
 
-void join_corners(const RoomScene& scene, const std::vector<RoomGrid>& grids, std::vector<uint32_t>& rest) {
+void join_corners(const RoomScene& scene, const RoomPoints& points, const std::vector<RoomGrid>& grids, std::vector<uint32_t>& rest) {
     struct Corner {
         float place[3];
         uint32_t side, point;
@@ -156,6 +166,9 @@ void join_corners(const RoomScene& scene, const std::vector<RoomGrid>& grids, st
     for (size_t t = 0; t < grids.size(); ++t) {
         const RoomGrid& g = grids[t];
         if (g.steps != (1u | 1u << 16)) continue;
+        const float* p[3];
+        for (int k = 0; k < 3; ++k) p[k] = scene.vertices[scene.triangles[t].corner[k]].place;
+        if (!corners_alone(points, p)) continue; // (a small one near by, whose points lie as close as all others')
         for (uint32_t side = 0; side < ((g.start & 4) != 0 ? 2u : 1u); ++side) {
             for (uint32_t k = 0; k < 3; ++k) {
                 const RoomScene::Vertex& v = scene.vertices[scene.triangles[t].corner[((g.start & 3) + k) % 3]];

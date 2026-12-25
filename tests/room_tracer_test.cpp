@@ -171,7 +171,7 @@ void far_corners() {
     for (uint32_t i = 0; i < grids[1].first; ++i) own[i] = light_word(dark);
     const auto joined = [&] {
         std::vector<uint32_t> rest = own;
-        join_corners(s, grids, rest);
+        join_corners(s, far, grids, rest);
         uint32_t changed = 0;
         for (size_t i = 0; i < rest.size(); ++i) {
             assert(rest[i] == own[i] || rest[i] == light_word(mean));
@@ -183,6 +183,10 @@ void far_corners() {
     assert(joined() == 4 * sides);
     grids[1].steps = 2 | 2u << 16;
     assert(joined() == 0);
+    far.corners = 1e9f; // (small ones, but near)
+    grids[1].steps = grids[0].steps;
+    assert(joined() == 0);
+    far.corners = 0;
     grids[1].steps = grids[0].steps;
     // The second one's corners as its own, turned on edge.
     for (uint32_t k = 0; k < 3; ++k) {
