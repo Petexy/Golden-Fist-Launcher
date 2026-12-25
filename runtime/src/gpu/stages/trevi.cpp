@@ -70,8 +70,8 @@ const Hand& trevi() {
         // (Colours are pi times the light on a surface a metre off; a window's, what a square metre of it gives times the metres.)
         h.kinds = {
             {120, false, {{85, {3.5f, 2.0f, 0.42f}}}},
-            {120, false, {{85, {5.3f, 4.7f, 2.4f}}}},
-            {150, false, {{180, {7.9f, 6.2f, 3.1f}}}},
+            {120, false, {{85, {3.1f, 2.8f, 1.4f}}}}, // (the title's stored light on the rocks asks for 1 to 3 times that; with more the fighters stand before a white wall)
+            {150, false, {{180, {4.7f, 3.7f, 1.9f}}}},
             {150, false, {{180, {1.3f, 0.9f, 0.4f}}}},
             {170, false, {{180, {5.0f, 2.7f, 1.05f}}}},
             {110, false, {{180, {1.2f, 1.07f, 0.41f}}}},

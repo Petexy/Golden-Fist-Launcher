@@ -136,6 +136,11 @@ void stage() {
     const uint64_t dim = way.key();
     way.bright = true;
     assert(use_traced_light(s, way, why) && way.key() != dim && has(s, "#define TL_BRIGHT") && has(s, "void tl_title() {") && s.find("tl_begin();\n    tl_no_mirror = true;\n    tl_title();") > s.find("void tl_title() {"));
+    // A crack laid over its floor mirrors nothing.
+    way.laid = true;
+    s = whole;
+    s.insert(s.rfind('}'), "            R[9].x = int(cbp4.v[2u].x);\n    o0 = vec4(1.0);\n");
+    assert(use_traced_light(s, way, why) && has(s, "#define TL_CRACK") && !has(s, "void tl_title() {"));
     // The far sea keeps the title's own picture, and the picture it mirrors.
     s = whole;
     way = {{0u, 0u}, -1};

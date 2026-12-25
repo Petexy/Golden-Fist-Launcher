@@ -586,7 +586,9 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
 // people): the air's, with what the rays found for it, as a fighter.
 constexpr std::string_view kStage = R"(
 vec3 tl_here, tl_there = vec3(0.0), tl_at = vec3(0.0), tl_still = vec3(0.0);
+#ifndef TL_CRACK
 bool tl_no_mirror = false;
+#endif
 // Its ray was sent before, as the light's. On water that was the way a still
 // surface sends it; `way` has the waves in it. What lies that way is what a
 // still one shows a few pixels on: it is taken from there.
@@ -1411,9 +1413,11 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         if (ice) {
             for (const char* c : {"x", "y", "z"}) replace_all(s, std::string("int(cbp8.v[10u].") + c + ")", std::string("int(tl_ice(cbp8.v[10u].") + c + "))");
         }
-        const bool bright = draw.bright && places != 0 && !ice && !draw.water && s.find("tl_mirrored(") != std::string::npos && s.find("    o0 = ", main_at(s)) != std::string::npos;
+        // (A crack over the floor has the floor's own mask at places that are not its: its lines would be mirrors.)
+        const bool crack = draw.bright && draw.laid && reads(std::string_view(s).substr(main_at(s)), 4, 2);
+        const bool bright = draw.bright && !crack && places != 0 && !ice && !draw.water && s.find("tl_mirrored(") != std::string::npos && s.find("    o0 = ", main_at(s)) != std::string::npos;
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
-        else s.insert(main_at(s), std::string(bright ? "#define TL_BRIGHT\n" : "") + std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
+        else s.insert(main_at(s), std::string(bright ? "#define TL_BRIGHT\n" : crack ? "#define TL_BRIGHT\nconst bool tl_no_mirror = true;\n#define TL_CRACK\n" : "") + std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") +
                                       (draw.laid ? "const bool kTlLaid = true;\n" : "const bool kTlLaid = false;\n") +
                                       (mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") +
