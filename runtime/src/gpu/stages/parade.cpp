@@ -87,7 +87,7 @@ Hand opened() {
     h.unseen.clear();
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 46, 4, 5}, {4, 47, 1, 1}}) h.lamp_parts.push_back(p), h.thin_one_sided.push_back(p);
     h.movers.push_back({4, 25, 26}); // the doors swing open
-    h.marks = {{4, 31, 31}, {4, 46, 54}};
+    h.marks = {{4, 46, 54}};
     h.settings = 16;
     h.lamps.push_back({6, {10390, 80, -21680}, {0, 1, 0}});
     h.lamps.push_back({6, {-10200, 80, -13350}, {0, 1, 0}});

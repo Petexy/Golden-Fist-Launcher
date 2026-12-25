@@ -55,13 +55,13 @@ bool scene_sound(const RoomScene& s, std::string& why) {
         const auto picture_ok = [&](int32_t p, int32_t wrap) { return p >= -1 && p < static_cast<int64_t>(s.pictures.size()) && wrap >= 0 && wrap < 9; };
         if (!picture_ok(m.mesh.picture, m.mesh.picture_wrap)) return no("a material's picture");
         const float all[] = {m.mesh.limit, m.mesh.alpha, m.mesh.glow};
-        if (!numbers(all, 3)) return no("a material's number");
+        if (!numbers(all, 3) || !numbers(m.throws, 3)) return no("a material's number");
     }
     for (const RoomLight::Picture& p : s.pictures) {
         if (p.width == 0 || p.height == 0 || p.width > 8192 || p.height > 8192 || p.pixels.size() != size_t{p.width} * p.height * 4) return no("a picture");
     }
     for (const auto& b : s.bursts) {
-        if (b.points.empty() || b.points.size() % 4 != 0 || !numbers(b.points.data(), b.points.size()) || !(b.seen >= 0 && b.seen <= 1)) return no("a burst");
+        if (b.points.empty() || b.points.size() % 4 != 0 || !numbers(b.points.data(), b.points.size()) || !(b.seen >= 0 && b.seen <= 1) || !(b.from >= 0 && b.from < 1e7f)) return no("a burst");
     }
     const uint64_t cells = uint64_t{s.air.count[0]} * s.air.count[1] * s.air.count[2];
     if (s.air.count[0] < 2 || s.air.count[1] < 2 || s.air.count[2] < 2 || s.air.count[0] > 4096 || s.air.count[1] > 4096 || s.air.count[2] > 4096 || cells > 1u << 20 ||
@@ -108,6 +108,15 @@ bool lay_points(const RoomScene& s, const RoomPoints& want, const std::vector<ui
     }
     count = static_cast<uint32_t>(all);
     return all != 0;
+}
+
+bool first_lamp_everywhere(const RoomScene& scene) {
+    constexpr float kHouse = 5000; // mm
+    return scene.sun || (scene.outdoors && !scene.lamps.empty() && scene.lamps[0].radius > kHouse);
+}
+
+bool hands_light_on(const RoomScene::Material& material) {
+    return (material.mesh.flags & (RoomLight::kThin | RoomLight::kLampPart)) == RoomLight::kThin;
 }
 
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums) {

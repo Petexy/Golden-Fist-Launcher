@@ -102,6 +102,17 @@ struct Part { // one draw
 // A model's draws in the file's order. None if the model is damaged or of a kind no stage
 // has (skinned, or without half-float normals).
 std::optional<std::vector<Part>> read_model(const Reader& r, uint64_t at);
+// By what each of a model's draws can be known again among the title's, in the file's order, whatever kind it is of.
+struct Known {
+    uint32_t indices = 0;
+    uint64_t strip = 0;     // where they lie in the file
+    std::optional<Vec3> place; // the first one's vertex; none: a skinned one, whose places the title works out anew
+    // (then: its rows of colour and coordinates, which stay as the file has them)
+    uint64_t rows = 0;
+    uint32_t stride = 0, count = 0;
+    bool good = false;      // (else of an unknown kind)
+};
+std::vector<Known> read_known(const Reader& r, uint64_t at); // none if the model is damaged
 // Only their materials (cheap: to know what a model is).
 std::vector<Material> read_materials(const Reader& r, uint64_t at);
 

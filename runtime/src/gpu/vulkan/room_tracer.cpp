@@ -49,7 +49,7 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kBed = 1 << 15 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14, kBed = 1 << 15 };
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -671,7 +671,8 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             uint32_t flags, test;
             int32_t picture;
             uint32_t wrap;
-            float limit, alpha, glow, pad;
+            float limit, alpha, glow;
+            uint32_t throws; // (its light where it shines, 0: its picture's)
         };
         std::vector<Row> m;
         for (const RoomScene::Material& f : scene.materials) {
@@ -680,13 +681,16 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             flags |= f.mesh.flags & (RoomLight::kSky | RoomLight::kShines | RoomLight::kLampPart);
             static_assert(kSky == uint32_t{RoomLight::kSky} && kShines == uint32_t{RoomLight::kShines} && kLampPart == uint32_t{RoomLight::kLampPart});
             if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
-            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid;
+            if (hands_light_on(f)) flags |= kThin;
+            if ((f.mesh.flags & RoomLight::kClear) != 0) flags |= kClear;
+            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid | std::min(f.model + 1, 0xFFFFu) << 16; // (whose lid it is)
             if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
             if ((f.mesh.flags & RoomLight::kBed) != 0) flags |= kBed;
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
+            if ((f.mesh.flags >> RoomLight::kLayerShift & 3) == 2) flags |= kHole;
             if ((f.mesh.flags >> RoomLight::kCullShift & 3) == 2) flags |= kBacksHidden | (scene.curtains ? kCurtain : 0);
-            m.push_back({flags, f.mesh.test, f.mesh.picture, static_cast<uint32_t>(f.mesh.picture_wrap), f.mesh.limit, f.mesh.alpha, f.mesh.glow, 0});
+            m.push_back({flags, f.mesh.test, f.mesh.picture, static_cast<uint32_t>(f.mesh.picture_wrap), f.mesh.limit, f.mesh.alpha, f.mesh.glow, light_word(f.throws)});
         }
         make_of(materials, m.data(), m.size() * sizeof(Row));
         make_of(lamp_rows, scene.lamps.data(), scene.lamps.size() * sizeof(RoomLight::Lamp));
@@ -738,6 +742,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
                 const float at = (static_cast<float>(j) + 0.5f) / kBurstPlaces * sum;
                 while (k + 4 < p.size() && so_far + std::max(p[k + 3], 0.0f) < at) so_far += std::max(p[k + 3], 0.0f), k += 4;
                 std::memcpy(&list[(size_t{i} * kBurstPlaces + j) * 4], &p[k], 12);
+                list[(size_t{i} * kBurstPlaces + j) * 4 + 3] = scene.bursts[i].from;
             }
             b.burst_left[i] = scene.bursts[i].seen;
         }
@@ -764,8 +769,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::vector<uint32_t> listed;
     get(reached, gives.data(), gives.size() * 4);
     step("each triangle's lamps chosen");
-    // (The sun is on every triangle's list: a few rays may miss the patch of it that falls through leaves.)
-    for (uint32_t t = 0; scene.sun && t < triangles; ++t) {
+    for (uint32_t t = 0; first_lamp_everywhere(scene) && t < triangles; ++t) {
         if (grids[t].steps != 0) gives[size_t{t} * lamps] = std::max(gives[size_t{t} * lamps], 2e-3f);
     }
     choose_lamps(lamps, gives, listed, shares, sums);
@@ -1012,9 +1016,13 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.painted = scene.painted;
     out.plain = scene.plain;
     out.water = scene.water;
+    out.small_looks = scene.small_looks;
     out.shades = scene.shades;
+    out.as_is = scene.as_is;
+    out.small_painted = scene.small_painted;
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
+    out.flares = scene.flares;
     out.outdoors = scene.outdoors;
     out.sight = scene.sight;
     out.hair = scene.hair;

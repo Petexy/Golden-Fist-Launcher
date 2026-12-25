@@ -76,6 +76,7 @@ struct LightDraw {
 LitBy lit_by(const std::string& pixel_glsl, const LightDraw& draw);
 
 // Whether slot 1's picture, times 2, multiplies slot 0's (a light map or a detail picture).
+// (Also three light maps in one picture, mixed by a normal map.)
 bool multiplied_pictures(const std::string& pixel_glsl);
 
 // False, with `glsl` as it was and the reason, where the shader is of no known form.

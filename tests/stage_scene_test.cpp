@@ -37,6 +37,7 @@ struct Square { // 2 m wide, looking up
     uint32_t squares = 1; // side by side, 3 m apart
     std::vector<uint32_t> wraps{}; // of its textures: 1 repeats, 3 stays (none given: across it repeats, down it stays)
     uint32_t cull = 0x405;
+    bool bones = false; // skinned: its colours and coordinates alone stand here
 };
 
 File model(const std::vector<Square>& parts) {
@@ -71,14 +72,16 @@ File model(const std::vector<Square>& parts) {
             for (const float v : numbers[k]) f32(b, v);
         }
         put32(b, p, uint32_t(indices.size())), put32(b, p + 4, uint32_t(vertices.size()));
-        put16(b, p + 12, 4 * s.squares), b[p + 14] = 6, b[p + 15] = 0x14;
+        put16(b, p + 12, 4 * s.squares), b[p + 14] = s.bones ? 0x11 : 6, b[p + 15] = 0x14;
         put16(b, p + 32, 5 * s.squares);
         for (uint32_t q = 0; q < s.squares; ++q) {
             for (uint32_t k = 0; k < 4; ++k) u16(indices, 4 * q + k);
             u16(indices, 0xFFFF);
             for (int k = 0; k < 4; ++k) {
-                f32(vertices, (k < 2 ? -1000.0f : 1000.0f) + 3000.0f * float(q)), f32(vertices, 0), f32(vertices, k & 1 ? 1000.0f : -1000.0f);
-                for (const float n : {0.0f, 1.0f, 0.0f, 0.0f}) u16(vertices, half(n));
+                if (!s.bones) {
+                    f32(vertices, (k < 2 ? -1000.0f : 1000.0f) + 3000.0f * float(q)), f32(vertices, 0), f32(vertices, k & 1 ? 1000.0f : -1000.0f);
+                    for (const float n : {0.0f, 1.0f, 0.0f, 0.0f}) u16(vertices, half(n));
+                }
                 for (const float c : {1.0f, 0.5f, 0.25f, 1.0f}) u16(vertices, half(c));
                 u16(vertices, half(k < 2 ? 0.0f : 1.0f)), u16(vertices, half(k & 1 ? 1.0f : 0.0f));
             }
@@ -199,8 +202,48 @@ void outdoors() {
     assert((s.materials[7].mesh.flags & RoomLight::kSky) != 0 && s.plain.size() == 1 && s.plain[0].indices == 65 && s.added.empty());
     // (The picture that stays at its edge is the light, wherever it stands in the list.)
     assert(s.pictures[size_t(s.materials[6].mesh.picture)].id == 7 && s.materials[6].mesh.picture_wrap == 0);
-    // Unless the list names it; and indoors as ever, but for the light in bytes.
+    // A small one that keeps its look (a cloud on four corners) is known by its strip and first vertex, not among those of many indices.
     Hand other = h;
+    other.far = {{0, 0, 4, 4}};
+    assert(read_scene(files, other, s, why) && s.own_looks.empty() && s.small_looks.size() == 2 && s.small_looks[0].indices == 10 && near(s.small_looks[0].place[0], -1000));
+    // What stays the title's own (a lantern in the air, puppets on a lit sheet) is known the same way and is no part of the room.
+    other = h;
+    other.as_is = {{0, 0, 2, 2}};
+    assert(read_scene(files, other, s, why) && s.materials.size() == 7 && s.shades.empty() && s.as_is.size() == 1 && s.as_is[0].indices == 5 && near(s.as_is[0].place[2], -1000));
+    // So is a skinned one, a lantern that flies: by its rows of colours and coordinates.
+    Square lantern, paper;
+    lantern.bones = paper.bones = true, lantern.squares = 10;
+    std::vector<File> flies = files;
+    const std::string names = "0,0,a.nud,0,1,b.nud,0,2,c.nud,";
+    flies[0] = File(names.begin(), names.end());
+    flies[1] = pack("NUD ", {model({bytes, plain, film, water, tree, people, mapped, shine}), model({sky}), model({lantern, paper})});
+    other = h;
+    other.as_is = {{0, 2, 0, 9}};
+    assert(read_scene(flies, other, s, why) && s.materials.size() == 8 && s.as_is.size() == 2 && s.unfound.empty() && s.elsewhere.empty());
+    assert(s.as_is[0].indices == 50 && s.as_is[0].rows == 32 && s.as_is[0].stride == 12 && s.as_is[1].indices == 5 && s.as_is[1].rows == 4 && s.as_is[0].look != s.as_is[1].look);
+    // What a list names and the files have not is said: no such part or model, one this state does not show, a skinned one where a place is needed.
+    other = h;
+    other.thin = {{0, 0, 7, 9}, {0, 0, 6, 8}, {0, 0, 8, 8}, {0, 7, 0, 0}, {0, 2, 0, 0}};
+    other.loose = {{0, 2, 3}};
+    other.marks = {{0, 0, 0}, {0, 1, 1}};
+    assert(read_scene(flies, other, s, why));
+    assert((s.unfound == std::vector<std::string>{"loose 0/2: it is skinned", "loose 0/3: no such model", "marks 0/1: no part is large enough to be known again", "thin 0/0/8: it has 8 parts", "thin 0/0/8: it has 8 parts", "thin 0/7: no such model"}));
+    assert(s.elsewhere.size() == 1 && s.elsewhere[0].what == "thin 0/2/0: not among the models shown");
+    const Hand shows = [&] { // (the state after a break shows it: no slip of a list for both)
+        Hand x = h;
+        x.models = {{0, 0, 2}};
+        return x;
+    }();
+    RoomScene clean;
+    assert(read_scene(flies, h, clean, why) && slips(h, clean, nullptr).empty() && slips(other, s, nullptr).size() == 7);
+    other.broken = &shows;
+    assert(slips(other, s, &clean).size() == 6);
+    // Painted colours of a part too small to be known by its strip alone: by its first vertex too.
+    other = h;
+    other.painted = {{0, 0, 2, 3}};
+    assert(read_scene(files, other, s, why) && s.painted.size() == 1 && s.painted[0].indices == 45 && s.small_painted.size() == 1 && s.small_painted[0].indices == 5 && near(s.small_painted[0].place[2], -1000));
+    // Unless the list names it; and indoors as ever, but for the light in bytes.
+    other = h;
     other.shining = {{0, 0, 1, 1}};
     assert(read_scene(files, other, s, why) && (s.materials[1].mesh.flags & RoomLight::kShines) != 0 && s.plain.empty());
     other = h;
@@ -236,6 +279,16 @@ void outdoors() {
         assert(p.normal[1] > 0.5f && with > 0);
     }
 
+    // A sheet of sky the title adds to the sky (whatever stands with the kind of blending) is a hole in what is behind it.
+    Square open = sky;
+    open.source = 0x101, open.target = 0xA2;
+    std::vector<File> torn = files;
+    torn[1] = pack("NUD ", {model({bytes, plain, film, water, tree, people, mapped, shine}), model({sky, open})});
+    other = h;
+    other.sky = {{0, 1, 0, 1}};
+    assert(read_scene(torn, other, s, why) && s.materials.size() == 9 && (s.materials[7].mesh.flags >> RoomLight::kLayerShift & 3) == 0 && (s.materials[8].mesh.flags >> RoomLight::kLayerShift & 3) == 2 && (s.materials[8].mesh.flags & RoomLight::kSky) != 0);
+    other.sky = h.sky; // (not in the list: a glow, no part of the room)
+    assert(read_scene(torn, other, s, why) && s.materials.size() == 8);
     // One of 4 x 2 pictures; and flat trees as round ones: each piece's normals away from its own middle.
     other = h;
     other.sheets = {{{0, 0, 5, 5}, 4, 2}};
@@ -257,6 +310,23 @@ void outdoors() {
             assert(n[0] * (s.vertices[v].place[0] - middle[0]) + n[2] * (s.vertices[v].place[2] - middle[2]) > 500);
         }
     }
+    // Each material knows its model: lids are told apart by it.
+    assert(s.materials[0].model == 0 && s.materials.back().model == 1);
+    // The list of names may begin at a later pack: the packs there are go by its numbers, in order.
+    std::vector<File> later = files;
+    const std::string third = "3,0,a.nud,3,1,b.nud,3,2,c.nud,";
+    later[0].assign(third.begin(), third.end());
+    RoomScene moved;
+    assert(read_scene(later, h, moved, why) && moved.triangles.size() == s.triangles.size() && moved.vertices[0].place[0] == s.vertices[0].place[0]);
+    // A fire on a sheet of two moments, one white, one black: a burst's share of its own from where the first glows, and its light by the moment, round and round.
+    other = h;
+    other.flares = {{{0, 0, 7, 7}, 2, 1, 10, 3000, {4, 2, 0}}};
+    assert(read_scene(files, other, s, why) && s.bursts.size() == 1 && s.bursts[0].from == 3000 && s.bursts[0].points.size() >= 4 && s.flares.size() == 1 && s.flares[0].burst == 0 && s.flares[0].known.indices == 5);
+    assert(near(s.flares[0].at(0), 1) && near(s.flares[0].at(0.5f), 0.5f) && s.flares[0].at(1) == 0 && s.flares[0].at(5) == 0 && near(s.flares[0].at(20), 1) && s.flares[0].at(-1) == 0 && near(s.flares[0].colour[0], 4));
+    for (size_t i = 0; i < s.bursts[0].points.size(); i += 4) assert(near(s.bursts[0].points[i + 1], 1000)); // (on the sheet, which lies 1 m up)
+    other.flares[0].sheet.first = 30;
+    RoomScene none;
+    assert(!read_scene(files, other, none, why));
     // Leaves drawn from one side, cloth, a lid and the ground under it. (What rays have to ask about is no solid triangle.)
     const uint32_t solid = s.room_solid;
     other = h;
@@ -268,6 +338,12 @@ void outdoors() {
     assert(read_scene(files, other, s, why) && s.room_solid == solid - 2 - 26);
     assert(s.materials[0].mesh.flags == (RoomLight::kCloth | kHidden)); // (`thin` is for what is drawn from both sides alone)
     assert(s.materials[1].mesh.flags == (RoomLight::kLid | kHidden) && s.materials[5].mesh.flags == (RoomLight::kThin | kHidden) && s.materials[6].mesh.flags == (RoomLight::kUnderLid | kHidden));
+    // Clear water: a surface, and what gathers light goes on under it.
+    other = h;
+    other.water = other.clear = {{0, 0, 3, 3}};
+    assert(read_scene(files, other, s, why) && (s.materials[3].mesh.flags & (RoomLight::kWater | RoomLight::kClear)) == (RoomLight::kWater | RoomLight::kClear) && (s.materials[1].mesh.flags & RoomLight::kClear) == 0);
+    other = h;
+    assert(read_scene(files, other, s, why));
 
     // Under clouds: outdoors without a sun. The first lamp shines from a ball of its own, and nothing dark shines for being dark.
     assert(s.outdoors && s.sun && s.shown == 1 && s.curtains);
@@ -328,6 +404,14 @@ int main() {
         RoomScene other;
         assert(mark.alone && read_scene(files, both, other, why) && other.marks.size() == 1 && !other.marks[0].alone && other.marks[0].indices == 65);
         assert((other.materials[0].mesh.flags & RoomLight::kUnseen) != 0 && (other.materials[1].mesh.flags & RoomLight::kUnseen) == 0);
+    }
+    // A part named by itself is a mark however small it is.
+    {
+        Hand named = hand();
+        named.mark_parts = {{0, 0, 0, 0}};
+        RoomScene other;
+        assert(read_scene(files, named, other, why) && other.marks.size() == 2 && other.marks[0].alone && other.marks[1].alone);
+        assert(other.marks[0].indices == 5 || other.marks[1].indices == 5);
     }
     // Each material as the title's own draw: its indices, its first vertex, where that stands.
     assert(s.drawn.size() == 4 && s.drawn[0].indices == 5 && s.drawn[1].indices == 65 && near(s.drawn[1].start[1], 0));
@@ -393,9 +477,32 @@ int main() {
     assert(s.field.tiles.size() == 1 && s.field.pieces.size() == 2 && s.field.draws.size() == 2 && s.field.draws[1].known.indices == 65 && s.field.draws[0].known.indices == 0); // (what is laid over is none of it)
     assert(s.field.pieces[0].count == 2 && s.field.pieces[1].first == 2 && s.field.pieces[1].count == 26 && s.field.pieces[1].test == 6);
     const RoomScene::Material& soil = s.materials.back();
-    assert(soil.cut_out && soil.mesh.flags == (RoomLight::kUnseen | RoomLight::kLid | 2u << RoomLight::kCullShift) && s.drawn.size() == s.materials.size() && near(s.vertices.back().normal[1], 1) && near(s.vertices.back().place[1], 1000) &&
+    assert(soil.cut_out && soil.model == 0xFFFE && soil.mesh.flags == (RoomLight::kUnseen | RoomLight::kLid | 2u << RoomLight::kCullShift) && s.drawn.size() == s.materials.size() && near(s.vertices.back().normal[1], 1) && near(s.vertices.back().place[1], 1000) &&
            near(s.vertices.back().uv[0], 1));
     assert(near(s.field.tiles[0].world[3][2], -5000) && near(s.field.tiles[0].world[3][1], 1000) && s.field.vertices[1].corner == half(1.0f) << 16);
+    // A tile whose parts are all too small to know again is ground all the same (its place is known without its draw); what
+    // moves by itself is not to be had then.
+    other.triangles = 0;
+    other.field = {{0, 1, 1}};
+    assert(read_scene(files, other, s, why) && s.field.tiles.size() == 1 && !s.field.tiles[0].moves);
+    for (const auto& d : s.field.draws) assert(d.known.indices == 0);
+    other.field.clear();
+    other.movers = {{0, 1, 1}};
+    assert(read_scene(files, other, s, why) && s.field.tiles.empty());
+
+    // A part whose whole face is a lamp throws what the list says, the others what their picture has; a lamp that stands for
+    // a share of it has no spot of its own; and of the pieces that break off some say that something is gone.
+    other = h;
+    other.glows = {{{0, 0, 0, 0}, {0.5f, 0.6f, 0.7f}}};
+    other.loose = {{0, 1, 1}, {0, 2, 2}};
+    other.torn = {{0, 1, 1}};
+    assert(read_scene(files, other, s, why));
+    size_t throwing = 0;
+    for (const auto& m : s.materials) throwing += near(m.throws[0], 0.5f) && near(m.throws[2], 0.7f);
+    assert(throwing == 1 && std::any_of(s.loose.begin(), s.loose.end(), [](const auto& l) { return l.torn; }));
+    const float with_spot = s.lamps[0].cone[0][2];
+    for (Hand::Kind& k : other.kinds) k.flush = true;
+    assert(read_scene(files, other, s, why) && with_spot == 0 && s.lamps[0].cone[0][2] == 1);
 
     // Damaged files never read outside themselves and never give an index that leads out of its table.
     uint32_t dice = 1;

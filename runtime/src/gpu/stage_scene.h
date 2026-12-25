@@ -38,6 +38,7 @@ struct Hand {
         float radius;
         bool beam; // shows in the haze
         std::vector<Ring> rings; // at most four
+        bool flush = false;      // stands for a part of the stage that shines by itself and is seen as that: no spot of its own in a mirror
     };
     struct Lamp {
         uint32_t kind;
@@ -65,6 +66,14 @@ struct Hand {
         float light;
     };
     std::vector<Glass> lit = {};
+    // What a shining part throws, whatever its picture and colour are: a ceiling of light panels, whose whole face
+    // is the lamp. (It is met by the rays that gather light: no lamp of the list is needed for that, and one that
+    // stands for a share of it, for the shadows' sake, is taken off here.)
+    struct Glow {
+        Parts part;
+        float light[3];
+    };
+    std::vector<Glow> glows = {};
     Parts bulbs;                     // each piece of it is a bulb of the first lamp
     float bulb, high_bulb, high;     // mm: how far its glow goes round one; round those above that height
     std::vector<Kind> kinds;
@@ -74,8 +83,18 @@ struct Hand {
     RoomScene::Air air;
     Vec3 fight;                      // its middle, at chest height
     std::vector<float> burst_seen;   // what far houses leave of each burst
+    // A fire that the title plays from a sheet of so many moments across and down, from the start again every so many ticks.
+    // `colour`: what it throws at its brightest on a surface `from` mm off (times pi).
+    struct Flare {
+        Parts sheet;
+        uint32_t across, down;
+        float ticks, from, colour[3];
+    };
+    std::vector<Flare> flares = {};
     std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
+    std::vector<Models> torn = {};   // those of them that fly when the state after this one begins: it is known by them where it shows nothing new, a wall that only goes
     std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
+    std::vector<Parts> mark_parts = {}; // and single parts, however few their indices: sheets the title draws its shadow picture from, each at a place no other part has
     std::vector<Models> stands = {}; // shown in both states: where the stage stands is known by them as well (needed where nothing of `marks` is in the title's shadow picture)
     float settings = 0;              // RoomLight's: the first number of "IBLParam" in this state's set, where the set changes in the picture of the break
     bool strongest_leads = false;    // RoomLight's
@@ -113,7 +132,11 @@ struct Hand {
     std::vector<Parts> faces = {};
     std::vector<Parts> beds = {};     // rows of flat pictures of flowers, close together (RoomLight::kBed): their boards may even lean over, the flowers look up
     std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
+    std::vector<Parts> clear = {};    // RoomLight::kClear, of the water
     std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
+    // Things of the stage the title goes on drawing with its own light, and that are no part of the room: what glows and
+    // flies (its place in the file is not where it is), puppets that move on a lit sheet or darken it.
+    std::vector<Parts> as_is = {};
     std::vector<Parts> shining = {};  // by day nothing shines for having no light of the title's, but these
     std::vector<Parts> painted = {};    // vertex colours that are paint: their hue stays (and of water its darkness)
     std::vector<Parts> thin = {};    // leaves, petals (RoomLight::kThin): what is drawn from both sides of those models
@@ -121,7 +144,7 @@ struct Hand {
     std::vector<Parts> cloth = {};   // awnings, parasols (RoomLight::kCloth)
     // Ground under a model that the title hides when it stands before its
     // camera: dark as long as the lid is there. Where the lid is right over it,
-    // its light is worked out as if there was none.
+    // its light is worked out as if that lid's model was not there (all others are).
     std::vector<Parts> lids = {}, under_lids = {};
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
@@ -146,6 +169,9 @@ Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked);
 // `files`: the stage's, unpacked, in the archive's order. False (and `why`) if
 // something is missing or damaged; then the scene is not to be used.
 bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene, std::string& why);
+
+// What our list of a stage names in vain, both its states taken together, a line each: none, or there is a slip in it.
+std::vector<std::string> slips(const Hand& hand, const RoomScene& whole, const RoomScene* broken);
 
 // The fireworks' points and shares into the scene.
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene);

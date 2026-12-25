@@ -1,5 +1,6 @@
 // The processor's part of tracing a stage's room (gpu/vulkan/room_tracer.h), on a room made here. No card, no game file.
 #include "gpu/vulkan/room_tracer.h"
+#include "gpu/vulkan/room_tracer_shaders.h"
 
 #include <cassert>
 #include <cmath>
@@ -64,10 +65,33 @@ void bad_scenes() {
     assert(!sound([](RoomScene& s) { s.lamps[0].colour[0][0] = 1e13f; }));
     assert(!sound([](RoomScene& s) { s.bursts.resize(9, s.bursts[0]); }));
     assert(!sound([](RoomScene& s) { s.bursts[0].points.clear(); }));
+    assert(!sound([](RoomScene& s) { s.bursts[0].from = -1; }));
+    assert(!sound([](RoomScene& s) { s.materials[0].throws[1] = std::numeric_limits<float>::infinity(); }));
     assert(!sound([](RoomScene& s) { s.air.count[1] = 1; }));
     assert(!sound([](RoomScene& s) { s.air.count[0] = s.air.count[1] = s.air.count[2] = 4096; }));
     assert(!sound([](RoomScene& s) { s.air.step[2] = 0; }));
     assert(!sound([](RoomScene& s) { s.sky_low[1] = std::numeric_limits<float>::infinity(); }));
+}
+
+void first_lamps() {
+    RoomScene s = room();
+    s.lamps[0].radius = 28000;
+    assert(!first_lamp_everywhere(s)); // (indoors: a lamp among others)
+    s.outdoors = true;
+    assert(first_lamp_everywhere(s)); // a shaft's open top
+    s.lamps[0].radius = 500;
+    assert(!first_lamp_everywhere(s));
+    s.sun = true;
+    assert(first_lamp_everywhere(s));
+}
+
+void leaves() {
+    RoomScene::Material m;
+    assert(!hands_light_on(m));
+    m.mesh.flags = RoomLight::kThin;
+    assert(hands_light_on(m));
+    m.mesh.flags |= RoomLight::kLampPart; // (a chandelier's crystal: its light is the lamp's)
+    assert(!hands_light_on(m));
 }
 
 void points() {
@@ -188,11 +212,26 @@ void far_corners() {
     assert(joined() == 0);
 }
 
+// A pass that takes anything by chance has begun its row of numbers first: another start on each driver else, and one for all points.
+void chance() {
+    using namespace tracer_text;
+    for (const std::string_view pass : {kReached, kSeen, kBursts, kThrown, kEven, kAirLamps, kAir, kAirBursts}) {
+        const size_t main = pass.find("void main()"), seeded = pass.find("seed = mixed(", main);
+        for (const std::string_view asks : {"any()", "bring(", "meets(", "past_sheets(", "in_ball(", "lamp_place(", "burst_light(", "share("}) {
+            const size_t at = pass.find(asks, main);
+            assert(at == std::string_view::npos || seeded < at);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
     far_corners();
+    chance();
     bad_scenes();
+    first_lamps();
+    leaves();
     points();
     lamps();
     air_shares();

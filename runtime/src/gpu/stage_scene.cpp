@@ -10,6 +10,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <tuple>
 
 namespace cafe::gpu::stage {
 namespace {
@@ -243,6 +244,63 @@ RoomLight::Lamp sun(const Hand::Sun& s, std::vector<float>& bulbs) {
     return o;
 }
 
+// A fire on a sheet of its moments: how bright each is, and where the brightest one glows.
+bool read_flare(const Part& part, const Model& model, const std::map<uint32_t, Texture>& textures, const Hand::Flare& hand, RoomScene& scene) {
+    const auto t = part.material.pictures.empty() ? textures.end() : textures.find(part.material.pictures[0].id);
+    RoomLight::Picture sheet;
+    if (t == textures.end() || hand.across == 0 || hand.down == 0 || part.vertices.empty() || !decode(t->second, sheet)) return false;
+    const uint32_t wide = sheet.width / hand.across, high = sheet.height / hand.down;
+    if (wide == 0 || high == 0) return false;
+    const auto light = [&](size_t cell, uint32_t x, uint32_t y) { // of a dot of it, as light
+        const uint8_t* p = &sheet.pixels[((cell / hand.across * high + y) * sheet.width + cell % hand.across * wide + x) * 4];
+        const auto as = [](uint8_t v) { return std::pow(static_cast<float>(v) / 255, 2.2f); };
+        return 0.2126f * as(p[0]) + 0.7152f * as(p[1]) + 0.0722f * as(p[2]);
+    };
+    RoomLight::Flare& o = scene.flares.emplace_back();
+    o.moments.resize(size_t{hand.across} * hand.down);
+    for (size_t cell = 0; cell < o.moments.size(); ++cell) {
+        for (uint32_t y = 0; y < high; ++y) {
+            for (uint32_t x = 0; x < wide; ++x) o.moments[cell] += light(cell, x, y);
+        }
+    }
+    const auto most = std::max_element(o.moments.begin(), o.moments.end());
+    const float top = *most;
+    if (!(top > 0)) return false;
+    // The brightest one's glow, by squares, where the sheet hangs. (Its picture coordinates are a whole cell's.)
+    RoomScene::Burst& burst = scene.bursts.emplace_back();
+    burst.from = hand.from;
+    constexpr uint32_t kEach = 12;
+    for (uint32_t k = 0; k < kEach * kEach; ++k) {
+        const uint32_t x0 = k % kEach * wide / kEach, x1 = (k % kEach + 1) * wide / kEach, y0 = k / kEach * high / kEach, y1 = (k / kEach + 1) * high / kEach;
+        float share = 0;
+        for (uint32_t y = y0; y < y1; ++y) {
+            for (uint32_t x = x0; x < x1; ++x) share += light(static_cast<size_t>(most - o.moments.begin()), x, y) / top;
+        }
+        if (share < 1e-3f) continue;
+        const float u = (static_cast<float>(k % kEach) + 0.5f) / kEach, v = (static_cast<float>(k / kEach) + 0.5f) / kEach;
+        for (const auto& c : part.triangles) {
+            const Vertex &a = part.vertices[c[0]], &b = part.vertices[c[1]], &d = part.vertices[c[2]];
+            const float bu = b.uv[0][0] - a.uv[0][0], bv = b.uv[0][1] - a.uv[0][1], du = d.uv[0][0] - a.uv[0][0], dv = d.uv[0][1] - a.uv[0][1], area = bu * dv - bv * du;
+            if (std::fabs(area) < 1e-9f) continue;
+            const float pu = u - a.uv[0][0], pv = v - a.uv[0][1], s = (pu * dv - pv * du) / area, q = (bu * pv - bv * pu) / area;
+            if (s < 0 || q < 0 || s + q > 1) continue;
+            Vec3 at{};
+            for (size_t i = 0; i < 3; ++i) at[i] = a.place[i] * (1 - s - q) + b.place[i] * s + d.place[i] * q;
+            at = model.placement->matrix.placed(at);
+            burst.points.insert(burst.points.end(), {at[0], at[1], at[2], share});
+            break;
+        }
+    }
+    if (burst.points.empty()) return false;
+    for (float& m : o.moments) m /= top;
+    const Vec3& start = part.vertices[part.first < part.vertices.size() ? part.first : 0].place;
+    o.known = {part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices), {start[0], start[1], start[2]}};
+    o.across = hand.across, o.down = hand.down, o.ticks = hand.ticks;
+    o.burst = static_cast<uint32_t>(scene.bursts.size() - 1);
+    std::copy(std::begin(hand.colour), std::end(hand.colour), o.colour);
+    return true;
+}
+
 // The tiles of a field: each part's triangles behind those of the same look.
 bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::Field& field, const std::function<int32_t(uint32_t)>& picture) {
     field.period = hand.field_period;
@@ -302,7 +360,9 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
         tile.pieces = static_cast<uint32_t>(field.pieces.size()) - tile.first_piece;
         tile.vertices = static_cast<uint32_t>(field.vertices.size()) - tile.first_vertex;
         if (tile.pieces == 0 && !moves) return false;
-        if (tile.pieces == 0 || std::all_of(field.draws.begin() + static_cast<std::ptrdiff_t>(first_draw), field.draws.end(), [](const auto& d) { return d.known.indices == 0; })) field.tiles.pop_back(); // (all of it laid over, smoke; or too small to know again)
+        const bool unknown = std::all_of(field.draws.begin() + static_cast<std::ptrdiff_t>(first_draw), field.draws.end(), [](const auto& d) { return d.known.indices == 0; });
+        // (All of it laid over, smoke; or it moves and is too small to know again. Where a tile of the ground lies is known without its draw.)
+        if (tile.pieces == 0 || (moves && unknown)) field.tiles.pop_back();
     }
     return hand.field.empty() || !field.tiles.empty();
 }
@@ -381,7 +441,7 @@ void sky_low(RoomScene& scene) {
     double sum[3] = {}, all = 0;
     for (const RoomScene::Triangle& t : scene.triangles) {
         const RoomLight::Mesh& m = scene.materials[t.material].mesh;
-        if ((m.flags & RoomLight::kSky) == 0) continue;
+        if ((m.flags & RoomLight::kSky) == 0 || (m.flags >> RoomLight::kLayerShift & 3) == 2) continue;
         const RoomScene::Vertex* v[3];
         for (int k = 0; k < 3; ++k) v[k] = &scene.vertices[t.corner[k]];
         constexpr int kEach = 8;
@@ -446,7 +506,81 @@ RoomLight::Lamp lamp(const Hand::Kind& kind, const Hand::Lamp& at) {
         o.cone[i][1] = r.angle >= 180 ? -2 : std::cos(1.1f * r.angle * kDegree);
         std::copy(r.colour, r.colour + 3, o.colour[i]);
     }
+    o.cone[0][2] = kind.flush ? 1 : 0;
     return o;
+}
+
+// What the lists by hand name and the files have not, or have so that naming it does nothing. `models`: all of the stage's.
+void look_for(const std::vector<Model>& models, const Hand& hand, RoomScene& scene) {
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<Known>> all;
+    for (const Model& m : models) all[{m.pack, m.number}] = read_known(Reader{*m.file}, m.at);
+    const auto among = [](const std::vector<Hand::Models>& list, uint32_t pack, uint32_t number) {
+        return std::any_of(list.begin(), list.end(), [&](const Hand::Models& m) { return m.pack == pack && number >= m.first && number <= m.last; });
+    };
+    const auto say = [&](const char* list, uint32_t pack, uint32_t model, uint32_t part, const std::string& what, bool elsewhere = false) {
+        const std::string all = std::string(list) + " " + std::to_string(pack) + "/" + std::to_string(model) + (part == UINT32_MAX ? "" : "/" + std::to_string(part)) + ": " + what;
+        if (elsewhere) scene.elsewhere.push_back({pack, model, all});
+        else scene.unfound.push_back(all);
+    };
+    // How a list's parts have to be for their name to do something.
+    enum Needs : uint32_t { kFile, kRoom, kDraw }; // there; in the room this state has; known as a draw, of whatever kind
+    const auto parts = [&](const char* list, const std::vector<Hand::Parts>& named, Needs needs) {
+        for (const Hand::Parts& p : named) {
+            const auto of = all.find({p.pack, p.model});
+            if (of == all.end()) say(list, p.pack, p.model, UINT32_MAX, "no such model");
+            else if (of->second.empty()) say(list, p.pack, p.model, UINT32_MAX, "a damaged model");
+            else if (p.first >= of->second.size()) say(list, p.pack, p.model, p.first, "it has " + std::to_string(of->second.size()) + " parts");
+            else if (needs == kRoom && !among(hand.models, p.pack, p.model) && !among(hand.movers, p.pack, p.model) && !among(hand.field, p.pack, p.model)) say(list, p.pack, p.model, p.first, "not among the models shown", true);
+            else {
+                // (To 9 or 99: to its end, wherever that is.)
+                if (p.last >= of->second.size() && p.last != 9 && p.last != 99) say(list, p.pack, p.model, p.last, "it has " + std::to_string(of->second.size()) + " parts");
+                for (size_t k = p.first; k <= p.last && k < of->second.size(); ++k) {
+                    const Known& known = of->second[k];
+                    if (needs == kDraw ? !known.good : needs == kRoom && !known.place) say(list, p.pack, p.model, static_cast<uint32_t>(k), known.good ? "it is skinned" : "of an unknown kind");
+                }
+            }
+        }
+    };
+    // (`least` indices: a part of fewer is not known by them. A range may have such among larger ones; all of it may not.)
+    const auto whole = [&](const char* list, const std::vector<Hand::Models>& named, uint32_t least, bool shown) {
+        for (const Hand::Models& p : named) {
+            bool large = false;
+            for (uint32_t n = p.first; n <= p.last; ++n) {
+                const auto of = all.find({p.pack, n});
+                if (of == all.end()) {
+                    say(list, p.pack, n, UINT32_MAX, "no such model");
+                    break;
+                }
+                if (of->second.empty()) say(list, p.pack, n, UINT32_MAX, "a damaged model");
+                else if (std::none_of(of->second.begin(), of->second.end(), [](const Known& k) { return k.place.has_value(); })) say(list, p.pack, n, UINT32_MAX, "it is skinned");
+                else if (shown && !among(hand.models, p.pack, n)) say(list, p.pack, n, UINT32_MAX, "not among the models shown");
+                large |= std::any_of(of->second.begin(), of->second.end(), [&](const Known& k) { return k.indices >= least; });
+            }
+            if (!large && all.contains({p.pack, p.first})) say(list, p.pack, p.first, UINT32_MAX, "no part is large enough to be known again");
+        }
+    };
+    whole("models", hand.models, 0, false);
+    whole("loose", hand.loose, 0, false);
+    whole("torn", hand.torn, 0, false);
+    whole("marks", hand.marks, kMarkIndices, true);
+    whole("stands", hand.stands, kMarkIndices, true);
+    whole("field", hand.field, 0, false);
+    whole("movers", hand.movers, kOwnLookIndices, false);
+    for (const Hand::Models& t : hand.torn) {
+        if (!among(hand.loose, t.pack, t.first) || !among(hand.loose, t.pack, t.last)) say("torn", t.pack, t.first, UINT32_MAX, "not in `loose`");
+    }
+    for (const auto& [name, list, needs] : std::initializer_list<std::tuple<const char*, const std::vector<Hand::Parts>&, Needs>>{
+             {"left_out", hand.left_out, kRoom}, {"sky", hand.sky, kRoom}, {"far", hand.far, kRoom}, {"lamp_parts", hand.lamp_parts, kRoom}, {"dull_lamps", hand.dull_lamps, kRoom},
+             {"unseen", hand.unseen, kRoom}, {"mark_parts", hand.mark_parts, kRoom}, {"cards", hand.cards, kRoom}, {"bodies", hand.bodies, kRoom}, {"faces", hand.faces, kRoom}, {"beds", hand.beds, kRoom}, {"water", hand.water, kRoom},
+             {"clear", hand.clear, kRoom}, {"shades", hand.shades, kDraw}, {"as_is", hand.as_is, kDraw}, {"shining", hand.shining, kRoom}, {"painted", hand.painted, kRoom},
+             {"thin", hand.thin, kRoom}, {"thin_one_sided", hand.thin_one_sided, kRoom}, {"cloth", hand.cloth, kRoom}, {"lids", hand.lids, kRoom}, {"under_lids", hand.under_lids, kRoom}}) {
+        parts(name, list, needs);
+    }
+    if (!hand.sun && !hand.overcast) parts("bulbs", {hand.bulbs}, kRoom);
+    for (const Hand::Glass& g : hand.lit) parts("lit", {g.part}, kRoom);
+    for (const Hand::Glow& g : hand.glows) parts("glows", {g.part}, kRoom);
+    for (const Hand::Flare& f : hand.flares) parts("flares", {f.sheet}, kFile);
+    for (const Hand::Sheet& s : hand.sheets) parts("sheets", {s.parts}, kRoom);
 }
 
 } // namespace
@@ -469,27 +603,52 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     const auto one_of = [](const std::vector<Hand::Models>& list, const Model& m) {
         return std::any_of(list.begin(), list.end(), [&](const Hand::Models& h) { return h.pack == m.pack && m.number >= h.first && m.number <= h.last; });
     };
+    // (A fire is no part of the room: the list of what the state shows need not have it.)
+    for (const Hand::Flare& f : hand.flares) {
+        const auto of = std::find_if(models.begin(), models.end(), [&](const Model& m) { return m.pack == f.sheet.pack && m.number == f.sheet.model; });
+        const auto parts = of != models.end() && of->placement ? read_model(Reader{*of->file}, of->at) : std::nullopt;
+        if (!parts || f.sheet.first >= parts->size() || !read_flare((*parts)[f.sheet.first], *of, find_textures(files), f, scene)) return no("a fire of it");
+    }
+    look_for(models, hand, scene);
     for (const Model& m : models) { // (one that is damaged is none)
-        const bool shades = std::any_of(hand.shades.begin(), hand.shades.end(), [&](const Hand::Parts& p) { return p.pack == m.pack && p.model == m.number; });
-        const auto layers = shades ? read_model(Reader{*m.file}, m.at) : std::nullopt;
-        for (uint32_t k = 0; layers && k < layers->size(); ++k) {
-            const Part& p = (*layers)[k];
-            if (!in(hand.shades, m.pack, m.number, k) || p.vertices.empty()) continue;
-            const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
-            scene.shades.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
-        }
+        const auto layers_of = [&](const std::vector<Hand::Parts>& list, std::vector<RoomLight::Loose>& to) {
+            if (std::none_of(list.begin(), list.end(), [&](const Hand::Parts& p) { return p.pack == m.pack && p.model == m.number; })) return;
+            const std::vector<Known> layers = read_known(Reader{*m.file}, m.at);
+            for (uint32_t k = 0; k < layers.size(); ++k) {
+                const Known& p = layers[k];
+                if (!in(list, m.pack, m.number, k) || !p.good) continue;
+                RoomLight::Loose& o = to.emplace_back();
+                o.indices = p.indices;
+                o.strip = RoomLight::strip_hash(m.file->data() + p.strip, p.indices);
+                if (p.place) {
+                    std::copy(p.place->begin(), p.place->end(), o.place);
+                    continue;
+                }
+                o.rows = std::min(p.count, RoomLight::kRows);
+                o.stride = p.stride;
+                o.look = RoomLight::bytes_hash(m.file->data() + p.rows, size_t{o.rows} * o.stride);
+            }
+        };
+        layers_of(hand.shades, scene.shades);
+        layers_of(hand.as_is, scene.as_is);
         const auto parts = one_of(hand.loose, m) ? read_model(Reader{*m.file}, m.at) : std::nullopt;
         for (size_t k = 0; parts && k < parts->size(); ++k) {
             const Part& p = (*parts)[k];
             if (p.material.source != 0 || p.vertices.empty() || p.triangles.empty()) continue;
             const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
-            scene.loose.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
+            scene.loose.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}, one_of(hand.torn, m)});
         }
         if (std::none_of(hand.painted.begin(), hand.painted.end(), [&](const Hand::Parts& p) { return p.pack == m.pack && p.model == m.number; })) continue;
         const auto all = read_model(Reader{*m.file}, m.at);
         for (uint32_t k = 0; all && k < all->size(); ++k) {
             const Part& p = (*all)[k];
-            if (!in(hand.painted, m.pack, m.number, k) || p.indices < kOwnLookIndices) continue;
+            if (!in(hand.painted, m.pack, m.number, k)) continue;
+            if (p.indices < kOwnLookIndices) { // (too like others to be known by them alone)
+                if (p.vertices.empty()) continue;
+                const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
+                scene.small_painted.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
+                continue;
+            }
             const RoomLight::OwnLook one{p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices)};
             if (std::none_of(scene.painted.begin(), scene.painted.end(), [&](const RoomLight::OwnLook& o) { return o.indices == one.indices && o.strip == one.strip; })) scene.painted.push_back(one);
         }
@@ -514,14 +673,16 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         const Matrix& matrix = model.placement->matrix;
         const bool alone = one_of(hand.marks, model), mark = alone || one_of(hand.stands, model);
         for (uint32_t k = 0; k < read[i]->size(); ++k) {
+            if (in(hand.as_is, model.pack, model.number, k)) continue;
             const Part& part = (*read[i])[k];
             const Material& m = part.material;
             const auto is = [&](const Hand::Parts& p) { return p.pack == model.pack && p.model == model.number && p.first == k; };
-            if (mark && part.indices >= kMarkIndices && !part.vertices.empty()) {
+            const bool chosen = in(hand.mark_parts, model.pack, model.number, k);
+            if ((chosen || (mark && part.indices >= kMarkIndices)) && !part.vertices.empty()) {
                 const Vec3& at = part.vertices[part.first < part.vertices.size() ? part.first : 0].place;
                 RoomLight::Mark& o = scene.marks.emplace_back();
                 o.indices = part.indices;
-                o.alone = alone;
+                o.alone = alone || chosen;
                 std::copy(at.begin(), at.end(), o.place);
                 std::memcpy(o.turned, matrix.m, sizeof(o.turned));
                 std::memcpy(o.at, matrix.m[3], sizeof(o.at));
@@ -532,7 +693,8 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 for (const Vec3& b : bulbs) scene.bulbs.insert(scene.bulbs.end(), {b[0], b[1], b[2], b[1] > hand.high ? hand.high_bulb : hand.bulb});
             }
             if (in(hand.left_out, model.pack, model.number, k) || in(hand.shades, model.pack, model.number, k)) continue;
-            if (m.source != 0 && m.target != 1) {
+            const bool sky = in(hand.sky, model.pack, model.number, k), hole = sky && m.source != 0 && m.target == 2;
+            if (m.source != 0 && m.target != 1 && !hole) {
                 // Added to the picture or darkening it: no part of the room. Added
                 // in its air: beams painted under the lamps, which stand still,
                 // or haze and dust, which drift.
@@ -549,10 +711,15 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             }
             RoomScene::Material& material = scene.materials.emplace_back(look(m, hand.flat_mirror, picture));
             const Vec3 start = part.vertices.empty() ? Vec3{} : part.vertices[part.first < part.vertices.size() ? part.first : 0].place, at = matrix.placed(start);
+            material.model = static_cast<uint32_t>(i);
             scene.drawn.push_back({part.indices, {start[0], start[1], start[2]}, {at[0], at[1], at[2]}});
-            const bool sky = in(hand.sky, model.pack, model.number, k), lamp_part = in(hand.lamp_parts, model.pack, model.number, k);
+            const bool lamp_part = in(hand.lamp_parts, model.pack, model.number, k);
             if (sky) material.mesh.flags |= RoomLight::kSky;
+            if (hole) material.mesh.flags += 1u << RoomLight::kLayerShift;
             if (lamp_part) material.mesh.flags |= RoomLight::kLampPart;
+            for (const Hand::Glow& g : hand.glows) {
+                if (g.part.pack == model.pack && g.part.model == model.number && k >= g.part.first && k <= g.part.last) std::copy(g.light, g.light + 3, material.throws);
+            }
             if (in(hand.far, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kFar;
             if (in(hand.painted, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kPainted;
             if (in(hand.unseen, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kUnseen;
@@ -574,12 +741,15 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 material.mesh.flags |= RoomLight::kWater;
                 if (material.mesh.mask < 0 && !(material.mesh.mirror > 0)) material.mesh.mirror = 1; // (its file gives a tint, its program mirrors by the angle)
             }
+            if (in(hand.clear, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kClear;
             if (cards.size() < picture_numbers.size()) cards.resize(picture_numbers.size(), true);
             for (const int32_t p : {material.mesh.picture, material.mesh.bumps, material.mesh.mask}) {
                 if (p >= 0 && !card) cards[static_cast<size_t>(p)] = false;
             }
-            if (!card && (material.mesh.flags & (RoomLight::kSky | RoomLight::kFar)) != 0 && part.indices >= kOwnLookIndices) { // (read whole above)
-                scene.own_looks.push_back({part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices)});
+            if (!card && (material.mesh.flags & (RoomLight::kSky | RoomLight::kFar)) != 0 && part.indices > 0) { // (read whole above)
+                const RoomLight::OwnLook one{part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices)};
+                if (part.indices >= kOwnLookIndices) scene.own_looks.push_back(one);
+                else scene.small_looks.push_back({one.indices, one.strip, {start[0], start[1], start[2]}});
             }
             const uint32_t base = static_cast<uint32_t>(scene.vertices.size());
             if (scene.vertices.size() + part.vertices.size() > kMostVertices) return no("it is too large");
@@ -630,7 +800,10 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             RoomScene::Material& material = scene.materials.emplace_back();
             RoomLight::Mesh& m = material.mesh;
             // (A lid too: the tiles lie as the world does, the scenery turns under
-            // them, and what they cover of its ground now is open a little later.)
+            // them, and what they cover of its ground now is open a little later.
+            // One lid all together: what lies under a tile's edge has the next one over it.)
+            constexpr uint32_t kTiles = 0xFFFE; // (no model has this number)
+            material.model = kTiles;
             m.flags = RoomLight::kUnseen | RoomLight::kLid | p.cull << RoomLight::kCullShift;
             material.cut_out = true;
             m.test = 7;
@@ -715,10 +888,34 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     return true;
 }
 
+std::vector<std::string> slips(const Hand& hand, const RoomScene& whole, const RoomScene* broken) {
+    std::vector<std::string> out = whole.unfound;
+    // (One list may serve both states: what the other one shows is no slip.)
+    const auto shows = [](const Hand* h, const RoomScene::Elsewhere& e) {
+        if (h == nullptr) return false;
+        for (const auto* list : {&h->models, &h->movers, &h->field}) {
+            if (std::any_of(list->begin(), list->end(), [&](const Hand::Models& m) { return m.pack == e.pack && e.model >= m.first && e.model <= m.last; })) return true;
+        }
+        return false;
+    };
+    for (const RoomScene::Elsewhere& e : whole.elsewhere) {
+        if (!shows(hand.broken, e)) out.push_back(e.what);
+    }
+    if (broken == nullptr) return out;
+    for (const std::string& what : broken->unfound) out.push_back("after its break: " + what);
+    for (const RoomScene::Elsewhere& e : broken->elsewhere) {
+        if (!shows(&hand, e)) out.push_back("after its break: " + e.what);
+    }
+    return out;
+}
+
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene) {
-    scene.bursts.clear();
-    for (size_t b = 0; b < std::min<size_t>(show.size(), 8); ++b) {
-        RoomScene::Burst& o = scene.bursts.emplace_back();
+    constexpr size_t kMost = 8;
+    const size_t many = std::min<size_t>(show.size(), kMost - std::min(scene.bursts.size(), kMost));
+    scene.bursts.insert(scene.bursts.begin(), many, {});
+    for (RoomLight::Flare& f : scene.flares) f.burst += static_cast<uint32_t>(many);
+    for (size_t b = 0; b < many; ++b) {
+        RoomScene::Burst& o = scene.bursts[b];
         for (const fireworks::Point& p : show.points(b)) o.points.insert(o.points.end(), {p.place[0], p.place[1], p.place[2], p.share});
         if (b < hand.burst_seen.size()) o.seen = hand.burst_seen[b];
     }

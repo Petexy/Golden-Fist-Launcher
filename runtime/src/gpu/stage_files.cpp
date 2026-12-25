@@ -124,7 +124,7 @@ bool read_material(const Reader& r, const Frame& f, uint64_t offset, Material& m
     uint64_t q = f.at + offset;
     m.bits = r.u32(q);
     m.source = r.u16(q + 8) & 0xFF;
-    m.target = r.u16(q + 12) & 0xFF;
+    m.target = r.u16(q + 12) & 0xF; // (some have 0xA0 with it: blended all the same)
     const uint32_t count = r.u16(q + 10), cull = r.u16(q + 18);
     if (r.u8(q + 14) != 0) {
         m.test = r.u8(q + 15) & 7;
@@ -187,6 +187,35 @@ std::vector<Material> read_materials(const Reader& r, uint64_t at) {
     Frame f;
     const bool good = each_part(r, at, f, [&](uint64_t, uint32_t material) { return read_material(r, f, material, out.emplace_back()); });
     return good ? out : std::vector<Material>{};
+}
+
+std::vector<Known> read_known(const Reader& r, uint64_t at) {
+    std::vector<Known> out;
+    Frame f;
+    const bool good = each_part(r, at, f, [&](uint64_t p, uint32_t) {
+        Known& o = out.emplace_back();
+        // (What a kind says: read_model. 0x10 and what is over it: with bones; its places stand in a table of their own then.)
+        const uint32_t kind = r.u8(p + 14), look = r.u8(p + 15), sets = look >> 4, colour = look & 0xF, total = r.u16(p + 12);
+        const uint64_t v = f.vertices + r.u32(p + 4);
+        o.indices = r.u16(p + 32);
+        o.strip = f.indices + r.u32(p);
+        if (!r.holds(o.strip, uint64_t{o.indices} * 2)) return false;
+        if (o.indices == 0 || total == 0 || (colour != 0 && colour != 2 && colour != 4) || sets > 4) return true;
+        if (kind == 6 || kind == 7) {
+            const uint32_t stride = (kind == 7 ? 36 : 20) + 2 * colour + 4 * sets, first = r.u16(o.strip);
+            const uint64_t a = v + uint64_t{first < total ? first : 0} * stride;
+            o.place = Vec3{r.f32(a), r.f32(a + 4), r.f32(a + 8)};
+            o.good = true;
+        } else if ((kind & 0xF0) != 0 && 2 * colour + 4 * sets != 0) {
+            o.rows = v;
+            o.stride = 2 * colour + 4 * sets;
+            o.count = total;
+            if (!r.holds(v, uint64_t{total} * o.stride)) return false;
+            o.good = true;
+        }
+        return true;
+    });
+    return good && !r.bad ? out : std::vector<Known>{};
 }
 
 std::optional<std::vector<Part>> read_model(const Reader& r, uint64_t at) {
@@ -371,7 +400,9 @@ std::map<std::pair<uint32_t, uint32_t>, std::string> model_names(const File& fil
 } // namespace
 
 std::vector<Model> find_models(std::span<const File> files) {
-    // The packs of models and of placements go in step.
+    // The packs of models and of placements go in step. The list of their names
+    // may leave a number out (Moai Excavation has no pack 0): the first pack is
+    // that of the least number in it, and so on.
     const File* list = nullptr;
     std::vector<const File*> models, places;
     for (const File& file : files) {
@@ -379,20 +410,26 @@ std::vector<Model> find_models(std::span<const File> files) {
         if (r.tag(0, "PCTB")) {
             if (r.tag(12, "ALOB")) places.push_back(&file);
             else if (r.find("NDP3", 0) != npos) models.push_back(&file);
-        } else if (list == nullptr && r.tag(0, "0,0,")) {
-            list = &file;
+        } else if (list == nullptr && file.size() > 4 && file[0] >= '0' && file[0] <= '9' && file[1] == ',' && file[2] == '0' && file[3] == ',') {
+            const auto end = std::find(file.begin() + 4, file.end(), uint8_t{','});
+            if (end - file.begin() > 8 && std::string(end - 4, end) == ".nud") list = &file; // (others name skeletons, pictures)
         }
     }
     std::vector<Model> out;
     if (list == nullptr) return out;
     const auto names = model_names(*list);
+    std::vector<uint32_t> numbers; // the packs'
+    for (const auto& [key, _] : names) {
+        if (numbers.empty() || numbers.back() != key.first) numbers.push_back(key.first);
+    }
+    if (numbers.size() < models.size()) return out;
     for (uint32_t pack = 0; pack < models.size() && pack < places.size(); ++pack) {
         const Reader r{*models[pack]};
         const auto placed = read_placements(*places[pack]);
         uint32_t number = 0;
         for (size_t at = r.find("NDP3", 0); at != npos; ++number) {
             Model& m = out.emplace_back(Model{pack, number, models[pack], at, std::nullopt});
-            const auto name = names.find({pack, number});
+            const auto name = names.find({numbers[pack], number});
             const auto put = name != names.end() ? placed.find(name->second) : placed.end();
             if (put != placed.end()) m.placement = put->second;
             at = r.find("NDP3", at + std::max(r.u32(at + 4), 4u));

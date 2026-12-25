@@ -53,6 +53,40 @@ void stage() {
     // A light map alone: the new light in its place.
     s = whole;
     assert(use_traced_light(s, {{0u, 0u}, 1}, why) && has(s, "tl_mapped(texture(tex1, ") && has(s, "tl_begin();"));
+    // Three light maps in one picture, mixed by a normal map: all three go.
+    const std::string where = "vec2(intBitsToFloat(R[2].x), intBitsToFloat(R[2].y))));\n", normals = "layout(binding = 34) uniform sampler2D tex2;\n";
+    std::string reads = kInputs + "            ivec4 r = floatBitsToInt(texture(tex2, " + where + "            R[8].x = r.x;\n            R[8].y = r.y;\n            R[8].z = r.z;\n";
+    for (const char* reg : {"R[4]", "R[5]", "R[6]"}) {
+        reads += std::string("            ivec4 r = floatBitsToInt(texture(tex1, ") + where;
+        for (const char* c : {".x", ".y", ".z"}) reads += std::string("            ") + reg + c + " = r" + c + ";\n";
+    }
+    for (const char* c : {"x", "y", "z"}) {
+        const std::string v = std::string("].") + c + ")";
+        reads += std::string("            int t") + c + " = floatBitsToInt((intBitsToFloat(R[4" + v + " * intBitsToFloat(R[8].x) + intBitsToFloat(R[5" + v + " * intBitsToFloat(R[8].y) + intBitsToFloat(R[6" + v + " * intBitsToFloat(R[8].z)) * 2.0);\n";
+    }
+    reads += "            ivec4 r = floatBitsToInt(texture(tex0, " + where;
+    const std::string pictures = "layout(binding = 32) uniform sampler2D tex0;\nlayout(binding = 33) uniform sampler2D tex1;\n", three = pixel(pictures + normals, reads);
+    assert(multiplied_pictures(three) && !multiplied_pictures(pixel(pictures, reads))); // (without a normal map: something else)
+    s = three;
+    assert(use_traced_light(s, {{1u, 0u}, 1}, why) && !has(s, "floatBitsToInt(texture(tex1, ") && has(s, "tl_half(texture(tex1, ") && has(s, "floatBitsToInt(texture(tex2, "));
+    // Water whose darkness is painted into its light map keeps it: alone in the new light's place, or left as it is beside the vertex light.
+    LightDraw stream{{0u, 0u}, 1};
+    stream.water = stream.painted = true;
+    s = whole;
+    assert(use_traced_light(s, stream, why) && has(s, "tl_dark(texture(tex1, ") && !has(s, "tl_mapped(texture(tex1, "));
+    stream.vertex.colours = 1;
+    s = whole;
+    assert(use_traced_light(s, stream, why) && has(s, "floatBitsToInt(texture(tex1, ") && !has(s, "tl_half(texture(tex1, "));
+    // A normal map is twice its number less one: no light map, whatever stands with it.
+    std::string bumpy = whole;
+    for (const char* c : {"x", "y", "z"}) {
+        const std::string twice = std::string("(intBitsToFloat(R[4].") + c + ")) * 2.0)";
+        bumpy.replace(bumpy.find(twice), twice.size(), twice.substr(0, twice.size() - 1) + " + (-1.0))");
+    }
+    assert(multiplied_pictures(whole) && !multiplied_pictures(bumpy));
+    // What is shown to a power is so for red, green and blue each.
+    s = whole;
+    assert(use_traced_light(s, {{1u, 0u}, 1}, why) && has(s, "vec3 tl_shown(TlFrame f, vec3 e)"));
     // Haze: by the light at its place.
     s = whole;
     LightDraw haze{{1u, 0u}, -1, true};
@@ -68,6 +102,17 @@ void stage() {
     const uint64_t usual = way.key();
     way.water = true;
     assert(use_traced_light(s, way, why) && has(s, "kTlWater = true;") && has(s, "tl_mirrored(tl_first(cube_dir(") && way.key() != usual);
+    // The title's own water mirrors by a small flat picture (slot 3): our ray's in its place, and what the title makes of it undone in the program that raises it.
+    const std::string read = "floatBitsToInt(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))));\n", raise = "            PV.x = int(0x3FE00000u) + int(0x3F900000u);\n";
+    const std::string rings = "layout(binding = 35) uniform sampler2D tex3;\nlayout(binding = 37) uniform sampler2D tex5;\n", pond = pixel(rings, kInputs + "            ivec4 r = " + read);
+    LightDraw lake{{1u, 0u}, -1};
+    lake.water = true;
+    s = pond;
+    assert(use_traced_light(s, lake, why) && has(s, "ivec4 r = tl_flat_mirror(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))), vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y)), 1.0, 1.0);") && has(s, "tl_begin();"));
+    s = pixel(rings, kInputs + "            ivec4 r = " + read + raise + raise + raise);
+    assert(use_traced_light(s, lake, why) && has(s, ", 1.75, 1.125);"));
+    s = pond;
+    assert(use_traced_light(s, {{1u, 0u}, -1}, why) && !has(s, "tl_flat_mirror(texture")); // (not water)
     // Glass or a wet film before the room: a ray of its own where none was sent before; not water, whose ray was; not what is solid.
     LightDraw pane{{1u, 0u}, 1};
     s = whole;
@@ -78,6 +123,14 @@ void stage() {
     pane.water = pane.painted = true; // (painted water keeps its darkness: kTlWater in tl_light())
     s = whole;
     assert(use_traced_light(s, pane, why) && !has(s, "#define TL_PANE") && has(s, "kTlWater = true;") && has(s, "kTlPainted = true;"));
+    // Ice reads the mirror picture twice: what is behind it gets a ray of its own, in the title's hue alone.
+    s = whole;
+    const std::string cube = "            ivec4 r = floatBitsToInt(texture(tex4, cube_dir(vec2(intBitsToFloat(R[2].x), 0.0), 0.0)));\n";
+    s.insert(s.find(cube), cube);
+    way = {{1u, 0u}, 1};
+    assert(use_traced_light(s, way, why) && has(s, "#define TL_ICE") && has(s, "tl_pane(vec3 way) {") && has(s, "int(tl_ice(cbp8.v[10u].x))"));
+    s = whole;
+    assert(use_traced_light(s, way, why) && !has(s, "#define TL_ICE") && !has(s, "tl_ice("));
     // The far sea keeps the title's own picture, and the picture it mirrors.
     s = whole;
     way = {{0u, 0u}, -1};
@@ -442,6 +495,19 @@ void left_out() {
     assert(out() == 7);
     shown.forget();
     assert(out() == 0 && shown.left_out() == 0);
+    // What this state alone has, when it is gone: missed though in view, and not for being in the way.
+    const float here[3] = {0, 1000, -4000}, beyond[3] = {3000, 1000, -15000};
+    assert(!shown.gone(view, here)); // (no mark: nothing of it is this state's alone)
+    r.marks = {{200, {1, 0, 0}}, {300, {2, 0, 0}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {}, false}};
+    ShownMeshes marked(r);
+    marked.drew(200, r.drawn[1].start, r.drawn[1].at), marked.next(view);
+    assert(!marked.gone(view, here)); // one of the two is still there
+    marked.next(view);
+    assert(marked.gone(view, here) && !marked.gone(view, beyond)); // (the fight is behind it: it may be hidden for the camera)
+    ShownMeshes::View away = view;
+    away.back[2] = -1;
+    marked.next(away);
+    assert(!marked.gone(away, here)); // not in view
     // A draw with as many indices of another make says nothing; a room from a file knows no draws.
     const float start[3] = {9, 0, 0};
     shown.drew(100, start, r.drawn[0].at), draw(1), draw(2), shown.next(view);

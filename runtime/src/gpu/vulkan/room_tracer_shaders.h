@@ -57,7 +57,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, BED = 1u << 15;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14, BED = 1u << 15;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -107,12 +107,13 @@ void from_halves(uvec4 h, out float b[8]) {
 }
 
 // ---- the room's tables
-struct Material { uint flags, test; int picture; uint wrap; float limit, alpha, glow; };
+struct Material { uint flags, test; int picture; uint wrap; float limit, alpha, glow; uint throws; };
 Material material(uint m) {
     m = min(m, B.many.z - 1u);
     uvec4 a = Numbers(B.materials).v[2u * m];
-    vec4 b = uintBitsToFloat(Numbers(B.materials).v[2u * m + 1u]);
-    return Material(a.x, a.y, int(a.z), a.w, b.x, b.y, b.z);
+    uvec4 more = Numbers(B.materials).v[2u * m + 1u];
+    vec4 b = uintBitsToFloat(more);
+    return Material(a.x, a.y, int(a.z), a.w, b.x, b.y, b.z, more.w);
 }
 struct Face { vec3 p[3], n[3]; vec2 u[3]; vec4 c[3]; uint material; };
 uvec4 corners(uint t) {
@@ -197,10 +198,12 @@ float alpha_at(uint t, vec2 b, out Material m) {
 bool layer(Material m, float at) { return B.night.w != 0.0 && (m.flags & BLENDED) != 0u && at < 600.0; }
 // What the place a ray starts from does not count as in its way: from an
 // awning its own other sheet, a hand off; from ground right under a lid (a
-// model the title may hide) the lid.
+// model the title may hide) that lid, all of its model, for the title hides
+// whole models: not the others, which still stand there then.
 bool on_cloth = false, uncovered = false;
+uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from bit 16 on), 0 none
 const float SHEETS = 400.0, UNDER = 3000.0; // mm
-bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u); }
+bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> 16)))); }
 // How much light comes along a ray.
 float passes(vec3 o, vec3 d, float far) {
     if (!fit(o, d, far)) return 1.0;
@@ -229,7 +232,7 @@ bool meets(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out fl
         Material m;
         float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
                            rayQueryGetIntersectionBarycentricsEXT(q, false), m);
-        if (there(m.test, m.limit, a) && !layer(m, rayQueryGetIntersectionTEXT(q, false)) && !skipped_here(m, rayQueryGetIntersectionTEXT(q, false)) && ((m.flags & BLENDED) == 0u || a > 0.5)) rayQueryConfirmIntersectionEXT(q);
+        if (there(m.test, m.limit, a) && !layer(m, rayQueryGetIntersectionTEXT(q, false)) && !skipped_here(m, rayQueryGetIntersectionTEXT(q, false)) && ((m.flags & BLENDED) == 0u || a > ((m.flags & HOLE) != 0u ? any() : 0.5))) rayQueryConfirmIntersectionEXT(q);
     }
     if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
     t = triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true), rayQueryGetIntersectionGeometryIndexEXT(q, true), rayQueryGetIntersectionPrimitiveIndexEXT(q, true));
@@ -257,16 +260,34 @@ float past_sheets(vec3 o, vec3 d, uint own, float far) {
     return s;
 }
 
+// Whose lids stand along a way.
+void find_lids(vec3 o, vec3 d, float far) {
+    if (!fit(o, d, far)) return;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, room, 0u, LAMPS_ALONE, o, 0.001, d, far);
+    for (int i = 0; i < 256 && rayQueryProceedEXT(q); ++i) {
+        Material m;
+        float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
+                           rayQueryGetIntersectionBarycentricsEXT(q, false), m);
+        uvec4 its = uvec4(m.flags >> 16);
+        if ((m.flags & LID) == 0u || !there(m.test, m.limit, a) || any(equal(lids_over, its))) continue;
+        lids_over = lids_over.x == 0u ? uvec4(its.x, lids_over.yzw) : lids_over.y == 0u ? uvec4(lids_over.x, its.x, lids_over.zw) : lids_over.z == 0u ? uvec4(lids_over.xy, its.x, lids_over.w) : lids_over.w == 0u ? uvec4(lids_over.xyz, its.x) : lids_over;
+    }
+}
 // (For all the rays from a place on such a surface.)
 void starts_on(uint own, vec3 p, vec3 flat_one) {
     uint what = material(own).flags;
     on_cloth = (what & CLOTH) != 0u;
     uncovered = false;
     if ((what & UNDER_LID) == 0u) return;
-    vec3 o = p + 2.0 * flat_one;
-    if (passes(o, flat_one, UNDER) > 0.5) return;
+    bool side = abs(flat_one.y) < 0.5; // (of a hole under a lid: it looks into the hole, which may have a lid below as well)
+    vec3 o = p + 2.0 * flat_one, up = side ? vec3(0.0, 1.0, 0.0) : flat_one;
+    if (passes(o, up, UNDER) > 0.5) return;
+    lids_over = uvec4(0u);
+    find_lids(o, up, UNDER);
+    if (side) find_lids(o, -up, UNDER);
     uncovered = true;
-    uncovered = passes(o, flat_one, UNDER) > 0.5;
+    uncovered = passes(o, up, UNDER) > 0.5;
 }
 
 // ---- the points on the triangles
@@ -342,7 +363,7 @@ vec3 light_on(uint t, Four p, vec3 n, vec3 at_room) {
     }
     return e;
 }
-const float THROUGH_CLOTH = 0.3; // (as latte/traced_light.cpp's kTlThroughCloth)
+const float THROUGH = 0.7, THROUGH_CLOTH = 0.3; // (as latte/traced_light.cpp's kTlThrough, kTlThroughCloth)
 
 // What comes along a ray from what it meets: light, and each burst's share.
 // `first`: only from what shines by itself. `behind`: it met the back of
@@ -359,6 +380,15 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     }
     Face f = face(t);
     Material m = material(f.material);
+    if ((m.flags & CLEAR) != 0u) { // (clear water: what is on the other side)
+        o += d * (at + 1.0);
+        if (!meets(o, d, 1e7, ALL, t, b, at)) {
+            if (d.y > 0.0) light = B.sky.xyz;
+            return;
+        }
+        f = face(t);
+        m = material(f.material);
+    }
     vec3 w = vec3(1.0 - b.x - b.y, b);
     if ((m.flags & SKY) != 0u) {
         light = B.night.xyz;
@@ -372,15 +402,15 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     vec3 n = f.n[0] * w.x + f.n[1] * w.y + f.n[2] * w.z, flat_one = unit(cross(f.p[1] - f.p[0], f.p[2] - f.p[0]));
     if (dot(flat_one, n) < 0.0) flat_one = -flat_one;
     bool back = dot(flat_one, d) > 0.0;
-    behind = back && (m.flags & BACKS_HIDDEN) != 0u;
+    behind = back && (m.flags & (BACKS_HIDDEN | THIN)) == BACKS_HIDDEN; // (behind a leaf is no inside)
     if (skipped && behind) return; // (past a curtain, into something closed)
-    if ((m.flags & SHINES) != 0u) { light = c * m.glow; return; }
+    if ((m.flags & SHINES) != 0u) { light = m.throws != 0u ? colour(m.throws) : c * m.glow; return; }
     bool shines = false;
     if ((m.flags & LAMP_PART) != 0u) {
         vec3 k = f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z;
         float q = clamp((most(k) - 0.9) / 0.5, 0.0, 1.0);
         q = q * q * (3.0 - 2.0 * q);
-        if (q > 0.0) { light = c * k * (m.glow * q); shines = true; }
+        if (q > 0.0) { light = m.throws != 0u ? colour(m.throws) * q : c * k * (m.glow * q); shines = true; }
     }
     if (first) return;
     Grid g = grid_of(t);
@@ -399,7 +429,7 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     n = unit(n);
     if (back) n = -n;
     vec3 e = light_on(t, p, n, o + d * at);
-    if ((m.flags & CLOTH) != 0u) e += THROUGH_CLOTH * light_on(t, four(g, b, !back), -n, o + d * at);
+    if ((m.flags & (CLOTH | THIN)) != 0u) e += ((m.flags & THIN) != 0u ? THROUGH : THROUGH_CLOTH) * light_on(t, four(g, b, !back), -n, o + d * at);
     e *= thrown;
     float q = most(e);
     light = q > 6.0 ? e * (6.0 / q) : e;
@@ -407,11 +437,12 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
 // Sample j of n of a burst from o: the way, how far, and what it gives square on.
 float burst_light(uint b, uint j, uint n, vec3 o, out vec3 way, out float far) {
     uint k = min(uint((float(j) + any()) / float(n) * BURST_PLACES), uint(BURST_PLACES) - 1u);
-    vec3 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k].xyz, m = q - B.burst_middle.xyz;
-    way = q - o;
+    vec4 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k];
+    vec3 m = q.xyz - B.burst_middle.xyz;
+    way = q.xyz - o;
     far = max(length(way), 1.0);
     way /= far;
-    return dot(m, m) / (far * far);
+    return (q.w > 0.0 ? q.w * q.w : dot(m, m)) / (far * far);
 }
 vec3 air_place(uint c) {
     uvec3 n = B.air_count.xyz;
@@ -691,6 +722,7 @@ shared uint light[256];
 shared uint bad;
 void main() {
     uint c = min(job.first + gl_WorkGroupID.x, B.air_count.w - 1u), r = gl_LocalInvocationIndex;
+    seed = mixed(c * 64u + r); // (a hole in the sky is met by chance)
     if (r == 0u) bad = 0u;
     barrier();
     vec3 p = air_place(c);
