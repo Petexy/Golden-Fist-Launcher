@@ -1101,7 +1101,11 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   before its camera has its light worked out as if that was not there, but
   only where the lid is right over it, and without that lid's whole model
   alone: another wall that may be hidden some other time still stands then.
-  The side of a hole under a lid counts as ground under it. Far parts keep the title's picture and
+  The side of a hole under a lid counts as ground under it. A wall in both
+  lists has its light where it lies inside another such wall worked out as if
+  that one was gone: its end is seen when the title hides the other.
+  So is an upright face of an under_lids part that is never hidden, inside the
+  thick corner of a wall that is. Far parts keep the title's picture and
   the picture it mirrors. A layer blended over the ground takes the light of
   that ground at its pixel. Still parts that the title gives a key light of
   its own, as people have, take the room's light with the title's relief.
@@ -1111,8 +1115,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   Water that is `painted` as well keeps its darkness, not its hue alone (a
   puddle, a dark river), also where that stands in its light map. `clear`
   water has its bed lit through it. The title's own pond water mirrors by a
-  small flat picture of the sky and the fighters: the traced mirror is read in
-  its place. Ice reads its mirror picture twice, once for what is behind it:
+  small flat picture of the sky and the fighters: the traced mirror is laid
+  over what the title makes of the water's body, by Fresnel's share for water
+  (the title's own share of it is next to nothing). Ice reads its mirror picture twice, once for what is behind it:
   that gets a ray of its own. Glass and wet films are not in the picture of the
   room's nearest surfaces: such a part sends its mirror ray itself.
 - **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no

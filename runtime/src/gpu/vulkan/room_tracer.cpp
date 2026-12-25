@@ -49,7 +49,7 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14, kWall = 1 << 15 };
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -674,6 +674,12 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             uint32_t throws; // (its light where it shines, 0: its picture's)
         };
         std::vector<Row> m;
+        // (A wall that stands against others: under lids and a lid itself, and all of its model with it. A sheet that is a lid alone, in a model that stays, is none.)
+        std::vector<bool> stays;
+        for (const RoomScene::Material& f : scene.materials) {
+            if (f.model >= stays.size() && f.model < 0xFFFF) stays.resize(f.model + 1);
+            if ((f.mesh.flags & RoomLight::kLid) == 0 && f.model < stays.size()) stays[f.model] = true;
+        }
         for (const RoomScene::Material& f : scene.materials) {
             uint32_t flags = (f.mesh.flags & RoomLight::kPainted) != 0 ? kPainted : 0;
             if ((f.mesh.flags & RoomLight::kWater) != 0) flags |= kWater;
@@ -683,7 +689,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             if (hands_light_on(f)) flags |= kThin;
             if ((f.mesh.flags & RoomLight::kClear) != 0) flags |= kClear;
             if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid | std::min(f.model + 1, 0xFFFFu) << 16; // (whose lid it is)
-            if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
+            if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid | ((f.mesh.flags & RoomLight::kLid) != 0 && f.model < stays.size() && !stays[f.model] ? kWall : 0);
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
             if ((f.mesh.flags >> RoomLight::kLayerShift & 3) == 2) flags |= kHole;

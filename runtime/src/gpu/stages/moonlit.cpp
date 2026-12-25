@@ -49,6 +49,8 @@ Hand both() {
     // The garden's walls, which the title hides when they stand before its camera (it leaves a strip 30 cm high, 2/19-27, 1/20-22, 4/9: not in the room).
     for (uint32_t m = 0; m <= 18; ++m) h.lids.push_back({2, m, 0, 99});
     h.under_lids = {{3, 1, 0, 9}, {3, 1, 11, 12}};
+    // Those walls stand against one another: where one is hidden, the next one's end is seen.
+    h.under_lids.insert(h.under_lids.end(), h.lids.begin(), h.lids.end());
     h.loose = {{5, 0, 36}};
     return h;
 }
@@ -58,10 +60,12 @@ Hand garden() {
     h.models = {{0, 2, 4}, {1, 0, 11}, {2, 0, 18}, {3, 0, 1}, {4, 7, 8}, {4, 10, 14}};
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 7, 10, 11}, {4, 7, 25, 26}}) h.cloth.push_back(p);
     h.thin_one_sided.push_back({4, 7, 12, 12});
-    for (const uint32_t m : {7u, 10u, 11u, 12u, 13u}) h.lids.push_back({4, m, 0, 99});
+    for (const uint32_t m : {7u, 10u, 11u, 12u, 13u}) h.lids.push_back({4, m, 0, 99}), h.under_lids.push_back({4, m, 0, 99});
     h.under_lids.push_back({4, 8, 1, 1});
     h.under_lids.push_back({4, 14, 0, 0});
     h.marks = {{4, 7, 8}, {4, 10, 14}}; // (the wall itself is in the title's shadow picture)
+    // In the shade of its walls the eye opens further than in the open moon of the court: a fighter is seen about as well as in the bar's light from the night.
+    h.eye = {1.6f, 0, 1.6f};
     h.air = {{31, 11, 23}, {-11250, 100, -7500}, {750, 750, 750}};
     h.fight = {0, 1300, 1000};
     h.points = {{0, 500, 1000}, 13000, {-24000, -1e9f, -20000}, {24000, 1e9f, 30000}, 1500, 100, 120000};
@@ -78,7 +82,10 @@ Hand court() {
     }
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{1, 12, 19, 19}, {1, 14, 5, 5}, {5, 37, 10, 10}}) h.thin_one_sided.push_back(p);
     for (uint32_t m = 0; m <= 6; ++m) h.thin_one_sided.push_back({4, m, 0, 0});
-    for (const uint32_t m : {12u, 17u, 18u, 19u}) h.lids.push_back({1, m, 0, 99});
+    for (const uint32_t m : {12u, 17u, 18u, 19u}) h.lids.push_back({1, m, 0, 99}), h.under_lids.push_back({1, m, 0, 99});
+    h.lids.push_back({5, 37, 0, 99}); // (the stump is hidden as the whole wall was)
+    h.under_lids.push_back({5, 37, 0, 99});
+    h.under_lids.push_back({1, 14, 0, 0}); // (its end lies in the thick corner of 1/12)
     h.under_lids.push_back({3, 3, 0, 4});
     h.under_lids.push_back({3, 3, 10, 16});
     h.marks = {{1, 12, 19}, {3, 2, 3}, {4, 0, 0}, {4, 4, 5}, {5, 37, 37}}; // (the court's side walls 1/19 are in the title's shadow picture)
