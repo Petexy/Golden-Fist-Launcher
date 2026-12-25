@@ -2209,13 +2209,18 @@ void Renderer::light_free(RayLight* light) {
     RayLight& x = *light;
     // The rule for all of it, whoever lets it go: each submission that reads
     // any of a room, of its passes or their pictures reads one of its frames'
-    // tables too, and is noted there. (One never shown has none, and may go
-    // on any thread; the tracing's own memory never leaves its thread.)
+    // tables too, and is noted there. But a field's tiles: the structure of
+    // what moves names them as soon as the shadow map is drawn, and the light
+    // of that pass may still fail for want of memory; the rays' frames have
+    // those noted. (A room never shown, no mark of it ever seen, has none of
+    // either, and may go on any thread; the tracing's own memory never leaves
+    // its thread.)
     uint64_t last = 0;
     for (const RayLight::Frame& f : x.frames) last = std::max(last, f.value);
+    if (x.marked_frame != 0 && rays_ != nullptr) last = std::max(last, ray_last_use());
     if (last != 0) {
         if (last > submitted_) submit(false);
-        wait_value(last);
+        wait_value(std::min(last, submitted_));
     }
     for (LightPlace* const p : x.places) light_free(p);
     for (const VkPipeline p : {x.draw, x.rays, x.light, x.bursts_in_air, x.vertex_light, x.draw_things, x.thing_rays, x.thing_even, x.mirror, x.mirror_even, x.reach, x.beam}) {

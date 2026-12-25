@@ -628,6 +628,7 @@ private:
     // fight is over. So all of it counts for the pass it was built in, and no longer:
     void ray_pass();                  // the next pass: nothing is built for it yet
     void ray_used();                  // (what is recorded now reads them)
+    uint64_t ray_last_use() const;    // the last submission that builds or reads them (a stage's tiles are among them)
     void ray_let_go(const Buffer& b); // that buffer goes: an extra frame of the last one is not to look for it
     void picture_gone(VkImageView view); // (a texture's or target's)
     void ray_picture_gone(VkImageView view);
