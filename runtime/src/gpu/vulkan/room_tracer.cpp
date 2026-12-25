@@ -40,24 +40,14 @@ struct Block {
     Address burst_places, burst_direct, burst_next, burst_now, air, air_bursts, unused;
     float night[4], air_at[4], air_step[4];
     uint32_t air_count[4], first[4], many[4], more[4], lone[4], lone_more[4];
-    float burst_middle[4], burst_left[8], sky[4];
+    float burst_middle[4], burst_left[8], sky[4], ride[4];
 };
-static_assert(sizeof(Block) == 24 * 8 + 13 * 16);
+static_assert(sizeof(Block) == 24 * 8 + 14 * 16);
 
 struct Job {
     Address block;
     uint32_t first, count, rays, turn;
 };
-
-// A light as RGB9E5; none: 0.
-uint32_t light_word(const float* c) {
-    const float most = std::max({c[0], c[1], c[2]});
-    if (!(most > 0)) return 0;
-    const int e = std::clamp(static_cast<int>(std::floor(std::log2(most))) + 16, 0, 31);
-    const float step = std::exp2(static_cast<float>(e - 24));
-    const auto part = [&](float v) { return std::min(static_cast<uint32_t>(std::max(v, 0.0f) / step + 0.5f), 511u); };
-    return part(c[0]) | part(c[1]) << 9 | part(c[2]) << 18 | static_cast<uint32_t>(e) << 27;
-}
 
 enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14 };
 
@@ -726,6 +716,12 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
         for (int c = 0; c < 3; ++c) b.sky[c] = scene.night[c] * (grey + (scene.sky_low[c] - grey) * b.night[3]);
     }
     b.burst_middle[3] = scene.throws;
+    if (scene.ride.period > 0) { // (the riding lamps stand last)
+        b.ride[0] = scene.ride.period;
+        b.ride[1] = RoomLight::Ride::kParked;
+        while (b.ride[2] < static_cast<float>(lamps) && !RoomLight::Ride::parked(scene.lamps[static_cast<size_t>(b.ride[2])].place[1])) ++b.ride[2];
+        b.ride[3] = static_cast<float>(lamps) - b.ride[2];
+    }
     std::memcpy(b.air_at, scene.air.at, 12);
     std::memcpy(b.air_step, scene.air.step, 12);
     std::memcpy(b.air_count, scene.air.count, 12);
@@ -966,6 +962,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     step("back from the card");
     out.rest.resize(points);
     get(now, out.rest.data(), size_t{points} * 4);
+    join_corners(scene, grids, out.rest);
     for (int i = 0; i < 2; ++i) {
         out.seen[i].resize(points);
         get(seen[i], out.seen[i].data(), size_t{points} * 4);
@@ -1019,6 +1016,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.added = scene.added;
     out.marks = scene.marks;
     out.settings = scene.settings;
+    out.ride = scene.ride;
     out.shown = scene.shown;
     out.eye = scene.eye;
     out.own_looks = scene.own_looks;
@@ -1032,9 +1030,12 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
     out.flares = scene.flares;
+    out.passings = scene.passings;
     out.outdoors = scene.outdoors;
     out.sight = scene.sight;
     out.hair = scene.hair;
+    out.thrown = scene.thrown;
+    out.deep_snow = scene.deep_snow;
     out.backs = scene.backs;
     out.plain_mirrors = scene.plain_mirrors;
     out.drawn = scene.drawn;

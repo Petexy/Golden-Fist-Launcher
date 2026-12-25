@@ -37,6 +37,8 @@ struct Square { // 2 m wide, looking up
     uint32_t squares = 1; // side by side, 3 m apart
     std::vector<uint32_t> wraps{}; // of its textures: 1 repeats, 3 stays (none given: across it repeats, down it stays)
     uint32_t cull = 0x405;
+    uint32_t leaning = 0; // the corners of each square that look along it (bits)
+    bool inside_out = false; // its normals look the other way than its corners go round
 };
 
 File model(const std::vector<Square>& parts) {
@@ -78,7 +80,8 @@ File model(const std::vector<Square>& parts) {
             u16(indices, 0xFFFF);
             for (int k = 0; k < 4; ++k) {
                 f32(vertices, (k < 2 ? -1000.0f : 1000.0f) + 3000.0f * float(q)), f32(vertices, 0), f32(vertices, k & 1 ? 1000.0f : -1000.0f);
-                for (const float n : {0.0f, 1.0f, 0.0f, 0.0f}) u16(vertices, half(n));
+                const bool leans = s.leaning >> k & 1;
+                for (const float n : {leans ? 1.0f : 0.0f, leans ? 0.0f : s.inside_out ? -1.0f : 1.0f, 0.0f, 0.0f}) u16(vertices, half(n));
                 for (const float c : {1.0f, 0.5f, 0.25f, 1.0f}) u16(vertices, half(c));
                 u16(vertices, half(k < 2 ? 0.0f : 1.0f)), u16(vertices, half(k & 1 ? 1.0f : 0.0f));
             }
@@ -207,6 +210,34 @@ void outdoors() {
     other = h;
     other.as_is = {{0, 0, 2, 2}};
     assert(read_scene(files, other, s, why) && s.materials.size() == 7 && s.shades.empty() && s.as_is.size() == 1 && s.as_is[0].indices == 5 && near(s.as_is[0].place[2], -1000));
+    // A body that rides past: parked far below, its lamps with it and last; its marks are its own.
+    other = h;
+    other.rides = {{0, 0, 0}};
+    other.ride_period = 9000;
+    other.marks = {{0, 1, 1}};
+    other.stands = {};
+    other.kinds = {{100, false, {{180, {1, 1, 1}}}}};
+    other.riding_lamps = {{0, {1, 2, 3}, {0, -1, 0}}};
+    {
+        const std::vector<File> two = {files[0], pack("NUD ", {model({bytes, plain}), model({plain})}), files[2], files[3], files[4]};
+        RoomScene still;
+        Hand as_one = h;
+        as_one.sky = other.sky = {};
+        assert(read_scene(two, as_one, still, why) && still.ride.period == 0);
+        const bool good = read_scene(two, other, s, why);
+        if (!good) std::fprintf(stderr, "%s\n", why.c_str());
+        assert(good && s.ride.period == 9000 && !s.ride.marks.empty() && !s.marks.empty() && s.lamps.size() == 2);
+        assert(near(s.lamps[1].place[1], 2 + RoomLight::Ride::kParked) && !RoomLight::Ride::parked(s.lamps[0].place[1]));
+        size_t parked = 0;
+        for (size_t i = 0; i < s.vertices.size(); ++i) {
+            const bool rides = RoomLight::Ride::parked(s.vertices[i].place[1]);
+            parked += rides;
+            assert(std::fabs(s.vertices[i].place[1] - still.vertices[i].place[1] - (rides ? RoomLight::Ride::kParked : 0)) < 1 && s.vertices[i].place[0] == still.vertices[i].place[0]);
+        }
+        assert(parked != 0 && parked < s.vertices.size());
+        other.ride_period = 0;
+        assert(!read_scene(two, other, s, why));
+    }
     // Unless the list names it; and indoors as ever, but for the light in bytes.
     other = h;
     other.shining = {{0, 0, 1, 1}};
@@ -258,6 +289,23 @@ void outdoors() {
             assert(n[0] * (s.vertices[v].place[0] - middle[0]) + n[2] * (s.vertices[v].place[2] - middle[2]) > 500);
         }
     }
+    // A slab's top whose corners have its edge's direction: with the list its face's, all others as they are, and no triangle more.
+    Square slab;
+    slab.squares = 3, slab.leaning = 0b1000;
+    std::vector<File> paved = files;
+    paved[1] = pack("NUD ", {model({slab, plain}), model({sky})});
+    const auto leaning = [&] {
+        return std::count_if(s.triangles.begin(), s.triangles.end(), [&](const auto& t) { return t.material == 0 && std::any_of(t.corner, t.corner + 3, [&](uint32_t v) { return s.vertices[v].normal[1] < 0.5f; }); });
+    };
+    assert(read_scene(paved, h, s, why) && leaning() > 0);
+    const size_t triangles = s.triangles.size(), corners = s.vertices.size();
+    other = h;
+    other.faces = {{0, 0, 0, 0}};
+    assert(read_scene(paved, other, s, why) && leaning() == 0 && s.triangles.size() == triangles && s.vertices.size() > corners);
+    slab.leaning = 0b1100; // (one of the two triangles has all but one corner along it: the part says which side is up)
+    paved[1] = pack("NUD ", {model({slab, plain}), model({sky})});
+    assert(read_scene(paved, other, s, why) && leaning() == 0);
+    assert(read_scene(files, h, s, why));
     // Each material knows its model: lids are told apart by it.
     assert(s.materials[0].model == 0 && s.materials.back().model == 1);
     // The list of names may begin at a later pack: the packs there are go by its numbers, in order.
@@ -268,8 +316,9 @@ void outdoors() {
     assert(read_scene(later, h, moved, why) && moved.triangles.size() == s.triangles.size() && moved.vertices[0].place[0] == s.vertices[0].place[0]);
     // A fire on a sheet of two moments, one white, one black: a burst's share of its own from where the first glows, and its light by the moment, round and round.
     other = h;
+    other.thrown = 3;
     other.flares = {{{0, 0, 7, 7}, 2, 1, 10, 3000, {4, 2, 0}}};
-    assert(read_scene(files, other, s, why) && s.bursts.size() == 1 && s.bursts[0].from == 3000 && s.bursts[0].points.size() >= 4 && s.flares.size() == 1 && s.flares[0].burst == 0 && s.flares[0].known.indices == 5);
+    assert(read_scene(files, other, s, why) && s.bursts.size() == 1 && s.bursts[0].from == 3000 && s.bursts[0].points.size() >= 4 && s.thrown == 3 && s.flares.size() == 1 && s.flares[0].burst == 0 && s.flares[0].known.indices == 5);
     assert(near(s.flares[0].at(0), 1) && near(s.flares[0].at(0.5f), 0.5f) && s.flares[0].at(1) == 0 && s.flares[0].at(5) == 0 && near(s.flares[0].at(20), 1) && s.flares[0].at(-1) == 0 && near(s.flares[0].colour[0], 4));
     for (size_t i = 0; i < s.bursts[0].points.size(); i += 4) assert(near(s.bursts[0].points[i + 1], 1000)); // (on the sheet, which lies 1 m up)
     other.flares[0].sheet.first = 30;
@@ -392,6 +441,19 @@ int main() {
     assert(!read_scene(files, other, s, why) && !why.empty());
     assert(!read_scene({files.data(), 3}, h, s, why) && !read_scene({files.data() + 1, 3}, h, s, why) && !read_scene({}, h, s, why));
 
+    // A picture that is no blocks but plain texels, alpha first: a sky's. One of a kind we do not know: no scene.
+    {
+        std::vector<File> smooth(files.begin(), files.end());
+        File& f = smooth.back();
+        f[16 + 0x13] = 17, f[16 + 0x15] = 2, f[16 + 0x17] = 2;
+        for (size_t i = 0; i < 16; ++i) f[f.size() - 16 + i] = static_cast<uint8_t>(i + 1);
+        assert(read_scene(smooth, h, s, why));
+        const auto is = [](const RoomLight::Picture& p) { return p.width == 2 && p.height == 2 && p.pixels.size() == 16 && p.pixels[0] == 2 && p.pixels[2] == 4 && p.pixels[3] == 1 && p.pixels[15] == 13; };
+        assert(std::any_of(s.pictures.begin(), s.pictures.end(), is));
+        f[16 + 0x13] = 5;
+        assert(!read_scene(smooth, h, s, why));
+    }
+
     // What keeps the title's look: known by its strip (none of fewer than 32), and marked for the shaders.
     other = h;
     other.far = {{0, 0, 0, 1}};
@@ -438,6 +500,17 @@ int main() {
     other.movers = {{0, 1, 1}};
     assert(read_scene(files, other, s, why) && s.field.tiles.empty());
 
+    // A train's windows: a row of bursts along its way, each lit by as much of the train as is before it, round after round.
+    other.movers.clear();
+    other.passings = {{{0, 1, 1}, {0, 0, 2}, -30000, -10000, 10000, 60000, 10, {-11000, 1800, 0}, 8000, 3, 1000, {2, 1, 0}}};
+    assert(read_scene(files, other, s, why) && s.passings.size() == 1 && s.passings[0].cars.empty() && s.bursts.size() == 3 && s.passings[0].bursts == 3 && s.bursts[1].from == 1000); // (none of its cars is a mover: it is never seen)
+    float middle_of = 0;
+    for (size_t i = 0; i < s.bursts[1].points.size(); i += 4) middle_of += s.bursts[1].points[i + 2] * s.bursts[1].points[i + 3];
+    assert(near(middle_of, 8000));
+    const RoomLight::Passing& train = s.passings[0];
+    assert(train.share(0, 0) == 0 && near(train.share(0, 10000), 0.5f) && near(train.share(0, 14000), 1) && near(train.share(1, 18000), 0.5f) && train.share(0, 40000) == 0 && train.share(0, 60000) == 0);
+    assert(near(train.gone(5000, 1), 15000) && near(train.gone(5000, 10), 5000) && train.share(0, -1) == 0);
+
     // A part whose whole face is a lamp throws what the list says, the others what their picture has; a lamp that stands for
     // a share of it has no spot of its own; and of the pieces that break off some say that something is gone.
     other = h;
@@ -451,6 +524,31 @@ int main() {
     const float with_spot = s.lamps[0].cone[0][2];
     for (Hand::Kind& k : other.kinds) k.flush = true;
     assert(read_scene(files, other, s, why) && with_spot == 0 && s.lamps[0].cone[0][2] == 1);
+
+    // A beam's length and strength go with its lamp; without them it is as ever.
+    other = h;
+    other.kinds[1].reaches = 9000, other.kinds[1].haze = 0.5f;
+    assert(read_scene(files, h, s, why) && s.lamps[1].cone[0][3] == 0 && s.lamps[1].cone[1][3] == 0);
+    assert(read_scene(files, other, s, why) && s.lamps[1].cone[0][3] == 9000 && s.lamps[1].cone[1][3] == 0.5f && s.lamps[0].cone[0][3] == 0);
+
+    // What is seen from one side has its normals there, however its file has them; what is seen from both keeps them.
+    {
+        Square good, bad, both;
+        bad.inside_out = both.inside_out = true, both.cull = 0;
+        std::vector<File> turned = files;
+        turned[1] = pack("NUD ", {model({good, bad, both, Square{}}), model({Square{}, Square{}}), model({Square{}})});
+        Hand t{};
+        t.models = {{0, 0, 0}};
+        t.marks = {{0, 0, 0}};
+        t.overcast = true;
+        t.kinds = {{100, false, {{180, {1, 1, 1}}}}};
+        t.lamps = {{0, {0, 5000, 0}, {0, -1, 0}}};
+        t.air = h.air;
+        assert(read_scene(turned, t, s, why) || !why.empty());
+        assert(s.vertices.size() >= 12);
+        const float up = s.vertices[0].normal[1];
+        assert(std::fabs(up) > 0.9f && s.vertices[4].normal[1] == up && s.vertices[8].normal[1] == -up);
+    }
 
     // Damaged files never read outside themselves and never give an index that leads out of its table.
     uint32_t dice = 1;

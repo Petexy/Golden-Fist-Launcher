@@ -53,6 +53,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bl
     vec4 burst_middle; // (and to which power of its colour a surface throws light on)
     vec4 burst_left[2]; // how much of each the far houses leave
     vec4 sky;           // what a way up brings that meets nothing
+    vec4 ride;          // RoomLight::Ride: its period (0: none), so far off it is parked; the first of its lamps, how many
 } ;
 layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint rays; uint turn; } job;
 #define B Block(job.block)
@@ -206,8 +207,17 @@ bool on_cloth = false, uncovered = false;
 uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from bit 16 on), 0 none
 const float SHEETS = 400.0, UNDER = 3000.0; // mm
 bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> 16)))); }
+// The body that rides past the other (RoomLight::Ride): a ray asks the one it
+// starts from, then the other, as it stands at some moment of the ride. (From
+// the riding one only where it meets nothing of its own: what stands still is
+// past any place of it so soon that its shade there does not count.)
+bool parked(vec3 p) { return B.ride.x > 0.0 && p.y < B.ride.y * 0.5; }
+vec3 across(vec3 o) {
+    float s = B.ride.y + any() * B.ride.x;
+    return vec3(0.0, parked(o) ? -s : s, 0.0);
+}
 // How much light comes along a ray.
-float passes(vec3 o, vec3 d, float far) {
+float passes_here(vec3 o, vec3 d, float far) {
     if (!fit(o, d, far)) return 1.0;
     float left = 1.0;
     rayQueryEXT q;
@@ -223,7 +233,11 @@ float passes(vec3 o, vec3 d, float far) {
     }
     return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? 0.0 : left;
 }
-bool meets(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out float at) {
+float passes(vec3 o, vec3 d, float far) {
+    float left = passes_here(o, d, far);
+    return left > 0.0 && B.ride.x > 0.0 && !parked(o) ? left * passes_here(o + across(o), d, far) : left;
+}
+bool meets_here(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out float at) {
     t = 0u;
     b = vec2(0.0);
     at = 0.0;
@@ -242,6 +256,34 @@ bool meets(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out fl
     at = rayQueryGetIntersectionTEXT(q, true);
     return true;
 }
+bool meets(vec3 o, vec3 d, float far, uint which, out uint t, out vec2 b, out float at) {
+    bool met = meets_here(o, d, far, which, t, b, at);
+    if (B.ride.x <= 0.0 || (met && parked(o))) return met;
+    uint u;
+    vec2 c;
+    float there;
+    if (!meets_here(o + across(o), d, met ? at : far, which, u, c, there)) return met;
+    t = u;
+    b = c;
+    at = there;
+    return true;
+}
+// Light of the riding lamps on what stands still, evened out over the ride: a
+// few of them, each at some moment. The way it comes from, and how much.
+vec3 riding_light(uint j, uint n, vec3 o, out vec3 way) {
+    uint first = uint(B.ride.z), all = uint(B.ride.w);
+    way = vec3(0.0, 1.0, 0.0);
+    if (all == 0u) return vec3(0.0);
+    uint l = first + min(uint((float(j) + any()) / float(n) * float(all)), all - 1u);
+    vec3 from = o + across(o), to;
+    float far;
+    vec3 e = lamp_light(l, from, to, far);
+    vec3 d = lamp_place(l, j) - from;
+    far = max(length(d), 1e-3);
+    way = d / far;
+    if (most(e) * float(all) < 1e-5) return vec3(0.0);
+    return e * (float(all) * passes_here(o, way, far - HOUSING) * passes_here(from, way, far - HOUSING));
+}
 // A sheet whose back the camera skips (a curtain) must not keep the light off
 // the same mesh's sheet behind it: how far a ray goes on past such ones.
 float past_sheets(vec3 o, vec3 d, uint own, float far) {
@@ -251,7 +293,7 @@ float past_sheets(vec3 o, vec3 d, uint own, float far) {
         uint t;
         vec2 b;
         float at, l = min(400.0, far - s - 1.0);
-        if (l < 1.0 || !meets(o + d * s, d, l, LAMPS_ALONE, t, b, at)) break;
+        if (l < 1.0 || !meets_here(o + d * s, d, l, LAMPS_ALONE, t, b, at)) break;
         uvec4 q = corners(t);
         if (q.w != own) break;
         Rows v = Rows(B.vertices);
@@ -284,12 +326,12 @@ void starts_on(uint own, vec3 p, vec3 flat_one) {
     if ((what & UNDER_LID) == 0u) return;
     bool side = abs(flat_one.y) < 0.5; // (of a hole under a lid: it looks into the hole, which may have a lid below as well)
     vec3 o = p + 2.0 * flat_one, up = side ? vec3(0.0, 1.0, 0.0) : flat_one;
-    if (passes(o, up, UNDER) > 0.5) return;
+    if (passes_here(o, up, UNDER) > 0.5) return;
     lids_over = uvec4(0u);
     find_lids(o, up, UNDER);
     if (side) find_lids(o, -up, UNDER);
     uncovered = true;
-    uncovered = passes(o, up, UNDER) > 0.5;
+    uncovered = passes_here(o, up, UNDER) > 0.5;
 }
 
 // ---- the points on the triangles
@@ -399,6 +441,7 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
         }
         return;
     }
+    vec3 there = B.ride.x > 0.0 ? f.p[0] * w.x + f.p[1] * w.y + f.p[2] * w.z : o + d * at; // (in its own body)
     vec3 c = picture(m, f.u[0] * w.x + f.u[1] * w.y + f.u[2] * w.z, 1.0).xyz;
     vec3 n = f.n[0] * w.x + f.n[1] * w.y + f.n[2] * w.z, flat_one = unit(cross(f.p[1] - f.p[0], f.p[2] - f.p[0]));
     if (dot(flat_one, n) < 0.0) flat_one = -flat_one;
@@ -413,9 +456,11 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
         q = q * q * (3.0 - 2.0 * q);
         if (q > 0.0) { light = m.throws != 0u ? colour(m.throws) * q : c * k * (m.glow * q); shines = true; }
     }
-    if (first) return;
+    // (What shines through something the lamps light as all else: a pane over a lit panel, a screen.)
+    vec3 own = !shines && (m.flags & LAMP_PART) == 0u && m.throws != 0u ? colour(m.throws) : vec3(0.0);
+    if (first) { light += own; return; }
     Grid g = grid_of(t);
-    if (g.steps.x == 0u) return;
+    if (g.steps.x == 0u) { light += own; return; }
     if ((m.flags & PAINTED) != 0u) {
         vec3 k = f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z;
         c *= (m.flags & WATER) != 0u ? k : k / max(most(k), 1e-3); // (dark water: its darkness is its own)
@@ -429,11 +474,11 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     if (shines) return;
     n = unit(n);
     if (back) n = -n;
-    vec3 e = light_on(t, p, n, o + d * at);
-    if ((m.flags & (CLOTH | THIN)) != 0u) e += ((m.flags & THIN) != 0u ? THROUGH : THROUGH_CLOTH) * light_on(t, four(g, b, !back), -n, o + d * at);
+    vec3 e = light_on(t, p, n, there);
+    if ((m.flags & (CLOTH | THIN)) != 0u) e += ((m.flags & THIN) != 0u ? THROUGH : THROUGH_CLOTH) * light_on(t, four(g, b, !back), -n, there);
     e *= thrown;
     float q = most(e);
-    light = q > 6.0 ? e * (6.0 / q) : e;
+    light = (q > 6.0 ? e * (6.0 / q) : e) + own;
 }
 // Sample j of n of a burst from o: the way, how far, and what it gives square on.
 float burst_light(uint b, uint j, uint n, vec3 o, out vec3 way, out float far) {
@@ -469,6 +514,7 @@ void main() {
     if (g.steps.x == 0u) { Shares(B.reached).v[i] = 0.0; return; }
     seed = mixed(i);
     Face f = face(t);
+    if (parked(f.p[0]) != parked(Rows(B.lamps).v[l * 10u].xyz)) { Shares(B.reached).v[i] = 0.0; return; }
     vec3 flat_one = unit(cross(f.p[1] - f.p[0], f.p[2] - f.p[0]));
     if (dot(flat_one, f.n[0] + f.n[1] + f.n[2]) < 0.0) flat_one = -flat_one;
     uint n = min(job.rays, (g.steps.x + 1u) * (g.steps.y + 1u));
@@ -482,7 +528,7 @@ void main() {
         vec3 o = p + flat_one * (c > 0.0 ? 2.0 : -2.0);
         starts_on(f.material, p, flat_one * (c > 0.0 ? 1.0 : -1.0));
         if ((g.start & 4u) != 0u) c = abs(c);
-        if (c <= 0.0 || most(e) <= 0.0) continue;
+        if (c <= 0.0 || most(e) <= (B.ride.x > 0.0 ? 5e-4 : 0.0)) continue; // (a house as high has hundreds of lamps, next to none of which reach here)
         d = lamp_place(l, j) - o;
         far = max(length(d), 1e-3);
         d /= far;
@@ -545,6 +591,11 @@ void main() {
             if (c <= 0.0 || most(e) <= 0.0 || dot(p.flat_one, d) < -0.2) continue;
             rest += e * (c * share(l, l == 0u ? 16u : job.rays, o, p.flat_one, p.material));
         }
+    }
+    const uint RIDING = 128u;
+    for (uint j = 0u; j < RIDING && B.ride.w > 0.0 && !parked(p.p); ++j) {
+        vec3 e = riding_light(j, RIDING, o, d);
+        if (dot(d, p.flat_one) > 0.0) rest += e * (max(0.0, dot(p.n, d)) / float(RIDING));
     }
     Words(B.others).v[i] = packed(rest);
     Words(B.seen[0]).v[i] = packUnorm4x8(low);
@@ -697,7 +748,7 @@ void main() {
     seed = mixed(i);
     vec3 p = air_place(c), d;
     float far, v = 0.0;
-    if (most(lamp_light(l, p, d, far)) > 0.0) {
+    if (most(lamp_light(l, p, d, far)) > 0.0 && parked(p) == parked(Rows(B.lamps).v[l * 10u].xyz)) {
         for (uint j = 0u; j < job.rays; ++j) {
             d = lamp_place(l, j) - p;
             far = max(length(d), 1e-3);
@@ -713,6 +764,7 @@ void main() {
 constexpr std::string_view kAir = R"(
 layout(local_size_x = 64) in;
 shared uint light[256];
+shared uvec2 rode[1024];
 shared uint bad;
 void main() {
     uint c = min(job.first + gl_WorkGroupID.x, B.air_count.w - 1u), r = gl_LocalInvocationIndex;
@@ -725,6 +777,12 @@ void main() {
         bool behind;
         vec3 e;
         bring(p, vec3(s * cos(f), z, s * sin(f)), false, false, e, none, 0.0, behind, false);
+        if (B.ride.w > 0.0) { // (the riding lamps' light, with that from the way it comes from: put where the sum takes it for one of the 256)
+            for (uint k = 0u; k < 4u; ++k) {
+                vec3 to, q = riding_light((r + j * 64u) * 4u + k, 1024u, p, to);
+                rode[(r + j * 64u) * 4u + k] = uvec2(packed(q), packSnorm4x8(vec4(to, 0.0)));
+            }
+        }
         light[r + j * 64u] = packed(e);
         if (behind) atomicAdd(bad, 1u);
     }
@@ -736,6 +794,10 @@ void main() {
         float i = float(k) + 0.5, z = 1.0 - i / 128.0, f = i * 2.3999632 + float(c), s = sqrt(max(0.0, 1.0 - z * z));
         waves(vec3(s * cos(f), z, s * sin(f)), y);
         sum += colour(light[k]) * (y[r] * (12.56637 / 256.0));
+    }
+    for (uint k = 0u; k < 1024u && B.ride.w > 0.0; ++k) {
+        waves(unit(unpackSnorm4x8(rode[k].y).xyz), y);
+        sum += colour(rode[k].x) * (y[r] * (3.14159 / 1024.0));
     }
     // (Lamps that stand in no cell's list.)
     for (uint l = 0u; l < B.many.w; ++l) {

@@ -641,6 +641,7 @@ private:
         uint8_t cull = 0; // 1 front, 2 back
         bool counter_clockwise = true, tested = false, strands = false;
         bool loose = false; // a broken piece of the stage
+        bool snow = false;  // a block of the deep snow: lit as ground is
         bool ground = false; // of a tile of the stage's field: `picture` and `corners` are known
         uint32_t ground_part = 0;
         const LightPlace* place = nullptr; // (whose tile it is: the title may show another of the stage's by now)
@@ -699,6 +700,7 @@ private:
     void light_set(LightPlace& place);
     void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;
     void light_eye(latte::TracedFrame& t, const LightPlace& place) const;
+    void light_thrown(latte::TracedFrame& t, const ShaderModule* vs, const latte::abi::DrawConstants& dc) const;
     bool light_own_look(const Draw& d) const;
     VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
     void light_moving(const latte::TracedFrame& t);
@@ -725,6 +727,7 @@ private:
     void light_stage(float out[16]) const;
     size_t light_shows() const;
     bool light_from_stage(const float world[16], float out[16]) const;
+    void light_ride(float out[3], bool as_seen = false) const;
     void light_statistics();
     // With TTT2_CHECK_ADDRESSES (memory_watch.h), before each submission: every
     // address in the tables its commands read is one that lives.

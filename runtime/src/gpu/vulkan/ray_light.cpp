@@ -39,6 +39,7 @@
 
 #include "gpu/latte.h"
 #include "gpu/gpu.h"
+#include "gpu/deep_snow.h"
 #include "gpu/room_light.h"
 #include "gpu/stage_fireworks.h"
 #include "gpu/stage_load.h"
@@ -123,7 +124,7 @@ void main() {
     TlRows v = TlRows(f.vertices);
     vec4 p = v.v[c * 5u];
     at = vec3(p.w, v.v[c * 5u + 1u].w, v.v[c * 5u + 4u].w);
-    vec3 d = tl_world_point(f, p.xyz) - f.eye.xyz;
+    vec3 d = tl_world_point(f, p.xyz + tl_ride(f, p.xyz)) - f.eye.xyz;
     float z = dot(d, f.back.xyz);
     gl_Position = vec4(dot(d, f.right.xyz) / f.lens.x, dot(d, f.up.xyz) / f.lens.y, z * f.lens.z + f.lens.w, -z);
     gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
@@ -153,7 +154,7 @@ vec3 tl_room_colour(TlFrame f, uint t, vec2 b, float wide) {
 }
 vec3 tl_thing_colour(TlFrame f, uint g, uint k, vec2 b, float wide) {
     int i = int(tl_thing(f, g, 3u).x);
-    if (i < 0) return vec3(0.25);
+    if (i < 0) return tl_thing(f, g, 3u).y != 0u ? tl_unpack(tl_thing(f, g, 3u).y) : vec3(0.25);
     vec3 p[3], n;
     vec2 u[3];
     for (uint j = 0u; j < 3u; ++j) {
@@ -579,6 +580,7 @@ struct Surface {
     uvec2 lamps;
     vec2 b;
     vec3 p, n, flat_one; // in the room
+    vec3 rode;           // from there to where it is now
     vec4 colour;
     vec2 uv, along_x, along_y; // its place in its pictures, and a pixel's steps
     float deep;
@@ -598,7 +600,8 @@ Surface surface(TlFrame f, ivec2 pixel, uint t) {
     uvec3 at = c.xyz * 5u;
     vec4 a0 = v.v[at.x], b0 = v.v[at.y], c0 = v.v[at.z], a1 = v.v[at.x + 1u], b1 = v.v[at.y + 1u], c1 = v.v[at.z + 1u];
     vec3 e1 = b0.xyz - a0.xyz, e2 = c0.xyz - a0.xyz, g = cross(e1, e2);
-    vec3 r = tl_room_point(f, f.eye.xyz) - a0.xyz;
+    s.rode = tl_ride(f, a0.xyz);
+    vec3 r = tl_room_point(f, f.eye.xyz) - s.rode - a0.xyz;
     vec3 way = tl_room_way(f, tl_view(f, vec2(pixel) + 0.5));
     vec3 way_x = tl_room_way(f, tl_view(f, vec2(pixel) + vec2(1.5, 0.5))), way_y = tl_room_way(f, tl_view(f, vec2(pixel) + vec2(0.5, 1.5)));
     float i = 1.0 / max(dot(g, g), 1e-20), over = dot(g, r);
@@ -610,7 +613,7 @@ Surface surface(TlFrame f, ivec2 pixel, uint t) {
     s.b = clamp(parts(r + way * s.deep, e1, e2, g, i), vec2(0.0), vec2(1.0));
     vec2 bx = parts(r - way_x * (over / dx), e1, e2, g, i), by = parts(r - way_y * (over / dy), e1, e2, g, i);
     vec3 w = vec3(1.0 - s.b.x - s.b.y, s.b);
-    s.p = tl_room_point(f, f.eye.xyz) + way * s.deep;
+    s.p = tl_room_point(f, f.eye.xyz) - s.rode + way * s.deep;
     s.colour = v.v[at.x + 4u] * w.x + v.v[at.y + 4u] * w.y + v.v[at.z + 4u] * w.z;
     vec3 n = a1.xyz * w.x + b1.xyz * w.y + c1.xyz * w.z;
     s.flat_one = tl_unit(g);
@@ -658,6 +661,10 @@ void one(TlFrame f, ivec2 pixel) {
         return;
     }
     normal.w[i] = small_normal(s.n, 1u);
+    if (f.ride.w != 0.0 && s.p.y < f.ride.w) { // (it rides past: none of what moves with the fight comes near it)
+        shadow.w[i] = ~0u;
+        return;
+    }
     int cell = tl_cell(pixel);
     tl_seed = tl_mix(i * 7u + 3u);
     vec4 open = vec4(1.0);
@@ -756,7 +763,7 @@ void main() {
         vec3 d = normalize(tl_basis(tl_unit(reflect(way, s.n))) * vec3(r * cos(a), r * sin(a), 1.0));
         if (dot(d, s.flat_one) < 0.0) d = tl_unit(d - s.flat_one * (1.02 * dot(d, s.flat_one)));
         tl_holes = (s.mesh[0].x & 4096u) != 0u;
-        vec3 c = tl_look(f, tl_world_point(f, s.p + 2.0 * s.flat_one), tl_world_way(f, d), 0.011);
+        vec3 c = tl_look(f, tl_world_point(f, s.p + s.rode + 2.0 * s.flat_one), tl_world_way(f, d), 0.011);
         if (tl_holes && tl_lamp_number(s.lamps, 0) == 0u) { // (water: the sun in its small waves, a soft glint as wide as they are steep)
             vec3 to_sun;
             float far;
@@ -840,7 +847,7 @@ void main() {
     }
     float through = tl_through(what);
     if (through > 0.0) e += through * open.x * tl_stored(f, s.t, s.b, !s.behind, s.p, -s.n);
-    if ((s.grid.z & 16u) != 0u) e = tl_in_air(f, s.p, s.n) * mix(0.45, 1.0, open.z);
+    if ((s.grid.z & 16u) != 0u) e = tl_in_air(f, s.p + s.rode, s.n) * mix(0.45, 1.0, open.z);
     e *= f.strength.x;
     if ((what & 4u) != 0u) { // (a lamp's own parts glow where the title's light on them is above 1)
         float glow = clamp((tl_top(s.colour.xyz) - 0.9) / 0.5, 0.0, 1.0);
@@ -903,10 +910,10 @@ void main() {
     vec3 way = normalize(tl_basis(tl_unit(l.v[lamp + 1u].xyz)) * vec3(g * 0.56, 1.0)), from = l.v[lamp].xyz + 250.0 * way;
     uint t, k;
     vec2 b;
-    float far = 3200.0, near;
-    bool met = tl_room_nearest(f, from, way, 3200.0, t, b, far);
+    float shows = l.v[lamp + 2u].w > 0.0 ? l.v[lamp + 2u].w : 3300.0, most = shows - 100.0, far = most, near;
+    bool met = tl_room_nearest(f, from, way, most, t, b, far);
     vec3 at = tl_world_point(f, from), d = tl_world_way(f, way);
-    if (tl_nearest(f, at, d, met ? far : 3200.0, t, k, b, near)) {
+    if (tl_nearest(f, at, d, met ? far : most, t, k, b, near)) {
         met = true;
         far = near;
     }
@@ -943,13 +950,15 @@ void main() {
     vec3 view = tl_room_way(f, tl_view(f, vec2(pixel) + 0.5)), o = tl_room_point(f, f.eye.xyz), sum = vec3(0.0);
     float longer = length(view), end = min(deep * longer, 1e6);
     vec3 d = view / max(longer, 1e-6);
-    const float kLong = 3300.0, kWide = 0.55;
+    const float kWide = 0.55;
     float start = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
     TlRows lamps = TlRows(f.lamps);
     for (uint c = 0u; c < min(f.many.y, 8u); ++c) {
         uint lamp = min(f.beam_lamps[c >> 2][c & 3u], f.counts.w - 1u) * 10u;
         vec3 place = lamps.v[lamp].xyz, axis = tl_unit(lamps.v[lamp + 1u].xyz);
         int cones = clamp(int(lamps.v[lamp + 1u].w), 0, 4);
+        float shows = lamps.v[lamp + 2u].w, strong = shows > 0.0 ? lamps.v[lamp + 3u].w : abs(place.x) > 3000.0 ? 0.7 : 1.0;
+        float kLong = shows > 0.0 ? shows : 3300.0;
         vec3 to = place - o;
         float middle = dot(to, d);
         vec3 off = to - d * middle;
@@ -1004,7 +1013,7 @@ void main() {
             }
             float soft = far < 450.0 ? far * far / (450.0 * 450.0) : pow(far / 450.0, 0.9);
             float haze = 0.55 + 0.9 * (0.65 * cloud(x / 520.0) + 0.35 * cloud(x / 190.0));
-            sum += e * ((abs(place.x) > 3000.0 ? 0.7 : 1.0) * seen * 1e6 / max(far * far, 1e5) / 3.14159 * soft * fades * haze * each * 1e-3);
+            sum += e * (strong * seen * 1e6 / max(far * far, 1e5) / 3.14159 * soft * fades * haze * each * 1e-3);
         }
     }
     uint out_at = uint(p.y * half_size.x + p.x) * 2u;
@@ -1169,9 +1178,12 @@ struct Renderer::LightPlace {
     std::vector<List> draws;
     std::vector<RoomLight::OwnLook> painted, plain;
     std::vector<RoomLight::Loose> shades, water, small_looks, as_is;
+    RoomLight::Ride ride;
     std::vector<RoomLight::Flare> flares;
+    std::vector<RoomLight::Passing> passings;
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: plain_mirrors)
+    float thrown = 0;
     float sight = 9e5f, hair = 0;
     RoomLight::Eye eye;
     bool backs = false;
@@ -1216,7 +1228,7 @@ struct Renderer::LightPlace {
     VkDeviceAddress burst_seen = 0, burst_air = 0;
     Buffer air_now;
     VkDeviceSize memory = 0;
-    bool strongest_leads = false;
+    bool strongest_leads = false, deep_snow = false, ground_mirrors = false;
 };
 
 struct Renderer::RayLight {
@@ -1227,6 +1239,8 @@ struct Renderer::RayLight {
     static constexpr size_t kPlaces = 2;
     LightPlace* places[kPlaces] = {}; // whole, broken; the second comes a little later
     size_t here = 0;                  // which of them the title shows
+    uint64_t snow_seen = 0;           // the last frame with deep snow in it
+    float exposure = 0.5f;            // the scene's, as its last draw had it (for the deep snow, whose shader has none)
     LightPlace& place() const { return *places[here]; }
     uint32_t many = 0;                // pictures: as many as the passes know, no place has more
     VkSampler samplers[9] = {};
@@ -1292,6 +1306,9 @@ struct Renderer::RayLight {
     // It burns on by that clock while the camera looks away and the title does not draw it.
     float flare_moment = -1;
     double flare_seen = 0;
+    // How far what passes by (RoomLight::Passing) had come when one of its cars was drawn last, and when. Below 0: never yet.
+    float passing_gone = -1;
+    double passing_seen = 0;
 
     Buffer reached;
     uint64_t beams_done = 0;
@@ -1321,6 +1338,29 @@ struct Renderer::RayLight {
     float marked[16] = {};
     bool marked_alone = false; // (that mark is this state's alone)
     RoomLight::Told told;
+    // Where the body that rides stands in the stage: as its last mark drawn said
+    // (in the title's shadow map if it is drawn there), else a step further.
+    struct {
+        float world[16] = {}, file[3] = {}; // the mark's, as drawn, until where the stage stands is known too
+        uint64_t drawn = 0;
+        float at[3] = {}, step[3] = {};
+        uint64_t frame = 0;
+        bool known = false;
+    } ridden;
+    void rode(uint64_t frame, const float* now) {
+        if (ridden.known && ridden.frame == frame) return;
+        for (int c = 0; c < 3; ++c) {
+            const float step = ridden.known && ridden.frame + 1 == frame ? now[c] - ridden.at[c] : 0;
+            ridden.step[c] = std::fabs(step) < 500 ? step : ridden.step[c]; // (from the end of the ride back to its start: the step before)
+            ridden.at[c] = now[c];
+        }
+        ridden.frame = frame;
+        ridden.known = true;
+    }
+    void ride_place(uint64_t frame, float* out) const {
+        const float steps = ridden.known && frame > ridden.frame ? static_cast<float>(std::min<uint64_t>(frame - ridden.frame, 2)) : 0;
+        for (int c = 0; c < 3; ++c) out[c] = ridden.at[c] + steps * ridden.step[c];
+    }
     bool marked_now = false, stage_now = false; // (stage_now: `stage` is this pass's)
 
     std::unordered_map<const ShaderModule*, VertexLight> vertex_lights;
@@ -1756,6 +1796,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     Errands errands(ctx_, queue_mutex_);
     x.marks = room.marks;
     x.settings = room.settings;
+    x.ride = room.ride;
     x.added = room.added;
     x.own_looks = room.own_looks;
     x.loose = room.loose;
@@ -1764,6 +1805,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.plain = room.plain;
     x.water = room.water;
     x.flares = room.flares;
+    x.passings = room.passings;
     x.small_looks = room.small_looks;
     x.shades = room.shades;
     x.as_is = room.as_is;
@@ -1771,6 +1813,8 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     std::copy(room.sky, room.sky + 3, x.sky);
     x.sight = room.sight;
     x.hair = room.hair;
+    x.thrown = room.thrown;
+    x.deep_snow = room.deep_snow;
     x.eye = room.eye;
     x.backs = room.backs;
     x.sky[3] = room.plain_mirrors ? 1.0f : 0.0f;
@@ -1970,6 +2014,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
 
     // The field's tiles, each a structure of its own.
     x.ground_step = field.period;
+    x.ground_mirrors = field.mirrors;
     const auto solid = [&](const RoomLight::Field::Piece& p) { // (tested, but its picture has no hole)
         const std::vector<uint8_t>& all = room.pictures[static_cast<size_t>(p.picture)].pixels;
         for (size_t i = 3; i < all.size(); i += 4) {
@@ -2270,6 +2315,11 @@ void Renderer::light_pass() {
             for (int c = 0; c < 3; ++c) out[c] = v[0] * back[c] + v[1] * back[4 + c] + v[2] * back[8 + c] + w * back[12 + c];
         };
         ShownMeshes& shown = x.place().meshes_shown;
+        if (x.place().ride.period > 0) {
+            float by[3];
+            light_ride(by, true); // (that picture's)
+            shown.rode(by);
+        }
         for (const RayLight::Drew& d : x.drew) {
             float at[3];
             turned(d.at, 1, at);
@@ -2293,6 +2343,18 @@ void Renderer::light_pass() {
     }
     x.parts.clear();
     x.marked_now = false;
+}
+
+// How far what rides past is from where it is parked in the room: in this picture, or as it was last seen.
+void Renderer::light_ride(float out[3], bool as_seen) const {
+    RayLight& x = *light_;
+    float now[16];
+    if (x.ridden.drawn != 0 && (!x.ridden.known || x.ridden.drawn != x.ridden.frame) && light_from_stage(x.ridden.world, now)) {
+        for (int c = 0; c < 3; ++c) now[c] = now[12 + c] - x.ridden.file[c];
+        x.rode(x.ridden.drawn, now);
+    }
+    x.ride_place(as_seen ? x.ridden.frame : frame_number_, out);
+    out[1] -= RoomLight::Ride::kParked;
 }
 
 // Where the stage stands: by this pass's mark, or as last seen.
@@ -2359,6 +2421,12 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     RayLight& x = *light_;
     skip = false;
     if (color == nullptr || depth == nullptr || color->height != 720 || depth->height != 720 || color->address == tv_address_) return false;
+    if (x.place().deep_snow && d.source == Draw::kAuto && !((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) && vs->info.constant_bank_mask == 1u << kWorldBlock &&
+        deep_snow::strip(d.count, (regs[kResourceBase + resource::kVsAttrib * resource::kWords * 4 + 8] >> 8) & 0x7FF)) {
+        draw.vertex = {1u, 0u};       // (its first output is the colour, of four whole floats)
+        draw.snow = draw.laid = true; // (laid: where our picture of it is a step behind, the ground's light)
+        return true;
+    }
     if (((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && ((vs->info.constant_bank_mask >> 3) & 1) == 0) return false;
     if (is_layer(x.place().as_is, regs, d)) return false;
     const bool blends = (regs[reg::CB_COLOR_CONTROL] >> 8) & 1;
@@ -2403,6 +2471,8 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     else if (!draw.own_look) draw.plain = among(x.place().plain, d);
     draw.water = is_layer(x.place().water, regs, d);
     draw.stands = x.place().outdoors && !draw.vertex.skinned;
+    // (Under the deep snow nobody sees it: no rays for that.)
+    draw.tile = x.place().ground_mirrors && !blends && d.source == Draw::kIndexBuffer && d.count <= 6 && !draw.vertex.skinned && (x.snow_seen == 0 || x.snow_seen + 2 < frame_number_);
     return true;
 }
 
@@ -2612,6 +2682,21 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         std::memcpy(row, there.host, sizeof(row));
         return row[3] < 0.999f;
     };
+    if (!map && x.place().deep_snow) {
+        if (d.source == Draw::kAuto && deep_snow::block(d.count, dc.vb[0].stride, world)) {
+            x.snow_seen = frame_number_;
+            if (light_on()) ray_loose(d, dc, vb_address, world);
+            return;
+        }
+        constexpr uint32_t kRow = 160;
+        const abi::Buffer& p = dc.ps_cb[8];
+        DeviceBytes there;
+        float now;
+        if (p.size >= kRow + 16 && locate_bytes((p.address_lo | uint64_t{p.address_hi} << 32) + kRow, 4, there) && there.host != nullptr) {
+            std::memcpy(&now, there.host, 4);
+            if (now > 0 && now < 16) x.exposure = now;
+        }
+    }
     if (map && x.places[1] != nullptr && x.places[0]->settings != 0) { // (its settings: bound for the picture's draws, whether this one reads them or not)
         constexpr uint32_t kSettings = 6, kRow = 15 * 16;
         const abi::Buffer& s = dc.vs_cb[kSettings];
@@ -2684,6 +2769,16 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         }
     }
     drawn();
+    // What rides past: how far it is now.
+    if (x.place().ride.period > 0 && x.ridden.drawn != frame_number_) {
+        for (const RoomLight::Mark& m : x.place().ride.marks) {
+            if (m.indices != d.count || !starts_at(m.place)) continue;
+            std::memcpy(x.ridden.world, world, sizeof(world));
+            for (int c = 0; c < 3; ++c) x.ridden.file[c] = m.at[c] - (c == 1 ? RoomLight::Ride::kParked : 0);
+            x.ridden.drawn = frame_number_;
+            break;
+        }
+    }
     // (Once a mark was seen, the place is known; but it may have been one that
     // both states show. Then what only the other one has still counts.)
     if (x.marked_now && (x.changed == x.pass || x.marked_alone)) return;
@@ -2757,6 +2852,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.reach = words(x.reached.address);
         // The bursts that burn now, by the stage's clock (the fourth row's third number of the vertex block 8).
         light_clock(vs, dc);
+        light_thrown(t, vs, dc);
         for (const fireworks::Light& b : x.burning) {
             if (b.burst >= std::size(t.burst)) continue;
             for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
@@ -2765,6 +2861,21 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             if (f.burst >= std::size(t.burst) || x.flare_moment < 0) continue;
             const float now = f.at(x.flare_moment + static_cast<float>(std::max(x.clock - x.flare_seen, 0.0) * 60));
             for (int c = 0; c < 3; ++c) t.burst[f.burst][c] = f.colour[c] * now / 3.14159265f;
+        }
+        for (const RoomLight::Passing& p : x.place().passings) {
+            for (const RoomLight::Passing::Car& car : p.cars) { // (where the picture before had it)
+                if (car.tile >= x.place().ground.size() || x.place().ground[car.tile].seen_frame + 1 < frame_number_) continue;
+                x.passing_gone = 0;
+                for (int c = 0; c < 3; ++c) x.passing_gone += (x.place().ground[car.tile].place[c] - car.start[c]) * p.way[c];
+                x.passing_seen = x.clock;
+                break;
+            }
+            if (x.passing_gone < 0) continue;
+            // (It goes on by the clock while the camera looks away and the title does not draw it.)
+            const float now = p.gone(x.passing_gone, static_cast<float>(std::max(x.clock - x.passing_seen, 0.0)));
+            for (uint32_t k = 0; k < p.bursts && p.burst + k < std::size(t.burst); ++k) {
+                for (int c = 0; c < 3; ++c) t.burst[p.burst + k][c] = p.colour[c] * p.share(k, now) / 3.14159265f;
+            }
         }
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
         // (TTT2_RT_LIGHT_RAYS and _OPTIONS: others, to see what each part takes.)
@@ -2880,6 +2991,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
                 break;
             }
         }
+        if (x.place().ride.period > 0) light_ride(t.ride); // (its mark may have been drawn since)
         light_eye(t, x.place());
         std::memcpy(f->buffer.mapped + x.room_at, &t, sizeof(t));
         light_room(t);
@@ -2895,7 +3007,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             dc.vs_buf[kLightBuffer] = {static_cast<uint32_t>(here), static_cast<uint32_t>(here >> 32), l.count, 0};
         }
     }
-    dc.ps_buf[kLightBuffer] = {static_cast<uint32_t>(at), static_cast<uint32_t>(at >> 32), sizeof(TracedFrame), 0};
+    dc.ps_buf[kLightBuffer] = {static_cast<uint32_t>(at), static_cast<uint32_t>(at >> 32), sizeof(TracedFrame), std::bit_cast<uint32_t>(x.exposure)};
     return true;
 }
 
@@ -2922,6 +3034,10 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.strength[2] = p.sight;
     t.strength[3] = p.hair;
     std::copy(p.sky, p.sky + 4, t.sky);
+    if (p.ride.period > 0) {
+        light_ride(t.ride);
+        t.ride[3] = RoomLight::Ride::kParked / 2;
+    }
     t.size[3] = (t.size[3] & ~(latte::kLightLeads | latte::kLightBacks)) | (p.strongest_leads ? latte::kLightLeads : 0) | (p.backs ? latte::kLightBacks : 0);
     std::copy(p.beam_lamps, p.beam_lamps + 8, &t.beam_lamps[0][0]);
     std::memcpy(t.gloss, p.gloss, sizeof(t.gloss));
@@ -2963,14 +3079,14 @@ void Renderer::light_clock(const ShaderModule* vs, const abi::DrawConstants& dc)
     RayLight& x = *light_;
     if (x.reading.valid() && x.reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) x.show = x.reading.get();
     x.burning.clear();
-    if (!x.show && x.place().flares.empty()) return;
+    if (!x.show && x.place().flares.empty() && x.place().passings.empty()) return;
     float now[4];
     DeviceBytes at;
     const abi::Buffer& b = dc.vs_cb[8];
     if (((vs->info.constant_bank_mask >> 8) & 1) != 0 && b.size >= 80 && locate_bytes((b.address_lo | uint64_t{b.address_hi} << 32) + 64, 16, at) && at.host != nullptr) {
         std::memcpy(now, at.host, 16);
         if (std::isfinite(now[2]) && now[2] > 0 && now[2] < 1e6f) {
-            if (now[2] < x.clock) x.flare_seen -= x.clock - now[2]; // (a new round, a replay)
+            if (now[2] < x.clock) x.flare_seen -= x.clock - now[2], x.passing_seen -= x.clock - now[2]; // (a new round, a replay)
             x.clock = now[2];
         }
     }
@@ -2980,6 +3096,16 @@ void Renderer::light_clock(const ShaderModule* vs, const abi::DrawConstants& dc)
         x.frames_now = x.stage_frames.step(x.clock, shown_fight_frame());
     }
     x.show->at(x.clock, x.frames_now, x.burst_strength, x.burning);
+}
+
+// The lamp whose picture the title throws over the place, by the first four rows of the vertex block 8.
+void Renderer::light_thrown(TracedFrame& t, const ShaderModule* vs, const abi::DrawConstants& dc) const {
+    const float strength = light_->place().thrown;
+    DeviceBytes at;
+    const abi::Buffer& b = dc.vs_cb[8];
+    if (!(strength > 0) || ((vs->info.constant_bank_mask >> 8) & 1) == 0 || b.size < 64 || !locate_bytes(b.address_lo | uint64_t{b.address_hi} << 32, 64, at) || at.host == nullptr) return;
+    std::memcpy(t.thrown, at.host, sizeof(t.thrown));
+    if (RoomLight::thrown_from(t.thrown, t.thrown_place)) t.thrown_place[3] = strength * 1e6f / 3.14159265f;
 }
 
 // What moves, this pass: its table, and where the light at its vertices goes.
@@ -3037,10 +3163,10 @@ bool Renderer::light_things(TracedFrame& t, const Buffer& tables) {
         row.stride = m.stride / 4;
         row.count = m.triangles;
         row.last = m.last;
-        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0) | (m.ground ? kThingGround : 0) | (m.thin ? kThingThin : 0);
+        row.flags = (m.strands ? kThingHair : 0) | (m.person ? kThingPerson : 0) | (m.ground || m.snow ? kThingGround : 0) | (m.thin ? kThingThin : 0);
         row.lit = ~0u;
         row.picture = -1;
-        row.pad[0] = 0;
+        row.pad[0] = m.snow ? deep_snow::kColour : 0;
         for (const RayLight::Lit& l : x.lit) {
             if (l.buffer == m.buffer && uint64_t{m.base_vertex} + m.last < l.count) row.lit = l.first + m.base_vertex;
         }
@@ -3230,9 +3356,9 @@ void Renderer::light_moving(const TracedFrame& t) {
     light_begin_draw(t, x.draw_things);
     for (size_t i = 0; i < x.things.size(); ++i) {
         const MovingThing& m = x.things[i];
-        if (m.strands || m.loose || m.triangles == 0) continue;
+        if (m.strands || (m.loose && !m.snow) || m.triangles == 0) continue;
         // As the scene draws it, once that was seen; something it no longer draws casts its shadow and is not shown.
-        const auto shown = m.ground ? x.shown_things.end() : x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
+        const auto shown = m.ground || m.snow ? x.shown_things.end() : x.shown_things.find(RayLight::draw_key(m.index_address, m.index_count));
         if (shown != x.shown_things.end() && shown->second.frame + 3 < frame_number_) continue;
         const uint8_t cull = shown != x.shown_things.end() ? shown->second.cull : m.ground ? m.cull : 0;
         if (cull == 3) continue;
@@ -3511,7 +3637,7 @@ void Renderer::light_check() {
                 LightThing one;
                 std::memcpy(&one, f.buffer.mapped + kSlices * kSlice + i * sizeof(one), sizeof(one));
                 const std::string name = "thing " + std::to_string(i) + " of " + std::to_string(t.many[0]);
-                check_bytes((name + "'s vertices").c_str(), address(one.vertices), VkDeviceSize{one.last} * one.stride * 4 + 12);
+                check_bytes((name + "'s vertices").c_str(), address(one.vertices), VkDeviceSize{one.last} * one.stride * 4 + (one.pad[0] != 0 ? 28 : 12)); // (the deep snow's: with their normals)
                 check_bytes((name + "'s indices").c_str(), address(one.indices), VkDeviceSize{one.count} * 12);
                 if (one.picture >= 0) check_bytes((name + "'s corners").c_str(), address(one.corners), VkDeviceSize{one.last} * one.corner_stride + 4);
             }

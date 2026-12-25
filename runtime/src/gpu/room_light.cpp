@@ -297,11 +297,14 @@ void ShownMeshes::drew(uint32_t indices, const float start[3], const float at[3]
     const auto near = [](const float* a, const float* b, float most) {
         return std::fabs(a[0] - b[0]) < most && std::fabs(a[1] - b[1]) < most && std::fabs(a[2] - b[2]) < most;
     };
+    const float none[3] = {};
     const auto [first, last] = by_indices_.equal_range(indices);
     bool there = false;
     for (auto i = first; i != last; ++i) {
         Mesh& m = meshes_[i->second];
-        if (!near(m.as.start, start, 0.01f) || !near(m.as.at, at, 30.0f)) continue;
+        const float* const by = RoomLight::Ride::parked(m.as.at[1]) ? by_ : none;
+        const float there_now[3] = {m.as.at[0] + by[0], m.as.at[1] + by[1], m.as.at[2] + by[2]};
+        if (!near(m.as.start, start, 0.01f) || !near(there_now, at, 30.0f)) continue;
         m.seen = there = true;
     }
     if (there) return;
@@ -323,12 +326,13 @@ void ShownMeshes::next(const View& v) {
     out_ = 0;
     for (Mesh& m : meshes_) {
         // (Not in view if all of its box is beside one of the picture's sides, or behind the eye: those the title need not draw.)
+        const bool rides = RoomLight::Ride::parked(m.as.at[1]);
         const auto in_view = [&] {
             uint32_t beside = 31;
             for (int k = 0; k < 8 && beside != 0; ++k) {
                 float x = 0, y = 0, deep = 0;
                 for (int a = 0; a < 3; ++a) {
-                    const float d = (k >> a & 1 ? m.high[a] : m.low[a]) - v.eye[a];
+                    const float d = (k >> a & 1 ? m.high[a] : m.low[a]) + (rides ? by_[a] : 0) - v.eye[a];
                     x += d * v.right[a];
                     y += d * v.up[a];
                     deep -= d * v.back[a];
@@ -477,6 +481,27 @@ bool read_room_light(const std::string& path, RoomLight& room, std::string& why)
         return false;
     }
     return parse_room_light(data.data(), data.size(), room, why);
+}
+
+bool RoomLight::thrown_from(const float m[4][4], float place[3]) {
+    // (There all three of x, y and the fourth are 0.)
+    const auto cross = [](const float* a, const float* b, float* o) {
+        for (int i = 0; i < 3; ++i) o[i] = a[(i + 1) % 3] * b[(i + 2) % 3] - a[(i + 2) % 3] * b[(i + 1) % 3];
+    };
+    float a[3][3], c[3][3], right[3];
+    constexpr int kColumn[3] = {0, 1, 3};
+    for (int k = 0; k < 3; ++k) {
+        for (int i = 0; i < 3; ++i) a[k][i] = m[i][kColumn[k]];
+        right[k] = -m[3][kColumn[k]];
+    }
+    for (int k = 0; k < 3; ++k) cross(a[(k + 1) % 3], a[(k + 2) % 3], c[k]);
+    const float whole = a[0][0] * c[0][0] + a[0][1] * c[0][1] + a[0][2] * c[0][2], way = a[2][0] * a[2][0] + a[2][1] * a[2][1] + a[2][2] * a[2][2];
+    if (!(std::fabs(whole) > 1e-3f) || !(std::fabs(whole) < 1e6f) || !(std::fabs(way - 1) < 1e-2f)) return false; // (its fourth is a distance)
+    for (int i = 0; i < 3; ++i) {
+        place[i] = (right[0] * c[0][i] + right[1] * c[1][i] + right[2] * c[2][i]) / whole;
+        if (!(std::fabs(place[i]) < 1e6f)) return false;
+    }
+    return true;
 }
 
 } // namespace cafe::gpu

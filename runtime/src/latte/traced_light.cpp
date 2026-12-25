@@ -38,6 +38,8 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Tl
     vec4 strength, burst[8], gloss[2];
     uvec4 beam_lamps[2];
     vec4 sky;
+    vec4 thrown[4], thrown_place;
+    vec4 ride;
 };
 float tl_top(vec3 a) { return max(a.x, max(a.y, a.z)); }
 float tl_bright(vec3 a) { return dot(a, vec3(0.2126, 0.7152, 0.0722)); }
@@ -64,6 +66,8 @@ vec3 tl_unpack(uint x) { return vec3(x & 511u, (x >> 9) & 511u, (x >> 18) & 511u
 vec3 tl_unit(vec3 v) { float q = dot(v, v); return q > 1e-30 && q < 1e30 ? v * inversesqrt(q) : vec3(0.0, 1.0, 0.0); }
 mat3 tl_basis(vec3 n) { vec3 t = normalize(cross(n, abs(n.x) > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))); return mat3(t, cross(n, t), n); }
 vec3 tl_scatter(vec3 n, float u, float v) { float a = 6.2831853 * u, s = sqrt(v); return normalize(tl_basis(n) * vec3(s * cos(a), s * sin(a), sqrt(max(0.0, 1.0 - v)))); }
+// How far a parked place of the room (RoomLight::Ride) is from where it stands now; else nothing.
+vec3 tl_ride(TlFrame f, vec3 p) { return p.y < f.ride.w ? f.ride.xyz : vec3(0.0); }
 vec3 tl_room_point(TlFrame f, vec3 p) { return p.x * f.to_room[0].xyz + p.y * f.to_room[1].xyz + p.z * f.to_room[2].xyz + f.to_room[3].xyz; }
 vec3 tl_room_way(TlFrame f, vec3 d) { return d.x * f.to_room[0].xyz + d.y * f.to_room[1].xyz + d.z * f.to_room[2].xyz; }
 vec3 tl_world_point(TlFrame f, vec3 p) { return p.x * f.to_world[0].xyz + p.y * f.to_world[1].xyz + p.z * f.to_world[2].xyz + f.to_world[3].xyz; }
@@ -505,6 +509,19 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
     vec2 b, h;
     float far, near;
     bool room = tl_look_room(f, at, d, f.strength.z, t, b, far);
+    vec3 rode = vec3(0.0); // (what rides past is asked where it is parked)
+    if (f.ride.w != 0.0) {
+        uint t1;
+        vec2 b1;
+        float far1;
+        if (tl_look_room(f, at - f.ride.xyz, d, room ? far : f.strength.z, t1, b1, far1)) {
+            room = true;
+            t = t1;
+            b = b1;
+            far = far1;
+            rode = f.ride.xyz;
+        }
+    }
     if (tl_nearest(f, from, way, min(far, 60000.0), g, k, h, near)) {
         far = near;
         vec3 p[3], n[3];
@@ -530,7 +547,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         uint mesh = min(o.w, f.counts.z - 1u) * 4u;
         uvec4 m = meshes.v[mesh];
         float glow = uintBitsToFloat(meshes.v[mesh + 1u].x);
-        vec3 w = vec3(1.0 - b.x - b.y, b), q = at + far * d;
+        vec3 w = vec3(1.0 - b.x - b.y, b), q = at + far * d - rode;
         vec3 own = v.v[o.x * 5u + 4u].xyz * w.x + v.v[o.y * 5u + 4u].xyz * w.y + v.v[o.z * 5u + 4u].xyz * w.z;
         c = tl_room_colour(f, t, b, wide * far);
         if ((m.x & 11u) != 0u) {
@@ -558,7 +575,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         TlRows l = TlRows(f.lamps);
         vec4 a = l.v[i * 10u], z = l.v[i * 10u + 1u];
         if (l.v[i * 10u + 2u].z != 0.0) continue; // (what it stands for shines there by itself)
-        vec3 to = a.xyz - at;
+        vec3 to = a.xyz + tl_ride(f, a.xyz) - at;
         float along = dot(to, d);
         if (along <= 0.0 || along > far + 400.0) continue;
         vec3 off = to - along * d;
@@ -677,7 +694,12 @@ void tl_find_light(TlFrame f) {
         tl_here = min(e, vec3(4.0)) * f.strength.x;
         return;
     }
-    if (!person && tl_find(f, q, tl_room_way(f, view), t, b)) {
+    bool found = !person && tl_find(f, q, tl_room_way(f, view), t, b);
+    if (!person && !found && f.ride.w != 0.0 && tl_find(f, q - f.ride.xyz, tl_room_way(f, view), t, b)) {
+        found = true;
+        q -= f.ride.xyz;
+    }
+    if (found) {
         uvec4 c = TlNumbers(f.triangles).v[min(t, f.counts.x - 1u) * 3u];
         TlRows v = TlRows(f.vertices);
         vec3 s = tl_unit(v.v[c.x * 5u + 1u].xyz * (1.0 - b.x - b.y) + v.v[c.y * 5u + 1u].xyz * b.x + v.v[c.z * 5u + 1u].xyz * b.y);
@@ -705,11 +727,19 @@ void tl_find_light(TlFrame f) {
 void tl_begin() {
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     tl_find_light(f);
+#ifdef TL_THROWN
+    if (!kTlInTheAir) {
+        vec3 view = tl_view(f, gl_FragCoord.xy), p = f.eye.xyz + view / gl_FragCoord.w, n = tl_unit(cross(dFdy(p), dFdx(p)));
+        tl_here += tl_thrown(f, p, dot(n, view) > 0.0 ? -n : n);
+    }
+#endif
     tl_here *= tl_shown(f, tl_here);
 }
 ivec4 tl_dark(vec4 t) { return floatBitsToInt(vec4(min(t.xyz, vec3(0.5)) * tl_here, t.w)); } // (a painted water's light picture: how dark its body is)
 ivec4 tl_plain(vec4 t) { return floatBitsToInt(vec4(t.xyz * tl_here, t.w)); } // (a picture the title gives no light)
 vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0)) / (kTlWater ? 1.0 : max(tl_top(v.xyz), 1e-3)) : tl_here, v.w); }
+// (The deep snow's shader knows nothing of the scene's exposure: that stands beside the tables' address.)
+vec4 tl_snow(vec4 v) { return vec4(tl_here * uintBitsToFloat(dc.ps_buf[15].w), v.w); }
 // Water whose mirror is no cube map: the title draws what stands over it (the
 // sky and the fighters alone) into a small flat picture and reads that where
 // the pixel is, moved by the waves. What our ray found lies there as well.
@@ -828,7 +858,7 @@ void tl_find_light(TlFrame f) {
     vec3 d;
     float far;
     vec3 first = tl_lamp(f, 0u, q, d, far);
-    vec3 e = tl_around(a, m);
+    vec3 e = tl_around(a, m) + tl_thrown(f, p + 3.0 * flat_one, n);
     if (f.many.z != 0u) e = max(e - tl_around_burst(a, m) * (1.0 - open.y), vec3(0.0));
     // The title has one highlight. It is that of the light whose own would be
     // the brightest here (so none of them jumps where another takes over).
@@ -1003,6 +1033,28 @@ const vec4 kTlOutside = vec4(0.0, 0.0, 0.0, -1.0);                          // (
 vec3 tl_first(vec3 way) { return way; }
 vec3 tl_first(vec3 way, float level) { return way; }
 vec3 tl_first(vec3 way, vec3 dx, vec3 dy) { return way; }
+)";
+
+// The picture the title throws over the place from its slot 11, as the light of
+// the lamp it comes from: that moves, so nothing of it is stored, and one ray
+// asks whether a fighter is in its way. (No more than a few pixels in a
+// hundred are in its light.)
+constexpr std::string_view kThrown = R"(
+#ifdef TL_THROWN
+vec3 tl_thrown(TlFrame f, vec3 p, vec3 n) { // (world)
+    if (!(f.thrown_place.w > 0.0)) return vec3(0.0);
+    vec4 c = p.x * f.thrown[0] + p.y * f.thrown[1] + p.z * f.thrown[2] + f.thrown[3];
+    if (!(c.w > 1.0) || min(c.x, c.y) < 0.0 || max(c.x, c.y) > c.w) return vec3(0.0);
+    vec3 e = max(textureLod(tex11, c.xy / c.w, 0.0).rgb, vec3(0.0)), d = f.thrown_place.xyz - p;
+    if (f.gloss[1].w != 0.0 && f.gloss[1].w != 1.0) e = pow(e, vec3(2.2));
+    float q = max(dot(d, d), 1e4), far = sqrt(q);
+    d /= far;
+    e *= max(dot(n, d), 0.0) * f.thrown_place.w / q * f.strength.x;
+    return tl_top(e) > 0.004 ? e * tl_free(f, p + 5.0 * d, d, far, false) : vec3(0.0);
+}
+#else
+vec3 tl_thrown(TlFrame f, vec3 p, vec3 n) { return vec3(0.0); }
+#endif
 )";
 
 size_t replace_all(std::string& s, std::string_view what, std::string_view by) {
@@ -1185,6 +1237,7 @@ LitBy lit_by(const std::string& glsl) {
 }
 
 LitBy lit_by(const std::string& glsl, const LightDraw& draw) {
+    if (draw.snow) return LitBy::kStage;
     const LitBy by = lit_by(glsl);
     // (Such a part where a stage throws no picture from its ceiling: one picture
     // of its own and no light at all. A fighter's by its vertices, which the
@@ -1313,7 +1366,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         replace_all(to, "$", name);
         return replace_all(s, "= floatBitsToInt(" + name + ");", "= floatBitsToInt(" + to + ");");
     };
-    // What slot 11 throws: the shader's own switch for a place beside it.
+    // What slot 11 throws: the shader's own switch for a place beside it. (Where it is a lamp's, tl_thrown() has it.)
+    const std::string thrown = std::string(s.find("uniform sampler2D tex11;") != std::string::npos ? "#define TL_THROWN\n" : "") + std::string(kThrown);
     if (s.find("texture(tex11, ") != std::string::npos) {
         const int from = thrown_from(s);
         if (from < 0 || input(from, "kTlOutside") == 0) return no("slot 11's coordinates");
@@ -1340,7 +1394,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
     } else if (by == LitBy::kStage) {
         size_t places = 0;
         for (int v = 0; v < 28; ++v) {
-            if (draw.vertex.colours >> v & 1) places += input(v, "tl_light($)");
+            if (draw.vertex.colours >> v & 1) places += input(v, draw.snow ? "tl_snow($)" : "tl_light($)");
         }
         if (draw.light_map >= 0) {
             const std::string map = "floatBitsToInt(texture(tex" + std::to_string(draw.light_map) + ", ";
@@ -1365,12 +1419,12 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         // (None of them: it shines by itself.)
         // (Ice reads its mirror picture twice: what it mirrors, and what is behind it, bent, in a colour of its own.)
         const bool ice = places != 0 && !draw.water && count(std::string_view(s).substr(main_at(s)), "tl_mirrored(") == 2 && reads(std::string_view(s).substr(main_at(s)), 8, 10);
-        const bool pane = ice || (draw.laid && !draw.water && s.find("tl_mirrored(") != std::string::npos);
+        const bool pane = ice || ((draw.laid || draw.tile) && !draw.water && s.find("tl_mirrored(") != std::string::npos);
         if (ice) {
             for (const char* c : {"x", "y", "z"}) replace_all(s, std::string("int(cbp8.v[10u].") + c + ")", std::string("int(tl_ice(cbp8.v[10u].") + c + "))");
         }
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
-        else s.insert(main_at(s), std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
+        else s.insert(main_at(s), std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) + thrown +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") +
                                       (draw.laid ? "const bool kTlLaid = true;\n" : "const bool kTlLaid = false;\n") +
                                       (mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") +
@@ -1444,7 +1498,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp6.v[17u].z", "0x3F800000u");
             replace_all(s, "cbp4.v[0u]", "tl_glints(cbp4.v[0u])");
         }
-        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving) +
+        s.insert(main_at(s), std::string(kPictures) + std::string(ray_tables_text()) + normal + std::string(kLibrary) + thrown + std::string(kMeans) + std::string(kLook) + form + std::string(kMoving) +
                                   (by == LitBy::kGlowing ? std::string(kGlowing) : std::string()));
         if (count(std::string_view(s).substr(main_at(s)), "tl_mirrored(") == 1 && s.find("    o0 = ", main_at(s)) != std::string::npos) {
             mirror_last(s);

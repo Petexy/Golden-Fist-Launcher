@@ -18,7 +18,7 @@ Hand canyon_both() {
     h.archive = "content/hdd/data001";
     h.first_entry = 0xB5F036F5;
     h.entries = 36;
-    h.twins = {0x7652300B}; // (with mushrooms on it, Mushroom Battle's: another terrace wall, 293 of its meshes are ours)
+    h.twins = {0x7652300B}; // (its old form with mushrooms on it, which no mode shows any more: Mushroom Battle is fought on ours, on Naraku and on Bountiful Sea)
     h.sky = {{0, 1, 0, 0}, {1, 0, 0, 0}}; // (the clouds are sheets before it)
     h.far = {{0, 2, 0, 0}, {3, 4, 0, 1}};  // a painted chain of rocks; the canyon upstream, its light painted in
     h.loose = {{5, 9, 22}, {5, 31, 64}, {5, 66, 84}};

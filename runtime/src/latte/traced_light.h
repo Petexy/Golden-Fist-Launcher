@@ -67,8 +67,10 @@ struct LightDraw {
     bool own_look = false;   // the sky, what is far off: the title's own picture of it, the picture it mirrors too
     bool plain = false;      // the title draws it without any light: its picture is lit
     bool water = false;      // what it mirrors moves with its waves
+    bool snow = false;       // the port's deep snow: the title's plainest shader, its colour painted light
+    bool tile = false;       // ground that repeats and mirrors
     bool stands = false;     // no fighter and none of its people: what the title gives a key light of its own there is a part of the stage
-    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3) * 0x9E3779B97F4A7C15ull; }
+    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5) * 0x9E3779B97F4A7C15ull; }
     uint64_t base_key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
@@ -125,8 +127,11 @@ struct TracedFrame {
     float gloss[2][4];   // stone that shines a little more than the title has it: a box, how much
     uint32_t beam_lamps[2][4];
     float sky[4];        // outdoors: what is seen where a way up meets nothing; whether mirrors show it plain
+    float thrown[4][4];  // a world point in the picture thrown from slot 11's place: rows
+    float thrown_place[4]; // where that lamp is (world); its light (0: none)
+    float ride[4];       // RoomLight::Ride: from where its body is parked in the room to where it is now; what lies lower than the fourth is parked (0: no such body)
 };
-static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2 + 1));
+static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2 + 1 + 4 + 1 + 1));
 
 // A moving thing: what one of the title's draws into its shadow map covers.
 struct LightThing {

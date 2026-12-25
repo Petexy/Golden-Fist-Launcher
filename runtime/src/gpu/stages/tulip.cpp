@@ -12,7 +12,7 @@ Hand whole() {
     h.archive = "content/hdd/data001";
     h.first_entry = 0xC947CBE3;
     h.entries = 35;
-    h.twins = {0x6036F00B, 0x9DCF087E}; // (with a ring's side round it; at another hour)
+    h.twins = {0x6036F00B, 0x9DCF087E}; // (with a ring's side round it; at another hour: no mode shows them)
     // (The flags, 3/0-2, hang from bones: the air's light.)
     h.models = {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}, {3, 3, 9}, {3, 14, 26}};
     h.sky = {{0, 0, 13, 14}};

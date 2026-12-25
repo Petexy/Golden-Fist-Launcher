@@ -73,8 +73,8 @@ std::map<uint32_t, Texture> find_textures(std::span<const File> files) {
 }
 
 bool readable(const Texture& t) {
-    if (t.file == nullptr || t.format > 2 || t.width == 0 || t.height == 0 || t.width > 4096 || t.height > 4096) return false;
-    const uint64_t size = uint64_t{(t.width + 3) / 4} * ((t.height + 3) / 4) * block_size(t.format);
+    if (t.file == nullptr || (t.format > 2 && !plain(t.format)) || t.width == 0 || t.height == 0 || t.width > 4096 || t.height > 4096) return false;
+    const uint64_t size = plain(t.format) ? uint64_t{t.width} * t.height * 4 : uint64_t{(t.width + 3) / 4} * ((t.height + 3) / 4) * block_size(t.format);
     return Reader{*t.file}.holds(t.at, size);
 }
 

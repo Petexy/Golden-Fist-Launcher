@@ -11,6 +11,7 @@
 // checked whole: no index in it leads out of its table (a shader follows them
 // by address, where a wrong one is a fault of the graphics card).
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -61,7 +62,7 @@ struct RoomLight {
     };
     struct Lamp {
         float place[3], radius, way[3], cones; // cones: how many of the four (1 to 4)
-        float cone[4][4];                      // the cosines of where it is whole and where it ends (the first one's third number: no spot of it in a mirror)
+        float cone[4][4];                      // the cosines of where it is whole and where it ends (the first one's third number: no spot of it in a mirror; its fourth: how far its beam shows, 0 for 3.3 m; the second one's fourth: how strongly then)
         float colour[4][4];
     };
     struct Picture {
@@ -143,6 +144,40 @@ struct RoomLight {
         }
     };
     std::vector<Flare> flares;
+    // The picture the title throws over the place (its texture slot 11) as a lamp's: pi times its light a metre off, 0 none.
+    // Where the lamp is and looks is in the title's own numbers, each picture anew: `matrix`, a world point's coordinates in
+    // that picture (rows, x and y over the fourth). False if that is no picture thrown from one place.
+    float thrown = 0;
+    static bool thrown_from(const float matrix[4][4], float place[3]);
+
+    // A stretch of light that goes by on a straight way: a train's lit windows. Its cars are tiles of the field that move;
+    // their draws say how far it has come. Its light is that of a row of bursts (below) that stand along the way, each so
+    // bright as much of the stretch is before it.
+    struct Passing {
+        struct Car {
+            uint32_t tile;
+            float start[3]; // where it stands before it goes
+        };
+        std::vector<Car> cars;
+        float way[3] = {};                    // of length 1
+        float low = 0, high = 0;              // the stretch along it, before it goes (mm)
+        float speed = 0, end = 0, period = 0; // mm a second; how far it goes until it is gone; seconds from one start to the next
+        float first = 0, step = 0;            // the bursts' places along the way
+        uint32_t burst = 0, bursts = 0;       // the first of them, how many
+        float colour[3] = {};
+        // How far it has come, so long after it had come so far.
+        float gone(float at, float seconds) const {
+            const float far = at + speed * seconds, round = speed * period;
+            return round > 0 ? far - round * std::floor(far / round) : far;
+        }
+        // How much of a burst's step is lit then.
+        float share(uint32_t k, float gone) const {
+            if (!(gone >= 0) || gone >= end || !(step > 0)) return 0;
+            const float from = first + (static_cast<float>(k) - 0.5f) * step;
+            return std::clamp((std::min(high + gone, from + step) - std::max(low + gone, from)) / step, 0.0f, 1.0f);
+        }
+    };
+    std::vector<Passing> passings;
 
     // Ground in tiles that stand in the world and repeat for ever, while the
     // rest of the stage goes and turns with the fight: each is drawn where it
@@ -180,6 +215,7 @@ struct RoomLight {
         std::vector<Draw> draws;
         std::vector<Tile> tiles;
         float period = 0;
+        bool mirrors = false; // ice, wet ground: with a ray of its own (tiles of one square each)
     } field;
 
     bool outdoors = false; // under the sky
@@ -190,6 +226,8 @@ struct RoomLight {
     // on from strand to strand. (0: what its picture's lightness says.)
     float hair = 0;
     bool backs = false; // latte::kLightBacks
+    // Deep snow of the port's own lies on its ground, where the player has it on (gpu/deep_snow.h).
+    bool deep_snow = false;
     // The title raises what a surface mirrors to a power of its own and
     // multiplies it: made for small painted pictures. A real sky would turn
     // deep blue by that. With this it shows what is there.
@@ -237,6 +275,17 @@ struct RoomLight {
     // come too late for all that is drawn before them: a number of the set that
     // goes with this state (0: not told by it).
     float settings = 0;
+    // A second body of the stage that goes past the first one for ever, straight
+    // up or down (a hotel round a lift): after `period` it looks the same again.
+    // In the room it is parked, far below all else, with its own lamps, so that
+    // a place says which of the two it belongs to; its marks tell where it is
+    // now. What stands still has the light of all of the ride, evened out.
+    struct Ride {
+        float period = 0; // mm; 0: none
+        std::vector<Mark> marks;
+        static constexpr float kParked = -2e6f; // mm: so far below
+        static bool parked(float y) { return y < kParked / 2; }
+    } ride;
     // Whether they say so now: only in the picture in which they change (on
     // other stages, and on the way back, they can come later than the marks).
     struct Told {
@@ -282,6 +331,7 @@ public:
     void drew(uint32_t indices, const float start[3], const float at[3]);
     // The picture is over.
     void next(const View& view);
+    void rode(const float* by) { std::copy(by, by + 3, by_); } // where a parked one stands in that picture, from its place in the room
     void forget(); // nothing is known of the picture before: all of them are drawn
     bool left_out(uint32_t mesh) const { return mesh < meshes_.size() && meshes_[mesh].left_out; }
     uint32_t left_out() const { return out_; } // how many
@@ -293,6 +343,7 @@ private:
         bool seen = false, elsewhere = false, left_out = false; // (elsewhere: drawn, but not at its place: one that moves)
     };
     std::vector<Mesh> meshes_;
+    float by_[3] = {};
     std::unordered_multimap<uint32_t, uint32_t> by_indices_;
     uint32_t out_ = 0;
 };

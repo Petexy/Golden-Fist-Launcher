@@ -32,6 +32,7 @@
 // map matrix between two frames': the skinned meshes are the frame's, only
 // the top level structure is made again.
 
+#include "gpu/deep_snow.h"
 #include "gpu/vulkan/ray_shadow_math.h"
 #include "gpu/vulkan/renderer.h"
 #include "gpu/vulkan/memory_watch.h"
@@ -174,6 +175,8 @@ struct Renderer::RayShadows {
         Structure structure;
         ray::Pieces::Piece vertices, indices;
         uint32_t vertex_count = 0, solid = 0, tested = 0; // (triangles: those, then those)
+        uint32_t stride = 12;
+        bool brief = false; // another one in the next frame, may be: it goes soon
         uint64_t used = 0;
     };
     // Stage parts that keep their places to each other (all but what moves by
@@ -254,6 +257,7 @@ struct Renderer::RayShadows {
         VkDeviceAddress corners_at = 0;
         uint32_t corner_stride = 0;
         bool loose = false; // a broken piece of the stage (ray_loose)
+        bool snow = false;  // and of those: a block of the deep snow
     };
     std::vector<Caster> loose, loose_next; // those of the last frame; those this one has drawn so far
     uint64_t loose_frame = 0;
@@ -662,16 +666,18 @@ void Renderer::ray_loose(const Draw& d, const abi::DrawConstants& dc, const uint
         x.loose_next.clear();
     }
     const abi::Buffer& b = dc.vb[0];
-    if (x.loose_next.size() >= 256 || d.count > 65536 || b.stride < 12 || vb_address[0] == 0 || !guest_memory_committed(d.index_address, d.count * 2)) return;
+    if (x.loose_next.size() >= 256 || d.count > 65536 || b.stride < 12 || vb_address[0] == 0) return;
+    const bool snow = d.source == Draw::kAuto; // (a strip as it lies there)
+    if (!snow && !guest_memory_committed(d.index_address, d.count * 2)) return;
     try {
-        const uint8_t* const source = guest_pointer(d.index_address);
+        const uint8_t* const source = snow ? nullptr : guest_pointer(d.index_address);
         constexpr uint32_t kLoose[2] = {0x4C4F4F53, 1};
-        const uint64_t index_key = ray::hash(source, size_t{d.count} * 2, ray::hash(kLoose, sizeof(kLoose)));
+        const uint64_t index_key = snow ? ray::hash(&d.count, sizeof(d.count), ray::hash(kLoose, 4)) : ray::hash(source, size_t{d.count} * 2, ray::hash(kLoose, sizeof(kLoose)));
         RayShadows::Indices& list = x.indices[index_key];
         if (list.used == 0) { // (a strip with cuts, high byte first: as every mesh of a stage)
             std::vector<uint32_t> in(d.count);
             for (uint32_t i = 0; i < d.count; ++i) {
-                const uint32_t v = uint32_t{source[2 * size_t{i}]} << 8 | source[2 * size_t{i} + 1];
+                const uint32_t v = snow ? i : uint32_t{source[2 * size_t{i}]} << 8 | source[2 * size_t{i} + 1];
                 in[i] = v == 0xFFFF ? 0xFFFFFFFFu : v;
             }
             list.triangles = ray::triangles(in, ray::Topology::kStrip, true);
@@ -690,11 +696,17 @@ void Renderer::ray_loose(const Draw& d, const abi::DrawConstants& dc, const uint
         RayShadows::Mesh& mesh = x.meshes[ray::hash(at, size_t{list.last - list.first} * b.stride + 12, ray::hash(what, sizeof(what), index_key))];
         if (mesh.vertex_count == 0) {
             const uint32_t count = list.last - list.first + 1;
-            mesh.vertices = x.take(x.data, uint64_t{count} * 12);
+            mesh.stride = snow ? 32 : 12;
+            mesh.brief = snow;
+            mesh.vertices = x.take(x.data, uint64_t{count} * mesh.stride);
             mesh.indices = x.take(x.data, list.triangles.size() * 4);
             mesh.solid = static_cast<uint32_t>(list.triangles.size() / 3);
             uint32_t* p = reinterpret_cast<uint32_t*>(x.written_at(mesh.vertices));
-            for (uint32_t v = 0; v < count; ++v) {
+            if (snow) {
+                const std::vector<float> shaped = deep_snow::shaped(at, count, list.triangles);
+                std::memcpy(p, shaped.data(), shaped.size() * sizeof(float));
+            }
+            for (uint32_t v = 0; !snow && v < count; ++v) {
                 uint32_t w[3];
                 std::memcpy(w, at + size_t{v} * b.stride, 12);
                 for (const uint32_t k : w) *p++ = __builtin_bswap32(k);
@@ -712,6 +724,7 @@ void Renderer::ray_loose(const Draw& d, const abi::DrawConstants& dc, const uint
         c.index_address = d.index_address;
         c.index_count = d.count;
         c.loose = true;
+        c.snow = snow;
         x.loose_next.push_back(c);
     } catch (const NoMemory&) {
         ray_give_up("no memory for a broken piece");
@@ -1537,7 +1550,7 @@ bool Renderer::ray_build(const Target* picture) {
     builds.reserve(x.casters.size() + 64);
     std::map<std::array<uint32_t, 4>, std::vector<const RayShadows::Caster*>> ways;
     for (const auto& c : x.casters) {
-        if (shown(c)) ways[{c.cull, std::bit_cast<uint32_t>(c.bias), c.up, c.counter_clockwise}].push_back(&c);
+        if (shown(c)) ways[{c.cull, std::bit_cast<uint32_t>(c.bias), uint32_t{c.up} | uint32_t{c.snow} << 4, c.counter_clockwise}].push_back(&c);
     }
     std::vector<VkTransformMatrixKHR> places;
     const auto build_still = [&](RayShadows::Still& still) {
@@ -1565,7 +1578,8 @@ bool Renderer::ray_build(const Target* picture) {
         // A stage can have more than one such body (what turns with the
         // camera, what stands in the world): the largest first, then what it
         // left. Each once the one before is there.
-        for (uint32_t body = 0; body < 4 && casters.size() > 1; ++body) {
+        // (Snow changes from picture to picture under the fighters' feet: each block for itself.)
+        for (uint32_t body = 0; body < 4 && casters.size() > 1 && !casters[0]->snow; ++body) {
             std::vector<bool> in(casters.size(), false);
             RayShadows::Still& still = x.stills[{way[0], way[1], way[2] | way[3] << 1, body}];
             if (!x.together(still, casters, in, replaying_, frame_number_, build_still)) break;
@@ -1590,7 +1604,7 @@ bool Renderer::ray_build(const Target* picture) {
             RayShadows::Mesh& m = *c->mesh;
             if (m.structure.handle == VK_NULL_HANDLE) {
                 Build& b = builds.emplace_back();
-                triangles(b, x.at(x.data, m.vertices), 12, m.vertex_count - 1, x.at(x.data, m.indices), m.solid, m.tested);
+                triangles(b, x.at(x.data, m.vertices), m.stride, m.vertex_count - 1, x.at(x.data, m.indices), m.solid, m.tested);
                 prepare(b, m.structure, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR,
                         VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR);
                 ++x.new_meshes;
@@ -1909,7 +1923,7 @@ void Renderer::ray_free() {
             return true;
         });
         std::erase_if(x.meshes, [&](auto& e) {
-            if (!old(e.second.used)) return false;
+            if (!old(e.second.used) && !(e.second.brief && e.second.used + 8 < frame_number_)) return false;
             if (e.second.structure.handle != VK_NULL_HANDLE) x.gone.push_back({submitted_ + 1, e.second.structure, {}, {}});
             data(e.second.vertices);
             data(e.second.indices);
@@ -2116,7 +2130,8 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
             t.loose = true;
             t.vertices = x.at(x.data, c.mesh->vertices);
             t.indices = x.at(x.data, c.mesh->indices);
-            t.stride = 12;
+            t.snow = c.snow;
+            t.stride = c.mesh->stride;
             t.triangles = c.solid;
             t.first = 0;
             t.last = c.mesh->vertex_count - 1;

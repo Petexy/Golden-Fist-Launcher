@@ -91,6 +91,7 @@ private:
 struct RoomGrid {
     uint32_t first = 0, steps = 0, start = 0, before = UINT32_MAX;
 };
+uint32_t light_word(const float* c); // a light as RGB9E5; none: 0
 // Whether a scene may be traced: every index inside its table, every number one, the triangles in their order.
 bool scene_sound(const RoomScene& scene, std::string& why);
 // The grids of all triangles (those in `finer` that much finer) and how many points they have. False: too many.
@@ -105,6 +106,10 @@ bool hands_light_on(const RoomScene::Material& material);
 // Up to eight lamps a triangle by what each gives (`reached`: triangle x lamp; what is kept is set to 0 there).
 // `shares`: each kept one's part of all; `sums`: all.
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums);
+// Triangles so far off that they have light at their corners alone share it with those they meet there, if those lie much
+// the same way up: each had a few rays of its own, and the grain of those showed as a tone a triangle. (The rest holds
+// the lamps past a triangle's eight too, which may be others next door: the weakest, so far off as good as none.)
+void join_corners(const RoomScene& scene, const std::vector<RoomGrid>& grids, std::vector<uint32_t>& rest);
 // Which triangles have the edge of a small lamp's shadow on them. (`first_too`: the first is small as well, the sun.)
 std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
                                   const uint32_t* seen0, const uint32_t* seen1, bool first_too = false);

@@ -39,6 +39,7 @@ struct Hand {
         bool beam; // shows in the haze
         std::vector<Ring> rings; // at most four
         bool flush = false;      // stands for a part of the stage that shines by itself and is seen as that: no spot of its own in a mirror
+        float reaches = 0, haze = 1; // its beam: how far it shows (mm; 0: 3.3 m), and how strongly
     };
     struct Lamp {
         uint32_t kind;
@@ -91,6 +92,23 @@ struct Hand {
         float ticks, from, colour[3];
     };
     std::vector<Flare> flares = {};
+    // How bright the picture is that the title throws from slot 11's place (pi times its light a metre off, where it is white): a lamp
+    // that moves, there where and as the title moves it. 0: it is painted light (leaves' shade) and goes.
+    float thrown = 0;
+    // Lit windows that go by, a train's: its cars (of `movers`), the way, where their light begins and ends along it before
+    // they go (mm), how fast they are (mm a second), how far they come, the seconds from one start to the next. `place`: the
+    // first of so many places, `step` apart along the way, their light comes from; `colour`: what a step of it throws on a
+    // surface `from` mm off (times pi).
+    struct Passing {
+        Models cars;
+        Vec3 way;
+        float low, high, speed, end, period;
+        Vec3 place;
+        float step;
+        uint32_t places;
+        float from, colour[3];
+    };
+    std::vector<Passing> passings = {};
     std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
     std::vector<Models> torn = {};   // those of them that fly when the state after this one begins: it is known by them where it shows nothing new, a wall that only goes
     std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
@@ -127,6 +145,9 @@ struct Hand {
     };
     std::vector<Sheet> sheets = {};
     std::vector<Parts> bodies = {};   // flat pictures that stand for something round (a tree, a person): lit as that
+    // Flat things whose file gives some corners the direction of another side of them (a slab's top that of its edge):
+    // there a triangle's corner that leans over 60 degrees from its own face takes the face's.
+    std::vector<Parts> faces = {};
     std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
     std::vector<Parts> clear = {};    // RoomLight::kClear, of the water
     std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
@@ -144,9 +165,16 @@ struct Hand {
     std::vector<Parts> lids = {}, under_lids = {};
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;
+    bool field_mirrors = false;        // RoomLight::Field's
     std::vector<Models> movers = {};    // what moves by itself (Field::Tile::moves)
+    // RoomLight::Ride: models that go past the others for ever, after how far
+    // again; their lamps (places as in their files). Marks are taken of them.
+    std::vector<Models> rides = {};
+    std::vector<Lamp> riding_lamps = {};
+    float ride_period = 0;
     float sight = 9e5f, hair = 0;    // RoomLight's
     bool backs = false;
+    bool deep_snow = false;          // RoomLight's
     bool fireworks = true;           // the stage's give light
     const Hand* broken = nullptr;    // the state after this one
 };

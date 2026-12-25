@@ -1,5 +1,6 @@
 // The traced light's parts that need no GPU: the title's old light taken out of its shaders and the new put in
 // (latte/traced_light.h), and the room's file looked through before a shader may follow its numbers (gpu/room_light.h).
+#include "gpu/deep_snow.h"
 #include "gpu/room_light.h"
 #include "latte/traced_light.h"
 
@@ -49,6 +50,8 @@ void stage() {
     assert(has(s, "tl_mirrored(tl_first(cube_dir(") && !has(s, "texture(tex4, "));          // the mirror picture
     assert(has(s, "floatBitsToInt(texture(tex0, ") && has(s, "R[2] = floatBitsToInt(v2);"));         // and nothing else
     assert(has(s, "void main() {\n    tl_begin();"));
+    // A picture thrown from there by a lamp is that lamp's; a shader without it has nothing of the kind.
+    assert(has(s, "#define TL_THROWN\n") && s.find("uniform sampler2D tex11;") < s.find("vec3 tl_thrown(TlFrame f"));
     assert(!use_traced_light(s, {{1u, 0u}, 1}, why)); // once
     // A light map alone: the new light in its place.
     s = whole;
@@ -504,13 +507,98 @@ void left_out() {
     assert(none.left_out() == 0 && !none.left_out(0));
 }
 
+// Where a thrown picture comes from: 15 m over the floor, 1 m to the side, straight down.
+void thrown() {
+    const float m[4][4] = {{4, 0, 0, 0}, {-0.5f, -0.5f, 0, -1}, {0, 5, 0, 0}, {-4000 + 7500, 7500, 0, 15000}};
+    float at[3] = {};
+    assert(cafe::gpu::RoomLight::thrown_from(m, at));
+    assert(std::abs(at[0] - 1000) < 1 && std::abs(at[1] - 15000) < 1 && std::abs(at[2]) < 1);
+    const float x = 1000 * m[0][0] + m[3][0], w = m[3][3]; // (the floor right under it: the picture's middle)
+    assert(std::abs(x / w - 0.5f) < 1e-3f);
+    float flat[4][4] = {}, other[4][4];
+    assert(!cafe::gpu::RoomLight::thrown_from(flat, at));
+    std::memcpy(other, m, sizeof(m));
+    other[1][3] = -30; // no distance
+    assert(!cafe::gpu::RoomLight::thrown_from(other, at));
+    other[1][3] = std::nanf("");
+    assert(!cafe::gpu::RoomLight::thrown_from(other, at));
+}
+
+// What rides past is parked in the room: it is known, and in view or not, where it is now.
+void rides() {
+    using cafe::gpu::ShownMeshes;
+    RoomLight r;
+    for (int k = 0; k < 3; ++k) {
+        RoomLight::Vertex& v = r.vertices.emplace_back();
+        v.place[0] = k == 1 ? 1000.0f : -1000.0f, v.place[1] = RoomLight::Ride::kParked + (k == 2 ? 1500.0f : 500.0f), v.place[2] = -5000;
+    }
+    r.triangles.push_back({{0, 1, 2}, 0, 0, 0, 0, {}, 0, {}});
+    r.meshes.emplace_back();
+    r.drawn.push_back({100, {1, 0, 0}, {-1000, RoomLight::Ride::kParked + 500, -5000}});
+    const ShownMeshes::View view{{0, 1000, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 0.47f, 0.26f, 50};
+    ShownMeshes shown(r);
+    const float by[3] = {0, -RoomLight::Ride::kParked - 300, 0}, start[3] = {1, 0, 0}, at[3] = {-1000, 200, -5000}, gone[3] = {0, -RoomLight::Ride::kParked + 60000, 0};
+    shown.rode(by), shown.drew(100, start, at), shown.next(view);
+    assert(!shown.left_out(0));
+    shown.rode(by), shown.next(view);
+    assert(shown.left_out(0));
+    shown.rode(gone), shown.next(view); // (past the picture's edge)
+    assert(!shown.left_out(0));
+}
+
+// The port's deep snow: its blocks known by their draws, their shape for the rays, its plain shader lit.
+void snow() {
+    namespace deep = cafe::gpu::deep_snow;
+    float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -4500, 120, 7500, 1};
+    assert(deep::block(4, 48, world) && deep::block(446, 48, world));
+    assert(!deep::block(4, 40, world) && !deep::block(6, 48, world)); // a picture on the screen
+    world[12] = -4400;
+    assert(!deep::block(4, 48, world));
+    world[12] = -4500, world[0] = 0.9f;
+    assert(!deep::block(4, 48, world));
+    // Two cells beside each other, 200 mm wide, the edge between them pushed down by 100: as a strip, high byte first.
+    const float x[] = {0, 0, 200, 200, 400, 400}, z[] = {0, 200, 0, 200, 0, 200}, y[] = {0, 0, -100, -100, 0, 0};
+    std::vector<uint8_t> bytes(6 * deep::kStride);
+    for (size_t v = 0; v < 6; ++v) {
+        for (const auto& [at, value] : {std::pair{0, x[v]}, std::pair{4, y[v]}, std::pair{8, z[v]}}) {
+            const uint32_t w = __builtin_bswap32(std::bit_cast<uint32_t>(value));
+            std::memcpy(&bytes[v * deep::kStride + static_cast<size_t>(at)], &w, 4);
+        }
+    }
+    const std::vector<float> out = deep::shaped(bytes.data(), 6, {0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5});
+    assert(out.size() == 48 && out[2 * 8] == 200 && out[2 * 8 + 1] == -100);
+    assert(std::fabs(out[4] - 0.4472f) < 1e-3f && std::fabs(out[5] - 0.8944f) < 1e-3f);            // the slope at the left edge
+    assert(std::fabs(out[2 * 8 + 5] - 1) < 0.02f && std::fabs(out[4 * 8 + 4] + 0.4472f) < 1e-3f); // even at the bottom; the other slope
+    // Ground that repeats and mirrors has a ray of its own for that.
+    const std::string ice = pixel("layout(binding = 36) uniform samplerCube tex4;\n", kInputs + "            ivec4 r = floatBitsToInt(texture(tex4, cube_dir(vec2(intBitsToFloat(R[2].x), 0.0), 0.0)));\n");
+    for (const bool tile : {false, true}) {
+        LightDraw one({1u, 0u}, -1);
+        one.tile = tile;
+        std::string s = ice, why;
+        assert(use_traced_light(s, one, why) && has(s, "#define TL_PANE") == tile);
+    }
+    // Its shader is one of the menus', and no part of the scene but for this.
+    const std::string plain = "#version 460\nlayout(binding = 32) uniform sampler2D tex0;\nlayout(location = 0) in vec4 v0;\nvoid main() {\n    R[0] = floatBitsToInt(v0);\n}\n";
+    LightDraw draw;
+    std::string s = plain, why;
+    assert(!use_traced_light(s, draw, why) && s == plain);
+    const uint64_t key = draw.key();
+    draw.vertex = {1u, 0u};
+    draw.snow = draw.laid = true;
+    assert(draw.key() != key && lit_by(plain, draw) == LitBy::kStage);
+    assert(use_traced_light(s, draw, why) && has(s, "R[0] = floatBitsToInt(tl_snow(v0));") && has(s, "tl_begin();") && has(s, "kTlLaid = true;"));
+}
+
 } // namespace
 
 int main() {
+    snow();
     left_out();
+    rides();
     stage();
     fighters();
     vertices();
+    thrown();
     rooms();
     return 0;
 }

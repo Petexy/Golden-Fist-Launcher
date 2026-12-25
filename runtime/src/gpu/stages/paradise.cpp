@@ -12,7 +12,6 @@ Hand terrace() {
     h.archive = "content/hdd/data001";
     h.first_entry = 0x970AE207;
     h.entries = 36;
-    h.twins = {0xFC2E5568}; // (the same shore made ready for Tekken Ball: 100 of its meshes are ours)
     // (Hung from bones, so the air's light: gulls 2/20-21, the hut's curtains 3/0-1, the palm 3/5, fronds 3/8-13, 9/*.
     // For the title's shadow map alone, never seen: 2/18, 4/0.)
     h.models = {{0, 0, 0}, {1, 0, 3}, {2, 1, 17}, {2, 19, 19}, {3, 2, 4}, {3, 6, 7}};
@@ -23,6 +22,7 @@ Hand terrace() {
     // The houses' shadow, the light the water throws on the bridge, the dark at the foot of the walls.
     h.shades = {{2, 2, 26, 26}, {2, 0, 0, 0}};
     for (uint32_t m = 1; m <= 10; ++m) h.shades.push_back({4, m, 0, 0});
+    h.faces = {{2, 3, 2, 2}}; // the slabs in the terrace's corners: their tops have the direction of their edges
     h.movers = {{3, 14, 14}}; // two swimming rings
     h.loose = {{5, 1, 24}, {5, 26, 33}};
     h.marks = {{2, 2, 3}, {2, 8, 8}, {2, 14, 14}, {2, 17, 17}};

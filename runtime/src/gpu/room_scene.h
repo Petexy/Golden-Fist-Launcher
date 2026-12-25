@@ -70,13 +70,16 @@ struct RoomScene {
     std::vector<RoomLight::Added> added;      // as RoomLight's
     std::vector<RoomLight::Mark> marks;       // as RoomLight's
     float settings = 0;                       // as RoomLight's
+    RoomLight::Ride ride;                     // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
     std::vector<RoomLight::OwnLook> painted, plain;
     std::vector<RoomLight::Loose> loose, shades, water, small_looks, as_is;
+    std::vector<RoomLight::Passing> passings; // (the same: some of `bursts` each)
     std::vector<RoomLight::Flare> flares;     // (each of a burst of its own among `bursts`)
     RoomLight::Field field;                   // (its light is worked out while the game runs)
+    float thrown = 0;                         // as RoomLight's
     float sight = 9e5f, hair = 0;             // as RoomLight's
-    bool backs = false, plain_mirrors = false;
+    bool backs = false, plain_mirrors = false, deep_snow = false;
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
     float shown = 1;                          // as RoomLight's
     RoomLight::Eye eye;

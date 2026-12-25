@@ -25,7 +25,6 @@ Hand rain_both(float open) {
     h.archive = "content/hdd/data001";
     h.first_entry = 0xFAC07568;
     h.entries = 35;
-    h.twins = {0x34BE3396}; // (a laboratory by itself, of 167 of the same meshes)
     h.sky = {{0, 5, 0, 0}, {0, 5, 2, 2}}; // (0/5/1, the sun's glare, is added to the picture: it is the sun's light, not a hole in the sky)
     h.loose = {{5, 1, 38}, {5, 40, 55}, {5, 58, 73}, {5, 77, 92}, {5, 94, 117}, {5, 120, 135}};
     h.sun = Hand::Sun{225, 64.8f, {1.36f * open, 1.16f * open, 0.83f * open}}; // (1.15, 1.07, .92 on the screen)

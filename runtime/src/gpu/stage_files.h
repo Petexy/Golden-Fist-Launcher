@@ -58,6 +58,8 @@ std::map<uint32_t, Texture> find_textures(std::span<const File> files);
 using Block = std::array<std::array<float, 4>, 16>;
 void decode_block(const uint8_t* block, uint32_t format, Block& out);
 constexpr uint32_t block_size(uint32_t format) { return format == 0 ? 8 : 16; }
+// Pictures that are no blocks: rows of texels, four bytes each, alpha red green blue (a sky's smooth colours).
+constexpr bool plain(uint32_t format) { return format == 14 || format == 17; }
 // Whether `t` has one of those formats and lies whole in its file.
 bool readable(const Texture& t);
 

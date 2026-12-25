@@ -15,7 +15,6 @@ Hand whole() {
     h.archive = "content/hdd/data001";
     h.first_entry = 0x281F19EF;
     h.entries = 29;
-    h.twins = {0xED533F11}; // (the same yard with a fixed square of ground)
     h.models = {{0, 0, 36}, {1, 0, 4}, {1, 6, 6}};
     h.sky = {{0, 0, 0, 0}};
     // Trees and people on flat pictures.
