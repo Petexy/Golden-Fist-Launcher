@@ -64,6 +64,8 @@ Hand garden() {
     h.under_lids.push_back({4, 8, 1, 1});
     h.under_lids.push_back({4, 14, 0, 0});
     h.marks = {{4, 7, 8}, {4, 10, 14}}; // (the wall itself is in the title's shadow picture)
+    // In the shade of its walls the eye opens further than in the open moon of the court: a fighter is seen about as well as in the bar's light from the night.
+    h.eye = {1.6f, 0, 1.6f};
     h.air = {{31, 11, 23}, {-11250, 100, -7500}, {750, 750, 750}};
     h.fight = {0, 1300, 1000};
     h.points = {{0, 500, 1000}, 13000, {-24000, -1e9f, -20000}, {24000, 1e9f, 30000}, 1500, 100, 120000};

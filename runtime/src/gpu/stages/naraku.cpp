@@ -14,6 +14,8 @@ namespace {
 
 // How much brighter the opening is than its white is painted: one number for the stage (the bar's for its night).
 constexpr float kOpen = 6;
+// How far the eye is open down there, for all of its light: a fighter's side in this shade is seen about as well as in the bar's light from the night.
+constexpr float kEye = 3.5f;
 
 Hand whole() {
     Hand h{};
@@ -35,6 +37,7 @@ Hand whole() {
     h.marks = {{0, 2, 4}, {2, 0, 0}, {3, 0, 12}};
     h.overcast = true; // (no sun: its first lamp is one place)
     h.sky_picture = true;
+    h.eye = {kEye, 0, kEye};
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
     h.curtains = false;
@@ -46,7 +49,7 @@ Hand whole() {
         const float k = kOpen * 4.59f * 2051 * part; // 2 to the power 2.2; as many metres that much higher
         return Hand::Ring{angle, {k, k, k}};
     };
-    h.kinds = {{25600, false, {opening(30, 0.2f), opening(52, 0.3f), opening(70, 0.3f), opening(87, 0.2f)}},
+    h.kinds = {{25600, false, {opening(30, 0.2f), opening(52, 0.3f), opening(70, 0.3f), opening(87, 0.2f)}, true}, // (a mirror shows the opening itself)
                {1200, false, {{180, {3.0f, 3.3f, 11.0f}}}}}; // a fire (pi x its light at a metre)
     h.lamps = {{0, {500, 165000, 1700}, {0, -1, 0}}};
     for (const Vec3& p : std::initializer_list<Vec3>{{-49431, 2650, 28232}, {-44986, 3100, 35997}, {-45000, 2200, 22700}, {-26400, 1450, 31050}, {-13400, 550, 30550},
