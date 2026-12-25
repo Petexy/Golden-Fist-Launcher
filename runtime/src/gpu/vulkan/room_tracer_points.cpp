@@ -198,6 +198,42 @@ void join_corners(const RoomScene& scene, const RoomPoints& points, const std::v
     }
 }
 
+void share_air(const uint32_t count[3], uint32_t lamps, std::vector<float>& through, const std::vector<uint32_t>& listed, std::vector<uint32_t>& seen) {
+    const uint32_t row = count[0], layer = row * count[1];
+    const auto each_cell = [&](const auto& what) {
+        for (uint32_t z = 0; z + 1 < count[2]; ++z) {
+            for (uint32_t y = 0; y + 1 < count[1]; ++y) {
+                for (uint32_t x = 0; x + 1 < row; ++x) what(z * layer + y * row + x);
+            }
+        }
+    };
+    const auto corner = [&](uint32_t cell, uint32_t k) { return size_t{cell + (k & 1) + (k >> 1 & 1) * row + (k >> 2) * layer} * lamps; };
+    std::vector<uint8_t> left_out(through.size(), 0);
+    each_cell([&](uint32_t cell) {
+        uint32_t bits[8] = {};
+        for (uint32_t k = 0; k < 8; ++k) {
+            const uint32_t l = listed[size_t{cell} * 2 + (k >> 2)] >> (8 * (k & 3)) & 255;
+            bits[l >> 5] |= 1u << (l & 31);
+        }
+        for (uint32_t l = 0; l < lamps; ++l) {
+            if ((bits[l >> 5] >> (l & 31) & 1) != 0) continue;
+            for (uint32_t q = 0; q < 8; ++q) left_out[corner(cell, q) + l] = 1;
+        }
+    });
+    each_cell([&](uint32_t cell) {
+        for (uint32_t k = 0; k < 8; ++k) {
+            const uint32_t l = listed[size_t{cell} * 2 + (k >> 2)] >> (8 * (k & 3)) & 255;
+            if (l >= lamps) continue;
+            for (uint32_t q = 0; q < 8; ++q) {
+                if (left_out[corner(cell, q) + l] != 0) seen[size_t{cell} * 16 + k * 2 + (q >> 2)] &= ~(255u << (8 * (q & 3)));
+            }
+        }
+    });
+    for (size_t i = 0; i < through.size(); ++i) {
+        if (left_out[i] == 0) through[i] = 0;
+    }
+}
+
 std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
                                   const uint32_t* seen0, const uint32_t* seen1, bool first_too) {
     std::vector<uint8_t> edges(grids.size(), 0);

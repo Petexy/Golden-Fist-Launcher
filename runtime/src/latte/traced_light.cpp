@@ -961,7 +961,12 @@ vec4 tl_white(vec4 v) { return vec4(1.0, 1.0, 1.0, v.w); }
 // their own, whatever its light: here by how bright the new one is.
 uvec4 tl_glint(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.x) * tl_glinting), v.yzw); }
 uvec4 tl_glints(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * tl_strong(tl_bulb)), v.w); }
-uvec4 tl_rim(uvec4 v) { return uvec4(v.xyz, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(tl_bulb))); }
+// (With the rim's strength stands that of the title's "dark light": on some
+// stages it takes light away where a fighter faces the camera, painted shade
+// that no light there makes. Under a strong light of its own it does not show;
+// here it was a black patch with an edge.)
+uvec4 tl_no_dark(uvec4 v) { return uvec4(v.x, 0u, v.zw); }
+uvec4 tl_rim(uvec4 v) { return uvec4(v.x, 0u, v.z, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(tl_bulb))); }
 uvec4 tl_thin(uvec4 v) {
     float light = tl_bright(uintBitsToFloat(tl_all.xyz));
     return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(light, 1.0)), floatBitsToUint(uintBitsToFloat(v.w) * smoothstep(0.0, 0.02, light)));
@@ -1480,6 +1485,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, "cbp4.v[0u]", "tl_glint(cbp4.v[0u])");
             replace_all(s, "cbp4.v[3u]", "tl_thin(cbp4.v[3u])");
             replace_all(s, "cbp6.v[16u]", "tl_rim(cbp6.v[16u])");
+            replace_all(s, "cbp6.v[21u]", "tl_no_dark(cbp6.v[21u])"); // (the same where the title has shade)
             if (liquid) {
                 replace_all(s, "cbp4.v[21u]", "tl_wet(cbp4.v[21u])");
                 replace_all(s, "cbp4.v[22u]", "tl_liquid(cbp4.v[22u])");
