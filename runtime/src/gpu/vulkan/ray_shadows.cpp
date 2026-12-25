@@ -2005,6 +2005,12 @@ void Renderer::ray_used() {
     if (rays_ != nullptr && rays_->structures_of.there()) rays_->frames[rays_->frame].value = submitted_ + 1;
 }
 
+uint64_t Renderer::ray_last_use() const {
+    uint64_t last = 0;
+    for (const RayShadows::Frame& f : rays_->frames) last = std::max(last, f.value);
+    return last;
+}
+
 void Renderer::ray_picture_gone(VkImageView view) {
     for (RayShadows::Caster& c : rays_->casters) {
         if (c.picture == view) c.picture = VK_NULL_HANDLE;
