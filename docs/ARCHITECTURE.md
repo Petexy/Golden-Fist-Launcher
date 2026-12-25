@@ -1095,7 +1095,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   holes in the pictures of trees, the title's own waves move what it found,
   and the sun is a soft glint in it. `cloth`: an awning lets a third of the light
   on its other side through, in its own colour, and its two sheets count as
-  one. `lids` and `under_lids`: ground under a model that the title may hide
+  one. What comes through a leaf also counts where light is gathered from
+  it (a lamp's glass does not: that is in the lamp's own numbers).
+  `lids` and `under_lids`: ground under a model that the title may hide
   before its camera has its light worked out as if that was not there, but
   only where the lid is right over it, and without that lid's whole model
   alone: another wall that may be hidden some other time still stands then.
