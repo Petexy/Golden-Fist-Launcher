@@ -1314,6 +1314,10 @@ struct Renderer::RayLight {
     ShownMeshes::View view{}; // its camera, in the world
     float marked[16] = {};
     bool marked_alone = false; // (that mark is this state's alone)
+    // What only the state after a break has, known before its light is there. Seen without that light: the title shows
+    // it in its own from the next picture on (`away`), though some marks of the state before are still drawn.
+    std::vector<RoomLight::Mark> later;
+    bool broke = false, away = false;
     RoomLight::Told told;
     bool marked_now = false, stage_now = false; // (stage_now: `stage` is this pass's)
 
@@ -1533,6 +1537,7 @@ void Renderer::light_make_one(const stage::Hand& hand) {
     }
     light->show = std::move(loaded->fireworks);
     light->hand = &hand;
+    if (two) std::copy_if(loaded->broken->marks.begin(), loaded->broken->marks.end(), std::back_inserter(light->later), [](const RoomLight::Mark& m) { return m.alone; });
     const LightPlace& first = *light->places[0];
     RayLight& whole = *light;
     making.given = true;
@@ -2239,7 +2244,7 @@ void Renderer::light_free(RayLight* light) {
 // The stage's room was drawn in the last frame, or this one: this pass has the new light.
 bool Renderer::light_on() const {
     if (light_ != nullptr && light_making_ != nullptr && light_making_->state->twin == light_->hand && light_->hand != nullptr) return false; // (the same place in another dress)
-    return light_ != nullptr && rays_ != nullptr && !light_->failed && light_->marked_frame != 0 && light_->marked_frame + 1 >= frame_number_;
+    return light_ != nullptr && rays_ != nullptr && !light_->failed && !light_->away && light_->marked_frame != 0 && light_->marked_frame + 1 >= frame_number_;
 }
 
 void Renderer::light_failed() {
@@ -2284,6 +2289,7 @@ void Renderer::light_pass() {
     }
     x.parts.clear();
     x.marked_now = false;
+    x.away = x.broke && x.places[1] == nullptr;
 }
 
 // Where the stage stands: by this pass's mark, or as last seen.
@@ -2668,6 +2674,10 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         }
     }
     drawn();
+    if (x.places[1] == nullptr && !x.broke) {
+        x.broke = std::any_of(x.later.begin(), x.later.end(), [&](const RoomLight::Mark& m) { return m.indices == d.count && starts_at(m.place); });
+        if (x.broke) return;
+    }
     // (Once a mark was seen, the place is known; but it may have been one that
     // both states show. Then what only the other one has still counts.)
     if (x.marked_now && (x.changed == x.pass || x.marked_alone)) return;
@@ -2675,7 +2685,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         const size_t which = (x.here + i) % RayLight::kPlaces;
         if (x.places[which] == nullptr) continue;
         for (const RoomLight::Mark& m : x.places[which]->marks) {
-            if (m.indices != d.count || (which != x.here && !m.alone)) continue;
+            if (m.indices != d.count || ((which != x.here || (x.broke && x.places[1] == nullptr)) && !m.alone)) continue;
             if (!starts_at(m.place)) continue;
             float model[16] = {}, back[16];
             for (int row = 0; row < 3; ++row) {
@@ -2685,6 +2695,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             model[15] = 1;
             if (!rigid(model)) continue;
             x.marked_frame = frame_number_;
+            if (m.alone) x.broke = false; // (whole again, or its light is there)
             if (which != x.here) {
                 if (x.changed == x.pass) return; // (once a picture)
                 x.changed = x.pass;
