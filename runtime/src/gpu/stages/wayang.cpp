@@ -51,9 +51,9 @@ Hand whole() {
         return std::vector<Hand::Ring>{ring(30, 0.2f), ring(52, 0.3f), ring(70, 0.3f), ring(87, 0.2f)};
     };
     h.kinds = {
-        {800, false, sheet(311 * kScreen, 216 * kScreen, 146 * kScreen)}, // where the lamp hangs behind it
-        {800, false, sheet(198 * kScreen, 137 * kScreen, 93 * kScreen)},
-        {600, false, sheet(13.8f * kScreen, 8.3f * kScreen, 4.0f * kScreen)}, // .05 of the screen's
+        {800, false, sheet(311 * kScreen, 216 * kScreen, 146 * kScreen), true}, // where the lamp hangs behind it (a mirror shows the lit sheet itself, no ball of light before it)
+        {800, false, sheet(198 * kScreen, 137 * kScreen, 93 * kScreen), true},
+        {600, false, sheet(13.8f * kScreen, 8.3f * kScreen, 4.0f * kScreen), true}, // .05 of the screen's
         {60, false, {{180, {10.0f * kBulbs, 5.6f * kBulbs, 2.5f * kBulbs}}}},
         {80, false, {{180, {5.0f * kBulbs, 2.8f * kBulbs, 1.25f * kBulbs}}}},
         {250, false, {{180, {4.0f, 2.4f, 1.1f}}}},

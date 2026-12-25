@@ -1147,7 +1147,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   only goes and nothing new is shown, the pieces that fly off it say so
   (`torn`). Where they flew before the light of that state was there, it comes
   as soon as it is; where nobody saw them, the wall's own marks do, missed in
-  eight pictures running while camera and fight are on the same side of it.
+  eight pictures running (one that fades before the camera is not missed) while
+  camera and fight are on the same side of it.
   Where none of them is in the title's shadow picture, `stands` names what
   both states show: that says where the stage stands before the first fighter,
   and the marks among the scene's own draws still say which state it is. What

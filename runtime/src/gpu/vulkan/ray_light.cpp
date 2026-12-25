@@ -1325,6 +1325,7 @@ struct Renderer::RayLight {
     static constexpr uint32_t kMissed = 8;
     bool torn = false, tears = false; // (tears: the stage has such a wall)
     uint32_t missed = 0;
+    uint64_t stood = 0; // the last pass that drew it
     RoomLight::Told told;
     bool marked_now = false, stage_now = false; // (stage_now: `stage` is this pass's)
 
@@ -2289,7 +2290,7 @@ void Renderer::light_pass() {
         turned(x.view.up, 0, v.up);
         turned(x.view.back, 0, v.back);
         shown.next(v);
-        x.missed = x.tears && x.here == 0 && x.hand != nullptr && shown.gone(v, x.hand->fight.data()) ? x.missed + 1 : 0;
+        x.missed = x.tears && x.here == 0 && x.stood + 1 != x.pass && x.hand != nullptr && shown.gone(v, x.hand->fight.data()) ? x.missed + 1 : 0;
         if (x.missed >= RayLight::kMissed) x.torn = true;
     } else {
         x.place().meshes_shown.forget();
@@ -2714,8 +2715,12 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         }
     }
     drawn();
-    if (x.torn && x.here == 0) { // (it is whole again before that)
-        for (const RoomLight::Mark& m : x.places[0]->marks) x.torn = x.torn && !(m.alone && m.indices == d.count && starts_at(m.place));
+    if (x.tears && x.here == 0) { // (it stands: drawn, be it half faded before the camera or into the shadow map alone)
+        for (const RoomLight::Mark& m : x.places[0]->marks) {
+            if (!m.alone || m.indices != d.count || !starts_at(m.place)) continue;
+            x.torn = false;
+            x.stood = x.pass;
+        }
     }
     // (Once a mark was seen, the place is known; but it may have been one that
     // both states show. Then what only the other one has still counts.)
@@ -3574,10 +3579,10 @@ void Renderer::light_statistics() {
         if (!x.place().as_is.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: %.1f draws stay the title's, and %.1f skinned ones\n", static_cast<double>(x.own_draws) / m, static_cast<double>(x.own_skinned) / m);
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
-                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s\n",
+                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s%s\n",
                      static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], ms(kHairPart), ms(kThingsPart), ms(kThingRaysPart), ms(kThingEvenPart), ms(kFightersPart),
                      ms(kRoomPart), ms(kRaysPart), ms(kMirrorPart), ms(kLightPart), ms(kBeamsPart), x.whole / static_cast<double>(x.timed), x.most,
-                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), static_cast<size_t>(std::count_if(x.things.begin(), x.things.end(), [](const MovingThing& t) { return t.person; })), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock);
+                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), static_cast<size_t>(std::count_if(x.things.begin(), x.things.end(), [](const MovingThing& t) { return t.person; })), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock, x.here != 0 ? "; after its break" : "");
     }
     std::fill(std::begin(x.sum), std::end(x.sum), 0.0);
     std::fill(std::begin(x.times), std::end(x.times), 0);
