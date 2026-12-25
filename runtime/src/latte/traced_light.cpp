@@ -715,7 +715,11 @@ void tl_begin() {
 }
 ivec4 tl_dark(vec4 t) { return floatBitsToInt(vec4(min(t.xyz, vec3(0.5)) * tl_here, t.w)); } // (a painted water's light picture: how dark its body is)
 ivec4 tl_plain(vec4 t) { return floatBitsToInt(vec4(t.xyz * tl_here, t.w)); } // (a picture the title gives no light)
+#ifdef TL_CRACK
+vec4 tl_light(vec4 v) { return vec4(tl_here * clamp(v.xyz, 0.0, 1.0), v.w); } // (how dark its lines are stands there)
+#else
 vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0)) / (kTlWater ? 1.0 : max(tl_top(v.xyz), 1e-3)) : tl_here, v.w); }
+#endif
 // Water whose mirror is no cube map: the title draws what stands over it (the
 // sky and the fighters alone) into a small flat picture and reads that where
 // the pixel is, moved by the waves. What our ray found lies there as well.
@@ -1413,7 +1417,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         if (ice) {
             for (const char* c : {"x", "y", "z"}) replace_all(s, std::string("int(cbp8.v[10u].") + c + ")", std::string("int(tl_ice(cbp8.v[10u].") + c + "))");
         }
-        // (A crack over the floor has the floor's own mask at places that are not its: its lines would be mirrors.)
+        // (A crack over the floor: the dark of its lines is its vertices', and it has the floor's mask at places that are not its: they would be mirrors.)
         const bool crack = draw.bright && draw.laid && reads(std::string_view(s).substr(main_at(s)), 4, 2);
         const bool bright = draw.bright && !crack && places != 0 && !ice && !draw.water && s.find("tl_mirrored(") != std::string::npos && s.find("    o0 = ", main_at(s)) != std::string::npos;
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));

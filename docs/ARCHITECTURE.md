@@ -1131,7 +1131,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   the screen shows it, which washes out a bright room. Its program runs once
   without the mirror and once with it, and the difference goes on as light;
   a sheet of glass mirrors by its angle, both sides; a crack laid over the
-  floor, whose mask is the floor's at other places, mirrors nothing.
+  floor, whose mask is the floor's at other places, mirrors nothing and keeps the dark of its
+  vertices.
 - **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no
   sun the first lamp shines from a ball of its own, and all else is as on
   other stages outdoors. Where far more light falls on one part of a place
