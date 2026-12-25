@@ -17,12 +17,13 @@
 
 PPC_FUNC(sub_0335BB10); // -> the mode manager
 PPC_FUNC(sub_033E51A8_orig);
+PPC_FUNC(sub_0459ABA0_orig);
 
 namespace {
 
-constexpr uint32_t kStage = 768, kSpecialStage2 = 50;
+constexpr uint32_t kStage = 768, kSpecialStage2 = 50, kStages = 51;
 
-std::vector<uint32_t> rooms() {
+std::vector<uint32_t> read_rooms() {
     std::vector<uint32_t> list;
     const char* s = std::getenv("TTT2_TEST_ROOM");
     while (s && *s) {
@@ -35,11 +36,26 @@ std::vector<uint32_t> rooms() {
     return list;
 }
 
+const std::vector<uint32_t>& rooms() {
+    static const std::vector<uint32_t> list = read_rooms();
+    return list;
+}
+
 } // namespace
+
+// May this stage be played (r3 -> its number)? The title's table ends with the
+// stage screen's last; a court is asked about as the first of them.
+PPC_FUNC(sub_0459ABA0) {
+    const uint32_t at = ctx.r[3], stage = cafe::ppc::ld32(base, at);
+    const bool past = stage >= kStages && !rooms().empty();
+    if (past) cafe::ppc::st32(base, at, 0);
+    sub_0459ABA0_orig(ctx, base);
+    if (past) cafe::ppc::st32(base, at, stage);
+}
 
 PPC_FUNC(sub_033E51A8) {
     sub_033E51A8_orig(ctx, base);
-    static const std::vector<uint32_t> list = rooms();
+    const std::vector<uint32_t>& list = rooms();
     if (list.empty()) return;
     const cafe::PPCContext after = ctx;
     sub_0335BB10(ctx, base);
