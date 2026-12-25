@@ -105,6 +105,10 @@ bool first_lamp_everywhere(const RoomScene& scene) {
     return scene.sun || (scene.outdoors && !scene.lamps.empty() && scene.lamps[0].radius > kHouse);
 }
 
+bool hands_light_on(const RoomScene::Material& material) {
+    return (material.mesh.flags & (RoomLight::kThin | RoomLight::kLampPart)) == RoomLight::kThin;
+}
+
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums) {
     const size_t n = reached.size() / lamps;
     listed.assign(n * 2, UINT32_MAX);

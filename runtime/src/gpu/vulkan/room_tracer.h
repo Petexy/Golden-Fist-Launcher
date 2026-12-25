@@ -99,6 +99,9 @@ bool lay_points(const RoomScene& scene, const RoomPoints& points, const std::vec
 // that falls through leaves; and an opening as large as a house, where there is no sun: of a wall in the rock it may
 // light one corner.
 bool first_lamp_everywhere(const RoomScene& scene);
+// Whether what falls on its other side comes through it for the rays that gather light: a leaf. Not a lamp's glass:
+// what comes out through that is in the lamp's own numbers.
+bool hands_light_on(const RoomScene::Material& material);
 // Up to eight lamps a triangle by what each gives (`reached`: triangle x lamp; what is kept is set to 0 there).
 // `shares`: each kept one's part of all; `sums`: all.
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums);

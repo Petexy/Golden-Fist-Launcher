@@ -84,6 +84,15 @@ void first_lamps() {
     assert(first_lamp_everywhere(s));
 }
 
+void leaves() {
+    RoomScene::Material m;
+    assert(!hands_light_on(m));
+    m.mesh.flags = RoomLight::kThin;
+    assert(hands_light_on(m));
+    m.mesh.flags |= RoomLight::kLampPart; // (a chandelier's crystal: its light is the lamp's)
+    assert(!hands_light_on(m));
+}
+
 void points() {
     const RoomScene s = room();
     const RoomPoints want;
@@ -151,6 +160,7 @@ void edges() {
 int main() {
     bad_scenes();
     first_lamps();
+    leaves();
     points();
     lamps();
     edges();

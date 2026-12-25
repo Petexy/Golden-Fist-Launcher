@@ -690,7 +690,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             flags |= f.mesh.flags & (RoomLight::kSky | RoomLight::kShines | RoomLight::kLampPart);
             static_assert(kSky == uint32_t{RoomLight::kSky} && kShines == uint32_t{RoomLight::kShines} && kLampPart == uint32_t{RoomLight::kLampPart});
             if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
-            if ((f.mesh.flags & RoomLight::kThin) != 0) flags |= kThin;
+            if (hands_light_on(f)) flags |= kThin;
             if ((f.mesh.flags & RoomLight::kClear) != 0) flags |= kClear;
             if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid | std::min(f.model + 1, 0xFFFFu) << 16; // (whose lid it is)
             if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
