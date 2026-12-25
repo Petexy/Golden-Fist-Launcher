@@ -1169,6 +1169,7 @@ struct Renderer::LightPlace {
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: plain_mirrors)
     float sight = 9e5f, hair = 0;
+    RoomLight::Eye eye;
     bool backs = false;
     // Its field, if it has one: each tile with a structure of its own.
     struct GroundPart {
@@ -1749,6 +1750,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     std::copy(room.sky, room.sky + 3, x.sky);
     x.sight = room.sight;
     x.hair = room.hair;
+    x.eye = room.eye;
     x.backs = room.backs;
     x.sky[3] = room.plain_mirrors ? 1.0f : 0.0f;
     x.meshes_shown = ShownMeshes(room);
@@ -2736,7 +2738,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         x.stage_now = x.marked_now;
         std::memcpy(t.to_world, x.stage, 64);
         turned_back(x.stage, &t.to_room[0][0]);
-        t.strength[0] = x.strength;
+        light_eye(t, x.place());
         t.strength[1] = x.haze;
         if (!light_size(color->image.width, color->image.height)) return false;
         if (!light_things(t, f->buffer)) return false;
@@ -2808,6 +2810,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
                 break;
             }
         }
+        light_eye(t, x.place());
         std::memcpy(f->buffer.mapped + x.room_at, &t, sizeof(t));
         light_room(t);
         f->value = submitted_ + 1;
@@ -2857,6 +2860,11 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     std::memcpy(t.grid, p.grid, sizeof(t.grid));
     std::memcpy(t.grid_at, p.grid_at, sizeof(t.grid_at));
     std::memcpy(t.grid_step, p.grid_step, sizeof(t.grid_step));
+}
+
+// How bright all of it is, by where the camera stands in the place.
+void Renderer::light_eye(TracedFrame& t, const LightPlace& p) const {
+    t.strength[0] = light_->strength * p.eye.at(t.eye[0] * t.to_room[0][1] + t.eye[1] * t.to_room[1][1] + t.eye[2] * t.to_room[2][1] + t.to_room[3][1]);
 }
 
 // The stage's clock, and what burns.

@@ -75,13 +75,14 @@ Hand canyon_floor() {
     h.lamp_parts = {{4, 38, 0, 0}, {4, 39, 0, 0}, {4, 40, 0, 0}, {4, 41, 0, 0}, {4, 42, 0, 0}, {4, 54, 0, 0}, {4, 55, 0, 0}}; // (the sun's shafts)
     // (So much less of the light gets in than falls outside that the title's way, light times
     // picture as the screen shows them, would leave the fight in the black. Here all of it is
-    // worked out as it is, and shown as an eye sees it. kOpen: how far that eye is open.)
-    constexpr float kOpen = 6;
+    // worked out as it is, and shown as an eye sees it that is open so far down there; as long
+    // as the camera is still over the rim, the light on what is there is the rim's.)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
-    h.sun->light[0] = 1.87f * kOpen, h.sun->light[1] = 1.52f * kOpen, h.sun->light[2] = 1.16f * kOpen; // (the rim's, to the power 2.2)
-    h.night[0] = 1.16f * kOpen, h.night[1] = 1.14f * kOpen, h.night[2] = 1.32f * kOpen;
-    const auto gap = [](float angle, float light) { return Hand::Kind{500, false, {{angle, {1.87f * kOpen * light, 1.52f * kOpen * light, 1.16f * kOpen * light}}}}; };
+    h.eye = {6, 6000};
+    h.sun->light[0] = 1.87f, h.sun->light[1] = 1.52f, h.sun->light[2] = 1.16f; // (the rim's, to the power 2.2)
+    h.night[0] = 1.16f, h.night[1] = 1.14f, h.night[2] = 1.32f;
+    const auto gap = [](float angle, float light) { return Hand::Kind{500, false, {{angle, {1.87f * light, 1.52f * light, 1.16f * light}}}}; };
     h.kinds = {gap(19, 130), gap(16, 130), gap(22, 120), gap(9, 110)}; // (at the stream, 6 m on, the sun's own light)
     h.lamps = {{0, {-2120, 5900, 10400}, {-1100, -6530, -1750}},
                {1, {4800, 5500, 15000}, {-1250, -6400, -1900}},

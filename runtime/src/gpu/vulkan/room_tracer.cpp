@@ -1005,6 +1005,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.added = scene.added;
     out.marks = scene.marks;
     out.shown = scene.shown;
+    out.eye = scene.eye;
     out.own_looks = scene.own_looks;
     out.loose = scene.loose;
     out.painted = scene.painted;

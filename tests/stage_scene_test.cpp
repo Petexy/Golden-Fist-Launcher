@@ -258,6 +258,7 @@ void outdoors() {
     other.sun.reset();
     other.bulbs = {9, 9, 0, 0};
     other.shown = 0.5f;
+    other.eye = {6, 5000};
     other.curtains = false;
     assert(!read_scene(files, other, s, why) && !why.empty()); // (neither sun nor clouds nor bulbs)
     other.overcast = true;
@@ -265,6 +266,7 @@ void outdoors() {
     assert(!read_scene(files, other, s, why)); // (and no lamp)
     other.lamps = {{0, {1, 5000, 2}, {0, -1, 0}}};
     assert(read_scene(files, other, s, why) && s.outdoors && !s.sun && s.lamps.size() == 1 && s.shown == 0.5f && !s.curtains);
+    assert(s.eye.at(4999) == 6 && s.eye.at(5000) == 1 && RoomLight::Eye{}.at(-1e6f) == 1); // (open where the camera is lower than that)
     assert(s.bulbs.size() == 4 && near(s.bulbs[1], 5000) && near(s.bulbs[3], 150) && (s.materials[1].mesh.flags & RoomLight::kShines) == 0 && s.plain.size() == 1);
     // Lamp glass the title draws no brighter than a wall: brighter for us, all of a part; or one piece of it, the one that is there.
     other = h;

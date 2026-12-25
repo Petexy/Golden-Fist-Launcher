@@ -74,6 +74,7 @@ struct RoomScene {
     bool backs = false, plain_mirrors = false;
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
     float shown = 1;                          // as RoomLight's
+    RoomLight::Eye eye;
     bool curtains = true;                     // light goes past a sheet of the same mesh less than 40 cm before a one-sided surface
 };
 

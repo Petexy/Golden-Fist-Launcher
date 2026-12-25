@@ -175,6 +175,13 @@ struct RoomLight {
     // the mouth of a cave) the dim part would be black: there the light is
     // worked out as it is (throws 2.2) and shown to that power (1 / 2.2).
     float shown = 1;
+    // And how far the eye is open there: so many times brighter while the
+    // camera is lower than that. (Right after a break it can still stand in the
+    // sun, over the place that is shown then.)
+    struct Eye {
+        float open = 1, below = 0; // mm, in the room
+        float at(float height) const { return height < below ? open : 1; }
+    } eye;
     // Each mesh as one of the title's draws: so many indices, the first one's
     // vertex in its model, and where that stands in the room. As many as
     // meshes; none for a room from a file.

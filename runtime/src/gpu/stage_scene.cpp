@@ -636,6 +636,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     if (scene.outdoors) sky_low(scene);
     scene.throws = hand.throws;
     scene.shown = hand.shown;
+    scene.eye = hand.eye;
     scene.curtains = hand.curtains;
     scene.sight = hand.sight;
     scene.hair = hand.hair;

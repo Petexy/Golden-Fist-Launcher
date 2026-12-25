@@ -686,6 +686,7 @@ private:
     bool light_frames(RayLight& light);
     void light_set(LightPlace& place);
     void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;
+    void light_eye(latte::TracedFrame& t, const LightPlace& place) const;
     bool light_own_look(const Draw& d) const;
     VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
     void light_moving(const latte::TracedFrame& t);

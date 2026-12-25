@@ -1086,7 +1086,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   other stages outdoors. Where far more light falls on one part of a place
   than on another, light and picture multiplied as the screen shows them would
   leave the dim part black: there the light is worked out as it is
-  (`throws` 2.2) and shown to the power `shown` (1 / 2.2). A light's ray goes
+  (`throws` 2.2) and shown to the power `shown` (1 / 2.2), and the `eye` is
+  open so many times as long as the camera is lower than a height. A light's ray goes
   on past a one-sided sheet of the mesh it left (made for a curtain's folds);
   not where a wall is one sheet of rock with the day behind it.
 - **Lamps the title says little of**: `dull_lamps` are lit ones it draws no
