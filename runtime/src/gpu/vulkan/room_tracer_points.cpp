@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace cafe::gpu::vk {
 namespace {
@@ -18,6 +19,15 @@ bool numbers(const float* v, size_t n) {
 }
 
 } // namespace
+
+uint32_t light_word(const float* c) {
+    const float most = std::max({c[0], c[1], c[2]});
+    if (!(most > 0)) return 0;
+    const int e = std::clamp(static_cast<int>(std::floor(std::log2(most))) + 16, 0, 31);
+    const float step = std::exp2(static_cast<float>(e - 24));
+    const auto part = [&](float v) { return std::min(static_cast<uint32_t>(std::max(v, 0.0f) / step + 0.5f), 511u); };
+    return part(c[0]) | part(c[1]) << 9 | part(c[2]) << 18 | static_cast<uint32_t>(e) << 27;
+}
 
 bool scene_sound(const RoomScene& s, std::string& why) {
     const auto no = [&](const char* what) {
@@ -123,6 +133,45 @@ void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint3
             listed[t * 2 + (k >> 2)] = (listed[t * 2 + (k >> 2)] & ~(255u << shift)) | order[k] << shift;
             shares[t * 8 + k] = e[order[k]] / sum;
             e[order[k]] = 0;
+        }
+    }
+}
+
+void join_corners(const RoomScene& scene, const std::vector<RoomGrid>& grids, std::vector<uint32_t>& rest) {
+    struct Corner {
+        float place[3];
+        uint32_t side, point;
+        const float* normal;
+    };
+    std::vector<Corner> all;
+    for (size_t t = 0; t < grids.size(); ++t) {
+        const RoomGrid& g = grids[t];
+        if (g.steps != (1u | 1u << 16)) continue;
+        for (uint32_t side = 0; side < ((g.start & 4) != 0 ? 2u : 1u); ++side) {
+            for (uint32_t k = 0; k < 3; ++k) {
+                const RoomScene::Vertex& v = scene.vertices[scene.triangles[t].corner[((g.start & 3) + k) % 3]];
+                all.push_back({{v.place[0], v.place[1], v.place[2]}, side, g.first + side * 4 + k, v.normal});
+            }
+        }
+    }
+    const auto key = [](const Corner& c) { return std::tie(c.place[0], c.place[1], c.place[2], c.side); };
+    std::sort(all.begin(), all.end(), [&](const Corner& a, const Corner& b) { return key(a) != key(b) ? key(a) < key(b) : a.point < b.point; });
+    const std::vector<uint32_t> own = rest;
+    for (size_t from = 0, to = 0; from < all.size(); from = to) {
+        while (to < all.size() && key(all[to]) == key(all[from])) ++to;
+        for (size_t i = from; to - from > 1 && i < to; ++i) {
+            float sum[3] = {};
+            uint32_t many = 0;
+            for (size_t j = from; j < to; ++j) {
+                const float *a = all[i].normal, *b = all[j].normal;
+                if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] < 0.7f) continue;
+                const uint32_t e = own[all[j].point];
+                const float scale = std::exp2(static_cast<float>(e >> 27) - 24);
+                for (int c = 0; c < 3; ++c) sum[c] += static_cast<float>(e >> (9 * c) & 511) * scale;
+                ++many;
+            }
+            for (float& c : sum) c /= static_cast<float>(std::max(many, 1u));
+            if (many > 1) rest[all[i].point] = light_word(sum);
         }
     }
 }

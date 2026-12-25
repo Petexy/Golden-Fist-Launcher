@@ -162,6 +162,27 @@ void light_piece(const Part& part, RoomScene::Vertex* to, const Vec3& place, flo
     }
 }
 
+// Whether a part's normals point away from the side it is seen from: some
+// models are the mirror of another (their matrix, or their file) and kept its
+// normals. The title does not mind where it stores their light; for ours the
+// normals say which side of a wall is its front.
+bool normals_inside_out(const Part& part, const Matrix& matrix) {
+    double sum = 0, all = 0;
+    for (const auto& t : part.triangles) {
+        Vec3 p[3], n{};
+        for (size_t k = 0; k < 3; ++k) {
+            p[k] = matrix.placed(part.vertices[t[k]].place);
+            const Vec3 of = matrix.turned(part.vertices[t[k]].normal);
+            for (size_t c = 0; c < 3; ++c) n[c] += of[c];
+        }
+        const Vec3 a{p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]}, b{p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+        const double with = double{a[1] * b[2] - a[2] * b[1]} * n[0] + double{a[2] * b[0] - a[0] * b[2]} * n[1] + double{a[0] * b[1] - a[1] * b[0]} * n[2];
+        sum += with;
+        all += std::fabs(with);
+    }
+    return sum < -0.5 * all; // (three quarters of it: a mixed one stays as it is)
+}
+
 // The middles of a lamp's bulbs: of a part's pieces those that are alike. A
 // piece of another make, a chain or a socket, is none.
 std::vector<Vec3> bulbs_of(const Part& part, const Matrix& matrix) {
@@ -317,6 +338,33 @@ void round_off(const Part& part, const Matrix& matrix, RoomScene::Vertex* to) {
         for (int c = 0; c < 3; ++c) n[c] = to[i].normal[c] + (p[c] - 0.5f * (b.low[c] + b.high[c])) / half;
         n = unit(n);
         if (n != Vec3{}) std::copy(n.begin(), n.end(), to[i].normal);
+    }
+}
+
+Vec3 face_of(const std::vector<RoomScene::Vertex>& vertices, const uint32_t* corner) { // (as long as twice its area)
+    const float *a = vertices[corner[0]].place, *b = vertices[corner[1]].place, *c = vertices[corner[2]].place;
+    return {(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]), (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])};
+}
+// Triangles of one part: a corner that looks far away from where its triangle does is made anew, with the triangle's
+// direction. Which of its two sides that is, all of the part says: one triangle's own corners may all look along it.
+void own_faces(std::vector<RoomScene::Vertex>& vertices, std::span<RoomScene::Triangle> triangles) {
+    const auto turn = [&](const Vec3& n, uint32_t v) { return n[0] * vertices[v].normal[0] + n[1] * vertices[v].normal[1] + n[2] * vertices[v].normal[2]; };
+    double all = 0;
+    for (const RoomScene::Triangle& t : triangles) {
+        const Vec3 n = face_of(vertices, t.corner);
+        for (const uint32_t v : t.corner) all += turn(n, v);
+    }
+    const float side = all < 0 ? -1.0f : 1.0f;
+    for (RoomScene::Triangle& t : triangles) {
+        const Vec3 n = unit(face_of(vertices, t.corner));
+        if (n == Vec3{}) continue;
+        for (uint32_t& corner : t.corner) {
+            if (side * turn(n, corner) >= 0.5f) continue;
+            RoomScene::Vertex v = vertices[corner];
+            for (size_t i = 0; i < 3; ++i) v.normal[i] = side * n[i];
+            corner = static_cast<uint32_t>(vertices.size());
+            vertices.push_back(v);
+        }
     }
 }
 
@@ -537,6 +585,11 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 std::copy(v.uv[0].begin(), v.uv[0].end(), o.uv);
                 std::copy(v.colour.begin(), v.colour.end(), o.colour);
             }
+            if ((material.mesh.flags >> RoomLight::kCullShift & 3) == 2 && normals_inside_out(part, matrix)) {
+                for (size_t v = base; v < scene.vertices.size(); ++v) {
+                    for (float& c : scene.vertices[v].normal) c = -c;
+                }
+            }
             for (size_t v = base; in(hand.dull_lamps, model.pack, model.number, k) && v < scene.vertices.size(); ++v) {
                 for (int c = 0; c < 3; ++c) scene.vertices[v].colour[c] *= kDull;
             }
@@ -554,6 +607,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             auto& layer = layers[(sky || lamp_part || water ? 2 : 0) + (material.cut_out ? 1 : 0)];
             const uint32_t number = static_cast<uint32_t>(scene.materials.size() - 1);
             for (const auto& t : part.triangles) layer.push_back({{base + t[0], base + t[1], base + t[2]}, number});
+            if (in(hand.faces, model.pack, model.number, k)) own_faces(scene.vertices, std::span(layer).last(part.triangles.size()));
         }
     }
     // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)

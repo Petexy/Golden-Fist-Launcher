@@ -23,6 +23,7 @@ Hand terrace() {
     // The houses' shadow, the light the water throws on the bridge, the dark at the foot of the walls.
     h.shades = {{2, 2, 26, 26}, {2, 0, 0, 0}};
     for (uint32_t m = 1; m <= 10; ++m) h.shades.push_back({4, m, 0, 0});
+    h.faces = {{2, 3, 2, 2}}; // the slabs in the terrace's corners: their tops have the direction of their edges
     h.movers = {{3, 14, 14}}; // two swimming rings
     h.loose = {{5, 1, 24}, {5, 26, 33}};
     h.marks = {{2, 2, 3}, {2, 8, 8}, {2, 14, 14}, {2, 17, 17}};
