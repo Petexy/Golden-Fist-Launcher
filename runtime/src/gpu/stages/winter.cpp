@@ -15,6 +15,10 @@
 namespace cafe::gpu::stage {
 namespace {
 
+// How far the eye is open: a picture taken in such a hall is exposed for the hall, not for its windows. (The title's own
+// closes to .6 before them, and then it takes a seventh of white away from all it shows: what is dimmer than that is black.)
+constexpr float kOpen = 5, kOpenBelow = 3;
+
 enum : uint32_t { kApse, kCorner, kTall, kNarrow, kBay, kTorch };
 
 // A window: light through so many panes, on one side.
@@ -64,6 +68,7 @@ Hand both() {
         for (const float z : {-10000.0f, -5000.0f, 4900.0f, 10000.0f}) h.lamps.push_back({kTorch, {s * 9950, 12600, z}, {0, 1, 0}});
         h.lamps.push_back({kTorch, {s * 5310, 12600, 9910}, {0, 1, 0}});
     }
+    h.eye = {kOpenBelow, 3000, kOpen, 3000};
     h.strongest_leads = true;
     h.sight = 5e5f;
     h.hair = 0.4f;
@@ -96,6 +101,7 @@ Hand hall() {
                                                      {-7290, 13400, 43470}, {8280, 13350, 52020}, {-7370, 13200, 52480}, {8580, 13500, 61290}, {-7800, 13300, 62500}}) {
         h.lamps.push_back({kTorch, p, {0, 1, 0}});
     }
+    h.eye = {1, 0, kOpen};
     h.air = {{27, 10, 27}, {-9750, 7150, -9750}, {750, 750, 750}};
     h.fight = {0, 8300, 0};
     h.points = {{0, 7500, 0}, 15000, {-17500, -500, -29000}, {17500, 30500, 17500}, 1200, 75, 120000};

@@ -205,10 +205,15 @@ struct RoomLight {
     float shown = 1;
     // And how far the eye is open there: so many times brighter while the
     // camera is lower than that. (Right after a break it can still stand in the
-    // sun, over the place that is shown then.)
+    // sun, over the place that is shown then: `above`. It falls down with the
+    // fighters: so many mm further up it is as far open as it was there.)
     struct Eye {
         float open = 1, below = 0; // mm, in the room
-        float at(float height) const { return height < below ? open : 1; }
+        float above = 1, over = 0;
+        float at(float height) const {
+            if (height < below) return open;
+            return height < below + over ? open * std::pow(above / open, (height - below) / over) : above;
+        }
     } eye;
     // Each mesh as one of the title's draws: so many indices, the first one's
     // vertex in its model, and where that stands in the room. As many as

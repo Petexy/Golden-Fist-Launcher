@@ -12,6 +12,9 @@ namespace cafe::gpu::stage {
 namespace {
 
 constexpr Vec3 kDown{0, -1, 0}, kUp{0, 1, 0};
+// How far the eye is open above, where the low sun falls on the fighters; and
+// below, where hardly any daylight gets to.
+constexpr float kOpen = 0.5f, kOpenBelow = 5;
 enum : uint32_t { kTorch, kBowl, kGoldLantern, kBlueFire, kPaperLantern, kSmallLantern, kCandle, kCandles, kChannel, kDeepWater };
 
 void hang(Hand& h, uint32_t kind, const Vec3& way, std::initializer_list<Vec3> places) {
@@ -52,6 +55,7 @@ Hand above() {
     hang(h, kTorch, kUp, {{14060, 10650, -11800}, {-13220, 9500, -10420}, {-14260, 9850, 4850}, {14380, 10080, 5130}, {-21660, 10820, -7420}, {21340, 8600, 1930}, {27320, 11000, -2500}});
     hang(h, kBowl, kDown, {{0, 12640, -15350}, {-8080, 12640, -15350}, {8220, 12640, -15350}});
     hang(h, kGoldLantern, kDown, {{-2610, 11170, -13190}, {2740, 11170, -13190}, {5510, 9790, -13900}, {10730, 9790, -13900}, {-5280, 9790, -13900}, {-10590, 9790, -13900}});
+    h.eye = {1, 0, kOpen};
     h.sun = Hand::Sun{11, 11, {2.6f, 2.3f, 1.9f}}; // where the sky's picture has it
     h.sky_picture = true;
     // Daylight comes in from one side alone, through a hall 24 m deep: its light is worked out as it is.
@@ -88,6 +92,7 @@ Hand below() {
     }
     h.marks = {{4, 0, 2}, {4, 42, 43}}; // (not the walls below: the title shows them too when the floor's trap doors open)
     h.stands = {{4, 37, 37}, {3, 12, 12}, {3, 24, 24}, {4, 33, 33}};
+    h.eye = {kOpenBelow, 3000, kOpen, 3000}; // (as long as the camera is still above, the light is as it was)
     hang(h, kTorch, kUp, {{15000, 1500, -12720}});
     hang(h, kBlueFire, kUp, {{13450, 1100, -6270}, {13880, 2450, 5790}, {-13920, 1530, 5960}, {-13920, 1680, -5800}, {30700, -60, -2220}, {21950, 1030, 2710}});
     hang(h, kGoldLantern, kDown, {{12520, 3780, 820}, {12520, 3780, -840}, {18080, 3690, 1830}, {18080, 3690, -1910}, {23240, 2940, -1910}, {23240, 2940, 1830}, {15770, 1690, -2970}, {15770, 1690, 2860}});
