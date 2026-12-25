@@ -108,6 +108,7 @@ struct Hand {
     };
     std::vector<Sheet> sheets = {};
     std::vector<Parts> bodies = {};   // flat pictures that stand for something round (a tree, a person): lit as that
+    std::vector<Parts> beds = {};     // rows of flat pictures of flowers, close together (RoomLight::kBed): their boards may even lean over, the flowers look up
     std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
     std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
     std::vector<Parts> shining = {};  // by day nothing shines for having no light of the title's, but these

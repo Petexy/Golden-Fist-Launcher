@@ -45,6 +45,7 @@ struct RoomLight {
         kCloth = 1 << 13,   // an awning: some of what falls on the other side comes through, in its own colour (two sheets a hand apart are one)
         kLid = 1 << 14,     // the title may hide it
         kUnderLid = 1 << 15, // ground that is seen then
+        kBed = 1 << 18,     // flat pictures of flowers that cover the ground: lit as that ground
         kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays (and of water its darkness)
     };
     struct Mesh {

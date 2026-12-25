@@ -59,7 +59,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, BED = 1u << 15;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -300,6 +300,7 @@ Point point(uint i) {
     vec3 n = t.n[0] * w.x + t.n[1] * w.y + t.n[2] * w.z;
     o.n = dot(n, n) < 1e-6 ? o.flat_one : unit(n);
     if (dot(o.flat_one, o.n) < 0.0) o.flat_one = -o.flat_one;
+    if ((material(o.material).flags & BED) != 0u) o.flat_one = o.n; // (light gets to it from all over the ground it stands for)
     if (back) { o.flat_one = -o.flat_one; o.n = -o.n; }
     return o;
 }

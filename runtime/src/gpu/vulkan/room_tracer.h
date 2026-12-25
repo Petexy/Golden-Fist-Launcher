@@ -39,6 +39,11 @@ struct TracerSettings {
     RoomPoints points;
     float burst_middle[3] = {0, 8300, -2900}; // where a burst's light counts as 1 (fireworks::Show's place)
     float piece_ms = 4; // of the card's time at a go
+    // Somebody plays while it runs (asked before each piece): one piece at a
+    // time then, and a smaller one. A piece holds the game's pictures up
+    // whatever queue it is on, and more pieces than one hold them up longest.
+    std::function<bool()> beside_play;
+    static constexpr float kBesidePlay = 2; // ms
     float pause = 0;    // and so much of it left to the game after each (0.5: half as long again)
     float rays = 1;     // of the usual number: less for a test's sake
     bool say_times = false;

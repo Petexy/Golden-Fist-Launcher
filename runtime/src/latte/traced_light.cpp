@@ -617,6 +617,12 @@ void tl_find_light(TlFrame f) {
     bool person = false;
     if (!kTlInTheAir && at.x < f.size.x && at.y < f.size.y) {
         uint i = at.y * f.size.x + at.x;
+        bool moves = f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep);
+        uint ground = moves && f.field != uvec2(0u) ? TlWords(f.field).w[i] : 0u;
+        if (ground != 0u) { // (before the room: its own ground lies in the dark right under the tiles)
+            tl_here = tl_unpack(ground);
+            return;
+        }
         if (abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             tl_here = tl_unpack(TlWords(f.light).w[i]);
             tl_there = tl_unpack(TlWords(f.mirror).w[i]);
@@ -627,14 +633,9 @@ void tl_find_light(TlFrame f) {
             if (kTlMark) tl_here *= vec3(0.2, 0.2, 2.0);
             return;
         }
-        if (f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
+        if (moves) {
             person = true;
             open = unpackUnorm4x8(TlWords(f.open).w[i]);
-            uint ground = f.field == uvec2(0u) ? 0u : TlWords(f.field).w[i];
-            if (ground != 0u) {
-                tl_here = tl_unpack(ground);
-                return;
-            }
         }
     }
     uint t;

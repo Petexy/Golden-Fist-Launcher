@@ -49,7 +49,7 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kBed = 1 << 15 };
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -362,14 +362,15 @@ struct RoomTracer::Work {
         const uint32_t least = in_group == 1 ? 16 : 64 * 16, most = std::max(least, std::min(65535 * in_group, at_once));
         uint32_t count = in_group == 1 ? 64 : 4096;
         double pace = 0; // items a ms
-        const uint32_t under_way = settings.pause > 0 ? 1 : 2;
         const auto took = [&](Piece& piece) {
             if (piece.busy) pace = piece.count / std::max(take(piece), 0.02);
         };
         for (uint32_t at = 0, i = 0; at < all; ++i) {
-            Piece& piece = pieces[i % under_way];
+            const bool gently = settings.beside_play && settings.beside_play();
+            Piece& piece = pieces[i % 2];
+            if (gently || settings.pause > 0) took(pieces[(i + 1) % 2]);
             took(piece);
-            if (pace > 0) count = static_cast<uint32_t>(std::clamp(pace * static_cast<double>(settings.piece_ms), static_cast<double>(least), std::min(static_cast<double>(most), 4.0 * count)));
+            if (pace > 0) count = static_cast<uint32_t>(std::clamp(pace * static_cast<double>(gently ? std::min(settings.piece_ms, TracerSettings::kBesidePlay) : settings.piece_ms), static_cast<double>(least), std::min(static_cast<double>(most), 4.0 * count)));
             count = (count + in_group - 1) / in_group * in_group;
             piece.count = std::min(count, all - at);
             const Job job{to(block_address), at, piece.count, rays, turn};
@@ -681,6 +682,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
             if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid;
             if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
+            if ((f.mesh.flags & RoomLight::kBed) != 0) flags |= kBed;
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
             if ((f.mesh.flags >> RoomLight::kCullShift & 3) == 2) flags |= kBacksHidden | (scene.curtains ? kCurtain : 0);
