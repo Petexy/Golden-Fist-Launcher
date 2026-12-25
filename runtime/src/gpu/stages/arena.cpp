@@ -68,6 +68,7 @@ const Hand& arena() {
             {2500, false, {light(85, 300, 1, 0.89f, 0.70f)}},
             {500, false, {light(180, 25, 1, 0.70f, 0.46f)}},
         };
+        for (const uint32_t k : {kWall, kTower, kTowerSide, kUnderScreen}) h.kinds[k].flush = true; // (many lamps each, which stand in the mirrors themselves)
         constexpr Vec3 kDown{0, -1, 0}, kFromWall{0, 0, 1};
         h.lamps = {{kWall, {0, 9200, -51300}, kFromWall}, {kWall, {-10700, 9200, -51300}, kFromWall}, {kWall, {10700, 9200, -51300}, kFromWall}};
         // A tower's lamps look to eight sides: four that stand for them, two of them along the ring's sides.

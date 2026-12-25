@@ -90,6 +90,7 @@ Hand theatre() {
     };
     // How far their beams show, and how strongly: they are far stronger lamps than the bar's.
     for (const uint32_t k : {kMiddle, kRedFront, kRedBack, kBlue}) h.kinds[k].reaches = 9500, h.kinds[k].haze = 0.10f;
+    for (const uint32_t k : {kBulbs, kSign, kDownlights}) h.kinds[k].flush = true; // (many small ones each, which stand in the mirrors themselves)
 
     h.lamps = {{kMiddle, {90, 8350, -1150}, {0, -8.35f, 1.72f}}};
     both(h, kRedFront, {6060, 9200, 5800}, {-2.33f, -9.2f, -0.59f});

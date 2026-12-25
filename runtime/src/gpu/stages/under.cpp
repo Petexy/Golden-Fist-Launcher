@@ -64,6 +64,7 @@ Hand whole() {
         {110, false, {{22, {130.0f, 120.0f, 56.0f}}, {38, {34.0f, 31.0f, 14.0f}}, {80, {4.5f, 4.0f, 1.7f}}}},
         {60, false, {{85, {0.09f, 0.19f, 0.13f}}}},
     };
+    for (const uint32_t k : {kChandelier, kFarChandelier, kTriple, kUpperPair}) h.kinds[k].flush = true; // (their shades stand in the mirrors themselves)
     for (Hand::Kind& k : h.kinds) {
         for (Hand::Ring& r : k.rings) {
             for (float& c : r.colour) c *= kOpen;

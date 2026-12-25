@@ -72,6 +72,7 @@ Hand both() {
     for (float& n : h.night) n = 2;
     const auto lamp = [](float radius, float r, float g, float b) { return Hand::Kind{radius, false, {{180, {r * kPi, g * kPi, b * kPi}}}}; }; // (the light at a metre)
     h.kinds = {lamp(270, 0.85f, 0.33f, 0.14f), lamp(800, 1.7f, 0.66f, 0.28f), lamp(900, 2.55f, 1.0f, 0.42f), lamp(260, 3.9f, 2.5f, 1.2f), lamp(600, 1.4f, 0.95f, 0.12f), lamp(180, 1.5f, 1.0f, 0.5f), lamp(140, 1.1f, 0.85f, 0.5f)};
+    for (const uint32_t k : {kPaperPair, kPaperStack, kSign}) h.kinds[k].flush = true; // (two or three together: they stand in the mirrors themselves)
     // On the gate.
     hang(h, kPaper, {{-9920, 12220, -13460}, {-9920, 4010, -13410}, {-9740, 8410, -13590}, {-8120, 4060, -13470}, {-8120, 12250, -13470}, {-8010, 8170, -13470}, {-6290, 3950, -13470}, {-6290, 12060, -13470}, {-6160, 8350, -13520}, {-4520, 12200, -13470},
                      {1070, 12060, -13470}, {2120, 8170, -13470}, {2610, 4060, -13470}, {2610, 12250, -13470}, {4040, 8170, -13340}, {4340, 3950, -13470}, {4340, 12060, -13470}, {5760, 8170, -13470}, {6190, 12200, -13470}, {6190, 4080, -13470}});
@@ -114,7 +115,7 @@ Hand court() {
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 0, 7, 7}, {4, 1, 1, 1}, {4, 1, 5, 5}, {4, 2, 0, 0}, {4, 12, 0, 0}}) h.lamp_parts.push_back(p);
     h.dull_lamps = h.lamp_parts;
     // (The strings of lanterns over the court hang there for a second more, then the title takes them away: no light of theirs here.)
-    for (uint32_t m = 30; m <= 38; ++m) h.as_is.push_back({4, m, 0, 1});
+    for (uint32_t m = 30; m <= 38; ++m) h.as_is.push_back({4, m, 0, m == 30 || m == 34 ? 1u : 0u});
     // The shops are painted as rooms with their lights on: what comes out of them.
     h.glows = {{{4, 1, 5, 5}, {0.9f, 0.7f, 0.5f}}};
     h.cloth = {{4, 6, 1, 1}, {4, 7, 0, 0}}; // parasols

@@ -95,6 +95,7 @@ const Hand& oasis() {
             all_round(1200, 5.0f, 3.2f, 1.2f),
         };
         for (Hand::Kind& k : h.kinds) {
+            k.flush = k.radius >= 700; // (a lit ceiling, a row of small lamps: its own picture stands in the mirrors)
             for (Hand::Ring& r : k.rings) {
                 for (float& c : r.colour) c *= 3.14159f * kOpen;
             }

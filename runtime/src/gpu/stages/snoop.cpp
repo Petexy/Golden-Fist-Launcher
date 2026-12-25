@@ -70,7 +70,7 @@ const Hand& snoop() {
         h.plain_mirrors = true;
         h.curtains = false;
         h.kinds = {
-            {2600, false, {light(85, kFlood * 40 / 3, 1, 0.60f, 0.32f)}},
+            {2600, false, {light(85, kFlood * 40 / 3, 1, 0.60f, 0.32f)}, true},
             // Lamps on the stands, two to four together: each so much stronger than one of the wall as its glow is.
             {3500, false, {light(80, kStand * 4, 1, 0.80f, 0.40f)}, true},
             {3500, false, {light(80, kStand * 2, 1, 0.80f, 0.40f)}, true},
