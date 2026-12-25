@@ -162,6 +162,27 @@ void light_piece(const Part& part, RoomScene::Vertex* to, const Vec3& place, flo
     }
 }
 
+// Whether a part's normals point away from the side it is seen from: some
+// models are the mirror of another (their matrix, or their file) and kept its
+// normals. The title does not mind where it stores their light; for ours the
+// normals say which side of a wall is its front.
+bool normals_inside_out(const Part& part, const Matrix& matrix) {
+    double sum = 0, all = 0;
+    for (const auto& t : part.triangles) {
+        Vec3 p[3], n{};
+        for (size_t k = 0; k < 3; ++k) {
+            p[k] = matrix.placed(part.vertices[t[k]].place);
+            const Vec3 of = matrix.turned(part.vertices[t[k]].normal);
+            for (size_t c = 0; c < 3; ++c) n[c] += of[c];
+        }
+        const Vec3 a{p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]}, b{p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+        const double with = double{a[1] * b[2] - a[2] * b[1]} * n[0] + double{a[2] * b[0] - a[0] * b[2]} * n[1] + double{a[0] * b[1] - a[1] * b[0]} * n[2];
+        sum += with;
+        all += std::fabs(with);
+    }
+    return sum < -0.5 * all; // (three quarters of it: a mixed one stays as it is)
+}
+
 // The middles of a lamp's bulbs: of a part's pieces those that are alike. A
 // piece of another make, a chain or a socket, is none.
 std::vector<Vec3> bulbs_of(const Part& part, const Matrix& matrix) {
@@ -536,6 +557,11 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 put(unit(matrix.turned(v.across)), o.across);
                 std::copy(v.uv[0].begin(), v.uv[0].end(), o.uv);
                 std::copy(v.colour.begin(), v.colour.end(), o.colour);
+            }
+            if ((material.mesh.flags >> RoomLight::kCullShift & 3) == 2 && normals_inside_out(part, matrix)) {
+                for (size_t v = base; v < scene.vertices.size(); ++v) {
+                    for (float& c : scene.vertices[v].normal) c = -c;
+                }
             }
             for (size_t v = base; in(hand.dull_lamps, model.pack, model.number, k) && v < scene.vertices.size(); ++v) {
                 for (int c = 0; c < 3; ++c) scene.vertices[v].colour[c] *= kDull;
