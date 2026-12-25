@@ -1381,6 +1381,7 @@ struct Renderer::RayLight {
         float most = 0;
         uint64_t draws = 0;
     } off_by[2];
+    uint64_t rode = 0; // (the pass of an extra frame in which what rides was looked at)
     void drawn_at(const PictureTime& time, const float* taken, const float* drawn) {
         auto& o = off_by[time.extra];
         for (int c = 0; c < 3; ++c) o.most = std::max(o.most, std::fabs(taken[c] - drawn[c]));
@@ -2854,9 +2855,18 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     }
     drawn();
     // What rides past: how far it is now.
-    if (x.place().ride.period > 0 && !replaying_ && x.ridden.drawn != frame_number_) {
+    if (x.place().ride.period > 0 && (replaying_ ? !map && x.marked_now && x.rode != x.pass : x.ridden.drawn != frame_number_)) {
         for (const RoomLight::Mark& m : x.place().ride.marks) {
             if (m.indices != d.count || !starts_at(m.place)) continue;
+            if (replaying_) { // (an extra frame says nothing new: only how far off it was)
+                float now[16], taken[3];
+                x.rode = x.pass;
+                if (!light_from_stage(world, now)) break;
+                for (int c = 0; c < 3; ++c) now[c] = now[12 + c] - m.at[c] + (c == 1 ? RoomLight::Ride::kParked : 0);
+                x.ridden.place.at(picture_time(), taken);
+                x.drawn_at(picture_time(), taken, now);
+                break;
+            }
             std::memcpy(x.ridden.world, world, sizeof(world));
             for (int c = 0; c < 3; ++c) x.ridden.file[c] = m.at[c] - (c == 1 ? RoomLight::Ride::kParked : 0);
             x.ridden.drawn = frame_number_;
