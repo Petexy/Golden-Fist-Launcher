@@ -219,6 +219,23 @@ void outdoors() {
     assert(read_scene(files, other, s, why) && s.glow_cut == cut + 18 && s.materials[3].mesh.flags == (RoomLight::kWater | kHidden | kBlended) && near(s.materials[3].mesh.mirror, 1) && s.water.size() == 1 && s.water[0].indices == 45 && near(s.water[0].place[0], -1000));
     other.water = {{0, 0, 2, 2}}; // (a pane of one square is known by its first vertex as well)
     assert(read_scene(files, other, s, why) && s.water.size() == 1 && s.water[0].indices == 5 && near(s.water[0].place[2], -1000));
+    // Boards of flowers: they look up, and stay on the side they are seen from.
+    other = h;
+    other.beds = {{0, 0, 4, 4}};
+    assert(read_scene(files, other, s, why));
+    for (uint32_t i = 0, seen = 0; i < s.triangles.size() || (assert(seen > 0), false); ++i) {
+        const auto& c = s.triangles[i].corner;
+        if (s.triangles[i].material != 4) continue;
+        ++seen;
+        assert((s.materials[4].mesh.flags & RoomLight::kBed) != 0);
+        const auto &p = s.vertices[c[0]], &q = s.vertices[c[1]], &r = s.vertices[c[2]];
+        double e[3], f[3];
+        for (int k = 0; k < 3; ++k) e[k] = q.place[k] - p.place[k], f[k] = r.place[k] - p.place[k];
+        const double n[3] = {e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]};
+        const double length = std::hypot(n[0], n[1], n[2]), with = (n[0] * p.normal[0] + n[1] * p.normal[1] + n[2] * p.normal[2]) / length;
+        assert(p.normal[1] > 0.5f && with > 0);
+    }
+
     // One of 4 x 2 pictures; and flat trees as round ones: each piece's normals away from its own middle.
     other = h;
     other.sheets = {{{0, 0, 5, 5}, 4, 2}};
@@ -376,7 +393,7 @@ int main() {
     assert(s.field.tiles.size() == 1 && s.field.pieces.size() == 2 && s.field.draws.size() == 2 && s.field.draws[1].known.indices == 65 && s.field.draws[0].known.indices == 0); // (what is laid over is none of it)
     assert(s.field.pieces[0].count == 2 && s.field.pieces[1].first == 2 && s.field.pieces[1].count == 26 && s.field.pieces[1].test == 6);
     const RoomScene::Material& soil = s.materials.back();
-    assert(soil.mesh.flags == (RoomLight::kUnseen | 2u << RoomLight::kCullShift) && s.drawn.size() == s.materials.size() && near(s.vertices.back().normal[1], 1) && near(s.vertices.back().place[1], 1000) &&
+    assert(soil.cut_out && soil.mesh.flags == (RoomLight::kUnseen | RoomLight::kLid | 2u << RoomLight::kCullShift) && s.drawn.size() == s.materials.size() && near(s.vertices.back().normal[1], 1) && near(s.vertices.back().place[1], 1000) &&
            near(s.vertices.back().uv[0], 1));
     assert(near(s.field.tiles[0].world[3][2], -5000) && near(s.field.tiles[0].world[3][1], 1000) && s.field.vertices[1].corner == half(1.0f) << 16);
 

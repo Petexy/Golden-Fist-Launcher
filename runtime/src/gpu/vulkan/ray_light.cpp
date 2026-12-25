@@ -1390,6 +1390,7 @@ struct Renderer::LightMaking {
     // The scene that is on, by its frames: so many without one end it, so many of it are its beginning.
     static constexpr uint64_t kGap = 5, kBegun = 60;
     uint64_t scene_first = 0, scene_last = 0;
+    std::atomic<double> scene_at = 0; // (when, for the tracing thread)
     // Its camera, while a second place waits.
     float view[16] = {};
     uint64_t viewed = 0;
@@ -1562,6 +1563,7 @@ void Renderer::light_make_one(const stage::Hand& hand) {
     if (ctx_.video_memory_left() < kRoomMemory) return without("not enough video memory is left");
     const double next = now_ms();
     points(*hand.broken);
+    if (settings.piece_ms < 50) settings.beside_play = [&making] { return now_ms() - making.scene_at < 200; }; // (the first is waited for, this one hardly ever)
     if (const char* s = std::getenv("TTT2_RT_LIGHT_NIGHT")) { // (the sky's light there, to choose it by)
         for (float& n : loaded->broken->night) n *= std::clamp(static_cast<float>(std::atof(s)), 0.0f, 4.0f);
     }
@@ -1582,8 +1584,14 @@ void Renderer::light_make_one(const stage::Hand& hand) {
 // (A draw into the title's shadow map: a scene with fighters is on.)
 void Renderer::light_scene() {
     LightMaking& m = *light_making_;
-    if (m.scene_last + LightMaking::kGap < frame_number_) m.scene_first = frame_number_;
+    if (m.scene_last + LightMaking::kGap < frame_number_) {
+        m.scene_first = frame_number_;
+        // (The time a frame has to get ready was learnt in the menus, which need next to none.)
+        constexpr double kLead = 0.010;
+        if (light_ != nullptr && present_lead_.load() < kLead) present_lead_.store(kLead);
+    }
     m.scene_last = frame_number_;
+    m.scene_at = now_ms();
 }
 
 // (A draw of the scene, its second place there but not in use yet.)

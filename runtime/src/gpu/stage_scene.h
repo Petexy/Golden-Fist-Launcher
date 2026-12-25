@@ -111,6 +111,7 @@ struct Hand {
     // Flat things whose file gives some corners the direction of another side of them (a slab's top that of its edge):
     // there a triangle's corner that leans over 60 degrees from its own face takes the face's.
     std::vector<Parts> faces = {};
+    std::vector<Parts> beds = {};     // rows of flat pictures of flowers, close together (RoomLight::kBed): their boards may even lean over, the flowers look up
     std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
     std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
     std::vector<Parts> shining = {};  // by day nothing shines for having no light of the title's, but these

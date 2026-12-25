@@ -99,6 +99,7 @@ Hand bar_whole() {
         .flat_mirror = true,
         .triangles = 177839,
         .points = {},
+        .backs = true, // (a frill's inside, a lock from behind: before, they had the light of their other side)
     };
 }
 

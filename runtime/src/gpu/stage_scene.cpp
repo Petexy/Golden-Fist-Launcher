@@ -307,6 +307,14 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
     return hand.field.empty() || !field.tiles.empty();
 }
 
+// The normal of a flat picture of flowers that cover the ground: up, and only so
+// far off that as keeps it on the side the picture is seen from.
+void look_up(float (&normal)[3]) {
+    const float side = std::max(0.2f - normal[1], 0.0f);
+    const Vec3 n = unit({side * normal[0], 1 + side * normal[1], side * normal[2]});
+    std::copy(n.begin(), n.end(), normal);
+}
+
 // The normals of flat pictures that stand for something round: from the middle
 // of each piece (what hangs together by a corner) outwards, as on a ball's
 // side; its light is then that of the body and not of the board.
@@ -597,6 +605,10 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 if (g.part.pack == model.pack && g.part.model == model.number && k >= g.part.first && k <= g.part.last && !part.vertices.empty()) light_piece(part, &scene.vertices[base], g.place, g.light);
             }
             if (in(hand.bodies, model.pack, model.number, k)) round_off(part, matrix, &scene.vertices[base]);
+            if (in(hand.beds, model.pack, model.number, k)) {
+                material.mesh.flags |= RoomLight::kBed;
+                for (size_t v = base; v < scene.vertices.size(); ++v) look_up(scene.vertices[v].normal);
+            }
             for (const Hand::Sheet& s : hand.sheets) {
                 if (s.parts.pack != model.pack || s.parts.model != model.number || k < s.parts.first || k > s.parts.last || s.across == 0 || s.down == 0) continue;
                 for (size_t v = base; v < scene.vertices.size(); ++v) {
@@ -617,7 +629,10 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (p.test != 7 || p.thin) continue;
             RoomScene::Material& material = scene.materials.emplace_back();
             RoomLight::Mesh& m = material.mesh;
-            m.flags = RoomLight::kUnseen | p.cull << RoomLight::kCullShift;
+            // (A lid too: the tiles lie as the world does, the scenery turns under
+            // them, and what they cover of its ground now is open a little later.)
+            m.flags = RoomLight::kUnseen | RoomLight::kLid | p.cull << RoomLight::kCullShift;
+            material.cut_out = true;
             m.test = 7;
             m.alpha = m.glow = 1;
             m.picture = p.picture;
@@ -638,7 +653,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 o.uv[0] = unhalf(v.corner & 0xFFFF), o.uv[1] = unhalf(v.corner >> 16);
                 std::fill_n(o.colour, 4, 1.0f);
             }
-            for (uint32_t t = 0; t < p.count; ++t) layers[0].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
+            for (uint32_t t = 0; t < p.count; ++t) layers[1].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
         }
     }
     uint32_t* const counts[4] = {&scene.room_solid, &scene.room_cut, &scene.glow_solid, &scene.glow_cut};

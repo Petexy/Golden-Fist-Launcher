@@ -27,6 +27,8 @@ Hand whole() {
     h.movers = {{1, 1, 16}, {2, 1, 4}, {3, 10, 13}, {3, 27, 30}}; // cars and boats, sails, the clock's hand, balloons, the engine
     h.loose = {{5, 3, 14}};
     h.marks = {{0, 0, 0}, {1, 0, 0}, {2, 0, 0}};
+    h.under_lids = {{0, 0, 7, 7}}; // the scenery's ground round the fight, under the tiles
+    h.beds = {{3, 3, 39, 39}}; // the flower clock's
     h.sun = Hand::Sun{270, 56, {1.25f, 1.18f, 1.06f}};
     h.sky_picture = true;
     h.throws = 1;
