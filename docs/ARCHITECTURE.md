@@ -783,6 +783,12 @@ attachment formats and blend state.
   the GPU 23.0 -> 19.2 ms a frame, the screen 39.4 -> 43.4 fps. Without storage writes to the swapchain
   the system turns it as before; `TTT2_SYSTEM_TURNS=1` and
   `TTT2_FULL_SWAPCHAIN=1` ask for the old ways.
+- The title's motion blur over a jump of its camera: at some hits the title's
+  camera stands near the fighters from one frame to the next without its own
+  word for a cut, and its blur drew a fighter out over half the screen for one
+  frame. The velocity pass of such a frame is left out, with and without an
+  upscaler (`Renderer::blurs_a_jump`, by the upscaler's rule for a cut,
+  `camera_cut.h`).
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not

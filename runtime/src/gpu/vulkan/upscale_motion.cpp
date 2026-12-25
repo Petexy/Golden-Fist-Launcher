@@ -762,6 +762,39 @@ bool Renderer::upscale_motion_draw(const Registers& regs, const ShaderModule* vs
     return true;
 }
 
+// The title's motion blur smears a fighter along his way over the screen
+// since the last frame, the camera's part of it too. When its camera jumps
+// (a hit's: near the fighters from one frame to the next) without its own
+// word for a cut, that way is half the screen, and for one frame the fighter
+// is drawn out over it. A jump (camera_cut.h, as the upscaler forgets its
+// history by) is no way anything went: the velocity pass is left out then,
+// and its map holds no motion.
+bool Renderer::blurs_a_jump(const Registers& regs, const Target& color) {
+    if (color.format != kVelocityFormat) return false;
+    uint64_t hash = 0;
+    program(regs[reg::SQ_PGM_START_VS] << 8, regs[reg::SQ_PGM_START_VS + 4] << 3, hash);
+    if (hash != kVelocityProgram) return false;
+    BlurCamera& b = blur_camera_;
+    if (replaying_ || b.frame == frame_number_) return b.jump; // (an extra frame: as its frame)
+    const CameraStep before = b.frame + 1 == frame_number_ ? b.step : CameraStep{};
+    b = BlurCamera{frame_number_, {}, false};
+    UpscaleCamera camera;
+    if (!read_camera(guest_block(regs, kCameraBlock, 256), false, camera)) return false;
+    double turn = 0;
+    for (int i = 0; i < 3; ++i) {
+        for (int k = 0; k < 3; ++k) turn += double{camera.view[i * 4 + k]} * camera.last_view[i * 4 + k];
+    }
+    // (A view's rows: x R + t; the camera at -t R^T.)
+    const auto at = [](const float* v, int j) {
+        return -(double{v[12]} * v[j * 4] + double{v[13]} * v[j * 4 + 1] + double{v[14]} * v[j * 4 + 2]);
+    };
+    for (int j = 0; j < 3; ++j) b.step.move[j] = at(camera.view, j) - at(camera.last_view, j);
+    b.step.turn = std::acos(std::clamp((turn - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
+    b.step.known = true;
+    b.jump = camera_cut(before, b.step);
+    return b.jump;
+}
+
 // ------------------------------------------------------------ the vectors
 
 bool Renderer::upscale_vectors(const Image& colour, UpscaleFrame& frame, bool upscaler) {

@@ -2053,6 +2053,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         dc.vb[i] = buffer(resource::kVsAttrib + i, -1, 0);
         if (dc.vb[i].size != 0) vb_address[i] = r(kResourceBase + (resource::kVsAttrib + i) * resource::kWords * 4);
     }
+    if (colors[0] != nullptr && blurs_a_jump(regs, *colors[0])) return;
     keep_still(regs, d, dc, vb_address);
     // Stream-out writes guest memory, which a replay must not touch (the
     // draws that read it use what the frame wrote): a replayed draw keeps
