@@ -281,6 +281,9 @@ ShownMeshes::ShownMeshes(const RoomLight& room) {
         std::fill_n(m.low, 3, std::numeric_limits<float>::max());
         std::fill_n(m.high, 3, std::numeric_limits<float>::lowest());
         by_indices_.emplace(m.as.indices, static_cast<uint32_t>(i));
+        m.own = std::any_of(room.marks.begin(), room.marks.end(), [&](const RoomLight::Mark& k) {
+            return k.alone && k.indices == m.as.indices && std::fabs(k.place[0] - m.as.start[0]) < 0.01f && std::fabs(k.place[1] - m.as.start[1]) < 0.01f && std::fabs(k.place[2] - m.as.start[2]) < 0.01f;
+        });
     }
     for (const RoomLight::Triangle& t : room.triangles) {
         Mesh& m = meshes_[t.mesh];
@@ -339,8 +342,22 @@ void ShownMeshes::next(const View& v) {
         };
         m.left_out = !m.seen && !m.elsewhere && m.low[0] <= m.high[0] && in_view();
         out_ += m.left_out;
+        m.drawn = m.seen || m.elsewhere;
         m.seen = m.elsewhere = false;
     }
+}
+
+bool ShownMeshes::gone(const View& view, const float fight[3]) const {
+    constexpr float kOff = 1000;
+    bool missed = false;
+    for (const Mesh& m : meshes_) {
+        if (!m.own) continue;
+        if (m.drawn) return false;
+        for (int a = 0; a < 3; ++a) {
+            missed |= m.left_out && ((std::max(view.eye[a], fight[a]) + kOff < m.low[a]) || (std::min(view.eye[a], fight[a]) - kOff > m.high[a]));
+        }
+    }
+    return missed;
 }
 
 bool parse_room_light(const uint8_t* data, size_t size, RoomLight& room, std::string& why) {

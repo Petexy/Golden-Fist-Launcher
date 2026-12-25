@@ -10,6 +10,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <tuple>
 
 namespace cafe::gpu::stage {
 namespace {
@@ -453,6 +454,79 @@ RoomLight::Lamp lamp(const Hand::Kind& kind, const Hand::Lamp& at) {
     return o;
 }
 
+// What the lists by hand name and the files have not, or have so that naming it does nothing. `models`: all of the stage's.
+void look_for(const std::vector<Model>& models, const Hand& hand, RoomScene& scene) {
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<Known>> all;
+    for (const Model& m : models) all[{m.pack, m.number}] = read_known(Reader{*m.file}, m.at);
+    const auto among = [](const std::vector<Hand::Models>& list, uint32_t pack, uint32_t number) {
+        return std::any_of(list.begin(), list.end(), [&](const Hand::Models& m) { return m.pack == pack && number >= m.first && number <= m.last; });
+    };
+    const auto say = [&](const char* list, uint32_t pack, uint32_t model, uint32_t part, const std::string& what, bool elsewhere = false) {
+        const std::string all = std::string(list) + " " + std::to_string(pack) + "/" + std::to_string(model) + (part == UINT32_MAX ? "" : "/" + std::to_string(part)) + ": " + what;
+        if (elsewhere) scene.elsewhere.push_back({pack, model, all});
+        else scene.unfound.push_back(all);
+    };
+    // How a list's parts have to be for their name to do something.
+    enum Needs : uint32_t { kFile, kRoom, kDraw }; // there; in the room this state has; known as a draw, of whatever kind
+    const auto parts = [&](const char* list, const std::vector<Hand::Parts>& named, Needs needs) {
+        for (const Hand::Parts& p : named) {
+            const auto of = all.find({p.pack, p.model});
+            if (of == all.end()) say(list, p.pack, p.model, UINT32_MAX, "no such model");
+            else if (of->second.empty()) say(list, p.pack, p.model, UINT32_MAX, "a damaged model");
+            else if (p.first >= of->second.size()) say(list, p.pack, p.model, p.first, "it has " + std::to_string(of->second.size()) + " parts");
+            else if (needs == kRoom && !among(hand.models, p.pack, p.model) && !among(hand.movers, p.pack, p.model) && !among(hand.field, p.pack, p.model)) say(list, p.pack, p.model, p.first, "not among the models shown", true);
+            else {
+                // (To 9 or 99: to its end, wherever that is.)
+                if (p.last >= of->second.size() && p.last != 9 && p.last != 99) say(list, p.pack, p.model, p.last, "it has " + std::to_string(of->second.size()) + " parts");
+                for (size_t k = p.first; k <= p.last && k < of->second.size(); ++k) {
+                    const Known& known = of->second[k];
+                    if (needs == kDraw ? !known.good : needs == kRoom && !known.place) say(list, p.pack, p.model, static_cast<uint32_t>(k), known.good ? "it is skinned" : "of an unknown kind");
+                }
+            }
+        }
+    };
+    // (`least` indices: a part of fewer is not known by them. A range may have such among larger ones; all of it may not.)
+    const auto whole = [&](const char* list, const std::vector<Hand::Models>& named, uint32_t least, bool shown) {
+        for (const Hand::Models& p : named) {
+            bool large = false;
+            for (uint32_t n = p.first; n <= p.last; ++n) {
+                const auto of = all.find({p.pack, n});
+                if (of == all.end()) {
+                    say(list, p.pack, n, UINT32_MAX, "no such model");
+                    break;
+                }
+                if (of->second.empty()) say(list, p.pack, n, UINT32_MAX, "a damaged model");
+                else if (std::none_of(of->second.begin(), of->second.end(), [](const Known& k) { return k.place.has_value(); })) say(list, p.pack, n, UINT32_MAX, "it is skinned");
+                else if (shown && !among(hand.models, p.pack, n)) say(list, p.pack, n, UINT32_MAX, "not among the models shown");
+                large |= std::any_of(of->second.begin(), of->second.end(), [&](const Known& k) { return k.indices >= least; });
+            }
+            if (!large && all.contains({p.pack, p.first})) say(list, p.pack, p.first, UINT32_MAX, "no part is large enough to be known again");
+        }
+    };
+    whole("models", hand.models, 0, false);
+    whole("loose", hand.loose, 0, false);
+    whole("torn", hand.torn, 0, false);
+    whole("marks", hand.marks, kMarkIndices, true);
+    whole("stands", hand.stands, kMarkIndices, true);
+    whole("field", hand.field, 0, false);
+    whole("movers", hand.movers, kOwnLookIndices, false);
+    for (const Hand::Models& t : hand.torn) {
+        if (!among(hand.loose, t.pack, t.first) || !among(hand.loose, t.pack, t.last)) say("torn", t.pack, t.first, UINT32_MAX, "not in `loose`");
+    }
+    for (const auto& [name, list, needs] : std::initializer_list<std::tuple<const char*, const std::vector<Hand::Parts>&, Needs>>{
+             {"left_out", hand.left_out, kRoom}, {"sky", hand.sky, kRoom}, {"far", hand.far, kRoom}, {"lamp_parts", hand.lamp_parts, kRoom}, {"dull_lamps", hand.dull_lamps, kRoom},
+             {"unseen", hand.unseen, kRoom}, {"mark_parts", hand.mark_parts, kRoom}, {"cards", hand.cards, kRoom}, {"bodies", hand.bodies, kRoom}, {"water", hand.water, kRoom},
+             {"clear", hand.clear, kRoom}, {"shades", hand.shades, kDraw}, {"as_is", hand.as_is, kDraw}, {"shining", hand.shining, kRoom}, {"painted", hand.painted, kRoom},
+             {"thin", hand.thin, kRoom}, {"thin_one_sided", hand.thin_one_sided, kRoom}, {"cloth", hand.cloth, kRoom}, {"lids", hand.lids, kRoom}, {"under_lids", hand.under_lids, kRoom}}) {
+        parts(name, list, needs);
+    }
+    if (!hand.sun && !hand.overcast) parts("bulbs", {hand.bulbs}, kRoom);
+    for (const Hand::Glass& g : hand.lit) parts("lit", {g.part}, kRoom);
+    for (const Hand::Glow& g : hand.glows) parts("glows", {g.part}, kRoom);
+    for (const Hand::Flare& f : hand.flares) parts("flares", {f.sheet}, kFile);
+    for (const Hand::Sheet& s : hand.sheets) parts("sheets", {s.parts}, kRoom);
+}
+
 } // namespace
 
 Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked) {
@@ -479,15 +553,24 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         const auto parts = of != models.end() && of->placement ? read_model(Reader{*of->file}, of->at) : std::nullopt;
         if (!parts || f.sheet.first >= parts->size() || !read_flare((*parts)[f.sheet.first], *of, find_textures(files), f, scene)) return no("a fire of it");
     }
+    look_for(models, hand, scene);
     for (const Model& m : models) { // (one that is damaged is none)
         const auto layers_of = [&](const std::vector<Hand::Parts>& list, std::vector<RoomLight::Loose>& to) {
             if (std::none_of(list.begin(), list.end(), [&](const Hand::Parts& p) { return p.pack == m.pack && p.model == m.number; })) return;
-            const auto layers = read_model(Reader{*m.file}, m.at);
-            for (uint32_t k = 0; layers && k < layers->size(); ++k) {
-                const Part& p = (*layers)[k];
-                if (!in(list, m.pack, m.number, k) || p.vertices.empty()) continue;
-                const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
-                to.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
+            const std::vector<Known> layers = read_known(Reader{*m.file}, m.at);
+            for (uint32_t k = 0; k < layers.size(); ++k) {
+                const Known& p = layers[k];
+                if (!in(list, m.pack, m.number, k) || !p.good) continue;
+                RoomLight::Loose& o = to.emplace_back();
+                o.indices = p.indices;
+                o.strip = RoomLight::strip_hash(m.file->data() + p.strip, p.indices);
+                if (p.place) {
+                    std::copy(p.place->begin(), p.place->end(), o.place);
+                    continue;
+                }
+                o.rows = std::min(p.count, RoomLight::kRows);
+                o.stride = p.stride;
+                o.look = RoomLight::bytes_hash(m.file->data() + p.rows, size_t{o.rows} * o.stride);
             }
         };
         layers_of(hand.shades, scene.shades);
@@ -503,7 +586,13 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         const auto all = read_model(Reader{*m.file}, m.at);
         for (uint32_t k = 0; all && k < all->size(); ++k) {
             const Part& p = (*all)[k];
-            if (!in(hand.painted, m.pack, m.number, k) || p.indices < kOwnLookIndices) continue;
+            if (!in(hand.painted, m.pack, m.number, k)) continue;
+            if (p.indices < kOwnLookIndices) { // (too like others to be known by them alone)
+                if (p.vertices.empty()) continue;
+                const Vec3& at = p.vertices[p.first < p.vertices.size() ? p.first : 0].place;
+                scene.small_painted.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}});
+                continue;
+            }
             const RoomLight::OwnLook one{p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices)};
             if (std::none_of(scene.painted.begin(), scene.painted.end(), [&](const RoomLight::OwnLook& o) { return o.indices == one.indices && o.strip == one.strip; })) scene.painted.push_back(one);
         }
@@ -604,7 +693,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (!card && (material.mesh.flags & (RoomLight::kSky | RoomLight::kFar)) != 0 && part.indices > 0) { // (read whole above)
                 const RoomLight::OwnLook one{part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices)};
                 if (part.indices >= kOwnLookIndices) scene.own_looks.push_back(one);
-                else if (hand.sun || hand.overcast) scene.small_looks.push_back({one.indices, one.strip, {start[0], start[1], start[2]}});
+                else scene.small_looks.push_back({one.indices, one.strip, {start[0], start[1], start[2]}});
             }
             const uint32_t base = static_cast<uint32_t>(scene.vertices.size());
             if (scene.vertices.size() + part.vertices.size() > kMostVertices) return no("it is too large");
@@ -725,6 +814,27 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.backs = hand.backs;
     scene.plain_mirrors = hand.plain_mirrors;
     return true;
+}
+
+std::vector<std::string> slips(const Hand& hand, const RoomScene& whole, const RoomScene* broken) {
+    std::vector<std::string> out = whole.unfound;
+    // (One list may serve both states: what the other one shows is no slip.)
+    const auto shows = [](const Hand* h, const RoomScene::Elsewhere& e) {
+        if (h == nullptr) return false;
+        for (const auto* list : {&h->models, &h->movers, &h->field}) {
+            if (std::any_of(list->begin(), list->end(), [&](const Hand::Models& m) { return m.pack == e.pack && e.model >= m.first && e.model <= m.last; })) return true;
+        }
+        return false;
+    };
+    for (const RoomScene::Elsewhere& e : whole.elsewhere) {
+        if (!shows(hand.broken, e)) out.push_back(e.what);
+    }
+    if (broken == nullptr) return out;
+    for (const std::string& what : broken->unfound) out.push_back("after its break: " + what);
+    for (const RoomScene::Elsewhere& e : broken->elsewhere) {
+        if (!shows(&hand, e)) out.push_back("after its break: " + e.what);
+    }
+    return out;
 }
 
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene) {

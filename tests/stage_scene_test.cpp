@@ -37,6 +37,7 @@ struct Square { // 2 m wide, looking up
     uint32_t squares = 1; // side by side, 3 m apart
     std::vector<uint32_t> wraps{}; // of its textures: 1 repeats, 3 stays (none given: across it repeats, down it stays)
     uint32_t cull = 0x405;
+    bool bones = false; // skinned: its colours and coordinates alone stand here
 };
 
 File model(const std::vector<Square>& parts) {
@@ -71,14 +72,16 @@ File model(const std::vector<Square>& parts) {
             for (const float v : numbers[k]) f32(b, v);
         }
         put32(b, p, uint32_t(indices.size())), put32(b, p + 4, uint32_t(vertices.size()));
-        put16(b, p + 12, 4 * s.squares), b[p + 14] = 6, b[p + 15] = 0x14;
+        put16(b, p + 12, 4 * s.squares), b[p + 14] = s.bones ? 0x11 : 6, b[p + 15] = 0x14;
         put16(b, p + 32, 5 * s.squares);
         for (uint32_t q = 0; q < s.squares; ++q) {
             for (uint32_t k = 0; k < 4; ++k) u16(indices, 4 * q + k);
             u16(indices, 0xFFFF);
             for (int k = 0; k < 4; ++k) {
-                f32(vertices, (k < 2 ? -1000.0f : 1000.0f) + 3000.0f * float(q)), f32(vertices, 0), f32(vertices, k & 1 ? 1000.0f : -1000.0f);
-                for (const float n : {0.0f, 1.0f, 0.0f, 0.0f}) u16(vertices, half(n));
+                if (!s.bones) {
+                    f32(vertices, (k < 2 ? -1000.0f : 1000.0f) + 3000.0f * float(q)), f32(vertices, 0), f32(vertices, k & 1 ? 1000.0f : -1000.0f);
+                    for (const float n : {0.0f, 1.0f, 0.0f, 0.0f}) u16(vertices, half(n));
+                }
                 for (const float c : {1.0f, 0.5f, 0.25f, 1.0f}) u16(vertices, half(c));
                 u16(vertices, half(k < 2 ? 0.0f : 1.0f)), u16(vertices, half(k & 1 ? 1.0f : 0.0f));
             }
@@ -207,6 +210,38 @@ void outdoors() {
     other = h;
     other.as_is = {{0, 0, 2, 2}};
     assert(read_scene(files, other, s, why) && s.materials.size() == 7 && s.shades.empty() && s.as_is.size() == 1 && s.as_is[0].indices == 5 && near(s.as_is[0].place[2], -1000));
+    // So is a skinned one, a lantern that flies: by its rows of colours and coordinates.
+    Square lantern, paper;
+    lantern.bones = paper.bones = true, lantern.squares = 10;
+    std::vector<File> flies = files;
+    const std::string names = "0,0,a.nud,0,1,b.nud,0,2,c.nud,";
+    flies[0] = File(names.begin(), names.end());
+    flies[1] = pack("NUD ", {model({bytes, plain, film, water, tree, people, mapped, shine}), model({sky}), model({lantern, paper})});
+    other = h;
+    other.as_is = {{0, 2, 0, 9}};
+    assert(read_scene(flies, other, s, why) && s.materials.size() == 8 && s.as_is.size() == 2 && s.unfound.empty() && s.elsewhere.empty());
+    assert(s.as_is[0].indices == 50 && s.as_is[0].rows == 32 && s.as_is[0].stride == 12 && s.as_is[1].indices == 5 && s.as_is[1].rows == 4 && s.as_is[0].look != s.as_is[1].look);
+    // What a list names and the files have not is said: no such part or model, one this state does not show, a skinned one where a place is needed.
+    other = h;
+    other.thin = {{0, 0, 7, 9}, {0, 0, 6, 8}, {0, 0, 8, 8}, {0, 7, 0, 0}, {0, 2, 0, 0}};
+    other.loose = {{0, 2, 3}};
+    other.marks = {{0, 0, 0}, {0, 1, 1}};
+    assert(read_scene(flies, other, s, why));
+    assert((s.unfound == std::vector<std::string>{"loose 0/2: it is skinned", "loose 0/3: no such model", "marks 0/1: no part is large enough to be known again", "thin 0/0/8: it has 8 parts", "thin 0/0/8: it has 8 parts", "thin 0/7: no such model"}));
+    assert(s.elsewhere.size() == 1 && s.elsewhere[0].what == "thin 0/2/0: not among the models shown");
+    const Hand shows = [&] { // (the state after a break shows it: no slip of a list for both)
+        Hand x = h;
+        x.models = {{0, 0, 2}};
+        return x;
+    }();
+    RoomScene clean;
+    assert(read_scene(flies, h, clean, why) && slips(h, clean, nullptr).empty() && slips(other, s, nullptr).size() == 7);
+    other.broken = &shows;
+    assert(slips(other, s, &clean).size() == 6);
+    // Painted colours of a part too small to be known by its strip alone: by its first vertex too.
+    other = h;
+    other.painted = {{0, 0, 2, 3}};
+    assert(read_scene(files, other, s, why) && s.painted.size() == 1 && s.painted[0].indices == 45 && s.small_painted.size() == 1 && s.small_painted[0].indices == 5 && near(s.small_painted[0].place[2], -1000));
     // Unless the list names it; and indoors as ever, but for the light in bytes.
     other = h;
     other.shining = {{0, 0, 1, 1}};

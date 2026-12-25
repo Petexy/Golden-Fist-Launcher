@@ -1134,13 +1134,20 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   own like a burst of fireworks, and gives the light of the moment the title's
   draw shows. `dull_lamps` are lit ones it draws no
   brighter than a wall, `lit` names one burning piece of a part by its place.
+- **A slip in a list** (a part the files have not, one no state of the stage
+  shows, one of a kind the list can do nothing with) is said when the stage is
+  loaded (`stage::slips`): the light works without it, and nobody would know.
 - **What stays the title's**: `as_is` parts go on with the title's light and are
-  no part of the room (paper lanterns that fly, puppets before a lit sheet).
+  no part of the room (paper lanterns that fly, puppets before a lit sheet). A
+  skinned one has no vertex the title keeps where its file has it: it is known
+  by its first rows of colours and coordinates.
   The sky's small parts, a moon on four corners, keep their look too.
 - **Which state a stage is in**: what one state alone shows are its `marks`.
   Single parts too small for that can be named (`mark_parts`), and where a wall
   only goes and nothing new is shown, the pieces that fly off it say so
-  (`torn`).
+  (`torn`). Where they flew before the light of that state was there, it comes
+  as soon as it is; where nobody saw them, the wall's own marks do, missed in
+  eight pictures running while camera and fight are on the same side of it.
   Where none of them is in the title's shadow picture, `stands` names what
   both states show: that says where the stage stands before the first fighter,
   and the marks among the scene's own draws still say which state it is. What

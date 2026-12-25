@@ -72,7 +72,7 @@ struct RoomScene {
     float settings = 0;                       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
     std::vector<RoomLight::OwnLook> painted, plain;
-    std::vector<RoomLight::Loose> loose, shades, water, small_looks, as_is;
+    std::vector<RoomLight::Loose> loose, shades, water, small_looks, small_painted, as_is;
     std::vector<RoomLight::Flare> flares;     // (each of a burst of its own among `bursts`)
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f, hair = 0;             // as RoomLight's
@@ -80,6 +80,14 @@ struct RoomScene {
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
     float shown = 1;                          // as RoomLight's
     RoomLight::Eye eye;
+    // What our list of the stage names and its files do not have, or have in a way that the name does nothing: a slip
+    // of ours, or a stage changed by a mod. The scene is good without it; whoever loads it says so (stage::slips).
+    std::vector<std::string> unfound;
+    struct Elsewhere {
+        uint32_t pack, model;
+        std::string what;
+    };
+    std::vector<Elsewhere> elsewhere; // (the same of a model this state of the stage does not show: a slip if no state does)
     bool curtains = true;                     // light goes past a sheet of the same mesh less than 40 cm before a one-sided surface
 };
 

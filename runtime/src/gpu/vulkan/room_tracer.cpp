@@ -1029,6 +1029,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.small_looks = scene.small_looks;
     out.shades = scene.shades;
     out.as_is = scene.as_is;
+    out.small_painted = scene.small_painted;
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
     out.flares = scene.flares;

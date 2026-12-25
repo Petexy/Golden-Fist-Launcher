@@ -19,9 +19,9 @@ Hand whole() {
     for (uint32_t m = 14; m <= 26; ++m) h.cards.push_back({3, m, 0, 0});
     h.painted = {{0, 0, 16, 17}, {3, 27, 0, 6}, {3, 28, 0, 0}, {3, 29, 0, 0}};
     for (uint32_t m = 4; m <= 9; ++m) h.painted.push_back({3, m, 3, 3});
-    for (uint32_t m = 16; m <= 47; ++m) h.painted.push_back({4, m, 0, 4});
+    for (uint32_t m = 16; m <= 47; ++m) h.painted.push_back({4, m, 0, 9});
     for (uint32_t m = 4; m <= 9; ++m) h.thin.push_back({3, m, 0, 4});
-    for (uint32_t m = 0; m <= 47; ++m) h.thin.push_back({4, m, 0, 4});
+    for (uint32_t m = 0; m <= 47; ++m) h.thin.push_back({4, m, 0, 9});
     h.field = {{4, 0, 47}};
     h.field_period = 15000;
     h.movers = {{1, 1, 16}, {2, 1, 4}, {3, 10, 13}, {3, 27, 30}}; // cars and boats, sails, the clock's hand, balloons, the engine

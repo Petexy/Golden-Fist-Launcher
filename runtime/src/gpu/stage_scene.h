@@ -166,6 +166,9 @@ Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked);
 // something is missing or damaged; then the scene is not to be used.
 bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene, std::string& why);
 
+// What our list of a stage names in vain, both its states taken together, a line each: none, or there is a slip in it.
+std::vector<std::string> slips(const Hand& hand, const RoomScene& whole, const RoomScene* broken);
+
 // The fireworks' points and shares into the scene.
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene);
 
