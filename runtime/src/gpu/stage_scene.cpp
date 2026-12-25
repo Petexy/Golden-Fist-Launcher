@@ -862,13 +862,19 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     only_sure(scene.marks, marks_of, scene);
     only_sure(scene.ride.marks, rides_of, scene);
     // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)
+    // (Where the scenery goes on under them, `lids` names them, and they are one lid, however many they are: they repeat.)
+    const bool covers = std::any_of(hand.lids.begin(), hand.lids.end(), [&](const Hand::Parts& l) {
+        return std::any_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& f) { return f.pack == l.pack && l.model >= f.first && l.model <= f.last; });
+    });
     for (const RoomLight::Field::Tile& tile : scene.field.tiles) {
         for (uint32_t k = tile.first_piece; !tile.moves && k < tile.first_piece + tile.pieces; ++k) {
             const RoomLight::Field::Piece& p = scene.field.pieces[k];
             if (p.test != 7 || p.thin) continue;
             RoomScene::Material& material = scene.materials.emplace_back();
             RoomLight::Mesh& m = material.mesh;
-            m.flags = RoomLight::kUnseen | p.cull << RoomLight::kCullShift;
+            m.flags = RoomLight::kUnseen | (covers ? RoomLight::kLid : 0) | p.cull << RoomLight::kCullShift;
+            material.model = static_cast<uint32_t>(models.size());
+            material.cut_out = covers;
             m.test = 7;
             m.alpha = m.glow = 1;
             m.picture = p.picture;
@@ -889,7 +895,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 o.uv[0] = unhalf(v.corner & 0xFFFF), o.uv[1] = unhalf(v.corner >> 16);
                 std::fill_n(o.colour, 4, 1.0f);
             }
-            for (uint32_t t = 0; t < p.count; ++t) layers[0].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
+            for (uint32_t t = 0; t < p.count; ++t) layers[covers ? 1 : 0].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
         }
     }
     uint32_t* const counts[4] = {&scene.room_solid, &scene.room_cut, &scene.glow_solid, &scene.glow_cut};
