@@ -1,5 +1,6 @@
 // The ray traced shadows' parts that need no GPU: a title shader's one read of the shadow picture found and replaced
 // (latte/shadow_lookup.h), triangles, the light's map turned round, facing, memory (gpu/vulkan/ray_shadow_math.h).
+#include "gpu/vulkan/memory_watch.h"
 #include "gpu/vulkan/ray_shadow_math.h"
 #include "latte/shadow_lookup.h"
 
@@ -301,9 +302,46 @@ void memory() {
     pieces.give({});
 }
 
+// What is built is there for its own pass alone (a fight, the menus, the first pass of the next fight, which builds none).
+void passes() {
+    ray::ThisPass of;
+    assert(!of.there());
+    of.done();
+    assert(of.there());
+    of.next();
+    assert(!of.there());
+    of.done();
+    for (int menus = 0; menus < 3600; ++menus) of.next();
+    assert(!of.there());
+    of.done();
+    of.forget();
+    assert(!of.there());
+}
+
+// TTT2_CHECK_ADDRESSES: which addresses live.
+void watched() {
+    LivingMemory m;
+    std::string why;
+    m.born(0x10000, 0x7000);
+    m.born(0x20000, 0x100);
+    assert(m.lives(0x10000, 0x7000) && m.lives(0x16FFF, 1) && !m.lives(0x16FFF, 2, &why) && why.find("ends before") != std::string::npos);
+    assert(!m.lives(0x17000, 1, &why) && why.find("no buffer") != std::string::npos && !m.lives(0, 4, &why) && why == "no address at all");
+    m.dead(0x10000);
+    m.dead(0x10000);
+    assert(!m.lives(0x10010, 4, &why) && why.find("GIVEN BACK") != std::string::npos && m.size() == 1 && m.lives(0x20000, 0x100));
+    m.born(0x12000, 0x1000); // (another lies there now)
+    assert(m.lives(0x12800, 0x800) && !m.lives(0x10010, 4));
+    m.structure_born(0x12100);
+    assert(m.structure_lives(0x12100) && !m.structure_lives(0x12000));
+    m.structure_dead(0x12100);
+    assert(!m.structure_lives(0x12100));
+}
+
 } // namespace
 
 int main() {
+    passes();
+    watched();
     lookup();
     triangle_lists();
     maps();

@@ -298,6 +298,7 @@ Texture* Renderer::texture(const uint32_t words[7]) {
 void Renderer::create_texture_image(Texture& t, Scale scale) {
     if (t.image.image != VK_NULL_HANDLE) {
         submit(true); // recorded work may still use the old image
+        picture_gone(t.view); // (the rest of this pass is not to)
         vkDestroyImageView(ctx_.device, t.view, nullptr);
         destroy_image(t.image);
     }
@@ -961,7 +962,10 @@ void Renderer::drop_target(Target* t) {
     std::erase(carried_, t);
     std::erase(view_kept_, t);
     change_target(*t);
-    for (const auto& [key, view] : t->views) vkDestroyImageView(ctx_.device, view, nullptr);
+    for (const auto& [key, view] : t->views) {
+        picture_gone(view);
+        vkDestroyImageView(ctx_.device, view, nullptr);
+    }
     destroy_image(t->image);
     destroy_image(t->start_copy);
     destroy_image(t->end_copy);
@@ -1014,6 +1018,7 @@ void Renderer::evict_unused() {
                 if (p->second.empty()) texture_pages_.erase(p);
             });
         }
+        picture_gone(t->view);
         vkDestroyImageView(ctx_.device, t->view, nullptr);
         destroy_image(t->image);
         if (t->decoded.image != VK_NULL_HANDLE) {
