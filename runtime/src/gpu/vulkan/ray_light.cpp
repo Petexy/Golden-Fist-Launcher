@@ -2448,6 +2448,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     if (color == nullptr || depth == nullptr || color->height != 720 || depth->height != 720 || color->address == tv_address_) return false;
     if (x.place().deep_snow && d.source == Draw::kAuto && !((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) && vs->info.constant_bank_mask == 1u << kWorldBlock &&
         deep_snow::strip(d.count, (regs[kResourceBase + resource::kVsAttrib * resource::kWords * 4 + 8] >> 8) & 0x7FF)) {
+        if (x.prepared != x.pass) return false; // (no camera: as below)
         draw.vertex = {1u, 0u};       // (its first output is the colour, of four whole floats)
         draw.snow = draw.laid = true; // (laid: where our picture of it is a step behind, the ground's light)
         return true;
@@ -2501,6 +2502,9 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     draw.stands = x.place().outdoors && !draw.vertex.skinned;
     // (Under the deep snow nobody sees it: no rays for that.)
     draw.tile = x.place().ground_mirrors && !blends && d.source == Draw::kIndexBuffer && d.count <= 6 && !draw.vertex.skinned && (x.snow_seen == 0 || x.snow_seen + 2 < frame_number_);
+    // The first draw with the light says where the camera is. One whose shader does not know that (hung from bones, or the
+    // deep snow) and that comes before any other has the title's look: in the picture in which the stage is first seen.
+    if (x.prepared != x.pass && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && (draw.vertex.colours != 0 || draw.vertex.ambient != 0 || draw.plain)) return false;
     return true;
 }
 
