@@ -103,7 +103,7 @@ Hand upper_deck() {
     for (uint32_t m = 15; m <= 26; ++m) h.lids.push_back({4, m, 0, 99});
     // (The pipes' channel beside the deck has a sheet over it that is seen from below alone: one looks through it, so light goes through too.)
     h.lids.push_back({4, 10, 17, 17});
-    h.under_lids = {{4, 10, 4, 11}, {4, 10, 15, 17}, {4, 10, 20, 24}}; // (not the ground behind the pipes, 4/10/18: a lid far off, at the lamps on them, would let them through)
+    h.under_lids = {{4, 10, 4, 11}, {4, 10, 15, 17}, {4, 10, 20, 24}}; // (the ground of the fight, not that behind the pipes, 4/10/18: it lies in the light of the lamps on the wall over it)
     h.air = {{29, 11, 30}, {-12500, 7150, -9000}, {750, 750, 750}};
     h.fight = {-2000, 8300, 2000};
     h.points = {{-2000, 7500, 2000}, 15000, {-24000, -4000, -20000}, {26000, 18000, 34000}, 1500, 100, 120000};
@@ -125,7 +125,7 @@ Hand lower_deck() {
     hang(h, kRedTube, {0, 1, 0}, {{-5770, -130, -11000}, {-5770, -130, -7000}, {1770, -130, -11000}, {1770, -130, -7000}, {-2000, -130, -14770}, {-2000, -130, -3230}});
     h.marks = {{3, 10, 10}, {3, 13, 13}}; // (both in the title's shadow picture)
     for (uint32_t m = 9; m <= 13; ++m) h.lids.push_back({3, m, 0, 99});
-    h.under_lids = {{3, 3, 7, 7}, {3, 3, 9, 9}, {3, 4, 2, 2}}; // (the grating of the fight alone: as above)
+    h.under_lids = {{3, 3, 7, 7}, {3, 3, 9, 9}, {3, 4, 2, 2}}; // (the grating of the fight alone)
     h.air = {{29, 14, 36}, {-12500, 150, -21750}, {750, 750, 750}}; // (up to the upper deck: the fall)
     h.fight = {-2000, 1300, -9000};
     h.points = {{-2000, 500, -9000}, 16000, {-24000, -4000, -26000}, {26000, 12000, 20000}, 1500, 100, 120000};
