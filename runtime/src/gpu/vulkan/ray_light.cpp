@@ -1169,7 +1169,7 @@ struct Renderer::LightPlace {
     std::vector<RoomLight::OwnLook> painted, plain;
     std::vector<RoomLight::Loose> shades, water;
     bool outdoors = false;
-    float sky[4] = {}; // (the fourth: plain_mirrors)
+    float sky[4] = {}; // (the fourth: 0, or with plain_mirrors sky_colour)
     float sight = 9e5f, hair = 0;
     RoomLight::Eye eye;
     bool backs = false;
@@ -1764,7 +1764,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.hair = room.hair;
     x.eye = room.eye;
     x.backs = room.backs;
-    x.sky[3] = room.plain_mirrors ? 1.0f : 0.0f;
+    x.sky[3] = room.plain_mirrors ? std::clamp(room.sky_colour, 0.01f, 1.0f) : 0.0f;
     x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());

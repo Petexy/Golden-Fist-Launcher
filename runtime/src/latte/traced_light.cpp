@@ -532,8 +532,11 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         vec3 w = vec3(1.0 - b.x - b.y, b), q = at + far * d;
         vec3 own = v.v[o.x * 5u + 4u].xyz * w.x + v.v[o.y * 5u + 4u].xyz * w.y + v.v[o.z * 5u + 4u].xyz * w.z;
         c = tl_room_colour(f, t, b, wide * far);
-        if ((m.x & 11u) != 0u) c *= own * glow;
-        else {
+        if ((m.x & 11u) != 0u) {
+            c *= own * glow;
+            // (A sky painted bluer than air: polished stone gives back what falls on it, as pale as the light is.)
+            if ((m.x & 1u) != 0u && !tl_holes && f.sky.w > 0.0) c = mix(vec3(tl_bright(c)), c, f.sky.w);
+        } else {
             if ((m.x & 1024u) != 0u) c *= (m.x & 4096u) != 0u ? own : own / max(tl_top(own), 1e-3);
             vec3 n = tl_unit(v.v[o.x * 5u + 1u].xyz * w.x + v.v[o.y * 5u + 1u].xyz * w.y + v.v[o.z * 5u + 1u].xyz * w.z);
             vec3 flat_one = cross(v.v[o.y * 5u].xyz - v.v[o.x * 5u].xyz, v.v[o.z * 5u].xyz - v.v[o.x * 5u].xyz);

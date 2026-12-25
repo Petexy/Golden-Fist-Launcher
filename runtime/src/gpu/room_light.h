@@ -170,6 +170,9 @@ struct RoomLight {
     // multiplies it: made for small painted pictures. A real sky would turn
     // deep blue by that. With this it shows what is there.
     bool plain_mirrors = false;
+    // How much of the painted sky's colour counts (RoomScene's), in stone and
+    // metal as in the light: only water shows the picture as it stands there.
+    float sky_colour = 1;
     // The title multiplies light and picture as the screen shows them. Where
     // much more light falls on one part of a place than on another (daylight at
     // the mouth of a cave) the dim part would be black: there the light is
