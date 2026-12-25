@@ -1061,7 +1061,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   extra frame uses what was noted in its own frame, or the title's light. (2) Who gives back a buffer or a picture the tables may name says so
   first (`ray_let_go()`, `picture_gone()`). (3) A room goes after the last
   submission noted in one of its frames' tables; every pass and lit draw notes
-  its own there (`light_free()` waits for it, whoever calls).
+  its own there (`light_free()` waits for it, whoever calls). A field's tiles
+  are named by the structure of what moves too, before the light of that pass
+  is certain: it waits for the rays' last submission as well.
   `TTT2_CHECK_ADDRESSES=1` proves it at each submission
   (`gpu/vulkan/memory_watch.h`): an address in the tables that lies in no
   living buffer, or a structure that is gone, ends the program before the card
