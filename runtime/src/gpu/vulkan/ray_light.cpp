@@ -1226,6 +1226,7 @@ struct Renderer::LightPlace {
 struct Renderer::RayLight {
     const stage::Hand* hand = nullptr; // which stage's it is (none: a test's file)
     bool high = false;
+    RoomLight::Seeing seeing;
     float strength = 1.0f, haze = 0.012f; // (haze: what the air throws back of a beam, for each metre of it)
 
     static constexpr size_t kPlaces = 2;
@@ -3005,9 +3006,9 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     std::memcpy(t.grid_step, p.grid_step, sizeof(t.grid_step));
 }
 
-// How bright all of it is, by where the camera stands in the place.
+// How bright all of it is, by where the camera stands in the place and stood before.
 void Renderer::light_eye(TracedFrame& t, const LightPlace& p) const {
-    t.strength[0] = light_->strength * p.eye.at(t.eye[0] * t.to_room[0][1] + t.eye[1] * t.to_room[1][1] + t.eye[2] * t.to_room[2][1] + t.to_room[3][1]);
+    t.strength[0] = light_->strength * light_->seeing.now(p.eye.at(t.eye[0] * t.to_room[0][1] + t.eye[1] * t.to_room[1][1] + t.eye[2] * t.to_room[2][1] + t.to_room[3][1]), frame_number_);
 }
 
 // A draw of the scene that may be a fire on a sheet of its moments: which one it shows (where its cell begins: the first

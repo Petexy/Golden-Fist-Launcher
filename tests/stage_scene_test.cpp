@@ -343,6 +343,11 @@ void outdoors() {
     other.lamps = {{0, {1, 5000, 2}, {0, -1, 0}}};
     assert(read_scene(files, other, s, why) && s.outdoors && !s.sun && s.lamps.size() == 1 && s.shown == 0.5f && !s.curtains);
     assert(s.eye.at(4999) == 6 && s.eye.at(5000) == 1 && RoomLight::Eye{}.at(-1e6f) == 1); // (open where the camera is lower than that)
+    const RoomLight::Eye falling{4, 3000, 0.25f};
+    assert(falling.at(2999) == 4 && falling.at(3000) == 0.25f);
+    RoomLight::Seeing eye; // (from the first look on right; closes at once, opens slowly; two askings in a picture are one; after a pause right again)
+    assert(eye.now(0.5f, 100) == 0.5f && std::abs(eye.now(5, 101) - 0.53f) < 1e-5f && std::abs(eye.now(5, 101) - 0.53f) < 1e-5f && eye.now(5, 141) > 4.9f);
+    assert(eye.now(0.5f, 142) == 0.5f && eye.now(5, 143) < 0.6f && eye.now(5, 200) == 5);
     assert(s.bulbs.size() == 4 && near(s.bulbs[1], 5000) && near(s.bulbs[3], 150) && (s.materials[1].mesh.flags & RoomLight::kShines) == 0 && s.plain.size() == 1);
     // Lamp glass the title draws no brighter than a wall: brighter for us, all of a part; or one piece of it, the one that is there.
     other = h;

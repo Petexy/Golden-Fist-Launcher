@@ -105,6 +105,12 @@ bool hands_light_on(const RoomScene::Material& material);
 // Up to eight lamps a triangle by what each gives (`reached`: triangle x lamp; what is kept is set to 0 there).
 // `shares`: each kept one's part of all; `sums`: all.
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums);
+// The light of a place in the air is that of its cell's lamps, at most eight, and what the cell's corners hold of all
+// others. A corner belongs to eight cells, whose lists differ: a lamp that one of them leaves out has to be in what the
+// corner holds, and is then taken out of the others' lists there. So none is lost and none counts twice, and nothing
+// jumps from cell to cell. `through`: corner x lamp, the share of each that gets there; it leaves with what the corners
+// are to hold. `listed`: two words a cell; `seen`: 16 words a cell (RoomLight::air_seen).
+void share_air(const uint32_t count[3], uint32_t lamps, std::vector<float>& through, const std::vector<uint32_t>& listed, std::vector<uint32_t>& seen);
 // Which triangles have the edge of a small lamp's shadow on them. (`first_too`: the first is small as well, the sun.)
 std::vector<uint8_t> shadow_edges(const std::vector<RoomGrid>& grids, const std::vector<uint32_t>& listed, const std::vector<float>& shares, const std::vector<float>& sums,
                                   const uint32_t* seen0, const uint32_t* seen1, bool first_too = false);

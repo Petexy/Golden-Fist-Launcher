@@ -205,11 +205,31 @@ struct RoomLight {
     float shown = 1;
     // And how far the eye is open there: so many times brighter while the
     // camera is lower than that. (Right after a break it can still stand in the
-    // sun, over the place that is shown then.)
+    // sun, over the place that is shown then: `above`.)
     struct Eye {
         float open = 1, below = 0; // mm, in the room
-        float at(float height) const { return height < below ? open : 1; }
+        float above = 1;
+        float at(float height) const { return height < below ? open : above; }
     } eye;
+    // It closes at once and opens slowly, 6 % a picture: what still falls
+    // through the sun down into a dark hall is not burnt white.
+    struct Seeing {
+        // How far open in picture `at` (all that is asked in one goes from the picture before; after a pause at once).
+        float now(float wanted, uint64_t at) {
+            if (at != picture_) {
+                before_ = now_;
+                since_ = at - picture_;
+                picture_ = at;
+            }
+            const bool known = before_ > 0 && since_ <= kPause;
+            return now_ = known ? std::fmin(wanted, before_ * std::pow(1.06f, static_cast<float>(since_))) : wanted;
+        }
+
+    private:
+        static constexpr uint64_t kPause = 30;
+        float now_ = 0, before_ = 0;
+        uint64_t picture_ = 0, since_ = 0;
+    };
     // Each mesh as one of the title's draws: so many indices, the first one's
     // vertex in its model, and where that stands in the room. As many as
     // meshes; none for a room from a file.

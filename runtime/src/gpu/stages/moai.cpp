@@ -87,12 +87,12 @@ Hand moai_dig() {
     for (const uint32_t m : {3u, 5u, 6u, 10u, 12u, 13u, 14u, 15u, 16u}) h.lids.push_back({3, m, 0, 99});
     h.under_lids = {{3, 2, 1, 6}};
     // (Half of the dig lies in the sun, the rest under a roof. With the title's way, light times picture as the screen
-    // shows them, that half would be black. Here all light is worked out as it is, and shown as an eye sees it. kOpen: how far that eye is open.)
-    constexpr float kOpen = 1.3f;
+    // shows them, that half would be black. Here all light is worked out as it is, and shown as an eye sees it, one that is open wider than above once the camera is down there.)
+    h.eye = {1.3f, 6000};
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
-    h.sun->light[0] = 1.7f * kOpen, h.sun->light[1] = 1.5f * kOpen, h.sun->light[2] = 1.2f * kOpen;
-    h.night[0] = 0.8f * kOpen, h.night[1] = 0.7f * kOpen, h.night[2] = 0.65f * kOpen;
+    h.sun->light[0] = 1.7f, h.sun->light[1] = 1.5f, h.sun->light[2] = 1.2f;
+    h.night[0] = 0.8f, h.night[1] = 0.7f, h.night[2] = 0.65f;
     // (Colours are pi times the light on a surface a metre off.)
     h.kinds = {
         {160, true, {{20, {26, 27.5f, 29}}, {41, {2.5f, 2.7f, 2.9f}}}},
@@ -102,11 +102,6 @@ Hand moai_dig() {
         {110, true, {{14, {22, 26, 32}}, {30, {8, 9.5f, 12}}}}, // (one shaft a pair)
         {150, true, {{32, {120, 145, 190}}}},
     };
-    for (Hand::Kind& k : h.kinds) {
-        for (Hand::Ring& r : k.rings) {
-            for (float& c : r.colour) c *= kOpen;
-        }
-    }
     h.strongest_leads = true;
     // The work lamps: where their shafts begin, and as those go.
     h.lamps = {{kWork, {-4360, 5160, -8360}, {-1970, -1990, -5460}},

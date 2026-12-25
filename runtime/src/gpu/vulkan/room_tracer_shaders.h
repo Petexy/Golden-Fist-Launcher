@@ -34,7 +34,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bl
     uvec2 grids;      // a triangle: first point, steps, start corner (+ 4: both faces, + 8: lamps besides its listed ones), first point before (~0: none)
     uvec2 listed;     // its lamps' numbers, a byte each
     uvec2 owners;     // a point's triangle
-    uvec2 reached;    // triangle x lamp: how much arrives; then point of the air x lamp: the share that does
+    uvec2 reached;    // triangle x lamp: how much arrives; then point of the air x lamp: the share that does; last, what of that no cell's list has
     uvec2 others;     // a point: the light of lamps besides the listed ones
     uvec2 next, now;  // a point: light thrown on, as worked out and as used
     uvec2 seen[2];    // a point: the listed lamps' shares
@@ -48,8 +48,6 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bl
     uvec4 first;      // the first triangle of: room solid, room cut out, glow solid, glow cut out
     uvec4 many;       // triangles, vertices, materials, lamps
     uvec4 more;       // points, bulbs, bursts, points before
-    uvec4 lone;       // bits: lamps in no cell's list
-    uvec4 lone_more;
     vec4 burst_middle; // (and to which power of its colour a surface throws light on)
     vec4 burst_left[2]; // how much of each the far houses leave
     vec4 sky;           // what a way up brings that meets nothing
@@ -734,10 +732,19 @@ void main() {
 
 // The light from all around at the points of the air: 256 ways each, 64
 // threads, and the bursts' own light, 32 ways a burst. A group is a point.
+//
+// Nine numbers cannot hold a place lit from one side alone (tall windows, a
+// cave's mouth): on what faces away from there they say less than nothing, and
+// a fighter had black patches with an edge. So the eight that tell one side
+// from the other are made smaller together, just so far that a surface facing
+// any of 64 ways has at least four fifths of what really falls on it. Where that is
+// so already, nothing changes; the light as a whole stays the same.
 constexpr std::string_view kAir = R"(
 layout(local_size_x = 64) in;
 shared uint light[256];
 shared uint bad;
+shared vec3 numbers[9];
+shared uint least; // (a number from 0 to 1: its bits go up as it does)
 void main() {
     uint c = min(job.first + gl_WorkGroupID.x, B.air_count.w - 1u), r = gl_LocalInvocationIndex;
     seed = mixed(c * 64u + r); // (a hole in the sky is met by chance)
@@ -753,25 +760,44 @@ void main() {
         light[r + j * 64u] = packed(e);
         if (behind) atomicAdd(bad, 1u);
     }
+    if (r == 0u) least = floatBitsToUint(1.0);
     barrier();
-    if (r >= 9u) return;
     vec3 sum = vec3(0.0);
     float y[9];
-    for (uint k = 0u; k < 256u; ++k) {
+    for (uint k = 0u; r < 9u && k < 256u; ++k) {
         float i = float(k) + 0.5, z = 1.0 - i / 128.0, f = i * 2.3999632 + float(c), s = sqrt(max(0.0, 1.0 - z * z));
         waves(vec3(s * cos(f), z, s * sin(f)), y);
         sum += colour(light[k]) * (y[r] * (12.56637 / 256.0));
     }
-    // (Lamps that stand in no cell's list.)
+    // What falls on a surface that faces `n`, one way a thread.
+    float up = 1.0 - (float(r) + 0.5) / 32.0, round = (float(r) + 0.5) * 2.3999632, wide = sqrt(max(0.0, 1.0 - up * up));
+    vec3 n = vec3(wide * cos(round), up, wide * sin(round)), there = vec3(0.0);
+    for (uint k = 0u; k < 256u; ++k) {
+        float i = float(k) + 0.5, z = 1.0 - i / 128.0, f = i * 2.3999632 + float(c), s = sqrt(max(0.0, 1.0 - z * z));
+        there += colour(light[k]) * (max(0.0, dot(vec3(s * cos(f), z, s * sin(f)), n)) * (4.0 / 256.0));
+    }
+    // (What the lists of the cells round it leave out.)
     for (uint l = 0u; l < B.many.w; ++l) {
-        if (((l < 128u ? B.lone[l >> 5] : B.lone_more[(l >> 5) & 3u]) >> (l & 31u) & 1u) == 0u) continue;
+        if (Shares(B.reached).v[c * B.many.w + l] <= 0.0) continue;
         vec3 d;
         float far;
         vec3 e = lamp_light(l, p, d, far) * Shares(B.reached).v[c * B.many.w + l];
+        there += e * max(0.0, dot(d, n));
         waves(d, y);
-        sum += e * (y[r] * 3.14159);
+        if (r < 9u) sum += e * (y[r] * 3.14159);
     }
-    Rows(B.air).v[c * 9u + r] = vec4(sum, r == 0u ? (bad * 4u > 256u ? 1e-4 : 1.0) : 0.0);
+    if (r < 9u) numbers[r] = sum;
+    barrier();
+    waves(n, y);
+    vec3 even = numbers[0] * y[0], side = vec3(0.0);
+    for (int k = 1; k < 9; ++k) side += numbers[k] * (y[k] * (k < 4 ? 0.6666667 : 0.25));
+    float w = 1.0;
+    for (int k = 0; k < 3; ++k) {
+        if (side[k] < 0.0) w = min(w, max(even[k] - 0.8 * there[k], 0.0) / max(-side[k], 1e-9));
+    }
+    atomicMin(least, floatBitsToUint(w));
+    barrier();
+    if (r < 9u) Rows(B.air).v[c * 9u + r] = r == 0u ? vec4(sum, bad * 4u > 256u ? 1e-4 : 1.0) : vec4(sum * uintBitsToFloat(least), 0.0);
 }
 )";
 constexpr std::string_view kAirBursts = R"(

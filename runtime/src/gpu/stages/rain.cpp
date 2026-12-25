@@ -19,8 +19,8 @@ namespace {
 // (Under trees, and in the laboratory far more so, much less light arrives than
 // in the sun: the title's way, light times picture as the screen shows them,
 // would leave it in the black. So all of it is worked out as it is, and shown
-// as an eye sees it. `open`: how far that eye is open.)
-Hand rain_both(float open) {
+// as an eye sees it.)
+Hand rain_both() {
     Hand h{};
     h.archive = "content/hdd/data001";
     h.first_entry = 0xFAC07568;
@@ -28,13 +28,13 @@ Hand rain_both(float open) {
     h.twins = {0x34BE3396}; // (a laboratory by itself, of 167 of the same meshes)
     h.sky = {{0, 5, 0, 0}, {0, 5, 2, 2}}; // (0/5/1, the sun's glare, is added to the picture: it is the sun's light, not a hole in the sky)
     h.loose = {{5, 1, 38}, {5, 40, 55}, {5, 58, 73}, {5, 77, 92}, {5, 94, 117}, {5, 120, 135}};
-    h.sun = Hand::Sun{225, 64.8f, {1.36f * open, 1.16f * open, 0.83f * open}}; // (1.15, 1.07, .92 on the screen)
+    h.sun = Hand::Sun{225, 64.8f, {1.36f, 1.16f, 0.83f}}; // (1.15, 1.07, .92 on the screen)
     h.sky_picture = true;
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
     h.plain_mirrors = true;
     h.curtains = false; // (rock, leaves and roof are one sheet)
-    h.night[0] = 1.2f * open, h.night[1] = 1.35f * open, h.night[2] = 1.35f * open;
+    h.night[0] = 1.2f, h.night[1] = 1.35f, h.night[2] = 1.35f;
     h.sight = 4e6f;
     h.hair = 0.4f;
     h.backs = true;
@@ -51,7 +51,7 @@ Hand rain_both(float open) {
 }
 
 Hand rain_clearing() {
-    Hand h = rain_both(1);
+    Hand h = rain_both();
     // (Not in it: leaves 3/28-31 that only stand in for a bush's foot while the bush is hidden; the sun's shafts 3/32 33 39, which are added and keep their light.)
     h.models = {{0, 5, 5}, {1, 0, 0}, {2, 0, 3}, {3, 15, 16}, {3, 34, 38}, {4, 2, 10}};
     // What goes the moment the fence breaks: the laboratory's whole roof, and the fence, which is in the title's shadow picture.
@@ -70,8 +70,8 @@ Hand rain_clearing() {
 // Below. The jungle is still in the picture during the fall, and stands over
 // the roof's hole ever after, though the title leaves it out then: it stays.
 Hand rain_lab() {
-    constexpr float kOpen = 1.5f;
-    Hand h = rain_both(kOpen);
+    Hand h = rain_both();
+    h.eye = {1.5f, 6000}; // (wider than above; not before the camera is down there as well)
     h.models = {{0, 5, 5}, {1, 0, 0}, {2, 0, 3}, {3, 0, 0}, {3, 5, 14}, {3, 27, 27}, {3, 34, 38}, {4, 1, 7}};
     h.movers = {{3, 17, 26}, {4, 0, 0}}; // the arms in the show cases, the fan
     h.marks = {{3, 0, 0}, {3, 5, 14}, {4, 1, 1}};
@@ -81,7 +81,7 @@ Hand rain_lab() {
     h.lamp_parts = {{3, 0, 14, 15}, {3, 0, 29, 29}, {3, 10, 8, 8}, {3, 13, 4, 4}, {3, 14, 3, 3}, {3, 14, 16, 17}};
     h.dull_lamps = {{3, 0, 15, 15}, {3, 10, 8, 8}, {3, 13, 4, 4}, {3, 14, 3, 3}, {3, 14, 16, 16}};
     constexpr float kPi = 3.14159f; // (colours are pi times the light at a metre)
-    const auto down = [](float radius, float angle, float r, float g, float b) { return Hand::Kind{radius, false, {{angle, {r * kPi * kOpen, g * kPi * kOpen, b * kPi * kOpen}}}}; };
+    const auto down = [](float radius, float angle, float r, float g, float b) { return Hand::Kind{radius, false, {{angle, {r * kPi, g * kPi, b * kPi}}}}; };
     h.kinds = {down(250, 85, 0.3f, 8.0f, 5.2f), down(250, 85, 2.4f, 3.2f, 3.2f), down(300, 88, 0.27f, 0.28f, 0.22f)};
     for (const float x : {1420.0f, 6130.0f, 10830.0f}) {
         for (const float z : {-2360.0f, 2320.0f}) h.lamps.push_back({0, {x, 6100, z}, {0, -1, 0}});
