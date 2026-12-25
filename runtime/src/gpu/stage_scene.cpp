@@ -566,6 +566,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             }
             RoomScene::Material& material = scene.materials.emplace_back(look(m, hand.flat_mirror, picture));
             const Vec3 start = part.vertices.empty() ? Vec3{} : part.vertices[part.first < part.vertices.size() ? part.first : 0].place, at = matrix.placed(start);
+            material.model = static_cast<uint32_t>(i);
             scene.drawn.push_back({part.indices, {start[0], start[1], start[2]}, {at[0], at[1], at[2]}});
             const bool lamp_part = in(hand.lamp_parts, model.pack, model.number, k);
             if (sky) material.mesh.flags |= RoomLight::kSky;

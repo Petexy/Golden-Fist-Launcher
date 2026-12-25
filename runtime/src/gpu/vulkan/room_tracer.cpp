@@ -692,7 +692,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
             if ((f.mesh.flags & RoomLight::kThin) != 0) flags |= kThin;
             if ((f.mesh.flags & RoomLight::kClear) != 0) flags |= kClear;
-            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid;
+            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid | std::min(f.model + 1, 0xFFFFu) << 16; // (whose lid it is)
             if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid;
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;

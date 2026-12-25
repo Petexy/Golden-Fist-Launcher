@@ -1095,7 +1095,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   on its other side through, in its own colour, and its two sheets count as
   one. `lids` and `under_lids`: ground under a model that the title may hide
   before its camera has its light worked out as if that was not there, but
-  only where the lid is right over it.
+  only where the lid is right over it, and without that lid's whole model
+  alone: another wall that may be hidden some other time still stands then.
   The side of a hole under a lid counts as ground under it. Far parts keep the title's picture and
   the picture it mirrors. A layer blended over the ground takes the light of
   that ground at its pixel. Still parts that the title gives a key light of

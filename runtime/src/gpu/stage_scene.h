@@ -140,7 +140,7 @@ struct Hand {
     std::vector<Parts> cloth = {};   // awnings, parasols (RoomLight::kCloth)
     // Ground under a model that the title hides when it stands before its
     // camera: dark as long as the lid is there. Where the lid is right over it,
-    // its light is worked out as if there was none.
+    // its light is worked out as if that lid's model was not there (all others are).
     std::vector<Parts> lids = {}, under_lids = {};
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;

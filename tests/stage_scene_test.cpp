@@ -258,6 +258,8 @@ void outdoors() {
             assert(n[0] * (s.vertices[v].place[0] - middle[0]) + n[2] * (s.vertices[v].place[2] - middle[2]) > 500);
         }
     }
+    // Each material knows its model: lids are told apart by it.
+    assert(s.materials[0].model == 0 && s.materials.back().model == 1);
     // The list of names may begin at a later pack: the packs there are go by its numbers, in order.
     std::vector<File> later = files;
     const std::string third = "3,0,a.nud,3,1,b.nud,3,2,c.nud,";

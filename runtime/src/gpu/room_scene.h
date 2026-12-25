@@ -31,6 +31,7 @@ struct RoomScene {
         RoomLight::Mesh mesh{};
         bool cut_out = false; // rays ask its picture's alpha (test or blended)
         bool blended = false; // lets 1 - alpha through
+        uint32_t model = 0;   // of which model of the stage it is: those the title hides, it hides whole
         float throws[3] = {}; // what it throws where it shines (none: its picture's light)
     };
     // A burst of fireworks: at most 8; its points (place, share of its light;

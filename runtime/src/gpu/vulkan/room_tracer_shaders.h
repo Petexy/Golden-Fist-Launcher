@@ -200,10 +200,12 @@ float alpha_at(uint t, vec2 b, out Material m) {
 bool layer(Material m, float at) { return B.night.w != 0.0 && (m.flags & BLENDED) != 0u && at < 600.0; }
 // What the place a ray starts from does not count as in its way: from an
 // awning its own other sheet, a hand off; from ground right under a lid (a
-// model the title may hide) the lid.
+// model the title may hide) that lid, all of its model, for the title hides
+// whole models: not the others, which still stand there then.
 bool on_cloth = false, uncovered = false;
+uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from bit 16 on), 0 none
 const float SHEETS = 400.0, UNDER = 3000.0; // mm
-bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u); }
+bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> 16)))); }
 // How much light comes along a ray.
 float passes(vec3 o, vec3 d, float far) {
     if (!fit(o, d, far)) return 1.0;
@@ -260,14 +262,32 @@ float past_sheets(vec3 o, vec3 d, uint own, float far) {
     return s;
 }
 
+// Whose lids stand along a way.
+void find_lids(vec3 o, vec3 d, float far) {
+    if (!fit(o, d, far)) return;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, room, 0u, LAMPS_ALONE, o, 0.001, d, far);
+    for (int i = 0; i < 256 && rayQueryProceedEXT(q); ++i) {
+        Material m;
+        float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
+                           rayQueryGetIntersectionBarycentricsEXT(q, false), m);
+        uvec4 its = uvec4(m.flags >> 16);
+        if ((m.flags & LID) == 0u || !there(m.test, m.limit, a) || any(equal(lids_over, its))) continue;
+        lids_over = lids_over.x == 0u ? uvec4(its.x, lids_over.yzw) : lids_over.y == 0u ? uvec4(lids_over.x, its.x, lids_over.zw) : lids_over.z == 0u ? uvec4(lids_over.xy, its.x, lids_over.w) : lids_over.w == 0u ? uvec4(lids_over.xyz, its.x) : lids_over;
+    }
+}
 // (For all the rays from a place on such a surface.)
 void starts_on(uint own, vec3 p, vec3 flat_one) {
     uint what = material(own).flags;
     on_cloth = (what & CLOTH) != 0u;
     uncovered = false;
     if ((what & UNDER_LID) == 0u) return;
-    vec3 o = p + 2.0 * flat_one, up = abs(flat_one.y) < 0.5 ? vec3(0.0, 1.0, 0.0) : flat_one; // (the side of a hole under a lid looks into the hole)
+    bool side = abs(flat_one.y) < 0.5; // (of a hole under a lid: it looks into the hole, which may have a lid below as well)
+    vec3 o = p + 2.0 * flat_one, up = side ? vec3(0.0, 1.0, 0.0) : flat_one;
     if (passes(o, up, UNDER) > 0.5) return;
+    lids_over = uvec4(0u);
+    find_lids(o, up, UNDER);
+    if (side) find_lids(o, -up, UNDER);
     uncovered = true;
     uncovered = passes(o, up, UNDER) > 0.5;
 }
