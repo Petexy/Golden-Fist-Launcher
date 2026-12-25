@@ -71,7 +71,9 @@ bool scene_sound(const RoomScene& s, std::string& why) {
         if (p.width == 0 || p.height == 0 || p.width > 8192 || p.height > 8192 || p.pixels.size() != size_t{p.width} * p.height * 4) return no("a picture");
     }
     for (const auto& b : s.bursts) {
-        if (b.points.empty() || b.points.size() % 4 != 0 || !numbers(b.points.data(), b.points.size()) || !(b.seen >= 0 && b.seen <= 1) || !(b.from >= 0 && b.from < 1e7f)) return no("a burst");
+        // (No points: the light of faces that shine in a changing colour.)
+        const bool faces = std::any_of(s.pulses.begin(), s.pulses.end(), [&](const RoomLight::Pulse& p) { return &b == s.bursts.data() + p.burst; });
+        if (b.points.empty() != faces || b.points.size() % 4 != 0 || !numbers(b.points.data(), b.points.size()) || !(b.seen >= 0 && b.seen <= 1) || !(b.from >= 0 && b.from < 1e7f)) return no("a burst");
     }
     const uint64_t cells = uint64_t{s.air.count[0]} * s.air.count[1] * s.air.count[2];
     if (s.air.count[0] < 2 || s.air.count[1] < 2 || s.air.count[2] < 2 || s.air.count[0] > 4096 || s.air.count[1] > 4096 || s.air.count[2] > 4096 || cells > 1u << 20 ||
