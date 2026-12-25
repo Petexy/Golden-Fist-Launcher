@@ -26,6 +26,7 @@ Hand::Kind window(float r, float g, float b) {
     const auto part = [&](float k) { return Hand::Ring{0, {r * k, g * k, b * k}}; };
     Hand::Kind o{900, false, {part(0.2f), part(0.3f), part(0.3f), part(0.2f)}};
     o.rings[0].angle = 30, o.rings[1].angle = 52, o.rings[2].angle = 70, o.rings[3].angle = 87; // (about the cosine)
+    o.flush = true; // (the panes are in every mirror themselves: a ball of light besides stood in the polished floor)
     return o;
 }
 
