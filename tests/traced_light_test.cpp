@@ -216,6 +216,8 @@ void fighters() {
     const std::string both = "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n", colour = "    o0 = vec4(intBitsToFloat(r.x));\n";
     s = pixel(mirrors, body + both + read + colour);
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "void tl_title() {\n    PV = ivec4(0);\n    PSv = 0;\n    R[0]") && has(s, "tl_there = tl_mirror(") && !has(s, "texture(tex7, "));
+    // The painted highlight in a mirror cube's alpha: what the mirror shows, never above 1 times the stage's number.
+    assert(has(s, "vec4(tl_there, tl_highlight(tl_there))") && s.find("float tl_highlight(vec3 there)") < s.find("vec4(tl_there, tl_highlight("));
     assert(s.find("void main() {\n    tl_begin();\n    tl_title();") > s.find("void tl_title() {") && s.ends_with("    tl_title();\n}\n"));
     assert(!use_traced_light(s, {{0u, 4u}, -1}, why)); // once
     // (Two of them, or no colour that is known: its ray where the picture was read.)

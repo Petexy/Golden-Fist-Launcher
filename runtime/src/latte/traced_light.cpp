@@ -980,8 +980,9 @@ uvec4 tl_wet(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * tl
 // What it mirrors: a ray, where it is what the pixel shows.
 constexpr std::string_view kMirrorsHere = R"(
 ivec4 tl_mirrored(vec3 way) {
-    if (tl_hidden || gl_HelperInvocation) return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0));
-    return floatBitsToInt(vec4(tl_look(TlFrame(dc.ps_buf[15].xy), tl_from, tl_unit(way), 0.05), 1.0));
+    if (tl_hidden || gl_HelperInvocation) return ivec4(0);
+    vec3 there = tl_look(TlFrame(dc.ps_buf[15].xy), tl_from, tl_unit(way), 0.05);
+    return floatBitsToInt(vec4(there, tl_highlight(there)));
 }
 )";
 constexpr std::string_view kPane = R"(
@@ -1008,7 +1009,7 @@ constexpr std::string_view kMirrorsLast = R"(
 vec3 tl_there = vec3(0.0), tl_there_way = vec3(0.0, 1.0, 0.0);
 ivec4 tl_mirrored(vec3 way) {
     tl_there_way = way;
-    return floatBitsToInt(vec4(tl_there, 1.0));
+    return floatBitsToInt(vec4(tl_there, tl_highlight(tl_there)));
 }
 vec3 tl_mirror(vec3 change) {
     if (tl_hidden || gl_HelperInvocation) return vec3(0.0);
@@ -1466,6 +1467,10 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         const bool glints = fighter && reads(body, 4, 0) && reads(body, 8, 3);
         form += std::string("const bool kTlGlints = ") + (glints ? "true" : "false") + ";\nfloat tl_gloss() { return " +
                 (glints ? "clamp(uintBitsToFloat(cbp4.v[0u].w), 2.0, 40.0)" : "10.0") + "; }\n";
+        // (In the alpha of its mirror cubes the title keeps a painted highlight, and raises it, times a number of the
+        // stage's that may be over 1, to a power of up to 25. Here it is what the mirror shows: a lamp, or nothing.)
+        form += std::string("float tl_highlight(vec3 there) { return min(tl_top(there), 1.0)") +
+                (reads(body, 6, 17) && reads(body, 6, 22) ? " / max(max(uintBitsToFloat(cbp6.v[17u].w), uintBitsToFloat(cbp6.v[22u].w)), 1.0)" : "") + "; }\n";
         const std::string at = first_picture(s);
         form += at.empty() ? std::string("float tl_back() { return 0.3; }\n")
                            : "float tl_back() { return min(0.85, pow(tl_bright(texture(tex0, " + at + ", 2.0).xyz), 2.2) + 0.1); }\n";
