@@ -58,7 +58,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14, WALL = 1u << 15;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14, WALL = 1u << 15, PULSES = 1u << 31;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -476,16 +476,25 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
     bool back = dot(flat_one, d) > 0.0;
     behind = back && (m.flags & (BACKS_HIDDEN | THIN)) == BACKS_HIDDEN; // (behind a leaf is no inside)
     if (skipped && behind) return; // (past a curtain, into something closed)
-    if ((m.flags & SHINES) != 0u) { light = m.throws != 0u ? colour(m.throws) : c * m.glow; return; }
+    // What shines in a colour that changes: its light is a burst's.
+    bool pulses = (m.flags & (PULSES | LID)) == PULSES;
+    float pulse = 0.0;
+    if ((m.flags & SHINES) != 0u && !pulses) { light = m.throws != 0u ? colour(m.throws) : c * m.glow; return; }
     bool shines = false;
     if ((m.flags & LAMP_PART) != 0u) {
         vec3 k = f.c[0].xyz * w.x + f.c[1].xyz * w.y + f.c[2].xyz * w.z;
         float q = clamp((most(k) - 0.9) / 0.5, 0.0, 1.0);
         q = q * q * (3.0 - 2.0 * q);
-        if (q > 0.0) { light = m.throws != 0u ? colour(m.throws) * q : c * k * (m.glow * q); shines = true; }
+        if (pulses) pulse = q;
+        else if (q > 0.0) { light = m.throws != 0u ? colour(m.throws) * q : c * k * (m.glow * q); shines = true; }
     }
     // (What shines through something the lamps light as all else: a pane over a lit panel, a screen.)
-    vec3 own = !shines && (m.flags & LAMP_PART) == 0u && m.throws != 0u ? colour(m.throws) : vec3(0.0);
+    if (pulses) {
+        if ((m.flags & LAMP_PART) == 0u) pulse = 1.0;
+        if (bursts) burst[(m.flags >> 28) & 7u] += pulse * colour(m.throws).x * share;
+        shines = pulse > 0.0 && (m.flags & (LAMP_PART | SHINES)) != 0u;
+    }
+    vec3 own = !pulses && !shines && (m.flags & LAMP_PART) == 0u && m.throws != 0u ? colour(m.throws) : vec3(0.0);
     if (first) { light += own; return; }
     Grid g = grid_of(t);
     if (g.steps.x == 0u) { light += own; return; }
@@ -512,6 +521,11 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
 float burst_light(uint b, uint j, uint n, vec3 o, out vec3 way, out float far) {
     uint k = min(uint((float(j) + any()) / float(n) * BURST_PLACES), uint(BURST_PLACES) - 1u);
     vec4 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k];
+    if (q.w < 0.0) { // (faces: bring())
+        way = vec3(0.0, 1.0, 0.0);
+        far = 1.0;
+        return 0.0;
+    }
     vec3 m = q.xyz - B.burst_middle.xyz;
     way = q.xyz - o;
     far = max(length(way), 1.0);

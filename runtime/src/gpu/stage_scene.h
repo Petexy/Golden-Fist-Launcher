@@ -70,11 +70,19 @@ struct Hand {
     // What a shining part throws, whatever its picture and colour are: a ceiling of light panels, whose whole face
     // is the lamp. (It is met by the rays that gather light: no lamp of the list is needed for that, and one that
     // stands for a share of it, for the shadows' sake, is taken off here.)
+    // `pulse`: the number of the one of `pulses` it follows, from 1 on; its light is that of a material's colour of 1 then.
     struct Glow {
         Parts part;
         float light[3];
+        uint32_t pulse = 0;
     };
     std::vector<Glow> glows = {};
+    // A colour the title changes all the time (RoomLight::Pulse): the part whose draw says which it is now, and the one to begin with.
+    struct Pulse {
+        Parts known;
+        float start[3];
+    };
+    std::vector<Pulse> pulses = {};
     Parts bulbs;                     // each piece of it is a bulb of the first lamp
     float bulb, high_bulb, high;     // mm: how far its glow goes round one; round those above that height
     std::vector<Kind> kinds;

@@ -1137,7 +1137,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   a share of such a part and has no spot of its own in a mirror. `flares` are
   fires the title plays from a sheet of their moments: each has a share of its
   own like a burst of fireworks, and gives the light of the moment the title's
-  draw shows. `dull_lamps` are lit ones it draws no
+  draw shows. `pulses` are colours the title changes all the time (a material's:
+  the pixel block 8, row 10): the glows that follow one have a share of their
+  own, by rays that meet them, and one of their draws says the colour of now.
+  `dull_lamps` are lit ones it draws no
   brighter than a wall, `lit` names one burning piece of a part by its place.
 - **Lights that move**: `passings` are a train's lit windows, a row of bursts
   along its way, each so bright as much of the train is before it; the draws

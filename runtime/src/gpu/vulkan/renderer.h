@@ -668,6 +668,7 @@ private:
     bool light_ground_note(const Draw& d, const float* world, bool faded, const std::function<const float*()>& start);
     bool light_painted(const Draw& d) const;
     void light_flare(const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc);
+    void light_pulse(const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc);
     void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
     void ray_hair(const Draw& d);
     // The stage's people, whom the title's shadow map does not know (traced light).

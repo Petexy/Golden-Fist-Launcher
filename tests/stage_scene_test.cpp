@@ -359,6 +359,18 @@ void outdoors() {
     other.flares[0].sheet.first = 30;
     RoomScene none;
     assert(!read_scene(files, other, none, why));
+    // A colour that changes: its own burst without points, whose measure is the brightest glow that follows it; the others have a share.
+    other = h;
+    other.pulses = {{{0, 0, 7, 7}, {0.5f, 1, 0}}};
+    other.glows = {{{0, 0, 0, 99}, {2, 2, 2}, 1}, {{0, 1, 0, 99}, {1, 1, 1}, 1}};
+    RoomScene pulsing;
+    assert(read_scene(files, other, pulsing, why) && pulsing.pulses.size() == 1 && pulsing.bursts.size() == 1 && pulsing.bursts[0].points.empty() && pulsing.pulses[0].known.indices == 5);
+    for (const RoomScene::Material& m : pulsing.materials) assert(m.burst == 0 && near(m.throws[0], m.model == 0 ? 1.0f : 0.5f));
+    float lit_now[3];
+    pulsing.pulses[0].light(pulsing.pulses[0].start, lit_now);
+    assert(near(lit_now[0], 2 * std::pow(0.5f, 2.2f)) && near(lit_now[1], 2) && lit_now[2] == 0);
+    other.glows.clear();
+    assert(!read_scene(files, other, none, why)); // (nothing shines in it)
     // Leaves drawn from one side, cloth, a lid and the ground under it. (What rays have to ask about is no solid triangle.)
     const uint32_t solid = s.room_solid;
     other = h;

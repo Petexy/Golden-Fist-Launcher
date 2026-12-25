@@ -1181,6 +1181,7 @@ struct Renderer::LightPlace {
     std::vector<RoomLight::Loose> shades, water, small_looks, small_painted, as_is;
     RoomLight::Ride ride;
     std::vector<RoomLight::Flare> flares;
+    std::vector<RoomLight::Pulse> pulses;
     std::vector<RoomLight::Passing> passings;
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: plain_mirrors)
@@ -1314,6 +1315,7 @@ struct Renderer::RayLight {
     // It burns on by that clock while the camera looks away and the title does not draw it.
     float flare_moment = -1;
     double flare_seen = 0;
+    std::vector<std::array<float, 3>> pulse_seen; // the material's colour in the last draw of each of the place's `pulses`
     std::vector<PassedBy> passed; // one for each of the place's `passings`
     // The matrix of the picture the title throws over the place, as a lit draw of its pictures had it; and this pass's.
     Followed<16> thrown;
@@ -1325,6 +1327,7 @@ struct Renderer::RayLight {
     void begins() {
         passed.clear();
         flare_moment = -1;
+        pulse_seen.clear();
         thrown.forget();
         ridden.place.forget();
     }
@@ -1830,6 +1833,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.plain = room.plain;
     x.water = room.water;
     x.flares = room.flares;
+    x.pulses = room.pulses;
     x.passings = room.passings;
     x.small_looks = room.small_looks;
     x.shades = room.shades;
@@ -2765,6 +2769,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     // drawn into it: so the place is known before the first fighter.)
     const bool map = color == nullptr && ray_map(depth);
     if (!map && color != nullptr && !x.place().flares.empty()) light_flare(regs, d, dc);
+    if (!map && color != nullptr && !x.place().pulses.empty()) light_pulse(regs, d, dc);
     if (depth == nullptr || (!map && (color == nullptr || color->height != 720)) || ((vs->info.constant_bank_mask >> kWorldBlock) & 1) == 0) return;
     if (!map && light_making_ != nullptr && light_making_->made_broken != nullptr && x.places[1] == nullptr && !light_on()) light_watch(vs, dc);
     float world[16];
@@ -2984,6 +2989,10 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             if (f.burst >= std::size(t.burst) || x.flare_moment < 0) continue;
             const float now = f.at(x.flare_moment + static_cast<float>(std::max(x.clock.shown() - x.flare_seen, picture_time().extra ? -1 / 30.0 : 0.0) * 60));
             for (int c = 0; c < 3; ++c) t.burst[f.burst][c] = f.colour[c] * now / 3.14159265f;
+        }
+        for (size_t i = 0; i < x.place().pulses.size(); ++i) {
+            const RoomLight::Pulse& p = x.place().pulses[i];
+            if (p.burst < std::size(t.burst)) p.light(i < x.pulse_seen.size() && x.pulse_seen[i][0] >= 0 ? x.pulse_seen[i].data() : p.start, t.burst[p.burst]);
         }
         x.passed.resize(x.place().passings.size());
         for (size_t i = 0; i < x.passed.size(); ++i) {
@@ -3205,6 +3214,24 @@ void Renderer::light_flare(const Registers& regs, const Draw& d, const abi::Draw
         x.flare_moment = row * static_cast<float>(f.across) + column;
         x.flare_seen = x.clock.last();
         return;
+    }
+}
+
+// A draw of the scene that may shine in a colour which changes: its material's (the title's pixel block 8, row 10).
+void Renderer::light_pulse(const Registers& regs, const Draw& d, const abi::DrawConstants& dc) {
+    RayLight& x = *light_;
+    if (picture_time().extra) return;
+    const std::vector<RoomLight::Pulse>& pulses = x.place().pulses;
+    for (size_t i = 0; i < pulses.size(); ++i) {
+        if (d.count != pulses[i].known.indices || !is_layer({pulses[i].known}, regs, d)) continue;
+        const abi::Buffer& b = dc.ps_cb[8];
+        DeviceBytes at;
+        std::array<float, 3> now;
+        if (b.size < 176 || !locate_bytes((b.address_lo | uint64_t{b.address_hi} << 32) + 160, 12, at) || at.host == nullptr) continue;
+        std::memcpy(now.data(), at.host, sizeof(now));
+        if (!finite(now.data(), 3)) continue;
+        x.pulse_seen.resize(pulses.size(), {-1, -1, -1});
+        x.pulse_seen[i] = now;
     }
 }
 

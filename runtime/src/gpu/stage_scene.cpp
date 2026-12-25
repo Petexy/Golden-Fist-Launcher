@@ -250,6 +250,8 @@ RoomLight::Lamp sun(const Hand::Sun& s, std::vector<float>& bulbs) {
     return o;
 }
 
+float brightness(const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+
 // A fire on a sheet of its moments: how bright each is, and where the brightest one glows.
 bool read_flare(const Part& part, const Model& model, const std::map<uint32_t, Texture>& textures, const Hand::Flare& hand, RoomScene& scene) {
     const auto t = part.material.pictures.empty() ? textures.end() : textures.find(part.material.pictures[0].id);
@@ -593,6 +595,7 @@ void look_for(const std::vector<Model>& models, const Hand& hand, RoomScene& sce
     for (const Hand::Glass& g : hand.lit) parts("lit", {g.part}, kRoom);
     for (const Hand::Glow& g : hand.glows) parts("glows", {g.part}, kRoom);
     for (const Hand::Flare& f : hand.flares) parts("flares", {f.sheet}, kFile);
+    for (const Hand::Pulse& p : hand.pulses) parts("pulses", {p.known}, kFile);
     for (const Hand::Sheet& s : hand.sheets) parts("sheets", {s.parts}, kRoom);
 }
 
@@ -649,6 +652,17 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         const auto parts = of != models.end() && of->placement ? read_model(Reader{*of->file}, of->at) : std::nullopt;
         if (!parts || f.sheet.first >= parts->size() || !read_flare((*parts)[f.sheet.first], *of, find_textures(files), f, scene)) return no("a fire of it");
     }
+    for (const Hand::Pulse& p : hand.pulses) {
+        RoomLight::Pulse& o = scene.pulses.emplace_back();
+        o.burst = static_cast<uint32_t>(scene.bursts.size());
+        scene.bursts.emplace_back();
+        std::copy(p.start, p.start + 3, o.start);
+        // (The brightest of the glows that follow it is its measure: the others' share is that of their brightness.)
+        for (const Hand::Glow& g : hand.glows) {
+            if (g.pulse == scene.pulses.size() && brightness(g.light) > brightness(o.colour)) std::copy(g.light, g.light + 3, o.colour);
+        }
+        if (!(brightness(o.colour) > 0)) return no("a changing colour nothing shines in");
+    }
     look_for(models, hand, scene);
     for (const Model& m : models) { // (one that is damaged is none)
         const auto layers_of = [&](const std::vector<Hand::Parts>& list, std::vector<RoomLight::Loose>& to) {
@@ -671,6 +685,11 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         };
         layers_of(hand.shades, scene.shades);
         layers_of(hand.as_is, scene.as_is);
+        for (size_t i = 0; i < hand.pulses.size(); ++i) {
+            std::vector<RoomLight::Loose> known;
+            layers_of({hand.pulses[i].known}, known);
+            if (!known.empty()) scene.pulses[i].known = known.front();
+        }
         const auto parts = one_of(hand.loose, m) ? read_model(Reader{*m.file}, m.at) : std::nullopt;
         for (size_t k = 0; parts && k < parts->size(); ++k) {
             const Part& p = (*parts)[k];
@@ -789,7 +808,13 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (hole) material.mesh.flags += 1u << RoomLight::kLayerShift;
             if (lamp_part) material.mesh.flags |= RoomLight::kLampPart;
             for (const Hand::Glow& g : hand.glows) {
-                if (g.part.pack == model.pack && g.part.model == model.number && k >= g.part.first && k <= g.part.last) std::copy(g.light, g.light + 3, material.throws);
+                if (g.part.pack == model.pack && g.part.model == model.number && k >= g.part.first && k <= g.part.last) {
+                    std::copy(g.light, g.light + 3, material.throws);
+                    if (g.pulse == 0 || g.pulse > scene.pulses.size()) continue;
+                    const RoomLight::Pulse& pulse = scene.pulses[g.pulse - 1];
+                    material.burst = static_cast<int32_t>(pulse.burst);
+                    std::fill(material.throws, material.throws + 3, brightness(g.light) / brightness(pulse.colour));
+                }
             }
             if (in(hand.far, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kFar;
             if (in(hand.painted, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kPainted;
@@ -996,6 +1021,8 @@ void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene)
     scene.bursts.insert(scene.bursts.begin(), many, {});
     for (RoomLight::Flare& f : scene.flares) f.burst += static_cast<uint32_t>(many);
     for (RoomLight::Passing& p : scene.passings) p.burst += static_cast<uint32_t>(many);
+    for (RoomLight::Pulse& p : scene.pulses) p.burst += static_cast<uint32_t>(many);
+    for (RoomScene::Material& m : scene.materials) m.burst += m.burst >= 0 ? static_cast<int32_t>(many) : 0;
     for (size_t b = 0; b < many; ++b) {
         RoomScene::Burst& o = scene.bursts[b];
         for (const fireworks::Point& p : show.points(b)) o.points.insert(o.points.end(), {p.place[0], p.place[1], p.place[2], p.share});

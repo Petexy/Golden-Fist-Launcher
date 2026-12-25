@@ -49,7 +49,8 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14, kWall = 1 << 15 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14, kWall = 1 << 15, kPulses = 1u << 31 };
+constexpr uint32_t kPulseShift = 28; // (which burst: three bits; a lid has its number there, and is none)
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -694,6 +695,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             if (f.blended) flags |= kBlended;
             if ((f.mesh.flags >> RoomLight::kLayerShift & 3) == 2) flags |= kHole;
             if ((f.mesh.flags >> RoomLight::kCullShift & 3) == 2) flags |= kBacksHidden | (scene.curtains ? kCurtain : 0);
+            if (f.burst >= 0 && f.burst < 8 && (flags & kLid) == 0) flags |= kPulses | static_cast<uint32_t>(f.burst) << kPulseShift;
             m.push_back({flags, f.mesh.test, f.mesh.picture, static_cast<uint32_t>(f.mesh.picture_wrap), f.mesh.limit, f.mesh.alpha, f.mesh.glow, light_word(f.throws)});
         }
         make_of(materials, m.data(), m.size() * sizeof(Row));
@@ -749,6 +751,10 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             float so_far = 0;
             size_t k = 0;
             for (uint32_t j = 0; j < kBurstPlaces; ++j) {
+                if (p.empty()) { // (its light is that of faces the rays meet: Material::burst)
+                    list[(size_t{i} * kBurstPlaces + j) * 4 + 3] = -1;
+                    continue;
+                }
                 const float at = (static_cast<float>(j) + 0.5f) / kBurstPlaces * sum;
                 while (k + 4 < p.size() && so_far + std::max(p[k + 3], 0.0f) < at) so_far += std::max(p[k + 3], 0.0f), k += 4;
                 std::memcpy(&list[(size_t{i} * kBurstPlaces + j) * 4], &p[k], 12);
@@ -1034,6 +1040,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
     out.flares = scene.flares;
+    out.pulses = scene.pulses;
     out.passings = scene.passings;
     out.outdoors = scene.outdoors;
     out.sight = scene.sight;

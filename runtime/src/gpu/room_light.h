@@ -148,6 +148,19 @@ struct RoomLight {
         }
     };
     std::vector<Flare> flares;
+    // What shines in a colour the title changes all the time, its material's: `known`, one draw of it, says which it is now.
+    // Its light is a burst's, whose share at a point is what comes there from the shining faces themselves.
+    struct Pulse {
+        Loose known;
+        uint32_t burst = 0;
+        float colour[3] = {}; // the light of a face whose share is 1, in a material's colour of 1
+        float start[3] = {};  // the material's colour until a draw of it was seen
+        // The light in this colour of the material (as shown, as all colours of the title's are).
+        void light(const float material[3], float out[3]) const {
+            for (int c = 0; c < 3; ++c) out[c] = colour[c] * std::pow(std::clamp(material[c], 0.0f, 4.0f), 2.2f);
+        }
+    };
+    std::vector<Pulse> pulses;
     // The picture the title throws over the place (its texture slot 11) as a lamp's: pi times its light a metre off, 0 none.
     // Where the lamp is and looks is in the title's own numbers, each picture anew: `matrix`, a world point's coordinates in
     // that picture (rows, x and y over the fourth). False if that is no picture thrown from one place.

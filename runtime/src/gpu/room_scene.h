@@ -33,6 +33,7 @@ struct RoomScene {
         bool blended = false; // lets 1 - alpha through
         uint32_t model = 0;   // of which model of the stage it is: those the title hides, it hides whole
         float throws[3] = {}; // what it throws where it shines (none: its picture's light)
+        int32_t burst = -1;   // whose light that is (RoomLight::Pulse), its share in `throws`; -1: the room's own
     };
     // A burst of fireworks: at most 8; its points (place, share of its light;
     // all of a burst: 1), and how much of it the far houses leave.
@@ -76,6 +77,7 @@ struct RoomScene {
     std::vector<RoomLight::Loose> loose, shades, water, small_looks, small_painted, as_is;
     std::vector<RoomLight::Passing> passings; // (the same: some of `bursts` each)
     std::vector<RoomLight::Flare> flares;     // (each of a burst of its own among `bursts`)
+    std::vector<RoomLight::Pulse> pulses;     // (the same; that burst has no points: Material::burst)
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float thrown = 0;                         // as RoomLight's
     float sight = 9e5f, hair = 0;             // as RoomLight's

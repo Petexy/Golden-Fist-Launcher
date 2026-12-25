@@ -41,12 +41,14 @@ const Hand& snoop() {
         h.lamp_parts = {{3, 8, 0, 0}, {4, 1, 0, 2}};
         // What each throws: the mean of its picture as light (of the screens over all their pictures).
         constexpr float kGold[3] = {0.754f, 0.573f, 0.159f}, kNeon[3] = {0.663f, 0.699f, 0.171f}, kSign[3] = {0.265f, 0.252f, 0.072f}, kScreen[3] = {0.021f, 0.043f, 0.118f};
-        const auto glow = [&h](Hand::Parts part, const float (&c)[3]) { h.glows.push_back({part, {c[0], c[1], c[2]}}); };
-        glow({4, 1, 0, 0}, kGold);
-        glow({4, 1, 2, 2}, kGold);
-        glow({3, 8, 0, 0}, kGold);
-        glow({4, 1, 1, 1}, {1.17f, 1.04f, 0.51f});
-        glow({4, 1, 3, 3}, {0.405f, 0.361f, 0.178f}); // what of the seal comes through its glass
+        const auto glow = [&h](Hand::Parts part, const float (&c)[3], uint32_t pulse = 0) { h.glows.push_back({part, {c[0], c[1], c[2]}, pulse}); };
+        // Seal and ornaments go from gold to green and back, six seconds a round (red from .35 to .85).
+        h.pulses = {{{4, 1, 0, 0}, {0.6f, 0.65f, 0.4f}}, {{4, 1, 1, 1}, {0.6f, 0.65f, 0.4f}}};
+        glow({4, 1, 0, 0}, kGold, 1);
+        glow({4, 1, 2, 2}, kGold, 1);
+        glow({3, 8, 0, 0}, kGold, 1);
+        glow({4, 1, 1, 1}, {1.17f, 1.04f, 0.51f}, 2);
+        glow({4, 1, 3, 3}, {0.405f, 0.361f, 0.178f}, 2); // what of the seal comes through its glass
         for (const uint32_t k : {2u, 5u, 8u}) glow({1, 0, k, k}, kNeon);
         glow({0, 10, 6, 6}, kNeon);
         glow({1, 16, 17, 17}, kNeon);
