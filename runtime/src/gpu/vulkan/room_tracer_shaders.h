@@ -204,7 +204,7 @@ bool layer(Material m, float at) { return B.night.w != 0.0 && (m.flags & BLENDED
 // whole models: not the others, which still stand there then.
 bool on_cloth = false, uncovered = false;
 uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from bit 16 on), 0 none
-const float SHEETS = 400.0, UNDER = 3000.0; // mm
+const float SHEETS = 400.0, UNDER = 3000.0, AGAINST = 1000.0; // mm
 bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> 16)))); }
 // How much light comes along a ray.
 float passes(vec3 o, vec3 d, float far) {
@@ -262,8 +262,8 @@ float past_sheets(vec3 o, vec3 d, uint own, float far) {
     return s;
 }
 
-// Whose lids stand along a way.
-void find_lids(vec3 o, vec3 d, float far) {
+// Whose lids stand along a way (`own`: not these).
+void find_lids(vec3 o, vec3 d, float far, uint own) {
     if (!fit(o, d, far)) return;
     rayQueryEXT q;
     rayQueryInitializeEXT(q, room, 0u, LAMPS_ALONE, o, 0.001, d, far);
@@ -272,22 +272,46 @@ void find_lids(vec3 o, vec3 d, float far) {
         float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
                            rayQueryGetIntersectionBarycentricsEXT(q, false), m);
         uvec4 its = uvec4(m.flags >> 16);
-        if ((m.flags & LID) == 0u || !there(m.test, m.limit, a) || any(equal(lids_over, its))) continue;
+        if ((m.flags & LID) == 0u || its.x == own || !there(m.test, m.limit, a) || any(equal(lids_over, its))) continue;
         lids_over = lids_over.x == 0u ? uvec4(its.x, lids_over.yzw) : lids_over.y == 0u ? uvec4(lids_over.x, its.x, lids_over.zw) : lids_over.z == 0u ? uvec4(lids_over.xy, its.x, lids_over.w) : lids_over.w == 0u ? uvec4(lids_over.xyz, its.x) : lids_over;
+    }
+}
+// A wall the title may hide, where another such wall stands against it: hidden
+// there as long as both stand, and in the middle of the picture when the other
+// one is taken away. It lies inside the other then: a ray out of it meets that
+// one's back first. (Up to four, one round another.)
+void find_walls(uint own, vec3 o, vec3 d) {
+    for (int i = 0; i < 4; ++i) {
+        uint t;
+        vec2 b;
+        float at;
+        if (!meets(o, d, AGAINST, LAMPS_ALONE, t, b, at)) return;
+        uvec4 q = corners(t);
+        uint m = material(q.w).flags;
+        Rows v = Rows(B.vertices);
+        vec3 p = v.v[q.x * 3u].xyz;
+        if ((m & LID) == 0u || m >> 16 == material(own).flags >> 16 || dot(cross(v.v[q.y * 3u].xyz - p, v.v[q.z * 3u].xyz - p), d) <= 0.0) return;
+        lids_over[i] = m >> 16;
+        uncovered = true;
     }
 }
 // (For all the rays from a place on such a surface.)
 void starts_on(uint own, vec3 p, vec3 flat_one) {
-    uint what = material(own).flags;
+    uint what = material(own).flags, lid = (what & LID) != 0u ? what >> 16 : 0u;
     on_cloth = (what & CLOTH) != 0u;
     uncovered = false;
     if ((what & UNDER_LID) == 0u) return;
     bool side = abs(flat_one.y) < 0.5; // (of a hole under a lid: it looks into the hole, which may have a lid below as well)
     vec3 o = p + 2.0 * flat_one, up = side ? vec3(0.0, 1.0, 0.0) : flat_one;
+    if (side && (what & LID) != 0u) {
+        lids_over = uvec4(0u);
+        find_walls(own, o, flat_one);
+        return;
+    }
     if (passes(o, up, UNDER) > 0.5) return;
     lids_over = uvec4(0u);
-    find_lids(o, up, UNDER);
-    if (side) find_lids(o, -up, UNDER);
+    find_lids(o, up, UNDER, lid);
+    if (side) find_lids(o, -up, UNDER, lid);
     uncovered = true;
     uncovered = passes(o, up, UNDER) > 0.5;
 }
