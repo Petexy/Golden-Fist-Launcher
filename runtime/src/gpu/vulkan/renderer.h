@@ -45,6 +45,7 @@
 #include "gpu/backend.h"
 #include "gpu/nr_panel.h"
 #include "gpu/overlay.h"
+#include "gpu/picture_time.h"
 #include "gpu/screen_cover.h"
 #include "host/touch_screen.h"
 #include "gpu/vulkan/camera_cut.h"
@@ -711,7 +712,7 @@ private:
     void light_stop();
     bool light_on() const;
     void light_failed(); // (this pass has the title's light)
-    void light_pass();   // the next pass: a frame's, an extra frame's
+    void light_pass(bool over = false); // the next pass: a frame's, an extra frame's (over: one of the title's ended)
     // draw.cpp: whether a draw's pixel shader gets it; what the shader reads.
     bool light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, latte::LightDraw& draw, bool& skip);
     void light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
@@ -1822,6 +1823,8 @@ private:
     // TTT2_TRACE_FRAME=n: log every command of frame n (counted from 0).
     bool tracing() const { return frame_number_ == trace_frame_; }
     uint64_t frame_number_ = 0;
+    // The title's picture that is drawn, and its moment (an extra frame's: gpu/picture_time.h).
+    PictureTime picture_time() const { return PictureTime::of(frame_number_, replaying_, replay_blend_ && !view_replay_ ? replay_t_ : 1.0f); }
     uint64_t trace_frame_ = UINT64_MAX;
 
     // TTT2_PROFILE_AT=seconds: GPU time of every operation of one frame.
