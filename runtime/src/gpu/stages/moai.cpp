@@ -88,7 +88,7 @@ Hand moai_dig() {
     h.under_lids = {{3, 2, 1, 6}};
     // (Half of the dig lies in the sun, the rest under a roof. With the title's way, light times picture as the screen
     // shows them, that half would be black. Here all light is worked out as it is, and shown as an eye sees it, one that is open wider than above once the camera is down there.)
-    h.eye = {1.3f, 3000, 1, 3000};
+    h.eye = {1.3f, 6000};
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
     h.sun->light[0] = 1.7f, h.sun->light[1] = 1.5f, h.sun->light[2] = 1.2f;

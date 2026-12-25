@@ -71,7 +71,7 @@ Hand rain_clearing() {
 // the roof's hole ever after, though the title leaves it out then: it stays.
 Hand rain_lab() {
     Hand h = rain_both();
-    h.eye = {1.5f, 3000, 1, 3000}; // (wider than above; not before the camera is down there as well)
+    h.eye = {1.5f, 6000}; // (wider than above; not before the camera is down there as well)
     h.models = {{0, 5, 5}, {1, 0, 0}, {2, 0, 3}, {3, 0, 0}, {3, 5, 14}, {3, 27, 27}, {3, 34, 38}, {4, 1, 7}};
     h.movers = {{3, 17, 26}, {4, 0, 0}}; // the arms in the show cases, the fan
     h.marks = {{3, 0, 0}, {3, 5, 14}, {4, 1, 1}};

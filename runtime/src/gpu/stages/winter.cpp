@@ -68,7 +68,7 @@ Hand both() {
         for (const float z : {-10000.0f, -5000.0f, 4900.0f, 10000.0f}) h.lamps.push_back({kTorch, {s * 9950, 12600, z}, {0, 1, 0}});
         h.lamps.push_back({kTorch, {s * 5310, 12600, 9910}, {0, 1, 0}});
     }
-    h.eye = {kOpenBelow, 3000, kOpen, 3000};
+    h.eye = {kOpenBelow, 6000, kOpen};
     h.strongest_leads = true;
     h.sight = 5e5f;
     h.hair = 0.4f;
