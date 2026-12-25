@@ -117,7 +117,7 @@ void stage() {
     assert(use_traced_light(s, pane, why) && !has(s, "#define TL_PANE"));
     pane.laid = true;
     s = whole;
-    assert(use_traced_light(s, pane, why) && has(s, "#define TL_PANE") && has(s, "return tl_look(f, f.eye.xyz") && s.find("bool tl_look_room(") < s.find("vec3 tl_pane(vec3 way) {"));
+    assert(use_traced_light(s, pane, why) && has(s, "#define TL_PANE") && has(s, "return tl_look(f, p + 2.0 * d") && s.find("bool tl_look_room(") < s.find("vec3 tl_pane(vec3 way) {"));
     pane.water = pane.painted = true; // (painted water keeps its darkness: kTlWater in tl_light())
     s = whole;
     assert(use_traced_light(s, pane, why) && !has(s, "#define TL_PANE") && has(s, "kTlWater = true;") && has(s, "kTlPainted = true;"));
@@ -129,6 +129,13 @@ void stage() {
     assert(use_traced_light(s, way, why) && has(s, "#define TL_ICE") && has(s, "tl_pane(vec3 way) {") && has(s, "int(tl_ice(cbp8.v[10u].x))"));
     s = whole;
     assert(use_traced_light(s, way, why) && !has(s, "#define TL_ICE") && !has(s, "tl_ice("));
+    // A bright room: worked out without its mirror and with it, what that adds put on as light.
+    s = whole;
+    s.insert(s.rfind('}'), "    o0 = vec4(1.0);\n");
+    way = {{1u, 0u}, 1};
+    const uint64_t dim = way.key();
+    way.bright = true;
+    assert(use_traced_light(s, way, why) && way.key() != dim && has(s, "#define TL_BRIGHT") && has(s, "void tl_title() {") && s.find("tl_begin();\n    tl_no_mirror = true;\n    tl_title();") > s.find("void tl_title() {"));
     // The far sea keeps the title's own picture, and the picture it mirrors.
     s = whole;
     way = {{0u, 0u}, -1};

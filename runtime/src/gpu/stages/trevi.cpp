@@ -21,7 +21,7 @@ enum : uint32_t { kBasin, kRocks, kFall, kSideFall, kStreet, kLantern, kShop, kS
 // A window: light through so many panes, on one side (about the cosine).
 Hand::Kind window(float radius, float r, float g, float b) {
     const auto part = [&](float angle, float k) { return Hand::Ring{angle, {r * k, g * k, b * k}}; };
-    return {radius, false, {part(30, 0.2f), part(52, 0.3f), part(70, 0.3f), part(87, 0.2f)}};
+    return {radius, false, {part(30, 0.2f), part(52, 0.3f), part(70, 0.3f), part(87, 0.2f)}, true}; // (the water mirrors the window itself, no ball of light before it)
 }
 
 void hang(Hand& h, uint32_t kind, const Vec3& way, std::initializer_list<Vec3> places) {

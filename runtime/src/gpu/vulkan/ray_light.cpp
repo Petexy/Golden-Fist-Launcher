@@ -1173,6 +1173,7 @@ struct Renderer::LightPlace {
     std::vector<RoomLight::Flare> flares;
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: plain_mirrors)
+    bool bright_mirrors = false;
     float sight = 9e5f, hair = 0;
     RoomLight::Eye eye;
     bool backs = false;
@@ -1791,6 +1792,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.eye = room.eye;
     x.backs = room.backs;
     x.sky[3] = room.plain_mirrors ? 1.0f : 0.0f;
+    x.bright_mirrors = room.bright_mirrors;
     x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
@@ -2450,6 +2452,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
         }
     }
     draw.laid = blends && x.place().outdoors && !draw.vertex.skinned;
+    draw.bright = x.place().bright_mirrors;
     if (draw.vertex.colours != 0) draw.painted = light_painted(d) || is_layer(x.place().small_painted, regs, d);
     else if (!draw.own_look) draw.plain = among(x.place().plain, d);
     draw.water = is_layer(x.place().water, regs, d);

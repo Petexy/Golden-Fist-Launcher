@@ -67,8 +67,9 @@ struct LightDraw {
     bool own_look = false;   // the sky, what is far off: the title's own picture of it, the picture it mirrors too
     bool plain = false;      // the title draws it without any light: its picture is lit
     bool water = false;      // what it mirrors moves with its waves
+    bool bright = false;     // the stage is a bright room: what a surface mirrors is added to it as light, not as the screen shows it
     bool stands = false;     // no fighter and none of its people: what the title gives a key light of its own there is a part of the stage
-    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3) * 0x9E3779B97F4A7C15ull; }
+    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{bright} << 4) * 0x9E3779B97F4A7C15ull; }
     uint64_t base_key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 

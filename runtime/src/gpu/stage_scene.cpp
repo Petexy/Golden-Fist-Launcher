@@ -813,6 +813,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.hair = hand.hair;
     scene.backs = hand.backs;
     scene.plain_mirrors = hand.plain_mirrors;
+    scene.bright_mirrors = hand.bright_mirrors;
     return true;
 }
 

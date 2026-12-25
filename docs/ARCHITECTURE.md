@@ -1127,6 +1127,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   (the title's own share of it is next to nothing). Ice reads its mirror picture twice, once for what is behind it:
   that gets a ray of its own. Glass and wet films are not in the picture of the
   room's nearest surfaces: such a part sends its mirror ray itself.
+  `bright_mirrors` (Strategic Space): the title adds what a surface mirrors as
+  the screen shows it, which washes out a bright room. Its program runs once
+  without the mirror and once with it, and the difference goes on as light;
+  a sheet of glass mirrors by its angle, both sides.
 - **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no
   sun the first lamp shines from a ball of its own, and all else is as on
   other stages outdoors. Where far more light falls on one part of a place

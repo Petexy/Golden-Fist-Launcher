@@ -76,7 +76,7 @@ struct RoomScene {
     std::vector<RoomLight::Flare> flares;     // (each of a burst of its own among `bursts`)
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f, hair = 0;             // as RoomLight's
-    bool backs = false, plain_mirrors = false;
+    bool backs = false, plain_mirrors = false, bright_mirrors = false;
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
     float shown = 1;                          // as RoomLight's
     RoomLight::Eye eye;

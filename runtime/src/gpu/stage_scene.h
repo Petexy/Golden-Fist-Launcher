@@ -119,6 +119,7 @@ struct Hand {
     RoomLight::Eye eye = {};
     bool curtains = true;            // RoomScene's: not where a wall is one sheet of rock with the daylight behind it
     bool plain_mirrors = false;      // RoomLight's
+    bool bright_mirrors = false;     // RoomLight's
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     // One sheet of many pictures, of which the title shows one at a time: so many across and down.
     struct Sheet {
