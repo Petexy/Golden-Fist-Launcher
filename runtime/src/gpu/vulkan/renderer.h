@@ -1173,6 +1173,13 @@ private:
     bool upscale_motion_make(const Image& colour, UpscaleFrame& frame);
     void upscale_motion_dump(const std::string& stem); // TTT2_UPSCALE_MV_DUMP, at a fight capture
     void upscale_motion_report();
+    // draw.cpp: a draw of the title's velocity pass in a frame whose camera jumped (upscale_motion.cpp): to be left out.
+    bool blurs_a_jump(const Registers& regs, const Target& color);
+    struct BlurCamera {
+        uint64_t frame = UINT64_MAX;
+        CameraStep step; // the title's camera's, over its own last frame
+        bool jump = false;
+    } blur_camera_;
     VkPipeline upscale_motion_pipeline(int which, VkFormat depth = VK_FORMAT_UNDEFINED);
     struct UpscaleMotion {
         bool on = false;       // the draws are noted
