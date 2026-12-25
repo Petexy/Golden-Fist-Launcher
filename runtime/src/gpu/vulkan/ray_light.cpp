@@ -1198,10 +1198,12 @@ struct Renderer::LightPlace {
         VkDeviceAddress structure = 0;
         uint32_t first = 0, parts = 0;
         float world[16] = {}; // as the file has it
-        Followed<16> seen;    // as the title draws it
+        // As the title draws it: a tile in the world. What moves by itself, in the stage: the stage turns with the fight,
+        // and what stands a long way off in it goes metres a picture without moving there.
+        Followed<16> seen;
         uint64_t seen_frame = 0;
         bool moves = false;
-        float place[3] = {}; // (then: in the stage, the last time)
+        float drawn[16] = {}; // (then: in the world, in the picture `seen_frame`: until where the stage stands is known too)
     };
     std::vector<GroundPart> ground_parts;
     std::vector<Ground> ground;
@@ -1309,6 +1311,7 @@ struct Renderer::RayLight {
     bool failed = false;       // no structures this time: the title's light for the pass
     uint64_t marked_frame = 0; // the last that drew the stage's mark
     float stage[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}; // room -> world, as last seen
+    Followed<16> stood_at;                                              // the same, as the title's pictures had it
     struct Part {
         const ShaderModule* vs;
         uint32_t count;
@@ -1995,7 +1998,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         g_.first = static_cast<uint32_t>(x.ground_parts.size());
         g_.parts = tile.pieces;
         g_.moves = tile.moves;
-        std::copy(tile.world[3], tile.world[3] + 3, g_.place);
+        if (tile.moves) g_.seen.note(0, &tile.world[0][0]);
         std::memcpy(g_.world, tile.world, sizeof(g_.world));
         for (uint32_t k = tile.first_piece; k < tile.first_piece + tile.pieces; ++k) {
             const RoomLight::Field::Piece& p = field.pieces[k];
@@ -2284,6 +2287,12 @@ void Renderer::light_pass(bool over) {
         x.marked_now = false;
         return;
     }
+    // Where the stage stood, and what moves by itself stood in it.
+    if (x.marked_now) x.stood_at.note(frame_number_, x.marked);
+    for (LightPlace::Ground& g : x.place().ground) {
+        float in_stage[16];
+        if (g.moves && g.seen_frame == frame_number_ && light_from_stage(g.drawn, in_stage)) g.seen.note(frame_number_, in_stage);
+    }
     // What of the room the title left out of the last picture, though it was in view.
     if (x.marked_now && x.prepared + 1 == x.pass && x.prepared_place == x.here && !x.drew.empty()) {
         float back[16];
@@ -2475,6 +2484,9 @@ void Renderer::light_ground(std::vector<GroundTile>& out) const {
     float stage[16];
     light_stage(stage);
     const PictureTime now = picture_time();
+    float stands[16]; // (at this moment, before its mark says so)
+    if (light_->marked_now || !light_->stood_at.known()) std::memcpy(stands, stage, sizeof(stands));
+    else light_->stood_at.at(now, stands);
     for (const LightPlace::Ground& g : p.ground) {
         if (g.moves && !now.within(g.seen_frame, 2)) continue;
         GroundTile& t = out.emplace_back();
@@ -2483,7 +2495,9 @@ void Renderer::light_ground(std::vector<GroundTile>& out) const {
         t.first = g.first;
         t.parts = g.parts;
         if (g.moves) {
-            g.seen.at(now, t.world);
+            float in_stage[16];
+            g.seen.at(now, in_stage);
+            multiply(in_stage, stands, t.world);
             continue;
         }
         nearest_step(g.world, stage, p.ground_step, t.world);
@@ -2541,7 +2555,7 @@ bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded, 
             if (!placed && !light_from_stage(world, in_stage)) return false;
             placed = true;
             if (one.seen_frame == now.picture) continue;
-            for (int c = 0; c < 3; ++c) off += std::fabs(in_stage[12 + c] - g.place[c]);
+            for (int c = 0; c < 3; ++c) off += std::fabs(in_stage[12 + c] - g.seen.last()[12 + c]);
             if (best == nullptr || off < least) least = off, best = &g, drawn = &one;
             continue;
         }
@@ -2553,11 +2567,11 @@ bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded, 
     }
     if (best == nullptr) return false;
     if (now.extra) return true;
-    best->seen.note(now.picture, world);
+    if (best->moves) std::memcpy(best->drawn, world, sizeof(best->drawn)); // (noted once the picture is over)
+    else best->seen.note(now.picture, world);
     best->seen_frame = now.picture;
     drawn->seen_frame = now.picture;
     drawn->faded = faded;
-    if (best->moves) std::copy(in_stage + 12, in_stage + 15, best->place);
     return true;
 }
 
