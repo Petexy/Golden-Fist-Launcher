@@ -814,6 +814,7 @@ public: // record types, shared with interpolate.cpp's helpers
     struct Difference {
         uint32_t changed = 0, large = 0, compared = 0, odd = 0;
         double distance = 0;
+        float most = 0; // one float's
         // Nearer: fewer words that are not floats changed, then the floats
         // moved less.
         bool operator<(const Difference& o) const { return odd != o.odd ? odd < o.odd : distance < o.distance; }

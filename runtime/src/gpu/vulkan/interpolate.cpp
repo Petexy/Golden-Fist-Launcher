@@ -130,7 +130,7 @@ static const Renderer::SlotRecord* counterpart(const Renderer::FrameRecord& b_fr
 // 256 bytes of each block (enough to tell): words that differ, words that
 // changed a lot (more than a quarter of their magnitude), differing words
 // that are not ordinary floats (integers, flags), and how far the floats
-// moved in all (the sum of their changes).
+// moved in all (the sum of their changes), and the one that moved most.
 Renderer::Difference Renderer::difference(const FrameRecord& a_frame, const DrawRecord& a, const FrameRecord& b_frame,
                                           const DrawRecord& b) {
     Difference d{};
@@ -168,6 +168,7 @@ Renderer::Difference Renderer::difference(const FrameRecord& a_frame, const Draw
                 std::memcpy(&fy, &y, 4);
                 const float change = std::fabs(fx - fy);
                 s.distance += change;
+                s.most = std::max(s.most, change);
                 if (change > 0.25f * (std::fabs(fx) + std::fabs(fy)) + 1e-3f) ++s.large;
             }
         }
@@ -176,6 +177,7 @@ Renderer::Difference Renderer::difference(const FrameRecord& a_frame, const Draw
         d.compared += s.compared;
         d.odd += s.odd;
         d.distance += s.distance;
+        d.most = std::max(d.most, s.most);
     }
     return d;
 }
@@ -719,6 +721,11 @@ void Renderer::begin_replay(uint32_t n) {
                 ++rejected;
                 continue;
             }
+            // (Put somewhere else, not moved: a hotel that glides past a lift
+            // for ever starts again 90 m higher. Half way it is nowhere near
+            // either place. It stays where this frame has it.)
+            constexpr float kJump = 30000; // 30 m in a step
+            if (p.d.most > kJump) continue;
             g.paired[p.k] = 1;
             match_[g.cur[p.c]] = static_cast<int32_t>(g.prev[p.k]);
         }
