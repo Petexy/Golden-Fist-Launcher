@@ -701,11 +701,13 @@ private:
     void light_set(LightPlace& place);
     void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;
     void light_eye(latte::TracedFrame& t, const LightPlace& place) const;
-    void light_thrown(latte::TracedFrame& t, const ShaderModule* vs, const latte::abi::DrawConstants& dc) const;
+    void light_thrown_note(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
+    void light_thrown(latte::TracedFrame& t) const;
     bool light_own_look(const Draw& d) const;
     VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
     void light_moving(const latte::TracedFrame& t);
     void light_beams(const Target* color);
+    const Target* light_scene_owes() const;
     bool light_things(latte::TracedFrame& t, const Buffer& tables);
     void light_clock(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
     void light_fighter(const ShaderModule* vs, const ShaderModule* ps, const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc, VkImageView picture);
@@ -728,7 +730,8 @@ private:
     void light_stage(float out[16]) const;
     size_t light_shows() const;
     bool light_from_stage(const float world[16], float out[16]) const;
-    void light_ride(float out[3], bool as_seen = false) const;
+    void light_ride_known() const;
+    void light_ride(float out[3]) const;
     void light_statistics();
     // With TTT2_CHECK_ADDRESSES (memory_watch.h), before each submission: every
     // address in the tables its commands read is one that lives.

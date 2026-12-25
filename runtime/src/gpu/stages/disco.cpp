@@ -41,8 +41,7 @@ Hand floor_of_light() {
     h.glows.push_back(part(0.12f, 0.094f, 0.069f, kOpen));
     h.glows.back().part = {1, 9, 0, 0};
     h.loose = {{4, 0, 0}};
-    h.marks = {{1, 9, 9}};
-    h.stands = {{1, 0, 8}};
+    h.marks = {{1, 9, 9}}; // (the wall: the floor is nine equal squares, which say nothing of where it stands)
     // A ball far under the floor: its share comes up evenly.
     constexpr float kDeep = 55, kShare = kOpen * kInLamp * 3.14159f * kDeep * kDeep;
     h.kinds = {{36000, false, {{60, {0.67f * kShare, 0.63f * kShare, 0.59f * kShare}}}, true}};

@@ -34,7 +34,7 @@ Hand whole() {
     for (uint32_t m = 0; m <= 26; ++m) h.as_is.push_back({1, m, 0, 9});
     h.movers = {{4, 13, 16}}; // gongs, which swing a little
     h.loose = {{5, 1, 16}, {5, 18, 25}, {5, 27, 34}};
-    h.marks = {{4, 0, 4}, {4, 11, 12}}; // (4/2, the wall towards the audience, is in the title's shadow picture)
+    h.marks = {{4, 0, 4}}; // (4/2, the wall towards the audience, is in the title's shadow picture)
     // Flags, the stage's hangings, parasols.
     h.cloth = {{4, 1, 12, 12}, {4, 3, 5, 5}, {4, 4, 5, 5}};
     for (uint32_t m = 5; m <= 8; ++m) h.cloth.push_back({3, m, 0, 1});

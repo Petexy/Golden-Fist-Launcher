@@ -167,6 +167,7 @@ struct RoomLight {
         float low = 0, high = 0;              // the stretch along it, before it goes (mm)
         float speed = 0, end = 0, period = 0; // mm a second; how far it goes until it is gone; seconds from one start to the next
         float first = 0, step = 0;            // the bursts' places along the way
+        float beside[3] = {};                 // and what of them is across it: the way's own line
         uint32_t burst = 0, bursts = 0;       // the first of them, how many
         float colour[3] = {};
         // How far it has come, so long after it had come so far.
@@ -358,6 +359,44 @@ private:
     float by_[3] = {};
     std::unordered_multimap<uint32_t, uint32_t> by_indices_;
     uint32_t out_ = 0;
+};
+
+// How far what passes by had come when one of its cars was drawn last, and when, by the stage's clock (seconds). It goes
+// on by that clock while the camera looks away and the title does not draw it.
+class PassedBy {
+public:
+    void forget() { *this = {}; } // (another fight: nothing says that it is there)
+    // One of the title's pictures draws it.
+    void seen(float gone, double clock) { gone_ = gone, clock_ = clock, missed_ = 0; }
+    // The title set its clock back: it goes on from where it is.
+    void set_back(double by) { clock_ -= by; }
+    // How far it is; below 0: not known, and nothing of it gives light.
+    float at(const RoomLight::Passing& p, double clock) const { return gone_ < 0 ? -1 : p.gone(gone_, static_cast<float>(clock - clock_)); }
+    // One of the title's pictures is over, with that camera, and had none of its cars: where it lights the place it would
+    // have been in the middle of the picture. In a few pictures running: it is not there.
+    void missed(const RoomLight::Passing& p, const ShownMeshes::View& view, double clock) {
+        missed_ = gone_ >= 0 && in_sight(p, view, at(p, clock)) ? missed_ + 1 : 0;
+        if (missed_ >= 3) forget();
+    }
+    static bool in_sight(const RoomLight::Passing& p, const ShownMeshes::View& view, float gone) {
+        if (!(gone >= 0) || gone >= p.end || p.bursts == 0) return false;
+        // (The stretch as far as it goes past the bursts, every two metres.)
+        const float from = std::max(p.low + gone, p.first - 0.5f * p.step), to = std::min(p.high + gone, p.first + (static_cast<float>(p.bursts) - 0.5f) * p.step);
+        for (float along = from; along <= to; along += 2000) {
+            float right = 0, up = 0, deep = 0;
+            for (int c = 0; c < 3; ++c) {
+                const float off = p.beside[c] + p.way[c] * along - view.eye[c];
+                right += off * view.right[c], up += off * view.up[c], deep -= off * view.back[c];
+            }
+            if (deep > view.near + 1000 && std::fabs(right) < 0.8f * view.wide * deep && std::fabs(up) < 0.8f * view.high * deep) return true;
+        }
+        return false;
+    }
+
+private:
+    float gone_ = -1;
+    double clock_ = 0;
+    uint32_t missed_ = 0;
 };
 
 // False (and `why`) if the file is not one, is cut short or not sound.

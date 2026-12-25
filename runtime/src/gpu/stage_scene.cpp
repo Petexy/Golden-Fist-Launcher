@@ -606,6 +606,33 @@ Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked) {
     return s;
 }
 
+// A mark is known by its indices and its first vertex alone. Where another draw of the stage has the same at another place
+// (one of a floor's equal tiles), the title's draw of that one would put the whole stage where it is not: no mark then, as
+// long as there is a surer one. `of`: what our list calls each; what it names without any use is said.
+static void only_sure(std::vector<RoomLight::Mark>& marks, const std::vector<std::string>& of, RoomScene& scene) {
+    using Mark = RoomLight::Mark;
+    const auto near = [](const float* a, const float* b, float within) { return std::fabs(a[0] - b[0]) <= within && std::fabs(a[1] - b[1]) <= within && std::fabs(a[2] - b[2]) <= within; };
+    std::vector<bool> doubtful(marks.size());
+    for (size_t i = 0; i < marks.size(); ++i) {
+        const Mark& m = marks[i];
+        const auto same = [&](uint32_t indices, const float* start) { return indices == m.indices && near(start, m.place, 0.011f); };
+        float at[3];
+        for (int c = 0; c < 3; ++c) at[c] = m.place[0] * m.turned[0][c] + m.place[1] * m.turned[1][c] + m.place[2] * m.turned[2][c] + m.at[c];
+        doubtful[i] = std::any_of(scene.drawn.begin(), scene.drawn.end(), [&](const RoomLight::Drawn& d) { return same(d.indices, d.start) && !near(d.at, at, 1); }) ||
+                      std::any_of(marks.begin(), marks.end(), [&](const Mark& o) { return same(o.indices, o.place) && (std::memcmp(o.turned, m.turned, sizeof(m.turned)) != 0 || !near(o.at, m.at, 1)); }) ||
+                      std::any_of(scene.loose.begin(), scene.loose.end(), [&](const RoomLight::Loose& l) { return l.rows == 0 && same(l.indices, l.place); }) ||
+                      std::any_of(scene.field.draws.begin(), scene.field.draws.end(), [&](const RoomLight::Field::Draw& d) { return same(d.known.indices, d.start); });
+    }
+    std::map<std::string, bool> sure;
+    for (size_t i = 0; i < marks.size(); ++i) sure[of[i]] |= !doubtful[i];
+    for (const auto& [name, is] : sure) {
+        if (!is) scene.unfound.push_back(name + ": no sure mark, all of it is drawn at another place as well");
+    }
+    if (std::find(doubtful.begin(), doubtful.end(), false) == doubtful.end()) return;
+    size_t i = 0;
+    std::erase_if(marks, [&](const Mark&) { return doubtful[i++]; });
+}
+
 bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene, std::string& why) {
     scene = {};
     const auto no = [&](const char* what) {
@@ -674,6 +701,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
         std::copy(way.begin(), way.end(), o.way);
         o.low = p.low, o.high = p.high, o.speed = p.speed, o.end = p.end, o.period = p.period;
         o.first = p.place[0] * way[0] + p.place[1] * way[1] + p.place[2] * way[2];
+        for (size_t c = 0; c < 3; ++c) o.beside[c] = p.place[c] - o.first * way[c];
         o.step = p.step, o.bursts = p.places, o.burst = static_cast<uint32_t>(scene.bursts.size());
         std::copy(std::begin(p.colour), std::end(p.colour), o.colour);
         for (uint32_t k = 0; k < p.places; ++k) {
@@ -696,6 +724,15 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     });
     const bool beams = std::any_of(hand.lamps.begin(), hand.lamps.end(), [&](const Hand::Lamp& l) { return l.kind < hand.kinds.size() && hand.kinds[l.kind].beam; });
 
+    std::vector<std::string> marks_of, rides_of; // (as our list names them)
+    const auto listed = [&](bool rides, bool alone, bool chosen, const Model& model) {
+        const auto name = [](const char* list, uint32_t pack, uint32_t first, uint32_t last) { return std::string(list) + " " + std::to_string(pack) + "/" + std::to_string(first) + (last != first ? "-" + std::to_string(last) : ""); };
+        if (!rides && !alone && chosen) return name("mark_parts", model.pack, model.number, model.number);
+        for (const Hand::Models& m : rides ? hand.rides : alone ? hand.marks : hand.stands) {
+            if (m.pack == model.pack && model.number >= m.first && model.number <= m.last) return name(rides ? "rides" : alone ? "marks" : "stands", m.pack, m.first, m.last);
+        }
+        return std::string();
+    };
     std::vector<bool> cards; // a picture's: a card's alone
     std::vector<RoomScene::Triangle> layers[4]; // room solid, room cut out, glow solid, glow cut out
     for (size_t i = 0; i < models.size(); ++i) {
@@ -716,6 +753,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 RoomLight::Mark& o = (rides ? scene.ride.marks : scene.marks).emplace_back();
                 o.indices = part.indices;
                 o.alone = alone || chosen;
+                (rides ? rides_of : marks_of).push_back(listed(rides, alone, chosen, model));
                 std::copy(at.begin(), at.end(), o.place);
                 std::memcpy(o.turned, matrix.m, sizeof(o.turned));
                 std::memcpy(o.at, matrix.m[3], sizeof(o.at));
@@ -821,6 +859,8 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (in(hand.faces, model.pack, model.number, k)) own_faces(scene.vertices, std::span(layer).last(part.triangles.size()));
         }
     }
+    only_sure(scene.marks, marks_of, scene);
+    only_sure(scene.ride.marks, rides_of, scene);
     // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)
     for (const RoomLight::Field::Tile& tile : scene.field.tiles) {
         for (uint32_t k = tile.first_piece; !tile.moves && k < tile.first_piece + tile.pieces; ++k) {

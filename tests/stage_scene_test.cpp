@@ -440,10 +440,13 @@ int main() {
     // A part named by itself is a mark however small it is.
     {
         Hand named = hand();
-        named.mark_parts = {{0, 0, 0, 0}};
+        named.mark_parts = {{0, 1, 1, 1}};
         RoomScene other;
         assert(read_scene(files, named, other, why) && other.marks.size() == 2 && other.marks[0].alone && other.marks[1].alone);
-        assert(other.marks[0].indices == 5 || other.marks[1].indices == 5);
+        assert(other.marks[0].indices == 15 || other.marks[1].indices == 15);
+        // (But not if another part begins at the same corner: that is no mark.)
+        named.mark_parts = {{0, 0, 0, 0}};
+        assert(read_scene(files, named, other, why) && other.marks.size() == 1 && other.marks[0].indices == 65);
     }
     // Each material as the title's own draw: its indices, its first vertex, where that stands.
     assert(s.drawn.size() == 4 && s.drawn[0].indices == 5 && s.drawn[1].indices == 65 && near(s.drawn[1].start[1], 0));
@@ -546,6 +549,53 @@ int main() {
     const RoomLight::Passing& train = s.passings[0];
     assert(train.share(0, 0) == 0 && near(train.share(0, 10000), 0.5f) && near(train.share(0, 14000), 1) && near(train.share(1, 18000), 0.5f) && train.share(0, 40000) == 0 && train.share(0, 60000) == 0);
     assert(near(train.gone(5000, 1), 15000) && near(train.gone(5000, 10), 5000) && train.share(0, -1) == 0);
+    // Where it is once its cars are out of sight; and that nothing of it stays when it is not there.
+    {
+        using cafe::gpu::PassedBy;
+        using cafe::gpu::ShownMeshes;
+        assert(near(train.beside[0], -11000) && near(train.beside[1], 1800) && near(train.beside[2], 0));
+        ShownMeshes::View to{{0, 1800, 8000}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}, 1, 0.5f, 10}, away = to; // (from the platform to the track)
+        away.back[0] = -1;
+        PassedBy by;
+        assert(by.at(train, 3) < 0 && train.share(0, by.at(train, 3)) == 0);
+        by.seen(10000, 5);
+        assert(near(by.at(train, 5.4), 14000) && near(by.at(train, 4.9), 9000)); // (an extra frame: a little before)
+        by.set_back(4); // a new round
+        assert(near(by.at(train, 1.4), 14000));
+        assert(PassedBy::in_sight(train, to, 20000) && !PassedBy::in_sight(train, away, 20000) && !PassedBy::in_sight(train, to, 60000) && !PassedBy::in_sight(train, to, 0));
+        for (int i = 0; i < 100; ++i) by.missed(train, away, 2);
+        assert(by.at(train, 2) > 0); // (nobody looked)
+        by.missed(train, to, 2), by.missed(train, to, 2);
+        by.seen(20000, 2);
+        by.missed(train, to, 2), by.missed(train, to, 2);
+        assert(by.at(train, 2) > 0);
+        by.missed(train, to, 2);
+        assert(by.at(train, 2) < 0); // looked for three times, not there
+        by.seen(20000, 2);
+        by.forget();
+        assert(by.at(train, 2) < 0);
+    }
+
+    // A mark that the stage has at another place as well is none, as long as there is a surer one; if all that a list names
+    // is of that kind, it is said.
+    {
+        Square tile, wall;
+        tile.squares = 13, wall.squares = 15;
+        const std::string list = "0,0,a.nud,0,1,b.nud,";
+        const std::vector<File> floor = {File(list.begin(), list.end()), pack("NUD ", {model({tile}), model({tile, wall})}), pack("ALOB", {placements()}), textures()};
+        Hand of = h;
+        of.sky.clear(), of.lamp_parts.clear();
+        of.sun = Hand::Sun{90, 30, {2, 1, 0.5f}};
+        of.triangles = 0;
+        of.marks = {{0, 1, 1}};
+        of.stands = {{0, 0, 0}};
+        assert(read_scene(floor, of, s, why) && s.marks.size() == 1 && s.marks[0].indices == 75);
+        assert(s.unfound == std::vector<std::string>{"stands 0/0: no sure mark, all of it is drawn at another place as well"});
+        of.stands.clear();
+        assert(read_scene(floor, of, s, why) && s.marks.size() == 1 && s.unfound.empty());
+        of.marks = {{0, 0, 0}};
+        assert(read_scene(floor, of, s, why) && s.marks.size() == 1 && s.unfound.size() == 1); // (better than none)
+    }
 
     // A part whose whole face is a lamp throws what the list says, the others what their picture has; a lamp that stands for
     // a share of it has no spot of its own; and of the pieces that break off some say that something is gone.

@@ -1213,7 +1213,7 @@ struct Renderer::LightPlace {
         Followed<16> seen;    // as the title draws it
         uint64_t seen_frame = 0;
         bool moves = false;
-        float place[3] = {}; // (then: in the stage, the last time)
+        Followed<3> place;    // (then: in the stage)
     };
     std::vector<GroundPart> ground_parts;
     std::vector<Ground> ground;
@@ -1309,12 +1309,22 @@ struct Renderer::RayLight {
     // It burns on by that clock while the camera looks away and the title does not draw it.
     float flare_moment = -1;
     double flare_seen = 0;
-    // How far what passes by (RoomLight::Passing) had come when one of its cars was drawn last, and when. Below 0: never yet.
-    float passing_gone = -1;
-    double passing_seen = 0;
+    std::vector<PassedBy> passed; // one for each of the place's `passings`
+    // The matrix of the picture the title throws over the place, as a lit draw of its pictures had it; and this pass's.
+    Followed<16> thrown;
+    float thrown_now[4][4] = {};
+    uint64_t thrown_pass = 0;
+    // Another fight begins: what the last one left moving, and nothing of this one has shown yet, is not there.
+    void begins() {
+        passed.clear();
+        flare_moment = -1;
+        thrown.forget();
+        ridden.place.forget();
+    }
 
     Buffer reached;
     uint64_t beams_done = 0;
+    const Target* scene = nullptr; // what the last pass that drew the room drew it into
     uint32_t frame = 0;
 
     // The pass being drawn (a frame's, or an extra frame's).
@@ -1350,26 +1360,10 @@ struct Renderer::RayLight {
     // Where the body that rides stands in the stage: as its last mark drawn said
     // (in the title's shadow map if it is drawn there), else a step further.
     struct {
-        float world[16] = {}, file[3] = {}; // the mark's, as drawn, until where the stage stands is known too
+        float world[16] = {}, file[3] = {}; // the mark's, as one of the title's pictures drew it, until where the stage stands is known too
         uint64_t drawn = 0;
-        float at[3] = {}, step[3] = {};
-        uint64_t frame = 0;
-        bool known = false;
+        Followed<3> place;
     } ridden;
-    void rode(uint64_t frame, const float* now) {
-        if (ridden.known && ridden.frame == frame) return;
-        for (int c = 0; c < 3; ++c) {
-            const float step = ridden.known && ridden.frame + 1 == frame ? now[c] - ridden.at[c] : 0;
-            ridden.step[c] = std::fabs(step) < 500 ? step : ridden.step[c]; // (from the end of the ride back to its start: the step before)
-            ridden.at[c] = now[c];
-        }
-        ridden.frame = frame;
-        ridden.known = true;
-    }
-    void ride_place(uint64_t frame, float* out) const {
-        const float steps = ridden.known && frame > ridden.frame ? static_cast<float>(std::min<uint64_t>(frame - ridden.frame, 2)) : 0;
-        for (int c = 0; c < 3; ++c) out[c] = ridden.at[c] + steps * ridden.step[c];
-    }
     bool marked_now = false, stage_now = false; // (stage_now: `stage` is this pass's)
 
     std::unordered_map<const ShaderModule*, VertexLight> vertex_lights;
@@ -1382,6 +1376,16 @@ struct Renderer::RayLight {
     static_assert(2 * kParts <= 32);
     double window = 0, sum[kParts] = {}, whole = 0, most = 0;
     uint64_t times[kParts] = {}, timed = 0, lit_draws = 0, plain_draws = 0, left_out = 0, passes = 0;
+    // How far what moves was drawn from where it was taken to be for the light (mm): in the title's pictures, in extra frames.
+    struct {
+        float most = 0;
+        uint64_t draws = 0;
+    } off_by[2];
+    void drawn_at(const PictureTime& time, const float* taken, const float* drawn) {
+        auto& o = off_by[time.extra];
+        for (int c = 0; c < 3; ++c) o.most = std::max(o.most, std::fabs(taken[c] - drawn[c]));
+        ++o.draws;
+    }
     uint64_t own_draws = 0, own_skinned = 0; // (what stays the title's: RoomLight::as_is)
 };
 
@@ -2040,7 +2044,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
         g_.first = static_cast<uint32_t>(x.ground_parts.size());
         g_.parts = tile.pieces;
         g_.moves = tile.moves;
-        std::copy(tile.world[3], tile.world[3] + 3, g_.place);
+        g_.place.note(0, tile.world[3]);
         std::memcpy(g_.world, tile.world, sizeof(g_.world));
         for (uint32_t k = tile.first_piece; k < tile.first_piece + tile.pieces; ++k) {
             const RoomLight::Field::Piece& p = field.pieces[k];
@@ -2330,6 +2334,7 @@ void Renderer::light_pass(bool over) {
         return;
     }
     // What of the room the title left out of the last picture, though it was in view.
+    if (x.place().ride.period > 0) light_ride_known();
     if (x.marked_now && x.prepared + 1 == x.pass && x.prepared_place == x.here && !x.drew.empty()) {
         float back[16];
         turned_back(x.marked, back);
@@ -2339,7 +2344,8 @@ void Renderer::light_pass(bool over) {
         ShownMeshes& shown = x.place().meshes_shown;
         if (x.place().ride.period > 0) {
             float by[3];
-            light_ride(by, true); // (that picture's)
+            std::copy(x.ridden.place.last(), x.ridden.place.last() + 3, by); // (as it was last seen)
+            by[1] -= RoomLight::Ride::kParked;
             shown.rode(by);
         }
         for (const RayLight::Drew& d : x.drew) {
@@ -2353,6 +2359,11 @@ void Renderer::light_pass(bool over) {
         turned(x.view.up, 0, v.up);
         turned(x.view.back, 0, v.back);
         shown.next(v);
+        for (size_t i = 0; i < x.place().passings.size() && i < x.passed.size(); ++i) {
+            const RoomLight::Passing& p = x.place().passings[i];
+            const auto drawn = [&](const RoomLight::Passing::Car& c) { return c.tile < x.place().ground.size() && x.place().ground[c.tile].seen_frame == frame_number_; };
+            if (std::none_of(p.cars.begin(), p.cars.end(), drawn)) x.passed[i].missed(p, v, x.clock.last());
+        }
         x.missed = x.tears && x.here == 0 && x.stood + 1 != x.pass && x.hand != nullptr && shown.gone(v, x.hand->fight.data()) ? x.missed + 1 : 0;
         if (x.missed >= RayLight::kMissed) x.torn = true;
     } else {
@@ -2375,15 +2386,24 @@ void Renderer::light_pass(bool over) {
     x.marked_now = false;
 }
 
-// How far what rides past is from where it is parked in the room: in this picture, or as it was last seen.
-void Renderer::light_ride(float out[3], bool as_seen) const {
+// Where the title's picture that is drawn, or just ended, has what rides past.
+void Renderer::light_ride_known() const {
     RayLight& x = *light_;
     float now[16];
-    if (x.ridden.drawn != 0 && (!x.ridden.known || x.ridden.drawn != x.ridden.frame) && light_from_stage(x.ridden.world, now)) {
-        for (int c = 0; c < 3; ++c) now[c] = now[12 + c] - x.ridden.file[c];
-        x.rode(x.ridden.drawn, now);
+    if (picture_time().extra || x.ridden.drawn != frame_number_ || !light_from_stage(x.ridden.world, now)) return;
+    for (int c = 0; c < 3; ++c) now[c] = now[12 + c] - x.ridden.file[c];
+    if (x.ridden.place.known() && x.ridden.place.picture() + 1 == x.ridden.drawn) {
+        float taken[3];
+        x.ridden.place.at(picture_time(), taken);
+        x.drawn_at(picture_time(), taken, now);
     }
-    x.ride_place(as_seen ? x.ridden.frame : frame_number_, out);
+    x.ridden.place.note(x.ridden.drawn, now);
+}
+
+// How far it is from where it is parked in the room, at the moment that is drawn.
+void Renderer::light_ride(float out[3]) const {
+    light_ride_known();
+    light_->ridden.place.at(picture_time(), out);
     out[1] -= RoomLight::Ride::kParked;
 }
 
@@ -2514,7 +2534,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     draw.water = is_layer(x.place().water, regs, d);
     draw.stands = x.place().outdoors && !draw.vertex.skinned;
     // (Under the deep snow nobody sees it: no rays for that.)
-    draw.tile = x.place().ground_mirrors && !blends && d.source == Draw::kIndexBuffer && d.count <= 6 && !draw.vertex.skinned && (x.snow_seen == 0 || x.snow_seen + 2 < frame_number_);
+    draw.tile = x.place().ground_mirrors && !blends && d.source == Draw::kIndexBuffer && d.count <= 6 && !draw.vertex.skinned && (x.snow_seen == 0 || !picture_time().within(x.snow_seen, 2));
     // The first draw with the light says where the camera is. One whose shader does not know that (hung from bones, or the
     // deep snow) and that comes before any other has the title's look: in the picture in which the stage is first seen.
     if (x.prepared != x.pass && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && (draw.vertex.colours != 0 || draw.vertex.ambient != 0 || draw.plain)) return false;
@@ -2610,12 +2630,18 @@ bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded, 
         const float* const at = start();
         if (at == nullptr || std::fabs(at[0] - one.of.start[0]) > 0.01f || std::fabs(at[1] - one.of.start[1]) > 0.01f || std::fabs(at[2] - one.of.start[2]) > 0.01f) continue;
         float off = 0;
-        if (g.moves && now.extra) return true;
+        if (g.moves && now.extra) {
+            float taken[16];
+            g.seen.at(now, taken);
+            for (const int c : {12, 13, 14}) off += std::fabs(world[c] - taken[c]);
+            if (best == nullptr || off < least) least = off, best = &g, drawn = &one;
+            continue;
+        }
         if (g.moves) { // (the one of those alike that was nearest to here)
             if (!placed && !light_from_stage(world, in_stage)) return false;
             placed = true;
             if (one.seen_frame == now.picture) continue;
-            for (int c = 0; c < 3; ++c) off += std::fabs(in_stage[12 + c] - g.place[c]);
+            for (int c = 0; c < 3; ++c) off += std::fabs(in_stage[12 + c] - g.place.last()[c]);
             if (best == nullptr || off < least) least = off, best = &g, drawn = &one;
             continue;
         }
@@ -2626,12 +2652,17 @@ bool Renderer::light_ground_note(const Draw& d, const float* world, bool faded, 
         if (off < least) least = off, best = &g, drawn = &one;
     }
     if (best == nullptr) return false;
+    if (best->moves && best->seen_frame + 1 >= now.picture && best->seen_frame != 0 && (now.extra || best->seen_frame != now.picture)) {
+        float taken[16];
+        best->seen.at(now, taken);
+        light_->drawn_at(now, taken + 12, world + 12);
+    }
     if (now.extra) return true;
     best->seen.note(now.picture, world);
     best->seen_frame = now.picture;
     drawn->seen_frame = now.picture;
     drawn->faded = faded;
-    if (best->moves) std::copy(in_stage + 12, in_stage + 15, best->place);
+    if (best->moves) best->place.note(now.picture, in_stage + 12);
     return true;
 }
 
@@ -2734,7 +2765,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     };
     if (!map && x.place().deep_snow) {
         if (d.source == Draw::kAuto && deep_snow::block(d.count, dc.vb[0].stride, world)) {
-            x.snow_seen = frame_number_;
+            x.snow_seen = picture_time().picture;
             if (light_on()) ray_loose(d, dc, vb_address, world);
             return;
         }
@@ -2744,7 +2775,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         float now;
         if (p.size >= kRow + 16 && locate_bytes((p.address_lo | uint64_t{p.address_hi} << 32) + kRow, 4, there) && there.host != nullptr) {
             std::memcpy(&now, there.host, 4);
-            if (now > 0 && now < 16) x.exposure = now;
+            if (now > 0 && now < 16 && !replaying_) x.exposure = now;
         }
     }
     if (map && !replaying_ && x.places[1] != nullptr && x.places[0]->settings != 0) { // (its settings: bound for the picture's draws, whether this one reads them or not)
@@ -2823,7 +2854,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     }
     drawn();
     // What rides past: how far it is now.
-    if (x.place().ride.period > 0 && x.ridden.drawn != frame_number_) {
+    if (x.place().ride.period > 0 && !replaying_ && x.ridden.drawn != frame_number_) {
         for (const RoomLight::Mark& m : x.place().ride.marks) {
             if (m.indices != d.count || !starts_at(m.place)) continue;
             std::memcpy(x.ridden.world, world, sizeof(world));
@@ -2855,6 +2886,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             }
             model[15] = 1;
             if (!rigid(model)) continue;
+            if (!picture_time().within(x.marked_frame, LightMaking::kGap)) x.begins();
             x.marked_frame = picture_time().picture;
             if (which != x.here) {
                 if (x.changed == x.pass) return; // (once a picture)
@@ -2879,6 +2911,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
     RayLight& x = *light_;
     if (rays_ == nullptr) return false; // (given up by this very draw, a broken piece: this pass's structures went with it)
     ++x.lit_draws;
+    if (x.place().thrown > 0 && x.thrown_pass != x.pass) light_thrown_note(vs, dc);
     if (ps->info.glsl.find("tl_begin();") == std::string::npos) return true; // (it only lost the old light: reads nothing)
     const bool stage = ps->lit_by == LitBy::kStage;
     RayLight::Frame* f = &x.frames[x.frame];
@@ -2912,7 +2945,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.reach = words(x.reached.address);
         // The bursts that burn now, by the stage's clock (the fourth row's third number of the vertex block 8).
         light_clock(vs, dc);
-        light_thrown(t, vs, dc);
+        light_thrown(t);
         for (const fireworks::Light& b : x.burning) {
             if (b.burst >= std::size(t.burst)) continue;
             for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
@@ -2922,19 +2955,22 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             const float now = f.at(x.flare_moment + static_cast<float>(std::max(x.clock.shown() - x.flare_seen, picture_time().extra ? -1 / 30.0 : 0.0) * 60));
             for (int c = 0; c < 3; ++c) t.burst[f.burst][c] = f.colour[c] * now / 3.14159265f;
         }
-        for (const RoomLight::Passing& p : x.place().passings) {
-            for (const RoomLight::Passing::Car& car : p.cars) { // (where the picture before had it)
-                if (car.tile >= x.place().ground.size() || x.place().ground[car.tile].seen_frame + 1 < frame_number_) continue;
-                x.passing_gone = 0;
-                for (int c = 0; c < 3; ++c) x.passing_gone += (x.place().ground[car.tile].place[c] - car.start[c]) * p.way[c];
-                x.passing_seen = x.clock.last();
+        x.passed.resize(x.place().passings.size());
+        for (size_t i = 0; i < x.passed.size(); ++i) {
+            const RoomLight::Passing& p = x.place().passings[i];
+            const PictureTime time = picture_time();
+            float gone = x.passed[i].at(p, x.clock.shown()); // (by the clock while the camera looks away and the title does not draw it)
+            for (const RoomLight::Passing::Car& car : p.cars) {
+                if (car.tile >= x.place().ground.size() || !time.within(x.place().ground[car.tile].seen_frame, 1)) continue;
+                float at[3];
+                x.place().ground[car.tile].place.at(time, at);
+                gone = 0;
+                for (int c = 0; c < 3; ++c) gone += (at[c] - car.start[c]) * p.way[c];
+                if (!time.extra) x.passed[i].seen(gone, x.clock.last());
                 break;
             }
-            if (x.passing_gone < 0) continue;
-            // (It goes on by the clock while the camera looks away and the title does not draw it.)
-            const float now = p.gone(x.passing_gone, static_cast<float>(std::max(x.clock.last() - x.passing_seen, 0.0)));
             for (uint32_t k = 0; k < p.bursts && p.burst + k < std::size(t.burst); ++k) {
-                for (int c = 0; c < 3; ++c) t.burst[p.burst + k][c] = p.colour[c] * p.share(k, now) / 3.14159265f;
+                for (int c = 0; c < 3; ++c) t.burst[p.burst + k][c] = p.colour[c] * p.share(k, gone) / 3.14159265f;
             }
         }
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
@@ -3035,6 +3071,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
     if (stage && (x.room_done != x.pass || x.room_place != x.here)) {
         x.room_done = x.pass;
         x.room_place = x.here;
+        x.scene = color;
         x.room_at = x.here == x.prepared_place ? kSlice : 2 * kSlice;
         // Where the stage stands now: as last seen, and by the step this very part took since.
         TracedFrame t;
@@ -3150,7 +3187,10 @@ void Renderer::light_clock(const ShaderModule* vs, const abi::DrawConstants& dc)
         std::memcpy(now, at.host, 16);
         if (std::isfinite(now[2]) && now[2] > 0 && now[2] < 1e6f) {
             double by = 0;
-            if (x.clock.read(time, now[2], by)) x.flare_seen -= by, x.passing_seen -= by; // (a new round, a replay)
+            if (x.clock.read(time, now[2], by)) { // (a new round, a replay)
+                x.flare_seen -= by;
+                for (PassedBy& p : x.passed) p.set_back(by);
+            }
         }
     }
     if (!x.show) return;
@@ -3161,13 +3201,30 @@ void Renderer::light_clock(const ShaderModule* vs, const abi::DrawConstants& dc)
     x.show->at(x.clock.shown(), std::max(x.frames_now - (1 - time.part), 0.0), x.burst_strength, x.burning);
 }
 
-// The lamp whose picture the title throws over the place, by the first four rows of the vertex block 8.
-void Renderer::light_thrown(TracedFrame& t, const ShaderModule* vs, const abi::DrawConstants& dc) const {
-    const float strength = light_->place().thrown;
+// The lamp whose picture the title throws over the place: by the first four rows of the vertex block 8 of any draw with the
+// new light. Not each of them has that block: the pass takes the first that has. If that comes after its first draw, which
+// makes the light ready, that has it from the pictures before.
+void Renderer::light_thrown_note(const ShaderModule* vs, const abi::DrawConstants& dc) {
+    RayLight& x = *light_;
     DeviceBytes at;
     const abi::Buffer& b = dc.vs_cb[8];
-    if (!(strength > 0) || ((vs->info.constant_bank_mask >> 8) & 1) == 0 || b.size < 64 || !locate_bytes(b.address_lo | uint64_t{b.address_hi} << 32, 64, at) || at.host == nullptr) return;
-    std::memcpy(t.thrown, at.host, sizeof(t.thrown));
+    float matrix[4][4], place[3];
+    if (((vs->info.constant_bank_mask >> 8) & 1) == 0 || b.size < 64 || !locate_bytes(b.address_lo | uint64_t{b.address_hi} << 32, 64, at) || at.host == nullptr) return;
+    std::memcpy(matrix, at.host, sizeof(matrix));
+    if (!RoomLight::thrown_from(matrix, place)) return;
+    std::memcpy(x.thrown_now, matrix, sizeof(matrix));
+    x.thrown_pass = x.pass;
+    if (!replaying_) x.thrown.note(frame_number_, &matrix[0][0]);
+}
+
+void Renderer::light_thrown(TracedFrame& t) const {
+    const RayLight& x = *light_;
+    const float strength = x.place().thrown;
+    if (!(strength > 0)) return;
+    const PictureTime time = picture_time();
+    if (x.thrown_pass == x.pass) std::memcpy(t.thrown, x.thrown_now, sizeof(t.thrown));
+    else if (x.thrown.known() && time.within(x.thrown.picture(), 2)) x.thrown.at(time, &t.thrown[0][0]);
+    else return;
     if (RoomLight::thrown_from(t.thrown, t.thrown_place)) t.thrown_place[3] = strength * 1e6f / 3.14159265f;
 }
 
@@ -3487,7 +3544,8 @@ void Renderer::light_begin_draw(const TracedFrame& t, VkPipeline pipeline) {
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.layout, 0, 1, &x.place().set, 0, nullptr);
 }
 
-// In place of the title's painted beams: the first of them in a pass brings ours.
+// In place of the title's painted beams: the first of them in a pass brings ours; if none is drawn, or they are not known as
+// such (among `shades`), the first draw that reads the finished scene does (light_scene_read).
 void Renderer::light_beams(const Target* color) {
     RayLight& x = *light_;
     if (x.place().beams == 0 || x.beams_done == x.pass || x.room_done != x.pass || color->image.width != x.shown[0] || color->image.height != x.shown[1]) return;
@@ -3537,8 +3595,16 @@ void Renderer::light_beams(const Target* color) {
     vkCmdEndRendering(c);
     barrier();
     light_stamp(kBeamsPart, true);
+    const_cast<Target*>(color)->written = stamp(); // (who has a copy of it needs a new one)
     bound_pipeline_ = nullptr;
     dynamic_valid_ = false;
+}
+
+// The scene's picture, while this pass still owes it something before another draw reads it.
+const Target* Renderer::light_scene_owes() const {
+    if (light_ == nullptr) return nullptr;
+    const RayLight& x = *light_;
+    return x.room_done == x.pass && x.beams_done != x.pass && x.place().beams != 0 ? x.scene : nullptr;
 }
 
 // The pictures and buffers for the scene's size.
@@ -3728,6 +3794,8 @@ void Renderer::light_statistics() {
         }
         for (const LightPlace::GroundDraw& d : x.place().ground_draws) faded += d.faded && d.seen_frame + 2 >= frame_number_, never += d.seen_frame == 0;
         if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu draws of them faded), %zu parts; %zu of %zu draws never seen\n", x.place().ground.size(), tiles, faded, moving, never, x.place().ground_draws.size());
+        if (x.off_by[0].draws + x.off_by[1].draws != 0) std::fprintf(stderr, "ttt2: GPU: traced light: what moves was drawn %.1f mm at most from where its light had it (%llu draws), in extra frames %.1f mm (%llu)\n", x.off_by[0].most,
+                                                                     static_cast<unsigned long long>(x.off_by[0].draws), x.off_by[1].most, static_cast<unsigned long long>(x.off_by[1].draws));
         if (!x.place().as_is.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: %.1f draws stay the title's, and %.1f skinned ones\n", static_cast<double>(x.own_draws) / m, static_cast<double>(x.own_skinned) / m);
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
@@ -3739,6 +3807,7 @@ void Renderer::light_statistics() {
     std::fill(std::begin(x.sum), std::end(x.sum), 0.0);
     std::fill(std::begin(x.times), std::end(x.times), 0);
     x.most = x.whole = 0;
+    x.off_by[0] = x.off_by[1] = {};
     x.timed = x.passes = x.lit_draws = x.left_out = x.plain_draws = x.own_draws = x.own_skinned = 0;
 }
 

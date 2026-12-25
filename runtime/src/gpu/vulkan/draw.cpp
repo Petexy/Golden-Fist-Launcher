@@ -1967,21 +1967,23 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // the network run on it first, before its textures are bound: a copy of
     // it made for this draw is of the network's picture then. (Level 0's
     // address, as Renderer::texture finds the target holding it.)
+    const auto reads = [&](const ShaderModule* s, uint32_t resource_base, const Target* scene) {
+        for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
+            if (!(s->info.texture_mask & (1u << slot))) continue;
+            const uint32_t at = kResourceBase + (resource_base + slot) * resource::kWords * 4;
+            if ((r(at + 24) >> 30) != (resource::kTypeValidTexture >> 30)) continue;
+            uint32_t address = r(at + 8) << 8;
+            if (gx2::is_macro_tiled((r(at) >> 3) & 0xF)) address &= ~0x700u;
+            if (address == scene->address && find_target(address, 0, false) == scene) return true;
+        }
+        return false;
+    };
+    const auto reads_scene = [&](const Target* scene) { return reads(vs, resource::kVsTexture, scene) || reads(ps, resource::kPsTexture, scene); };
+    // (The traced light's beams go into the scene first: the network sees them.)
+    if (const Target* const scene = light_scene_owes(); scene != nullptr && colors[0] != scene && reads_scene(scene)) light_beams(scene);
     if (nr_at_scene_ && !nr_scene_draw && !replaying_ && !bench_.on && nr_scene_frame_ == frame_number_ &&
-        nr_frame_ != frame_number_ && nr_scene_target_ != nullptr) {
-        const Target* scene = nr_scene_target_;
-        const auto reads_scene = [&](const ShaderModule* s, uint32_t resource_base) {
-            for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
-                if (!(s->info.texture_mask & (1u << slot))) continue;
-                const uint32_t at = kResourceBase + (resource_base + slot) * resource::kWords * 4;
-                if ((r(at + 24) >> 30) != (resource::kTypeValidTexture >> 30)) continue;
-                uint32_t address = r(at + 8) << 8;
-                if (gx2::is_macro_tiled((r(at) >> 3) & 0xF)) address &= ~0x700u;
-                if (address == scene->address && find_target(address, 0, false) == scene) return true;
-            }
-            return false;
-        };
-        if (reads_scene(vs, resource::kVsTexture) || reads_scene(ps, resource::kPsTexture)) neural_scene(*scene);
+        nr_frame_ != frame_number_ && nr_scene_target_ != nullptr && reads_scene(nr_scene_target_)) {
+        neural_scene(*nr_scene_target_);
     }
     if (!bind_textures(vs, resource::kVsTexture, sampler::kVs, reg::TD_VS_SAMPLER_BORDER0_RED, vs_textures) ||
         !bind_textures(ps, resource::kPsTexture, sampler::kPs, reg::TD_PS_SAMPLER_BORDER0_RED, ps_textures)) {

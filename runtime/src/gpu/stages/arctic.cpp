@@ -71,6 +71,8 @@ Hand village() {
             for (float& c : r.colour) c *= 3.14159f * kOpen;
         }
     }
+    // Their beams as long as the title's painted cones; the lamps are twenty times as strong as the bar's.
+    h.kinds[kFlood].reaches = 4000, h.kinds[kFlood].haze = 0.05f;
     hang(h, kFire, {0, 1, 0}, {{-2750, 850, 15650}});
     hang(h, kGate, kDown, {{5710, 10110, -16280}, {-6180, 10110, -16280}, {1400, 11040, -35950}, {-10500, 11170, -35940}, {-880, 11170, -63770}, {-12780, 11170, -63760}, {-8170, 11170, -84290}, {-19050, 11170, -81280}});
     hang(h, kPost, kDown, {{-4360, 6540, 17130}, {8660, 6540, 16970}, {1590, 6460, 30330}, {10390, 6560, 30350}, {3350, 6540, 43130}, {18030, 6460, 43150}, {17580, 6500, 59760}, {28640, 6530, 55560}});
