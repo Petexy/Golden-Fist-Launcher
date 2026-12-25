@@ -39,10 +39,10 @@ struct Block {
     Address vertices, triangles, materials, lamps, bulbs, grids, listed, owners, reached, others, next, now, seen[2], before[3];
     Address burst_places, burst_direct, burst_next, burst_now, air, air_bursts, unused;
     float night[4], air_at[4], air_step[4];
-    uint32_t air_count[4], first[4], many[4], more[4], lone[4], lone_more[4];
+    uint32_t air_count[4], first[4], many[4], more[4];
     float burst_middle[4], burst_left[8], sky[4];
 };
-static_assert(sizeof(Block) == 24 * 8 + 13 * 16);
+static_assert(sizeof(Block) == 24 * 8 + 11 * 16);
 
 struct Job {
     Address block;
@@ -901,7 +901,6 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     }
     out.air_lamps.assign(size_t{cells} * 2, UINT32_MAX);
     out.air_seen.assign(size_t{cells} * 16, 0);
-    std::vector<bool> used(lamps, false);
     std::vector<std::pair<float, uint32_t>> order(lamps);
     const uint32_t row = scene.air.count[0], layer = row * scene.air.count[1];
     for (uint32_t z = 0; z + 1 < scene.air.count[2]; ++z) {
@@ -924,7 +923,6 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
                     const uint32_t l = order[k].second, shift = 8 * (n & 3);
                     uint32_t& word = out.air_lamps[size_t{cell} * 2 + (n >> 2)];
                     word = (word & ~(255u << shift)) | l << shift;
-                    used[l] = true;
                     for (uint32_t q = 0; q < 8; ++q) {
                         const float share = std::clamp(through[size_t{corner(q)} * lamps + l], 0.0f, 1.0f);
                         out.air_seen[size_t{cell} * 16 + n * 2 + (q >> 2)] |= static_cast<uint32_t>(std::lround(share * 255)) << (8 * (q & 3));
@@ -934,9 +932,8 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             }
         }
     }
-    for (uint32_t l = 0; l < lamps; ++l) {
-        if (!used[l]) (l < 128 ? b.lone : b.lone_more)[l >> 5 & 3] |= 1u << (l & 31);
-    }
+    share_air(scene.air.count, lamps, through, out.air_lamps, out.air_seen);
+    put(reached, through.data(), through.size() * 4);
     step("light in the air");
     Store air, air_bursts;
     make(air, VkDeviceSize{cells} * 144);
