@@ -63,16 +63,16 @@ Hand village() {
         {200, false, {{180, {7.0f, 5.3f, 3.4f}}}},
         {110, false, {{180, {2.4f, 1.8f, 1.2f}}}},
         {400, false, {{180, {1.3f, 8.5f, 11.5f}}}},
-        {130, true, {{19, {30.0f, 38.0f, 31.0f}}, {60, {3.0f, 3.8f, 3.1f}}}},
-        {120, false, {{19, {38.0f, 30.0f, 6.0f}}, {60, {3.8f, 3.0f, 0.6f}}}},
+        {130, true, {{19, {3.8f, 4.8f, 3.9f}}, {60, {0.38f, 0.48f, 0.39f}}}}, // (stronger, the ice right before them has no shape left)
+        {120, false, {{19, {15.0f, 12.0f, 2.4f}}, {60, {1.5f, 1.2f, 0.24f}}}},
     };
     for (Hand::Kind& k : h.kinds) {
         for (Hand::Ring& r : k.rings) {
             for (float& c : r.colour) c *= 3.14159f * kOpen;
         }
     }
-    // Their beams as long as the title's painted cones; the lamps are twenty times as strong as the bar's.
-    h.kinds[kFlood].reaches = 4000, h.kinds[kFlood].haze = 0.05f;
+    // Their beams as long as the title's painted cones; the lamps are two to three times as strong as the bar's.
+    h.kinds[kFlood].reaches = 4000, h.kinds[kFlood].haze = 0.2f;
     hang(h, kFire, {0, 1, 0}, {{-2750, 850, 15650}});
     hang(h, kGate, kDown, {{5710, 10110, -16280}, {-6180, 10110, -16280}, {1400, 11040, -35950}, {-10500, 11170, -35940}, {-880, 11170, -63770}, {-12780, 11170, -63760}, {-8170, 11170, -84290}, {-19050, 11170, -81280}});
     hang(h, kPost, kDown, {{-4360, 6540, 17130}, {8660, 6540, 16970}, {1590, 6460, 30330}, {10390, 6560, 30350}, {3350, 6540, 43130}, {18030, 6460, 43150}, {17580, 6500, 59760}, {28640, 6530, 55560}});

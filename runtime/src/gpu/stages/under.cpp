@@ -79,6 +79,9 @@ Hand whole() {
                            {-2670, 1560, -35050}, {0, 1560, -35050}, {2670, 1560, -35050}, {-2670, 5050, -41990}, {0, 5050, -41990}, {2670, 5050, -41990}}); // between the escalators
     hang(h, kTube, {1, 0, 0}, {{-18300, -600, -21500}, {-18300, -600, -7500}, {-18300, -600, 6500}, {-18300, -600, 20500}});
     hang(h, kUplight, {0, 0.87f, -0.5f}, {{-5440, 300, -27300}, {-3790, 300, -27300}, {3790, 300, -27300}, {5440, 300, -27300}}); // at the statues' feet
+    // Of the tunnel behind the glass, for the strip of its ground one sees where the title hides that wall: its nearest lamps.
+    hang(h, kCage, kDown, {{17600, 4500, -11000}, {17600, 4500, -4000}, {17600, 4500, 3000}});
+    hang(h, kWorkLamp, {-0.86f, 0.37f, -0.35f}, {{17550, 1500, -11000}});
     h.overcast = true; // (no sun, no sky)
     // Lamps by night, each lighting what is close: worked out as it is, shown as an eye sees it.
     h.throws = 2.2f;
@@ -86,7 +89,9 @@ Hand whole() {
     h.plain_mirrors = true;
     h.curtains = false;
     h.strongest_leads = true;
-    h.air = {{26, 8, 35}, {-11250, 100, -12750}, {750, 750, 750}};
+    // (It ends before the glass, x 7.1 m: what of a fighter reaches through that, a wing, a tail, is seen where the title hides
+    // the wall, and has the light of the hall's side.)
+    h.air = {{25, 8, 35}, {-11250, 100, -12750}, {750, 750, 750}};
     h.fight = {0, 1300, 0};
     h.points = {{0, 500, 0}, 15000, {-19500, -2500, -34000}, {18500, 13500, 24500}, 1500, 100, 120000};
     h.sight = 3e5f;
@@ -111,11 +116,11 @@ Hand open() {
     // Three lamps far off that flicker, dark nearly all the time, with the glow round them.
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{0, 6, 10, 11}, {0, 9, 0, 1}, {0, 10, 0, 1}}) h.as_is.push_back(p);
     h.marks = {{0, 1, 6}, {2, 0, 4}, {2, 12, 16}, {2, 22, 22}}; // (2/22 and 0/5 are in the title's shadow picture)
-    hang(h, kCage, kDown, {{17600, 4500, -11000}, {17600, 4500, -4000}, {17600, 4500, 3000}, {17700, 3600, 19000}, {17700, 3600, -38000}, {17700, 3600, -46000}, {17700, 3600, 47500},
+    hang(h, kCage, kDown, {{17700, 3600, 19000}, {17700, 3600, -38000}, {17700, 3600, -46000}, {17700, 3600, 47500},
                            {28550, 3740, -25000}, {28550, 3740, -11000}, {28550, 3740, -4000}, {28550, 3740, 10000}, {28550, 3740, 17000}, {29070, 3680, -43000}, {29070, 3680, 24000}});
     hang(h, kGateLamp, kDown, {{13120, 4390, 11850}});
     // Lamps on the ground, turned up at the vault.
-    hang(h, kWorkLamp, {-0.86f, 0.37f, -0.35f}, {{17550, 1500, -11000}, {17600, 330, -34750}, {33220, 1520, -15900}});
+    hang(h, kWorkLamp, {-0.86f, 0.37f, -0.35f}, {{17600, 330, -34750}, {33220, 1520, -15900}});
     hang(h, kWorkLamp, {0.87f, 0.37f, -0.32f}, {{9620, 330, 15530}}); // (behind the gate: through its bars)
     hang(h, kWorkLamp, {-0.73f, 0.31f, 0.61f}, {{31850, 1520, 5370}});
     hang(h, kExit, {-1, 0, 0}, {{17330, 710, -11000}, {17330, 710, -4000}, {17330, 710, 3000}, {17330, 710, 10000}});
