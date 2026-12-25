@@ -200,8 +200,9 @@ void fighters() {
     assert(has(s, "vec3 n = v1.xyz")); // its smooth normal, by what meets the key light's direction
     // The strengths of highlight, rim and thin skin, which the title gives without asking its light.
     s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
-                         "            R[8].y = int(cbp4.v[3u].y);\n            R[8].z = int(cbp6.v[16u].w);\n");
-    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "kTlGlints = false") && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)"));
+                         "            R[8].y = int(cbp4.v[3u].y);\n            R[8].z = int(cbp6.v[16u].w);\n            R[9].z = int(cbp6.v[21u].y);\n");
+    assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "kTlGlints = false") && has(s, "int(tl_glint(cbp4.v[0u]).x)") && has(s, "int(tl_thin(cbp4.v[3u]).y)") && has(s, "int(tl_rim(cbp6.v[16u]).w)") &&
+           has(s, "int(tl_no_dark(cbp6.v[21u]).y)"));
     // (With the way its highlight's light comes from: whichever light shines brightest there.)
     s = pixel("", body + "            R[7].z = int(cbp8.v[5u].x);\n            R[7].w = int(cbp8.v[6u].x);\n            R[8].x = int(cbp4.v[0u].x);\n"
                          "            R[8].y = int(cbp8.v[3u].y);\n");
