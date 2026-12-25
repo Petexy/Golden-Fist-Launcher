@@ -1319,6 +1319,8 @@ struct Renderer::RayLight {
     Followed<16> thrown;
     float thrown_now[4][4] = {};
     uint64_t thrown_pass = 0;
+    uint64_t thrown_passes = 0, passing_passes = 0; // (for the statistics: with that light in them; how much of it, where the train is)
+    float passing_most = 0, gone_by = 0;
     // Another fight begins: what the last one left moving, and nothing of this one has shown yet, is not there.
     void begins() {
         passed.clear();
@@ -2410,6 +2412,10 @@ void Renderer::light_ride_known() const {
         x.ridden.place.at(picture_time(), taken);
         x.drawn_at(picture_time(), taken, now);
     }
+    static const bool say = std::getenv("TTT2_RT_STATS") != nullptr;
+    if (say && x.ridden.place.known() && std::fabs(now[1] - x.ridden.place.last()[1]) > 10000) {
+        std::fprintf(stderr, "ttt2: GPU: traced light: the ride begins again: from %.2f to %.2f m, battle frame %u\n", static_cast<double>(x.ridden.place.last()[1]) / 1000, static_cast<double>(now[1]) / 1000, shown_fight_frame());
+    }
     x.ridden.place.note(x.ridden.drawn, now);
 }
 
@@ -2969,6 +2975,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         // The bursts that burn now, by the stage's clock (the fourth row's third number of the vertex block 8).
         light_clock(vs, dc);
         light_thrown(t);
+        x.thrown_passes += t.thrown_place[3] > 0;
         for (const fireworks::Light& b : x.burning) {
             if (b.burst >= std::size(t.burst)) continue;
             for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
@@ -2992,9 +2999,14 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
                 if (!time.extra) x.passed[i].seen(gone, x.clock.last());
                 break;
             }
+            float shares = 0;
             for (uint32_t k = 0; k < p.bursts && p.burst + k < std::size(t.burst); ++k) {
                 for (int c = 0; c < 3; ++c) t.burst[p.burst + k][c] = p.colour[c] * p.share(k, gone) / 3.14159265f;
+                shares += p.share(k, gone);
             }
+            x.gone_by = gone;
+            x.passing_passes += shares > 0;
+            x.passing_most = std::max(x.passing_most, shares);
         }
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
         // (TTT2_RT_LIGHT_RAYS and _OPTIONS: others, to see what each part takes.)
@@ -3819,6 +3831,10 @@ void Renderer::light_statistics() {
         if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu draws of them faded), %zu parts; %zu of %zu draws never seen\n", x.place().ground.size(), tiles, faded, moving, never, x.place().ground_draws.size());
         if (x.off_by[0].draws + x.off_by[1].draws != 0) std::fprintf(stderr, "ttt2: GPU: traced light: what moves was drawn %.1f mm at most from where its light had it (%llu draws), in extra frames %.1f mm (%llu)\n", x.off_by[0].most,
                                                                      static_cast<unsigned long long>(x.off_by[0].draws), x.off_by[1].most, static_cast<unsigned long long>(x.off_by[1].draws));
+        if (x.place().thrown > 0) std::fprintf(stderr, "ttt2: GPU: traced light: thrown spots in %llu of %llu passes\n", static_cast<unsigned long long>(x.thrown_passes), static_cast<unsigned long long>(x.passes));
+        if (!x.place().passings.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: what goes by is %.1f m on its way, lit in %llu of %llu passes, %.2f of it at most\n", static_cast<double>(x.gone_by) / 1000,
+                                                      static_cast<unsigned long long>(x.passing_passes), static_cast<unsigned long long>(x.passes), static_cast<double>(x.passing_most));
+        if (x.place().ride.period > 0) std::fprintf(stderr, "ttt2: GPU: traced light: what rides past stands %.2f m from its file's place\n", static_cast<double>(x.ridden.place.last()[1]) / 1000);
         if (!x.place().as_is.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: %.1f draws stay the title's, and %.1f skinned ones\n", static_cast<double>(x.own_draws) / m, static_cast<double>(x.own_skinned) / m);
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
@@ -3831,6 +3847,8 @@ void Renderer::light_statistics() {
     std::fill(std::begin(x.times), std::end(x.times), 0);
     x.most = x.whole = 0;
     x.off_by[0] = x.off_by[1] = {};
+    x.thrown_passes = x.passing_passes = 0;
+    x.passing_most = 0;
     x.timed = x.passes = x.lit_draws = x.left_out = x.plain_draws = x.own_draws = x.own_skinned = 0;
 }
 
