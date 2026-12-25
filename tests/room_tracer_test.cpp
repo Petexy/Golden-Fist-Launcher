@@ -116,6 +116,24 @@ void lamps() {
     assert(listed[4] == UINT32_MAX && listed[5] == UINT32_MAX && shares[16] == 0);
 }
 
+// Two cells side by side, 3 lamps. The first cell lists lamps 0 and 2, the second lamp 0 alone.
+void air_shares() {
+    const uint32_t count[3] = {3, 2, 2};
+    std::vector<float> through(12 * 3, 0.5f);
+    std::vector<uint32_t> listed(12 * 2, UINT32_MAX), seen(12 * 16, 0);
+    listed[0] = 0xFFFF0200u, listed[2] = 0xFFFFFF00u;
+    for (uint32_t i : {0u, 1u, 2u, 3u, 16u, 17u}) seen[i] = 0x80808080u;
+    share_air(count, 3, through, listed, seen);
+    for (uint32_t c = 0; c < 12; ++c) {
+        const bool first_alone = c % 3 == 0;                       // (a corner of the first cell and of no other)
+        assert(through[c * 3] == 0);                               // on every list
+        assert(through[c * 3 + 1] == 0.5f);                        // on none
+        assert(through[c * 3 + 2] == (first_alone ? 0.0f : 0.5f)); // on the first cell's: the corners it shares hold it
+    }
+    // (There the first cell's list has it no more: all of it once, wherever one stands.)
+    assert(seen[0] == 0x80808080u && seen[1] == 0x80808080u && seen[2] == 0x00800080u && seen[3] == 0x00800080u && seen[16] == 0x80808080u);
+}
+
 void edges() {
     // Two triangles of 2 x 2 steps; lamp 1 lights both, half of the second.
     const std::vector<RoomGrid> grids = {{0, 2u | 2u << 16, 0, UINT32_MAX}, {9, 2u | 2u << 16, 0, UINT32_MAX}};
@@ -177,5 +195,6 @@ int main() {
     bad_scenes();
     points();
     lamps();
+    air_shares();
     edges();
 }

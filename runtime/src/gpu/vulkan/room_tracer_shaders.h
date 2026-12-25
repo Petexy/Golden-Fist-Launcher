@@ -34,7 +34,7 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bl
     uvec2 grids;      // a triangle: first point, steps, start corner (+ 4: both faces, + 8: lamps besides its listed ones), first point before (~0: none)
     uvec2 listed;     // its lamps' numbers, a byte each
     uvec2 owners;     // a point's triangle
-    uvec2 reached;    // triangle x lamp: how much arrives; then point of the air x lamp: the share that does
+    uvec2 reached;    // triangle x lamp: how much arrives; then point of the air x lamp: the share that does; last, what of that no cell's list has
     uvec2 others;     // a point: the light of lamps besides the listed ones
     uvec2 next, now;  // a point: light thrown on, as worked out and as used
     uvec2 seen[2];    // a point: the listed lamps' shares
@@ -48,8 +48,6 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bl
     uvec4 first;      // the first triangle of: room solid, room cut out, glow solid, glow cut out
     uvec4 many;       // triangles, vertices, materials, lamps
     uvec4 more;       // points, bulbs, bursts, points before
-    uvec4 lone;       // bits: lamps in no cell's list
-    uvec4 lone_more;
     vec4 burst_middle; // (and to which power of its colour a surface throws light on)
     vec4 burst_left[2]; // how much of each the far houses leave
     vec4 sky;           // what a way up brings that meets nothing
@@ -551,6 +549,7 @@ void main() {
 // shines by itself, then with what the turn before found. One way serves the
 // room's light and all bursts.
 constexpr std::string_view kThrown = R"(
+const float MORE_RAYS = 16.0, MORE_NEAR = 12000.0; // mm
 layout(local_size_x = 64) in;
 void main() {
     uint i = job.first + gl_GlobalInvocationID.x;
@@ -560,6 +559,12 @@ void main() {
     starts_on(p.material, p.p, p.flat_one);
     // (A small triangle has too few points to even its grain out.)
     uint n = job.rays * (p.grid.steps.x * p.grid.steps.y <= 4u ? 4u : 1u), behind_ones = 0u;
+    // (Where the sky comes in through a gap alone, few ways find it: the darker the turn before left a place against the sky, the
+    // more it takes, round the fight. Not by what this turn's own ways find: that would make it darker than it is. A place without any light: none.)
+    if (B.night.w != 0.0 && job.turn == LAST_TURN && distance(p.p, B.burst_middle.xyz) < MORE_NEAR) {
+        float before = bright(colour(Words(B.now).v[i])), open = bright(B.sky.xyz);
+        if (before > 1e-6) n = uint(float(n) * clamp(0.1 * open / before, 1.0, MORE_RAYS));
+    }
     bool bursts = B.more.z != 0u && job.turn != 0u;
     float share = 1.0 / float(n), burst[8];
     from_halves(bursts ? Numbers(B.burst_direct).v[i] : uvec4(0u), burst);
@@ -706,9 +711,9 @@ void main() {
         waves(vec3(s * cos(f), z, s * sin(f)), y);
         sum += colour(light[k]) * (y[r] * (12.56637 / 256.0));
     }
-    // (Lamps that stand in no cell's list.)
+    // (What the lists of the cells round it leave out.)
     for (uint l = 0u; l < B.many.w; ++l) {
-        if (((l < 128u ? B.lone[l >> 5] : B.lone_more[(l >> 5) & 3u]) >> (l & 31u) & 1u) == 0u) continue;
+        if (Shares(B.reached).v[c * B.many.w + l] <= 0.0) continue;
         vec3 d;
         float far;
         vec3 e = lamp_light(l, p, d, far) * Shares(B.reached).v[c * B.many.w + l];
