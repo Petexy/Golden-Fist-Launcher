@@ -1144,6 +1144,18 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   says which body it belongs to; rays from what stands ask it too, where it is
   now, or while the room is made at any moment of the ride. A lamp's `reaches`
   and `haze` are how far its beam shows and how strongly.
+  Ours come once a pass wherever a place has such lamps: in place of the
+  first painted one, else right before the finished scene is read.
+- **Which picture it is** (`gpu/picture_time.h`): the swap raises the number
+  of the picture, and only then are the extra frames of the one that ended
+  drawn. All that the light remembers from picture to picture is noted by the
+  title's pictures alone, under `picture_time().picture`; an extra frame
+  leaves nothing behind (`light_pass(over)`). What moves is known one picture
+  late: `Followed` has it a step on for a title's picture, between the last
+  two for an extra frame, and what stands in the stage is followed there, as
+  the stage turns with the fight. `TTT2_RT_STATS` says how far off that was.
+  A train is forgotten when its stage begins anew, and when none of its cars
+  is drawn where the camera would see them (`PassedBy`).
 - **Arctic Dream's deep snow** (`deep_snow`, `gpu/deep_snow.h`) is no part of
   the stage's files: its blocks are known by their draws, lit as ground, and
   stand among what moves, one picture late, with normals of our own. The ice
@@ -1162,6 +1174,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   skinned one has no vertex the title keeps where its file has it: it is known
   by its first rows of colours and coordinates.
   The sky's small parts, a moon on four corners, keep their look too.
+- **Which mark is sure**: one is known by its indices and first vertex. What
+  the stage draws at a second place as well is no mark (`only_sure()`), and a
+  list that names nothing else is said by the loader.
 - **Which state a stage is in**: what one state alone shows are its `marks`.
   Single parts too small for that can be named (`mark_parts`), and where a wall
   only goes and nothing new is shown, the pieces that fly off it say so
