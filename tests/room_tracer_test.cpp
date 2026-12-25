@@ -1,5 +1,6 @@
 // The processor's part of tracing a stage's room (gpu/vulkan/room_tracer.h), on a room made here. No card, no game file.
 #include "gpu/vulkan/room_tracer.h"
+#include "gpu/vulkan/room_tracer_shaders.h"
 
 #include <cassert>
 #include <cmath>
@@ -155,9 +156,22 @@ void edges() {
     assert((of(1, 0.01f) == std::vector<uint8_t>{0, 0})); // too weak to be seen
 }
 
+// A pass that takes anything by chance has begun its row of numbers first: another start on each driver else, and one for all points.
+void chance() {
+    using namespace tracer_text;
+    for (const std::string_view pass : {kReached, kSeen, kBursts, kThrown, kEven, kAirLamps, kAir, kAirBursts}) {
+        const size_t main = pass.find("void main()"), seeded = pass.find("seed = mixed(", main);
+        for (const std::string_view asks : {"any()", "bring(", "meets(", "past_sheets(", "in_ball(", "lamp_place(", "burst_light(", "share("}) {
+            const size_t at = pass.find(asks, main);
+            assert(at == std::string_view::npos || seeded < at);
+        }
+    }
+}
+
 } // namespace
 
 int main() {
+    chance();
     bad_scenes();
     first_lamps();
     leaves();
