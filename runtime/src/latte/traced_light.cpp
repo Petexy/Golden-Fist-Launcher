@@ -41,8 +41,9 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Tl
 };
 float tl_top(vec3 a) { return max(a.x, max(a.y, a.z)); }
 float tl_bright(vec3 a) { return dot(a, vec3(0.2126, 0.7152, 0.0722)); }
-// What light is multiplied by to be shown (RoomLight::shown; its hue stays).
-float tl_shown(TlFrame f, vec3 e) { return f.gloss[1].w == 0.0 || f.gloss[1].w == 1.0 ? 1.0 : pow(clamp(tl_bright(e), 1e-4, 1e4), f.gloss[1].w - 1.0); }
+// What light is multiplied by to be shown (RoomLight::shown): red, green and
+// blue each, as a screen shows them, or a coloured lamp would be far too deep.
+vec3 tl_shown(TlFrame f, vec3 e) { return f.gloss[1].w == 0.0 || f.gloss[1].w == 1.0 ? vec3(1.0) : pow(clamp(e, vec3(1e-4), vec3(1e4)), vec3(f.gloss[1].w - 1.0)); }
 uint tl_seed;
 uint tl_mix(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
 float tl_random() {
@@ -532,7 +533,11 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         vec3 w = vec3(1.0 - b.x - b.y, b), q = at + far * d;
         vec3 own = v.v[o.x * 5u + 4u].xyz * w.x + v.v[o.y * 5u + 4u].xyz * w.y + v.v[o.z * 5u + 4u].xyz * w.z;
         c = tl_room_colour(f, t, b, wide * far);
-        if ((m.x & 11u) != 0u) c *= own * glow;
+        if ((m.x & 11u) != 0u) {
+            c *= own * glow;
+            // (Rays that ask for no picture's holes meet a hole in the sky wherever its sheet is: so much of it as it is open there.)
+            if (!tl_holes && (m.x & 0x301u) == 0x201u) c = mix(f.sky.xyz, c, clamp(v.v[o.x * 5u + 4u].w * w.x + v.v[o.y * 5u + 4u].w * w.y + v.v[o.z * 5u + 4u].w * w.z, 0.0, 1.0));
+        }
         else {
             if ((m.x & 1024u) != 0u) c *= (m.x & 4096u) != 0u ? own : own / max(tl_top(own), 1e-3);
             vec3 n = tl_unit(v.v[o.x * 5u + 1u].xyz * w.x + v.v[o.y * 5u + 1u].xyz * w.y + v.v[o.z * 5u + 1u].xyz * w.z);
@@ -552,6 +557,7 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
     for (uint i = 1u; i < min(f.counts.w, 64u); ++i) {
         TlRows l = TlRows(f.lamps);
         vec4 a = l.v[i * 10u], z = l.v[i * 10u + 1u];
+        if (l.v[i * 10u + 2u].z != 0.0) continue; // (what it stands for shines there by itself)
         vec3 to = a.xyz - at;
         float along = dot(to, d);
         if (along <= 0.0 || along > far + 400.0) continue;
@@ -587,6 +593,14 @@ vec3 tl_here, tl_there = vec3(0.0), tl_at = vec3(0.0), tl_still = vec3(0.0);
 vec3 tl_pane(vec3 way); // (glass, a wet film: not in the picture of the room's nearest surfaces, so with a ray of its own)
 #endif
 ivec4 tl_mirrored(vec3 way) {
+#ifdef TL_ICE
+    {
+        TlFrame f = TlFrame(dc.ps_buf[15].xy);
+        vec3 p = f.eye.xyz + tl_view(f, gl_FragCoord.xy) / gl_FragCoord.w, n = cross(dFdy(p), dFdx(p));
+        if (dot(n, tl_view(f, gl_FragCoord.xy)) > 0.0) n = -n;
+        if (dot(way, n) < 0.0) return floatBitsToInt(vec4(tl_pane(way), 1.0)); // (through it)
+    }
+#endif
 #ifdef TL_PANE
     if (tl_there == vec3(0.0)) return floatBitsToInt(vec4(tl_pane(way), 1.0));
 #endif
@@ -693,8 +707,26 @@ void tl_begin() {
     tl_find_light(f);
     tl_here *= tl_shown(f, tl_here);
 }
+ivec4 tl_dark(vec4 t) { return floatBitsToInt(vec4(min(t.xyz, vec3(0.5)) * tl_here, t.w)); } // (a painted water's light picture: how dark its body is)
 ivec4 tl_plain(vec4 t) { return floatBitsToInt(vec4(t.xyz * tl_here, t.w)); } // (a picture the title gives no light)
 vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0)) / (kTlWater ? 1.0 : max(tl_top(v.xyz), 1e-3)) : tl_here, v.w); }
+// Water whose mirror is no cube map: the title draws what stands over it (the
+// sky and the fighters alone) into a small flat picture and reads that where
+// the pixel is, moved by the waves. What our ray found lies there as well.
+// `power`, `gain`: what the title makes of it then, undone where mirrors show
+// what is there. Where the water is not what our picture shows: the title's.
+ivec4 tl_flat_mirror(vec4 t, vec2 at, float power, float gain) {
+    if (tl_still == vec3(0.0)) return floatBitsToInt(t);
+    TlFrame f = TlFrame(dc.ps_buf[15].xy);
+    vec2 size = vec2(f.size.xy), off = at * size - gl_FragCoord.xy;
+    off *= min(1.0, 0.05 * size.y / max(length(off), 1e-3));
+    ivec2 to = clamp(ivec2(gl_FragCoord.xy + off), ivec2(0), ivec2(f.size.xy) - 1);
+    uint i = uint(to.y) * f.size.x + uint(to.x), there = TlWords(f.mirror).w[i];
+    vec3 p = f.eye.xyz + uintBitsToFloat(TlWords(f.depth).w[i]) * tl_view(f, vec2(to) + 0.5);
+    vec3 c = there != 0u && abs(dot(p - tl_at, tl_still)) < 20.0 ? tl_unpack(there) : tl_there; // (on the same water)
+    if (f.sky.w != 0.0) c = pow(max(c / gain, vec3(1e-5)), vec3(1.0 / power));
+    return floatBitsToInt(vec4(c, t.w));
+}
 )";
 
 // Fighters and the stage's people. The first lamp (the chandelier) in the key
@@ -882,8 +914,8 @@ void tl_find_light(TlFrame f) {
 void tl_begin() {
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     tl_find_light(f);
-    float k = tl_shown(f, uintBitsToFloat(tl_all.xyz)); // (one number for all that falls here)
-    if (k == 1.0) return;
+    vec3 k = tl_shown(f, uintBitsToFloat(tl_all.xyz)); // (the same for all that falls here)
+    if (k == vec3(1.0)) return;
     tl_key = floatBitsToUint(vec4(uintBitsToFloat(tl_key.xyz) * k, 1.0));
     tl_all = floatBitsToUint(vec4(uintBitsToFloat(tl_all.xyz) * k, 1.0));
     tl_fill = floatBitsToUint(vec4(uintBitsToFloat(tl_fill.xyz) * k, 1.0));
@@ -891,7 +923,7 @@ void tl_begin() {
     tl_soft *= k;
     tl_dim *= k;
     tl_bulb *= k;
-    tl_glinting = min(tl_glinting * k, 1.6);
+    tl_glinting = min(tl_glinting * tl_bright(k), 1.6);
 }
 vec4 tl_ambient(vec4 v) { return vec4(tl_soft, v.w); }
 vec4 tl_white(vec4 v) { return vec4(1.0, 1.0, 1.0, v.w); }
@@ -924,6 +956,11 @@ vec3 tl_pane(vec3 way) {
     vec3 d = tl_unit(way);
     return tl_look(f, f.eye.xyz + tl_view(f, gl_FragCoord.xy) / gl_FragCoord.w + 2.0 * d, d, 0.02);
 }
+)";
+// What one sees through ice is as bright as it is: the title's colour for it
+// (up to 20, for a picture that is nearly black) keeps its hue alone.
+constexpr std::string_view kIce = R"(
+uint tl_ice(uint own) { return floatBitsToUint(uintBitsToFloat(own) / max(max(uintBitsToFloat(cbp8.v[10u].x), uintBitsToFloat(cbp8.v[10u].y)), max(uintBitsToFloat(cbp8.v[10u].z), 1.0))); }
 )";
 // The same behind the title's own shader, which has one such read: how strongly
 // a part mirrors is in its pictures and its angle, and most parts of a fighter
@@ -1067,6 +1104,23 @@ std::string first_picture(const std::string& glsl) {
     const std::string number(after.substr(0, after.find(')')));
     if (number.empty() || number.find_first_not_of("0123456789") != std::string::npos) return {};
     return "v" + number + ".xy";
+}
+
+// The title's own water (a stage's pond): slot 3 its flat mirror picture, slot
+// 5 the rings the fighters' steps make on it, no cube map. One of its two
+// programs raises the mirror's picture to 1.75 and multiplies it by 1.125.
+// False: no such read.
+bool flat_mirror(std::string& glsl) {
+    constexpr std::string_view read = "floatBitsToInt(texture(tex3, ";
+    if (glsl.find("samplerCube") != std::string::npos || glsl.find("sampler2D tex5;") == std::string::npos || count(glsl, read) != 1) return false;
+    const size_t at = glsl.find(read), from = at + read.size();
+    size_t to = from;
+    for (int deep = 0; to < glsl.size() && (deep > 0 || glsl[to] != ')'); ++to) deep += glsl[to] == '(' ? 1 : glsl[to] == ')' ? -1 : 0;
+    if (glsl.compare(to, 2, "))") != 0) return false;
+    const std::string where = glsl.substr(from, to - from);
+    const bool raised = count(std::string_view(glsl).substr(to), "0x3FE00000u") == 3 && count(std::string_view(glsl).substr(to), "0x3F900000u") == 3;
+    glsl.replace(at, to + 2 - at, "tl_flat_mirror(texture(tex3, " + where + "), " + where + (raised ? ", 1.75, 1.125)" : ", 1.0, 1.0)"));
+    return true;
 }
 
 // Fur (the bears'): a vertex colour chooses between the light all the others
@@ -1213,8 +1267,10 @@ VertexLight vertex_light(const std::string& glsl) {
 }
 
 bool multiplied_pictures(const std::string& glsl) {
-    // Slot 1's picture read once, doubled in all three channels, and slot 0's there.
-    if (count(glsl, "sampler2D tex0;") != 1 || count(glsl, "sampler2D tex1;") != 1 || count(glsl, "texture(tex1, ") != 1) return false;
+    // Slot 1's picture read once, doubled in all three channels, and slot 0's there. Or read three times: light maps
+    // for three ways light can come from lie side by side in it, and a normal map (slot 2) mixes them.
+    const size_t reads = count(glsl, "texture(tex1, ");
+    if (count(glsl, "sampler2D tex0;") != 1 || count(glsl, "sampler2D tex1;") != 1 || (reads != 1 && (reads != 3 || count(glsl, "sampler2D tex2;") != 1))) return false;
     Flow flow;
     Sources doubled;
     follow(glsl, flow, [](std::string_view to, std::string_view e, char c, Sources& s) {
@@ -1225,7 +1281,8 @@ bool multiplied_pictures(const std::string& glsl) {
         // "(x) * 2.0" or a product with 2 or 4 written as a number.
         const bool twice = e.find(") * 2.0)") != std::string_view::npos || e.find(") * 4.0)") != std::string_view::npos ||
                            e.find("0x40000000u") != std::string_view::npos || e.find("0x40800000u") != std::string_view::npos;
-        if (!twice) return;
+        // (Twice a number less one: a normal map's.)
+        if (!twice || e.find("+ (-1.0)") != std::string_view::npos) return;
         const Sources s = flow.from(e);
         if (s.size() == 1) doubled.insert(*s.begin());
     });
@@ -1287,12 +1344,14 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         }
         if (draw.light_map >= 0) {
             const std::string map = "floatBitsToInt(texture(tex" + std::to_string(draw.light_map) + ", ";
-            if (count(s, map) != 1) return no("the light map's read");
-            if (places != 0) {
+            if (const size_t reads = count(s, map); reads != 1 && reads != 3) return no("the light map's read");
+            // (A painted water's stays: how dark its body is stands there.)
+            if (places != 0 && draw.water && draw.painted) {
+            } else if (places != 0) {
                 replace_all(s, map, "tl_half(texture(tex" + std::to_string(draw.light_map) + ", ");
             } else {
                 // (No vertex light besides: the new one stands in the map's place, halved, as the shader doubles it.)
-                replace_all(s, map, "tl_mapped(texture(tex" + std::to_string(draw.light_map) + ", ");
+                replace_all(s, map, (draw.water && draw.painted ? "tl_dark(texture(tex" : "tl_mapped(texture(tex") + std::to_string(draw.light_map) + ", ");
                 ++places;
             }
         }
@@ -1302,10 +1361,16 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             replace_all(s, read, "tl_plain(texture(tex0, ");
             ++places;
         }
+        if (draw.water && flat_mirror(s)) ++places;
         // (None of them: it shines by itself.)
-        const bool pane = draw.laid && !draw.water && s.find("tl_mirrored(") != std::string::npos;
+        // (Ice reads its mirror picture twice: what it mirrors, and what is behind it, bent, in a colour of its own.)
+        const bool ice = places != 0 && !draw.water && count(std::string_view(s).substr(main_at(s)), "tl_mirrored(") == 2 && reads(std::string_view(s).substr(main_at(s)), 8, 10);
+        const bool pane = ice || (draw.laid && !draw.water && s.find("tl_mirrored(") != std::string::npos);
+        if (ice) {
+            for (const char* c : {"x", "y", "z"}) replace_all(s, std::string("int(cbp8.v[10u].") + c + ")", std::string("int(tl_ice(cbp8.v[10u].") + c + "))");
+        }
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
-        else s.insert(main_at(s), std::string(pane ? "#define TL_PANE\n" : "") + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
+        else s.insert(main_at(s), std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") +
                                       (draw.laid ? "const bool kTlLaid = true;\n" : "const bool kTlLaid = false;\n") +
                                       (mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") +

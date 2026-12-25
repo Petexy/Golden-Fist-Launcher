@@ -64,10 +64,24 @@ void bad_scenes() {
     assert(!sound([](RoomScene& s) { s.lamps[0].colour[0][0] = 1e13f; }));
     assert(!sound([](RoomScene& s) { s.bursts.resize(9, s.bursts[0]); }));
     assert(!sound([](RoomScene& s) { s.bursts[0].points.clear(); }));
+    assert(!sound([](RoomScene& s) { s.bursts[0].from = -1; }));
+    assert(!sound([](RoomScene& s) { s.materials[0].throws[1] = std::numeric_limits<float>::infinity(); }));
     assert(!sound([](RoomScene& s) { s.air.count[1] = 1; }));
     assert(!sound([](RoomScene& s) { s.air.count[0] = s.air.count[1] = s.air.count[2] = 4096; }));
     assert(!sound([](RoomScene& s) { s.air.step[2] = 0; }));
     assert(!sound([](RoomScene& s) { s.sky_low[1] = std::numeric_limits<float>::infinity(); }));
+}
+
+void first_lamps() {
+    RoomScene s = room();
+    s.lamps[0].radius = 28000;
+    assert(!first_lamp_everywhere(s)); // (indoors: a lamp among others)
+    s.outdoors = true;
+    assert(first_lamp_everywhere(s)); // a shaft's open top
+    s.lamps[0].radius = 500;
+    assert(!first_lamp_everywhere(s));
+    s.sun = true;
+    assert(first_lamp_everywhere(s));
 }
 
 void points() {
@@ -136,6 +150,7 @@ void edges() {
 
 int main() {
     bad_scenes();
+    first_lamps();
     points();
     lamps();
     edges();

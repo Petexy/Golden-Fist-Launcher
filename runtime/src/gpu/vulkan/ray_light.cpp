@@ -181,7 +181,8 @@ bool tl_room_there(TlFrame f, uint t, vec2 b) {
     float a = (v.v[c.x * 5u + 4u].w * w.x + v.v[c.y * 5u + 4u].w * w.y + v.v[c.z * 5u + 4u].w * w.z) * picture(int(look.y), int(look.z), uv, vec2(1.0 / 256.0, 0.0), vec2(0.0, 1.0 / 256.0)).w;
     float limit = uintBitsToFloat(m.z), more = uintBitsToFloat(m.w);
     if (more > 0.0) a *= more;
-    if ((m.x & 0x300u) != 0u && a <= 0.5) return false;
+    // (A hole in the sky has soft edges: by chance, the pixels of each square of four by four in turn.)
+    if ((m.x & 0x300u) != 0u && a <= ((m.x & 0x300u) == 0x200u ? (float(tl_cell(ivec2(gl_GlobalInvocationID.xy))) + 0.5) / 16.0 : 0.5)) return false;
     return m.y == 4u ? a > limit : m.y == 6u ? a >= limit : m.y == 1u ? a < limit : m.y == 3u ? a <= limit : true;
 }
 )";
@@ -1167,7 +1168,8 @@ struct Renderer::LightPlace {
     };
     std::vector<List> draws;
     std::vector<RoomLight::OwnLook> painted, plain;
-    std::vector<RoomLight::Loose> shades, water;
+    std::vector<RoomLight::Loose> shades, water, small_looks, as_is;
+    std::vector<RoomLight::Flare> flares;
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: plain_mirrors)
     float sight = 9e5f, hair = 0;
@@ -1286,6 +1288,10 @@ struct Renderer::RayLight {
     uint64_t clocked = 0;
     float burst_strength = 90.0f;
     std::vector<fireworks::Light> burning;
+    // A fire on a sheet of its moments (RoomLight::Flare): which one its last draw showed, and when by the stage's clock.
+    // It burns on by that clock while the camera looks away and the title does not draw it.
+    float flare_moment = -1;
+    double flare_seen = 0;
 
     Buffer reached;
     uint64_t beams_done = 0;
@@ -1757,7 +1763,10 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.painted = room.painted;
     x.plain = room.plain;
     x.water = room.water;
+    x.flares = room.flares;
+    x.small_looks = room.small_looks;
     x.shades = room.shades;
+    x.as_is = room.as_is;
     x.outdoors = room.outdoors;
     std::copy(room.sky, room.sky + 3, x.sky);
     x.sight = room.sight;
@@ -2346,6 +2355,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     skip = false;
     if (color == nullptr || depth == nullptr || color->height != 720 || depth->height != 720 || color->address == tv_address_) return false;
     if (((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && ((vs->info.constant_bank_mask >> 3) & 1) == 0) return false;
+    if (is_layer(x.place().as_is, regs, d)) return false;
     const bool blends = (regs[reg::CB_COLOR_CONTROL] >> 8) & 1;
     const uint32_t blend = regs[reg::CB_BLEND0_CONTROL];
     auto known = x.vertex_lights.find(vs);
@@ -2377,7 +2387,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
             return (s & 7) >= 2 && ((s >> 3) & 7) >= 2;
         };
         draw.light_map = stays(1) ? 1 : stays(0) ? 0 : -1;
-        if (light_own_look(d)) {
+        if (light_own_look(d) || is_layer(x.place().small_looks, regs, d)) {
             draw.vertex.colours = 0;
             draw.light_map = -1;
             draw.own_look = x.place().outdoors;
@@ -2578,6 +2588,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     // (The title's shadow map comes first in a frame, and some of the stage is
     // drawn into it: so the place is known before the first fighter.)
     const bool map = color == nullptr && ray_map(depth);
+    if (!map && color != nullptr && !x.place().flares.empty()) light_flare(regs, d, dc);
     if (depth == nullptr || (!map && (color == nullptr || color->height != 720)) || ((vs->info.constant_bank_mask >> kWorldBlock) & 1) == 0) return;
     if (!map && light_making_ != nullptr && light_making_->made_broken != nullptr && x.places[1] == nullptr && !light_on()) light_watch(vs, dc);
     float world[16];
@@ -2658,7 +2669,12 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
                 RoomLight::strip_hash(guest_pointer(d.index_address), d.count) != l.strip) {
                 continue;
             }
-            if (light_on() && world[13] > -50000) ray_loose(d, dc, vb_address, world); // (those not in use yet stand far below)
+            if (world[13] <= -50000) return; // (those not in use yet stand far below)
+            if (l.torn && x.here == 0 && x.places[1] != nullptr && x.changed != x.pass) { // (what it came from is gone, and nothing new says so)
+                x.changed = x.pass;
+                x.here = 1;
+            }
+            if (light_on()) ray_loose(d, dc, vb_address, world);
             return;
         }
     }
@@ -2736,11 +2752,14 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.reach = words(x.reached.address);
         // The bursts that burn now, by the stage's clock (the fourth row's third number of the vertex block 8).
         light_clock(vs, dc);
-        if (x.show && !x.burning.empty()) {
-            for (const fireworks::Light& b : x.burning) {
-                if (b.burst >= std::size(t.burst)) continue;
-                for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
-            }
+        for (const fireworks::Light& b : x.burning) {
+            if (b.burst >= std::size(t.burst)) continue;
+            for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
+        }
+        for (const RoomLight::Flare& f : x.place().flares) {
+            if (f.burst >= std::size(t.burst) || x.flare_moment < 0) continue;
+            const float now = f.at(x.flare_moment + static_cast<float>(std::max(x.clock - x.flare_seen, 0.0) * 60));
+            for (int c = 0; c < 3; ++c) t.burst[f.burst][c] = f.colour[c] * now / 3.14159265f;
         }
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
         // (TTT2_RT_LIGHT_RAYS and _OPTIONS: others, to see what each part takes.)
@@ -2891,7 +2910,8 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.room = words(p.top_address);
     t.bursts = words(p.burst_seen);
     t.air_bursts = words(p.burst_air);
-    t.many[2] = p.bursts != 0 && light_->show && !light_->burning.empty() ? p.bursts : 0;
+    const auto burns = [](const float (&b)[4]) { return b[0] > 0 || b[1] > 0 || b[2] > 0; };
+    t.many[2] = std::any_of(std::begin(t.burst), std::end(t.burst), burns) ? p.bursts : 0;
     if (t.many[2] != 0 && bursts_in_air) t.air = words(p.air_now.address);
     t.many[1] = p.beams;
     t.strength[2] = p.sight;
@@ -2914,19 +2934,42 @@ void Renderer::light_eye(TracedFrame& t, const LightPlace& p) const {
     t.strength[0] = light_->strength * p.eye.at(t.eye[0] * t.to_room[0][1] + t.eye[1] * t.to_room[1][1] + t.eye[2] * t.to_room[2][1] + t.to_room[3][1]);
 }
 
+// A draw of the scene that may be a fire on a sheet of its moments: which one it shows (where its cell begins: the first
+// two numbers of the fourth row of the title's vertex block 8).
+void Renderer::light_flare(const Registers& regs, const Draw& d, const abi::DrawConstants& dc) {
+    RayLight& x = *light_;
+    for (const RoomLight::Flare& f : x.place().flares) {
+        if (d.count != f.known.indices || !is_layer({f.known}, regs, d)) continue;
+        const abi::Buffer& b = dc.vs_cb[8];
+        DeviceBytes at;
+        float from[2];
+        if (b.size < 72 || !locate_bytes((b.address_lo | uint64_t{b.address_hi} << 32) + 64, 8, at) || at.host == nullptr) return;
+        std::memcpy(from, at.host, sizeof(from));
+        if (!finite(from, 2)) return;
+        const float column = std::round((from[0] - std::floor(from[0])) * static_cast<float>(f.across)), row = std::round((from[1] - std::floor(from[1])) * static_cast<float>(f.down));
+        x.flare_moment = row * static_cast<float>(f.across) + column;
+        x.flare_seen = x.clock;
+        return;
+    }
+}
+
 // The stage's clock, and what burns.
 void Renderer::light_clock(const ShaderModule* vs, const abi::DrawConstants& dc) {
     RayLight& x = *light_;
     if (x.reading.valid() && x.reading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) x.show = x.reading.get();
     x.burning.clear();
-    if (!x.show) return;
+    if (!x.show && x.place().flares.empty()) return;
     float now[4];
     DeviceBytes at;
     const abi::Buffer& b = dc.vs_cb[8];
     if (((vs->info.constant_bank_mask >> 8) & 1) != 0 && b.size >= 80 && locate_bytes((b.address_lo | uint64_t{b.address_hi} << 32) + 64, 16, at) && at.host != nullptr) {
         std::memcpy(now, at.host, 16);
-        if (std::isfinite(now[2]) && now[2] > 0 && now[2] < 1e6f) x.clock = now[2];
+        if (std::isfinite(now[2]) && now[2] > 0 && now[2] < 1e6f) {
+            if (now[2] < x.clock) x.flare_seen -= x.clock - now[2]; // (a new round, a replay)
+            x.clock = now[2];
+        }
     }
+    if (!x.show) return;
     if (!replaying_ && x.clocked != frame_number_) {
         x.clocked = frame_number_;
         x.frames_now = x.stage_frames.step(x.clock, shown_fight_frame());
@@ -3437,6 +3480,12 @@ void Renderer::light_check() {
             table("the air", t.air, VkDeviceSize{t.more_counts[1]} * 144);
             table("the still air", t.air_still, VkDeviceSize{t.more_counts[1]} * 144);
             table("the air's lamps", t.air_lamps, VkDeviceSize{t.more_counts[1]} * 8);
+            table("what the air sees of its lamps", t.air_seen, VkDeviceSize{t.more_counts[1]} * 64);
+            for (const auto& seen : t.seen) table("what the points see of their lamps", seen, VkDeviceSize{t.counts[1]} * 4);
+            if (t.many[2] != 0) { // (a place without fireworks or a gas flare has none of these)
+                table("the bursts' shares", t.bursts, VkDeviceSize{t.counts[1]} * 8);
+                table("the bursts in the air", t.air_bursts, VkDeviceSize{t.more_counts[1]} * 144);
+            }
             check_structure("the room", address(t.room));
             table("light on the room", t.light, pixels);
             table("depth", t.depth, pixels);

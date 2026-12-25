@@ -1095,7 +1095,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   on its other side through, in its own colour, and its two sheets count as
   one. `lids` and `under_lids`: ground under a model that the title may hide
   before its camera has its light worked out as if that was not there, but
-  only where the lid is right over it. Far parts keep the title's picture and
+  only where the lid is right over it.
+  The side of a hole under a lid counts as ground under it. Far parts keep the title's picture and
   the picture it mirrors. A layer blended over the ground takes the light of
   that ground at its pixel. Still parts that the title gives a key light of
   its own, as people have, take the room's light with the title's relief.
@@ -1103,7 +1104,11 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   for small painted pictures; a real sky would turn deep blue by that, so it
   is undone before.
   Water that is `painted` as well keeps its darkness, not its hue alone (a
-  puddle, a dark river). Glass and wet films are not in the picture of the
+  puddle, a dark river), also where that stands in its light map. `clear`
+  water has its bed lit through it. The title's own pond water mirrors by a
+  small flat picture of the sky and the fighters: the traced mirror is read in
+  its place. Ice reads its mirror picture twice, once for what is behind it:
+  that gets a ray of its own. Glass and wet films are not in the picture of the
   room's nearest surfaces: such a part sends its mirror ray itself.
 - **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no
   sun the first lamp shines from a ball of its own, and all else is as on
@@ -1114,9 +1119,23 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   open so many times as long as the camera is lower than a height. A light's ray goes
   on past a one-sided sheet of the mesh it left (made for a curtain's folds);
   not where a wall is one sheet of rock with the day behind it.
-- **Lamps the title says little of**: `dull_lamps` are lit ones it draws no
+  A sheet of sky the title adds to the sky behind it is a hole in that. A
+  first lamp as large as a house (the open top of a shaft) reaches every
+  triangle's list, as the sun does.
+- **Lamps the title says little of**: `glows` is what a part throws whose
+  whole face is a lamp, a ceiling of light; a lamp that is `flush` stands for
+  a share of such a part and has no spot of its own in a mirror. `flares` are
+  fires the title plays from a sheet of their moments: each has a share of its
+  own like a burst of fireworks, and gives the light of the moment the title's
+  draw shows. `dull_lamps` are lit ones it draws no
   brighter than a wall, `lit` names one burning piece of a part by its place.
+- **What stays the title's**: `as_is` parts go on with the title's light and are
+  no part of the room (paper lanterns that fly, puppets before a lit sheet).
+  The sky's small parts, a moon on four corners, keep their look too.
 - **Which state a stage is in**: what one state alone shows are its `marks`.
+  Single parts too small for that can be named (`mark_parts`), and where a wall
+  only goes and nothing new is shown, the pieces that fly off it say so
+  (`torn`).
   Where none of them is in the title's shadow picture, `stands` names what
   both states show: that says where the stage stands before the first fighter,
   and the marks among the scene's own draws still say which state it is. What

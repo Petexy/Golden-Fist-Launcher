@@ -11,6 +11,7 @@
 // checked whole: no index in it leads out of its table (a shader follows them
 // by address, where a wrong one is a fault of the graphics card).
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -38,8 +39,9 @@ struct RoomLight {
         kFar = 8,        // scenery far off, in the light of lamps of its own: keeps the title's look, and is in the light's way like all else
         kOwnLook = kSky | kShines | kFar,
         kCullShift = 4,  // 2 bits: 1 front faces, 2 back faces not drawn
-        kLayerShift = 8, // 2 bits: 0 solid, else blended
+        kLayerShift = 8, // 2 bits: 0 solid, 1 blended, 2 a sheet of sky the title adds to the sky behind it: a hole in that, as wide open as it is thick
         kUnseen = 1 << 16,  // for the light alone (ground where the title lays its tiles, what a state of the stage leaves out): never drawn from here
+        kClear = 1 << 17,   // water one sees the bed through: a ray that gathers light goes on under it
         kThin = 1 << 11,    // leaves, petals: what falls on the other side comes through
         kWater = 1 << 12,   // clear, and yet a surface one sees: it mirrors, waves and the sun's glint in it, and lets the lamps' light through
         kCloth = 1 << 13,   // an awning: some of what falls on the other side comes through, in its own colour (two sheets a hand apart are one)
@@ -59,7 +61,7 @@ struct RoomLight {
     };
     struct Lamp {
         float place[3], radius, way[3], cones; // cones: how many of the four (1 to 4)
-        float cone[4][4];                      // the cosines of where it is whole and where it ends
+        float cone[4][4];                      // the cosines of where it is whole and where it ends (the first one's third number: no spot of it in a mirror)
         float colour[4][4];
     };
     struct Picture {
@@ -115,10 +117,32 @@ struct RoomLight {
     struct Loose {
         uint32_t indices = 0, strip = 0;
         float place[3] = {};
+        bool torn = false; // (of `loose`: once it flies the other state is there, though nothing new is shown in it)
     };
     std::vector<Loose> loose;
+    std::vector<Loose> as_is;  // things the title draws as they are and that are no part of the room: a paper lantern in the air, the puppets on a lit sheet
     std::vector<Loose> shades; // light and shadow painted on layers of their own (known the same way): not drawn
     std::vector<Loose> water;  // what has kWater (a small pane has too few indices to be known by them alone)
+    std::vector<Loose> small_looks; // what keeps the title's look (own_looks) and has too few for that as well: a moon, a cloud on four corners
+
+    // A fire the title plays from a sheet of its moments, again and again (a gas flare): known by its draw, which also says
+    // which moment it shows. So bright as that is, the light of a burst (below) whose share stands on every point.
+    struct Flare {
+        Loose known;
+        uint32_t across = 1, down = 1, burst = 0;
+        float ticks = 0;            // from one start to the next, in sixtieths of a second
+        std::vector<float> moments; // each cell's light, the brightest 1
+        float colour[3] = {};
+        // The light at a moment (in cells, from the start; the title goes on by one a tick): past its last cell it is out.
+        float at(float moment) const {
+            if (ticks > 0) moment = std::fmod(moment, ticks);
+            if (moments.empty() || !(moment >= 0) || moment >= static_cast<float>(moments.size())) return 0;
+            const auto cell = static_cast<size_t>(moment);
+            const float next = cell + 1 < moments.size() ? moments[cell + 1] : 0.0f;
+            return moments[cell] + (next - moments[cell]) * (moment - static_cast<float>(cell));
+        }
+    };
+    std::vector<Flare> flares;
 
     // Ground in tiles that stand in the world and repeat for ever, while the
     // rest of the stage goes and turns with the fight: each is drawn where it

@@ -95,6 +95,10 @@ struct RoomGrid {
 bool scene_sound(const RoomScene& scene, std::string& why);
 // The grids of all triangles (those in `finer` that much finer) and how many points they have. False: too many.
 bool lay_points(const RoomScene& scene, const RoomPoints& points, const std::vector<uint8_t>& finer, std::vector<RoomGrid>& grids, uint32_t& count);
+// Whether the first lamp is on every triangle's list, reached or not: the sun, for a few rays may miss the patch of it
+// that falls through leaves; and an opening as large as a house, where there is no sun: of a wall in the rock it may
+// light one corner.
+bool first_lamp_everywhere(const RoomScene& scene);
 // Up to eight lamps a triangle by what each gives (`reached`: triangle x lamp; what is kept is set to 0 there).
 // `shares`: each kept one's part of all; `sums`: all.
 void choose_lamps(uint32_t lamps, std::vector<float>& reached, std::vector<uint32_t>& listed, std::vector<float>& shares, std::vector<float>& sums);

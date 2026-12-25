@@ -31,12 +31,14 @@ struct RoomScene {
         RoomLight::Mesh mesh{};
         bool cut_out = false; // rays ask its picture's alpha (test or blended)
         bool blended = false; // lets 1 - alpha through
+        float throws[3] = {}; // what it throws where it shines (none: its picture's light)
     };
     // A burst of fireworks: at most 8; its points (place, share of its light;
     // all of a burst: 1), and how much of it the far houses leave.
     struct Burst {
         std::vector<float> points; // rows of four
         float seen = 1;
+        float from = 0; // mm: how far off its light counts as 1 (0: as far as the middle of the fight is)
     };
     struct Air { // the grid of points in the air
         uint32_t count[3] = {};
@@ -69,7 +71,8 @@ struct RoomScene {
     float settings = 0;                       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
     std::vector<RoomLight::OwnLook> painted, plain;
-    std::vector<RoomLight::Loose> loose, shades, water;
+    std::vector<RoomLight::Loose> loose, shades, water, small_looks, as_is;
+    std::vector<RoomLight::Flare> flares;     // (each of a burst of its own among `bursts`)
     RoomLight::Field field;                   // (its light is worked out while the game runs)
     float sight = 9e5f, hair = 0;             // as RoomLight's
     bool backs = false, plain_mirrors = false;
