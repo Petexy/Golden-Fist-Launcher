@@ -884,7 +884,11 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (in(hand.faces, model.pack, model.number, k)) own_faces(scene.vertices, std::span(layer).last(part.triangles.size()));
         }
     }
-    only_sure(scene.marks, marks_of, scene);
+    if (hand.repeats > 0) {
+        for (RoomLight::Mark& m : scene.marks) m.repeats = hand.repeats;
+    } else {
+        only_sure(scene.marks, marks_of, scene);
+    }
     only_sure(scene.ride.marks, rides_of, scene);
     // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)
     // (Where the scenery goes on under them, `lids` names them, and they are one lid, however many they are: they repeat.)

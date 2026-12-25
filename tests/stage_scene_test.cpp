@@ -359,6 +359,13 @@ void outdoors() {
     other.flares[0].sheet.first = 30;
     RoomScene none;
     assert(!read_scene(files, other, none, why));
+    // A floor of equal tiles without end: its mark counts, and says where the stage is only where the eye stands over it.
+    other = h;
+    other.repeats = 36000;
+    RoomScene endless;
+    assert(read_scene(files, other, endless, why) && !endless.marks.empty() && endless.marks[0].repeats == 36000);
+    const float middle[3] = {36000, 0, 0}, over[3] = {20000, 1500, -17000}, beside[3] = {17000, 1500, 0};
+    assert(endless.marks[0].here(middle, over) && !endless.marks[0].here(middle, beside) && RoomLight::Mark{}.here(middle, beside));
     // A colour that changes: its own burst without points, whose measure is the brightest glow that follows it; the others have a share.
     other = h;
     other.pulses = {{{0, 0, 7, 7}, {0.5f, 1, 0}}};

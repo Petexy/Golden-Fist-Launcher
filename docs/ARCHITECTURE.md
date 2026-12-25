@@ -1186,6 +1186,8 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   the stage draws at a second place as well is no mark (`only_sure()`), and a
   list that names nothing else is said by the loader.
 - **Which state a stage is in**: what one state alone shows are its `marks`.
+  A floor of equal tiles without end (`repeats`) has one of them for a mark:
+  the one the eye stands over says where the stage is.
   Single parts too small for that can be named (`mark_parts`), and where a wall
   only goes and nothing new is shown, the pieces that fly off it say so
   (`torn`). Where they flew before the light of that state was there, it comes

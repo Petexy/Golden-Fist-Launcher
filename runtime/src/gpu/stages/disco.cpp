@@ -41,7 +41,8 @@ Hand floor_of_light() {
     h.glows.push_back(part(0.12f, 0.094f, 0.069f, kOpen));
     h.glows.back().part = {1, 9, 0, 0};
     h.loose = {{4, 0, 0}};
-    h.marks = {{1, 9, 9}}; // (the wall: the floor is nine equal squares, which say nothing of where it stands)
+    h.marks = {{1, 4, 4}}; // (the title makes the wall larger than its file has it: no place is read off it)
+    h.repeats = 36000;     // (the floor is nine equal squares, which the title lays round the fight for ever)
     // A ball far under the floor: its share comes up evenly.
     constexpr float kDeep = 55, kShare = kOpen * kInLamp * 3.14159f * kDeep * kDeep;
     h.kinds = {{36000, false, {{60, {0.67f * kShare, 0.63f * kShare, 0.59f * kShare}}}, true}};
@@ -51,7 +52,7 @@ Hand floor_of_light() {
     h.shown = 1 / 2.2f;
     h.curtains = false;
     h.plain_mirrors = true;
-    h.air = {{33, 9, 33}, {-24000, 100, -24000}, {1500, 900, 1500}};
+    h.air = {{41, 9, 41}, {-30000, 100, -30000}, {1500, 900, 1500}}; // (as far as a fight stands from the middle of the square its camera is over)
     h.fight = {0, 1300, 0};
     h.points = {{0, 0, 0}, 12000, {-20000, -1e9f, -20000}, {20000, 1e9f, 20000}, 3000, 500, 45000};
     h.sight = 2e5f;

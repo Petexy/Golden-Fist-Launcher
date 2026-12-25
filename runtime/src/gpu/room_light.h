@@ -310,6 +310,12 @@ struct RoomLight {
         float place[3] = {}; // (y no number: any)
         float turned[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, at[3] = {}; // the model in the stage: rows
         bool alone = true; // (else shown in the other state too: it says where the stage stands, not which state it is)
+        // The stage is the same again every so many mm along both its axes, and this is one of its equal tiles (0: no such stage):
+        // the one the eye stands over says where the stage is.
+        float repeats = 0;
+        bool here(const float stage[3], const float eye[3]) const {
+            return !(repeats > 0) || (std::fabs(stage[0] - eye[0]) <= repeats * 0.5f + 1 && std::fabs(stage[2] - eye[2]) <= repeats * 0.5f + 1);
+        }
     };
     std::vector<Mark> marks;
     // The title has two sets of settings for a stage, before and after a break.

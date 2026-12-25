@@ -2920,6 +2920,10 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             }
             model[15] = 1;
             if (!rigid(model)) continue;
+            float stage[16];
+            turned_back(model, back);
+            multiply(back, world, stage);
+            if (!m.here(stage + 12, x.view.eye)) continue;
             if (!picture_time().within(x.marked_frame, LightMaking::kGap)) x.begins();
             x.marked_frame = picture_time().picture;
             if (which != x.here) {
@@ -2927,8 +2931,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
                 x.changed = x.pass;
                 x.here = which;
             }
-            turned_back(model, back);
-            multiply(back, world, x.marked);
+            std::copy(stage, stage + 16, x.marked);
             x.marked_now = true;
             x.marked_alone = m.alone;
             return;

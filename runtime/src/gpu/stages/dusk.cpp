@@ -72,7 +72,7 @@ Hand both() {
     for (float& n : h.night) n = 2;
     const auto lamp = [](float radius, float r, float g, float b) { return Hand::Kind{radius, false, {{180, {r * kPi, g * kPi, b * kPi}}}}; }; // (the light at a metre)
     h.kinds = {lamp(270, 0.85f, 0.33f, 0.14f), lamp(800, 1.7f, 0.66f, 0.28f), lamp(900, 2.55f, 1.0f, 0.42f), lamp(260, 3.9f, 2.5f, 1.2f), lamp(600, 1.4f, 0.95f, 0.12f), lamp(180, 1.5f, 1.0f, 0.5f), lamp(140, 1.1f, 0.85f, 0.5f)};
-    for (const uint32_t k : {kPaperPair, kPaperStack, kSign}) h.kinds[k].flush = true; // (two or three together: they stand in the mirrors themselves)
+    for (Hand::Kind& k : h.kinds) k.flush = true; // (their paper, silk and glass stand in the mirrors themselves: beside them a spot as strong as the light they give would be a burning ball in the puddles)
     // On the gate.
     hang(h, kPaper, {{-9920, 12220, -13460}, {-9920, 4010, -13410}, {-9740, 8410, -13590}, {-8120, 4060, -13470}, {-8120, 12250, -13470}, {-8010, 8170, -13470}, {-6290, 3950, -13470}, {-6290, 12060, -13470}, {-6160, 8350, -13520}, {-4520, 12200, -13470},
                      {1070, 12060, -13470}, {2120, 8170, -13470}, {2610, 4060, -13470}, {2610, 12250, -13470}, {4040, 8170, -13340}, {4340, 3950, -13470}, {4340, 12060, -13470}, {5760, 8170, -13470}, {6190, 12200, -13470}, {6190, 4080, -13470}});

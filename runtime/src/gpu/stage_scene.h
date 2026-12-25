@@ -120,6 +120,7 @@ struct Hand {
     std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
     std::vector<Models> torn = {};   // those of them that fly when the state after this one begins: it is known by them where it shows nothing new, a wall that only goes
     std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
+    float repeats = 0;               // mm: a floor without end, of equal tiles; `marks` is the one in the middle (RoomLight::Mark)
     std::vector<Parts> mark_parts = {}; // and single parts, however few their indices: sheets the title draws its shadow picture from, each at a place no other part has
     std::vector<Models> stands = {}; // shown in both states: where the stage stands is known by them as well (needed where nothing of `marks` is in the title's shadow picture)
     float settings = 0;              // RoomLight's: the first number of "IBLParam" in this state's set, where the set changes in the picture of the break
