@@ -492,6 +492,7 @@ void Renderer::update_shadows() {
         for (StreamShadow* s : drop) {
             const auto it = std::find_if(shadows_.begin(), shadows_.end(), [&](const auto& p) { return p.get() == s; });
             if (it == shadows_.end()) continue;
+            ray_let_go((*it)->buffer);
             ctx_.destroy_buffer((*it)->buffer);
             shadows_.erase(it);
         }

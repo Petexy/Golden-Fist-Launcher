@@ -34,6 +34,7 @@
 
 #include "gpu/vulkan/ray_shadow_math.h"
 #include "gpu/vulkan/renderer.h"
+#include "gpu/vulkan/memory_watch.h"
 
 #include "gpu/gpu.h"
 
@@ -77,6 +78,9 @@ constexpr VkBufferUsageFlags kInput = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUI
 // renderer calls in (ray_caster, ray_convert, ray_fill): the game goes on
 // with the title's shadows.
 struct NoMemory {};
+
+// (Nothing unknown about the draws: not reported.)
+constexpr char kNotNoted[] = "an extra frame whose own had no rays";
 
 // A texture's alpha (or another component, level 0) into a buffer, a byte a texel, rows a multiple of 4 long.
 constexpr char kAlphaShader[] = R"(#version 460
@@ -313,6 +317,8 @@ struct Renderer::RayShadows {
     struct Frame {
         Buffer buffer;
         uint64_t value = 0;
+        uint64_t instances_at = 0; // (for ray_check)
+        uint32_t instances = 0, entries = 0;
     };
     Frame frames[kFrames];
     uint32_t frame = 0;
@@ -347,13 +353,17 @@ struct Renderer::RayShadows {
     std::vector<Person> people;
     std::vector<Caster> cast_people; // this frame's: its extra frames have them again
     std::vector<Person> cast_as;
+    uint64_t cast_frame = UINT64_MAX;
 
     // The title frame's, for its extra frames, by their place among its draws.
+    // (Only of the frame right before: ray_note.)
     uint64_t noted_frame = UINT64_MAX;
     std::unordered_map<uint32_t, Caster> noted;
 
     // The picture the rays stand in for: its target; null: none (yet).
     const Target* picture = nullptr;
+    ray::ThisPass structures_of;  // the pass they were built in,
+    uint64_t built_frame = 0;     // and its frame
     // The map's draws in a command buffer of their own: since which of the
     // renderer's other work (side_work_); and whether they were left out, so
     // that the picture holds nothing of this pass.
@@ -455,7 +465,9 @@ void Renderer::ray_stop() {
     RayShadows& x = *rays_;
     wait_value(submitted_); // (not for the whole device: a room may be traced on a queue of its own)
     const auto structure = [&](RayShadows::Structure& s) {
-        if (s.handle != VK_NULL_HANDLE) x.destroy(ctx_.device, s.handle, nullptr);
+        if (s.handle == VK_NULL_HANDLE) return;
+        if (memory_watched() != 0) living_memory().structure_dead(s.address);
+        x.destroy(ctx_.device, s.handle, nullptr);
     };
     for (auto& [key, m] : x.meshes) structure(m.structure);
     for (auto& [key, m] : x.stills) structure(m.structure);
@@ -799,6 +811,9 @@ void Renderer::ray_note(const Registers& regs, const Draw& d, const ShaderModule
 
     RayShadows::Caster c;
     if (replaying_) {
+        // (The frame it belongs to had none noted, the light being off when its map was
+        // drawn: what is there is a former frame's, or a former fight's, long gone.)
+        if (x.noted_frame + 1 != frame_number_) return give_up(kNotNoted);
         const auto it = x.noted.find(draw_index);
         if (it == x.noted.end()) return give_up("an extra frame's caster");
         c = it->second;
@@ -1154,9 +1169,10 @@ void Renderer::ray_people() {
         x.casters.push_back(c);
     };
     if (replaying_) {
-        for (size_t i = 0; i < x.cast_people.size(); ++i) placed(x.cast_people[i], x.cast_as[i]);
+        for (size_t i = 0; x.cast_frame + 1 == frame_number_ && i < x.cast_people.size(); ++i) placed(x.cast_people[i], x.cast_as[i]);
         return;
     }
+    x.cast_frame = frame_number_;
     x.cast_people.clear();
     x.cast_as.clear();
     std::erase_if(x.people, [&](const RayShadows::Person& p) { return p.seen + 8 < frame_number_; });
@@ -1320,7 +1336,7 @@ bool Renderer::ray_build(const Target* picture) {
     const ray::Map map = failed == nullptr && x.matrix_set ? ray::map_of(x.matrix) : ray::Map{};
     if (failed != nullptr || (!x.casters.empty() && !map.ok)) {
         ++x.failures;
-        report_ray_failure(failed != nullptr ? failed : "the light's matrix");
+        if (failed != kNotNoted) report_ray_failure(failed != nullptr ? failed : "the light's matrix");
         x.open = false;
         ray_free();
         return false;
@@ -1482,6 +1498,7 @@ bool Renderer::ray_build(const Target* picture) {
             VkAccelerationStructureDeviceAddressInfoKHR ai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
             ai.accelerationStructure = s.handle;
             s.address = x.address(ctx_.device, &ai);
+            if (memory_watched() != 0) living_memory().structure_born(s.address);
         }
         b.info.dstAccelerationStructure = s.handle;
         b.scratch = (size.buildScratchSize + x.scratch_alignment - 1) / x.scratch_alignment * x.scratch_alignment;
@@ -1504,6 +1521,12 @@ bool Renderer::ray_build(const Target* picture) {
             at += b.scratch;
             infos.push_back(b.info);
             ranges.push_back(b.ranges.data());
+            for (size_t i = 0; memory_watched() != 0 && i < b.geometries.size(); ++i) {
+                if (b.geometries[i].geometryType != VK_GEOMETRY_TYPE_TRIANGLES_KHR) continue;
+                const auto& t = b.geometries[i].geometry.triangles;
+                check_bytes("a structure's vertices", t.vertexData.deviceAddress, VkDeviceSize{t.maxVertex} * t.vertexStride + 12);
+                check_bytes("a structure's indices", t.indexData.deviceAddress, b.ranges[i].primitiveOffset + VkDeviceSize{b.ranges[i].primitiveCount} * 12);
+            }
         }
         x.build(cmd(), static_cast<uint32_t>(infos.size()), infos.data(), ranges.data());
         barrier();
@@ -1636,7 +1659,7 @@ bool Renderer::ray_build(const Target* picture) {
         instances[instance_count++] = i;
         for (uint32_t k = 0; k < g.parts; ++k) {
             MovingThing thing;
-            table[entries++] = light_ground_part(g.first + k, thing);
+            table[entries++] = light_ground_part(*g.place, g.first + k, thing);
             x.entries.push_back({RayShadows::kGround | static_cast<uint32_t>(&g - x.ground.data()) * RayShadows::kGroundParts | k, thing.tested});
         }
     }
@@ -1658,6 +1681,9 @@ bool Renderer::ray_build(const Target* picture) {
         head.depth_step = map.depth_step;
     }
     address_words(f.buffer.address + casters_at, head.casters);
+    f.instances_at = instances_at;
+    f.instances = instance_count;
+    f.entries = entries;
     std::memcpy(f.buffer.mapped, &head, sizeof(head));
     x.skinned_vertices.clear();
     for (const auto& c : x.casters) {
@@ -1696,6 +1722,8 @@ bool Renderer::ray_build(const Target* picture) {
     record(all);
     vkCmdWriteTimestamp2(cmd(), VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, x.queries, 2 * q + 1);
     x.picture = picture;
+    x.structures_of.done();
+    x.built_frame = frame_number_;
     const double ms = now_ms() - start;
     ++x.builds;
     x.casters_seen += x.casters.size();
@@ -1711,6 +1739,9 @@ bool Renderer::ray_build(const Target* picture) {
 bool Renderer::ray_missing(const Texture& t) const {
     const RayShadows& x = *rays_;
     const Target* const from = t.viewed != nullptr ? t.viewed : t.source;
+    // (Of another pass: the title has drawn the picture itself since, the light being off, or will. With the
+    // shadows by rays every map is noted, and the last one's structures stay a while: but a stage's tiles do not.)
+    if (!x.structures_of.there() && (!x.shadows || !x.ground.empty() || x.built_frame + 2 < frame_number_)) return false;
     return x.left_out && x.picture != nullptr && from == x.picture;
 }
 
@@ -1910,6 +1941,7 @@ void Renderer::ray_free() {
     std::erase_if(x.gone, [&](RayShadows::Gone& g) {
         if (g.value > done) return false;
         if (g.structure.handle != VK_NULL_HANDLE) {
+            if (memory_watched() != 0) living_memory().structure_dead(g.structure.address);
             x.destroy(ctx_.device, g.structure.handle, nullptr);
             x.structures.pieces.give(g.structure.memory);
         }
@@ -1924,7 +1956,8 @@ void Renderer::ray_free() {
 // Whether the draw's pixel shader reads the picture the rays stand in for.
 bool Renderer::ray_wanted(const Registers& regs) const {
     const RayShadows& x = *rays_;
-    if (x.picture == nullptr) return false;
+    // (Built long ago: meshes not drawn since are let go, ray_free.)
+    if (x.picture == nullptr || x.built_frame + kUnused / 2 < frame_number_ || (!x.structures_of.there() && !x.ground.empty())) return false;
     const uint32_t base = kResourceBase + (resource::kPsTexture + kShadowSlot) * resource::kWords * 4;
     if ((regs[base + 24] >> 30) != (resource::kTypeValidTexture >> 30)) return false;
     return ((regs[base + 8] << 8) & ~0x700u) == (x.picture->address & ~0x700u);
@@ -1955,16 +1988,83 @@ bool Renderer::ray_skinned(const ShaderModule* vs, const abi::DrawConstants& dc)
 // Whether the title's shadow map has rays in its place now.
 bool Renderer::ray_on() const { return rays_ != nullptr && (rays_->shadows || light_on()); }
 
+void Renderer::ray_pass() {
+    if (rays_ == nullptr) return;
+    RayShadows& x = *rays_;
+    x.structures_of.next();
+    if (x.shadows) return;
+    // (With the traced light alone nobody notes a map while the light is off:
+    // what the last lit one had stands for nothing in this pass.)
+    x.open = x.left_out = false;
+    x.casters.clear();
+    x.matrix_set = false;
+    x.failed = nullptr;
+}
+
+void Renderer::ray_used() {
+    if (rays_ != nullptr && rays_->structures_of.there()) rays_->frames[rays_->frame].value = submitted_ + 1;
+}
+
+void Renderer::ray_picture_gone(VkImageView view) {
+    for (RayShadows::Caster& c : rays_->casters) {
+        if (c.picture == view) c.picture = VK_NULL_HANDLE;
+    }
+}
+
+void Renderer::ray_let_go(const Buffer& b) {
+    if (rays_ == nullptr) return;
+    RayShadows& x = *rays_;
+    const auto in = [&](const RayShadows::Caster& c) { return c.mesh == nullptr && c.vertices >= b.address && c.vertices < b.address + b.size; };
+    if (std::any_of(x.noted.begin(), x.noted.end(), [&](const auto& e) { return in(e.second); })) {
+        x.noted.clear();
+        x.noted_frame = UINT64_MAX - 1;
+    }
+    if (std::any_of(x.cast_people.begin(), x.cast_people.end(), in)) x.cast_frame = UINT64_MAX - 1;
+    if (std::any_of(x.casters.begin(), x.casters.end(), in)) {
+        x.casters.clear();
+        x.structures_of.forget();
+    }
+    x.skinned_frame = UINT64_MAX; // (another may come to lie there)
+}
+
 // What moves, as this pass's structure and its casters' table (0: nothing).
+// Never a former pass's: the one in which a stage's mark is seen first builds
+// none, as the light was off when its map was drawn, and the last there is
+// belongs to the fight before, whose vertices were given back in the menus.
 void Renderer::ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters) {
     structure = casters = 0;
-    if (rays_ == nullptr || rays_->picture == nullptr) return;
+    if (rays_ == nullptr || rays_->picture == nullptr || !rays_->structures_of.there()) return;
     RayShadows::Frame& f = rays_->frames[rays_->frame];
     f.value = submitted_ + 1;
     RayFrame head;
     std::memcpy(&head, f.buffer.mapped, sizeof(head));
     structure = head.structure[0] | VkDeviceAddress{head.structure[1]} << 32;
     casters = head.casters[0] | VkDeviceAddress{head.casters[1]} << 32;
+}
+
+// What this submission's rays read (memory_watch.h).
+void Renderer::ray_check() {
+    const RayShadows& x = *rays_;
+    const RayShadows::Frame& f = x.frames[x.frame];
+    if (f.value != submitted_ + 1 || f.buffer.mapped == nullptr) return;
+    RayFrame head;
+    std::memcpy(&head, f.buffer.mapped, sizeof(head));
+    const auto address = [](const uint32_t* w) { return w[0] | VkDeviceAddress{w[1]} << 32; };
+    if (address(head.structure) == 0) return;
+    check_structure("what moves", address(head.structure));
+    check_bytes("the casters' table", address(head.casters), VkDeviceSize{f.entries} * sizeof(RayCaster));
+    for (uint32_t i = 0; i < f.instances; ++i) {
+        VkAccelerationStructureInstanceKHR one;
+        std::memcpy(&one, f.buffer.mapped + f.instances_at + i * sizeof(one), sizeof(one));
+        check_structure("one of what moves", one.accelerationStructureReference);
+    }
+    for (uint32_t i = 0; i < f.entries; ++i) {
+        RayCaster c;
+        std::memcpy(&c, f.buffer.mapped + (address(head.casters) - f.buffer.address) + i * sizeof(c), sizeof(c));
+        if (address(c.alpha) == 0) continue;
+        check_bytes("a caster's picture", address(c.alpha), VkDeviceSize{((c.size & 0xFFFF) + 3) & ~3u} * (c.size >> 16));
+        check_bytes("a caster's corners", address(c.corners), 12);
+    }
 }
 
 // The same casters for the traced light, in their table's order.
@@ -1975,9 +2075,14 @@ void Renderer::ray_things(std::vector<MovingThing>& out) const {
         if ((which & RayShadows::kGround) != 0) {
             const GroundTile& g = x.ground[(which & ~RayShadows::kGround) / RayShadows::kGroundParts];
             MovingThing& t = out.emplace_back();
-            light_ground_part(g.first + which % RayShadows::kGroundParts, t);
+            light_ground_part(*g.place, g.first + which % RayShadows::kGroundParts, t);
             std::memcpy(t.world, g.world, sizeof(t.world));
             continue;
+        }
+        if (which >= x.casters.size()) { // (the map was cleared again since: nothing is known of them any more)
+            if (memory_watched() != 0) std::fprintf(stderr, "ttt2: GPU: ADDRESS CHECK: frame %llu: the casters of this pass are gone, %zu of them listed\n", static_cast<unsigned long long>(frame_number_), x.entries.size());
+            out.clear();
+            return;
         }
         const RayShadows::Caster& c = x.casters[which];
         MovingThing& t = out.emplace_back();

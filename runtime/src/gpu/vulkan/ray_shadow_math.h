@@ -252,6 +252,18 @@ inline bool ray_front_is_front(const Matrix& m, const Matrix& world, bool up, bo
 
 // ---------------------------------------------------------------- memory
 
+// Whether what was built is this pass's. A pass is a frame's picture or an
+// extra frame's; what a former one built names memory of the title's that may
+// be gone (a fight's, given back in the menus after it), however good the
+// structures themselves still are.
+struct ThisPass {
+    uint64_t pass = 1, built = 0;
+    void next() { ++pass; }
+    void done() { built = pass; }
+    void forget() { built = 0; }
+    bool there() const { return built == pass; }
+};
+
 // Pieces of blocks of one size, the first place that fits.
 class Pieces {
 public:

@@ -946,8 +946,8 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
         b.air_bursts = to(air_bursts.address);
     }
     tell();
-    spread(Passes::kAirPass, cells, 1, 256);
-    if (bursts != 0) spread(Passes::kAirBurstsPass, cells, 1, 128);
+    spread(Passes::kAirPass, cells, 1, fewer(256));
+    if (bursts != 0) spread(Passes::kAirBurstsPass, cells, 1, fewer(128));
 
     step("back from the card");
     out.rest.resize(points);
