@@ -42,8 +42,7 @@ Hand bridge() {
     for (uint32_t m = 15; m <= 19; ++m) h.lids.push_back({4, m, 0, 99});
     h.under_lids = {{3, 13, 0, 9}, {3, 13, 13, 15}};
     h.movers = {{1, 0, 1}};
-    // The police car's roof, red and blue: lit while the title draws their glow.
-    h.flashes = {{{{2, 1, 4}}, {2.0f, 0.06f, 0.12f}}, {{{2, 5, 6}}, {0.05f, 0.25f, 1.0f}}};
+    // (The halos over the police car's roof, 2/1 to 2/6, are never drawn in a fight: no light of theirs.)
     h.loose = {{5, 3, 21}}; // stones of the floor and of the rail
     h.marks = {{2, 0, 0}, {4, 15, 17}, {4, 20, 20}};
     h.overcast = true;

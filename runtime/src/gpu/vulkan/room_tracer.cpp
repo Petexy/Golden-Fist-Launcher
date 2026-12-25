@@ -736,7 +736,6 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
                 const float at = (static_cast<float>(j) + 0.5f) / kBurstPlaces * sum;
                 while (k + 4 < p.size() && so_far + std::max(p[k + 3], 0.0f) < at) so_far += std::max(p[k + 3], 0.0f), k += 4;
                 std::memcpy(&list[(size_t{i} * kBurstPlaces + j) * 4], &p[k], 12);
-                list[(size_t{i} * kBurstPlaces + j) * 4 + 3] = scene.bursts[i].from;
             }
             b.burst_left[i] = scene.bursts[i].seen;
         }
@@ -1014,7 +1013,6 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.shades = scene.shades;
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
     out.field = scene.field;
-    out.flashes = scene.flashes;
     out.outdoors = scene.outdoors;
     out.sight = scene.sight;
     out.hair = scene.hair;

@@ -408,12 +408,11 @@ void bring(vec3 o, vec3 d, bool first, bool bursts, out vec3 light, inout float 
 // Sample j of n of a burst from o: the way, how far, and what it gives square on.
 float burst_light(uint b, uint j, uint n, vec3 o, out vec3 way, out float far) {
     uint k = min(uint((float(j) + any()) / float(n) * BURST_PLACES), uint(BURST_PLACES) - 1u);
-    vec4 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k];
-    vec3 m = q.xyz - B.burst_middle.xyz;
-    way = q.xyz - o;
+    vec3 q = Rows(B.burst_places).v[min(b, 7u) * uint(BURST_PLACES) + k].xyz, m = q - B.burst_middle.xyz;
+    way = q - o;
     far = max(length(way), 1.0);
     way /= far;
-    return (q.w > 0.0 ? q.w * q.w : dot(m, m)) / (far * far);
+    return dot(m, m) / (far * far);
 }
 vec3 air_place(uint c) {
     uvec3 n = B.air_count.xyz;

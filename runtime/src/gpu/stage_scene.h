@@ -74,14 +74,6 @@ struct Hand {
     RoomScene::Air air;
     Vec3 fight;                      // its middle, at chest height
     std::vector<float> burst_seen;   // what far houses leave of each burst
-    // Lamps the title puts on and off by drawing their glow or not: one light for the glows of those
-    // models, from where they stand (RoomLight::Flash), and what it throws on a surface `from` mm off (times pi) when all of them show.
-    struct Flash {
-        std::vector<Models> glows;
-        float colour[3];
-        float from = 4000;
-    };
-    std::vector<Flash> flashes = {};
     std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
     std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
     std::vector<Models> stands = {}; // shown in both states: where the stage stands is known by them as well (needed where nothing of `marks` is in the title's shadow picture)
@@ -149,7 +141,7 @@ Hand::Sun chosen_sun(const Hand::Sun& sun, const char* asked);
 // something is missing or damaged; then the scene is not to be used.
 bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene, std::string& why);
 
-// The fireworks' points and shares into the scene, before its flashes.
+// The fireworks' points and shares into the scene.
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene);
 
 } // namespace cafe::gpu::stage

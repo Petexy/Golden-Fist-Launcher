@@ -1166,7 +1166,6 @@ struct Renderer::LightPlace {
     std::vector<List> draws;
     std::vector<RoomLight::OwnLook> painted, plain;
     std::vector<RoomLight::Loose> shades, water;
-    std::vector<RoomLight::Flash> flashes;
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: plain_mirrors)
     float sight = 9e5f, hair = 0;
@@ -1282,9 +1281,6 @@ struct Renderer::RayLight {
     uint64_t clocked = 0;
     float burst_strength = 90.0f;
     std::vector<fireworks::Light> burning;
-    // The glows of lamps that go on and off (RoomLight::Flash): how bright this
-    // pass's draws have shown each, and the pass's before, whose light is given.
-    std::vector<float> glows, last_glows;
 
     Buffer reached;
     uint64_t beams_done = 0;
@@ -1748,7 +1744,6 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.painted = room.painted;
     x.plain = room.plain;
     x.water = room.water;
-    x.flashes = room.flashes;
     x.shades = room.shades;
     x.outdoors = room.outdoors;
     std::copy(room.sky, room.sky + 3, x.sky);
@@ -2247,8 +2242,6 @@ void Renderer::light_pass() {
         x.place().meshes_shown.forget();
     }
     x.drew.clear();
-    std::swap(x.glows, x.last_glows);
-    x.glows.clear();
     // (The room's place comes from its mark; the parts' step from that pass
     // carries it into the next one, before the mark is drawn.)
     if (x.marked_now) {
@@ -2546,32 +2539,6 @@ bool Renderer::light_ground_build(LightPlace& x, const std::function<void(const 
     return good;
 }
 
-// A draw that may be the glow of such a lamp (RoomLight::Flash): how bright it is.
-void Renderer::light_glow(const Draw& d, const float* world, const std::function<float()>& bright) {
-    RayLight& x = *light_;
-    const std::vector<RoomLight::Flash>& all = x.place().flashes;
-    if (std::none_of(all.begin(), all.end(), [&](const RoomLight::Flash& f) { return f.indices == d.count; })) return;
-    if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return;
-    const uint32_t strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count);
-    float stage[16], back[16];
-    light_stage(stage);
-    turned_back(stage, back);
-    x.glows.resize(all.size(), 0.0f);
-    float least = 500;
-    size_t best = all.size();
-    for (size_t i = 0; i < all.size(); ++i) {
-        if (all[i].indices != d.count || all[i].strip != strip || x.glows[i] > 0) continue;
-        float off = 0;
-        for (int c = 0; c < 3; ++c) {
-            const float at = world[12] * back[c] + world[13] * back[4 + c] + world[14] * back[8 + c] + back[12 + c] - all[i].at[c];
-            off += at * at;
-        }
-        off = std::sqrt(off);
-        if (off < least) least = off, best = i;
-    }
-    if (best != all.size()) x.glows[best] = std::clamp(bright(), 0.0f, 1.0f);
-}
-
 // A draw of the scene, its constants known: where the stage's marks and parts stand.
 void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const abi::DrawConstants& dc, const uint32_t* vb_address,
                           const Target* color, const Target* depth) {
@@ -2589,18 +2556,15 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
     std::memcpy(world, at.host, 64);
     // (What stands before the camera fades away first: blended, by the fourth
     // number of its pixel block 8's row 10. What is behind it is seen then.)
-    const auto strength = [&] {
+    const auto faded = [&] {
         constexpr uint32_t kRow = 160;
         const abi::Buffer& p = dc.ps_cb[8];
         float row[4];
         DeviceBytes there;
-        if (!((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) || p.size < kRow + 16 || !locate_bytes((p.address_lo | uint64_t{p.address_hi} << 32) + kRow, 16, there) || there.host == nullptr) return 1.0f;
+        if (!((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) || p.size < kRow + 16 || !locate_bytes((p.address_lo | uint64_t{p.address_hi} << 32) + kRow, 16, there) || there.host == nullptr) return false;
         std::memcpy(row, there.host, sizeof(row));
-        return row[3];
+        return row[3] < 0.999f;
     };
-    const auto faded = [&] { return strength() < 0.999f; };
-    // (The glow of a lamp that goes on and off: all of them can be one square, each at its own place.)
-    if (!map && d.source == Draw::kIndexBuffer && d.host_indices == nullptr && finite(world, 16)) light_glow(d, world, strength);
     bool read = false, there = false;
     float place[3] = {};
     const auto first_vertex = [&] {
@@ -2727,14 +2691,11 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         t.reach = words(x.reached.address);
         // The bursts that burn now, by the stage's clock (the fourth row's third number of the vertex block 8).
         light_clock(vs, dc);
-        for (const fireworks::Light& b : x.burning) {
-            if (b.burst >= std::size(t.burst)) continue;
-            for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
-        }
-        for (size_t i = 0; i < std::min(x.last_glows.size(), x.place().flashes.size()); ++i) {
-            const RoomLight::Flash& g = x.place().flashes[i];
-            if (g.burst >= std::size(t.burst)) continue;
-            for (int c = 0; c < 3; ++c) t.burst[g.burst][c] += g.colour[c] * x.last_glows[i] / 3.14159265f;
+        if (x.show && !x.burning.empty()) {
+            for (const fireworks::Light& b : x.burning) {
+                if (b.burst >= std::size(t.burst)) continue;
+                for (int c = 0; c < 3; ++c) t.burst[b.burst][c] = b.colour[static_cast<size_t>(c)] / 3.14159265f;
+            }
         }
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
         // (TTT2_RT_LIGHT_RAYS and _OPTIONS: others, to see what each part takes.)
@@ -2880,8 +2841,7 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.room = words(p.top_address);
     t.bursts = words(p.burst_seen);
     t.air_bursts = words(p.burst_air);
-    const auto glows = [](const float (&b)[4]) { return b[0] > 0 || b[1] > 0 || b[2] > 0; };
-    t.many[2] = std::any_of(std::begin(t.burst), std::end(t.burst), glows) ? p.bursts : 0;
+    t.many[2] = p.bursts != 0 && light_->show && !light_->burning.empty() ? p.bursts : 0;
     if (t.many[2] != 0 && bursts_in_air) t.air = words(p.air_now.address);
     t.many[1] = p.beams;
     t.strength[2] = p.sight;

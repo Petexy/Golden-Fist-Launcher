@@ -119,16 +119,6 @@ struct RoomLight {
     std::vector<Loose> loose;
     std::vector<Loose> shades; // light and shadow painted on layers of their own (known the same way): not drawn
     std::vector<Loose> water;  // what has kWater (a small pane has too few indices to be known by them alone)
-    // Lamps the title itself puts on and off: the glow it draws for each, known
-    // by its strip and where it stands. As bright as the glow is, now and then:
-    // so much of a burst's light (below), whose share stands on every point.
-    struct Flash {
-        uint32_t indices = 0, strip = 0;
-        float at[3] = {};
-        uint32_t burst = 0;
-        float colour[3] = {};
-    };
-    std::vector<Flash> flashes;
 
     // Ground in tiles that stand in the world and repeat for ever, while the
     // rest of the stage goes and turns with the fight: each is drawn where it

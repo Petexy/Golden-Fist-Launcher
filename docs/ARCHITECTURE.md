@@ -1091,9 +1091,6 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   not where a wall is one sheet of rock with the day behind it.
 - **Lamps the title says little of**: `dull_lamps` are lit ones it draws no
   brighter than a wall, `lit` names one burning piece of a part by its place.
-  `flashes` go on and off (a police car's roof): their light is there while
-  the title draws their glow, as bright as that is, with a share of its own at
-  every point as a burst has.
 - **Which state a stage is in**: what one state alone shows are its `marks`.
   Where none of them is in the title's shadow picture, `stands` names what
   both states show: that says where the stage stands before the first fighter,

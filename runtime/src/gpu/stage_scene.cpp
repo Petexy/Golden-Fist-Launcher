@@ -438,25 +438,6 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (std::none_of(scene.painted.begin(), scene.painted.end(), [&](const RoomLight::OwnLook& o) { return o.indices == one.indices && o.strip == one.strip; })) scene.painted.push_back(one);
         }
     }
-    for (const Hand::Flash& f : hand.flashes) {
-        RoomScene::Burst& burst = scene.bursts.emplace_back();
-        burst.from = f.from;
-        const size_t first = scene.flashes.size();
-        for (const Model& m : models) {
-            const auto parts = one_of(f.glows, m) && m.placement ? read_model(Reader{*m.file}, m.at) : std::nullopt;
-            if (!parts || parts->empty()) continue;
-            const Part& p = parts->front();
-            const Vec3 at = m.placement->matrix.placed({0, 0, 0});
-            scene.flashes.push_back({p.indices, RoomLight::strip_hash(m.file->data() + p.strip, p.indices), {at[0], at[1], at[2]}, static_cast<uint32_t>(scene.bursts.size() - 1), {}});
-        }
-        const float share = 1 / static_cast<float>(std::max<size_t>(scene.flashes.size() - first, 1));
-        for (size_t i = first; i < scene.flashes.size(); ++i) {
-            RoomLight::Flash& o = scene.flashes[i];
-            for (int c = 0; c < 3; ++c) o.colour[c] = f.colour[c] * share;
-            burst.points.insert(burst.points.end(), {o.at[0], o.at[1], o.at[2], share});
-        }
-        if (burst.points.empty()) return no("the glow of a lamp is not there");
-    }
     std::map<uint32_t, int32_t> picture_numbers;
     const auto picture = [&](uint32_t id) { return picture_numbers.try_emplace(id, static_cast<int32_t>(picture_numbers.size())).first->second; };
     if (!read_field(models, hand, scene.field, picture)) return no("a tile of its ground is damaged");
@@ -664,12 +645,9 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
 }
 
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene) {
-    constexpr size_t kMost = 8;
-    const size_t many = std::min<size_t>(show.size(), kMost - std::min(scene.bursts.size(), kMost));
-    scene.bursts.insert(scene.bursts.begin(), many, {});
-    for (RoomLight::Flash& f : scene.flashes) f.burst += static_cast<uint32_t>(many);
-    for (size_t b = 0; b < many; ++b) {
-        RoomScene::Burst& o = scene.bursts[b];
+    scene.bursts.clear();
+    for (size_t b = 0; b < std::min<size_t>(show.size(), 8); ++b) {
+        RoomScene::Burst& o = scene.bursts.emplace_back();
         for (const fireworks::Point& p : show.points(b)) o.points.insert(o.points.end(), {p.place[0], p.place[1], p.place[2], p.share});
         if (b < hand.burst_seen.size()) o.seen = hand.burst_seen[b];
     }

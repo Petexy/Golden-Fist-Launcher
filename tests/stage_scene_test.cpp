@@ -274,15 +274,6 @@ void outdoors() {
     const auto colour_of = [&](uint32_t material, uint32_t vertex) { return s.vertices[first_of(material)->corner[0] + vertex].colour; };
     assert(near(colour_of(0, 0)[0], 1.4f) && near(colour_of(0, 0)[1], 0.7f) && near(colour_of(0, 0)[3], 1));
     assert(near(colour_of(4, 0)[1], 0.5f) && near(colour_of(4, 4)[0], 1.5f) && near(colour_of(4, 7)[2], 1.5f) && near(colour_of(3, 0)[0], 1) && near(colour_of(3, 4)[1], 0.5f));
-    // Lamps that go on and off with the glow the title draws: a burst's share for each group, from where its glows stand; behind the fireworks'.
-    other = h;
-    other.flashes = {{{{0, 0, 1}}, {4, 2, 0}, 3000}};
-    assert(read_scene(files, other, s, why) && s.bursts.size() == 1 && s.bursts[0].points.size() == 8 && s.bursts[0].from == 3000 && near(s.bursts[0].points[3], 0.5f));
-    assert(s.flashes.size() == 2 && s.flashes[0].indices == 5 && s.flashes[0].burst == 0 && near(s.flashes[0].colour[0], 2) && near(s.flashes[0].at[2], -5000) && near(s.flashes[0].at[1], 1000));
-    assert(near(s.flashes[1].at[0], 0) && near(s.bursts[0].points[2], -5000));
-    other.flashes = {{{{3, 0, 1}}, {4, 2, 0}}};
-    assert(!read_scene(files, other, s, why) && !why.empty());
-
     // Another sun, to choose it by.
     const Hand::Sun sun{90, 30, {2, 1, 0.5f}}, two = chosen_sun(sun, "10,20"), three = chosen_sun(sun, "10,20,0.5");
     assert(two.heading == 10 && two.height == 20 && two.light[0] == 2 && three.light[0] == 1 && three.light[2] == 0.25f);
