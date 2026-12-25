@@ -1047,7 +1047,7 @@ void Renderer::swap() {
     if (trace_shaders_) trace_shader_frame();
     if (rays_ != nullptr) ray_statistics();
     if (light_ != nullptr) light_statistics();
-    light_pass();
+    light_pass(true);
     frame_late_pipelines_ = 0;
     update_shadows();
     evict_unused();
