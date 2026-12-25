@@ -1134,6 +1134,26 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   own like a burst of fireworks, and gives the light of the moment the title's
   draw shows. `dull_lamps` are lit ones it draws no
   brighter than a wall, `lit` names one burning piece of a part by its place.
+- **Lights that move**: `passings` are a train's lit windows, a row of bursts
+  along its way, each so bright as much of the train is before it; the draws
+  of its cars say how far it has come. `thrown` makes a lamp of the picture
+  the title throws over a place from texture slot 11: place and way come out
+  of the title's own matrix, one ray a pixel asks whether a fighter is in its
+  way. `rides`: a second body that goes past the first one for ever (a hotel
+  round a lift). It is parked 2 km below it in the same room, so that a place
+  says which body it belongs to; rays from what stands ask it too, where it is
+  now, or while the room is made at any moment of the ride. A lamp's `reaches`
+  and `haze` are how far its beam shows and how strongly.
+- **Arctic Dream's deep snow** (`deep_snow`, `gpu/deep_snow.h`) is no part of
+  the stage's files: its blocks are known by their draws, lit as ground, and
+  stand among what moves, one picture late, with normals of our own. The ice
+  under it sends its own mirror rays (`field_mirrors`), but not while the snow
+  lies on it.
+- **Faults of the files**: a model that is another's mirror kept its normals:
+  the reader turns those of one-sided parts that look into the wall. `faces`
+  names flat things whose corners have the direction of another side. Triangles
+  so far off that they have light at their corners alone share it with those
+  they meet there (`join_corners()`), or their few rays show as a chequer.
 - **What stays the title's**: `as_is` parts go on with the title's light and are
   no part of the room (paper lanterns that fly, puppets before a lit sheet).
   The sky's small parts, a moon on four corners, keep their look too.
