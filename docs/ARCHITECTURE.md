@@ -992,6 +992,15 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   vertex (`RoomLight::loose`) and stand in the light's way from the next frame
   on; they have the air's light. Should the second place not be ready, the
   title's light takes over there, whole, and stays.
+- **The air's light** (what moves is lit by it): a grid of points with nine
+  numbers each for all that comes from around, and a list of the eight
+  strongest lamps a cell. A corner holds every lamp that one of its cells
+  leaves out, and the others take it off their lists there (`share_air()`):
+  none is lost, none counts twice. Where nearly all light comes from one side
+  the nine numbers would say less than nothing on the other: they are flattened
+  just so far that every way keeps four fifths of its light. On some stages the
+  title takes light away where a fighter faces the camera (its settings'
+  "DrakLight"): not under ours (`tl_no_dark`).
 - **Scenery far off** (`RoomLight::kFar`: houses with lit windows, chains of
   bulbs) keeps the title's own light in the title's shader, and is in the
   light's way like all else.
@@ -1121,7 +1130,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   than on another, light and picture multiplied as the screen shows them would
   leave the dim part black: there the light is worked out as it is
   (`throws` 2.2) and shown to the power `shown` (1 / 2.2), and the `eye` is
-  open so many times as long as the camera is lower than a height. A light's ray goes
+  open so many times as long as the camera is lower than a height (`above`:
+  else, over the same place); it closes at once and opens by 6 % a picture,
+  so what falls through the sun into a dark hall is not burnt. A light's ray goes
   on past a one-sided sheet of the mesh it left (made for a curtain's folds);
   not where a wall is one sheet of rock with the day behind it.
   A sheet of sky the title adds to the sky behind it is a hole in that. A
