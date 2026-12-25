@@ -551,7 +551,7 @@ void main() {
 // shines by itself, then with what the turn before found. One way serves the
 // room's light and all bursts.
 constexpr std::string_view kThrown = R"(
-const float MORE_RAYS = 16.0;
+const float MORE_RAYS = 16.0, MORE_NEAR = 12000.0; // mm
 layout(local_size_x = 64) in;
 void main() {
     uint i = job.first + gl_GlobalInvocationID.x;
@@ -562,8 +562,8 @@ void main() {
     // (A small triangle has too few points to even its grain out.)
     uint n = job.rays * (p.grid.steps.x * p.grid.steps.y <= 4u ? 4u : 1u), behind_ones = 0u;
     // (Where the sky comes in through a gap alone, few ways find it: the darker the turn before left a place against the sky, the
-    // more it takes. Not by what this turn's own ways find: that would make it darker than it is. A place without any light: none.)
-    if (B.night.w != 0.0 && job.turn == LAST_TURN) {
+    // more it takes, round the fight. Not by what this turn's own ways find: that would make it darker than it is. A place without any light: none.)
+    if (B.night.w != 0.0 && job.turn == LAST_TURN && distance(p.p, B.burst_middle.xyz) < MORE_NEAR) {
         float before = bright(colour(Words(B.now).v[i])), open = bright(B.sky.xyz);
         if (before > 1e-6) n = uint(float(n) * clamp(0.1 * open / before, 1.0, MORE_RAYS));
     }
