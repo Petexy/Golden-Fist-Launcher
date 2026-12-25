@@ -1103,7 +1103,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   alone: another wall that may be hidden some other time still stands then.
   The side of a hole under a lid counts as ground under it. A wall in both
   lists has its light where it lies inside another such wall worked out as if
-  that one was gone: its end is seen when the title hides the other. Far parts keep the title's picture and
+  that one was gone: its end is seen when the title hides the other.
+  So is an upright face of an under_lids part that is never hidden, inside the
+  thick corner of a wall that is. Far parts keep the title's picture and
   the picture it mirrors. A layer blended over the ground takes the light of
   that ground at its pixel. Still parts that the title gives a key light of
   its own, as people have, take the room's light with the title's relief.
