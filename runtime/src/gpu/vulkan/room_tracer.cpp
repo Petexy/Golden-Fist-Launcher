@@ -1004,6 +1004,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::memcpy(out.gloss, scene.gloss, sizeof(out.gloss));
     out.added = scene.added;
     out.marks = scene.marks;
+    out.settings = scene.settings;
     out.shown = scene.shown;
     out.eye = scene.eye;
     out.own_looks = scene.own_looks;

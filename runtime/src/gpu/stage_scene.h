@@ -77,6 +77,7 @@ struct Hand {
     std::vector<Models> loose;       // pieces that break off (their files stand by all the time)
     std::vector<Models> marks;       // shown in this state alone: it is known by them among a frame's draws
     std::vector<Models> stands = {}; // shown in both states: where the stage stands is known by them as well (needed where nothing of `marks` is in the title's shadow picture)
+    float settings = 0;              // RoomLight's: the first number of "IBLParam" in this state's set, where the set changes in the picture of the break
     bool strongest_leads = false;    // RoomLight's
     bool flat_mirror;                // floors mirror as strongly from above as from the side
     uint32_t triangles;              // the room's: another number is another version of the game

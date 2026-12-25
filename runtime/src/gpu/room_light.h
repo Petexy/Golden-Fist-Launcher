@@ -208,6 +208,22 @@ struct RoomLight {
         bool alone = true; // (else shown in the other state too: it says where the stage stands, not which state it is)
     };
     std::vector<Mark> marks;
+    // The title has two sets of settings for a stage, before and after a break.
+    // On some it changes them in the very picture of the break, where the marks
+    // come too late for all that is drawn before them: a number of the set that
+    // goes with this state (0: not told by it).
+    float settings = 0;
+    // Whether they say so now: only in the picture in which they change (on
+    // other stages, and on the way back, they can come later than the marks).
+    struct Told {
+        float last = 0;
+        bool changed(float now, float here, float other) {
+            const auto same = [](float a, float b) { return a > b - 1e-3f && a < b + 1e-3f; };
+            const bool so = here != 0 && other != 0 && same(last, here) && same(now, other) && !same(here, other);
+            last = now;
+            return so;
+        }
+    };
 
     // Whether every index leads into its table and every number is one.
     bool sound(std::string& why) const;

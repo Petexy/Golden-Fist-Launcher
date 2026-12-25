@@ -1141,6 +1141,7 @@ private:
 // each worked out for itself, with all of it that is there then.
 struct Renderer::LightPlace {
     std::vector<RoomLight::Mark> marks;
+    float settings = 0;
     std::vector<RoomLight::Added> added;
     std::vector<RoomLight::OwnLook> own_looks;
     std::vector<RoomLight::Loose> loose;
@@ -1310,6 +1311,7 @@ struct Renderer::RayLight {
     ShownMeshes::View view{}; // its camera, in the world
     float marked[16] = {};
     bool marked_alone = false; // (that mark is this state's alone)
+    RoomLight::Told told;
     bool marked_now = false, stage_now = false; // (stage_now: `stage` is this pass's)
 
     std::unordered_map<const ShaderModule*, VertexLight> vertex_lights;
@@ -1738,6 +1740,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     if (room.pictures.empty() || room.pictures.size() > whole.many) return no();
     Errands errands(ctx_, queue_mutex_);
     x.marks = room.marks;
+    x.settings = room.settings;
     x.added = room.added;
     x.own_looks = room.own_looks;
     x.loose = room.loose;
@@ -2567,6 +2570,19 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         std::memcpy(row, there.host, sizeof(row));
         return row[3] < 0.999f;
     };
+    if (map && x.places[1] != nullptr && x.places[0]->settings != 0) { // (its settings: bound for the picture's draws, whether this one reads them or not)
+        constexpr uint32_t kSettings = 6, kRow = 15 * 16;
+        const abi::Buffer& s = dc.vs_cb[kSettings];
+        DeviceBytes there;
+        float now;
+        if (s.size >= kRow + 4 && locate_bytes((s.address_lo | uint64_t{s.address_hi} << 32) + kRow, 4, there) && there.host != nullptr) {
+            std::memcpy(&now, there.host, 4);
+            if (x.told.changed(now, x.place().settings, x.places[1 - x.here]->settings) && x.changed != x.pass) {
+                x.changed = x.pass;
+                x.here = 1 - x.here;
+            }
+        }
+    }
     bool read = false, there = false;
     float place[3] = {};
     const auto first_vertex = [&] {

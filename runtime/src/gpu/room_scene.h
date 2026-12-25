@@ -66,6 +66,7 @@ struct RoomScene {
     float gloss[7] = {};                      // as RoomLight's
     std::vector<RoomLight::Added> added;      // as RoomLight's
     std::vector<RoomLight::Mark> marks;       // as RoomLight's
+    float settings = 0;                       // as RoomLight's
     std::vector<RoomLight::OwnLook> own_looks;
     std::vector<RoomLight::OwnLook> painted, plain;
     std::vector<RoomLight::Loose> loose, shades, water;

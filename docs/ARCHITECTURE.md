@@ -1095,7 +1095,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
 - **Which state a stage is in**: what one state alone shows are its `marks`.
   Where none of them is in the title's shadow picture, `stands` names what
   both states show: that says where the stage stands before the first fighter,
-  and the marks among the scene's own draws still say which state it is.
+  and the marks among the scene's own draws still say which state it is. What
+  is drawn before them has the light of the state before, for one picture;
+  where the title changes its set of settings in that picture as well,
+  `settings` names a number of it, and nothing is late.
 - **Ground that repeats and what moves** (`RoomLight::Field`): on such a stage
   the scenery goes and turns with the fight, only the ground's tiles stand
   still in the world, each where it is the nearest to the fight. No light can

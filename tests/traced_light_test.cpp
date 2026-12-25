@@ -296,6 +296,13 @@ RoomLight small_room() {
 
 void rooms() {
     std::string why;
+    { // the title's settings change with a break: told once, in that picture, and not where a stage says nothing of them
+        RoomLight::Told told;
+        assert(!told.changed(16.3f, 16.3f, 16) && !told.changed(16.299995f, 16.3f, 16) && told.changed(16, 16.3f, 16));
+        assert(!told.changed(16, 16, 16.3f)); // (the other state is the one that is there now)
+        assert(!told.changed(16, 16.3f, 16)); // (the marks said it is whole again before they changed back: they stay right)
+        assert(told.changed(16.3f, 16, 16.3f) && !told.changed(16, 0, 0) && !told.changed(10, 16, 10.5f));
+    }
     assert(small_room().sound(why));
     const auto broken = [&](auto change) {
         RoomLight r = small_room();
