@@ -189,6 +189,35 @@ std::vector<Material> read_materials(const Reader& r, uint64_t at) {
     return good ? out : std::vector<Material>{};
 }
 
+std::vector<Known> read_known(const Reader& r, uint64_t at) {
+    std::vector<Known> out;
+    Frame f;
+    const bool good = each_part(r, at, f, [&](uint64_t p, uint32_t) {
+        Known& o = out.emplace_back();
+        // (What a kind says: read_model. 0x10 and what is over it: with bones; its places stand in a table of their own then.)
+        const uint32_t kind = r.u8(p + 14), look = r.u8(p + 15), sets = look >> 4, colour = look & 0xF, total = r.u16(p + 12);
+        const uint64_t v = f.vertices + r.u32(p + 4);
+        o.indices = r.u16(p + 32);
+        o.strip = f.indices + r.u32(p);
+        if (!r.holds(o.strip, uint64_t{o.indices} * 2)) return false;
+        if (o.indices == 0 || total == 0 || (colour != 0 && colour != 2 && colour != 4) || sets > 4) return true;
+        if (kind == 6 || kind == 7) {
+            const uint32_t stride = (kind == 7 ? 36 : 20) + 2 * colour + 4 * sets, first = r.u16(o.strip);
+            const uint64_t a = v + uint64_t{first < total ? first : 0} * stride;
+            o.place = Vec3{r.f32(a), r.f32(a + 4), r.f32(a + 8)};
+            o.good = true;
+        } else if ((kind & 0xF0) != 0 && 2 * colour + 4 * sets != 0) {
+            o.rows = v;
+            o.stride = 2 * colour + 4 * sets;
+            o.count = total;
+            if (!r.holds(v, uint64_t{total} * o.stride)) return false;
+            o.good = true;
+        }
+        return true;
+    });
+    return good && !r.bad ? out : std::vector<Known>{};
+}
+
 std::optional<std::vector<Part>> read_model(const Reader& r, uint64_t at) {
     std::vector<Part> parts;
     Frame f;

@@ -92,7 +92,7 @@ Hand upper_deck() {
         h.lamp_parts.push_back(p);
     }
     h.thin_one_sided = {{4, 12, 13, 13}, {4, 21, 2, 2}}; // a plant in a pot
-    for (const Hand::Models& m : std::initializer_list<Hand::Models>{{4, 19, 20}, {4, 32, 37}}) h.movers.push_back(m); // chain and plates on the railing
+    h.movers.push_back({4, 19, 20}); // chain and plates on the railing (those of 4/32 to 4/37 are too small to be known again: no shadow of theirs)
     hang(h, kCage, kDown, {{8010, 7600, -4260}, {8000, 7600, 1250}, {8010, 7580, 6720}, {8720, 7920, -7980}, {12260, 7750, 12040}, {12950, 7740, 9230}, {14700, 10250, -5300}, {8720, 10080, 13700}, {-11840, 8510, 8360}});
     hang(h, kDimCage, kDown, {{-15040, 7180, 7700}}); // (fallen between the pipes)
     hang(h, kWhiteCage, kDown, {{-8000, 9510, 11970}, {-1000, 9510, 11970}, {6030, 9510, 25000}});
@@ -100,7 +100,9 @@ Hand upper_deck() {
     hang(h, kTube, {-1, 0, 0}, {{14850, 9770, 7000}});
     h.marks = {{4, 15, 15}, {4, 17, 18}, {4, 26, 26}, {4, 39, 39}}; // (all in the title's shadow picture)
     // What the title hides when it stands before its camera, and the deck under it.
-    for (uint32_t m = 15; m <= 26; ++m) h.lids.push_back({4, m, 0, 99});
+    for (uint32_t m = 15; m <= 26; ++m) {
+        if (m != 22 && m != 23) h.lids.push_back({4, m, 0, 99});
+    }
     // (The pipes' channel beside the deck has a sheet over it that is seen from below alone: one looks through it, so light goes through too.)
     h.lids.push_back({4, 10, 17, 17});
     h.under_lids = {{4, 10, 4, 11}, {4, 10, 15, 17}, {4, 10, 20, 24}}; // (the ground of the fight, not that behind the pipes, 4/10/18: it lies in the light of the lamps on the wall over it)

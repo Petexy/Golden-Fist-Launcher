@@ -497,6 +497,19 @@ void left_out() {
     assert(out() == 7);
     shown.forget();
     assert(out() == 0 && shown.left_out() == 0);
+    // What this state alone has, when it is gone: missed though in view, and not for being in the way.
+    const float here[3] = {0, 1000, -4000}, beyond[3] = {3000, 1000, -15000};
+    assert(!shown.gone(view, here)); // (no mark: nothing of it is this state's alone)
+    r.marks = {{200, {1, 0, 0}}, {300, {2, 0, 0}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, {}, false}};
+    ShownMeshes marked(r);
+    marked.drew(200, r.drawn[1].start, r.drawn[1].at), marked.next(view);
+    assert(!marked.gone(view, here)); // one of the two is still there
+    marked.next(view);
+    assert(marked.gone(view, here) && !marked.gone(view, beyond)); // (the fight is behind it: it may be hidden for the camera)
+    ShownMeshes::View away = view;
+    away.back[2] = -1;
+    marked.next(away);
+    assert(!marked.gone(away, here)); // not in view
     // A draw with as many indices of another make says nothing; a room from a file knows no draws.
     const float start[3] = {9, 0, 0};
     shown.drew(100, start, r.drawn[0].at), draw(1), draw(2), shown.next(view);

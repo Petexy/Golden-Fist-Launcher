@@ -768,6 +768,7 @@ shared uvec2 rode[1024];
 shared uint bad;
 void main() {
     uint c = min(job.first + gl_WorkGroupID.x, B.air_count.w - 1u), r = gl_LocalInvocationIndex;
+    seed = mixed(c * 64u + r); // (a hole in the sky is met by chance)
     if (r == 0u) bad = 0u;
     barrier();
     vec3 p = air_place(c);

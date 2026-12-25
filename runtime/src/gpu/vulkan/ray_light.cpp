@@ -1177,7 +1177,7 @@ struct Renderer::LightPlace {
     };
     std::vector<List> draws;
     std::vector<RoomLight::OwnLook> painted, plain;
-    std::vector<RoomLight::Loose> shades, water, small_looks, as_is;
+    std::vector<RoomLight::Loose> shades, water, small_looks, small_painted, as_is;
     RoomLight::Ride ride;
     std::vector<RoomLight::Flare> flares;
     std::vector<RoomLight::Passing> passings;
@@ -1337,6 +1337,12 @@ struct Renderer::RayLight {
     ShownMeshes::View view{}; // its camera, in the world
     float marked[16] = {};
     bool marked_alone = false; // (that mark is this state's alone)
+    // A wall that only goes (RoomLight::Loose::torn): its pieces were seen to fly while the light of the state without it
+    // was not there yet, or nobody saw them, but the wall was missed in so many pictures running.
+    static constexpr uint32_t kMissed = 8;
+    bool torn = false, tears = false; // (tears: the stage has such a wall)
+    uint32_t missed = 0;
+    uint64_t stood = 0; // the last pass that drew it
     RoomLight::Told told;
     // Where the body that rides stands in the stage: as its last mark drawn said
     // (in the title's shadow map if it is drawn there), else a step further.
@@ -1373,6 +1379,7 @@ struct Renderer::RayLight {
     static_assert(2 * kParts <= 32);
     double window = 0, sum[kParts] = {}, whole = 0, most = 0;
     uint64_t times[kParts] = {}, timed = 0, lit_draws = 0, plain_draws = 0, left_out = 0, passes = 0;
+    uint64_t own_draws = 0, own_skinned = 0; // (what stays the title's: RoomLight::as_is)
 };
 
 bool ray_light_asked() {
@@ -1698,6 +1705,7 @@ Renderer::RayLight* Renderer::light_load(const RoomLight& room, std::string& why
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) x.strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
     if (const char* s = std::getenv("TTT2_RT_LIGHT_HAZE")) x.haze = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 0.1f);
     x.places[0] = light_fill(x, room, nullptr, false);
+    x.tears = std::any_of(room.loose.begin(), room.loose.end(), [](const RoomLight::Loose& l) { return l.torn; });
     if (x.places[0] == nullptr || !light_frames(x)) {
         light_free(fresh.release());
         why = "no memory for the stage's room";
@@ -1809,6 +1817,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.small_looks = room.small_looks;
     x.shades = room.shades;
     x.as_is = room.as_is;
+    x.small_painted = room.small_painted;
     x.outdoors = room.outdoors;
     std::copy(room.sky, room.sky + 3, x.sky);
     x.sight = room.sight;
@@ -2331,7 +2340,15 @@ void Renderer::light_pass() {
         turned(x.view.up, 0, v.up);
         turned(x.view.back, 0, v.back);
         shown.next(v);
+        x.missed = x.tears && x.here == 0 && x.stood + 1 != x.pass && x.hand != nullptr && shown.gone(v, x.hand->fight.data()) ? x.missed + 1 : 0;
+        if (x.missed >= RayLight::kMissed) x.torn = true;
     } else {
+        x.place().meshes_shown.forget();
+        x.missed = 0;
+    }
+    if (x.torn && x.here == 0 && x.places[1] != nullptr) { // (the light changes in sight, once: the other one is wrong)
+        x.torn = false;
+        x.here = 1;
         x.place().meshes_shown.forget();
     }
     x.drew.clear();
@@ -2389,29 +2406,37 @@ static bool among(const std::vector<RoomLight::OwnLook>& list, const Draw& d) {
     return std::any_of(list.begin(), list.end(), [&](const RoomLight::OwnLook& o) { return o.indices == d.count && o.strip == strip; });
 }
 
-// Light or shadow that is painted on a layer of its own, water: known by its strip and, as many are but a square or two, its first vertex.
-static bool is_layer(const std::vector<RoomLight::Loose>& list, const Registers& regs, const Draw& d) {
-    if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return false;
-    if (std::none_of(list.begin(), list.end(), [&](const RoomLight::Loose& o) { return o.indices == d.count; })) return false;
-    if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return false;
+// Light or shadow that is painted on a layer of its own, water, what stays the title's: known by its strip and, as many
+// are but a square or two, its first vertex; a skinned one by its first rows. Which of the list the draw is; none: 0.
+static const RoomLight::Loose* is_layer(const std::vector<RoomLight::Loose>& list, const Registers& regs, const Draw& d) {
+    if (d.source != Draw::kIndexBuffer || d.host_indices != nullptr) return nullptr;
+    if (std::none_of(list.begin(), list.end(), [&](const RoomLight::Loose& o) { return o.indices == d.count; })) return nullptr;
+    if (!guest_memory_committed(d.index_address, 2 * std::min(d.count, RoomLight::kStripStart))) return nullptr;
     const uint32_t strip = RoomLight::strip_hash(guest_pointer(d.index_address), d.count), type = regs[reg::VGT_DMA_INDEX_TYPE];
     constexpr uint32_t kFirst = kResourceBase + resource::kVsAttrib * resource::kWords * 4;
     const uint32_t vertices = regs[kFirst], stride = (regs[kFirst + 8] >> 8) & 0x7FF;
-    if ((type & 1) != 0 || vertices == 0 || stride < 12 || (regs[kFirst + 24] >> 30) != (resource::kTypeValidBuffer >> 30)) return false;
+    const uint64_t size = uint64_t{regs[kFirst + 4]} + 1, base = uint64_t{regs[reg::SQ_VTX_BASE_VTX_LOC]} * stride;
+    if ((type & 1) != 0 || vertices == 0 || (regs[kFirst + 24] >> 30) != (resource::kTypeValidBuffer >> 30)) return nullptr;
+    const auto there = [&](uint64_t end) { return end <= size && guest_memory_committed(vertices, static_cast<uint32_t>(end)); };
     uint16_t index;
     std::memcpy(&index, guest_pointer(d.index_address), 2);
     if (((type >> 2) & 3) != 0) index = __builtin_bswap16(index);
-    const uint64_t offset = (uint64_t{index} + regs[reg::SQ_VTX_BASE_VTX_LOC]) * stride;
-    if (offset + 12 > uint64_t{regs[kFirst + 4]} + 1 || !guest_memory_committed(vertices, static_cast<uint32_t>(offset) + 12)) return false;
+    const uint64_t first = base + uint64_t{index} * stride;
     uint32_t raw[3];
-    std::memcpy(raw, guest_pointer(vertices) + offset, 12);
-    return std::any_of(list.begin(), list.end(), [&](const RoomLight::Loose& o) {
+    const bool placed = stride >= 12 && there(first + 12);
+    if (placed) std::memcpy(raw, guest_pointer(vertices) + first, 12);
+    const auto it = std::find_if(list.begin(), list.end(), [&](const RoomLight::Loose& o) {
         if (o.indices != d.count || o.strip != strip) return false;
+        if (o.rows != 0) {
+            const size_t bytes = size_t{o.rows} * stride;
+            return o.stride == stride && there(base + bytes) && RoomLight::bytes_hash(guest_pointer(vertices) + base, bytes) == o.look;
+        }
         for (int c = 0; c < 3; ++c) {
-            if (!(std::fabs(std::bit_cast<float>(__builtin_bswap32(raw[c])) - o.place[c]) < 0.01f)) return false;
+            if (!placed || !(std::fabs(std::bit_cast<float>(__builtin_bswap32(raw[c])) - o.place[c]) < 0.01f)) return false;
         }
         return true;
     });
+    return it != list.end() ? &*it : nullptr;
 }
 
 // What the draw's pixel shader is to be: false, the title's (no part of the
@@ -2428,7 +2453,10 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
         return true;
     }
     if (((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && ((vs->info.constant_bank_mask >> 3) & 1) == 0) return false;
-    if (is_layer(x.place().as_is, regs, d)) return false;
+    if (const RoomLight::Loose* own = is_layer(x.place().as_is, regs, d)) {
+        ++(own->rows != 0 ? x.own_skinned : x.own_draws);
+        return false;
+    }
     const bool blends = (regs[reg::CB_COLOR_CONTROL] >> 8) & 1;
     const uint32_t blend = regs[reg::CB_BLEND0_CONTROL];
     auto known = x.vertex_lights.find(vs);
@@ -2467,7 +2495,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
         }
     }
     draw.laid = blends && x.place().outdoors && !draw.vertex.skinned;
-    if (draw.vertex.colours != 0) draw.painted = light_painted(d);
+    if (draw.vertex.colours != 0) draw.painted = light_painted(d) || is_layer(x.place().small_painted, regs, d);
     else if (!draw.own_look) draw.plain = among(x.place().plain, d);
     draw.water = is_layer(x.place().water, regs, d);
     draw.stands = x.place().outdoors && !draw.vertex.skinned;
@@ -2760,9 +2788,12 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
                 continue;
             }
             if (world[13] <= -50000) return; // (those not in use yet stand far below)
-            if (l.torn && x.here == 0 && x.places[1] != nullptr && x.changed != x.pass) { // (what it came from is gone, and nothing new says so)
-                x.changed = x.pass;
-                x.here = 1;
+            if (l.torn && x.here == 0 && x.changed != x.pass) { // (what it came from is gone, and nothing new says so)
+                x.torn = x.places[1] == nullptr; // (its light comes later: light_pass)
+                if (!x.torn) {
+                    x.changed = x.pass;
+                    x.here = 1;
+                }
             }
             if (light_on()) ray_loose(d, dc, vb_address, world);
             return;
@@ -2777,6 +2808,13 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             for (int c = 0; c < 3; ++c) x.ridden.file[c] = m.at[c] - (c == 1 ? RoomLight::Ride::kParked : 0);
             x.ridden.drawn = frame_number_;
             break;
+        }
+    }
+    if (x.tears && x.here == 0) { // (it stands: drawn, be it half faded before the camera or into the shadow map alone)
+        for (const RoomLight::Mark& m : x.places[0]->marks) {
+            if (!m.alone || m.indices != d.count || !starts_at(m.place)) continue;
+            x.torn = false;
+            x.stood = x.pass;
         }
     }
     // (Once a mark was seen, the place is known; but it may have been one that
@@ -3664,17 +3702,18 @@ void Renderer::light_statistics() {
         }
         for (const LightPlace::GroundDraw& d : x.place().ground_draws) faded += d.faded && d.seen_frame + 2 >= frame_number_, never += d.seen_frame == 0;
         if (!x.place().ground.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: of %zu tiles and moving parts %zu tiles seen (%zu draws of them faded), %zu parts; %zu of %zu draws never seen\n", x.place().ground.size(), tiles, faded, moving, never, x.place().ground_draws.size());
+        if (!x.place().as_is.empty()) std::fprintf(stderr, "ttt2: GPU: traced light: %.1f draws stay the title's, and %.1f skinned ones\n", static_cast<double>(x.own_draws) / m, static_cast<double>(x.own_skinned) / m);
         std::fprintf(stderr, "ttt2: GPU: traced light: %llu passes at %ux%u, on the GPU: air and hair %.3f ms, what moves drawn %.3f, rays %.3f, filter %.3f, the fighters' draws %.3f; "
                              "the room drawn %.3f, rays %.3f, mirror %.3f, filter and light %.3f, beams %.3f; all %.3f (%.3f the most); "
-                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s\n",
+                             "%.1f draws with the new light, %.1f painted shadows left out; %zu things (%zu of the stage's people), %u lit vertices, %zu bursts at %.2f s%s\n",
                      static_cast<unsigned long long>(x.passes), x.shown[0], x.shown[1], ms(kHairPart), ms(kThingsPart), ms(kThingRaysPart), ms(kThingEvenPart), ms(kFightersPart),
                      ms(kRoomPart), ms(kRaysPart), ms(kMirrorPart), ms(kLightPart), ms(kBeamsPart), x.whole / static_cast<double>(x.timed), x.most,
-                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), static_cast<size_t>(std::count_if(x.things.begin(), x.things.end(), [](const MovingThing& t) { return t.person; })), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock);
+                     static_cast<double>(x.lit_draws) / m, static_cast<double>(x.left_out) / m, x.things.size(), static_cast<size_t>(std::count_if(x.things.begin(), x.things.end(), [](const MovingThing& t) { return t.person; })), x.lit.empty() ? 0 : x.lit.back().first + x.lit.back().count, x.burning.size(), x.clock, x.here != 0 ? "; after its break" : "");
     }
     std::fill(std::begin(x.sum), std::end(x.sum), 0.0);
     std::fill(std::begin(x.times), std::end(x.times), 0);
     x.most = x.whole = 0;
-    x.timed = x.passes = x.lit_draws = x.left_out = x.plain_draws = 0;
+    x.timed = x.passes = x.lit_draws = x.left_out = x.plain_draws = x.own_draws = x.own_skinned = 0;
 }
 
 } // namespace cafe::gpu::vk

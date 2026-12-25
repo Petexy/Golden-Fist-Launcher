@@ -47,7 +47,7 @@ Hand canyon_rim() {
     h.bodies = {{2, 0, 2, 3}, {2, 0, 6, 8}, {2, 0, 10, 12}, {2, 2, 0, 0}, {2, 3, 0, 0}, {4, 84, 0, 1}};
     h.water = {{1, 2, 0, 0}};
     h.painted = {{1, 2, 0, 0}};
-    h.lamp_parts = {{4, 91, 0, 0}, {4, 92, 0, 0}, {4, 93, 0, 0}}; // (no lamps: the sun's own shafts in the canyon's dust, which keep their light)
+    // (Nor the sun's own shafts in the canyon's dust, 4/91 to 4/93: they are added, and keep their light.)
     h.marks = {{4, 57, 63}, {4, 66, 66}, {4, 80, 84}};
     // The low rocks round the terrace, which the title hides (with the plants on them) when they stand before its
     // camera, and the ground there. (The plants themselves are none: their shade belongs on the ground beside them.)
@@ -72,7 +72,7 @@ Hand canyon_floor() {
     h.water = {{3, 3, 0, 0}};
     h.painted = {{4, 26, 0, 0}, {4, 27, 4, 4}, {4, 32, 3, 3}, {4, 36, 2, 2}, {4, 56, 0, 0}}; // rock that is wet
     h.shades = {{4, 28, 0, 0}, {4, 29, 0, 0}, {4, 36, 0, 0}, {4, 37, 0, 0}, {4, 43, 0, 0}, {4, 44, 0, 0}, {4, 45, 0, 0}}; // light that water throws on the rock, painted
-    h.lamp_parts = {{4, 38, 0, 0}, {4, 39, 0, 0}, {4, 40, 0, 0}, {4, 41, 0, 0}, {4, 42, 0, 0}, {4, 54, 0, 0}, {4, 55, 0, 0}}; // (the sun's shafts)
+    // (Not in the lists: the sun's shafts, 4/38 to 4/42, 4/54, 4/55. They are added, and keep their light.)
     // (So much less of the light gets in than falls outside that the title's way, light times
     // picture as the screen shows them, would leave the fight in the black. Here all of it is
     // worked out as it is, and shown as an eye sees it that is open so far down there; as long

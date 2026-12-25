@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <future>
 #include <new>
 #include <vector>
@@ -76,6 +77,7 @@ static std::optional<Loaded> load_all(const Hand& hand, std::string& why) {
             out.broken.reset();
         }
     }
+    for (const std::string& what : slips(hand, out.scene, out.broken ? &*out.broken : nullptr)) std::fprintf(stderr, "ttt2: GPU: traced light: our list of stage %08X: %s\n", hand.first_entry, what.c_str());
     return out;
 }
 

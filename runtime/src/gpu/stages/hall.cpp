@@ -77,9 +77,9 @@ Hand above() {
 // falls through the hole.
 Hand below() {
     Hand h = above();
-    h.models = {{0, 1, 1}, {0, 6, 7}, {1, 2, 5}, {1, 16, 18}, {1, 20, 21}, {1, 32, 42}, {1, 45, 46}, {1, 48, 54}, {2, 2, 4}, {2, 9, 12}, {3, 3, 17}, {3, 24, 24}, {4, 1, 10}, {4, 18, 19}, {4, 27, 27},
+    h.models = {{0, 1, 1}, {0, 6, 7}, {1, 2, 5}, {1, 16, 18}, {1, 20, 21}, {1, 32, 42}, {1, 45, 46}, {1, 48, 54}, {2, 2, 4}, {2, 9, 12}, {3, 3, 17}, {3, 24, 24}, {4, 0, 10}, {4, 18, 19}, {4, 27, 27},
                 {4, 29, 30}, {4, 32, 33}, {4, 37, 38}, {4, 42, 44}};
-    h.left_out = {{0, 5, 0, 1}};
+    h.left_out = {{4, 0, 0, 1}}; // (what the title draws its shadow picture from: a mark, there first of all)
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{1, 3, 1, 1}, {1, 4, 1, 1}, {1, 5, 0, 1}, {1, 16, 0, 0}, {1, 17, 1, 1}, {4, 8, 9, 9}, {3, 8, 2, 2}}) h.far.push_back(p); // (more coals; the water under the floor and behind the lattice shines)
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{4, 18, 0, 0}, {4, 18, 3, 3}, {4, 19, 0, 0}, {4, 19, 3, 3}}) {
         h.lamp_parts.push_back(p);
