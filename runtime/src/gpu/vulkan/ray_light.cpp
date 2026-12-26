@@ -1418,6 +1418,7 @@ void Renderer::light_start() {
     if (!ray_light_asked()) return;
     if (rays_ == nullptr || !ctx_.many_pictures) return no_light("the device has no ray queries, or cannot choose among many pictures");
     if (!ray_share()) return no_light("the device has no quad operations in pixel shaders");
+    if (const char* panel = std::getenv("TTT2_NR_PANEL"); panel != nullptr && std::strcmp(panel, "1") == 0) nr_panel::start_rays();
     const char* path = std::getenv("TTT2_RT_LIGHT_ROOM");
     if (path == nullptr || *path == '\0') return light_make();
     // (A room from a file, for tests.)
@@ -2341,6 +2342,7 @@ void Renderer::light_free(RayLight* light) {
 
 // The stage's room was drawn in the last frame, or this one: this pass has the new light.
 bool Renderer::light_on() const {
+    if (nr_set_[nr_panel::kRays] == 0) return false; // (the test panel's switch; the room stays, and its marks are still looked for)
     if (light_ != nullptr && light_making_ != nullptr && light_making_->state->twin == light_->hand && light_->hand != nullptr) return false; // (the same place in another dress)
     return light_ != nullptr && rays_ != nullptr && !light_->failed && !light_->away && light_->marked_frame != 0 && picture_time().within(light_->marked_frame, 1);
 }
