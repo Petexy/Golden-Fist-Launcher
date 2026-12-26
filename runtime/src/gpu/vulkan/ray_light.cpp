@@ -1478,6 +1478,7 @@ struct Renderer::LightMaking {
     uint64_t viewed = 0;
     CameraStep step;
     bool jumped = false;
+    bool late = false; // (said once a fight)
     std::thread thread;
 };
 
@@ -1573,7 +1574,7 @@ void Renderer::light_make_one(const stage::Hand& hand) {
         std::copy(h.points.high.begin(), h.points.high.end(), settings.points.high);
         settings.points.near = h.points.near;
         settings.points.corners = h.points.corners;
-        if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr) settings.points.far_step = h.points.out_of_it, settings.points.step = h.points.step;
+        if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr) settings.points.far_step = h.points.out_of_it * settings.coarser, settings.points.step = h.points.step * settings.coarser;
     };
     points(hand);
     settings.pause = own_queue ? 0.0f : 0.25f;
@@ -1590,6 +1591,16 @@ void Renderer::light_make_one(const stage::Hand& hand) {
             settings.points.far_step = 20000;
             settings.rays = 0.02f;
         }
+    }
+    // A graphics chip beside the processor, a phone's or a small computer's, is far slower at this than the card it was
+    // made on (an Adreno 750: 96 s for a stage that takes that card 1 to 2): points further apart, fewer rays, longer
+    // pieces, and the same stage is there in 10 s.
+    if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr && ctx_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        settings.coarser = 2.5f;
+        settings.rays = 0.4f;
+        settings.piece_ms = 12;
+        settings.pause = 0.1f;
+        points(hand);
     }
     RayLight* light = nullptr;
     bool good = loaded && refused.empty() && !over();
@@ -1732,7 +1743,12 @@ void Renderer::light_made() {
     if (light_making_->made == nullptr) return;
     // (Late, on a slow card: a fight that has begun in the title's light keeps it to its end.)
     const LightMaking& m = *light_making_;
-    if (m.scene_last + LightMaking::kGap >= frame_number_ && m.scene_first + LightMaking::kBegun < frame_number_) return;
+    if (m.scene_last + LightMaking::kGap >= frame_number_ && m.scene_first + LightMaking::kBegun < frame_number_) {
+        if (!light_making_->late) std::fprintf(stderr, "ttt2: GPU: traced light: the stage's room came after the fight had begun: the game's own light to its end\n");
+        light_making_->late = true;
+        return;
+    }
+    light_making_->late = false;
     light_ = light_making_->made.exchange(nullptr);
 }
 
