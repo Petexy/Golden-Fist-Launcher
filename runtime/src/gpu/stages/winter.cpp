@@ -47,7 +47,7 @@ Hand both() {
     // (Little of the daylight gets in, and much less down to the vault: worked out as it is, shown as an eye sees it.)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
-    h.look = {0.8f, 0.14f, {0.9f, 1, 1.1f}}; // (frost)
+    h.look = {0.5f, 0.14f, {0.94f, 1, 1.06f}}; // (frost)
     h.plain_mirrors = true;
     h.curtains = false;
     // The sky's picture is no brighter than the walls; the glass before it is. As bright as that needs.

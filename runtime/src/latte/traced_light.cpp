@@ -1201,7 +1201,7 @@ void follow(const std::string& glsl, Flow& flow, Leaf leaf, Line line_done) {
             }
         }
         line_done(to, e);
-        const bool whole = to == "r" || to == "f" || (to.starts_with("R[") && to.back() == ']');
+        const bool whole = to == "r" || to == "f" || (std::string_view(to).starts_with("R[") && to.back() == ']');
         for (const char c : std::string_view("xyzw")) {
             Sources s = flow.from(e);
             leaf(to, e, whole ? c : '\0', s);
@@ -1412,7 +1412,7 @@ VertexLight vertex_light(const std::string& glsl) {
             const Sources s = flow.from(parts[static_cast<size_t>(i)]);
             ambient = ambient || s.contains("ambient");
             flash = flash || s.contains("flash");
-            if (s.size() != 1 || !s.begin()->starts_with("colour") || s.begin()->back() != "xyz"[i]) {
+            if (s.size() != 1 || !std::string_view(*s.begin()).starts_with("colour") || s.begin()->back() != "xyz"[i]) {
                 colour = false;
                 continue;
             }
@@ -1625,7 +1625,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         }
     }
     const size_t version_end = s.find('\n');
-    if (!s.starts_with("#version") || version_end == std::string::npos) return no("no version");
+    if (!std::string_view(s).starts_with("#version") || version_end == std::string::npos) return no("no version");
     s.insert(version_end + 1, std::string(traced_light_extensions()) + "#extension GL_KHR_shader_subgroup_quad : require\n");
     glsl = std::move(s);
     return true;
