@@ -46,13 +46,13 @@ Hand above() {
         {260, false, {{180, {7.0f * kFires, 3.1f * kFires, 0.8f * kFires}}}},
         {500, false, {{180, {16.0f * kFires, 11.0f * kFires, 5.8f * kFires}}}},
         {70, false, {{180, {3.0f * kFires, 1.8f * kFires, 0.7f * kFires}}}},
-        {240, false, {{180, {3.8f, 9.6f, 11.2f}}}},
+        {240, false, {{180, {3.8f, 8.2f, 12.6f}}}},
         {150, false, {{180, {3.8f, 3.1f, 2.0f}}}},
         {100, false, {{180, {1.3f, 1.0f, 0.62f}}}},
         {25, false, {{180, {0.45f, 0.31f, 0.17f}}}},
         {300, false, {{180, {2.9f, 2.0f, 1.1f}}}},
-        {150, false, {{180, {0.9f, 2.7f, 2.8f}}}},
-        {250, false, {{180, {1.8f, 5.6f, 6.2f}}}},
+        {150, false, {{180, {0.9f, 2.4f, 3.1f}}}},
+        {250, false, {{180, {1.8f, 5.0f, 7.0f}}}},
     };
     hang(h, kTorch, kUp, {{14060, 10650, -11800}, {-13220, 9500, -10420}, {-14260, 9850, 4850}, {14380, 10080, 5130}, {-21660, 10820, -7420}, {21340, 8600, 1930}, {27320, 11000, -2500}});
     hang(h, kBowl, kDown, {{0, 12640, -15350}, {-8080, 12640, -15350}, {8220, 12640, -15350}});
@@ -117,6 +117,23 @@ Hand below() {
     for (const float x : {-12500.0f, 12500.0f}) {
         for (const float z : {-8230.0f, 8360.0f}) h.lamps.push_back({kDeepWater, {x, -4150, z}, kUp});
     }
+    // Down here the blue fires and the lit water are what one sees by; the lanterns are small warm places in it. (The eye is
+    // wide open: what the hall above needs beside its daylight would drown them.)
+    const auto times = [&h](std::initializer_list<uint32_t> kinds, float by) {
+        for (const uint32_t k : kinds) {
+            for (Hand::Ring& r : h.kinds[k].rings) {
+                for (float& c : r.colour) c *= by;
+            }
+        }
+    };
+    times({kTorch, kBowl, kGoldLantern}, 0.6f / kFires);
+    times({kPaperLantern, kSmallLantern, kCandle, kCandles}, 0.6f);
+    times({kBlueFire}, 5);
+    times({kChannel}, 3);
+    times({kDeepWater}, 7);
+    for (float& n : h.night) n = 0.8f;
+    h.look.dark = 0.1f;
+    h.sun->light[0] *= 0.3f, h.sun->light[1] *= 0.3f, h.sun->light[2] *= 0.3f;
     h.air = {{31, 17, 37}, {-11625, 150, -11625}, {775, 750, 775}}; // (up into the hall above: the fall)
     h.fight = {0, 1300, 0};
     h.points.middle = {0, 500, 0};

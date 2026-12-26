@@ -71,9 +71,10 @@ const Hand& oasis() {
         h.sky_picture = true;
         h.throws = 2.2f;
         h.shown = 1 / 2.2f;
+        h.look = {0.35f, 0.05f};
         h.plain_mirrors = true;
         h.curtains = false;
-        for (float& n : h.night) n = 1.2f;
+        h.night[0] = 1.0f, h.night[1] = 1.5f, h.night[2] = 1.9f; // (the town: cold beside the hotel)
         h.kinds = {
             all_round(90, 1.5f, 1.0f, 0.75f),
             wide(150, 0.6f, 0.3f, 0.1f),

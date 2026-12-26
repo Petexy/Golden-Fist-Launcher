@@ -17,7 +17,7 @@ namespace {
 
 // How far the eye is open: a picture taken in such a hall is exposed for the hall, not for its windows. (The title's own
 // closes to .6 before them, and then it takes a seventh of white away from all it shows: what is dimmer than that is black.)
-constexpr float kOpen = 4, kOpenBelow = 3;
+constexpr float kOpen = 4, kOpenBelow = 4.5f;
 
 enum : uint32_t { kApse, kCorner, kTall, kNarrow, kBay, kTorch };
 
@@ -132,6 +132,8 @@ Hand vault() {
         if (z > -7000) h.lamps.push_back({kTorch, {-23800, 3600, z}, {0, 1, 0}});
     }
     h.air = {{33, 12, 33}, {-12000, 150, -23000}, {750, 800, 750}}; // (up to the hall: the fall)
+    h.look.dark = 0.04f; // (no window stands near: the fighters have little but the day from above)
+    h.night[0] = 1.15f, h.night[1] = 1.5f, h.night[2] = 1.95f;
     h.fight = {0, 1300, -11000};
     h.points = {{0, 500, -11000}, 15000, {-27500, -1500, -37500}, {27500, 24500, 31500}, 1200, 100, 120000};
     h.triangles = 53218;

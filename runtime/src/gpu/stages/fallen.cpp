@@ -44,9 +44,10 @@ Hand dead_garden(uint32_t first_entry, uint32_t more) {
     // (Dim, and nearly all of it from low down: worked out as it is, shown as an eye sees it.)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.6f, 0.02f};
     h.plain_mirrors = true;
     h.curtains = false;
-    for (float& n : h.night) n = 1.6f;
+    h.night[0] = 2.7f, h.night[1] = 2.5f, h.night[2] = 3.7f; // (violet: the sky behind the storm)
     // (There is no lamp. The first of the list has to be one: it gives nothing.)
     h.kinds = {{500, false, {{180, {0, 0, 0}}}}};
     h.lamps = {{0, {0, 100000, 0}, {0, -1, 0}}};

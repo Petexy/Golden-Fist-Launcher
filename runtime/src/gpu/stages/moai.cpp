@@ -91,6 +91,7 @@ Hand moai_dig() {
     h.eye = {1.3f, 6000};
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.6f, 0};
     h.sun->light[0] = 1.7f, h.sun->light[1] = 1.5f, h.sun->light[2] = 1.2f;
     h.night[0] = 0.8f, h.night[1] = 0.7f, h.night[2] = 0.65f;
     // (Colours are pi times the light on a surface a metre off.)

@@ -58,8 +58,9 @@ Hand village() {
     h.sky_picture = true;
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.8f, 0.03f};
     h.plain_mirrors = true;
-    for (float& n : h.night) n = kOpen;
+    h.night[0] = 0.9f * kOpen, h.night[1] = 1.7f * kOpen, h.night[2] = 2.9f * kOpen; // (the snow under the northern lights: cold)
     // (Colours are pi times the light on a surface a metre off.)
     h.kinds = {
         {350, false, {{180, {9.0f, 3.9f, 0.85f}}}},

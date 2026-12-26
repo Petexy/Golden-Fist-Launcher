@@ -31,6 +31,7 @@ Hand rain_both() {
     h.sky_picture = true;
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.7f, 0.03f};
     h.plain_mirrors = true;
     h.curtains = false; // (rock, leaves and roof are one sheet)
     h.night[0] = 1.2f, h.night[1] = 1.35f, h.night[2] = 1.35f;

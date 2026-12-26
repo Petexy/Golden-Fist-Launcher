@@ -50,6 +50,7 @@ Hand floor_of_light() {
     h.overcast = true; // (no sun, and its first lamp is one place)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.8f, 0.03f};
     h.curtains = false;
     h.plain_mirrors = true;
     h.air = {{41, 9, 41}, {-30000, 100, -30000}, {1500, 900, 1500}}; // (as far as a fight stands from the middle of the square its camera is over)

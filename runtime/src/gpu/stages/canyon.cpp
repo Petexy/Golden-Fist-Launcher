@@ -22,12 +22,12 @@ Hand canyon_both() {
     h.sky = {{0, 1, 0, 0}, {1, 0, 0, 0}}; // (the clouds are sheets before it)
     h.far = {{0, 2, 0, 0}, {3, 4, 0, 1}};  // a painted chain of rocks; the canyon upstream, its light painted in
     h.loose = {{5, 9, 22}, {5, 31, 64}, {5, 66, 84}};
-    h.sun = Hand::Sun{15, 60, {1.33f, 1.21f, 1.07f}};
+    h.sun = Hand::Sun{15, 60, {1.06f, 0.94f, 0.78f}};
     h.sky_picture = true;
     h.throws = 1;
     h.plain_mirrors = true;
     h.curtains = false; // (the rock is one sheet, bent in folds)
-    h.night[0] = 2.0f, h.night[1] = 1.6f, h.night[2] = 1.45f;
+    h.night[0] = 1.5f, h.night[1] = 1.25f, h.night[2] = 1.2f;
     h.sight = 4e6f;
     h.hair = 0.4f;
     h.backs = true;
@@ -79,6 +79,7 @@ Hand canyon_floor() {
     // as the camera is still over the rim, the light on what is there is the rim's.)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.6f, 0};
     h.eye = {6, 6000};
     h.sun->light[0] = 1.87f, h.sun->light[1] = 1.52f, h.sun->light[2] = 1.16f; // (the rim's, to the power 2.2)
     h.night[0] = 1.16f, h.night[1] = 1.14f, h.night[2] = 1.32f;

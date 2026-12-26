@@ -43,10 +43,11 @@ Hand both() {
     h.sky_picture = true;
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.8f, 0.05f};
     h.curtains = false; // (walls of one sheet, with lamps behind them)
     h.plain_mirrors = true;
     // kOpen: how far that eye is open.
-    constexpr float kOpen = 2;
+    constexpr float kOpen = 2.7f;
     for (float& n : h.night) n = 2.4f * kOpen;
     h.kinds = {
         // (Colours are pi times the light on a surface a metre off.)

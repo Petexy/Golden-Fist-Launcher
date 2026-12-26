@@ -57,6 +57,7 @@ struct Hand {
     std::vector<Models> models;      // the title shows in this state, and what else is still there
     std::vector<Parts> left_out;     // of those
     std::vector<Parts> sky, lamp_parts, far; // (far: RoomLight::kFar)
+    bool half_mirrored = false;         // parts of which one half is the other's mirror and kept its normals
     std::vector<Parts> dull_lamps = {}; // of the lamp parts: lit ones the title draws no brighter than its brightest wall (their glass at 1)
     std::vector<Parts> unseen = {};  // what is there, and the title leaves out in this state (RoomLight::kUnseen): the lamps of a room behind a window
     // One piece of a lamp part (what hangs together by a place) that burns, though the title draws it dark:

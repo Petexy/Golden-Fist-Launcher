@@ -56,6 +56,7 @@ Hand theatre() {
     h.far = {{2, 1, 2, 2}, {2, 3, 4, 4}, {2, 5, 4, 4}, {2, 7, 4, 4}, {2, 9, 0, 0}, {2, 10, 8, 8}, {2, 13, 8, 8}, {4, 1, 0, 0}, {4, 2, 0, 0}, {4, 4, 3, 3}, {4, 6, 0, 0}, {4, 8, 0, 0}, {0, 0, 5, 5}, {0, 0, 12, 12}};
     // Lenses, and the stars and glows round them.
     h.lamp_parts = {{0, 0, 3, 4}, {0, 0, 17, 17}, {2, 9, 6, 6}, {2, 9, 10, 10}, {4, 2, 7, 7}, {4, 4, 7, 7}, {0, 0, 20, 20}, {4, 2, 4, 4}, {4, 4, 4, 4}, {4, 6, 1, 1}, {4, 8, 1, 1}};
+    h.half_mirrored = true; // (the curtains in the doors)
     h.dull_lamps = {{0, 0, 3, 3}};
     h.cards = {{2, 0, 0, 1}}; // the crowd
     h.sheets = {{{2, 0, 0, 1}, 2, 32}};
@@ -63,6 +64,8 @@ Hand theatre() {
     h.overcast = true;     // (no sun, no sky)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.7f, 0.03f};
+    h.eye = {1.9f, 0, 1.9f};
     h.plain_mirrors = true;
     h.curtains = false;
     h.strongest_leads = true;

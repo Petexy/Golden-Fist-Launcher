@@ -54,16 +54,17 @@ const Hand& arena() {
         h.marks = {{1, 0, 3}, {2, 0, 7}};
         h.overcast = true; // (no sun)
         h.sky_picture = true;
-        for (float& n : h.night) n = 1;
+        h.night[0] = 0.7f, h.night[1] = 1.0f, h.night[2] = 1.7f; // (the hall is blue)
         h.throws = 2.2f;
         h.shown = 1 / 2.2f;
+        h.look = {0.9f, 0.05f};
         h.plain_mirrors = true;
         h.curtains = false;
         h.kinds = {
-            {2600, false, {light(85, kFlood * 40 / 3, 1, 0.89f, 0.70f)}},
-            {2200, false, {light(30, kFlood * 12 * 0.2f, 1, 0.89f, 0.70f), light(52, kFlood * 12 * 0.3f, 1, 0.89f, 0.70f), light(70, kFlood * 12 * 0.3f, 1, 0.89f, 0.70f), light(87, kFlood * 12 * 0.2f, 1, 0.89f, 0.70f)}},
+            {2600, false, {light(85, kFlood * 40 / 3, 1, 0.93f, 0.82f)}},
+            {2200, false, {light(30, kFlood * 12 * 0.2f, 0.52f, 0.78f, 1.15f), light(52, kFlood * 12 * 0.3f, 0.52f, 0.78f, 1.15f), light(70, kFlood * 12 * 0.3f, 0.52f, 0.78f, 1.15f), light(87, kFlood * 12 * 0.2f, 0.52f, 0.78f, 1.15f)}},
             // (Those that look past the ring: the ring has its light from the ones above.)
-            {2200, false, {light(30, kFlood * 12 * 0.25f, 1, 0.89f, 0.70f), light(45, kFlood * 12 * 0.35f, 1, 0.89f, 0.70f), light(60, kFlood * 12 * 0.4f, 1, 0.89f, 0.70f)}},
+            {2200, false, {light(30, kFlood * 12 * 0.25f, 0.52f, 0.78f, 1.15f), light(45, kFlood * 12 * 0.35f, 0.52f, 0.78f, 1.15f), light(60, kFlood * 12 * 0.4f, 0.52f, 0.78f, 1.15f)}},
             {170, false, {light(85, 9.4f, 0.66f, 0.83f, 1)}},
             {2500, false, {light(85, 300, 1, 0.89f, 0.70f)}},
             {500, false, {light(180, 25, 1, 0.70f, 0.46f)}},

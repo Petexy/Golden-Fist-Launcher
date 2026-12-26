@@ -67,6 +67,7 @@ Hand whole() {
     h.throws = 2.2f;
     h.eye = {kEye, 0, kEye};
     h.shown = 1 / 2.2f;
+    h.look = {0.6f, 0};
     h.curtains = false;
     h.plain_mirrors = true;
     h.bright_mirrors = true;

@@ -69,6 +69,7 @@ const Hand& snoop() {
         for (float& n : h.night) n = 1;
         h.throws = 2.2f;
         h.shown = 1 / 2.2f;
+        h.look = {0.8f, 0.05f};
         h.plain_mirrors = true;
         h.curtains = false;
         h.kinds = {

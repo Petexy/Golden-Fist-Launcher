@@ -39,6 +39,7 @@ Hand both() {
     h.sky_picture = true;
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.8f, 0.05f};
     h.plain_mirrors = true;
     h.curtains = false;
     h.night[0] = 1.6f * kOpen, h.night[1] = 1.5f * kOpen, h.night[2] = 1.3f * kOpen;

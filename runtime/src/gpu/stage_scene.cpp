@@ -190,6 +190,27 @@ bool normals_inside_out(const Part& part, const Matrix& matrix) {
     return sum < -0.5 * all; // (three quarters of it: a mixed one stays as it is)
 }
 
+// The same corner by corner, for a part of which only some was mirrored: one half of a curtain.
+template <typename Corner>
+void turn_mirrored(const Part& part, const Matrix& matrix, Corner* to) {
+    std::vector<std::array<double, 2>> sums(part.vertices.size());
+    for (const auto& t : part.triangles) {
+        Vec3 p[3];
+        for (size_t k = 0; k < 3; ++k) p[k] = matrix.placed(part.vertices[t[k]].place);
+        const Vec3 a{p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]}, b{p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
+        for (const auto i : t) {
+            const Vec3 n = matrix.turned(part.vertices[i].normal);
+            const double with = double{a[1] * b[2] - a[2] * b[1]} * n[0] + double{a[2] * b[0] - a[0] * b[2]} * n[1] + double{a[0] * b[1] - a[1] * b[0]} * n[2];
+            sums[i][0] += with;
+            sums[i][1] += std::fabs(with);
+        }
+    }
+    for (size_t i = 0; i < sums.size(); ++i) {
+        if (sums[i][0] >= -0.5 * sums[i][1]) continue;
+        for (float& c : to[i].normal) c = -c;
+    }
+}
+
 // The middles of a lamp's bulbs: of a part's pieces those that are alike. A
 // piece of another make, a chain or a socket, is none.
 std::vector<Vec3> bulbs_of(const Part& part, const Matrix& matrix) {
@@ -873,6 +894,8 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 for (size_t v = base; v < scene.vertices.size(); ++v) {
                     for (float& c : scene.vertices[v].normal) c = -c;
                 }
+            } else if (hand.half_mirrored && (material.mesh.flags >> RoomLight::kCullShift & 3) == 2 && !part.vertices.empty()) {
+                turn_mirrored(part, matrix, &scene.vertices[base]);
             }
             for (size_t v = base; in(hand.dull_lamps, model.pack, model.number, k) && v < scene.vertices.size(); ++v) {
                 for (int c = 0; c < 3; ++c) scene.vertices[v].colour[c] *= kDull;
