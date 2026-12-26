@@ -1961,7 +1961,12 @@ drawn as quads, 50 KB a block, some 20 blocks in a wide shot filled it and
 the game stopped at an assertion (`sub_089B8100`) in the next draw that
 asked. The snow is drawn 4 units above where it lies: far out, the stage's
 own flat snow lies where the snow does at rest, and the two took turns in
-front. The update runs on the draw's thread. display.ini's `deep_snow = no`
+front. The blocks' meshes have the picture of the stage's own snow
+(`0x10020148`), read at all its sizes (`sub_04FA543C`, which the title gives
+the full size alone): a mesh without a picture is drawn with the one the
+draw before it used, and that was the ice of a piece broken off the ground
+where a fighter had just landed.
+The update runs on the draw's thread. display.ini's `deep_snow = no`
 (the launcher's Settings > Display > Deep snow; Android's default, and its
 Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
 (`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
