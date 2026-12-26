@@ -92,7 +92,7 @@ Hand below() {
     }
     h.marks = {{4, 0, 2}, {4, 42, 43}}; // (not the walls below: the title shows them too when the floor's trap doors open)
     h.stands = {{4, 37, 37}, {3, 12, 12}, {3, 24, 24}, {4, 33, 33}};
-    h.eye = {kOpenBelow, 6000, kOpen}; // (as long as the camera is still above, the light is as it was)
+    h.eye = {kOpenBelow, 6000, kOpen, true}; // (as long as the camera is still above, the light is as it was; planks and fighters fall through the sun)
     hang(h, kTorch, kUp, {{15000, 1500, -12720}});
     hang(h, kBlueFire, kUp, {{13450, 1100, -6270}, {13880, 2450, 5790}, {-13920, 1530, 5960}, {-13920, 1680, -5800}, {30700, -60, -2220}, {21950, 1030, 2710}});
     hang(h, kGoldLantern, kDown, {{12520, 3780, 820}, {12520, 3780, -840}, {18080, 3690, 1830}, {18080, 3690, -1910}, {23240, 2940, -1910}, {23240, 2940, 1830}, {15770, 1690, -2970}, {15770, 1690, 2860}});

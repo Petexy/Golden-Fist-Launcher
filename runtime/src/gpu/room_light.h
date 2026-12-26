@@ -272,20 +272,23 @@ struct RoomLight {
     struct Eye {
         float open = 1, below = 0; // mm, in the room
         float above = 1;
+        bool slow = false; // it takes its time to open (Seeing)
         float at(float height) const { return height < below ? open : above; }
     } eye;
-    // It closes at once and opens slowly, 6 % a picture: what still falls
-    // through the sun down into a dark hall is not burnt white.
+    // It closes at once. Where the sun gets far down into a dark place it opens
+    // slowly, 6 % a picture: what still falls through it is not burnt white.
+    // Elsewhere at once too: the camera cuts to such a place, and until the eye
+    // was open all of it would be black.
     struct Seeing {
         // How far open in picture `at` (all that is asked in one goes from the picture before; after a pause at once).
-        float now(float wanted, uint64_t at) {
+        float now(float wanted, uint64_t at, bool slow) {
             if (at != picture_) {
                 before_ = now_;
                 since_ = at - picture_;
                 picture_ = at;
             }
             const bool known = before_ > 0 && since_ <= kPause;
-            return now_ = known ? std::fmin(wanted, before_ * std::pow(1.06f, static_cast<float>(since_))) : wanted;
+            return now_ = known && slow ? std::fmin(wanted, before_ * std::pow(1.06f, static_cast<float>(since_))) : wanted;
         }
 
     private:

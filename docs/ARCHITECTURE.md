@@ -1152,8 +1152,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   leave the dim part black: there the light is worked out as it is
   (`throws` 2.2) and shown to the power `shown` (1 / 2.2), and the `eye` is
   open so many times as long as the camera is lower than a height (`above`:
-  else, over the same place); it closes at once and opens by 6 % a picture,
-  so what falls through the sun into a dark hall is not burnt. A light's ray goes
+  else, over the same place); it closes at once and opens at once, or (`slow`) by
+  6 % a picture, so that what falls through the sun into a dark hall is not
+  burnt. A light's ray goes
   on past a one-sided sheet of the mesh it left (made for a curtain's folds);
   not where a wall is one sheet of rock with the day behind it.
   A sheet of sky the title adds to the sky behind it is a hole in that. A

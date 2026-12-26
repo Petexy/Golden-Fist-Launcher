@@ -3219,7 +3219,7 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
 
 // How bright all of it is, by where the camera stands in the place and stood before.
 void Renderer::light_eye(TracedFrame& t, const LightPlace& p) const {
-    t.strength[0] = light_->strength * light_->seeing.now(p.eye.at(t.eye[0] * t.to_room[0][1] + t.eye[1] * t.to_room[1][1] + t.eye[2] * t.to_room[2][1] + t.to_room[3][1]), frame_number_);
+    t.strength[0] = light_->strength * light_->seeing.now(p.eye.at(t.eye[0] * t.to_room[0][1] + t.eye[1] * t.to_room[1][1] + t.eye[2] * t.to_room[2][1] + t.to_room[3][1]), frame_number_, p.eye.slow);
 }
 
 // A draw of the scene that may be a fire on a sheet of its moments: which one it shows (where its cell begins: the first
