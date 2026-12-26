@@ -113,6 +113,11 @@ void prepare_guest_memory();
 // has needed on this computer, ahead of the game. The process's result.
 int precompile_shaders();
 
+// Before the process ends as it should (vulkan/draw.cpp): the shader caches'
+// writes still under way are given two seconds. What a slower disk does not
+// take by then is made again by the next run.
+void finish_cache_writes();
+
 // TTT2_DUMP_SHADERS support (shader_dump.cpp): records the shaders of a draw.
 void dump_shaders(const Registers& regs);
 

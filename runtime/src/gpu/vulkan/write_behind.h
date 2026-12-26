@@ -9,15 +9,42 @@
 #if defined(__ANDROID__)
 #include "host/fast_cores.h"
 #endif
+#include "host/timed_wait.h"
 
+#include <chrono>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdio>
 #include <deque>
+#include <exception>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <pthread.h>
 #include <thread>
+#include <utility>
 
 namespace cafe::gpu::vk {
+
+// Writes a whole file: under `path` + `ending` first, then renamed into place,
+// so that the process can end at any point and `path` is the old file or the
+// new one. When the disk does not take all of it (it is full), `path` stays as
+// it was and the piece is deleted. Returns whether the file is in place.
+inline bool write_file(const std::filesystem::path& path, const char* ending, const void* data, size_t size) {
+    std::filesystem::path temporary = path;
+    temporary += ending;
+    std::ofstream out(temporary, std::ios::binary);
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    out.close();
+    std::error_code ec;
+    if (out) {
+        std::filesystem::rename(temporary, path, ec);
+        if (!ec) return true;
+    }
+    std::filesystem::remove(temporary, ec);
+    return false;
+}
 
 class WriteBehind {
 public:
@@ -34,7 +61,9 @@ public:
         if (thread_.joinable()) thread_.join();
     }
 
-    // Any thread; never waits for a write.
+    // Any thread; never waits for a write. (What waits is not limited: each
+    // shader's SPIR-V and entries in the record once, and one save of the
+    // pipelines, whose data is asked for only as it is written.)
     void submit(std::function<void()> write) {
         {
             std::lock_guard lock(mutex_);
@@ -49,6 +78,12 @@ public:
         std::unique_lock lock(mutex_);
         const unsigned long long last = done_ + queue_.size() + (busy_ ? 1 : 0);
         changed_.wait(lock, [&] { return done_ >= last; });
+    }
+    // The same for `timeout` at most; returns whether everything is written.
+    bool drain_for(std::chrono::nanoseconds timeout) {
+        std::unique_lock lock(mutex_);
+        const unsigned long long last = done_ + queue_.size() + (busy_ ? 1 : 0);
+        return host::timed_wait(changed_, lock, timeout, [&] { return done_ >= last; });
     }
 
 private:
@@ -66,7 +101,11 @@ private:
                 queue_.pop_front();
                 busy_ = true;
                 lock.unlock();
-                write();
+                try {
+                    write();
+                } catch (const std::exception& e) { // (no memory for it: a cache is not worth the game)
+                    std::fprintf(stderr, "ttt2: GPU: a shader cache was not written: %s\n", e.what());
+                }
             }
             lock.lock();
             busy_ = false;

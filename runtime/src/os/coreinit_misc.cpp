@@ -9,6 +9,7 @@
 #include "cafe/layout.h"
 #include "cafe/ppc_ops.h"
 #include "cafe/sysmem.h"
+#include "gpu/backend.h"
 #include "gpu/dlss5.h"
 
 #include <chrono>
@@ -362,6 +363,7 @@ uint32_t g_stdio_cleanup = 0;
     std::fflush(stdout);
     std::fflush(stderr);
     std::fprintf(stderr, "ttt2: the game exited with status %d\n", status);
+    gpu::finish_cache_writes();
     gpu::dlss5::started(); // (a normal end)
     std::_Exit(status);
 }

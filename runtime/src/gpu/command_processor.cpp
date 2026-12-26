@@ -21,6 +21,7 @@
 #include "cafe/guest.h"
 #include "cafe/runtime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -701,7 +702,16 @@ void report_slow_submission() {
 
 bool wait_timestamp(uint64_t timestamp, uint64_t timeout_ns) {
     os::KernelLock lock(os::kernel_mutex());
-    return os::wait_until_for(lock, os::kWaitGpu, timeout_ns, [&] { return g_retired >= timestamp; });
+    // A second at a time, so that only time in which the game runs counts: the
+    // clock may go on while the computer sleeps or Android holds the app still,
+    // and the GPU's side stood still as well.
+    constexpr uint64_t kSlice = 1'000'000'000;
+    for (uint64_t left = timeout_ns;;) {
+        const uint64_t slice = std::min(left, kSlice);
+        if (os::wait_until_for(lock, os::kWaitGpu, slice, [&] { return g_retired >= timestamp; })) return true;
+        left -= slice;
+        if (left == 0) return false;
+    }
 }
 
 uint64_t clock() { return cafe_ppc_timebase(); }

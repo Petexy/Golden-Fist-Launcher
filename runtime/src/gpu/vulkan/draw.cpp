@@ -135,7 +135,8 @@ struct PipelineKey {
 
 // ~/.cache/ttt2 (or $XDG_CACHE_HOME/ttt2): compiled shaders and pipelines.
 std::filesystem::path cache_directory() {
-    static const std::filesystem::path dir = [] {
+    // (Never taken down: cache_writer()'s thread may still use it as the process ends.)
+    static const std::filesystem::path& dir = *new std::filesystem::path([] {
         std::filesystem::path d;
 #ifdef _WIN32
         if (const char* x = std::getenv("LOCALAPPDATA"); x && *x) d = std::filesystem::path(x) / "TTT2Ultimate/cache";
@@ -149,7 +150,7 @@ std::filesystem::path cache_directory() {
         std::error_code ec;
         std::filesystem::create_directories(d / "spirv", ec);
         return ec ? std::filesystem::path() : d;
-    }();
+    }());
     return dir;
 }
 
@@ -180,11 +181,7 @@ void store_cached_spirv(uint64_t key, const std::vector<uint32_t>& code) {
     if (cache_directory().empty()) return;
     char name[32];
     std::snprintf(name, sizeof(name), "%016llx.spv", static_cast<unsigned long long>(key));
-    const std::filesystem::path path = cache_directory() / "spirv" / name;
-    std::ofstream(path.string() + ".tmp", std::ios::binary)
-        .write(reinterpret_cast<const char*>(code.data()), static_cast<std::streamsize>(code.size() * 4));
-    std::error_code ec;
-    std::filesystem::rename(path.string() + ".tmp", path, ec);
+    write_file(cache_directory() / "spirv" / name, ".tmp", code.data(), code.size() * 4);
 }
 
 const char* dump_directory() {
@@ -308,10 +305,7 @@ void write_pipeline_cache(VkDevice device, VkPipelineCache cache) {
         if (r == VK_SUCCESS) break;
         if (r != VK_INCOMPLETE || tries == 4) return;
     }
-    const std::filesystem::path path = cache_directory() / "pipelines.bin";
-    std::ofstream(path.string() + ".tmp", std::ios::binary).write(data.data(), static_cast<std::streamsize>(size));
-    std::error_code ec;
-    std::filesystem::rename(path.string() + ".tmp", path, ec);
+    write_file(cache_directory() / "pipelines.bin", ".tmp", data.data(), size);
 }
 
 // pipelines.list, in the cache directory: where versions before the
@@ -563,8 +557,9 @@ RecordHeader record_header() {
 // Entries: a type ('W' a program's words, 'S' a shader, 'P' a pipeline), three
 // zero bytes, the payload's length, the payload. A record of another layout
 // is not read (the game starts it again); a last entry cut short (the game
-// ended in its write) ends the reading.
-ShaderRecord read_record(bool& usable) {
+// ended in its write, or the disk was full) ends the reading: `cut_at`, when
+// asked for, is where it starts then, else 0.
+ShaderRecord read_record(bool& usable, uint64_t* cut_at = nullptr) {
     ShaderRecord r;
     usable = false;
     const std::filesystem::path path = record_path();
@@ -575,7 +570,8 @@ ShaderRecord read_record(bool& usable) {
     const RecordHeader want = record_header();
     if (data.size() < sizeof want || std::memcmp(data.data(), &want, sizeof want) != 0) return r;
     usable = true;
-    for (size_t at = sizeof want; at + 8 <= data.size();) {
+    size_t at = sizeof want;
+    while (at + 8 <= data.size()) {
         uint32_t length;
         std::memcpy(&length, data.data() + at + 4, 4);
         if (length > data.size() - at - 8) break;
@@ -600,6 +596,7 @@ ShaderRecord read_record(bool& usable) {
         }
         at += 8 + length;
     }
+    if (cut_at != nullptr) *cut_at = at != data.size() ? at : 0;
     return r;
 }
 
@@ -610,6 +607,7 @@ ShaderRecord read_record(bool& usable) {
 struct RecordWriter {
     std::unordered_set<uint64_t> programs, shaders, pipelines;
     bool append = false;
+    uint64_t cut_at = 0; // the file ends in a cut entry: taken off first (nothing behind it would be read)
     std::atomic<bool> failed{false};
     std::FILE* file = nullptr;
 
@@ -633,6 +631,13 @@ struct RecordWriter {
                 failed = true;
                 return;
             }
+            if (append && cut_at != 0) {
+                std::filesystem::resize_file(path, cut_at, ec);
+                if (ec) {
+                    failed = true;
+                    return;
+                }
+            }
             file = std::fopen(path.string().c_str(), append ? "ab" : "wb");
             if (file == nullptr) {
                 failed = true;
@@ -644,8 +649,8 @@ struct RecordWriter {
             }
         }
         // (One write of a whole entry, at once: the game ends without notice.)
-        std::fwrite(entry.data(), 1, entry.size(), file);
-        std::fflush(file);
+        const bool whole = std::fwrite(entry.data(), 1, entry.size(), file) == entry.size();
+        if (std::fflush(file) != 0 || !whole) failed = true; // (a full disk: the next start goes on from here)
     }
 };
 
@@ -659,8 +664,10 @@ RecordWriter& record_writer() {
 std::shared_ptr<ShaderRecord> open_shader_record() {
     if (shader_record_off()) return nullptr;
     bool usable = false;
-    auto record = std::make_shared<ShaderRecord>(read_record(usable));
+    uint64_t cut_at = 0;
+    auto record = std::make_shared<ShaderRecord>(read_record(usable, &cut_at));
     RecordWriter& w = record_writer();
+    w.cut_at = cut_at;
     w.append = usable;
     for (const auto& [hash, words] : record->programs) w.programs.insert(hash);
     for (const auto& [key, shader] : record->shaders) w.shaders.insert(key);
@@ -732,13 +739,8 @@ std::vector<uint32_t> record_spirv(shaderc_compiler* compiler, shaderc_shader_ki
     if (spirv.empty() || cache_directory().empty()) return spirv;
     char name[64];
     std::snprintf(name, sizeof(name), "%016llx.spv", static_cast<unsigned long long>(glsl_hash));
-    const std::filesystem::path path = cache_directory() / "spirv" / name;
-    const std::string temporary =
-        path.string() + ".record" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";
-    std::ofstream(temporary, std::ios::binary)
-        .write(reinterpret_cast<const char*>(spirv.data()), static_cast<std::streamsize>(spirv.size() * 4));
-    std::error_code ec;
-    std::filesystem::rename(temporary, path, ec);
+    const std::string ending = ".record" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id())) + ".tmp";
+    write_file(cache_directory() / "spirv" / name, ending.c_str(), spirv.data(), spirv.size() * 4);
     return spirv;
 }
 
@@ -881,8 +883,11 @@ void Renderer::save_pipeline_cache() {
     if (cache_directory().empty() || saving_pipelines_.load() || new_pipelines_.exchange(0) == 0) return;
     saving_pipelines_.store(true);
     cache_writer().submit([this] {
+        struct Done {
+            std::atomic<bool>& saving;
+            ~Done() { saving.store(false); }
+        } done{saving_pipelines_};
         write_pipeline_cache(ctx_.device, pipeline_cache_);
-        saving_pipelines_.store(false);
     });
 }
 
@@ -2101,7 +2106,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         dc.vb[i] = buffer(resource::kVsAttrib + i, -1, 0);
         if (dc.vb[i].size != 0) vb_address[i] = r(kResourceBase + (resource::kVsAttrib + i) * resource::kWords * 4);
     }
-    if (light_on() && colors[0] != nullptr && blurs_a_jump(regs, *colors[0])) return;
+    if (colors[0] != nullptr && blurs_a_jump(regs, *colors[0])) return;
     keep_still(regs, d, dc, vb_address);
     // Stream-out writes guest memory, which a replay must not touch (the
     // draws that read it use what the frame wrote): a replayed draw keeps
@@ -3006,6 +3011,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
 }
 
 } // namespace cafe::gpu::vk
+
+void cafe::gpu::finish_cache_writes() { vk::cache_writer().drain_for(std::chrono::seconds(2)); }
 
 // `ttt2 --precompile`: every pipeline of the shaders' record (translated
 // again, compiled, made) and then of an older pipelines.list made into the

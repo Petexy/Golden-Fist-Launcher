@@ -267,8 +267,11 @@ uint64_t GX2GetLastSubmittedTimeStamp() { return gpu::last_submitted_timestamp()
 uint64_t GX2GetRetiredTimeStamp() { return gpu::retired_timestamp(); }
 
 bool GX2WaitTimeStamp(uint64_t timestamp) {
-    if (gpu::wait_timestamp(timestamp, uint64_t{g_timeout_ms} * 1000000)) return true;
+    // (One not submitted yet is not the GPU's to answer: the console's 10 s.)
+    const uint64_t timeout = uint64_t{g_timeout_ms} * 1000000, first = std::min<uint64_t>(timeout, 10'000'000'000);
+    if (gpu::wait_timestamp(timestamp, first)) return true;
     if (timestamp > gpu::last_submitted_timestamp()) return false;
+    if (gpu::wait_timestamp(timestamp, timeout - first)) return true;
     // (The title does not look at the result: it would go on and write over
     // what the GPU still reads.)
     const gpu::AtWork at = gpu::gpu_thread_at_work();
