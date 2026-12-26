@@ -1794,7 +1794,7 @@ private:
     uint64_t scene_picture_ = UINT64_MAX; // the last title frame with one (light_scene)
     uint32_t noting_ = 0;          // the number of this stage and these fighters; 0: nothing is noted
     KnownShader* used_shader_ = nullptr; // shader()'s last
-    void note_use(const ShaderModule* vs, const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool stream_out);
+    void note_use(const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool skinned, bool stream_out);
     // More new pipelines at once for the lit scene than may be left to the workers (its first picture, of a stage no
     // record knew): all those threads make them together, not this one one after the other. The draws that need them are
     // left out, and the picture is not shown.
