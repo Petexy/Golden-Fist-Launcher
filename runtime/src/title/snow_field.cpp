@@ -47,6 +47,9 @@
 // game stopped at an assertion (sub_089B8100) in the next draw that asked.
 // The vertices drawn are in the default heap: the meshes and the update's
 // work come out of the title's graphics heap, which has room for no more.
+// Their picture is the stage's own of snow. A mesh without one is drawn with
+// whatever the draw before it used: the ground's snow as a rule, but the ice
+// of a piece broken off the ground for as long as one lay there whole.
 // The update runs on the draw's thread. The snow is drawn a little above
 // where it lies: far out the stage's own flat snow lies where the snow does at
 // rest, and the two would take turns in front.
@@ -78,6 +81,7 @@ PPC_FUNC(sub_083F8BB4_orig); // in the draw: draws a block's mesh (sub_04FA3018)
 PPC_FUNC(sub_08381F28_orig); // frees the setup's memory and the blocks' meshes
 PPC_FUNC(sub_04FA4050);      // makes a mesh (see make_mesh)
 PPC_FUNC(sub_04FA3414);      // makes a mesh's draw settings
+PPC_FUNC(sub_04FA543C_orig); // in there: how its picture is read (r10 between its sizes, f1 / f2 the largest and smallest one)
 PPC_FUNC(sub_083F90B8);      // the cell pool: a cell for block r4
 PPC_FUNC(sub_08382924);      // the cell pool: block r4's list
 
@@ -123,7 +127,7 @@ constexpr uint32_t kMeshIndexCount = 96;
 constexpr uint32_t kMeshVertexCount = 108;
 constexpr uint32_t kMeshShown = 128; // the buffer drawn
 constexpr uint32_t kMeshPrimitive = 208; // 0 a triangle strip, 2 quads
-constexpr uint32_t kNoTexture = 0xFFFFFFFFu;
+constexpr uint32_t kSnowPicture = 0x10020148; // the picture of the stage's own snow (by the number its models have for it)
 
 constexpr uint32_t kVertex = 64;
 constexpr uint32_t kDrawnVertex = 48;
@@ -197,6 +201,7 @@ uint32_t g_setting_up = 0; // the object the setup runs for, while it does
 uint32_t g_saved_rows = 0; // *kBlockRows, while the setup's loop is kept from running
 bool g_rows_saved = false;
 bool g_built = false;
+bool g_making_settings = false; // a block's mesh is getting its draw's settings
 
 void restore_rows(uint8_t* base) {
     if (!g_rows_saved) return;
@@ -211,8 +216,8 @@ uint32_t make_mesh(PPCContext& ctx, uint8_t* base, uint32_t holder, uint32_t ver
                    uint32_t buffers, uint32_t vertices, uint32_t indices) {
     const PPCContext saved = ctx;
     ctx.r[1] -= 64;
-    st32(base, ctx.r[1] + 8, 0);           // its look: the plain one
-    st32(base, ctx.r[1] + 12, kNoTexture); // (the vertices' colours alone)
+    st32(base, ctx.r[1] + 8, 0);             // its look: the plain one
+    st32(base, ctx.r[1] + 12, kSnowPicture); // (times the vertices' colours)
     ctx.r[3] = holder, ctx.r[4] = vertex_memory, ctx.r[5] = index_memory, ctx.r[6] = buffers;
     ctx.r[7] = vertices, ctx.r[8] = indices, ctx.r[9] = kVertex, ctx.r[10] = kMeshLayout;
     sub_04FA4050(ctx, base);
@@ -299,7 +304,9 @@ bool build(PPCContext& ctx, uint8_t* base, uint32_t snow) {
         st32(base, mesh + kMeshPrimitive, 0);
         const PPCContext saved = ctx;
         ctx.r[3] = mesh;
+        g_making_settings = true;
         sub_04FA3414(ctx, base);
+        g_making_settings = false;
         ctx = saved;
 
         // Its vertices and their snow.
@@ -439,6 +446,16 @@ PPC_FUNC(sub_083F8B34) {
         if (!g_built) return; // (no threads; sub_08381794 above undoes the rest)
     }
     sub_083F8B34_orig(ctx, base);
+}
+
+// The title reads these meshes' pictures at their full size alone, however far
+// off: the snow would glitter. All its sizes, as the stage's ground is read.
+PPC_FUNC(sub_04FA543C) {
+    if (g_making_settings) {
+        ctx.r[10] = 2; // (from one to the next evenly)
+        ctx.f[2] = {13.0, 13.0};
+    }
+    sub_04FA543C_orig(ctx, base);
 }
 
 PPC_FUNC(sub_083F8BB4) {
