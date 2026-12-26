@@ -1002,6 +1002,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.throws = hand.throws;
     scene.settings = hand.settings;
     scene.shown = hand.shown;
+    scene.look = hand.look;
     scene.eye = hand.eye;
     scene.curtains = hand.curtains;
     scene.sight = hand.sight;

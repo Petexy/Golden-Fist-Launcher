@@ -266,6 +266,16 @@ struct RoomLight {
     // the mouth of a cave) the dim part would be black: there the light is
     // worked out as it is (throws 2.2) and shown to that power (1 / 2.2).
     float shown = 1;
+    // What a place's light is like to the eye, where `shown` is not 1. `hue`: how
+    // much of a coloured lamp's colour is left (0: every lamp is paler the more
+    // the dark is lifted, and all places have the same light; 1: all of it).
+    // `dark`: what is dimmer than about this, as shown, stays in the dark.
+    // `tint`: what the air of the place, its ice or its night, makes of all of it.
+    struct Look {
+        float hue = 0, dark = 0;
+        float tint[3] = {1, 1, 1};
+    };
+    Look look = {};
     // And how far the eye is open there: so many times brighter while the
     // camera is lower than that. (Right after a break it can still stand in the
     // sun, over the place that is shown then: `above`.)

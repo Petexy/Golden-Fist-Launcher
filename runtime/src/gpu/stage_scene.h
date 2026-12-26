@@ -143,6 +143,7 @@ struct Hand {
     float sky_colour = 1;             // how much of its colour counts (0: its lightness alone): some skies are painted bluer than air
     float throws = 2.2f;             // RoomScene's
     float shown = 1;                 // RoomLight's
+    RoomLight::Look look = {};
     RoomLight::Eye eye = {};
     bool curtains = true;            // RoomScene's: not where a wall is one sheet of rock with the daylight behind it
     bool plain_mirrors = false;      // RoomLight's

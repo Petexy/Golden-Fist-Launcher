@@ -27,10 +27,9 @@ Hand whole() {
     h.left_out = {{2, 0, 0, 0}}; // (what the title draws its shadow picture from, in the plane of the tiles: a mark)
     h.sky = {{0, 2, 0, 0}};      // the opening keeps its white; its light is the first lamp's
     h.water = h.painted = {{3, 15, 0, 1}}; // black water between the pillars
-    // Light painted on sheets: a pale haze far off at -z where nothing shines; and round each fire a glow, upright and on
-    // the ground (one mesh, so both or none): the fire lights the ground and the rocks itself.
+    // Light painted on a sheet: a pale haze far off at -z where nothing shines. (The violet glow round each fire stays: the
+    // air of the pit shines there.)
     h.shades = {{0, 0, 0, 0}};
-    for (uint32_t m = 15; m <= 44; ++m) h.shades.push_back({4, m, 0, 0});
     h.field = {{1, 0, 31}};
     h.field_period = 20000;
     h.loose = {{5, 9, 24}};
@@ -40,6 +39,7 @@ Hand whole() {
     h.eye = {kEye, 0, kEye};
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {1, 0.16f}; // (all but the floor of the pit and what its fires reach is hidden in the dark)
     h.curtains = false;
     h.plain_mirrors = true;
 
@@ -47,10 +47,10 @@ Hand whole() {
     // the shaft's edge and the storey cut it as they cut the real one. (Colour: what a square metre gives, times the metres; about the cosine.)
     const auto opening = [](float angle, float part) {
         const float k = kOpen * 4.59f * 2051 * part; // 2 to the power 2.2; as many metres that much higher
-        return Hand::Ring{angle, {k, k, k}};
+        return Hand::Ring{angle, {0.5f * k, 0.86f * k, 1.0f * k}}; // (cold: the day has come down 150 m of wet rock)
     };
     h.kinds = {{25600, false, {opening(30, 0.2f), opening(52, 0.3f), opening(70, 0.3f), opening(87, 0.2f)}, true}, // (a mirror shows the opening itself)
-               {1200, false, {{180, {3.0f, 3.3f, 11.0f}}}}}; // a fire (pi x its light at a metre)
+               {1200, false, {{180, {22.0f, 9.0f, 70.0f}}}}}; // a fire (pi x its light at a metre)
     h.lamps = {{0, {500, 165000, 1700}, {0, -1, 0}}};
     for (const Vec3& p : std::initializer_list<Vec3>{{-49431, 2650, 28232}, {-44986, 3100, 35997}, {-45000, 2200, 22700}, {-26400, 1450, 31050}, {-13400, 550, 30550},
                                                      {-19550, 550, 31600}, {0, 4100, 52400}, {8300, 3300, 44700}, {-2850, 3200, 48200}, {26150, 1500, 32850},

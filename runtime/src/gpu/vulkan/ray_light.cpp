@@ -1232,6 +1232,7 @@ struct Renderer::LightPlace {
     ShownMeshes meshes_shown;
     uint32_t beam_lamps[8] = {}, beams = 0, bursts = 0;
     float gloss[2][4] = {};
+    RoomLight::Look look;
     float grid_step[4] = {};
     VkDeviceAddress burst_seen = 0, burst_air = 0;
     Buffer air_now;
@@ -1882,6 +1883,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     }
     x.gloss[0][3] = room.gloss[6];
     x.gloss[1][3] = room.shown;
+    x.look = room.look;
 
     // The lists for our drawing: what is solid in the picture, by culling.
     std::vector<uint32_t> list;
@@ -3208,6 +3210,8 @@ void Renderer::light_place(TracedFrame& t, const LightPlace& p, bool bursts_in_a
     t.size[3] = (t.size[3] & ~(latte::kLightLeads | latte::kLightBacks)) | (p.strongest_leads ? latte::kLightLeads : 0) | (p.backs ? latte::kLightBacks : 0);
     std::copy(p.beam_lamps, p.beam_lamps + 8, &t.beam_lamps[0][0]);
     std::memcpy(t.gloss, p.gloss, sizeof(t.gloss));
+    t.look[0] = p.look.hue, t.look[1] = p.look.dark;
+    std::copy(p.look.tint, p.look.tint + 3, t.tint);
     std::memcpy(t.counts, p.counts, sizeof(t.counts));
     t.more_counts[0] = p.bulb_count;
     t.more_counts[1] = p.air_count;

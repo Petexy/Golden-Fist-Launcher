@@ -130,9 +130,10 @@ struct TracedFrame {
     float sky[4];        // outdoors: what is seen where a way up meets nothing; whether mirrors show it plain
     float thrown[4][4];  // a world point in the picture thrown from slot 11's place: rows
     float thrown_place[4]; // where that lamp is (world); its light (0: none)
+    float look[4], tint[4]; // RoomLight::Look: hue, dark; what all of it is multiplied by
     float ride[4];       // RoomLight::Ride: from where its body is parked in the room to where it is now; what lies lower than the fourth is parked (0: no such body)
 };
-static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2 + 1 + 4 + 1 + 1));
+static_assert(sizeof(TracedFrame) == 32 * 8 + 16 * (4 + 3 + 6 + 8 + 1 + 8 + 2 + 2 + 1 + 4 + 1 + 2 + 1));
 
 // A moving thing: what one of the title's draws into its shadow map covers.
 struct LightThing {

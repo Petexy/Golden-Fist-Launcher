@@ -1030,6 +1030,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.settings = scene.settings;
     out.ride = scene.ride;
     out.shown = scene.shown;
+    out.look = scene.look;
     out.eye = scene.eye;
     out.own_looks = scene.own_looks;
     out.loose = scene.loose;

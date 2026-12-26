@@ -39,13 +39,23 @@ layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Tl
     uvec4 beam_lamps[2];
     vec4 sky;
     vec4 thrown[4], thrown_place;
+    vec4 look, tint;
     vec4 ride;
 };
 float tl_top(vec3 a) { return max(a.x, max(a.y, a.z)); }
 float tl_bright(vec3 a) { return dot(a, vec3(0.2126, 0.7152, 0.0722)); }
-// What light is multiplied by to be shown (RoomLight::shown): red, green and
-// blue each, as a screen shows them, or a coloured lamp would be far too deep.
-vec3 tl_shown(TlFrame f, vec3 e) { return f.gloss[1].w == 0.0 || f.gloss[1].w == 1.0 ? vec3(1.0) : pow(clamp(e, vec3(1e-4), vec3(1e4)), vec3(f.gloss[1].w - 1.0)); }
+// What light is multiplied by to be shown (RoomLight::shown, ::Look). How bright
+// it is goes by its brightness; its hue is left as deep as the light's own is
+// (look.x 1), or as pale as three screens' worth of it would be (0). And what
+// hardly any light falls on (look.y) stays in the dark.
+vec3 tl_shown(TlFrame f, vec3 e) {
+    float power = f.gloss[1].w;
+    if ((power == 0.0 || power == 1.0) && f.look.y == 0.0) return f.tint.xyz;
+    e = clamp(e, vec3(1e-4), vec3(1e4));
+    float g = power == 0.0 ? 1.0 : power, all = tl_bright(e), to = pow(all, g);
+    vec3 hue = pow(e / all, vec3(g + (1.0 - g) * f.look.x));
+    return hue * (to * to / ((to + f.look.y) * max(tl_bright(hue), 1e-3))) * f.tint.xyz / e;
+}
 uint tl_seed;
 uint tl_mix(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }
 float tl_random() {

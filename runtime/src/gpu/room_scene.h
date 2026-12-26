@@ -84,6 +84,7 @@ struct RoomScene {
     bool backs = false, plain_mirrors = false, bright_mirrors = false, deep_snow = false;
     std::vector<RoomLight::Drawn> drawn;      // as RoomLight's: one a material
     float shown = 1;                          // as RoomLight's
+    RoomLight::Look look;
     RoomLight::Eye eye;
     // What our list of the stage names and its files do not have, or have in a way that the name does nothing: a slip
     // of ours, or a stage changed by a mod. The scene is good without it; whoever loads it says so (stage::slips).

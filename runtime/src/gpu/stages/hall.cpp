@@ -14,7 +14,9 @@ namespace {
 constexpr Vec3 kDown{0, -1, 0}, kUp{0, 1, 0};
 // How far the eye is open above, where the low sun falls on the fighters; and
 // below, where hardly any daylight gets to.
-constexpr float kOpen = 0.22f, kOpenBelow = 5;
+constexpr float kOpen = 0.22f, kOpenBelow = 1.6f;
+// How much of the fires and lanterns is seen beside the day: a flame is far brighter than what it lights.
+constexpr float kFires = 9;
 enum : uint32_t { kTorch, kBowl, kGoldLantern, kBlueFire, kPaperLantern, kSmallLantern, kCandle, kCandles, kChannel, kDeepWater };
 
 void hang(Hand& h, uint32_t kind, const Vec3& way, std::initializer_list<Vec3> places) {
@@ -41,9 +43,9 @@ Hand above() {
     h.stands = {{3, 12, 12}, {3, 24, 24}, {4, 33, 33}, {4, 37, 37}};
     h.kinds = {
         // (Colours are pi times the light on a surface a metre off.)
-        {260, false, {{180, {7.0f, 4.3f, 2.2f}}}},
-        {500, false, {{180, {13.0f, 11.5f, 9.0f}}}},
-        {70, false, {{180, {3.0f, 2.2f, 1.25f}}}},
+        {260, false, {{180, {7.0f * kFires, 3.1f * kFires, 0.8f * kFires}}}},
+        {500, false, {{180, {13.0f * kFires, 7.6f * kFires, 2.9f * kFires}}}},
+        {70, false, {{180, {3.0f * kFires, 1.8f * kFires, 0.7f * kFires}}}},
         {240, false, {{180, {3.8f, 9.6f, 11.2f}}}},
         {150, false, {{180, {3.8f, 3.1f, 2.0f}}}},
         {100, false, {{180, {1.3f, 1.0f, 0.62f}}}},
@@ -56,14 +58,15 @@ Hand above() {
     hang(h, kBowl, kDown, {{0, 12640, -15350}, {-8080, 12640, -15350}, {8220, 12640, -15350}});
     hang(h, kGoldLantern, kDown, {{-2610, 11170, -13190}, {2740, 11170, -13190}, {5510, 9790, -13900}, {10730, 9790, -13900}, {-5280, 9790, -13900}, {-10590, 9790, -13900}});
     h.eye = {1, 0, kOpen};
-    h.sun = Hand::Sun{11, 11, {2.6f, 2.3f, 1.9f}}; // where the sky's picture has it
+    h.sun = Hand::Sun{11, 11, {2.5f, 1.9f, 1.2f}}; // where the sky's picture has it
     h.sky_picture = true;
     // Daylight comes in from one side alone, through a hall 24 m deep: its light is worked out as it is.
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {1, 0.05f};
     h.curtains = false;
     h.plain_mirrors = true;
-    for (float& n : h.night) n = 1.8f;
+    for (float& n : h.night) n = 4;
     h.strongest_leads = true;
     h.air = {{31, 11, 37}, {-11625, 7150, -11625}, {775, 750, 775}};
     h.fight = {0, 8300, 0};
