@@ -862,17 +862,21 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     only_sure(scene.marks, marks_of, scene);
     only_sure(scene.ride.marks, rides_of, scene);
     // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)
-    // (Where the scenery goes on under them, `lids` names them, and they are one lid, however many they are: they repeat.)
-    const bool covers = std::any_of(hand.lids.begin(), hand.lids.end(), [&](const Hand::Parts& l) {
-        return std::any_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& f) { return f.pack == l.pack && l.model >= f.first && l.model <= f.last; });
-    });
+    // (Where the scenery goes on under them, `lids` names them, and they are one lid, however many they are: they repeat.
+    // Where they go on under the scenery, `under_lids` does.)
+    const auto among_tiles = [&](const std::vector<Hand::Parts>& list) {
+        return std::any_of(list.begin(), list.end(), [&](const Hand::Parts& l) {
+            return std::any_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& f) { return f.pack == l.pack && l.model >= f.first && l.model <= f.last; });
+        });
+    };
+    const bool covers = among_tiles(hand.lids), covered = among_tiles(hand.under_lids);
     for (const RoomLight::Field::Tile& tile : scene.field.tiles) {
         for (uint32_t k = tile.first_piece; !tile.moves && k < tile.first_piece + tile.pieces; ++k) {
             const RoomLight::Field::Piece& p = scene.field.pieces[k];
             if (p.test != 7 || p.thin) continue;
             RoomScene::Material& material = scene.materials.emplace_back();
             RoomLight::Mesh& m = material.mesh;
-            m.flags = RoomLight::kUnseen | (covers ? RoomLight::kLid : 0) | p.cull << RoomLight::kCullShift;
+            m.flags = RoomLight::kUnseen | (covers ? RoomLight::kLid : 0) | (covered ? RoomLight::kUnderLid : 0) | p.cull << RoomLight::kCullShift;
             material.model = static_cast<uint32_t>(models.size());
             material.cut_out = covers;
             m.test = 7;

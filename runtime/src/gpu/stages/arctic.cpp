@@ -46,10 +46,10 @@ Hand village() {
     h.thin_one_sided = {{2, 2, 2, 4}, {1, 1, 0, 1}};
     h.field = {{4, 3, 18}};
     h.field_period = 18000;
-    // The snow round the fight has a hole for the tiles, and they stand still in the world while it goes with the fight: at one
-    // side one sees between the two, onto the ground far below, which lay in the tiles' shade: a dark line.
-    h.lids = {{4, 3, 0, 99}}; // (all of them)
-    h.under_lids = {{1, 3, 2, 2}};
+    // The snow round the fight is a sheet 12 cm over the tiles, from 6 m on: from a low camera one sees between the two, onto
+    // tiles in its shade and, where they end, the ground below them: a dark line all round.
+    h.lids = {{1, 4, 0, 1}, {4, 3, 0, 99}}; // (the sheet; the tiles, all of them)
+    h.under_lids = {{4, 3, 0, 99}, {1, 3, 2, 2}};
     h.field_mirrors = true; // (a sheet of ice under a little snow)
     h.loose = {{5, 0, 16}};
     h.marks = {{1, 1, 4}, {2, 0, 0}, {4, 2, 2}};
