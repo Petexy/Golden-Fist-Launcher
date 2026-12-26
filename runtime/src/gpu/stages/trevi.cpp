@@ -37,7 +37,7 @@ const Hand& trevi() {
         h.archive = "content/hdd/data001";
         h.first_entry = 0x91E4C207;
         h.entries = 34;
-        // Not in it: the falls (0/0-27, added to the picture), light on the bottom (4/0-7), splashes, and the title's coarse
+        // Not in it: the falls (0/0-27, added to the picture), light the waves throw on the bottom (4/0-7), splashes, and the title's coarse
         // second set of everything for its own small mirror picture (1/11-15, 2/3-4, 3/0-14, 4/23-24).
         h.models = {{0, 28, 28}, {1, 0, 10}, {2, 0, 2}, {3, 15, 21}, {4, 8, 22}};
         h.sky = {{1, 2, 0, 0}, {1, 3, 0, 1}};
@@ -45,7 +45,9 @@ const Hand& trevi() {
         h.far = {{1, 7, 0, 0}, {1, 5, 5, 5}, {1, 7, 9, 9}, {1, 9, 7, 7}};
         h.lamp_parts = {{4, 16, 5, 5}, {1, 5, 2, 2}, {1, 7, 5, 5}, {1, 9, 5, 5}};
         h.thin_one_sided = h.lamp_parts; // their glass
-        h.shades = {{4, 0, 0, 0}, {4, 1, 0, 0}, {4, 2, 0, 0}, {4, 3, 0, 0}, {4, 4, 0, 0}, {4, 5, 0, 0}, {4, 6, 0, 0}, {4, 7, 0, 0}}; // light on the bottom, painted
+        for (uint32_t m = 0; m <= 7; ++m) h.under_water.push_back({4, m, 0, 0});
+        h.under_water.push_back({4, 22, 0, 1}); // (the bottom, the coins on it)
+        h.lamps_in_water = true;
         h.sheets = {{{1, 0, 0, 0}, 2, 32}, {{1, 1, 0, 0}, 2, 32}}; // people round the square
         h.water = {{0, 28, 0, 0}};
         h.clear = h.water;
@@ -58,7 +60,6 @@ const Hand& trevi() {
         h.under_lids = {{4, 8, 0, 0}};
         h.marks = {{2, 1, 2}, {3, 15, 17}, {4, 8, 13}, {4, 16, 19}};
         h.overcast = true; // (no sun, no moon)
-        h.sky_picture = true;
         // Lamps by night, each lighting what is close: worked out as it is, shown as an eye sees it.
         // kOpen: how far that eye is open.
         constexpr float kOpen = 4;
@@ -66,10 +67,11 @@ const Hand& trevi() {
         h.shown = 1 / 2.2f;
         h.plain_mirrors = true;
         h.curtains = false;
-        for (float& n : h.night) n = 0.15f * kOpen;
+        h.look = {0.25f, 0.02f};
+        h.night[0] = 0.01f * kOpen, h.night[1] = 0.016f * kOpen, h.night[2] = 0.03f * kOpen; // (dark blue)
         // (Colours are pi times the light on a surface a metre off; a window's, what a square metre of it gives times the metres.)
         h.kinds = {
-            {120, false, {{85, {3.5f, 2.0f, 0.42f}}}},
+            {120, false, {{85, {3.5f, 2.3f, 0.75f}}}},
             {120, false, {{85, {3.1f, 2.8f, 1.4f}}}}, // (the title's stored light on the rocks asks for 1 to 3 times that; with more the fighters stand before a white wall)
             {150, false, {{180, {4.7f, 3.7f, 1.9f}}}},
             {150, false, {{180, {1.3f, 0.9f, 0.4f}}}},

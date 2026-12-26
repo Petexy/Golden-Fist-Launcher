@@ -1178,7 +1178,7 @@ struct Renderer::LightPlace {
     };
     std::vector<List> draws;
     std::vector<RoomLight::OwnLook> painted, plain;
-    std::vector<RoomLight::Loose> shades, water, small_looks, small_painted, as_is;
+    std::vector<RoomLight::Loose> shades, under_water, water, small_looks, small_painted, as_is;
     RoomLight::Ride ride;
     std::vector<RoomLight::Flare> flares;
     std::vector<RoomLight::Pulse> pulses;
@@ -1186,7 +1186,7 @@ struct Renderer::LightPlace {
     bool outdoors = false;
     float sky[4] = {}; // (the fourth: 0, or with plain_mirrors sky_colour)
     float thrown = 0;
-    bool bright_mirrors = false;
+    bool bright_mirrors = false, lamps_in_water = false;
     float sight = 9e5f, hair = 0;
     RoomLight::Eye eye;
     bool backs = false;
@@ -1852,6 +1852,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.passings = room.passings;
     x.small_looks = room.small_looks;
     x.shades = room.shades;
+    x.under_water = room.under_water;
     x.as_is = room.as_is;
     x.small_painted = room.small_painted;
     x.outdoors = room.outdoors;
@@ -1864,6 +1865,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.backs = room.backs;
     x.sky[3] = room.plain_mirrors ? std::clamp(room.sky_colour, 0.01f, 1.0f) : 0.0f;
     x.bright_mirrors = room.bright_mirrors;
+    x.lamps_in_water = room.lamps_in_water;
     x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
@@ -2554,8 +2556,10 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
             light_beams(color);
             return false;
         }
-        draw.in_the_air = what == RoomLight::kInTheAir;
-        if (!draw.in_the_air) draw.vertex.colours = 0;
+        const bool caustics = is_layer(x.place().under_water, regs, d) != nullptr;
+        draw.in_the_air = caustics || what == RoomLight::kInTheAir;
+        draw.plain = draw.lamps_under = caustics;
+        if (!draw.in_the_air || caustics) draw.vertex.colours = 0; // (these: by their picture)
     }
     else {
         const auto stays = [&](uint32_t slot) {
@@ -2572,8 +2576,9 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     draw.laid = blends && x.place().outdoors && !draw.vertex.skinned;
     draw.bright = x.place().bright_mirrors;
     if (draw.vertex.colours != 0) draw.painted = light_painted(d) || is_layer(x.place().small_painted, regs, d);
-    else if (!draw.own_look) draw.plain = among(x.place().plain, d);
+    else if (!draw.own_look && !draw.lamps_under) draw.plain = among(x.place().plain, d);
     draw.water = is_layer(x.place().water, regs, d);
+    if (x.place().lamps_in_water && !draw.in_the_air) draw.lamps_under = draw.water || is_layer(x.place().under_water, regs, d);
     draw.stands = x.place().outdoors && !draw.vertex.skinned;
     // (Under the deep snow nobody sees it: no rays for that.)
     draw.tile = x.place().ground_mirrors && !blends && d.source == Draw::kIndexBuffer && d.count <= 6 && !draw.vertex.skinned && (x.snow_seen == 0 || !picture_time().within(x.snow_seen, 2));

@@ -595,7 +595,7 @@ void look_for(const std::vector<Model>& models, const Hand& hand, RoomScene& sce
     for (const auto& [name, list, needs] : std::initializer_list<std::tuple<const char*, const std::vector<Hand::Parts>&, Needs>>{
              {"left_out", hand.left_out, kRoom}, {"sky", hand.sky, kRoom}, {"far", hand.far, kRoom}, {"lamp_parts", hand.lamp_parts, kRoom}, {"dull_lamps", hand.dull_lamps, kRoom},
              {"unseen", hand.unseen, kRoom}, {"mark_parts", hand.mark_parts, kRoom}, {"cards", hand.cards, kRoom}, {"bodies", hand.bodies, kRoom}, {"faces", hand.faces, kRoom}, {"beds", hand.beds, kRoom}, {"water", hand.water, kRoom},
-             {"clear", hand.clear, kRoom}, {"shades", hand.shades, kDraw}, {"as_is", hand.as_is, kDraw}, {"shining", hand.shining, kRoom}, {"painted", hand.painted, kRoom},
+             {"clear", hand.clear, kRoom}, {"shades", hand.shades, kDraw}, {"under_water", hand.under_water, kDraw}, {"as_is", hand.as_is, kDraw}, {"shining", hand.shining, kRoom}, {"painted", hand.painted, kRoom},
              {"thin", hand.thin, kRoom}, {"thin_one_sided", hand.thin_one_sided, kRoom}, {"cloth", hand.cloth, kRoom}, {"lids", hand.lids, kRoom}, {"under_lids", hand.under_lids, kRoom}}) {
         parts(name, list, needs);
     }
@@ -692,6 +692,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             }
         };
         layers_of(hand.shades, scene.shades);
+        layers_of(hand.under_water, scene.under_water);
         layers_of(hand.as_is, scene.as_is);
         for (size_t i = 0; i < hand.pulses.size(); ++i) {
             std::vector<RoomLight::Loose> known;
@@ -790,7 +791,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 std::sort(bulbs.begin(), bulbs.end(), [](const Vec3& a, const Vec3& b) { return std::atan2(a[0], a[2]) < std::atan2(b[0], b[2]); });
                 for (const Vec3& b : bulbs) scene.bulbs.insert(scene.bulbs.end(), {b[0], b[1], b[2], b[1] > hand.high ? hand.high_bulb : hand.bulb});
             }
-            if (in(hand.left_out, model.pack, model.number, k) || in(hand.shades, model.pack, model.number, k)) continue;
+            if (in(hand.left_out, model.pack, model.number, k) || in(hand.shades, model.pack, model.number, k) || (m.target == 2 && in(hand.under_water, model.pack, model.number, k))) continue;
             const bool sky = in(hand.sky, model.pack, model.number, k), hole = sky && m.source != 0 && m.target == 2;
             if (m.source != 0 && m.target != 1 && !hole) {
                 // Added to the picture or darkening it: no part of the room. Added
@@ -843,6 +844,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
             if (water) scene.water.push_back({part.indices, RoomLight::strip_hash(model.file->data() + part.strip, part.indices), {start[0], start[1], start[2]}});
             if (water) {
                 material.mesh.flags |= RoomLight::kWater;
+                if (hand.lamps_in_water) material.mesh.bumps = -1; // (its waves move; in the file they stand)
                 if (material.mesh.mask < 0 && !(material.mesh.mirror > 0)) material.mesh.mirror = 1; // (its file gives a tint, its program mirrors by the angle)
             }
             if (in(hand.clear, model.pack, model.number, k)) material.mesh.flags |= RoomLight::kClear;
@@ -1013,6 +1015,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.plain_mirrors = hand.plain_mirrors;
     if (scene.bursts.size() > 8) return no("too many lights that come and go"); // (TracedFrame has so many)
     scene.bright_mirrors = hand.bright_mirrors;
+    scene.lamps_in_water = hand.lamps_in_water;
     return true;
 }
 

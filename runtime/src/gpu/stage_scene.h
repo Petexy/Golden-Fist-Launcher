@@ -148,6 +148,7 @@ struct Hand {
     bool curtains = true;            // RoomScene's: not where a wall is one sheet of rock with the daylight behind it
     bool plain_mirrors = false;      // RoomLight's
     bool bright_mirrors = false;     // RoomLight's
+    bool lamps_in_water = false;     // RoomLight's
     std::vector<Parts> cards = {};    // flat pictures of people and such, whose program knows no light: they do not shine for that
     // One sheet of many pictures, of which the title shows one at a time: so many across and down.
     struct Sheet {
@@ -162,6 +163,7 @@ struct Hand {
     std::vector<Parts> beds = {};     // rows of flat pictures of flowers, close together (RoomLight::kBed): their boards may even lean over, the flowers look up
     std::vector<Parts> water = {};    // RoomLight::kWater: it mirrors, and no lamp's ray stops at it
     std::vector<Parts> clear = {};    // RoomLight::kClear, of the water
+    std::vector<Parts> under_water = {}; // the bottom of water with lamps in it, and the light the waves throw on it (added: no part of the room)
     std::vector<Parts> shades = {};   // light and shadow painted on layers of their own (by their alpha, or added): not drawn, no part of the room
     // Things of the stage the title goes on drawing with its own light, and that are no part of the room: what glows and
     // flies (its place in the file is not where it is), puppets that move on a lit sheet or darken it.

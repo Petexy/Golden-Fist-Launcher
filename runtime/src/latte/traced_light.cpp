@@ -619,10 +619,29 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
 // none (a thing that moves with the title's vertex light, one of the stage's
 // people): the air's, with what the rays found for it, as a fighter.
 constexpr std::string_view kStage = R"(
+// Water with lamps in it: how much of their light it throws back itself, the bottom, and the bright lines the waves draw on that; a tenth of the slope of the title's waves; what is left of red, green and blue after six metres of it.
+const float kTlMurk = 2.5, kTlBottom = 2.5, kTlLines = 60.0, kTlSteep = 10.0;
+const vec3 kTlDeep = vec3(0.12, 0.5, 0.6);
 vec3 tl_here, tl_there = vec3(0.0), tl_at = vec3(0.0), tl_still = vec3(0.0);
 #ifndef TL_CRACK
 bool tl_no_mirror = false;
 #endif
+// (From under water the surface is a mirror: a lamp's light comes down from there as well, from as high over it.)
+const vec3 kTlMirrored = vec3(0.0, 600.0, 0.0);
+// What a small ball catches at a place, a quarter of what comes from every side.
+vec3 tl_ball(TlFrame f, vec3 q, vec3 around) { // (`around`: how much of what comes from no lamp)
+    TlAir a = tl_air(f, q);
+    vec3 e = a.c[0] * 0.282095 * around;
+    for (int k = 0; k < 8; ++k) {
+        uint l = tl_lamp_number(a.lamps, k);
+        if (l == 255u) break;
+        vec3 d;
+        float far;
+        vec3 c = tl_lamp(f, l, q, d, far) * (0.25 * tl_air_seen(f, a, k));
+        e += kTlLampsUnder ? c * pow(kTlDeep, vec3(far / 6000.0)) : c;
+    }
+    return min(e, vec3(4.0)) * f.strength.x;
+}
 // Its ray was sent before, as the light's. On water that was the way a still
 // surface sends it; `way` has the waves in it. What lies that way is what a
 // still one shows a few pixels on: it is taken from there.
@@ -683,6 +702,7 @@ void tl_find_light(TlFrame f) {
             if (kTlWater) {
                 tl_at = p;
                 tl_still = n;
+                if (kTlLampsUnder) tl_here = kTlMurk * tl_ball(f, tl_room_point(f, p) + 0.5 * kTlMirrored, 0.6 * kTlDeep);
             }
             if (kTlMark) tl_here *= vec3(0.2, 0.2, 2.0);
             return;
@@ -706,16 +726,7 @@ void tl_find_light(TlFrame f) {
         }
     }
     if (kTlInTheAir) { // (a quarter of what comes from every side, as a small ball catches it)
-        TlAir a = tl_air(f, q);
-        vec3 e = a.c[0] * 0.282095;
-        for (int k = 0; k < 8; ++k) {
-            uint l = tl_lamp_number(a.lamps, k);
-            if (l == 255u) break;
-            vec3 d;
-            float far;
-            e += tl_lamp(f, l, q, d, far) * (0.25 * tl_air_seen(f, a, k));
-        }
-        tl_here = min(e, vec3(4.0)) * f.strength.x;
+        tl_here = kTlLampsUnder ? min(kTlLines * tl_ball(f, q + kTlMirrored, 0.1 * kTlDeep), vec3(8.0)) : tl_ball(f, q, vec3(1.0));
         return;
     }
     bool found = !person && tl_find(f, q, tl_room_way(f, view), t, b);
@@ -729,6 +740,7 @@ void tl_find_light(TlFrame f) {
         vec3 s = tl_unit(v.v[c.x * 5u + 1u].xyz * (1.0 - b.x - b.y) + v.v[c.y * 5u + 1u].xyz * b.x + v.v[c.z * 5u + 1u].xyz * b.y);
         bool behind = dot(s, m) < 0.0;
         tl_here = tl_stored_all(f, t, b, behind, q, behind ? -s : s) * f.strength.x;
+        if (kTlLampsUnder) tl_here = tl_here * kTlDeep + kTlBottom * tl_ball(f, q + kTlMirrored, vec3(0.0));
         if (kTlMark) tl_here = vec3(2.0, 0.0, 2.0);
     } else {
         TlAir a = tl_air(f, q);
@@ -760,7 +772,10 @@ void tl_begin() {
     tl_here *= tl_shown(f, tl_here);
 }
 ivec4 tl_dark(vec4 t) { return floatBitsToInt(vec4(min(t.xyz, vec3(0.5)) * tl_here, t.w)); } // (a painted water's light picture: how dark its body is)
-ivec4 tl_plain(vec4 t) { return floatBitsToInt(vec4(t.xyz * tl_here, t.w)); } // (a picture the title gives no light)
+ivec4 tl_plain(vec4 t) {
+    if (kTlLampsUnder) t.xyz *= 3.0 * t.xyz; // (the lines the waves draw: thin and bright)
+    return floatBitsToInt(vec4(t.xyz * tl_here, t.w));
+} // (a picture the title gives no light)
 #ifdef TL_CRACK
 vec4 tl_light(vec4 v) { return vec4(tl_here * clamp(v.xyz, 0.0, 1.0), v.w); } // (how dark its lines are stands there)
 #else
@@ -783,14 +798,39 @@ ivec4 tl_flat_mirror(vec4 t, vec2 at) {
     if (tl_still == vec3(0.0)) return floatBitsToInt(t);
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     vec2 size = vec2(f.size.xy), off = at * size - gl_FragCoord.xy;
-    off *= min(1.0, 0.05 * size.y / max(length(off), 1e-3));
+    vec3 wave = tl_still;
+    if (kTlLampsUnder) { // (the title's own waves, a hundredth of their slope in `at`: where a surface that leans so sends the ray)
+        vec3 way = tl_unit(tl_view(f, gl_FragCoord.xy));
+        wave = tl_unit(tl_still + kTlSteep * vec3(off.x / size.x, 0.0, off.y / size.y));
+        vec3 d = reflect(reflect(way, wave), tl_still);
+        float along = max(-dot(d, f.back.xyz), 0.05);
+        off = (vec2(dot(d, f.right.xyz) / f.lens.x, dot(d, f.up.xyz) / f.lens.y) / along * 0.5 + 0.5) * f.viewport.zw + f.viewport.xy - gl_FragCoord.xy;
+        off /= sqrt(1.0 + dot(off, off) / (0.01 * size.y * size.y));
+    } else off *= min(1.0, 0.05 * size.y / max(length(off), 1e-3));
     ivec2 to = clamp(ivec2(gl_FragCoord.xy + off), ivec2(0), ivec2(f.size.xy) - 1);
     uint i = uint(to.y) * f.size.x + uint(to.x), there = TlWords(f.mirror).w[i];
     vec3 p = f.eye.xyz + uintBitsToFloat(TlWords(f.depth).w[i]) * tl_view(f, vec2(to) + 0.5);
     vec3 c = there != 0u && abs(dot(p - tl_at, tl_still)) < 20.0 ? tl_unpack(there) : tl_there; // (on the same water)
+    if (kTlLampsUnder) { // (between its pixels and a little along the wave's way; nearer by where that leaves the water)
+        vec4 sum = vec4(0.0);
+        for (int j = 0; j < 8 && (j < 2 || sum.w < 0.3); ++j) {
+            vec2 at = gl_FragCoord.xy - 0.5 + off * (j < 2 ? 0.9 + 0.2 * float(j) : 0.9 - 0.12 * float(j));
+            ivec2 base = ivec2(floor(at));
+            at -= vec2(base);
+            for (int k = 0; k < 4; ++k) {
+                ivec2 o = base + ivec2(k & 1, k >> 1);
+                if (o.x < 0 || o.y < 0 || o.x >= int(f.size.x) || o.y >= int(f.size.y)) continue;
+                uint n = uint(o.y) * f.size.x + uint(o.x), seen = TlWords(f.mirror).w[n];
+                vec3 r = f.eye.xyz + uintBitsToFloat(TlWords(f.depth).w[n]) * tl_view(f, vec2(o) + 0.5);
+                if (seen == 0u || abs(dot(r - tl_at, tl_still)) >= 20.0) continue;
+                sum += vec4(tl_unpack(seen), 1.0) * (((k & 1) != 0 ? at.x : 1.0 - at.x) * ((k >> 1) != 0 ? at.y : 1.0 - at.y));
+            }
+        }
+        if (sum.w > 0.0) c = sum.xyz / sum.w;
+    }
     vec3 look = tl_unit(tl_unit(tl_view(f, gl_FragCoord.xy)) + tl_unit(tl_view(f, vec2(to) + 0.5)));
-    float into = abs(dot(look, tl_still));
-    tl_water = vec4(c, 0.02 + 0.98 * pow(1.0 - min(sqrt(into * into + 0.01), 1.0), 5.0));
+    float into = abs(kTlLampsUnder ? dot(tl_unit(tl_view(f, gl_FragCoord.xy)), wave) : dot(look, tl_still));
+    tl_water = vec4(c, 0.02 + 0.98 * pow(1.0 - min(sqrt(into * into + 0.01), 1.0), kTlLampsUnder ? 4.0 : 5.0)); // (waves too small to see: one sees more of those that lean to one's side)
     return floatBitsToInt(vec4(vec3(0.0), t.w));
 }
 vec3 tl_on_water(vec3 body, vec3 all) { // (`all`: what the title multiplies every colour by at the end)
@@ -1499,6 +1539,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
                                       (draw.laid ? "const bool kTlLaid = true;\n" : "const bool kTlLaid = false;\n") +
                                       (mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") +
                                       (draw.water ? "const bool kTlWater = true;\n" : "const bool kTlWater = false;\n") +
+                                      (draw.lamps_under ? "const bool kTlLampsUnder = true;\n" : "const bool kTlLampsUnder = false;\n") +
                                       (draw.painted ? "const bool kTlPainted = true;\n" : "const bool kTlPainted = false;\n") + std::string(kStage) + (pane ? std::string(kMeans) + std::string(kLook) + std::string(kPane) : std::string()) +
                                       "ivec4 tl_mapped(vec4 t) { return floatBitsToInt(vec4(0.5 * tl_here, t.w)); }\n\n");
         if (bright) mirror_as_light(s);

@@ -258,6 +258,12 @@ struct RoomLight {
     // painted picture, hides what lies under it. With this it is added as light,
     // and glass mirrors as much of it as glass does.
     bool bright_mirrors = false;
+    // Lamps stand in its water: what one sees in the water is their light, not
+    // what falls on it from above; it lies still but for the waves the title
+    // moves over it. And what lies under it: the bottom, and the light those
+    // waves throw on it, a layer of its own.
+    bool lamps_in_water = false;
+    std::vector<Loose> under_water;
     // How much of the painted sky's colour counts (RoomScene's), in stone and
     // metal as in the light: only water shows the picture as it stands there.
     float sky_colour = 1;

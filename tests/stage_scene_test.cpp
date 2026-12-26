@@ -286,6 +286,11 @@ void outdoors() {
     other = h;
     other.shades = {{0, 0, 2, 2}};
     assert(read_scene(files, other, s, why) && s.materials.size() == 7 && s.shades.size() == 1 && s.shades[0].indices == 5 && near(s.shades[0].place[0], -1000) && near(s.shades[0].place[2], -1000));
+    // What lies under water with lamps in it is known the same way; the bottom itself stays a part of the room.
+    other = h;
+    other.under_water = {{0, 0, 2, 2}};
+    other.lamps_in_water = true;
+    assert(read_scene(files, other, s, why) && s.lamps_in_water && s.under_water.size() == 1 && s.under_water[0].indices == 5 && s.shades.empty());
     // Water: no lamp's ray stops at it (it is among what glows), it mirrors, and its draw is known.
     const uint32_t cut = s.glow_cut;
     other = h;

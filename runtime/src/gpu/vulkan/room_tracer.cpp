@@ -1039,6 +1039,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.water = scene.water;
     out.small_looks = scene.small_looks;
     out.shades = scene.shades;
+    out.under_water = scene.under_water;
     out.as_is = scene.as_is;
     out.small_painted = scene.small_painted;
     std::copy(scene.sky_low, scene.sky_low + 3, out.sky);
@@ -1054,6 +1055,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.backs = scene.backs;
     out.plain_mirrors = scene.plain_mirrors;
     out.bright_mirrors = scene.bright_mirrors;
+    out.lamps_in_water = scene.lamps_in_water;
     out.sky_colour = scene.sky_colour;
     out.drawn = scene.drawn;
     out.strongest_leads = scene.strongest_leads;

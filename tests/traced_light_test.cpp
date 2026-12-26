@@ -112,6 +112,11 @@ void stage() {
     lake.water = true;
     s = pond;
     assert(use_traced_light(s, lake, why) && has(s, "ivec4 r = tl_flat_mirror(texture(tex3, vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y))), vec2(intBitsToFloat(R[1].x), intBitsToFloat(R[1].y)));") && has(s, "    o0.xyz = tl_on_water(o0.xyz, uintBitsToFloat(cbp8.v[10u].xyz));\n}") && has(s, "tl_begin();"));
+    assert(has(s, "kTlLampsUnder = false;"));
+    const uint64_t clear = lake.key();
+    lake.lamps_under = true; // (lamps stand in it)
+    s = pond;
+    assert(use_traced_light(s, lake, why) && has(s, "kTlLampsUnder = true;") && has(s, "tl_flat_mirror(texture(tex3, ") && lake.key() != clear);
     s = pond;
     assert(use_traced_light(s, {{1u, 0u}, -1}, why) && !has(s, "tl_flat_mirror(texture")); // (not water)
     // Glass or a wet film before the room: a ray of its own where none was sent before; not water, whose ray was; not what is solid.
