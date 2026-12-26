@@ -39,7 +39,7 @@ Hand whole() {
     h.eye = {kEye, 0, kEye};
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
-    h.look = {1, 0.28f}; // (all but the floor of the pit and what its fires reach is hidden in the dark)
+    h.look = {0.8f, 0.16f}; // (all but the floor of the pit and what its fires reach is hidden in the dark)
     h.curtains = false;
     h.plain_mirrors = true;
 
@@ -47,10 +47,11 @@ Hand whole() {
     // the shaft's edge and the storey cut it as they cut the real one. (Colour: what a square metre gives, times the metres; about the cosine.)
     const auto opening = [](float angle, float part) {
         const float k = kOpen * 4.59f * 2051 * part; // 2 to the power 2.2; as many metres that much higher
-        return Hand::Ring{angle, {0.68f * k, 0.93f * k, 1.0f * k}}; // (cold: the day has come down 150 m of wet rock)
+        return Hand::Ring{angle, {0.84f * k, 0.84f * k, 1.08f * k}}; // (pale violet: the day has come down 150 m of rock, through the fires' smoke)
     };
-    h.kinds = {{25600, false, {opening(30, 0.2f), opening(52, 0.3f), opening(70, 0.3f), opening(87, 0.2f)}, true}, // (a mirror shows the opening itself)
-               {1200, false, {{180, {7.0f, 3.6f, 26.0f}}}}}; // a fire (pi x its light at a metre)
+    // (So deep down the day is one pool round the fight, 14 m wide and gone at 34: past it is the dark, and what the fires show.)
+    h.kinds = {{25600, false, {opening(5, 0.2f), opening(7, 0.25f), opening(9, 0.25f), opening(11.5f, 0.15f)}, true}, // (a mirror shows the opening itself)
+               {1200, false, {{180, {13.0f, 4.4f, 37.0f}}}}}; // a fire (pi x its light at a metre)
     h.lamps = {{0, {500, 165000, 1700}, {0, -1, 0}}};
     for (const Vec3& p : std::initializer_list<Vec3>{{-49431, 2650, 28232}, {-44986, 3100, 35997}, {-45000, 2200, 22700}, {-26400, 1450, 31050}, {-13400, 550, 30550},
                                                      {-19550, 550, 31600}, {0, 4100, 52400}, {8300, 3300, 44700}, {-2850, 3200, 48200}, {26150, 1500, 32850},
