@@ -364,6 +364,14 @@ if(TARGET cafe_latte)
     target_link_libraries(traced_light_test PRIVATE cafe_latte)
     add_test(NAME traced_light_test COMMAND traced_light_test)
 
+    # And the studio of the fighters' intros (gpu/studio.h).
+    add_executable(studio_test studio_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/studio.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/room_light.cpp
+                   ${CMAKE_SOURCE_DIR}/runtime/src/gpu/stage_files.cpp)
+    target_include_directories(studio_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_compile_features(studio_test PRIVATE cxx_std_20)
+    target_compile_options(studio_test PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME studio_test COMMAND studio_test)
+
     # What the processor does of tracing a room's light (gpu/vulkan/room_tracer.h).
     find_package(Vulkan)
     if(Vulkan_FOUND)

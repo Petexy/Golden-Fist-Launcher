@@ -233,7 +233,8 @@ void fighters() {
     assert(use_traced_light(s, {{0u, 4u}, -1}, why) && has(s, "void tl_title() {\n    PV = ivec4(0);\n    PSv = 0;\n    R[0]") && has(s, "tl_there = tl_mirror(") && !has(s, "texture(tex7, "));
     // The painted highlight in a mirror cube's alpha: what the mirror shows, never above 1 times the stage's number.
     assert(has(s, "vec4(tl_there, tl_highlight(tl_there))") && s.find("float tl_highlight(vec3 there)") < s.find("vec4(tl_there, tl_highlight("));
-    assert(s.find("void main() {\n    tl_begin();\n    tl_title();") > s.find("void tl_title() {") && s.ends_with("    tl_title();\n}\n"));
+    assert(s.find("void main() {\n    tl_begin();\n    tl_title();") > s.find("void tl_title() {") && s.ends_with("    tl_title();\n    o0.xyz = tl_with_graze(o0.xyz, uintBitsToFloat(cbp8.v[10u].xyz));\n}\n"));
+    assert(has(s, "const bool kTlGrazes = true;")); // (the wall behind a fighter in his intro: on top of the finished colour)
     assert(!use_traced_light(s, {{0u, 4u}, -1}, why)); // once
     // (Two of them, or no colour that is known: its ray where the picture was read.)
     s = pixel(mirrors, body + both + read + read + colour);

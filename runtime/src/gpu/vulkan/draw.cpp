@@ -1015,7 +1015,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         if (!multiplied_pictures(info.glsl)) how.light_map = -1;
         lit = lit_by(info.glsl, how);
         std::string why;
-        if (!use_traced_light(info.glsl, how, why)) {
+        if (how.studio && lit == LitBy::kStage) {
+            lit = LitBy::kNothing; // (the fight's first picture, while the light is still the intro's)
+        } else if (!use_traced_light(info.glsl, how, why)) {
             std::fprintf(stderr, "ttt2: gpu: ps %016llx keeps the game's light: %s\n", static_cast<unsigned long long>(program_hash), why.c_str());
             lit = LitBy::kNothing;
         }
@@ -2423,6 +2425,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         else if (rays && (ps->info.texture_mask >> kShadowSlot) & 1) ray_kept();
     }
     if (light_making_ != nullptr && ray_map(depth)) light_scene();
+    if (light_making_ != nullptr && indexed && index_count == 6 && !replaying_ && !stream_out && !rasterizer_discard)
+        light_wall(regs, reinterpret_cast<const uint32_t*>(ring_.mapped() + index_offset), ps, dc, vb_address, colors[0], depth);
     if (light_ != nullptr && !stream_out && !rasterizer_discard) {
         light_note(regs, d, vs, dc, vb_address, colors[0], depth);
         constexpr float still[2] = {0, 0};

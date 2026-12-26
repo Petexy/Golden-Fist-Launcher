@@ -873,6 +873,54 @@ vec4 tl_ask(TlFrame f, vec3 p, vec3 q, vec3 n, vec3 flat_one) {
     return open;
 }
 float tl_strong(vec3 light) { return min(tl_bright(light), 1.6); }
+// The wall of light behind a fighter in his intro (gpu/studio.h). From the front one sees next to nothing of what falls on
+// his back; what draws the bright line round him is that skin and cloth throw back most of the light that only just grazes
+// them. So: the wall's light there where the mirrored way meets it, blurred, as nothing of what he wears is polished. (For
+// the same reason that way is turned by half of a mirror's angle: with all of it the line is as thin as a hair.)
+vec3 tl_grazed = vec3(0.0);
+float tl_rims = 1.0; // (the title's own such line, which it draws by its key light: not beside this one)
+void tl_graze(TlFrame f, vec3 p, vec3 n, vec3 way, float fold) {
+    TlRows s = TlRows(f.more_tables);
+    vec4 low = s.v[0], how = s.v[1];
+    float turn = max(-dot(way, n), 0.0), part = how.x * pow(1.0 - turn, how.y) * fold;
+    vec3 d = tl_unit(way + turn * n), c = vec3(0.0);
+    float far = (low.z - p.z) / min(d.z, -1e-3);
+    vec2 at = p.xy + far * d.xy - low.xy, size = vec2(low.w, how.w), seen = vec2(0.0);
+    if (!gl_HelperInvocation && part > 0.004 && d.z < -0.1 && far > 0.0) {
+        vec2 soft = vec2(how.z * far), inside = smoothstep(-soft, soft, min(at, size - at)), g = clamp(at / size * vec2(16.0, 8.0) - 0.5, vec2(0.0), vec2(14.999, 6.999));
+        uvec2 a = uvec2(g);
+        vec2 r = g - vec2(a);
+        uint i = 2u + a.y * 16u + a.x;
+        c = mix(mix(s.v[i].xyz, s.v[i + 1u].xyz, r.x), mix(s.v[i + 16u].xyz, s.v[i + 17u].xyz, r.x), r.y) * (part * inside.x * inside.y);
+        c /= 1.0 + tl_top(c) / 0.55; // (it never burns)
+    }
+    if (kTlHair) { // (light goes through it from strand to strand)
+        tl_grazed = c;
+        return;
+    }
+    // Two rays to places all over the wall, and those of the three pixels beside this one.
+    if (tl_top(c) > 0.004) {
+        uvec2 pixel = uvec2(gl_FragCoord.xy) & 1u;
+        for (uint k = 0u; k < 2u; ++k) {
+            vec2 to = clamp(at + (fract(vec2(0.7549, 0.5698) * float(pixel.x + 2u * pixel.y + 4u * k + 1u)) - 0.5) * vec2(0.7, 0.9) * size, vec2(0.0), size);
+            vec3 there = tl_unit(vec3(low.xy + to, low.z) - p);
+            there = tl_unit(there + n * max(0.05 - dot(there, n), 0.0));
+            seen += vec2(tl_free(f, p + 15.0 * n + 10.0 * there, there, 2500.0), 1.0);
+        }
+    }
+    seen += subgroupQuadSwapHorizontal(seen);
+    seen += subgroupQuadSwapVertical(seen);
+    tl_grazed = c * (seen.x / max(seen.y, 1.0));
+}
+vec3 tl_with_graze(vec3 c, vec3 all) { // (`all`: what the title multiplies every colour by at the end)
+    if (tl_grazed == vec3(0.0)) return c;
+    all = max(all, vec3(1e-3));
+    c = pow(max(c, vec3(0.0)) / all, vec3(2.2));
+    // (A good half of it has been in the cloth or skin and has its colour. On hair only as far as its strands are bright:
+    // they are but a picture on a card.)
+    vec3 own = mix(vec3(0.4), vec3(1.0), c / max(tl_top(c), 1e-3));
+    return pow(c + tl_grazed * own * (kTlHair ? min(0.05 + 2.0 * tl_bright(c), 0.7) : 1.0), vec3(1.0 / 2.2)) * all;
+}
 // The light of a still thing in the places of the title's shadow colour and
 // key: its shader goes from one to the other by its own relief, half round.
 void tl_stand(vec3 soft, vec3 m, vec3 d, float turn, TlFrame f) {
@@ -945,6 +993,7 @@ void tl_find_light(TlFrame f) {
     vec3 mirrored = reflect(tl_unit(tl_room_way(f, view)), m), glint = a.burst * open.y, glint_way = a.burst_way;
     float gloss = tl_gloss(), glints = tl_bright(glint) * pow(max(dot(mirrored, glint_way), 0.0), gloss);
     float reach = 0.0, most = 0.0; // (of the first lamp: past the room)
+    bool studio = f.more_tables != uvec2(0u);
     vec3 other = vec3(0.0), other_way = m;
     for (int k = 0; k < 8; ++k) {
         uint l = tl_lamp_number(a.lamps, k);
@@ -957,6 +1006,7 @@ void tl_find_light(TlFrame f) {
         float r;
         vec3 c = tl_lamp(f, l, q, z, r) * (tl_air_seen(f, a, k) * open.y);
         float bright = tl_bright(c), shines = bright * pow(max(dot(mirrored, z), 0.0), gloss);
+        if (studio) bright *= max(dot(m, z), 0.0); // (behind him: only for what looks there)
         if (shines > glints) {
             glints = shines;
             glint = c;
@@ -970,7 +1020,7 @@ void tl_find_light(TlFrame f) {
         } else e += c * max(0.0, dot(m, z));
     }
     // (Where the first lamp hardly gets, the strongest other one takes its place: highlights and rims answer to it.)
-    if (kTlTwoFills && !kTlHair && (f.size.w & 4u) != 0u && most > tl_bright(first) * reach * open.x) {
+    if (kTlTwoFills && !kTlHair && (f.size.w & 4u) != 0u && most > tl_bright(first) * reach * open.x * (studio ? max(dot(m, d), 0.0) : 1.0)) {
         vec3 c = other, z = other_way;
         other = first * (reach * open.x);
         other_way = d;
@@ -982,6 +1032,8 @@ void tl_find_light(TlFrame f) {
     if (kTlHair) rough = max(rough, f.strength.w);
     float fold = (open.z + rough * max(0.0, open.w - open.z)) * f.strength.x;
     tl_soft = e * fold;
+    if (studio) tl_rims = 0.0;
+    if (kTlGrazes && studio) tl_graze(f, p, n, tl_unit(view), fold);
     tl_dim = tl_from_side(a, mirrored) * fold;
     // (In a fill light's place, that shines square on: then hair, which the
     // title lights by its key and fills alone, has it like all else. A card of
@@ -1046,7 +1098,7 @@ uvec4 tl_glints(uvec4 v) { return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) *
 // that no light there makes. Under a strong light of its own it does not show;
 // here it was a black patch with an edge.)
 uvec4 tl_no_dark(uvec4 v) { return uvec4(v.x, 0u, v.zw); }
-uvec4 tl_rim(uvec4 v) { return uvec4(v.x, 0u, v.z, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(tl_bulb))); }
+uvec4 tl_rim(uvec4 v) { return uvec4(v.x, 0u, v.z, floatBitsToUint(uintBitsToFloat(v.w) * tl_strong(tl_bulb) * tl_rims)); }
 uvec4 tl_thin(uvec4 v) {
     float light = tl_bright(uintBitsToFloat(tl_all.xyz));
     return uvec4(floatBitsToUint(uintBitsToFloat(v.xyz) * min(light, 1.0)), floatBitsToUint(uintBitsToFloat(v.w) * smoothstep(0.0, 0.02, light)));
@@ -1577,6 +1629,8 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         // stage's that may be over 1, to a power of up to 25. Here it is what the mirror shows: a lamp, or nothing.)
         form += std::string("float tl_highlight(vec3 there) { return min(tl_top(there), 1.0)") +
                 (reads(body, 6, 17) && reads(body, 6, 22) ? " / max(max(uintBitsToFloat(cbp6.v[17u].w), uintBitsToFloat(cbp6.v[22u].w)), 1.0)" : "") + "; }\n";
+        const bool grazes = fighter && s.find("    o0 = ", main_at(s)) != std::string::npos;
+        form += grazes ? "const bool kTlGrazes = true;\n" : "const bool kTlGrazes = false;\n";
         const std::string at = first_picture(s);
         form += at.empty() ? std::string("float tl_back() { return 0.3; }\n")
                            : "float tl_back() { return min(0.85, pow(tl_bright(texture(tex0, " + at + ", 2.0).xyz), 2.2) + 0.1); }\n";
@@ -1623,6 +1677,7 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
             s.insert(main_at(s), std::string(kMirrorsHere));
             s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
         }
+        if (grazes) s.insert(s.rfind('}'), "    o0.xyz = tl_with_graze(o0.xyz, uintBitsToFloat(cbp8.v[10u].xyz));\n");
     }
     const size_t version_end = s.find('\n');
     if (!std::string_view(s).starts_with("#version") || version_end == std::string::npos) return no("no version");

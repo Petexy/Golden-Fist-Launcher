@@ -51,6 +51,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/interpolate.cpp
     src/gpu/room_light.cpp
+    src/gpu/studio.cpp
     src/gpu/vulkan/room_tracer.cpp
     src/gpu/vulkan/room_tracer_points.cpp
     src/gpu/stage_load.cpp
