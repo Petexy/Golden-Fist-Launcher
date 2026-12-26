@@ -99,8 +99,9 @@ Hand quay() {
     h.shades.push_back({4, 7, 7, 7}); // the lanterns' own shadows, painted on the wall behind them
     h.shades.push_back({4, 8, 5, 5});
     for (const Hand::Parts& p : std::initializer_list<Hand::Parts>{{3, 0, 6, 7}, {3, 0, 11, 11}, {3, 2, 12, 13}, {3, 2, 17, 18}, {4, 5, 10, 12}, {4, 5, 14, 14}}) h.thin_one_sided.push_back(p);
-    h.lids = {{3, 0, 0, 99}, {3, 2, 0, 99}, {4, 0, 0, 99}, {4, 1, 0, 99}, {4, 4, 5, 9}, {4, 5, 5, 99}}; // beds, posts, the tunnel's crates
-    h.under_lids = {{0, 2, 172, 172}, {0, 2, 175, 179}, {3, 13, 0, 9}, {3, 13, 13, 15}};
+    h.lids = {{3, 0, 0, 99}, {3, 2, 0, 99}, {4, 0, 0, 99}, {4, 1, 0, 99}, {4, 4, 5, 9}, {4, 5, 5, 99}, // beds, posts, the tunnel's crates
+              {4, 2, 0, 99}, {4, 9, 0, 99}, {4, 10, 0, 99}}; // the bridge's vault above its springs, in three: hidden while the camera is close, in the fall
+    h.under_lids = {{0, 2, 172, 172}, {0, 2, 175, 179}, {3, 13, 0, 9}, {3, 13, 13, 15}, {4, 11, 0, 0}}; // (the last: the flat ceiling right over those three)
     h.marks = {{3, 0, 2}, {4, 2, 2}, {4, 4, 5}, {4, 7, 11}};
     // (The barricades' and the cars' lamps stand 7 m higher behind the bridge's edge: none of their light gets down.)
     std::erase_if(h.lamps, [](const Hand::Lamp& l) { return l.kind == kAmber || l.kind == kRed || l.kind == kHead; });
