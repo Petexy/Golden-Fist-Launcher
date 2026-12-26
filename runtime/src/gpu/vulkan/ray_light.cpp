@@ -1892,10 +1892,11 @@ void Renderer::light_wall(const Registers& regs, const uint32_t* indices, const 
     const Texture* const t = (words[6] >> 30) == (resource::kTypeValidTexture >> 30) && format == 0x31 ? texture(words) : nullptr; // (BC1)
     if (t == nullptr) return;
     if (s.sheet_hash != t->hash || s.sheet_at != words[2] || s.sheet.blocks.empty()) {
-        const uint32_t across = (width + 3) / 4, down = (height + 3) / 4, pitch = (((words[0] >> 8) & 0x7FF) + 1) * 8 / 4, tall = (down + 7) & ~7u, at = words[2] << 8;
+        const uint32_t across = (width + 3) / 4, down = (height + 3) / 4, pitch = (((words[0] >> 8) & 0x7FF) + 1) * 8 / 4, tall = (down + 7) & ~7u, mode = (words[0] >> 3) & 15;
+        const uint32_t at = (words[2] << 8) & (gx2::is_macro_tiled(mode) ? ~0x700u : ~0u); // (those bits say how its tiles are laid, not where)
         if (pitch < across || !guest_memory_committed(at, pitch * tall * 8)) return;
         s.sheet = {width, height, std::vector<uint8_t>(size_t{across} * down * 8)};
-        gpu::detile({guest_pointer(at), words[2], (words[0] >> 3) & 15, 64, pitch, tall, 1, 1, false}, across, down, 0, 1, s.sheet.blocks.data());
+        gpu::detile({guest_pointer(at), words[2], mode, 64, pitch, tall, 1, 1, false}, across, down, 0, 1, s.sheet.blocks.data());
         s.sheet_hash = t->hash;
         s.sheet_at = words[2];
     }

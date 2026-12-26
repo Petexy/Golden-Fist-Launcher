@@ -878,6 +878,7 @@ float tl_strong(vec3 light) { return min(tl_bright(light), 1.6); }
 // them. So: the wall's light there where the mirrored way meets it, blurred, as nothing of what he wears is polished. (For
 // the same reason that way is turned by half of a mirror's angle: with all of it the line is as thin as a hair.)
 vec3 tl_grazed = vec3(0.0);
+vec3 tl_beside = vec3(0.0); // (what the second lamp in front gives here: a good part of all that falls on him, to one who asks how bright that is)
 float tl_rims = 1.0; // (the title's own such line, which it draws by its key light: not beside this one)
 void tl_graze(TlFrame f, vec3 p, vec3 n, vec3 way, float fold) {
     TlRows s = TlRows(f.more_tables);
@@ -1020,7 +1021,7 @@ void tl_find_light(TlFrame f) {
         } else e += c * max(0.0, dot(m, z));
     }
     // (Where the first lamp hardly gets, the strongest other one takes its place: highlights and rims answer to it.)
-    if (kTlTwoFills && !kTlHair && (f.size.w & 4u) != 0u && most > tl_bright(first) * reach * open.x * (studio ? max(dot(m, d), 0.0) : 1.0)) {
+    if (kTlTwoFills && !kTlHair && (f.size.w & 4u) != 0u && most > tl_bright(first) * reach * open.x) {
         vec3 c = other, z = other_way;
         other = first * (reach * open.x);
         other_way = d;
@@ -1033,6 +1034,7 @@ void tl_find_light(TlFrame f) {
     float fold = (open.z + rough * max(0.0, open.w - open.z)) * f.strength.x;
     tl_soft = e * fold;
     if (studio) tl_rims = 0.0;
+    if (studio && !kTlHair) tl_beside = other * (max(dot(m, other_way), 0.0) * f.strength.x);
     if (kTlGrazes && studio) tl_graze(f, p, n, tl_unit(view), fold);
     tl_dim = tl_from_side(a, mirrored) * fold;
     // (In a fill light's place, that shines square on: then hair, which the
@@ -1076,7 +1078,7 @@ void tl_find_light(TlFrame f) {
 void tl_begin() {
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
     tl_find_light(f);
-    vec3 k = tl_shown(f, uintBitsToFloat(tl_all.xyz)); // (the same for all that falls here)
+    vec3 k = tl_shown(f, uintBitsToFloat(tl_all.xyz) + tl_beside); // (the same for all that falls here)
     if (k == vec3(1.0)) return;
     tl_key = floatBitsToUint(vec4(uintBitsToFloat(tl_key.xyz) * k, 1.0));
     tl_all = floatBitsToUint(vec4(uintBitsToFloat(tl_all.xyz) * k, 1.0));

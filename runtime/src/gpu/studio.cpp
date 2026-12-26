@@ -278,7 +278,7 @@ RoomLight room() {
     for (int p = 0; p < 8; ++p) r.air_lamps.insert(r.air_lamps.end(), {0x03020100u, 0x07060504u});
     r.air_seen.assign(8 * 16, ~0u);
     r.pictures = {{1, 1, {255, 255, 255, 255}}};
-    r.strongest_leads = true;
+    // (The first lamp leads everywhere: where another took its place there was an edge across a cheek. The wall has its rim.)
     r.shown = 1 / 2.2f;
     r.look.hue = 0.6f;
     return r;
