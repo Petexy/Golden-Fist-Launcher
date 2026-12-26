@@ -144,6 +144,7 @@ struct Hand {
     // its light is worked out as if that lid's model was not there (all others are).
     // A part in both lists is a wall that stands against others: where it lies inside
     // another one it is seen when that one is hidden, and lit as if that was gone.
+    // (So is an upright face of an under_lids part that is never hidden, inside a thick wall that is.)
     std::vector<Parts> lids = {}, under_lids = {};
     std::vector<Models> field = {};    // tiles of ground that repeat (RoomLight::Field), and after how far
     float field_period = 0;

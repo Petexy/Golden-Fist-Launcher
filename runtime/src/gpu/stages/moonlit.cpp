@@ -85,6 +85,7 @@ Hand court() {
     for (const uint32_t m : {12u, 17u, 18u, 19u}) h.lids.push_back({1, m, 0, 99}), h.under_lids.push_back({1, m, 0, 99});
     h.lids.push_back({5, 37, 0, 99}); // (the stump is hidden as the whole wall was)
     h.under_lids.push_back({5, 37, 0, 99});
+    h.under_lids.push_back({1, 14, 0, 0}); // (its end lies in the thick corner of 1/12)
     h.under_lids.push_back({3, 3, 0, 4});
     h.under_lids.push_back({3, 3, 10, 16});
     h.marks = {{1, 12, 19}, {3, 2, 3}, {4, 0, 0}, {4, 4, 5}, {5, 37, 37}}; // (the court's side walls 1/19 are in the title's shadow picture)

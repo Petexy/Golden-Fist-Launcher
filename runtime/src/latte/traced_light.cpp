@@ -95,11 +95,18 @@ vec3 tl_lamp(TlFrame f, uint i, vec3 p, out vec3 d, out float far) {
     return e * (1e6 / max(q, 1e5) / 3.14159);
 }
 // A place on the lamp: bulb `k` of the first one (its glow as wide as its fourth number says), any part of another.
+const int kTlOrder[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 vec3 tl_lamp_part(TlFrame f, uint i, uint k) {
     float z = 1.0 - 2.0 * tl_random(), s = sqrt(max(0.0, 1.0 - z * z)), a = 6.2831853 * tl_random();
     vec3 j = vec3(s * cos(a), z, s * sin(a)) * pow(tl_random(), 1.0 / 3.0);
     vec4 l = TlRows(f.lamps).v[min(i, f.counts.w - 1u) * 10u];
     if (i != 0u) return l.xyz + j * l.w;
+    if (f.more.x < 2u) { // (one alone, a sun or a wide opening: each of the sixteen has its own share of the ball, or the soft edge of a shadow is blotchy)
+        z = 1.0 - (float(kTlOrder[k & 15u]) + tl_random()) / 8.0;
+        s = sqrt(max(0.0, 1.0 - z * z));
+        a = 6.2831853 * (float(k & 15u) + tl_random()) / 16.0;
+        j = vec3(s * cos(a), z, s * sin(a)) * pow(tl_random(), 1.0 / 3.0);
+    }
     vec4 b = TlRows(f.bulbs).v[k % max(f.more.x, 1u)];
     return b.xyz + j * (b.w > 0.0 ? b.w : b.y > 13700.0 ? 300.0 : 190.0);
 }
@@ -465,7 +472,6 @@ vec2 tl_close(TlFrame f, vec3 from, vec3 way) {
     return met ? vec2(0.0, 0.2 + 0.8 * clamp(t / 60.0, 0.0, 1.0)) : vec2(1.0);
 }
 
-const int kTlOrder[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 int tl_cell(ivec2 p) { return kTlOrder[(p.x & 3) + 4 * (p.y & 3)]; }
 )";
 

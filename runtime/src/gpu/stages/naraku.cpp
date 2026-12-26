@@ -15,7 +15,7 @@ namespace {
 // How much brighter the opening is than its white is painted: one number for the stage (the bar's for its night).
 constexpr float kOpen = 6;
 // How far the eye is open down there, for all of its light: a fighter's side in this shade is seen about as well as in the bar's light from the night.
-constexpr float kEye = 3.5f;
+constexpr float kEye = 2.5f;
 
 Hand whole() {
     Hand h{};
