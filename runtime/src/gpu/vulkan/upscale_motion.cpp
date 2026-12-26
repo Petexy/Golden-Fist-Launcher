@@ -792,6 +792,13 @@ bool Renderer::blurs_a_jump(const Registers& regs, const Target& color) {
     b.step.turn = std::acos(std::clamp((turn - 1.0) / 2.0, -1.0, 1.0)) * 57.29577951308232;
     b.step.known = true;
     b.jump = camera_cut(before, b.step);
+    if (stretch_ != nullptr && (b.jump || b.step.distance() > 100)) {
+        std::fprintf(stderr, "ttt2: stretch check: frame %llu, battle %u: the title blurs over a step of its camera of %.0f, turned %.1f%s\n",
+                     static_cast<unsigned long long>(frame_number_), gpu::shown_fight_frame(), b.step.distance(), b.step.turn,
+                     b.jump ? ": a jump, left out" : "");
+    }
+    static const bool shown = std::getenv("TTT2_STRETCH_BLUR") != nullptr; // (a test's: blurred all the same)
+    if (shown) b.jump = false;
     return b.jump;
 }
 
@@ -1032,6 +1039,8 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         }
     }
 
+    if (!extra) stretch_check(w, h, depth, kx, ky, fighters, frame, cut);
+
     VkDeviceSize still_at = 0;
     {
         float f[16];
@@ -1051,6 +1060,7 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
     }
 
     end_rendering();
+    if (fighters && !extra) stretch_check_draws(records);
     if (m.no_marks.image == VK_NULL_HANDLE) { // (bound where the scene has no stencil: not read)
         m.no_marks = create_image(VK_FORMAT_R8_UINT, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, 1, 1,
                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_VIEW_TYPE_2D);
@@ -1348,6 +1358,7 @@ void Renderer::upscale_motion_dump(const std::string& stem) {
 
 void Renderer::upscale_motion_report() {
     UpscaleMotion& m = upscale_mv_;
+    stretch_check_report();
     if (!m.on || (m.frames == 0 && m.none == 0)) return;
     std::fprintf(stderr, "ttt2: upscale: motion vectors in %llu frames (%llu with the scene's camera, %llu without a camera), "
                          "%.1f fighter draws a frame and %.1f of the stage's people; cuts: %llu by the title, %llu jumps; the camera moved at most %.1f "

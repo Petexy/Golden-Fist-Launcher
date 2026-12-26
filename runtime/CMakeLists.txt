@@ -50,6 +50,13 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/draw.cpp
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/interpolate.cpp
+    src/gpu/room_light.cpp
+    src/gpu/vulkan/room_tracer.cpp
+    src/gpu/vulkan/room_tracer_points.cpp
+    src/gpu/stage_load.cpp
+    src/gpu/vulkan/memory_watch.cpp
+    src/gpu/vulkan/ray_light.cpp
+    src/gpu/vulkan/ray_shadows.cpp
     src/gpu/vulkan/nr.cpp
     src/gpu/vulkan/nr_heads.cpp
     src/gpu/vulkan/nr_scenery.cpp
@@ -65,6 +72,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/upscale.cpp
     src/gpu/vulkan/framegen.cpp
     src/gpu/vulkan/upscale_motion.cpp
+    src/gpu/vulkan/stretch_check.cpp
     src/host/audio.cpp
     src/host/display_settings.cpp
     src/host/game_settings.cpp
@@ -91,18 +99,19 @@ add_library(cafe_runtime OBJECT
     src/title/gauge.cpp
     src/title/fighter_heads.cpp
     src/title/fighter_vectors.cpp
+    src/title/skinning_wait.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
     src/title/paint.cpp
     src/title/player_name.cpp
     src/title/controllers.cpp
     src/title/practice.cpp
+    src/title/test_room.cpp
     src/title/presentation.cpp
     src/title/roster.cpp
     src/title/solo_ghost.cpp
     src/title/transformation.cpp
     src/title/warp.cpp
-    src/title/skinning_wait.cpp
     src/title/wide_view.cpp)
 target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
@@ -188,9 +197,38 @@ target_link_libraries(cafe_runtime PUBLIC cafe_rpx cafe_title ZArchive::zarchive
 # Vulkan structures are initialised with only their sType.
 target_compile_options(cafe_runtime PRIVATE -Wall -Wextra -Wpedantic -Wno-missing-field-initializers)
 
+# The stages with traced light: a file each in gpu/stages/, whose function has its name.
+file(GLOB TTT2_STAGES RELATIVE ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/stages CONFIGURE_DEPENDS src/gpu/stages/*.cpp)
+set(TTT2_STAGE_FILES)
+set(TTT2_STAGE_NAMES)
+set(TTT2_STAGE_LIST)
+foreach(file IN LISTS TTT2_STAGES)
+    get_filename_component(name ${file} NAME_WE)
+    list(APPEND TTT2_STAGE_FILES src/gpu/stages/${file})
+    string(APPEND TTT2_STAGE_NAMES "const Hand& ${name}();\n")
+    string(APPEND TTT2_STAGE_LIST "&${name}(), ")
+endforeach()
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/stages/all_hands.cpp CONTENT "// (runtime/CMakeLists.txt)
+#include \"gpu/stage_scene.h\"
+
+namespace cafe::gpu::stage {
+@TTT2_STAGE_NAMES@
+std::span<const Hand* const> all_hands() {
+    static const Hand* const all[] = {@TTT2_STAGE_LIST@};
+    return all;
+}
+
+} // namespace cafe::gpu::stage
+" @ONLY)
+
 # The title's file formats and the pictures and texts made from them
 # (title/): no runtime, so tests use them on synthetic data.
 add_library(cafe_title STATIC
+    src/gpu/stage_files.cpp
+    src/gpu/stage_fireworks.cpp
+    ${TTT2_STAGE_FILES}
+    ${CMAKE_CURRENT_BINARY_DIR}/stages/all_hands.cpp
+    src/gpu/stage_scene.cpp
     src/title/archive.cpp
     src/title/command_list.cpp
     src/title/draw.cpp
@@ -216,6 +254,8 @@ add_library(cafe_latte STATIC
     src/latte/decode.cpp
     src/latte/disassemble.cpp
     src/latte/environment.cpp
+    src/latte/shadow_lookup.cpp
+    src/latte/traced_light.cpp
     src/latte/translate.cpp)
 target_include_directories(cafe_latte PUBLIC src)
 target_compile_features(cafe_latte PUBLIC cxx_std_20)

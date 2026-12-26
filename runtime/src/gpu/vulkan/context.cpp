@@ -3,6 +3,7 @@
 #include "cafe/layout.h"
 #include "cafe/runtime.h"
 #include "gpu/backend.h"
+#include "gpu/vulkan/memory_watch.h"
 #include "gpu/vulkan/nr.h"
 #include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
@@ -15,7 +16,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -40,6 +43,10 @@ void check_failed(const char* expression, VkResult result, const char* file, int
 }
 
 namespace {
+
+constexpr VkBufferUsageFlags kGuestUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+                                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
 // Whether the run upscales with FSR or generates frames with it (display.ini's
 // upscaler and extra_frames, TTT2_UPSCALER and TTT2_EXTRA_FRAMES over them,
@@ -134,6 +141,11 @@ int guest_memory_type(const VkPhysicalDeviceMemoryProperties& memory, uint32_t b
 bool offscreen_asked() {
     const char* gpu = std::getenv("TTT2_GPU");
     return gpu != nullptr && std::strcmp(gpu, "offscreen") == 0;
+}
+
+bool ray_shadows_asked() {
+    const char* rays = std::getenv("TTT2_RT_SHADOWS");
+    return rays != nullptr && *rays != '\0' && std::strcmp(rays, "0") != 0;
 }
 
 bool forced(const char* way) {
@@ -529,7 +541,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     qci[0].pQueuePriorities = &priority;
     qci[1].queueFamilyIndex = present_family;
     qci[1].queueCount = 1;
-    qci[1].pQueuePriorities = &priority;
+    const float compute_priorities[2] = {1.0f, 0.0f};
+    qci[1].pQueuePriorities = compute_priorities;
 #if defined(__linux__)
     {
         // Mesa's Turnip (Adreno) draws each render pass either in tiles of the
@@ -557,6 +570,49 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
+    // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (TTT2_RT_LIGHT=1): ray queries and the structures
+    // they need, only when asked for and there. Refused by the driver, the
+    // device is made without them, before the upscaler's are given up.
+    const auto unlinked = [&e2](void* features) {
+        for (auto* at = reinterpret_cast<VkBaseOutStructure*>(&e2); at->pNext != nullptr; at = at->pNext) {
+            if (at->pNext != features) continue;
+            at->pNext = at->pNext->pNext;
+            return;
+        }
+    };
+    static constexpr const char* kRayExtensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+                                                     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
+                                                     VK_KHR_RAY_QUERY_EXTENSION_NAME};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR estructure{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+    VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
+    if (ray_shadows_asked() || ray_light_asked()) {
+        ray_query = !forced("rays") && std::all_of(std::begin(kRayExtensions), std::end(kRayExtensions),
+                                                         [&](const char* name) { return has_extension(available, name); });
+        if (ray_query) {
+            VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+            estructure.pNext = &equery;
+            query.pNext = &estructure;
+            vkGetPhysicalDeviceFeatures2(physical, &query);
+            ray_query = estructure.accelerationStructure && equery.rayQuery;
+        }
+        if (ray_query) {
+            estructure = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
+            estructure.accelerationStructure = VK_TRUE;
+            equery.rayQuery = VK_TRUE;
+            equery.pNext = e2.pNext;
+            estructure.pNext = &equery;
+            e2.pNext = &estructure;
+            device_extensions.insert(device_extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
+            if (ray_light_asked()) { // (it stays with the device should the rays be refused: core 1.2)
+                if (present_family != UINT32_MAX && families[present_family].queueCount > 1 && !forced("oneline")) qci[1].queueCount = 2;
+                many_pictures = f12.shaderSampledImageArrayNonUniformIndexing != VK_FALSE;
+                e12.shaderSampledImageArrayNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
+            }
+        } else {
+            std::fprintf(stderr, "ttt2: GPU: no ray traced shadows or light: %s has no ray queries\n", properties.deviceName);
+        }
+    }
     // FSR's optional features, only with it chosen and only
     // those the device has: FSR 3's half floats, 16-bit storage and integers,
     // subgroup size control, typed storage-image reads; FSR 4's cooperative
@@ -712,7 +768,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     // Should it fail, or the driver refuse the device with them, the device
     // is made from these copies, as without it.
     const auto chain = [&] {
-        return std::make_tuple(dci, e2, e11, e12, e13, eborder, eid2, ewait2, eds, placing, executables
+        return std::make_tuple(dci, e2, e11, e12, e13, eborder, eid2, ewait2, eds, placing, executables, estructure, equery
 #ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
                                , ecoop
 #endif
@@ -723,7 +779,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     };
     std::optional<decltype(chain())> plain;
     const auto restore = [&] {
-        std::tie(dci, e2, e11, e12, e13, eborder, eid2, ewait2, eds, placing, executables
+        std::tie(dci, e2, e11, e12, e13, eborder, eid2, ewait2, eds, placing, executables, estructure, equery
 #ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
                  , ecoop
 #endif
@@ -744,6 +800,23 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         restore();
         made = vkCreateDevice(physical, &dci, nullptr, &device);
     }
+    size_t extensions_kept = extensions_plain;
+    if (made != VK_SUCCESS && ray_query) {
+        std::fprintf(stderr, "ttt2: GPU: the driver refused the device with ray queries (%d): made without them, the "
+                             "game's own shadows stay\n",
+                     static_cast<int>(made));
+        ray_query = false;
+        unlinked(&estructure);
+        unlinked(&equery);
+        std::erase_if(device_extensions, [](const char* name) {
+            return std::any_of(std::begin(kRayExtensions), std::end(kRayExtensions),
+                               [&](const char* ray) { return std::strcmp(name, ray) == 0; });
+        });
+        extensions_kept -= std::size(kRayExtensions);
+        dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+        dci.ppEnabledExtensionNames = device_extensions.data();
+        made = vkCreateDevice(physical, &dci, nullptr, &device);
+    }
     if (made != VK_SUCCESS && !upscaler_features.empty()) {
         std::fprintf(stderr, "ttt2: GPU: the driver refused the device with the upscaler's features (%d): made without "
                              "them\n",
@@ -751,7 +824,11 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         e2 = e2_plain;
         e12 = e12_plain;
         e13 = e13_plain;
-        device_extensions.resize(extensions_plain);
+        if (extensions_kept != extensions_plain) { // (refused without the rays too)
+            unlinked(&estructure);
+            unlinked(&equery);
+        }
+        device_extensions.resize(extensions_kept);
         dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
         dci.ppEnabledExtensionNames = device_extensions.data();
         upscaler_features.clear();
@@ -765,8 +842,19 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
                      upscaler_features.c_str(), upscaler_missing.empty() ? "" : "; the device lacks",
                      upscaler_missing.c_str(), upscaler_half ? "yes" : "no", upscaler_fsr4 ? "all" : "not all");
     }
+    if (ray_query) {
+        // (Guest memory imported from the process: a driver may not build from such buffers.)
+        VkPhysicalDeviceExternalBufferInfo info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+        info.usage = kGuestUsage | build_input();
+        info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+        VkExternalBufferProperties external{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+        vkGetPhysicalDeviceExternalBufferProperties(physical, &info, &external);
+        guest_build_input = placed_memory || (external.externalMemoryProperties.externalMemoryFeatures &
+                                              VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) != 0;
+    }
     vkGetDeviceQueue(device, queue_family, 0, &queue);
     if (present_family != UINT32_MAX) vkGetDeviceQueue(device, present_family, 0, &present_queue);
+    if (qci[1].queueCount > 1) vkGetDeviceQueue(device, present_family, 1, &trace_queue);
     if (moved_memory) {
         // (vkMapMemory)
     } else if (placed_memory) {
@@ -840,6 +928,7 @@ Buffer Context::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMem
     VkBufferDeviceAddressInfo bai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     bai.buffer = b.buffer;
     b.address = vkGetBufferDeviceAddress(device, &bai);
+    if (memory_watched() != 0) living_memory().born(b.address, size);
     return b;
 }
 
@@ -887,6 +976,7 @@ Buffer Context::try_create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, V
     VkBufferDeviceAddressInfo bai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     bai.buffer = b.buffer;
     b.address = vkGetBufferDeviceAddress(device, &bai);
+    if (memory_watched() != 0) living_memory().born(b.address, size);
     return b;
 }
 
@@ -906,10 +996,49 @@ VkDeviceSize Context::video_memory_left() const {
         }
     }
     if (heap < 0) return UINT64_MAX;
+    // (TTT2_VIDEO_MEMORY=<MiB>, a test: as if the card had so much for this program.)
+    static const VkDeviceSize most = [] {
+        const char* v = std::getenv("TTT2_VIDEO_MEMORY");
+        return v != nullptr && *v != '\0' ? static_cast<VkDeviceSize>(std::strtoull(v, nullptr, 10)) << 20 : VkDeviceSize{UINT64_MAX};
+    }();
+    budget.heapBudget[heap] = std::min(budget.heapBudget[heap], most);
     return budget.heapBudget[heap] > budget.heapUsage[heap] ? budget.heapBudget[heap] - budget.heapUsage[heap] : 0;
 }
 
+// (Under watch, memory_watch.h: kept for a while, and with a processor's driver out of reach.)
+static void keep_given_back(VkDevice device, const Buffer& b) {
+    static std::mutex mutex;
+    static std::deque<Buffer> kept;
+    static VkDeviceSize bytes = 0;
+    living_memory().dead(b.address);
+#if !defined(_WIN32)
+    if (memory_watched() >= 2 && b.mapped != nullptr && b.address == reinterpret_cast<uintptr_t>(b.mapped)) {
+        const uintptr_t page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE)), start = reinterpret_cast<uintptr_t>(b.mapped);
+        const uintptr_t first = (start + page - 1) / page * page, last = (start + b.size) / page * page;
+        std::memset(b.mapped, 0xFB, std::min<size_t>(first - start, b.size)); // (its last page's rest is another's, perhaps)
+        if (last > first) {
+            madvise(reinterpret_cast<void*>(first), last - first, MADV_DONTNEED);
+            if (mprotect(reinterpret_cast<void*>(first), last - first, PROT_NONE) == 0) return; // (for good)
+        }
+    }
+#endif
+    std::lock_guard lock(mutex);
+    kept.push_back(b);
+    bytes += b.size;
+    while (bytes > VkDeviceSize{2} << 30) {
+        vkDestroyBuffer(device, kept.front().buffer, nullptr);
+        vkFreeMemory(device, kept.front().memory, nullptr);
+        bytes -= kept.front().size;
+        kept.pop_front();
+    }
+}
+
 void Context::destroy_buffer(Buffer& b) {
+    if (memory_watched() != 0 && b.buffer != VK_NULL_HANDLE && b.memory != VK_NULL_HANDLE && b.address != 0) {
+        keep_given_back(device, b);
+        b = Buffer{};
+        return;
+    }
     if (b.buffer) vkDestroyBuffer(device, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(device, b.memory, nullptr);
     b = Buffer{};
@@ -938,9 +1067,6 @@ struct Range {
 // they hold every buffer the GPU reads.
 constexpr Range kRanges[] = {{layout::kMem2Base, layout::kMem2End - layout::kMem2Base},
                              {layout::kMem1Base, layout::kMem1Size}};
-constexpr VkBufferUsageFlags kGuestUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-                                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-                                           VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
 } // namespace
 
@@ -960,7 +1086,7 @@ void GuestMemory::init(Context& c) {
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.pNext = &ext;
         bci.size = size;
-        bci.usage = kGuestUsage;
+        bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
         VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
@@ -981,6 +1107,7 @@ void GuestMemory::init(Context& c) {
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
         region.buffer.size = size;
+        if (memory_watched() != 0) living_memory().born(region.buffer.address, region.buffer.size);
         // (Whether the GPU caches it, HOST_CACHED 0x8, decides much of what reading it costs.)
         const VkMemoryHeap& heap = c.memory.memoryHeaps[type.heapIndex];
         std::fprintf(stderr,
@@ -998,7 +1125,7 @@ void GuestMemory::place(Context& c) {
         Region region{r.base, r.size, {}};
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = r.size;
-        bci.usage = kGuestUsage;
+        bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
         VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
@@ -1033,6 +1160,7 @@ void GuestMemory::place(Context& c) {
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
         region.buffer.size = r.size;
+        if (memory_watched() != 0) living_memory().born(region.buffer.address, region.buffer.size);
         std::fprintf(stderr, "ttt2: GPU: guest memory 0x%08X-0x%08X is the device's, mapped in place (memory type %u, flags 0x%X)\n",
                      r.base, r.base + r.size - 1, mai.memoryTypeIndex, c.memory.memoryTypes[mai.memoryTypeIndex].propertyFlags);
         regions_.push_back(region);
@@ -1201,7 +1329,7 @@ void GuestMemory::move_here(Context& c) {
             size = r.size + room;
             VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             bci.size = size;
-            bci.usage = kGuestUsage;
+            bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
             VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
             VkMemoryRequirements req;
             vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
@@ -1247,6 +1375,7 @@ void GuestMemory::move_here(Context& c) {
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);
         region.buffer.size = size;
+        if (memory_watched() != 0) living_memory().born(region.buffer.address, region.buffer.size);
         region.offset = first;
         // Both directions, on the first 64 KiB: the GPU's fill seen by the
         // processor, the processor's writes copied by the GPU.

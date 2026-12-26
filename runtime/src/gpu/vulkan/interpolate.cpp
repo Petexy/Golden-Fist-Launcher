@@ -130,7 +130,7 @@ static const Renderer::SlotRecord* counterpart(const Renderer::FrameRecord& b_fr
 // 256 bytes of each block (enough to tell): words that differ, words that
 // changed a lot (more than a quarter of their magnitude), differing words
 // that are not ordinary floats (integers, flags), and how far the floats
-// moved in all (the sum of their changes).
+// moved in all (the sum of their changes), and the one that moved most.
 Renderer::Difference Renderer::difference(const FrameRecord& a_frame, const DrawRecord& a, const FrameRecord& b_frame,
                                           const DrawRecord& b) {
     Difference d{};
@@ -168,6 +168,7 @@ Renderer::Difference Renderer::difference(const FrameRecord& a_frame, const Draw
                 std::memcpy(&fy, &y, 4);
                 const float change = std::fabs(fx - fy);
                 s.distance += change;
+                s.most = std::max(s.most, change);
                 if (change > 0.25f * (std::fabs(fx) + std::fabs(fy)) + 1e-3f) ++s.large;
             }
         }
@@ -176,6 +177,7 @@ Renderer::Difference Renderer::difference(const FrameRecord& a_frame, const Draw
         d.compared += s.compared;
         d.odd += s.odd;
         d.distance += s.distance;
+        d.most = std::max(d.most, s.most);
     }
     return d;
 }
@@ -532,6 +534,7 @@ void Renderer::note_target_read(const Target* c) {
 
 void Renderer::copy_image(const Image& src, const Image& dst) {
     if (bench_.flags & Bench::kNoCopies) return;
+    ++side_work_;
     end_rendering();
     barrier();
     VkImageCopy region{};
@@ -547,6 +550,7 @@ void Renderer::begin_replay(uint32_t n) {
     replay_started_ = started;
     end_rendering();
     replaying_ = true;
+    light_pass();
     if (n == 0) { // the view window's
         if (notes_scene()) upscale_begin(0, frame_number_ - 1, false);
         view_replay_ = true;
@@ -717,6 +721,11 @@ void Renderer::begin_replay(uint32_t n) {
                 ++rejected;
                 continue;
             }
+            // (Put somewhere else, not moved: a hotel that glides past a lift
+            // for ever starts again 90 m higher. Half way it is nowhere near
+            // either place. It stays where this frame has it.)
+            constexpr float kJump = 30000; // 30 m in a step
+            if (p.d.most > kJump) continue;
             g.paired[p.k] = 1;
             match_[g.cur[p.c]] = static_cast<int32_t>(g.prev[p.k]);
         }
@@ -755,6 +764,9 @@ void Renderer::begin_replay(uint32_t n) {
 // them too, on one CPU thread, and the title waits for its frames, which
 // end after their replays (a slow CPU would slow the game down).
 bool Renderer::want_replays() {
+    // (A test, on a processor's driver: all of them, however long they take.)
+    static const bool always = std::getenv("TTT2_TEST_EXTRA_FRAMES_ALWAYS") != nullptr;
+    if (always && frames_per_frame_ > 1) return true;
     // Its time to spare per frame without the last frame's replays, the
     // frame's own work, and what replays cost for it, averaged over some
     // frames (a shader compiled now and then is no reason to stop).
@@ -926,6 +938,7 @@ bool Renderer::extra_frames_unlogged() {
 void Renderer::end_replay() {
     end_rendering();
     replaying_ = false;
+    light_pass(); // (the title's next frame: not lit by this picture's light)
     if (notes_scene()) upscale_begin(0, frame_number_, true); // (the next frame)
     if (view_replay_) {
         view_replay_ = false;

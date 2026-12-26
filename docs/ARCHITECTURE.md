@@ -946,6 +946,352 @@ attachment formats and blend state.
   neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
   Android's background making regardless of the setting.
 
+### Traced light (experimental, off)
+
+`TTT2_RT_LIGHT=1` (low) or `2` (high) takes all of the title's own light out
+of a stage and puts light by rays in its place, from the lamps the stage
+shows. It needs ray queries (`VK_KHR_ray_query`, no vendor's extension) and
+the stage's room; where either is missing the title's light stays, whole.
+Without the switch no shader, device feature or draw is another. The room is
+made on the player's PC from the player's own game (a file of one can be given
+for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
+
+- **The old light** (`latte/traced_light.cpp`) is found by the form of the
+  title's shaders, not by a list of them: the vertex light (a colour attribute
+  the vertex shader hands on as it is), light maps (a second picture times 2,
+  the one that stays at its edge), what texture slot 11 throws (its own switch
+  for a place beside it), the live shadow (slot 13), the mirror pictures (cube
+  maps), and on fighters the key light, both fills, the shadow's colour and
+  the ambient light from the vertex shader (constant block 8). Painted shadows
+  that are laid over the picture are not drawn. A light added to the picture
+  (a glow, haze) keeps its colour. `TTT2_RT_LIGHT_STRENGTH=0` shows what is
+  left: only what shines by itself. `TTT2_RT_LIGHT_MARK=1` shows where the
+  stage's light came from: blue the room's own, unchanged a field's, magenta
+  a triangle close by, yellow the air, green the stage's people.
+- **The stage's new light** (`gpu/vulkan/ray_light.cpp`): the room's tables
+  hold, for points every few centimetres, how much of each of up to eight
+  lamps arrives there and the light that walls and floor throw on. Before the
+  stage's first draw of a frame our own drawing of the room gives each pixel's
+  triangle; up to three short looks from there (to the chandelier, to one of
+  the other lamps, around) say what the fighters stand in the way of; a filter
+  over those three numbers alone, five pixels wide, on one flat piece, with no
+  older frame in it; then the light, a word a pixel, which the title's shader
+  finds by address where its vertex light was. What is not the room's nearest
+  surface (glass, a leaf's edge) finds its triangle by a ray of 6 cm: the
+  nearest to it that can be seen from there and has points; without one it
+  takes the air's light.
+- **What the title hides** (`gpu/room_light.h`, `ShownMeshes`): walls, flower
+  beds and the front of a house that stand between the camera and the
+  fighters fade away and are then not drawn. Our drawing of the room has to
+  leave them out too, or all that is behind them gets the depth of the thing
+  in the way. Every mesh of the room is known as the title's draw (indices,
+  first vertex, place): one that was in view and was not drawn whole in the
+  last picture is not in our next one. One that moves, or that cannot be told
+  from another of its make, stays. They still throw their shadow into the
+  stored light: they are there, only not shown. The end faces where two
+  pieces of the stage meet have no light at all; they are known at load by
+  lying in one plane and looking at each other (`RoomLight::mark_joints`),
+  and take the air's light when one of the two is hidden.
+- **The room turns** under the fight (the title circles its camera so): its
+  place comes from the world matrix of any mesh known by its number of indices
+  and first vertex (`RoomLight::marks`). The title draws some of the stage into
+  its shadow map before anything else, so it is this frame's place.
+- **What breaks**: a stage has a list by hand for each of its states
+  (`Hand::broken`; Rosa Flamenco: the hall, and the yard below once the
+  balcony's rail broke). Each is a whole scene with light of its own (the
+  hall is still there above the yard, and its lamps shine out of it), traced
+  one after the other, the second beside the first seconds of the fight. The
+  marks are meshes that only one state has: the draws themselves say which one
+  is lit, from the frame of the break on, and back again at a new round, in a
+  replay or after a position reset. Pictures both have are on the card once.
+  Pieces that fly are in no table: their draws are known by strip and first
+  vertex (`RoomLight::loose`) and stand in the light's way from the next frame
+  on; they have the air's light. Should the second place not be ready, the
+  title's light takes over there, whole, and stays.
+- **The air's light** (what moves is lit by it): a grid of points with nine
+  numbers each for all that comes from around, and a list of the eight
+  strongest lamps a cell. A corner holds every lamp that one of its cells
+  leaves out, and the others take it off their lists there (`share_air()`):
+  none is lost, none counts twice. Where nearly all light comes from one side
+  the nine numbers would say less than nothing on the other: they are flattened
+  just so far that every way keeps four fifths of its light. On some stages the
+  title takes light away where a fighter faces the camera (its settings'
+  "DrakLight"): not under ours (`tl_no_dark`).
+- **Scenery far off** (`RoomLight::kFar`: houses with lit windows, chains of
+  bulbs) keeps the title's own light in the title's shader, and is in the
+  light's way like all else.
+- **Fighters**: before the first one is drawn, our own drawing of the shadow
+  map's casters says which of their triangles is at each pixel; from there go
+  two rays to the chandelier's bulbs, one to another lamp (or the brightest
+  burst of the stage's fireworks, drawn by what each gives there) and two short ones
+  for folds and the floor, once a pixel however much lies over another there,
+  and the same filter evens them out. The title's shaders read the four
+  numbers. The chandelier stands in the key light's place, the light stored
+  for points in the air in one fill light's, the brightest other lamp in the
+  other's; skin, cloth, hair, highlights and rims are the title's formulas.
+  The title has one highlight: it is that of the light, chandelier, other lamp
+  or burst, whose own is the brightest at the pixel.
+- **The stage's people** are in no shadow map of the title's. Its GPU writes
+  their vertices before that map is drawn, in one order; a draw of the scene
+  that reads them tells which writing is whose, and from the next frame on
+  they are casters with the pose of that very frame, and lit as fighters are
+  by one ray of each kind (`ray_people()`; `TTT2_RT_LIGHT_PEOPLE=0`: without).
+- **Hair** has the light at its vertices, worked out by a compute pass and
+  handed on by the vertex shader (`hand_on_light()`): no grain and no filter
+  over its strands. What a shadow caster is (hair or not, how it is culled) is
+  learned from its draw in the scene and used from the next frame on.
+- **Odd materials** are told from the title's shader and the draw, never by a
+  fighter's name. Hair: no ambient light and no highlight strengths of its own
+  (on some stages all of a fighter's parts lack the ambient light). Fur (Kuma,
+  Panda, Roger Jr.): its strands, which the title lights by its key light
+  alone, get all the light. Parts that shine by themselves (lamps on clothes,
+  eyes, blades of light, summons): only the old light's picture and shadow are
+  taken off them. A solid one of 1,000 indices or more is no lamp (Angel Jin's
+  wings; the title's own have 607 at most): it is lit like the body and glows
+  only where its colour is strong. A liquid on the skin (Unknown's): its colour
+  and shine, which ask no light in the title, are lit.
+- **Mirrors**: a ray in the place of the painted cube maps. On the stage one
+  for four pixels, before its draws; on fighters one from the title's own
+  shader, only where the pixel is the one that is seen and the mirror
+  would change it by more than a 64th of white (elsewhere the air's light from
+  that side). Its light is worked
+  out where it ends, without rays of its own.
+- **Beams**: in place of the title's painted cones one for each lamp in the
+  room's list, twelve steps through its cone at half size, as far as its light
+  gets past the room and the fighters.
+- **The stage's files** (`gpu/stage_load.cpp`): the room (triangles, places,
+  materials, pictures) and its fireworks are read from the player's own game
+  when the title reads the stage's first file, on a thread of its own (about
+  a second). `stage_files`
+  reads the formats, `stage_scene` puts a `RoomScene` together, and
+  `gpu/stages/` holds what no file says, a file for each stage: which models
+  a fight shows, which are sky or lamps, where the lamps hang and how strong
+  each kind is. CMake puts the files' functions in one list (`all_hands()`):
+  a new stage is a new file and changes no other. Another version of the
+  files is refused (their number of triangles).
+- **One stage at a time**: the first file the title reads of a stage in that
+  list says that it is wanted. The room of the stage before is let go once
+  it is no longer shown, then the new one is made. A place that exists in
+  another dress as well (`Hand::twins`) would be taken for this one by its
+  marks: once the twin's files were read, the title's light is on.
+- **What the card may read, and how long.** The tables name memory by address:
+  the room's, but also the title's own (fighters' vertices in the stream-out
+  buffers in video memory, their pictures), which goes in the menus after a
+  fight. So: (1) the structures of what moves and their tables count for the
+  pass they were built in and no other (`ray::ThisPass`, `ray_structure()`).
+  The pass in which a stage's mark is seen first builds none, the light being
+  off when its shadow map was drawn: nothing stands in the light's way that
+  once. The title's shadow picture is filled by rays in such a pass alone
+  too (`ray_missing()`): with the light off the title draws it itself. An
+  extra frame uses what was noted in its own frame, or the title's light. (2) Who gives back a buffer or a picture the tables may name says so
+  first (`ray_let_go()`, `picture_gone()`). (3) A room goes after the last
+  submission noted in one of its frames' tables; every pass and lit draw notes
+  its own there (`light_free()` waits for it, whoever calls). A field's tiles
+  are named by the structure of what moves too, before the light of that pass
+  is certain: it waits for the rays' last submission as well.
+  `TTT2_CHECK_ADDRESSES=1` proves it at each submission
+  (`gpu/vulkan/memory_watch.h`): an address in the tables that lies in no
+  living buffer, or a structure that is gone, ends the program before the card
+  sees it. `2`, on a processor's driver: what was given back cannot be read at
+  all. A new build that changes any of this first plays two lit fights in one
+  session that way: one fight alone never has anything old to read.
+  On the processor's driver with `TTT2_SHADOWS=1`: stream-out buffers in video
+  memory, as on a graphics card; without it they do not exist there, and
+  nothing of theirs can be missed (`TTT2_RT_LIGHT_QUICK=2`: a very rough room,
+  there before the fight begins; `TTT2_TEST_EXTRA_FRAMES_ALWAYS=1` with
+  `TTT2_FPS=120`: every extra frame drawn, however slow).
+- **Outdoors** (`Hand::sun`): the sun is the first lamp, 10 km off, its bulbs
+  places on its disc, so all that is said of the chandelier here holds for
+  it. The sky gives the light of its own picture times three numbers.
+  `TTT2_RT_LIGHT_SUN=<heading>,<height>[,<strength>]` tries another sun.
+  Leaves, petals and flat pictures of people (`RoomLight::kThin`) let through
+  most of the light on their other side. Where vertex colours are paint, not
+  light alone (`kPainted`), their hue stays.
+- **What stages outdoors have in common** (`stage::Hand`'s lists, all empty for
+  a stage that has none of it). By day nothing shines for having no light of
+  the title's but the sky and what `shining` names; the picture of such a
+  part is lit where its shader reads it. The less of the sky gets to a point,
+  the more ways the last turn of the tracing takes from there (up to 16 times
+  as many): through a gap few of them find it, and what they find lies on the
+  ground as blotches and as steps from triangle to triangle. `sky_colour` says
+  how much of a painted sky's colour counts, in the light and in what stone and
+  metal mirror (water shows the sky as it is painted). A way up that meets nothing brings the sky's
+  colour low down, not black. `shades`: light and shadow painted on layers of
+  their own are not drawn, however small (known by strip and first vertex).
+  `sheets`: one of many pictures on a sheet stands for all. `bodies`: flat
+  trees and people have the normals of something round. `water` mirrors, is
+  the surface one sees, and stops no lamp's ray. Its mirror ray asks for the
+  holes in the pictures of trees, the title's own waves move what it found,
+  and the sun is a soft glint in it. `cloth`: an awning lets a third of the light
+  on its other side through, in its own colour, and its two sheets count as
+  one. What comes through a leaf also counts where light is gathered from
+  it (a lamp's glass does not: that is in the lamp's own numbers).
+  `lids` and `under_lids`: ground under a model that the title may hide
+  before its camera has its light worked out as if that was not there, but
+  only where the lid is right over it, and without that lid's whole model
+  alone: another wall that may be hidden some other time still stands then.
+  The side of a hole under a lid counts as ground under it. A wall in both
+  lists has its light where it lies inside another such wall worked out as if
+  that one was gone: its end is seen when the title hides the other.
+  So is an upright face of an under_lids part that is never hidden, inside the
+  thick corner of a wall that is. Far parts keep the title's picture and
+  the picture it mirrors. A layer blended over the ground takes the light of
+  that ground at its pixel. Still parts that the title gives a key light of
+  its own, as people have, take the room's light with the title's relief.
+  `plain_mirrors`: the title raises what a surface mirrors to a power, made
+  for small painted pictures; a real sky would turn deep blue by that, so it
+  is undone before.
+  Water that is `painted` as well keeps its darkness, not its hue alone (a
+  puddle, a dark river), also where that stands in its light map. `clear`
+  water has its bed lit through it. The title's own pond water mirrors by a
+  small flat picture of the sky and the fighters: the traced mirror is laid
+  over what the title makes of the water's body, by Fresnel's share for water
+  (the title's own share of it is next to nothing). Ice reads its mirror picture twice, once for what is behind it:
+  that gets a ray of its own. Glass and wet films are not in the picture of the
+  room's nearest surfaces: such a part sends its mirror ray itself.
+  `bright_mirrors` (Strategic Space): the title adds what a surface mirrors as
+  the screen shows it, which washes out a bright room. Its program runs once
+  without the mirror and once with it, and the difference goes on as light;
+  a sheet of glass mirrors by its angle, both sides; a crack laid over the
+  floor, whose mask is the floor's at other places, mirrors nothing and keeps the dark of its
+  vertices.
+- **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no
+  sun the first lamp shines from a ball of its own, and all else is as on
+  other stages outdoors. Where far more light falls on one part of a place
+  than on another, light and picture multiplied as the screen shows them would
+  leave the dim part black: there the light is worked out as it is
+  (`throws` 2.2) and shown to the power `shown` (1 / 2.2), and the `eye` is
+  open so many times as long as the camera is lower than a height (`above`:
+  else, over the same place); it closes at once and opens at once, or (`slow`) by
+  6 % a picture, so that what falls through the sun into a dark hall is not
+  burnt. A light's ray goes
+  on past a one-sided sheet of the mesh it left (made for a curtain's folds);
+  not where a wall is one sheet of rock with the day behind it.
+  A sheet of sky the title adds to the sky behind it is a hole in that. A
+  first lamp as large as a house (the open top of a shaft) reaches every
+  triangle's list, as the sun does.
+- **Lamps the title says little of**: `glows` is what a part throws whose
+  whole face is a lamp, a ceiling of light; a lamp that is `flush` stands for
+  a share of such a part and has no spot of its own in a mirror. `flares` are
+  fires the title plays from a sheet of their moments: each has a share of its
+  own like a burst of fireworks, and gives the light of the moment the title's
+  draw shows. `pulses` are colours the title changes all the time (a material's:
+  the pixel block 8, row 10): the glows that follow one have a share of their
+  own, by rays that meet them, and one of their draws says the colour of now.
+  `dull_lamps` are lit ones it draws no
+  brighter than a wall, `lit` names one burning piece of a part by its place.
+- **Lights that move**: `passings` are a train's lit windows, a row of bursts
+  along its way, each so bright as much of the train is before it; the draws
+  of its cars say how far it has come. `thrown` makes a lamp of the picture
+  the title throws over a place from texture slot 11: place and way come out
+  of the title's own matrix, one ray a pixel asks whether a fighter is in its
+  way. `rides`: a second body that goes past the first one for ever (a hotel
+  round a lift). It is parked 2 km below it in the same room, so that a place
+  says which body it belongs to; rays from what stands ask it too, where it is
+  now, or while the room is made at any moment of the ride. A lamp's `reaches`
+  and `haze` are how far its beam shows and how strongly.
+  Ours come once a pass wherever a place has such lamps: in place of the
+  first painted one, else right before the finished scene is read.
+- **Which picture it is** (`gpu/picture_time.h`): the swap raises the number
+  of the picture, and only then are the extra frames of the one that ended
+  drawn. All that the light remembers from picture to picture is noted by the
+  title's pictures alone, under `picture_time().picture`; an extra frame
+  leaves nothing behind (`light_pass(over)`). What moves is known one picture
+  late: `Followed` has it a step on for a title's picture, between the last
+  two for an extra frame, and what stands in the stage is followed there, as
+  the stage turns with the fight. `TTT2_RT_STATS` says how far off that was.
+  A train is forgotten when its stage begins anew, and when none of its cars
+  is drawn where the camera would see them (`PassedBy`).
+- **Arctic Dream's deep snow** (`deep_snow`, `gpu/deep_snow.h`) is no part of
+  the stage's files: its blocks are known by their draws, lit as ground, and
+  stand among what moves, one picture late, with normals of our own. The ice
+  under it sends its own mirror rays (`field_mirrors`), but not while the snow
+  lies on it.
+- **Faults of the files**: a model that is another's mirror kept its normals:
+  the reader turns those of one-sided parts that look into the wall. `faces`
+  names flat things whose corners have the direction of another side. Triangles
+  so far off that they have light at their corners alone share it with those
+  they meet there (`join_corners()`), or their few rays show as a chequer.
+- **A slip in a list** (a part the files have not, one no state of the stage
+  shows, one of a kind the list can do nothing with) is said when the stage is
+  loaded (`stage::slips`): the light works without it, and nobody would know.
+- **What stays the title's**: `as_is` parts go on with the title's light and are
+  no part of the room (paper lanterns that fly, puppets before a lit sheet). A
+  skinned one has no vertex the title keeps where its file has it: it is known
+  by its first rows of colours and coordinates.
+  The sky's small parts, a moon on four corners, keep their look too.
+- **Which mark is sure**: one is known by its indices and first vertex. What
+  the stage draws at a second place as well is no mark (`only_sure()`), and a
+  list that names nothing else is said by the loader.
+- **Which state a stage is in**: what one state alone shows are its `marks`.
+  A floor of equal tiles without end (`repeats`) has one of them for a mark:
+  the one the eye stands over says where the stage is.
+  Single parts too small for that can be named (`mark_parts`), and where a wall
+  only goes and nothing new is shown, the pieces that fly off it say so
+  (`torn`). Where they flew before the light of that state was there, it comes
+  as soon as it is; where nobody saw them, the wall's own marks do, missed in
+  eight pictures running (one that fades before the camera is not missed) while
+  camera and fight are on the same side of it.
+  Where none of them is in the title's shadow picture, `stands` names what
+  both states show: that says where the stage stands before the first fighter,
+  and the marks among the scene's own draws still say which state it is. What
+  is drawn before them has the light of the state before, for one picture;
+  where the title changes its set of settings in that picture as well,
+  `settings` names a number of it, and nothing is late.
+- **Ground that repeats and what moves** (`RoomLight::Field`): on such a stage
+  the scenery goes and turns with the fight, only the ground's tiles stand
+  still in the world, each where it is the nearest to the fight. No light can
+  be stored for them. Each tile, and each part that goes its own way (sails, a
+  train), has a structure of its own among what moves, is drawn and asked by
+  rays like the fighters, and its finished light goes to the title's shader a
+  word a pixel. Tulips the title fades before its camera are not in that
+  drawing, only in the light's way.
+- **The light that stands still** (`gpu/vulkan/room_tracer.cpp`) is then
+  traced on the player's card: which lamps reach each triangle, how much of
+  each arrives at each point (finer points where a lamp's shadow has its
+  edge), three turns of light thrown on, the same for the bursts by the same
+  rays, and the light in the air. Two and a half seconds on an RX 9060 XT, so
+  nothing of it is kept on disk. It goes to a second compute queue in pieces
+  of some 4 ms, or to the drawing queue with pauses where the device has no
+  other, and the finished room is brought to the card by the same thread: no
+  frame waits for it. Until then, and if any of it fails (one line in the
+  log), the stage has the title's light. A room that is ready only when
+  a fight has gone on for a second waits for the next one: no fight changes
+  its light in the middle. The place behind a break comes after the room; if
+  something broke before it was ready, or there is no memory for it, that
+  place has the title's light, and gets the new one where the scene ends or
+  its camera jumps. Tests: `TTT2_RT_LIGHT_LATER=<ms>` holds it back,
+  `TTT2_RT_LIGHT_REFUSE=<n>` refuses the n-th memory for it (0: that for what
+  stays), `TTT2_VIDEO_MEMORY=<MiB>` lets the card seem smaller.
+  `TTT2_RT_LIGHT_QUICK=1` makes a rough
+  room, for a processor's driver.
+- **Fireworks** (`gpu/stage_fireworks.cpp`): the bursts that burn at the
+  stage's clock, no others. Each has a share of its own at every point of the
+  room and of the air, multiplied by what it gives at that moment. Fighters
+  shade each other from them, but throw no shadow into the room in their light.
+- **The title's motion blur over a jump of its camera**: at some hits the
+  title's camera stands near the fighters from one frame to the next, and its
+  blur, which knows no cut there, draws a fighter out over half the screen
+  for one frame (so does the game without the light). While the new light is
+  shown, the velocity pass of such a frame is left out
+  (`Renderer::blurs_a_jump`, by the upscaler's rule for a cut, `camera_cut.h`).
+  `TTT2_STRETCH_BLUR=1` leaves it in.
+- Every number that leads behind an address is held inside its table, the
+  file is checked whole when it is read (`gpu/room_light.cpp`), each ray is
+  looked at before it is sent, each loop ends.
+
+- The title adds pictures for the air in its lamps' light. A short list by hand
+  in the room says which: painted beams go, haze and dust take the light that
+  is at their place now.
+
+`TTT2_RT_STATS=1` prints what the passes and the fighters' draws take on the
+GPU; `TTT2_RT_LIGHT_RAYS` and `TTT2_RT_LIGHT_OPTIONS` (1
+rays for close shade, 2 for the lamps besides the first) change them for a
+test, `TTT2_RT_LIGHT_BURSTS` the fireworks' strength, and `TTT2_RENDER_SCALE`
+draws at a size no setting has. The whole game runs on Mesa's processor driver (`VK_DRIVER_FILES` with lavapipe's file, about two
+frames a second in a fight): a new build of this starts there, with the
+validation layer, before it sees a graphics card.
+
 ## Presentation on a computer
 
 `runtime/src/title/` changes what the title shows, not how it plays, and
@@ -1615,7 +1961,12 @@ drawn as quads, 50 KB a block, some 20 blocks in a wide shot filled it and
 the game stopped at an assertion (`sub_089B8100`) in the next draw that
 asked. The snow is drawn 4 units above where it lies: far out, the stage's
 own flat snow lies where the snow does at rest, and the two took turns in
-front. The update runs on the draw's thread. display.ini's `deep_snow = no`
+front. The blocks' meshes have the picture of the stage's own snow
+(`0x10020148`), read at all its sizes (`sub_04FA543C`, which the title gives
+the full size alone): a mesh without a picture is drawn with the one the
+draw before it used, and that was the ice of a piece broken off the ground
+where a fighter had just landed.
+The update runs on the draw's thread. display.ini's `deep_snow = no`
 (the launcher's Settings > Display > Deep snow; Android's default, and its
 Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
 (`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
@@ -3915,11 +4266,12 @@ debugging:
 | `TTT2_TRACE_AT=<s>`, `TTT2_TRACE_FRAME=<n>` | log every command of one frame; with `TTT2_CAPTURE`, save all its render targets |
 | `TTT2_INPUT_SCRIPT="25:plus,26.5:a"` | press GamePad buttons at given seconds, for unattended runs (`@<hash>` items wait for an archive entry; `30:plus#2` presses on Pro Controller 1, `#3`-`#5` the others, connected for the run). Items that last: `40:touch/400/300/600/320/1.5` touches the GamePad's screen at 400,300 of its 1280 x 720 picture and draws a line to 600,320 in 1.5 s; `40:mouse/0.5/0.5/0.6/0.5/1` moves the mouse with its left button held over the window (fractions of its size); `40:rstick/1/0/0.5` holds the right stick; `40:hold/zr/2` holds a button |
 | `TTT2_TRACE_INPUT=1` | log when each scripted press begins (seconds after start-up, as `TTT2_CAPTURE_START` counts) |
-| `TTT2_FIGHT_INPUT="300:right/20,330:a"`, `TTT2_FIGHT_LOG=<file>` | presses locked to the battle's frames instead of seconds (`/n`: held n frames; from the battle's first frame on `TTT2_INPUT_SCRIPT`'s own presses are left out), and after each battle frame the fighters' state (place, health, move, frame, posture, hit events, buttons, a hash of the player struct without its heap addresses): two runs with the same presses write the same lines however fast each runs, so a setting that must not change a fight is checked by comparing the logs. `TTT2_FIGHT_DUMP=<frame>,...` also writes those frames' player structs. The game seeds its random numbers from the clock as a mode starts (the fighters draw from them as moves start, so the same presses can end in another move, run to run, as on the Wii U); with `TTT2_FIGHT_INPUT` the seed is fixed instead (`TTT2_FIGHT_SEED=<n>`, default 1), so a replay repeats |
+| `TTT2_FIGHT_INPUT="300:right/20,330:a"`, `TTT2_FIGHT_LOG=<file>` | presses locked to the battle's frames instead of seconds (`/n`: held n frames; from the battle's first frame on `TTT2_INPUT_SCRIPT`'s own presses are left out; `60:down/30#2`: on the second controller; `900:script`: the script's are taken again), and after each battle frame the fighters' state (place, health, move, frame, posture, hit events, buttons, a hash of the player struct without its heap addresses): two runs with the same presses write the same lines however fast each runs, so a setting that must not change a fight is checked by comparing the logs. `TTT2_FIGHT_DUMP=<frame>,...` also writes those frames' player structs. The game seeds its random numbers from the clock as a mode starts (the fighters draw from them as moves start, so the same presses can end in another move, run to run, as on the Wii U); with `TTT2_FIGHT_INPUT` the seed is fixed instead (`TTT2_FIGHT_SEED=<n>`, default 1), so a replay repeats |
 | `TTT2_TRACE_PAINT=1` | CUSTOMIZE > PAINT's state and tool as they change, with times |
 | `TTT2_TRACE_ENTRIES=1` | every archive entry the title reads, with times |
 | `TTT2_TRACE_ROSTER=1` | the added fighter's entries |
 | `TTT2_TEST_CUSTOMIZE=<code>:<record>`, `TTT2_TEST_SAVE_SLOT=<slot>=<code>:<record>` | an added fighter's customization record worn without CUSTOMIZE mode, or stored into a saved slot (Added fighters, testing its wardrobe) |
+| `TTT2_TEST_ROOM=<n>[,<n>..]` | Special Stage 2 of the stage screen stands for the rooms on no field of it, one after another: 51 52 53 Tekken Ball's courts, 36 and 37 Fight Lab's laboratory and disco (title/test_room.cpp) |
 | `TTT2_TEST_WEAK=<side>[:<select id>]` | side 0 or 1's fighter in play is left one point of health (with an id: only against that fighter), for test routes that must win or lose a match; not between rounds, which the title sets up with full health (title/test_weak.h) |
 | `TTT2_DUMP_SHADERS=<dir>` | shader binaries, draw registers and generated GLSL |
 | `TTT2_DUMP_TEXTURES=<dir>` | every texture loaded from memory, as PNG |
@@ -3938,6 +4290,9 @@ debugging:
 | `TTT2_FSR4_DIR=<dir>` | where AMD's FSR 4 DLLs are looked for, on Linux with ffx-vk-linux and `bridge.ini` (default the data folder's `fsr4`) |
 | `TTT2_UPSCALE_TRACE=1` | every 10 s the upscaler's slot, runs, resets, jitter and motion vectors' statistics |
 | `TTT2_UPSCALE_MV_DEBUG=1/2/3` | in FSR's place: the motion vectors (a colour wheel), the depth, or the picture stretched by us |
+| `TTT2_STRETCH_CHECK=1` | looks for a fighter drawn out over the picture for one frame (`gpu/vulkan/stretch_check.cpp`): a line for a frame whose fighters' vertices jump or whose triangles are longer than their draw's ever were, and for one whose motion vectors do not fit the picture; totals with `TTT2_UPSCALE_TRACE=1` (2: a line a frame) |
+| `TTT2_STRETCH_PICTURES=<dir>` | every picture shown, extra frames too, compared small with the ones before and after it: a line and the three side by side (PPM) for one unlike both, 60 at most (hit flashes are among them); `TTT2_STRETCH_ALL=1` keeps all in `all.raw` |
+| `TTT2_STRETCH_WIDTHS=<n>` | tells the title for every other n frames that the GPU is slow, so that its scene's width keeps changing |
 | `TTT2_UPSCALE_MV_DUMP=<dir>` | the motion vectors and depth at fight captures, as PFM |
 | `TTT2_UPSCALE_JITTER_TEST=1` | the scene jittered with no upscaler running (to see the jitter) |
 | `TTT2_UPSCALE_FALLBACK=game` | where FSR does not run, the title's own stretch (nearest) instead of ours |

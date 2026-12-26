@@ -298,6 +298,7 @@ Texture* Renderer::texture(const uint32_t words[7]) {
 void Renderer::create_texture_image(Texture& t, Scale scale) {
     if (t.image.image != VK_NULL_HANDLE) {
         submit(true); // recorded work may still use the old image
+        picture_gone(t.view); // (the rest of this pass is not to)
         vkDestroyImageView(ctx_.device, t.view, nullptr);
         destroy_image(t.image);
     }
@@ -580,6 +581,7 @@ bool Renderer::load_texture_from_targets(Texture& t) {
     profile_mark("texture from target", sources[0]->address, scaled(r.width, scale.x), scaled(r.height, scale.y));
     t.source = sources[0];
     t.loaded = stamp();
+    ++side_work_;
     t.dirty = false;
     return true;
 }
@@ -609,6 +611,7 @@ void Renderer::load_texture(Texture& t) {
                 copy_depth_to_texture(*src, t, r.width, r.height);
                 t.source = src;
                 t.loaded = stamp();
+                ++side_work_;
                 t.dirty = false;
             }
             return;
@@ -645,6 +648,7 @@ void Renderer::load_texture(Texture& t) {
     t.hash = h;
     t.source = nullptr;
     t.loaded = stamp();
+    ++side_work_;
 
     const uint32_t first_non_macro = (s.swizzle >> 16) & 0xFF;
     const uint32_t block = f.compressed ? 4 : 1;
@@ -951,13 +955,17 @@ void Renderer::drop_target(Target* t) {
         if (c == t) c = nullptr;
     }
     if (pass_depth_ == t) pass_depth_ = nullptr;
+    if (rays_ != nullptr) ray_forget(t);
     if (tv_target_ == t) tv_target_ = nullptr;
     if (gamepad_target_ == t) gamepad_target_ = nullptr;
     std::erase(write_back_targets_, t);
     std::erase(carried_, t);
     std::erase(view_kept_, t);
     change_target(*t);
-    for (const auto& [key, view] : t->views) vkDestroyImageView(ctx_.device, view, nullptr);
+    for (const auto& [key, view] : t->views) {
+        picture_gone(view);
+        vkDestroyImageView(ctx_.device, view, nullptr);
+    }
     destroy_image(t->image);
     destroy_image(t->start_copy);
     destroy_image(t->end_copy);
@@ -1010,6 +1018,7 @@ void Renderer::evict_unused() {
                 if (p->second.empty()) texture_pages_.erase(p);
             });
         }
+        picture_gone(t->view);
         vkDestroyImageView(ctx_.device, t->view, nullptr);
         destroy_image(t->image);
         if (t->decoded.image != VK_NULL_HANDLE) {

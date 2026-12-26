@@ -10,6 +10,7 @@
 #include "gpu/screen_cover.h"
 #include "gpu/still_draws.h"
 #include "gx2/types.h"
+#include "latte/shadow_lookup.h"
 
 #include "cafe/runtime.h"
 
@@ -962,14 +963,21 @@ const Program* Renderer::program(uint32_t address, uint32_t size, uint64_t& hash
 }
 
 const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t size, uint32_t fetch_address,
-                                     uint32_t fetch_size, const ShaderEnvironment& env) {
+                                     uint32_t fetch_size, const ShaderEnvironment& env, bool rays,
+                                     const LightDraw* light) {
     uint64_t program_hash = 0, fetch_hash = 0;
     const Program* p = program(address, size, program_hash);
     if (p == nullptr) return nullptr;
     const Program* fetch = nullptr;
     if (stage == Stage::kVertex && fetch_address != 0) fetch = program(fetch_address, fetch_size, fetch_hash);
     const uint64_t keys[3] = {program_hash, fetch_hash, environment_key(env)};
-    const uint64_t key = fnv(keys, sizeof(keys));
+    const uint64_t title_key = fnv(keys, sizeof(keys));
+    // (With rays in the shadow map's place, or the traced light in the title's: its own.)
+    uint64_t key = rays ? title_key ^ 0x7A75000000000000ull : title_key;
+    if (light != nullptr) {
+        const uint64_t lit[2] = {title_key, light->key() ^ 0x7A7500000000A117ull};
+        key = fnv(lit, sizeof(lit));
+    }
     // (A module still compiling in the background is returned as it is,
     // its job set; one that failed there counts as failed from now on.)
     const auto settled = [](const ShaderModule* m) -> const ShaderModule* {
@@ -998,6 +1006,20 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
                       static_cast<unsigned long long>(key));
         std::ofstream(std::filesystem::path(dir) / name) << info.glsl;
     }
+    rays = rays && use_ray_shadows(info.glsl, ray_share(), ray_look()); // (not of the known form: the shader as it is)
+    LitBy lit = LitBy::kNothing;
+    if (light != nullptr && stage == Stage::kVertex) {
+        if (!hand_on_light(info.glsl)) return nullptr; // (it was looked through before: vertex_light())
+    } else if (light != nullptr && (light->snow || lit_by(info.glsl) != LitBy::kNothing)) {
+        LightDraw how = *light;
+        if (!multiplied_pictures(info.glsl)) how.light_map = -1;
+        lit = lit_by(info.glsl, how);
+        std::string why;
+        if (!use_traced_light(info.glsl, how, why)) {
+            std::fprintf(stderr, "ttt2: gpu: ps %016llx keeps the game's light: %s\n", static_cast<unsigned long long>(program_hash), why.c_str());
+            lit = LitBy::kNothing;
+        }
+    }
     // Environments that translate alike share a module, and so pipelines:
     // the key also covers state a shader does not depend on (textures the
     // title left bound to slots it does not sample, other stages' links).
@@ -1018,6 +1040,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     auto module = std::make_unique<ShaderModule>();
     module->info = std::move(info);
     module->glsl_hash = glsl_hash;
+    module->rays = rays;
+    module->light = lit != LitBy::kNothing;
+    module->lit_by = lit;
     ShaderModule* const m = module.get();
     const shaderc_shader_kind kind_of = stage == Stage::kPixel   ? shaderc_fragment_shader
                                         : env.compute_stream_out ? shaderc_compute_shader
@@ -1056,9 +1081,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         }
         if (m->module == VK_NULL_HANDLE) return nullptr;
     }
-    m->record_key = key;
-    if (stage != Stage::kVertex || !env.compute_stream_out) {
-        record_shader(key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size,
+    m->record_key = rays || light != nullptr ? 0 : title_key; // (the shaders' record holds the title's alone)
+    if (!rays && light == nullptr && (stage != Stage::kVertex || !env.compute_stream_out)) {
+        record_shader(title_key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size,
                       fetch_hash, env);
     }
     entry = m;
@@ -1723,6 +1748,15 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // of the same draw, from the same data, compared.)
     const bool so_check = so_writes_now && replaying_ && !so_compute && (bench_.flags & Bench::kSoCheck);
 
+    // Ray traced shadows (ray_shadows.cpp): the title's draws into its shadow
+    // map, noted below; and that map drawn into the picture its scene reads,
+    // where all of them are there.
+    if (ray_on() && !stream_out && !rasterizer_discard) {
+        if (color_count == 0 && ray_map(depth) && ((depth_control >> 2) & 1)) ray_open();
+        else if (ray_converts(regs, d, colors[0], color_count, depth) && ray_convert(colors[0])) return;
+    }
+    if (rays_ != nullptr && ray_opened() && (stream_out || color_count != 0 || !ray_map(depth))) ray_other_draw(stream_out);
+
     // Shaders compiled in the background: whether this draw may be left
     // out while its pipeline (or a shader of it) is made on a worker, to
     // appear once that is there. Only where that delays a part of the
@@ -1799,7 +1833,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     DrawRecord* const frame_draw = logging_ && draw_index < frame_records_[current_record_].draws.size()
                                   ? &frame_records_[current_record_].draws[draw_index]
                                   : nullptr;
-    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_;
+    const bool lit_now = light_on() && !stream_out && !rasterizer_discard; // (traced light: ray_light.cpp)
+    const bool rays = ray_on() && !lit_now && ray_wanted(regs); // (its shadow by rays: ray_shadows.cpp)
+    const bool known = replaying_ && frame_draw != nullptr && frame_draw->pipe != nullptr && !stream_out && !draw_fresh_ &&
+                       (rays || !frame_draw->ps->rays) && (lit_now || !frame_draw->ps->light);
     ShaderEnvironment vs_env, ps_env;
     const ShaderModule* vs = nullptr;
     const ShaderModule* ps = nullptr;
@@ -1855,7 +1892,17 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             }
         }
         if (vs != nullptr && (looks::active() || replaying_)) ps_env.fighter_look = fighter_look(regs, vs, draw_index, look);
-        ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env);
+        LightDraw light_draw;
+        bool skip = false;
+        const bool lit = lit_now && vs != nullptr && light_wanted(regs, d, vs, colors[0], depth, light_draw, skip);
+        if (skip) { // (a painted shadow)
+            light_left_out();
+            return;
+        }
+        ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env, rays, lit ? &light_draw : nullptr);
+        if (lit && light_draw.vertex.skinned && !so_compute) { // (a fighter's: the light at its vertices goes with it)
+            vs = shader(Stage::kVertex, r(reg::SQ_PGM_START_VS) << 8, r(reg::SQ_PGM_START_VS + 4) << 3, r(reg::SQ_PGM_START_FS) << 8, r(reg::SQ_PGM_START_FS + 4) << 3, vs_env, false, &light_draw);
+        }
     }
     if (vs == nullptr || ps == nullptr) {
         report_once(vs == nullptr ? "draw skipped: vertex shader failed, at" : "draw skipped: pixel shader failed, at",
@@ -1897,6 +1944,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
                 continue;
             }
             const Texture* t = texture(words);
+            if (rays_ != nullptr && t != nullptr && !((s->rays || s->light) && slot == kShadowSlot) && ray_missing(*t)) {
+                ray_fill();
+                t = texture(words);
+            }
             if (t == nullptr) {
                 report_once("draw skipped: texture could not be created, format", words[1] >> 26);
                 return false;
@@ -1921,21 +1972,23 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // the network run on it first, before its textures are bound: a copy of
     // it made for this draw is of the network's picture then. (Level 0's
     // address, as Renderer::texture finds the target holding it.)
+    const auto reads = [&](const ShaderModule* s, uint32_t resource_base, const Target* scene) {
+        for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
+            if (!(s->info.texture_mask & (1u << slot))) continue;
+            const uint32_t at = kResourceBase + (resource_base + slot) * resource::kWords * 4;
+            if ((r(at + 24) >> 30) != (resource::kTypeValidTexture >> 30)) continue;
+            uint32_t address = r(at + 8) << 8;
+            if (gx2::is_macro_tiled((r(at) >> 3) & 0xF)) address &= ~0x700u;
+            if (address == scene->address && find_target(address, 0, false) == scene) return true;
+        }
+        return false;
+    };
+    const auto reads_scene = [&](const Target* scene) { return reads(vs, resource::kVsTexture, scene) || reads(ps, resource::kPsTexture, scene); };
+    // (The traced light's beams go into the scene first: the network sees them.)
+    if (const Target* const scene = light_scene_owes(); scene != nullptr && colors[0] != scene && reads_scene(scene)) light_beams(scene);
     if (nr_at_scene_ && !nr_scene_draw && !replaying_ && !bench_.on && nr_scene_frame_ == frame_number_ &&
-        nr_frame_ != frame_number_ && nr_scene_target_ != nullptr) {
-        const Target* scene = nr_scene_target_;
-        const auto reads_scene = [&](const ShaderModule* s, uint32_t resource_base) {
-            for (uint32_t slot = 0; slot < abi::kTextureSlots; ++slot) {
-                if (!(s->info.texture_mask & (1u << slot))) continue;
-                const uint32_t at = kResourceBase + (resource_base + slot) * resource::kWords * 4;
-                if ((r(at + 24) >> 30) != (resource::kTypeValidTexture >> 30)) continue;
-                uint32_t address = r(at + 8) << 8;
-                if (gx2::is_macro_tiled((r(at) >> 3) & 0xF)) address &= ~0x700u;
-                if (address == scene->address && find_target(address, 0, false) == scene) return true;
-            }
-            return false;
-        };
-        if (reads_scene(vs, resource::kVsTexture) || reads_scene(ps, resource::kPsTexture)) neural_scene(*scene);
+        nr_frame_ != frame_number_ && nr_scene_target_ != nullptr && reads_scene(nr_scene_target_)) {
+        neural_scene(*nr_scene_target_);
     }
     if (!bind_textures(vs, resource::kVsTexture, sampler::kVs, reg::TD_VS_SAMPLER_BORDER0_RED, vs_textures) ||
         !bind_textures(ps, resource::kPsTexture, sampler::kPs, reg::TD_PS_SAMPLER_BORDER0_RED, ps_textures)) {
@@ -2068,6 +2121,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             if (base == 0 || size <= offset) continue;
             dc.so[i] = buffer_descriptor(base + offset, size - offset, 0);
             if (upscale_mv_.on && !replaying_) upscale_motion_skinned(base + offset);
+            if ((light_ != nullptr || light_making_ != nullptr) && rays_ != nullptr && !replaying_ && !indexed) ray_written(base + offset, vs_env.stream_out_stride[i], d.count);
             if (shadows_on_ && (vs_env.stream_out_mask >> i) & 1 && dc.so[i].size != 0) {
                 stream_out_target(i, base, offset, size, vs_env.stream_out_stride[i],
                                   (vs->info.stream_out_complete >> i) & 1, indexed || instances > 1 ? 0 : d.count,
@@ -2360,6 +2414,29 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         redirect_vertex_buffers(vs, dc, vb_address, first_index, last_index, stream_out && !replaying_, guest_reads);
     }
 
+    if (ray_on()) {
+        if (colors[0] == nullptr && !stream_out && !rasterizer_discard && ray_map(depth) && ((depth_control >> 2) & 1)) {
+            ray_caster(regs, d, vs, ps, dc, vb_address, depth, convert == Convert::kNone, topology, restart_enabled, draw_index);
+        }
+        if (rays_ == nullptr) {} // (given up just now: a caster's draw, the title's as before)
+        else if (ps->rays) ray_give(vs, dc);
+        else if (rays && (ps->info.texture_mask >> kShadowSlot) & 1) ray_kept();
+    }
+    if (light_making_ != nullptr && ray_map(depth)) light_scene();
+    if (light_ != nullptr && !stream_out && !rasterizer_discard) {
+        light_note(regs, d, vs, dc, vb_address, colors[0], depth);
+        constexpr float still[2] = {0, 0};
+        if (ps->light && !light_give(regs, d, vs, ps, dc, colors[0], pass_scale, scene_draw && upscale_.jitter_on ? upscale_.jitter : still)) {
+            report_once("draw skipped: no traced light for it, pixel shader at", r(reg::SQ_PGM_START_PS) << 8);
+            ++skipped_draws_;
+            return;
+        }
+        if (ps->light) light_fighter(vs, ps, regs, d, dc, ps_textures[0].view);
+        if (ps->light && (ps->lit_by == LitBy::kStage || ps->lit_by == LitBy::kPeople) && rays_ != nullptr && !replaying_) {
+            ray_person(regs, d, vs, dc, vb_address, convert == Convert::kNone, topology, restart_enabled);
+        }
+    }
+
     // Buffers the shaders may read: an address even where empty (zeros_).
     const auto give_addresses = [&](abi::DrawConstants& constants) {
         abi::Buffer* const tables[] = {constants.vs_cb, constants.ps_cb, constants.vs_buf, constants.ps_buf, constants.vb};
@@ -2497,7 +2574,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     // GPU time (the fight's scene at 640 pixels instead of 1024 on an M1).
     // Not within a pass: that would store and load its targets.
     const bool new_pass = !rendering_ || pass_depth_ != depth || !std::equal(colors.begin(), colors.end(), pass_colors_.begin());
-    if (new_pass && recording_ && !bench_.on && !profiling_ && now_ms() / 1000.0 - recording_time_ >= 0.001) {
+    if (new_pass && recording_ && !bench_.on && !profiling_ && !(rays_ != nullptr && ray_opened()) && now_ms() / 1000.0 - recording_time_ >= 0.001) {
         const uint32_t touched = chunks_touched_; // (with the uploads for this draw, which the next command buffer reads)
         submit(false);
         chunks_touched_ = touched;
@@ -2695,6 +2772,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     viewport.width = 2.0f * xscale * pass_scale.x;
     viewport.y = (yoffset - yscale) * pass_scale.y + oy;
     viewport.height = 2.0f * yscale * pass_scale.y;
+    if (light_ != nullptr) viewport.width = light_width(viewport.x, viewport.width, static_cast<float>(pass_width_));
     if (viewport.width <= 0.0f) {
         viewport.x += viewport.width;
         viewport.width = std::max(-viewport.width, 1.0f);
@@ -2728,7 +2806,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     const auto edge = [&](int32_t e, float scale) { return static_cast<int32_t>(std::ceil(e * scale - 0.5f)); };
     x0 = edge(x0, pass_scale.x) + pixel_offset[0];
     y0 = edge(y0, pass_scale.y) + pixel_offset[1];
+    const float right = static_cast<float>(x1) * pass_scale.x;
     x1 = edge(x1, pass_scale.x) + pixel_offset[0];
+    if (light_ != nullptr && pixel_offset[0] == 0 && x1 + 1 == static_cast<int32_t>(pass_width_) && right > static_cast<float>(x1)) ++x1; // (light_width())
     y1 = edge(y1, pass_scale.y) + pixel_offset[1];
     if (pixel_offset[0] != 0 || pixel_offset[1] != 0) { // (nothing of the 2D layer outside its box)
         x1 = std::min<int32_t>(x1, pixel_offset[0] + static_cast<int32_t>(box_w_));

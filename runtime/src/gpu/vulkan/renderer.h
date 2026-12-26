@@ -45,6 +45,7 @@
 #include "gpu/backend.h"
 #include "gpu/nr_panel.h"
 #include "gpu/overlay.h"
+#include "gpu/picture_time.h"
 #include "gpu/screen_cover.h"
 #include "host/touch_screen.h"
 #include "gpu/vulkan/camera_cut.h"
@@ -57,6 +58,8 @@
 #include "gpu/vulkan/nr_heads.h"
 #include "latte/program.h"
 #include "latte/shader_abi.h"
+#include "latte/shadow_lookup.h"
+#include "latte/traced_light.h"
 #include "latte/translate.h"
 
 #include <algorithm>
@@ -67,6 +70,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -76,6 +80,13 @@
 #include <vector>
 
 struct shaderc_compiler;
+
+namespace cafe::gpu {
+namespace stage {
+struct Hand;
+}
+struct RoomLight;
+}
 
 namespace cafe::gpu::vk {
 
@@ -200,6 +211,9 @@ struct ShaderModule {
     bool cached = false; // its SPIR-V came from the disk cache
     uint64_t glsl_hash = 0; // of its GLSL: the name of its SPIR-V in the disk cache
     mutable JobPool::Ref job;
+    bool rays = false;       // a pixel shader with ray traced shadows (latte/shadow_lookup.h)
+    bool light = false;      // and one with the traced light in the title's place (latte/traced_light.h)
+    latte::LitBy lit_by = latte::LitBy::kNothing;
     uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
 };
 
@@ -258,6 +272,9 @@ private:
     // `shared`: used by the presentation queue too (concurrent sharing).
     Image create_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height, uint32_t layers,
                        uint32_t levels, VkImageUsageFlags usage, VkImageViewType view_type, bool shared = false);
+    // Without the renderer's own commands, for another thread's: `ready` turns it to the general layout.
+    Image make_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height, uint32_t layers, uint32_t levels,
+                     VkImageUsageFlags usage, VkImageViewType view_type, bool shared, VkImageMemoryBarrier2& ready);
     void destroy_image(Image& image);
     void end_rendering();
     uint64_t stamp() { return ++events_; }
@@ -435,7 +452,8 @@ private:
 
     // ---------------------------------------------------- draws (draw.cpp)
     const ShaderModule* shader(latte::Stage stage, uint32_t address, uint32_t size, uint32_t fetch_address,
-                               uint32_t fetch_size, const latte::ShaderEnvironment& env);
+                               uint32_t fetch_size, const latte::ShaderEnvironment& env, bool rays = false,
+                               const latte::LightDraw* light = nullptr);
     const latte::Program* program(uint32_t address, uint32_t size, uint64_t& hash);
     // A draw of a polygon the title registered as still (gpu/still_draws.h): its pass's last-frame slot reads this frame's.
     bool keep_still(const Registers& regs, const Draw& d, latte::abi::DrawConstants& dc, uint32_t* vb_address);
@@ -559,6 +577,178 @@ private:
     } shadow_stats_;
     uint64_t check_logged_ = 0;
 
+    // ----------------------------------------- ray traced shadows (ray_shadows.cpp)
+    // In place of the title's own, with TTT2_RT_SHADOWS=1 or 2 and a device that
+    // has them; else rays_ is null and nothing of it runs.
+    struct RayShadows;
+    RayShadows* rays_ = nullptr;
+    void ray_start();
+    void ray_stop();
+    bool ray_map(const Target* depth) const;
+    void ray_cleared(const Target* depth);
+    // draw.cpp: a draw into the title's shadow map (`plain`: its indices as they are, no quads or loops).
+    void ray_caster(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
+                    const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const Target* depth, bool plain,
+                    VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
+    void ray_open(); // (before the first of them)
+    bool ray_opened() const;
+    void ray_other_draw(bool stream_out); // (one that is not the map's, among them)
+    // draw.cpp: the draw of the map into the picture the scene reads.
+    bool ray_converts(const Registers& regs, const Draw& d, const Target* color, uint32_t color_count, const Target* depth) const;
+    bool ray_convert(const Target* picture);
+    bool ray_leave_out();
+    // draw.cpp: a texture that is the picture though it was left out, and the picture made after all.
+    bool ray_missing(const Texture& t) const;
+    void ray_fill();
+    VkPipeline ray_compute(const char* glsl, VkPipelineLayout layout);
+    // Images made and textures loaded, counted: work a command buffer holds besides its draws.
+    uint64_t side_work_ = 0;
+    void ray_make_alpha();
+    void ray_copy_alpha();
+    void ray_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps,
+                  const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const Target* depth, bool plain,
+                  VkPrimitiveTopology topology, bool restart, uint32_t draw_index);
+    bool ray_build(const Target* picture);
+    void ray_make_picture();
+    void ray_give_up(const char* why);  // for good: rays_ is null then
+    void ray_forget(const Target* t);   // a target that goes
+    void ray_free();
+    void report_ray_failure(const char* why);
+    // draw.cpp: a draw that reads it, and what its shader with rays needs.
+    bool ray_wanted(const Registers& regs) const;
+    void ray_give(const ShaderModule* vs, latte::abi::DrawConstants& dc);
+    bool ray_skinned(const ShaderModule* vs, const latte::abi::DrawConstants& dc) const;
+    bool ray_share() const;
+    latte::RayLook ray_look() const;
+    void ray_kept(); // (one whose shader is not of the known form: the map)
+    void ray_statistics();
+    bool ray_on() const;
+    void ray_structure(VkDeviceAddress& structure, VkDeviceAddress& casters);
+    // What the structures and their tables name (the fighters' vertices, a
+    // stage's tiles, pictures) is the title's or the stage's, and goes when a
+    // fight is over. So all of it counts for the pass it was built in, and no longer:
+    void ray_pass();                  // the next pass: nothing is built for it yet
+    void ray_used();                  // (what is recorded now reads them)
+    uint64_t ray_last_use() const;    // the last submission that builds or reads them (a stage's tiles are among them)
+    void ray_let_go(const Buffer& b); // that buffer goes: an extra frame of the last one is not to look for it
+    void picture_gone(VkImageView view); // (a texture's or target's)
+    void ray_picture_gone(VkImageView view);
+    struct LightPlace;
+    struct MovingThing {
+        VkDeviceAddress vertices = 0, indices = 0, buffer = 0; // vertex 0's place; three words a triangle; the vertices' buffer
+        uint64_t buffer_size = 0;
+        uint32_t stride = 0, triangles = 0, first = 0, last = 0;
+        uint32_t index_address = 0, index_count = 0, base_vertex = 0; // the title's draw
+        uint8_t cull = 0; // 1 front, 2 back
+        bool counter_clockwise = true, tested = false, strands = false;
+        bool loose = false; // a broken piece of the stage
+        bool snow = false;  // a block of the deep snow: lit as ground is
+        bool ground = false; // of a tile of the stage's field: `picture` and `corners` are known
+        uint32_t ground_part = 0;
+        const LightPlace* place = nullptr; // (whose tile it is: the title may show another of the stage's by now)
+        bool thin = false;   // light comes through it
+        float world[16] = {};
+        // One of the stage's people: with its picture, and where its coordinates in it are.
+        bool person = false;
+        VkImageView picture = VK_NULL_HANDLE;
+        VkDeviceAddress corners = 0;
+        uint32_t corner_stride = 0;
+    };
+    void ray_things(std::vector<MovingThing>& out) const;
+    // A tile of ground that repeats (RoomLight::Field), where it is now: its
+    // structure and its parts, from `first` on (light_ground_part).
+    struct GroundTile {
+        const LightPlace* place = nullptr;
+        VkDeviceAddress structure = 0;
+        uint32_t first = 0, parts = 0;
+        float world[16] = {};
+    };
+    void light_ground(std::vector<GroundTile>& out) const;
+    const latte::RayCaster& light_ground_part(const LightPlace& place, uint32_t part, MovingThing& thing) const;
+    bool light_ground_note(const Draw& d, const float* world, bool faded, const std::function<const float*()>& start);
+    bool light_painted(const Draw& d) const;
+    void light_flare(const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc);
+    void light_pulse(const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc);
+    void ray_loose(const Draw& d, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const float* world);
+    void ray_hair(const Draw& d);
+    // The stage's people, whom the title's shadow map does not know (traced light).
+    void ray_written(uint32_t address, uint32_t stride, uint32_t vertices); // vertices the GPU writes
+    void ray_person(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
+                    bool plain, VkPrimitiveTopology topology, bool restart);
+    void ray_people();
+    void ray_drawn(const Draw& d, bool blended);
+    bool ray_see_through(const Draw& d) const;
+
+    // --------------------------------------------- traced light (ray_light.cpp)
+    // In place of all the title's, with TTT2_RT_LIGHT=1 or 2, a device that can
+    // and the stage's room; else light_ is null, or light_on() false.
+    struct RayLight;
+    RayLight* light_ = nullptr;
+    void light_start();
+    struct LightMaking; // a stage's room made from its files while the title loads it
+    LightMaking* light_making_ = nullptr;
+    void light_make();
+    void light_make_one(const stage::Hand& hand); // (the making's thread)
+    void light_scene();
+    void light_watch(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
+    void light_made(); // (at a pass's start: what is ready is taken into use)
+    RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
+    void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
+    void light_free(RayLight* light); // (once every submission that read any of it is done: it waits for those)
+    void light_free(LightPlace* place);
+    LightPlace* light_fill(const RayLight& light, const RoomLight& room, const LightPlace* other, bool refuse);
+    bool light_ground_build(LightPlace& place, const std::function<void(const std::function<void(VkCommandBuffer)>&)>& run);
+    bool light_frames(RayLight& light);
+    void light_set(LightPlace& place);
+    void light_place(latte::TracedFrame& t, const LightPlace& place, bool bursts_in_air) const;
+    void light_eye(latte::TracedFrame& t, const LightPlace& place) const;
+    void light_thrown_note(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
+    void light_thrown(latte::TracedFrame& t) const;
+    bool light_own_look(const Draw& d) const;
+    VkPipeline light_draw_pipeline(VkPipelineLayout layout, const std::string& vertex, const std::string& fragment, bool lay_on = false, VkFormat format = VK_FORMAT_R32_UINT);
+    void light_moving(const latte::TracedFrame& t);
+    void light_beams(const Target* color);
+    const Target* light_scene_owes() const;
+    bool light_things(latte::TracedFrame& t, const Buffer& tables);
+    void light_clock(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
+    void light_fighter(const ShaderModule* vs, const ShaderModule* ps, const Registers& regs, const Draw& d, const latte::abi::DrawConstants& dc, VkImageView picture);
+    void light_stamp(uint32_t part, bool end);
+    void light_begin_draw(const latte::TracedFrame& t, VkPipeline pipeline);
+    void light_stop();
+    bool light_on() const;
+    void light_failed(); // (this pass has the title's light)
+    void light_pass(bool over = false); // the next pass: a frame's, an extra frame's (over: one of the title's ended)
+    // draw.cpp: whether a draw's pixel shader gets it; what the shader reads.
+    bool light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, latte::LightDraw& draw, bool& skip);
+    void light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
+                    const Target* color, const Target* depth);
+    bool light_give(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps, latte::abi::DrawConstants& dc,
+                    const Target* color, Scale scale, const float jitter[2]);
+    bool light_size(uint32_t width, uint32_t height);
+    void light_room(const latte::TracedFrame& t);
+    void light_left_out();
+    // Where the stage stands, as last seen; a place in the world -> one in it.
+    void light_stage(float out[16]) const;
+    size_t light_shows() const;
+    bool light_from_stage(const float world[16], float out[16]) const;
+    void light_ride_known() const;
+    void light_ride(float out[3]) const;
+    void light_statistics();
+    // With TTT2_CHECK_ADDRESSES (memory_watch.h), before each submission: every
+    // address in the tables its commands read is one that lives.
+    void check_addresses();
+    void ray_check();
+    void light_check();
+    void check_found(const std::string& what);
+    void check_bytes(const char* what, VkDeviceAddress address, VkDeviceSize bytes);
+    void check_structure(const char* what, VkDeviceAddress address);
+    // A view as wide as its picture, at a size where that is no whole number of
+    // pixels: the last column's middle would be outside, and stay black.
+    static float light_width(float x, float width, float picture) {
+        const float left = picture - (x + width);
+        return x > -1 && x < 1 && left > 0 && left < 1 ? width + left : width;
+    }
+
     // ---------------------------------------- interpolation (interpolate.cpp)
 public: // record types, shared with interpolate.cpp's helpers
     struct ConstantSource {
@@ -625,6 +815,7 @@ public: // record types, shared with interpolate.cpp's helpers
     struct Difference {
         uint32_t changed = 0, large = 0, compared = 0, odd = 0;
         double distance = 0;
+        float most = 0; // one float's
         // Nearer: fewer words that are not floats changed, then the floats
         // moved less.
         bool operator<(const Difference& o) const { return odd != o.odd ? odd < o.odd : distance < o.distance; }
@@ -1180,6 +1371,14 @@ private:
         CameraStep step; // the title's camera's, over its own last frame
         bool jump = false;
     } blur_camera_;
+    // TTT2_STRETCH_CHECK (stretch_check.cpp): the vectors' sizes and the fighters' vertices of every title frame looked at.
+    void stretch_check(uint32_t width, uint32_t height, const Target* depth, float kx, float ky, bool fighters, const UpscaleFrame& frame,
+                       bool cut);
+    void stretch_check_draws(VkDeviceSize records);
+    void stretch_check_report();
+    void stretch_picture(const Image& picture, bool generated); // TTT2_STRETCH_PICTURES
+    struct StretchCheck;
+    StretchCheck* stretch_ = nullptr;
     VkPipeline upscale_motion_pipeline(int which, VkFormat depth = VK_FORMAT_UNDEFINED);
     struct UpscaleMotion {
         bool on = false;       // the draws are noted
@@ -1632,6 +1831,8 @@ private:
     // TTT2_TRACE_FRAME=n: log every command of frame n (counted from 0).
     bool tracing() const { return frame_number_ == trace_frame_; }
     uint64_t frame_number_ = 0;
+    // The title's picture that is drawn, and its moment (an extra frame's: gpu/picture_time.h).
+    PictureTime picture_time() const { return PictureTime::of(frame_number_, replaying_, replay_blend_ && !view_replay_ ? replay_t_ : 1.0f); }
     uint64_t trace_frame_ = UINT64_MAX;
 
     // TTT2_PROFILE_AT=seconds: GPU time of every operation of one frame.

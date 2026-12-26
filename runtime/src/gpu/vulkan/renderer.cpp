@@ -2,6 +2,7 @@
 // presentation.
 
 #include "gpu/vulkan/renderer.h"
+#include "gpu/vulkan/memory_watch.h"
 
 #include "gpu/gpu.h"
 #include "gpu/overlay.h"
@@ -118,6 +119,8 @@ Renderer::Renderer() {
         framegen_wanted_ = active.extra_frames == host::display::ExtraFrames::kFsr && shown_per_frame() > 1;
         upscaler_ = upscaling_ || framegen_wanted_;
         scale_ = fitted(scales.render);
+        // (A size no setting has, to measure at: TTT2_RENDER_SCALE=1.3333 for 960 lines.)
+        if (const char* v = std::getenv("TTT2_RENDER_SCALE"); v != nullptr && std::atof(v) >= 0.5 && std::atof(v) <= 4) scale_ = fitted(static_cast<float>(std::atof(v)));
         output_scale_ = upscaling_ ? fitted(scales.output) : scale_;
     }
     upscale_trace_ = upscaler_ && std::getenv("TTT2_UPSCALE_TRACE") != nullptr && std::getenv("TTT2_UPSCALE_TRACE")[0] == '1';
@@ -148,6 +151,8 @@ Renderer::Renderer() {
         std::fprintf(stderr, "ttt2: GPU: shaders compile in the background (%u threads%s)\n", workers,
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
+    ray_start();
+    light_start();
     prepare_recorded_shaders();
     upscale_start();
     init_neural(); // (before the frame rate is chosen, and the presentation thread)
@@ -166,6 +171,8 @@ Renderer::~Renderer() {
     jobs_.stop();
     framegen_stop();
     upscale_stop();
+    light_stop();
+    ray_stop();
     drain_cache_writes();
     save_pipeline_cache();
     drain_cache_writes();
@@ -291,6 +298,7 @@ uint64_t Renderer::submit(bool wait) {
         copy_write_backs();
         vkCmdWriteTimestamp2(cmd_, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, busy_pool_, 2 * slot_ + 1);
         VK_CHECK(vkEndCommandBuffer(cmd_));
+        if (memory_watched() != 0) check_addresses();
         const uint64_t value = ++submitted_;
         // (A copy into a swapchain image: after its acquire, telling the present.)
         const VkSemaphore signals[2] = {timeline_, submit_signal_};
@@ -344,6 +352,37 @@ uint64_t Renderer::submit(bool wait) {
 }
 
 uint64_t Renderer::flush() { return submit(false); }
+
+// ------------------------------------------ the addresses in it (memory_watch.h)
+
+void Renderer::check_addresses() {
+    if (rays_ != nullptr) ray_check();
+    if (light_ != nullptr) light_check();
+}
+
+void Renderer::check_found(const std::string& what) {
+    static uint32_t lines = 0;
+    if (lines++ < 60) {
+        std::fprintf(stderr, "ttt2: GPU: ADDRESS CHECK: frame %llu%s, submission %llu: %s\n", static_cast<unsigned long long>(frame_number_),
+                     replaying_ ? " (an extra frame of the one before)" : "", static_cast<unsigned long long>(submitted_ + 1), what.c_str());
+    }
+    if (memory_watched() < 3) fatal("Vulkan: a submission would read memory that is not there: %s", what.c_str());
+}
+
+void Renderer::check_bytes(const char* what, VkDeviceAddress address, VkDeviceSize bytes) {
+    std::string why;
+    if (bytes == 0 || living_memory().lives(address, bytes, &why)) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "%s: %llu bytes at 0x%llX: ", what, static_cast<unsigned long long>(bytes), static_cast<unsigned long long>(address));
+    check_found(text + why);
+}
+
+void Renderer::check_structure(const char* what, VkDeviceAddress address) {
+    if (living_memory().structure_lives(address)) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "%s: no structure lives at 0x%llX", what, static_cast<unsigned long long>(address));
+    check_found(text);
+}
 
 // From the command processor's retirement thread.
 void Renderer::wait_for(uint64_t value) {
@@ -422,6 +461,19 @@ void Renderer::end_rendering() {
 Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height,
                              uint32_t layers, uint32_t levels, VkImageUsageFlags usage, VkImageViewType view_type,
                              bool shared) {
+    ++side_work_;
+    VkImageMemoryBarrier2 ready;
+    const Image img = make_image(format, aspect, width, height, layers, levels, usage, view_type, shared, ready);
+    end_rendering();
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.imageMemoryBarrierCount = 1;
+    di.pImageMemoryBarriers = &ready;
+    vkCmdPipelineBarrier2(cmd(), &di);
+    return img;
+}
+
+Image Renderer::make_image(VkFormat format, VkImageAspectFlags aspect, uint32_t width, uint32_t height, uint32_t layers, uint32_t levels,
+                           VkImageUsageFlags usage, VkImageViewType view_type, bool shared, VkImageMemoryBarrier2& ready) {
     Image img;
     img.format = format;
     img.aspect = aspect;
@@ -463,8 +515,8 @@ Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_
     VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &img.view));
 
     // Every image lives in the general layout.
-    end_rendering();
-    VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    VkImageMemoryBarrier2& ib = ready;
+    ib = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
     ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
     ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     ib.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -473,10 +525,6 @@ Image Renderer::create_image(VkFormat format, VkImageAspectFlags aspect, uint32_
     ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     ib.image = img.image;
     ib.subresourceRange = vci.subresourceRange;
-    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    di.imageMemoryBarrierCount = 1;
-    di.pImageMemoryBarriers = &ib;
-    vkCmdPipelineBarrier2(cmd(), &di);
     return img;
 }
 
@@ -615,7 +663,10 @@ void Renderer::rescale_target(Target& t, Scale scale) {
         t.clear_aspect |= t.image.aspect;
         t.clear_depth = {1.0f, 0};
     }
-    for (const auto& [key, view] : t.views) vkDestroyImageView(ctx_.device, view, nullptr);
+    for (const auto& [key, view] : t.views) {
+        picture_gone(view);
+        vkDestroyImageView(ctx_.device, view, nullptr);
+    }
     t.views.clear();
     Image gone = old;
     destroy_image(gone);
@@ -994,6 +1045,9 @@ void Renderer::swap() {
         trace_frame_ = frame_number_ + 1;
     }
     if (trace_shaders_) trace_shader_frame();
+    if (rays_ != nullptr) ray_statistics();
+    if (light_ != nullptr) light_statistics();
+    light_pass(true);
     frame_late_pipelines_ = 0;
     update_shadows();
     evict_unused();

@@ -716,7 +716,7 @@ bool wait_timestamp(uint64_t timestamp, uint64_t timeout_ns) {
 
 uint64_t clock() { return cafe_ppc_timebase(); }
 
-void leave_untimed(double seconds) { g_untimed += static_cast<uint64_t>(seconds * 62156250.0); }
+void leave_untimed(double seconds) { g_untimed += static_cast<uint64_t>(static_cast<int64_t>(seconds * 62156250.0)); }
 
 namespace {
 std::atomic<uint32_t> g_cpu_read_targets{0};
