@@ -1316,14 +1316,18 @@ std::unique_ptr<model::Job> answer(const Post& post, model::JobEvents events,
 }
 
 // The GPU check's answer for the game (model::gpu_report_answer), once the report is this app's and of the driver chosen
-// now (follow_gpu_check has the check run); terminated (the model waited long enough): none.
+// now (follow_gpu_check has the check run); terminated (the model waited long enough, or the player chose another
+// driver, whose answer it would not be): none.
 std::unique_ptr<model::Job> gpu_answer(const Post& post, model::JobEvents events) {
     auto job = std::make_unique<Followed>();
     auto stopped = std::make_shared<std::atomic<bool>>(false);
     job->stop = [stopped] { stopped->store(true); };
     std::thread([gone = job->gone, stopped, post, events] {
+        // (In the background the model's clock stands still and stops nothing: over by itself then.)
+        const auto until = std::chrono::steady_clock::now() +
+                           std::chrono::duration<double>(2 * model::LauncherModel::kDlss5CheckSeconds);
         std::string said;
-        while (!gone->load() && !stopped->load()) {
+        while (!gone->load() && !stopped->load() && std::chrono::steady_clock::now() < until) {
             const std::string report = gpu_report();
             if (model::gpu_report_current(report, app_places().app_info, vulkan_driver())) {
                 said = model::gpu_report_answer(report);
@@ -1331,10 +1335,11 @@ std::unique_ptr<model::Job> gpu_answer(const Post& post, model::JobEvents events
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
-        post([gone, events, said] {
+        post([gone, stopped, events, said] {
             if (gone->load()) return;
-            if (events.line && !said.empty()) events.line(said, false);
-            if (events.exited) events.exited(said.empty() ? 1 : 0);
+            const bool answered = !said.empty() && !stopped->load();
+            if (events.line && answered) events.line(said, false);
+            if (events.exited) events.exited(answered ? 0 : 1);
         });
     }).detach();
     return job;
