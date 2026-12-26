@@ -21,9 +21,9 @@ Hand floor_of_light() {
     h.entries = 31;
     // (Not in it: the dancers 0/1-2, two sheets that take turns, whose places move; faces that glow under the floor, 3/*;
     // the black box round it all, 2/0/1. Black laid over the floor, 2/0/0, puts it out from 23 to 30 m off.)
-    h.models = {{0, 0, 0}, {1, 0, 9}, {2, 0, 0}};
+    h.models = {{1, 0, 9}, {2, 0, 0}};
     h.left_out = {{2, 0, 1, 1}};
-    h.shades = {{0, 0, 0, 0}};      // a pane over the whole floor with clouds painted on it that nothing here could throw there
+    h.as_is = {{0, 0, 0, 0}};       // a pane over the whole floor: half of the panes' light comes through (without it they are plain white)
     // (All of it keeps the title's look: light and colours wander over it.)
     h.far = {{1, 9, 0, 0}};
     h.lamp_parts = {{1, 9, 0, 0}};
