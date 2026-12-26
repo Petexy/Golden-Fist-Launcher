@@ -538,8 +538,9 @@ Graphics setting turns it on.
   cannot, the row is greyed and says what is missing. Another driver may have it: choose it in [Vulkan
   driver](#vulkan-driver) and the row follows. While the check runs, the row says so.
 - **It is slow.** The light was made for a computer's graphics card, and it is very hard work even for the fastest phones:
-  expect far fewer frames a second, a hot phone and a battery that empties quickly. Try Low first, and lower the
-  Resolution.
+  expect far fewer frames a second, a hot phone and a battery that empties quickly. On a Snapdragon 8 Gen 3 (Adreno 750)
+  a practice fight on Winter Palace ran at about 12 fps at 1280 × 720 on Low, and at 12 to 14 from 960 × 540. Try Low
+  first, and lower the Resolution.
 - An installed game that another version of the app built does not know the setting: update the game first.
 
 If the picture looks wrong, turn it off, and [tell us](https://github.com/Petexy/Golden-Fist-Launcher/issues) with the GPU

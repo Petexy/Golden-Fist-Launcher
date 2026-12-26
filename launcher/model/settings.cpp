@@ -794,8 +794,8 @@ SettingRow ray_tracing_row(const Facts& facts, const display::Settings& s) {
         // (Its cost first, wherever it can be turned on; what was measured on phones belongs at that text's end.)
         if (row.control.enabled)
             note(tr("settings.ray_tracing_cost_phone",
-                    "Very hard work even for the fastest phones: expect far fewer frames a second, a hot phone and a "
-                    "battery that empties quickly. Try Low first, and lower the Resolution."),
+                    "Very hard work even for the fastest phones: expect far fewer frames a second (about 12 on a Snapdragon "
+                    "8 Gen 3), a hot phone and a battery that empties quickly. Try Low first, and lower the Resolution."),
                  Tone::kWarning);
         note(tr("settings.ray_tracing_tested_phone",
                 "Made on a Linux PC with a Radeon RX 9060 XT; on phones it is an experiment. If something looks wrong, "
