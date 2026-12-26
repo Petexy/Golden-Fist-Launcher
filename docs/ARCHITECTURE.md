@@ -789,6 +789,16 @@ attachment formats and blend state.
   frame. The velocity pass of such a frame is left out, with and without an
   upscaler (`Renderer::blurs_a_jump`, by the upscaler's rule for a cut,
   `camera_cut.h`).
+- The fighters' skeletons (`title/skinning_wait.cpp`): each frame the title
+  gives every fighter's bones to a worker thread, whose job empties the
+  fighter's matrices and fills them bone by bone; before it draws the scene it
+  waits for these jobs, but asks its other worker, which knows none of them.
+  On the console the job was always done by then. Here its thread can be held
+  up for some milliseconds, and a frame was then drawn with some or all of a
+  fighter's matrices empty or a frame old: the fighter in pieces, and in the
+  next frame the motion blur drew what lay within a metre (its own limit for
+  "put elsewhere") out over the picture. The worker that has the jobs is now
+  waited for as well.
 - Presentation (`gpu/vulkan/present.cpp`) runs on its own thread and on a
   compute queue (AMD's asynchronous compute, `TTT2_PRESENT_BLIT=1` for
   the rendering queue): a present there waits only for its own frame, not
