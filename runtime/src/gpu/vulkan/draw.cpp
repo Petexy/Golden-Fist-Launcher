@@ -1497,8 +1497,14 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
             static const bool check = std::getenv("TTT2_CHECK_SHADERS") != nullptr;
             TranslatedShader own;
             std::string why;
-            if (check && translate(*p, fetch, env, own, why) && put_in_form(own, stage, false, false, RayLook::kTitles, light).good && !same_shader(same->second->info, own)) {
-                std::fprintf(stderr, "ttt2: gpu: %016llx is NOT the shader it was taken for\n", static_cast<unsigned long long>(program_hash));
+            // (A pixel shader bound while vertices are written out has a function more, which it does not use.)
+            if (check && !(stage == Stage::kPixel && env.stream_out_mask != 0) && translate(*p, fetch, env, own, why) && put_in_form(own, stage, false, false, RayLook::kTitles, light).good && !same_shader(same->second->info, own)) {
+                const std::string& a = same->second->info.glsl;
+                const size_t at = std::mismatch(a.begin(), a.end(), own.glsl.begin(), own.glsl.end()).first - a.begin();
+                const size_t line = at == 0 ? 0 : a.rfind('\n', at - 1) + 1;
+                std::fprintf(stderr, "ttt2: gpu: %s %016llx is NOT the shader it was taken for: \"%.120s\", \"%.120s\"\n", stage == Stage::kPixel ? "ps" : "vs",
+                             static_cast<unsigned long long>(program_hash), a.substr(line, a.find('\n', line) - line).c_str(),
+                             line < own.glsl.size() ? own.glsl.substr(line, own.glsl.find('\n', line) - line).c_str() : "");
             }
             return settled(entry = same->second);
         }
