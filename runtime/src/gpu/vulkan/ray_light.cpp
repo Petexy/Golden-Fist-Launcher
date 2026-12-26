@@ -2843,7 +2843,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
 bool Renderer::light_wanted_then(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, bool fight, bool broken,
                                  LightDraw& draw, bool& skip) {
     skip = false;
-    if (light_making_ == nullptr || rays_ == nullptr) return false;
+    if (light_making_ == nullptr || rays_ == nullptr || nr_set_[nr_panel::kRays] == 0) return false; // (the test panel's switch: the title's light)
     const auto& studio = light_making_->studio;
     RayLight* const then = !fight ? studio.light : studio.on ? studio.stage : light_;
     if (then == nullptr || (fight && (then->hand == nullptr || then->hand != light_wait().asked().hand)) || (broken && then->places[1] == nullptr)) return false;

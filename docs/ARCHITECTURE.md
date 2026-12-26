@@ -4376,6 +4376,7 @@ debugging:
 | `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
 | `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
 | `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
+| `TTT2_CHECK_SHADERS=1` | a shader taken for one made ahead (it differs only by what other draws left in the registers) is translated all the same and compared; a line where it is another |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
 | `TTT2_PROFILE_AT=<s>` | GPU time of every operation of one frame |

@@ -539,6 +539,11 @@ uint64_t form_key(uint64_t title_key, bool rays, const LightDraw* light) {
     return fnv(lit, sizeof(lit));
 }
 
+// The shader's key without what other draws left in the registers (latte::plain_environment). `textures`: its program's.
+uint64_t plain_key(uint64_t program, uint64_t fetch, const ShaderEnvironment& env, uint32_t textures, const LightDraw* light) {
+    return form_key(title_key_of(program, fetch, plain_environment(env, textures)), false, light);
+}
+
 // Whose list: a stage's by its first file, a fighter's (and outfit's) by the title's record of it.
 uint64_t stage_list(uint32_t first_entry) { return uint64_t{1} << 32 | first_entry; } // (0: what every match has)
 uint64_t fighter_list(uint32_t fighter) { return uint64_t{2} << 32 | fighter; }
@@ -1141,7 +1146,7 @@ VkPipelineLayout Renderer::ahead_layout(const ShaderModule& vs, const ShaderModu
 // Each frame's end.
 void Renderer::ahead_swap() {
     const bool unseen_there = unseen_settled();
-    light_wait().making(!unseen_there);
+    light_wait().making(!unseen_there && nr_set_[nr_panel::kRays] != 0); // (the switch: as below)
     if (light_making_ == nullptr) return;
     const LightWait::Asked asked = light_wait().asked();
     if (asked.turn != ahead_turn_) {
@@ -1479,6 +1484,25 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     known.key = key;
     used_shader_ = &known;
     const ShaderModule*& entry = known.module; // stays null if the shader fails
+    const auto recorded = [&] {
+        if (record_writer().kept == nullptr || rays || (stage == Stage::kVertex && env.compute_stream_out)) return;
+        // (Each of the keys: this module's may be there already, but its translation takes time as well.)
+        record_shader(key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size, fetch_hash, env, light);
+    };
+    // One that differs only by what other draws left in the registers, as after the unseen draws: it has the same text.
+    if (const auto textures = program_textures_.find(program_hash); !rays && textures != program_textures_.end()) {
+        const auto same = plain_shaders_.find(plain_key(program_hash, fetch_hash, env, textures->second, light));
+        if (same != plain_shaders_.end()) {
+            recorded();
+            static const bool check = std::getenv("TTT2_CHECK_SHADERS") != nullptr;
+            TranslatedShader own;
+            std::string why;
+            if (check && translate(*p, fetch, env, own, why) && put_in_form(own, stage, false, false, RayLook::kTitles, light).good && !same_shader(same->second->info, own)) {
+                std::fprintf(stderr, "ttt2: gpu: %016llx is NOT the shader it was taken for\n", static_cast<unsigned long long>(program_hash));
+            }
+            return settled(entry = same->second);
+        }
+    }
     const char* kind = stage == Stage::kPixel ? "ps" : env.compute_stream_out ? "cs" : "vs";
     TranslatedShader info;
     std::string error;
@@ -1498,10 +1522,8 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
                       static_cast<unsigned long long>(key));
         std::ofstream(std::filesystem::path(dir) / name) << info.glsl;
     }
-    if (record_writer().kept != nullptr && !rays && !(stage == Stage::kVertex && env.compute_stream_out)) {
-        // (Each of the keys: this module's may be there already, but its translation takes time as well.)
-        record_shader(key, stage, address, size, program_hash, stage == Stage::kVertex ? fetch_address : 0, fetch_size, fetch_hash, env, light);
-    }
+    recorded();
+    const uint64_t plain = rays ? 0 : plain_key(program_hash, fetch_hash, env, program_textures_[program_hash] = info.texture_mask, light);
     const FormMade form = put_in_form(info, stage, rays, rays && ray_share(), rays ? ray_look() : RayLook::kTitles, light);
     if (!form.good) return nullptr;
     if (!form.why.empty()) {
@@ -1511,7 +1533,9 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
     const uint64_t glsl_hash = fnv(info.glsl.data(), info.glsl.size());
     uint64_t code = glsl_hash;
     for (auto it = modules_.find(code); it != modules_.end(); it = modules_.find(++code)) {
-        if (same_shader(it->second->info, info)) return settled(entry = it->second.get());
+        if (!same_shader(it->second->info, info)) continue;
+        if (plain != 0) plain_shaders_[plain] = it->second.get();
+        return settled(entry = it->second.get());
     }
     auto module = std::make_unique<ShaderModule>();
     module->info = std::move(info);
@@ -1564,6 +1588,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
                       fetch_hash, env);
     }
     entry = m;
+    if (plain != 0) plain_shaders_[plain] = m;
     modules_.emplace(code, std::move(module));
     return entry;
 }
@@ -1692,7 +1717,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
                 return nullptr;
             }
         }
-        if (!(compiled && !ctx_.pipeline_cache_control && vs->cached && ps->cached)) {
+        if (!(compiled && !ctx_.pipeline_cache_control && vs->cached && ps->cached && !together_)) {
             // On a worker, after the shaders' own jobs (the job keeps them:
             // the gpu thread drops a module's as soon as it is done).
             const bool trace = trace_shaders_;
@@ -2220,7 +2245,7 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
         const ShaderModule* const ps = shader(Stage::kPixel, regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, 0, 0, ps_env, false, lit ? &light : nullptr);
         if (vs == nullptr || ps == nullptr) continue;
         const Pipeline* const pipe = pipeline(regs, vs, ps, formats, color_count, depth ? depth->image.format : VK_FORMAT_UNDEFINED, topology_class);
-        if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job);
+        if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job), pipe->unseen = true;
     }
     if (unseen_draws_++ == 0) unseen_since_ = unseen_there_ = begun;
     unseen_last_ = frame_number_;
@@ -2650,7 +2675,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         if (may_skip) {
             if (light_making_ != nullptr) together_jobs_.push_back(pipe->job);
             // (Not for one that an earlier picture began and was shown without: it goes on without it.)
-            together_left_ = together_left_ || (together_ && !(may_be_left && frame_late_pipelines_ == late_before));
+            together_left_ = together_left_ || (together_ && !(may_be_left && frame_late_pipelines_ == late_before && !std::exchange(pipe->unseen, false)));
             if (logging_ && draw_index < frame_records_[current_record_].draws.size()) {
                 frame_records_[current_record_].draws[draw_index].skipped = true;
             }
@@ -3854,9 +3879,9 @@ void Renderer::trace_shader_frame() {
     }
     longest_frame_ = std::max(longest_frame_, took);
     if (c.any() || took > kLong[0]) {
-        std::fprintf(stderr, "shaders: frame %llu took %.1f ms: translated %u (%.1f ms), loaded %u (%.1f ms), compiled %u (%.1f ms), "
+        std::fprintf(stderr, "shaders: frame %llu took %.1f ms (%.1f waiting for the title): translated %u (%.1f ms), loaded %u (%.1f ms), compiled %u (%.1f ms), "
                              "pipelines %u (%.1f ms), cached pipelines %u (%.1f ms), queued %u, waited for %u (%.1f ms), left out %u draws\n",
-                     static_cast<unsigned long long>(frame_number_), took, c.translated, c.translate_ms, c.loaded, c.load_ms,
+                     static_cast<unsigned long long>(frame_number_), took, frame_idle_seconds_ * 1000, c.translated, c.translate_ms, c.loaded, c.load_ms,
                      c.compiled, c.compile_ms, c.pipelines, c.pipeline_ms, c.hits, c.hit_ms, c.queued, c.waits, c.wait_ms,
                      c.skipped);
     }

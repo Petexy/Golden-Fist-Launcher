@@ -235,7 +235,8 @@ void picture(PPCContext& ctx, uint8_t* base, uint32_t scene, uint32_t most) {
                 uint32_t& vertices = skinned[manager];
                 if (vertices == 0) {
                     vertices = call_guest(ctx, slot(commands, 76), {commands, 16});
-                    const uint32_t buffer = ld(manager + 116) != 0 ? ld(manager + 116) : weights != 0 ? weights : ld(model + 36);
+                    const uint32_t last = ld(manager + 116); // (nobody sets it before the first fighter is skinned)
+                    const uint32_t buffer = last != 0 && last == ld(ld(manager + 16) + 116) ? last : weights != 0 ? weights : ld(model + 36);
                     ppc::st32(base, vertices, 0), ppc::st32(base, vertices + 4, buffer), ppc::st32(base, vertices + 8, 0);
                 }
                 t_skin = skin;

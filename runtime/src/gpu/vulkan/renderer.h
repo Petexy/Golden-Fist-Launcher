@@ -226,6 +226,7 @@ struct Pipeline {
     mutable JobPool::Ref job;
     uint32_t state[22] = {};    // what else it bakes in, as the shaders' record keeps it (draw.cpp)
     mutable uint32_t noted = 0; // for which stage it was noted last (Renderer::note_use)
+    mutable bool unseen = false; // begun by a draw nobody saw (draw_unseen): no picture was shown without it yet
 };
 
 class Renderer final : public Backend {
@@ -1805,6 +1806,9 @@ private:
     uint64_t scene_picture_ = UINT64_MAX; // the last title frame with one (light_scene)
     uint32_t noting_ = 0;          // the number of this stage and these fighters; 0: nothing is noted
     KnownShader* used_shader_ = nullptr; // shader()'s last
+    // The same shaders without what other draws left in the registers (plain_key(), draw.cpp), and the slots each program samples.
+    std::unordered_map<uint64_t, const ShaderModule*> plain_shaders_;
+    std::unordered_map<uint64_t, uint32_t> program_textures_;
     void note_use(const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool skinned, bool stream_out);
     // More new pipelines at once for the lit scene than may be left to the workers (its first picture, of a stage no
     // record knew): all those threads make them together, not this one one after the other. The draws that need them are
