@@ -3143,7 +3143,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     if (light_ != nullptr && !stream_out && !rasterizer_discard) {
         light_note(regs, d, vs, dc, vb_address, colors[0], depth);
         constexpr float still[2] = {0, 0};
-        if (ps->light && !light_give(regs, d, vs, ps, dc, colors[0], pass_scale, scene_draw && upscale_.jitter_on ? upscale_.jitter : still)) {
+        if (ps->light && !light_give(regs, d, vs, ps, dc, colors[0], depth, pass_scale, scene_draw && upscale_.jitter_on ? upscale_.jitter : still)) {
             report_once("draw skipped: no traced light for it, pixel shader at", r(reg::SQ_PGM_START_PS) << 8);
             ++skipped_draws_;
             return;

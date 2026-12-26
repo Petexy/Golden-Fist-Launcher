@@ -110,7 +110,6 @@ constexpr uint32_t kWorldBlock = 2;
 constexpr uint32_t kMaterialBlock = 8; // rows 4 and 5: the texture coordinates' offset and scale (x, y)
 constexpr float kCellStep = 1.0f / 64; // a flat picture's offset jumps by more than this (water and clouds slide by less)
 constexpr uint32_t kStencilViewKey = 0x80000001u;
-constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspect alone, as it is
 // The fighters' polygons are tested against the scene's depth of the same
 // surfaces: drawn a little nearer, by this fraction of their distance (about
 // 2 cm at a fighter's 5 m), the same pixels.

@@ -120,6 +120,7 @@ struct Image {
 };
 
 // A color or depth buffer the GPU renders into.
+constexpr uint32_t kDepthViewKey = 0x80000000u; // Target::views: the depth aspect alone, as it is
 struct Target {
     uint32_t address = 0;   // of the level/slice rendered to, swizzle removed
     uint32_t format = 0;    // GX2 surface format
@@ -742,7 +743,7 @@ private:
     void light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
                     const Target* color, const Target* depth);
     bool light_give(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps, latte::abi::DrawConstants& dc,
-                    const Target* color, Scale scale, const float jitter[2]);
+                    const Target* color, const Target* depth, Scale scale, const float jitter[2]);
     bool light_size(uint32_t width, uint32_t height);
     void light_room(const latte::TracedFrame& t);
     void light_left_out();
