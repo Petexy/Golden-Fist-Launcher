@@ -1076,7 +1076,9 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   out where it ends, without rays of its own.
 - **Beams**: in place of the title's painted cones one for each lamp in the
   room's list, twelve steps through its cone at half size, as far as its light
-  gets past the room and the fighters.
+  gets past the room and the fighters. At a pixel it shows as far as the
+  nearest thing there by the title's own depth: hair is in none of our own
+  pictures.
 - **The stage's files** (`gpu/stage_load.cpp`): the room (triangles, places,
   materials, pictures) and its fireworks are read from the player's own game
   when the stage of the next fight is decided, on a thread of its own (about

@@ -926,6 +926,23 @@ void main() {
     TlWords(f.reach).w[i] = floatBitsToUint(met ? far + 250.0 : 1e5);
 }
 )";
+// How far a beam shows at a pixel: to the room, to what moves, and to whatever
+// else the title has drawn there. Hair above all: it is in none of our own
+// pictures (kThingVertex), and with the wall behind it for an end the haze
+// before that wall lay over the hair, as if one saw through it.
+constexpr std::string_view kBeamsEnd = R"(
+layout(set = 0, binding = 0) uniform sampler2D scene_depth;
+float beam_end(TlFrame f, ivec2 pixel) {
+    uint i = uint(pixel.y) * f.size.x + uint(pixel.x);
+    float deep = min(uintBitsToFloat(TlWords(f.depth).w[i]), uintBitsToFloat(TlWords(f.open_depth).w[i]));
+    if (job.tested != 0u) {
+        vec2 lens = uintBitsToFloat(job.list); // (of the title's camera, for its depth as it is kept)
+        float d = texelFetch(scene_depth, pixel, 0).x + lens.y;
+        if (d * lens.x > 0.0) deep = min(deep, lens.x / d);
+    }
+    return deep;
+}
+)";
 // Their light in the haze, at half the picture's size: twelve steps through each cone.
 constexpr std::string_view kBeams = R"(
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -951,8 +968,7 @@ void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy), half_size = ivec2((f.size.xy + 1u) / 2u);
     if (p.x >= half_size.x || p.y >= half_size.y) return;
     ivec2 pixel = min(p * 2, ivec2(f.size.xy) - 1);
-    uint i = uint(pixel.y) * f.size.x + uint(pixel.x);
-    float deep = min(uintBitsToFloat(TlWords(f.depth).w[i]), uintBitsToFloat(TlWords(f.open_depth).w[i]));
+    float deep = beam_end(f, pixel);
     vec3 view = tl_room_way(f, tl_view(f, vec2(pixel) + 0.5)), o = tl_room_point(f, f.eye.xyz), sum = vec3(0.0);
     float longer = length(view), end = min(deep * longer, 1e6);
     vec3 d = view / max(longer, 1e-6);
@@ -1039,8 +1055,7 @@ void main() {
     TlFrame f = TlFrame(job.frame);
     ivec2 pixel = ivec2(gl_FragCoord.xy), half_size = ivec2((f.size.xy + 1u) / 2u);
     if (uint(pixel.x) >= f.size.x || uint(pixel.y) >= f.size.y) discard;
-    uint i = uint(pixel.y) * f.size.x + uint(pixel.x);
-    float deep = min(min(uintBitsToFloat(TlWords(f.depth).w[i]), uintBitsToFloat(TlWords(f.open_depth).w[i])), 3e4);
+    float deep = min(beam_end(f, pixel), 3e4);
     vec2 at = (vec2(pixel) - 0.5) * 0.5;
     ivec2 base = ivec2(floor(at));
     at -= vec2(base);
@@ -1271,6 +1286,10 @@ struct Renderer::RayLight {
     VkPipeline mirror = VK_NULL_HANDLE, mirror_even = VK_NULL_HANDLE, reach = VK_NULL_HANDLE, beam = VK_NULL_HANDLE;
     std::string head; // (of every pass's text)
     std::unordered_map<uint32_t, VkPipeline> lay_beams; // by the scene's format
+    // (The two of the beams: no pictures of the room, the scene's depth in their place.)
+    VkDescriptorSetLayout beam_set = VK_NULL_HANDLE;
+    VkPipelineLayout beam_layout = VK_NULL_HANDLE;
+    VkSampler beam_sampler = VK_NULL_HANDLE;
 
     // For the picture: which triangle, its depth, and a buffer of four words a
     // pixel. As large as the largest so far: the title changes its scene's
@@ -1345,6 +1364,8 @@ struct Renderer::RayLight {
     Buffer reached;
     uint64_t beams_done = 0;
     const Target* scene = nullptr; // what the last pass that drew the room drew it into
+    const Target* scene_depth = nullptr; // and its depth; what makes that a distance (kBeamsEnd)
+    float scene_lens[2] = {};
     uint32_t frame = 0;
 
     // The pass being drawn (a frame's, or an extra frame's).
@@ -2061,9 +2082,21 @@ void Renderer::light_passes(RayLight& x, uint32_t many, bool bursts, bool beams)
     if (bursts) x.bursts_in_air = pass(std::string(kAir));
     if (beams) {
         x.reach = pass(std::string(kReach));
-        x.beam = pass(std::string(kBeams));
+        const VkDescriptorSetLayoutBinding binding{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, stages, nullptr};
+        VkDescriptorSetLayoutCreateInfo dci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        dci.flags = set_layout_flags();
+        dci.bindingCount = 1;
+        dci.pBindings = &binding;
+        VK_CHECK(vkCreateDescriptorSetLayout(ctx_.device, &dci, nullptr, &x.beam_set));
+        lci.setLayoutCount = 1;
+        lci.pSetLayouts = &x.beam_set;
+        VK_CHECK(vkCreatePipelineLayout(ctx_.device, &lci, nullptr, &x.beam_layout));
+        note_set_layout(x.beam_layout, x.beam_set);
+        VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO}; // (a texel is a texel)
+        VK_CHECK(vkCreateSampler(ctx_.device, &ci, nullptr, &x.beam_sampler));
+        x.beam = ray_compute((head + std::string(kBeamsEnd) + std::string(kBeams)).c_str(), x.beam_layout);
         constexpr VkFormat kScene = VK_FORMAT_R8G8B8A8_UNORM; // (the scene's, as far as anybody has seen: light_beams() makes any other)
-        x.lay_beams.emplace(static_cast<uint32_t>(kScene), light_draw_pipeline(x.layout, head + std::string(kWholeVertex), head + std::string(kBeamsFragment), true, kScene));
+        x.lay_beams.emplace(static_cast<uint32_t>(kScene), light_draw_pipeline(x.beam_layout, head + std::string(kWholeVertex), head + std::string(kBeamsEnd) + std::string(kBeamsFragment), true, kScene));
     }
     if (!x.studio) x.draw = light_draw_pipeline(x.layout, head + std::string(kDrawVertex), head + looks + std::string(kDrawFragment));
     x.draw_things = light_draw_pipeline(x.layout, head + std::string(kThingVertex), head + std::string(kThingFragment));
@@ -2570,6 +2603,9 @@ void Renderer::light_free(RayLight* light) {
     }
     for (const auto& [format, p] : x.lay_beams) vkDestroyPipeline(ctx_.device, p, nullptr);
     vkDestroyPipelineLayout(ctx_.device, x.layout, nullptr);
+    vkDestroyPipelineLayout(ctx_.device, x.beam_layout, nullptr);
+    vkDestroyDescriptorSetLayout(ctx_.device, x.beam_set, nullptr);
+    vkDestroySampler(ctx_.device, x.beam_sampler, nullptr);
     vkDestroyDescriptorPool(ctx_.device, x.pool, nullptr);
     vkDestroyDescriptorPool(ctx_.device, x.things_pool, nullptr);
     vkDestroyDescriptorSetLayout(ctx_.device, x.set_layout, nullptr);
@@ -3242,7 +3278,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
 // What a draw's new shader reads, made at the pass's first; at the first of the
 // stage's, the room's light as well (outside a rendering pass).
 bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps, abi::DrawConstants& dc, const Target* color,
-                          Scale scale, const float jitter[2]) {
+                          const Target* depth, Scale scale, const float jitter[2]) {
     RayLight& x = *light_;
     if (rays_ == nullptr) return false; // (given up by this very draw, a broken piece: this pass's structures went with it)
     ++x.lit_draws;
@@ -3436,6 +3472,10 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         // Where the stage stands now: as last seen, and by the step this very part took since.
         TracedFrame t;
         std::memcpy(&t, f->buffer.mapped, sizeof(t));
+        x.scene_depth = depth;
+        const float low = std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + 20]), high = std::bit_cast<float>(regs[reg::PA_CL_VPORT_XSCALE_0 + 16]);
+        x.scene_lens[0] = t.lens[3] * high; // (depth = low + high x (-lens[2] + lens[3] / distance))
+        x.scene_lens[1] = t.lens[2] * high - low;
         if (x.here != x.prepared_place) light_place(t, x.place(), false);
         if (!x.stage_now && !x.parts.empty() && x.parts.back().vs == vs && x.parts.back().count == d.count) {
             const RayLight::Part& now = x.parts.back();
@@ -3933,7 +3973,7 @@ void Renderer::light_beams(const Target* color) {
     const uint32_t format = static_cast<uint32_t>(color->image.format);
     auto lay = x.lay_beams.find(format);
     if (lay == x.lay_beams.end()) {
-        lay = x.lay_beams.emplace(format, light_draw_pipeline(x.layout, x.head + std::string(kWholeVertex), x.head + std::string(kBeamsFragment), true, color->image.format)).first;
+        lay = x.lay_beams.emplace(format, light_draw_pipeline(x.beam_layout, x.head + std::string(kWholeVertex), x.head + std::string(kBeamsEnd) + std::string(kBeamsFragment), true, color->image.format)).first;
     }
     if (rendering_) end_rendering();
     else barrier();
@@ -3949,7 +3989,31 @@ void Renderer::light_beams(const Target* color) {
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.reach);
     vkCmdDispatch(c, x.place().beams * 64, 1, 1);
     barrier();
+    // The scene's depth, as its draws have left it up to here; a view of it, kept with the target.
+    Target* const depth = const_cast<Target*>(x.scene_depth);
+    VkDescriptorImageInfo picture{x.beam_sampler, null_texture().view, VK_IMAGE_LAYOUT_GENERAL};
+    if (depth != nullptr && (depth->clear_aspect & VK_IMAGE_ASPECT_DEPTH_BIT) == 0 && depth->image.width >= x.shown[0] && depth->image.height >= x.shown[1]) {
+        const auto known = std::find_if(depth->views.begin(), depth->views.end(), [](const auto& v) { return v.first == kDepthViewKey; });
+        if (known != depth->views.end()) picture.imageView = known->second;
+        else {
+            VkImageViewCreateInfo vci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vci.image = depth->image.image;
+            vci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vci.format = depth->image.format;
+            vci.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            VK_CHECK(vkCreateImageView(ctx_.device, &vci, nullptr, &picture.imageView));
+            depth->views.emplace_back(kDepthViewKey, picture.imageView);
+        }
+        job.tested = 1;
+        job.list = {std::bit_cast<uint32_t>(x.scene_lens[0]), std::bit_cast<uint32_t>(x.scene_lens[1])};
+    }
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &picture;
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.beam);
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_COMPUTE, x.beam_layout, 1, &write);
+    vkCmdPushConstants(c, x.beam_layout, stages, 0, sizeof(job), &job);
     vkCmdDispatch(c, ((x.shown[0] + 1) / 2 + 7) / 8, ((x.shown[1] + 1) / 2 + 7) / 8, 1);
     barrier();
     VkRenderingAttachmentInfo ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -3967,8 +4031,8 @@ void Renderer::light_beams(const Target* color) {
     vkCmdSetViewport(c, 0, 1, &viewport);
     vkCmdSetScissor(c, 0, 1, &info.renderArea);
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, lay->second);
-    vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.layout, 0, 1, &x.place().set, 0, nullptr);
-    vkCmdPushConstants(c, x.layout, stages, 0, sizeof(job), &job);
+    bind_descriptors(c, VK_PIPELINE_BIND_POINT_GRAPHICS, x.beam_layout, 1, &write);
+    vkCmdPushConstants(c, x.beam_layout, stages, 0, sizeof(job), &job);
     vkCmdSetCullMode(c, VK_CULL_MODE_NONE);
     vkCmdSetFrontFace(c, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     vkCmdDraw(c, 3, 1, 0, 0);
