@@ -28,6 +28,7 @@ public:
         const stage::Hand* hand = nullptr; // none: a stage without traced light
         Fighters fighters{};
         uint64_t turn = 0; // another number: another stage or other fighters
+        uint64_t said = 0; // so many times a stage was decided, the same one again too
     };
     static constexpr double kLongest = 10000; // ms, from the load screen's first question on
 
@@ -48,8 +49,9 @@ public:
         held_since_ = -1;
         held_for_ = 0;
         gave_up_ = false;
+        ++asked_.said;
         if (asked_.turn != 0 && asked_.hand == hand && asked_.fighters == fighters) return;
-        asked_ = {hand, fighters, asked_.turn + 1};
+        asked_ = {hand, fighters, asked_.turn + 1, asked_.said};
     }
 
     // The title: the load screen would end now if all is there. True: it is to stay a frame longer.

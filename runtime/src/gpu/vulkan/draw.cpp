@@ -1113,6 +1113,7 @@ struct Renderer::Ahead {
     std::condition_variable shaders_there;
     std::atomic<size_t> next_shader{0}, shaders_done{0}, next_pipe{0}, compiled{0};
     std::atomic<bool> stop{false};
+    bool between = false; // a picture without a scene came since: the next scene is the coming fight's
     std::vector<JobPool::Ref> jobs;
     double begun = 0;
 };
@@ -1144,10 +1145,15 @@ void Renderer::ahead_swap() {
         ahead_turn_ = asked.turn;
         ahead_asked_ = asked.hand != nullptr;
         noting_ = asked.hand != nullptr ? static_cast<uint32_t>(asked.turn) : 0;
-        if (asked.hand != nullptr) light_want(*asked.hand);
     }
-    // (A scene has begun, or another fight is to come: what is made by now is used, no more is made.)
-    if (ahead_ != nullptr && (ahead_asked_ || scene_picture_ == frame_number_)) ahead_->stop = true;
+    // (The same fight again: its light is there, unless a menu read another stage's files meanwhile, or it failed.)
+    if (std::exchange(ahead_said_, asked.said) != asked.said && asked.hand != nullptr) light_want(*asked.hand);
+    // (Its scene has begun, or another fight is to come: what is made by now is used, no more is made. The scene of the
+    // fight before is not meant: Arcade's next match is decided some pictures before that one ends.)
+    if (ahead_ != nullptr) {
+        if (scene_picture_ != frame_number_) ahead_->between = true;
+        if (ahead_asked_ || (ahead_->between && scene_picture_ == frame_number_)) ahead_->stop = true;
+    }
     if (ahead_ != nullptr && std::all_of(ahead_->jobs.begin(), ahead_->jobs.end(), JobPool::done)) {
         ahead_adopt(*ahead_);
         ahead_.reset();
@@ -1522,7 +1528,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
         // out meanwhile (draw()). The module's text and handle are the
         // job's until the job is done.
         const bool trace = trace_shaders_;
-        m->job = (together_ ? many_ : jobs_).submit([this, m, vertex, kind_of, glsl_hash, program_hash, trace] {
+        m->job = late_jobs(light != nullptr).submit([this, m, vertex, kind_of, glsl_hash, program_hash, trace] {
             const double begin = now_ms();
             m->module = compile_module(ctx_.device, compiler_, kind_of, m->info.glsl, glsl_hash, program_hash);
             const double ms = now_ms() - begin;
@@ -1680,7 +1686,7 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
             const bool trace = trace_shaders_;
             ++pipeline_jobs_;
             ++frame_late_pipelines_;
-            p->job = (together_ ? many_ : jobs_).submit([this, p, k, trace, vs_job = vs->job, ps_job = ps->job] {
+            p->job = late_jobs(ps->light).submit([this, p, k, trace, vs_job = vs->job, ps_job = ps->job] {
                 struct Leave {
                     std::atomic<uint32_t>& count;
                     ~Leave() { --count; }
@@ -2292,6 +2298,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     together_ = compile_inline_ && lit_now && async_shaders_ && light_making_ != nullptr && !bench_.on && held_pictures_ < kMostHeld &&
                 colors[0] != nullptr && depth != nullptr && colors[0]->height == 720 && depth->height == 720 && colors[0]->address != tv_address_ &&
                 may_leave_out({.stream_out = stream_out, .replaying = replaying_, .depth_tested = depth_tested, .redrawn = true, .cpu_reads = cpu_reads});
+    const bool may_be_left = may_skip; // (it may be, of a picture that is shown)
+    const uint32_t late_before = frame_late_pipelines_;
     if (together_) {
         compile_inline_ = false;
         may_skip = true;
@@ -2525,7 +2533,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     if (pipe != nullptr && pipe->job) {
         if (may_skip) {
             if (light_making_ != nullptr) together_jobs_.push_back(pipe->job);
-            together_left_ = together_left_ || together_;
+            // (Not for one that an earlier picture began and was shown without: it goes on without it.)
+            together_left_ = together_left_ || (together_ && !(may_be_left && frame_late_pipelines_ == late_before));
             if (logging_ && draw_index < frame_records_[current_record_].draws.size()) {
                 frame_records_[current_record_].draws[draw_index].skipped = true;
             }

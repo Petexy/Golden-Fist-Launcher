@@ -31,8 +31,9 @@ int main() {
     assert(!w.holds(3000));
 
     // A rematch: nothing new, and no wait.
+    const uint64_t said = w.asked().said;
     w.decide(hall, two);
-    assert(w.asked().turn == turn && !w.holds(4000));
+    assert(w.asked().turn == turn && w.asked().said == said + 1 && !w.holds(4000));
 
     // Its light has to be made again (it failed the first time): the load screen waits for that.
     w.answer(turn, false);
@@ -56,7 +57,7 @@ int main() {
     // Other fighters on the same stage are asked for anew.
     const uint64_t before = w.asked().turn;
     w.decide(arctic, others);
-    assert(w.asked().turn != before);
+    assert(w.asked().turn != before && w.asked().said == said + 4);
 
     // A stage without traced light.
     w.decide(nullptr, others);

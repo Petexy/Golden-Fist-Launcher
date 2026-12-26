@@ -1096,7 +1096,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   look for it. What no list names (a stage's first fight ever) is made
   together, on the same threads, when the lit scene first asks for it: the
   draws are left out, and a picture that lacks some is not shown (`together_`,
-  eight pictures at most). Measured, Hall of Judgement with an empty shader
+  eight pictures at most; what a shown picture already went without does not
+  hold a later one). Arcade decides its next match while the scene of the last
+  one is still drawn: only a scene that begins after that ends the making.
+  Measured, Hall of Judgement with an empty shader
   cache: the first two pictures took 6.7 s; now 0.18 s with the lists, about
   2 s without.
 - **One stage at a time**: the stage decided last, or the first file the title

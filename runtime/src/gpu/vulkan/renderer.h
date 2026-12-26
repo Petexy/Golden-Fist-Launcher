@@ -1773,6 +1773,7 @@ private:
     struct Ahead;
     std::shared_ptr<Ahead> ahead_; // what is being made
     uint64_t ahead_turn_ = 0;      // of gpu/light_wait.h: which fight's
+    uint64_t ahead_said_ = 0;      // and how often one was decided
     bool ahead_asked_ = false;     // it is still to be begun
     void ahead_swap();
     void ahead_begin();
@@ -1796,6 +1797,9 @@ private:
     std::vector<JobPool::Ref> together_jobs_;
     uint32_t held_pictures_ = 0;   // so many running were not shown
     static constexpr uint32_t kMostHeld = 8;
+    // (Whose job a late shader or pipeline is: the light's forms take the driver so long that the few workers would be at
+    // some of them for a second.)
+    JobPool& late_jobs(bool lit) { return together_ || (lit && light_making_ != nullptr) ? many_ : jobs_; }
     bool picture_held_ = false;    // the last was not
     bool finish_together();        // at a frame's end. True: it is not to be shown
     uint32_t max_late_pipelines_ = 0;        // new ones go to the workers only while there are fewer
