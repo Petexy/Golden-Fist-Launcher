@@ -1107,7 +1107,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   with them, shaders and pipelines, the light's forms by the title's shader
   and what the light knows of the draw. In the load screen all of it is made
   on as many threads as the processor has but three, and put where the draws
-  look for it. What no list names (a stage's first fight ever) is made
+  look for it. A fighter's lit draws are filed under the fighter, not under the
+  stage they were first seen on, and what every match has (the set of the
+  intros, the shaders that skin fighters) has a list of its own. What neither a
+  list nor the next point names is made
   together, on the same threads, when the lit scene first asks for it: the
   draws are left out, and a picture that lacks some is not shown (`together_`,
   eight pictures at most; what a shown picture already went without does not
@@ -1115,7 +1118,26 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   one is still drawn: only a scene that begins after that ends the making.
   Measured, Hall of Judgement with an empty shader
   cache: the first two pictures took 6.7 s; now 0.18 s with the lists, about
-  2 s without.
+  2 s without (before the next point).
+- **Fighters and stages nobody played yet** (`title/unseen.cpp`,
+  `Renderer::draw_unseen`). A list can only name what was drawn before. But some
+  two seconds before the first intro all fighters, the intros' set and the whole
+  stage stand in the title's scene, hidden. While the VS picture stays, the
+  title's own render functions are called for the hidden parts, with "visible"
+  answered for them; their commands stand between two markers
+  (`pm4::kHleUnseen`), and the renderer reads from each draw's registers which
+  shaders and pipeline it needs, begins them on its threads and draws nothing.
+  First what the intros show, then the fight. A later draw whose key differs
+  only by what other draws left in the registers finds the shader made here
+  (`plain_key()`; `TTT2_CHECK_SHADERS=1` compares each such pair). Only with the
+  light on. Measured on an RX 9060 XT, four fighters and a stage never played,
+  empty cache: about 137 pipelines in 3.7 to 4.2 s behind the VS picture. In the
+  next match, with other new fighters on another new stage, the second intro
+  began with pictures of 123 and 50 ms (before: 0.9 s), the fight with 42, 174
+  and 80 ms (1.7 s), the partner's first tag-in with 40 ms (0.4 to 1.0 s). Most
+  of an intro's first picture, 0.1 to 0.23 s, is the title setting up hair and
+  cloth, the same with the light off. Not found this way: parts of a stage that
+  appear late, and hit effects.
 - **One stage at a time**: the stage decided last, or the first file the title
   reads of a stage in that
   list, says that it is wanted. The room of the stage before is let go once
@@ -4376,6 +4398,7 @@ debugging:
 | `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
 | `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
 | `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
+| `TTT2_UNSEEN=<parts>` | the hidden parts of the coming fight asked for in one picture of the load screen, without the traced light too; `0`: never |
 | `TTT2_CHECK_SHADERS=1` | a shader taken for one made ahead (it differs only by what other draws left in the registers) is translated all the same and compared; a line where it is another |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
