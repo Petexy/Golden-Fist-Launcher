@@ -107,6 +107,21 @@ ShaderEnvironment plain_environment(const ShaderEnvironment& env, uint32_t textu
     return plain;
 }
 
+ShaderEnvironment without_pixels(const ShaderEnvironment& env) {
+    ShaderEnvironment alone; // (what is the pixel shader's stays as it is when nothing is bound)
+    alone.stage = env.stage;
+    alone.uniform_registers = env.uniform_registers;
+    alone.num_gprs = env.num_gprs;
+    std::copy(std::begin(env.textures), std::end(env.textures), alone.textures);
+    std::copy(std::begin(env.vtx_semantic), std::end(env.vtx_semantic), alone.vtx_semantic);
+    std::fill(std::begin(alone.vs_out_semantic), std::end(alone.vs_out_semantic), uint8_t{0xFF});
+    alone.stream_out_mask = env.stream_out_mask;
+    std::copy(std::begin(env.stream_out_stride), std::end(env.stream_out_stride), alone.stream_out_stride);
+    alone.compute_stream_out = env.compute_stream_out;
+    alone.clear_all_registers = env.clear_all_registers;
+    return alone;
+}
+
 uint64_t environment_key(const ShaderEnvironment& env) {
     Hasher h;
     h.add(static_cast<uint64_t>(env.stage));

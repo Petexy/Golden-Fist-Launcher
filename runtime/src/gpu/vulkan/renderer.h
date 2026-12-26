@@ -77,6 +77,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 struct shaderc_compiler;
@@ -476,7 +477,8 @@ private:
     };
     bool locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBytes& out) const;
     const Pipeline* pipeline(const Registers& regs, const ShaderModule* vs, const ShaderModule* ps,
-                             const VkFormat* colors, uint32_t color_count, VkFormat depth, uint32_t topology_class);
+                             const VkFormat* colors, uint32_t color_count, VkFormat depth, uint32_t topology_class, bool faded = false);
+    const ShaderModule* no_pixels();
     latte::abi::Buffer buffer_descriptor(uint32_t address, uint32_t size, uint32_t stride) const;
     uint8_t fighter_look(const Registers& regs, const ShaderModule* vs, uint32_t draw_index, uint32_t& look);
     // This frame's draws with a look by their first two vertex buffers (high, low word): the look.
@@ -1792,6 +1794,7 @@ private:
     void ahead_begin();
     std::vector<JobPool::Ref> unseen_jobs_; // what draw_unseen() began
     std::unordered_map<uint64_t, bool> unseen_panes_; // by the pixel shader's key: one of a fighter's, and not hair
+    std::unordered_set<const Pipeline*> unseen_fades_; // whose faded forms were begun too
     uint32_t unseen_draws_ = 0, unseen_new_ = 0; // (since the last time some were left: for the log)
     double unseen_ms_ = 0, unseen_since_ = 0, unseen_there_ = 0;
     uint64_t unseen_last_ = 0;
