@@ -48,7 +48,7 @@ int main() {
     toggle();
     assert(open() && overlay::current().panel_quads && overlay::current().panel_atlas);
     // Down to the body's darkening, held to the left: one step at once, more after a while, none once let go.
-    for (int i = 0; i < kBody; ++i) press(Key::kDown), release(Key::kDown);
+    for (int i = kOn; i < kBody; ++i) press(Key::kDown), release(Key::kDown);
     press(Key::kLeft);
     assert(is(values()[kBody], 0.95f));
     tick();
@@ -66,10 +66,24 @@ int main() {
     press(Key::kRight);
     assert(values()[kLook] == 0 && values()[kStage] == 1);
     // Up past the first row: the reset.
-    for (int i = 0; i <= kLook; ++i) press(Key::kUp);
+    for (int i = kOn; i <= kLook; ++i) press(Key::kUp);
     press(Key::kRight);
     assert(values() == kDefaults);
     close();
     assert(!open() && !overlay::current().panel_quads);
+    // The ray traced light: no row and no key before the run has it, then the first row; its key works with the list closed.
+    flip_rays();
+    assert(!has_rays() && values()[kRays] == 1);
+    start_rays();
+    flip_rays();
+    assert(has_rays() && values()[kRays] == 0 && settings_of(values()) == "RAYS=0 ");
+    start(kDefaults, true); // (the network comes later: the switch stays as it is)
+    assert(values()[kRays] == 0);
+    toggle();
+    press(Key::kRight);
+    assert(values()[kRays] == 1);
+    press(Key::kDown), press(Key::kRight);
+    assert(values()[kOn] == 0 && values()[kRays] == 1);
+    close();
     return 0;
 }

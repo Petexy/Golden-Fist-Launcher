@@ -76,7 +76,8 @@
 //   TTT2_NR_INTENSITY   its strength, 0 to 2 (default 1)
 //   TTT2_NR_MOTION=0    the network without motion vectors or depth (colour alone)
 //   TTT2_NR_GUARD=0     no speed guard
-//   TTT2_NR_PANEL=1     the test panel (gpu/nr_panel.h) on F10; without it there is none
+//   TTT2_NR_PANEL=1     the test panel (gpu/nr_panel.h) on F10, the ray traced light's switch too (F9: at once);
+//                       without it there is none
 //   TTT2_NR_REST=1      loaded, but off until the test panel turns it on
 //   TTT2_NR_SPLIT=1     the left half of the picture as it was without the network
 //   TTT2_DLSS5_TEST_GPU, _DRIVER, _FAIL, _SLOW, _REFUSE: gpu/vulkan/nr.cpp

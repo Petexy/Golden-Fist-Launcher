@@ -624,13 +624,14 @@ void Renderer::neural_off(const std::string& why) {
 
 void Renderer::neural_apply() {
     neural_watch();
-    if (!nr_.on() || !nr_panel::ready()) return;
+    if (!nr_panel::ready()) return; // (the panel is the ray traced light's too: light_on())
     nr_panel::frame(frame_seconds_, std::max(0.0, busy_seconds_ - nr_busy_seen_));
     nr_busy_seen_ = busy_seconds_; // (it starts again every ten seconds: one frame's figure lost)
     const nr_panel::Values set = nr_panel::values();
     if (set == nr_set_) return;
     using namespace nr_panel;
     nr_set_ = set;
+    if (!nr_.on()) return;
     // Runs left out at the start are made when they are first asked for: a short halt once.
     if (nr_vectors_) {
         NeuralHeads& h = nr_heads_;
