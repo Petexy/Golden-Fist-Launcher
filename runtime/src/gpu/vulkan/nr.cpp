@@ -876,13 +876,15 @@ int check_command() {
                         : stopped(place)               ? "stopped"
                                                        : "ready";
     const std::string text = !verdict.ok || f.state == State::kReady ? verdict.text : verdict.text + "; " + f.why;
+    const std::string rays_lack = ray_light_lacks(ctx.physical);
 #else
     const Card card;
     const Verdict verdict{false, "system", {}, "Neural Rendering needs an x86-64 PC with Linux or Windows"};
     const char* state = "missing";
     const std::string text = verdict.text;
+    const std::string rays_lack = "an x86-64 PC with Linux or Windows";
 #endif
-    std::printf("%s\n", check_line(card, verdict, state, text).c_str());
+    std::printf("%s\n", check_line(card, verdict, state, text, rays_lack).c_str());
     std::fflush(stdout);
     return 0;
 }

@@ -1,5 +1,5 @@
-// Traced light in place of all the title's own (TTT2_RT_LIGHT: 0 off, 1 low,
-// 2 high; without it nothing here runs and nothing of it is asked of the
+// Traced light in place of all the title's own (display.ini's ray_tracing, or
+// TTT2_RT_LIGHT: 0 off, 1 low, 2 high; off, nothing here runs and nothing of it is asked of the
 // device). For the stages whose room is there (gpu/room_light.h); elsewhere,
 // and wherever something is missing, the title's light, whole.
 //
@@ -49,6 +49,7 @@
 
 #include "cafe/runtime.h"
 #include "cafe/vfs.h"
+#include "host/display_settings.h"
 
 #include <shaderc/shaderc.h>
 
@@ -1407,10 +1408,16 @@ struct Renderer::RayLight {
     uint64_t own_draws = 0, own_skinned = 0; // (what stays the title's: RoomLight::as_is)
 };
 
-bool ray_light_asked() {
-    const char* v = std::getenv("TTT2_RT_LIGHT");
-    return v != nullptr && (std::strcmp(v, "1") == 0 || std::strcmp(v, "2") == 0);
+int ray_light_level() {
+    static const int level = [] {
+        if (const char* v = std::getenv("TTT2_RT_LIGHT"); v != nullptr && *v != '\0')
+            return std::strcmp(v, "1") == 0 ? 1 : std::strcmp(v, "2") == 0 ? 2 : 0;
+        return static_cast<int>(host::display::load(host::display::file_path()).settings.ray_tracing);
+    }();
+    return level;
 }
+
+bool ray_light_asked() { return ray_light_level() != 0; }
 
 // ------------------------------------------------------------------ start
 
@@ -1737,7 +1744,7 @@ Renderer::RayLight* Renderer::light_load(const RoomLight& room, std::string& why
     RayLight& x = *fresh;
     if (with_passes == nullptr) light_passes(x, static_cast<uint32_t>(room.pictures.size()), room.bursts != 0, !room.beams.empty());
     if (const char* s = std::getenv("TTT2_RT_LIGHT_BURSTS")) x.burst_strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 1000.0f);
-    x.high = std::strcmp(std::getenv("TTT2_RT_LIGHT"), "2") == 0;
+    x.high = ray_light_level() == 2;
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) x.strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
     if (const char* s = std::getenv("TTT2_RT_LIGHT_HAZE")) x.haze = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 0.1f);
     x.places[0] = light_fill(x, room, nullptr, false);

@@ -58,7 +58,7 @@ Caps Caps::linux_caps(Processor processor) {
     c.file_first = processor == Processor::aarch64;
     // (AMD's FSR 4 DLLs are x86-64 Windows code: ffx-vk-linux runs them in an x86-64 Linux program only.)
     c.fsr4 = c.fsr4_get = processor == Processor::x86_64;
-    c.dlss5 = processor == Processor::x86_64;
+    c.dlss5 = c.ray_tracing = processor == Processor::x86_64;
     c.gsr1 = processor == Processor::aarch64;
     c.close_policy = ClosePolicy::kAskStopAndQuit;
     c.platform_name = "Linux";
@@ -75,7 +75,7 @@ Caps Caps::windows_caps() {
     c.task_log_file = true;
     c.branch_updates = true;
     c.fsr4 = kProcessor == Processor::x86_64; // (AMD's FSR 4 files are Windows x86-64 programs)
-    c.dlss5 = kProcessor == Processor::x86_64;
+    c.dlss5 = c.ray_tracing = kProcessor == Processor::x86_64;
     // (As window.py today: the workers that stop at a cancel file. OPEN: the long builds could too.)
     c.cancellable = {TaskKind::kImport,        TaskKind::kRemove,     TaskKind::kLauncherUpdate,
                      TaskKind::kLauncherFiles, TaskKind::kExportFile, TaskKind::kFileImport, TaskKind::kDlss5};
@@ -169,6 +169,8 @@ Dlss5Check parse_dlss5_check(const std::string& output) {
         c.need = (*v)["need"].string();
         c.folder = (*v)["folder"].string();
         c.text = (*v)["text"].string();
+        c.rays = static_cast<int>((*v)["rays"].number(-1));
+        c.rays_lack = (*v)["rays_lack"].string();
     }
     return c;
 }

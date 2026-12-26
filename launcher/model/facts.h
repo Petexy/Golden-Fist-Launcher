@@ -107,6 +107,8 @@ struct Caps {
     // x86-64 Linux and Windows: Settings > Display's DLSS 5 (a Radeon RX 9000's: the game says whether this PC can,
     // Facts::dlss5_check) and Get Neural Rendering, which makes the data folder's dlss5 (Facts::dlss5).
     bool dlss5 = false;
+    // There too: Settings > Display's Ray tracing (any card with ray queries: Dlss5Check::rays).
+    bool ray_tracing = false;
     std::set<TaskKind> cancellable; // the tasks whose Cancel works
     ClosePolicy close_policy = ClosePolicy::kAskStopAndQuit;
     // The banner's note: "native Linux program" / "native Windows program".
@@ -260,6 +262,8 @@ struct Dlss5Check {
     State state = State::kNotAsked;
     bool ok = false;
     std::string reason, gpu, driver, need, folder, text; // as the game says them ("vendor", ..., "ready", ...)
+    int rays = -1;         // Ray tracing: 1 this PC's card can, 0 it cannot; -1: the game does not say (an older one)
+    std::string rays_lack; // ... what it lacks, as Vulkan names it
     bool operator==(const Dlss5Check&) const = default;
 };
 Dlss5Check parse_dlss5_check(const std::string& output);
