@@ -64,14 +64,16 @@ Hand both() {
     // Light is worked out as it is and shown as an eye sees it, as in the other dark stages.
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.8f, 0.07f};
     h.curtains = false; // (walls of one sheet)
     h.plain_mirrors = true;
-    h.sun = Hand::Sun{340, 35, {0.95f, 0.64f, 0.35f}};
+    h.sun = Hand::Sun{340, 35, {1.15f, 0.62f, 0.25f}};
     h.sky_picture = true;
-    h.sky_colour = 1;
-    for (float& n : h.night) n = 2;
+    // The sun is as good as gone: opposite it the sky is a blue evening already, and that is the light of all it does not reach.
+    h.sky_colour = 0.2f;
+    h.night[0] = 1.3f, h.night[1] = 2.0f, h.night[2] = 3.9f;
     const auto lamp = [](float radius, float r, float g, float b) { return Hand::Kind{radius, false, {{180, {r * kPi, g * kPi, b * kPi}}}}; }; // (the light at a metre)
-    h.kinds = {lamp(270, 0.85f, 0.33f, 0.14f), lamp(800, 1.7f, 0.66f, 0.28f), lamp(900, 2.55f, 1.0f, 0.42f), lamp(260, 3.9f, 2.5f, 1.2f), lamp(600, 1.4f, 0.95f, 0.12f), lamp(180, 1.5f, 1.0f, 0.5f), lamp(140, 1.1f, 0.85f, 0.5f)};
+    h.kinds = {lamp(270, 0.95f, 0.43f, 0.16f), lamp(800, 1.9f, 0.86f, 0.32f), lamp(900, 2.85f, 1.29f, 0.48f), lamp(260, 2.2f, 1.05f, 0.5f), lamp(600, 1.4f, 0.95f, 0.12f), lamp(180, 1.5f, 1.0f, 0.5f), lamp(140, 1.1f, 0.85f, 0.5f)};
     for (Hand::Kind& k : h.kinds) k.flush = true; // (their paper, silk and glass stand in the mirrors themselves: beside them a spot as strong as the light they give would be a burning ball in the puddles)
     // On the gate.
     hang(h, kPaper, {{-9920, 12220, -13460}, {-9920, 4010, -13410}, {-9740, 8410, -13590}, {-8120, 4060, -13470}, {-8120, 12250, -13470}, {-8010, 8170, -13470}, {-6290, 3950, -13470}, {-6290, 12060, -13470}, {-6160, 8350, -13520}, {-4520, 12200, -13470},

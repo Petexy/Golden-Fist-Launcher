@@ -17,7 +17,7 @@ namespace {
 
 // How far the eye is open: a picture taken in such a hall is exposed for the hall, not for its windows. (The title's own
 // closes to .6 before them, and then it takes a seventh of white away from all it shows: what is dimmer than that is black.)
-constexpr float kOpen = 5, kOpenBelow = 3;
+constexpr float kOpen = 4, kOpenBelow = 3;
 
 enum : uint32_t { kApse, kCorner, kTall, kNarrow, kBay, kTorch };
 
@@ -47,13 +47,14 @@ Hand both() {
     // (Little of the daylight gets in, and much less down to the vault: worked out as it is, shown as an eye sees it.)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {0.8f, 0.14f, {0.9f, 1, 1.1f}}; // (frost)
     h.plain_mirrors = true;
     h.curtains = false;
     // The sky's picture is no brighter than the walls; the glass before it is. As bright as that needs.
-    h.night[0] = 3.4f, h.night[1] = 3.2f, h.night[2] = 3.1f;
+    h.night[0] = 0.75f, h.night[1] = 1.3f, h.night[2] = 2.0f; // (blue: it comes through ice and falls on ice)
     // Colour: what a square metre of the panes gives, times the metres.
-    h.kinds = {window(24.8f, 37.0f, 42.5f), window(28.8f, 37.4f, 40.0f), window(9.9f, 13.0f, 13.7f), window(5.9f, 7.9f, 8.5f), window(15.9f, 26.2f, 29.7f),
-               {120, false, {{180, {3.3f, 2.1f, 0.8f}}}}};
+    h.kinds = {window(17.0f, 33.5f, 47.0f), window(18.0f, 33.0f, 45.0f), window(6.2f, 11.5f, 15.5f), window(3.7f, 7.0f, 9.7f), window(2.2f, 5.4f, 7.4f),
+               {120, false, {{180, {3.0f, 1.5f, 0.45f}}}}};
     for (const float y : {11600.0f, 17200.0f}) h.lamps.push_back({kApse, {0, y, -27300}, {0, 0, 1}});
     for (const float s : {-1.0f, 1.0f}) {
         for (const float y : {12000.0f, 18000.0f}) {

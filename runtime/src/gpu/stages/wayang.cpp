@@ -18,7 +18,7 @@ constexpr float kNight = 1.5f;
 // 1: what the title's painted light on the square asks of the screen (on the stage's floor before it, a quarter of that).
 constexpr float kScreen = 0.7f;
 // 1: what it asks of the bulbs on the ruins behind them; on the square it has an even warm rest besides, in the bulbs' hue, for five times that.
-constexpr float kBulbs = 3;
+constexpr float kBulbs = 2;
 
 Hand whole() {
     enum : uint32_t { kMiddle, kSide, kWing, kBulb, kWallLamp, kPaper };
@@ -51,11 +51,11 @@ Hand whole() {
         return std::vector<Hand::Ring>{ring(30, 0.2f), ring(52, 0.3f), ring(70, 0.3f), ring(87, 0.2f)};
     };
     h.kinds = {
-        {800, false, sheet(311 * kScreen, 216 * kScreen, 146 * kScreen), true}, // where the lamp hangs behind it (a mirror shows the lit sheet itself, no ball of light before it)
-        {800, false, sheet(198 * kScreen, 137 * kScreen, 93 * kScreen), true},
+        {800, false, sheet(311 * kScreen, 205 * kScreen, 92 * kScreen), true}, // where the lamp hangs behind it (a mirror shows the lit sheet itself, no ball of light before it)
+        {800, false, sheet(198 * kScreen, 130 * kScreen, 58 * kScreen), true},
         {600, false, sheet(13.8f * kScreen, 8.3f * kScreen, 4.0f * kScreen), true}, // .05 of the screen's
-        {60, false, {{180, {10.0f * kBulbs, 5.6f * kBulbs, 2.5f * kBulbs}}}},
-        {80, false, {{180, {5.0f * kBulbs, 2.8f * kBulbs, 1.25f * kBulbs}}}},
+        {60, false, {{180, {10.0f * kBulbs, 5.8f * kBulbs, 2.0f * kBulbs}}}},
+        {80, false, {{180, {5.0f * kBulbs, 2.9f * kBulbs, 1.0f * kBulbs}}}},
         {250, false, {{180, {4.0f, 2.4f, 1.1f}}}},
     };
     h.lamps = {{kMiddle, {0, 2900, -14600}, {0, 0, 1}}, {kSide, {-2100, 2740, -14600}, {0, 0, 1}}, {kSide, {2100, 2740, -14600}, {0, 0, 1}},
@@ -72,12 +72,13 @@ Hand whole() {
     for (const Vec3& p : std::initializer_list<Vec3>{{14700, 2020, -4090}, {17480, 2370, 5750}, {-19540, 2370, 6540}, {-16140, 2640, -4080}}) h.lamps.push_back({kWallLamp, p, {0, -1, 0}});
     h.lamps.push_back({kPaper, {-18000, 2300, 24100}, {0, -1, 0}}); // the first lantern, where it hovers most of the time
 
-    h.sun = Hand::Sun{147.0f, 13.1f, {0.028f * kNight, 0.034f * kNight, 0.042f * kNight}}; // the moon, where its picture stands (276.7, 119.7, -426.5 m)
+    h.sun = Hand::Sun{147.0f, 13.1f, {0.1f * kNight, 0.18f * kNight, 0.36f * kNight}}; // the moon, where its picture stands (276.7, 119.7, -426.5 m)
     h.sky_picture = true;
     h.sky_colour = 0.6f;
-    for (float& n : h.night) n = 0.37f * kNight; // (as the painted light on the ruins has it, times that)
+    h.night[0] = 0.55f * kNight, h.night[1] = 1.0f * kNight, h.night[2] = 2.1f * kNight; // (a tropical night: blue where no lamp reaches)
     h.throws = 2.2f;
     h.shown = 1 / 2.2f;
+    h.look = {1, 0.08f};
     h.curtains = false;
     h.plain_mirrors = true;
     h.strongest_leads = true;

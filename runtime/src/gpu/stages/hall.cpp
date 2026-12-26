@@ -16,7 +16,7 @@ constexpr Vec3 kDown{0, -1, 0}, kUp{0, 1, 0};
 // below, where hardly any daylight gets to.
 constexpr float kOpen = 0.22f, kOpenBelow = 1.6f;
 // How much of the fires and lanterns is seen beside the day: a flame is far brighter than what it lights.
-constexpr float kFires = 9;
+constexpr float kFires = 5.5f;
 enum : uint32_t { kTorch, kBowl, kGoldLantern, kBlueFire, kPaperLantern, kSmallLantern, kCandle, kCandles, kChannel, kDeepWater };
 
 void hang(Hand& h, uint32_t kind, const Vec3& way, std::initializer_list<Vec3> places) {
@@ -44,7 +44,7 @@ Hand above() {
     h.kinds = {
         // (Colours are pi times the light on a surface a metre off.)
         {260, false, {{180, {7.0f * kFires, 3.1f * kFires, 0.8f * kFires}}}},
-        {500, false, {{180, {13.0f * kFires, 7.6f * kFires, 2.9f * kFires}}}},
+        {500, false, {{180, {16.0f * kFires, 11.0f * kFires, 5.8f * kFires}}}},
         {70, false, {{180, {3.0f * kFires, 1.8f * kFires, 0.7f * kFires}}}},
         {240, false, {{180, {3.8f, 9.6f, 11.2f}}}},
         {150, false, {{180, {3.8f, 3.1f, 2.0f}}}},
@@ -66,7 +66,7 @@ Hand above() {
     h.look = {1, 0.05f};
     h.curtains = false;
     h.plain_mirrors = true;
-    for (float& n : h.night) n = 4;
+    for (float& n : h.night) n = 7;
     h.strongest_leads = true;
     h.air = {{31, 11, 37}, {-11625, 7150, -11625}, {775, 750, 775}};
     h.fight = {0, 8300, 0};
