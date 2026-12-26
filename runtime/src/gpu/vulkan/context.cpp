@@ -74,6 +74,10 @@ bool fsr_chosen() {
 #endif
 }
 
+// What ray queries need (ray_shadows.cpp, ray_light.cpp).
+constexpr const char* kRayExtensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
+                                          VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME};
+
 bool has_extension(const std::vector<VkExtensionProperties>& list, const char* name) {
     for (const auto& e : list) {
         if (std::strcmp(e.extensionName, name) == 0) return true;
@@ -146,6 +150,30 @@ bool offscreen_asked() {
 bool ray_shadows_asked() {
     const char* rays = std::getenv("TTT2_RT_SHADOWS");
     return rays != nullptr && *rays != '\0' && std::strcmp(rays, "0") != 0;
+}
+
+std::string ray_light_lacks(VkPhysicalDevice physical) {
+    uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> available(count);
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, available.data());
+    for (const char* name : kRayExtensions)
+        if (!has_extension(available, name)) return name;
+    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceRayQueryFeaturesKHR query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &f12};
+    VkPhysicalDeviceAccelerationStructureFeaturesKHR structure{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &query};
+    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &structure};
+    vkGetPhysicalDeviceFeatures2(physical, &features);
+    if (!structure.accelerationStructure) return "accelerationStructure";
+    if (!query.rayQuery) return "rayQuery";
+    if (!f12.shaderSampledImageArrayNonUniformIndexing) return "shaderSampledImageArrayNonUniformIndexing";
+    VkPhysicalDeviceSubgroupProperties subgroups{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
+    VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &subgroups};
+    vkGetPhysicalDeviceProperties2(physical, &properties);
+    if (!(subgroups.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) || !(subgroups.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT))
+        return "quad operations in pixel shaders";
+    return {};
 }
 
 bool forced(const char* way) {
@@ -570,7 +598,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
-    // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (TTT2_RT_LIGHT=1): ray queries and the structures
+    // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (ray_light_level()): ray queries and the structures
     // they need, only when asked for and there. Refused by the driver, the
     // device is made without them, before the upscaler's are given up.
     const auto unlinked = [&e2](void* features) {
@@ -580,9 +608,6 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             return;
         }
     };
-    static constexpr const char* kRayExtensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
-                                                     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-                                                     VK_KHR_RAY_QUERY_EXTENSION_NAME};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR estructure{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};

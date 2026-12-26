@@ -754,7 +754,7 @@ void LauncherModel::check_release(double now) {
 }
 
 void LauncherModel::check_dlss5(double now) {
-    if (!facts_.caps.dlss5 || dlss5_job_) return;
+    if ((!facts_.caps.dlss5 && !facts_.caps.ray_tracing) || dlss5_job_) return;
     Dlss5Check& check = facts_.dlss5_check;
     const std::string build = facts_.install.state == InstallState::kInstalled ? facts_.game_built : std::string();
     if (check.state != Dlss5Check::State::kNotAsked && dlss5_asked_ == build) return;
@@ -1577,6 +1577,17 @@ std::vector<Effect> LauncherModel::choose(const std::string& id, int index, doub
         if (index < 0 || index > static_cast<int>(GpuTier::kHigh)) said_ = "no such graphics";
         else if (!display_.graphics(static_cast<GpuTier>(index))) said_ = display_.error();
 #endif
+    } else if (id == "ray-tracing") {
+        // (Only where its row can be used.)
+        const SettingsView v = settings_view(facts_, settings_input());
+        const auto row = std::find_if(v.display.begin(), v.display.end(),
+                                      [](const SettingRow& r) { return r.control.id == "ray-tracing"; });
+        if (row == v.display.end() || !row->control.enabled)
+            said_ = row == v.display.end() ? "no ray tracing to choose" : row->control.why;
+        else if (index < 0 || static_cast<size_t>(index) >= std::size(display::kRayTracings))
+            said_ = "no such choice " + std::to_string(index);
+        else if (!display_.set(id, index))
+            said_ = display_.error();
     } else if (id == "language") {
         // (Only while Settings > Game has the row to use: not before the install on Linux, nor while Windows' data
         // folder is misnamed.)
@@ -2087,6 +2098,8 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
         const int at = static_cast<int>(
             std::find(std::begin(all), std::end(all), display_.settings().fighter_detail) - std::begin(all));
         return choose(id, (at + 1) % static_cast<int>(std::size(all)), now);
+    } else if (id == "ray-tracing") {
+        return choose(id, (static_cast<int>(display_.settings().ray_tracing) + 1) % static_cast<int>(std::size(display::kRayTracings)), now);
     } else if (id == "performance") {
         if (!display_.performance()) said_ = display_.error();
 #if defined(__ANDROID__)

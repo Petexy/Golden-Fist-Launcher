@@ -44,6 +44,12 @@
 //                                computers only). Without an
 //                                upscaler FSR 3 then smooths the edges at the
 //                                drawn size; no extra frames but fsr's; off
+//   ray_tracing   = off | low | high  the fights lit by rays from the lamps
+//                                each stage shows, in place of the title's own
+//                                light (gpu/vulkan/ray_light.cpp), on a
+//                                graphics card with ray queries; high has rays
+//                                for more lamps and for the shade where things
+//                                meet; off
 //   input_delay   = yes | no     the Wii U game's two frames between a button
 //                                press and the game acting on it; no
 //   async_shaders = yes | no     compile shaders in the background: what is
@@ -72,7 +78,8 @@
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_UPSCALER,
 // TTT2_UPSCALE_TO, TTT2_UPSCALE_SHARPNESS, TTT2_FPS, TTT2_EXTRA_FRAMES, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
-// TTT2_PICTURE, TTT2_FIGHTER_DETAIL, TTT2_DEEP_SNOW and TTT2_DLSS5 (1 or 0) still win.
+// TTT2_PICTURE, TTT2_FIGHTER_DETAIL, TTT2_DEEP_SNOW, TTT2_DLSS5 (1 or 0) and
+// TTT2_RT_LIGHT (0 off, 1 low, 2 high) still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
 
@@ -146,6 +153,10 @@ inline constexpr bool kDefaultDeepSnow = true;
 enum class ExtraFrames : uint8_t { kDrawn, kFsr };
 inline constexpr ExtraFrames kExtraFrames[] = {ExtraFrames::kDrawn, ExtraFrames::kFsr};
 
+// Light by rays in place of the title's own.
+enum class RayTracing : uint8_t { kOff, kLow, kHigh };
+inline constexpr RayTracing kRayTracings[] = {RayTracing::kOff, RayTracing::kLow, RayTracing::kHigh};
+
 // The frame rates a player can choose. More than the title's own 60 are for
 // the player to turn on; phones have at most 120 (their High graphics).
 #if defined(__ANDROID__)
@@ -174,6 +185,7 @@ struct Settings {
     ExtraFrames extra_frames = ExtraFrames::kDrawn;
     uint32_t sharpness = kDefaultSharpness; // 0 to 100
     bool dlss5 = false;
+    RayTracing ray_tracing = RayTracing::kOff;
     bool operator==(const Settings&) const = default;
 };
 
@@ -206,6 +218,8 @@ std::optional<Resolution> upscale_target_of(std::string_view text);
 std::string_view name_of(Picture picture);
 std::optional<Picture> picture_named(std::string_view name);
 // The fighters' detail's value in the file: "full", "reduced"; and back (either case; nullopt for none).
+std::string_view name_of(RayTracing rays);
+std::optional<RayTracing> ray_tracing_named(std::string_view name);
 std::string_view name_of(FighterDetail detail);
 std::optional<FighterDetail> fighter_detail_named(std::string_view name);
 

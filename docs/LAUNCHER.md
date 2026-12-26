@@ -90,7 +90,7 @@ its last lines are shown on Home: attach that file to a report.
 - **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to 5120
   × 2880), whether an upscaler makes the picture larger (Upscaling: Off, FSR 3 or FSR 4; on ARM64 Linux Off,
   Snapdragon GSR 1 or FSR 3; on a phone Off or Snapdragon GSR 1) and to what size (Upscale to) and how sharp
-  (Sharpening), Neural Rendering (DLSS 5; off; for RDNA 4 cards, the AMD Radeon RX 9000 series), whether its picture
+  (Sharpening), whether rays light the fights (Ray tracing: Off, Low or High; off), Neural Rendering (DLSS 5; off; for RDNA 4 cards, the AMD Radeon RX 9000 series), whether its picture
   fills a screen that is not 16:9 (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
   (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
   shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
@@ -121,6 +121,14 @@ its last lines are shown on Home: attach that file to a report.
   the same at 120 fps with FSR 4; on integrated graphics it costs far more. At 60 fps the row is greyed and says so; on
   a graphics card that is too slow for it or lacks what it needs, the game draws the frames and
   its log says why.
+- <a id="ray-tracing"></a>**Ray tracing** on an x86-64 computer whose graphics card has it: rays from the lamps, fires
+  and sky each stage shows light the fight, in place of the game's own light, with real shadows and with colours that
+  reach the fighters. Every stage has it; menus and the characters' intros keep the game's light. Off unless you turn it
+  on; High also traces the light of more lamps and the shade where things meet, Low is a little faster. The launcher asks
+  the installed game whether this PC's card can when Settings opens, and greys the row with the reason where it cannot;
+  a game that cannot after all keeps its own light and says why in its log. It is hard work for the graphics card: with
+  FSR 3, a Radeon RX 9060 XT holds 60 fps at 2560 × 1440 on Linux, so turn Upscaling on with it. It was made and tested
+  on that card: other cards and Windows are untested, and on Windows the row is marked Experimental.
 - **Neural Rendering (DLSS 5)** on an x86-64 computer with an RDNA 4 card (AMD Radeon RX 9000 series): the
   network of NVIDIA's DLSS 5 reworks the fight's picture; off unless you turn it on. The row is greyed with the reason
   where the game says this PC cannot run it (another graphics card, a driver that is too old) and until [Get Neural

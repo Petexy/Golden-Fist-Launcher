@@ -172,7 +172,7 @@ hasnt "$h" '@cue drill-out'
 # mouse's click is as ever (the next choice). The choices take mouse clicks too.
 picture_of() { sed -n 's/^picture = \([^ ]*\).*/\1/p' "$1/.config/ttt2/display.ini" 2>/dev/null; }
 h=$(home touch-row)
-run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;tap:picture;tap:picture;wait:0.5;focused;quit"
+run "$h" installed "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;focus:frame-rate;wait:0.4;tap:picture;tap:picture;wait:0.5;focused;quit"
 clean "$h"
 has "$h" '@test focused ok focus picture'
 hasnt "$h" '@cue toggle'
@@ -318,6 +318,27 @@ if [ "$(uname -m)" = x86_64 ]; then
     [ -e "$h/.local/share/ttt2/fsr4" ] && fail "fsr4-fails: files left behind"
 fi
 
+# Ray tracing (x86-64): greyed with its reason where the game says this PC's card cannot; where it can, though Neural
+# Rendering cannot run there, every route changes it, and display.ini has it.
+if [ "$(uname -m)" = x86_64 ]; then
+    said='{"dlss5": 1, "ok": false, "reason": "vendor", "gpu": "Card", "driver": "1", "need": "", "folder": "missing", "text": "", "rays":'
+    h=$(home rays-cannot)
+    run "$h" installed "TTT2_STUB_DLSS5=$said 0, \"rays_lack\": \"VK_KHR_ray_query\"}" \
+        "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:ray-tracing;wait:0.4;press:Return;wait:0.4;quit"
+    clean "$h"
+    has "$h" '@toast Ray tracing: Ray tracing does not work on this PC: Card or its driver lacks VK_KHR_ray_query.'
+    [ -z "$(display_value "$h" ray_tracing)" ] || fail "rays-cannot: written"
+    for way in "rays-enter low press:Return" "rays-right low press:Right" "rays-pad low pad:south" "rays-click low click:ray-tracing" \
+        "rays-chip high click:sv/chips/2" "rays-touch high tap:sv/chips/2"; do
+        read -r name want step <<< "$way"
+        h=$(home "$name")
+        run "$h" installed "TTT2_STUB_DLSS5=$said 1, \"rays_lack\": \"\"}" \
+            "TTT2_LAUNCHER_TEST_ACTIONS=tab:settings;tap:sec:display;wait:0.6;focus:ray-tracing;wait:0.4;$step;wait:0.5;quit"
+        clean "$h"
+        [ "$(display_value "$h" ray_tracing)" = "$want" ] || fail "$name: Ray tracing is '$(display_value "$h" ray_tracing)' after $step, not $want"
+    done
+fi
+
 # DLSS 5 (x86-64): greyed with its reason where the game says this PC cannot, or its files are missing; Get Neural Rendering by
 # every route opens the browser for the player's DLL, whose choice runs the stub worker with it; then the switch turns it
 # on by every route. A failure says why; an older plugin is updated without the browser; the game's marker file shows it
@@ -437,9 +458,10 @@ hasnt "$h" '@cue toggle'
 grep -q '^language' "$h/.config/ttt2/game.ini" 2>/dev/null && fail "touch-unlock: the tap changed Language"
 # Settings by touch opens at its top (the section tabs where they were: a key's focus far down the list once
 # scrolled them away and put a row under the finger); keys come back to where they were.
-# (The rows down to Prepare shaders: two more on x86-64, DLSS 5 and Get Neural Rendering, once the game was asked about it.)
+# (The rows down to Prepare shaders: three more on x86-64, Ray tracing, DLSS 5 and Get Neural
+# Rendering, once the game was asked about them.)
 downs="press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down"
-[ "$(uname -m)" = x86_64 ] && downs+=";press:Down;press:Down"
+[ "$(uname -m)" = x86_64 ] && downs+=";press:Down;press:Down;press:Down"
 for how in touch keys; do
     h=$(home "reopen-$how")
     printf 'text_size=150\n' > "$h/.config/ttt2/launcher.ini"

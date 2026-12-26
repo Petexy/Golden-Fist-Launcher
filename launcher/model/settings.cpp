@@ -376,6 +376,8 @@ bool DisplayController::set(std::string_view id, int value) {
     } else if (id == "fighter-detail" && value >= 0 &&
                static_cast<size_t>(value) < std::size(display::kFighterDetails)) {
         wanted.fighter_detail = display::kFighterDetails[value];
+    } else if (id == "ray-tracing" && value >= 0 && static_cast<size_t>(value) < std::size(display::kRayTracings)) {
+        wanted.ray_tracing = display::kRayTracings[value];
     } else {
         return false;
     }
@@ -424,7 +426,8 @@ std::string display_summary(const display::Settings& s) {
            std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no") +
            ", upscaler " + std::string(display::name_of(s.upscaler)) + ", upscale to " +
            std::string(display::name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) +
-           ", extra frames " + std::string(display::name_of(s.extra_frames)) + ", Neural Rendering " + (s.dlss5 ? "on" : "off");
+           ", extra frames " + std::string(display::name_of(s.extra_frames)) + ", Neural Rendering " + (s.dlss5 ? "on" : "off") +
+           ", ray tracing " + std::string(display::name_of(s.ray_tracing));
 }
 
 std::string upscale_to_why(const display::Settings& s) {
@@ -740,6 +743,55 @@ SettingRow remove_made_row(const Facts& facts, Made what) {
         row.control.why = why;
         row.control.describe.why = why;
     }
+    return row;
+}
+
+// Ray tracing (display.ini's ray_tracing): Off, Low or High, greyed with the reason where the installed game says this
+// PC's card cannot (--dlss5-check says both). Off unless the player turns it on; on, it can always be changed. (A game
+// that gives no answer: a choice all the same, for the game itself then keeps its own light where the card cannot.)
+SettingRow ray_tracing_row(const Facts& facts, const display::Settings& s) {
+    const Dlss5Check& c = facts.dlss5_check;
+    using State = Dlss5Check::State;
+    const bool on = s.ray_tracing != display::RayTracing::kOff;
+    SettingRow row = setting("ray-tracing", ActionKind::kChoice, tr("settings.ray_tracing", "Ray tracing"),
+                             tr("settings.ray_tracing_about",
+                                "Lights the fights with rays from the lamps, fires and sky each stage shows, in place of the "
+                                "game's own light: real shadows, and colours that reach the fighters. High also traces the "
+                                "light of more lamps and the shade where things meet; Low is a little faster."),
+                             false);
+    row.control.choices = {tr("settings.off", "Off"), tr("settings.ray_tracing_low", "Low"), tr("settings.ray_tracing_high", "High")};
+    row.control.chosen = static_cast<int>(s.ray_tracing);
+    row.control.describe.state = row.control.choices[static_cast<size_t>(row.control.chosen)];
+    const auto note = [&row](const std::string& text, Tone tone) {
+        row.notes.push_back(text_line(text, tone, true));
+        row.control.describe.more.push_back(text);
+    };
+    std::string why;
+    if (c.state == State::kNotAsked || (c.state == State::kKnown && c.rays < 0))
+        why = tr("settings.ray_tracing_older_game", "Ray tracing needs this launcher's version of the game: update the game first.");
+    else if (c.state == State::kAsking)
+        why = tr("settings.dlss5_checking", "Checking whether this PC can run it…");
+    else if (c.state == State::kKnown && c.rays == 0)
+        why = tr("settings.ray_tracing_cannot", "Ray tracing does not work on this PC: {gpu} or its driver lacks {what}.",
+                 {{"gpu", c.gpu.empty() ? tr("settings.ray_tracing_this_gpu", "the graphics card") : c.gpu}, {"what", c.rays_lack}});
+    if (!why.empty() && !on) {
+        row.control.enabled = false;
+        row.control.why = why;
+        row.control.describe.why = why;
+    } else if (!why.empty()) {
+        note(why, Tone::kWarning);
+    }
+    if (facts.caps.windows) row.mark = tr("settings.experimental", "Experimental");
+    note(tr("settings.ray_tracing_tested", "Made and tested on Linux with a Radeon RX 9060 XT. Other graphics cards and Windows "
+                                           "are untested: if something looks wrong, turn it off."),
+         facts.caps.windows ? Tone::kWarning : Tone::kDim);
+    if (on)
+        note(s.upscaler == display::Upscaler::kOff
+                 ? tr("settings.ray_tracing_cost_native", "Hard work for the graphics card, and much more so without Upscaling: turn "
+                                                          "Upscaling on if the game slows down.")
+                 : tr("settings.ray_tracing_cost", "Hard work for the graphics card: with FSR 3, a Radeon RX 9060 XT holds 60 fps at "
+                                                   "2560 × 1440 on Linux."),
+             s.upscaler == display::Upscaler::kOff ? Tone::kWarning : Tone::kDim);
     return row;
 }
 
@@ -1124,6 +1176,7 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         }
         v.display.push_back(sharp);
 #endif
+        if (facts.caps.ray_tracing) v.display.push_back(ray_tracing_row(facts, s));
         if (facts.caps.dlss5) dlss5_rows(v.display, facts, s);
         // (On a screen of another shape than 16:9: the game's picture fills it, the HUD 16:9 in its middle.)
         SettingRow picture = setting("picture", ActionKind::kChoice, tr("settings.picture", "Picture"),

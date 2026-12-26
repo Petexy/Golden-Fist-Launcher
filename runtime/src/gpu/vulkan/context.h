@@ -36,6 +36,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace cafe::gpu::vk {
@@ -191,8 +192,11 @@ bool take_prepared(Context& context, GuestMemory& memory);
 bool offscreen_asked();
 // TTT2_RT_SHADOWS: ray traced shadows asked for (0 or not set: no).
 bool ray_shadows_asked();
-// Traced light, TTT2_RT_LIGHT=1 or 2 (ray_light.cpp).
+// Traced light (ray_light.cpp): 0 off, 1 low, 2 high: display.ini's ray_tracing, TTT2_RT_LIGHT over it.
+int ray_light_level();
 bool ray_light_asked();
+// Whether a card has all the traced light needs; empty: it has, else what is missing (for the log and the launcher).
+std::string ray_light_lacks(VkPhysicalDevice physical);
 // TTT2_GPU_FORCE names `way` (see above).
 bool forced(const char* way);
 

@@ -231,7 +231,7 @@ void display(const fs::path& scratch) {
              std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
                          "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
                          "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn, "
-                         "Neural Rendering off"));
+                         "Neural Rendering off, ray tracing off"));
     CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
     CHECK(d.settings().extra_frames == display::ExtraFrames::kFsr);
     CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
@@ -3898,6 +3898,60 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
     CHECK(fsr4_files(folder, {}).ready && !fsr4_files(folder, {}).current);
 }
 
+// Settings > Display's Ray tracing: greyed, with the reason, until the installed game (--dlss5-check, which answers for both) has
+// said that this PC's card can; off by default; what is on can always be turned off.
+void ray_tracing(const fs::path& golden, const fs::path& scratch) {
+    const json::Value installed = fixture(golden, "installed");
+    for (const bool windows : {false, true}) {
+        current = windows ? "ray tracing (Windows)" : "ray tracing (Linux)";
+        const Caps caps = windows ? Caps::windows_caps() : Caps::linux_caps(Processor::x86_64);
+        if (!caps.ray_tracing) continue; // (Windows on ARM64)
+        const std::string dir = windows ? "w" : "l";
+        replay(installed, caps, scratch / dir, {0, [&](Harness& h) {
+            const fs::path file = scratch / dir / "display.ini";
+            const auto row = [&]() -> SettingRow {
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display)
+                    if (r.control.id == "ray-tracing") return r;
+                return {};
+            };
+            const auto says = [&](const std::string& text) {
+                const SettingRow r = row();
+                return std::any_of(r.notes.begin(), r.notes.end(),
+                                   [&](const Line& l) { return l.text.find(text) != std::string::npos; });
+            };
+            h.model.activate("settings", h.now);
+            Dlss5Check& check = h.model.mutable_facts().dlss5_check;
+            // The game's answer, as it says it; one from before this row does not mention it.
+            check = parse_dlss5_check(R"({"dlss5": 1, "ok": false, "reason": "vendor", "gpu": "G"})");
+            CHECK(check.state == Dlss5Check::State::kKnown && check.rays == -1);
+            CHECK(!row().control.enabled && row().control.why.find("update the game first") != std::string::npos);
+            check = parse_dlss5_check(R"({"dlss5": 1, "ok": false, "gpu": "Old card", "rays": 0, "rays_lack": "VK_KHR_ray_query"})");
+            CHECK_EQ(row().control.why, std::string("Ray tracing does not work on this PC: Old card or its driver lacks VK_KHR_ray_query."));
+            h.model.choose("ray-tracing", 2, h.now);
+            CHECK(h.model.said() == row().control.why && h.model.display().settings().ray_tracing == display::RayTracing::kOff);
+            // A card that can, though it cannot run Neural Rendering.
+            check = parse_dlss5_check(R"({"dlss5": 1, "ok": false, "reason": "vendor", "gpu": "G", "rays": 1, "rays_lack": ""})");
+            CHECK(row().control.enabled && row().control.why.empty() && row().control.chosen == 0);
+            CHECK((row().control.choices == std::vector<std::string>{"Off", "Low", "High"}));
+            CHECK_EQ(row().mark, std::string(windows ? "Experimental" : ""));
+            CHECK(says("Other graphics cards and Windows are untested") && !says("Hard work"));
+            h.model.choose("ray-tracing", 2, h.now);
+            CHECK(h.model.said().empty() && row().control.chosen == 2);
+            CHECK(read(file).find("\nray_tracing = high  # ") != std::string::npos);
+            CHECK(says("much more so without Upscaling"));
+            h.model.choose("upscaler", 1, h.now);
+            CHECK(says("holds 60 fps at 2560 × 1440") && !says("without Upscaling"));
+            // On, on a card that cannot: said, and it can be turned off (after High: Off).
+            check.rays = 0;
+            CHECK(row().control.enabled && says("does not work on this PC"));
+            h.model.activate("ray-tracing", h.now);
+            CHECK(row().control.chosen == 0 && !row().control.enabled);
+            CHECK(read(file).find("\nray_tracing = off  # ") != std::string::npos);
+        }});
+    }
+}
+
 // Settings > Display's DLSS 5 and Get Neural Rendering: greyed until the installed game (--dlss5-check) has said this PC can and
 // the files are there, with the reason; off by default; Get Neural Rendering asks for the DLL, an update of the plugin does not.
 void dlss5(const fs::path& golden, const fs::path& scratch) {
@@ -4080,7 +4134,7 @@ void dlss5(const fs::path& golden, const fs::path& scratch) {
                 h.model.mutable_facts().dlss5_check.state = state;
                 CHECK(row("remove-dlss5").control.enabled);
             }
-            h.model.mutable_facts().dlss5_check = {Dlss5Check::State::kKnown, true, "ok", "", "", "", "broken", ""};
+            h.model.mutable_facts().dlss5_check = {Dlss5Check::State::kKnown, true, "ok", "", "", "", "broken", "", 1, ""};
             h.model.mutable_facts().dlss5 = h.env.dlss5;
             h.model.mutable_facts().game_running = true;
             CHECK(!row("remove-dlss5").control.enabled &&
@@ -4206,6 +4260,7 @@ void units(const fs::path& golden, const fs::path& scratch) {
     display(scratch / "display");
     game_settings(golden, scratch / "game");
     upscaling(golden, scratch / "upscaling");
+    ray_tracing(golden, scratch / "rays");
     dlss5(golden, scratch / "dlss5");
     task_runner();
     windows_worker_bar();

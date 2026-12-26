@@ -361,6 +361,8 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
                          now);
         } else if (a.name == "dlss5") {
             if (model.display().settings().dlss5 != (a.args[0] == "on")) model.activate("dlss5", now);
+        } else if (a.name == "ray-tracing") {
+            model.choose(a.name, static_cast<int>(display::ray_tracing_named(a.args[0]).value_or(display::RayTracing::kOff)), now);
         } else if (a.name == "extra-frames") {
             model.choose("extra-frames", a.args[0] == "fsr" ? 1 : 0, now);
         } else if (a.name == "upscaler" || a.name == "upscale-to") {

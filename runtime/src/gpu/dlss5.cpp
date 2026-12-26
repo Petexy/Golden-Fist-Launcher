@@ -370,10 +370,10 @@ void started() {
     g_marker.clear();
 }
 
-std::string check_line(const Card& card, const Verdict& verdict, std::string_view folder, std::string_view text) {
+std::string check_line(const Card& card, const Verdict& verdict, std::string_view folder, std::string_view text, std::string_view rays_lack) {
     return std::string("{\"dlss5\": 1, \"ok\": ") + (verdict.ok ? "true" : "false") + ", \"reason\": " + quote(verdict.reason) +
            ", \"gpu\": " + quote(card.name) + ", \"driver\": " + quote(card.driver) + ", \"need\": " + quote(verdict.need) +
-           ", \"folder\": " + quote(folder) + ", \"text\": " + quote(text) + "}";
+           ", \"folder\": " + quote(folder) + ", \"text\": " + quote(text) + ", \"rays\": " + (rays_lack.empty() ? "1" : "0") + ", \"rays_lack\": " + quote(rays_lack) + "}";
 }
 
 } // namespace cafe::gpu::dlss5

@@ -50,9 +50,9 @@ void test_cards() {
     check(dlss5::version_of("25.10", v) && v[1] == 10 && v[2] == 0, "a version of two parts");
     check(!dlss5::version_of("(LLPC)", v), "no version");
     const Card card{0x1002, 0x7480, "A \"7600\"", D::kAmd, "26.12.1", ""};
-    const std::string line = dlss5::check_line(card, dlss5::judge(card), "missing", "no\nline");
+    const std::string line = dlss5::check_line(card, dlss5::judge(card), "missing", "no\nline", "a \"b\"");
     check(line == "{\"dlss5\": 1, \"ok\": false, \"reason\": \"architecture\", \"gpu\": \"A \\\"7600\\\"\", \"driver\": \"26.12.1\", "
-                  "\"need\": \"\", \"folder\": \"missing\", \"text\": \"no line\"}", "the probe's line: " + line);
+                  "\"need\": \"\", \"folder\": \"missing\", \"text\": \"no line\", \"rays\": 0, \"rays_lack\": \"a \\\"b\\\"\"}", "the probe's line: " + line);
 }
 
 fs::path g_folder;

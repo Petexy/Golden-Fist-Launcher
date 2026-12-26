@@ -112,7 +112,8 @@ std::string summary(const Settings& s) {
            std::string(name_of(s.resolution)) + ", upscaler " + std::string(name_of(s.upscaler)) + ", upscale to " +
            std::string(name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) + ", frame rate " +
            std::to_string(s.frame_rate) + ", extra frames " + std::string(name_of(s.extra_frames)) +
-           (s.dlss5 ? ", Neural Rendering on" : "") + ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
+           (s.dlss5 ? ", Neural Rendering on" : "") +
+           (s.ray_tracing != RayTracing::kOff ? ", ray tracing " + std::string(name_of(s.ray_tracing)) : std::string()) + ", input delay " + (s.input_delay ? "yes" : "no") + ", shaders in the background " +
            (s.async_shaders ? "yes" : "no") + ", shaders prepared by the launcher " +
            (s.precompile_shaders ? "yes" : "no") + ", picture " + std::string(name_of(s.picture)) +
            ", fighters' detail " + std::string(name_of(s.fighter_detail)) + ", deep snow " +
@@ -188,6 +189,23 @@ std::optional<Resolution> upscale_target_of(std::string_view text) {
     const std::optional<Resolution> r = resolution_of_scale(text);
     if (r && std::find(std::begin(kUpscaleTargets), std::end(kUpscaleTargets), *r) != std::end(kUpscaleTargets))
         return r;
+    return std::nullopt;
+}
+
+constexpr std::array<std::pair<RayTracing, std::string_view>, 3> kRayTracingNames{{
+    {RayTracing::kOff, "off"}, {RayTracing::kLow, "low"}, {RayTracing::kHigh, "high"}}};
+
+std::string_view name_of(RayTracing rays) {
+    for (const auto& [r, name] : kRayTracingNames) {
+        if (r == rays) return name;
+    }
+    return kRayTracingNames[0].second;
+}
+
+std::optional<RayTracing> ray_tracing_named(std::string_view name) {
+    for (const auto& [r, n] : kRayTracingNames) {
+        if (same(trim(name), n)) return r;
+    }
     return std::nullopt;
 }
 
@@ -288,12 +306,12 @@ std::pair<int, int> window_size(int desktop_width, int desktop_height, float den
 Parsed parse(std::string_view text) {
     enum Name : size_t {
         kFullscreen, kResolution, kInterpolation, kInputDelay, kAsyncShaders, kPrecompile, kPicture, kFighterDetail,
-        kDeepSnow, kUpscaler, kUpscaleTo, kExtraFramesId, kFrameRate, kSharpness, kDlss5, kNames
+        kDeepSnow, kUpscaler, kUpscaleTo, kExtraFramesId, kFrameRate, kSharpness, kDlss5, kRayTracing, kNames
     };
     static constexpr std::array<std::string_view, kNames> kIds{
         "fullscreen", "resolution",     "interpolation", "input_delay", "async_shaders", "precompile_shaders",
         "picture",    "fighter_detail", "deep_snow",     "upscaler",    "upscale_to",
-        "extra_frames", "frame_rate",   "sharpness",     "dlss5"};
+        "extra_frames", "frame_rate",   "sharpness",     "dlss5",       "ray_tracing"};
     Parsed parsed;
     std::optional<bool> interpolation; // (frame_rate's older name: only where there is no frame_rate)
     std::array<size_t, kNames> set_on{}; // the line that gave each setting its value
@@ -379,6 +397,13 @@ Parsed parse(std::string_view text) {
                 continue;
             }
             parsed.settings.fighter_detail = *detail;
+        } else if (which == kRayTracing) {
+            const std::optional<RayTracing> rays = ray_tracing_named(value);
+            if (!rays) {
+                parsed.warnings.push_back({number, "ray_tracing: " + quoted(value) + " is not off, low or high"});
+                continue;
+            }
+            parsed.settings.ray_tracing = *rays;
         } else {
             const std::optional<bool> on = yes_no(value);
             if (!on) {
@@ -444,6 +469,8 @@ std::string format(const Settings& settings) {
             "  # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)\n";
     text += std::string("dlss5 = ") + (settings.dlss5 ? "on" : "off") +
             "  # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)\n";
+    text += "ray_tracing = " + std::string(name_of(settings.ray_tracing)) +
+            "  # off, low or high: the fights lit by rays from each stage's own lamps, on a graphics card with ray tracing (computers)\n";
     return text;
 }
 

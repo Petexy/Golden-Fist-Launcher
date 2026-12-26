@@ -144,6 +144,10 @@ they differ in just that.
   (no case's game answers) and Get Neural Rendering has made its files (`get-dlss5`, a
   button row under it; `remove-dlss5` under that while the files are there: in
   no case, nor `remove-fsr4`, the same for Get FSR 4's).
+- **I24 Display's Ray tracing** (x86-64): between Sharpening and Neural
+  Rendering, "Ray tracing" with Off (display.ini's `ray_tracing`), Low and High
+  (`ray-tracing`), with where it was tested. Greyed until the installed game
+  has said that this PC's card can (no case's game answers).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -196,6 +200,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
 - **I20**, **I21**, **I22** as above: Display's Extra frames, Frame rate and
   Sharpening; Performance's text says "at 60 fps".
 - **I23** as above: Display's Neural Rendering (DLSS 5), with "Experimental on Windows".
+- **I24** as above: Display's Ray tracing, marked Experimental.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").
