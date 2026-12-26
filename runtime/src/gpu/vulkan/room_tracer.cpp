@@ -49,17 +49,8 @@ struct Job {
     uint32_t first, count, rays, turn;
 };
 
-// A light as RGB9E5; none: 0.
-uint32_t light_word(const float* c) {
-    const float most = std::max({c[0], c[1], c[2]});
-    if (!(most > 0)) return 0;
-    const int e = std::clamp(static_cast<int>(std::floor(std::log2(most))) + 16, 0, 31);
-    const float step = std::exp2(static_cast<float>(e - 24));
-    const auto part = [&](float v) { return std::min(static_cast<uint32_t>(std::max(v, 0.0f) / step + 0.5f), 511u); };
-    return part(c[0]) | part(c[1]) << 9 | part(c[2]) << 18 | static_cast<uint32_t>(e) << 27;
-}
-
-enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14, kWall = 1 << 15 };
+enum Flags : uint32_t { kSky = 1, kShines = 2, kLampPart = 4, kCut = 8, kBlended = 16, kBacksHidden = 32, kPainted = 64, kCloth = 128, kLid = 256, kUnderLid = 512, kCurtain = 1024, kWater = 2048, kThin = 4096, kClear = 8192, kHole = 1 << 14, kWall = 1 << 15, kBed = 1 << 16 };
+constexpr uint32_t kLidOf = 17; // from here on: whose lid it is, the model's number + 1 (of a stage's models none is near 32766; a field of tiles, 0xFFFE, has the last)
 
 constexpr uint32_t kSomeRays = 4;     // to each lamp but the first
 constexpr uint32_t kReachedRays = 16; // of a triangle to a lamp
@@ -372,14 +363,15 @@ struct RoomTracer::Work {
         const uint32_t least = in_group == 1 ? 16 : 64 * 16, most = std::max(least, std::min(65535 * in_group, at_once));
         uint32_t count = in_group == 1 ? 64 : 4096;
         double pace = 0; // items a ms
-        const uint32_t under_way = settings.pause > 0 ? 1 : 2;
         const auto took = [&](Piece& piece) {
             if (piece.busy) pace = piece.count / std::max(take(piece), 0.02);
         };
         for (uint32_t at = 0, i = 0; at < all; ++i) {
-            Piece& piece = pieces[i % under_way];
+            const bool gently = settings.beside_play && settings.beside_play();
+            Piece& piece = pieces[i % 2];
+            if (gently || settings.pause > 0) took(pieces[(i + 1) % 2]);
             took(piece);
-            if (pace > 0) count = static_cast<uint32_t>(std::clamp(pace * static_cast<double>(settings.piece_ms), static_cast<double>(least), std::min(static_cast<double>(most), 4.0 * count)));
+            if (pace > 0) count = static_cast<uint32_t>(std::clamp(pace * static_cast<double>(gently ? std::min(settings.piece_ms, TracerSettings::kBesidePlay) : settings.piece_ms), static_cast<double>(least), std::min(static_cast<double>(most), 4.0 * count)));
             count = (count + in_group - 1) / in_group * in_group;
             piece.count = std::min(count, all - at);
             const Job job{to(block_address), at, piece.count, rays, turn};
@@ -698,8 +690,9 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
             if ((f.mesh.flags & RoomLight::kCloth) != 0) flags |= kCloth;
             if (hands_light_on(f)) flags |= kThin;
             if ((f.mesh.flags & RoomLight::kClear) != 0) flags |= kClear;
-            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid | std::min(f.model + 1, 0xFFFFu) << 16; // (whose lid it is)
+            if ((f.mesh.flags & RoomLight::kLid) != 0) flags |= kLid | std::min(f.model + 1, 0x7FFFu) << kLidOf; // (whose lid it is)
             if ((f.mesh.flags & RoomLight::kUnderLid) != 0) flags |= kUnderLid | ((f.mesh.flags & RoomLight::kLid) != 0 && f.model < stays.size() && !stays[f.model] ? kWall : 0);
+            if ((f.mesh.flags & RoomLight::kBed) != 0) flags |= kBed;
             if (f.cut_out) flags |= kCut;
             if (f.blended) flags |= kBlended;
             if ((f.mesh.flags >> RoomLight::kLayerShift & 3) == 2) flags |= kHole;
@@ -969,6 +962,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     step("back from the card");
     out.rest.resize(points);
     get(now, out.rest.data(), size_t{points} * 4);
+    join_corners(scene, grids, out.rest);
     for (int i = 0; i < 2; ++i) {
         out.seen[i].resize(points);
         get(seen[i], out.seen[i].data(), size_t{points} * 4);
@@ -1042,6 +1036,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.backs = scene.backs;
     out.plain_mirrors = scene.plain_mirrors;
     out.bright_mirrors = scene.bright_mirrors;
+    out.sky_colour = scene.sky_colour;
     out.drawn = scene.drawn;
     out.strongest_leads = scene.strongest_leads;
     std::string why;

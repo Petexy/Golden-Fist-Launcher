@@ -541,10 +541,11 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
         c = tl_room_colour(f, t, b, wide * far);
         if ((m.x & 11u) != 0u) {
             c *= own * glow;
+            // (A sky painted bluer than air: polished stone gives back what falls on it, as pale as the light is.)
+            if ((m.x & 1u) != 0u && !tl_holes && f.sky.w > 0.0) c = mix(vec3(tl_bright(c)), c, f.sky.w);
             // (Rays that ask for no picture's holes meet a hole in the sky wherever its sheet is: so much of it as it is open there.)
             if (!tl_holes && (m.x & 0x301u) == 0x201u) c = mix(f.sky.xyz, c, clamp(v.v[o.x * 5u + 4u].w * w.x + v.v[o.y * 5u + 4u].w * w.y + v.v[o.z * 5u + 4u].w * w.z, 0.0, 1.0));
-        }
-        else {
+        } else {
             if ((m.x & 1024u) != 0u) c *= (m.x & 4096u) != 0u ? own : own / max(tl_top(own), 1e-3);
             vec3 n = tl_unit(v.v[o.x * 5u + 1u].xyz * w.x + v.v[o.y * 5u + 1u].xyz * w.y + v.v[o.z * 5u + 1u].xyz * w.z);
             vec3 flat_one = cross(v.v[o.y * 5u].xyz - v.v[o.x * 5u].xyz, v.v[o.z * 5u].xyz - v.v[o.x * 5u].xyz);
@@ -643,6 +644,12 @@ void tl_find_light(TlFrame f) {
     bool person = false;
     if (!kTlInTheAir && at.x < f.size.x && at.y < f.size.y) {
         uint i = at.y * f.size.x + at.x;
+        bool moves = f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep);
+        uint ground = moves && f.field != uvec2(0u) ? TlWords(f.field).w[i] : 0u;
+        if (ground != 0u) { // (before the room: its own ground lies in the dark right under the tiles)
+            tl_here = tl_unpack(ground);
+            return;
+        }
         if (abs(uintBitsToFloat(TlWords(f.depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
             tl_here = tl_unpack(TlWords(f.light).w[i]);
             tl_there = tl_unpack(TlWords(f.mirror).w[i]);
@@ -653,14 +660,9 @@ void tl_find_light(TlFrame f) {
             if (kTlMark) tl_here *= vec3(0.2, 0.2, 2.0);
             return;
         }
-        if (f.many.x != 0u && abs(uintBitsToFloat(TlWords(f.open_depth).w[i]) - deep) < max(8.0, 0.002 * deep)) {
+        if (moves) {
             person = true;
             open = unpackUnorm4x8(TlWords(f.open).w[i]);
-            uint ground = f.field == uvec2(0u) ? 0u : TlWords(f.field).w[i];
-            if (ground != 0u) {
-                tl_here = tl_unpack(ground);
-                return;
-            }
         }
     }
     uint t;

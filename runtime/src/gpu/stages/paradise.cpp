@@ -23,14 +23,15 @@ Hand terrace() {
     // The houses' shadow, the light the water throws on the bridge, the dark at the foot of the walls.
     h.shades = {{2, 2, 26, 26}, {2, 0, 0, 0}};
     for (uint32_t m = 1; m <= 10; ++m) h.shades.push_back({4, m, 0, 0});
+    h.faces = {{2, 3, 2, 2}}; // the slabs in the terrace's corners: their tops have the direction of their edges
     h.movers = {{3, 14, 14}}; // two swimming rings
     h.loose = {{5, 1, 24}, {5, 26, 33}};
     h.marks = {{2, 2, 3}, {2, 8, 8}, {2, 14, 14}, {2, 17, 17}};
-    h.sun = Hand::Sun{51.15f, 32.2f, {1.35f, 1.29f, 1.24f}}; // the title's own key light x 1.25
+    h.sun = Hand::Sun{51.15f, 32.2f, {1.08f, 1.035f, 0.99f}}; // the title's own key light (a quarter more, and white cloth has no folds left)
     h.sky_picture = true;
     h.throws = 1;
     h.plain_mirrors = true;
-    h.night[0] = 1.8f, h.night[1] = 1.6f, h.night[2] = 1.3f;
+    h.night[0] = 1.45f, h.night[1] = 1.28f, h.night[2] = 1.04f;
     h.air = {{36, 9, 42}, {-13125, 150, -12750}, {750, 750, 750}};
     h.fight = {0, 1300, 0};
     h.points = {{0, 500, 2000}, 15000, {-40000, -1e9f, -45000}, {40000, 1e9f, 42000}, 1500, 100, 120000};

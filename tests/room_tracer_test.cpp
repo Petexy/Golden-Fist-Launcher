@@ -174,6 +174,44 @@ void edges() {
     assert((of(1, 0.01f) == std::vector<uint8_t>{0, 0})); // too weak to be seen
 }
 
+// Far triangles that meet have one light where they meet; not round a sharp edge, not where the points lie closer.
+void far_corners() {
+    RoomScene s = room();
+    s.triangles.resize(2); // (they share the corners 1 and 2)
+    RoomPoints far;
+    far.corners = 0;
+    std::vector<RoomGrid> grids;
+    uint32_t count = 0;
+    assert(lay_points(s, far, {}, grids, count));
+    assert(grids[0].steps == (1u | 1u << 16) && grids[1].steps == grids[0].steps);
+    const float dark[3] = {0.25f, 0.25f, 0.25f}, bright[3] = {0.75f, 0.75f, 0.75f}, mean[3] = {0.5f, 0.5f, 0.5f};
+    std::vector<uint32_t> own(count, light_word(bright));
+    for (uint32_t i = 0; i < grids[1].first; ++i) own[i] = light_word(dark);
+    const auto joined = [&] {
+        std::vector<uint32_t> rest = own;
+        join_corners(s, grids, rest);
+        uint32_t changed = 0;
+        for (size_t i = 0; i < rest.size(); ++i) {
+            assert(rest[i] == own[i] || rest[i] == light_word(mean));
+            changed += rest[i] != own[i];
+        }
+        return changed;
+    };
+    const uint32_t sides = (grids[0].start & 4) != 0 ? 2 : 1;
+    assert(joined() == 4 * sides);
+    grids[1].steps = 2 | 2u << 16;
+    assert(joined() == 0);
+    grids[1].steps = grids[0].steps;
+    // The second one's corners as its own, turned on edge.
+    for (uint32_t k = 0; k < 3; ++k) {
+        RoomScene::Vertex v = s.vertices[s.triangles[1].corner[k]];
+        v.normal[0] = 1, v.normal[1] = 0;
+        s.triangles[1].corner[k] = static_cast<uint32_t>(s.vertices.size());
+        s.vertices.push_back(v);
+    }
+    assert(joined() == 0);
+}
+
 // A pass that takes anything by chance has begun its row of numbers first: another start on each driver else, and one for all points.
 void chance() {
     using namespace tracer_text;
@@ -189,6 +227,7 @@ void chance() {
 } // namespace
 
 int main() {
+    far_corners();
     chance();
     bad_scenes();
     first_lamps();
