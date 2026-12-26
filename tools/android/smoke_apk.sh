@@ -91,6 +91,15 @@ report() { app_file files/logs/gpu-check.txt | grep -q -E 'Verdict: |cannot run|
 if wait_for 120 report; then
     app_file files/logs/gpu-check.txt > "$out/gpu-check.txt"
     ok "GPU check: $(grep -m1 -E 'Verdict: |cannot run|could not run' "$out/gpu-check.txt"); $(grep -m1 '^The game takes:' "$out/gpu-check.txt" || echo 'no driver chosen')"
+    # (Each device's line for Settings > Display > Ray tracing, in the form the launcher reads.)
+    if grep -q '^Device: ' "$out/gpu-check.txt"; then
+        if grep -q -E '^Ray tracing on .+: (yes|no, it lacks .+)$' "$out/gpu-check.txt" &&
+            grep -q '^Vulkan driver in Settings: auto$' "$out/gpu-check.txt"; then
+            ok "GPU check: $(grep -m1 '^Ray tracing on ' "$out/gpu-check.txt")"
+        else
+            fail "the GPU check does not say whether ray tracing can run, and for which driver"
+        fi
+    fi
 else
     app_file files/logs/gpu-check.txt > "$out/gpu-check.txt" || true
     fail "the GPU check wrote no report with a verdict in 120 s"

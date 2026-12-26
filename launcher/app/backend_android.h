@@ -43,6 +43,7 @@ struct AppPlaces {
     fs::path tools;   // the app's native library folder: libttt2-build.so, libcafe-recomp.so, libclang-ld-lld.so
     std::string abi;  // the device's first ABI (arm64-v8a, x86_64)
     std::string app_version;
+    std::string app_info; // Storage.appInfo: the app, the phone, its Android (the GPU check's report starts with it)
     fs::path build_log() const { return logs / "build.log"; }
     fs::path build_status() const { return logs / "build.status"; }
     fs::path game_log() const { return logs / "game.log"; }
@@ -73,6 +74,11 @@ std::vector<model::Check> install_checks(const fs::path& game);
 // The GPU check: run in the app's ":check" process (a driver's crash ends only it); its report when written.
 void start_gpu_check();
 std::string gpu_report(double* written = nullptr);
+// Looked at once a second: runs the check again when its report is from another version of the app (or of Android), or
+// of another choice of Vulkan driver than Settings has now (once; a check that wrote nothing is not run again and
+// again). kDriver: the choice changed; kReport: there is a new report (the model asks again: ask_card_again).
+enum class GpuCheckNews { kNone, kReport, kDriver };
+GpuCheckNews follow_gpu_check();
 // The game's last log, through the system's share sheet.
 bool share_file(const fs::path& file, std::string* error);
 // The app goes to the background (Back on the launcher's first screen: what Android's back does in any app).
@@ -139,6 +145,7 @@ struct AndroidCommands final : model::LinuxCommands {
     model::Command update(const model::Facts& facts) override;
     model::Command shaders(const model::Facts& facts) override;
     std::optional<model::Command> play(const model::Facts& facts) override;
+    std::optional<model::Command> dlss5_check(const model::Facts& facts) override;
     std::optional<model::Command> file(const model::Facts& facts, const fs::path& path) override;
     std::optional<model::Command> import_file(const model::Facts& facts, const std::vector<std::string>& names,
                                               const fs::path& file) override;
@@ -152,7 +159,8 @@ struct AndroidCommands final : model::LinuxCommands {
 // log), "android:play" (the game's activity, followed until its process ends), "android:status [GAME_URI]" and
 // "android:fighters-file FILE_URI" (the C++ importer's answers, in this process), "android:fighters FILE_URI GAME_URI
 // ARGS..." (the importer in the fighters' process, followed through its log), "android:shaders" (the game program's
-// --precompile in the shaders' process, followed through its log); anything else by `other` (core's programs).
+// --precompile in the shaders' process, followed through its log), "android:gpu-answer" (what the GPU check says of the
+// game's driver, once its report is there); anything else by `other` (core's programs).
 class AndroidStarter final : public model::Starter {
 public:
     AndroidStarter(model::Starter& other, Post post) : other_(other), post_(std::move(post)) {}

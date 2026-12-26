@@ -169,6 +169,7 @@ Renderer::Renderer() {
 Renderer::~Renderer() {
     stop_recorded_shaders();
     jobs_.stop();
+    many_.stop();
     framegen_stop();
     upscale_stop();
     light_stop();
@@ -1003,12 +1004,13 @@ void Renderer::swap() {
 #if defined(__ANDROID__)
     hint_frame();
 #endif
+    picture_held_ = finish_together();
     copy_write_backs(); // the frame's, before its replays render into the same targets
     check_picture();
     neural_apply();
     if (shadow_check_) check_shadows();
     capture();
-    show_frame();
+    if (!picture_held_) show_frame();
     scans_shown();
     if (profiling_) {
         submit(true);
@@ -1034,6 +1036,7 @@ void Renderer::swap() {
         profile_mark("start");
     }
     if (notes_scene()) upscale_swap();
+    if (picture_held_) upscale_.history.upscaled = false; // (the next picture's history is not one that lacks parts)
     if (tracing()) std::fprintf(stderr, "trace: swap (end of frame %llu)\n", static_cast<unsigned long long>(frame_number_));
     // TTT2_TRACE_AT=seconds: trace the first frame after that time.
     static const double trace_at = [] {
@@ -1048,6 +1051,7 @@ void Renderer::swap() {
     if (rays_ != nullptr) ray_statistics();
     if (light_ != nullptr) light_statistics();
     light_pass(true);
+    ahead_swap();
     frame_late_pipelines_ = 0;
     update_shadows();
     evict_unused();

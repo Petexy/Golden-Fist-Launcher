@@ -225,7 +225,6 @@ GpuTier gpu_tier(std::string_view report) {
     return GpuTier::kMedium;
 }
 
-#if defined(__ANDROID__)
 display::Settings with_graphics(display::Settings settings, GpuTier tier) {
     settings.resolution = tier == GpuTier::kLow      ? display::Resolution::k540
                           : tier == GpuTier::kMedium ? display::Resolution::k720
@@ -240,7 +239,7 @@ std::optional<GpuTier> graphics_of(const display::Settings& settings) {
     for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
         display::Settings preset = with_graphics(settings, tier);
         // (A preset sets these; either chosen after it stays the preset. The
-        // upscaler and its target are no part of one.)
+        // upscaler and its target are no part of one, nor is Ray tracing.)
         preset.fighter_detail = settings.fighter_detail;
         preset.deep_snow = settings.deep_snow;
         preset.upscaler = settings.upscaler;
@@ -249,7 +248,6 @@ std::optional<GpuTier> graphics_of(const display::Settings& settings) {
     }
     return std::nullopt;
 }
-#endif
 
 std::string unreadable_reason(const std::string& error, const fs::path& file) {
     const std::string name = path_utf8(file), unread = "cannot read " + name + ": ";

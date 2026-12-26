@@ -5,6 +5,7 @@
 #include "gpu/backend.h"
 #include "gpu/vulkan/memory_watch.h"
 #include "gpu/vulkan/nr.h"
+#include "gpu/vulkan/ray_needs.h"
 #include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
 #if defined(__ANDROID__)
@@ -73,10 +74,6 @@ bool fsr_chosen() {
     return host::display::is_fsr(upscaler) || frames != host::display::ExtraFrames::kDrawn;
 #endif
 }
-
-// What ray queries need (ray_shadows.cpp, ray_light.cpp).
-constexpr const char* kRayExtensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
-                                          VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME};
 
 bool has_extension(const std::vector<VkExtensionProperties>& list, const char* name) {
     for (const auto& e : list) {
@@ -153,27 +150,8 @@ bool ray_shadows_asked() {
 }
 
 std::string ray_light_lacks(VkPhysicalDevice physical) {
-    uint32_t count = 0;
-    vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
-    std::vector<VkExtensionProperties> available(count);
-    vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, available.data());
-    for (const char* name : kRayExtensions)
-        if (!has_extension(available, name)) return name;
-    VkPhysicalDeviceVulkan12Features f12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    VkPhysicalDeviceRayQueryFeaturesKHR query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR, &f12};
-    VkPhysicalDeviceAccelerationStructureFeaturesKHR structure{
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR, &query};
-    VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &structure};
-    vkGetPhysicalDeviceFeatures2(physical, &features);
-    if (!structure.accelerationStructure) return "accelerationStructure";
-    if (!query.rayQuery) return "rayQuery";
-    if (!f12.shaderSampledImageArrayNonUniformIndexing) return "shaderSampledImageArrayNonUniformIndexing";
-    VkPhysicalDeviceSubgroupProperties subgroups{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
-    VkPhysicalDeviceProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &subgroups};
-    vkGetPhysicalDeviceProperties2(physical, &properties);
-    if (!(subgroups.supportedStages & VK_SHADER_STAGE_FRAGMENT_BIT) || !(subgroups.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT))
-        return "quad operations in pixel shaders";
-    return {};
+    return ray_light_lacks(physical, {vkEnumerateDeviceExtensionProperties, vkGetPhysicalDeviceProperties,
+                                      vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2});
 }
 
 bool forced(const char* way) {

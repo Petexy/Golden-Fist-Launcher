@@ -107,8 +107,11 @@ struct Caps {
     // x86-64 Linux and Windows: Settings > Display's DLSS 5 (a Radeon RX 9000's: the game says whether this PC can,
     // Facts::dlss5_check) and Get Neural Rendering, which makes the data folder's dlss5 (Facts::dlss5).
     bool dlss5 = false;
-    // There too: Settings > Display's Ray tracing (any card with ray queries: Dlss5Check::rays).
+    // There too, and on phones: Settings > Display's Ray tracing (any card or phone's chip with ray queries:
+    // Dlss5Check::rays).
     bool ray_tracing = false;
+    // Android: the texts say "this phone" and "graphics chip".
+    bool phone = false;
     std::set<TaskKind> cancellable; // the tasks whose Cancel works
     ClosePolicy close_policy = ClosePolicy::kAskStopAndQuit;
     // The banner's note: "native Linux program" / "native Windows program".
@@ -117,6 +120,7 @@ struct Caps {
     // processor: whose launcher it is (file_first on ARM64); tests that replay recordings give it.
     static Caps linux_caps(Processor processor = kProcessor);
     static Caps windows_caps();
+    static Caps phone_caps(); // the Android app's
 };
 
 // ---------------------------------------------------------------- the facts
@@ -256,7 +260,8 @@ Dlss5Files dlss5_files(const fs::path& folder, const std::string& recipe);
 // tree (or beside it, installed) and the importer's dlss5.lock.json. "" when they are not there. Read once per run.
 std::string dlss5_recipe(const fs::path& importer);
 
-// What the installed game says of this PC (its --dlss5-check, one line of JSON), asked when Settings opens.
+// What the installed game says of this PC (its --dlss5-check, one line of JSON), asked when Settings opens. (Android:
+// the app's GPU check answers in its place, gpu_report_answer below.)
 struct Dlss5Check {
     enum class State { kNotAsked, kAsking, kNoAnswer, kKnown };
     State state = State::kNotAsked;
@@ -267,6 +272,17 @@ struct Dlss5Check {
     bool operator==(const Dlss5Check&) const = default;
 };
 Dlss5Check parse_dlss5_check(const std::string& output);
+
+// Android's answer to the same question: the report of the app's GPU check (files/logs/gpu-check.txt, written by
+// runtime/src/android/gpu_check.cpp and GpuCheckService.java), which has a part for the phone's own driver and, where
+// the game takes another (Turnip, a driver the player installed), one for that after it.
+//
+// As the game's line of JSON for parse_dlss5_check: rays, rays_lack and gpu for the driver the game takes. "" when the
+// report does not say (an older app's, a driver that did not answer, a check that could not run).
+std::string gpu_report_answer(const std::string& report);
+// Whether the report is of this app on this Android (its first line is `app`, Storage.appInfo's) and of `driver`, the
+// Vulkan driver chosen in Settings (android.ini's vulkan_driver). Else the check runs again.
+bool gpu_report_current(const std::string& report, const std::string& app, const std::string& driver);
 
 struct Facts {
     Caps caps = Caps::linux_caps();

@@ -71,8 +71,9 @@ struct LightDraw {
     bool tile = false;       // ground that repeats and mirrors
     bool bright = false;     // the stage is a bright room: what a surface mirrors is added to it as light, not as the screen shows it
     bool lamps_under = false; // water with lamps in it (RoomLight::lamps_in_water), or what its waves throw on the bottom
+    bool studio = false;     // a fighter's intro is on (gpu/studio.h), and this is no fighter's: a stage's draw keeps the title's light
     bool stands = false;     // no fighter and none of its people: what the title gives a key light of its own there is a part of the stage
-    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5 | uint64_t{bright} << 6 | uint64_t{lamps_under} << 7) * 0x9E3779B97F4A7C15ull; }
+    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5 | uint64_t{bright} << 6 | uint64_t{lamps_under} << 7 | uint64_t{studio} << 8) * 0x9E3779B97F4A7C15ull; }
     uint64_t base_key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
@@ -112,7 +113,7 @@ struct TracedFrame {
     Address half, beams;         // for 2 x 2 pixels: the mirror's rays and their mean (2 + 2 words); the beams' light and depth (2 words)
     Address reach, air_still;    // how far each beam's lamp shines (64 x 64 ways each); the air's light without the bursts
     Address bursts, air_bursts;  // the bursts' shares: two words a point; nine times eight half floats a point of the air
-    Address field, more_tables;  // a word a pixel: the finished light on ground that repeats (RoomLight::Field; 0: something else); none: no such ground
+    Address field, more_tables;  // a word a pixel: the finished light on ground that repeats (RoomLight::Field; 0: something else), none: no such ground; the wall behind a fighter in his intro (studio::Light::Tables::rim), none: no intro
     uint32_t counts[4];          // triangles, points, meshes, lamps
     uint32_t more_counts[4];     // bulbs, the air's points, pictures, frame number
     uint32_t many[4];            // moving things, beams, bursts, words of the vertices' light

@@ -942,7 +942,11 @@ attachment formats and blend state.
   the same route found all 100 of its pipelines in the cache (6.6 ms in
   all) and stopped
   only where a warm start does. On a desktop (an emptied cache, the record
-  of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
+  of a run before) the first stage's frame took 61 ms instead of 1.13 s.
+  With the traced light on it also keeps the light's forms of the shaders and
+  lists of what each stage and each fighter needed ("Traced light", below);
+  `--precompile` makes those too where `TTT2_RT_LIGHT` is set for it.
+  `TTT2_SHADER_RECORD=0`: the game
   neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
   Android's background making regardless of the setting.
 
@@ -993,6 +997,19 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   pieces of the stage meet have no light at all; they are known at load by
   lying in one plane and looking at each other (`RoomLight::mark_joints`),
   and take the air's light when one of the two is hidden.
+- **The fighters' intros** (`gpu/studio.h`) are a stage of their own with
+  no room: a fighter, black, and behind him a wall of LEDs with a moving
+  picture. The title lights him by three lamps that do not know of it, one a
+  white light from behind that stands for the wall. Here the wall is the lamp.
+  Which picture comes is drawn by lot, so it is read off the title's own draw
+  of the wall in each frame: its corners, its sheet of moments, the moment
+  shown. Six lamps have the colours of its six parts, a mesh with those of its
+  128 cells is what mirrors see, and what makes the bright line round a body is
+  the grazing reflection of the wall there, by rays (`tl_graze`). The two lamps
+  in front are where the title has them, now with a size and a shadow. The room
+  is made in code before the first stage's; while an intro is on (the title's
+  entry stage runs, or the wall was drawn in the last frame) it takes the place
+  of the stage's, which stands ready behind it.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into
@@ -1062,7 +1079,7 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   gets past the room and the fighters.
 - **The stage's files** (`gpu/stage_load.cpp`): the room (triangles, places,
   materials, pictures) and its fireworks are read from the player's own game
-  when the title reads the stage's first file, on a thread of its own (about
+  when the stage of the next fight is decided, on a thread of its own (about
   a second). `stage_files`
   reads the formats, `stage_scene` puts a `RoomScene` together, and
   `gpu/stages/` holds what no file says, a file for each stage: which models
@@ -1070,8 +1087,60 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   each kind is. CMake puts the files' functions in one list (`all_hands()`):
   a new stage is a new file and changes no other. Another version of the
   files is refused (their number of triangles).
-- **One stage at a time**: the first file the title reads of a stage in that
-  list says that it is wanted. The room of the stage before is let go once
+- **It is made in the load screen** (`title/stage_light.cpp`,
+  `gpu/light_wait.h`). The stage's number stands in the title's mode manager
+  as soon as it is decided: at the stage screen's confirm, or in the load
+  screen's first state in the modes that choose it themselves. That is 2.5 to
+  4.5 s before the title reads the stage's first file (it loads the fighters
+  first), which still says it too. The load screen's picture then stays until
+  the room, the place behind its break and the shaders (next point) are there:
+  it goes on moving, sounds are loaded meanwhile. Measured on an RX 9060 XT:
+  all of it is there 3.5 to 6.3 s after the confirm, and the load screen,
+  which takes 7.3 s anyway, is no longer than before (a player who skips its
+  picture may wait up to a second or two). After 10 s of waiting it ends in
+  any case and the fight begins as it can; nothing waits with the light off, on a stage without one, if it
+  failed, online, or for the same stage again.
+- **The shaders of the coming fight** (`gpu/vulkan/draw.cpp`, "ahead"). The
+  title's shaders in the light's form take the driver 110 ms each, eight times
+  what the title's own take, and a fight's first picture needs 50 to 100. The
+  shaders' record (above) keeps for each stage and each fighter what was drawn
+  with them, shaders and pipelines, the light's forms by the title's shader
+  and what the light knows of the draw. In the load screen all of it is made
+  on as many threads as the processor has but three, and put where the draws
+  look for it. A fighter's lit draws are filed under the fighter, not under the
+  stage they were first seen on, and what every match has (the set of the
+  intros, the shaders that skin fighters) has a list of its own. What neither a
+  list nor the next point names is made
+  together, on the same threads, when the lit scene first asks for it: the
+  draws are left out, and a picture that lacks some is not shown (`together_`,
+  eight pictures at most; what a shown picture already went without does not
+  hold a later one). Arcade decides its next match while the scene of the last
+  one is still drawn: only a scene that begins after that ends the making.
+  Measured, Hall of Judgement with an empty shader
+  cache: the first two pictures took 6.7 s; now 0.18 s with the lists, about
+  2 s without (before the next point).
+- **Fighters and stages nobody played yet** (`title/unseen.cpp`,
+  `Renderer::draw_unseen`). A list can only name what was drawn before. But some
+  two seconds before the first intro all fighters, the intros' set and the whole
+  stage stand in the title's scene, hidden. While the VS picture stays, the
+  title's own render functions are called for the hidden parts, with "visible"
+  answered for them; their commands stand between two markers
+  (`pm4::kHleUnseen`), and the renderer reads from each draw's registers which
+  shaders and pipeline it needs, begins them on its threads and draws nothing.
+  First what the intros show, then the fight. A later draw whose key differs
+  only by what other draws left in the registers finds the shader made here
+  (`plain_key()`; `TTT2_CHECK_SHADERS=1` compares each such pair). Only with the
+  light on. Measured on an RX 9060 XT, four fighters and a stage never played,
+  empty cache: about 137 pipelines in 3.7 to 4.2 s behind the VS picture. In the
+  next match, with other new fighters on another new stage, the second intro
+  began with pictures of 123 and 50 ms (before: 0.9 s), the fight with 42, 174
+  and 80 ms (1.7 s), the partner's first tag-in with 40 ms (0.4 to 1.0 s). Most
+  of an intro's first picture, 0.1 to 0.23 s, is the title setting up hair and
+  cloth, the same with the light off. Not found this way: parts of a stage that
+  appear late, and hit effects.
+- **One stage at a time**: the stage decided last, or the first file the title
+  reads of a stage in that
+  list, says that it is wanted. The room of the stage before is let go once
   it is no longer shown, then the new one is made. A place that exists in
   another dress as well (`Hand::twins`) would be taken for this one by its
   marks: once the twin's files were read, the title's light is on.
@@ -4114,7 +4183,13 @@ snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
 at High only), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
 off: [traced light](#traced-light-experimental-off)). `--dlss5-check` answers for both: `rays` is 1 where the card has all
 the light needs (`vk::ray_light_lacks`), else 0 with the first thing missing in `rays_lack`; the launcher greys its Ray
-tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64; `ray_tracing_row` in `launcher/model/settings.cpp`).
+tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64, and Android; `ray_tracing_row` in
+`launcher/model/settings.cpp`). The Android app has no game program to run for an answer: its GPU check asks each driver
+the same list of needs (`gpu/vulkan/ray_needs.h`, the one the game asks) and writes "Ray tracing on DEVICE: yes" or "...:
+no, it lacks WHAT" for each; the launcher reads the line of the driver the game takes (`gpu_report_answer` in
+`launcher/model/facts.cpp`) and has the check run again when its report is from another version of the app or of another
+choice of driver (`gpu_report_current`). Only a game of this launcher's build is taken to know the setting, as on
+computers. The launcher's Android Graphics leave it as it is.
 <a id="dlss-5"></a>**DLSS 5.** `dlss5 = on` (default off; computers only) turns neural rendering on, on x86-64 Linux and
 Windows with RDNA 4 (AMD Radeon RX 9000 series). Nothing of it is in this repository or a release but our plugin's source
 (`plugins/nr`): the launcher builds that on the player's PC from DLSSNR-AMD's source (MIT), which it fetches, and has
@@ -4323,6 +4398,8 @@ debugging:
 | `TTT2_SHADER_RECORD=0` | the shaders' record neither added to nor used by the game (`--precompile` still reads it) |
 | `TTT2_SHADER_WARMUP=1` / `0` | Android: the record's pipelines made in the background at the start, or not, whatever "Prepare shaders before playing" says |
 | `TTT2_RECORD_THREADS=<n>` | Android: threads of that background making (4 at most by default) |
+| `TTT2_UNSEEN=<parts>` | the hidden parts of the coming fight asked for in one picture of the load screen, without the traced light too; `0`: never |
+| `TTT2_CHECK_SHADERS=1` | a shader taken for one made ahead (it differs only by what other draws left in the registers) is translated all the same and compared; a line where it is another |
 | `TTT2_TRACE_SHADERS=1` | first uses of shaders and pipelines: their class, their cost, frames over 25 ms, totals every 10 s |
 | `TTT2_TRACE_INTERP=1`, `TTT2_TRACE_PACING=1` | draw matching, carried targets; frame readiness, swap times after the vblank |
 | `TTT2_PROFILE_AT=<s>` | GPU time of every operation of one frame |

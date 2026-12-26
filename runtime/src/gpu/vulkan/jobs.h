@@ -5,7 +5,8 @@
 // on whichever thread asks for it finished first: finish() takes a job no
 // worker has started and runs it there, else waits for the worker that has
 // it. So a job may finish other jobs (a pipeline its shaders) without a
-// deadlock: whoever waits, waits on a job that is running.
+// deadlock: whoever waits, waits on a job that is running. A job may be
+// another pool's.
 
 #include <atomic>
 #include <condition_variable>
@@ -23,6 +24,7 @@ public:
     struct Job {
         std::function<void()> run;
         std::atomic<uint8_t> state{0}; // 0 queued, 1 running, 2 done
+        JobPool* pool = nullptr;       // whose it is
     };
     using Ref = std::shared_ptr<Job>;
 
@@ -31,8 +33,14 @@ public:
     JobPool& operator=(const JobPool&) = delete;
     ~JobPool() { stop(); }
 
-    void start(unsigned threads) {
-        for (unsigned i = 0; i < threads; ++i) workers_.emplace_back([this] { work(); });
+    // (`first`: what each of the threads does before its first job.)
+    void start(unsigned threads, std::function<void()> first = {}) {
+        for (unsigned i = 0; i < threads; ++i) {
+            workers_.emplace_back([this, first] {
+                if (first) first();
+                work();
+            });
+        }
     }
 
     // Jobs still queued are dropped (finish() can still run one); the
@@ -51,6 +59,7 @@ public:
     Ref submit(std::function<void()> run) {
         Ref job = std::make_shared<Job>();
         job->run = std::move(run);
+        job->pool = this;
         {
             std::lock_guard lock(mutex_);
             queue_.push_back(job);
@@ -62,10 +71,11 @@ public:
     static bool done(const Ref& job) { return job->state.load(std::memory_order_acquire) == 2; }
 
     // Returns with the job done. True: it ran here.
-    bool finish(const Ref& job) {
-        if (take(*job)) return true;
-        std::unique_lock lock(mutex_);
-        finished_.wait(lock, [&] { return done(job); });
+    static bool finish(const Ref& job) {
+        JobPool& pool = *job->pool;
+        if (pool.take(*job)) return true;
+        std::unique_lock lock(pool.mutex_);
+        pool.finished_.wait(lock, [&] { return done(job); });
         return false;
     }
 

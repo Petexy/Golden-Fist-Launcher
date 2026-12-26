@@ -8,6 +8,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <string_view>
 
 #if defined(__ANDROID__)
 #include "utf8_path.h"
@@ -81,6 +82,23 @@ Caps Caps::windows_caps() {
                      TaskKind::kLauncherFiles, TaskKind::kExportFile, TaskKind::kFileImport, TaskKind::kDlss5};
     c.close_policy = ClosePolicy::kRefuse;
     c.platform_name = "Windows";
+    return c;
+}
+
+Caps Caps::phone_caps() {
+    Caps c = linux_caps(Processor::aarch64);
+    c.phone = true;
+    c.uninstall = false;            // (the app's storage: Android's app settings clear it)
+    c.prerequisites_listed = false; // (nothing to install on a phone: the tools are in the app)
+    c.packages_download = false;
+    c.game_outside = false; // (only the app starts the game)
+    c.file_first = true;    // (no Tekken 7/8 on a phone: a file of fighters made on a PC)
+    c.fsr3 = c.fsr4 = c.fsr4_get = false; // (a phone's game has no FSR)
+    c.gsr1 = true;
+    c.dlss5 = false;
+    c.ray_tracing = true;
+    c.cancellable = {TaskKind::kInstall, TaskKind::kUpdate, TaskKind::kFileImport, TaskKind::kImport, TaskKind::kRemove};
+    c.platform_name = "Android";
     return c;
 }
 
@@ -173,6 +191,30 @@ Dlss5Check parse_dlss5_check(const std::string& output) {
         c.rays_lack = (*v)["rays_lack"].string();
     }
     return c;
+}
+
+std::string gpu_report_answer(const std::string& report) {
+    constexpr std::string_view kRays = "Ray tracing on ", kYes = ": yes", kNo = ": no, it lacks ";
+    std::string answer;
+    std::istringstream lines(report);
+    for (std::string line; std::getline(lines, line);) {
+        // (The part of the driver the game takes, "== NAME (the driver the game takes)": the phone's own is not it.)
+        if (line.starts_with("== ")) answer.clear();
+        if (!line.starts_with(kRays)) continue;
+        const std::string said = line.substr(kRays.size());
+        const size_t no = said.rfind(kNo);
+        const bool yes = no == std::string::npos;
+        if (yes && !said.ends_with(kYes)) continue;
+        answer = "{\"dlss5\": 1, \"ok\": false, \"reason\": \"system\", \"gpu\": " +
+                 json::quote(said.substr(0, yes ? said.size() - kYes.size() : no)) + ", \"rays\": " + (yes ? "1" : "0") +
+                 ", \"rays_lack\": " + json::quote(yes ? std::string() : said.substr(no + kNo.size())) + "}";
+    }
+    return answer;
+}
+
+bool gpu_report_current(const std::string& report, const std::string& app, const std::string& driver) {
+    if (report.substr(0, report.find('\n')) != app) return false;
+    return report.find("\nVulkan driver in Settings: " + driver + "\n") != std::string::npos;
 }
 
 Fsr4Files fsr4_files(const fs::path& folder, const fs::path& lock) {

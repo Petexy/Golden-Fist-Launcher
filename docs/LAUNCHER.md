@@ -94,7 +94,8 @@ its last lines are shown on Home: attach that file to a report.
   fills a screen that is not 16:9 (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
   (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
   shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
-  and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling is a choice of its own.
+  and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling and Ray tracing are choices of
+  their own, which no Graphics changes.
 - **Upscaling**: the game draws at Resolution's size and the upscaler makes the picture at Upscale to's size, which is
   also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large as
   Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
@@ -121,9 +122,10 @@ its last lines are shown on Home: attach that file to a report.
   the same at 120 fps with FSR 4; on integrated graphics it costs far more. At 60 fps the row is greyed and says so; on
   a graphics card that is too slow for it or lacks what it needs, the game draws the frames and
   its log says why.
-- <a id="ray-tracing"></a>**Ray tracing** on an x86-64 computer whose graphics card has it: rays from the lamps, fires
+- <a id="ray-tracing"></a>**Ray tracing** on an x86-64 computer whose graphics card has it, and as an experiment [on
+  phones](#ray-tracing-on-a-phone) whose graphics chip has it: rays from the lamps, fires
   and sky each stage shows light the fight, in place of the game's own light, with real shadows and with colours that
-  reach the fighters. Every stage has it; menus and the characters' intros keep the game's light. Off unless you turn it
+  reach the fighters. Every stage has it, and so have the characters' intros, where the wall of lights behind them shines on them; menus keep the game's light. It is made while the fight loads: the VS screen can stay a little longer for it, 10 seconds at most. Off unless you turn it
   on; High also traces the light of more lamps and the shade where things meet, Low is a little faster. The launcher asks
   the installed game whether this PC's card can when Settings opens, and greys the row with the reason where it cannot;
   a game that cannot after all keeps its own light and says why in its log. It is hard work for the graphics card: with
@@ -522,8 +524,27 @@ from the driver's answers, and it cannot) ends the game at once; the launcher st
 {name}** (one row per driver, pressed twice) takes a driver out of the app; if the
 game takes it, Vulkan driver goes back to Automatic. Pipelines are kept for each driver apart: Prepare shaders before
 playing makes them for the driver chosen (another driver's are of no use to it), and a driver chosen again finds its
-own. The GPU check (Check the GPU again) checks the driver chosen. On Linux and Windows the game uses the PC's own
-driver: there is no such row.
+own. The GPU check checks the driver chosen, and runs again by itself when you choose another or the app is updated. On
+Linux and Windows the game uses the PC's own driver: there is no such row.
+
+### Ray tracing on a phone
+
+**Settings > Display > Ray tracing** (Off, Low or High) is there on phones too, marked Experimental: the fights lit by rays
+from each stage's own lamps, fires and sky, [as on a computer](#ray-tracing). It is off unless you turn it on, and no
+Graphics setting turns it on.
+
+- **It needs a phone whose Vulkan driver offers ray queries** (`VK_KHR_ray_query`), for example one with an Adreno 740, an
+  Adreno 750 or an Adreno of the 800 series. The app's GPU check finds out, for the driver the game takes; where that one
+  cannot, the row is greyed and says what is missing. Another driver may have it: choose it in [Vulkan
+  driver](#vulkan-driver) and the row follows. While the check runs, the row says so.
+- **It is slow.** The light was made for a computer's graphics card, and it is very hard work even for the fastest phones:
+  expect far fewer frames a second, a hot phone and a battery that empties quickly. On a Snapdragon 8 Gen 3 (Adreno 750)
+  a practice fight on Winter Palace ran at about 12 fps at 1280 × 720 on Low, and at 12 to 14 from 960 × 540. Try Low
+  first, and lower the Resolution.
+- An installed game that another version of the app built does not know the setting: update the game first.
+
+If the picture looks wrong, turn it off, and [tell us](https://github.com/Petexy/Golden-Fist-Launcher/issues) with the GPU
+check and the game's log (both have a Share row in Settings > Launcher).
 
 ## Languages
 

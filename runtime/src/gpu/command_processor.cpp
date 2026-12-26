@@ -323,10 +323,30 @@ void advance_stream_out(uint32_t vertices) {
     }
 }
 
+uint32_t g_unseen = 0; // (between two kHleUnseen: 1 as in the intros, 2 as in the fight)
+std::atomic<uint32_t> g_unseen_through{0};
+
 void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t header_address, int depth) {
     const auto arg = [&](uint32_t i) { return rd32(payload + i * 4); };
+    if (g_unseen != 0) {
+        const bool fight = g_unseen == 2;
+        switch (opcode) { // (the title's operations on pictures: not now)
+        case pm4::kHleClearColor: case pm4::kHleClearDepthStencil: case pm4::kHleCopySurface: case pm4::kHleResolveColor:
+        case pm4::kHleExpandDepth: case pm4::kHleConvertDepth: case pm4::kHleCopyColorToScan:
+            return;
+        case pm4::kDrawIndexAuto: g_backend->draw_unseen(*g_regs, {Draw::kAuto, arg(0), 0, (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], (arg(1) & (1u << 6)) != 0}, fight); return;
+        case pm4::kDrawIndex2: g_backend->draw_unseen(*g_regs, {Draw::kIndexBuffer, arg(3), arg(1), (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], false}, fight); return;
+        case pm4::kDrawIndexImmd: g_backend->draw_unseen(*g_regs, {Draw::kImmediate, arg(0), payload + 8, (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], false}, fight); return;
+        case pm4::kHleSwapBuffers: g_unseen = 0; break; // (never: its end was lost)
+        default: break;
+        }
+    }
     switch (opcode) {
     case pm4::kNop:
+        break;
+    case pm4::kHleUnseen:
+        g_unseen = arg(0);
+        if (g_unseen == 0) g_unseen_through = arg(1);
         break;
     case pm4::kContextControl:
         g_load_control = arg(0);
@@ -680,6 +700,8 @@ uint64_t last_submitted_timestamp() {
     std::lock_guard lock(g_queue_mutex);
     return g_submitted;
 }
+
+uint32_t unseen_through() { return g_unseen_through; }
 
 uint64_t retired_timestamp() {
     os::KernelLock lock(os::kernel_mutex());

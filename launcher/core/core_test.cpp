@@ -1211,6 +1211,17 @@ void test_display(const fs::path& root) {
               gpu_tier("Device: Adreno (TM) 6") == GpuTier::kMedium && gpu_tier("no device line") == GpuTier::kMedium &&
               gpu_tier("") == GpuTier::kMedium,
           "display: a phone's GPU tier");
+    // Android's Graphics and Ray tracing: none turns it on or off, and with it on each is still known for what it is.
+    for (const GpuTier tier : {GpuTier::kLow, GpuTier::kMedium, GpuTier::kHigh}) {
+        check(with_graphics({}, tier).ray_tracing == display::RayTracing::kOff && graphics_of(with_graphics({}, tier)) == tier,
+              "display: Graphics leave Ray tracing off");
+        for (const display::RayTracing rays : display::kRayTracings) {
+            display::Settings s;
+            s.ray_tracing = rays;
+            s = with_graphics(s, tier);
+            check(s.ray_tracing == rays && graphics_of(s) == tier, "display: Graphics leave Ray tracing as it is");
+        }
+    }
 
     // What the page says of the monitors: figures only when the game surely
     // goes by them (one monitor; with more, every one below 100 Hz).

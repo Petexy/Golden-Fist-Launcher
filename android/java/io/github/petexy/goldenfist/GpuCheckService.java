@@ -14,7 +14,8 @@ import java.nio.charset.StandardCharsets;
  * lack (libttt2check.so, the rules of the game's renderer), with the driver the game's activity would choose
  * (GameActivity.chooseDriver: Turnip on the Adreno GPUs it runs, else the phone's own; or the custom driver chosen).
  * In the ":check" process: a driver that crashes ends only it. The report goes to files/logs/gpu-check.txt, which the
- * launcher shows and shares. With "driver" = ID it checks a driver the player is installing instead
+ * launcher shows and shares, and reads for Settings > Display > Ray tracing ("Ray tracing on ..."); it runs the check
+ * again when the report is from another version of the app or of another choice of driver. With "driver" = ID it checks a driver the player is installing instead
  * (DriverStore.checkInThisProcess: its driver.txt says what it found). One at a time, in the order asked; the
  * process ends after the last. adb can start it on a test phone: `am startservice -n PACKAGE/.GpuCheckService`.
  */
@@ -70,6 +71,9 @@ public class GpuCheckService extends Service {
                 out.append("\n== ").append(d.name).append(" (the driver the game takes)\n").append(report(d.handle, d.name));
             }
             out.append("\nThe game takes: ").append(d.said).append('\n');
+            // (The launcher runs the check again when Settings names another by now: launcher/model/facts.cpp,
+            // gpu_report_current.)
+            out.append("Vulkan driver in Settings: ").append(d.setting).append('\n');
         } catch (Throwable e) {
             out.append("The check could not run: ").append(e).append('\n');
         }

@@ -470,7 +470,7 @@ std::string format(const Settings& settings) {
     text += std::string("dlss5 = ") + (settings.dlss5 ? "on" : "off") +
             "  # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)\n";
     text += "ray_tracing = " + std::string(name_of(settings.ray_tracing)) +
-            "  # off, low or high: the fights lit by rays from each stage's own lamps, on a graphics card with ray tracing (computers)\n";
+            "  # off, low or high: the fights lit by rays from each stage's own lamps, where the graphics card or a phone's chip has ray tracing\n";
     return text;
 }
 

@@ -747,8 +747,10 @@ SettingRow remove_made_row(const Facts& facts, Made what) {
 }
 
 // Ray tracing (display.ini's ray_tracing): Off, Low or High, greyed with the reason where the installed game says this
-// PC's card cannot (--dlss5-check says both). Off unless the player turns it on; on, it can always be changed. (A game
-// that gives no answer: a choice all the same, for the game itself then keeps its own light where the card cannot.)
+// PC's card cannot (--dlss5-check says both; on a phone the app's GPU check: gpu_report_answer). Off unless the player
+// turns it on; on, it can always be changed. (A game that gives no answer: a choice all the same, for the game itself
+// then keeps its own light where the card cannot.) A phone's row is an experiment, and says how slow it is before it is
+// turned on.
 SettingRow ray_tracing_row(const Facts& facts, const display::Settings& s) {
     const Dlss5Check& c = facts.dlss5_check;
     using State = Dlss5Check::State;
@@ -770,7 +772,13 @@ SettingRow ray_tracing_row(const Facts& facts, const display::Settings& s) {
     if (c.state == State::kNotAsked || (c.state == State::kKnown && c.rays < 0))
         why = tr("settings.ray_tracing_older_game", "Ray tracing needs this launcher's version of the game: update the game first.");
     else if (c.state == State::kAsking)
-        why = tr("settings.dlss5_checking", "Checking whether this PC can run it…");
+        why = facts.caps.phone ? tr("settings.ray_tracing_checking_phone", "Checking whether this phone can run it…")
+                               : tr("settings.dlss5_checking", "Checking whether this PC can run it…");
+    else if (c.state == State::kKnown && c.rays == 0 && facts.caps.phone)
+        why = tr("settings.ray_tracing_cannot_phone",
+                 "Ray tracing does not work on this phone: {gpu} or its driver lacks {what}.",
+                 {{"gpu", c.gpu.empty() ? tr("settings.ray_tracing_this_gpu_phone", "the graphics chip") : c.gpu},
+                  {"what", c.rays_lack}});
     else if (c.state == State::kKnown && c.rays == 0)
         why = tr("settings.ray_tracing_cannot", "Ray tracing does not work on this PC: {gpu} or its driver lacks {what}.",
                  {{"gpu", c.gpu.empty() ? tr("settings.ray_tracing_this_gpu", "the graphics card") : c.gpu}, {"what", c.rays_lack}});
@@ -781,7 +789,20 @@ SettingRow ray_tracing_row(const Facts& facts, const display::Settings& s) {
     } else if (!why.empty()) {
         note(why, Tone::kWarning);
     }
-    if (facts.caps.windows) row.mark = tr("settings.experimental", "Experimental");
+    if (facts.caps.windows || facts.caps.phone) row.mark = tr("settings.experimental", "Experimental");
+    if (facts.caps.phone) {
+        // (Its cost first, wherever it can be turned on; what was measured on phones belongs at that text's end.)
+        if (row.control.enabled)
+            note(tr("settings.ray_tracing_cost_phone",
+                    "Very hard work even for the fastest phones: expect far fewer frames a second (about 12 on a Snapdragon "
+                    "8 Gen 3), a hot phone and a battery that empties quickly. Try Low first, and lower the Resolution."),
+                 Tone::kWarning);
+        note(tr("settings.ray_tracing_tested_phone",
+                "Made on a Linux PC with a Radeon RX 9060 XT; on phones it is an experiment. If something looks wrong, "
+                "turn it off."),
+             Tone::kDim);
+        return row;
+    }
     note(tr("settings.ray_tracing_tested", "Made and tested on Linux with a Radeon RX 9060 XT. Other graphics cards and Windows "
                                            "are untested: if something looks wrong, turn it off."),
          facts.caps.windows ? Tone::kWarning : Tone::kDim);

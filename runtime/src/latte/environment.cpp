@@ -92,6 +92,21 @@ struct Hasher {
 
 } // namespace
 
+ShaderEnvironment plain_environment(const ShaderEnvironment& env, uint32_t textures) {
+    ShaderEnvironment plain = env;
+    for (uint32_t slot = 0; slot < std::size(plain.textures); ++slot) {
+        if (!((textures >> slot) & 1)) plain.textures[slot] = {};
+    }
+    for (int t = 0; t < 8; ++t) {
+        if (((env.cb_shader_mask >> (t * 4)) & 0xF) == 0) plain.color_kind[t] = TextureKind::kFloat;
+    }
+    for (uint8_t& s : plain.vs_out_semantic) {
+        const auto takes = [&](const ShaderEnvironment::PsInput& in) { return in.semantic == s; };
+        if (std::none_of(env.ps_inputs, env.ps_inputs + env.ps_input_count, takes)) s = 0xFF;
+    }
+    return plain;
+}
+
 uint64_t environment_key(const ShaderEnvironment& env) {
     Hasher h;
     h.add(static_cast<uint64_t>(env.stage));

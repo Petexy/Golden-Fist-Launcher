@@ -347,6 +347,21 @@ target_compile_features(leave_out_test PRIVATE cxx_std_20)
 target_compile_options(leave_out_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME leave_out_test COMMAND leave_out_test)
 
+# The load screen that waits for the stage's traced light (gpu/light_wait.h).
+add_executable(light_wait_test light_wait_test.cpp)
+target_include_directories(light_wait_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(light_wait_test PRIVATE cxx_std_20)
+target_compile_options(light_wait_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME light_wait_test COMMAND light_wait_test)
+
+# Threads that finish each other's jobs (gpu/vulkan/jobs.h).
+add_executable(jobs_test jobs_test.cpp)
+target_include_directories(jobs_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(jobs_test PRIVATE cxx_std_20)
+target_compile_options(jobs_test PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(jobs_test PRIVATE Threads::Threads)
+add_test(NAME jobs_test COMMAND jobs_test)
+
 # The ray traced shadows' parts that need no GPU (latte/shadow_lookup.h, gpu/vulkan/ray_shadow_math.h).
 if(TARGET cafe_latte)
     add_executable(ray_shadow_test ray_shadow_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/vulkan/memory_watch.cpp)
@@ -363,6 +378,14 @@ if(TARGET cafe_latte)
     target_compile_options(traced_light_test PRIVATE -UNDEBUG -Wall -Wextra)
     target_link_libraries(traced_light_test PRIVATE cafe_latte)
     add_test(NAME traced_light_test COMMAND traced_light_test)
+
+    # And the studio of the fighters' intros (gpu/studio.h).
+    add_executable(studio_test studio_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/studio.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/room_light.cpp
+                   ${CMAKE_SOURCE_DIR}/runtime/src/gpu/stage_files.cpp)
+    target_include_directories(studio_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+    target_compile_features(studio_test PRIVATE cxx_std_20)
+    target_compile_options(studio_test PRIVATE -UNDEBUG -Wall -Wextra)
+    add_test(NAME studio_test COMMAND studio_test)
 
     # What the processor does of tracing a room's light (gpu/vulkan/room_tracer.h).
     find_package(Vulkan)
@@ -427,6 +450,17 @@ else()
     target_link_libraries(dlss5_test PRIVATE OpenSSL::Crypto)
 endif()
 add_test(NAME dlss5_test COMMAND dlss5_test)
+
+# What the light by rays needs of a Vulkan device, asked of made-up drivers (gpu/vulkan/ray_needs.h; the headers only,
+# no driver is loaded).
+find_package(Vulkan)
+if(Vulkan_INCLUDE_DIRS)
+    add_executable(ray_needs_test ray_needs_test.cpp)
+    target_include_directories(ray_needs_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${Vulkan_INCLUDE_DIRS})
+    target_compile_features(ray_needs_test PRIVATE cxx_std_20)
+    target_compile_options(ray_needs_test PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    add_test(NAME ray_needs_test COMMAND ray_needs_test)
+endif()
 
 # Neural rendering's test panel: its steps, keys and the line it prints (gpu/nr_panel.h).
 add_executable(nr_panel_test nr_panel_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/nr_panel.cpp
