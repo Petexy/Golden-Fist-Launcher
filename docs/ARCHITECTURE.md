@@ -942,7 +942,11 @@ attachment formats and blend state.
   the same route found all 100 of its pipelines in the cache (6.6 ms in
   all) and stopped
   only where a warm start does. On a desktop (an emptied cache, the record
-  of a run before) the first stage's frame took 61 ms instead of 1.13 s. `TTT2_SHADER_RECORD=0`: the game
+  of a run before) the first stage's frame took 61 ms instead of 1.13 s.
+  With the traced light on it also keeps the light's forms of the shaders and
+  lists of what each stage and each fighter needed ("Traced light", below);
+  `--precompile` makes those too where `TTT2_RT_LIGHT` is set for it.
+  `TTT2_SHADER_RECORD=0`: the game
   neither adds to the record nor uses it; `TTT2_SHADER_WARMUP=1` or `0`:
   Android's background making regardless of the setting.
 
@@ -1061,7 +1065,7 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   gets past the room and the fighters.
 - **The stage's files** (`gpu/stage_load.cpp`): the room (triangles, places,
   materials, pictures) and its fireworks are read from the player's own game
-  when the title reads the stage's first file, on a thread of its own (about
+  when the stage of the next fight is decided, on a thread of its own (about
   a second). `stage_files`
   reads the formats, `stage_scene` puts a `RoomScene` together, and
   `gpu/stages/` holds what no file says, a file for each stage: which models
@@ -1069,8 +1073,35 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   each kind is. CMake puts the files' functions in one list (`all_hands()`):
   a new stage is a new file and changes no other. Another version of the
   files is refused (their number of triangles).
-- **One stage at a time**: the first file the title reads of a stage in that
-  list says that it is wanted. The room of the stage before is let go once
+- **It is made in the load screen** (`title/stage_light.cpp`,
+  `gpu/light_wait.h`). The stage's number stands in the title's mode manager
+  as soon as it is decided: at the stage screen's confirm, or in the load
+  screen's first state in the modes that choose it themselves. That is 2.5 to
+  4.5 s before the title reads the stage's first file (it loads the fighters
+  first), which still says it too. The load screen's picture then stays until
+  the room, the place behind its break and the shaders (next point) are there:
+  it goes on moving, sounds are loaded meanwhile. Measured on an RX 9060 XT:
+  all of it is there 3.5 to 6.3 s after the confirm, and the load screen,
+  which takes 7.3 s anyway, is no longer than before (a player who skips its
+  picture may wait up to a second or two). After 10 s of waiting it ends in
+  any case and the fight begins as it can; nothing waits with the light off, on a stage without one, if it
+  failed, online, or for the same stage again.
+- **The shaders of the coming fight** (`gpu/vulkan/draw.cpp`, "ahead"). The
+  title's shaders in the light's form take the driver 110 ms each, eight times
+  what the title's own take, and a fight's first picture needs 50 to 100. The
+  shaders' record (above) keeps for each stage and each fighter what was drawn
+  with them, shaders and pipelines, the light's forms by the title's shader
+  and what the light knows of the draw. In the load screen all of it is made
+  on as many threads as the processor has but three, and put where the draws
+  look for it. What no list names (a stage's first fight ever) is made
+  together, on the same threads, when the lit scene first asks for it: the
+  draws are left out, and a picture that lacks some is not shown (`together_`,
+  eight pictures at most). Measured, Hall of Judgement with an empty shader
+  cache: the first two pictures took 6.7 s; now 0.18 s with the lists, about
+  2 s without.
+- **One stage at a time**: the stage decided last, or the first file the title
+  reads of a stage in that
+  list, says that it is wanted. The room of the stage before is let go once
   it is no longer shown, then the new one is made. A place that exists in
   another dress as well (`Hand::twins`) would be taken for this one by its
   marks: once the twin's files were read, the title's light is on.

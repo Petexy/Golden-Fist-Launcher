@@ -1,0 +1,100 @@
+#pragma once
+
+// What the title's load screens and the traced light (gpu/vulkan/ray_light.cpp)
+// tell each other. The title: which stage the next fight has, as soon as it is
+// decided (title/stage_light.cpp), some seconds before it reads the stage's
+// first file; the renderer begins the stage's light then. And its load screen
+// asks each frame whether it is to stay: until all of the light is there, so
+// that nothing of it is left to be made while intros or a fight run.
+//
+// It stays a limited time, whatever goes wrong with the light. Without one
+// (put off, a card that cannot, a stage without) nobody serves, and every
+// answer is no.
+
+#include <array>
+#include <cstdint>
+#include <mutex>
+
+namespace cafe::gpu {
+
+namespace stage {
+struct Hand;
+}
+
+class LightWait {
+public:
+    using Fighters = std::array<uint32_t, 4>; // by the title's records, from 1; 0: none
+    struct Asked {
+        const stage::Hand* hand = nullptr; // none: a stage without traced light
+        Fighters fighters{};
+        uint64_t turn = 0; // another number: another stage or other fighters
+    };
+    static constexpr double kLongest = 10000; // ms, from the load screen's first question on
+
+    // The renderer, on any thread: somebody makes stages' light.
+    void serve() {
+        std::lock_guard lock(mutex_);
+        served_ = true;
+    }
+
+    bool served() {
+        std::lock_guard lock(mutex_);
+        return served_;
+    }
+
+    // The title: the next fight's stage is decided. (Said again for the same one: nothing new, a rematch.)
+    void decide(const stage::Hand* hand, const Fighters& fighters) {
+        std::lock_guard lock(mutex_);
+        held_since_ = -1;
+        held_for_ = 0;
+        gave_up_ = false;
+        if (asked_.turn != 0 && asked_.hand == hand && asked_.fighters == fighters) return;
+        asked_ = {hand, fighters, asked_.turn + 1};
+    }
+
+    // The title: the load screen would end now if all is there. True: it is to stay a frame longer.
+    bool holds(double now_ms) {
+        std::lock_guard lock(mutex_);
+        if (!served_ || asked_.hand == nullptr || gave_up_ || (ready_ && ready_turn_ == asked_.turn)) return false;
+        if (held_since_ < 0) held_since_ = now_ms;
+        held_for_ = now_ms - held_since_;
+        gave_up_ = held_for_ > kLongest;
+        return !gave_up_;
+    }
+
+    Asked asked() {
+        std::lock_guard lock(mutex_);
+        return asked_;
+    }
+
+    // The renderer, each frame: whether all that was asked for in that turn is there, or never comes.
+    void answer(uint64_t turn, bool ready) {
+        std::lock_guard lock(mutex_);
+        ready_turn_ = turn;
+        ready_ = ready;
+    }
+
+    // How long the load screen has asked, and whether it goes on without the light (for the log).
+    double held_for() {
+        std::lock_guard lock(mutex_);
+        return held_for_;
+    }
+    bool gave_up() {
+        std::lock_guard lock(mutex_);
+        return gave_up_;
+    }
+
+private:
+    std::mutex mutex_;
+    Asked asked_;
+    bool served_ = false, ready_ = false, gave_up_ = false;
+    uint64_t ready_turn_ = 0;
+    double held_since_ = -1, held_for_ = 0;
+};
+
+inline LightWait& light_wait() {
+    static LightWait wait;
+    return wait;
+}
+
+} // namespace cafe::gpu

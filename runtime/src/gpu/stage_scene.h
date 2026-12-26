@@ -200,6 +200,8 @@ struct Hand {
 // function has its name (x.cpp: const Hand& x()). The build finds them
 // (runtime/CMakeLists.txt): a new stage is a new file and no other line.
 std::span<const Hand* const> all_hands();
+// The one of the title's stage of that number (as its mode manager has it); none: a stage without.
+const Hand* hand_of(uint32_t number);
 // Rosa Flamenco: the room, and the yard below its balcony once the rail broke.
 const Hand& bar();
 // Tulip Festival: a village and its meadow on a sunny day.

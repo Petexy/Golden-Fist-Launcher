@@ -40,6 +40,7 @@
 #include "gpu/latte.h"
 #include "gpu/gpu.h"
 #include "gpu/deep_snow.h"
+#include "gpu/light_wait.h"
 #include "gpu/picture_time.h"
 #include "gpu/room_light.h"
 #include "gpu/stage_fireworks.h"
@@ -1455,9 +1456,19 @@ struct Renderer::LightMaking {
         double since = 0;
         RoomTracer* tracer = nullptr;
         std::atomic<const stage::Hand*> twin{nullptr}; // one was read that looks like this stage and is not
+
+        void want(const stage::Hand* hand) {
+            std::lock_guard lock(mutex);
+            wanted = hand;
+            if (making == hand) return;
+            since = now_ms();
+            if (tracer != nullptr) tracer->stop(), stopped = true; // (another stage's: nobody waits for it any more)
+            changed.notify_all();
+        }
     };
     std::shared_ptr<Wanted> state = std::make_shared<Wanted>();
     bool given = false;              // (the thread's own) the last it made was
+    std::atomic<bool> settled{false}; // the thread is through with the last stage it took up, whatever became of it
     std::atomic<bool> let_go{false}; // asked of the renderer: whatever it has of a stage
     std::atomic<RayLight*> made{nullptr};
     std::atomic<LightPlace*> made_broken{nullptr};
@@ -1480,14 +1491,10 @@ void Renderer::light_make() {
             if (std::find(hand->twins.begin(), hand->twins.end(), entry) != hand->twins.end()) state->twin = hand;
             if (entry != hand->first_entry) continue;
             state->twin = nullptr;
-            std::lock_guard lock(state->mutex);
-            state->wanted = hand;
-            if (state->making == hand) return;
-            state->since = now_ms();
-            if (state->tracer != nullptr) state->tracer->stop(), state->stopped = true; // (another stage's: nobody waits for it any more)
-            state->changed.notify_all();
+            state->want(hand);
         }
     });
+    light_wait().serve();
     light_making_->thread = std::thread([this, &making = *light_making_] {
         LightMaking::Wanted& state = *making.state;
         for (;;) {
@@ -1498,6 +1505,7 @@ void Renderer::light_make() {
                 if (state.over) return;
                 hand = state.making = state.wanted;
                 state.stopped = false;
+                making.settled = false;
                 making.let_go = true;
                 state.changed.wait(lock, [&] { return !making.let_go || state.over; });
                 if (state.over) return;
@@ -1505,12 +1513,24 @@ void Renderer::light_make() {
             }
             making.given = false;
             light_make_one(*hand);
+            making.settled = true;
             if (making.given) continue;
             std::lock_guard lock(state.mutex); // (tried again the next time its files are read, or at once if only another came between)
             state.making = nullptr;
             if (!state.stopped && state.wanted == hand) state.wanted = nullptr;
         }
     });
+}
+
+// The title has decided on a stage, before it reads the first of its files.
+void Renderer::light_want(const stage::Hand& hand) { light_making_->state->want(&hand); }
+
+// All of the light of the stage wanted last is in use, or it never will be.
+bool Renderer::light_settled() const {
+    const LightMaking& m = *light_making_;
+    std::lock_guard lock(m.state->mutex);
+    if (m.state->wanted == nullptr || rays_ == nullptr) return true; // (it failed)
+    return m.state->wanted == m.state->making && m.settled && !m.let_go && m.made == nullptr && m.made_broken == nullptr;
 }
 
 void Renderer::light_make_one(const stage::Hand& hand) {
@@ -1667,6 +1687,7 @@ void Renderer::light_scene() {
     }
     m.scene_last = now.picture;
     m.scene_at = now_ms();
+    if (!replaying_) scene_picture_ = frame_number_;
 }
 
 // (A draw of the scene, its second place there but not in use yet.)
@@ -1719,6 +1740,7 @@ void Renderer::light_made() {
         if (!light_on() && making.scene_last + LightMaking::kGap >= frame_number_ && !std::exchange(making.jumped, false)) return;
         light_->places[1] = light_making_->made_broken.exchange(nullptr);
         light_set(*light_->places[1]);
+        light_size(render_w_, render_h_);
         return;
     }
     if (light_making_->made == nullptr) return;
@@ -1726,6 +1748,7 @@ void Renderer::light_made() {
     const LightMaking& m = *light_making_;
     if (m.scene_last + LightMaking::kGap >= frame_number_ && m.scene_first + LightMaking::kBegun < frame_number_) return;
     light_ = light_making_->made.exchange(nullptr);
+    light_size(render_w_, render_h_); // (what it draws into: now, not in the scene's first picture)
 }
 
 // (On any thread, and with nothing of the renderer's that changes: a fresh
@@ -1819,6 +1842,8 @@ void Renderer::light_passes(RayLight& x, uint32_t many, bool bursts, bool beams)
     if (beams) {
         x.reach = pass(std::string(kReach));
         x.beam = pass(std::string(kBeams));
+        constexpr VkFormat kScene = VK_FORMAT_R8G8B8A8_UNORM; // (the scene's, as far as anybody has seen: light_beams() makes any other)
+        x.lay_beams.emplace(static_cast<uint32_t>(kScene), light_draw_pipeline(x.layout, head + std::string(kWholeVertex), head + std::string(kBeamsFragment), true, kScene));
     }
     x.draw = light_draw_pipeline(x.layout, head + std::string(kDrawVertex), head + looks + std::string(kDrawFragment));
     x.draw_things = light_draw_pipeline(x.layout, head + std::string(kThingVertex), head + std::string(kThingFragment));
@@ -2524,7 +2549,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     if (color == nullptr || depth == nullptr || color->height != 720 || depth->height != 720 || color->address == tv_address_) return false;
     if (x.place().deep_snow && d.source == Draw::kAuto && !((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) && vs->info.constant_bank_mask == 1u << kWorldBlock &&
         deep_snow::strip(d.count, (regs[kResourceBase + resource::kVsAttrib * resource::kWords * 4 + 8] >> 8) & 0x7FF)) {
-        if (x.prepared != x.pass) return false; // (no camera: as below)
+        if (x.prepared != x.pass && !together_left_) return false; // (no camera: as below)
         draw.vertex = {1u, 0u};       // (its first output is the colour, of four whole floats)
         draw.snow = draw.laid = true; // (laid: where our picture of it is a step behind, the ground's light)
         return true;
@@ -2583,8 +2608,9 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     // (Under the deep snow nobody sees it: no rays for that.)
     draw.tile = x.place().ground_mirrors && !blends && d.source == Draw::kIndexBuffer && d.count <= 6 && !draw.vertex.skinned && (x.snow_seen == 0 || !picture_time().within(x.snow_seen, 2));
     // The first draw with the light says where the camera is. One whose shader does not know that (hung from bones, or the
-    // deep snow) and that comes before any other has the title's look: in the picture in which the stage is first seen.
-    if (x.prepared != x.pass && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && (draw.vertex.colours != 0 || draw.vertex.ambient != 0 || draw.plain)) return false;
+    // deep snow) and that comes before any other has the title's look: in the picture in which the stage is first seen. (Not where
+    // that one was left out, and this picture is not shown: its shaders are made with the others'.)
+    if (x.prepared != x.pass && !together_left_ && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && (draw.vertex.colours != 0 || draw.vertex.ambient != 0 || draw.plain)) return false;
     return true;
 }
 
@@ -2978,7 +3004,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
     if (rays_ == nullptr) return false; // (given up by this very draw, a broken piece: this pass's structures went with it)
     ++x.lit_draws;
     if (x.place().thrown > 0 && x.thrown_pass != x.pass) light_thrown_note(vs, dc);
-    if (ps->info.glsl.find("tl_begin();") == std::string::npos) return true; // (it only lost the old light: reads nothing)
+    if (!ps->reads_light) return true; // (it only lost the old light)
     const bool stage = ps->lit_by == LitBy::kStage;
     RayLight::Frame* f = &x.frames[x.frame];
     if (x.prepared != x.pass) {

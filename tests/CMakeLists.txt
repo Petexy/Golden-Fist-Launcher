@@ -347,6 +347,21 @@ target_compile_features(leave_out_test PRIVATE cxx_std_20)
 target_compile_options(leave_out_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME leave_out_test COMMAND leave_out_test)
 
+# The load screen that waits for the stage's traced light (gpu/light_wait.h).
+add_executable(light_wait_test light_wait_test.cpp)
+target_include_directories(light_wait_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(light_wait_test PRIVATE cxx_std_20)
+target_compile_options(light_wait_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME light_wait_test COMMAND light_wait_test)
+
+# Threads that finish each other's jobs (gpu/vulkan/jobs.h).
+add_executable(jobs_test jobs_test.cpp)
+target_include_directories(jobs_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(jobs_test PRIVATE cxx_std_20)
+target_compile_options(jobs_test PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(jobs_test PRIVATE Threads::Threads)
+add_test(NAME jobs_test COMMAND jobs_test)
+
 # The ray traced shadows' parts that need no GPU (latte/shadow_lookup.h, gpu/vulkan/ray_shadow_math.h).
 if(TARGET cafe_latte)
     add_executable(ray_shadow_test ray_shadow_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/vulkan/memory_watch.cpp)

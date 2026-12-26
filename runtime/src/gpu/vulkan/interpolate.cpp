@@ -764,6 +764,7 @@ void Renderer::begin_replay(uint32_t n) {
 // them too, on one CPU thread, and the title waits for its frames, which
 // end after their replays (a slow CPU would slow the game down).
 bool Renderer::want_replays() {
+    if (picture_held_) return false; // (its title frame is not shown either)
     // (A test, on a processor's driver: all of them, however long they take.)
     static const bool always = std::getenv("TTT2_TEST_EXTRA_FRAMES_ALWAYS") != nullptr;
     if (always && frames_per_frame_ > 1) return true;

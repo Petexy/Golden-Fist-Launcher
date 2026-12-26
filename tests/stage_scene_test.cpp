@@ -712,6 +712,15 @@ int main() {
     }
     std::sort(entries.begin(), entries.end());
     assert(entries.size() >= 10 && std::adjacent_find(entries.begin(), entries.end()) == entries.end());
+    // Each is one stage of the title's by number, and no two are the same.
+    std::vector<const Hand*> numbered;
+    for (uint32_t n = 0; n < 60; ++n) {
+        if (const Hand* one = hand_of(n)) numbered.push_back(one);
+    }
+    std::sort(numbered.begin(), numbered.end());
+    assert(numbered.size() == all_hands().size() && std::adjacent_find(numbered.begin(), numbered.end()) == numbered.end());
+    assert(hand_of(40) == &bar() && hand_of(46) == &tulip());
+    assert(hand_of(32) == nullptr && hand_of(111) == nullptr && hand_of(0xFFFFFFFF) == nullptr); // (the main menu, none)
     // The lists by hand for the bar, whole and broken, hold together.
     assert(bar().broken != nullptr && bar().broken->broken == nullptr);
     for (const Hand* one : {&bar(), bar().broken}) {

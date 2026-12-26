@@ -214,7 +214,8 @@ struct ShaderModule {
     bool rays = false;       // a pixel shader with ray traced shadows (latte/shadow_lookup.h)
     bool light = false;      // and one with the traced light in the title's place (latte/traced_light.h)
     latte::LitBy lit_by = latte::LitBy::kNothing;
-    uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for
+    bool reads_light = false; // (its text does: some only lost the old light)
+    uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for (a title's; 0: another form)
 };
 
 struct Pipeline {
@@ -223,6 +224,8 @@ struct Pipeline {
     const ShaderModule* vs = nullptr;
     const ShaderModule* ps = nullptr;
     mutable JobPool::Ref job;
+    uint32_t state[22] = {};    // what else it bakes in, as the shaders' record keeps it (draw.cpp)
+    mutable uint32_t noted = 0; // for which stage it was noted last (Renderer::note_use)
 };
 
 class Renderer final : public Backend {
@@ -689,6 +692,8 @@ private:
     LightMaking* light_making_ = nullptr;
     void light_make();
     void light_make_one(const stage::Hand& hand); // (the making's thread)
+    void light_want(const stage::Hand& hand);
+    bool light_settled() const;
     void light_scene();
     void light_watch(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
     void light_made(); // (at a pass's start: what is ready is taken into use)
@@ -1736,7 +1741,12 @@ private:
     std::unordered_map<uint64_t, ProgramEntry> programs_;  // by address/size
     // By program and environment (null: the shader failed), and by
     // translation (shared by the environments that translate alike).
-    std::unordered_map<uint64_t, const ShaderModule*> shaders_;
+    struct KnownShader {
+        const ShaderModule* module = nullptr;
+        uint64_t key = 0;
+        uint32_t noted = 0; // for which stage it was noted last (note_use)
+    };
+    std::unordered_map<uint64_t, KnownShader> shaders_;
     std::unordered_map<uint64_t, std::unique_ptr<ShaderModule>> modules_;
     std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> layouts_; // (textures, registers), blocks
     std::unordered_map<uint64_t, std::unique_ptr<Pipeline>> pipelines_;
@@ -1757,6 +1767,37 @@ private:
     void stop_recorded_shaders();
     std::thread recorded_shaders_;
     std::atomic<bool> recorded_shaders_stop_{false};
+    // With traced light: which shaders the coming fight needs is known from the record (what its stage and its fighters
+    // needed before). They are made while the title loads, on many threads, and taken into use at a frame's end: draw.cpp,
+    // "ahead".
+    struct Ahead;
+    std::shared_ptr<Ahead> ahead_; // what is being made
+    uint64_t ahead_turn_ = 0;      // of gpu/light_wait.h: which fight's
+    bool ahead_asked_ = false;     // it is still to be begun
+    void ahead_swap();
+    void ahead_begin();
+    void ahead_work(Ahead& a);
+    void ahead_shader(Ahead& a, size_t i);
+    void ahead_adopt(Ahead& a);
+    VkPipelineLayout ahead_layout(const ShaderModule& vs, const ShaderModule& ps);
+    std::mutex ahead_layouts_mutex_;
+    std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> ahead_layouts_; // (as layouts_', for its threads)
+    JobPool many_;                 // its threads, and those of `together_` below
+    // And what draws need is noted for the stage and its fighters.
+    uint64_t scene_picture_ = UINT64_MAX; // the last title frame with one (light_scene)
+    uint32_t noting_ = 0;          // the number of this stage and these fighters; 0: nothing is noted
+    KnownShader* used_shader_ = nullptr; // shader()'s last
+    void note_use(const ShaderModule* vs, const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool stream_out);
+    // More new pipelines at once for the lit scene than may be left to the workers (its first picture, of a stage no
+    // record knew): all those threads make them together, not this one one after the other. The draws that need them are
+    // left out, and the picture is not shown.
+    bool together_ = false;        // this draw is of those
+    bool together_left_ = false;   // this picture lacks some
+    std::vector<JobPool::Ref> together_jobs_;
+    uint32_t held_pictures_ = 0;   // so many running were not shown
+    static constexpr uint32_t kMostHeld = 8;
+    bool picture_held_ = false;    // the last was not
+    bool finish_together();        // at a frame's end. True: it is not to be shown
     uint32_t max_late_pipelines_ = 0;        // new ones go to the workers only while there are fewer
     uint32_t frame_late_pipelines_ = 0, max_frame_late_pipelines_ = 4; // and so many a title frame
     // This draw's shaders and pipeline are made on the gpu thread, at once

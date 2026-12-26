@@ -1063,6 +1063,27 @@ std::vector<std::string> slips(const Hand& hand, const RoomScene& whole, const R
     return out;
 }
 
+const Hand* hand_of(uint32_t number) {
+    if (number > 999) return nullptr;
+    // An archive's entry goes by the CRC-32 of its name, and a stage's first file differs from stage 0's in three digits
+    // of it alone: "stg" and the number, a stroke, thirteen letters more. (Of what differs the CRC is linear.)
+    const auto crc = [](uint32_t n) {
+        uint8_t name[20] = {'s', 't', 'g', static_cast<uint8_t>('0' + n / 100), static_cast<uint8_t>('0' + n / 10 % 10), static_cast<uint8_t>('0' + n % 10), '/'};
+        uint32_t c = 0;
+        for (const uint8_t b : name) {
+            c ^= b;
+            for (int i = 0; i < 8; ++i) c = c >> 1 ^ (c & 1 ? 0xEDB88320u : 0);
+        }
+        return c;
+    };
+    constexpr uint32_t kFirst = 0x3F8C5396; // stage 0's
+    const uint32_t entry = crc(number) ^ crc(0) ^ kFirst;
+    for (const Hand* const hand : all_hands()) {
+        if (hand->first_entry == entry) return hand;
+    }
+    return nullptr;
+}
+
 void put_bursts(const fireworks::Show& show, const Hand& hand, RoomScene& scene) {
     constexpr size_t kMost = 8;
     const size_t many = std::min<size_t>(show.size(), kMost - std::min(scene.bursts.size(), kMost));

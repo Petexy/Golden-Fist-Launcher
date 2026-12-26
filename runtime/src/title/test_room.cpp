@@ -6,6 +6,8 @@
 // The stage screen (sub_033E51A8, run every frame) writes the number of the
 // stage chosen into the mode manager (sub_0335BB10, +768).
 
+#include "title/stage_light.h"
+
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
 
@@ -53,8 +55,7 @@ PPC_FUNC(sub_0459ABA0) {
     if (past) cafe::ppc::st32(base, at, stage);
 }
 
-PPC_FUNC(sub_033E51A8) {
-    sub_033E51A8_orig(ctx, base);
+static void test_room(cafe::PPCContext& ctx, uint8_t* base) {
     const std::vector<uint32_t>& list = rooms();
     if (list.empty()) return;
     const cafe::PPCContext after = ctx;
@@ -71,4 +72,10 @@ PPC_FUNC(sub_033E51A8) {
     ++next;
     cafe::ppc::st32(base, mode + kStage, room);
     std::fprintf(stderr, "ttt2: test: stage %u for Special Stage 2\n", room);
+}
+
+PPC_FUNC(sub_033E51A8) {
+    sub_033E51A8_orig(ctx, base);
+    test_room(ctx, base);
+    cafe::title::stage_screen_done(ctx, base);
 }

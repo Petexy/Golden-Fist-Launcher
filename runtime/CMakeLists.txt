@@ -74,6 +74,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/upscale_motion.cpp
     src/gpu/vulkan/stretch_check.cpp
     src/host/audio.cpp
+    src/host/background_thread.cpp
     src/host/display_settings.cpp
     src/host/game_settings.cpp
     src/host/keymap.cpp
@@ -102,6 +103,7 @@ add_library(cafe_runtime OBJECT
     src/title/skinning_wait.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
+    src/title/stage_light.cpp
     src/title/paint.cpp
     src/title/player_name.cpp
     src/title/controllers.cpp
