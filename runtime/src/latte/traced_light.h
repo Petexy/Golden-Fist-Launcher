@@ -70,8 +70,9 @@ struct LightDraw {
     bool snow = false;       // the port's deep snow: the title's plainest shader, its colour painted light
     bool tile = false;       // ground that repeats and mirrors
     bool bright = false;     // the stage is a bright room: what a surface mirrors is added to it as light, not as the screen shows it
+    bool lamps_under = false; // water with lamps in it (RoomLight::lamps_in_water), or what its waves throw on the bottom
     bool stands = false;     // no fighter and none of its people: what the title gives a key light of its own there is a part of the stage
-    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5 | uint64_t{bright} << 6) * 0x9E3779B97F4A7C15ull; }
+    uint64_t key() const { return base_key() ^ (uint64_t{own_look} | uint64_t{plain} << 1 | uint64_t{water} << 2 | uint64_t{stands} << 3 | uint64_t{snow} << 4 | uint64_t{tile} << 5 | uint64_t{bright} << 6 | uint64_t{lamps_under} << 7) * 0x9E3779B97F4A7C15ull; }
     uint64_t base_key() const { return uint64_t{vertex.colours} | uint64_t{vertex.ambient} << 28 | uint64_t(light_map + 1) << 56 | uint64_t{laid} << 58 | uint64_t{painted} << 59 | uint64_t{in_the_air} << 60 | uint64_t{vertex.skinned} << 61 | uint64_t{glass} << 62 | uint64_t{wide} << 63; }
 };
 
