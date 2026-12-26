@@ -383,6 +383,14 @@ bool read_field(const std::vector<Model>& models, const Hand& hand, RoomLight::F
     return hand.field.empty() || !field.tiles.empty();
 }
 
+// The normal of a flat picture of flowers that cover the ground: up, and only so
+// far off that as keeps it on the side the picture is seen from.
+void look_up(float (&normal)[3]) {
+    const float side = std::max(0.2f - normal[1], 0.0f);
+    const Vec3 n = unit({side * normal[0], 1 + side * normal[1], side * normal[2]});
+    std::copy(n.begin(), n.end(), normal);
+}
+
 // The normals of flat pictures that stand for something round: from the middle
 // of each piece (what hangs together by a corner) outwards, as on a ball's
 // side; its light is then that of the body and not of the board.
@@ -586,7 +594,7 @@ void look_for(const std::vector<Model>& models, const Hand& hand, RoomScene& sce
     }
     for (const auto& [name, list, needs] : std::initializer_list<std::tuple<const char*, const std::vector<Hand::Parts>&, Needs>>{
              {"left_out", hand.left_out, kRoom}, {"sky", hand.sky, kRoom}, {"far", hand.far, kRoom}, {"lamp_parts", hand.lamp_parts, kRoom}, {"dull_lamps", hand.dull_lamps, kRoom},
-             {"unseen", hand.unseen, kRoom}, {"mark_parts", hand.mark_parts, kRoom}, {"cards", hand.cards, kRoom}, {"bodies", hand.bodies, kRoom}, {"faces", hand.faces, kRoom}, {"water", hand.water, kRoom},
+             {"unseen", hand.unseen, kRoom}, {"mark_parts", hand.mark_parts, kRoom}, {"cards", hand.cards, kRoom}, {"bodies", hand.bodies, kRoom}, {"faces", hand.faces, kRoom}, {"beds", hand.beds, kRoom}, {"water", hand.water, kRoom},
              {"clear", hand.clear, kRoom}, {"shades", hand.shades, kDraw}, {"as_is", hand.as_is, kDraw}, {"shining", hand.shining, kRoom}, {"painted", hand.painted, kRoom},
              {"thin", hand.thin, kRoom}, {"thin_one_sided", hand.thin_one_sided, kRoom}, {"cloth", hand.cloth, kRoom}, {"lids", hand.lids, kRoom}, {"under_lids", hand.under_lids, kRoom}}) {
         parts(name, list, needs);
@@ -871,6 +879,10 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 if (g.part.pack == model.pack && g.part.model == model.number && k >= g.part.first && k <= g.part.last && !part.vertices.empty()) light_piece(part, &scene.vertices[base], g.place, g.light);
             }
             if (in(hand.bodies, model.pack, model.number, k)) round_off(part, matrix, &scene.vertices[base]);
+            if (in(hand.beds, model.pack, model.number, k)) {
+                material.mesh.flags |= RoomLight::kBed;
+                for (size_t v = base; v < scene.vertices.size(); ++v) look_up(scene.vertices[v].normal);
+            }
             for (const Hand::Sheet& s : hand.sheets) {
                 if (s.parts.pack != model.pack || s.parts.model != model.number || k < s.parts.first || k > s.parts.last || s.across == 0 || s.down == 0) continue;
                 for (size_t v = base; v < scene.vertices.size(); ++v) {
@@ -891,23 +903,23 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     }
     only_sure(scene.ride.marks, rides_of, scene);
     // (Under the fight the scenery has a hole, where the tiles lie. For what is thrown up from there: their solid soil.)
-    // (Where the scenery goes on under them, `lids` names them, and they are one lid, however many they are: they repeat.
-    // Where they go on under the scenery, `under_lids` does.)
-    const auto among_tiles = [&](const std::vector<Hand::Parts>& list) {
-        return std::any_of(list.begin(), list.end(), [&](const Hand::Parts& l) {
-            return std::any_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& f) { return f.pack == l.pack && l.model >= f.first && l.model <= f.last; });
-        });
-    };
-    const bool covers = among_tiles(hand.lids), covered = among_tiles(hand.under_lids);
+    // (Where they go on under the scenery, `under_lids` names them.)
+    const bool covered = std::any_of(hand.under_lids.begin(), hand.under_lids.end(), [&](const Hand::Parts& l) {
+        return std::any_of(hand.field.begin(), hand.field.end(), [&](const Hand::Models& f) { return f.pack == l.pack && l.model >= f.first && l.model <= f.last; });
+    });
     for (const RoomLight::Field::Tile& tile : scene.field.tiles) {
         for (uint32_t k = tile.first_piece; !tile.moves && k < tile.first_piece + tile.pieces; ++k) {
             const RoomLight::Field::Piece& p = scene.field.pieces[k];
             if (p.test != 7 || p.thin) continue;
             RoomScene::Material& material = scene.materials.emplace_back();
             RoomLight::Mesh& m = material.mesh;
-            m.flags = RoomLight::kUnseen | (covers ? RoomLight::kLid : 0) | (covered ? RoomLight::kUnderLid : 0) | p.cull << RoomLight::kCullShift;
-            material.model = static_cast<uint32_t>(models.size());
-            material.cut_out = covers;
+            // (A lid too: the tiles lie as the world does, the scenery turns under
+            // them, and what they cover of its ground now is open a little later.
+            // One lid all together: what lies under a tile's edge has the next one over it.)
+            constexpr uint32_t kTiles = 0xFFFE; // (no model has this number)
+            material.model = kTiles;
+            m.flags = RoomLight::kUnseen | RoomLight::kLid | (covered ? RoomLight::kUnderLid : 0) | p.cull << RoomLight::kCullShift;
+            material.cut_out = true;
             m.test = 7;
             m.alpha = m.glow = 1;
             m.picture = p.picture;
@@ -928,7 +940,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
                 o.uv[0] = unhalf(v.corner & 0xFFFF), o.uv[1] = unhalf(v.corner >> 16);
                 std::fill_n(o.colour, 4, 1.0f);
             }
-            for (uint32_t t = 0; t < p.count; ++t) layers[covers ? 1 : 0].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
+            for (uint32_t t = 0; t < p.count; ++t) layers[1].push_back({{base + 3 * t, base + 3 * t + 1, base + 3 * t + 2}, number});
         }
     }
     uint32_t* const counts[4] = {&scene.room_solid, &scene.room_cut, &scene.glow_solid, &scene.glow_cut};

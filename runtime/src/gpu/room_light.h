@@ -48,6 +48,7 @@ struct RoomLight {
         kCloth = 1 << 13,   // an awning: some of what falls on the other side comes through, in its own colour (two sheets a hand apart are one)
         kLid = 1 << 14,     // the title may hide it
         kUnderLid = 1 << 15, // ground that is seen then
+        kBed = 1 << 18,     // flat pictures of flowers that cover the ground: lit as that ground
         kPainted = 1 << 10, // its vertex colour is paint, not light alone: the hue stays (and of water its darkness)
     };
     struct Mesh {
@@ -250,6 +251,9 @@ struct RoomLight {
     // multiplies it: made for small painted pictures. A real sky would turn
     // deep blue by that. With this it shows what is there.
     bool plain_mirrors = false;
+    // How much of the painted sky's colour counts (RoomScene's), in stone and
+    // metal as in the light: only water shows the picture as it stands there.
+    float sky_colour = 1;
     // The title multiplies light and picture as the screen shows them. Where
     // much more light falls on one part of a place than on another (daylight at
     // the mouth of a cave) the dim part would be black: there the light is

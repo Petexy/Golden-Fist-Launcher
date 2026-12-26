@@ -1085,8 +1085,12 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
 - **What stages outdoors have in common** (`stage::Hand`'s lists, all empty for
   a stage that has none of it). By day nothing shines for having no light of
   the title's but the sky and what `shining` names; the picture of such a
-  part is lit where its shader reads it. `sky_colour` says how much of a
-  painted sky's colour counts. A way up that meets nothing brings the sky's
+  part is lit where its shader reads it. The less of the sky gets to a point,
+  the more ways the last turn of the tracing takes from there (up to 16 times
+  as many): through a gap few of them find it, and what they find lies on the
+  ground as blotches and as steps from triangle to triangle. `sky_colour` says
+  how much of a painted sky's colour counts, in the light and in what stone and
+  metal mirror (water shows the sky as it is painted). A way up that meets nothing brings the sky's
   colour low down, not black. `shades`: light and shadow painted on layers of
   their own are not drawn, however small (known by strip and first vertex).
   `sheets`: one of many pictures on a sheet stands for all. `bodies`: flat

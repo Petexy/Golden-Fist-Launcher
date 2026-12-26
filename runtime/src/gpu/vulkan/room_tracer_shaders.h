@@ -58,7 +58,7 @@ layout(push_constant) uniform Job { uvec2 block; uint first; uint count; uint ra
 layout(set = 0, binding = 0) uniform texture2D pictures[PICTURES];
 layout(set = 0, binding = 1) uniform sampler samplers[9];
 layout(set = 0, binding = 2) uniform accelerationStructureEXT room;
-const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14, WALL = 1u << 15, PULSES = 1u << 31;
+const uint SKY = 1u, SHINES = 2u, LAMP_PART = 4u, CUT = 8u, BLENDED = 16u, BACKS_HIDDEN = 32u, PAINTED = 64u, CLOTH = 128u, LID = 256u, UNDER_LID = 512u, CURTAIN = 1024u, WATER = 2048u, THIN = 4096u, CLEAR = 8192u, HOLE = 1u << 14, WALL = 1u << 15, BED = 1u << 16, LID_OF = 17u, PULSES = 1u << 31;
 const uint LAMPS_ALONE = 1u, ALL = 9u; // which of the two structures a ray asks
 
 uint seed;
@@ -202,9 +202,9 @@ bool layer(Material m, float at) { return B.night.w != 0.0 && (m.flags & BLENDED
 // model the title may hide) that lid, all of its model, for the title hides
 // whole models: not the others, which still stand there then.
 bool on_cloth = false, uncovered = false;
-uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from bit 16 on), 0 none
+uvec4 lids_over = uvec4(0u); // the models of the lids over it (Material's flags, from LID_OF on), 0 none
 const float SHEETS = 400.0, UNDER = 3000.0, AGAINST = 1000.0, IN_CORNER = 5000.0; // mm
-bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> 16)))); }
+bool skipped_here(Material m, float at) { return (on_cloth && (m.flags & CLOTH) != 0u && at < SHEETS) || (uncovered && (m.flags & LID) != 0u && any(equal(lids_over, uvec4(m.flags >> LID_OF)))); }
 // The body that rides past the other (RoomLight::Ride): a ray asks the one it
 // starts from, then the other, as it stands at some moment of the ride. (From
 // the riding one only where it meets nothing of its own: what stands still is
@@ -311,7 +311,7 @@ void find_lids(vec3 o, vec3 d, float far, uint own) {
         Material m;
         float a = alpha_at(triangle_of(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false), rayQueryGetIntersectionGeometryIndexEXT(q, false), rayQueryGetIntersectionPrimitiveIndexEXT(q, false)),
                            rayQueryGetIntersectionBarycentricsEXT(q, false), m);
-        uvec4 its = uvec4(m.flags >> 16);
+        uvec4 its = uvec4(m.flags >> LID_OF);
         if ((m.flags & LID) == 0u || its.x == own || !there(m.test, m.limit, a) || any(equal(lids_over, its))) continue;
         lids_over = lids_over.x == 0u ? uvec4(its.x, lids_over.yzw) : lids_over.y == 0u ? uvec4(lids_over.x, its.x, lids_over.zw) : lids_over.z == 0u ? uvec4(lids_over.xy, its.x, lids_over.w) : lids_over.w == 0u ? uvec4(lids_over.xyz, its.x) : lids_over;
     }
@@ -330,7 +330,7 @@ uint inside_of(uint own, vec3 o, vec3 d, float far) { // (its lid's number, 0 no
     uint m = material(q.w).flags;
     Rows v = Rows(B.vertices);
     vec3 p = v.v[q.x * 3u].xyz;
-    return (m & LID) == 0u || m >> 16 == material(own).flags >> 16 || dot(cross(v.v[q.y * 3u].xyz - p, v.v[q.z * 3u].xyz - p), d) <= 0.0 ? 0u : m >> 16;
+    return (m & LID) == 0u || m >> LID_OF == material(own).flags >> LID_OF || dot(cross(v.v[q.y * 3u].xyz - p, v.v[q.z * 3u].xyz - p), d) <= 0.0 ? 0u : m >> LID_OF;
 }
 void find_walls(uint own, vec3 o, vec3 d, float far) {
     for (int i = 0; i < 4; ++i) {
@@ -342,7 +342,7 @@ void find_walls(uint own, vec3 o, vec3 d, float far) {
 }
 // (For all the rays from a place on such a surface.)
 void starts_on(uint own, vec3 p, vec3 flat_one) {
-    uint what = material(own).flags, lid = (what & WALL) != 0u ? what >> 16 : 0u;
+    uint what = material(own).flags, lid = (what & WALL) != 0u ? what >> LID_OF : 0u;
     on_cloth = (what & CLOTH) != 0u;
     uncovered = false;
     if ((what & UNDER_LID) == 0u) return;
@@ -391,6 +391,7 @@ Point point(uint i) {
     vec3 n = t.n[0] * w.x + t.n[1] * w.y + t.n[2] * w.z;
     o.n = dot(n, n) < 1e-6 ? o.flat_one : unit(n);
     if (dot(o.flat_one, o.n) < 0.0) o.flat_one = -o.flat_one;
+    if ((material(o.material).flags & BED) != 0u) o.flat_one = o.n; // (light gets to it from all over the ground it stands for)
     if (back) { o.flat_one = -o.flat_one; o.n = -o.n; }
     return o;
 }
@@ -675,6 +676,7 @@ void main() {
 // shines by itself, then with what the turn before found. One way serves the
 // room's light and all bursts.
 constexpr std::string_view kThrown = R"(
+const float MORE_RAYS = 16.0, MORE_NEAR = 12000.0; // mm
 layout(local_size_x = 64) in;
 void main() {
     uint i = job.first + gl_GlobalInvocationID.x;
@@ -684,6 +686,12 @@ void main() {
     starts_on(p.material, p.p, p.flat_one);
     // (A small triangle has too few points to even its grain out.)
     uint n = job.rays * (p.grid.steps.x * p.grid.steps.y <= 4u ? 4u : 1u), behind_ones = 0u;
+    // (Where the sky comes in through a gap alone, few ways find it: the darker the turn before left a place against the sky, the
+    // more it takes, round the fight. Not by what this turn's own ways find: that would make it darker than it is. A place without any light: none.)
+    if (B.night.w != 0.0 && job.turn == LAST_TURN && distance(p.p, B.burst_middle.xyz) < MORE_NEAR) {
+        float before = bright(colour(Words(B.now).v[i])), open = bright(B.sky.xyz);
+        if (before > 1e-6) n = uint(float(n) * clamp(0.1 * open / before, 1.0, MORE_RAYS));
+    }
     bool bursts = B.more.z != 0u && job.turn != 0u;
     float share = 1.0 / float(n), burst[8];
     from_halves(bursts ? Numbers(B.burst_direct).v[i] : uvec4(0u), burst);

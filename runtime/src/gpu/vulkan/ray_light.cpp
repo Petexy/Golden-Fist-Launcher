@@ -1184,7 +1184,7 @@ struct Renderer::LightPlace {
     std::vector<RoomLight::Pulse> pulses;
     std::vector<RoomLight::Passing> passings;
     bool outdoors = false;
-    float sky[4] = {}; // (the fourth: plain_mirrors)
+    float sky[4] = {}; // (the fourth: 0, or with plain_mirrors sky_colour)
     float thrown = 0;
     float sight = 9e5f, hair = 0;
     RoomLight::Eye eye;
@@ -1361,6 +1361,10 @@ struct Renderer::RayLight {
     ShownMeshes::View view{}; // its camera, in the world
     float marked[16] = {};
     bool marked_alone = false; // (that mark is this state's alone)
+    // What only the state after a break has, known before its light is there. Seen without that light: the title shows
+    // it in its own from the next picture on (`away`), though some marks of the state before are still drawn.
+    std::vector<RoomLight::Mark> later;
+    bool broke = false, away = false;
     // A wall that only goes (RoomLight::Loose::torn): its pieces were seen to fly while the light of the state without it
     // was not there yet, or nobody saw them, but the wall was missed in so many pictures running.
     static constexpr uint32_t kMissed = 8;
@@ -1458,6 +1462,7 @@ struct Renderer::LightMaking {
     // The scene that is on, by its frames: so many without one end it, so many of it are its beginning.
     static constexpr uint64_t kGap = 5, kBegun = 60;
     uint64_t scene_first = 0, scene_last = 0;
+    std::atomic<double> scene_at = 0; // (when, for the tracing thread)
     // Its camera, while a second place waits.
     float view[16] = {};
     uint64_t viewed = 0;
@@ -1605,6 +1610,7 @@ void Renderer::light_make_one(const stage::Hand& hand) {
     }
     light->show = std::move(loaded->fireworks);
     light->hand = &hand;
+    if (two) std::copy_if(loaded->broken->marks.begin(), loaded->broken->marks.end(), std::back_inserter(light->later), [](const RoomLight::Mark& m) { return m.alone; });
     const LightPlace& first = *light->places[0];
     RayLight& whole = *light;
     making.given = true;
@@ -1629,6 +1635,7 @@ void Renderer::light_make_one(const stage::Hand& hand) {
     if (ctx_.video_memory_left() < kRoomMemory) return without("not enough video memory is left");
     const double next = now_ms();
     points(*hand.broken);
+    if (settings.piece_ms < 50) settings.beside_play = [&making] { return now_ms() - making.scene_at < 200; }; // (the first is waited for, this one hardly ever)
     if (const char* s = std::getenv("TTT2_RT_LIGHT_NIGHT")) { // (the sky's light there, to choose it by)
         for (float& n : loaded->broken->night) n *= std::clamp(static_cast<float>(std::atof(s)), 0.0f, 4.0f);
     }
@@ -1650,8 +1657,14 @@ void Renderer::light_make_one(const stage::Hand& hand) {
 void Renderer::light_scene() {
     LightMaking& m = *light_making_;
     const PictureTime now = picture_time();
-    if (!now.within(m.scene_last, LightMaking::kGap)) m.scene_first = now.picture;
+    if (!now.within(m.scene_last, LightMaking::kGap)) {
+        m.scene_first = now.picture;
+        // (The time a frame has to get ready was learnt in the menus, which need next to none.)
+        constexpr double kLead = 0.010;
+        if (light_ != nullptr && present_lead_.load() < kLead) present_lead_.store(kLead);
+    }
     m.scene_last = now.picture;
+    m.scene_at = now_ms();
 }
 
 // (A draw of the scene, its second place there but not in use yet.)
@@ -1847,7 +1860,7 @@ Renderer::LightPlace* Renderer::light_fill(const RayLight& whole, const RoomLigh
     x.deep_snow = room.deep_snow;
     x.eye = room.eye;
     x.backs = room.backs;
-    x.sky[3] = room.plain_mirrors ? 1.0f : 0.0f;
+    x.sky[3] = room.plain_mirrors ? std::clamp(room.sky_colour, 0.01f, 1.0f) : 0.0f;
     x.meshes_shown = ShownMeshes(room);
     x.counts[0] = static_cast<uint32_t>(room.triangles.size());
     x.counts[1] = static_cast<uint32_t>(room.rest.size());
@@ -2323,7 +2336,7 @@ void Renderer::light_free(RayLight* light) {
 // The stage's room was drawn in the last frame, or this one: this pass has the new light.
 bool Renderer::light_on() const {
     if (light_ != nullptr && light_making_ != nullptr && light_making_->state->twin == light_->hand && light_->hand != nullptr) return false; // (the same place in another dress)
-    return light_ != nullptr && rays_ != nullptr && !light_->failed && light_->marked_frame != 0 && picture_time().within(light_->marked_frame, 1);
+    return light_ != nullptr && rays_ != nullptr && !light_->failed && !light_->away && light_->marked_frame != 0 && picture_time().within(light_->marked_frame, 1);
 }
 
 void Renderer::light_failed() {
@@ -2403,6 +2416,7 @@ void Renderer::light_pass(bool over) {
     }
     x.parts.clear();
     x.marked_now = false;
+    x.away = x.broke && x.places[1] == nullptr;
 }
 
 // Where the title's picture that is drawn, or just ended, has what rides past.
@@ -2904,6 +2918,10 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             x.stood = x.pass;
         }
     }
+    if (x.places[1] == nullptr && !x.broke) {
+        x.broke = std::any_of(x.later.begin(), x.later.end(), [&](const RoomLight::Mark& m) { return m.indices == d.count && starts_at(m.place); });
+        if (x.broke) return;
+    }
     // (Once a mark was seen, the place is known; but it may have been one that
     // both states show. Then what only the other one has still counts.)
     if (x.marked_now && (x.changed == x.pass || x.marked_alone)) return;
@@ -2911,7 +2929,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
         const size_t which = (x.here + i) % RayLight::kPlaces;
         if (x.places[which] == nullptr) continue;
         for (const RoomLight::Mark& m : x.places[which]->marks) {
-            if (m.indices != d.count || (which != x.here && !m.alone)) continue;
+            if (m.indices != d.count || ((which != x.here || (x.broke && x.places[1] == nullptr)) && !m.alone)) continue;
             if (!starts_at(m.place)) continue;
             float model[16] = {}, back[16];
             for (int row = 0; row < 3; ++row) {
@@ -2926,6 +2944,7 @@ void Renderer::light_note(const Registers& regs, const Draw& d, const ShaderModu
             if (!m.here(stage + 12, x.view.eye)) continue;
             if (!picture_time().within(x.marked_frame, LightMaking::kGap)) x.begins();
             x.marked_frame = picture_time().picture;
+            if (m.alone) x.broke = false; // (whole again, or its light is there)
             if (which != x.here) {
                 if (x.changed == x.pass) return; // (once a picture)
                 x.changed = x.pass;
