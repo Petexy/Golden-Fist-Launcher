@@ -50,6 +50,9 @@ void cpu_wrote(uint32_t address, uint32_t size);
 void set_cpu_read_targets(uint32_t bytes);
 uint32_t cpu_read_targets();
 
+// The last token that came with the end of unseen draws (gx2::send_unseen).
+uint32_t unseen_through();
+
 // The Wii U GamePad's own picture (its touch-screen panels in a fight, at
 // the select screens and in CUSTOMIZE's menus) is not drawn: nothing shows
 // it. Where the GamePad shows the TV's picture (the main menus, CUSTOMIZE >

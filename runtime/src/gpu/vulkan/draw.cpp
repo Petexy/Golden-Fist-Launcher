@@ -540,7 +540,7 @@ uint64_t form_key(uint64_t title_key, bool rays, const LightDraw* light) {
 }
 
 // Whose list: a stage's by its first file, a fighter's (and outfit's) by the title's record of it.
-uint64_t stage_list(uint32_t first_entry) { return uint64_t{1} << 32 | first_entry; }
+uint64_t stage_list(uint32_t first_entry) { return uint64_t{1} << 32 | first_entry; } // (0: what every match has)
 uint64_t fighter_list(uint32_t fighter) { return uint64_t{2} << 32 | fighter; }
 struct UsedList {
     std::vector<uint64_t> shaders;
@@ -1140,6 +1140,8 @@ VkPipelineLayout Renderer::ahead_layout(const ShaderModule& vs, const ShaderModu
 
 // Each frame's end.
 void Renderer::ahead_swap() {
+    const bool unseen_there = unseen_settled();
+    light_wait().making(!unseen_there);
     if (light_making_ == nullptr) return;
     const LightWait::Asked asked = light_wait().asked();
     if (asked.turn != ahead_turn_) {
@@ -1161,7 +1163,8 @@ void Renderer::ahead_swap() {
     }
     if (ahead_ == nullptr && std::exchange(ahead_asked_, false)) ahead_begin();
     const bool off = nr_set_[nr_panel::kRays] == 0; // (the test panel's switch: nobody waits for a light that is not shown)
-    light_wait().answer(asked.turn, asked.hand == nullptr || off || (ahead_ == nullptr && light_settled()));
+    const bool room = asked.hand == nullptr || off || light_settled();
+    light_wait().answer(asked.turn, room && (asked.hand == nullptr || off || ahead_ == nullptr), room);
 }
 
 void Renderer::ahead_begin() {
@@ -1236,6 +1239,7 @@ void Renderer::ahead_begin() {
             a->pipes.push_back(p);
         }
     };
+    take(stage_list(0));
     take(stage_list(asked.hand->first_entry));
     for (const uint32_t fighter : asked.fighters) {
         if (fighter != 0) take(fighter_list(fighter));
@@ -1379,11 +1383,13 @@ void Renderer::note_use(const ShaderModule* ps, const std::array<KnownShader*, 3
     if (w.kept == nullptr) return;
     const LightWait::Asked asked = light_wait().asked();
     if (asked.hand == nullptr || asked.turn != ahead_turn_) return;
-    std::array<uint64_t, 4> lists{};
+    // (And what every match has, whoever fights where: the set the intros stand in, and how fighters are skinned.)
+    std::array<uint64_t, 5> lists{};
+    if (stream_out) lists[4] = stage_list(0);
     if (stream_out || (skinned && ps->lit_by != LitBy::kPeople)) {
-        for (size_t i = 0; i < lists.size(); ++i) lists[i] = asked.fighters[i] != 0 ? fighter_list(asked.fighters[i]) : 0;
+        for (size_t i = 0; i < asked.fighters.size(); ++i) lists[i] = asked.fighters[i] != 0 ? fighter_list(asked.fighters[i]) : 0;
     } else {
-        lists[0] = stage_list(asked.hand->first_entry);
+        lists[0] = stage_list(light_in_studio() ? 0 : asked.hand->first_entry);
     }
     RecordedPipeline q;
     q.vs = known[0]->key;
@@ -1529,7 +1535,7 @@ const ShaderModule* Renderer::shader(Stage stage, uint32_t address, uint32_t siz
             ++frame_costs_.loaded;
             frame_costs_.load_ms += now_ms() - start;
         }
-    } else if (async_shaders_ && !compile_inline_) {
+    } else if ((async_shaders_ || together_) && !compile_inline_) {
         // The compiler runs on a worker; the draws wait for it or are left
         // out meanwhile (draw()). The module's text and handle are the
         // job's until the job is done.
@@ -2120,6 +2126,108 @@ uint32_t Renderer::out_of_box(latte::abi::DrawConstants& dc, uint32_t count, uin
     vb = {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32), strip * stride, stride};
     dc.base_vertex = 0;
     return strip;
+}
+
+// At a frame's end: is everything there that such draws asked for?
+bool Renderer::unseen_settled() {
+    if (unseen_draws_ == 0) return true;
+    std::erase_if(unseen_jobs_, [](const JobPool::Ref& job) { return JobPool::done(job); });
+    if (!unseen_jobs_.empty()) {
+        unseen_there_ = now_ms();
+        return false;
+    }
+    if (unseen_last_ + 30 > frame_number_) return true;
+    if (unseen_new_ != 0) {
+        std::fprintf(stderr, "ttt2: GPU: unseen draws of the coming match: %u, with %u new pipelines: there %.0f ms after the first (%.1f ms on this thread)\n",
+                     unseen_draws_, unseen_new_, unseen_there_ - unseen_since_, unseen_ms_);
+    }
+    unseen_draws_ = unseen_new_ = 0;
+    unseen_ms_ = 0;
+    return true;
+}
+
+// A draw nobody is to see: its shaders and its pipeline are worked out from
+// the registers as draw() does it, and begun on the workers where they are not
+// there; nothing is recorded.
+void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
+    if (d.count == 0 || d.use_opaque || (regs[reg::VGT_STRMOUT_EN] & 1) || left_out(regs)) return;
+    const double begun = now_ms();
+    uint32_t topology_class = 2;
+    switch (regs[reg::VGT_PRIMITIVE_TYPE]) {
+    case 0x01: topology_class = 0; break;
+    case 0x02: case 0x03: case 0x12: topology_class = 1; break;
+    default: break;
+    }
+    std::array<const Target*, 8> colors{};
+    uint32_t color_count = 0;
+    const uint32_t target_mask = regs[reg::CB_TARGET_MASK];
+    for (uint32_t t = 0; t < 8; ++t) {
+        const uint32_t info = regs[reg::CB_COLOR0_INFO + t * 4], base = regs[reg::CB_COLOR0_BASE + t * 4];
+        if (((target_mask >> (4 * t)) & 0xF) == 0 || ((info >> 2) & 0x3F) == 0 || base == 0) continue;
+        colors[t] = color_target(base, regs[reg::CB_COLOR0_SIZE + t * 4], info);
+        if (colors[t]) color_count = t + 1;
+    }
+    const Target* depth = nullptr;
+    if ((regs[reg::DB_DEPTH_CONTROL] & 7) != 0 && (regs[reg::DB_DEPTH_INFO] & 7) != 0 && regs[reg::DB_DEPTH_BASE] != 0) {
+        depth = depth_target(regs[reg::DB_DEPTH_BASE], regs[reg::DB_DEPTH_SIZE], regs[reg::DB_DEPTH_INFO]);
+    }
+    if ((color_count == 0 && depth == nullptr) || ((regs[reg::PA_CL_CLIP_CNTL] >> 22) & 1)) return;
+    // (On the light's own workers, which are many, for the title's shaders too: the load screen waits for them.)
+    const bool inline_before = std::exchange(compile_inline_, false), together_before = std::exchange(together_, light_making_ != nullptr);
+    ShaderEnvironment vs_env, ps_env;
+    build_environment(regs.value, Stage::kVertex, vs_env);
+    build_environment(regs.value, Stage::kPixel, ps_env);
+    vs_env.clear_all_registers = ps_env.clear_all_registers = ctx_.swiftshader;
+    const auto vertex_shader = [&](const LightDraw* light) {
+        return shader(Stage::kVertex, regs[reg::SQ_PGM_START_VS] << 8, regs[reg::SQ_PGM_START_VS + 4] << 3, regs[reg::SQ_PGM_START_FS] << 8,
+                      regs[reg::SQ_PGM_START_FS + 4] << 3, vs_env, false, light);
+    };
+    VkFormat formats[8]{};
+    for (uint32_t i = 0; i < color_count; ++i) formats[i] = colors[i] ? colors[i]->image.format : VK_FORMAT_UNDEFINED;
+    const ShaderModule* const plain = vertex_shader(nullptr);
+    if (plain != nullptr && looks::active()) {
+        uint32_t look;
+        ps_env.fighter_look = fighter_look(regs, plain, UINT32_MAX, look);
+    }
+    const size_t before = pipelines_.size();
+    // Whether a part of a fighter is one to see through (ray_see_through) is known once it was drawn. This is that time:
+    // so it has the right form in the first picture already.
+    const bool part = plain != nullptr && light_making_ != nullptr && rays_ != nullptr && d.source == Draw::kIndexBuffer && colors[0] != nullptr && depth != nullptr && colors[0]->height == 720 &&
+                      vertex_light(plain->info.glsl).skinned;
+    const bool blends = (regs[reg::CB_COLOR_CONTROL] >> 8) & 1;
+    if (part && !blends) ray_drawn(d, false);
+    // (A stage with two places, whole and broken: a part may have another form in each.)
+    for (const bool broken : {false, true}) {
+        LightDraw light;
+        bool skip = false;
+        const bool lit = plain != nullptr && light_wanted_then(regs, d, plain, colors[0], depth, fight, broken, light, skip);
+        if (skip || (broken && !lit)) continue;
+        if (part && blends && lit && !light.glass) {
+            uint64_t hash = 0;
+            TranslatedShader info;
+            std::string error;
+            const Program* const program_ = program(regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, hash);
+            const auto [pane, fresh] = unseen_panes_.try_emplace(form_key(title_key_of(hash, 0, ps_env), false, &light), false);
+            if (fresh && program_ != nullptr && translate(*program_, nullptr, ps_env, info, error)) {
+                pane->second = put_in_form(info, Stage::kPixel, false, false, RayLook::kTitles, &light).lit == LitBy::kFighter && info.glsl.find("kTlHair = true") == std::string::npos;
+            }
+            if (pane->second) {
+                ray_drawn(d, true);
+                light.glass = ray_see_through(d);
+            }
+        }
+        const ShaderModule* const vs = lit && light.vertex.skinned ? vertex_shader(&light) : plain;
+        const ShaderModule* const ps = shader(Stage::kPixel, regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, 0, 0, ps_env, false, lit ? &light : nullptr);
+        if (vs == nullptr || ps == nullptr) continue;
+        const Pipeline* const pipe = pipeline(regs, vs, ps, formats, color_count, depth ? depth->image.format : VK_FORMAT_UNDEFINED, topology_class);
+        if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job);
+    }
+    if (unseen_draws_++ == 0) unseen_since_ = unseen_there_ = begun;
+    unseen_last_ = frame_number_;
+    unseen_new_ += static_cast<uint32_t>(pipelines_.size() - before);
+    compile_inline_ = inline_before;
+    together_ = together_before;
+    unseen_ms_ += now_ms() - begun;
 }
 
 void Renderer::draw(const Registers& regs, const Draw& d) {

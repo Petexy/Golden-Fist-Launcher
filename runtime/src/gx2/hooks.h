@@ -21,4 +21,9 @@ void send_heads(const float (&heads)[20]);
 using HeadsHook = void (*)(uint8_t* base);
 void set_heads_hook(HeadsHook hook);
 
+// What the title draws from here on is not to be seen, only got ready for
+// (title/unseen.cpp). As 1: in the intros' light, 2: in the coming fight's;
+// 0: it is seen again (gpu::unseen_through() says `token` once that is read).
+void send_unseen(uint32_t as, uint32_t token);
+
 } // namespace cafe::gx2

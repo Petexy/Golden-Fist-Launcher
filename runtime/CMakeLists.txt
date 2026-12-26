@@ -110,6 +110,7 @@ add_library(cafe_runtime OBJECT
     src/title/controllers.cpp
     src/title/practice.cpp
     src/title/test_room.cpp
+    src/title/unseen.cpp
     src/title/presentation.cpp
     src/title/roster.cpp
     src/title/solo_ghost.cpp

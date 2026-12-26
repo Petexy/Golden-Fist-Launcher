@@ -59,6 +59,13 @@ int main() {
     w.decide(arctic, others);
     assert(w.asked().turn != before && w.asked().said == said + 4);
 
+    // Its light is there and not all that is made for it: what the fight needs of it can be asked for.
+    assert(!w.room());
+    w.answer(w.asked().turn, false, false);
+    assert(!w.room());
+    w.answer(w.asked().turn, false, true);
+    assert(w.room() && w.holds(150000));
+
     // A stage without traced light.
     w.decide(nullptr, others);
     assert(!w.holds(200000));

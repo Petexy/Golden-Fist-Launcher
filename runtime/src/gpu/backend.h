@@ -36,6 +36,9 @@ public:
     virtual ~Backend() = default;
     virtual const char* name() const = 0;
     virtual void draw(const Registers& regs, const Draw& draw) = 0;
+    // A draw nobody is to see (title/unseen.cpp): what it would need is made ready, nothing is drawn.
+    // (In an intro's light, or the coming fight's.)
+    virtual void draw_unseen(const Registers&, const Draw&, bool /*fight*/) {}
     virtual void clear_color(const Registers& regs, const gx2::ColorBuffer& buffer, const float rgba[4]) = 0;
     virtual void clear_depth_stencil(const Registers& regs, const gx2::DepthBuffer& buffer, uint32_t flags,
                                      float depth, uint32_t stencil) = 0;

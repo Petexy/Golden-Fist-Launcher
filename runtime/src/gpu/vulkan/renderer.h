@@ -234,6 +234,7 @@ public:
     ~Renderer() override;
     const char* name() const override { return "Vulkan"; }
     void draw(const Registers& regs, const Draw& draw) override;
+    void draw_unseen(const Registers& regs, const Draw& draw, bool fight) override;
     void clear_color(const Registers& regs, const gx2::ColorBuffer& buffer, const float rgba[4]) override;
     void clear_depth_stencil(const Registers& regs, const gx2::DepthBuffer& buffer, uint32_t flags, float depth,
                              uint32_t stencil) override;
@@ -730,7 +731,11 @@ private:
     void light_failed(); // (this pass has the title's light)
     void light_pass(bool over = false); // the next pass: a frame's, an extra frame's (over: one of the title's ended)
     // draw.cpp: whether a draw's pixel shader gets it; what the shader reads.
-    bool light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, latte::LightDraw& draw, bool& skip);
+    // `unseen`: the draw is not made (draw_unseen).
+    bool light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, latte::LightDraw& draw, bool& skip, bool unseen = false);
+    // The same in the light the draw is going to have: an intro's, or the coming fight's (`broken`: in the stage's second place).
+    bool light_wanted_then(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, bool fight, bool broken, latte::LightDraw& draw, bool& skip);
+    bool light_in_studio() const; // a fighter's intro is on
     void light_note(const Registers& regs, const Draw& d, const ShaderModule* vs, const latte::abi::DrawConstants& dc, const uint32_t* vb_address,
                     const Target* color, const Target* depth);
     bool light_give(const Registers& regs, const Draw& d, const ShaderModule* vs, const ShaderModule* ps, latte::abi::DrawConstants& dc,
@@ -1782,7 +1787,13 @@ private:
     uint64_t ahead_said_ = 0;      // and how often one was decided
     bool ahead_asked_ = false;     // it is still to be begun
     void ahead_swap();
+    bool unseen_settled();
     void ahead_begin();
+    std::vector<JobPool::Ref> unseen_jobs_; // what draw_unseen() began
+    std::unordered_map<uint64_t, bool> unseen_panes_; // by the pixel shader's key: one of a fighter's, and not hair
+    uint32_t unseen_draws_ = 0, unseen_new_ = 0; // (since the last time some were left: for the log)
+    double unseen_ms_ = 0, unseen_since_ = 0, unseen_there_ = 0;
+    uint64_t unseen_last_ = 0;
     void ahead_work(Ahead& a);
     void ahead_shader(Ahead& a, size_t i);
     void ahead_adopt(Ahead& a);

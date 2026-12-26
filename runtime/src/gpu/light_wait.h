@@ -12,6 +12,7 @@
 // answer is no.
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 
@@ -70,11 +71,22 @@ public:
     }
 
     // The renderer, each frame: whether all that was asked for in that turn is there, or never comes.
-    void answer(uint64_t turn, bool ready) {
+    // `room`: the stage's light itself is, whatever is left to be made for it.
+    void answer(uint64_t turn, bool ready, bool room = true) {
         std::lock_guard lock(mutex_);
         ready_turn_ = turn;
         ready_ = ready;
+        room_ = room;
     }
+
+    // The title's unseen drawing (title/unseen.cpp): may it ask for what the fight needs in the stage's light?
+    bool room() {
+        std::lock_guard lock(mutex_);
+        return !served_ || (ready_turn_ == asked_.turn && room_);
+    }
+    // .. and the renderer, each frame: whether some of what was asked for that way is still in the making.
+    void making(bool some) { making_ = some; }
+    bool making() const { return making_; }
 
     // How long the load screen has asked, and whether it goes on without the light (for the log).
     double held_for() {
@@ -89,7 +101,8 @@ public:
 private:
     std::mutex mutex_;
     Asked asked_;
-    bool served_ = false, ready_ = false, gave_up_ = false;
+    bool served_ = false, ready_ = false, room_ = false, gave_up_ = false;
+    std::atomic<bool> making_{false};
     uint64_t ready_turn_ = 0;
     double held_since_ = -1, held_for_ = 0;
 };

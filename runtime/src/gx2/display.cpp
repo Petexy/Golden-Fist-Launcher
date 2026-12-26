@@ -189,6 +189,11 @@ void send_heads(const float (&heads)[20]) {
     g_heads_sent = true;
 }
 
+void send_unseen(uint32_t as, uint32_t token) {
+    ApiLock lock;
+    write_packet(pm4::kHleUnseen, {as, token});
+}
+
 void set_heads_hook(HeadsHook hook) { g_heads_hook = hook; }
 
 void init_display() {

@@ -2768,13 +2768,13 @@ static const RoomLight::Loose* is_layer(const std::vector<RoomLight::Loose>& lis
 // What the draw's pixel shader is to be: false, the title's (no part of the
 // scene). `skip`: nothing is to be drawn at all.
 bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, LightDraw& draw,
-                            bool& skip) {
+                            bool& skip, bool unseen) {
     RayLight& x = *light_;
     skip = false;
     if (color == nullptr || depth == nullptr || color->height != 720 || depth->height != 720 || color->address == tv_address_) return false;
     if (x.place().deep_snow && d.source == Draw::kAuto && !((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) && vs->info.constant_bank_mask == 1u << kWorldBlock &&
         deep_snow::strip(d.count, (regs[kResourceBase + resource::kVsAttrib * resource::kWords * 4 + 8] >> 8) & 0x7FF)) {
-        if (x.prepared != x.pass && !together_left_) return false; // (no camera: as below)
+        if (x.prepared != x.pass && !together_left_ && !unseen) return false; // (no camera: as below)
         draw.vertex = {1u, 0u};       // (its first output is the colour, of four whole floats)
         draw.snow = draw.laid = true; // (laid: where our picture of it is a step behind, the ground's light)
         return true;
@@ -2803,7 +2803,7 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
         const uint32_t what = layer != x.place().added.end() ? layer->what : 0;
         skip = what == RoomLight::kPaintedBeam;
         if (skip) {
-            light_beams(color);
+            if (!unseen) light_beams(color);
             return false;
         }
         const bool caustics = is_layer(x.place().under_water, regs, d) != nullptr;
@@ -2836,9 +2836,26 @@ bool Renderer::light_wanted(const Registers& regs, const Draw& d, const ShaderMo
     // The first draw with the light says where the camera is. One whose shader does not know that (hung from bones, or the
     // deep snow) and that comes before any other has the title's look: in the picture in which the stage is first seen. (Not where
     // that one was left out, and this picture is not shown: its shaders are made with the others'.)
-    if (x.prepared != x.pass && !together_left_ && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && (draw.vertex.colours != 0 || draw.vertex.ambient != 0 || draw.plain)) return false;
+    if (x.prepared != x.pass && !together_left_ && !unseen && ((vs->info.constant_bank_mask >> kCameraBlock) & 1) == 0 && (draw.vertex.colours != 0 || draw.vertex.ambient != 0 || draw.plain)) return false;
     return true;
 }
+
+bool Renderer::light_wanted_then(const Registers& regs, const Draw& d, const ShaderModule* vs, const Target* color, const Target* depth, bool fight, bool broken,
+                                 LightDraw& draw, bool& skip) {
+    skip = false;
+    if (light_making_ == nullptr || rays_ == nullptr) return false;
+    const auto& studio = light_making_->studio;
+    RayLight* const then = !fight ? studio.light : studio.on ? studio.stage : light_;
+    if (then == nullptr || (fight && (then->hand == nullptr || then->hand != light_wait().asked().hand)) || (broken && then->places[1] == nullptr)) return false;
+    RayLight* const now = std::exchange(light_, then);
+    const size_t here = std::exchange(then->here, broken ? 1 : 0);
+    const bool lit = light_wanted(regs, d, vs, color, depth, draw, skip, true);
+    then->here = here;
+    light_ = now;
+    return lit;
+}
+
+bool Renderer::light_in_studio() const { return light_ != nullptr && light_->studio; }
 
 // The sky and what is far off: the title's own picture of it, its light too.
 bool Renderer::light_own_look(const Draw& d) const {

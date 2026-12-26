@@ -21,10 +21,15 @@
 // replay's: there the answer is yes. Everybody else who asks the loader (the
 // menus, the load screen's own beginning) gets its own answer.
 //
+// What the light's shaders are is another matter: which of them the match needs
+// is known once its models are asked to draw (title/unseen.cpp). That is done
+// under the same picture, and it stays for them too.
+//
 // Not online, where the other player's game does not wait, and not in the
 // title's own demonstration. With the light off all of it does nothing.
 
 #include "title/stage_light.h"
+#include "title/unseen.h"
 
 #include "gpu/light_wait.h"
 #include "gpu/stage_scene.h"
@@ -78,15 +83,20 @@ bool has_picture(const uint8_t* base, uint32_t match) {
     return ppc::ld8(base, match + kMatchAgain) == 0 && (ppc::ld32(base, match + kMatchFlags) & kNoPicture) == 0;
 }
 
-// The load screen would end now: is it to stay for the light?
-bool stays(const uint8_t* base) {
-    if (!light_wait().served()) return false;
+// Not online, not in the demonstration.
+bool may_stay(const uint8_t* base) {
     const uint32_t mode = mode_manager(base);
     const uint32_t kind = mode ? ppc::ld32(base, mode + kModeKind) : kAttract;
     if (kind == kAttract) return false;
     for (const uint32_t online : kOnline) {
         if (kind == online) return false;
     }
+    return true;
+}
+
+// The load screen would end now: is it to stay for the light?
+bool stays(const uint8_t* base) {
+    if (!light_wait().served() || !may_stay(base)) return false;
     const bool before = light_wait().gave_up();
     const bool holds = light_wait().holds(now_ms());
     static bool held = false;
@@ -108,6 +118,7 @@ void cafe::title::stage_screen_done(PPCContext& ctx, uint8_t* base) {
 // The next match is set up.
 PPC_FUNC(sub_06ECC86C) {
     sub_06ECC86C_orig(ctx, base);
+    cafe::title::unseen::next_match();
     decided(base);
 }
 
@@ -120,9 +131,12 @@ PPC_FUNC(sub_044C2634) {
 // May the load screen's picture go?
 PPC_FUNC(sub_07262208) {
     const uint32_t match = ctx.r[3];
-    if (has_picture(base, match) && ppc::ld8(base, match + kFading) == 0 && stays(base)) {
-        ctx.r[3] = 0;
-        return;
+    if (has_picture(base, match) && ppc::ld8(base, match + kFading) == 0) {
+        const bool unseen = may_stay(base) && cafe::title::unseen::holds(now_ms()), light = stays(base);
+        if (unseen || light) {
+            ctx.r[3] = 0;
+            return;
+        }
     }
     sub_07262208_orig(ctx, base);
 }
