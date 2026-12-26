@@ -222,7 +222,9 @@ CaseRun replay(const json::Value& c, const Caps& caps, const fs::path& scratch, 
     WindowsCommands windows_commands;
     int stamps = 0;
     windows_commands.stamp = [&stamps] { return "20261124-140000-" + std::to_string(++stamps); };
-    Commands& commands = caps.windows ? static_cast<Commands&>(windows_commands) : linux_commands;
+    Commands& commands = options.commands ? *options.commands
+                         : caps.windows   ? static_cast<Commands&>(windows_commands)
+                                          : linux_commands;
     if (caps.windows) {
         // (The launcher's files and the game as the Tk run had them.)
         facts.windows.root = home / "repo";

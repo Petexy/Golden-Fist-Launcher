@@ -4,6 +4,10 @@
 // of GPU (written again here: that one is part of the game, built on the
 // phone later; keep the two alike): what is needed, what has a way around it
 // and which way the game would take. The game's own log names what it took.
+// What the light by rays needs is one list for both (gpu/vulkan/ray_needs.h);
+// its line, "Ray tracing on DEVICE: yes" or "Ray tracing on DEVICE: no, it
+// lacks WHAT", is read by the launcher (launcher/model/facts.cpp,
+// gpu_report_answer): keep its form.
 
 #include "host/fast_cores.h"
 #include "host/memory_order.h"
@@ -12,6 +16,8 @@
 #include <jni.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+
+#include "gpu/vulkan/ray_needs.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -142,6 +148,12 @@ bool check_device(VkPhysicalDevice physical, std::string& out) {
     add(out, "  %-4s custom border colours\n", has(exts, VK_EXT_CUSTOM_BORDER_COLOR_EXTENSION_NAME) ? "yes" : "no");
     add(out, "  %-4s memory budget\n", has(exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) ? "yes" : "no");
     add(out, "  %-4s present wait\n", has(exts, "VK_KHR_present_wait2") ? "yes" : "no");
+
+    // Settings > Display > Ray tracing: whether the driver has all the light by rays needs.
+    const std::string lacks =
+        cafe::gpu::vk::ray_light_lacks(physical, {vkEnumerateDeviceExtensionProperties, vkGetPhysicalDeviceProperties,
+                                                  vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2});
+    add(out, "Ray tracing on %s: %s%s\n", p.deviceName, lacks.empty() ? "yes" : "no, it lacks ", lacks.c_str());
 
     if (missing.empty()) {
         add(out, "Verdict: the game can run on %s.\n", p.deviceName);

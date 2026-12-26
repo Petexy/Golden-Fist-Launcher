@@ -428,6 +428,17 @@ else()
 endif()
 add_test(NAME dlss5_test COMMAND dlss5_test)
 
+# What the light by rays needs of a Vulkan device, asked of made-up drivers (gpu/vulkan/ray_needs.h; the headers only,
+# no driver is loaded).
+find_package(Vulkan)
+if(Vulkan_INCLUDE_DIRS)
+    add_executable(ray_needs_test ray_needs_test.cpp)
+    target_include_directories(ray_needs_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${Vulkan_INCLUDE_DIRS})
+    target_compile_features(ray_needs_test PRIVATE cxx_std_20)
+    target_compile_options(ray_needs_test PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    add_test(NAME ray_needs_test COMMAND ray_needs_test)
+endif()
+
 # Neural rendering's test panel: its steps, keys and the line it prints (gpu/nr_panel.h).
 add_executable(nr_panel_test nr_panel_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/gpu/nr_panel.cpp
                ${CMAKE_SOURCE_DIR}/runtime/src/gpu/overlay.cpp)

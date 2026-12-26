@@ -80,7 +80,8 @@ its graphics on Vulkan, at up to 240 frames per second and 5K ([how it works](do
   middle.
 - **Ray tracing** for graphics cards that have it, an option, off by default: rays from each stage's own lamps, fires and
   sky light the fights. Made and tested on a Radeon RX 9060 XT on Linux, experimental on Windows
-  ([more](docs/LAUNCHER.md#ray-tracing)).
+  ([more](docs/LAUNCHER.md#ray-tracing)). Fast phones whose driver offers ray queries (for example Adreno 740, 750 and the
+  800 series) can try it too: experimental there, and slow ([on a phone](docs/LAUNCHER.md#ray-tracing-on-a-phone)).
 - **Neural Rendering (DLSS 5)** for RDNA 4 (AMD Radeon RX 9000 series), an option, off by default: more natural light
   and depth in the fights, made by the network in your own copy of NVIDIA's `nvngx_dlssnr.dll`, which the launcher sets
   up with a community project's engine. Tested on Linux, experimental on Windows
