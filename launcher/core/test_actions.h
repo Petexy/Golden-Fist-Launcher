@@ -46,7 +46,8 @@
 // back; upscaler:<off|bilinear|gsr1|fsr3|fsr4> and upscale-to:<auto|1280x720|...|5120x2880>
 // the same, failing where the row's list has no such choice or the row is
 // greyed: Upscale to while upscaling is off, and sharpness:<0|25|50|75|100>
-// with it; extra-frames:<drawn|fsr> so too, greyed at 60 fps; dlss5:<on|off> its DLSS 5, greyed where it cannot run), player-name:<name> (Settings > Game's player name set, "player-name:"
+// with it; extra-frames:<drawn|fsr> so too, greyed at 60 fps; dlss5:<on|off> its DLSS 5 and
+// ray-tracing:<off|low|high> its Ray tracing, greyed where they cannot run), player-name:<name> (Settings > Game's player name set, "player-name:"
 // none, which saves game.ini, then the file read back), language:<code>
 // (Settings > Game's Language set to that one of the game's languages, en, fr,
 // ... in any case, which saves game.ini, then the file read back),

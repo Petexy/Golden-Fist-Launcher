@@ -144,6 +144,11 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             const auto target = display::upscale_target_named(rest);
             ok = target.has_value();
             if (ok) a.args = {std::string(display::name_of(*target))};
+        } else if (a.name == "ray-tracing") {
+            // ray-tracing:off|low|high (as the file names it, whatever the case given).
+            const auto rays = display::ray_tracing_named(rest);
+            ok = rays.has_value();
+            if (ok) a.args = {std::string(display::name_of(*rays))};
         } else if (a.name == "dlss5") {
             // dlss5:on|off (as the file names it).
             a.args = {rest};

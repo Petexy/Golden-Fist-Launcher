@@ -1,5 +1,5 @@
-// Traced light in place of all the title's own (TTT2_RT_LIGHT: 0 off, 1 low,
-// 2 high; without it nothing here runs and nothing of it is asked of the
+// Traced light in place of all the title's own (display.ini's ray_tracing, or
+// TTT2_RT_LIGHT: 0 off, 1 low, 2 high; off, nothing here runs and nothing of it is asked of the
 // device). For the stages whose room is there (gpu/room_light.h); elsewhere,
 // and wherever something is missing, the title's light, whole.
 //
@@ -52,6 +52,7 @@
 
 #include "cafe/runtime.h"
 #include "cafe/vfs.h"
+#include "host/display_settings.h"
 
 #include <shaderc/shaderc.h>
 
@@ -1414,10 +1415,16 @@ struct Renderer::RayLight {
     uint64_t own_draws = 0, own_skinned = 0; // (what stays the title's: RoomLight::as_is)
 };
 
-bool ray_light_asked() {
-    const char* v = std::getenv("TTT2_RT_LIGHT");
-    return v != nullptr && (std::strcmp(v, "1") == 0 || std::strcmp(v, "2") == 0);
+int ray_light_level() {
+    static const int level = [] {
+        if (const char* v = std::getenv("TTT2_RT_LIGHT"); v != nullptr && *v != '\0')
+            return std::strcmp(v, "1") == 0 ? 1 : std::strcmp(v, "2") == 0 ? 2 : 0;
+        return static_cast<int>(host::display::load(host::display::file_path()).settings.ray_tracing);
+    }();
+    return level;
 }
+
+bool ray_light_asked() { return ray_light_level() != 0; }
 
 // ------------------------------------------------------------------ start
 
@@ -1425,6 +1432,7 @@ void Renderer::light_start() {
     if (!ray_light_asked()) return;
     if (rays_ == nullptr || !ctx_.many_pictures) return no_light("the device has no ray queries, or cannot choose among many pictures");
     if (!ray_share()) return no_light("the device has no quad operations in pixel shaders");
+    if (const char* panel = std::getenv("TTT2_NR_PANEL"); panel != nullptr && std::strcmp(panel, "1") == 0) nr_panel::start_rays();
     const char* path = std::getenv("TTT2_RT_LIGHT_ROOM");
     if (path == nullptr || *path == '\0') return light_make();
     // (A room from a file, for tests.)
@@ -1487,6 +1495,7 @@ struct Renderer::LightMaking {
     uint64_t viewed = 0;
     CameraStep step;
     bool jumped = false;
+    bool late = false; // (said once a fight)
     std::thread thread;
 
     // The fighters' intros.
@@ -1613,7 +1622,7 @@ void Renderer::light_make_one(const stage::Hand& hand) {
         std::copy(h.points.high.begin(), h.points.high.end(), settings.points.high);
         settings.points.near = h.points.near;
         settings.points.corners = h.points.corners;
-        if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr) settings.points.far_step = h.points.out_of_it, settings.points.step = h.points.step;
+        if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr) settings.points.far_step = h.points.out_of_it * settings.coarser, settings.points.step = h.points.step * settings.coarser;
     };
     points(hand);
     settings.pause = own_queue ? 0.0f : 0.25f;
@@ -1630,6 +1639,16 @@ void Renderer::light_make_one(const stage::Hand& hand) {
             settings.points.far_step = 20000;
             settings.rays = 0.02f;
         }
+    }
+    // A graphics chip beside the processor, a phone's or a small computer's, is far slower at this than the card it was
+    // made on (an Adreno 750: 96 s for a stage that takes that card 1 to 2): points further apart, fewer rays, longer
+    // pieces, and the same stage is there in 10 s.
+    if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr && ctx_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+        settings.coarser = 2.5f;
+        settings.rays = 0.4f;
+        settings.piece_ms = 12;
+        settings.pause = 0.1f;
+        points(hand);
     }
     RayLight* light = nullptr;
     bool good = loaded && refused.empty() && !over();
@@ -1777,7 +1796,12 @@ void Renderer::light_made() {
     if (light_making_->made == nullptr) return;
     // (Late, on a slow card: a fight that has begun in the title's light keeps it to its end.)
     const LightMaking& m = *light_making_;
-    if (!studio && m.scene_last + LightMaking::kGap >= frame_number_ && m.scene_first + LightMaking::kBegun < frame_number_) return;
+    if (!studio && m.scene_last + LightMaking::kGap >= frame_number_ && m.scene_first + LightMaking::kBegun < frame_number_) {
+        if (!light_making_->late) std::fprintf(stderr, "ttt2: GPU: traced light: the stage's room came after the fight had begun: the game's own light to its end\n");
+        light_making_->late = true;
+        return;
+    }
+    light_making_->late = false;
     light = light_making_->made.exchange(nullptr);
     if (!studio) light_size(render_w_, render_h_); // (what it draws into: now, not in the scene's first picture)
 }
@@ -1953,7 +1977,7 @@ Renderer::RayLight* Renderer::light_load(const RoomLight& room, std::string& why
     RayLight& x = *fresh;
     if (with_passes == nullptr) light_passes(x, static_cast<uint32_t>(room.pictures.size()), room.bursts != 0, !room.beams.empty());
     if (const char* s = std::getenv("TTT2_RT_LIGHT_BURSTS")) x.burst_strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 1000.0f);
-    x.high = std::strcmp(std::getenv("TTT2_RT_LIGHT"), "2") == 0;
+    x.high = ray_light_level() == 2;
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) x.strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
     if (const char* s = std::getenv("TTT2_RT_LIGHT_HAZE")) x.haze = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 0.1f);
     x.places[0] = light_fill(x, room, nullptr, false);
@@ -2565,6 +2589,7 @@ void Renderer::light_free(RayLight* light) {
 
 // The stage's room was drawn in the last frame, or this one: this pass has the new light.
 bool Renderer::light_on() const {
+    if (nr_set_[nr_panel::kRays] == 0) return false; // (the test panel's switch; the room stays, and its marks are still looked for)
     if (light_ != nullptr && light_making_ != nullptr && light_making_->state->twin == light_->hand && light_->hand != nullptr) return false; // (the same place in another dress)
     return light_ != nullptr && rays_ != nullptr && !light_->failed && !light_->away && light_->marked_frame != 0 && picture_time().within(light_->marked_frame, 1);
 }

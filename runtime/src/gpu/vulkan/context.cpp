@@ -5,6 +5,7 @@
 #include "gpu/backend.h"
 #include "gpu/vulkan/memory_watch.h"
 #include "gpu/vulkan/nr.h"
+#include "gpu/vulkan/ray_needs.h"
 #include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
 #if defined(__ANDROID__)
@@ -146,6 +147,11 @@ bool offscreen_asked() {
 bool ray_shadows_asked() {
     const char* rays = std::getenv("TTT2_RT_SHADOWS");
     return rays != nullptr && *rays != '\0' && std::strcmp(rays, "0") != 0;
+}
+
+std::string ray_light_lacks(VkPhysicalDevice physical) {
+    return ray_light_lacks(physical, {vkEnumerateDeviceExtensionProperties, vkGetPhysicalDeviceProperties,
+                                      vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2});
 }
 
 bool forced(const char* way) {
@@ -570,7 +576,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         }
     }
 #endif
-    // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (TTT2_RT_LIGHT=1): ray queries and the structures
+    // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (ray_light_level()): ray queries and the structures
     // they need, only when asked for and there. Refused by the driver, the
     // device is made without them, before the upscaler's are given up.
     const auto unlinked = [&e2](void* features) {
@@ -580,9 +586,6 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             return;
         }
     };
-    static constexpr const char* kRayExtensions[] = {VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME,
-                                                     VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME,
-                                                     VK_KHR_RAY_QUERY_EXTENSION_NAME};
     VkPhysicalDeviceAccelerationStructureFeaturesKHR estructure{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};

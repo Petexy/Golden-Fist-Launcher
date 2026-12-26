@@ -178,6 +178,8 @@ public class GameActivity extends SDLActivity {
         final String key;
         /** A custom driver that did not start, this start: its name and why (the game took Automatic). */
         String[] fellBack;
+        /** The choice it was taken for (android.ini vulkan_driver). */
+        String setting = "";
 
         Driver(long handle, String name, String said, String key) {
             this.handle = handle;
@@ -220,6 +222,8 @@ public class GameActivity extends SDLActivity {
             chosen = automatic(c);
         }
         if (start) DriverStore.pipelinesFor(c, chosen.key);
+        // (Another word is Automatic, as the launcher reads it.)
+        chosen.setting = setting.equals("system") || setting.startsWith("custom:") ? setting : "auto";
         return chosen;
     }
 

@@ -163,7 +163,7 @@ void note_key(const SDL_Event& event) {
 }
 
 // Neural rendering's test panel (gpu/nr_panel.h), where there is one: F10,
-// and the arrows while it is open. True: the key is the panel's, the game
+// the arrows while it is open, and F9 for its ray traced light. True: the key is the panel's, the game
 // does not get it. An arrow held as it opens is let go in the game; one
 // pressed in it stays the panel's until it is let go, also when it closes.
 bool panel_key(const SDL_Event& event) {
@@ -182,6 +182,10 @@ bool panel_key(const SDL_Event& event) {
             panel::toggle();
             for (const SDL_Scancode a : kArrows) g_keys[a] = false;
         }
+        return true;
+    }
+    if (event.key.scancode == SDL_SCANCODE_F9 && panel::has_rays()) {
+        if (down && !event.key.repeat) panel::flip_rays();
         return true;
     }
     for (size_t i = 0; i < kArrows.size(); ++i) {

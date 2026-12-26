@@ -799,7 +799,8 @@ void App::test_tick(double t) {
         test_said(true, model_->said());
     } else if (n == "fullscreen" || n == "input-delay" || n == "async-shaders" ||
                n == "precompile-shaders" || n == "resolution" || n == "picture" || n == "upscaler" ||
-               n == "upscale-to" || n == "extra-frames" || n == "frame-rate" || n == "sharpness") {
+               n == "upscale-to" || n == "extra-frames" || n == "frame-rate" || n == "sharpness" ||
+               n == "ray-tracing") {
         if (model_->page() != m::Page::kSettings) go(Screen::kSettings);
         const display::Settings& s = model_->display().settings();
         if (n == "upscaler" || n == "upscale-to") {
@@ -834,6 +835,9 @@ void App::test_tick(double t) {
             const auto all = launcher::sharpness_choices(s.sharpness);
             const auto it = std::find(all.begin(), all.end(), static_cast<uint32_t>(std::atoi(arg.c_str())));
             handle(model_->choose(n, it == all.end() ? -1 : static_cast<int>(it - all.begin()), t));
+            if (!model_->said().empty()) return test_said(false, model_->said());
+        } else if (n == "ray-tracing") {
+            handle(model_->choose(n, static_cast<int>(display::ray_tracing_named(arg).value_or(display::RayTracing::kOff)), t));
             if (!model_->said().empty()) return test_said(false, model_->said());
         } else if (n == "extra-frames") {
             handle(model_->choose(n, arg == "fsr" ? 1 : 0, t));

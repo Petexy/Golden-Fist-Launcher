@@ -231,7 +231,7 @@ void display(const fs::path& scratch) {
              std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
                          "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
                          "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn, "
-                         "Neural Rendering off"));
+                         "Neural Rendering off, ray tracing off"));
     CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
     CHECK(d.settings().extra_frames == display::ExtraFrames::kFsr);
     CHECK(read(file).find("extra_frames = fsr") != std::string::npos);
@@ -3898,6 +3898,219 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
     CHECK(fsr4_files(folder, {}).ready && !fsr4_files(folder, {}).current);
 }
 
+// Settings > Display's Ray tracing: greyed, with the reason, until the installed game (--dlss5-check, which answers for both) has
+// said that this PC's card can; off by default; what is on can always be turned off.
+void ray_tracing(const fs::path& golden, const fs::path& scratch) {
+    const json::Value installed = fixture(golden, "installed");
+    for (const bool windows : {false, true}) {
+        current = windows ? "ray tracing (Windows)" : "ray tracing (Linux)";
+        const Caps caps = windows ? Caps::windows_caps() : Caps::linux_caps(Processor::x86_64);
+        if (!caps.ray_tracing) continue; // (Windows on ARM64)
+        const std::string dir = windows ? "w" : "l";
+        replay(installed, caps, scratch / dir, {0, [&](Harness& h) {
+            const fs::path file = scratch / dir / "display.ini";
+            const auto row = [&]() -> SettingRow {
+                const View v = h.model.view();
+                for (const SettingRow& r : v.settings->display)
+                    if (r.control.id == "ray-tracing") return r;
+                return {};
+            };
+            const auto says = [&](const std::string& text) {
+                const SettingRow r = row();
+                return std::any_of(r.notes.begin(), r.notes.end(),
+                                   [&](const Line& l) { return l.text.find(text) != std::string::npos; });
+            };
+            h.model.activate("settings", h.now);
+            Dlss5Check& check = h.model.mutable_facts().dlss5_check;
+            // The game's answer, as it says it; one from before this row does not mention it.
+            check = parse_dlss5_check(R"({"dlss5": 1, "ok": false, "reason": "vendor", "gpu": "G"})");
+            CHECK(check.state == Dlss5Check::State::kKnown && check.rays == -1);
+            CHECK(!row().control.enabled && row().control.why.find("update the game first") != std::string::npos);
+            check = parse_dlss5_check(R"({"dlss5": 1, "ok": false, "gpu": "Old card", "rays": 0, "rays_lack": "VK_KHR_ray_query"})");
+            CHECK_EQ(row().control.why, std::string("Ray tracing does not work on this PC: Old card or its driver lacks VK_KHR_ray_query."));
+            h.model.choose("ray-tracing", 2, h.now);
+            CHECK(h.model.said() == row().control.why && h.model.display().settings().ray_tracing == display::RayTracing::kOff);
+            // A card that can, though it cannot run Neural Rendering.
+            check = parse_dlss5_check(R"({"dlss5": 1, "ok": false, "reason": "vendor", "gpu": "G", "rays": 1, "rays_lack": ""})");
+            CHECK(row().control.enabled && row().control.why.empty() && row().control.chosen == 0);
+            CHECK((row().control.choices == std::vector<std::string>{"Off", "Low", "High"}));
+            CHECK_EQ(row().mark, std::string(windows ? "Experimental" : ""));
+            CHECK(says("Other graphics cards and Windows are untested") && !says("Hard work"));
+            h.model.choose("ray-tracing", 2, h.now);
+            CHECK(h.model.said().empty() && row().control.chosen == 2);
+            CHECK(read(file).find("\nray_tracing = high  # ") != std::string::npos);
+            CHECK(says("much more so without Upscaling"));
+            h.model.choose("upscaler", 1, h.now);
+            CHECK(says("holds 60 fps at 2560 × 1440") && !says("without Upscaling"));
+            // On, on a card that cannot: said, and it can be turned off (after High: Off).
+            check.rays = 0;
+            CHECK(row().control.enabled && says("does not work on this PC"));
+            h.model.activate("ray-tracing", h.now);
+            CHECK(row().control.chosen == 0 && !row().control.enabled);
+            CHECK(read(file).find("\nray_tracing = off  # ") != std::string::npos);
+        }});
+    }
+}
+
+// Android: what the app's GPU check says of Ray tracing, for the driver the game takes, in the game's place.
+void gpu_report() {
+    current = "gpu report";
+    const std::string app = "app 0.11.0 (0123abc), Maker Phone, Android 16 (API 36), arm64-v8a";
+    const auto part = [](const std::string& driver, const std::string& gpu, const std::string& rays) {
+        return "Driver: " + driver + "\nVulkan loader: 1.3.0\nDevice: " + gpu + " (graphics chip)\nNeeded:\n  yes  Vulkan 1.3\n" +
+               (rays.empty() ? std::string() : "Ray tracing on " + gpu + ": " + rays + "\n") + "Verdict: the game can run on " + gpu +
+               ".\n\nThe processor (the game's own calls, as an app may make them):\n";
+    };
+    const auto report = [&](const std::string& own, const std::string& other, const std::string& takes, const std::string& setting) {
+        return app + "\n" + own + "\n" + (other.empty() ? "" : "\n== " + takes + " (the driver the game takes)\n" + other) +
+               "\nThe game takes: " + takes + "\nVulkan driver in Settings: " + setting + "\n";
+    };
+    const auto answer = [](const std::string& text) { return parse_dlss5_check(gpu_report_answer(text)); };
+    const std::string own = "the phone's own (libvulkan.so)", gpu = "Adreno (TM) 750";
+
+    // The phone's own driver alone: it can; it cannot, and what it lacks.
+    Dlss5Check c = answer(report(part(own, gpu, "yes"), "", "the phone's own driver (chosen in Settings)", "system"));
+    CHECK(c.state == Dlss5Check::State::kKnown && c.rays == 1 && c.rays_lack.empty() && !c.ok);
+    CHECK_EQ(c.gpu, gpu);
+    c = answer(report(part(own, "Mali-G57 MC2", "no, it lacks VK_KHR_acceleration_structure"), "", "the phone's own driver", "auto"));
+    CHECK(c.state == Dlss5Check::State::kKnown && c.rays == 0);
+    CHECK(c.gpu == "Mali-G57 MC2" && c.rays_lack == "VK_KHR_acceleration_structure");
+    // Two drivers: the one the game takes counts, not the phone's own, whichever has it.
+    c = answer(report(part(own, "Adreno (TM) 740", "no, it lacks rayQuery"), part("Turnip", "Turnip Adreno (TM) 740", "yes"), "Turnip", "auto"));
+    CHECK(c.rays == 1 && c.gpu == "Turnip Adreno (TM) 740");
+    c = answer(report(part(own, gpu, "yes"), part("Turnip", "Turnip Adreno (TM) 750", "no, it lacks quad operations in pixel shaders"), "Turnip", "auto"));
+    CHECK(c.rays == 0 && c.gpu == "Turnip Adreno (TM) 750" && c.rays_lack == "quad operations in pixel shaders");
+    // A driver the player installed, its name as its package has it.
+    c = answer(report(part(own, gpu, "yes"), part("My \"best\" driver", "GPU: \"X\"", "no, it lacks VK_KHR_ray_query"), "My \"best\" driver", "custom:ab12"));
+    CHECK(c.rays == 0 && c.gpu == "GPU: \"X\"" && c.rays_lack == "VK_KHR_ray_query");
+    // No line: an older app's report, the game's driver without a device, a check that could not run, none at all. The
+    // phone's own driver's answer is not given for another's.
+    CHECK(gpu_report_answer(report(part(own, gpu, ""), "", "the phone's own driver", "auto")).empty());
+    CHECK(gpu_report_answer(report(part(own, gpu, "yes"), "No Vulkan (X): the game cannot run with it.\n", "X", "custom:ab12")).empty());
+    CHECK(gpu_report_answer(app + "\nThe check could not run: java.lang.UnsatisfiedLinkError\n").empty() && gpu_report_answer("").empty());
+    CHECK(answer("").state == Dlss5Check::State::kNoAnswer);
+
+    // Whose report it is: this version of the app on this Android, and the driver chosen in Settings now.
+    const std::string now = report(part(own, gpu, "yes"), "", "the phone's own driver", "custom:ab12");
+    CHECK(gpu_report_current(now, app, "custom:ab12"));
+    CHECK(!gpu_report_current(now, app, "custom:ab1") && !gpu_report_current(now, app, "auto"));
+    CHECK(!gpu_report_current(now, "app 0.11.1 (4567def), Maker Phone, Android 16 (API 36), arm64-v8a", "custom:ab12"));
+    CHECK(!gpu_report_current(app + "\n" + part(own, gpu, "") + "\nThe game takes: the phone's own driver\n", app, "auto")); // (an older app's)
+    CHECK(!gpu_report_current("", app, "auto"));
+}
+
+// Settings > Display's Ray tracing on a phone: the same row, answered by the app's GPU check ("android:gpu-answer"), in a
+// phone's words, marked Experimental, with what it costs said before it is turned on; asked again for another driver.
+void phone_ray_tracing(const fs::path& golden, const fs::path& scratch) {
+    current = "ray tracing (Android)";
+    struct Commands final : LinuxCommands {
+        std::optional<Command> dlss5_check(const Facts& facts) override { // (as backend_android.cpp's)
+            if (!LinuxCommands::dlss5_check(facts)) return std::nullopt;
+            return Command{{"android:gpu-answer"}, {}, {}, {}, {}};
+        }
+    } commands;
+    const Caps caps = Caps::phone_caps();
+    CHECK(caps.phone && caps.ray_tracing && !caps.dlss5 && !caps.fsr3 && !caps.fsr4 && caps.gsr1 && !caps.windows);
+    CHECK(!Caps::linux_caps(Processor::aarch64).ray_tracing && !Caps::linux_caps(Processor::aarch64).phone);
+    replay(fixture(golden, "installed"), caps, scratch, {0, [&](Harness& h) {
+        const fs::path file = scratch / "display.ini";
+        const auto row = [&]() -> SettingRow {
+            const View v = h.model.view();
+            for (const SettingRow& r : v.settings->display)
+                if (r.control.id == "ray-tracing") return r;
+            return {};
+        };
+        const auto words = [&] {
+            const SettingRow r = row();
+            std::string all = r.name + "\n" + r.about + "\n" + r.mark + "\n" + r.control.why;
+            for (const Line& l : r.notes) all += "\n" + l.text;
+            return all;
+        };
+        const auto says = [&](const std::string& text) { return words().find(text) != std::string::npos; };
+        const std::string slow = "expect far fewer frames a second", device = "Turnip Adreno (TM) 740";
+        std::string report;
+        int asked = 0;
+        bool waits = false;
+        h.starter.set_script([&](Run& r) {
+            if (r.command.argv.front() != "android:gpu-answer") return;
+            ++asked;
+            r.held = waits;
+            if (const std::string said = gpu_report_answer(report); !waits && !said.empty()) r.lines = {{said, false}};
+        });
+        // A game another version of the app built does not know the setting: it is not asked, and says to update it.
+        const std::string build = h.model.facts().this_build;
+        h.model.mutable_facts().this_build = "9.9.9-ffffffffffff";
+        h.model.activate("settings", h.now);
+        CHECK(asked == 0 && !row().control.enabled && row().control.why.find("update the game first") != std::string::npos);
+        h.model.choose("ray-tracing", 1, h.now);
+        CHECK(h.model.display().settings().ray_tracing == display::RayTracing::kOff);
+        // While the check runs: greyed, in a phone's words.
+        h.model.mutable_facts().this_build = build;
+        waits = true;
+        h.model.activate("back", h.now);
+        h.model.activate("settings", h.now);
+        CHECK_EQ(asked, 1);
+        CHECK_EQ(row().control.why, std::string("Checking whether this phone can run it…"));
+        CHECK(!row().control.enabled && !says(slow));
+        CHECK_EQ(row().mark, std::string("Experimental"));
+        // It never answers: given up after a while, a choice all the same.
+        h.now += LauncherModel::kDlss5CheckSeconds + 1;
+        h.model.tick(h.now);
+        h.settle();
+        CHECK(h.model.facts().dlss5_check.state == Dlss5Check::State::kNoAnswer && row().control.enabled && says(slow));
+        // The report is there after all: read again, and it says no.
+        waits = false;
+        report = "Ray tracing on Adreno (TM) 618: no, it lacks VK_KHR_ray_query\n";
+        h.model.ask_card_again(false, h.now);
+        h.settle();
+        CHECK_EQ(row().control.why, std::string("Ray tracing does not work on this phone: Adreno (TM) 618 or its driver lacks VK_KHR_ray_query."));
+        CHECK(!row().control.enabled && !says(slow));
+        h.model.choose("ray-tracing", 2, h.now);
+        CHECK(h.model.said() == row().control.why && h.model.display().settings().ray_tracing == display::RayTracing::kOff);
+        // The same driver's report again: its last answer stands until the new one.
+        waits = true;
+        h.model.ask_card_again(false, h.now);
+        CHECK(row().control.why.find("does not work on this phone") != std::string::npos);
+        // Another driver chosen in Settings while that runs: nothing is known until its own answer, which is yes.
+        waits = false;
+        report = "Ray tracing on Adreno (TM) 740: no, it lacks rayQuery\n== Turnip (the driver the game takes)\nRay tracing on " + device + ": yes\n";
+        h.model.ask_card_again(true, h.now);
+        CHECK(!row().control.enabled && row().control.why.find("Checking whether this phone") != std::string::npos);
+        h.settle();
+        CHECK(h.model.facts().dlss5_check.gpu == device && row().control.enabled && row().control.chosen == 0);
+        CHECK((row().control.choices == std::vector<std::string>{"Off", "Low", "High"}));
+        // What it costs and where it was made, before it is turned on; nothing of a PC's.
+        CHECK(says(slow) && says("Try Low first, and lower the Resolution") && says("Radeon RX 9060 XT; on phones it is an experiment"));
+        CHECK(!says("this PC") && !says("graphics card") && !says("Upscaling") && !says("60 fps"));
+        h.model.choose("ray-tracing", 1, h.now);
+        CHECK(h.model.said().empty() && row().control.chosen == 1 && says(slow));
+        CHECK(read(file).find("\nray_tracing = low  # ") != std::string::npos);
+        // On, with a driver that cannot: said, and it can be turned off.
+        report = "Ray tracing on Adreno (TM) 740: no, it lacks rayQuery\n";
+        h.model.ask_card_again(true, h.now);
+        h.settle();
+        CHECK(row().control.enabled && says("does not work on this phone"));
+        h.model.choose("ray-tracing", 0, h.now);
+        CHECK(row().control.chosen == 0 && !row().control.enabled);
+        CHECK(read(file).find("\nray_tracing = off  # ") != std::string::npos);
+        // Not in Settings, another driver: asked when Settings opens again.
+        h.model.activate("back", h.now);
+        asked = 0;
+        h.model.ask_card_again(true, h.now);
+        CHECK_EQ(asked, 0);
+        h.model.activate("settings", h.now);
+        CHECK_EQ(asked, 1);
+        h.settle();
+        // Nothing of Neural Rendering on a phone.
+        const View v = h.model.view();
+        for (const SettingRow& r : v.settings->display) {
+            CHECK(r.control.id.find("dlss5") == std::string::npos);
+            CHECK(r.name.find("Neural") == std::string::npos && r.about.find("Neural") == std::string::npos);
+            for (const Line& l : r.notes) CHECK(l.text.find("Neural") == std::string::npos && l.text.find("DLSS") == std::string::npos);
+        }
+    }, &commands});
+}
+
 // Settings > Display's DLSS 5 and Get Neural Rendering: greyed until the installed game (--dlss5-check) has said this PC can and
 // the files are there, with the reason; off by default; Get Neural Rendering asks for the DLL, an update of the plugin does not.
 void dlss5(const fs::path& golden, const fs::path& scratch) {
@@ -4080,7 +4293,7 @@ void dlss5(const fs::path& golden, const fs::path& scratch) {
                 h.model.mutable_facts().dlss5_check.state = state;
                 CHECK(row("remove-dlss5").control.enabled);
             }
-            h.model.mutable_facts().dlss5_check = {Dlss5Check::State::kKnown, true, "ok", "", "", "", "broken", ""};
+            h.model.mutable_facts().dlss5_check = {Dlss5Check::State::kKnown, true, "ok", "", "", "", "broken", "", 1, ""};
             h.model.mutable_facts().dlss5 = h.env.dlss5;
             h.model.mutable_facts().game_running = true;
             CHECK(!row("remove-dlss5").control.enabled &&
@@ -4206,6 +4419,9 @@ void units(const fs::path& golden, const fs::path& scratch) {
     display(scratch / "display");
     game_settings(golden, scratch / "game");
     upscaling(golden, scratch / "upscaling");
+    ray_tracing(golden, scratch / "rays");
+    gpu_report();
+    phone_ray_tracing(golden, scratch / "phone-rays");
     dlss5(golden, scratch / "dlss5");
     task_runner();
     windows_worker_bar();

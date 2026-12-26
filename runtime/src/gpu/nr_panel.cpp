@@ -25,6 +25,7 @@ struct RowInfo {
     float highest;       // a slider's, from 0; else 0
 };
 constexpr RowInfo kInfo[kRows] = {
+    {"Ray tracing", "RAYS", 0},
     {"DLSS 5", "NR", 0},
     {"Split view", "SPLIT", 0},
     {"Heads run", "HEADS", 0},
@@ -48,9 +49,10 @@ constexpr uint32_t kGlyphW = 12, kGlyphH = 26, kGlyphs = 95, kAcross = 16;
 constexpr float kW = kGlyphW / 2.0f, kH = kGlyphH / 2.0f; // in the overlay's 1280 x 720: pixel for pixel at 1440 rows
 
 std::mutex g_mutex;
-bool g_ready = false, g_open = false, g_sharpens = true;
+bool g_network = false, g_rays = false; // which rows there are
+bool g_open = false, g_sharpens = true;
 Values g_values = kDefaults;
-int g_row = 0;
+int g_row = kOn;
 float g_stage_before = 1; // the stage's run, before the daylight look put it off
 std::optional<Key> g_held;
 Clock::time_point g_next{};
@@ -121,6 +123,8 @@ std::string shown(const Values& v, Row row) {
     return x != 0 ? "on" : "off";
 }
 
+bool has(int row) { return row == kRays ? g_rays : g_network; } // (the reset: of the network's many)
+
 bool same(float a, float b) { return std::fabs(a - b) < 0.001f; }
 
 // (The lock held.)
@@ -136,9 +140,13 @@ void draw() {
     }();
     (void)atlas_set;
     constexpr uint32_t kText = 0xE8E8E8FF, kDim = 0x9A9A9AFF, kPicked = 0xFFD75EFF, kChanged = 0x7FD7FFFF;
-    constexpr float kPad = 4, kWidth = 36 * kW + 2 * kPad, kHeight = (kRows + 2) * kH + 2 * kPad;
+    constexpr float kPad = 4, kWidth = 36 * kW + 2 * kPad;
+    int rows = 0;
+    for (int i = 0; i < kRows; ++i) rows += has(i);
+    const float kHeight = static_cast<float>(rows + 2) * kH + 2 * kPad;
     // (In the corner, left of Practice's own panels.)
-    constexpr float kLeft = 4, kTop = overlay::kHeight - 8 - kHeight;
+    constexpr float kLeft = 4;
+    const float kTop = overlay::kHeight - 8 - kHeight;
     constexpr float kValueAt = kLeft + kPad + 18 * kW, kBar = 11 * kW;
     Page p;
     p.box(kLeft, kTop, kLeft + kWidth, kTop + kHeight, 0x000000B8);
@@ -148,6 +156,7 @@ void draw() {
     else std::snprintf(line, sizeof line, "...");
     p.text(kLeft + kPad, y, line, kDim);
     for (int i = 0; i < kRows; ++i) {
+        if (!has(i)) continue;
         y += kH;
         const Row row = static_cast<Row>(i);
         const bool picked = i == g_row, off = row == kSharpness && !g_sharpens;
@@ -169,13 +178,14 @@ void draw() {
         const bool changed = !same(x, kDefaults[row]);
         p.text(value_at, y, shown(g_values, row) + (changed ? " *" : ""), picked ? kPicked : changed ? kChanged : kText);
     }
-    p.text(kLeft + kPad, y + kH, "F10 close, arrows change, * changed", kDim);
+    p.text(kLeft + kPad, y + kH, g_rays ? "F10 close, F9 ray tracing on / off" : "F10 close, arrows change, * changed", kDim);
     overlay::show_panel(std::move(p.quads));
 }
 
 void step(Key key) {
     if (key == Key::kUp || key == Key::kDown) {
-        g_row = (g_row + (key == Key::kDown ? 1 : kRows - 1)) % kRows;
+        do g_row = (g_row + (key == Key::kDown ? 1 : kRows - 1)) % kRows;
+        while (!has(g_row));
     } else if (g_row == kReset) {
         g_values = kDefaults;
         g_stage_before = kDefaults[kStage];
@@ -245,9 +255,18 @@ std::string settings_of(const Values& values) {
 
 void start(const Values& now, bool sharpens) {
     std::lock_guard lock(g_mutex);
+    const float rays = g_values[kRays];
     g_values = now;
+    g_values[kRays] = rays;
     g_sharpens = sharpens;
-    g_ready = true;
+    g_network = true;
+    if (!has(g_row)) g_row = kOn;
+}
+
+void start_rays() {
+    std::lock_guard lock(g_mutex);
+    g_rays = true;
+    g_row = kRays;
 }
 
 Values values() {
@@ -271,7 +290,7 @@ void frame(double seconds, double gpu_seconds) {
 
 bool ready() {
     std::lock_guard lock(g_mutex);
-    return g_ready;
+    return g_network || g_rays;
 }
 
 bool open() {
@@ -281,13 +300,25 @@ bool open() {
 
 void toggle() {
     std::lock_guard lock(g_mutex);
-    if (!g_ready) return;
+    if (!g_network && !g_rays) return;
     g_open = !g_open;
     g_held.reset();
     g_seconds = g_gpu = g_fps = 0;
     g_frames = 0;
     draw();
     if (!g_open) tell();
+}
+
+bool has_rays() {
+    std::lock_guard lock(g_mutex);
+    return g_rays;
+}
+
+void flip_rays() {
+    std::lock_guard lock(g_mutex);
+    if (!g_rays) return;
+    change(g_values, kRays, true);
+    if (g_open) draw();
 }
 
 void press(Key key) {

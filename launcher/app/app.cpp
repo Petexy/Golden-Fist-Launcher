@@ -702,6 +702,9 @@ void App::frame(double t) {
 #if defined(__ANDROID__)
     // (The first graphics settings, once the GPU check has named the GPU.)
     if (android::first_graphics(display_file_)) model_->display_written();
+    // (Ray tracing's row goes by the GPU check of the driver the game takes.)
+    if (const auto news = android::follow_gpu_check(); news != android::GpuCheckNews::kNone)
+        model_->ask_card_again(news == android::GpuCheckNews::kDriver, t);
     // (A driver installed or refused, a custom driver the game's start left for Automatic.)
     {
         std::string title, text;

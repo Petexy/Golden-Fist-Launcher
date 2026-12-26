@@ -1160,7 +1160,8 @@ void Renderer::ahead_swap() {
         ahead_.reset();
     }
     if (ahead_ == nullptr && std::exchange(ahead_asked_, false)) ahead_begin();
-    light_wait().answer(asked.turn, asked.hand == nullptr || (ahead_ == nullptr && light_settled()));
+    const bool off = nr_set_[nr_panel::kRays] == 0; // (the test panel's switch: nobody waits for a light that is not shown)
+    light_wait().answer(asked.turn, asked.hand == nullptr || off || (ahead_ == nullptr && light_settled()));
 }
 
 void Renderer::ahead_begin() {

@@ -952,7 +952,8 @@ attachment formats and blend state.
 
 ### Traced light (experimental, off)
 
-`TTT2_RT_LIGHT=1` (low) or `2` (high) takes all of the title's own light out
+display.ini's `ray_tracing = low` or `high` (the launcher's Settings > Display >
+Ray tracing; `TTT2_RT_LIGHT=1` or `2` over it, `0`: off) takes all of the title's own light out
 of a stage and puts light by rays in its place, from the lamps the stage
 shows. It needs ray queries (`VK_KHR_ray_query`, no vendor's extension) and
 the stage's room; where either is missing the title's light stays, whole.
@@ -4157,7 +4158,16 @@ and `fighter_detail = full` or `reduced` (default full, on Android reduced:
 the added fighters' detail, under [Added fighters](#added-fighters)) and
 `deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
 snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
-at High only) and `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)).
+at High only), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
+off: [traced light](#traced-light-experimental-off)). `--dlss5-check` answers for both: `rays` is 1 where the card has all
+the light needs (`vk::ray_light_lacks`), else 0 with the first thing missing in `rays_lack`; the launcher greys its Ray
+tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64, and Android; `ray_tracing_row` in
+`launcher/model/settings.cpp`). The Android app has no game program to run for an answer: its GPU check asks each driver
+the same list of needs (`gpu/vulkan/ray_needs.h`, the one the game asks) and writes "Ray tracing on DEVICE: yes" or "...:
+no, it lacks WHAT" for each; the launcher reads the line of the driver the game takes (`gpu_report_answer` in
+`launcher/model/facts.cpp`) and has the check run again when its report is from another version of the app or of another
+choice of driver (`gpu_report_current`). Only a game of this launcher's build is taken to know the setting, as on
+computers. The launcher's Android Graphics leave it as it is.
 <a id="dlss-5"></a>**DLSS 5.** `dlss5 = on` (default off; computers only) turns neural rendering on, on x86-64 Linux and
 Windows with RDNA 4 (AMD Radeon RX 9000 series). Nothing of it is in this repository or a release but our plugin's source
 (`plugins/nr`): the launcher builds that on the player's PC from DLSSNR-AMD's source (MIT), which it fetches, and has
@@ -4329,6 +4339,7 @@ debugging:
 | `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
 | `TTT2_UPSCALE_SHARPNESS=0..1` | FSR's sharpening, 0 none (over display.ini's sharpness; default 0.5) |
 | `TTT2_GSR=full,plain,fail` | Snapdragon GSR 1 in full floats; without the edges' direction; as if the driver refused it (the bilinear stretch) |
+| `TTT2_RT_LIGHT=0/1/2` | the light by rays: off, low, high (over display.ini's ray_tracing; default off) |
 | `TTT2_DLSS5=1/0` | DLSS 5's neural rendering (over display.ini's dlss5; default off). `gpu/vulkan/nr.h` lists the tests' `TTT2_NR...` |
 | `TTT2_DLSS5_DIR=<dir>` | where the launcher's DLSS 5 files are looked for (default the data folder's `dlss5`) |
 | `TTT2_DLSS5_TEST_GPU=1002:7480`, `TTT2_DLSS5_TEST_DRIVER=25.9.1` | another card and driver version for DLSS 5's check |

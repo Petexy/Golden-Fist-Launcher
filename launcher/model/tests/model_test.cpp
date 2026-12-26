@@ -396,6 +396,21 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
     for (size_t i = 0; i < settings.size(); ++i) {
         const Element& e = settings[i];
         if (e.kind != "choice" || !e.text.count("id") || e.text.at("id") != "sharpness") continue;
+        // I24 Display's Ray tracing (display.ini's ray_tracing, off) before it, greyed for the same reason.
+        const Section rays = {
+            {"label", {{"t", "Ray tracing"}}, {}},
+            {"label",
+             {{"t", "Lights the fights with rays from the lamps, fires and sky each stage shows, in place of the game's own "
+                    "light: real shadows, and colours that reach the fighters. High also traces the light of more lamps and "
+                    "the shade where things meet; Low is a little faster."},
+              {"tone", "dim"}},
+             {}},
+            {"label",
+             {{"t", "Made and tested on Linux with a Radeon RX 9060 XT. Other graphics cards and Windows are untested: if "
+                    "something looks wrong, turn it off."},
+              {"tone", "dim"}},
+             {}},
+            {"choice", {{"id", "ray-tracing"}, {"t", "Off"}}, {{"s", false}}}};
         const Section dlss5 = {
             {"label", {{"t", "Neural Rendering (DLSS 5)"}}, {}},
             {"label",
@@ -415,6 +430,7 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
              {}},
             {"switch", {{"id", "dlss5"}}, {{"on", false}, {"s", false}}}};
         settings.insert(settings.begin() + static_cast<long>(i) + 1, dlss5.begin(), dlss5.end());
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, rays.begin(), rays.end());
         break;
     }
     // I17 Settings > Game's On-screen gamepad (game.ini's touch_gamepad: Automatic, Always or Off) after Input delay.
@@ -739,7 +755,10 @@ const TkDifference kTkDifferences[] = {
     {false, "settings",
      "Sharpening|50 %|How much FSR sharpens its picture\\. More brings out fine detail, but also makes edges harder\\.",
      "I22"},
-    // I23 Display's DLSS 5 (not where these tests run on ARM64).
+    // I24 Display's Ray tracing, I23 its DLSS 5 (not where these tests run on ARM64).
+    {false, "settings",
+     "Ray tracing|Lights the fights with rays from the lamps, .+|Made and tested on Linux with a Radeon RX 9060 XT\\. .+",
+     "I24"},
     {false, "settings",
      "Neural Rendering \\(DLSS 5\\)|Reworks the picture of the fight with the network of NVIDIA's DLSS 5, .+|Experimental on Windows: .+|"
      "Needs an RDNA 4 card \\(AMD Radeon RX 9000 series\\) with AMD Software .+|It runs through DLSSNR-AMD, a community project: .+|"

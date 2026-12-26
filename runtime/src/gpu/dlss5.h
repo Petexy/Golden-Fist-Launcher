@@ -101,6 +101,7 @@ int check_command();
 // not a black window at the next start; and a driver that cannot says so here.
 // The launchers' task lines on standard output; the exit code.
 int prepare_command();
-std::string check_line(const Card& card, const Verdict& verdict, std::string_view folder, std::string_view text);
+// `rays_lack`: what the card misses for the ray traced light (vk::ray_light_lacks; the launcher's Ray tracing asks here too).
+std::string check_line(const Card& card, const Verdict& verdict, std::string_view folder, std::string_view text, std::string_view rays_lack);
 
 } // namespace cafe::gpu::dlss5

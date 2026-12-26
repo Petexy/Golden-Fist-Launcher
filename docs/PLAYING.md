@@ -313,6 +313,7 @@ picture = fill              # fill: on a screen that is not 16:9 the game fills 
 fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
 deep_snow = yes             # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)
 dlss5 = off                 # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)
+ray_tracing = off           # off, low or high: the fights lit by rays from each stage's own lamps, where the graphics card or a phone's chip has ray tracing
 ```
 
 The game reads it when it starts, so a change applies the next time. (The
@@ -360,6 +361,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or without those that can go within 1 mm of their shape (default from `display.ini`: full) |
 | `TTT2_DEEP_SNOW=0/1` | Arctic Dream without or with its deep snow (default from `display.ini`: with it; phones: without) |
 | `TTT2_DLSS5=0/1` | without or with [Neural Rendering (DLSS 5)](LAUNCHER.md#neural-rendering-dlss-5) (default from `display.ini`: without; computers with RDNA 4, the AMD Radeon RX 9000 series) |
+| `TTT2_RT_LIGHT=0/1/2` | without [ray tracing](LAUNCHER.md#ray-tracing), or with it, low or high (default from `display.ini`: without; graphics cards and phones' chips with ray tracing) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |
 | `TTT2_AUDIO=0` | no sound |
 | `TTT2_AUDIO_VOLUME=0..100` | volume in percent (default 100) |
