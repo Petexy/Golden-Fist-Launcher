@@ -196,6 +196,25 @@ int main() {
     check(has(so_cs.glsl, "if (v == 0xFFFFFFFFu) return;"), "compute skips the restart index");
     check(so_cs.stream_out_complete == so_vs.stream_out_complete && so_cs.vb_extent[0] == so_vs.vb_extent[0],
           "compute reads and writes what the vertex shader does");
+    // A draw that rasterises nothing: one shader, whatever pixel shader the
+    // draws before it left bound; and it stores the same.
+    so_env.compute_stream_out = false;
+    ShaderEnvironment so_other = so_env;
+    so_other.ps_input_count = 1;
+    so_other.ps_inputs[0].semantic = 7;
+    so_other.ps_inputs[0].flat = true;
+    so_other.ps_position_input = -1;
+    so_other.vs_out_semantic[0] = 7;
+    so_other.clip_space_dx = !so_env.clip_space_dx;
+    TranslatedShader so_alone;
+    check(environment_key(so_other) != environment_key(so_env), "another pixel shader's inputs make another vertex shader");
+    check(environment_key(without_pixels(so_other)) == environment_key(without_pixels(so_env)), "without pixels it is the same one");
+    check(environment_key(without_pixels(env)) != environment_key(without_pixels(so_env)), "what is stored still matters");
+    check(translate(so, &fetch, without_pixels(so_other), so_alone, error), "the vertex shader without pixels translates");
+    check(has(so_alone.glsl, store) && so_alone.stream_out_complete == so_vs.stream_out_complete && so_alone.vb_extent[0] == so_vs.vb_extent[0],
+          "it reads and stores what the other does");
+    check(!has(so_alone.glsl, ") out "), "it hands nothing on");
+    compiles(so_alone.glsl, shaderc_vertex_shader, "the vertex shader without pixels compiles");
     compiles(so_vs.glsl, shaderc_vertex_shader, "the stream-out vertex shader compiles");
     compiles(so_cs.glsl, shaderc_compute_shader, "the stream-out compute shader compiles");
     shaderc_compile_options_release(options);

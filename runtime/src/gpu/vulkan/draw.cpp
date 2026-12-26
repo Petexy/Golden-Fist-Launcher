@@ -509,6 +509,10 @@ struct RecordedShader {
     ShaderEnvironment env;
 };
 
+// The pixel shader of a draw that rasterises nothing (the fighters' skinning): none of the title's, by this key.
+constexpr uint64_t kNoPixels = 0x6E6F706978656C73;
+constexpr const char* kNoPixelsText = "#version 460\nvoid main() {}\n";
+
 // A pipeline: its shaders by their keys, and PipelineKey's state.
 struct RecordedPipeline {
     uint64_t vs = 0, ps = 0;
@@ -936,6 +940,11 @@ RecordRun make_recorded_pipelines(const Context& ctx, VkPipelineCache cache, sha
         m.state = 1;
         lock.unlock();
         ShaderModule module;
+        if (key == kNoPixels) {
+            module.glsl_hash = fnv(kNoPixelsText, std::strlen(kNoPixelsText));
+            const std::vector<uint32_t> spirv = record_spirv(compiler, shaderc_fragment_shader, kNoPixelsText, module.glsl_hash);
+            if (!spirv.empty()) module.module = create_module(ctx.device, spirv);
+        }
         const auto it = record.shaders.find(key);
         const auto lit = it == record.shaders.end() ? record.forms.find(key) : record.forms.end();
         const auto words = [&](uint64_t hash) {
@@ -1146,7 +1155,7 @@ VkPipelineLayout Renderer::ahead_layout(const ShaderModule& vs, const ShaderModu
 // Each frame's end.
 void Renderer::ahead_swap() {
     const bool unseen_there = unseen_settled();
-    light_wait().making(!unseen_there && nr_set_[nr_panel::kRays] != 0); // (the switch: as below)
+    light_wait().making(!unseen_there);
     if (light_making_ == nullptr) return;
     const LightWait::Asked asked = light_wait().asked();
     if (asked.turn != ahead_turn_) {
@@ -1167,9 +1176,9 @@ void Renderer::ahead_swap() {
         ahead_.reset();
     }
     if (ahead_ == nullptr && std::exchange(ahead_asked_, false)) ahead_begin();
-    const bool off = nr_set_[nr_panel::kRays] == 0; // (the test panel's switch: nobody waits for a light that is not shown)
-    const bool room = asked.hand == nullptr || off || light_settled();
-    light_wait().answer(asked.turn, room && (asked.hand == nullptr || off || ahead_ == nullptr), room);
+    // (The test panel's switch does not matter here: it may be turned on in the middle of the fight.)
+    const bool room = asked.hand == nullptr || light_settled();
+    light_wait().answer(asked.turn, room && (asked.hand == nullptr || ahead_ == nullptr), room);
 }
 
 void Renderer::ahead_begin() {
@@ -1188,6 +1197,21 @@ void Renderer::ahead_begin() {
         const uint64_t other = form_key(title_key_of(of.program, of.fetch, of.env), false, &form.light);
         record->forms.try_emplace(other, form);
         return other;
+    };
+    // Skinning, noted with the pixel shader that happened to be bound (versions before without_pixels()): as it is now.
+    no_pixels();
+    const auto alone = [&](RecordedPipeline& q) {
+        if (q.ps == kNoPixels || q.color_count != 0 || q.depth != 0) return;
+        const auto it = record->shaders.find(q.vs);
+        if (it == record->shaders.end() || it->second.env.stream_out_mask == 0) return;
+        RecordedShader s = it->second;
+        s.env = without_pixels(s.env);
+        const uint64_t key = title_key_of(s.program, s.fetch, s.env);
+        if (record->shaders.try_emplace(key, s).second && record_writer().shaders.insert(key).second) record_writer().put('S', &key, 8, &s, sizeof s);
+        q.vs = key;
+        q.ps = kNoPixels;
+        q.write_mask = q.depth_clamp = 0;
+        q.polygon_mode = 2;
     };
     constexpr size_t kNone = SIZE_MAX, kKnown = SIZE_MAX - 1;
     std::unordered_map<uint64_t, size_t> numbers;
@@ -1235,6 +1259,7 @@ void Renderer::ahead_begin() {
             Ahead::Pipe p;
             p.of = q;
             if (i < it->second.pipelines.size()) p.of.vs = here(q.vs), p.of.ps = here(q.ps);
+            alone(p.of);
             if (!pipes.insert(fnv(&p.of, sizeof p.of)).second) continue;
             p.vs_at = shader(p.of.vs, p.vs);
             p.ps_at = shader(p.of.ps, p.ps);
@@ -1647,8 +1672,33 @@ bool Renderer::locate_bytes(VkDeviceAddress address, VkDeviceSize size, DeviceBy
     return false;
 }
 
+// The pixel shader of a draw that rasterises nothing. With the one that happens to be bound each such draw would be
+// made again for every pixel shader before it.
+const ShaderModule* Renderer::no_pixels() {
+    KnownShader& known = shaders_[kNoPixels];
+    if (known.module == nullptr) {
+        known.key = kNoPixels;
+        auto module = std::make_unique<ShaderModule>();
+        module->info.glsl = kNoPixelsText;
+        module->glsl_hash = fnv(kNoPixelsText, std::strlen(kNoPixelsText));
+        module->record_key = kNoPixels;
+        const std::vector<uint32_t> spirv = load_cached_spirv(module->glsl_hash);
+        module->cached = !spirv.empty();
+        module->module = module->cached ? create_module(ctx_.device, spirv)
+                                        : compile_module(ctx_.device, compiler_, shaderc_fragment_shader, module->info.glsl, module->glsl_hash, kNoPixels);
+        if (module->module == VK_NULL_HANDLE) fatal("Vulkan: a shader module could not be created");
+        known.module = module.get();
+        modules_.emplace(module->glsl_hash, std::move(module));
+    }
+    used_shader_ = &known;
+    return known.module;
+}
+
+// How the title draws what is solid while it fades (a fighter who comes in, or is too near the camera).
+constexpr uint32_t kFadedBlend = 0x20010504;
+
 const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs, const ShaderModule* ps,
-                                   const VkFormat* colors, uint32_t color_count, VkFormat depth, uint32_t topology_class) {
+                                   const VkFormat* colors, uint32_t color_count, VkFormat depth, uint32_t topology_class, bool faded) {
     PipelineKey k;
     std::memset(&k, 0, sizeof(k));
     k.vs = vs;
@@ -1666,12 +1716,17 @@ const Pipeline* Renderer::pipeline(const Registers& regs, const ShaderModule* vs
             k.blend[i] = (regs[reg::CB_BLEND0_CONTROL + (per_mrt ? i * 4 : 0)] & 0x7FFFFFFF) | 0x80000000u;
         }
     }
+    if (faded) k.blend[0] = kFadedBlend | 0x80000000u;
     const uint32_t mode = regs[reg::PA_SU_SC_MODE_CNTL];
     if ((mode >> 3) & 3) k.polygon_mode = (mode >> 5) & 7; // front polygon type: 0 points, 1 lines, 2 fill
     else k.polygon_mode = 2;
     k.topology_class = topology_class;
     const uint32_t clip = regs[reg::PA_CL_CLIP_CNTL];
     k.depth_clamp = ((clip >> 26) & 3) == 3; // ZCLIP_NEAR/FAR_DISABLE
+    if (ps->record_key == kNoPixels) { // (nothing is rasterised: what other draws left there does not make it another)
+        k.write_mask = k.depth_clamp = 0;
+        k.polygon_mode = 2;
+    }
     if ((color_control >> 16 & 0xFF) != 0xCC) report_once("unsupported ROP3", (color_control >> 16) & 0xFF);
 
     uint64_t key = fnv(&k, sizeof(k));
@@ -2248,10 +2303,33 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
             }
         }
         const ShaderModule* const vs = lit && light.vertex.skinned ? vertex_shader(&light) : plain;
-        const ShaderModule* const ps = shader(Stage::kPixel, regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, 0, 0, ps_env, false, lit ? &light : nullptr);
-        if (vs == nullptr || ps == nullptr) continue;
-        const Pipeline* const pipe = pipeline(regs, vs, ps, formats, color_count, depth ? depth->image.format : VK_FORMAT_UNDEFINED, topology_class);
-        if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job), pipe->unseen = true;
+        const auto ready = [&](const ShaderModule* v, const ShaderEnvironment& env, const LightDraw* how, bool faded) -> const Pipeline* {
+            const ShaderModule* const ps = shader(Stage::kPixel, regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, 0, 0, env, false, how);
+            if (v == nullptr || ps == nullptr) return nullptr;
+            const Pipeline* const pipe = pipeline(regs, v, ps, formats, color_count, depth ? depth->image.format : VK_FORMAT_UNDEFINED, topology_class, faded);
+            if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job), pipe->unseen = true;
+            return pipe;
+        };
+        const Pipeline* const pipe = ready(vs, ps_env, lit ? &light : nullptr, false);
+        // (The test panel's switch: the title's own light may be asked for at any time.)
+        if (lit && !broken && nr_panel::has_rays()) ready(plain, ps_env, nullptr, false);
+        // What is solid fades for a moment: a fighter as the partners change places, whoever and whatever is too near the
+        // camera. It is drawn see-through then, without its alpha test, and a fighter counts as glass after a second of
+        // it (ray_see_through). Nothing in the title's state says so before.
+        if (lit && fight && pipe != nullptr && !light.snow && pipe->ps->lit_by != LitBy::kNothing && unseen_fades_.insert(pipe).second) {
+            const bool fighter = part && pipe->ps->lit_by == LitBy::kFighter;
+            ShaderEnvironment env = ps_env;
+            LightDraw how = light;
+            if (!blends) {
+                env.alpha_func = 7;
+                how.wide = how.tile = false;
+                how.laid = how.stands; // (as light_wanted() has it)
+            }
+            for (const bool glass : {false, true}) {
+                how.glass = glass;
+                if (blends ? fighter && glass != light.glass : fighter || !glass) ready(vs, env, &how, !blends);
+            }
+        }
     }
     if (unseen_draws_++ == 0) unseen_since_ = unseen_there_ = begun;
     unseen_last_ = frame_number_;
@@ -2505,7 +2583,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             }
             if ((so_writes_now && so_shader == nullptr) || (!(bare && so_writes_now) && vs_drawn == nullptr)) vs = nullptr;
         } else {
-            vs = vertex_shader(vs_env);
+            vs = vertex_shader(bare ? without_pixels(vs_env) : vs_env);
             if (so_check) {
                 ShaderEnvironment e = vs_env;
                 e.compute_stream_out = true;
@@ -2525,7 +2603,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
             return;
         }
         used[0] = used_shader_;
-        ps = shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env, rays, lit ? &light_draw : nullptr);
+        ps = bare && !so_compute ? no_pixels()
+                                 : shader(Stage::kPixel, r(reg::SQ_PGM_START_PS) << 8, r(reg::SQ_PGM_START_PS + 4) << 3, 0, 0, ps_env, rays, lit ? &light_draw : nullptr);
         used[1] = used_shader_;
         lit_skinned = lit && light_draw.vertex.skinned;
         if (lit && light_draw.vertex.skinned && !so_compute) { // (a fighter's: the light at its vertices goes with it)

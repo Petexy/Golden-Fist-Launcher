@@ -1130,7 +1130,16 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   First what the intros show, then the fight. A later draw whose key differs
   only by what other draws left in the registers finds the shader made here
   (`plain_key()`; `TTT2_CHECK_SHADERS=1` compares each such pair). Only with the
-  light on. Measured on an RX 9060 XT, four fighters and a stage never played,
+  light on (made ready while the test panel's switch has it off, too: it may be
+  turned on in the fight).
+  What is solid also **fades** for a moment: a fighter as the partners change
+  places, and whoever or whatever is too near the camera. The title then draws
+  the same parts blended and without their alpha test, and after a second a
+  fighter counts as glass (`ray_see_through()`): other lit pixel shaders, which
+  no register names beforehand. They are begun along with each solid part's
+  (`unseen_fades_`). Without them the first tag-in of each fighter stopped the
+  picture for 0.1 to 0.6 s.
+  Measured on an RX 9060 XT, four fighters and a stage never played,
   empty cache: about 137 pipelines in 3.7 to 4.2 s behind the VS picture. In the
   next match, with other new fighters on another new stage, the second intro
   began with pictures of 123 and 50 ms (before: 0.9 s), the fight with 42, 174
@@ -1138,6 +1147,13 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   of an intro's first picture, 0.1 to 0.23 s, is the title setting up hair and
   cloth, the same with the light off. Not found this way: parts of a stage that
   appear late, and hit effects.
+- **Skinning has no pixel shader** (`Renderer::no_pixels()`,
+  `latte::without_pixels()`). The fighters are skinned by draws that only write
+  their vertices out. Such a draw's pipeline used to hold the pixel shader that
+  happened to be bound and its inputs, so ten programs became hundreds of
+  pipelines, a new one of 60 to 120 ms at many a tag. Now it holds an empty
+  pixel shader and nothing of other draws; what older notes hold of them is read
+  as that (`ahead_begin()`).
 - **One stage at a time**: the stage decided last, or the first file the title
   reads of a stage in that
   list, says that it is wanted. The room of the stage before is let go once
