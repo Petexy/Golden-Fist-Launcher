@@ -251,6 +251,13 @@ struct RoomLight {
     // multiplies it: made for small painted pictures. A real sky would turn
     // deep blue by that. With this it shows what is there.
     bool plain_mirrors = false;
+    // The title adds what a surface mirrors to its colour as the screen shows
+    // both. In the dark that is right enough; in a bright room a white floor and
+    // a wall under a ceiling of light are washed out by it, a crack in the floor
+    // is a pale mirror, and a sheet of glass, which the title gives all of a dark
+    // painted picture, hides what lies under it. With this it is added as light,
+    // and glass mirrors as much of it as glass does.
+    bool bright_mirrors = false;
     // How much of the painted sky's colour counts (RoomScene's), in stone and
     // metal as in the light: only water shows the picture as it stands there.
     float sky_colour = 1;

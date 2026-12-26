@@ -1011,6 +1011,7 @@ bool read_scene(std::span<const File> files, const Hand& hand, RoomScene& scene,
     scene.backs = hand.backs;
     scene.plain_mirrors = hand.plain_mirrors;
     if (scene.bursts.size() > 8) return no("too many lights that come and go"); // (TracedFrame has so many)
+    scene.bright_mirrors = hand.bright_mirrors;
     return true;
 }
 

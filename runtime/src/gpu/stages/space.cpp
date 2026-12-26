@@ -17,6 +17,8 @@ constexpr float kPanel = 1.5f, kHue[3] = {0.85f, 1.035f, 1.07f};
 // The panels' light comes from their whole face, by the rays that gather it. So much of it is taken off there and
 // comes from the few lamps that stand for them, for the fighters' shadows and shine.
 constexpr float kInLamps = 0.4f;
+// How far the eye is open: in so white a room it closes a little, else the upper floor is burnt.
+constexpr float kEye = 0.7f;
 
 Hand::Ring light(float angle, float strength) { return {angle, {strength * kHue[0], strength * kHue[1], strength * kHue[2]}}; }
 
@@ -63,9 +65,11 @@ Hand whole() {
     h.overcast = true; // (no sun, and its first lamp is one place)
     h.sky_picture = true;
     h.throws = 2.2f;
+    h.eye = {kEye, 0, kEye};
     h.shown = 1 / 2.2f;
     h.curtains = false;
     h.plain_mirrors = true;
+    h.bright_mirrors = true;
     h.strongest_leads = true;
     h.air = {{40, 14, 45}, {-10625, 150, -24600}, {750, 700, 750}}; // (both floors)
     h.fight = {0, 8300, 0};

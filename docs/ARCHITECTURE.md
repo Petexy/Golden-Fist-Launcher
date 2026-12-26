@@ -992,6 +992,15 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   vertex (`RoomLight::loose`) and stand in the light's way from the next frame
   on; they have the air's light. Should the second place not be ready, the
   title's light takes over there, whole, and stays.
+- **The air's light** (what moves is lit by it): a grid of points with nine
+  numbers each for all that comes from around, and a list of the eight
+  strongest lamps a cell. A corner holds every lamp that one of its cells
+  leaves out, and the others take it off their lists there (`share_air()`):
+  none is lost, none counts twice. Where nearly all light comes from one side
+  the nine numbers would say less than nothing on the other: they are flattened
+  just so far that every way keeps four fifths of its light. On some stages the
+  title takes light away where a fighter faces the camera (its settings'
+  "DrakLight"): not under ours (`tl_no_dark`).
 - **Scenery far off** (`RoomLight::kFar`: houses with lit windows, chains of
   bulbs) keeps the title's own light in the title's shader, and is in the
   light's way like all else.
@@ -1124,13 +1133,21 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   (the title's own share of it is next to nothing). Ice reads its mirror picture twice, once for what is behind it:
   that gets a ray of its own. Glass and wet films are not in the picture of the
   room's nearest surfaces: such a part sends its mirror ray itself.
+  `bright_mirrors` (Strategic Space): the title adds what a surface mirrors as
+  the screen shows it, which washes out a bright room. Its program runs once
+  without the mirror and once with it, and the difference goes on as light;
+  a sheet of glass mirrors by its angle, both sides; a crack laid over the
+  floor, whose mask is the floor's at other places, mirrors nothing and keeps the dark of its
+  vertices.
 - **Under clouds, in a cave** (`Hand::overcast`, `shown`, `curtains`): with no
   sun the first lamp shines from a ball of its own, and all else is as on
   other stages outdoors. Where far more light falls on one part of a place
   than on another, light and picture multiplied as the screen shows them would
   leave the dim part black: there the light is worked out as it is
   (`throws` 2.2) and shown to the power `shown` (1 / 2.2), and the `eye` is
-  open so many times as long as the camera is lower than a height. A light's ray goes
+  open so many times as long as the camera is lower than a height (`above`:
+  else, over the same place); it closes at once and opens by 6 % a picture,
+  so what falls through the sun into a dark hall is not burnt. A light's ray goes
   on past a one-sided sheet of the mesh it left (made for a curtain's folds);
   not where a wall is one sheet of rock with the day behind it.
   A sheet of sky the title adds to the sky behind it is a hole in that. A

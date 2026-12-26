@@ -610,6 +610,9 @@ vec3 tl_look(TlFrame f, vec3 from, vec3 way, float wide) {
 // people): the air's, with what the rays found for it, as a fighter.
 constexpr std::string_view kStage = R"(
 vec3 tl_here, tl_there = vec3(0.0), tl_at = vec3(0.0), tl_still = vec3(0.0);
+#ifndef TL_CRACK
+bool tl_no_mirror = false;
+#endif
 // Its ray was sent before, as the light's. On water that was the way a still
 // surface sends it; `way` has the waves in it. What lies that way is what a
 // still one shows a few pixels on: it is taken from there.
@@ -617,6 +620,9 @@ vec3 tl_here, tl_there = vec3(0.0), tl_at = vec3(0.0), tl_still = vec3(0.0);
 vec3 tl_pane(vec3 way); // (glass, a wet film: not in the picture of the room's nearest surfaces, so with a ray of its own)
 #endif
 ivec4 tl_mirrored(vec3 way) {
+#ifdef TL_BRIGHT
+    if (tl_no_mirror) return floatBitsToInt(vec4(0.0, 0.0, 0.0, 1.0));
+#endif
 #ifdef TL_ICE
     {
         TlFrame f = TlFrame(dc.ps_buf[15].xy);
@@ -745,7 +751,11 @@ void tl_begin() {
 }
 ivec4 tl_dark(vec4 t) { return floatBitsToInt(vec4(min(t.xyz, vec3(0.5)) * tl_here, t.w)); } // (a painted water's light picture: how dark its body is)
 ivec4 tl_plain(vec4 t) { return floatBitsToInt(vec4(t.xyz * tl_here, t.w)); } // (a picture the title gives no light)
+#ifdef TL_CRACK
+vec4 tl_light(vec4 v) { return vec4(tl_here * clamp(v.xyz, 0.0, 1.0), v.w); } // (how dark its lines are stands there)
+#else
 vec4 tl_light(vec4 v) { return vec4(kTlPainted ? tl_here * max(v.xyz, vec3(0.0)) / (kTlWater ? 1.0 : max(tl_top(v.xyz), 1e-3)) : tl_here, v.w); }
+#endif
 // (The deep snow's shader knows nothing of the scene's exposure: that stands beside the tables' address.)
 vec4 tl_snow(vec4 v) { return vec4(tl_here * uintBitsToFloat(dc.ps_buf[15].w), v.w); }
 // Water whose mirror is no cube map: the title draws what stands over it (the
@@ -1009,8 +1019,15 @@ constexpr std::string_view kPane = R"(
 vec3 tl_pane(vec3 way) {
     if (gl_HelperInvocation) return vec3(0.0);
     TlFrame f = TlFrame(dc.ps_buf[15].xy);
-    vec3 d = tl_unit(way);
-    return tl_look(f, f.eye.xyz + tl_view(f, gl_FragCoord.xy) / gl_FragCoord.w + 2.0 * d, d, 0.02);
+    vec3 d = tl_unit(way), p = f.eye.xyz + tl_view(f, gl_FragCoord.xy) / gl_FragCoord.w;
+#ifdef TL_BRIGHT
+    // (Both sides of a pane.)
+    float one = 0.04 + 0.96 * pow(1.0 - min(abs(dot(tl_unit(cross(dFdy(p), dFdx(p))), tl_unit(tl_view(f, gl_FragCoord.xy)))), 1.0), 5.0);
+    if (tl_no_mirror) return vec3(0.0);
+    return tl_look(f, p + 2.0 * d, d, 0.02) * pow(2.0 * one / (1.0 + one), 1.0 / 2.2);
+#else
+    return tl_look(f, p + 2.0 * d, d, 0.02);
+#endif
 }
 )";
 // What one sees through ice is as bright as it is: the title's colour for it
@@ -1224,18 +1241,32 @@ void fur_strands(std::string& glsl) {
     }
 }
 
-// The title's shader as a function, worked out three times: see kMirrorsLast.
-// Its variables, as the translator writes them, start anew each time.
-void mirror_last(std::string& glsl) {
+// The title's shader as a function, to be worked out more than once. Its
+// variables, as the translator writes them, start anew each time.
+void as_function(std::string& glsl, std::string_view before) {
     const size_t start = main_at(glsl);
     std::string again;
     for (const std::string_view v : {"ivec4 PV = ivec4(0);", "int PSv = 0;", "bool pred = false;", "ivec4 AR = ivec4(0);", "ivec4 ARn = ivec4(0);",
                                      "int AL = 0;", "vec4 gradH = vec4(0.0);", "vec4 gradV = vec4(0.0);"}) {
         if (glsl.find("\n" + std::string(v)) < start) again += "\n    " + std::string(v.substr(v.find(' ') + 1));
     }
-    glsl.replace(start, std::strlen("void main() {"), std::string(kMirrorsLast) + "void tl_title() {" + again);
+    glsl.replace(start, std::strlen("void main() {"), std::string(before) + "void tl_title() {" + again);
+}
+
+// Three times: see kMirrorsLast.
+void mirror_last(std::string& glsl) {
+    as_function(glsl, kMirrorsLast);
     glsl += "void main() {\n    tl_begin();\n    tl_title();\n    vec3 tl_none = o0.xyz;\n    tl_there = vec3(1.0);\n    tl_title();\n"
             "    tl_there = tl_mirror(abs(o0.xyz - tl_none));\n    tl_title();\n}\n";
+}
+
+// Twice, for a bright room (RoomLight::bright_mirrors): without what it
+// mirrors and with it. What that adds is put on as light.
+void mirror_as_light(std::string& glsl) {
+    as_function(glsl, "");
+    glsl += "void main() {\n    tl_begin();\n    tl_no_mirror = true;\n    tl_title();\n    vec3 tl_body = max(o0.xyz, vec3(0.0));\n    tl_no_mirror = false;\n    tl_title();\n"
+            "    vec3 tl_more = o0.xyz - tl_body;\n"
+            "    o0.xyz = mix(o0.xyz, pow(pow(tl_body, vec3(2.2)) + pow(max(tl_more, vec3(0.0)), vec3(2.2)), vec3(1.0 / 2.2)), greaterThan(tl_more, vec3(0.0)));\n}\n";
 }
 
 } // namespace
@@ -1449,15 +1480,19 @@ bool use_traced_light(std::string& glsl, const LightDraw& draw, std::string& why
         if (ice) {
             for (const char* c : {"x", "y", "z"}) replace_all(s, std::string("int(cbp8.v[10u].") + c + ")", std::string("int(tl_ice(cbp8.v[10u].") + c + "))");
         }
+        // (A crack over the floor: the dark of its lines is its vertices', and it has the floor's mask at places that are not its: they would be mirrors.)
+        const bool crack = draw.bright && draw.laid && reads(std::string_view(s).substr(main_at(s)), 4, 2);
+        const bool bright = draw.bright && !crack && places != 0 && !ice && !draw.water && s.find("tl_mirrored(") != std::string::npos && s.find("    o0 = ", main_at(s)) != std::string::npos;
         if (places == 0) s.insert(main_at(s), std::string(kPictures) + std::string(kNoMirror));
-        else s.insert(main_at(s), std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) + thrown +
+        else s.insert(main_at(s), std::string(bright ? "#define TL_BRIGHT\n" : crack ? "#define TL_BRIGHT\nconst bool tl_no_mirror = true;\n#define TL_CRACK\n" : "") + std::string(pane ? "#define TL_PANE\n" : "") + (ice ? "#define TL_ICE\n" + std::string(kIce) : std::string()) + std::string(kPictures) + std::string(ray_tables_text()) + std::string(kLibrary) + thrown +
                                       (draw.in_the_air ? "const bool kTlInTheAir = true;\n" : "const bool kTlInTheAir = false;\n") +
                                       (draw.laid ? "const bool kTlLaid = true;\n" : "const bool kTlLaid = false;\n") +
                                       (mark ? "const bool kTlMark = true;\n" : "const bool kTlMark = false;\n") +
                                       (draw.water ? "const bool kTlWater = true;\n" : "const bool kTlWater = false;\n") +
                                       (draw.painted ? "const bool kTlPainted = true;\n" : "const bool kTlPainted = false;\n") + std::string(kStage) + (pane ? std::string(kMeans) + std::string(kLook) + std::string(kPane) : std::string()) +
                                       "ivec4 tl_mapped(vec4 t) { return floatBitsToInt(vec4(0.5 * tl_here, t.w)); }\n\n");
-        if (places != 0) s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
+        if (bright) mirror_as_light(s);
+        else if (places != 0) s.insert(main_at(s) + std::strlen("void main() {"), "\n    tl_begin();");
     } else {
         const std::string normal = smooth_normal_function(s);
         // What the plain form takes from this shader: whether its lights are

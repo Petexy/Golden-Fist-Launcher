@@ -1052,6 +1052,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     out.deep_snow = scene.deep_snow;
     out.backs = scene.backs;
     out.plain_mirrors = scene.plain_mirrors;
+    out.bright_mirrors = scene.bright_mirrors;
     out.sky_colour = scene.sky_colour;
     out.drawn = scene.drawn;
     out.strongest_leads = scene.strongest_leads;
