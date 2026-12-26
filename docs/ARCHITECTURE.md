@@ -996,6 +996,19 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   pieces of the stage meet have no light at all; they are known at load by
   lying in one plane and looking at each other (`RoomLight::mark_joints`),
   and take the air's light when one of the two is hidden.
+- **The fighters' intros** (`gpu/studio.h`) are a stage of their own with
+  no room: a fighter, black, and behind him a wall of LEDs with a moving
+  picture. The title lights him by three lamps that do not know of it, one a
+  white light from behind that stands for the wall. Here the wall is the lamp.
+  Which picture comes is drawn by lot, so it is read off the title's own draw
+  of the wall in each frame: its corners, its sheet of moments, the moment
+  shown. Six lamps have the colours of its six parts, a mesh with those of its
+  128 cells is what mirrors see, and what makes the bright line round a body is
+  the grazing reflection of the wall there, by rays (`tl_graze`). The two lamps
+  in front are where the title has them, now with a size and a shadow. The room
+  is made in code before the first stage's; while an intro is on (the title's
+  entry stage runs, or the wall was drawn in the last frame) it takes the place
+  of the stage's, which stands ready behind it.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into

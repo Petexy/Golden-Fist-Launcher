@@ -697,6 +697,12 @@ private:
     void light_scene();
     void light_watch(const ShaderModule* vs, const latte::abi::DrawConstants& dc);
     void light_made(); // (at a pass's start: what is ready is taken into use)
+    // The fighters' intros (gpu/studio.h): while one is on their studio is in light_, and the stage's room stands aside.
+    void light_studio_make(); // (the making's thread)
+    void light_studio_tables();
+    void light_studio();      // (at a pass's start: whether one is on)
+    void light_wall(const Registers& regs, const uint32_t* indices, const ShaderModule* ps, const latte::abi::DrawConstants& dc, const uint32_t* vb_address, const Target* color, const Target* depth);
+    void light_hand_on(RayLight* from, RayLight* to);
     RayLight* light_load(const RoomLight& room, std::string& why, RayLight* with_passes = nullptr); // any thread; that one is filled, or freed
     void light_passes(RayLight& light, uint32_t pictures, bool bursts, bool beams);
     void light_free(RayLight* light); // (once every submission that read any of it is done: it waits for those)

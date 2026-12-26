@@ -839,7 +839,8 @@ FormMade put_in_form(TranslatedShader& info, Stage stage, bool rays, bool share,
         LightDraw how = *light;
         if (!multiplied_pictures(info.glsl)) how.light_map = -1;
         made.lit = lit_by(info.glsl, how);
-        if (!use_traced_light(info.glsl, how, made.why)) made.lit = LitBy::kNothing;
+        if (how.studio && made.lit == LitBy::kStage) made.lit = LitBy::kNothing; // (the fight's first picture, while the light is still the intro's)
+        else if (!use_traced_light(info.glsl, how, made.why)) made.lit = LitBy::kNothing;
         else made.why.clear();
         made.reads_light = made.lit != LitBy::kNothing && info.glsl.find("tl_begin();") != std::string::npos;
     }
@@ -1211,16 +1212,20 @@ void Renderer::ahead_begin() {
         return number->second = a->shaders.size() - 1;
     };
     std::unordered_set<uint64_t> pipes;
+    const bool intros_too = asked.hand->bright_mirrors; // (the fighters' intros are none: as they were noted there)
     const auto take = [&](uint64_t list) {
         const auto it = record->lists.find(list);
         if (it == record->lists.end()) return;
         const ShaderModule* module = nullptr;
-        for (const uint64_t key : it->second.shaders) shader(here(key), module);
-        for (const RecordedPipeline& q : it->second.pipelines) {
+        for (const uint64_t key : it->second.shaders) {
+            shader(here(key), module);
+            if (intros_too) shader(key, module);
+        }
+        for (size_t i = 0; i < it->second.pipelines.size() * (intros_too ? 2 : 1); ++i) {
+            const RecordedPipeline& q = it->second.pipelines[i % it->second.pipelines.size()];
             Ahead::Pipe p;
             p.of = q;
-            p.of.vs = here(q.vs);
-            p.of.ps = here(q.ps);
+            if (i < it->second.pipelines.size()) p.of.vs = here(q.vs), p.of.ps = here(q.ps);
             if (!pipes.insert(fnv(&p.of, sizeof p.of)).second) continue;
             p.vs_at = shader(p.of.vs, p.vs);
             p.ps_at = shader(p.of.ps, p.ps);
@@ -2912,6 +2917,8 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         else if (rays && (ps->info.texture_mask >> kShadowSlot) & 1) ray_kept();
     }
     if (light_making_ != nullptr && ray_map(depth)) light_scene();
+    if (light_making_ != nullptr && indexed && index_count == 6 && !replaying_ && !stream_out && !rasterizer_discard)
+        light_wall(regs, reinterpret_cast<const uint32_t*>(ring_.mapped() + index_offset), ps, dc, vb_address, colors[0], depth);
     if (light_ != nullptr && !stream_out && !rasterizer_discard) {
         light_note(regs, d, vs, dc, vb_address, colors[0], depth);
         constexpr float still[2] = {0, 0};
