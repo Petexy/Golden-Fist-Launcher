@@ -14,7 +14,7 @@ namespace {
 constexpr Vec3 kDown{0, -1, 0}, kUp{0, 1, 0};
 // How far the eye is open above, where the low sun falls on the fighters; and
 // below, where hardly any daylight gets to.
-constexpr float kOpen = 0.38f, kOpenBelow = 5;
+constexpr float kOpen = 0.22f, kOpenBelow = 5;
 enum : uint32_t { kTorch, kBowl, kGoldLantern, kBlueFire, kPaperLantern, kSmallLantern, kCandle, kCandles, kChannel, kDeepWater };
 
 void hang(Hand& h, uint32_t kind, const Vec3& way, std::initializer_list<Vec3> places) {

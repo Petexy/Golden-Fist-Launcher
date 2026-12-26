@@ -99,6 +99,7 @@ add_library(cafe_runtime OBJECT
     src/title/gauge.cpp
     src/title/fighter_heads.cpp
     src/title/fighter_vectors.cpp
+    src/title/skinning_wait.cpp
     src/title/input_delay.cpp
     src/title/snow_field.cpp
     src/title/paint.cpp
