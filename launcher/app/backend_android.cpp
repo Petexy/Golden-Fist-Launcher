@@ -276,6 +276,7 @@ const AppPlaces& app_places() {
         a.tools = variable("TTT2_ANDROID_TOOLS");
         a.abi = variable("TTT2_ANDROID_ABI");
         a.app_version = variable("TTT2_ANDROID_APP_VERSION");
+        a.app_info = variable("TTT2_ANDROID_APP_INFO");
         std::error_code ec;
         fs::create_directories(a.logs, ec);
         return a;
@@ -347,9 +348,36 @@ std::vector<model::Check> install_checks(const fs::path& game) {
     return checks;
 }
 
+namespace {
+std::string g_checked_for; // the choice of Vulkan driver the last check was started for ("": none was)
+uint64_t g_followed_at = 0; // follow_gpu_check's last look (0: look at once)
+} // namespace
+
 void start_gpu_check() {
+    g_checked_for = vulkan_driver();
     Jni j;
     j.call_void("startGpuCheck", "()V");
+}
+
+GpuCheckNews follow_gpu_check() {
+    static bool first = true;
+    static std::string driver;
+    static double written = 0;
+    const uint64_t now = SDL_GetTicks();
+    if (g_followed_at != 0 && now - g_followed_at < 1000) return GpuCheckNews::kNone;
+    g_followed_at = std::max<uint64_t>(now, 1);
+    const std::string driver_now = vulkan_driver();
+    double written_now = 0;
+    const std::string report = gpu_report(&written_now);
+    const bool other_driver = !first && driver_now != driver, other_report = !first && written_now != written;
+    first = false;
+    driver = driver_now;
+    written = written_now;
+    if (other_driver) g_checked_for.clear();
+    if (g_checked_for != driver && !model::gpu_report_current(report, app_places().app_info, driver)) start_gpu_check();
+    return other_driver                       ? GpuCheckNews::kDriver
+           : other_report && !report.empty() ? GpuCheckNews::kReport
+                                              : GpuCheckNews::kNone;
 }
 
 std::string gpu_report(double* written) {
@@ -935,7 +963,7 @@ void add_settings_rows(model::SettingsView& view) {
 
 std::string settings_action(const std::string& id, int delta) {
     std::string error;
-    g_look.at = 0; // (what it changed, shown at once)
+    g_look.at = g_followed_at = 0; // (what it changed, shown at once)
     if (id == "android:driver") {
         // (Automatic, the phone's own, then the drivers installed: Left/Right step through them, Accept takes the
         // next; a choice's chip steps to it.)
@@ -988,17 +1016,7 @@ std::string settings_action(const std::string& id, int delta) {
 model::Facts start_facts(const Places& places, const fs::path& chosen_game, std::string* banner) {
     const AppPlaces& a = app_places();
     model::Facts f;
-    f.caps = model::Caps::linux_caps();
-    f.caps.uninstall = false;            // (the app's storage: Android's app settings clear it)
-    f.caps.prerequisites_listed = false; // (nothing to install on a phone: the tools are in the app)
-    f.caps.packages_download = false;
-    f.caps.game_outside = false;         // (only the app starts the game)
-    f.caps.file_first = true;            // (no Tekken 7/8 on a phone: a file of fighters made on a PC)
-    f.caps.fsr3 = f.caps.fsr4 = f.caps.fsr4_get = false; // (a phone's game has no FSR)
-    f.caps.dlss5 = f.caps.ray_tracing = false;
-    f.caps.gsr1 = true;
-    f.caps.cancellable = {model::TaskKind::kInstall, model::TaskKind::kUpdate, model::TaskKind::kFileImport};
-    f.caps.platform_name = "Android";
+    f.caps = model::Caps::phone_caps();
     f.launcher_version = TTT2_LAUNCHER_VERSION;
     f.kit = a.kit;
     f.builder = there(a.tools / "libttt2-build.so");
@@ -1013,14 +1031,13 @@ model::Facts start_facts(const Places& places, const fs::path& chosen_game, std:
     // state, and the app's libttt2-fighters.so for the rest. The model asks for "the importer and Python" before it
     // offers fighters: both name it (Python's part is in it).
     if (there(a.tools / "libttt2-fighters.so")) f.importer = f.python = a.tools / "libttt2-fighters.so";
-    f.caps.cancellable.insert({model::TaskKind::kImport, model::TaskKind::kRemove});
     if (banner) {
         *banner = std::string("ttt2-launcher ") + TTT2_LAUNCHER_VERSION + " (Android " + a.abi + ", app " +
                   a.app_version + "): files " + path_utf8(a.files) + ", tools " + path_utf8(a.tools) + ", kit " +
                   (f.this_build.empty() ? "(none)" : f.this_build);
     }
-    // (The GPU check once, for Settings: in its own process, written when it is done.)
-    if (!there(a.gpu_report())) start_gpu_check();
+    // (The GPU check, for Settings: in its own process, written when it is done. Once per version of the app.)
+    follow_gpu_check();
     return f;
 }
 
@@ -1090,6 +1107,13 @@ model::Command AndroidCommands::shaders(const model::Facts&) {
 
 std::optional<model::Command> AndroidCommands::play(const model::Facts&) {
     return model::Command{{"android:play"}, {}, {}, app_places().game_log(), {}, model::Command::Mode::kDetached};
+}
+
+// The app has no game program to ask as a PC's --dlss5-check: its GPU check answers for the driver the game takes, for
+// Ray tracing (Neural Rendering is not on phones). By the same rule: only a game this launcher built knows the setting.
+std::optional<model::Command> AndroidCommands::dlss5_check(const model::Facts& facts) {
+    if (!LinuxCommands::dlss5_check(facts)) return std::nullopt;
+    return model::Command{{"android:gpu-answer"}, {}, {}, {}, {}};
 }
 
 namespace {
@@ -1291,6 +1315,31 @@ std::unique_ptr<model::Job> answer(const Post& post, model::JobEvents events,
     return job;
 }
 
+// The GPU check's answer for the game (model::gpu_report_answer), once the report is this app's and of the driver chosen
+// now (follow_gpu_check has the check run); terminated (the model waited long enough): none.
+std::unique_ptr<model::Job> gpu_answer(const Post& post, model::JobEvents events) {
+    auto job = std::make_unique<Followed>();
+    auto stopped = std::make_shared<std::atomic<bool>>(false);
+    job->stop = [stopped] { stopped->store(true); };
+    std::thread([gone = job->gone, stopped, post, events] {
+        std::string said;
+        while (!gone->load() && !stopped->load()) {
+            const std::string report = gpu_report();
+            if (model::gpu_report_current(report, app_places().app_info, vulkan_driver())) {
+                said = model::gpu_report_answer(report);
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        post([gone, events, said] {
+            if (gone->load()) return;
+            if (events.line && !said.empty()) events.line(said, false);
+            if (events.exited) events.exited(said.empty() ? 1 : 0);
+        });
+    }).detach();
+    return job;
+}
+
 // A JSON string's text for `s` (a document's name put into an answer in place of /proc/self/fd/N).
 std::string json_inner(const std::string& s) {
     std::string out;
@@ -1392,6 +1441,7 @@ std::unique_ptr<model::Job> AndroidStarter::start(const model::Command& command,
         }
         return follow_shaders(post_, std::move(events));
     }
+    if (what == "android:gpu-answer") return gpu_answer(post_, std::move(events));
     if (what == "android:status") {
         // (launcher.py status: the packs' state, and whether the importer reads the game, the .wua where it is)
         const std::string game = argv.size() > 1 ? argv[1] : std::string();

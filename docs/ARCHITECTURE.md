@@ -4114,7 +4114,13 @@ snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
 at High only), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
 off: [traced light](#traced-light-experimental-off)). `--dlss5-check` answers for both: `rays` is 1 where the card has all
 the light needs (`vk::ray_light_lacks`), else 0 with the first thing missing in `rays_lack`; the launcher greys its Ray
-tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64; `ray_tracing_row` in `launcher/model/settings.cpp`).
+tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64, and Android; `ray_tracing_row` in
+`launcher/model/settings.cpp`). The Android app has no game program to run for an answer: its GPU check asks each driver
+the same list of needs (`gpu/vulkan/ray_needs.h`, the one the game asks) and writes "Ray tracing on DEVICE: yes" or "...:
+no, it lacks WHAT" for each; the launcher reads the line of the driver the game takes (`gpu_report_answer` in
+`launcher/model/facts.cpp`) and has the check run again when its report is from another version of the app or of another
+choice of driver (`gpu_report_current`). Only a game of this launcher's build is taken to know the setting, as on
+computers. The launcher's Android Graphics leave it as it is.
 <a id="dlss-5"></a>**DLSS 5.** `dlss5 = on` (default off; computers only) turns neural rendering on, on x86-64 Linux and
 Windows with RDNA 4 (AMD Radeon RX 9000 series). Nothing of it is in this repository or a release but our plugin's source
 (`plugins/nr`): the launcher builds that on the player's PC from DLSSNR-AMD's source (MIT), which it fetches, and has

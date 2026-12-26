@@ -71,6 +71,7 @@ public class LauncherActivity extends SDLActivity {
             Os.setenv("TTT2_ANDROID_TOOLS", getApplicationInfo().nativeLibraryDir, true);
             Os.setenv("TTT2_ANDROID_ABI", Build.SUPPORTED_ABIS[0], true);
             Os.setenv("TTT2_ANDROID_APP_VERSION", Storage.appVersion(this), true);
+            Os.setenv("TTT2_ANDROID_APP_INFO", Storage.appInfo(this), true);
             Os.setenv("TTT2_ANDROID_KIT_VERSION", Storage.kitVersion(this), true);
             final Uri game = Storage.game(this);
             Os.setenv("TTT2_ANDROID_GAME", game == null ? "" : game.toString(), true);

@@ -36,6 +36,7 @@ struct Harness {
 struct ReplayOptions {
     int steps = -1;                       // only the first n steps (-1: all)
     std::function<void(Harness&)> at_end; // after the steps
+    Commands* commands = nullptr;         // in place of the platform's own (Android's)
 };
 
 // `scratch`: a folder for display.ini and keyboard.ini.

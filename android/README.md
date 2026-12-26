@@ -54,7 +54,10 @@ Both scripts print their usage with `--help`.
   always the game's. In the background the game keeps no surface and holds still (no vertical blanks for its main
   loop, no sound frames: it costs no processor time there); back in front it makes a new surface and goes on.
 - **GPU check** (`runtime/src/android/gpu_check.cpp`, its own process so that a driver crash ends only it): the
-  driver, its Vulkan version, each feature the renderer needs, the ways around what is missing, and a verdict. The
+  driver, its Vulkan version, each feature the renderer needs, the ways around what is missing, whether the light by
+  rays can run (`runtime/src/gpu/vulkan/ray_needs.h`; Settings > Display > Ray tracing reads that line), and a verdict. It
+  runs once, and again when the app is updated or another Vulkan driver is chosen (the report's first line and its
+  "Vulkan driver in Settings:" say what it is of). The
   game's own log says which ways it took. It ends with the game's first system calls (the memory-order `prctl`,
   the fast-cores `sched_setattr`), made the game's way: every process of an app runs under Android's system-call
   filter, so the check shows they are allowed. It is exported (it only shows a report), so

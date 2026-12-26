@@ -786,6 +786,18 @@ void LauncherModel::check_dlss5(double now) {
     dlss5_until_ = now + kDlss5CheckSeconds;
 }
 
+void LauncherModel::ask_card_again(bool other_driver, double now) {
+    dlss5_asked_ = "-";
+    if (other_driver) facts_.dlss5_check = {}; // (what was said is of the driver before)
+    if (dlss5_job_) {
+        if (!other_driver) return; // (its end asks again)
+        facts_.dlss5_check.state = Dlss5Check::State::kAsking;
+        dlss5_job_->terminate(); // (so does this one's)
+    } else if (page_ == Page::kSettings) {
+        check_dlss5(now);
+    }
+}
+
 void LauncherModel::get_dlss5(const fs::path& dll, double now) {
     const std::string cannot = tr("settings.cannot_get_dlss5", "Cannot get Neural Rendering");
     if (runner_.running() || before_)

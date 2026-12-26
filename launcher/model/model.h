@@ -292,6 +292,10 @@ public:
     // display.ini written by the app (the first graphics settings): read again.
     void display_written() { display_.load(); }
 #endif
+    // Android: the app's GPU check has a new report, which answers for the game (Facts::dlss5_check): read again, the
+    // last answer standing until then. other_driver: the game takes another Vulkan driver now, and nothing is known of
+    // it until its report is there.
+    void ask_card_again(bool other_driver, double now);
     void set_launcher_settings(LauncherSettings s); // (its copies into the facts too)
     // Windows: what --query state answered (after each task too).
     void set_windows_state(WindowsState state);
