@@ -102,6 +102,7 @@ add_library(cafe_runtime OBJECT
     src/title/solo_ghost.cpp
     src/title/transformation.cpp
     src/title/warp.cpp
+    src/title/skinning_wait.cpp
     src/title/wide_view.cpp)
 target_include_directories(cafe_runtime PUBLIC include PRIVATE src)
 target_compile_features(cafe_runtime PUBLIC cxx_std_20)
