@@ -2122,9 +2122,42 @@ Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
 (`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
 the blocks built and, every 300 frames, the blocks drawn.
 
+## Fighters as models on the select screen
+
+A fighter picked on the character select screen stands there as a model, in
+place of the big picture (`title/select_models.cpp`). The title loads a
+fighter's files from the pick on (`sub_0715F33C` asks the loader for the
+picked records' slots every frame), so the model is there about a second
+later and nothing more is loaded for it. What the title does not do on this
+screen is draw a scene: its draw (`sub_0715ECB8`) passes the flags 59, where
+every other mode with fighters passes -1. The port passes -1 too while a
+model stands there.
+
+- **Slots**: bit 0 is the player, bit 1 the member (0 player 1's first, 1
+  player 2's first, 2 player 1's second, 3 player 2's second). A slot nobody
+  is picked for holds the title's dummy.
+- **A picked fighter** is put into the situation CUSTOMIZE shows fighters in
+  (kind 27), alone: the title's set-up for all four (`sub_039C2DB0`) wants all
+  four there. `sub_041CF4B4` resets the player and reads the record,
+  `sub_041CFB0C` places the fighter and starts the first move. Then each frame
+  runs as a battle's does, for this fighter alone: the move (`sub_0414FA10`),
+  the pose (`sub_065D9FC0`, with the look of head and eyes), the model's place
+  (`sub_0348FEF0`). A model is skinned and drawn while the player's +996 is 1.
+- **The camera**: the scene is drawn with the camera manager's current one, one
+  of its list; `sub_060AEC38` makes one current and makes its matrices.
+- **The random numbers** the fighters' moves draw (+540, a move's variant) come
+  from the title's: they are put back after each frame here, so that what
+  comes after, the random stage for one, is what it is without the models.
+
+display.ini's `select_models = no` (3D Fighters on Select in the launcher's
+Settings > Display and in DISPLAY SETTINGS) or `TTT2_SELECT_MODELS=0` leaves
+the select screen as the Wii U game has it (`TTT2_SELECT_MODELS=1` turns the
+models on over the file). A change in the game's Options counts from the next
+select screen on.
+
 ## Graphics settings in the game's Options
 
-The main menu's OPTIONS has a row GRAPHICS, and DISPLAY SETTINGS three rows
+The main menu's OPTIONS has a row GRAPHICS, and DISPLAY SETTINGS four rows
 more: display.ini's settings, changed while the game runs. The parts:
 
 - **The menus' file** (`title/menudata.cpp`, `add_graphics_menu`; entry
@@ -2181,7 +2214,8 @@ more: display.ini's settings, changed while the game runs. The parts:
   card has them. A driver that refuses is asked again without FSR's, then
   without the rays, then without both.
 - **Added fighters' detail** (`fighter_detail_settings`, title/roster.h) and
-  deep snow count for what is loaded next.
+  deep snow count for what is loaded next, the fighters on the select screen
+  (`select_models`) from the next one on.
 - **FSR 4's files on Linux** (`host/get_fsr4.h`). Choosing FSR 4 without them
   starts `<launcher> --get-fsr4`: the launcher's program becomes the
   importer's `get_fsr4.py --progress` (see [FSR 4 on
@@ -4402,7 +4436,8 @@ and `fighter_detail = full` or `reduced` (default full, on Android reduced:
 the added fighters' detail, under [Added fighters](#added-fighters)) and
 `deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
 snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
-at High only), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
+at High only), `select_models = yes` or `no` (default yes: [fighters as models
+on the select screen](#fighters-as-models-on-the-select-screen)), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
 off: [traced light](#traced-light-experimental-off)). `--dlss5-check` answers for both: `rays` is 1 where the card has all
 the light needs (`vk::ray_light_lacks`), else 0 with the first thing missing in `rays_lack`; the launcher greys its Ray
 tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64, and Android; `ray_tracing_row` in
@@ -4641,6 +4676,7 @@ debugging:
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
 | `TTT2_DEEP_SNOW=0` or `1` | Arctic Dream without its deep snow, as the Wii U game has it, or with it (over display.ini's `deep_snow`); `TTT2_TRACE_SNOW=1` logs the snow's blocks |
+| `TTT2_SELECT_MODELS=0` or `1` | the select screen without the picked fighters' models, as the Wii U game has it, or with them (over display.ini's `select_models`) |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

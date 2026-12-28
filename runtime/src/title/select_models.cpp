@@ -31,6 +31,7 @@
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
+#include "host/display_settings.h"
 
 #include <atomic>
 #include <cmath>
@@ -70,11 +71,12 @@ Slot g_slots[4];
 uint32_t g_screen = 0, g_movie = 0; // the select mode's object and its movie's task
 std::atomic<bool> g_scene{false};
 
+// The player's choice (display.ini's select_models), or TTT2_SELECT_MODELS (0 or 1) in its place. The game's Options
+// change it while the game runs: off, the scene of the select screen before must not stay.
 bool on() {
-    static const bool wanted = [] {
-        const char* value = std::getenv("TTT2_SELECT_MODELS");
-        return value != nullptr && std::atoi(value) != 0;
-    }();
+    const char* value = std::getenv("TTT2_SELECT_MODELS");
+    const bool wanted = value != nullptr && *value != 0 ? std::strcmp(value, "0") != 0 : host::display::chosen().select_models;
+    if (!wanted) g_scene = false;
     return wanted;
 }
 

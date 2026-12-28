@@ -104,7 +104,7 @@ graphics::Facts facts() {
         {Row::kSharpness, "TTT2_UPSCALE_SHARPNESS"}, {Row::kFrameRate, "TTT2_FPS"},
         {Row::kExtraFrames, "TTT2_EXTRA_FRAMES"},  {Row::kRayTracing, "TTT2_RT_LIGHT"},
         {Row::kNeuralRendering, "TTT2_DLSS5"},     {Row::kFighterDetail, "TTT2_FIGHTER_DETAIL"},
-        {Row::kDeepSnow, "TTT2_DEEP_SNOW"}};
+        {Row::kDeepSnow, "TTT2_DEEP_SNOW"},        {Row::kSelectModels, "TTT2_SELECT_MODELS"}};
     for (const auto& [row, variable] : kVariables) {
         if (const char* v = std::getenv(variable); v != nullptr && *v != 0) f.variables.emplace_back(row, variable);
     }

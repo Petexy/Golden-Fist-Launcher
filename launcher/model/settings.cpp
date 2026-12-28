@@ -379,6 +379,8 @@ bool DisplayController::set(std::string_view id, int value) {
         wanted.precompile_shaders = value != 0;
     else if (id == "deep-snow")
         wanted.deep_snow = value != 0;
+    else if (id == "select-models")
+        wanted.select_models = value != 0;
     else if (id == "dlss5")
         wanted.dlss5 = value != 0;
     else if (id == "resolution" && value >= 0 && static_cast<size_t>(value) < std::size(display::kResolutions)) {
@@ -448,6 +450,7 @@ std::string display_summary(const display::Settings& s) {
            (s.async_shaders ? "yes" : "no") + ", shaders prepared " + (s.precompile_shaders ? "yes" : "no") +
            ", picture " + std::string(display::name_of(s.picture)) + ", fighters' detail " +
            std::string(display::name_of(s.fighter_detail)) + ", deep snow " + (s.deep_snow ? "yes" : "no") +
+           ", 3D fighters on select " + (s.select_models ? "yes" : "no") +
            ", upscaler " + std::string(display::name_of(s.upscaler)) + ", upscale to " +
            std::string(display::name_of(s.upscale_to)) + ", sharpness " + std::to_string(s.sharpness) +
            ", extra frames " + std::string(display::name_of(s.extra_frames)) + ", Neural Rendering " + (s.dlss5 ? "on" : "off") +
@@ -1320,6 +1323,13 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                        "Arctic Dream's snow lies deep, and the fighters' steps and falls push "
                                        "through it. Off: the stage's flat snow, as on the Wii U."),
                                     s.deep_snow));
+        // (The select screen's: title/select_models.cpp.)
+        v.display.push_back(setting("select-models", ActionKind::kSwitch,
+                                    tr("settings.select_models", "3D Fighters on Select"),
+                                    tr("settings.select_models_about",
+                                       "The fighters you pick stand on the select screen as 3D models, with their "
+                                       "taunt. Off: their pictures only, as on the Wii U."),
+                                    s.select_models));
         v.display.push_back(setting("async-shaders", ActionKind::kSwitch,
                                     tr("settings.async_shaders", "Shaders in the background"),
                                     tr("settings.async_shaders_about",

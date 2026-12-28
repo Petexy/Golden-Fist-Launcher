@@ -19,7 +19,7 @@
 namespace cafe::title::graphics {
 
 enum class Row : uint8_t {
-    kFullscreen, kResolution, kPicture, // DISPLAY SETTINGS'
+    kFullscreen, kResolution, kPicture, kSelectModels, // DISPLAY SETTINGS'
     kUpscaler, kUpscaleTo, kSharpness, kFrameRate, kExtraFrames, kRayTracing, kNeuralRendering, kFighterDetail, kDeepSnow,
 };
 

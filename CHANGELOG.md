@@ -9,7 +9,8 @@ What changed for players in each release: the game program, the added fighters a
 ### The game
 
 - **GRAPHICS in OPTIONS**, a new screen in the main menu: Upscaling, Upscale to, Sharpening, Frame rate, Extra frames, Ray tracing, Neural Rendering, Added fighters' detail and Deep snow. You no longer have to close the game and open the launcher to change them. A change is in use a moment after you make it. Ray tracing, Added fighters' detail and Deep snow show in the next fight.
-- **DISPLAY SETTINGS has Fullscreen, Resolution and Picture**, below the settings it always had.
+- **The fighters you pick stand on the select screen as 3D models**, with their taunt, in place of their pictures. Turn it off with 3D Fighters on Select, in OPTIONS > DISPLAY SETTINGS or in the launcher under Settings > Display.
+- **DISPLAY SETTINGS has Fullscreen, Resolution, Picture and 3D Fighters on Select**, below the settings it always had.
 - **It says what your PC can do.** A setting that cannot be changed is grey, and the line under it says why. The line also tells you when your display is too slow for the frame rate you chose, and why FSR 3 runs when FSR 4 cannot: the wrong graphics card, its driver, or FSR 4 not downloaded yet.
 - **The game gets FSR 4 by itself on Linux.** Choose it, and its files are downloaded and built in the background while you play with FSR 3. FSR 4 takes over when it is ready, after the fight if you are in one. The build needs the same programs as Get FSR 4 in the launcher, and the game tells you if some are missing.
 - **Neural Rendering** can be turned off and on at once if the game was started with it. If it was not, turning it on counts from the next start.

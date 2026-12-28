@@ -50,6 +50,16 @@ constexpr Name kNames[] = {
       "En una pantalla que no es 16:9: llenarla toda o dejar franjas negras.",
       "На экране не 16:9: заполнить его весь или оставить черные полосы.",
       "Na ekranie innym niż 16:9: wypełnić go cały albo zostawić czarne pasy."}},
+    {Row::kSelectModels,
+     {"3D FIGHTERS ON SELECT", "COMBATTANTS 3D À LA SÉLECTION", "3D-KÄMPFER IN DER AUSWAHL", "LOTTATORI 3D NELLA SELEZIONE",
+      "LUCHADORES 3D EN LA SELECCIÓN", "3D-БОЙЦЫ НА ЭКРАНЕ ВЫБОРА", "WOJOWNICY 3D NA EKRANIE WYBORU"},
+     {"Picked fighters stand on the select screen as 3D models, with their taunt. Off: pictures only.",
+      "Combattants choisis en 3D à l'écran de sélection, avec leur provocation. Sinon : images seules.",
+      "Gewählte Kämpfer stehen als 3D-Modelle in der Auswahl und provozieren. Aus: nur die Bilder.",
+      "I lottatori scelti appaiono in 3D nella selezione e provocano. Altrimenti solo immagini.",
+      "Los luchadores elegidos salen en 3D en la selección, con su provocación. Si no, solo imágenes.",
+      "Выбранные бойцы стоят на экране выбора в 3D и дразнят соперника. Выключено: только картинки.",
+      "Wybrani wojownicy stoją na ekranie wyboru w 3D i prowokują rywala. Wyłączone: same obrazki."}},
     {Row::kUpscaler,
      {"UPSCALING", "MISE À L'ÉCHELLE", "HOCHSKALIERUNG", "UPSCALING", "REESCALADO", "МАСШТАБИРОВАНИЕ", "SKALOWANIE"},
      {"The game draws at Resolution's size, and a large, sharp picture is made of it.",
@@ -339,10 +349,10 @@ Choices::Choices(const Settings& start) {
 
 std::vector<Row> rows(SettingsScreen screen) {
 #if defined(__ANDROID__)
-    if (screen == SettingsScreen::kDisplay) return {Row::kResolution, Row::kPicture};
+    if (screen == SettingsScreen::kDisplay) return {Row::kResolution, Row::kPicture, Row::kSelectModels};
     return {Row::kUpscaler, Row::kUpscaleTo, Row::kFrameRate, Row::kRayTracing, Row::kFighterDetail, Row::kDeepSnow};
 #else
-    if (screen == SettingsScreen::kDisplay) return {Row::kFullscreen, Row::kResolution, Row::kPicture};
+    if (screen == SettingsScreen::kDisplay) return {Row::kFullscreen, Row::kResolution, Row::kPicture, Row::kSelectModels};
     return {Row::kUpscaler,   Row::kUpscaleTo,  Row::kSharpness,       Row::kFrameRate,     Row::kExtraFrames,
 #if !defined(__aarch64__)
             Row::kRayTracing, Row::kNeuralRendering,
@@ -355,6 +365,7 @@ std::vector<std::string> values(Row row, const Choices& choices) {
     std::vector<std::string> v;
     switch (row) {
     case Row::kFullscreen:
+    case Row::kSelectModels:
     case Row::kNeuralRendering:
     case Row::kDeepSnow: return {kOff, kOn};
     case Row::kResolution:
@@ -391,6 +402,7 @@ size_t value_of(Row row, const Choices& choices, const Settings& s) {
     case Row::kFullscreen: return s.fullscreen;
     case Row::kResolution: return place(kResolutions, s.resolution);
     case Row::kPicture: return place(kPictures, s.picture);
+    case Row::kSelectModels: return s.select_models;
     case Row::kUpscaler: return place(choices.upscalers, s.upscaler);
     case Row::kUpscaleTo: return place(kUpscaleTargets, s.upscale_to);
     case Row::kSharpness: { // (one the launcher has set since: the nearest)
@@ -418,6 +430,7 @@ void choose(Row row, const Choices& choices, size_t value, Settings& s) {
         s.upscale_to = target_for(s.resolution, s.upscale_to);
         break;
     case Row::kPicture: s.picture = kPictures[value]; break;
+    case Row::kSelectModels: s.select_models = value != 0; break;
     case Row::kUpscaler: s.upscaler = choices.upscalers[value]; break;
     case Row::kUpscaleTo: s.upscale_to = kUpscaleTargets[value]; break;
     case Row::kSharpness: s.sharpness = choices.sharpness[value]; break;
