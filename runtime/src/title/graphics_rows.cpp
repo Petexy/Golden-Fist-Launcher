@@ -322,13 +322,13 @@ std::string size_name(Resolution r) { return r == Resolution::kAuto ? say(kAutom
 
 Choices::Choices(const Settings& start) {
 #if defined(__ANDROID__)
-    const auto usual = {Upscaler::kOff, Upscaler::kGsr1};
+    const auto usual = {Upscaler::kOff, Upscaler::kGsr1, Upscaler::kGsr2};
 #elif defined(__aarch64__)
-    const auto usual = {Upscaler::kOff, Upscaler::kGsr1, Upscaler::kFsr3};
+    const auto usual = {Upscaler::kOff, Upscaler::kGsr1, Upscaler::kGsr2, Upscaler::kFsr3};
 #else
     const auto usual = {Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4};
 #endif
-    for (const Upscaler u : {Upscaler::kOff, Upscaler::kBilinear, Upscaler::kGsr1, Upscaler::kFsr3, Upscaler::kFsr4}) {
+    for (const Upscaler u : {Upscaler::kOff, Upscaler::kBilinear, Upscaler::kGsr1, Upscaler::kGsr2, Upscaler::kFsr3, Upscaler::kFsr4}) {
         if (std::find(usual.begin(), usual.end(), u) != usual.end() || u == start.upscaler) upscalers.push_back(u);
     }
     sharpness = {0, 25, 50, 75, 100};
@@ -367,6 +367,7 @@ std::vector<std::string> values(Row row, const Choices& choices) {
                         : u == Upscaler::kFsr3     ? "FSR 3"
                         : u == Upscaler::kFsr4     ? "FSR 4"
                         : u == Upscaler::kBilinear ? say(kBilinear)
+                        : u == Upscaler::kGsr2     ? "SNAPDRAGON GSR 2"
                                                    : "SNAPDRAGON GSR 1");
         }
         return v;

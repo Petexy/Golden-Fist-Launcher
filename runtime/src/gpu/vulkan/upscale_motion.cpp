@@ -822,6 +822,7 @@ bool Renderer::upscale_vectors(const Image& colour, UpscaleFrame& frame, bool up
     frame.camera_near = m.kept.camera_near;
     frame.camera_far = m.kept.camera_far;
     frame.camera_fov_y = m.kept.camera_fov_y;
+    frame.camera_still = m.kept.camera_still;
     frame.reset = frame.reset || m.kept.reset;
     return true;
 }
@@ -1274,6 +1275,8 @@ bool Renderer::upscale_motion_make(const Image& colour, UpscaleFrame& frame) {
         if (!(frame.camera_far > frame.camera_near) || frame.camera_far > 1e7f) frame.camera_far = 0;
         frame.camera_fov_y = 2.0f * std::atan(1.0f / cam.projection[5]);
     }
+    frame.camera_still = title_follows && !stage_moves && std::memcmp(cam.view, title.view, sizeof cam.view) == 0 &&
+                         std::memcmp(cam.projection, title.projection, sizeof cam.projection) == 0;
     // No history across a cut.
     frame.reset = frame.reset || cut;
     if (tracing()) {

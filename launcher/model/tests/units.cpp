@@ -3782,7 +3782,7 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
             SettingRow u = row("upscaler"), t = row("upscale-to");
             CHECK_EQ(u.name, std::string("Upscaling"));
             CHECK((u.control.choices == (fsr4 ? std::vector<std::string>{"Off", "FSR 3", "FSR 4"}
-                                              : std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3"})));
+                                              : std::vector<std::string>{"Off", "Snapdragon GSR 1", "Snapdragon GSR 2", "FSR 3"})));
             CHECK_EQ(u.control.chosen, 0);
             CHECK(u.control.enabled);
             CHECK_EQ(u.notes.size(), size_t{1});
@@ -3825,7 +3825,7 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                 CHECK_EQ(h.model.said(), std::string("Only FSR has this setting."));
                 CHECK(h.model.display().settings().sharpness == 50);
             }
-            h.model.choose("upscaler", fsr4 ? 1 : 2, h.now);
+            h.model.choose("upscaler", fsr4 ? 1 : 3, h.now);
             CHECK(h.model.said().empty());
             CHECK(read(file).find("upscaler = fsr3") != std::string::npos);
             CHECK(row("upscale-to").control.enabled);
@@ -3904,8 +3904,8 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                 h.model.activate("back", h.now);
                 h.model.activate("settings", h.now);
                 CHECK((row("upscaler").control.choices ==
-                       std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3", "FSR 4"}));
-                CHECK(row("upscaler").control.chosen == 3);
+                       std::vector<std::string>{"Off", "Snapdragon GSR 1", "Snapdragon GSR 2", "FSR 3", "FSR 4"}));
+                CHECK(row("upscaler").control.chosen == 4);
                 CHECK(row("get-fsr4").control.id.empty()); // (not here: the launcher cannot get it)
                 h.model.activate("get-fsr4", h.now);
                 CHECK_EQ(h.model.said(), std::string("The launcher gets FSR 4 only on x86-64 Linux."));
@@ -3913,15 +3913,19 @@ void upscaling(const fs::path& golden, const fs::path& scratch) {
                 CHECK(!h.model.task().running());
                 h.model.activate("upscaler", h.now); // (the next: Off, and FSR 4 is no longer listed)
                 CHECK(h.model.display().settings().upscaler == display::Upscaler::kOff);
-                CHECK((row("upscaler").control.choices == std::vector<std::string>{"Off", "Snapdragon GSR 1", "FSR 3"}));
-                // A phone's: no FSR, the note says GSR 1 is for every phone.
+                CHECK((row("upscaler").control.choices ==
+                       std::vector<std::string>{"Off", "Snapdragon GSR 1", "Snapdragon GSR 2", "FSR 3"}));
+                // A phone's: no FSR, the note says which GSR is the better, and that both are for every phone.
                 h.model.mutable_facts().caps.fsr3 = false;
                 u = row("upscaler");
-                CHECK((u.control.choices == std::vector<std::string>{"Off", "Snapdragon GSR 1"}));
-                CHECK(!u.notes.empty() && u.notes[0].text.find("works on any phone's graphics chip") != std::string::npos);
+                CHECK((u.control.choices == std::vector<std::string>{"Off", "Snapdragon GSR 1", "Snapdragon GSR 2"}));
+                CHECK(!u.notes.empty() && u.notes[0].text.find("work on any phone's graphics chip") != std::string::npos);
                 CHECK(row("upscale-to").about.find("up to 1920 × 1080") != std::string::npos);
                 h.model.activate("upscaler", h.now);
                 CHECK(h.model.display().settings().upscaler == display::Upscaler::kGsr1);
+                h.model.activate("upscaler", h.now);
+                CHECK(h.model.display().settings().upscaler == display::Upscaler::kGsr2);
+                CHECK(read(file).find("upscaler = gsr2") != std::string::npos);
                 h.model.activate("upscaler", h.now);
                 CHECK(h.model.display().settings().upscaler == display::Upscaler::kOff);
             } else if (!windows) {
@@ -4176,7 +4180,7 @@ void phone_ray_tracing(const fs::path& golden, const fs::path& scratch) {
         }
     } commands;
     const Caps caps = Caps::phone_caps();
-    CHECK(caps.phone && caps.ray_tracing && !caps.dlss5 && !caps.fsr3 && !caps.fsr4 && caps.gsr1 && !caps.windows);
+    CHECK(caps.phone && caps.ray_tracing && !caps.dlss5 && !caps.fsr3 && !caps.fsr4 && caps.gsr && !caps.windows);
     CHECK(!Caps::linux_caps(Processor::aarch64).ray_tracing && !Caps::linux_caps(Processor::aarch64).phone);
     replay(fixture(golden, "installed"), caps, scratch, {0, [&](Harness& h) {
         const fs::path file = scratch / "display.ini";

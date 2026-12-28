@@ -12,7 +12,7 @@
 //                   1920x1080 | 2560x1440 | 3840x2160 | 5120x2880
 //                                the size the game draws at; auto (with an
 //                                upscaler: half of upscale_to's)
-//   upscaler      = off | bilinear | gsr1 | fsr3 | fsr4  draw at the
+//   upscaler      = off | bilinear | gsr1 | gsr2 | fsr3 | fsr4  draw at the
 //                                resolution and scale the picture up to
 //                                upscale_to: smoothly, with Snapdragon GSR 1,
 //                                or with AMD FSR 3 or FSR 4 (computers only:
@@ -114,16 +114,18 @@ inline constexpr Resolution kResolutions[] = {Resolution::kAuto, Resolution::k36
 // What draws the picture at the size the player sees from the smaller one
 // the game draws: nothing (the picture is scaled to the window as it is),
 // AMD FSR 3 (our own build of FSR 3.1, on every computer) or FSR 4 (AMD's
-// own, where the GPU and system have it; else FSR 3); or, from the one
-// picture alone and on every system, a smooth stretch or Qualcomm's
-// Snapdragon GSR 1 (cheap: for phones and handhelds). All of them leave the
-// HUD at the full size. (The launcher offers what suits the system.)
-enum class Upscaler : uint8_t { kOff, kFsr3, kFsr4, kBilinear, kGsr1 };
+// own, where the GPU and system have it; else FSR 3); on every system
+// Qualcomm's Snapdragon GSR 2 (from several frames as FSR, at a third of its
+// cost: for phones and handhelds); or, from the one picture alone, a smooth
+// stretch or Snapdragon GSR 1. All of them leave the HUD at the full size. (The launcher offers what suits the system.)
+enum class Upscaler : uint8_t { kOff, kFsr3, kFsr4, kBilinear, kGsr1, kGsr2 };
 inline constexpr Upscaler kUpscalers[] = {Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4, Upscaler::kBilinear,
-                                          Upscaler::kGsr1};
-// AMD's: they follow the picture from frame to frame (jitter, motion
-// vectors, optional features of the GPU). The others look at one picture.
+                                          Upscaler::kGsr1, Upscaler::kGsr2};
+// AMD's: optional features of the GPU, a sharpening of their own.
 constexpr bool is_fsr(Upscaler upscaler) { return upscaler == Upscaler::kFsr3 || upscaler == Upscaler::kFsr4; }
+// Those that follow the picture from frame to frame (jitter, motion vectors)
+// and so smooth its edges. The others look at one picture.
+constexpr bool follows_frames(Upscaler upscaler) { return is_fsr(upscaler) || upscaler == Upscaler::kGsr2; }
 // The sizes an upscaler makes (kAuto: the display's).
 inline constexpr Resolution kUpscaleTargets[] = {Resolution::kAuto,  Resolution::k720,  Resolution::k1080,
                                                  Resolution::k1440, Resolution::k2160, Resolution::k2880};
@@ -207,7 +209,7 @@ std::optional<Resolution> resolution_named(std::string_view name);
 // TTT2_SCALE's value: 0.5, 0.667 (2/3, to three places or more), 0.75, 1,
 // 1.5, 2, 3 or 4 ("2.0" too); nullopt otherwise.
 std::optional<Resolution> resolution_of_scale(std::string_view text);
-// The upscaler's value in the file: "off", "bilinear", "gsr1", "fsr3", "fsr4"; and back (either
+// The upscaler's value in the file: "off", "bilinear", "gsr1", "gsr2", "fsr3", "fsr4"; and back (either
 // case; nullopt for none).
 std::string_view name_of(Upscaler upscaler);
 std::optional<Upscaler> upscaler_named(std::string_view name);
