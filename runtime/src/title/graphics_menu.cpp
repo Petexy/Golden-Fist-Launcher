@@ -88,7 +88,8 @@ graphics::Facts facts() {
     f.neural_need = neural.card.need.empty() ? neural.card.text : neural.card.need;
     f.neural_runs = neural.runs;
     f.neural_later = !neural.stopped;
-    f.fsr4_is_3 = gpu::fsr3_for_fsr4();
+    f.fsr4 = gpu::fsr4_can();
+    f.generated_lacks = gpu::generated_lacks();
     constexpr std::pair<Row, const char*> kVariables[] = {
         {Row::kResolution, "TTT2_SCALE"},          {Row::kPicture, "TTT2_PICTURE"},
         {Row::kUpscaler, "TTT2_UPSCALER"},         {Row::kUpscaleTo, "TTT2_UPSCALE_TO"},

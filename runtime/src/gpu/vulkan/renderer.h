@@ -56,6 +56,7 @@
 #include "gpu/vulkan/jobs.h"
 #include "gpu/vulkan/leave_out.h"
 #include "gpu/vulkan/nr.h"
+#include "gpu/graphics_can.h"
 #include "gpu/vulkan/nr_guard.h"
 #include "gpu/vulkan/nr_heads.h"
 #include "gpu/vulkan/swapchain_asks.h"
@@ -1673,6 +1674,7 @@ private:
     // What the player chose, the environment's values applied and nothing else (choose_scales changes active()).
     host::display::Active asked_;
     void tell_settings();
+    Fsr4 fsr4_failed_ = Fsr4::kCan; // why FSR 3 runs in FSR 4's place, when it does (upscale_start)
     bool told_ = false;
     void change_picture(const host::display::Active& wanted);
     bool neural_shown() const { return nr_.on() && nr_set_[nr_panel::kOn] != 0; }

@@ -19,6 +19,7 @@
 #include "gpu/gpu.h"
 #include "gpu/graphics_can.h"
 #include "gpu/vulkan/nr.h"
+#include "gpu/vulkan/upscale_provider.h"
 #include "host/display_settings.h"
 #include "host/window.h"
 
@@ -34,10 +35,14 @@
 
 namespace cafe::gpu {
 namespace {
+constexpr uint32_t kAmd = 0x1002; // PCI's number of the maker
+
 std::mutex g_mutex;
 std::optional<dlss5::Card> g_card; // once the renderer runs
 bool g_neural_runs = false;
-bool g_fsr3_for_fsr4 = false;
+std::optional<Fsr4> g_fsr4;   // while it is chosen
+bool g_fsr4_features = false; // the device has all it needs
+bool g_generated_lacks = false;
 } // namespace
 
 NeuralCan neural_can() {
@@ -69,9 +74,20 @@ void neural_again() {
     std::filesystem::remove(dlss5::directory() / dlss5::kMarker, error);
 }
 
-bool fsr3_for_fsr4() {
+Fsr4 fsr4_can() {
+    {
+        std::lock_guard lock(g_mutex);
+        if (!g_card) return Fsr4::kCan;
+        if (g_fsr4) return *g_fsr4;
+        if (g_card->vendor != kAmd) return Fsr4::kCard;
+        if (!g_fsr4_features) return Fsr4::kDriver;
+    }
+    return vk::upscale::amd_files() == vk::upscale::AmdFiles::kMissing ? Fsr4::kMissing : Fsr4::kCan;
+}
+
+bool generated_lacks() {
     std::lock_guard lock(g_mutex);
-    return g_fsr3_for_fsr4;
+    return g_generated_lacks;
 }
 
 } // namespace cafe::gpu
@@ -123,7 +139,12 @@ void Renderer::tell_settings() {
     if (!g_card) g_card = nr::card_of(ctx_.physical);
     g_neural_runs = nr_.on() && nr::players();
     using host::display::Upscaler;
-    g_fsr3_for_fsr4 = asked_.upscaler == Upscaler::kFsr4 && upscaling_ && upscale_kind() == Upscaler::kFsr3;
+    g_fsr4_features = ctx_.upscaler_fsr4;
+    g_generated_lacks = !ctx_.upscaler_formats;
+    g_fsr4.reset();
+    if (asked_.upscaler == Upscaler::kFsr4 && upscaling_) {
+        g_fsr4 = upscale_kind() == Upscaler::kFsr4 ? Fsr4::kCan : g_card->vendor != kAmd ? Fsr4::kCard : fsr4_failed_;
+    }
 }
 
 void Renderer::apply_settings() {

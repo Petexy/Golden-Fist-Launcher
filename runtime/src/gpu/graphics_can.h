@@ -6,6 +6,7 @@
 
 #include "gpu/dlss5.h"
 
+#include <cstdint>
 #include <string>
 
 namespace cafe::gpu {
@@ -32,7 +33,18 @@ NeuralCan neural_can();
 // It is chosen again: the next start tries it.
 void neural_again();
 
-// FSR 4 is chosen and FSR 3 runs in its place: the card has no FSR 4, or its files are not there.
-bool fsr3_for_fsr4();
+// FSR 4 runs on AMD's cards alone, from AMD's own files. Where it cannot, FSR 3 runs in its place.
+enum class Fsr4 : uint8_t {
+    kCan,     // (or not known yet)
+    kCard,    // another make of card, or one that AMD has no FSR 4 for
+    kDriver,  // the card or its driver lacks something, or it did not start
+    kMissing, // its files are not there: the launcher gets them
+    kBroken,  // they are there and do not load
+};
+// While it is chosen: what came of it. Else what would, as far as that is known before.
+Fsr4 fsr4_can();
+
+// The driver lacks what generated extra frames need: drawn ones are shown in their place.
+bool generated_lacks();
 
 } // namespace cafe::gpu

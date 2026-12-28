@@ -82,6 +82,22 @@ std::filesystem::path amd_directory() {
 #endif
 }
 
+AmdFiles amd_files() {
+#if defined(_WIN32) || defined(TTT2_FSR4_BRIDGE)
+    const std::filesystem::path dir = amd_directory();
+    std::error_code ec;
+#ifdef _WIN32
+    const bool there = !dir.empty() && std::filesystem::is_regular_file(dir / kAmdLoader.name, ec) &&
+                       std::filesystem::is_regular_file(dir / kAmdUpscaler.name, ec);
+#else
+    const bool there = !dir.empty() && std::filesystem::is_regular_file(dir / "bridge.ini", ec);
+#endif
+    return there ? AmdFiles::kThere : AmdFiles::kMissing;
+#else
+    return AmdFiles::kNone;
+#endif
+}
+
 namespace {
 
 // The five entry points of a loaded library by AMD's names (lookup: GetProcAddress on Windows; on Linux the place for
@@ -283,6 +299,7 @@ bool load_amd(Api& api, std::string& why) {
     }
     if (amd.module == nullptr) {
         why = amd.why;
+        if (amd_files() == AmdFiles::kMissing) amd.tried = false; // (the launcher may get them while the game runs)
         api = Api{};
         return false;
     }
@@ -353,6 +370,7 @@ bool load_amd(Api& api, std::string& why) {
     }
     if (bridge.api.create == nullptr) {
         why = bridge.why;
+        if (amd_files() == AmdFiles::kMissing) bridge.tried = false; // (the launcher may get them while the game runs)
         api = Api{};
         return false;
     }
