@@ -183,8 +183,9 @@ that lands on it steers wherever it slides, and lifting it is neutral. On
 the right the Wii U GamePad's face buttons in their places: 1 (left
 punch) left, 2 (right punch) top, 3 (left kick) bottom, 4 (right kick)
 right, so the bottom one confirms in menus. A touch between two
-neighbours presses both (1+2, 2+4, 3+4, 1+3), and one between 2 and R
-gives 2+Tag (R is Tag in the game's own Controller Setup). L and R sit
+neighbours, on the short bar that joins them, presses both (1+2, 2+4,
+3+4, 1+3), and one between 2 and R gives 2+Tag (R is Tag in the game's
+own Controller Setup). What you hold lights up. L and R sit
 above, − and + at the bottom in the middle. In PAINT the d-pad steps
 aside and L moves down beside −, off the paint tools (pick a tool by
 touching it); a finger that lands on no button paints as before.

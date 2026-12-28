@@ -133,6 +133,15 @@ target_compile_features(touch_pad_test PRIVATE cxx_std_20)
 target_compile_options(touch_pad_test PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME touch_pad_test COMMAND touch_pad_test)
 
+# Its pictures: none cut off at its edge, each pixel on a pixel
+# (host/touch_pad_look.h).
+add_executable(touch_pad_look_test touch_pad_look_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/touch_pad.cpp
+               ${CMAKE_SOURCE_DIR}/runtime/src/host/touch_pad_look.cpp)
+target_include_directories(touch_pad_look_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(touch_pad_look_test PRIVATE cxx_std_20)
+target_compile_options(touch_pad_look_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME touch_pad_look_test COMMAND touch_pad_look_test)
+
 add_executable(screen_cover_test screen_cover_test.cpp)
 target_include_directories(screen_cover_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
 target_compile_features(screen_cover_test PRIVATE cxx_std_20)

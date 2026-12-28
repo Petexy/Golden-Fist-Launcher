@@ -1751,6 +1751,18 @@ or 16:9); `16:9` keeps the 16:9 picture with bars, as before.
   picture's (`touch::fill`: no bars of a pixel or two), and the GamePad's
   touch screen is the box (`touch::box_in`, `host::note_picture`), so the
   mouse and PAINT's strokes land where they are drawn.
+- **The on-screen gamepad** (`host/touch_pad.{h,cpp}`: the layout in
+  millimetres and the fingers; `host/touch_pad_look.{h,cpp}`: how it
+  looks) is the overlay's lowest layer, over the whole picture. Its
+  pictures are drawn in code, from distances to shapes, at the size they
+  have in the shown picture (`note_image_height`): one of their pixels is
+  one of the picture's, on any screen and with any upscaler. They are made
+  on a thread of their own when the pad is first shown and again when that
+  size changes (Upscaling, Upscale to), some 60 ms on a computer at
+  2340x1080, and reach the renderer together with their quads. A control's
+  shadow and glow have to end inside its picture, or they are cut off
+  square: `tests/touch_pad_look_test.cpp` looks at every picture's border,
+  each control and each direction held, at three sizes.
 - **The shape changing** (F11, the window resized): once the window has
   kept a new shape for 0.3 s, between two frames, the screen-sized targets
   are made again at the new size with their content scaled into them
