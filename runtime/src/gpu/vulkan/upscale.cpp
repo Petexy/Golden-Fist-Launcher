@@ -407,7 +407,8 @@ void Renderer::upscale_start() {
     bool made = false;
     if (host::display::active().upscaler == host::display::Upscaler::kFsr4) {
         std::string fsr4_why;
-        if (!upscale::load_amd(x->api, fsr4_why)) {
+        const bool loaded = upscale::load_amd(x->api, fsr4_why);
+        if (!loaded) {
         } else if (!ctx_.upscaler_fsr4) {
             fsr4_why = "the Vulkan device lacks FSR 4's features";
         } else {
@@ -444,6 +445,13 @@ void Renderer::upscale_start() {
         if (!made) {
             std::fprintf(stderr, "ttt2: upscale: FSR 4 cannot run: %s; the built-in FSR 3.1 instead\n",
                          fsr4_why.c_str());
+            // (For the game's Options. What the card lacks comes first: with it no files help.)
+            const upscale::AmdFiles files = upscale::amd_files();
+            fsr4_failed_ = !ctx_.upscaler_fsr4 || files == upscale::AmdFiles::kNone ? Fsr4::kDriver
+                           : files == upscale::AmdFiles::kMissing                   ? Fsr4::kMissing
+                           : !loaded                                                ? Fsr4::kBroken
+                           : x->version_id == 0                                     ? Fsr4::kCard
+                                                                                    : Fsr4::kDriver;
             x->version_id = 0;
         }
     }

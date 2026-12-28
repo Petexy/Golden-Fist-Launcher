@@ -49,6 +49,9 @@ bool load_amd(Api& api, std::string& why);                     // AMD's DLLs (Li
 // %LOCALAPPDATA%\TTT2Ultimate\fsr4; Linux: $XDG_DATA_HOME/ttt2/fsr4, with ffx-vk-linux and bridge.ini: the launcher
 // puts them there). Empty where there is no such folder.
 std::filesystem::path amd_directory();
+// Whether they are there (not whether they are whole: load_amd); kNone: this build takes none.
+enum class AmdFiles { kNone, kMissing, kThere };
+AmdFiles amd_files();
 
 // AMD's two files of FidelityFX SDK 2.4.0 (Kits/FidelityFX/signedbin at tag v2.4.0), the only ones load_amd takes.
 struct AmdFile {

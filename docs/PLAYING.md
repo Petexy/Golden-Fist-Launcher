@@ -348,7 +348,9 @@ A grey row cannot be changed as things are, and the line under its name says
 why when you go there: Upscale to and Sharpening while Upscaling is off, Extra
 frames at 60 FPS, Ray tracing or Neural Rendering on a graphics card that
 cannot run it. That line also says when your display is too slow for the
-chosen frame rate and when FSR 3 runs in FSR 4's place. Neural Rendering goes
+chosen frame rate, and why FSR 3 runs in FSR 4's place: a graphics card FSR 4
+is not made for (an NVIDIA or Intel one, say), a driver that lacks something,
+or files that you have yet to get in the launcher. Neural Rendering goes
 off and on at once if the game was started with it (turned on, the picture
 stands still for about a second in the next fight); if not, turning it on
 counts from the next start. Getting FSR 4 or Neural Rendering stays the

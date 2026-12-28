@@ -6,6 +6,7 @@
 // means for display.ini's settings (host/display_settings.h), in the
 // language set; no game and no renderer here (tests/graphics_rows_test.cpp).
 
+#include "gpu/graphics_can.h"
 #include "host/display_settings.h"
 #include "title/menudata.h"
 
@@ -30,7 +31,8 @@ struct Facts {
     std::string neural_need;   // kDriver: the version it takes; kLacks: what is missing
     bool neural_runs = false;  // on since the start: it goes off and on at once
     bool neural_later = true;  // (else:) the next start will have it as chosen; false: the last one with it did not end well
-    bool fsr4_is_3 = false;    // FSR 4 is chosen and FSR 3 runs: the card has no FSR 4, or its files are not there
+    gpu::Fsr4 fsr4 = gpu::Fsr4::kCan;
+    bool generated_lacks = false; // generated extra frames cannot run here
     std::vector<std::pair<Row, std::string>> variables; // the environment's that count in place of a row's setting
     // ... and what they set, where other rows go by it.
     std::optional<host::display::Upscaler> upscaler;

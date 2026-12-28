@@ -157,13 +157,41 @@ constexpr Text kNoExtraFrames{"At 60 FPS there are no extra frames.", "À 60 i/s
                               "Bei 60 FPS gibt es keine Zwischenbilder.", "A 60 FPS non ci sono fotogrammi extra.",
                               "A 60 FPS no hay fotogramas extra.", "При 60 FPS дополнительных кадров нет.",
                               "Przy 60 FPS nie ma dodatkowych klatek."};
-constexpr Text kFsr4Is3{"FSR 4 cannot run on this PC yet: FSR 3 runs in its place. The launcher says why.",
-                        "FSR 4 ne peut pas encore fonctionner sur ce PC : FSR 3 le remplace. Le lanceur dit pourquoi.",
-                        "FSR 4 läuft auf diesem PC noch nicht: Stattdessen läuft FSR 3. Der Launcher sagt, warum.",
-                        "FSR 4 non può ancora funzionare su questo PC: al suo posto c'è FSR 3. Il launcher dice perché.",
-                        "FSR 4 aún no puede funcionar en este PC: en su lugar funciona FSR 3. El launcher dice por qué.",
-                        "FSR 4 на этом компьютере пока не работает: вместо него FSR 3. Причину покажет лаунчер.",
-                        "FSR 4 nie działa jeszcze na tym komputerze: zamiast niego działa FSR 3. Launcher powie, dlaczego."};
+constexpr Text kFsr4Card{"FSR 4 needs an AMD Radeon RX 9000, 7000 or 6000 series card: FSR 3 runs in its place.",
+                         "FSR 4 exige une carte AMD Radeon de la série RX 9000, 7000 ou 6000 : FSR 3 le remplace.",
+                         "FSR 4 braucht eine AMD Radeon der Serie RX 9000, 7000 oder 6000: Stattdessen läuft FSR 3.",
+                         "FSR 4 richiede una scheda AMD Radeon serie RX 9000, 7000 o 6000: al suo posto c'è FSR 3.",
+                         "FSR 4 necesita una tarjeta AMD Radeon serie RX 9000, 7000 o 6000: funciona FSR 3.",
+                         "Для FSR 4 нужна видеокарта AMD Radeon RX 9000, 7000 или 6000: вместо него работает FSR 3.",
+                         "FSR 4 wymaga karty AMD Radeon z serii RX 9000, 7000 lub 6000: zamiast niego działa FSR 3."};
+constexpr Text kFsr4Driver{"The graphics card or its driver lacks what FSR 4 needs: FSR 3 runs in its place.",
+                           "Il manque à la carte graphique ou à son pilote ce qu'exige FSR 4 : FSR 3 le remplace.",
+                           "Der Grafikkarte oder dem Treiber fehlt etwas, das FSR 4 braucht: Stattdessen läuft FSR 3.",
+                           "Alla scheda grafica o al driver manca ciò che serve a FSR 4: al suo posto c'è FSR 3.",
+                           "A la tarjeta gráfica o a su controlador le falta lo que FSR 4 necesita: funciona FSR 3.",
+                           "Видеокарте или драйверу не хватает того, что нужно FSR 4: вместо него работает FSR 3.",
+                           "Karcie graficznej lub sterownikowi brakuje tego, czego wymaga FSR 4: działa FSR 3."};
+constexpr Text kFsr4Missing{"FSR 4 is not downloaded yet: get it in the launcher. Until then FSR 3 runs.",
+                            "FSR 4 n'est pas encore téléchargé : obtenez-le dans le lanceur. D'ici là, FSR 3 le remplace.",
+                            "FSR 4 ist noch nicht heruntergeladen: Hole es im Launcher. Bis dahin läuft FSR 3.",
+                            "FSR 4 non è ancora scaricato: ottienilo nel launcher. Fino ad allora c'è FSR 3.",
+                            "FSR 4 aún no se ha descargado: obtenlo en el launcher. Hasta entonces funciona FSR 3.",
+                            "FSR 4 еще не загружен: получите его в лаунчере. До тех пор работает FSR 3.",
+                            "FSR 4 nie jest jeszcze pobrany: pobierz go w launcherze. Do tego czasu działa FSR 3."};
+constexpr Text kFsr4Broken{"FSR 4's files do not work: get them again in the launcher. Until then FSR 3 runs.",
+                           "Fichiers de FSR 4 inutilisables : obtenez-les à nouveau dans le lanceur. FSR 3 le remplace.",
+                           "Die Dateien von FSR 4 funktionieren nicht: Hole sie im Launcher neu. Bis dahin läuft FSR 3.",
+                           "I file di FSR 4 non funzionano: ottienili di nuovo nel launcher. Fino ad allora c'è FSR 3.",
+                           "Los archivos de FSR 4 no funcionan: obtenlos de nuevo en el launcher. Funciona FSR 3.",
+                           "Файлы FSR 4 не работают: получите их в лаунчере заново. До тех пор работает FSR 3.",
+                           "Pliki FSR 4 nie działają: pobierz je ponownie w launcherze. Do tego czasu działa FSR 3."};
+constexpr Text kNoGenerated{"The graphics driver lacks what Generated needs: the extra frames are drawn.",
+                            "Il manque au pilote graphique de quoi générer des images : elles sont dessinées.",
+                            "Dem Grafiktreiber fehlt etwas, das Erzeugt braucht: Die Zusatzbilder werden gezeichnet.",
+                            "Al driver grafico manca ciò che serve a generarli: i fotogrammi extra sono disegnati.",
+                            "Al controlador gráfico le falta lo necesario para generarlos: se dibujan.",
+                            "Драйверу не хватает нужного для создания кадров: дополнительные кадры рисуются.",
+                            "Sterownikowi brakuje tego, czego wymaga generowanie: dodatkowe klatki są rysowane."};
 constexpr Text kDisplayAllows{"This display shows {} pictures a second at most.", "Cet écran affiche au plus {} images par seconde.",
                               "Dieser Bildschirm zeigt höchstens {} Bilder pro Sekunde.",
                               "Questo schermo mostra al massimo {} immagini al secondo.",
@@ -371,7 +399,14 @@ State state(Row row, const Settings& s, const Facts& f) {
     const bool neural = s.dlss5 && f.neural == Facts::Neural::kCan && (f.neural_runs || f.neural_later);
     switch (row) {
     case Row::kUpscaler:
-        if (s.upscaler == Upscaler::kFsr4 && f.fsr4_is_3) return {false, say(kFsr4Is3)};
+        if (s.upscaler != Upscaler::kFsr4) break;
+        switch (f.fsr4) {
+        case gpu::Fsr4::kCan: break;
+        case gpu::Fsr4::kCard: return {false, say(kFsr4Card)};
+        case gpu::Fsr4::kDriver: return {false, say(kFsr4Driver)};
+        case gpu::Fsr4::kMissing: return {false, say(kFsr4Missing)};
+        case gpu::Fsr4::kBroken: return {false, say(kFsr4Broken)};
+        }
         break;
     case Row::kUpscaleTo:
         if (upscaler == Upscaler::kOff) return {true, say(kUpscalingOff)};
@@ -388,6 +423,7 @@ State state(Row row, const Settings& s, const Facts& f) {
         break;
     case Row::kExtraFrames:
         if (frame_rate <= 60) return {true, say(kNoExtraFrames)};
+        if (f.generated_lacks && s.extra_frames == ExtraFrames::kFsr) return {false, say(kNoGenerated)};
         if (neural && s.extra_frames == ExtraFrames::kDrawn) return {false, say(kNeuralDrawn)};
         break;
     case Row::kRayTracing:

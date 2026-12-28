@@ -102,8 +102,14 @@ void test_locks() {
     s.upscaler = Upscaler::kFsr4;
     check(!locked(Row::kSharpness), "FSR sharpens");
     const std::string about = line(Row::kUpscaler);
-    f.fsr4_is_3 = true;
-    check(line(Row::kUpscaler) != about && !locked(Row::kUpscaler), "FSR 3 in FSR 4's place is said");
+    using cafe::gpu::Fsr4;
+    f.fsr4 = Fsr4::kCard;
+    check(line(Row::kUpscaler).find("AMD Radeon") != std::string::npos && !locked(Row::kUpscaler), "FSR 4 on another make of card");
+    f.fsr4 = Fsr4::kMissing;
+    check(line(Row::kUpscaler).find("launcher") != std::string::npos, "FSR 4 not downloaded");
+    s.upscaler = Upscaler::kFsr3;
+    check(line(Row::kUpscaler) == about, "nothing of FSR 4 while another is chosen");
+    s.upscaler = Upscaler::kFsr4;
     check(locked(Row::kExtraFrames), "no extra frames at 60");
     s.frame_rate = 120;
     check(!locked(Row::kExtraFrames) && line(Row::kFrameRate).find("144") == std::string::npos, "120 on a 144 Hz display");
@@ -182,10 +188,16 @@ void test_texts() {
         s.upscaler = Upscaler::kGsr1;
         say(Row::kSharpness, s, f);
         s.upscaler = Upscaler::kFsr4;
-        f.fsr4_is_3 = true;
-        say(Row::kUpscaler, s, f);
+        for (const auto why : {cafe::gpu::Fsr4::kCard, cafe::gpu::Fsr4::kDriver, cafe::gpu::Fsr4::kMissing, cafe::gpu::Fsr4::kBroken}) {
+            f.fsr4 = why;
+            say(Row::kUpscaler, s, f);
+        }
         s.frame_rate = 120;
         say(Row::kFrameRate, s, f);
+        f.generated_lacks = true;
+        s.extra_frames = ExtraFrames::kFsr;
+        say(Row::kExtraFrames, s, f);
+        s.extra_frames = ExtraFrames::kDrawn;
         s.dlss5 = true;
         say(Row::kExtraFrames, s, f);
         say(Row::kNeuralRendering, s, f);
