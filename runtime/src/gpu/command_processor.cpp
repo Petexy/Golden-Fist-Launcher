@@ -783,6 +783,16 @@ FighterHeads& fighter_heads() {
 void set_upscaling(bool on) { g_upscaling.store(on, std::memory_order_relaxed); }
 bool upscaling() { return g_upscaling.load(std::memory_order_relaxed); }
 
+namespace {
+std::atomic<uint32_t> g_models_before_background{0}; // the frames it is still good for
+}
+void put_models_before_background() { g_models_before_background.store(4, std::memory_order_relaxed); }
+bool models_before_background() { return g_models_before_background.load(std::memory_order_relaxed) != 0; }
+void models_before_background_swap() {
+    uint32_t left = g_models_before_background.load(std::memory_order_relaxed);
+    while (left != 0 && !g_models_before_background.compare_exchange_weak(left, left - 1, std::memory_order_relaxed)) {}
+}
+
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;
     std::lock_guard lock(g_written_mutex);

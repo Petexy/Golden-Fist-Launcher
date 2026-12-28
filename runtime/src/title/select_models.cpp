@@ -31,6 +31,7 @@
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
+#include "gpu/gpu.h"
 
 #include <atomic>
 #include <cmath>
@@ -56,9 +57,8 @@ constexpr uint32_t kX = 0, kZ = 8, kRecord = 88, kOpponent = 152, kShown = 996;
 // A camera's.
 constexpr uint32_t kEye = 0x10, kTarget = 0x20, kUp = 0x30, kNear = 0x40, kFar = 0x44, kFov = 0x48, kAspect = 0x50;
 
-// The movie's clips by name (the title's strings): the background, and the
-// four arts by slot.
-constexpr uint32_t kBack = 0x105310BC, kArts[4] = {0x105311BC, 0x105311D0, 0x10531128, 0x1053113C};
+// The movie's clips by name (the title's strings): the four arts by slot.
+constexpr uint32_t kArts[4] = {0x105311BC, 0x105311D0, 0x10531128, 0x1053113C};
 
 struct Slot {
     uint32_t record = kNoRecord;
@@ -171,7 +171,6 @@ void frame(PPCContext& ctx, uint32_t screen) {
     }
     st(system + 16, random[0]), st(system + 20, random[1]);
     if (g_scene) {
-        if (g_movie) call(ctx, 0x06EF9C4C, {g_movie, kBack, 0});
         camera(ctx);
     }
 }
@@ -213,6 +212,7 @@ PPC_FUNC(sub_0715ECB8) { // its draw: with the 3D scene
         sub_0715ECB8_orig(ctx, base);
         return;
     }
+    cafe::gpu::put_models_before_background(); // (the movie's background goes behind it: gpu/vulkan/backdrop.cpp)
     ctx.r[3] = ld(ld(ctx.r[3] + 4) + 104);
     ctx.r[4] = ~0u;
     sub_085195C0(ctx, base);

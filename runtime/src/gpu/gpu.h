@@ -87,6 +87,15 @@ void leave_untimed(double seconds);
 void set_upscaling(bool on);
 bool upscaling();
 
+// The title draws its 3D scene on a screen whose 2D layer begins with a
+// background over the whole picture (the character select's, with the
+// models of title/select_models.cpp): that background goes behind the scene
+// (gpu/vulkan/backdrop.cpp). Said for each such frame as the title draws it,
+// a frame or two before the renderer does, and good for as many; any thread.
+void put_models_before_background();
+bool models_before_background();
+void models_before_background_swap(); // the renderer's, at each swap
+
 // The fighters' heads of the frame being drawn, for neural rendering's run of
 // their own (gpu/vulkan/nr_heads.h): the sphere the title tests hits on a
 // head against (title/fighter_heads.cpp), in the world its cameras view.

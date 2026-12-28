@@ -234,6 +234,7 @@ void Renderer::clear_color(const Registers&, const gx2::ColorBuffer& buffer, con
         std::fprintf(stderr, "trace: clear color 0x%08X fmt 0x%03X %ux%u (%g %g %g %g)\n", t->address, t->format,
                      t->pitch, t->height, rgba[0], rgba[1], rgba[2], rgba[3]);
     }
+    if (t->height == 720 && t->format == 0x01A && t->address != tv_address_) backdrop_scene(*t, buffer.surface.width);
 }
 
 void Renderer::clear_depth_stencil(const Registers&, const gx2::DepthBuffer& buffer, uint32_t flags, float depth,

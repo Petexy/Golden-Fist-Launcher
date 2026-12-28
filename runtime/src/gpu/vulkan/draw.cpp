@@ -2425,6 +2425,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
     const bool rasterizer_discard = (r(reg::PA_CL_CLIP_CNTL) >> 22) & 1;
     const bool stream_out = r(reg::VGT_STRMOUT_EN) & 1;
+    // The background of a 2D layer with models before it (backdrop.cpp).
+    if (backdrop_.scene && color_count == 1 && depth != nullptr && !stream_out && colors[0]->address == tv_address_) {
+        if (const Target* own = backdrop_draw(regs, *colors[0])) colors[0] = own;
+    }
     if (color_count == 0 && depth == nullptr && !stream_out) {
         // Nothing to write (every target masked off): no effect, nothing lost.
         return;
@@ -2838,6 +2842,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         dc.ps_buf[i] = buffer(resource::kPsBuffer + i, 1, ps->info.buffer_mask);
         dc.vb[i] = buffer(resource::kVsAttrib + i, -1, 0);
         if (dc.vb[i].size != 0) vb_address[i] = r(kResourceBase + (resource::kVsAttrib + i) * resource::kWords * 4);
+    }
+    if (backdrop_.scene && !replaying_ && color_count == 1 && depth == nullptr && colors[0]->height == 720 && colors[0]->address != tv_address_) {
+        backdrop_shown(regs, dc);
     }
     if (colors[0] != nullptr && blurs_a_jump(regs, *colors[0])) return;
     keep_still(regs, d, dc, vb_address);

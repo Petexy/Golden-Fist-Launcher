@@ -63,6 +63,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/nr.cpp
     src/gpu/vulkan/nr_heads.cpp
     src/gpu/vulkan/nr_scenery.cpp
+    src/gpu/vulkan/backdrop.cpp
     src/gpu/vulkan/bench.cpp
     src/gpu/vulkan/overlay.cpp
     src/gpu/vulkan/present.cpp

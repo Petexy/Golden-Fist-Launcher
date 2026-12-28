@@ -316,6 +316,33 @@ private:
     std::unordered_map<VkPipelineLayout, VkDescriptorSetLayout> set_layouts_;
     DescriptorPools present_descriptors_; // the presentation thread's (present_cmd_)
 
+    // ------------- a menu's background behind the 3D scene (backdrop.cpp)
+    struct Backdrop {
+        static constexpr uint32_t kPictures = 4; // a title frame's, extra ones included (shown_per_frame)
+        enum Step { kNotYet, kPicture, kPieces, kOver }; // of the background's draws
+        Target pictures[kPictures]; // the backdrops: a title frame's own, and each of its extra ones'
+        uint32_t picture = 0;       // the one being drawn
+        Step step = kNotYet;
+        bool wanted = false; // (gpu::models_before_background, for the title's frame)
+        bool scene = false;  // this picture has such a scene
+        bool filled = false; // ... which began with a backdrop
+        uint32_t texture = 0; // the particles'
+        // How the scene's values are shown (the last pass of its post
+        // processing): times `factor`, plus a colour. The last frame's.
+        float factor = 2, added[3] = {};
+        uint64_t used_frame = 0;
+        VkFormat format = VK_FORMAT_UNDEFINED; // the scene's the pipeline is for
+        VkPipeline pipeline = VK_NULL_HANDLE;
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+    } backdrop_;
+    void backdrop_begin(uint32_t picture);
+    void backdrop_pipeline(VkFormat format);
+    void backdrop_scene(Target& scene, uint32_t width);
+    void backdrop_shown(const Registers& regs, const latte::abi::DrawConstants& dc);
+    const Target* backdrop_draw(const Registers& regs, const Target& tv);
+    void backdrop_show(const Target& own, Target& tv);
+
     // ------------------------------------------------- targets (targets.cpp)
     Target* color_target(uint32_t base_reg, uint32_t size_reg, uint32_t info_reg);
     Target* color_target(const gx2::ColorBuffer& buffer);
