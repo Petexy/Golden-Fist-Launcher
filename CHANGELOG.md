@@ -14,6 +14,9 @@ What changed for players in each release: the game program, the added fighters a
 - **The game gets FSR 4 by itself on Linux.** Choose it, and its files are downloaded and built in the background while you play with FSR 3. FSR 4 takes over when it is ready, after the fight if you are in one. The build needs the same programs as Get FSR 4 in the launcher, and the game tells you if some are missing.
 - **Neural Rendering** can be turned off and on at once if the game was started with it. If it was not, turning it on counts from the next start.
 - Both screens are in all seven languages, and DEFAULT puts their settings back.
+- **Snapdragon GSR 2 on Android phones and ARM64 Linux handhelds**, a new choice under Upscaling. It builds the picture from several frames, so edges are smooth even from 640 × 360. GSR 1 stays for the weakest chips.
+- **Upscaling on phones uses the whole picture.** The game used to draw the fights at half their width there and stretch them, so GSR 1 had little to work with.
+- **Ray tracing on phones lights the large stages too.** The light of the Spanish bar came more than ten seconds after the load screen had given up on it, so that fight kept the old light. It is now prepared with less work, and on phones the load screen waits longer for it.
 
 ### Golden Fist Launcher
 

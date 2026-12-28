@@ -301,7 +301,7 @@ can be edited by hand too:
 ```ini
 fullscreen = no             # yes or no
 resolution = auto           # auto, 640x360, 854x480, 960x540, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880
-upscaler = off              # off, gsr1 (Snapdragon GSR 1), bilinear (a smooth stretch), fsr3 or fsr4 (AMD FSR: computers)
+upscaler = off              # off, gsr1 or gsr2 (Snapdragon GSR 1 and 2), bilinear (a smooth stretch), fsr3 or fsr4 (AMD FSR: computers)
 upscale_to = auto           # the size it makes: auto (the display's), 1280x720 ... 5120x2880
 sharpness = 50              # 0 to 100: how much FSR sharpens its picture, in percent (FSR only)
 frame_rate = 60             # 60, 120, 180 or 240 frames per second (phones: 60 or 120)

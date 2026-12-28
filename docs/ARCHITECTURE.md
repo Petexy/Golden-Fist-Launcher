@@ -689,9 +689,14 @@ attachment formats and blend state.
   uniform block and edge direction on, and two numbers held inside a half
   float's range (Qualcomm's precision; on faint edges infinity times 0 would be
   a broken pixel). Where the driver refuses it, the bilinear stretch with a line
-  saying why. The picture's columns and rows are taken as they come (the
-  title's scene is 640 to 1024 columns wide in a fight, by its load), so the
-  stretch can be larger across than down. On Android an automatic
+  saying why. The picture's columns and rows are taken as they come. The
+  title takes columns from its scene (down to 640 of 1280) where its two
+  clock samples a frame say the GPU is slow, and a phone's always is: its
+  clock is low while it has little to do. From 640x360 that left 320x360
+  pixels. So with these and `gsr2` the samples of a frame are all of one
+  moment (`gpu::leave_frames_untimed`) and the scene stays 1280 wide, while
+  the GPU's own time is under 11 ms a title frame; over 14 ms the title
+  decides again (`upscale_swap`). On Android an automatic
   output is 1920x1080 at most, and the swapchain is no larger than that. An
   Adreno 740 at 680 MHz takes 0.24 ms for GSR 1 into 1920x1080 and 0.09 ms
   for the bilinear stretch (`tests/gsr1_smoke.cpp`, which also counts pixels
@@ -702,6 +707,23 @@ attachment formats and blend state.
   costs such a GPU more than drawing the larger picture. On an Adreno 618,
   to 1280x720: 18.4 ms native, 17.3 with GSR 1 from 960x540, 16.7 with the
   bilinear stretch.
+- `gsr2` (every system; `gpu/vulkan/upscale_gsr2.cpp`, `gsr2.cpp`):
+  Qualcomm's Snapdragon GSR 2, for phones and handhelds. One picture cannot
+  tell an edge from its steps: GSR 1 sharpens those of a 640x360 scene. GSR 2
+  gathers several frames as FSR does, in FSR's place in the slot
+  (`upscale_dispatch`) with the same jitter, depth and motion vectors, so
+  extra frames, frame generation, cuts and changes of size work as with FSR.
+  Two fragment passes, Qualcomm's files with a few words changed in memory:
+  the vectors with the depth's edges at the render size, then the picture
+  and the history in one pass. Two settings are ours: the filter is held as wide as for a
+  stretch of 1.3 (at 2 its weight goes through zero between the scene's
+  pixels: a grid of dots on moving fighters), and a pixel takes the vector
+  of the nearest to the camera of 3 x 3 (a fighter's outline smooth, not in
+  steps). It has no sharpening. Where it cannot be made: GSR 1, with a line
+  saying why. On the Adreno 740 above, 960x540 to 1920x1080, its first
+  version took 7.8 ms a whole frame (GSR 1 6.8, FSR 3 12.0). A phone's
+  device has one more feature for it, storage images of more formats (the
+  vectors are RG16F).
 - Android: the command processor and the retirement thread keep to the
   cores that are not the slowest (`host::keep_to_fast_cores`,
   sched_setaffinity; phones' kernels mostly lack the uclamp that
@@ -1162,7 +1184,12 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   all of it is there 3.5 to 6.3 s after the confirm, and the load screen,
   which takes 7.3 s anyway, is no longer than before (a player who skips its
   picture may wait up to a second or two). After 10 s of waiting it ends in
-  any case and the fight begins as it can; nothing waits with the light off, on a stage without one, if it
+  any case and the fight begins as it can. A phone's GPU (an integrated one:
+  `slow_chip`) takes far longer: an Adreno 750 made the Spanish bar's 1.96
+  million points in 23 s, after which that fight kept the title's light. There
+  the points are laid 2.5 times as far apart, all rays are 0.4 of a
+  computer's and fewer still where there are more than 900,000 points, and the
+  load screen waits up to 30 s. Nothing waits with the light off, on a stage without one, if it
   failed, online, or for the same stage again.
 - **The shaders of the coming fight** (`gpu/vulkan/draw.cpp`, "ahead"). The
   title's shaders in the light's form take the driver 110 ms each, eight times
@@ -4374,8 +4401,8 @@ auto`, `640x360`, `854x480`, `960x540`, `1280x720`, `1920x1080`,
 1, 1.5, 2, 3 or 4; default auto, the scale that covers the primary
 display's height in pixels; the launcher lists them all on computers,
 and Automatic, 640x360, 960x540 and 1280x720 to 2560x1440 on Android) and
-`upscaler = off`, `bilinear`, `gsr1`, `fsr3` or `fsr4` (default off: the
-game shows what it draws; on, a smooth stretch, Snapdragon GSR 1 or AMD's
+`upscaler = off`, `bilinear`, `gsr1`, `gsr2`, `fsr3` or `fsr4` (default off: the
+game shows what it draws; on, a smooth stretch, Snapdragon GSR 1 or 2, or AMD's
 FidelityFX Super Resolution makes the picture at `upscale_to`'s size from the
 one drawn at `resolution`; FSR on computers only, Android reads it as off) and `upscale_to = auto`, `1280x720`, `1920x1080`,
 `2560x1440`, `3840x2160` or `5120x2880` (default auto: the display's
@@ -4490,8 +4517,8 @@ game's languages, `host::game::kLanguages`, by their English names, the one
 chosen being what the game's own reader makes of the file, and a note when the
 file names one the game does not have), a switch each and a list for the resolution
 (Automatic, 640 × 360 ... 5120 × 2880). Upscaling (Off; FSR 3 on computers; FSR 4
-where `Caps::fsr4` offers it: Windows and Linux on x86-64; Snapdragon GSR 1 where
-`Caps::gsr1` does: ARM64 Linux and Android; another the file names is listed too) and Upscale to
+where `Caps::fsr4` offers it: Windows and Linux on x86-64; Snapdragon GSR 1 and 2 where
+`Caps::gsr` does: ARM64 Linux and Android; another the file names is listed too) and Upscale to
 follow Resolution (on x86-64 Linux with FSR 4 chosen, a Get FSR 4 button row
 between them: see [FSR 4 on Linux](#fsr-4-on-linux)); Upscale to lists Automatic
 and only the sizes at least Resolution's (`upscale_target_choices`), is greyed with
@@ -4582,11 +4609,13 @@ debugging:
 | `TTT2_TRACE_TARGETS=1`, `TTT2_WATCH=<hex address>` | render target creation; writes and loads touching an address |
 | `TTT2_CHECK_TILING=1` | compare fast detiling with addrlib per element |
 | `TTT2_SCALE=1/1.5/2/3/4` | render scale of screen-sized targets (over display.ini's resolution; default from the display; computers also 0.5, 0.667, 0.75) |
-| `TTT2_UPSCALER=off/bilinear/gsr1/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
+| `TTT2_UPSCALER=off/bilinear/gsr1/gsr2/fsr3/fsr4` | the upscaler (over display.ini's upscaler; default off) |
 | `TTT2_UPSCALE_TO=auto/<w>x<h>/<scale>` | the size the upscaler makes the picture at (over display.ini's upscale_to; default the display's) |
 | `TTT2_UPSCALE_SHARPNESS=0..1` | FSR's sharpening, 0 none (over display.ini's sharpness; default 0.5) |
 | `TTT2_GSR=full,plain,fail` | Snapdragon GSR 1 in full floats; without the edges' direction; as if the driver refused it (the bilinear stretch) |
+| `TTT2_GSR2=own,narrow,full,fail` | Snapdragon GSR 2 with each pixel's own vector; with its filter as wide as Qualcomm's sample sets it; in full floats; as if it could not be made (GSR 1) |
 | `TTT2_RT_LIGHT=0/1/2` | the light by rays: off, low, high (over display.ini's ray_tracing; default off) |
+| `TTT2_RT_LIGHT_SLOW=1` | a stage's light prepared as on a phone's GPU: fewer points and rays, a longer wait in the load screen |
 | `TTT2_DLSS5=1/0` | DLSS 5's neural rendering (over display.ini's dlss5; default off). `gpu/vulkan/nr.h` lists the tests' `TTT2_NR...` |
 | `TTT2_DLSS5_DIR=<dir>` | where the launcher's DLSS 5 files are looked for (default the data folder's `dlss5`) |
 | `TTT2_DLSS5_TEST_GPU=1002:7480`, `TTT2_DLSS5_TEST_DRIVER=25.9.1` | another card and driver version for DLSS 5's check |
