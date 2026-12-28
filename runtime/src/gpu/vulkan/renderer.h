@@ -331,13 +331,22 @@ private:
         // processing): times `factor`, plus a colour. The last frame's.
         float factor = 2, added[3] = {};
         uint64_t used_frame = 0;
-        VkFormat format = VK_FORMAT_UNDEFINED; // the scene's the pipeline is for
-        VkPipeline pipeline = VK_NULL_HANDLE;
+        // How this picture's scene was filled (backdrop_keep looks for it).
+        const Target* from = nullptr;
+        const Target* into = nullptr;
+        struct {
+            float back[4];             // what is taken away, one over the factor
+            float size[2], jitter[2];  // the scene's part in use and where the upscaler moved it, in its pixels
+        } fill{};
+        VkFormat formats[2] = {}; // the scene's and the TV image's: the pipelines are for them
+        VkPipeline pipelines[2] = {}; // fill the scene; keep the background as drawn
         VkPipelineLayout layout = VK_NULL_HANDLE;
         VkSampler sampler = VK_NULL_HANDLE;
     } backdrop_;
     void backdrop_begin(uint32_t picture);
-    void backdrop_pipeline(VkFormat format);
+    VkPipeline backdrop_pipeline(uint32_t which, VkFormat format);
+    void backdrop_pass(uint32_t which, const Target& into, VkExtent2D size, const float rect[4]);
+    void backdrop_keep(Target& tv);
     void backdrop_scene(Target& scene, uint32_t width);
     void backdrop_shown(const Registers& regs, const latte::abi::DrawConstants& dc);
     const Target* backdrop_draw(const Registers& regs, const Target& tv);
