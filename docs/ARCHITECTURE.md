@@ -2182,6 +2182,23 @@ more: display.ini's settings, changed while the game runs. The parts:
   without the rays, then without both.
 - **Added fighters' detail** (`fighter_detail_settings`, title/roster.h) and
   deep snow count for what is loaded next.
+- **FSR 4's files on Linux** (`host/get_fsr4.h`). Choosing FSR 4 without them
+  starts `<launcher> --get-fsr4`: the launcher's program becomes the
+  importer's `get_fsr4.py --progress` (see [FSR 4 on
+  Linux](#fsr-4-on-linux)) without a window, at the lowest priority and with
+  half of the processors, whether a launcher is open or not. Where the
+  launcher is (its AppImage, else its program) it writes to
+  `$XDG_CONFIG_HOME/ttt2/launcher-program` at each start. A thread of the game
+  reads what the getter says (`@step`, `@progress`) for UPSCALING's line and
+  goes by its exit code: 3, the PC lacks what the build needs; 4, a download
+  failed; another, the launcher's own Get FSR 4 has the reason. Choosing
+  another upscaler ends it (SIGTERM), and so does the end of the game: nobody
+  reads its output any more. An AppImage that unpacks itself for want of FUSE
+  does so where the open launcher did, so it is told not to clean up
+  (`NO_CLEANUP`) while that folder is there. The renderer looks for the files
+  once a second while FSR 3 stands in for want of them, whoever gets them, and
+  starts FSR 4 when they are there and no fight runs (`Renderer::fsr4_came`:
+  the picture halts for 0.15 s).
 
 `TTT2_TEST_SETTINGS=<seconds>:<name>=<value>[,...][;...]` makes such changes
 at those times without the menu, saving nothing.
@@ -4435,7 +4452,8 @@ when its SHA-256 is the pinned one, or else when the SHA-256 of its files is: Gi
 archive another way, never with other files), builds the library with the player's own CMake and compiler in
 `~/.cache/ttt2/fsr4` (`FFXVK_PORTABLE=OFF`, its target only), and puts it with AMD's files into
 `$XDG_DATA_HOME/ttt2/fsr4` (`TTT2_FSR4_DIR` for another folder) with `bridge.ini`, which names the library and
-its SHA-256 and the lock's. What the build lacks (CMake 3.20+, Ninja or Make, pkg-config, the headers of
+its SHA-256 and the lock's. The game starts the same from its OPTIONS (`ttt2-launcher --get-fsr4`, `host/get_fsr4.h`);
+of two at once the second waits (`lock` in `~/.cache/ttt2/fsr4`) and takes what the first made. What the build lacks (CMake 3.20+, Ninja or Make, pkg-config, the headers of
 OpenSSL, libdrm with libdrm_amdgpu and Vulkan with `vk.xml`) is named first, with the command for the
 player's distribution. The game (`upscale::load_amd`, `gpu/vulkan/upscale_provider.cpp`) checks AMD's two
 files as on Windows (size and SHA-256), the library against `bridge.ini`, then `dlopen`s it, calls its

@@ -4,6 +4,7 @@
 
 #include "gpu/graphics_can.h"
 #include "host/display_settings.h"
+#include "host/get_fsr4.h"
 #include "host/window.h"
 #include "title/graphics_rows.h"
 #include "title/menudata.h"
@@ -89,6 +90,13 @@ graphics::Facts facts() {
     f.neural_runs = neural.runs;
     f.neural_later = !neural.stopped;
     f.fsr4 = gpu::fsr4_can();
+    f.getting = host::get_fsr4::state();
+    using Gets = graphics::Facts::Gets;
+#ifdef _WIN32
+    f.gets_fsr4 = Gets::kLauncherUpdate; // (Set Up Game and Update have it among their files)
+#else
+    f.gets_fsr4 = f.fsr4 == gpu::Fsr4::kMissing && !host::get_fsr4::launcher().empty() ? Gets::kHere : Gets::kLauncher;
+#endif
     f.generated_lacks = gpu::generated_lacks();
     constexpr std::pair<Row, const char*> kVariables[] = {
         {Row::kResolution, "TTT2_SCALE"},          {Row::kPicture, "TTT2_PICTURE"},
@@ -154,6 +162,7 @@ public:
         if (now - looked_at_ > 0.5) {
             looked_at_ = now;
             facts_ = facts();
+            expect_fsr4();
         }
         show(ctx, base);
     }
@@ -215,6 +224,14 @@ private:
             set(changed_, row, value);
         }
         changed_at_ = seconds();
+        expect_fsr4();
+    }
+
+    // FSR 4 is chosen and use() will have it got: said at once.
+    void expect_fsr4() {
+        if (!waits(Row::kUpscaler) || facts_.gets_fsr4 != graphics::Facts::Gets::kHere || facts_.getting.runs()) return;
+        facts_.getting = {};
+        facts_.getting.step = host::get_fsr4::State::Step::kDownload;
     }
 
     bool waits(Row row) const { return has(changed_, row); }
@@ -233,6 +250,12 @@ private:
         std::string error;
         if (host::display::change_file(host::display::file_path(), [&](Settings& s) { edit(s, unsaved_); }, &error)) unsaved_.clear();
         else std::fprintf(stderr, "ttt2: warning: display.ini cannot be saved: %s\n", error.c_str());
+        // FSR 4 chosen without its files: the launcher gets them, while FSR 3 runs. (Another chosen: not any more.)
+        if (has(changed, Row::kUpscaler)) {
+            if (now.upscaler == host::display::Upscaler::kFsr4 && gpu::fsr4_can() == gpu::Fsr4::kMissing && !host::get_fsr4::launcher().empty())
+                host::get_fsr4::start();
+            else host::get_fsr4::stop();
+        }
         for (const auto& [row, value] : changed) {
             if (row == Row::kNeuralRendering && value != 0) gpu::neural_again();
             if (row == Row::kFullscreen && now.fullscreen != host::fullscreen()) {

@@ -40,6 +40,9 @@ struct Places {
     // record is written only once an install is complete).
     fs::path started_record() const { return config / "ttt2" / "installing"; }
     fs::path desktop_entry() const { return data / "applications" / "ttt2.desktop"; }
+    // This launcher's own program, or the AppImage it is in, for the game: its OPTIONS have the launcher get FSR 4
+    // (runtime/src/host/get_fsr4.h; Linux on x86-64).
+    fs::path launcher_program() const { return config / "ttt2" / "launcher-program"; }
     // The game's keyboard keys (keymap.h): a setting, kept by an uninstall.
     fs::path keyboard() const { return config / "ttt2" / "keyboard.ini"; }
     // The game's display settings (display.h): a setting, kept by an uninstall.
@@ -73,6 +76,8 @@ Install find_install(const Places& places);
 // The launcher's record of the install it starts (see Places).
 bool write_started_record(const Places& places, const fs::path& folder, const fs::path& game);
 std::optional<Install> read_started_record(const Places& places);
+// Where the launcher is, for the game (Places::launcher_program). False: it cannot be written.
+bool write_launcher_program(const Places& places, const fs::path& program);
 
 // The folder an install into `chosen` goes to, as ttt2 --install picks it: a
 // new or empty folder, or one with an install, is the install folder; any

@@ -303,10 +303,11 @@ void run(const fs::path& root) {
         put(p.work / "downloads/0123456789abcdef-amd_fidelityfx_loader_vk.dll");
         put(p.work / "downloads/0123456789abcdef-x.tar.gz.part");
         put(p.work / "build-00000000/old/libffx_vk_linux.so");
+        put(p.work / "lock");
         put(top / "data/.fsr4-00000000/bridge.ini");
         put(top / "data/dlss5/dlss5.json");
         check(made_there(Made::kFsr4, p.folder) && !made_there(Made::kDlss5, p.folder), "there");
-        check(made_bytes(Made::kFsr4, p) == 10 * 4, "bytes");
+        check(made_bytes(Made::kFsr4, p) == 11 * 4, "bytes");
         const RemoveMadeReport r = remove_made(Made::kFsr4, p);
         check(r.changed && r.problems.empty() && r.left.empty(), "removed");
         check(!there(p.folder) && !there(p.work) && !there(top / "data/.fsr4-00000000"), "all of it");

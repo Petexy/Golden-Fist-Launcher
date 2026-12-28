@@ -24,6 +24,7 @@
 #include "host/window.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -43,7 +44,14 @@ bool g_neural_runs = false;
 std::optional<Fsr4> g_fsr4;   // while it is chosen
 bool g_fsr4_features = false; // the device has all it needs
 bool g_generated_lacks = false;
+std::atomic<int64_t> g_battle_at{0}; // when the battle's frame last ran, in milliseconds of the steady clock
+
+int64_t milliseconds() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 } // namespace
+
+void battle_frame_runs() { g_battle_at.store(milliseconds(), std::memory_order_relaxed); }
 
 NeuralCan neural_can() {
     NeuralCan can;
@@ -147,13 +155,27 @@ void Renderer::tell_settings() {
     }
 }
 
+// FSR 3 runs in the place of an FSR 4 whose files were missing, and now they are there: the launcher has got them, by
+// itself or for the game (host/get_fsr4.h). Not during a fight. Looked for once a second.
+bool Renderer::fsr4_came() {
+    using host::display::Upscaler;
+    if (asked_.upscaler != Upscaler::kFsr4 || fsr4_failed_ != Fsr4::kMissing || upscale_kind() != Upscaler::kFsr3) return false;
+    const int64_t now = milliseconds();
+    if (now - fsr4_looked_ < 1000 || now - g_battle_at.load(std::memory_order_relaxed) < 1000) return false;
+    fsr4_looked_ = now;
+    return upscale::amd_files() == upscale::AmdFiles::kThere;
+}
+
 void Renderer::apply_settings() {
     if (!std::exchange(told_, true)) tell_settings();
     test_settings();
     // (Every time: what is left of a light turned off goes some frames later.)
     light_settings(static_cast<int>(host::display::chosen().ray_tracing));
     const std::optional<host::display::Settings> chosen = host::display::take_request();
-    if (!chosen) return;
+    if (!chosen) {
+        if (fsr4_came()) change_picture(asked_, true);
+        return;
+    }
     std::vector<std::string> log; // (the environment's values, said at the start)
     const host::display::Active wanted = host::display::resolved(*chosen, log);
     const host::display::Active was = std::exchange(asked_, wanted);
@@ -182,8 +204,8 @@ void Renderer::apply_settings() {
 }
 
 // The picture's size, its upscaler and the frames shown, as the constructor
-// makes them for `wanted`.
-void Renderer::change_picture(const host::display::Active& wanted) {
+// makes them for `wanted`. `anew`: the upscaler too, whatever it was.
+void Renderer::change_picture(const host::display::Active& wanted, bool anew) {
     const auto begin = std::chrono::steady_clock::now();
     const host::display::Upscaler upscaler = host::display::active().upscaler;
     const Scale render = screen_scale_, output = output_screen_scale_;
@@ -205,7 +227,7 @@ void Renderer::change_picture(const host::display::Active& wanted) {
     }
     const bool sizes = screen_scale_ != render || output_screen_scale_ != output;
     // (FSR's upscaler has all that generated frames need; else that comes and goes with them.)
-    const bool upscale = sizes || host::display::active().upscaler != upscaler ||
+    const bool upscale = anew || sizes || host::display::active().upscaler != upscaler ||
                          (upscale_.ffx == nullptr && (generated || framegen_wanted_));
     if (upscale) upscale_end();
     if (sizes) {

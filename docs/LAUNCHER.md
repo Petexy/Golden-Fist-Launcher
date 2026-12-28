@@ -420,6 +420,12 @@ the files are, whatever Upscaling is on, deletes them and the downloads after a
 question; Upscaling keeps its choice. The game checks AMD's files and the library
 before it loads them, and uses FSR 3 (saying why in its log) without them.
 
+The game can do all this itself: choosing FSR 4 in its [OPTIONS >
+GRAPHICS](PLAYING.md#in-the-games-own-options) without the files starts the
+launcher's Get FSR 4 without a window (`ttt2-launcher --get-fsr4`), with half
+of the processors so that the game runs on undisturbed. For that the launcher
+writes where it is to `~/.config/ttt2/launcher-program` at each start.
+
 ### Neural Rendering (DLSS 5)
 
 DLSS 5 is NVIDIA's neural rendering. [DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD), a community project

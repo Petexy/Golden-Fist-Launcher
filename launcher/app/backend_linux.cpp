@@ -8,11 +8,17 @@
 #include "status.h"
 #include "system.h"
 
+#include <sys/resource.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
+#include <thread>
 
 namespace launcher {
 extern const char* const kBuildCommit; // (build_commit.cpp, made by CMake)
@@ -76,6 +82,29 @@ model::Facts start_facts(const Places& places, const fs::path& here, const fs::p
                   (image ? image->string() : "(none)");
     }
     return f;
+}
+
+int get_fsr4() {
+    const model::Facts facts = start_facts(Places::from_environment(), program_file().parent_path(), {}, nullptr, nullptr);
+    model::LinuxCommands commands;
+    commands.importer_env = model::importer_environment(facts.kit, facts.python, there);
+    std::optional<model::Command> command = facts.caps.fsr4_get ? commands.fsr4(facts) : std::nullopt;
+    if (!command) {
+        std::printf("@error %s\n", facts.caps.fsr4_get ? "The character importer or Python 3 is missing."
+                                                       : "The launcher gets FSR 4 only on x86-64 Linux.");
+        return 1;
+    }
+    // (The game runs meanwhile.)
+    setpriority(PRIO_PROCESS, 0, 19);
+    command->argv.insert(command->argv.end(), {"--jobs", std::to_string(std::max(1u, std::thread::hardware_concurrency() / 2))});
+    for (const auto& [name, value] : command->env) setenv(name.c_str(), value.c_str(), 1);
+    std::vector<char*> argv;
+    for (std::string& a : command->argv) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    std::fflush(nullptr);
+    execvp(argv[0], argv.data());
+    std::printf("@error %s: %s\n", argv[0], std::strerror(errno));
+    return 1;
 }
 
 void appimage_first_frame() {

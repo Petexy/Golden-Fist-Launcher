@@ -43,6 +43,8 @@ enum class Fsr4 : uint8_t {
 };
 // While it is chosen: what came of it. Else what would, as far as that is known before.
 Fsr4 fsr4_can();
+// The battle's frame runs now: no halt of the picture that the player has not asked for. The title says it each time.
+void battle_frame_runs();
 
 // The driver lacks what generated extra frames need: drawn ones are shown in their place.
 bool generated_lacks();

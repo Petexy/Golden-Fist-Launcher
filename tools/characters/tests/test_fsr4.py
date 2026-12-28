@@ -4,6 +4,8 @@ is only read.
 
     python3 -m unittest discover tools/characters/tests
 """
+import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -12,7 +14,9 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
+import urllib.error
 from unittest import mock
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -146,7 +150,7 @@ class Fsr4(unittest.TestCase):
         self.assertIn(('progress', total, total), said)
         # (nothing left beside it or in the cache but the downloads)
         self.assertEqual(os.listdir(os.path.dirname(self.where)), ['fsr4'])
-        self.assertEqual(os.listdir(self.work), ['downloads'])
+        self.assertEqual(sorted(os.listdir(self.work)), ['downloads'] + ['lock'] * (os.name == 'posix'))
         if os.name == 'posix':
             self.assertEqual(oct(os.stat(self.where).st_mode & 0o777), '0o755')
         # Again: the downloads kept are used, the folder replaced whole.
@@ -154,6 +158,57 @@ class Fsr4(unittest.TestCase):
         self.assertEqual(sum('already downloaded' in line for line in lines2), 6)
         self.assertEqual(values2['bridge_sha256'], values['bridge_sha256'])
         self.assertEqual(fsr4.installed(self.where, self.lock), values2)
+
+    @unittest.skipUnless(os.name == 'posix', 'the lock is for Linux')
+    def test_the_second_of_two_takes_what_the_first_made(self):
+        # (The launcher and the game can both start one: the second waits, and builds nothing itself.)
+        inside, go = threading.Event(), threading.Event()
+        build = self.fake_build
+
+        def slow_build(*args):
+            inside.set()
+            self.assertTrue(go.wait(30))
+            return build(*args)
+        self.fake_build = slow_build
+        ended, waiting = {}, threading.Event()
+
+        def second():
+            ended['values'] = fsr4.get(self.where, self.work, self.lock,
+                                       log=lambda line: waiting.set() if 'waiting' in line else None)
+        first = threading.Thread(target=lambda: ended.update(first=self.get()[0]))
+        first.start()
+        self.assertTrue(inside.wait(30))
+        other = threading.Thread(target=second)
+        other.start()
+        self.assertTrue(waiting.wait(30))
+        self.assertNotIn('values', ended)
+        go.set()
+        first.join(30)
+        other.join(30)
+        self.assertEqual(len(self.built), 1)
+        self.assertEqual(ended['values'], ended['first'])
+
+    def test_how_it_ends_says_why(self):
+        # (The game's OPTIONS go by the exit code: get_fsr4.py.)
+        import get_fsr4
+        for error, code in ((fsr4.MissingTools('no CMake'), 3), (fsr4.NoDownload('no internet'), 4),
+                            (InputError('another'), 1), (OSError('disk full'), 1)):
+            with mock.patch.object(fsr4, 'get', side_effect=error), mock.patch.object(sys, 'argv', ['get_fsr4.py']), \
+                    mock.patch('ttt2char.signals.stop_on_signals'), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as ended:
+                get_fsr4.main()
+            self.assertEqual(ended.exception.code, code)
+        with mock.patch.object(fsr4, 'missing_tools', return_value=['cmake']), \
+                mock.patch.object(fsr4, 'supported', return_value=None), self.assertRaises(fsr4.MissingTools):
+            fsr4.get(self.where, self.work, self.lock)
+
+    def test_a_full_disk_is_no_download_problem(self):
+        target = os.path.join(self.dir, 'got')
+        for number, kind in ((errno.ENOSPC, InputError), (errno.ECONNRESET, fsr4.NoDownload), (None, fsr4.NoDownload)):
+            why = OSError(number, 'why') if number else urllib.error.URLError('no such host')
+            with mock.patch('urllib.request.urlopen', side_effect=why), self.assertRaises(InputError) as said:
+                fsr4._download('https://example.invalid/x', target, 1, 0, 1, lambda *words: None, 'x')
+            self.assertIs(type(said.exception), kind)
 
     def test_recompressed_archive_is_taken_by_its_files(self):
         # GitHub's archive of the same commit compressed another way: other bytes, the same files.

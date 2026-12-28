@@ -16,6 +16,11 @@ namespace fs = std::filesystem;
 
 // The facts before anything is asked: kit, importer, Python, this build, the AppImage, the .wua given,
 // Steam's last answer kept, the distribution, the saves. `banner`: the stderr line the GTK app printed.
+// ttt2-launcher --get-fsr4, which the game starts (runtime/src/host/get_fsr4.cpp): this process becomes the importer's
+// get_fsr4.py --progress, below everything else that runs and with half of the processors. Without a window; returns
+// (what the launcher ends with) only when it cannot.
+int get_fsr4();
+
 model::Facts start_facts(const Places& places, const fs::path& program_dir, const fs::path& chosen_game,
                          std::optional<fs::path>* appimage, std::string* banner);
 
