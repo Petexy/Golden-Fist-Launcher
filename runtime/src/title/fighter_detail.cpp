@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -1652,11 +1653,12 @@ std::optional<std::vector<uint8_t>> reduced_file(const fs::path& pack, const std
     return it == made->second.end() ? std::nullopt : std::optional<std::vector<uint8_t>>(it->second);
 }
 
-void prepare_in_background(std::vector<Body> bodies) {
-    std::thread([bodies = std::move(bodies)] {
+void prepare_in_background(std::vector<Body> bodies, std::function<void()> first) {
+    std::thread([bodies = std::move(bodies), first = std::move(first)] {
 #if defined(__linux__) || defined(__ANDROID__)
         setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 15); // (below the game's threads)
 #endif
+        if (first) first();
         for (const Body& b : bodies) prepare(b.pack, b.body, b.own);
     }).detach();
 }
@@ -1724,13 +1726,22 @@ int command_line(int argc, char** argv) {
     return failed ? 1 : 0;
 }
 
-bool on() {
-    static const bool value = [] {
-        if (const char* e = std::getenv("TTT2_FIGHTER_DETAIL"); e && *e) return std::strcmp(e, "reduced") == 0;
-        namespace display = host::display;
-        return display::load(display::file_path()).settings.fighter_detail == display::FighterDetail::kReduced;
-    }();
+namespace {
+bool chosen_reduced() {
+    if (const char* e = std::getenv("TTT2_FIGHTER_DETAIL"); e && *e) return std::strcmp(e, "reduced") == 0;
+    return host::display::chosen().fighter_detail == host::display::FighterDetail::kReduced;
+}
+std::atomic<bool>& reduced_now() {
+    static std::atomic<bool> value{chosen_reduced()};
     return value;
+}
+} // namespace
+
+bool on() { return reduced_now().load(); }
+
+bool take_choice() {
+    const bool chosen = chosen_reduced();
+    return reduced_now().exchange(chosen) != chosen;
 }
 
 } // namespace cafe::title::fighter_detail

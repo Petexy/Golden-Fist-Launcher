@@ -275,7 +275,7 @@ void Renderer::start_presenter() {
     if (early_copy_) std::fprintf(stderr, "ttt2: GPU: images copied for the screen right after their frame's work\n");
     present_family_ = compute_present_ ? ctx_.present_family : ctx_.queue_family;
     present_queue_handle_ = compute_present_ ? ctx_.present_queue : ctx_.queue;
-    choose_presentation(host::window_refresh_rate());
+    choose_presentation(host::window_refresh_rate(), frames_per_frame_);
     if (compute_present_) {
         shaderc_compile_options_t options = shaderc_compile_options_initialize();
         shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_3);
@@ -826,12 +826,12 @@ void Renderer::note_presentation(double scheduled, double presented) {
 // How to present on a display refreshing `hz` times a second: at every
 // refresh when the surface tells when presents reach the screen, the
 // display refreshes a whole number of times (two or more) per title frame
-// and the frame's images divide them evenly; else at times. (At 60 Hz
+// and the frame's `shown` images divide them evenly; else at times. (At 60 Hz
 // presenting every refresh would only add its queue's latency.)
-void Renderer::choose_presentation(double hz) {
+void Renderer::choose_presentation(double hz, uint32_t shown) {
     const uint32_t per_frame = static_cast<uint32_t>(std::lround(hz / 60.0));
     const bool every = present_waits_ && compute_present_ && per_frame >= 2 &&
-                       std::fabs(hz / 60.0 - per_frame) < 0.01 * per_frame && per_frame % frames_per_frame_ == 0 &&
+                       std::fabs(hz / 60.0 - per_frame) < 0.01 * per_frame && per_frame % shown == 0 &&
                        !std::getenv("TTT2_PRESENT_TIMED");
     if (every) {
         refreshes_per_frame_.store(per_frame);
@@ -859,15 +859,17 @@ void Renderer::presenter_main() {
     track_thread_cpu("present");
     // The mode follows the window's display: chosen again when the window
     // moves to another display or its mode changes, or when the display
-    // turns out to refresh at another rate than reported.
+    // turns out to refresh at another rate than reported; and when the
+    // player chooses another frame rate.
     for (;;) {
         const float reported = host::window_refresh_rate();
-        choose_presentation(measured_hz_ > 0 ? measured_hz_ : reported);
+        const uint32_t shown = frames_per_frame_;
+        choose_presentation(measured_hz_ > 0 ? measured_hz_ : reported, shown);
         if (every_refresh_) {
-            present_every_refresh(reported);
+            present_every_refresh(reported, shown);
         } else {
             gpu::host_vsync_stopped(); // the title's timer takes over at once
-            present_timed(reported);
+            present_timed(reported, shown);
         }
         if (host::window_refresh_rate() != reported) measured_hz_ = 0;
     }
@@ -904,8 +906,8 @@ bool Renderer::compositor_backlog(double now) {
     return pending_presents_.size() >= 2 && age > 1.5 * kFramePeriod / frames_per_frame_;
 }
 
-void Renderer::present_timed(float reported_hz) {
-    while (host::window_refresh_rate() == reported_hz) {
+void Renderer::present_timed(float reported_hz, uint32_t shown) {
+    while (host::window_refresh_rate() == reported_hz && frames_per_frame_ == shown) {
         QueuedFrame f;
         {
             std::unique_lock lock(present_mutex_);
@@ -1033,7 +1035,7 @@ void Renderer::present_timed(float reported_hz) {
 // twice because a present came late); the time between such presents also
 // checks the display's rate. It returns when the mode should be chosen
 // again.
-void Renderer::present_every_refresh(float reported_hz) {
+void Renderer::present_every_refresh(float reported_hz, uint32_t shown) {
     const int64_t per_frame = refreshes_per_frame_.load();
     const double period = refresh_period_;
     // Presents kept ahead: enough for about 8 ms, what KWin needs between a
@@ -1098,7 +1100,7 @@ void Renderer::present_every_refresh(float reported_hz) {
         }
         present_cv_.notify_all();
     };
-    while (host::window_refresh_rate() == reported_hz) {
+    while (host::window_refresh_rate() == reported_hz && frames_per_frame_ == shown) {
         {
             std::unique_lock lock(present_mutex_);
             // The GPU thread replaces the images: let go of all of them.

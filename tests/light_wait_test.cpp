@@ -69,5 +69,38 @@ int main() {
     // A stage without traced light.
     w.decide(nullptr, others);
     assert(!w.holds(200000));
+
+    // The light is put off while a load screen waits for it: it ends, and nobody finds a stage asked for any more.
+    w.decide(hall, two);
+    assert(w.holds(210000));
+    const LightWait::Asked last = w.asked();
+    w.serve(false);
+    assert(!w.served() && !w.holds(210001) && !w.gave_up() && w.held_for() == 0);
+    assert(w.asked().hand == nullptr && w.asked().turn != last.turn && w.asked().said == last.said);
+    assert(w.room()); // (nothing is waited for)
+    // The matches meanwhile are said to nobody.
+    const uint64_t off = w.asked().turn;
+    w.decide(arctic, others);
+    assert(!w.holds(220000) && w.asked().hand == nullptr && w.asked().turn == off && w.asked().said == last.said);
+    // On again: nothing is waited for before a stage is decided, whatever was answered for the last one..
+    w.answer(off, true);
+    w.serve();
+    assert(w.served() && !w.holds(230000));
+    // .. and the same stage as before is asked for anew.
+    w.decide(hall, two);
+    assert(w.asked().hand == hall && w.asked().fighters == two && w.asked().turn != last.turn && w.asked().turn != off);
+    assert(w.asked().said == last.said + 1);
+    assert(!w.room() && w.holds(240000) && w.holds(240000 + LightWait::kLongest));
+    w.answer(w.asked().turn, true);
+    assert(!w.holds(240001) && w.room());
+
+    { // Put off before anything was decided.
+        LightWait none;
+        none.serve();
+        none.serve(false);
+        none.serve();
+        none.decide(hall, two);
+        assert(none.asked().hand == hall && none.asked().said == 1 && none.holds(0));
+    }
     return 0;
 }

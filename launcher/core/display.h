@@ -78,10 +78,7 @@ std::vector<display::Upscaler> upscaler_choices(UpscalersOffered offered, displa
 // given); a smaller `current` (a file written by hand) stays among them in
 // its place, so that what is shown is what the file has.
 std::vector<display::Resolution> upscale_target_choices(display::Resolution resolution, display::Resolution current);
-// The target once Resolution is `resolution`: `target`, or where that is
-// smaller than `resolution` the smallest target at least as large (an
-// Automatic one or an Automatic resolution never moves).
-display::Resolution target_for(display::Resolution resolution, display::Resolution target);
+// (Which target goes with a resolution: display::target_for, the game's own rule.)
 // Under Resolution while an upscaler is on, in place of automatic_note:
 // "With upscaling, Automatic draws at half of Upscale to's size (1280 × 720
 // here)." (no size where the target is Automatic and the display not known).

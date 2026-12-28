@@ -5,7 +5,8 @@
 // the Wii U GamePad state. The renderer presents into it from the GPU
 // thread through a Vulkan surface. Whether it starts fullscreen, its size
 // and the renderer's scale and frame rate come from display.ini
-// (host/display_settings.h), read when it opens.
+// (host/display_settings.h), read when it opens; the game's Options change
+// them later (title/graphics_menu.h; the window keeps its size).
 
 #include "host/touch_pad.h"
 #include "host/touch_screen.h"
@@ -101,6 +102,11 @@ void set_touch_gamepad(touch_pad::Mode mode);
 bool run_event_loop(const std::function<bool()>& finished);
 // TTT2_FIGHT_KEYS with TTT2_GPU=offscreen (tests, gpu/nr_panel.h): its keys as the window's, on a thread of their own.
 void start_test_keys();
+
+// Whether the window is fullscreen now, and it told to be (as F11 does; the
+// game's Options). Any thread; the window's own follows.
+bool fullscreen();
+void request_fullscreen(bool full);
 
 // For the renderer (any thread).
 std::vector<const char*> vulkan_instance_extensions();

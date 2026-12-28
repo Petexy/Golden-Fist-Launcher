@@ -100,32 +100,8 @@ Renderer::Renderer() {
     VK_CHECK(vkCreateQueryPool(ctx_.device, &qci, nullptr, &busy_pool_));
 
     if (const char* f = std::getenv("TTT2_TRACE_FRAME")) trace_frame_ = std::strtoull(f, nullptr, 10);
-    // Render scale: the run's (display.ini's resolution or TTT2_SCALE, set
-    // by the window), else enough to cover the display (2 on 1080p and
-    // 1440p, 3 on 4K); with an upscaler, half of what it makes
-    // (display::scales).
-    // With an upscaler the TV image at the output scale (display::scales).
-    {
-        uint32_t dw = 0, dh = 0;
-        host::display_size(dw, dh);
-        if (nr::players() && nr::device_ready() && host::display::active().upscaler == host::display::Upscaler::kOff) {
-            // Neural rendering leaves the picture's edges as they were drawn: FSR 3 at the same size smooths them.
-            host::display::Active edges = host::display::active();
-            edges.scale = edges.output_scale = host::display::scales(edges, dh).render;
-            edges.upscaler = host::display::Upscaler::kFsr3;
-            host::display::set_active(edges);
-        }
-        const host::display::Active& active = host::display::active();
-        const host::display::Scales scales = host::display::scales(active, dh);
-        upscaling_ = active.upscaler != host::display::Upscaler::kOff;
-        framegen_wanted_ = active.extra_frames == host::display::ExtraFrames::kFsr && shown_per_frame() > 1;
-        upscaler_ = upscaling_ || framegen_wanted_;
-        scale_ = fitted(scales.render);
-        // (A size no setting has, to measure at: TTT2_RENDER_SCALE=1.3333 for 960 lines.)
-        if (const char* v = std::getenv("TTT2_RENDER_SCALE"); v != nullptr && std::atof(v) >= 0.5 && std::atof(v) <= 4) scale_ = fitted(static_cast<float>(std::atof(v)));
-        output_scale_ = upscaling_ ? fitted(scales.output) : scale_;
-    }
-    upscale_trace_ = upscaler_ && std::getenv("TTT2_UPSCALE_TRACE") != nullptr && std::getenv("TTT2_UPSCALE_TRACE")[0] == '1';
+    asked_ = host::display::active();
+    choose_scales(nr::players() && nr::device_ready());
     picture_aspect_ = host::picture_aspect();
     set_picture(picture_aspect_);
     if (picture_w_ != box_w_ || picture_h_ != box_h_) {
@@ -143,13 +119,13 @@ Renderer::Renderer() {
     load_pipeline_cache();
     trace_shaders_ = std::getenv("TTT2_TRACE_SHADERS") != nullptr;
     async_shaders_ = host::display::active().async_shaders;
+    // Few: the title's own threads and this one need the processor too. (Asleep while nothing is given to them.)
+    unsigned workers = std::clamp((std::thread::hardware_concurrency() + 1) / 4, 1u, 4u);
+    if (const char* n = std::getenv("TTT2_SHADER_THREADS")) workers = std::clamp(std::atoi(n), 1, 16);
+    jobs_.start(workers);
+    max_late_pipelines_ = 2 * workers;
+    if (const char* n = std::getenv("TTT2_LATE_PIPELINES")) max_frame_late_pipelines_ = static_cast<uint32_t>(std::atoi(n));
     if (async_shaders_) {
-        // Few: the title's own threads and this one need the processor too.
-        unsigned workers = std::clamp((std::thread::hardware_concurrency() + 1) / 4, 1u, 4u);
-        if (const char* n = std::getenv("TTT2_SHADER_THREADS")) workers = std::clamp(std::atoi(n), 1, 16);
-        jobs_.start(workers);
-        max_late_pipelines_ = 2 * workers;
-        if (const char* n = std::getenv("TTT2_LATE_PIPELINES")) max_frame_late_pipelines_ = static_cast<uint32_t>(std::atoi(n));
         std::fprintf(stderr, "ttt2: GPU: shaders compile in the background (%u threads%s)\n", workers,
                      ctx_.pipeline_cache_control ? "" : "; the device cannot ask the pipeline cache what it has");
     }
@@ -547,6 +523,36 @@ void Renderer::destroy_image(Image& img) {
 
 // ------------------------------------------------------------- picture
 
+// What the settings (display::active()) make of the picture: its scales and
+// whether an upscaler or frame generation takes part.
+// Render scale: the player's (display.ini's resolution or TTT2_SCALE), else
+// enough to cover the display (2 on 1080p and 1440p, 3 on 4K); with an
+// upscaler, half of what it makes, and the TV image at the output scale
+// (display::scales).
+void Renderer::choose_scales(bool neural) {
+    picture_neural_ = neural;
+    uint32_t dw = 0, dh = 0;
+    host::display_size(dw, dh);
+    host::display::Active active = host::display::active();
+    if (neural && active.upscaler == host::display::Upscaler::kOff) {
+        // Neural rendering leaves the picture's edges as they were drawn: FSR 3 at the same size smooths them.
+        active.scale = active.output_scale = host::display::scales(active, dh).render;
+        active.upscaler = host::display::Upscaler::kFsr3;
+        host::display::set_active(active);
+    }
+    const host::display::Scales scales = host::display::scales(active, dh);
+    upscaling_ = active.upscaler != host::display::Upscaler::kOff;
+    framegen_wanted_ = active.extra_frames == host::display::ExtraFrames::kFsr && shown_per_frame() > 1;
+    upscaler_ = upscaling_ || framegen_wanted_;
+    scale_ = fitted(scales.render);
+    // (A size no setting has, to measure at: TTT2_RENDER_SCALE=1.3333 for 960 lines.)
+    if (const char* v = std::getenv("TTT2_RENDER_SCALE"); v != nullptr && std::atof(v) >= 0.5 && std::atof(v) <= 4)
+        scale_ = fitted(static_cast<float>(std::atof(v)));
+    output_scale_ = upscaling_ ? fitted(scales.output) : scale_;
+    const char* trace = std::getenv("TTT2_UPSCALE_TRACE");
+    upscale_trace_ = upscaler_ && trace != nullptr && trace[0] == '1';
+}
+
 // The picture for a screen `aspect` wide over its height (0: 16:9). Wider
 // than 16:9: as high as the 16:9 one, wider (the scene's view widened, the
 // same height of the world); higher: as wide, higher. Between 4:3 and
@@ -599,7 +605,10 @@ void Renderer::check_picture() {
     picture_aspect_ = aspect;
     const Scale before = screen_scale_, output_before = output_screen_scale_;
     const uint32_t w = picture_w_, h = picture_h_;
-    set_picture(aspect);
+    {
+        std::lock_guard lock(present_mutex_);
+        set_picture(aspect);
+    }
     if (screen_scale_ == before && output_screen_scale_ == output_before) return;
     std::fprintf(stderr, "ttt2: GPU: the screen's shape changed (%.3f): rendering at %ux%u, was %ux%u\n",
                  static_cast<double>(aspect), picture_w_, picture_h_, w, h);
@@ -649,6 +658,7 @@ void Renderer::rescale_targets(bool all, uint32_t address, bool depth) {
 // scaled into it (depth is not kept: the next frame draws it again).
 void Renderer::rescale_target(Target& t, Scale scale) {
     const Image old = t.image;
+    const Scale from = t.scale;
     const uint32_t width = scaled(t.pitch, scale.x), rows = image_rows(t.height, scale);
     t.scale = scale;
     t.image = create_image(old.format, old.aspect, width, rows, 1, 1,
@@ -656,13 +666,17 @@ void Renderer::rescale_target(Target& t, Scale scale) {
                                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                            VK_IMAGE_VIEW_TYPE_2D);
+    set_write_back(t);
     if (!t.depth && (ctx_.format_features(old.format) & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
         (ctx_.format_features(old.format) & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
         barrier();
+        // (The rows the title sees: at its own size an image has those its rounding added too, image_rows.)
+        const uint32_t seen = seen_rows(t.height);
         VkImageBlit blit{};
         blit.srcSubresource = blit.dstSubresource = {old.aspect, 0, 0, 1};
-        blit.srcOffsets[1] = {static_cast<int32_t>(old.width), static_cast<int32_t>(old.height), 1};
-        blit.dstOffsets[1] = {static_cast<int32_t>(width), static_cast<int32_t>(rows), 1};
+        blit.srcOffsets[1] = {static_cast<int32_t>(old.width),
+                              static_cast<int32_t>(std::min(old.height, scaled(seen, from.y))), 1};
+        blit.dstOffsets[1] = {static_cast<int32_t>(width), static_cast<int32_t>(std::min(rows, scaled(seen, scale.y))), 1};
         const bool linear = ctx_.format_features(old.format) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
         vkCmdBlitImage(cmd(), old.image, VK_IMAGE_LAYOUT_GENERAL, t.image.image, VK_IMAGE_LAYOUT_GENERAL, 1, &blit,
                        linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
@@ -671,6 +685,9 @@ void Renderer::rescale_target(Target& t, Scale scale) {
     } else if (t.depth) {
         t.clear_aspect |= t.image.aspect;
         t.clear_depth = {1.0f, 0};
+    } else {
+        t.clear_aspect |= VK_IMAGE_ASPECT_COLOR_BIT;
+        t.clear_color = {};
     }
     for (const auto& [key, view] : t.views) {
         picture_gone(view);
@@ -683,7 +700,7 @@ void Renderer::rescale_target(Target& t, Scale scale) {
     destroy_image(t.end_copy);
     destroy_image(t.view_copy);
     t.start_copied = false;
-    t.written = stamp();
+    // (Its stamp stays: the content is as old as it was, and guest memory written since is newer.)
 }
 
 // ------------------------------------------------------------- scan-out

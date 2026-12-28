@@ -43,8 +43,11 @@ public:
         }
     }
 
+    bool started() const { return !workers_.empty(); }
+
     // Jobs still queued are dropped (finish() can still run one); the
-    // workers finish what they have and are joined.
+    // workers finish what they have and are joined. For good: a pool does
+    // not start again.
     void stop() {
         {
             std::lock_guard lock(mutex_);

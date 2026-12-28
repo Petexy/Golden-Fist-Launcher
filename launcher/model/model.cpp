@@ -460,6 +460,7 @@ void LauncherModel::tick(double now) {
     }
     keys_.tick(now);
     name_.tick(now);
+    if (page_ == Page::kSettings) display_.look(now); // (the game's own Options write display.ini too)
     if (self_update_) self_update_->tick(now);
     if (folders_note_until_ >= 0 && now >= folders_note_until_) {
         folders_note_.clear();

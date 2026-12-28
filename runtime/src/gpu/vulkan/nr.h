@@ -151,6 +151,8 @@ public:
     // Another model file from the next prepare on (the speed guard's; `idle`
     // waits for the GPU: the instances there are go).
     void use_weights(const std::string& weights, const std::function<void()>& idle);
+    // The instances there are go; the next prepare makes them anew.
+    void forget(const std::function<void()>& idle);
     // Why the plugin failed, empty while it has not: nothing is recorded any more then.
     const std::string& failed() const { return failed_; }
     // Runs the GPU is known to have finished.

@@ -146,9 +146,18 @@ public:
     // Read display.ini (each time Settings opens: it may have been changed by
     // hand): what it says, or the defaults with a note when it cannot be read.
     void load();
-    // A control changed: saved at once; when that fails, the error is shown
-    // and the controls go back to what the file has.
-    bool change(const display::Settings& wanted);
+    // While Settings is open: the file looked at again every kLookSeconds, as
+    // the game's own Options write it too. -> whether what is shown changed.
+    // (A file that cannot be read: what is shown stays.)
+    static constexpr double kLookSeconds = 1;
+    bool look(double now);
+
+    // The functions below change a setting: the file is read again first and
+    // only that setting changed in it (the rest may be the game's, saved a
+    // moment ago), and saved at once; when that fails, the error is shown and
+    // the controls go back to what the file has. One that cannot be read is
+    // written anew from what is shown.
+
     // By element id: fullscreen, input-delay, async-shaders, precompile-shaders, dlss5 (a switch: on/off), resolution,
     // frame-rate, extra-frames (an index into display::kResolutions, kFrameRates, kExtraFrames). False for any other
     // id.
@@ -178,7 +187,12 @@ public:
     const std::optional<display::Resolution>& moved() const { return moved_; }
 
 private:
+    // settings() as the file has them now. -> whether that changed them.
+    bool read_again();
+    bool change(const display::Settings& wanted);
+
     fs::path file_;
+    double look_ = -1e18; // look() reads the file from then on
     display::Settings settings_;
     std::optional<display::Resolution> moved_;
     std::string note_, error_;

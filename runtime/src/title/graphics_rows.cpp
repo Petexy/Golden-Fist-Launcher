@@ -1,0 +1,431 @@
+// The rows of the port's settings in OPTIONS (see graphics_rows.h).
+
+#include "title/graphics_rows.h"
+
+#include "title/language.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+#include <string_view>
+
+namespace cafe::title::graphics {
+namespace {
+
+using namespace host::display;
+using language::Text;
+using menudata::SettingsScreen;
+
+// The title's own words, as its options have them.
+constexpr const char *kOn = "#4,523", *kOff = "#4,524", *kDefault = "#4,609", *kDefaultLine = "#4,643";
+
+// In the languages' order: English, French, German, Italian, Spanish, Russian, Polish. The names are the launcher's
+// (launcher/i18n), in capitals as the title's options are; a line has room for some 95 letters.
+struct Name {
+    Row row;
+    Text label, line;
+};
+constexpr Name kNames[] = {
+    {Row::kFullscreen,
+     {"FULLSCREEN", "PLEIN ÉCRAN", "VOLLBILD", "SCHERMO INTERO", "PANTALLA COMPLETA", "ПОЛНЫЙ ЭКРАН", "PEŁNY EKRAN"},
+     {"Play fullscreen. F11 switches it too.", "Jouer en plein écran. F11 permet aussi d'en changer.",
+      "Im Vollbild spielen. F11 schaltet es auch um.", "Gioca a schermo intero. Anche F11 lo cambia.",
+      "Juega a pantalla completa. F11 también lo cambia.", "Играть на весь экран. Переключает и клавиша F11.",
+      "Graj na pełnym ekranie. Przełącza to też klawisz F11."}},
+    {Row::kResolution,
+     {"RESOLUTION", "RÉSOLUTION", "AUFLÖSUNG", "RISOLUZIONE", "RESOLUCIÓN", "РАЗРЕШЕНИЕ", "ROZDZIELCZOŚĆ"},
+     {"The size the game draws at, scaled to the window or the screen.",
+      "La taille à laquelle le jeu dessine, mise à l'échelle de la fenêtre ou de l'écran.",
+      "Die Größe, in der das Spiel zeichnet, skaliert auf Fenster oder Bildschirm.",
+      "La dimensione a cui il gioco disegna, adattata alla finestra o allo schermo.",
+      "El tamaño al que dibuja el juego, escalado a la ventana o a la pantalla.",
+      "Размер, в котором рисует игра; масштабируется под окно или экран.",
+      "Rozmiar, w jakim gra rysuje, skalowany do okna lub ekranu."}},
+    {Row::kPicture,
+     {"PICTURE", "IMAGE", "BILD", "IMMAGINE", "IMAGEN", "ИЗОБРАЖЕНИЕ", "OBRAZ"},
+     {"On a screen that is not 16:9: fill all of it, or keep black bars.",
+      "Sur un écran qui n'est pas en 16:9 : le remplir, ou garder des bandes noires.",
+      "Auf einem Bildschirm, der nicht 16:9 ist: ganz füllen oder schwarze Balken behalten.",
+      "Su uno schermo che non è 16:9: riempirlo tutto o lasciare le bande nere.",
+      "En una pantalla que no es 16:9: llenarla toda o dejar franjas negras.",
+      "На экране не 16:9: заполнить его весь или оставить черные полосы.",
+      "Na ekranie innym niż 16:9: wypełnić go cały albo zostawić czarne pasy."}},
+    {Row::kUpscaler,
+     {"UPSCALING", "MISE À L'ÉCHELLE", "HOCHSKALIERUNG", "UPSCALING", "REESCALADO", "МАСШТАБИРОВАНИЕ", "SKALOWANIE"},
+     {"The game draws at Resolution's size, and a large, sharp picture is made of it.",
+      "Le jeu dessine à la taille de la résolution, et une grande image nette en est tirée.",
+      "Das Spiel zeichnet in der Auflösung, und daraus entsteht ein großes, scharfes Bild.",
+      "Il gioco disegna alla sua risoluzione, e se ne ricava un'immagine grande e nitida.",
+      "El juego dibuja a su resolución, y con ello se crea una imagen grande y nítida.",
+      "Игра рисует в своем разрешении, а из этого делается большое четкое изображение.",
+      "Gra rysuje w swojej rozdzielczości, a z tego powstaje duży, ostry obraz."}},
+    {Row::kUpscaleTo,
+     {"UPSCALE TO", "MISE À L'ÉCHELLE VERS", "ZIELGRÖSSE", "UPSCALING FINO A", "REESCALAR A", "МАСШТАБИРОВАТЬ ДО", "SKALUJ DO"},
+     {"The size of the picture that upscaling makes.", "La taille de l'image que crée la mise à l'échelle.",
+      "Die Größe des Bildes, das die Hochskalierung erzeugt.", "La dimensione dell'immagine creata dall'upscaling.",
+      "El tamaño de la imagen que crea el reescalado.", "Размер изображения, которое создает масштабирование.",
+      "Rozmiar obrazu, który tworzy skalowanie."}},
+    {Row::kSharpness,
+     {"SHARPENING", "NETTETÉ", "SCHÄRFEN", "NITIDEZZA", "NITIDEZ", "РЕЗКОСТЬ", "WYOSTRZANIE"},
+     {"How much FSR sharpens its picture. More also makes edges harder.",
+      "À quel point FSR accentue la netteté. Plus durcit aussi les contours.",
+      "Wie stark FSR sein Bild schärft. Mehr macht auch Kanten härter.",
+      "Quanto FSR rende nitida l'immagine. Di più rende anche i bordi più duri.",
+      "Cuánta nitidez da FSR a su imagen. Más también endurece los bordes.",
+      "Насколько FSR повышает резкость. При большей и края становятся жестче.",
+      "Jak mocno FSR wyostrza obraz. Więcej utwardza też krawędzie."}},
+    {Row::kFrameRate,
+     {"FRAME RATE", "IMAGES PAR SECONDE", "BILDRATE", "FOTOGRAMMI AL SECONDO", "FOTOGRAMAS POR SEGUNDO", "ЧАСТОТА КАДРОВ", "LICZBA KLATEK"},
+     {"Pictures shown each second. Above 60, extra frames make motion smoother.",
+      "Images affichées chaque seconde. Au-delà de 60, des images en plus fluidifient les mouvements.",
+      "Bilder pro Sekunde. Über 60 machen Zwischenbilder die Bewegung flüssiger.",
+      "Immagini mostrate al secondo. Oltre 60, i fotogrammi extra rendono i movimenti più fluidi.",
+      "Imágenes por segundo. Por encima de 60, los fotogramas extra suavizan el movimiento.",
+      "Кадров в секунду. Выше 60 дополнительные кадры делают движение плавнее.",
+      "Obrazy na sekundę. Powyżej 60 dodatkowe klatki wygładzają ruch."}},
+    {Row::kExtraFrames,
+     {"EXTRA FRAMES", "IMAGES EN PLUS", "ZWISCHENBILDER", "FOTOGRAMMI EXTRA", "FOTOGRAMAS EXTRA", "ДОП. КАДРЫ", "DODATKOWE KLATKI"},
+     {"How the frames between the game's own 60 are made.",
+      "Comment sont faites les images entre les 60 du jeu lui-même.",
+      "Wie die Bilder zwischen den 60 eigenen des Spiels entstehen.",
+      "Come vengono creati i fotogrammi tra i 60 del gioco stesso.",
+      "Cómo se hacen los fotogramas entre los 60 del propio juego.",
+      "Как получаются кадры между собственными 60 кадрами игры.", "Jak powstają klatki między 60 własnymi klatkami gry."}},
+    {Row::kRayTracing,
+     {"RAY TRACING", "RAY TRACING", "RAY TRACING", "RAY TRACING", "TRAZADO DE RAYOS", "ТРАССИРОВКА ЛУЧЕЙ", "RAY TRACING"},
+     {"Fights lit by rays from each stage's lamps, fires and sky, with real shadows.",
+      "Combats éclairés par les lampes, les feux et le ciel de chaque décor, avec de vraies ombres.",
+      "Kämpfe im Licht der Lampen, Feuer und des Himmels jeder Stage, mit echten Schatten.",
+      "Combattimenti illuminati da lampade, fuochi e cielo di ogni scenario, con ombre vere.",
+      "Combates iluminados por las lámparas, los fuegos y el cielo de cada escenario, con sombras reales.",
+      "Бои освещают лучи от ламп, огня и неба каждой арены, с настоящими тенями.",
+      "Walki w świetle lamp, ognia i nieba każdej areny, z prawdziwymi cieniami."}},
+    {Row::kNeuralRendering,
+     {"NEURAL RENDERING (DLSS 5)"},
+     {"Reworks the picture of the fight for more natural light and depth.",
+      "Retravaille l'image du combat pour une lumière et une profondeur plus naturelles.",
+      "Überarbeitet das Bild des Kampfes für natürlicheres Licht und mehr Tiefe.",
+      "Rielabora l'immagine del combattimento per luce e profondità più naturali.",
+      "Rehace la imagen del combate con luz y profundidad más naturales.",
+      "Перерабатывает картинку боя, делая свет и глубину естественнее.",
+      "Przerabia obraz walki, dając naturalniejsze światło i głębię."}},
+    {Row::kFighterDetail,
+     {"ADDED FIGHTERS' DETAIL", "DÉTAIL DES COMBATTANTS AJOUTÉS", "DETAIL HINZUGEFÜGTER KÄMPFER", "DETTAGLIO DEI LOTTATORI AGGIUNTI",
+      "DETALLE DE LOS LUCHADORES AÑADIDOS", "ДЕТАЛИЗАЦИЯ ДОБАВЛЕННЫХ БОЙЦОВ", "SZCZEGÓŁY DODANYCH WOJOWNIKÓW"},
+     {"Reduced draws them with lighter models, for slower graphics cards.",
+      "Réduit les affiche avec des modèles plus légers, pour les cartes graphiques lentes.",
+      "Reduziert zeichnet sie mit leichteren Modellen, für langsamere Grafikkarten.",
+      "Ridotto li disegna con modelli più leggeri, per schede grafiche più lente.",
+      "Reducido los dibuja con modelos más ligeros, para tarjetas gráficas más lentas.",
+      "При сниженной они рисуются более легкими моделями, для медленных видеокарт.",
+      "Zmniejszone rysuje ich lżejszymi modelami, dla wolniejszych kart graficznych."}},
+    {Row::kDeepSnow,
+     {"DEEP SNOW", "NEIGE PROFONDE", "TIEFER SCHNEE", "NEVE ALTA", "NIEVE PROFUNDA", "ГЛУБОКИЙ СНЕГ", "GŁĘBOKI ŚNIEG"},
+     {"Snow on Arctic Dream that the fighters push through. Off: flat, as on the Wii U.",
+      "Sur Arctic Dream, une neige où les combattants s'enfoncent. Sinon : plate, comme sur Wii U.",
+      "Schnee auf Arctic Dream, durch den die Kämpfer pflügen. Aus: flach, wie auf der Wii U.",
+      "Su Arctic Dream, neve in cui i lottatori affondano. Altrimenti piatta, come su Wii U.",
+      "En Arctic Dream, nieve en la que se hunden los luchadores. Si no, plana, como en Wii U.",
+      "Снег на Arctic Dream, который продавливают бойцы. Выключено: плоский, как на Wii U.",
+      "Śnieg na Arctic Dream, w którym wojownicy się zapadają. Wyłączony: płaski, jak na Wii U."}},
+};
+constexpr Text kGraphics{"GRAPHICS", "GRAPHISMES", "GRAFIK", "GRAFICA", "GRÁFICOS", "ГРАФИКА", "GRAFIKA"};
+constexpr Text kGraphicsLine{"Adjust graphics settings.", "Régler les paramètres graphiques.", "Grafik-Einstellungen anpassen.",
+                             "Modifica le impostazioni grafiche.", "Configura las opciones gráficas.", "Задать настройки графики.",
+                             "Dostosuj ustawienia grafiki."};
+
+constexpr Text kAutomatic{"AUTOMATIC", "AUTOMATIQUE", "AUTOMATISCH", "AUTOMATICA", "AUTOMÁTICO", "АВТО", "AUTOMATYCZNIE"};
+constexpr Text kFill{"FILL THE SCREEN", "REMPLIR L'ÉCRAN", "BILDSCHIRM FÜLLEN", "RIEMPI LO SCHERMO", "LLENAR LA PANTALLA",
+                     "ЗАПОЛНИТЬ ЭКРАН", "WYPEŁNIJ EKRAN"};
+constexpr Text kBilinear{"BILINEAR", "BILINÉAIRE", "BILINEAR", "BILINEARE", "BILINEAL", "БИЛИНЕЙНОЕ", "DWULINIOWE"};
+constexpr Text kRate{"FPS", "I/S", "FPS", "FPS", "FPS", "FPS", "FPS"};
+constexpr Text kDrawn{"DRAWN", "DESSINÉES", "GEZEICHNET", "DISEGNATI", "DIBUJADOS", "РИСУЮТСЯ", "RYSOWANE"};
+constexpr Text kGenerated{"GENERATED", "GÉNÉRÉES", "ERZEUGT", "GENERATI", "GENERADOS", "СОЗДАЮТСЯ", "GENEROWANE"};
+constexpr Text kLow{"LOW", "FAIBLE", "NIEDRIG", "BASSO", "BAJO", "НИЗКАЯ", "NISKI"};
+constexpr Text kHigh{"HIGH", "ÉLEVÉ", "HOCH", "ALTO", "ALTO", "ВЫСОКАЯ", "WYSOKI"};
+constexpr Text kFull{"FULL", "COMPLET", "VOLL", "COMPLETO", "COMPLETO", "ПОЛНАЯ", "PEŁNE"};
+constexpr Text kReduced{"REDUCED", "RÉDUIT", "REDUZIERT", "RIDOTTO", "REDUCIDO", "СНИЖЕННАЯ", "ZMNIEJSZONE"};
+
+// Why a row is locked, and what else there is to say in place of its line. {}: what a text is about.
+constexpr Text kUpscalingOff{"Upscaling is off.", "La mise à l'échelle est désactivée.", "Hochskalierung ist aus.",
+                             "L'upscaling è disattivo.", "El reescalado está desactivado.", "Масштабирование выключено.",
+                             "Skalowanie jest wyłączone."};
+constexpr Text kFsrOnly{"Only FSR has this setting.", "Seul FSR a ce réglage.", "Nur FSR hat diese Einstellung.",
+                        "Solo FSR ha questa impostazione.", "Solo FSR tiene este ajuste.", "Эта настройка есть только у FSR.",
+                        "Tylko FSR ma to ustawienie."};
+constexpr Text kNoExtraFrames{"At 60 FPS there are no extra frames.", "À 60 i/s, il n'y a pas d'images en plus.",
+                              "Bei 60 FPS gibt es keine Zwischenbilder.", "A 60 FPS non ci sono fotogrammi extra.",
+                              "A 60 FPS no hay fotogramas extra.", "При 60 FPS дополнительных кадров нет.",
+                              "Przy 60 FPS nie ma dodatkowych klatek."};
+constexpr Text kFsr4Is3{"FSR 4 cannot run on this PC yet: FSR 3 runs in its place. The launcher says why.",
+                        "FSR 4 ne peut pas encore fonctionner sur ce PC : FSR 3 le remplace. Le lanceur dit pourquoi.",
+                        "FSR 4 läuft auf diesem PC noch nicht: Stattdessen läuft FSR 3. Der Launcher sagt, warum.",
+                        "FSR 4 non può ancora funzionare su questo PC: al suo posto c'è FSR 3. Il launcher dice perché.",
+                        "FSR 4 aún no puede funcionar en este PC: en su lugar funciona FSR 3. El launcher dice por qué.",
+                        "FSR 4 на этом компьютере пока не работает: вместо него FSR 3. Причину покажет лаунчер.",
+                        "FSR 4 nie działa jeszcze na tym komputerze: zamiast niego działa FSR 3. Launcher powie, dlaczego."};
+constexpr Text kDisplayAllows{"This display shows {} pictures a second at most.", "Cet écran affiche au plus {} images par seconde.",
+                              "Dieser Bildschirm zeigt höchstens {} Bilder pro Sekunde.",
+                              "Questo schermo mostra al massimo {} immagini al secondo.",
+                              "Esta pantalla muestra como máximo {} imágenes por segundo.",
+                              "Этот экран показывает не более {} кадров в секунду.",
+                              "Ten ekran pokazuje najwyżej {} obrazów na sekundę."};
+constexpr Text kNeuralDrawn{"With Neural Rendering only Generated goes above 60 FPS.",
+                            "Avec Neural Rendering, seules les images générées dépassent 60 i/s.",
+                            "Mit Neural Rendering geht es nur mit Erzeugt über 60 FPS.",
+                            "Con Neural Rendering solo i fotogrammi generati superano i 60 FPS.",
+                            "Con Neural Rendering solo los generados pasan de 60 FPS.",
+                            "С Neural Rendering выше 60 FPS дают только создаваемые кадры.",
+                            "Z Neural Rendering powyżej 60 FPS są tylko klatki generowane."};
+constexpr Text kLacks{"Not on this device: the graphics card or its driver lacks {}.",
+                      "Impossible sur cet appareil : {} manque à la carte graphique ou à son pilote.",
+                      "Auf diesem Gerät nicht möglich: Der Grafikkarte oder dem Treiber fehlt {}.",
+                      "Non su questo dispositivo: alla scheda grafica o al suo driver manca {}.",
+                      "No en este dispositivo: a la tarjeta gráfica o a su controlador le falta {}.",
+                      "Не на этом устройстве: видеокарте или драйверу не хватает {}.",
+                      "Nie na tym urządzeniu: karcie graficznej lub sterownikowi brakuje {}."};
+constexpr Text kNextStart{"Counts from the next start of the game.", "Prend effet au prochain démarrage du jeu.",
+                          "Gilt ab dem nächsten Start des Spiels.", "Ha effetto dal prossimo avvio del gioco.",
+                          "Se aplica la próxima vez que se inicie el juego.", "Подействует при следующем запуске игры.",
+                          "Zadziała przy następnym uruchomieniu gry."};
+constexpr Text kNeuralCard{"It needs an AMD Radeon RX 9000 series graphics card.",
+                           "Il faut une carte graphique AMD Radeon de la série RX 9000.",
+                           "Dafür ist eine Grafikkarte der Serie AMD Radeon RX 9000 nötig.",
+                           "Serve una scheda grafica AMD Radeon della serie RX 9000.",
+                           "Necesita una tarjeta gráfica AMD Radeon de la serie RX 9000.",
+                           "Нужна видеокарта серии AMD Radeon RX 9000.", "Potrzebna jest karta graficzna z serii AMD Radeon RX 9000."};
+constexpr Text kNeuralDriver{"The graphics driver is too old for it: {} or newer is needed.",
+                             "Le pilote graphique est trop ancien : il faut la version {} ou plus récente.",
+                             "Der Grafiktreiber ist dafür zu alt: Nötig ist {} oder neuer.",
+                             "Il driver grafico è troppo vecchio: serve {} o più recente.",
+                             "El controlador gráfico es demasiado antiguo: se necesita {} o posterior.",
+                             "Драйвер видеокарты слишком старый: нужен {} или новее.",
+                             "Sterownik karty graficznej jest za stary: potrzebny jest {} lub nowszy."};
+constexpr Text kNeuralFiles{"Its files are not on this PC yet: the launcher makes them.",
+                            "Ses fichiers ne sont pas encore sur ce PC : le lanceur les crée.",
+                            "Die Dateien dafür sind noch nicht auf diesem PC: Der Launcher erstellt sie.",
+                            "I suoi file non sono ancora su questo PC: li crea il launcher.",
+                            "Sus archivos aún no están en este PC: los crea el launcher.",
+                            "Его файлов на этом компьютере еще нет: их создает лаунчер.",
+                            "Jego plików nie ma jeszcze na tym komputerze: tworzy je launcher."};
+constexpr Text kNeuralStopped{"It is off: the game stopped while starting it. Turn it off and on to try again.",
+                              "Inactif : le jeu s'est arrêté en le lançant. Désactivez-le et réactivez-le pour réessayer.",
+                              "Aus: Das Spiel brach beim Start damit ab. Zum erneuten Versuch aus- und einschalten.",
+                              "Non attivo: il gioco si è chiuso avviandolo. Per riprovare, disattivalo e riattivalo.",
+                              "Inactivo: el juego se cerró al iniciarlo. Desactívalo y actívalo para reintentarlo.",
+                              "Не работает: игра закрылась при запуске с ним. Выключите и включите его для новой попытки.",
+                              "Nie działa: gra zamknęła się przy jego starcie. Wyłącz go i włącz, aby spróbować ponownie."};
+constexpr Text kNotSaved{"This cannot be saved: it counts until the game closes.",
+                         "Impossible de l'enregistrer : cela vaut jusqu'à la fermeture du jeu.",
+                         "Das kann nicht gespeichert werden: Es gilt, bis das Spiel beendet wird.",
+                         "Impossibile salvarlo: vale fino alla chiusura del gioco.",
+                         "No se puede guardar: vale hasta que se cierre el juego.",
+                         "Сохранить не удается: действует до закрытия игры.",
+                         "Nie można tego zapisać: działa do zamknięcia gry."};
+constexpr Text kVariable{"The environment's {} counts in its place."};
+
+std::string say(const Text& text, std::string_view about = {}) {
+    std::string s(language::in_current(text));
+    if (const size_t at = s.find("{}"); at != std::string::npos) s.replace(at, 2, about);
+    return s;
+}
+
+const Name& name_of_row(Row row) {
+    return *std::find_if(std::begin(kNames), std::end(kNames), [&](const Name& n) { return n.row == row; });
+}
+
+template <typename List, typename T> size_t place(const List& list, const T& of) {
+    const auto it = std::find(std::begin(list), std::end(list), of);
+    return it == std::end(list) ? 0 : static_cast<size_t>(it - std::begin(list));
+}
+
+std::string size_name(Resolution r) { return r == Resolution::kAuto ? say(kAutomatic) : std::string(name_of(r)); }
+
+} // namespace
+
+Choices::Choices(const Settings& start) {
+#if defined(__ANDROID__)
+    const auto usual = {Upscaler::kOff, Upscaler::kGsr1};
+#elif defined(__aarch64__)
+    const auto usual = {Upscaler::kOff, Upscaler::kGsr1, Upscaler::kFsr3};
+#else
+    const auto usual = {Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4};
+#endif
+    for (const Upscaler u : {Upscaler::kOff, Upscaler::kBilinear, Upscaler::kGsr1, Upscaler::kFsr3, Upscaler::kFsr4}) {
+        if (std::find(usual.begin(), usual.end(), u) != usual.end() || u == start.upscaler) upscalers.push_back(u);
+    }
+    sharpness = {0, 25, 50, 75, 100};
+    if (std::find(sharpness.begin(), sharpness.end(), start.sharpness) == sharpness.end()) {
+        sharpness.insert(std::lower_bound(sharpness.begin(), sharpness.end(), start.sharpness), start.sharpness);
+    }
+}
+
+std::vector<Row> rows(SettingsScreen screen) {
+#if defined(__ANDROID__)
+    if (screen == SettingsScreen::kDisplay) return {Row::kResolution, Row::kPicture};
+    return {Row::kUpscaler, Row::kUpscaleTo, Row::kFrameRate, Row::kRayTracing, Row::kFighterDetail, Row::kDeepSnow};
+#else
+    if (screen == SettingsScreen::kDisplay) return {Row::kFullscreen, Row::kResolution, Row::kPicture};
+    return {Row::kUpscaler,   Row::kUpscaleTo,  Row::kSharpness,       Row::kFrameRate,     Row::kExtraFrames,
+#if !defined(__aarch64__)
+            Row::kRayTracing, Row::kNeuralRendering,
+#endif
+            Row::kFighterDetail, Row::kDeepSnow};
+#endif
+}
+
+std::vector<std::string> values(Row row, const Choices& choices) {
+    std::vector<std::string> v;
+    switch (row) {
+    case Row::kFullscreen:
+    case Row::kNeuralRendering:
+    case Row::kDeepSnow: return {kOff, kOn};
+    case Row::kResolution:
+        for (const Resolution r : kResolutions) v.push_back(size_name(r));
+        return v;
+    case Row::kPicture: return {say(kFill), "16:9"};
+    case Row::kUpscaler:
+        for (const Upscaler u : choices.upscalers) {
+            v.push_back(u == Upscaler::kOff        ? kOff
+                        : u == Upscaler::kFsr3     ? "FSR 3"
+                        : u == Upscaler::kFsr4     ? "FSR 4"
+                        : u == Upscaler::kBilinear ? say(kBilinear)
+                                                   : "SNAPDRAGON GSR 1");
+        }
+        return v;
+    case Row::kUpscaleTo:
+        for (const Resolution r : kUpscaleTargets) v.push_back(size_name(r));
+        return v;
+    case Row::kSharpness:
+        for (const uint32_t s : choices.sharpness) v.push_back(s == 0 ? kOff : std::to_string(s) + "%");
+        return v;
+    case Row::kFrameRate:
+        for (const uint32_t fps : kFrameRates) v.push_back(std::to_string(fps) + " " + say(kRate));
+        return v;
+    case Row::kExtraFrames: return {say(kDrawn), say(kGenerated)};
+    case Row::kRayTracing: return {kOff, say(kLow), say(kHigh)};
+    case Row::kFighterDetail: return {say(kFull), say(kReduced)};
+    }
+    return v;
+}
+
+size_t value_of(Row row, const Choices& choices, const Settings& s) {
+    switch (row) {
+    case Row::kFullscreen: return s.fullscreen;
+    case Row::kResolution: return place(kResolutions, s.resolution);
+    case Row::kPicture: return place(kPictures, s.picture);
+    case Row::kUpscaler: return place(choices.upscalers, s.upscaler);
+    case Row::kUpscaleTo: return place(kUpscaleTargets, s.upscale_to);
+    case Row::kSharpness: { // (one the launcher has set since: the nearest)
+        const auto far = [&](uint32_t v) { return v > s.sharpness ? v - s.sharpness : s.sharpness - v; };
+        const auto it = std::min_element(choices.sharpness.begin(), choices.sharpness.end(),
+                                         [&](uint32_t a, uint32_t b) { return far(a) < far(b); });
+        return static_cast<size_t>(it - choices.sharpness.begin());
+    }
+    case Row::kFrameRate: return place(kFrameRates, s.frame_rate);
+    case Row::kExtraFrames: return place(kExtraFrames, s.extra_frames);
+    case Row::kRayTracing: return place(kRayTracings, s.ray_tracing);
+    case Row::kNeuralRendering: return s.dlss5;
+    case Row::kFighterDetail: return place(kFighterDetails, s.fighter_detail);
+    case Row::kDeepSnow: return s.deep_snow;
+    }
+    return 0;
+}
+
+void choose(Row row, const Choices& choices, size_t value, Settings& s) {
+    if (value >= values(row, choices).size()) return;
+    switch (row) {
+    case Row::kFullscreen: s.fullscreen = value != 0; break;
+    case Row::kResolution:
+        s.resolution = kResolutions[value];
+        s.upscale_to = target_for(s.resolution, s.upscale_to);
+        break;
+    case Row::kPicture: s.picture = kPictures[value]; break;
+    case Row::kUpscaler: s.upscaler = choices.upscalers[value]; break;
+    case Row::kUpscaleTo: s.upscale_to = kUpscaleTargets[value]; break;
+    case Row::kSharpness: s.sharpness = choices.sharpness[value]; break;
+    case Row::kFrameRate: s.frame_rate = kFrameRates[value]; break;
+    case Row::kExtraFrames: s.extra_frames = kExtraFrames[value]; break;
+    case Row::kRayTracing: s.ray_tracing = kRayTracings[value]; break;
+    case Row::kNeuralRendering: s.dlss5 = value != 0; break;
+    case Row::kFighterDetail: s.fighter_detail = kFighterDetails[value]; break;
+    case Row::kDeepSnow: s.deep_snow = value != 0; break;
+    }
+}
+
+bool offered(Row row, const Choices& choices, size_t value, const Settings& s) {
+    if (value >= values(row, choices).size()) return false;
+    if (row != Row::kUpscaleTo) return true;
+    // (A phone makes no larger pictures than its Resolution has, as in the launcher: display_settings.h.)
+    if (std::find(std::begin(kResolutions), std::end(kResolutions), kUpscaleTargets[value]) == std::end(kResolutions)) return false;
+    return target_for(s.resolution, kUpscaleTargets[value]) == kUpscaleTargets[value];
+}
+
+State state(Row row, const Settings& s, const Facts& f) {
+    for (const auto& [of, variable] : f.variables) {
+        if (of == row) return {true, say(kVariable, variable)};
+    }
+    const Upscaler upscaler = f.upscaler.value_or(s.upscaler);
+    const uint32_t frame_rate = f.frame_rate.value_or(s.frame_rate);
+    // Neural rendering runs, or will: no drawn extra frames then.
+    const bool neural = s.dlss5 && f.neural == Facts::Neural::kCan && (f.neural_runs || f.neural_later);
+    switch (row) {
+    case Row::kUpscaler:
+        if (s.upscaler == Upscaler::kFsr4 && f.fsr4_is_3) return {false, say(kFsr4Is3)};
+        break;
+    case Row::kUpscaleTo:
+        if (upscaler == Upscaler::kOff) return {true, say(kUpscalingOff)};
+        break;
+    case Row::kSharpness:
+        if (upscaler == Upscaler::kOff) return {true, say(kUpscalingOff)};
+        if (!is_fsr(upscaler)) return {true, say(kFsrOnly)};
+        break;
+    case Row::kFrameRate:
+        if (s.frame_rate > 60 && f.hz > 0 && fitted_rate(s.frame_rate, f.hz) < s.frame_rate) {
+            return {false, say(kDisplayAllows, std::to_string(std::lround(f.hz)))};
+        }
+        if (s.frame_rate > 60 && neural && s.extra_frames == ExtraFrames::kDrawn) return {false, say(kNeuralDrawn)};
+        break;
+    case Row::kExtraFrames:
+        if (frame_rate <= 60) return {true, say(kNoExtraFrames)};
+        if (neural && s.extra_frames == ExtraFrames::kDrawn) return {false, say(kNeuralDrawn)};
+        break;
+    case Row::kRayTracing:
+        // (On, it can always be turned off.)
+        if (!f.rays_lack.empty()) return {s.ray_tracing == RayTracing::kOff, say(kLacks, f.rays_lack)};
+        if (!f.rays_now && s.ray_tracing != RayTracing::kOff) return {false, say(kNextStart)};
+        break;
+    case Row::kNeuralRendering: {
+        const bool locked = !s.dlss5;
+        switch (f.neural) {
+        case Facts::Neural::kCan: break;
+        case Facts::Neural::kCard: return {locked, say(kNeuralCard)};
+        case Facts::Neural::kDriver: return {locked, say(kNeuralDriver, f.neural_need)};
+        case Facts::Neural::kLacks: return {locked, say(kLacks, f.neural_need)};
+        case Facts::Neural::kNoFiles: return {locked, say(kNeuralFiles)};
+        }
+        if (s.dlss5 && !f.neural_runs) return {false, say(f.neural_later ? kNextStart : kNeuralStopped)};
+        break;
+    }
+    default: break;
+    }
+    return {false, say(name_of_row(row).line)};
+}
+
+std::string not_saved() { return say(kNotSaved); }
+
+menudata::SettingsMenu menu(const Choices& choices) {
+    menudata::SettingsMenu m{say(kGraphics), say(kGraphicsLine), {}, {}};
+    const Settings standard;
+    for (const SettingsScreen screen : {SettingsScreen::kGraphics, SettingsScreen::kDisplay}) {
+        auto& list = screen == SettingsScreen::kGraphics ? m.graphics : m.display;
+        for (const Row row : rows(screen)) {
+            const Name& name = name_of_row(row);
+            list.push_back({say(name.label), say(name.line), values(row, choices), value_of(row, choices, standard)});
+        }
+    }
+    m.graphics.push_back({kDefault, kDefaultLine, {}, 0});
+    return m;
+}
+
+} // namespace cafe::title::graphics

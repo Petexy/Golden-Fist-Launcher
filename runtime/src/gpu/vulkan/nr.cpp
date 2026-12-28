@@ -458,7 +458,11 @@ bool Stage::record(VkCommandBuffer cb, ttt2_nr_frame& frame, uint64_t frame_numb
 
 void Stage::use_weights(const std::string& weights, const std::function<void()>& idle) {
     weights_ = weights;
-    if (!on_) return;
+    forget(idle);
+}
+
+void Stage::forget(const std::function<void()>& idle) {
+    if (!on_ || instances_.empty()) return;
     idle();
     for (Instance& x : instances_) plugin().destroy(x.state);
     instances_.clear();
@@ -613,6 +617,7 @@ void Renderer::neural_off(const std::string& why) {
     nr::off(why);
     neural_stop();
     nr_starting_ = false;
+    tell_settings();
     if (!nr_vectors_) return;
     nr_vectors_ = false;
     // (The vectors were for it alone where nothing else takes them: framegen_unused.)
@@ -661,6 +666,10 @@ void Renderer::neural_stop() {
     for (Image& old : nr_split_old_) destroy_image(old);
     nr_split_ = Image{};
     nr_split_old_.clear();
+}
+
+void Renderer::neural_forget() {
+    for (nr::Stage* s : {&nr_, &nr_heads_.stage, &nr_scenery_.stage}) s->forget([this] { submit(true); });
 }
 
 void Renderer::neural_scene_draw(const Target* color) {

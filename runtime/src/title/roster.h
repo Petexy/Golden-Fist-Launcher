@@ -36,6 +36,11 @@ void prepare_customize_select();
 // shown in Polish (title/subtitles.h).
 void prepare_subtitles();
 
+// The player's choice of the added fighters' detail (host/display_settings.h: chosen().fighter_detail) taken, for the
+// fighters loaded from here on; nothing when it is as before. The game's Options call it when the choice changes, on
+// the title's thread that runs the menu: in the main menu no fight is loading.
+void fighter_detail_settings();
+
 // The added fighter (its number: its pack's slot) a fighter (a player
 // struct) is, or -1.
 int added_slot(uint32_t player);

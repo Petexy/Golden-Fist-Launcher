@@ -497,6 +497,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
             while (g_log.complete && g_backend->bench_next()) replay_frame(1);
             g_backend->frame_shown();
         }
+        g_backend->apply_settings();
         g_log.enabled = g_backend->logs_frames();
         if (g_log.enabled) start_frame_log();
         else g_log.complete = false;

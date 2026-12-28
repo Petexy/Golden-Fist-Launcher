@@ -14,6 +14,7 @@
 #include "title/solo_ghost.h"
 
 #include "title/archive.h"
+#include "title/graphics_menu.h"
 #include "title/menudata.h"
 #include "title/presentation.h"
 #include "title/text.h"
@@ -100,7 +101,8 @@ void prepare_solo_ghost_battle() {
         uint8_t flags[8] = {};
         const auto file = game_file(archive, kMenuData, &flags);
         if (!file) continue;
-        const auto changed = menudata::add_solo_ghost_row(*file);
+        auto changed = menudata::add_solo_ghost_row(*file);
+        if (auto more = with_graphics_menu(changed ? *changed : *file)) changed = std::move(more);
         if (!changed || !vfs::set_archive_entries(archive, {{kMenuData, archive::pack(*changed, kMenuData, flags)}})) {
             std::fprintf(stderr, "ttt2: warning: the Offline menu is not as expected; no SOLO GHOST BATTLE row\n");
         } else if (trace()) {

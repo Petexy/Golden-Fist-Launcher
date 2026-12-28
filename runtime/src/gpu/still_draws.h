@@ -7,7 +7,8 @@
 // (null: none, every draw as the title makes it). The renderer tests, for
 // each indexed draw, the cheapest things first: the index count (a bit in
 // `counts`), then the pass's vertex shader, and only then asks `still`.
-// (Read on the renderer's thread; never changed once registered.)
+// (Read on the renderer's thread; never changed once registered: others
+// take their place, and they stay.)
 
 #include <atomic>
 #include <cstdint>

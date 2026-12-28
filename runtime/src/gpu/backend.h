@@ -57,6 +57,9 @@ public:
     virtual void invalidate(uint32_t address, uint32_t size, uint32_t coherency_flags) = 0;
     // The CPU (or the DMA engine) wrote guest memory in [address, address + size).
     virtual void cpu_wrote(uint32_t, uint32_t) {}
+    // Between two frames, at every one: the last frame's extra ones are made and shown, nothing of the next has
+    // come. Where a renderer takes what the player changed in the game's Options (host/display_settings.h: request).
+    virtual void apply_settings() {}
     // Everything requested so far has finished on the GPU: called before the
     // command processor makes the CPU see that it has (retired timestamps,
     // end-of-pipe writes).

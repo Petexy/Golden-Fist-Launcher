@@ -101,6 +101,12 @@ target_link_libraries(title_test PRIVATE cafe_title)
 target_compile_options(title_test PRIVATE -Wall -Wextra)
 add_test(NAME title_test COMMAND title_test)
 
+# The rows of the port's settings in the game's OPTIONS: their values, locks and texts (title/graphics_rows.h).
+add_executable(graphics_rows_test graphics_rows_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/display_settings.cpp)
+target_link_libraries(graphics_rows_test PRIVATE cafe_title)
+target_compile_options(graphics_rows_test PRIVATE -Wall -Wextra)
+add_test(NAME graphics_rows_test COMMAND graphics_rows_test)
+
 # The GamePad's touch screen on a computer: window points as points of the
 # picture (letterboxing, scale), the stick's cursor (host/touch_screen.h).
 add_executable(touch_screen_test touch_screen_test.cpp)

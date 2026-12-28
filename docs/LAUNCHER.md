@@ -96,7 +96,9 @@ its last lines are shown on Home, below the game's name: attach that file to a r
   (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
   shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
   and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling and Ray tracing are choices of
-  their own, which no Graphics changes.
+  their own, which no Graphics changes. The game uses what is chosen here when it starts. Its own OPTIONS have most of
+  these settings too, and [change them while it runs](PLAYING.md#in-the-games-own-options); this page shows such a change
+  within a second.
 - **Upscaling**: the game draws at Resolution's size and the upscaler makes the picture at Upscale to's size, which is
   also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large as
   Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same

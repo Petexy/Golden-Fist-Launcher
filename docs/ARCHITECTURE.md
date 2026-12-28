@@ -271,6 +271,8 @@ attachment formats and blend state.
   kept in step by hand in the `guest memory` one); a PC's
   GPU has everything and takes none (`TTT2_GPU_FORCE=sets,mremap,bc,streamout,noncoherent`
   forces them for tests, and `fullfloat` FSR 3's full-precision shaders;
+  `rays` and `nofsr` make the device without ray queries and without FSR's
+  optional features, which a computer's otherwise always has where the card can;
   `swapstorage`, `swapimages`, `swapmode`, `noswap` refuse swapchains,
   below).
   Without push descriptors, descriptor sets from pools per command-buffer slot, reset when its submission is done.
@@ -731,7 +733,8 @@ attachment formats and blend state.
   display or the window's is fast enough: it must refresh at 5/6 of the rate
   or more, exactly (`display::least_refresh`, 100 Hz for 120: 99.98 Hz gets
   60; 150 for 180, 200 for 240), else the highest lower rate that fits
-  (`display::fitted_rate`); fixed for a run; `TTT2_FPS=60/120/180/240` over
+  (`display::fitted_rate`); [the game's Options](#graphics-settings-in-the-games-options)
+  change it; `TTT2_FPS=60/120/180/240` over
   both, whatever the display): the title's logic, physics
   and hitboxes stay at 59.94 steps a second; between two of its frames the
   renderer shows K-1 more. The command processor logs each frame (register
@@ -1013,7 +1016,10 @@ Ray tracing; `TTT2_RT_LIGHT=1` or `2` over it, `0`: off) takes all of the title'
 of a stage and puts light by rays in its place, from the lamps the stage
 shows. It needs ray queries (`VK_KHR_ray_query`, no vendor's extension) and
 the stage's room; where either is missing the title's light stays, whole.
-Without the switch no shader, device feature or draw is another. The room is
+Off, no shader or draw is another; on a computer whose card can, the device
+is made with ray queries all the same, as [the game's
+Options](#graphics-settings-in-the-games-options) turn the light on while the
+game runs (`Renderer::light_settings`; `TTT2_GPU_FORCE=rays` leaves them out). The room is
 made on the player's PC from the player's own game (a file of one can be given
 for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
 
@@ -2116,6 +2122,70 @@ Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
 (`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
 the blocks built and, every 300 frames, the blocks drawn.
 
+## Graphics settings in the game's Options
+
+The main menu's OPTIONS has a row GRAPHICS, and DISPLAY SETTINGS three rows
+more: display.ini's settings, changed while the game runs. The parts:
+
+- **The menus' file** (`title/menudata.cpp`, `add_graphics_menu`; entry
+  `0x4615C394` of data100, the one Solo Ghost Battle's row is in). GRAPHICS is
+  a frame `FrameMode007-06-01` made from GAME OPTIONS' (`FrameMode007-01-01`,
+  interface `IFMainMenuL`), with its own rows, values and lines; its row in
+  OPTIONS is DISPLAY SETTINGS' over again. DISPLAY SETTINGS
+  (`FrameMode007-04-01`) gets its rows between PLAY STYLE and DEFAULT, so that
+  the title's three keep the row numbers and names their scripts go by; the
+  lines under the rows are found by number (`StaticMode007-04-0<n>`), so
+  DEFAULT's is renamed. The title compiles a script that is Xtal source in
+  place of bytecode, so the new scripts are source. The interface has twelve
+  bars, but its information bar begins below the tenth: `kMaxSettingRows`.
+- **The way to the port**: the scripts call `lib::MenuDebugPrint` (the native
+  `sub_085ABCE0`, empty in the title) with `graphics open|tick|close|default
+  <screen>`. `title/graphics_menu.cpp` hooks it. On each tick it reads the
+  values' cursors (`MenuSelectValueGetCursor`), so moving them, and the frame's
+  look, stay the title's: a value that cannot be chosen is passed over, a
+  locked row's is put back. Locked rows can be gone to, to read why; their
+  colours come from `MenuMenuItemTextSetColorEx` and
+  `MenuSelectValueSetColorEx`.
+- **The rows** (`title/graphics_rows.cpp`, no game and no renderer:
+  `tests/graphics_rows_test.cpp`): which there are on each system, their
+  values, when they are locked, and the texts in seven languages. What the
+  card can comes from `gpu/graphics_can.h`. A variable of the environment that
+  counts in place of a setting locks its row and is named.
+- **A change** is used 0.35 s after the last one, or when the screen is left:
+  `display::change_file` reads display.ini again, changes that setting alone
+  and writes it (a file that cannot be read or written is left alone: the
+  change then counts for this run, the line says so, and it is written with
+  the next one that can be); `display::request` hands the run's settings with
+  that change to the renderer. What the launcher has saved meanwhile stays in
+  the file, for the next start. A Resolution above Upscale to takes that along,
+  as in the launcher; a smaller one gives the player's own back.
+- **The renderer** (`gpu/vulkan/live_settings.cpp`,
+  `Renderer::apply_settings`) takes them on the command processor's thread
+  between two frames. Sharpness and shaders in the background are read anew
+  each frame. For another size, upscaler, picture shape or frame rate
+  `change_picture` hands over the last extra frames, waits for the GPU, stops
+  what goes by the size (frame generation, the upscaler), makes the
+  screen-sized targets again at the new size with what they show
+  (`rescale_targets`; the title may show a picture for minutes without drawing
+  it again), and starts the parts as the game's start does. The log says how
+  long that took. The traced light starts and stops by itself
+  (`light_settings`): low and high from the next picture, on from the next
+  match, off from the next picture, its memory given back some frames later.
+- **Neural rendering** goes off and on in a run whose device was made with it.
+  Off, its instances go (`neural_forget`), as they do for another size; on, the
+  next fight frame makes them anew, a halt of about 0.8 s. An instance left
+  standing for eight seconds and run again kept the GPU busy for ten seconds a
+  frame in two of 22 tries; why is not known, and a new one has never done it.
+- **The device** is made with what the settings can need, whatever they are at
+  the start: on computers ray queries and FSR's optional features where the
+  card has them. A driver that refuses is asked again without FSR's, then
+  without the rays, then without both.
+- **Added fighters' detail** (`fighter_detail_settings`, title/roster.h) and
+  deep snow count for what is loaded next.
+
+`TTT2_TEST_SETTINGS=<seconds>:<name>=<value>[,...][;...]` makes such changes
+at those times without the menu, saving nothing.
+
 ## Jin's transformation
 
 In the title a team of Jin (select id 9) and Devil Jin (27) tags as any
@@ -2859,11 +2929,13 @@ version's relaxed rules came to 433,000), the summons held to the same 1 mm
 every entry's size when it is made, so such an entry keeps the file's size,
 the lighter model padded with zeros
 (the title reads a model by its header's offsets); a thread of low priority
-makes every body's at start (0.3-4 s a fighter on a PC), the title's first
+makes every body's at start, or when the player first chooses Reduced in the
+game's Options (0.3-4 s a fighter on a PC), the title's first
 read of one it has not reached yet makes it there, and both keep it in
 `$XDG_CACHE_HOME/ttt2/fighters` (a folder per body named by its files'
-names, sizes and times). Clive's `unblurred` meshes are found in his
-reduced model at start. Only how many vertices draw a mesh changes: bones,
+names, sizes and times). Clive's `unblurred` meshes are looked for in
+both of his models, as the game's Options can change the detail between two
+fights (`fighter_detail_settings`). Only how many vertices draw a mesh changes: bones,
 animations, moves, hit lines and hurt spheres are the skeleton's and the
 moveset's. `ttt2 --reduce-fighters PACKS [OUT]` reduces every pack and says
 how it went.
@@ -4275,7 +4347,9 @@ How the game starts comes from `$XDG_CONFIG_HOME/ttt2/display.ini` (the
 same folder rule), read once by `open_window` before the window is made
 (`runtime/src/host/display_settings.cpp`, without SDL: the launcher builds
 the same file into its core, so what its Settings write is what the game
-reads), so a change applies at the next start. It is one `name = value`
+reads), so a change made there applies at the next start; [the game's own
+Options](#graphics-settings-in-the-games-options) write it too and change the
+running game. It is one `name = value`
 per line, `#` starting a comment as in keyboard.ini: `fullscreen = yes` or
 `no` (default no; fullscreen keeps the desktop's mode), `resolution =
 auto`, `640x360`, `854x480`, `960x540`, `1280x720`, `1920x1080`,
@@ -4336,7 +4410,9 @@ one line, `ttt2: dlss5: off: ...`. `ttt2 --dlss5-check` prints card, driver, rea
 JSON, for the launcher; `ttt2 --dlss5-prepare` makes the network once without the game, so that the driver's compiling of
 its shaders (15 to 30 s with Mesa on Linux, 70 s for the Windows ones with Mesa under Wine; not measured with AMD's driver)
 does not hold up the first start. While it is on: without an upscaler FSR 3 runs at the drawn size, for the edges; extra
-frames only generated (`extra_frames = fsr`), with drawn ones chosen 60 a second. The launcher's side
+frames only generated (`extra_frames = fsr`), with drawn ones chosen 60 a second. The game's Options turn it off and on
+in a run that started with it (`nr_set_[kOn]`, the test panel's switch); turned on in another run it waits for the next
+start, as the device has to be made for it. The launcher's side
 (`tools/characters/get_dlss5.py`, `ttt2char/dlss5.py`; on Windows `setup_game.py`'s `get_dlss5`, worker `dlss5`) pins
 the engine's archive, glslang, the two DLL versions and the network's files in `ttt2char/dlss5.lock.json`; `recipe` in
 `dlss5.json`, the SHA-256 of that file and the plugin's sources, tells the launcher when to offer Update Neural Rendering.

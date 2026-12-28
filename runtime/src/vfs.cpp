@@ -50,15 +50,24 @@ constexpr uint64_t kMadeLimit = 48u << 20; // bytes kept (one entry at least)
 struct Made {
     const title::archive::Source* entry;
     std::shared_ptr<const std::vector<uint8_t>> stored;
+    uint32_t making; // g_making when it was made
 };
 std::recursive_mutex g_made_mutex; // (making an entry may read another archive's made entry)
 std::list<Made> g_made;            // newest first
+uint32_t g_making = 0;             // one more each time entries may be made otherwise (made_otherwise)
 
 // The bytes of an entry that is made when read; null if it cannot be made.
-std::shared_ptr<const std::vector<uint8_t>> made_entry(const title::archive::Source& entry) {
+// `start`: they are read from the first on. One made before made_otherwise
+// is made anew then, and not under a read that is in the middle of it: the
+// title takes seconds over a fighter's model, other entries in between.
+std::shared_ptr<const std::vector<uint8_t>> made_entry(const title::archive::Source& entry, bool start) {
     std::lock_guard lock(g_made_mutex);
     for (auto it = g_made.begin(); it != g_made.end(); ++it) {
         if (it->entry != &entry) continue;
+        if (start && it->making != g_making) {
+            g_made.erase(it);
+            break;
+        }
         g_made.splice(g_made.begin(), g_made, it);
         return g_made.front().stored;
     }
@@ -70,7 +79,8 @@ std::shared_ptr<const std::vector<uint8_t>> made_entry(const title::archive::Sou
         return nullptr;
     }
     auto stored = std::make_shared<const std::vector<uint8_t>>(std::move(*bytes));
-    g_made.push_front(Made{&entry, stored});
+    g_made.push_front(Made{&entry, stored, g_making});
+    if (std::getenv("TTT2_TRACE_ENTRIES") != nullptr) std::fprintf(stderr, "entry made: %zu bytes\n", stored->size());
     uint64_t kept = 0;
     for (auto it = g_made.begin(); it != g_made.end();) {
         kept += it->stored->size();
@@ -387,6 +397,11 @@ bool set_archive_entries(const std::string& archive, const std::map<uint32_t, st
     return set_archive_entries(archive, std::move(entries));
 }
 
+void made_otherwise() {
+    std::lock_guard lock(g_made_mutex);
+    ++g_making;
+}
+
 void open_game(const fs::path& source) {
     g_source = Source{};
     std::error_code ec;
@@ -520,8 +535,9 @@ Status read_file(int32_t handle, void* buffer, uint64_t size, std::optional<uint
                 if (piece->at + piece->size <= at || piece->at > at) continue;
                 const uint64_t n = std::min(want - transferred, piece->at + piece->size - at);
                 if (piece->entry) { // an entry's bytes, held or made now; its padding and what cannot be made: zeros
-                    const auto data = piece->entry->data ? piece->entry->data : made_entry(*piece->entry);
-                    const uint64_t from = at - piece->at, have = data ? data->size() : 0;
+                    const uint64_t from = at - piece->at;
+                    const auto data = piece->entry->data ? piece->entry->data : made_entry(*piece->entry, from == 0);
+                    const uint64_t have = data ? data->size() : 0;
                     const uint64_t copied = from < have ? std::min(n, have - from) : 0;
                     if (copied != 0) std::memcpy(out + transferred, data->data() + from, copied);
                     std::memset(out + transferred + copied, 0, n - copied);

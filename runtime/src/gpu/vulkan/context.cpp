@@ -51,30 +51,27 @@ constexpr VkBufferUsageFlags kGuestUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK
                                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
-// Whether the run upscales with FSR or generates frames with it (display.ini's
-// upscaler and extra_frames, TTT2_UPSCALER and TTT2_EXTRA_FRAMES over them,
-// as display::resolve takes them): the device can be made before
-// the window resolves the settings (prepare_guest_memory).
-bool fsr_chosen() {
+// Nothing can be added to a device that is there, and the game's own Options
+// change the settings while it runs. So a computer's device has what any of
+// them can need, as far as the graphics card has it: ray queries, FSR's
+// optional features. A phone's has what was chosen when the game started: its
+// drivers are the least known, and FSR is not offered there.
 #if defined(__ANDROID__)
-    return false;
+constexpr bool kForAllSettings = false;
 #else
-    const host::display::Settings settings = host::display::load(host::display::file_path()).settings;
-    host::display::Upscaler upscaler = settings.upscaler;
-    host::display::ExtraFrames frames = settings.extra_frames;
-    if (const char* e = std::getenv("TTT2_UPSCALER"); e != nullptr && *e != '\0') {
-        upscaler = host::display::upscaler_named(e).value_or(upscaler);
-    }
-    if (const char* e = std::getenv("TTT2_EXTRA_FRAMES"); e != nullptr && *e != '\0') {
-        frames = host::display::extra_frames_named(e).value_or(frames);
-    }
-    // (Generated frames only where there are extra ones: the display is not known yet, its features do no harm.)
-    const char* fps = std::getenv("TTT2_FPS");
-    if (settings.frame_rate <= 60 && (fps == nullptr || *fps == '\0')) frames = host::display::ExtraFrames::kDrawn;
-    // (Neural rendering without an upscaler takes FSR 3: Renderer's constructor.)
-    if (nr::players() && upscaler == host::display::Upscaler::kOff) return true;
-    return host::display::is_fsr(upscaler) || frames != host::display::ExtraFrames::kDrawn;
+constexpr bool kForAllSettings = true;
 #endif
+
+// Whether the run starts with FSR, to upscale or to generate frames: for the
+// log. (The device can be made before the window resolves the settings:
+// prepare_guest_memory.)
+bool fsr_chosen() {
+    std::vector<std::string> log; // (the window's to say)
+    const host::display::Active active = host::display::resolved(host::display::chosen(), log);
+    // (Neural rendering without an upscaler takes FSR 3: Renderer's constructor.)
+    if (active.upscaler == host::display::Upscaler::kOff && nr::players()) return true;
+    return host::display::is_fsr(active.upscaler) ||
+           (active.extra_frames != host::display::ExtraFrames::kDrawn && active.fps > 60);
 }
 
 bool has_extension(const std::vector<VkExtensionProperties>& list, const char* name) {
@@ -576,8 +573,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     }
 #endif
     // Ray traced shadows (TTT2_RT_SHADOWS=1) and traced light (ray_light_level()): ray queries and the structures
-    // they need, only when asked for and there. Refused by the driver, the
-    // device is made without them, before the upscaler's are given up.
+    // they need. When asked for; and for the light, which can be turned on later (Renderer::light_settings), on
+    // every computer whose card has all of it.
     const auto unlinked = [&e2](void* features) {
         for (auto* at = reinterpret_cast<VkBaseOutStructure*>(&e2); at->pNext != nullptr; at = at->pNext) {
             if (at->pNext != features) continue;
@@ -588,7 +585,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
     VkPhysicalDeviceAccelerationStructureFeaturesKHR estructure{
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     VkPhysicalDeviceRayQueryFeaturesKHR equery{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR};
-    if (ray_shadows_asked() || ray_light_asked()) {
+    const bool light_too = ray_light_asked() || (kForAllSettings && ray_light_lacks(physical).empty());
+    if (light_too || ray_shadows_asked()) {
         ray_query = !forced("rays") && std::all_of(std::begin(kRayExtensions), std::end(kRayExtensions),
                                                          [&](const char* name) { return has_extension(available, name); });
         if (ray_query) {
@@ -606,22 +604,21 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
             estructure.pNext = &equery;
             e2.pNext = &estructure;
             device_extensions.insert(device_extensions.end(), std::begin(kRayExtensions), std::end(kRayExtensions));
-            if (ray_light_asked()) { // (it stays with the device should the rays be refused: core 1.2)
+            if (light_too) { // (it stays with the device should the rays be refused: core 1.2)
                 if (present_family != UINT32_MAX && families[present_family].queueCount > 1 && !forced("oneline")) qci[1].queueCount = 2;
                 many_pictures = f12.shaderSampledImageArrayNonUniformIndexing != VK_FALSE;
                 e12.shaderSampledImageArrayNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
             }
-        } else {
+        } else if (ray_shadows_asked() || ray_light_asked()) {
             std::fprintf(stderr, "ttt2: GPU: no ray traced shadows or light: %s has no ray queries\n", properties.deviceName);
         }
     }
-    // FSR's optional features, only with it chosen and only
+    // FSR's optional features, on a computer, and only
     // those the device has: FSR 3's half floats, 16-bit storage and integers,
     // subgroup size control, typed storage-image reads; FSR 4's cooperative
     // matrices, 8-bit floats, compute derivatives, 8-bit integers, the memory
-    // model, variable pointers, integer dot products. (Without FSR
-    // the device is as before: features can change a driver's paths.) Should
-    // the driver refuse the device with them, it is made without.
+    // model, variable pointers, integer dot products. (Features can change a
+    // driver's paths: TTT2_GPU_FORCE=nofsr leaves them out, to find that out.)
     const VkPhysicalDeviceFeatures2 e2_plain = e2;
     const VkPhysicalDeviceVulkan12Features e12_plain = e12;
     const VkPhysicalDeviceVulkan13Features e13_plain = e13;
@@ -643,7 +640,7 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
 #endif
     bool coopmat_conversions = false;
     std::string upscaler_features, upscaler_missing;
-    if (fsr_chosen()) {
+    if (kForAllSettings && !forced("nofsr")) {
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
         VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
         query.pNext = &f11;
@@ -802,44 +799,54 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
         restore();
         made = vkCreateDevice(physical, &dci, nullptr, &device);
     }
-    size_t extensions_kept = extensions_plain;
-    if (made != VK_SUCCESS && ray_query) {
-        std::fprintf(stderr, "ttt2: GPU: the driver refused the device with ray queries (%d): made without them, the "
-                             "game's own shadows stay\n",
-                     static_cast<int>(made));
-        ray_query = false;
-        unlinked(&estructure);
-        unlinked(&equery);
-        std::erase_if(device_extensions, [](const char* name) {
-            return std::any_of(std::begin(kRayExtensions), std::end(kRayExtensions),
-                               [&](const char* ray) { return std::strcmp(name, ray) == 0; });
-        });
-        extensions_kept -= std::size(kRayExtensions);
-        dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
-        dci.ppEnabledExtensionNames = device_extensions.data();
-        made = vkCreateDevice(physical, &dci, nullptr, &device);
-    }
-    if (made != VK_SUCCESS && !upscaler_features.empty()) {
-        std::fprintf(stderr, "ttt2: GPU: the driver refused the device with the upscaler's features (%d): made without "
-                             "them\n",
-                     static_cast<int>(made));
-        e2 = e2_plain;
-        e12 = e12_plain;
-        e13 = e13_plain;
-        if (extensions_kept != extensions_plain) { // (refused without the rays too)
-            unlinked(&estructure);
-            unlinked(&equery);
+    // Refused by the driver, the device is made without the upscaler's
+    // features; if that is not it, with them and without the rays; then
+    // without either. So nobody loses the one for the other, which he may
+    // never have chosen.
+    if (made != VK_SUCCESS) {
+        const VkResult refused = made;
+        const VkPhysicalDeviceFeatures2 e2_all = e2;
+        const VkPhysicalDeviceVulkan12Features e12_all = e12;
+        const VkPhysicalDeviceVulkan13Features e13_all = e13;
+        const std::vector<const char*> extensions_all = device_extensions;
+        const bool upscaler = !upscaler_features.empty(), rays = ray_query;
+        struct Without {
+            bool upscaler, rays;
+            const char* what;
+        };
+        for (const Without& w : {Without{true, false, "the upscaler's features"}, Without{false, true, "ray queries"},
+                                 Without{true, true, "the upscaler's features and ray queries"}}) {
+            if (made == VK_SUCCESS || (w.upscaler && !upscaler) || (w.rays && !rays)) continue;
+            e2 = w.upscaler ? e2_plain : e2_all;
+            e12 = w.upscaler ? e12_plain : e12_all;
+            e13 = w.upscaler ? e13_plain : e13_all;
+            device_extensions = extensions_all;
+            if (w.upscaler) device_extensions.resize(extensions_plain);
+            if (w.rays) {
+                unlinked(&estructure);
+                unlinked(&equery);
+                std::erase_if(device_extensions, [](const char* name) {
+                    return std::any_of(std::begin(kRayExtensions), std::end(kRayExtensions),
+                                       [&](const char* ray) { return std::strcmp(name, ray) == 0; });
+                });
+            }
+            dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
+            dci.ppEnabledExtensionNames = device_extensions.data();
+            made = vkCreateDevice(physical, &dci, nullptr, &device);
+            if (made != VK_SUCCESS) continue;
+            std::fprintf(stderr, "ttt2: GPU: the driver refused the device with all that the settings can need (%d): made "
+                                 "without %s\n",
+                         static_cast<int>(refused), w.what);
+            if (w.rays) ray_query = false, rays_refused = true;
+            if (w.upscaler) {
+                upscaler_features.clear();
+                upscaler_half = upscaler_wave64 = upscaler_fsr4 = upscaler_formats = false;
+            }
         }
-        device_extensions.resize(extensions_kept);
-        dci.enabledExtensionCount = static_cast<uint32_t>(device_extensions.size());
-        dci.ppEnabledExtensionNames = device_extensions.data();
-        upscaler_features.clear();
-        upscaler_half = upscaler_wave64 = upscaler_fsr4 = upscaler_formats = false;
-        made = vkCreateDevice(physical, &dci, nullptr, &device);
     }
     if (made != VK_SUCCESS) check_failed("vkCreateDevice(physical, &dci, nullptr, &device)", made, __FILE__, __LINE__);
     upscale::set_amd_features(coopmat_conversions && !upscaler_features.empty()); // (not when made without them)
-    if (!upscaler_features.empty() || !upscaler_missing.empty()) {
+    if ((!upscaler_features.empty() || !upscaler_missing.empty()) && fsr_chosen()) {
         std::fprintf(stderr, "ttt2: GPU: for the upscaler:%s%s%s (FSR 3 in half floats: %s; FSR 4's features: %s)\n",
                      upscaler_features.c_str(), upscaler_missing.empty() ? "" : "; the device lacks",
                      upscaler_missing.c_str(), upscaler_half ? "yes" : "no", upscaler_fsr4 ? "all" : "not all");
@@ -1091,10 +1098,6 @@ void GuestMemory::init(Context& c) {
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.pNext = &ext;
         bci.size = size;
-        bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
-        VK_CHECK(vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer));
-        VkMemoryRequirements req;
-        vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
         VkImportMemoryHostPointerInfoEXT import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
         import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
         import.pHostPointer = host;
@@ -1104,10 +1107,42 @@ void GuestMemory::init(Context& c) {
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.pNext = &flags;
         mai.allocationSize = size;
-        mai.memoryTypeIndex = c.memory_type(props.memoryTypeBits & req.memoryTypeBits, 0);
+        VkMemoryRequirements req;
+        const char* step = nullptr; // (for the message: where it failed)
+        const auto bring_in = [&]() -> VkResult {
+            step = "vkCreateBuffer (guest memory)";
+            bci.usage = kGuestUsage | (c.guest_build_input ? c.build_input() : 0);
+            if (const VkResult r = vkCreateBuffer(c.device, &bci, nullptr, &region.buffer.buffer); r != VK_SUCCESS) {
+                region.buffer.buffer = VK_NULL_HANDLE;
+                return r;
+            }
+            vkGetBufferMemoryRequirements(c.device, region.buffer.buffer, &req);
+            const uint32_t types = props.memoryTypeBits & req.memoryTypeBits;
+            step = "the choice of a memory type (guest memory)";
+            if (types == 0 && c.guest_build_input) return VK_ERROR_INVALID_EXTERNAL_HANDLE; // (tried again below)
+            mai.memoryTypeIndex = c.memory_type(types, 0);
+            step = "vkAllocateMemory (guest memory)";
+            if (const VkResult r = vkAllocateMemory(c.device, &mai, nullptr, &region.buffer.memory); r != VK_SUCCESS) {
+                region.buffer.memory = VK_NULL_HANDLE;
+                return r;
+            }
+            step = "vkBindBufferMemory (guest memory)";
+            return vkBindBufferMemory(c.device, region.buffer.buffer, region.buffer.memory, 0);
+        };
+        VkResult brought = bring_in();
+        if (brought != VK_SUCCESS && c.guest_build_input) {
+            // (The usage that structures are built from is the one thing asked here that nothing but the traced light
+            // needs, and that can do with copies: ray_shadows.cpp.)
+            std::fprintf(stderr, "ttt2: GPU: guest memory is not taken for the rays' structures: %s failed with %d\n", step,
+                         static_cast<int>(brought));
+            vkDestroyBuffer(c.device, region.buffer.buffer, nullptr);
+            vkFreeMemory(c.device, region.buffer.memory, nullptr);
+            region.buffer = {};
+            c.guest_build_input = false;
+            brought = bring_in();
+        }
+        if (brought != VK_SUCCESS) check_failed(step, brought, __FILE__, __LINE__);
         const VkMemoryType& type = c.memory.memoryTypes[mai.memoryTypeIndex];
-        VK_CHECK(vkAllocateMemory(c.device, &mai, nullptr, &region.buffer.memory));
-        VK_CHECK(vkBindBufferMemory(c.device, region.buffer.buffer, region.buffer.memory, 0));
         VkBufferDeviceAddressInfo bai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
         bai.buffer = region.buffer.buffer;
         region.buffer.address = vkGetBufferDeviceAddress(c.device, &bai);

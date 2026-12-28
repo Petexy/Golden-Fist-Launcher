@@ -672,7 +672,7 @@ ShaderRecord read_record(bool& usable, uint64_t* cut_at = nullptr) {
 // again unless `append`).
 struct RecordWriter {
     std::unordered_set<uint64_t> programs, shaders, pipelines, listed; // (listed: a list and what is in it, by their hash)
-    std::shared_ptr<ShaderRecord> kept; // with the traced light: all of it, as it grows
+    std::shared_ptr<ShaderRecord> kept; // once the traced light was on: all of it, as it grows
     bool append = false;
     uint64_t cut_at = 0; // the file ends in a cut entry: taken off first (nothing behind it would be read)
     std::atomic<bool> failed{false};
@@ -1060,8 +1060,7 @@ void Renderer::prepare_recorded_shaders() {
     std::shared_ptr<ShaderRecord> record = open_shader_record();
     if (light_making_ != nullptr) {
         if (record != nullptr) record_writer().kept = std::make_shared<ShaderRecord>(*record);
-        // (They work while the title loads, or while everything waits for them.)
-        many_.start(std::clamp(std::thread::hardware_concurrency(), 4u, 13u) - 3, host::step_back);
+        ahead_ready();
     }
 #if defined(__ANDROID__)
     // (TTT2_SHADER_WARMUP=1 or 0 in place of the setting, for tests.)
@@ -1136,6 +1135,25 @@ struct Renderer::Ahead {
 void Renderer::stop_recorded_shaders() {
     recorded_shaders_stop_ = true;
     if (recorded_shaders_.joinable()) recorded_shaders_.join();
+    if (ahead_ != nullptr) ahead_->stop = true;
+}
+
+// At the game's start, or as the light is turned on: the record is the file's again then, with all that was added to it.
+void Renderer::ahead_ready() {
+    RecordWriter& w = record_writer();
+    if (w.kept == nullptr && !shader_record_off()) {
+        drain_cache_writes();
+        bool usable = false;
+        w.kept = std::make_shared<ShaderRecord>(read_record(usable));
+    }
+    // (They work while the title loads, or while everything waits for them.)
+    if (!many_.started()) many_.start(std::clamp(std::thread::hardware_concurrency(), 4u, 13u) - 3, host::step_back);
+}
+
+// The record stays in memory: what ahead_ still makes reads it, and it goes on as the file does. So do the threads.
+void Renderer::ahead_end() {
+    ahead_asked_ = false;
+    noting_ = 0;
     if (ahead_ != nullptr) ahead_->stop = true;
 }
 

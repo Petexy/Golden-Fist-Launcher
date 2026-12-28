@@ -316,7 +316,9 @@ dlss5 = off                 # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Rade
 ray_tracing = off           # off, low or high: the fights lit by rays from each stage's own lamps, where the graphics card or a phone's chip has ray tracing
 ```
 
-The game reads it when it starts, so a change applies the next time. (The
+The game reads it when it starts, so a change made here or in the launcher
+applies the next time; what you change [in the game's own
+OPTIONS](#in-the-games-own-options) applies at once and is saved here. (The
 file also has a line `interpolation = yes` or `no`: what versions before
 0.11.0, which have no `frame_rate`, read as 120 or 60. A file with that line
 alone keeps its choice.) The
@@ -324,6 +326,34 @@ window opens at the chosen resolution when that fits on the desktop,
 otherwise smaller (the picture is scaled to the window or the screen).
 Uninstalling keeps it, as it keeps `keyboard.ini`. The [environment
 variables](#environment-variables) win over it.
+
+### In the game's own OPTIONS
+
+The main menu's **OPTIONS** has these settings too, and changes them while the
+game runs:
+
+- **GRAPHICS**, a screen of its own: Upscaling, Upscale to, Sharpening, Frame
+  rate, Extra frames, Ray tracing, Neural Rendering (DLSS 5), Added fighters'
+  detail and Deep snow.
+- **DISPLAY SETTINGS**, below the title's own HUD SETTING, MOTION BLUR and
+  PLAY STYLE: Fullscreen, Resolution and Picture.
+
+Left and right change a value. A moment after the last press it is in use and
+saved in `display.ini`, so the launcher shows it too; the picture may stand
+still for part of a second. Ray tracing, Added fighters' detail and Deep snow
+show in the next fight. DEFAULT, the last row, puts back the defaults of its
+screen. A value in green is the default, yellow another.
+
+A grey row cannot be changed as things are, and the line under its name says
+why when you go there: Upscale to and Sharpening while Upscaling is off, Extra
+frames at 60 FPS, Ray tracing or Neural Rendering on a graphics card that
+cannot run it. That line also says when your display is too slow for the
+chosen frame rate and when FSR 3 runs in FSR 4's place. Neural Rendering goes
+off and on at once if the game was started with it (turned on, the picture
+stands still for about a second in the next fight); if not, turning it on
+counts from the next start. Getting FSR 4 or Neural Rendering stays the
+launcher's part. On a phone, and on ARM64 Linux, the rows that the launcher
+does not have there are left out here as well.
 
 ### Your name and the language
 

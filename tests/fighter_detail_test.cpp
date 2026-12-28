@@ -6,14 +6,19 @@
 // (smaller than a stock face) whole, every polygon, every material, every index in range; every vertex written is
 // one of the file's own (the layer's of the layer's); the cut is not touched; the seam between the files stays
 // closed; the layer covers what its polygon still has there; the body keeps its shape (within 1 mm, no hole).
+// And the player's choice: the start's until it is taken again (the game's Options), the environment's over it.
 
 #include "title/fighter_detail.h"
+
+#include "host/display_settings.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <future>
 #include <map>
 #include <set>
 #include <string>
@@ -452,6 +457,25 @@ int main() {
                   "model's %.2f), surface %.4f of what it was", least_b, least_a, area_b / area_a);
     check(least_b >= least_a - 1.001 && area_b >= 0.99 * area_a && area_b <= 1.0001 * area_a, what);
     std::fprintf(stderr, "%s\n", what);
+
+    namespace display = cafe::host::display;
+    ::setenv("XDG_CONFIG_HOME", "/nonexistent", 1); // (never the player's display.ini)
+    ::unsetenv("TTT2_FIGHTER_DETAIL");
+    display::Settings settings;
+    settings.fighter_detail = display::FighterDetail::kFull;
+    display::request(settings);
+    check(!fd::on() && !fd::take_choice(), "full at the start");
+    settings.fighter_detail = display::FighterDetail::kReduced;
+    display::request(settings);
+    check(!fd::on(), "a choice is not taken by itself");
+    check(fd::take_choice() && fd::on() && !fd::take_choice(), "reduced once taken, and taken once");
+    ::setenv("TTT2_FIGHTER_DETAIL", "full", 1);
+    check(fd::on() && fd::take_choice() && !fd::on(), "the environment's over the choice");
+    ::unsetenv("TTT2_FIGHTER_DETAIL");
+    check(fd::take_choice() && fd::on(), "the choice again without it");
+    std::promise<void> first;
+    fd::prepare_in_background({}, [&] { first.set_value(); });
+    first.get_future().wait();
 
     if (failures == 0) std::printf("fighter_detail_test: all passed (%zu -> %zu vertices)\n", before, after);
     return failures == 0 ? 0 : 1;
