@@ -94,6 +94,7 @@ void test_locks() {
     graphics::Facts f;
     f.hz = 144;
     Settings s;
+    s.frame_rate = 60; // (a phone starts with more)
     const auto locked = [&](Row r) { return graphics::state(r, s, f).locked; };
     const auto line = [&](Row r) { return graphics::state(r, s, f).line; };
     check(locked(Row::kUpscaleTo) && locked(Row::kSharpness) && !locked(Row::kUpscaler), "upscaling off");
@@ -174,6 +175,7 @@ void test_texts() {
         Settings s;
         graphics::Facts f;
         f.hz = 60;
+        s.frame_rate = 60;
         f.rays_lack = "VK_KHR_ray_query";
         say(Row::kUpscaleTo, s, f);
         say(Row::kExtraFrames, s, f);
