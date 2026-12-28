@@ -189,21 +189,24 @@ std::string_view name_of(uint32_t move) {
     return name ? reinterpret_cast<const char*>(guest_base() + name) : std::string_view();
 }
 
-// The taunts by name, of those who have one, by select id (kAdded: an
-// added fighter; movesets hold copies of other fighters' moves too).
-constexpr uint32_t kAdded = 64;
+constexpr uint32_t kAdded = 64; // the added fighters' ids: from here on
+
+// The taunts by name, of those who have one, by the first letters of the
+// intro poses (see show_move), which are a fighter's own; an added fighter has his donor's
+// there and his taunt by its name alone. (Movesets hold copies of other
+// fighters' moves too.)
 struct Taunt {
-    uint32_t id;
+    const char* fighter;
     const char* name;
 };
 constexpr Taunt kTaunts[] = {
-    {2, "Re_sFUN00"},      {4, "Ym_sFUN10_"},      {6, "Hw_sFUN00_"},       {7, "Fu_sFUN00_"},      {9, "Jz_sFUN00_"},
-    {10, "Jl_sFUN00_"},    {11, "Km_sFUN00_"},     {12, "Bx_sFUN00_"},      {13, "He_sFUN00_"},     {16, "Uk_SUPER_1"},
-    {28, "Ta_ap"},         {32, "Km_sFUN00_"},     {40, "J8_Fun00"},        {41, "Og_sFUN01_"},     {46, "Fl_dragon05"},
-    {47, "Mh_sFUN00_"},    {49, "Mc_sFUN00_"},     {54, "Bv_kyoro"},        {55, "Sb_SUPER_1"},     {kAdded, "Cat_sFUN00_"},
-    {kAdded, "Dc_sFUN00_"}, {kAdded, "Kt_sFUN00_"}, {kAdded, "Ka_chouhatsu1p"}, {kAdded, "My_Taunt"}, {kAdded, "Mz_Taunt"},
-    {kAdded, "Ba_SUPER_1"}, {kAdded, "Wkz_sFUN00_"}, {kAdded, "Na_sFUN00_"}, {kAdded, "Nd_sFUN01_"}, {kAdded, "Zbr_sFUN00_"},
-    {kAdded, "Lon_sFUN00_"},
+    {"re", "Re_sFUN00"},   {"ym", "Ym_sFUN10_"},  {"hw", "Hw_sFUN00_"},     {"fu", "Fu_sFUN00_"},  {"jz", "Jz_sFUN00_"},
+    {"jl", "Jl_sFUN00_"},  {"km", "Km_sFUN00_"},  {"bx", "Bx_sFUN00_"},     {"he", "He_sFUN00_"},  {"bo", "Uk_SUPER_1"},
+    {"ta", "Ta_ap"},       {"pn", "Km_sFUN00_"},  {"j8", "J8_Fun00"},       {"og", "Og_sFUN01_"},  {"fl", "Fl_dragon05"},
+    {"mh", "Mh_sFUN00_"},  {"mc", "Mc_sFUN00_"},  {"bv", "Bv_kyoro"},       {"sb", "Sb_SUPER_1"},  {"", "Cat_sFUN00_"},
+    {"", "Dc_sFUN00_"},    {"", "Kt_sFUN00_"},    {"", "Ka_chouhatsu1p"},   {"", "My_Taunt"},      {"", "Mz_Taunt"},
+    {"", "Ba_SUPER_1"},    {"", "Wkz_sFUN00_"},   {"", "Na_sFUN00_"},       {"", "Nd_sFUN01_"},    {"", "Zbr_sFUN00_"},
+    {"", "Lon_sFUN00_"},
 };
 
 // His taunt, else his pose of the team intro: `<xx>_sls` on the left,
@@ -211,14 +214,17 @@ constexpr Taunt kTaunts[] = {
 uint32_t show_move(uint32_t player, bool right) {
     const uint32_t moveset = ld(player + kMoveset), moves = moveset ? ld(moveset + 416) : 0, count = moveset ? ld(moveset + 420) : 0;
     if (!moves || count > 8192) return 0;
-    const uint32_t id = std::min(ld(player + kId), kAdded);
-    uint32_t pose = 0;
-    for (uint32_t i = 0; i < count; ++i) {
-        const std::string_view name = name_of(moves + 112 * i);
-        for (const Taunt& t : kTaunts)
-            if (id == t.id && name == t.name) return moves + 112 * i;
-        if (!pose && name.size() == 6 && !name.starts_with("mk") && name.ends_with(right ? "_srs" : "_sls")) pose = moves + 112 * i;
-    }
+    const auto find = [&](auto&& wanted) {
+        for (uint32_t i = 0; i < count; ++i)
+            if (wanted(name_of(moves + 112 * i))) return moves + 112 * i;
+        return 0u;
+    };
+    // (mk_sls: in every moveset)
+    const uint32_t pose = find([&](std::string_view name) { return name.size() == 6 && name.ends_with(right ? "_srs" : "_sls") && !name.starts_with("mk"); });
+    const std::string_view fighter = !pose || ld(player + kId) >= kAdded ? std::string_view() : name_of(pose).substr(0, 2);
+    for (const Taunt& taunt : kTaunts)
+        if (fighter == taunt.fighter)
+            if (const uint32_t move = find([&](std::string_view name) { return name == taunt.name; })) return move;
     return pose;
 }
 
@@ -433,7 +439,7 @@ PPC_FUNC(sub_0715ECB8) { // its draw: with the 3D scene
         return;
     }
     ctx.r[3] = ld(ld(ctx.r[3] + 4) + 104);
-    ctx.r[4] = ~0u;
+    ctx.r[4] = cast().fours.empty() ? ~0u : ~0x38u; // (a test's: without the 2D layer)
     sub_085195C0(ctx, base);
 }
 
