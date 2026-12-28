@@ -531,7 +531,7 @@ void test_format() {
         start = end == std::string::npos ? text.size() : end + 1;
     }
     check(!text.empty() && text.back() == '\n', "the text ends with a newline");
-    check(lines.size() == 18, "a header of two lines and fifteen settings: " + std::to_string(lines.size()) + " lines");
+    check(lines.size() == 19, "a header of two lines and seventeen settings: " + std::to_string(lines.size()) + " lines");
     check(display::Settings{}.precompile_shaders, "the launcher prepares shaders before Play unless told not to");
     check(!display::Settings{}.async_shaders, "shaders compile as they are needed unless the player chooses otherwise");
     if (lines.size() == 18) {
@@ -552,8 +552,9 @@ void test_format() {
         check(lines[13].starts_with("picture = fill  # "), "picture line: " + lines[13]);
         check(lines[14].starts_with("fighter_detail = full  # "), "fighters' detail line: " + lines[14]);
         check(lines[15].starts_with("deep_snow = yes  # "), "deep snow line: " + lines[15]);
-        check(lines[16].starts_with("dlss5 = off  # "), "dlss5 line: " + lines[16]);
-        check(lines[17].starts_with("ray_tracing = off  # "), "ray tracing line: " + lines[17]);
+        check(lines[16].starts_with("select_models = yes  # "), "3D fighters on the select screen line: " + lines[16]);
+        check(lines[17].starts_with("dlss5 = off  # "), "dlss5 line: " + lines[17]);
+        check(lines[18].starts_with("ray_tracing = off  # "), "ray tracing line: " + lines[18]);
     }
 
     // Everything the launcher can write is read back as it was meant.
@@ -569,7 +570,7 @@ void test_format() {
                                 settings.fighter_detail = detail;
                                 settings.deep_snow = deep_snow;
                                 const display::Parsed parsed = display::parse(display::format(settings));
-                                check(parsed.settings == settings && parsed.given == 16 && parsed.warnings.empty(),
+                                check(parsed.settings == settings && parsed.given == 17 && parsed.warnings.empty(),
                                       "round trip of " + text_of(settings) + ", picture " +
                                           std::string(display::name_of(picture)) + ", fighters' detail " +
                                           std::string(display::name_of(detail)) +
@@ -593,7 +594,7 @@ void test_format_upscaler() {
                 settings.upscaler = upscaler;
                 settings.upscale_to = target;
                 const display::Parsed parsed = display::parse(display::format(settings));
-                check(parsed.settings == settings && parsed.given == 16 && parsed.warnings.empty(),
+                check(parsed.settings == settings && parsed.given == 17 && parsed.warnings.empty(),
                       "round trip of " + text_of(settings));
             }
         }
@@ -774,6 +775,19 @@ void test_deep_snow() {
           "deep_snow = deep left out with a warning");
 }
 
+// The picked fighters as models on the select screen (display.ini's select_models; title/select_models.cpp).
+void test_select_models() {
+    check(display::Settings{}.select_models, "the models on the select screen unless the player chooses otherwise");
+    check(display::parse("").settings.select_models, "a file from before the setting: with them");
+    const display::Parsed off = display::parse("select_models = no\n");
+    check(!off.settings.select_models && off.given == 1 && off.warnings.empty(), "select_models = no read");
+    check(display::parse(display::format(off.settings)).settings == off.settings, "and written as it was read");
+    const display::Parsed bad = display::parse("select_models = 3d\n");
+    check(bad.settings.select_models && bad.warnings.size() == 1 &&
+              bad.warnings[0].text.find("is not yes or no") != std::string::npos,
+          "select_models = 3d left out with a warning");
+}
+
 // The picture's shape (display.ini's picture, TTT2_PICTURE) and TTT2_ASPECT's screen shapes.
 void test_picture() {
     check(display::Settings{}.picture == display::Picture::kFill, "the picture fills a screen of another shape unless told not to");
@@ -842,7 +856,7 @@ void test_load(const fs::path& scratch) {
     const std::string defaults = "fullscreen no, resolution auto, upscaler off, upscale to auto, sharpness 50, "
                                  "frame rate 60, extra frames drawn, input delay no, "
                                  "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' "
-                                 "detail full, deep snow yes";
+                                 "detail full, deep snow yes, 3D fighters on select yes";
     fs::remove(file);
     const display::Loaded missing = display::load(file);
     check(missing.settings == display::Settings{} && missing.error.empty(), "missing file: defaults, no error");
@@ -864,7 +878,7 @@ void test_load(const fs::path& scratch) {
         "display: " + name + ":2: unknown setting \"vsync\", line ignored",
         "display: fullscreen yes, resolution 2560x1440, upscaler off, upscale to auto, sharpness 50, frame rate 60, extra frames drawn, input delay no, "
         "shaders in the background no, shaders prepared by the launcher yes, picture fill, fighters' detail full, deep "
-        "snow yes (from " + name + ")"};
+        "snow yes, 3D fighters on select yes (from " + name + ")"};
     check(loaded.log == log, "file: log " + joined(loaded.log));
 
     const display::Settings written{true, Resolution::k1080, 180, true, true, true};
@@ -874,7 +888,7 @@ void test_load(const fs::path& scratch) {
               launcher.log == std::vector<std::string>{"display: fullscreen yes, resolution 1920x1080, upscaler off, "
                                                        "upscale to auto, sharpness 50, frame rate 180, extra frames drawn, input delay yes, shaders in "
                                                        "the background yes, "
-                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes (from " +
+                                                       "shaders prepared by the launcher yes, picture fill, fighters' detail full, deep snow yes, 3D fighters on select yes (from " +
                                                            name + ")"},
           "the launcher's file: " + joined(launcher.log));
 
@@ -1364,6 +1378,7 @@ int main(int argc, char** argv) {
     test_sharpness();
     test_fighter_detail();
     test_deep_snow();
+    test_select_models();
     test_dlss5();
     test_ray_tracing();
     test_path(scratch);

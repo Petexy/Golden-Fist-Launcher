@@ -287,7 +287,9 @@ whose graphics chip is the limit; their moves and hits stay exactly the
 same), and whether Arctic Dream has its deep snow, which the fighters' steps
 and falls push through (Deep snow: on by default on a PC; off on a phone,
 where only the High graphics turn it on; off, the stage keeps the flat snow
-of the Wii U game). Two
+of the Wii U game), and whether the fighters you pick stand on the select
+screen as 3D models, with their taunt (3D Fighters on Select: on by default;
+off, the screen shows their pictures only, as on the Wii U). Two
 more are about the short stops the first time something is shown, while
 its shader is made for your graphics card (once per PC, and again after a
 graphics driver update): "Shaders in the background" lets the game go on
@@ -312,6 +314,7 @@ precompile_shaders = yes    # yes: the launcher prepares the shaders seen on thi
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
 fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
 deep_snow = yes             # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)
+select_models = yes         # yes: picked fighters stand on the select screen as 3D models, with their taunt; no: their pictures only
 dlss5 = off                 # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)
 ray_tracing = off           # off, low or high: the fights lit by rays from each stage's own lamps, where the graphics card or a phone's chip has ray tracing
 ```
@@ -336,12 +339,13 @@ game runs:
   rate, Extra frames, Ray tracing, Neural Rendering (DLSS 5), Added fighters'
   detail and Deep snow.
 - **DISPLAY SETTINGS**, below the title's own HUD SETTING, MOTION BLUR and
-  PLAY STYLE: Fullscreen, Resolution and Picture.
+  PLAY STYLE: Fullscreen, Resolution, Picture and 3D Fighters on Select.
 
 Left and right change a value. A moment after the last press it is in use and
 saved in `display.ini`, so the launcher shows it too; the picture may stand
 still for part of a second. Ray tracing, Added fighters' detail and Deep snow
-show in the next fight. DEFAULT, the last row, puts back the defaults of its
+show in the next fight, 3D Fighters on Select on the next select screen.
+DEFAULT, the last row, puts back the defaults of its
 screen. A value in green is the default, yellow another.
 
 A grey row cannot be changed as things are, and the line under its name says
@@ -402,6 +406,7 @@ port translates the few it lacks, those only the Wii U version shows); Polish is
 | `TTT2_PICTURE=fill/16:9` | on a screen that is not 16:9: the game's picture fills it, or stays 16:9 with black bars (default from `display.ini`: fill) |
 | `TTT2_FIGHTER_DETAIL=full/reduced` | added fighters drawn with all their polygons, or without those that can go within 1 mm of their shape (default from `display.ini`: full) |
 | `TTT2_DEEP_SNOW=0/1` | Arctic Dream without or with its deep snow (default from `display.ini`: with it; phones: without) |
+| `TTT2_SELECT_MODELS=0/1` | the select screen with the picked fighters' pictures only, or with the fighters as 3D models (default from `display.ini`: with them) |
 | `TTT2_DLSS5=0/1` | without or with [Neural Rendering (DLSS 5)](LAUNCHER.md#neural-rendering-dlss-5) (default from `display.ini`: without; computers with RDNA 4, the AMD Radeon RX 9000 series) |
 | `TTT2_RT_LIGHT=0/1/2` | without [ray tracing](LAUNCHER.md#ray-tracing), or with it, low or high (default from `display.ini`: without; graphics cards and phones' chips with ray tracing) |
 | `TTT2_INPUT_DELAY=0..15` | frames between a button press and the game acting on it (the Wii U game's own: 2; default from `display.ini`: 0) |

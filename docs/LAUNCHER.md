@@ -93,7 +93,8 @@ its last lines are shown on Home, below the game's name: attach that file to a r
   Snapdragon GSR 1 or FSR 3; on a phone Off or Snapdragon GSR 1) and to what size (Upscale to) and how sharp
   (Sharpening), whether rays light the fights (Ray tracing: Off, Low or High; off), Neural Rendering (DLSS 5; off; for RDNA 4 cards, the AMD Radeon RX 9000 series), whether its picture
   fills a screen that is not 16:9 (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
-  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), and whether its
+  (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), whether the fighters you pick
+  stand on the select screen as 3D models (3D Fighters on Select; on), and whether its
   shaders are compiled in the background and prepared before it starts. On a phone, Graphics chooses the resolution
   and 120 fps together (Low, Medium or High), only High turns the deep snow on; Upscaling and Ray tracing are choices of
   their own, which no Graphics changes. The game uses what is chosen here when it starts. Its own OPTIONS have most of

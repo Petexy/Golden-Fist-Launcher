@@ -161,6 +161,7 @@ void test_texts() {
         const std::string code(cafe::host::game::kLanguages[l].code);
         const menudata::SettingsMenu menu = graphics::menu(graphics::Choices{Settings{}});
         check(menu.graphics.size() <= menudata::kMaxSettingRows, "the screen has room for GRAPHICS' rows");
+        check(menu.display.size() + menudata::kOwnDisplayRows <= 9, "and DISPLAY SETTINGS for the port's");
         std::vector<std::string> lines{menu.label, menu.description, graphics::not_saved()};
         std::vector<size_t> room{30, 60, 100};
         for (const auto* rows : {&menu.graphics, &menu.display}) {
