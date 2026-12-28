@@ -1428,7 +1428,7 @@ void Renderer::ahead_adopt(Ahead& a) {
 // of them it is, nobody says here).
 void Renderer::note_use(const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool skinned, bool stream_out) {
     RecordWriter& w = record_writer();
-    if (w.kept == nullptr) return;
+    if (w.kept == nullptr || select_screen()) return; // (whom one picks there are not the last match's fighters)
     const LightWait::Asked asked = light_wait().asked();
     if (asked.hand == nullptr || asked.turn != ahead_turn_) return;
     // (And what every match has, whoever fights where: the set the intros stand in, and how fighters are skinned.)

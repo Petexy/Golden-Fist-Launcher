@@ -1072,6 +1072,21 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   is made in code before the first stage's; while an intro is on (the title's
   entry stage runs, or the wall was drawn in the last frame) it takes the place
   of the stage's, which stands ready behind it.
+- **The select screen's fighters** (`title/select_models.cpp`) stand in the
+  same black room with other lamps (`studio::kStand`): one over the middle,
+  a little in front, that both teams share, so each fighter has his light from
+  where the other team is; low behind each team's outer side one in its
+  colour, which the other team does not get (the shares of the air's lamps,
+  `Tables::seen`); a faint one from the camera. That the next picture is the
+  select screen's comes with the frame's commands (`kHleSelectScreen`, sent
+  before the swap), from the screen's first picture on, so the lamps are
+  there before the first model. Its scene counts as no fight's: it neither
+  ends the making of the coming fight's shaders nor makes the stage's light
+  late. Without ray tracing the title lights them by three lights without a
+  place, taken from the same table: `title/select_light.cpp` lends its light
+  manager a set for each fighter while it writes that fighter's numbers
+  (`sub_065A537C`) and for the shadows' direction (`sub_0517D234`), and puts
+  back what was there at once.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into

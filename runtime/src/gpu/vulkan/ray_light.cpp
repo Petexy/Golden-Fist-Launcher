@@ -1809,6 +1809,9 @@ void Renderer::light_make_one(const stage::Hand& hand) {
 
 // (A draw into the title's shadow map: a scene with fighters is on.)
 void Renderer::light_scene() {
+    // (The select screen's: no fight's scene. Took it for one, the making of the coming fight's shaders would end here, and
+    // the stage's light, which comes while one picks, would be late for the fight.)
+    if (select_screen()) return;
     LightMaking& m = *light_making_;
     const PictureTime now = picture_time();
     if (!now.within(m.scene_last, LightMaking::kGap)) {
