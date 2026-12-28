@@ -15,6 +15,9 @@
 // made here, and its lamps, what a mirror sees of the wall and the little that
 // comes back from the dark are worked out anew for each picture.
 
+// The select screen's fighters (title/select_models.cpp) stand in the same room, with lamps of their own (kStand) and no wall:
+// what is behind them there is a picture.
+
 #include "gpu/room_light.h"
 
 #include <cstdint>
@@ -81,10 +84,11 @@ constexpr uint32_t kLamps = 8, kBulbs = 16, kTriangles = 2 * kAcross * kUp;
 // Its light from picture to picture.
 class Light {
 public:
-    void forget() { *this = Light(strength_); } // another intro: the wall is dark until it was seen
+    void forget() { const bool stand = stand_; *this = Light(strength_); stand_ = stand; } // another intro: the wall is dark until it was seen
     Light() = default;
     explicit Light(const Strength& s) : strength_(s) {}
     void see(const Wall& wall); // (the first one at once)
+    void stand(bool on) { stand_ = on; } // the select screen's lamps, not a wall's
     void step();                // a picture goes by: a wall that flashes does so softly on the fighter
     // Where the room stands: the wall's middle, 1 m over its lower edge (a larger one before a giant: as much nearer as it
     // is larger, since the mirrors' wall has one size).
@@ -97,12 +101,18 @@ public:
         RoomLight::Triangle triangles[kTriangles];
         float air[8 * 36];
         float rim[2 + kAcross * kUp][4]; // the wall's lower left corner and width; strength, slant, rough, height; its cells
+        uint32_t seen[8][2]; // the select screen's: how much of each lamp there is, far behind and in front, on the left and on the right (as RoomLight::air_seen)
     };
     void tables(const float at[3], Tables& out) const; // (`at`: where the room stands in this picture)
+    static constexpr float kBetween = 300;  // the two sides' light goes over into each other between these places, left and right of the middle
+    static constexpr float kBehind = -5000; // where the largest fighter stands (z; the others: from 0 on)
+    static constexpr float kPale = 0.25f;   // how much of a lamp's colour is left where the dark is lifted (Look::hue): black cloth stays black behind the edges' lamps
     static constexpr float kChest = 1250;   // the height the lamps are for: the picture's middle
 
 private:
+    void stand_tables(const float at[3], Tables& out) const;
     Strength strength_;
+    bool stand_ = false;
     Wall wall_; // (as last seen; its light: as it is now)
     float wanted_[kUp][kAcross][3] = {};
     bool seen_ = false;
