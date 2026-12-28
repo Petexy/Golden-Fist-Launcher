@@ -27,7 +27,10 @@
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
+#include "cafe/sysmem.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -120,9 +123,53 @@ bool lit() {
     return g_pictures.load(std::memory_order_relaxed) > 0 && select_models::scene_on() && ppc::ld32(guest_base(), kManagerMade) != 0;
 }
 
+// What shiny parts mirror (pixel texture slot 7): a stage's cube map, by the stage's materials. There is no stage here, and the
+// title leaves the slot as it is: at a picture some menu put there, in memory that is long another's. Leather and armour had
+// another colour each time. So they mirror our lamps: a soft box where the key is, a little of the teams' colours behind,
+// and darkness. (The alpha is the title's painted highlight, which it raises to a high power.)
+constexpr uint32_t kMirror = 7;
+
+uint32_t mirror() {
+    constexpr uint32_t n = gx2::kCubeSize;
+    const uint32_t image = system_alloc(6 * n * n * 4, 0x1000);
+    uint8_t* to = guest_base() + image;
+    const auto unit = [](float x, float y, float z) {
+        const float far = std::sqrt(x * x + y * y + z * z);
+        return std::array<float, 3>{x / far, y / far, z / far};
+    };
+    const auto turn = [](const std::array<float, 3>& a, const std::array<float, 3>& b) { return std::max(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], 0.0f); };
+    using gpu::studio::kStand;
+    const auto &key = kStand[gpu::studio::kStandKey], &red = kStand[gpu::studio::kStandRed], &blue = kStand[gpu::studio::kStandBlue];
+    const std::array<float, 3> to_key = unit(key.place[0], key.place[1] - gpu::studio::Light::kChest, key.place[2]);
+    for (int face = 0; face < 6; ++face) {
+        for (uint32_t y = 0; y < n; ++y) {
+            for (uint32_t x = 0; x < n; ++x) {
+                const float s = (static_cast<float>(x) + 0.5f) * 2 / n - 1, t = (static_cast<float>(y) + 0.5f) * 2 / n - 1;
+                const std::array<float, 3> d = face == 0   ? unit(1, -t, -s)
+                                               : face == 1 ? unit(-1, -t, s)
+                                               : face == 2 ? unit(s, 1, t)
+                                               : face == 3 ? unit(s, -1, -t)
+                                               : face == 4 ? unit(s, -t, 1)
+                                                           : unit(-s, -t, -1);
+                const float on = turn(d, to_key), box = std::clamp((on - 0.78f) / 0.17f, 0.0f, 1.0f), lamp = box * box * (3 - 2 * box);
+                const float left = std::pow(turn(d, unit(-0.8f, 0, -0.6f)), 5.0f), right = std::pow(turn(d, unit(0.8f, 0, -0.6f)), 5.0f);
+                for (int c = 0; c < 3; ++c) {
+                    const float all = 0.10f + 0.03f * d[1] + 0.14f * on * on + 0.40f * lamp * key.tint[c] + 0.22f * (left * red.tint[c] + right * blue.tint[c]);
+                    *to++ = static_cast<uint8_t>(std::clamp(all, 0.0f, 1.0f) * 255 + 0.5f);
+                }
+                *to++ = static_cast<uint8_t>((0.35f + 0.40f * lamp) * 255 + 0.5f);
+            }
+        }
+    }
+    return image;
+}
+
+// (At each swap, by the title's drawing thread.)
 bool shown() {
     if (g_pictures.load(std::memory_order_relaxed) <= 0) return false;
     g_pictures.fetch_sub(1, std::memory_order_relaxed);
+    static const uint32_t image = mirror();
+    gx2::set_pixel_cube(kMirror, image);
     return true;
 }
 [[maybe_unused]] const bool g_hooked = (gx2::set_select_hook(shown), true);

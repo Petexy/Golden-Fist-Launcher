@@ -1087,6 +1087,11 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   manager a set for each fighter while it writes that fighter's numbers
   (`sub_065A537C`) and for the shadows' direction (`sub_0517D234`), and puts
   back what was there at once.
+  What shiny parts mirror (pixel texture slot 7) is a stage's cube map in a
+  fight; here no stage sets one and the slot kept a menu's picture whose memory
+  was long used again, so armour and leather had other colours each time. At
+  each swap of this screen the slot gets a small cube made from the same lamps
+  (`gx2::set_pixel_cube`); a fight's stage puts its own there again.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into

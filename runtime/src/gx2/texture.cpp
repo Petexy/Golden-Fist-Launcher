@@ -2,6 +2,7 @@
 // GX2 computes into the title's GX2Texture / GX2Sampler, and binding them
 // to shader stages.
 
+#include "gx2/hooks.h"
 #include "gx2/internal.h"
 
 #include "cafe/export.h"
@@ -163,6 +164,27 @@ void GX2SetVertexSamplerBorderColor(uint32_t unit, float r, float g, float b, fl
 }
 
 } // namespace
+
+void set_pixel_cube(uint32_t slot, uint32_t image) {
+    ApiLock lock;
+    Texture t{};
+    Surface& s = t.surface;
+    s.dim = kDimCube;
+    s.width = s.height = kCubeSize;
+    s.depth = 6;
+    s.format = fmt::k8_8_8_8;
+    s.use = surface_use::kTexture;
+    s.tile_mode = kTileLinearAligned;
+    calc_surface_size_and_alignment(s);
+    s.image = image;
+    t.view_num_slices = 6;
+    t.comp_map = 0x00010203; // (as they are)
+    GX2InitTextureRegs(&t);
+    set_texture(&t, resource::kPsTexture, slot);
+    Sampler plain{};
+    GX2InitSampler(&plain, 2, 1); // (no further than the edge, evened out)
+    GX2SetPixelSampler(&plain, slot);
+}
 
 CAFE_EXPORT(gx2, GX2InitTextureRegs, GX2InitTextureRegs);
 CAFE_EXPORT(gx2, GX2SetPixelTexture, GX2SetPixelTexture);
