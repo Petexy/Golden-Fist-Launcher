@@ -1675,8 +1675,10 @@ private:
     host::display::Active asked_;
     void tell_settings();
     Fsr4 fsr4_failed_ = Fsr4::kCan; // why FSR 3 runs in FSR 4's place, when it does (upscale_start)
+    int64_t fsr4_looked_ = 0;
+    bool fsr4_came();
     bool told_ = false;
-    void change_picture(const host::display::Active& wanted);
+    void change_picture(const host::display::Active& wanted, bool anew = false);
     bool neural_shown() const { return nr_.on() && nr_set_[nr_panel::kOn] != 0; }
     bool player_neural_shown() const { return nr::players() && neural_shown(); } // (not a test's: TTT2_NR)
     bool picture_neural_ = false; // choose_scales' last `neural`

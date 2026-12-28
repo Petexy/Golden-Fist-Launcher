@@ -81,6 +81,22 @@ bool write_started_record(const Places& places, const fs::path& folder, const fs
     return !ec;
 }
 
+bool write_launcher_program(const Places& places, const fs::path& program) {
+    const fs::path file = places.launcher_program();
+    if (first_line(file) == program.string()) return true;
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    fs::path part = file;
+    part += ".part";
+    {
+        std::ofstream out(part, std::ios::trunc);
+        out << program.string() << '\n';
+        if (!out) return false;
+    }
+    fs::rename(part, file, ec);
+    return !ec;
+}
+
 std::optional<Install> read_started_record(const Places& places) {
     std::ifstream in(places.started_record());
     std::string folder, game;

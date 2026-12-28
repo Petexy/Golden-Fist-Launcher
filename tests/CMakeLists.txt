@@ -107,6 +107,16 @@ target_link_libraries(graphics_rows_test PRIVATE cafe_title)
 target_compile_options(graphics_rows_test PRIVATE -Wall -Wextra)
 add_test(NAME graphics_rows_test COMMAND graphics_rows_test)
 
+# The game having the launcher get FSR 4's files, with a stand-in for the launcher (host/get_fsr4.h).
+find_package(Threads REQUIRED)
+add_executable(get_fsr4_test get_fsr4_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/get_fsr4.cpp
+    ${CMAKE_SOURCE_DIR}/runtime/src/host/display_settings.cpp)
+target_include_directories(get_fsr4_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(get_fsr4_test PRIVATE cxx_std_20)
+target_compile_options(get_fsr4_test PRIVATE -UNDEBUG -Wall -Wextra)
+target_link_libraries(get_fsr4_test PRIVATE Threads::Threads)
+add_test(NAME get_fsr4_test COMMAND get_fsr4_test)
+
 # The GamePad's touch screen on a computer: window points as points of the
 # picture (letterboxing, scale), the stick's cursor (host/touch_screen.h).
 add_executable(touch_screen_test touch_screen_test.cpp)

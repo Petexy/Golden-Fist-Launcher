@@ -21,6 +21,7 @@
 // stop while the pause menu is open; a - that is the chord's never reaches
 // the game.
 
+#include "gpu/graphics_can.h"
 #include "title/fight_replay.h"
 #include "title/framedata.h"
 #include "title/gauge.h"
@@ -751,6 +752,7 @@ bool battle_frame_held() {
 
 PPC_FUNC(sub_0726DF8C_orig);
 PPC_FUNC(sub_0726DF8C) {
+    gpu::battle_frame_runs();
     if (practice(base) ? battle_frame_held() : (os::set_input_step(1), false)) return;
     g_fighters_ran = false;
     if (g_submenu_in) take_settings(ctx, base); // (the battle state runs on in the pause menu)

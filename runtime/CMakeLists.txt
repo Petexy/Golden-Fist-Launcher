@@ -80,6 +80,7 @@ add_library(cafe_runtime OBJECT
     src/host/background_thread.cpp
     src/host/display_settings.cpp
     src/host/game_settings.cpp
+    src/host/get_fsr4.cpp
     src/host/keymap.cpp
     src/host/touch_pad.cpp
     src/host/touch_pad_look.cpp

@@ -35,12 +35,16 @@ player's PC wants it (FFXVK_PORTABLE off: no static C++ library needed) and only
 Folders: downloads are kept in the cache folder's fsr4 (~/.cache/ttt2/fsr4/downloads: a second run takes them from
 there when they are still the pinned files); the sources and the build go into a folder there that is removed after.
 The new fsr4 folder is made whole beside its place and renamed into it, so the game never sees half of one. SIGTERM
-(the launcher's Cancel) stops it: the build is ended and nothing in the data folder is changed.
+(the launcher's Cancel) stops it: the build is ended and nothing in the data folder is changed. The game can start it
+too (its OPTIONS > GRAPHICS, through `ttt2-launcher --get-fsr4`); two at once take turns (`lock` in the cache folder's
+fsr4), and the second takes what the first made.
 
 Written for this project (no third-party code). x86-64 Linux only (AMD's DLLs are x86-64 Windows code).
 """
 import configparser
+import contextlib
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -83,6 +87,14 @@ WHAT = {'cmake': 'CMake 3.20 or newer', 'ninja': 'Ninja (or Make)', 'pkg-config'
         'compiler': 'a C and C++ compiler', 'openssl': "OpenSSL's headers", 'libdrm': "libdrm's headers",
         'vulkan': "Vulkan's headers and registry (vk.xml)"}
 COMMANDS = ('sudo pacman -S --needed', 'sudo apt install', 'sudo dnf install', 'sudo zypper install')
+
+
+class MissingTools(InputError):
+    """This PC lacks what the build needs."""
+
+
+class NoDownload(InputError):
+    """A file could not be downloaded."""
 
 
 def folder():
@@ -304,8 +316,10 @@ def _download(url, target, size, done, total, progress, name):
                     shown = time.monotonic()
                     progress('progress', min(done, total), total)
     except OSError as e:
-        raise InputError(tr('fsr4.cannot_download', 'Cannot download {name} ({why}): check the internet connection '
-                            'and try again.', name=name, why=getattr(e, 'reason', None) or e))
+        # (a full disk ends here as well)
+        kind = InputError if e.errno in (errno.ENOSPC, errno.EDQUOT) else NoDownload
+        raise kind(tr('fsr4.cannot_download', 'Cannot download {name} ({why}): check the internet connection '
+                      'and try again.', name=name, why=getattr(e, 'reason', None) or e))
     os.replace(target + '.part', target)
     progress('progress', min(done, total), total)
     return done
@@ -415,19 +429,51 @@ def check_library(path):
 # ---------------------------------------------------------------- Get FSR 4
 
 
+@contextlib.contextmanager
+def _alone(work, log):
+    """One Get FSR 4 at a time: the launcher and the game can both start one -> whether another had to end first."""
+    os.makedirs(work, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:                         # (Windows, where only the tests come this far: supported())
+        fcntl = None
+    if fcntl is None:
+        yield False
+        return
+    with open(os.path.join(work, 'lock'), 'w') as lock:
+        waited = False
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            waited = True
+            log('FSR 4 is being got already: waiting for that to end')
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield waited
+
+
 def get(where=None, work=None, lock=LOCK, log=print, progress=lambda *words: None, jobs=None):
     """Downloads, checks and builds the pinned library, and puts it with AMD's files into `where` (default: folder()),
-    replacing what was there -> bridge.ini's values."""
+    replacing what was there -> bridge.ini's values. While another process does the same, waits for it and takes what
+    it made."""
     why = supported()
     if why:
         raise InputError(why)
     missing = missing_tools()
     if missing:
-        raise InputError(missing_text(missing))
-    cc, cxx = compilers()
-    pins = load(lock)
+        raise MissingTools(missing_text(missing))
     where = os.path.abspath(where or folder())
     work = os.path.abspath(work or work_root())
+    with _alone(work, log) as waited:
+        there = installed(where, lock) if waited else None
+        if there and there.get('lock') == lock_id(lock):
+            log('FSR 4 is ready in %s' % where)
+            return there
+        return _get(where, work, lock, log, progress, jobs)
+
+
+def _get(where, work, lock, log, progress, jobs):
+    cc, cxx = compilers()
+    pins = load(lock)
     downloads = os.path.join(work, 'downloads')
     os.makedirs(downloads, exist_ok=True)
     os.makedirs(os.path.dirname(where), exist_ok=True)

@@ -797,6 +797,9 @@ void test_paths(const fs::path& root) {
     Install install = find_install(places);
     check(install.state == InstallState::kInstalled && install.folder == games / "done", "state: installed");
     write(games / "half/.ttt2-installing", "x");
+    check(write_launcher_program(places, "/apps/Golden Fist.AppImage") && write_launcher_program(places, "/apps/New.AppImage") &&
+              write_launcher_program(places, "/apps/New.AppImage") && first_line(places.launcher_program()) == "/apps/New.AppImage",
+          "state: where the launcher is, for the game");
     check(write_started_record(places, games / "half", "/x/game.wua"), "state: started record");
     install = find_install(places);
     check(install.state == InstallState::kUnfinished && install.folder == games / "half" &&

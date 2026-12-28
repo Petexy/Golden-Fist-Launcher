@@ -108,6 +108,11 @@ void test_locks() {
     check(line(Row::kUpscaler).find("AMD Radeon") != std::string::npos && !locked(Row::kUpscaler), "FSR 4 on another make of card");
     f.fsr4 = Fsr4::kMissing;
     check(line(Row::kUpscaler).find("launcher") != std::string::npos, "FSR 4 not downloaded");
+    f.gets_fsr4 = graphics::Facts::Gets::kHere;
+    check(line(Row::kUpscaler).find("choose it again") != std::string::npos, "... where choosing it gets it");
+    f.getting.step = cafe::host::get_fsr4::State::Step::kDownload;
+    f.getting.percent = 43;
+    check(line(Row::kUpscaler).find(" 40%") != std::string::npos && !locked(Row::kUpscaler), "how far it is, in steps of five");
     s.upscaler = Upscaler::kFsr3;
     check(line(Row::kUpscaler) == about, "nothing of FSR 4 while another is chosen");
     s.upscaler = Upscaler::kFsr4;
@@ -194,6 +199,17 @@ void test_texts() {
             f.fsr4 = why;
             say(Row::kUpscaler, s, f);
         }
+        f.fsr4 = cafe::gpu::Fsr4::kMissing;
+        for (const auto gets : {graphics::Facts::Gets::kHere, graphics::Facts::Gets::kLauncherUpdate}) {
+            f.gets_fsr4 = gets;
+            say(Row::kUpscaler, s, f);
+        }
+        using Get = cafe::host::get_fsr4::State;
+        for (const Get g : {Get{Get::Step::kDownload, 100}, Get{Get::Step::kBuild, 100}, Get{Get::Step::kFailed, 0, Get::Why::kOther},
+                            Get{Get::Step::kFailed, 0, Get::Why::kTools}, Get{Get::Step::kFailed, 0, Get::Why::kInternet}}) {
+            f.getting = g;
+            say(Row::kUpscaler, s, f);
+        }
         s.frame_rate = 120;
         say(Row::kFrameRate, s, f);
         f.generated_lacks = true;
@@ -208,6 +224,9 @@ void test_texts() {
         for (size_t i = 0; i < lines.size(); ++i) {
             check(!lines[i].empty() && letters(lines[i]) <= room[i], code + ": a line fits: " + lines[i]);
             check(lines[i].find("{}") == std::string::npos, code + ": nothing left open: " + lines[i]);
+            // (shown as a button's icon, title/text.h, or in no font of the title)
+            for (const char* c : {"£", "¥", "¢", "ª", "＼", "³", "»", "┼", "„", "“", "”", "‘", "’", "–", "—", "…"})
+                check(lines[i].find(c) == std::string::npos, code + ": the fonts have its letters: " + lines[i]);
             if (l != 0) check(lines[i] != english[i], code + ": a line of its own: " + lines[i]);
         }
         if (l == 0) english = lines;

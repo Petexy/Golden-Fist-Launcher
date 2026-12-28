@@ -350,11 +350,21 @@ frames at 60 FPS, Ray tracing or Neural Rendering on a graphics card that
 cannot run it. That line also says when your display is too slow for the
 chosen frame rate, and why FSR 3 runs in FSR 4's place: a graphics card FSR 4
 is not made for (an NVIDIA or Intel one, say), a driver that lacks something,
-or files that you have yet to get in the launcher. Neural Rendering goes
-off and on at once if the game was started with it (turned on, the picture
-stands still for about a second in the next fight); if not, turning it on
-counts from the next start. Getting FSR 4 or Neural Rendering stays the
-launcher's part. On a phone, and on ARM64 Linux, the rows that the launcher
+or files that are not there yet. Neural Rendering goes off and on at once
+if the game was started with it (turned on, the picture stands still for about
+a second in the next fight); if not, turning it on counts from the next start.
+
+On Linux the game gets FSR 4 by itself: choose it, and the launcher's [Get FSR
+4](LAUNCHER.md#fsr-4-on-linux-get-fsr-4) runs in the background, without its
+window (about 40 MB to download, then a short build; the launcher need not be
+open, but it must have been started once since it was last moved). The line
+shows how far it is, FSR 3 runs meanwhile, and FSR 4 takes over when it is
+ready, after the fight if you are in one. Choosing another upscaler stops it.
+If this PC lacks the programs the build needs, the line sends you to the
+launcher, which names them. On Windows, Set Up Game and Update get FSR 4.
+Neural Rendering needs a file of yours: that stays the launcher's part.
+
+On a phone, and on ARM64 Linux, the rows that the launcher
 does not have there are left out here as well.
 
 ### Your name and the language

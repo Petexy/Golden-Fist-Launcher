@@ -10,7 +10,8 @@ ttt2char/fsr4.py.
 What the build needs and this PC lacks is named first, with the command that installs it, before anything is
 downloaded. --progress adds lines for the launcher: @step download|unpack|build|install <text>, @progress <done>
 <of>, @error <text>, @done. SIGTERM (the launcher's Cancel) stops it and nothing in the data folder is changed.
-x86-64 Linux only.
+It ends with 0 when all is there, 3 when this PC lacks what the build needs, 4 when something could not be downloaded
+and 1 on any other error (the game's OPTIONS tell those apart). x86-64 Linux only.
 """
 import argparse
 import os
@@ -40,7 +41,8 @@ def main():
         fsr4.get(where=args.folder, log=log, progress=progress, jobs=args.jobs)
     except (InputError, OSError) as error:          # (OSError: the folders cannot be written, say)
         progress('error', error)
-        sys.exit('get_fsr4: %s' % error)
+        print('get_fsr4: %s' % error, file=sys.stderr)
+        sys.exit(3 if isinstance(error, fsr4.MissingTools) else 4 if isinstance(error, fsr4.NoDownload) else 1)
     progress('done')
 
 

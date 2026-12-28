@@ -1,7 +1,7 @@
 // ttt2-launcher (Golden Fist Launcher): first what needs no window (core/startup: --version, --help, the launcher it
 // replaces waited for, one launcher per user), then SDL and the window (app.h).
 //
-//   ttt2-launcher [GAME.wua] [--screenshot FILE [--size WxH] [--scale S]] | --version | --help
+//   ttt2-launcher [GAME.wua] [--screenshot FILE [--size WxH] [--scale S]] | --version | --help | --get-fsr4
 //   Windows (the source ZIP's bridge, launcher/windows/build_launcher.py): [--files DIR] [--build-dir DIR]
 //   [--config FILE] [--ui-smoke-test FILE]
 
@@ -41,7 +41,7 @@ namespace {
 const char* const kUsage =
     "usage: ttt2-launcher [GAME.wua] [--screenshot FILE | --frames DIR [--at MS,...]] [--size WxH] [--scale S]\n"
     "                     [--files DIR] [--build-dir DIR] [--config FILE] [--ui-smoke-test FILE]\n"
-    "       ttt2-launcher --version\n"
+    "       ttt2-launcher --version | --get-fsr4\n"
     "  Installs Tekken Tag Tournament 2 from your own .wua (the game program is built on this PC),\n"
     "  starts it, and adds Tekken 3's, Tekken 7's and Tekken 8's characters from your own copies of them.\n"
     "  --screenshot FILE  saves the window as a PNG once it has loaded (after the test actions of\n"
@@ -51,6 +51,8 @@ const char* const kUsage =
     "  --frames DIR       after the last test action: frames at --at MS,MS,... (default\n"
     "                     0,50,100,200,400,700) and once settled, each checked; then quits\n"
     "  --version          prints its version (\"ttt2-launcher <ver>\")\n"
+    "  --get-fsr4         (Linux on x86-64) gets FSR 4 as Settings > Display's Get FSR 4 does, without a window:\n"
+    "                     the game starts it so (its OPTIONS > GRAPHICS)\n"
     "  --files DIR        (Windows) the launcher's files are in DIR (main.py's project), not beside it\n"
     "  --build-dir DIR    (Windows) main.py's build folder, when not DIR\\build-windows-tools\n"
     "  --config FILE      (Windows) main.py's launcher.json, when not its own\n"
@@ -182,6 +184,10 @@ static void early_language() {
 static int launcher_main(int argc, char** argv) {
     namespace st = launcher::startup;
     const std::vector<std::string> args = st::arguments(argc, argv);
+#if defined(__linux__) && !defined(__ANDROID__)
+    // (Whether a launcher is open or not.)
+    if (std::find(args.begin(), args.end(), "--get-fsr4") != args.end()) return launcher::app::get_fsr4();
+#endif
     // (TTT2_LAUNCHER_TEST_SMOKE: a start as a player's, which an old launcher's update may have opened with its own
     // test actions in the environment: those are not this start's.)
     const char* actions = environment("TTT2_LAUNCHER_TEST_SMOKE").empty() ? std::getenv("TTT2_LAUNCHER_TEST_ACTIONS")

@@ -8,6 +8,7 @@
 
 #include "gpu/graphics_can.h"
 #include "host/display_settings.h"
+#include "host/get_fsr4.h"
 #include "title/menudata.h"
 
 #include <cstdint>
@@ -32,6 +33,9 @@ struct Facts {
     bool neural_runs = false;  // on since the start: it goes off and on at once
     bool neural_later = true;  // (else:) the next start will have it as chosen; false: the last one with it did not end well
     gpu::Fsr4 fsr4 = gpu::Fsr4::kCan;
+    // Its files missing: how they come. By the launcher, from here (kNone: not, or not yet) ...
+    host::get_fsr4::State getting;
+    enum class Gets : uint8_t { kLauncher, kLauncherUpdate, kHere } gets_fsr4 = Gets::kLauncher; // kHere: choosing FSR 4 starts it
     bool generated_lacks = false; // generated extra frames cannot run here
     std::vector<std::pair<Row, std::string>> variables; // the environment's that count in place of a row's setting
     // ... and what they set, where other rows go by it.

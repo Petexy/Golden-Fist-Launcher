@@ -177,6 +177,16 @@ class LauncherBackend(unittest.TestCase):
         fsr4.assert_called_once_with(self.settings)   # (AMD's FSR 4 files with the tools: test_setup.Fsr4Files)
         self.assertEqual(ran, [('dependencies', 'setup_windows_runtime.ps1'), ('tools', 'build_windows_tools.ps1'),
                                ('generate', 'ttt2-windows'), ('build', 'build_windows_runtime.ps1')])
+    def test_update_gets_fsr4_when_it_is_missing(self):
+        # (The game's OPTIONS name Update for AMD's files; an install puts in what was built, no more.)
+        from backend import worker
+        import setup_game
+        for action, times in (('update', 1), ('install', 0)):
+            with mock.patch.object(setup_game, 'ensure_fsr4', return_value=False) as fsr4, \
+                 mock.patch.object(self.settings, 'installer_command', return_value=['ttt2-ultimate.exe']), \
+                 mock.patch('backend.run_command') as run, mock.patch('backend.built_by', return_value=''):
+                worker(self.settings, action, [])
+            self.assertEqual((fsr4.call_count, run.call_count), (times, 1))
     def test_only_release_exe_updates_itself(self):
         from backend import worker
         with mock.patch.dict(os.environ, {'TTT2_LAUNCHER_EXE': ''}), self.assertRaisesRegex(ValueError, 'release .exe'):

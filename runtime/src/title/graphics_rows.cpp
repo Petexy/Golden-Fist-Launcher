@@ -178,6 +178,55 @@ constexpr Text kFsr4Missing{"FSR 4 is not downloaded yet: get it in the launcher
                             "FSR 4 aún no se ha descargado: obtenlo en el launcher. Hasta entonces funciona FSR 3.",
                             "FSR 4 еще не загружен: получите его в лаунчере. До тех пор работает FSR 3.",
                             "FSR 4 nie jest jeszcze pobrany: pobierz go w launcherze. Do tego czasu działa FSR 3."};
+constexpr Text kFsr4Choose{"FSR 4 is not downloaded yet: choose it again to get it. Until then FSR 3 runs.",
+                           "FSR 4 n'est pas encore téléchargé : choisissez-le à nouveau pour l'obtenir. D'ici là, FSR 3.",
+                           "FSR 4 ist noch nicht heruntergeladen: Wähle es erneut, um es zu holen. Bis dahin läuft FSR 3.",
+                           "FSR 4 non è ancora scaricato: sceglilo di nuovo per ottenerlo. Fino ad allora c'è FSR 3.",
+                           "FSR 4 aún no se ha descargado: elígelo de nuevo para obtenerlo. Hasta entonces, FSR 3.",
+                           "FSR 4 еще не загружен: выберите его снова, чтобы получить. До тех пор работает FSR 3.",
+                           "FSR 4 nie jest jeszcze pobrany: wybierz go ponownie, aby go pobrać. Do tego czasu FSR 3."};
+constexpr Text kFsr4Update{"FSR 4 is not on this PC yet: Update in the launcher gets it. Until then FSR 3 runs.",
+                           "FSR 4 n'est pas encore sur ce PC : la mise à jour dans le lanceur l'obtient. D'ici là, FSR 3.",
+                           "FSR 4 ist noch nicht auf diesem PC: Das Update im Launcher holt es. Bis dahin läuft FSR 3.",
+                           "FSR 4 non è ancora su questo PC: lo scarica l'aggiornamento nel launcher. Per ora c'è FSR 3.",
+                           "FSR 4 aún no está en este PC: lo obtiene \"Actualizar\" en el launcher. Mientras, FSR 3.",
+                           "FSR 4 на этом ПК пока нет: его получит обновление в лаунчере. До тех пор работает FSR 3.",
+                           "FSR 4 nie ma jeszcze na tym komputerze: pobierze go aktualizacja w launcherze. Na razie FSR 3."};
+constexpr Text kFsr4Download{"FSR 4 is being downloaded: {}%. FSR 3 runs until it is ready.",
+                             "Téléchargement de FSR 4 : {} %. FSR 3 le remplace en attendant.",
+                             "FSR 4 wird heruntergeladen: {} %. Bis es bereit ist, läuft FSR 3.",
+                             "Download di FSR 4: {}%. Finché non è pronto c'è FSR 3.",
+                             "Descargando FSR 4: {} %. Hasta que esté listo funciona FSR 3.",
+                             "FSR 4 загружается: {} %. Пока он не готов, работает FSR 3.",
+                             "Pobieranie FSR 4: {}%. Dopóki nie jest gotowy, działa FSR 3."};
+constexpr Text kFsr4Build{"FSR 4 is being built for this PC: {}%. FSR 3 runs until it is ready.",
+                          "Compilation de FSR 4 pour ce PC : {} %. FSR 3 le remplace en attendant.",
+                          "FSR 4 wird für diesen PC gebaut: {} %. Bis es bereit ist, läuft FSR 3.",
+                          "Compilazione di FSR 4 per questo PC: {}%. Finché non è pronto c'è FSR 3.",
+                          "Compilando FSR 4 para este PC: {} %. Hasta que esté listo funciona FSR 3.",
+                          "FSR 4 собирается для этого ПК: {} %. Пока он не готов, работает FSR 3.",
+                          "Budowanie FSR 4 dla tego komputera: {}%. Dopóki nie jest gotowy, działa FSR 3."};
+constexpr Text kFsr4Tools{"This PC lacks programs to build FSR 4: Get FSR 4 in the launcher names them. FSR 3 runs.",
+                          "Il manque des programmes pour compiler FSR 4 : \"Obtenir FSR 4\" du lanceur les nomme.",
+                          "Zum Bauen von FSR 4 fehlen Programme: \"FSR 4 holen\" im Launcher nennt sie. FSR 3 läuft.",
+                          "Mancano programmi per compilare FSR 4: \"Ottieni FSR 4\" nel launcher dice quali. C'è FSR 3.",
+                          "Faltan programas para compilar FSR 4: \"Obtener FSR 4\" del launcher dice cuáles. Va FSR 3.",
+                          "Для сборки FSR 4 не хватает программ: их назовет \"Получить FSR 4\" в лаунчере.",
+                          "Brakuje programów do zbudowania FSR 4: wymieni je \"Pobierz FSR 4\" w launcherze."};
+constexpr Text kFsr4Internet{"FSR 4 could not be downloaded: check the internet connection, then choose it again.",
+                             "Échec du téléchargement de FSR 4 : vérifiez la connexion à Internet et choisissez-le à nouveau.",
+                             "FSR 4 konnte nicht heruntergeladen werden: Prüfe die Internetverbindung und wähle es erneut.",
+                             "Download di FSR 4 non riuscito: controlla la connessione a Internet e sceglilo di nuovo.",
+                             "No se pudo descargar FSR 4: comprueba la conexión a Internet y elígelo de nuevo.",
+                             "Не удалось загрузить FSR 4: проверьте подключение к интернету и выберите его снова.",
+                             "Nie udało się pobrać FSR 4: sprawdź połączenie z internetem i wybierz go ponownie."};
+constexpr Text kFsr4Failed{"FSR 4 could not be made ready: Get FSR 4 in the launcher says why. FSR 3 runs.",
+                           "FSR 4 n'a pas pu être préparé : \"Obtenir FSR 4\" du lanceur dit pourquoi. FSR 3 le remplace.",
+                           "FSR 4 konnte nicht bereitgestellt werden: \"FSR 4 holen\" im Launcher sagt, warum.",
+                           "Impossibile preparare FSR 4: \"Ottieni FSR 4\" nel launcher dice perché. C'è FSR 3.",
+                           "No se pudo preparar FSR 4: \"Obtener FSR 4\" del launcher dice por qué. Funciona FSR 3.",
+                           "Не удалось подготовить FSR 4: причину покажет \"Получить FSR 4\" в лаунчере.",
+                           "Nie udało się przygotować FSR 4: \"Pobierz FSR 4\" w launcherze powie, dlaczego. Działa FSR 3."};
 constexpr Text kFsr4Broken{"FSR 4's files do not work: get them again in the launcher. Until then FSR 3 runs.",
                            "Fichiers de FSR 4 inutilisables : obtenez-les à nouveau dans le lanceur. FSR 3 le remplace.",
                            "Die Dateien von FSR 4 funktionieren nicht: Hole sie im Launcher neu. Bis dahin läuft FSR 3.",
@@ -389,6 +438,25 @@ bool offered(Row row, const Choices& choices, size_t value, const Settings& s) {
     return target_for(s.resolution, kUpscaleTargets[value]) == kUpscaleTargets[value];
 }
 
+// FSR 4 without its files: what becomes of them.
+std::string missing_fsr4(const Facts& f) {
+    using Get = host::get_fsr4::State;
+    const std::string percent = std::to_string(f.getting.percent / 5 * 5);
+    switch (f.getting.step) {
+    case Get::Step::kNone: break;
+    case Get::Step::kDownload: return say(kFsr4Download, percent);
+    case Get::Step::kBuild: return say(kFsr4Build, percent);
+    case Get::Step::kReady: return say(kFsr4Build, "100"); // (in use a moment later)
+    case Get::Step::kFailed:
+        return say(f.getting.why == Get::Why::kTools      ? kFsr4Tools
+                   : f.getting.why == Get::Why::kInternet ? kFsr4Internet
+                                                          : kFsr4Failed);
+    }
+    return say(f.gets_fsr4 == Facts::Gets::kHere             ? kFsr4Choose
+               : f.gets_fsr4 == Facts::Gets::kLauncherUpdate ? kFsr4Update
+                                                             : kFsr4Missing);
+}
+
 State state(Row row, const Settings& s, const Facts& f) {
     for (const auto& [of, variable] : f.variables) {
         if (of == row) return {true, say(kVariable, variable)};
@@ -404,7 +472,7 @@ State state(Row row, const Settings& s, const Facts& f) {
         case gpu::Fsr4::kCan: break;
         case gpu::Fsr4::kCard: return {false, say(kFsr4Card)};
         case gpu::Fsr4::kDriver: return {false, say(kFsr4Driver)};
-        case gpu::Fsr4::kMissing: return {false, say(kFsr4Missing)};
+        case gpu::Fsr4::kMissing: return {false, missing_fsr4(f)};
         case gpu::Fsr4::kBroken: return {false, say(kFsr4Broken)};
         }
         break;

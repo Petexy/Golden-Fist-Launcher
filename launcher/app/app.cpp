@@ -244,6 +244,8 @@ void App::make_model() {
 #else
     env_ = std::make_unique<LinuxEnvironment>(places_);
     m::Facts facts = start_facts(places_, program_file().parent_path(), o_.game, &appimage_, &banner_);
+    if (facts.caps.fsr4_get && !o_.testing && o_.smoke.empty() && !write_launcher_program(places_, appimage_.value_or(program_file())))
+        std::fprintf(stderr, "ttt2-launcher: %s cannot be written: the game cannot get FSR 4\n", places_.launcher_program().c_str());
     auto commands = std::make_unique<m::LinuxCommands>();
     commands->importer_env =
         m::importer_environment(facts.kit, facts.python,

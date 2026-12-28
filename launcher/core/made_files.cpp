@@ -258,6 +258,8 @@ Plan plan_of(Made what, const MadePlaces& places, size_t* main) {
                 if (download(path_utf8(e.filename())) && kind_of(e) != Kind::kFolder) plan.file(e);
             plan.folders.insert(downloads);
         }
+        const fs::path lock = places.work / "lock"; // (of two Get FSR 4 at once: ttt2char/fsr4.py)
+        if (what == Made::kFsr4 && kind_of(lock) == Kind::kFile) plan.file(lock);
         plan.folders.insert(places.work);
     }
     if (!places.cache.empty()) {

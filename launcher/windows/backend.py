@@ -387,7 +387,12 @@ def worker(settings, action, names, cancelled=lambda: False, outfits='none', fil
         self_update.update_files(settings.root, branch, cancelled,
                                  program_in_exe=os.environ.get(self_update.PROGRAM_IN_EXE_VARIABLE) == '1')
     elif action in ('install', 'update'):
-        run_command(settings.installer_command(action == 'update'), settings)
+        command = settings.installer_command(action == 'update')
+        if action == 'update':
+            # (AMD's FSR 4 files, when Set Up Game could not get them: the game's OPTIONS name Update for them.)
+            from setup_game import ensure_fsr4
+            ensure_fsr4(settings)
+        run_command(command, settings)
     elif action == 'shaders':
         # (Settings' "Prepare shaders before playing": the game program makes the shaders it has used on this PC.)
         run_command([settings.game_command()[0], '--precompile'], settings)
