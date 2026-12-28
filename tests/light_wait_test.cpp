@@ -54,6 +54,14 @@ int main() {
     w.decide(arctic, two);
     assert(!w.gave_up() && w.holds(90000) && w.holds(90000 + LightWait::kLongest) && !w.holds(90001 + LightWait::kLongest));
 
+    { // A slow graphics chip has longer.
+        LightWait slow;
+        slow.serve(true, LightWait::kLongestSlow);
+        slow.decide(hall, two);
+        assert(slow.longest() > LightWait::kLongest && slow.holds(1000) && slow.holds(1001 + LightWait::kLongest));
+        assert(slow.holds(1000 + LightWait::kLongestSlow) && !slow.holds(1001 + LightWait::kLongestSlow) && slow.gave_up());
+    }
+
     // Other fighters on the same stage are asked for anew.
     const uint64_t before = w.asked().turn;
     w.decide(arctic, others);

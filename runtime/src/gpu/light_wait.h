@@ -31,13 +31,15 @@ public:
         uint64_t turn = 0; // another number: another stage or other fighters
         uint64_t said = 0; // so many times a stage was decided, the same one again too
     };
-    static constexpr double kLongest = 10000; // ms, from the load screen's first question on
+    // How long a load screen stays, in ms from its first question on; and on a slow graphics chip, which takes longer.
+    static constexpr double kLongest = 10000, kLongestSlow = 30000;
 
     // The renderer, on any thread: somebody makes stages' light, or nobody does any more. What was asked for is
     // forgotten then: no load screen waits for it, and the stage said next is another one, be it the same again.
-    void serve(bool on = true) {
+    void serve(bool on = true, double longest = kLongest) {
         std::lock_guard lock(mutex_);
         served_ = on;
+        longest_ = longest;
         if (on) return;
         asked_ = {nullptr, {}, asked_.turn + 1, asked_.said};
         ready_ = room_ = gave_up_ = false;
@@ -69,7 +71,7 @@ public:
         if (!served_ || asked_.hand == nullptr || gave_up_ || (ready_ && ready_turn_ == asked_.turn)) return false;
         if (held_since_ < 0) held_since_ = now_ms;
         held_for_ = now_ms - held_since_;
-        gave_up_ = held_for_ > kLongest;
+        gave_up_ = held_for_ > longest_;
         return !gave_up_;
     }
 
@@ -96,6 +98,10 @@ public:
     void making(bool some) { making_ = some; }
     bool making() const { return making_; }
 
+    double longest() {
+        std::lock_guard lock(mutex_);
+        return longest_;
+    }
     // How long the load screen has asked, and whether it goes on without the light (for the log).
     double held_for() {
         std::lock_guard lock(mutex_);
@@ -112,7 +118,7 @@ private:
     bool served_ = false, ready_ = false, room_ = false, gave_up_ = false;
     std::atomic<bool> making_{false};
     uint64_t ready_turn_ = 0;
-    double held_since_ = -1, held_for_ = 0;
+    double held_since_ = -1, held_for_ = 0, longest_ = kLongest;
 };
 
 inline LightWait& light_wait() {

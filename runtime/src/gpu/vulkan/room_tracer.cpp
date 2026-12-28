@@ -387,7 +387,9 @@ struct RoomTracer::Work {
         for (Piece& piece : pieces) took(piece);
     }
     static Address to(VkDeviceAddress a) { return {static_cast<uint32_t>(a), static_cast<uint32_t>(a >> 32)}; }
-    uint32_t fewer(uint32_t rays) const { return std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(rays) * std::min(settings.rays, 1.0f)))); }
+    float fewer_still = 1; // (for the many points there are)
+    void count_rays(uint32_t points) { fewer_still = std::clamp(static_cast<float>(settings.usual_points) / static_cast<float>(points), 0.25f, 1.0f); }
+    uint32_t fewer(uint32_t rays) const { return std::max(1u, static_cast<uint32_t>(std::lround(static_cast<float>(rays) * std::min(settings.rays, 1.0f) * fewer_still))); }
 
     // ---- to the card and back
     void put(const Store& s, const void* data, VkDeviceSize bytes) {
@@ -776,6 +778,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
     std::vector<RoomGrid> grids;
     uint32_t points = 0;
     if (!lay_points(scene, settings.points, {}, grids, points)) throw Failed{"too many points, or none"};
+    count_rays(points);
     make_of(grid_rows, grids.data(), grids.size() * sizeof(RoomGrid));
     b.grids = to(grid_rows.address);
     make(reached, VkDeviceSize{std::max(triangles, cells)} * lamps * 4);
@@ -843,6 +846,7 @@ void RoomTracer::Work::all(const RoomScene& scene, RoomLight& out) {
                 }
                 grids = std::move(again);
                 points = more;
+                count_rays(points);
                 Store* const from[3] = {&others, &seen[0], &seen[1]};
                 for (int i = 0; i < 3; ++i) { // (what was found so far: kept under another name)
                     before[i] = *from[i];
