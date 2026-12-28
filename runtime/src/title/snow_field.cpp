@@ -140,13 +140,10 @@ bool trace() {
     return on;
 }
 
+// Asked as the stage is set up: what the player chooses in the game's Options is there the next time it loads.
 bool wanted() {
-    static const bool on = [] {
-        if (const char* v = std::getenv("TTT2_DEEP_SNOW"); v && *v) return std::strcmp(v, "0") != 0;
-        namespace display = cafe::host::display;
-        return display::load(display::file_path()).settings.deep_snow;
-    }();
-    return on;
+    if (const char* v = std::getenv("TTT2_DEEP_SNOW"); v && *v) return std::strcmp(v, "0") != 0;
+    return cafe::host::display::chosen().deep_snow;
 }
 
 float ldf(const uint8_t* base, uint32_t ea) { return std::bit_cast<float>(ld32(base, ea)); }

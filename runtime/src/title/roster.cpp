@@ -11,6 +11,7 @@
 #include "title/summon_fade.h"
 #include "title/customize_grid.h"
 #include "title/customize_store.h"
+#include "title/graphics_menu.h"
 #include "title/menudata.h"
 #include "title/win_pose.h"
 #include "title/presentation.h"
@@ -51,6 +52,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <random>
@@ -679,17 +681,18 @@ vfs::ArchiveEntry raw_file_entry(const fs::path& path, uint64_t size) {
     return entry;
 }
 
-// A body's drawn model file with fewer vertices when the player chose reduced fighters' detail
-// (title/fighter_detail.h): the archive's index needs every entry's size when it is made, so the entry keeps the
-// file's own size, the lighter model padded with zeros to it (the title reads a model by the offsets in its
-// header, never past its end), and it is made when the title first reads it (the first match with the fighter;
-// cached after that in $XDG_CACHE_HOME/ttt2/fighters). The file as it is where nothing could be reduced.
-vfs::ArchiveEntry reduced_entry(const fs::path& pack, const std::string& body, bool own, const std::string& name,
-                                uint64_t size, uint32_t key, const Flags& flags) {
+// A body's drawn model file, with fewer vertices while the player's choice is reduced fighters' detail
+// (title/fighter_detail.h; the game's Options change it: fighter_detail_settings). The archive's index needs every
+// entry's size when it is made, so the entry keeps the file's own size, the lighter model padded with zeros to it
+// (the title reads a model by the offsets in its header, never past its end), and it is made when the title first
+// reads it (the first match with the fighter; cached after that in $XDG_CACHE_HOME/ttt2/fighters). The file as it is
+// where nothing could be reduced.
+vfs::ArchiveEntry drawn_entry(const fs::path& pack, const std::string& body, bool own, const std::string& name,
+                              uint64_t size, uint32_t key, const Flags& flags) {
     vfs::ArchiveEntry entry;
     entry.size = archive::stored_size(size);
     entry.make = [pack, body, own, name, size, key, flags]() -> std::optional<std::vector<uint8_t>> {
-        auto contents = fighter_detail::reduced_file(pack, body, own, name);
+        auto contents = fighter_detail::on() ? fighter_detail::reduced_file(pack, body, own, name) : std::nullopt;
         if (contents && contents->size() <= size) contents->resize(size, 0);
         else contents = read_file(pack / name);
         if (!contents || contents->size() != size) return std::nullopt;
@@ -701,16 +704,28 @@ vfs::ArchiveEntry reduced_entry(const fs::path& pack, const std::string& body, b
 }
 
 // The drawn model files of a pack's bodies (its own code's and each outfit's) by their path in the pack -> (body,
-// its own code), when the player chose reduced fighters' detail; none otherwise.
+// its own code).
 std::map<std::string, std::pair<std::string, bool>> drawn_models(const fs::path& directory, const std::string& code,
                                                                   const std::vector<std::string>& outfits) {
     std::map<std::string, std::pair<std::string, bool>> out;
-    if (!fighter_detail::on()) return out;
     for (const std::string& f : fighter_detail::drawn_files(directory, code, true)) out[f] = {code, true};
     for (const std::string& o : outfits)
         for (const std::string& f : fighter_detail::drawn_files(directory, o, false)) out[f] = {o, false};
     return out;
 }
+
+// Every added fighter's bodies, its own and its outfits'; and whether their lighter models are made, or being made in
+// the background: while the title starts, or once the player first chooses them in the game's Options.
+std::vector<fighter_detail::Body> drawn_bodies() {
+    std::vector<fighter_detail::Body> bodies;
+    for (const Added& a : g_added) {
+        if (!a.active) continue;
+        bodies.push_back({a.pack, a.code, true});
+        for (const Outfit& o : a.outfits) bodies.push_back({a.pack, o.code, false});
+    }
+    return bodies;
+}
+bool g_lighter_made = false;
 
 // The size of a regular file, if it is one.
 std::optional<uint64_t> pack_file_size(const fs::path& path) {
@@ -971,9 +986,9 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
         const Flags flags = donor ? donor->flags : Flags{};
         if (const auto size = pack_file_size(pack.directory / f.name)) {
             const auto d = drawn.find(f.name);
-            entries[key] = d == drawn.end()
-                               ? file_entry(pack.directory / f.name, *size, key, flags)
-                               : reduced_entry(pack.directory, d->second.first, d->second.second, f.name, *size, key, flags);
+            entries[key] = d == drawn.end() ? file_entry(pack.directory / f.name, *size, key, flags)
+                                            : drawn_entry(pack.directory, d->second.first, d->second.second, f.name,
+                                                          *size, key, flags);
             ++own;
         } else if (donor) {
             const std::string from = located.at(f.donor_key).archive;
@@ -1047,7 +1062,7 @@ bool add_entries(const Pack& pack, uint32_t donor_row, size_t slot) {
         const auto d = drawn.find(name);
         entries[key] = d == drawn.end()
                            ? file_entry(item.path(), *size, key, Flags{})
-                           : reduced_entry(pack.directory, d->second.first, d->second.second, name, *size, key, Flags{});
+                           : drawn_entry(pack.directory, d->second.first, d->second.second, name, *size, key, Flags{});
         if (name.compare(0, 4, "alo/") == 0) {
             for (const auto& outfit : pack.outfits) {
                 const uint32_t alias_key = key_of(outfit + "/" + name);
@@ -1958,13 +1973,8 @@ void prepare_roster() {
     }
     if (!g_active) return;
     if (fighter_detail::on()) { // (the lighter models made while the title starts, so no match waits for its own)
-        std::vector<fighter_detail::Body> bodies;
-        for (const Added& a : g_added) {
-            if (!a.active) continue;
-            bodies.push_back({a.pack, a.code, true});
-            for (const Outfit& o : a.outfits) bodies.push_back({a.pack, o.code, false});
-        }
-        fighter_detail::prepare_in_background(std::move(bodies));
+        g_lighter_made = true;
+        fighter_detail::prepare_in_background(drawn_bodies());
     }
     find_team_items(directory / "shared", add_shared(directory / "shared"));
     patch_sounds();
@@ -2342,21 +2352,29 @@ PPC_FUNC(sub_044BE1EC) {
         }
     }
     // The native cache compares records only. Different outfits deliberately
-    // share a record, so invalidate a completed body's cache on a code change.
+    // share a record, so invalidate a completed body's cache on a code change;
+    // and on a change of the fighters' detail (the game's Options), or the
+    // fighter would keep the model of the match before.
     // 139 is its native empty-record sentinel (also used by sub_044BDF98).
-    static std::map<std::pair<uint32_t, uint32_t>, uint32_t> requested_codes;
-    const auto request_key = std::make_pair(loader, slot);
+    struct Requested {
+        uint32_t code = 0, detail = 0; // (detail: 1 full, 2 reduced)
+    };
+    static std::map<std::pair<uint32_t, uint32_t>, Requested> requested;
+    Requested& last = requested[std::make_pair(loader, slot)];
+    const Requested asked{code_string, fighter_detail::on() ? 2u : 1u};
     const uint32_t state = loader + 28 + 56 * slot;
-    const bool invalidate = slot < 5 && !g_added[k].outfits.empty() &&
-        outfit_menu::needs_reload(requested_codes[request_key], code_string, load8(state + 1) != 0,
-                                  load(state + 12), record);
+    const auto changed = [&](uint32_t before, uint32_t now) {
+        return outfit_menu::needs_reload(before, now, load8(state + 1) != 0, load(state + 12), record);
+    };
+    const bool invalidate = slot < 5 && ((!g_added[k].outfits.empty() && changed(last.code, asked.code)) ||
+                                         changed(last.detail, asked.detail));
     if (invalidate) store(state + 12, 139);
     store(kCodes, code_string);
     g_proxy_record = static_cast<int>(ctx.r[5]);
     g_proxy_id = 0;
     sub_044BE1EC_orig(ctx, base);
-    if (slot < 5 && !g_added[k].outfits.empty()) {
-        if (ctx.r[3] != 0) requested_codes[request_key] = code_string;
+    if (slot < 5) {
+        if (ctx.r[3] != 0) last = asked;
         else if (invalidate && !load8(state + 1)) store(state + 12, record);
     }
     if (!g_added[k].outfits.empty() && slot < 5 && traces().roster) {
@@ -5276,9 +5294,13 @@ void cafe::title::summons_situation(uint32_t kind) {
 namespace {
 constexpr uint64_t kVelocityProgram = 0xbad849ba2f9e0241ull;
 constexpr uint32_t kVelocityCurrent = 1, kVelocityPrevious = 2;
-unblurred::Polygons g_unblurred;      // (made at start-up, before they are registered; read-only after)
-gpu::StillDraws g_still;              // (likewise)
-unblurred::Remembered g_remembered;   // (the renderer's thread only)
+struct Unblurred {
+    unblurred::Polygons polygons;
+    gpu::StillDraws draws;
+};
+std::atomic<const Unblurred*> g_unblurred{nullptr}; // (whole before it is given to the renderer, which may be reading
+                                                    // the one before: that one stays)
+unblurred::Remembered g_remembered;                 // (the renderer's thread only)
 std::atomic<uint32_t> g_unblurred_generation{0};
 
 const uint8_t* guest_bytes(uint32_t address, uint32_t bytes) {
@@ -5286,52 +5308,77 @@ const uint8_t* guest_bytes(uint32_t address, uint32_t bytes) {
 }
 
 bool unblurred_draw(uint32_t index_address, uint32_t count) {
-    return g_remembered.find(g_unblurred, guest_bytes, index_address, count,
-                             g_unblurred_generation.load(std::memory_order_relaxed));
+    const uint32_t generation = g_unblurred_generation.load(std::memory_order_acquire); // (before the polygons)
+    return g_remembered.find(g_unblurred.load(std::memory_order_acquire)->polygons, guest_bytes, index_address, count,
+                             generation);
 }
-} // namespace
 
-// At start-up: the listed meshes' polygons of each pack's model (and its outfits'); only when there are any is the
-// renderer given them.
-void cafe::title::install_unblurred() {
-    if (const char* off = std::getenv("TTT2_NO_MOTION_BLUR"); off && *off && *off != '0') { // (tests: every polygon still)
-        g_still.vertex_program = kVelocityProgram;
-        g_still.current = kVelocityCurrent;
-        g_still.previous = kVelocityPrevious;
-        g_still.counts.assign(1 << 12, ~uint64_t{0}); // (index counts below 262144)
-        g_still.still = [](uint32_t, uint32_t) { return true; };
-        g_still.all = true;                                       // (and no velocity drawn: the camera's motion too)
-        gpu::set_still_draws(&g_still);
-        std::fprintf(stderr, "ttt2: TTT2_NO_MOTION_BLUR: motion blur off\n");
-        return;
-    }
+// The listed meshes' polygons of each pack's model (and its outfits'), with `lighter` those of its lighter models too:
+// a fighter has the one its detail was when it was loaded, and a draw's indices tell which. Only when there are any is
+// the renderer given them. (g_added's packs, codes and names stay as they are from the start on: any thread.)
+void list_unblurred(bool lighter) {
+    if (const gpu::StillDraws* all = gpu::still_draws(); all && all->all) return; // (TTT2_NO_MOTION_BLUR)
+    auto made = std::make_unique<Unblurred>();
     for (const Added& a : g_added) {
         if (!a.active || a.unblurred.empty()) continue;
         std::vector<std::string> codes{a.code};
         for (const Outfit& outfit : a.outfits) codes.push_back(outfit.code);
         for (const std::string& code : codes) {
             std::ifstream in(a.pack / (code + ".nud"), std::ios::binary);
-            std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
-            if (fighter_detail::on()) { // (its polygons' indices as the reduced model draws them)
-                if (auto reduced = fighter_detail::reduced_file(a.pack, code, code == a.code, code + ".nud"))
-                    nud = std::move(*reduced);
+            const std::vector<uint8_t> nud(std::istreambuf_iterator<char>(in), {});
+            size_t found = made->polygons.add(nud, a.unblurred);
+            if (lighter) {
+                if (const auto reduced = fighter_detail::reduced_file(a.pack, code, code == a.code, code + ".nud"))
+                    found += made->polygons.add(*reduced, a.unblurred);
             }
-            const size_t found = g_unblurred.add(nud, a.unblurred);
             std::fprintf(stderr, "ttt2: %s: %zu polygons of %zu meshes drawn without motion blur\n", code.c_str(), found,
                          a.unblurred.size());
         }
     }
-    if (g_unblurred.empty()) return;
-    g_still.vertex_program = kVelocityProgram;
-    g_still.current = kVelocityCurrent;
-    g_still.previous = kVelocityPrevious;
-    g_still.counts = g_unblurred.count_bits();
-    g_still.still = unblurred_draw;
-    gpu::set_still_draws(&g_still);
+    if (made->polygons.empty()) return;
+    made->draws.vertex_program = kVelocityProgram;
+    made->draws.current = kVelocityCurrent;
+    made->draws.previous = kVelocityPrevious;
+    made->draws.counts = made->polygons.count_bits();
+    made->draws.still = unblurred_draw;
+    const Unblurred* now = made.release();
+    g_unblurred.store(now, std::memory_order_release);
+    gpu::set_still_draws(&now->draws);
+    g_unblurred_generation.fetch_add(1, std::memory_order_release); // (the draws seen are compared anew)
+}
+} // namespace
+
+// At start-up.
+void cafe::title::install_unblurred() {
+    if (const char* off = std::getenv("TTT2_NO_MOTION_BLUR"); off && *off && *off != '0') { // (tests: every polygon still)
+        static gpu::StillDraws still;
+        still.vertex_program = kVelocityProgram;
+        still.current = kVelocityCurrent;
+        still.previous = kVelocityPrevious;
+        still.counts.assign(1 << 12, ~uint64_t{0}); // (index counts below 262144)
+        still.still = [](uint32_t, uint32_t) { return true; };
+        still.all = true;                                         // (and no velocity drawn: the camera's motion too)
+        gpu::set_still_draws(&still);
+        std::fprintf(stderr, "ttt2: TTT2_NO_MOTION_BLUR: motion blur off\n");
+        return;
+    }
+    list_unblurred(fighter_detail::on());
+}
+
+// The models an added fighter is loaded with from here on: what the title kept of the other detail is made anew when
+// it begins to read it (vfs), and a fighter it still holds is loaded again (sub_044BE1EC). The first time the lighter
+// models are chosen they are made in the background, the ones the motion blur leaves meshes of out of first; a match
+// that comes sooner makes its own, as after a start with them.
+void cafe::title::fighter_detail_settings() {
+    if (!fighter_detail::take_choice()) return;
+    vfs::made_otherwise();
+    if (!g_active || !fighter_detail::on() || g_lighter_made) return;
+    g_lighter_made = true;
+    fighter_detail::prepare_in_background(drawn_bodies(), [] { list_unblurred(true); });
 }
 
 // A situation's set-up (a match's, a round's): the models may have moved, so the draws are compared anew.
-void cafe::title::unblurred_situation() { g_unblurred_generation.fetch_add(1, std::memory_order_relaxed); }
+void cafe::title::unblurred_situation() { g_unblurred_generation.fetch_add(1, std::memory_order_release); }
 
 // A fighter's model, every frame (the per-fighter posing of extra bones among
 // the rest): then the added fighter's extra bones take the frame of its
@@ -7043,6 +7090,7 @@ void cafe::title::prepare_customize_select() {
         auto file = script ? game_file(archive, kMenus, &flags) : std::nullopt;
         if (!file) continue;
         if (auto solo = menudata::add_solo_ghost_row(*file)) file = std::move(solo);
+        if (auto graphics = with_graphics_menu(*file)) file = std::move(graphics);
         const auto changed = menudata::with_select_handlers(
             *file, {customize_grid::handler(-1, 0, "KeyLeft", "KeyLSLeft"),
                     customize_grid::handler(1, 0, "KeyRight", "KeyLSRight"),

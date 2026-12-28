@@ -68,6 +68,10 @@ struct ArchiveEntry {
 bool set_archive_entries(const std::string& archive, std::map<uint32_t, ArchiveEntry> entries);
 bool set_archive_entries(const std::string& archive, const std::map<uint32_t, std::vector<uint8_t>>& stored);
 
+// What entries' `make` gives has changed (a setting): the ones made before are made anew when the title next begins
+// to read them; a read in the middle of one goes on with the bytes it began with. Any thread.
+void made_otherwise();
+
 // Calls `reader` with the name hash of each archive entry the title reads
 // (by where it reads in a dataNNN.bin), from the reading thread: to see a
 // screen open by the files it loads (TTT2_INPUT_SCRIPT's anchors, the VS

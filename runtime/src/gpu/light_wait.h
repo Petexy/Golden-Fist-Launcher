@@ -9,7 +9,7 @@
 //
 // It stays a limited time, whatever goes wrong with the light. Without one
 // (put off, a card that cannot, a stage without) nobody serves, and every
-// answer is no.
+// answer is no. The game's Options put it on and off while the game runs.
 
 #include <array>
 #include <atomic>
@@ -33,10 +33,16 @@ public:
     };
     static constexpr double kLongest = 10000; // ms, from the load screen's first question on
 
-    // The renderer, on any thread: somebody makes stages' light.
-    void serve() {
+    // The renderer, on any thread: somebody makes stages' light, or nobody does any more. What was asked for is
+    // forgotten then: no load screen waits for it, and the stage said next is another one, be it the same again.
+    void serve(bool on = true) {
         std::lock_guard lock(mutex_);
-        served_ = true;
+        served_ = on;
+        if (on) return;
+        asked_ = {nullptr, {}, asked_.turn + 1, asked_.said};
+        ready_ = room_ = gave_up_ = false;
+        held_since_ = -1;
+        held_for_ = 0;
     }
 
     bool served() {
@@ -44,9 +50,11 @@ public:
         return served_;
     }
 
-    // The title: the next fight's stage is decided. (Said again for the same one: nothing new, a rematch.)
+    // The title: the next fight's stage is decided. (Said again for the same one: nothing new, a rematch. Said while
+    // nobody serves: to nobody.)
     void decide(const stage::Hand* hand, const Fighters& fighters) {
         std::lock_guard lock(mutex_);
+        if (!served_) return;
         held_since_ = -1;
         held_for_ = 0;
         gave_up_ = false;

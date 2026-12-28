@@ -191,9 +191,9 @@ void Renderer::FrameRecord::clear() {
 }
 
 uint32_t Renderer::shown_per_frame() {
-    // TTT2_FPS as it is; display.ini's frame rate only as far as the display
+    // TTT2_FPS as it is; the player's frame rate only as far as the display
     // can show it (the window's, or the primary one it is likely moved to).
-    const host::display::Active& active = host::display::active();
+    const host::display::Active active = host::display::active();
     uint32_t fps = active.fps;
     if (!active.fps_forced) {
         const float hz = std::max(host::display_refresh_rate(), host::window_refresh_rate());
@@ -202,18 +202,19 @@ uint32_t Renderer::shown_per_frame() {
     return std::clamp((fps + 30) / 60, 1u, 4u);
 }
 
+// (At the start, and between two frames once the settings changed: nothing of the last frame waits to be shown.)
 void Renderer::init_interpolation() {
-    frames_per_frame_ = shown_per_frame();
-    if (nr_.on() && frames_per_frame_ > 1 && !framegen_wanted_) {
+    uint32_t shown = shown_per_frame();
+    if (neural_shown() && shown > 1 && !framegen_wanted_) {
         // (A frame drawn again would go without the network, or need a run
         // and a history of its own: nr.h.)
         std::fprintf(stderr, "ttt2: nr: 60 frames/s while neural rendering is on: no extra frames are drawn (generated "
                              "ones, extra_frames = fsr, can be)\n");
-        frames_per_frame_ = 1;
+        shown = 1;
     }
-    if (frames_per_frame_ > 1 && !framegen_wanted_) create_records(); // (else at the first frame logged)
-    std::fprintf(stderr, "ttt2: GPU: %u frames/s (%u per frame the title renders)\n", 60 * frames_per_frame_,
-                 frames_per_frame_);
+    frames_per_frame_ = shown;
+    if (shown > 1 && !framegen_wanted_) create_records(); // (else at the first frame logged)
+    std::fprintf(stderr, "ttt2: GPU: %u frames/s (%u per frame the title renders)\n", 60 * shown, shown);
 }
 
 void Renderer::create_records() {
@@ -401,7 +402,7 @@ bool Renderer::logs_frames() {
     framegen_wake();
     if (generates_frames() && !view && !bench) {
         on = false; // (generated: nothing is drawn again)
-    } else if (nr_.on() && !view && !bench) {
+    } else if (neural_shown() && !view && !bench) {
         on = false; // (they would go without the network)
     } else if (frames_per_frame_ > 1 && !view && !bench) {
         on = !extra_frames_unlogged();

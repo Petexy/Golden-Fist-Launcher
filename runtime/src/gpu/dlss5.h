@@ -40,7 +40,7 @@ struct Card {
 struct Verdict {
     bool ok = false;
     const char* reason = ""; // the launcher's words go by it: ok, vendor, architecture, driver, feature, system
-    std::string need;        // reason driver: the first version that will do
+    std::string need;        // reason driver: the first version that will do; feature: the (first) extension missing
     std::string text;        // for the log
 };
 

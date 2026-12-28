@@ -393,7 +393,8 @@ struct Renderer::RayShadows {
 };
 
 void Renderer::ray_start() {
-    if (!ctx_.ray_query) return;
+    if (!ctx_.ray_query || rays_ != nullptr) return;
+    if (!ray_shadows_asked() && !ray_light_asked()) return; // (the device can, and nobody wants it: Context::init)
     auto x = std::make_unique<RayShadows>(ctx_);
     const auto load = [&](auto& f, const char* name) {
         f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(vkGetDeviceProcAddr(ctx_.device, name));

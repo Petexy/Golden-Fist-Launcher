@@ -162,14 +162,6 @@ std::vector<display::Resolution> upscale_target_choices(display::Resolution reso
     return choices;
 }
 
-display::Resolution target_for(display::Resolution resolution, display::Resolution target) {
-    const float least = display::scale_of(resolution), scale = display::scale_of(target);
-    if (least <= 0 || scale <= 0 || scale >= least) return target;
-    for (const display::Resolution t : display::kUpscaleTargets)
-        if (display::scale_of(t) >= least) return t;
-    return target;
-}
-
 std::string upscaled_automatic_note(const display::Settings& settings, const std::vector<Monitor>& monitors) {
     using i18n::tr;
     display::Active active;

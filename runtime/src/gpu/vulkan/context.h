@@ -29,6 +29,8 @@
 //           those caches (some Adreno GPUs): its caches written back and
 //           dropped by hand (guest_caches.h; on a computer a test of that)
 //   rays    no ray queries: the title's own shadows with TTT2_RT_SHADOWS=1 too
+//   nofsr   none of FSR's optional features: FSR 3 in full floats, no FSR 4,
+//           no generated frames
 //   oneline no second compute queue: a room's light traced on the drawing
 //           queue, with pauses (ray_light.cpp)
 //   fullfloat  no half floats, 16-bit integers or 16-bit storage: FSR 3's
@@ -76,20 +78,22 @@ struct Context {
     // UINT32_MAX / null if the GPU has none.
     uint32_t present_family = UINT32_MAX;
     VkQueue present_queue = VK_NULL_HANDLE;
-    // With traced light: a second queue of that family, on which a room's
-    // light is traced (room_tracer.h) beside the drawing. Null: none.
+    // With what the traced light needs: a second queue of that family, on which
+    // a room's light is traced (room_tracer.h) beside the drawing. Null: none.
     VkQueue trace_queue = VK_NULL_HANDLE;
     bool storage_without_format = false;
-    // With FSR chosen (Context::init): FSR 3's half floats,
+    // On a computer (Context::init): FSR 3's half floats,
     // 16-bit integers and storage enabled; subgroup size control enabled;
     // all of FSR 4's features enabled; the storage image formats, read and
     // written without naming them, that frame generation needs.
     bool upscaler_half = false, upscaler_wave64 = false, upscaler_fsr4 = false, upscaler_formats = false;
-    // With TTT2_RT_SHADOWS on (ray_shadows.cpp) and a device that has them:
-    // acceleration structures and ray queries enabled; and whether guest
-    // memory's buffers may be built from.
+    // On a computer whose card has all of the traced light's needs, and where that (ray_light.cpp) or
+    // TTT2_RT_SHADOWS (ray_shadows.cpp) is asked for at the start: acceleration structures and ray queries
+    // enabled, whether anything uses them or not; and whether guest memory's buffers may be built from.
     bool ray_query = false, guest_build_input = false;
-    // With traced light: shaders may choose a texture of many by a number that differs from pixel to pixel.
+    bool rays_refused = false; // the driver has ray queries and refused the device with them
+    // The same for the light's other need: shaders may choose a texture of many by a number that differs from
+    // pixel to pixel.
     bool many_pictures = false;
     // The usage of a buffer whose vertices a structure may be built from.
     VkBufferUsageFlags build_input() const {
@@ -207,9 +211,11 @@ bool take_prepared(Context& context, GuestMemory& memory);
 bool offscreen_asked();
 // TTT2_RT_SHADOWS: ray traced shadows asked for (0 or not set: no).
 bool ray_shadows_asked();
-// Traced light (ray_light.cpp): 0 off, 1 low, 2 high: display.ini's ray_tracing, TTT2_RT_LIGHT over it.
+// Traced light (ray_light.cpp): 0 off, 1 low, 2 high: display.ini's ray_tracing at the start, then what the
+// game's Options set (Renderer::light_settings); TTT2_RT_LIGHT over both (`forced`: it is set).
 int ray_light_level();
 bool ray_light_asked();
+bool ray_light_forced();
 // Whether a card has all the traced light needs; empty: it has, else what is missing (for the log and the launcher).
 std::string ray_light_lacks(VkPhysicalDevice physical);
 // TTT2_GPU_FORCE names `way` (see above).

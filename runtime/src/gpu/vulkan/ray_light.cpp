@@ -1,7 +1,8 @@
 // Traced light in place of all the title's own (display.ini's ray_tracing, or
-// TTT2_RT_LIGHT: 0 off, 1 low, 2 high; off, nothing here runs and nothing of it is asked of the
-// device). For the stages whose room is there (gpu/room_light.h); elsewhere,
-// and wherever something is missing, the title's light, whole.
+// TTT2_RT_LIGHT: 0 off, 1 low, 2 high; off, nothing here runs. The game's own
+// Options change it while the game runs: light_settings()). For the stages
+// whose room is there (gpu/room_light.h); elsewhere, and wherever something is
+// missing, the title's light, whole.
 //
 // A room's light stands still, but for what the fighters do to it: they stand
 // in its way. So how the lamps and what the walls throw back light every part
@@ -40,6 +41,7 @@
 #include "gpu/latte.h"
 #include "gpu/gpu.h"
 #include "gpu/deep_snow.h"
+#include "gpu/graphics_can.h"
 #include "gpu/light_wait.h"
 #include "gpu/picture_time.h"
 #include "gpu/room_light.h"
@@ -73,6 +75,18 @@
 #include <mutex>
 #include <thread>
 #include <utility>
+
+namespace cafe::gpu {
+namespace {
+std::mutex g_can_mutex;
+RaysCan g_can;
+} // namespace
+
+RaysCan rays_can() {
+    std::lock_guard lock(g_can_mutex);
+    return g_can;
+}
+} // namespace cafe::gpu
 
 namespace cafe::gpu::vk {
 namespace {
@@ -1265,7 +1279,6 @@ struct Renderer::RayLight {
     bool studio = false;               // the intros': fighters alone, no room is drawn
     VkBuffer no_room = VK_NULL_HANDLE; // (then: `size.pixels` as far as it says that at every pixel)
     uint64_t studio_at = 0;            // (then: what had been submitted when this pass's tables were written)
-    bool high = false;
     RoomLight::Seeing seeing;
     float strength = 1.0f, haze = 0.012f; // (haze: what the air throws back of a beam, for each metre of it)
 
@@ -1436,20 +1449,39 @@ struct Renderer::RayLight {
     uint64_t own_draws = 0, own_skinned = 0; // (what stays the title's: RoomLight::as_is)
 };
 
-int ray_light_level() {
-    static const int level = [] {
-        if (const char* v = std::getenv("TTT2_RT_LIGHT"); v != nullptr && *v != '\0')
-            return std::strcmp(v, "1") == 0 ? 1 : std::strcmp(v, "2") == 0 ? 2 : 0;
-        return static_cast<int>(host::display::load(host::display::file_path()).settings.ray_tracing);
+bool ray_light_forced() {
+    static const bool forced = [] {
+        const char* v = std::getenv("TTT2_RT_LIGHT");
+        return v != nullptr && *v != '\0';
     }();
+    return forced;
+}
+
+// The level in use: the start's, then what light_settings() sets (the gpu thread, between two frames).
+static std::atomic<int>& level_in_use() {
+    static std::atomic<int> level{[] {
+        if (!ray_light_forced()) return static_cast<int>(host::display::chosen().ray_tracing);
+        const char* v = std::getenv("TTT2_RT_LIGHT");
+        return std::strcmp(v, "1") == 0 ? 1 : std::strcmp(v, "2") == 0 ? 2 : 0;
+    }()};
     return level;
 }
+int ray_light_level() { return level_in_use(); }
 
 bool ray_light_asked() { return ray_light_level() != 0; }
 
 // ------------------------------------------------------------------ start
 
 void Renderer::light_start() {
+    {
+        // What the game's Options say of it (gpu/graphics_can.h).
+        std::string lacks = ray_light_lacks(ctx_.physical);
+        if (lacks.empty() && ctx_.rays_refused) lacks = VK_KHR_RAY_QUERY_EXTENSION_NAME;
+        if (lacks.empty() && caches_.on()) lacks = "host-coherent memory the processor caches"; // (Renderer's constructor)
+        const bool now = lacks.empty() && ctx_.ray_query && ctx_.many_pictures && (rays_ != nullptr || !ray_light_asked());
+        std::lock_guard lock(g_can_mutex);
+        g_can = {now, std::move(lacks), ray_light_forced(), ctx_.properties.deviceName};
+    }
     if (!ray_light_asked()) return;
     if (rays_ == nullptr || !ctx_.many_pictures) return no_light("the device has no ray queries, or cannot choose among many pictures");
     if (!ray_share()) return no_light("the device has no quad operations in pixel shaders");
@@ -1518,6 +1550,17 @@ struct Renderer::LightMaking {
     bool jumped = false;
     bool late = false; // (said once a fight)
     std::thread thread;
+    std::atomic<bool> ended{false}; // (it is through: joining it takes no time)
+
+    // It is to end: at once between two stages, else as soon as it can.
+    void end() {
+        {
+            std::lock_guard lock(state->mutex);
+            state->over = true;
+            if (state->tracer != nullptr) state->tracer->stop();
+        }
+        state->changed.notify_all();
+    }
 
     // The fighters' intros.
     struct {
@@ -1543,16 +1586,36 @@ struct Renderer::LightMaking {
 
 void Renderer::light_make() {
     light_making_ = new LightMaking;
-    vfs::watch_entry_reads([state = light_making_->state](uint32_t entry) {
-        for (const stage::Hand* const hand : stage::all_hands()) {
-            if (std::find(hand->twins.begin(), hand->twins.end(), entry) != hand->twins.end()) state->twin = hand;
-            if (entry != hand->first_entry) continue;
-            state->twin = nullptr;
-            state->want(hand);
-        }
+    // (A reader of the title's files stays for good: one for every maker there is going to be, told whose turn it is.)
+    static std::mutex told;
+    static std::weak_ptr<LightMaking::Wanted> now_making;
+    {
+        std::lock_guard lock(told);
+        now_making = light_making_->state;
+    }
+    static std::once_flag watched;
+    std::call_once(watched, [] {
+        vfs::watch_entry_reads([](uint32_t entry) {
+            std::shared_ptr<LightMaking::Wanted> state;
+            {
+                std::lock_guard lock(told);
+                state = now_making.lock();
+            }
+            if (state == nullptr) return;
+            for (const stage::Hand* const hand : stage::all_hands()) {
+                if (std::find(hand->twins.begin(), hand->twins.end(), entry) != hand->twins.end()) state->twin = hand;
+                if (entry != hand->first_entry) continue;
+                state->twin = nullptr;
+                state->want(hand);
+            }
+        });
     });
     light_wait().serve();
     light_making_->thread = std::thread([this, &making = *light_making_] {
+        struct Ended {
+            std::atomic<bool>& ended;
+            ~Ended() { ended = true; }
+        } ended{making.ended};
         LightMaking::Wanted& state = *making.state;
         light_studio_make();
         for (;;) {
@@ -1787,7 +1850,7 @@ void Renderer::light_watch(const ShaderModule* vs, const abi::DrawConstants& dc)
 }
 
 void Renderer::light_made() {
-    if (light_making_ == nullptr) return;
+    if (light_making_ == nullptr || light_leaving_) return;
     const bool studio = light_making_->studio.on; // (a fighter's intro: no stage is shown, whatever is ready may change)
     RayLight*& light = light_making_->stage(light_);
     if (light_making_->let_go && (studio || !light_on()) && !replaying_) { // (another stage is on its way, and this one no longer shown)
@@ -1998,7 +2061,6 @@ Renderer::RayLight* Renderer::light_load(const RoomLight& room, std::string& why
     RayLight& x = *fresh;
     if (with_passes == nullptr) light_passes(x, static_cast<uint32_t>(room.pictures.size()), room.bursts != 0, !room.beams.empty());
     if (const char* s = std::getenv("TTT2_RT_LIGHT_BURSTS")) x.burst_strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 1000.0f);
-    x.high = ray_light_level() == 2;
     if (const char* s = std::getenv("TTT2_RT_LIGHT_STRENGTH")) x.strength = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 10.0f);
     if (const char* s = std::getenv("TTT2_RT_LIGHT_HAZE")) x.haze = std::clamp(static_cast<float>(std::atof(s)), 0.0f, 0.1f);
     x.places[0] = light_fill(x, room, nullptr, false);
@@ -2009,7 +2071,7 @@ Renderer::RayLight* Renderer::light_load(const RoomLight& room, std::string& why
         return nullptr;
     }
     std::fprintf(stderr, "ttt2: GPU: traced light (%s): a room of %u triangles, %u points, %u lamps, %.0f MiB, there in %.0f ms\n",
-                 x.high ? "high" : "low", x.places[0]->counts[0], x.places[0]->counts[1], x.places[0]->counts[3], static_cast<double>(x.places[0]->memory) / 1048576, now_ms() - start);
+                 ray_light_level() == 2 ? "high" : "low", x.places[0]->counts[0], x.places[0]->counts[1], x.places[0]->counts[3], static_cast<double>(x.places[0]->memory) / 1048576, now_ms() - start);
     return fresh.release();
 }
 
@@ -2538,12 +2600,7 @@ VkPipeline Renderer::light_draw_pipeline(VkPipelineLayout layout, const std::str
 void Renderer::light_stop() {
     if (light_making_ != nullptr) {
         LightMaking& making = *light_making_;
-        {
-            std::lock_guard lock(making.state->mutex);
-            making.state->over = true;
-            if (making.state->tracer != nullptr) making.state->tracer->stop();
-        }
-        making.state->changed.notify_all();
+        making.end();
         making.thread.join();
         light_free(making.made.exchange(nullptr));
         light_free(making.made_broken.exchange(nullptr));
@@ -2555,6 +2612,38 @@ void Renderer::light_stop() {
     }
     light_free(light_);
     light_ = nullptr;
+}
+
+// The player's setting, asked between any two frames. Low and high are the same light but for two numbers of a pass
+// (light_give()): the next picture has them. On, all of it is made as at the game's start: the light is there from the
+// next match on, whose load screen waits for its stage's room. Off, the next picture has the title's own light; what the
+// traced one had goes when nobody is at it any more, some pictures later, so that none of them waits for a thread. On
+// again before that: once it is gone.
+void Renderer::light_settings(int want) {
+    if (light_leaving_) {
+        // (ahead_swap() takes what was being made ahead into use, each frame.)
+        if (ahead_ != nullptr || (light_making_ != nullptr && !light_making_->ended)) return;
+        submit(true); // (what is recorded may read what goes)
+        light_stop();
+        if (!ray_shadows_asked()) ray_stop();
+        light_leaving_ = false;
+    }
+    const int is = ray_light_level();
+    if (want == is || ray_light_forced()) return;
+    level_in_use() = want;
+    std::fprintf(stderr, "ttt2: GPU: traced light: %s from here on\n", want == 0 ? "off" : want == 1 ? "low" : "high");
+    if (want != 0 && is != 0) return;
+    if (want == 0) {
+        light_leaving_ = true;
+        light_wait().serve(false);
+        ahead_end();
+        if (light_making_ != nullptr) light_making_->end();
+        return;
+    }
+    submit(true);
+    ray_start();
+    light_start(); // (says why there is none, where the card cannot: the level stays as it is chosen, and nothing is tried again)
+    if (light_making_ != nullptr) ahead_ready();
 }
 
 // (Nothing on the card uses it any more.)
@@ -2625,6 +2714,7 @@ void Renderer::light_free(RayLight* light) {
 
 // The stage's room was drawn in the last frame, or this one: this pass has the new light.
 bool Renderer::light_on() const {
+    if (light_leaving_) return false; // (light_settings(): turned off)
     if (nr_set_[nr_panel::kRays] == 0) return false; // (the test panel's switch; the room stays, and its marks are still looked for)
     if (light_ != nullptr && light_making_ != nullptr && light_making_->state->twin == light_->hand && light_->hand != nullptr) return false; // (the same place in another dress)
     return light_ != nullptr && rays_ != nullptr && !light_->failed && !light_->away && light_->marked_frame != 0 && picture_time().within(light_->marked_frame, 1);
@@ -3356,14 +3446,14 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
         }
         t.more_counts[3] = static_cast<uint32_t>(frame_number_);
         // (TTT2_RT_LIGHT_RAYS and _OPTIONS: others, to see what each part takes.)
-        static const auto number_of = [](const char* name, uint32_t standard) {
+        static const auto number_of = [](const char* name) {
             const char* v = std::getenv(name);
-            return v != nullptr && *v != '\0' ? static_cast<uint32_t>(std::atoi(v)) : standard;
+            return v != nullptr && *v != '\0' ? std::optional(static_cast<uint32_t>(std::atoi(v))) : std::nullopt;
         };
-        static const uint32_t rays = number_of("TTT2_RT_LIGHT_RAYS", x.high ? 2 : 1);
-        static const uint32_t options = number_of("TTT2_RT_LIGHT_OPTIONS", x.high ? kLightContact | kLightOthers : 0);
-        t.size[2] = std::min(rays, 4u);
-        t.size[3] = options;
+        static const std::optional<uint32_t> rays = number_of("TTT2_RT_LIGHT_RAYS"), options = number_of("TTT2_RT_LIGHT_OPTIONS");
+        const bool high = ray_light_level() == 2;
+        t.size[2] = std::min(rays.value_or(high ? 2 : 1), 4u);
+        t.size[3] = options.value_or(high ? kLightContact | kLightOthers : 0);
         light_place(t, x.place(), true);
         if (x.studio) { // (all of it is this picture's own)
             using Tables = studio::Light::Tables;

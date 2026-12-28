@@ -47,6 +47,7 @@
 #include "gpu/overlay.h"
 #include "gpu/picture_time.h"
 #include "gpu/screen_cover.h"
+#include "host/display_settings.h"
 #include "host/touch_screen.h"
 #include "gpu/vulkan/camera_cut.h"
 #include "gpu/vulkan/context.h"
@@ -265,6 +266,7 @@ public:
     void begin_replay(uint32_t n) override;
     void end_replay() override;
     void frame_shown() override;
+    void apply_settings() override; // (live_settings.cpp)
     bool bench_next() override;
     void retired(uint64_t value) override;
 
@@ -330,6 +332,8 @@ private:
     // screen_scale_, or output_screen_scale_ for output targets.
     Scale target_scale(uint32_t address, bool depth, uint32_t width, uint32_t height) const;
     uint32_t image_rows(uint32_t height, Scale scale) const;
+    static uint32_t seen_rows(uint32_t height);
+    void set_write_back(Target& t) const;
     // With the TV image larger than the rest (split_): the targets at the
     // output scale, by address (colour or depth): the TV image's, the depth
     // buffer of its 2D layer, targets copied from them. promote_to_output
@@ -597,7 +601,8 @@ private:
 
     // ----------------------------------------- ray traced shadows (ray_shadows.cpp)
     // In place of the title's own, with TTT2_RT_SHADOWS=1 or 2 and a device that
-    // has them; else rays_ is null and nothing of it runs.
+    // has them; and what moves, for the traced light while that is on. Else rays_
+    // is null and nothing of it runs.
     struct RayShadows;
     RayShadows* rays_ = nullptr;
     void ray_start();
@@ -698,11 +703,15 @@ private:
     bool ray_see_through(const Draw& d) const;
 
     // --------------------------------------------- traced light (ray_light.cpp)
-    // In place of all the title's, with TTT2_RT_LIGHT=1 or 2, a device that can
+    // In place of all the title's, with ray_light_level() 1 or 2, a device that can
     // and the stage's room; else light_ is null, or light_on() false.
     struct RayLight;
     RayLight* light_ = nullptr;
     void light_start();
+    // What the player chose (0 off, 1 low, 2 high), at every boundary between two frames (apply_settings): where it is
+    // another than before it changes, else at most what is left of it from an earlier change is done.
+    void light_settings(int want);
+    bool light_leaving_ = false; // turned off, and not all of it gone yet
     struct LightMaking; // a stage's room made from its files while the title loads it
     LightMaking* light_making_ = nullptr;
     void light_make();
@@ -866,7 +875,8 @@ private:
         VkDeviceAddress address; // in the ring
         uint32_t chunk;          // its ring chunk, marked used by each command buffer reading it
     };
-    uint32_t frames_per_frame_ = 1; // frames shown per frame the title renders
+    // Frames shown per frame the title renders. (Set between two frames; the presentation thread reads it.)
+    std::atomic<uint32_t> frames_per_frame_{1};
     // Frames are logged, their draws' constants recorded and the targets
     // they carry kept (for the extra frames or the view window; set at swaps).
     bool logging_ = false;
@@ -952,9 +962,9 @@ private:
     void show_extra_frame(const Image* generated = nullptr); // (null: the TV image, drawn again)
     void finish_frame_presentation();
     void presenter_main();
-    void choose_presentation(double hz);
-    void present_timed(float reported_hz);
-    void present_every_refresh(float reported_hz);
+    void choose_presentation(double hz, uint32_t shown);
+    void present_timed(float reported_hz, uint32_t shown);
+    void present_every_refresh(float reported_hz, uint32_t shown);
     void note_presentation(double scheduled, double presented);
     // `why`: for the log (the first, the window's size, out of date...).
     void create_swapchain(VkFormat image_format, const char* why);
@@ -1262,6 +1272,8 @@ private:
     // shaders compiled the first time, kept in the cache folder after).
     void upscale_start();
     void upscale_stop(); // (its FFX context destroyed, the GPU idle)
+    void upscale_end();  // (and all else of a choice, for another upscale_start())
+    host::display::Upscaler upscale_kind() const; // which runs: FSR 3 where there is no FSR 4
     // draw.cpp: a draw of the 3D scene (jittered, and noted: the slot comes
     // after the scene).
     void upscale_scene_draw(const Target* color, const Target* depth);
@@ -1286,6 +1298,7 @@ private:
     bool generating_ = false;
     void framegen_start();
     void framegen_stop();
+    void framegen_end();
     void framegen_off(const std::string& why); // (extra frames are drawn from here on)
     std::string framegen_failed_;              // why it goes off at this swap; empty: it does not
     // Too slow for the graphics card in two tries: drawn ones for a while
@@ -1322,6 +1335,7 @@ private:
         // An upscaler of one picture (upscale_spatial_start): its pipeline, GPU time. Null: not the one chosen.
         struct Spatial;
         Spatial* spatial = nullptr;
+        Spatial* spatials[2] = {}; // the stretch and GSR 1, each made at its first use
         bool jitter_on = false;    // this frame's scene jittered: FSR runs (or TTT2_UPSCALE_JITTER_TEST=1)
         bool jitter_test = false;  // TTT2_UPSCALE_JITTER_TEST=1: jittered with no upscaler to run
         bool dynamic = false;      // it takes a new render size without losing its history
@@ -1487,6 +1501,7 @@ private:
     void neural_stop();
     // draw.cpp: a draw of the 3D scene into `color`: which target is the scene's picture.
     void neural_scene_draw(const Target* color);
+    void neural_forget(); // its instances go, and come anew when it runs next
     // draw.cpp: the first draw after the scene's that reads its picture: on the scene's colour target itself.
     void neural_scene(const Target& scene);
     // draw.cpp: the title's stretch of its finished picture, where the network did not run at the scene.
@@ -1652,6 +1667,17 @@ private:
     uint32_t picture_w_ = 1280, picture_h_ = 720;
     uint32_t render_w_ = 1280, render_h_ = 720; // the picture at the render scale (screen_scale_)
     void set_picture(float aspect); // (0 or 16/9: the 16:9 picture)
+    // scale_, output_scale_, upscaling_, framegen_wanted_ and upscaler_ from the settings (`neural`: neural
+    // rendering runs, or is to).
+    void choose_scales(bool neural);
+    // What the player chose, the environment's values applied and nothing else (choose_scales changes active()).
+    host::display::Active asked_;
+    void tell_settings();
+    bool told_ = false;
+    void change_picture(const host::display::Active& wanted);
+    bool neural_shown() const { return nr_.on() && nr_set_[nr_panel::kOn] != 0; }
+    bool player_neural_shown() const { return nr::players() && neural_shown(); } // (not a test's: TTT2_NR)
+    bool picture_neural_ = false; // choose_scales' last `neural`
     // The screen's shape changed (the window resized, F11): once it has
     // kept its new shape for a moment, the screen-sized targets and what
     // was copied from them are made again at the new picture's size, their
@@ -1805,6 +1831,8 @@ private:
     uint64_t ahead_turn_ = 0;      // of gpu/light_wait.h: which fight's
     uint64_t ahead_said_ = 0;      // and how often one was decided
     bool ahead_asked_ = false;     // it is still to be begun
+    void ahead_ready();            // (the traced light starts: the record in memory, the threads)
+    void ahead_end();              // (it goes: nothing more is begun or noted)
     void ahead_swap();
     bool unseen_settled();
     void ahead_begin();
@@ -1820,7 +1848,7 @@ private:
     VkPipelineLayout ahead_layout(const ShaderModule& vs, const ShaderModule& ps);
     std::mutex ahead_layouts_mutex_;
     std::map<std::pair<uint64_t, uint32_t>, VkPipelineLayout> ahead_layouts_; // (as layouts_', for its threads)
-    JobPool many_;                 // its threads, and those of `together_` below
+    JobPool many_;                 // its threads, and those of `together_` below (they stay, once there)
     // And what draws need is noted for the stage and its fighters.
     uint64_t scene_picture_ = UINT64_MAX; // the last title frame with one (light_scene)
     uint32_t noting_ = 0;          // the number of this stage and these fighters; 0: nothing is noted

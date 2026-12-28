@@ -1,8 +1,9 @@
 #pragma once
 
 // The player's display settings: $XDG_CONFIG_HOME/ttt2/display.ini, which
-// the launcher's Settings write and the game reads when it starts (the
-// render size and the frame rate are fixed for a run). Lines are
+// the launcher's Settings and the game's own Options (title/graphics_menu.h)
+// write. The game reads it when it starts; what its Options change is in use
+// at once (chosen(), request()). Lines are
 // `name = value`, `#` starts a comment (at the start of a line or after a
 // space):
 //
@@ -85,6 +86,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -189,6 +191,12 @@ struct Settings {
     bool operator==(const Settings&) const = default;
 };
 
+// The target once the resolution is `resolution`: `target`, or where that is
+// smaller than `resolution` the smallest target at least as large (an
+// automatic one or an automatic resolution never moves). The launcher and
+// the game's Options go by it.
+Resolution target_for(Resolution resolution, Resolution target);
+
 // 0 for kAuto, else 0.5, 2/3, 0.75, 1, 1.5, 2, 3 or 4 (2.0f / 3 for
 // 854x480: the renderer fits it so that the title's 720 lines are 480).
 float scale_of(Resolution resolution);
@@ -283,6 +291,19 @@ struct Loaded {
 // The settings from `file`; all defaults when it is missing or unreadable.
 Loaded load(const std::filesystem::path& file);
 
+// `file`'s new text all at once: written beside it, then renamed over it, so
+// that nobody reads half of it. A link is followed: the file it leads to is
+// replaced, and keeps its mode (a new one gets the umask's). The folder is
+// made when it is missing. False: `error` (UTF-8) says why.
+bool replace_file(const std::filesystem::path& file, std::string_view text, std::string* error = nullptr);
+
+// Changes the settings in `file`, and nothing else in them: read again
+// first, as the launcher and the game can both be open. Nothing is written
+// where `edit` changes nothing, or over a file that is there and cannot be
+// read (`error` then says so). -> the settings the file has now.
+std::optional<Settings> change_file(const std::filesystem::path& file, const std::function<void(Settings&)>& edit,
+                                    std::string* error = nullptr);
+
 // What this run uses, the environment applied.
 struct Active {
     bool fullscreen = false;
@@ -331,8 +352,24 @@ Active resolve(const Settings& settings, const char* fullscreen, const char* sca
                const char* picture = nullptr, const char* upscaler = nullptr, const char* upscale_to = nullptr,
                const char* extra_frames = nullptr);
 
-// The window sets these before the renderer starts (defaults until then).
-const Active& active();
+// The same, with the environment's own values.
+Active resolved(const Settings& settings, std::vector<std::string>& log);
+
+// What the run uses: the window sets it before the renderer starts (defaults
+// until then), the renderer when it takes a change. Any thread.
+Active active();
 void set_active(const Active& active);
+
+// ---- Changing them while the game runs (title/graphics_menu.cpp). Any
+// thread.
+//
+// What the player has chosen: display.ini's at the start (read at the first
+// call), then what the game's Options set. The environment's values, where
+// a setting has one, are laid over it where it is used.
+Settings chosen();
+// chosen() from here on. The renderer takes it between two frames
+// (gpu::Backend::apply_settings): of several, the newest.
+void request(const Settings& settings);
+std::optional<Settings> take_request();
 
 } // namespace cafe::host::display

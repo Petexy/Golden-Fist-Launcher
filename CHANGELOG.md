@@ -2,6 +2,22 @@
 
 What changed for players in each release: the game program, the added fighters and Golden Fist Launcher (called Ultimate Launcher up to 0.8.0). Downloads, checksums and install notes are on the [Releases](https://github.com/Petexy/Golden-Fist-Launcher/releases) page.
 
+## Unreleased
+
+**Graphics settings are now in the game's own OPTIONS**, and they change while the game runs.
+
+### The game
+
+- **GRAPHICS in OPTIONS**, a new screen in the main menu: Upscaling, Upscale to, Sharpening, Frame rate, Extra frames, Ray tracing, Neural Rendering, Added fighters' detail and Deep snow. You no longer have to close the game and open the launcher to change them. A change is in use a moment after you make it. Ray tracing, Added fighters' detail and Deep snow show in the next fight.
+- **DISPLAY SETTINGS has Fullscreen, Resolution and Picture**, below the settings it always had.
+- **It says what your PC can do.** A setting that cannot be changed is grey, and the line under it says why. The line also tells you when your display is too slow for the frame rate you chose, and when FSR 3 runs because FSR 4 cannot.
+- **Neural Rendering** can be turned off and on at once if the game was started with it. If it was not, turning it on counts from the next start.
+- Both screens are in all seven languages, and DEFAULT puts their settings back.
+
+### Golden Fist Launcher
+
+- **Settings > Display shows what you change in the game**, also while both are open, and neither overwrites the other's changes.
+
 ## [0.11.0](https://github.com/Petexy/Golden-Fist-Launcher/releases/tag/v0.11.0) - 2026-12-27
 
 **Ray tracing** lights every stage with its own lamps, fires and sky. **Upscaling** with AMD's FSR 3 and FSR 4, or with Snapdragon GSR 1 on phones and ARM64 handhelds, gives slower graphics chips a sharp picture on large screens. The game now runs at **up to 240 fps**, and **Neural Rendering (DLSS 5)** can rework the picture on Radeon RX 9000 cards. All of these are options and stay off until you turn them on. **Arctic Dream has deep snow**, and fighters get **dusty and wet again** when they fall. On Linux, **the launcher now brings everything it takes to build the game and add fighters**, so SteamOS, Bazzite and similar systems need no toolbox any more.

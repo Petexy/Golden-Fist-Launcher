@@ -46,6 +46,8 @@ std::atomic<uint32_t> g_width{1280}, g_height{720};
 std::atomic<uint32_t> g_display_width{1280}, g_display_height{720};
 std::atomic<float> g_display_refresh{60.0f};
 std::atomic<float> g_window_refresh{60.0f};
+std::atomic<bool> g_fullscreen{false};    // the window is (what the desktop said last)
+std::atomic<int> g_fullscreen_wanted{-1}; // request_fullscreen(): 1 yes, 0 no, -1 nothing asked
 
 // A display's current refresh rate, as exactly as SDL knows it.
 float refresh_of(SDL_DisplayID display) {
@@ -871,17 +873,12 @@ void update_size() {
     g_height = static_cast<uint32_t>(std::max(h, 1));
 }
 
-// The player's display settings (display.ini, which the launcher's
-// Settings write) with the environment's values over them, for this run:
-// the renderer takes the scale and the frame rate when it starts.
+// The player's display settings (display.ini, which the launcher's Settings
+// and the game's Options write) with the environment's values over them.
 void activate_display_settings() {
     const display::Loaded loaded = display::load(display::file_path());
     std::vector<std::string> log = loaded.log;
-    display::set_active(display::resolve(loaded.settings, std::getenv("TTT2_FULLSCREEN"), std::getenv("TTT2_SCALE"),
-                                         std::getenv("TTT2_FPS"), std::getenv("TTT2_INPUT_DELAY"),
-                                         std::getenv("TTT2_ASYNC_SHADERS"), log, std::getenv("TTT2_PICTURE"),
-                                         std::getenv("TTT2_UPSCALER"), std::getenv("TTT2_UPSCALE_TO"),
-                                         std::getenv("TTT2_EXTRA_FRAMES")));
+    display::set_active(display::resolved(display::chosen(), log));
     for (const std::string& line : log) std::fprintf(stderr, "ttt2: %s\n", line.c_str());
 }
 
@@ -942,7 +939,7 @@ bool open_window(const char* title) {
     std::fprintf(stderr, "ttt2: controllers at the start: %d\n", joysticks);
 #endif
     activate_display_settings();
-    const display::Active& active = display::active();
+    const display::Active active = display::active();
     // The window starts at the size the player sees (the render size, or
     // with an upscaler the size it makes) when that fits on the desktop with
     // room to spare, else at the largest multiple of 640x360 that does
@@ -968,6 +965,7 @@ bool open_window(const char* title) {
     }
     update_size();
     update_window_refresh();
+    g_fullscreen = active.fullscreen;
     std::fprintf(stderr, "ttt2: window: %ux%u pixels, %s\n", g_width.load(), g_height.load(),
                  active.fullscreen ? "fullscreen" : "windowed");
     g_keymap_file.emplace(keymap::file_path(), [](const std::string& name) {
@@ -1101,6 +1099,8 @@ bool run_event_loop(const std::function<bool()>& finished) {
             case SDL_EVENT_WINDOW_RESIZED: update_size(); break;
             case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
             case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED: update_window_refresh(); break;
+            case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: g_fullscreen = true; break;
+            case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: g_fullscreen = false; break;
             case SDL_EVENT_KEY_DOWN:
                 // (F11 held repeats its press: the first one toggles, once.)
                 if (event.key.scancode == SDL_SCANCODE_F11 && !event.key.repeat &&
@@ -1112,6 +1112,7 @@ bool run_event_loop(const std::function<bool()>& finished) {
             default: break;
             }
         }
+        if (const int full = g_fullscreen_wanted.exchange(-1); full >= 0) SDL_SetWindowFullscreen(g_window, full != 0);
         gpu::nr_panel::tick();
         test_keys();
         update_input();
@@ -1160,6 +1161,9 @@ float window_refresh_rate() {
     }();
     return assumed > 0.0f ? assumed : g_window_refresh.load();
 }
+
+void request_fullscreen(bool full) { g_fullscreen_wanted = full ? 1 : 0; }
+bool fullscreen() { return g_fullscreen; }
 
 void display_size(uint32_t& width, uint32_t& height) {
     width = g_display_width;

@@ -336,8 +336,8 @@ void Renderer::upscale_start() {
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
     if (u.linear == VK_NULL_HANDLE) VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear)); // (else upscale_spatial_start's)
     sci.magFilter = sci.minFilter = VK_FILTER_NEAREST;
-    VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.nearest));
-    {
+    if (u.nearest == VK_NULL_HANDLE) VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.nearest));
+    if (u.show_pipeline == VK_NULL_HANDLE) { // (kept from then on, as the vectors' pipelines are)
         VkDescriptorSetLayoutBinding bindings[5]{};
         for (uint32_t i = 0; i < 5; ++i) {
             bindings[i] = {i, i < 4 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
@@ -475,11 +475,19 @@ void Renderer::upscale_start() {
 
 void Renderer::upscale_spatial_start() {
     Upscale& u = upscale_;
+    // (Made once for each of the two: they know no size.)
+    Upscale::Spatial*& kept = u.spatials[host::display::active().upscaler == host::display::Upscaler::kGsr1 ? 1 : 0];
+    if (kept != nullptr) {
+        u.spatial = kept;
+        std::fprintf(stderr, "ttt2: upscale: %s, %ux%u -> %ux%u\n", kept->gsr ? "Snapdragon GSR 1" : "a bilinear stretch",
+                     render_w_, render_h_, picture_w_, picture_h_);
+        return;
+    }
     Upscale::Spatial* s = new Upscale::Spatial;
     VkSamplerCreateInfo sci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     sci.addressModeU = sci.addressModeV = sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.magFilter = sci.minFilter = VK_FILTER_LINEAR;
-    VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear));
+    if (u.linear == VK_NULL_HANDLE) VK_CHECK(vkCreateSampler(ctx_.device, &sci, nullptr, &u.linear));
     const VkDescriptorSetLayoutBinding bindings[2] = {
         {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr}};
@@ -591,7 +599,7 @@ void Renderer::upscale_spatial_start() {
     qci.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qci.queryCount = 2 * Upscale::Spatial::kTimed;
     if (vkCreateQueryPool(ctx_.device, &qci, nullptr, &s->queries) != VK_SUCCESS) s->queries = VK_NULL_HANDLE;
-    u.spatial = s;
+    u.spatial = kept = s;
     std::fprintf(stderr, "ttt2: upscale: %s, %ux%u -> %ux%u%s%s\n", s->gsr ? "Snapdragon GSR 1" : "a bilinear stretch",
                  render_w_, render_h_, picture_w_, picture_h_, s->gsr && !options.half ? ", full floats" : "",
                  s->gsr && !options.edge_direction ? ", without the edges' direction" : "");
@@ -687,6 +695,43 @@ void Renderer::upscale_stop() {
     if (x->context != nullptr) x->api.destroy(&x->context, nullptr);
     if (x->queries != VK_NULL_HANDLE) vkDestroyQueryPool(ctx_.device, x->queries, nullptr);
     delete x;
+}
+
+// Between two frames, all that was recorded submitted and done: nothing of an
+// upscaler or of the vectors is left on, as before the first upscale_start(),
+// which another may follow. What knows no size and no choice stays made. (The
+// scene's depth keeps its marks of moving pictures, Target::marked.)
+void Renderer::upscale_end() {
+    upscale_stop();
+    Upscale& u = upscale_;
+    u.spatial = nullptr;
+    u.history = {};
+    u.output_frame = UINT64_MAX;
+    u.ran = u.ran_cut = false;
+    u.scene_pass = u.slot_pass = UINT64_MAX;
+    u.scene_target = nullptr;
+    u.scene_width = 0;
+    u.dynamic = u.jittered = u.shown_jittered = false;
+    u.jitter_on = u.next_jitter_on = u.jitter_test;
+    std::fill(u.next_jitter, u.next_jitter + 2, 0.0f);
+    if (u.output.image != VK_NULL_HANDLE) destroy_image(u.output);
+    UpscaleMotion& m = upscale_mv_;
+    for (Image* i : {&m.image, &m.fighters, &m.changed, &m.network}) {
+        if (i->image != VK_NULL_HANDLE) destroy_image(*i);
+    }
+    m.kept_pass = m.made = m.pass = UINT64_MAX;
+    m.kept_made = m.network_made = false;
+    m.kept = {};
+    m.colour = nullptr;
+    m.scene_depth = nullptr;
+    m.on = nr_vectors_;
+    gpu::set_upscaling(nr_vectors_);
+}
+
+host::display::Upscaler Renderer::upscale_kind() const {
+    using host::display::Upscaler;
+    if (upscale_.ffx != nullptr) return upscale_.ffx->version_id != 0 ? Upscaler::kFsr4 : Upscaler::kFsr3;
+    return upscale_.spatial != nullptr ? host::display::active().upscaler : Upscaler::kOff;
 }
 
 void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {

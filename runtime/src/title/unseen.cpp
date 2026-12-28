@@ -317,6 +317,7 @@ void scene(PPCContext& ctx, uint8_t* base, uint32_t scene) {
         g_round = kOver;
         g_done = g_of;
     }
+    if (parts_a_picture() == 0) g_wanted = 0; // (the light was turned off)
     const uint32_t wanted = g_wanted;
     if (g_of != wanted) { // (another match, or nobody waits any more)
         if (g_shaders.collection != 0) return void((g_round = kLast, g_waited = 0));

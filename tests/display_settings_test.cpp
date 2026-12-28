@@ -1,7 +1,9 @@
 // The display settings from display.ini (runtime/src/host/display_settings.h):
-// what a file says and what is ignored, the text the launcher writes, where
-// the file is, the environment's values over the file's, the automatic scale,
-// the upscaler's scales and the window's size. Files go to a scratch folder.
+// what a file says and what is ignored, the text the launcher and the game
+// write, where the file is, one setting of it changed, the environment's
+// values over the file's, what the player chooses while the game runs, the
+// automatic scale, the upscaler's scales and the window's size. Files go to a
+// scratch folder.
 
 #include "host/display_settings.h"
 
@@ -1205,6 +1207,132 @@ void test_active() {
     check(display::active() == display::Active{}, "set again");
 }
 
+// The target that goes with a resolution.
+void test_target_for() {
+    const Resolution none = Resolution::kAuto;
+    for (const Resolution r : display::kResolutions)
+        check(display::target_for(r, none) == none,
+              "an automatic target stays with " + std::string(display::name_of(r)));
+    for (const Resolution t : display::kUpscaleTargets)
+        check(display::target_for(none, t) == t,
+              "with an automatic resolution " + std::string(display::name_of(t)) + " stays");
+    const std::tuple<Resolution, Resolution, Resolution> cases[] = {
+        {Resolution::k1440, Resolution::k1080, Resolution::k1440},
+        {Resolution::k1080, Resolution::k1080, Resolution::k1080},
+        {Resolution::k540, Resolution::k1080, Resolution::k1080},
+        {Resolution::k2880, Resolution::k720, Resolution::k2880},
+        {Resolution::k2160, Resolution::k2880, Resolution::k2880},
+        {Resolution::k1080, Resolution::k720, Resolution::k1080}};
+    for (const auto& [resolution, target, wanted] : cases) {
+        const Resolution got = display::target_for(resolution, target);
+        check(got == wanted, std::string(display::name_of(target)) + " with " +
+                                 std::string(display::name_of(resolution)) + " drawn: " +
+                                 std::string(display::name_of(got)));
+    }
+}
+
+std::string read(const fs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+// One setting changed in a file two programs write.
+void test_change_file(const fs::path& scratch) {
+    const fs::path folder = scratch / "change", file = folder / "ttt2" / "display.ini";
+    const auto snow_off = [](display::Settings& s) { s.deep_snow = false; };
+    std::string error;
+
+    // No file yet: nothing to write where nothing changes, else the folder and the file made.
+    auto now = display::change_file(file, [](display::Settings&) {}, &error);
+    check(now && *now == display::Settings{} && error.empty() && !fs::exists(folder), "no file, no change: none made");
+    now = display::change_file(file, snow_off, &error);
+    display::Settings wanted;
+    wanted.deep_snow = false;
+    check(now && *now == wanted && error.empty() && display::load(file).settings == wanted,
+          "no file: made with the change");
+
+    // The other settings are the file's as it is then, whoever wrote them.
+    write(file, "resolution = 1920x1080\ninput_delay = yes\nframe_rate = 60\nprecompile_shaders = no\n");
+    now = display::change_file(file, snow_off, &error);
+    wanted.resolution = Resolution::k1080;
+    wanted.input_delay = true;
+    wanted.frame_rate = 60;
+    wanted.precompile_shaders = false;
+    check(now && *now == wanted && display::load(file).settings == wanted, "the other settings kept: " + read(file));
+
+    // Nothing changes: the file is not written (what a player wrote in it stays).
+    const std::string own = "# mine\ndeep_snow = no\n";
+    write(file, own);
+    now = display::change_file(file, snow_off, &error);
+    check(now && !now->deep_snow && error.empty() && read(file) == own, "no change: the file as it was: " + read(file));
+
+    // A link is followed and stays one; the file it leads to keeps its mode.
+    const fs::path kept = folder / "dotfiles" / "display.ini";
+    fs::create_directories(kept.parent_path());
+    write(kept, "fullscreen = yes\n");
+    fs::permissions(kept, fs::perms::owner_read | fs::perms::owner_write);
+    fs::remove(file);
+    fs::create_symlink(fs::path("..") / "dotfiles" / "display.ini", file);
+    now = display::change_file(file, snow_off, &error);
+    check(now && now->fullscreen && !now->deep_snow && fs::is_symlink(file) && display::load(kept).settings == *now,
+          "a link: the file it leads to changed");
+    check(fs::status(kept).permissions() == (fs::perms::owner_read | fs::perms::owner_write), "its mode kept");
+    size_t left = 0;
+    for (const auto& item : fs::directory_iterator(kept.parent_path())) left += item.path() != kept;
+    check(left == 0, "nothing left beside it");
+
+    // A file that is there and cannot be read stays as it is, and so does a folder in its place.
+    const std::string large = "deep_snow = yes\n" + std::string(70 * 1024, '#');
+    write(kept, large);
+    bool asked = false;
+    now = display::change_file(file, [&](display::Settings&) { asked = true; }, &error);
+    check(!now && !asked && error.find("larger than 64 KiB") != std::string::npos && read(kept) == large,
+          "an unreadable file is not written: " + error);
+    fs::remove(file);
+    fs::create_directories(file);
+    error.clear();
+    check(!display::change_file(file, snow_off, &error) && error.find("is not a file") != std::string::npos &&
+              fs::is_directory(file),
+          "a folder in its place: " + error);
+    check(!display::change_file(file, snow_off), "without `error`");
+}
+
+// What the player chooses while the game runs. (Before anything else here asks for chosen(): it reads the player's
+// file at its first call, the scratch folder's.)
+void test_chosen(const fs::path& scratch) {
+    const fs::path config = scratch / "chosen";
+    ::setenv("XDG_CONFIG_HOME", config.c_str(), 1);
+#ifndef _WIN32
+    const fs::path file = display::file_path();
+    fs::create_directories(file.parent_path());
+    write(file, "resolution = 2560x1440\ndeep_snow = no\n");
+    display::Settings first;
+    first.resolution = Resolution::k1440;
+    first.deep_snow = false;
+    check(display::chosen() == first, "chosen: the file's at the first call");
+    write(file, "fullscreen = yes\n");
+    check(display::chosen() == first, "chosen: the file is read once");
+#endif
+    check(!display::take_request(), "nothing asked for yet");
+
+    // The renderer takes the newest, once; what is chosen is there at once.
+    display::Settings one = display::chosen(), two = one;
+    one.frame_rate = 60;
+    one.sharpness = 25;
+    two.sharpness = 75;
+    display::request(one);
+    check(display::chosen() == one, "chosen: what was asked for");
+    display::request(two);
+    const auto taken = display::take_request();
+    check(taken && *taken == two, "the newest request is taken");
+    check(!display::take_request(), "it is taken once");
+    check(display::chosen() == two, "chosen stays after it is taken");
+    display::request(two);
+    check(display::take_request() == two, "the same asked for again is a request");
+    check(display::active() == display::Active{}, "what the run uses is the renderer's to change");
+    ::unsetenv("XDG_CONFIG_HOME");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1217,6 +1345,9 @@ int main(int argc, char** argv) {
     fs::create_directories(scratch);
 
     test_active();
+    test_chosen(scratch);
+    test_target_for();
+    test_change_file(scratch);
     test_resolutions();
     test_auto_scale();
     test_window_size();

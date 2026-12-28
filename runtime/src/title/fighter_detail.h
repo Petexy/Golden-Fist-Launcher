@@ -37,6 +37,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -81,16 +82,20 @@ std::optional<std::vector<uint8_t>> reduced_file(const fs::path& pack, const std
                                                  const std::string& name);
 
 // The bodies' reductions made in a thread of low priority, in order (the cache's are only looked up), so that
-// the first match with a fighter need not wait for its own.
+// the first match with a fighter need not wait for its own. `first` runs in that thread before them.
 struct Body {
     fs::path pack;
     std::string body;
     bool own = true;
 };
-void prepare_in_background(std::vector<Body> bodies);
+void prepare_in_background(std::vector<Body> bodies, std::function<void()> first = {});
 
-// Whether the player chose reduced (display.ini fighter_detail, TTT2_FIGHTER_DETAIL), read once.
+// Whether added fighters are drawn reduced: the player's choice (display.ini fighter_detail, TTT2_FIGHTER_DETAIL) as
+// it was at the start, then at the last take_choice. Any thread.
 bool on();
+// on() goes by the player's choice as it is now (host::display::chosen()). -> whether that changed it. (The models
+// follow with title/roster.h's fighter_detail_settings, which calls this.)
+bool take_choice();
 
 // `ttt2 --reduce-fighters PACKS [OUT]`: every pack's bodies reduced (not cached), what was done and how long it took
 // said; with OUT, the files written to OUT/<code>/<path> (checks and timings; the game does it as it needs them).

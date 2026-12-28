@@ -243,7 +243,7 @@ Verdict judge(const Card& card) {
                 "the graphics driver is too old (" + card.driver + "): " + (windows ? "AMD Software " : "Mesa ") + need +
                     " or newer is needed"};
     }
-    if (!card.missing.empty()) return {false, "feature", {}, "the graphics driver (" + card.driver + ") lacks " + card.missing};
+    if (!card.missing.empty()) return {false, "feature", card.missing.substr(0, card.missing.find(',')), "the graphics driver (" + card.driver + ") lacks " + card.missing};
     return v;
 }
 

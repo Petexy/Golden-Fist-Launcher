@@ -41,6 +41,7 @@ void test_cards() {
     check(reason(0x1002, 0x7599, "AMD Radeon RX 9050", D::kAmd, "27.1.1") == "ok", "a later RX 90, by its name");
     check(reason(0x1002, 0x7550, "", D::kMesa, "Mesa 26.3.0", "VK_EXT_shader_float8") == "feature", "an extension missing");
     check(reason(0x1002, 0x7550, "", D::kOther, "", "VK_EXT_shader_float8") == "feature", "an unknown driver without it");
+    check(dlss5::judge({0x1002, 0x7550, "", D::kOther, "", "VK_EXT_a, VK_EXT_b"}).need == "VK_EXT_a", "the first extension missing");
     check(reason(0x1002, 0x7480, "AMD Radeon RX 7600", D::kAmd, "26.12.1") == "architecture", "RDNA 3");
     check(reason(0x1002, 0x4e44, "ATI Radeon 9700", D::kOther, "") == "architecture", "another 9700");
     check(reason(0x10de, 0x2c05, "NVIDIA GeForce RTX 5070 Ti", D::kOther, "") == "vendor", "NVIDIA");

@@ -54,6 +54,43 @@ std::optional<std::vector<uint8_t>> with_cursor_script(
 std::optional<std::vector<uint8_t>> with_select_handlers(const std::vector<uint8_t>& file,
                                                          const std::array<std::string, 4>& sources);
 
+// The port's settings under the main menu's OPTIONS, in the title's own look:
+// a row more there (frame FrameMode007-01), above COPYRIGHT, which opens
+// GRAPHICS, a frame of the kind GAME OPTIONS has (interface IFMainMenuL: wide
+// bars, a value on the right of each); and rows more in DISPLAY SETTINGS
+// (FrameMode007-04-01), above its DEFAULT. What the rows show and do is the
+// port's (title/graphics_menu.cpp): the frames' scripts, Xtal source text,
+// report to it through the title's empty native MenuDebugPrint, `screen` being
+// a SettingsScreen's number:
+//   graphics open <screen>     its menu comes up
+//   graphics tick <screen>     each frame it is up
+//   graphics close <screen>    it is left
+//   graphics default <screen>  its DEFAULT, the last row, is confirmed
+enum class SettingsScreen : uint8_t { kGraphics, kDisplay };
+struct SettingRow {
+    // UTF-8, or "#<group>,<number>": one of the title's own texts (its textid).
+    std::string label, description;
+    std::vector<std::string> values; // none: a row that is confirmed
+    size_t standard = 0;             // the value shown in green
+};
+struct SettingsMenu {
+    std::string label, description; // OPTIONS' row
+    std::vector<SettingRow> graphics, display;
+};
+// The interface has twelve bars, but its information bar begins below the tenth.
+constexpr size_t kMaxSettingRows = 10;
+constexpr size_t kOwnDisplayRows = 4; // DISPLAY SETTINGS': three settings and DEFAULT
+// Null when the file is not as expected (or already has them: has_graphics_menu).
+std::optional<std::vector<uint8_t>> add_graphics_menu(const std::vector<uint8_t>& file, const SettingsMenu& settings);
+bool has_graphics_menu(const std::vector<uint8_t>& file);
+
+constexpr const char* kSettingsReport = "graphics ";
+// The names of the entities of row `row` (from 0) of the port's: its label, its value, and its description, shown
+// under the label while the row is chosen.
+std::string setting_label(SettingsScreen screen, size_t row);
+std::string setting_value(SettingsScreen screen, size_t row);
+std::string setting_description(SettingsScreen screen, size_t row);
+
 constexpr const char* kSelectInterface = "IFCharacterSelect";
 constexpr const char* kCursorScript = "cursor";
 constexpr const char* kSelectFrame = "FrameCharacterSelect";

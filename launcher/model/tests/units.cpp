@@ -243,6 +243,34 @@ void display(const fs::path& scratch) {
     CHECK(!d.read().precompile_shaders);
     CHECK(d.settings().precompile_shaders);
 
+    // The game's own Options save the file while Settings is open: only the setting chosen here changes in it.
+    std::ofstream(file) << "resolution = 2560x1440\nray_tracing = high\ninput_delay = yes\n";
+    CHECK(d.settings().resolution == display::Resolution::k2880); // (shown before)
+    CHECK(d.set("deep-snow", 0));
+    CHECK(d.settings().resolution == display::Resolution::k1440 && !d.settings().deep_snow);
+    CHECK(d.settings().ray_tracing == display::RayTracing::kHigh && d.settings().input_delay);
+    CHECK(display::load(file).settings == d.settings());
+    std::ofstream(file) << "resolution = 1920x1080\nupscaler = fsr3\n";
+    CHECK(d.set_sharpness(25) && d.settings().resolution == display::Resolution::k1080);
+    CHECK(d.settings().upscaler == display::Upscaler::kFsr3 && d.settings().ray_tracing == display::RayTracing::kOff);
+    std::ofstream(file) << "frame_rate = 120\nsharpness = 100\n";
+    CHECK(d.set_upscaler(display::Upscaler::kFsr4) && d.settings().frame_rate == 120 && d.settings().sharpness == 100);
+    std::ofstream(file) << "fullscreen = yes\nupscaler = fsr4\n";
+    CHECK(d.set_upscale_to(display::Resolution::k1440) && d.settings().fullscreen);
+    CHECK(d.settings().upscaler == display::Upscaler::kFsr4);
+    std::ofstream(file) << "deep_snow = no\n";
+    CHECK(d.performance() && !d.settings().deep_snow && !d.settings().fullscreen);
+    // What is chosen here and saved there already: nothing is written.
+    std::ofstream(file) << "# mine\nfullscreen = yes\n";
+    CHECK(d.set("fullscreen", 1) && d.settings().fullscreen && read(file) == "# mine\nfullscreen = yes\n");
+    // Its values are shown within a second; asked more often, the file is not read again.
+    CHECK(!d.look(100));
+    std::ofstream(file) << "picture = 16:9\n";
+    CHECK(!d.look(100.5) && d.settings().fullscreen);
+    CHECK(d.look(100 + DisplayController::kLookSeconds));
+    CHECK(d.settings().picture == display::Picture::k16x9 && !d.settings().fullscreen);
+    CHECK(!d.look(110));
+
     // Saving fails (display.ini is a folder): the error, and the controls show what the game reads.
     fs::remove(file, ec);
     fs::create_directories(file / "x", ec);
@@ -253,6 +281,17 @@ void display(const fs::path& scratch) {
     CHECK(!d.set("fullscreen", !before.fullscreen));
     CHECK(d.error().starts_with("The display settings cannot be saved: "));
     CHECK(d.settings() == before);
+    CHECK(!d.look(200) && d.settings() == before && !d.note().empty());
+    // A file that can be read again: what it says, and no note.
+    fs::remove_all(file, ec);
+    std::ofstream(file) << "frame_rate = 180\n";
+    CHECK(d.look(210) && d.settings().frame_rate == 180 && d.note().empty());
+    // One that cannot is written anew from what is shown (as the note says).
+    std::ofstream(file) << std::string(70 * 1024, '#');
+    d.load();
+    CHECK(d.note().starts_with("display.ini cannot be read ("));
+    CHECK(d.set("fullscreen", 1) && d.note().empty());
+    CHECK(display::load(file).error.empty() && display::load(file).settings.fullscreen);
 }
 
 // ---------------------------------------------------------------- the task runner
@@ -1623,6 +1662,27 @@ void model_rules(const fs::path& golden, const fs::path& scratch) {
                 h.model.tick(h.now);
                 CHECK_EQ(h.env.game_looks, looks + 1);
                 CHECK(h.model.next_tick(h.now) > 1e17);
+            }});
+    current = "display.ini changed by the game while Settings is open";
+    replay(installed, Caps::linux_caps(), scratch / "a",
+           {0, [](Harness& h) {
+                const fs::path file = h.model.display().file();
+                h.model.activate("settings", h.now);
+                h.model.tick(h.now);
+                std::error_code ec;
+                fs::create_directories(file.parent_path(), ec);
+                std::ofstream(file) << "fullscreen = yes\nfps = 1\n";
+                h.now += DisplayController::kLookSeconds;
+                h.model.tick(h.now);
+                CHECK(h.model.display().settings().fullscreen);
+                // (Elsewhere nobody looks: it is read when Settings opens.)
+                h.model.activate("back", h.now);
+                std::ofstream(file) << "fullscreen = no\n";
+                h.now += 10;
+                h.model.tick(h.now);
+                CHECK(h.model.display().settings().fullscreen);
+                h.model.activate("settings", h.now);
+                CHECK(!h.model.display().settings().fullscreen);
             }});
     current = "a game started here is not looked for";
     replay(installed, Caps::linux_caps(), scratch / "a",

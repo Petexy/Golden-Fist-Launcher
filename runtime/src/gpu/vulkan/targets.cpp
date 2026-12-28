@@ -73,17 +73,35 @@ void Renderer::promote_to_output(const Target& t, const char* why) {
     rescale_targets(false, t.address, t.depth);
 }
 
+// Written back if small, at the title's size and stored as in guest memory
+// (no component swizzle); larger ones at the title's size while the title
+// reads them (gpu::cpu_read_targets).
+void Renderer::set_write_back(Target& t) const {
+    t.write_back = false;
+    t.write_back_bytes = 0;
+    if (t.depth || t.scale.upscaled()) return;
+    const FormatInfo f = color_format(t.format);
+    const auto same = [](VkComponentSwizzle c) { return c == VK_COMPONENT_SWIZZLE_IDENTITY; };
+    const uint64_t bytes = uint64_t{t.pitch} * t.height * f.bytes;
+    if (bytes > 0xFFFFFFFFu || !same(f.swizzle.r) || !same(f.swizzle.g) || !same(f.swizzle.b) || !same(f.swizzle.a)) return;
+    t.write_back_bytes = static_cast<uint32_t>(bytes);
+    t.write_back = bytes <= kWriteBackBytes;
+}
+
+// The rows of a target the title sees: 720 >> k of one of those halvings, whose own are a multiple of 16.
+uint32_t Renderer::seen_rows(uint32_t height) {
+    for (uint32_t k = 0; k < 4; ++k) {
+        if (height == ((720u >> k) + 15) / 16 * 16) return 720u >> k;
+    }
+    return height;
+}
+
 // The rows of an upscaled target's image: of those halvings, the rows the
 // title sees, 720 >> k (its textures over them are as high). Rows the
 // rounding added never show (a texture copied from one stopped short of
 // them); without them a texture samples the image itself (view_target).
 uint32_t Renderer::image_rows(uint32_t height, Scale scale) const {
-    if (scale.upscaled()) {
-        for (uint32_t k = 0; k < 4; ++k) {
-            if (height == ((720u >> k) + 15) / 16 * 16) return scaled(720u >> k, scale.y);
-        }
-    }
-    return scaled(height, scale.y);
+    return scaled(scale.upscaled() ? seen_rows(height) : height, scale.y);
 }
 
 Target* Renderer::find_target(uint32_t address, uint32_t format, bool depth) {
@@ -126,16 +144,7 @@ Target* Renderer::color_target(uint32_t base_reg, uint32_t size_reg, uint32_t in
     t->base_reg = base_reg;
     t->scale = target_scale(address, false, pitch, height);
     t->end = static_cast<uint32_t>(std::min<uint64_t>(uint64_t{address} + uint64_t{pitch} * height * std::max(1u, f.bytes), 0xFFFFFFFFu));
-    // Written back if small, at the title's size and stored as in guest
-    // memory (no component swizzle); larger ones at the title's size while
-    // the title reads them (gpu::cpu_read_targets).
-    const auto same = [](VkComponentSwizzle c) { return c == VK_COMPONENT_SWIZZLE_IDENTITY; };
-    const uint64_t bytes = uint64_t{pitch} * height * f.bytes;
-    if (!t->scale.upscaled() && bytes <= 0xFFFFFFFFu && same(f.swizzle.r) && same(f.swizzle.g) && same(f.swizzle.b) &&
-        same(f.swizzle.a)) {
-        t->write_back_bytes = static_cast<uint32_t>(bytes);
-        t->write_back = bytes <= kWriteBackBytes;
-    }
+    set_write_back(*t);
     const uint32_t width = scaled(pitch, t->scale.x), rows = image_rows(height, t->scale);
     t->image = create_image(f.format, VK_IMAGE_ASPECT_COLOR_BIT, width, rows, 1, 1,
                             VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |

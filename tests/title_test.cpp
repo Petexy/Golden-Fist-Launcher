@@ -1648,11 +1648,11 @@ struct Bx {
     }
 };
 
-std::string icon_script(bool size_field = true) {
+std::string icon_script(bool size_field = true, char rows = 8) {
     std::string code = "\x30\x00\x00\x02\x42\x01\x02"s;
-    for (char v = 1; v <= 8; ++v) code += "\x02\x02\x00"s + v + "\x43\x01\x02"s;
+    for (char v = 1; v <= rows; ++v) code += "\x02\x02\x00"s + v + "\x43\x01\x02"s;
     code += "\x4a\x00\x00\x03\x00\x00\x01"s;
-    for (int i = 0; i < 8; ++i) code += "\x02\x02\x00\x09\x43\x01\x02"s;
+    for (int i = 0; i < rows; ++i) code += "\x02\x02\x00\x09\x43\x01\x02"s;
     code += "\x4a\x00\x00\x04\x00\x00\x01"s;
     std::vector<uint8_t> s = {'x', 't', 'a', 'l', 1, 0, 0, 0};
     put_be32(s, static_cast<uint32_t>(code.size()));
@@ -1752,6 +1752,143 @@ void test_menudata() {
           "menudata: the menu after the statics");
 }
 
+// OPTIONS, GAME OPTIONS (two settings and DEFAULT) and DISPLAY SETTINGS, as the title's menus have them.
+std::vector<uint8_t> options_menu(bool blur = true) {
+    enum : uint32_t { kMenuData, kFrame, kMenu, kItem, kStatic, kSelect, kChoice, kEvents = 100 };
+    enum : uint32_t { kName, kText, kTextId, kValue, kDefault };
+    const char* events[] = {"OnLoad", "OnFocus", "OnLostFocus", "OnTrigger", "OnLeft", "OnRight", "OnUp", "OnDown", "OnEnter", "OnCancel", "OnTick"};
+    const auto event = [&](std::string_view name) {
+        return static_cast<uint32_t>(kEvents + (std::find(std::begin(events), std::end(events), name) - std::begin(events)));
+    };
+    Bx b;
+    b.d = {'B', 'X', '0', '1', 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+    b.element(kMenuData, "", {}, 3);
+    const auto script = [&](std::string_view name, const std::string& text) { b.element(event(name), text, {}, 0); };
+    const auto row = [&](const std::string& name, const char* text, const char* id, bool value, uint32_t children = 0) {
+        if (value) b.element(kItem, "", {{kName, "MenuItem" + name}, {kText, text}, {kTextId, id}, {kValue, "SelectValueMenuItem" + name}}, children);
+        else b.element(kItem, "", {{kName, "MenuItem" + name}, {kText, text}, {kTextId, id}}, children);
+    };
+    const auto line = [&](const std::string& name) { b.element(kStatic, "", {{kName, name}, {kText, "line of " + name}, {kTextId, "4,1"}}, 0); };
+    const auto values = [&](const std::string& name) {
+        b.element(kSelect, "", {{kName, "SelectValueMenuItem" + name}}, 2);
+        b.element(kChoice, "", {{kTextId, "4,524"}, {kDefault, "true"}}, 0);
+        b.element(kChoice, "", {{kTextId, "4,523"}}, 0);
+    };
+    const char* of_menu[] = {"OnLoad", "OnFocus", "OnTrigger", "OnLeft", "OnRight", "OnUp", "OnDown", "OnEnter"};
+    const char* of_frame[] = {"OnFocus", "OnLostFocus", "OnEnter", "OnCancel", "OnTick"};
+
+    b.element(kFrame, "", {{kName, "FrameMode007-01"}}, 11);
+    b.element(kMenu, "", {{kName, "MenuMode007-01"}}, 6);
+    script("OnLoad", icon_script(true, 5));
+    for (int i = 1; i <= 5; ++i) {
+        row("Mode007-0" + std::to_string(i), "an option", "4,9", false, 1);
+        script("OnEnter", "xtal option " + std::to_string(i));
+    }
+    for (int i = 1; i <= 5; ++i) line("StaticMode007-0" + std::to_string(i));
+    for (int i = 1; i <= 5; ++i) b.element(kStatic, "", {{kName, "StaticValueMode007-0" + std::to_string(i)}, {kText, ""}}, 0);
+
+    b.element(kFrame, "", {{kName, "FrameMode007-01-01"}}, 5 + 1 + 1 + 1 + 1 + 2);
+    for (const char* e : of_frame) script(e, "xtal game "s + e);
+    b.element(kMenu, "", {{kName, "MenuMode007-01-01"}}, 8 + 2);
+    for (const char* e : of_menu) script(e, "xtal game menu "s + e);
+    row("Mode007-01-04", "GUARD DAMAGE", "4,522", true);
+    row("Mode007-01-06", "DEFAULT", "4,528", false, 1);
+    script("OnEnter", "xtal game default");
+    values("Mode007-01-04");
+    b.element(kStatic, "", {{kName, "StaticTextMenuItemMode007-01-06"}, {kText, ""}}, 0);
+    line("StaticMode007-01-01");
+    b.element(kStatic, "", {{kName, "StaticIconMode007-01"}, {kText, ""}}, 0);
+    line("StaticTelopMode007-01");
+
+    b.element(kFrame, "", {{kName, "FrameMode007-04-01"}}, 5 + 1 + 3 + 4);
+    for (const char* e : of_frame) script(e, "xtal display "s + e);
+    b.element(kMenu, "", {{kName, "MenuMode007-04-01"}}, 8 + (blur ? 4 : 3));
+    for (const char* e : of_menu) script(e, "xtal display menu "s + e);
+    row("Mode007-04-01", "HUD SETTING", "4,596", true);
+    if (blur) row("Mode007-04-02", "MOTION BLUR", "4,602", true);
+    row("Mode007-04-04", "PLAY TYPE", "4,1694", true);
+    row("Mode007-04-03", "DEFAULT", "4,609", false, 1);
+    script("OnEnter", "xtal display default");
+    for (const char* n : {"Mode007-04-01", "Mode007-04-02", "Mode007-04-04"}) values(n);
+    for (int i = 1; i <= 4; ++i) line("StaticMode007-04-0" + std::to_string(i));
+
+    const uint32_t tags = static_cast<uint32_t>(b.d.size());
+    std::vector<std::pair<uint32_t, std::string>> names = {{kMenuData, "menudata"}, {kFrame, "frame"}, {kMenu, "menu"}, {kItem, "menuitemtext"},
+                                                           {kStatic, "statictext"}, {kSelect, "selectvalue"}, {kChoice, "selectvalueitem"}};
+    for (uint32_t i = 0; i < std::size(events); ++i) names.emplace_back(kEvents + i, events[i]);
+    b.table(names);
+    const uint32_t attributes = static_cast<uint32_t>(b.d.size());
+    b.table({{kName, "name"}, {kText, "text"}, {kTextId, "textid"}, {kValue, "value"}, {kDefault, "default"}});
+    for (int i = 0; i < 4; ++i) {
+        b.d[8 + i] = static_cast<uint8_t>(tags >> (24 - 8 * i));
+        b.d[12 + i] = static_cast<uint8_t>(attributes >> (24 - 8 * i));
+    }
+    return b.d;
+}
+
+void test_graphics_menu() {
+    using menudata::SettingsScreen;
+    const menudata::SettingsMenu settings{"PICTURES", "How they are made.",
+                                          {{"FIRST", "Its line.", {"#4,524", "SOME", "MANY"}, 1}, {"#4,609", "#4,643", {}, 0}},
+                                          {{"WINDOW", "Its shape.", {"WIDE", "HIGH"}, 0}, {"DEPTH", "Its depth.", {"DEEP", "FLAT"}, 1}}};
+    const std::vector<uint8_t> file = options_menu();
+    const auto out = menudata::add_graphics_menu(file, settings);
+    check(out.has_value(), "graphics menu: OPTIONS get their row and screen, DISPLAY SETTINGS their rows");
+    if (!out) return;
+    const std::string_view o(reinterpret_cast<const char*>(out->data()), out->size());
+    const auto at = [&](std::string_view s, size_t from = 0) { return o.find(s, from); };
+    const auto in_order = [&](std::initializer_list<std::string_view> texts) {
+        size_t place = 0;
+        for (const std::string_view t : texts) {
+            place = at(t, place);
+            if (place == std::string_view::npos) return false;
+            ++place;
+        }
+        return true;
+    };
+    check(in_order({"MenuItemMode007-04", "xtal option 4", "MenuItemMode007-06", "PICTURES", "FrameMode007-06-01", "MenuItemMode007-05", "xtal option 5"}),
+          "graphics menu: the row in OPTIONS opens the screen, below DISPLAY SETTINGS");
+    check(in_order({"StaticMode007-04", "StaticMode007-05", "How they are made.", "StaticMode007-06"}), "graphics menu: its line in OPTIONS");
+    check(in_order({"FrameMode007-01-01", "FrameMode007-06-01", "MenuMode007-06-01", menudata::setting_label(SettingsScreen::kGraphics, 0), "FIRST",
+                    menudata::setting_label(SettingsScreen::kGraphics, 1), "4,609", menudata::setting_value(SettingsScreen::kGraphics, 0), "4,524",
+                    "SOME", "true", "MANY", menudata::setting_description(SettingsScreen::kGraphics, 0), "Its line.",
+                    menudata::setting_description(SettingsScreen::kGraphics, 1), "4,643", "FrameMode007-04-01"}),
+          "graphics menu: the screen, after GAME OPTIONS, with its rows, values and lines");
+    const size_t graphics = at("FrameMode007-06-01", at("FrameMode007-01-01")), display = at("FrameMode007-04-01", graphics);
+    const std::string_view screen = o.substr(graphics, display - graphics), other = o.substr(display);
+    check(screen.find("xtal") == std::string_view::npos && screen.find("MenuItemMode007-01") == std::string_view::npos,
+          "graphics menu: none of GAME OPTIONS' scripts and rows is left in it");
+    check(in_order({"FrameMode007-01-01", "xtal game OnFocus", "xtal game menu OnLoad", "GUARD DAMAGE", "xtal game default"}),
+          "graphics menu: GAME OPTIONS stay");
+    for (const char* event : {"open 0", "tick 0", "close 0", "default 0"})
+        check(screen.find(std::string(menudata::kSettingsReport) + event) != std::string_view::npos, "graphics menu: the screen tells the port");
+    for (const char* event : {"open 1", "tick 1", "close 1", "default 1"})
+        check(other.find(std::string(menudata::kSettingsReport) + event) != std::string_view::npos, "graphics menu: DISPLAY SETTINGS tell the port");
+    const auto after = [&](std::initializer_list<std::string> texts) {
+        size_t place = 0;
+        for (const std::string& t : texts) {
+            place = other.find(t, place);
+            if (place == std::string_view::npos) return false;
+            ++place;
+        }
+        return true;
+    };
+    check(after({"PLAY TYPE", menudata::setting_label(SettingsScreen::kDisplay, 0), "WINDOW", menudata::setting_label(SettingsScreen::kDisplay, 1), "DEPTH",
+                 "MenuItemMode007-04-03", "DEFAULT", "xtal display default", "SelectValueMenuItemMode007-04-04",
+                 menudata::setting_value(SettingsScreen::kDisplay, 0), "WIDE", menudata::setting_value(SettingsScreen::kDisplay, 1)}),
+          "graphics menu: DISPLAY SETTINGS' rows between its own and DEFAULT, whose script stays");
+    check(after({"StaticMode007-04-03", "line of StaticMode007-04-03", "StaticMode007-04-04", "Its shape.", "StaticMode007-04-05", "Its depth.",
+                 "StaticMode007-04-06", "line of StaticMode007-04-04"}),
+          "graphics menu: their lines take the rows' numbers");
+    check(after({"xtal display OnFocus", "xtal display OnEnter", "xtal display OnCancel"}), "graphics menu: DISPLAY SETTINGS' other scripts stay");
+    check(!menudata::add_graphics_menu(*out, settings), "graphics menu: not twice");
+    check(menudata::has_graphics_menu(*out) && !menudata::has_graphics_menu(file), "graphics menu: there, or not");
+    check(!menudata::add_graphics_menu(options_menu(false), settings), "graphics menu: another DISPLAY SETTINGS leaves the menus as they are");
+    check(!menudata::add_graphics_menu(offline_menu(), settings), "graphics menu: a file without OPTIONS");
+    auto many = settings;
+    many.graphics.insert(many.graphics.begin(), menudata::kMaxSettingRows, settings.graphics[0]);
+    check(!menudata::add_graphics_menu(file, many), "graphics menu: more rows than there is room for");
+}
 
 // ------------------------------------------------------------------ lettering
 
@@ -2086,6 +2223,7 @@ int main() {
     test_copyright_line();
     test_logo();
     test_menudata();
+    test_graphics_menu();
     test_lettering();
     if (g_failures == 0) std::printf("title_test: all passed\n");
     return g_failures == 0 ? 0 : 1;

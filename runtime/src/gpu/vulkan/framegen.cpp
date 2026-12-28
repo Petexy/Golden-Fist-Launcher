@@ -107,7 +107,7 @@ bool Renderer::framegen_create(FrameGen& x, VkExtent2D render, VkExtent2D output
     x.render = render;
     x.output = output;
     x.prepared = UINT64_MAX;
-    for (uint32_t i = 0; i + 1 < frames_per_frame_; ++i) {
+    for (uint32_t i = 0, shown = frames_per_frame_; i + 1 < shown; ++i) {
         if (x.pictures[i].image != VK_NULL_HANDLE) destroy_image(x.pictures[i]);
         x.pictures[i] = create_image(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, output.width, output.height, 1, 1,
                                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
@@ -189,6 +189,15 @@ void Renderer::framegen_wake() {
     gpu::set_upscaling(true);
     forget_extra_frame_times();
     gpu_trying_ = 2; // (the second window decides: want_replays)
+}
+
+// No generation and nothing remembered of one: another start follows (or none).
+void Renderer::framegen_end() {
+    framegen_stop();
+    framegen_rest_ = 0;
+    framegen_next_rest_ = kRest;
+    framegen_failed_.clear();
+    framegen_slow_ = false;
 }
 
 void Renderer::framegen_stop() {

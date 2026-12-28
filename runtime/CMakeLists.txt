@@ -51,6 +51,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/formats.cpp
     src/gpu/vulkan/guest_caches.cpp
     src/gpu/vulkan/interpolate.cpp
+    src/gpu/vulkan/live_settings.cpp
     src/gpu/room_light.cpp
     src/gpu/studio.cpp
     src/gpu/vulkan/room_tracer.cpp
@@ -114,6 +115,7 @@ add_library(cafe_runtime OBJECT
     src/title/unseen.cpp
     src/title/presentation.cpp
     src/title/roster.cpp
+    src/title/graphics_menu.cpp
     src/title/solo_ghost.cpp
     src/title/transformation.cpp
     src/title/warp.cpp
@@ -250,6 +252,7 @@ add_library(cafe_title STATIC
     src/title/command_list.cpp
     src/title/draw.cpp
     src/title/font.cpp
+    src/title/graphics_rows.cpp
     src/title/image.cpp
     src/title/item_names.cpp
     src/title/language.cpp

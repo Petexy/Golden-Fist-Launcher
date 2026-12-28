@@ -332,6 +332,22 @@ void DisplayController::load() {
     error_.clear();
 }
 
+bool DisplayController::read_again() {
+    const display::Loaded loaded = display::load(file_);
+    if (!loaded.error.empty()) return false;
+    note_.clear();
+    if (loaded.settings == settings_) return false;
+    settings_ = loaded.settings;
+    moved_.reset();
+    return true;
+}
+
+bool DisplayController::look(double now) {
+    if (now < look_) return false;
+    look_ = now + kLookSeconds;
+    return read_again();
+}
+
 bool DisplayController::change(const display::Settings& wanted) {
     if (wanted == settings_) return true;
     std::string error;
@@ -351,6 +367,7 @@ bool DisplayController::change(const display::Settings& wanted) {
 }
 
 bool DisplayController::set(std::string_view id, int value) {
+    read_again();
     display::Settings wanted = settings_;
     if (id == "fullscreen")
         wanted.fullscreen = value != 0;
@@ -385,24 +402,28 @@ bool DisplayController::set(std::string_view id, int value) {
 }
 
 bool DisplayController::set_upscaler(display::Upscaler upscaler) {
+    read_again();
     display::Settings wanted = settings_;
     wanted.upscaler = upscaler;
     return change(wanted);
 }
 
 bool DisplayController::set_upscale_to(display::Resolution target) {
+    read_again();
     display::Settings wanted = settings_;
     wanted.upscale_to = target;
     return change(wanted);
 }
 
 bool DisplayController::set_sharpness(uint32_t percent) {
+    read_again();
     display::Settings wanted = settings_;
     wanted.sharpness = percent;
     return change(wanted);
 }
 
 bool DisplayController::performance() {
+    read_again();
     // (With upscaling on, its target is still made from the 1280 x 720 drawn: every target is at least that.)
     display::Settings wanted = settings_;
     wanted.resolution = display::Resolution::k720;
@@ -412,7 +433,10 @@ bool DisplayController::performance() {
 }
 
 #if defined(__ANDROID__)
-bool DisplayController::graphics(GpuTier tier) { return change(with_graphics(settings_, tier)); }
+bool DisplayController::graphics(GpuTier tier) {
+    read_again();
+    return change(with_graphics(settings_, tier));
+}
 #endif
 
 display::Settings DisplayController::read() const { return display::load(file_).settings; }
