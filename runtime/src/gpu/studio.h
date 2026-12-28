@@ -59,6 +59,23 @@ struct Strength {
     float slant = 3, rough = 0.35f; // the rim: how fast it fades towards the middle of a body, how blurred the wall is in it
 };
 
+// The select screen's lamps, all in one place (world, mm: the first picked stand at x -+450, z 0, the second ones at x -+1110,
+// z -700, the largest as far back as Light::kBehind, and the camera looks along -z from 5.2 m in front). The title's own light
+// there (title/select_light.cpp) takes its directions and colours from here too.
+struct StandLamp {
+    float place[3], at[3]; // (it looks at that)
+    float tint[3], gives;  // on a white surface that faces it there: 1 is as bright as white is on the screen
+    float radius;
+    float left, right;     // how much of it the left team has, the right one
+};
+enum { kStandKey, kStandFill, kStandRed, kStandBlue, kStandLamps };
+constexpr StandLamp kStand[kStandLamps] = {
+    {{0, 3400, 1900}, {0, 1300, -200}, {1.02f, 1, 0.95f}, 0.75f, 450, 1, 1},            // the key: top middle, a little in front
+    {{0, 900, 4300}, {0, 1200, 0}, {0.97f, 0.98f, 1.05f}, 0.09f, 900, 1, 1},            // from the camera, low and faint: no black
+    {{-3600, 1000, -8500}, {-800, 1200, -2500}, {1, 0.36f, 0.42f}, 1, 900, 1, 0},       // the red corner's edge, behind the largest fighter
+    {{3600, 1000, -8500}, {800, 1200, -2500}, {0.45f, 0.62f, 1}, 1, 900, 0, 1},         // the blue one's
+};
+
 constexpr uint32_t kLamps = 8, kBulbs = 16, kTriangles = 2 * kAcross * kUp;
 
 // Its light from picture to picture.
@@ -82,6 +99,7 @@ public:
         float rim[2 + kAcross * kUp][4]; // the wall's lower left corner and width; strength, slant, rough, height; its cells
     };
     void tables(const float at[3], Tables& out) const; // (`at`: where the room stands in this picture)
+    static constexpr float kChest = 1250;   // the height the lamps are for: the picture's middle
 
 private:
     Strength strength_;

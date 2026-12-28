@@ -116,6 +116,7 @@ add_library(cafe_runtime OBJECT
     src/title/unseen.cpp
     src/title/presentation.cpp
     src/title/roster.cpp
+    src/title/select_light.cpp
     src/title/select_models.cpp
     src/title/graphics_menu.cpp
     src/title/solo_ghost.cpp

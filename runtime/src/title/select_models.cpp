@@ -28,6 +28,8 @@
 
 #include "title/select_models.h"
 
+#include "title/select_light.h"
+
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
 #include "cafe/runtime.h"
@@ -209,6 +211,7 @@ PPC_FUNC(sub_0715F33C) { // each frame while picking and on the way out: the pic
 PPC_FUNC(sub_085195C0);
 PPC_FUNC(sub_0715ECB8_orig);
 PPC_FUNC(sub_0715ECB8) { // its draw: with the 3D scene
+    if (on()) cafe::title::select_light::screen_drawn();
     if (!scene_on()) {
         sub_0715ECB8_orig(ctx, base);
         return;

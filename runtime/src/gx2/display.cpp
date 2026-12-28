@@ -117,11 +117,15 @@ void GX2CopyColorBufferToScanBuffer(ColorBuffer* buffer, uint32_t target) {
 
 bool g_heads_sent = false; // with this frame's commands (under the ApiLock)
 HeadsHook g_heads_hook = nullptr;
+SelectHook g_select_hook = nullptr;
+bool g_select_told = false; // (what the renderer was told last)
 
 void GX2SwapScanBuffers() {
     {
         ApiLock lock;
         gpu::note_swap_requested();
+        const bool select = g_select_hook != nullptr && g_select_hook();
+        if (std::exchange(g_select_told, select) != select) write_packet(pm4::kHleSelectScreen, {select ? 1u : 0u});
         // (the battle frame the title has run when it shows this one: TTT2_CAPTURE_FIGHT, a test's; 0 without it)
         static const bool fight_frames = std::getenv("TTT2_CAPTURE_FIGHT") != nullptr;
         write_packet(pm4::kHleSwapBuffers, {fight_frames ? static_cast<uint32_t>(os::fight_frame()) : 0u});
@@ -195,6 +199,7 @@ void send_unseen(uint32_t as, uint32_t token) {
 }
 
 void set_heads_hook(HeadsHook hook) { g_heads_hook = hook; }
+void set_select_hook(SelectHook hook) { g_select_hook = hook; }
 
 void init_display() {
     g_tv = {};

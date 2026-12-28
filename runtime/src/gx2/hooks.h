@@ -26,4 +26,9 @@ void set_heads_hook(HeadsHook hook);
 // 0: it is seen again (gpu::unseen_through() says `token` once that is read).
 void send_unseen(uint32_t as, uint32_t token);
 
+// Asked at each swap: whether the next picture is the select screen's, with its fighters as models. What it says goes to the
+// renderer with the frame's commands (gpu::select_screen()). (Set by title/select_light.cpp; null: never.)
+using SelectHook = bool (*)();
+void set_select_hook(SelectHook hook);
+
 } // namespace cafe::gx2
