@@ -20,8 +20,8 @@ import types
 from . import InputError, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
 from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, namecall, outfits, particles, prefabs8, snakes8, sounds, subtitles, summons8, tagsystem, \
-    tiger, voice, wardrobe, weapons
+    movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, snakes8, sounds, subtitles, summons8, \
+    tagsystem, tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
@@ -792,6 +792,7 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
         c.subtitles = shown             # (... and show its own subtitles)
         c.voices8 = voices8 or {}           # her moves' Tekken 8 voices -> the TTT2 voices of the same lines
         c.effects = effects                 # her moves' sound effects (tekken8/sounds.py)
+        c.select_moves = _select_moves(source, d, converter, bon, sub)
         if snakes:                          # (their clips in part 3 of the motion pack, started as a tiger's)
             c.part3, c.opt_anims = snakes.part3(plan, bone.read(bon))
         if prefab_plan:                     # (likewise)
@@ -890,6 +891,16 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
     if mvl is None:
         sub('no command list of %s\'s own: Practice shows %s\'s' % (d.NAME, d.DONOR))
     return moves, motions, xml, effect_files, mvl
+
+
+def _select_moves(source, d, converter, bon, log):
+    """The fighter's animation on Tekken 8's select screen as moves (convert/select8.py), none if it has none or it can
+    not be read: the select screen then shows what it shows for the others."""
+    try:
+        return select8.moves(source.store, d.TEKKEN8_CODE, converter, bone.read(bon), log=log)
+    except (ValueError, KeyError, IndexError, NotImplementedError, struct.error) as error:
+        log('WARNING: the animation of the select screen could not be converted (%s)' % error)
+        return []
 
 
 def _command_ref(c):
