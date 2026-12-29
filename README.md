@@ -120,7 +120,7 @@ its graphics on Vulkan, at up to 240 frames per second and 5K ([how it works](do
 ### More to play
 
 - **Deep snow in Arctic Dream** that the fighters' steps and falls push through, which the Wii U game never shows.
-- **The fighters you pick stand on the select screen in 3D**, with their taunt (an option, on by default).
+- **The fighters you pick stand on the select and VS screens in 3D**, with their taunt (an option, on by default).
 - **Graphics settings in the game's own OPTIONS**: upscaling, resolution, frame rate, ray tracing and more, changed
   while the game runs.
 - **Solo Ghost Battle**: a new Offline mode, Ghost Battle fought one on one.

@@ -1327,8 +1327,8 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         v.display.push_back(setting("select-models", ActionKind::kSwitch,
                                     tr("settings.select_models", "3D Fighters on Select"),
                                     tr("settings.select_models_about",
-                                       "The fighters you pick stand on the select screen as 3D models, with their "
-                                       "taunt. Off: their pictures only, as on the Wii U."),
+                                       "The fighters you pick stand on the select and VS screens as 3D models, with "
+                                       "their taunt. Off: their pictures only, as on the Wii U."),
                                     s.select_models));
         v.display.push_back(setting("async-shaders", ActionKind::kSwitch,
                                     tr("settings.async_shaders", "Shaders in the background"),

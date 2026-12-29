@@ -25,6 +25,10 @@
 // The fighters' moves draw from the title's random numbers (+540, a move's
 // variant); the numbers are put back after each frame here, so that what
 // comes after (the random stage) is what it is without the models.
+//
+// The VS screen before the fight shows them in the same way, as soon as all
+// are loaded (below: versus_frame). docs/ARCHITECTURE.md, "Fighters as
+// models on the select screen", has all of it.
 
 #include "title/select_models.h"
 

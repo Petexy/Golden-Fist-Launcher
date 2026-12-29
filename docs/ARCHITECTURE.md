@@ -2145,7 +2145,10 @@ the blocks built and, every 300 frames, the blocks drawn.
 ## Fighters as models on the select screen
 
 A fighter picked on the character select screen stands there as a model, in
-place of the big picture (`title/select_models.cpp`). The title loads a
+place of the big picture (`title/select_models.cpp`): he comes out of a white
+flash while his picture fades, shows himself with his taunt, looking at the
+camera, and then stands in his stance, looking at the other team. The VS
+screen before the fight changes to the four of them as well. The title loads a
 fighter's files from the pick on (`sub_0715F33C` asks the loader for the
 picked records' slots every frame), so the model is there about a second
 later and nothing more is loaded for it. What the title does not do on this
@@ -2155,7 +2158,8 @@ model stands there.
 
 - **Slots**: bit 0 is the player, bit 1 the member (0 player 1's first, 1
   player 2's first, 2 player 1's second, 3 player 2's second). A slot nobody
-  is picked for holds the title's dummy.
+  is picked for holds the title's dummy. Mokujin and Combot, who fight with
+  others' moves, are lent some here (`lends_moves`).
 - **A picked fighter** is put into the situation CUSTOMIZE shows fighters in
   (kind 27), alone: the title's set-up for all four (`sub_039C2DB0`) wants all
   four there. `sub_041CF4B4` resets the player and reads the record,
@@ -2163,11 +2167,38 @@ model stands there.
   runs as a battle's does, for this fighter alone: the move (`sub_0414FA10`),
   the pose (`sub_065D9FC0`, with the look of head and eyes), the model's place
   (`sub_0348FEF0`). A model is skinned and drawn while the player's +996 is 1.
+  He stays unseen for his first 20 frames: hair and clothes come to rest.
+- **How he shows himself**: his taunt, by name (`kTaunts`; most of the title's
+  fighters have none), else his short pose of the team intro (`<xx>_sls` on
+  the left, `<xx>_srs` on the right). The screen waits for the last one to
+  finish before it goes on; a button skips that, as always.
+- **His voice** (`title/select_voice.cpp`): what the taunt says in a fight, once
+  the announcer has called the name (the calls are played with a handle, which
+  tells when they are over). The sound bank of his voice is asked for as the
+  match does it, into the list the match uses for his slot, and given back when
+  the screen gives back its own sounds. The poses are silent.
+- **Where he stands**: the first of a team in front, the second behind and
+  further out (`kPlaces`). A tall or broad one stands further back, a short one
+  higher (`place`: measured in his pose; wings and spikes by `kBroader`).
 - **The camera**: the scene is drawn with the camera manager's current one, one
   of its list; `sub_060AEC38` makes one current and makes its matrices.
+- **The background** is the screen's own, a picture over the whole screen that
+  would hide them: the renderer puts it behind the scene
+  (`gpu/vulkan/backdrop.cpp`), with whatever the title draws before it (a ghost
+  battle's rank panel, on the VS screen).
+- **The picture's effects** (sunbeams, glare, brightness) are the stage's, and
+  the coming one is loaded behind the VS screen: the title's own reset
+  (`sub_04E92274`) takes them out for this picture, and they are put back.
 - **The random numbers** the fighters' moves draw (+540, a move's variant) come
   from the title's: they are put back after each frame here, so that what
   comes after, the random stage for one, is what it is without the models.
+- **The VS screen** (`sub_06F27EB4`, its movie's frame) lasts as long as
+  without them. As soon as all four are loaded they stand there in their
+  stance; is one late, the pictures stay. The title has set the fight up by
+  then: the players' records are kept and put back when the screen is over, so
+  the fight begins as without the models.
+- **Where it stays as it was**: online, in Team Battle's select screen (its
+  teams stand there as small faces) and in the title's demonstration.
 
 display.ini's `select_models = no` (3D Fighters on Select in the launcher's
 Settings > Display and in DISPLAY SETTINGS) or `TTT2_SELECT_MODELS=0` leaves
@@ -4696,7 +4727,9 @@ debugging:
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
 | `TTT2_DEEP_SNOW=0` or `1` | Arctic Dream without its deep snow, as the Wii U game has it, or with it (over display.ini's `deep_snow`); `TTT2_TRACE_SNOW=1` logs the snow's blocks |
-| `TTT2_SELECT_MODELS=0` or `1` | the select screen without the picked fighters' models, as the Wii U game has it, or with them (over display.ini's `select_models`) |
+| `TTT2_SELECT_MODELS=0` or `1` | the select and VS screens without the picked fighters' models, as the Wii U game has it, or with them (over display.ini's `select_models`) |
+| `TTT2_SELECT_CAST=a,b,c,d;...` | these fighters (by record number, one of each slot) stand on the select screen four after four, as if picked, without the 2D layer |
+| `TTT2_TRACE_SELECT=1` | the select and VS screens' fighters: the move each shows himself with, where he stands, his voice, what the VS screen waits for |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

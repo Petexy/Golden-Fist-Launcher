@@ -353,7 +353,7 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         const Section models = {
             {"label", {{"t", "3D Fighters on Select"}}, {}},
             {"label",
-             {{"t", "The fighters you pick stand on the select screen as 3D models, with their taunt. Off: their "
+             {{"t", "The fighters you pick stand on the select and VS screens as 3D models, with their taunt. Off: their "
                     "pictures only, as on the Wii U."},
               {"tone", "dim"}},
              {}},
@@ -788,7 +788,7 @@ const TkDifference kTkDifferences[] = {
      "I18"},
     // I25 Display's 3D Fighters on Select.
     {false, "settings",
-     "3D Fighters on Select|The fighters you pick stand on the select screen as 3D models, with their taunt\\. Off: "
+     "3D Fighters on Select|The fighters you pick stand on the select and VS screens as 3D models, with their taunt\\. Off: "
      "their pictures only, as on the Wii U\\.",
      "I25"},
     // I19 Display's Upscaling and Upscale to (Windows: FSR 4 offered; not where these tests run on ARM64).

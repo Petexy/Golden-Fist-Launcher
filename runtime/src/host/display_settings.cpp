@@ -503,7 +503,7 @@ std::string format(const Settings& settings) {
     text += std::string("deep_snow = ") + (settings.deep_snow ? "yes" : "no") +
             "  # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)\n";
     text += std::string("select_models = ") + (settings.select_models ? "yes" : "no") +
-            "  # yes: picked fighters stand on the select screen as 3D models, with their taunt; no: their pictures only\n";
+            "  # yes: picked fighters stand on the select and VS screens as 3D models, with their taunt; no: their pictures only\n";
     text += std::string("dlss5 = ") + (settings.dlss5 ? "on" : "off") +
             "  # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)\n";
     text += "ray_tracing = " + std::string(name_of(settings.ray_tracing)) +

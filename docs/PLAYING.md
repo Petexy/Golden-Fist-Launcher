@@ -288,8 +288,8 @@ same), and whether Arctic Dream has its deep snow, which the fighters' steps
 and falls push through (Deep snow: on by default on a PC; off on a phone,
 where only the High graphics turn it on; off, the stage keeps the flat snow
 of the Wii U game), and whether the fighters you pick stand on the select
-screen as 3D models, with their taunt (3D Fighters on Select: on by default;
-off, the screen shows their pictures only, as on the Wii U). Two
+and VS screens as 3D models, with their taunt (3D Fighters on Select: on by
+default; off, the screens show their pictures only, as on the Wii U). Two
 more are about the short stops the first time something is shown, while
 its shader is made for your graphics card (once per PC, and again after a
 graphics driver update): "Shaders in the background" lets the game go on
@@ -314,7 +314,7 @@ precompile_shaders = yes    # yes: the launcher prepares the shaders seen on thi
 picture = fill              # fill: on a screen that is not 16:9 the game fills it, HUD and menus 16:9 in the middle; 16:9: black bars
 fighter_detail = full       # full, or reduced: added fighters with lighter models that look the same (phones: reduced)
 deep_snow = yes             # yes: Arctic Dream's deep snow, which the fighters push through; no: the stage's flat snow (phones: no)
-select_models = yes         # yes: picked fighters stand on the select screen as 3D models, with their taunt; no: their pictures only
+select_models = yes         # yes: picked fighters stand on the select and VS screens as 3D models, with their taunt; no: their pictures only
 dlss5 = off                 # on: Neural Rendering (DLSS 5), on RDNA 4 (AMD Radeon RX 9000 series) once the launcher has got it (computers)
 ray_tracing = off           # off, low or high: the fights lit by rays from each stage's own lamps, where the graphics card or a phone's chip has ray tracing
 ```
