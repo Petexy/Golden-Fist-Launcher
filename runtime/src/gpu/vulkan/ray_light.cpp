@@ -1870,7 +1870,10 @@ void Renderer::light_made() {
         return;
     }
     if (light != nullptr) {
-        if (studio) return; // (its second place: once the intro is over)
+        if (studio) { // (its second place; both get their pictures as the stage is shown: light_hand_on. The load screen waits for it, and its fighters stand in the studio)
+            if (light->places[1] == nullptr) light->places[1] = light_making_->made_broken.exchange(nullptr);
+            return;
+        }
         // (Its second place. Something may have broken before it was there: the title shows it in its own light
         // then, and goes on so until the scene ends or its camera jumps, so that nobody sees the light change.)
         LightMaking& making = *light_making_;

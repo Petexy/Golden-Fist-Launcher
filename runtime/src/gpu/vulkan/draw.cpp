@@ -2325,7 +2325,7 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
             const ShaderModule* const ps = shader(Stage::kPixel, regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, 0, 0, env, false, how);
             if (v == nullptr || ps == nullptr) return nullptr;
             const Pipeline* const pipe = pipeline(regs, v, ps, formats, color_count, depth ? depth->image.format : VK_FORMAT_UNDEFINED, topology_class, faded);
-            if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job), pipe->unseen = true;
+            if (pipe != nullptr && pipe->job) (select_try_ ? select_jobs_ : unseen_jobs_).push_back(pipe->job), pipe->unseen = true;
             return pipe;
         };
         const Pipeline* const pipe = ready(vs, ps_env, lit ? &light : nullptr, false);
@@ -2349,11 +2349,12 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
             }
         }
     }
+    compile_inline_ = inline_before;
+    together_ = together_before;
+    if (select_try_) return; // (the match's are counted)
     if (unseen_draws_++ == 0) unseen_since_ = unseen_there_ = begun;
     unseen_last_ = frame_number_;
     unseen_new_ += static_cast<uint32_t>(pipelines_.size() - before);
-    compile_inline_ = inline_before;
-    together_ = together_before;
     unseen_ms_ += now_ms() - begun;
 }
 

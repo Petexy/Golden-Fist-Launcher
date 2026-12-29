@@ -2172,6 +2172,12 @@ model stands there.
   the pose (`sub_065D9FC0`, with the look of head and eyes), the model's place
   (`sub_0348FEF0`). A model is skinned and drawn while the player's +996 is 1.
   He stays unseen for his first 20 frames: hair and clothes come to rest.
+- **His shaders**, with ray traced light: the first time somebody is shown the
+  driver takes half a second to two for them. In his third unseen frame he is
+  drawn as he will stand there, in a picture whose whole scene is "unseen"
+  (`gpu::kUnseenSelect`; see `title/unseen.cpp` above) and which is not shown.
+  They are made on the light's own workers, and his art stays until they are
+  there (`gpu::select_ready`), 5 s at most. The VS screen does the same.
 - **How he shows himself**: his taunt, by name (`kTaunts`; most of the title's
   fighters have none), else his short pose of the team intro (`<xx>_sls` on
   the left, `<xx>_srs` on the right). The screen waits for the last one to
@@ -2201,6 +2207,13 @@ model stands there.
   stance; is one late, the pictures stay. The title has set the fight up by
   then: the players' records are kept and put back when the screen is over, so
   the fight begins as without the models.
+  Two things of the coming fight are made ready behind it, and both had to
+  learn of the models: a fighter who stood on the select screen still has the
+  vertices of there, so the unseen drawing gives every fighter its stand-in
+  (`unseen.cpp`), or the fight would make all his shaders once more in its
+  first pictures; and the stage's second place, the one behind a break, is
+  taken over while the models' lamps are on (`light_made`), or the load screen
+  would wait 10 s for it in vain and the fight be without the traced light.
 - **Where it stays as it was**: online, in Team Battle's select screen (its
   teams stand there as small faces) and in the title's demonstration.
 

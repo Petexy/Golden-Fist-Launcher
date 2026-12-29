@@ -40,6 +40,7 @@
 #include "cafe/runtime.h"
 #include "cafe/sysmem.h"
 #include "gpu/gpu.h"
+#include "gpu/light_wait.h"
 #include "host/display_settings.h"
 
 #include <algorithm>
@@ -98,6 +99,8 @@ struct Slot {
     float off[2] = {};        // where his chest is from his place (x, z), followed slowly
     uint32_t name = 0;        // the clip of his name, where the movie has it across, and where it was put
     float name_at = 0, name_put = 0;
+    uint32_t tried = 0; // the picture that asked for his shaders
+    int waited = 0;     // frames he stayed unseen longer, until they were there
 };
 
 // Where the first and the second of a team stand: how far from the middle
@@ -110,6 +113,9 @@ constexpr Place kPlaces[2] = {{0.086f, 0}, {0.188f, -700}};
 constexpr float kNames[2] = {60, 0}, kVersusNames[2] = {20, 10};
 constexpr float kEyeAt[3] = {0, 1290, 5200}, kLooksAt[3] = {0, 1165, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
 constexpr int kHidden = 20;  // frames a fighter moves unseen first: his hair and clothes come to rest
+// .. and in one of them he is drawn as he will be, in a picture that is not shown: the traced light's shaders take the driver
+// half a second to two the first time, and they are made beside the game, with his art still there. (At most so long.)
+constexpr int kTries = 2, kLongestWait = 300;
 constexpr float kFlash = 12; // frames a fighter comes out of the white
 constexpr float kArtFades = 12; // ... and his art fades
 
@@ -117,6 +123,7 @@ Slot g_slots[4];
 uint32_t g_movie = 0; // the screen's movie: its task
 int g_runs = 0;       // draws until the scene is off: the screen's frames keep it on
 std::atomic<bool> g_scene{false};
+std::atomic<uint32_t> g_trying{0}; // (this picture's number, where it is such a one)
 
 // The player's choice (display.ini's select_models), or TTT2_SELECT_MODELS (0 or 1) in its place. The game's Options
 // change it while the game runs: off, the scene of the select screen before must not stay.
@@ -482,6 +489,8 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
     if (!models || !loader() || !system) return;
     const uint32_t random[2] = {ld(system + 16), ld(system + 20)};
     if (!versus) select_voice::frame(ctx, records, kNoRecord);
+    static uint32_t tries = 0;
+    g_trying = 0;
     for (uint32_t slot = 0; slot < 4; ++slot) {
         const uint32_t record = records[slot], player = call(ctx, 0x05C5EF74, {slot});
         Slot& s = g_slots[slot];
@@ -511,7 +520,12 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
             start_move(ctx, player, kStance);
         }
         st(player + kShown, 1); // (from the start, at first quite transparent: only of one who is shown the hair and clothes move)
-        stf(player + kColour + 12, s.frames < kHidden ? 0.0f : 1.0f);
+        const bool tries_now = s.frames == kTries && gpu::light_wait().served();
+        if (tries_now) {
+            if (g_trying == 0) g_trying = ++tries;
+            s.tried = tries;
+        }
+        stf(player + kColour + 12, s.frames < kHidden && !tries_now ? 0.0f : 1.0f);
         const float gain = 1 + 14 * std::pow(std::max(0.0f, 1 - static_cast<float>(std::max(0, s.frames - kHidden)) / kFlash), 2.0f);
         for (uint32_t i = 0; i < 3; ++i) stf(player + kColour + 4 * i, gain);
         const float away[3] = {-side * 3000, 1500, 300};
@@ -525,7 +539,9 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
         for (uint32_t face : {7940u, 7944u, 7948u})
             if (const uint32_t at_face = ld(player + face)) call(ctx, ld(ld(at_face + 36) + 28), {at_face});
         for (uint32_t fingers : {0x03B7E078u, 0x03B7E0C0u, 0x03B7E108u, 0x03B7E150u, 0x03B7E198u, 0x03B7E1E0u}) call(ctx, fingers, {player});
-        ++s.frames;
+        if (s.frames == kHidden - 1 && gpu::select_ready() < s.tried && s.waited < kLongestWait) ++s.waited;
+        else if (++s.frames == kHidden && s.waited != 0 && trace())
+            std::fprintf(stderr, "ttt2: select models: slot %u: his shaders were there %d frames later\n", slot, s.waited);
         g_scene = true;
     }
     st(system + 16, random[0]), st(system + 20, random[1]);
@@ -564,6 +580,7 @@ void run_cast(PPCContext& ctx, uint32_t screen) {
 } // namespace
 
 bool scene_on() { return g_scene; }
+uint32_t trying() { return g_trying; }
 
 // The arts are clips of the screen's movie, each the art in its frame
 // (depth 0), flashes over it (1, 2) and the fighter's name (3 or 4). Of a

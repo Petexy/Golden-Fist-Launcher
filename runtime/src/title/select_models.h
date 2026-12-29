@@ -12,6 +12,10 @@ namespace cafe::title::select_models {
 // side as well (the backdrop, the light).
 bool scene_on();
 
+// Not 0: this picture is one of a fighter as he will stand there, for his
+// shaders' sake; it is not shown (gpu::kUnseenSelect, title/unseen.cpp).
+uint32_t trying();
+
 // After the title placed the four big arts for this picture (roster.cpp):
 // those of the fighters who stand there as models are taken away.
 void arts_placed(PPCContext& ctx);

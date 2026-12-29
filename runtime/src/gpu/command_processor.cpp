@@ -337,7 +337,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         case pm4::kDrawIndexAuto: g_backend->draw_unseen(*g_regs, {Draw::kAuto, arg(0), 0, (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], (arg(1) & (1u << 6)) != 0}, fight); return;
         case pm4::kDrawIndex2: g_backend->draw_unseen(*g_regs, {Draw::kIndexBuffer, arg(3), arg(1), (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], false}, fight); return;
         case pm4::kDrawIndexImmd: g_backend->draw_unseen(*g_regs, {Draw::kImmediate, arg(0), payload + 8, (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], false}, fight); return;
-        case pm4::kHleSwapBuffers: g_unseen = 0; break; // (never: its end was lost)
+        case pm4::kHleSwapBuffers: g_unseen = 0; break; // (the select screen's; else never: its end was lost)
         default: break;
         }
     }
@@ -347,6 +347,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
     case pm4::kHleUnseen:
         g_unseen = arg(0);
         if (g_unseen == 0) g_unseen_through = arg(1);
+        if (g_unseen == kUnseenSelect) g_backend->select_try(arg(1));
         break;
     case pm4::kHleSelectScreen: select_screen() = arg(0) != 0; break;
     case pm4::kContextControl:
@@ -704,6 +705,10 @@ uint64_t last_submitted_timestamp() {
 }
 
 uint32_t unseen_through() { return g_unseen_through; }
+std::atomic<uint32_t>& select_ready() {
+    static std::atomic<uint32_t> through{0};
+    return through;
+}
 
 uint64_t retired_timestamp() {
     os::KernelLock lock(os::kernel_mutex());

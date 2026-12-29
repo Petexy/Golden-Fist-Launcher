@@ -242,6 +242,7 @@ public:
     const char* name() const override { return "Vulkan"; }
     void draw(const Registers& regs, const Draw& draw) override;
     void draw_unseen(const Registers& regs, const Draw& draw, bool fight) override;
+    void select_try(uint32_t token) override { select_try_ = true, select_token_ = token; }
     void clear_color(const Registers& regs, const gx2::ColorBuffer& buffer, const float rgba[4]) override;
     void clear_depth_stencil(const Registers& regs, const gx2::DepthBuffer& buffer, uint32_t flags, float depth,
                              uint32_t stencil) override;
@@ -1879,6 +1880,9 @@ private:
     bool unseen_settled();
     void ahead_begin();
     std::vector<JobPool::Ref> unseen_jobs_; // what draw_unseen() began
+    std::vector<JobPool::Ref> select_jobs_; // .. for the select screen's fighters
+    bool select_try_ = false;               // this picture's are those: it is not shown
+    uint32_t select_token_ = 0;
     std::unordered_map<uint64_t, bool> unseen_panes_; // by the pixel shader's key: one of a fighter's, and not hair
     std::unordered_set<const Pipeline*> unseen_fades_; // whose faded forms were begun too
     uint32_t unseen_draws_ = 0, unseen_new_ = 0; // (since the last time some were left: for the log)
