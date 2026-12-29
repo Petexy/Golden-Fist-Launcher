@@ -96,16 +96,11 @@ int main() {
         const auto mixed = read({vpad::kRight, -0.2f, 0.25f});
         check(mixed.lx == 1 && mixed.ly == 0.25f, "digital axis overrides analog drift without changing the other axis");
         read({});
-        arm_select_chord(true);
-        const auto chord = read({vpad::kMinus | vpad::kB, -1, 0});
-        check(!(chord.hold & vpad::kMinus) && (chord.hold & vpad::kLeft),
-              "practice Select chord is consumed while leverless movement remains available");
-        check(take_select_chord() && !take_select_chord(), "practice chord is delivered exactly once");
         read({});
         const auto start = read({vpad::kPlus, 1, 0});
         check((start.hold & vpad::kPlus) && (start.hold & vpad::kRight),
               "Start remains available alongside leverless movement");
-        std::puts("VPAD leverless DP/LS, diagonals, attacks, transitions, opposite directions, analog input and Select chord passed");
+        std::puts("Controller input checks passed");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "FAIL: %s\n", e.what());

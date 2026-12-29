@@ -101,6 +101,14 @@ target_link_libraries(title_test PRIVATE cafe_title)
 target_compile_options(title_test PRIVATE -Wall -Wextra)
 add_test(NAME title_test COMMAND title_test)
 
+# Select+L/R stays visible to the game's Practice UI but is removed from the
+# fighter's mapped attacks; Select+3 and unchorded shoulders stay unchanged.
+add_executable(practice_input_test practice_input_test.cpp)
+target_include_directories(practice_input_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(practice_input_test PRIVATE cxx_std_20)
+target_compile_options(practice_input_test PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME practice_input_test COMMAND practice_input_test)
+
 # The GamePad's touch screen on a computer: window points as points of the
 # picture (letterboxing, scale), the stick's cursor (host/touch_screen.h).
 add_executable(touch_screen_test touch_screen_test.cpp)
