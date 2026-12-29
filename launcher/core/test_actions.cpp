@@ -158,7 +158,7 @@ std::optional<std::vector<TestAction>> parse_test_actions(std::string_view text,
             if (colon != std::string::npos) a.args = {rest};
             ok = colon == std::string::npos || !rest.empty();
         } else if (a.name == "press" || a.name == "pad" || a.name == "steam" || a.name == "steam-key" ||
-                   a.name == "click" || a.name == "hover" || a.name == "tab") {
+                   a.name == "click" || a.name == "right-click" || a.name == "hover" || a.name == "tab") {
             // Input as the devices give it (the SDL launcher): press:<SDL key name>, pad:<button>, steam:<button>
             // (the pad's button and the key Steam types for it at once), steam-key:<button> (the same, the key
             // arriving first and the pad's report after the key's frame), click:<id>, hover:<id>, tab:<next|prev|

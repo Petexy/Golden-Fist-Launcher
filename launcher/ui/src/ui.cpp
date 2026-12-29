@@ -21,7 +21,7 @@ const char* event_name(EventKind k) {
     static const char* kNames[] = {"activate",     "refused",      "change",   "back",     "tab-prev",
                                    "tab-next",     "section-prev", "section-next", "context1", "context2",
                                    "menu",         "fullscreen",   "bump",     "click-outside", "focus",
-                                   "unlock"};
+                                   "secondary-click", "unlock"};
     return kNames[static_cast<int>(k)];
 }
 
@@ -754,6 +754,8 @@ void Ui::handle_mouse() {
     for (auto& [id, s] : states_) s.pressed = false;
     hovered_ = hover >= 0 ? nodes_[static_cast<std::size_t>(hover)].id : std::string();
     if (hover >= 0 && m.moved) set_focus(item_of_node(hover), Device::Mouse, true);
+    if (hover >= 0 && m.secondary && frame_.now >= pointer_held_until_)
+        events_.push_back({EventKind::SecondaryClick, hovered_, 0, Device::Mouse});
     // The wheel scrolls the page under the pointer - never a selector's value.
     if (m.wheel != 0 && scroller >= 0) {
         NodeState& st = states_[nodes_[static_cast<std::size_t>(scroller)].id];

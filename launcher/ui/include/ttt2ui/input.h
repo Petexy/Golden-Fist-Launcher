@@ -121,6 +121,7 @@ struct MouseState {
     bool down = false;           // button 1 held
     bool pressed = false;        // went down this frame
     bool released = false;       // went up this frame
+    bool secondary = false;      // right mouse button pressed this frame
     float wheel = 0;             // notches this frame (+ = up)
     bool inside = false;
     bool touch = false;          // the pointer is a finger (its last event came from a touch screen)
@@ -165,7 +166,7 @@ public:
     bool holding() const;
     // Whatever the next frame takes from it: actions, capture events, the mouse's motion, presses or wheel.
     bool pending() const {
-        return !actions_.empty() || !capture_.empty() || mouse_.moved || mouse_.pressed || mouse_.released ||
+        return !actions_.empty() || !capture_.empty() || mouse_.moved || mouse_.pressed || mouse_.released || mouse_.secondary ||
                mouse_.wheel != 0;
     }
     double next_repeat_time() const;

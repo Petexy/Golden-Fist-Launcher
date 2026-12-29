@@ -395,14 +395,15 @@ bool App::test_input(const std::string& name, const std::vector<std::string>& ar
                                    {"lt", pad::LeftTrigger, ""},         {"rt", pad::RightTrigger, ""},
                                    {"up", pad::DpadUp, "Up"},            {"down", pad::DpadDown, "Down"},
                                    {"left", pad::DpadLeft, "Left"},      {"right", pad::DpadRight, "Right"},
-                                   {"start", pad::Start, ""},            {"back", pad::Back, ""}};
+                                   {"start", pad::Start, ""},            {"back", pad::Back, ""},
+                                   {"leftstick", pad::LeftStick, ""},    {"rightstick", pad::RightStick, ""}};
     const auto button = [&](const std::string& b, double at) -> const PadName* {
         for (const PadName& p : pads) {
             if (b != p.name) continue;
             RawEvent down;
             down.kind = RawEvent::ButtonDown;
             down.device = Device::Gamepad;
-            down.device_id = 7;
+            down.device_id = test_pad_id_ ? test_pad_id_ : 7;
             down.code = p.button;
             down.pad_kind = Glyphs::Xbox;
             RawEvent up = down;
@@ -447,7 +448,7 @@ bool App::test_input(const std::string& name, const std::vector<std::string>& ar
         test_said(true, {});
         return true;
     }
-    if (name == "click" || name == "hover") {
+    if (name == "click" || name == "right-click" || name == "hover") {
         const Rect r = ui_->rect(arg);
         if (r.empty()) return test_said(false, "no " + arg + " on the screen"), true;
         const Vec2 c = r.center();
@@ -460,10 +461,10 @@ bool App::test_input(const std::string& name, const std::vector<std::string>& ar
         // (Real motion: far enough to count, and after the keyboard's navigation pause.)
         move.delta = {12, 0};
         test_raw_.push_back({t + 0.02, move});
-        if (name == "click") {
+        if (name != "hover") {
             RawEvent down = move;
             down.kind = RawEvent::MouseDown;
-            down.code = 1;
+            down.code = name == "right-click" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
             RawEvent up = down;
             up.kind = RawEvent::MouseUp;
             test_raw_.push_back({t + 0.05, down});

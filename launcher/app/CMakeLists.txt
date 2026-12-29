@@ -67,9 +67,12 @@ add_executable(ttt2-launcher
     home.cpp
     fighters.cpp
     settings_screen.cpp
+    gamepad_settings.cpp
+    ../../runtime/src/host/padmap.cpp
     picker.cpp
     tests_hooks.cpp
     backend_sdl.cpp)
+target_include_directories(ttt2-launcher PRIVATE ../../runtime/src ../../runtime/include)
 find_package(Threads REQUIRED)
 if(WIN32)
     target_sources(ttt2-launcher PRIVATE backend_windows.cpp windows_app.cpp)

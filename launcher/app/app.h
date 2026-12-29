@@ -15,6 +15,7 @@
 #include "launcher_ini.h"
 #include "sound_cues.h"
 #include "model.h"
+#include "host/padmap.h"
 #include "single_instance.h"
 #include "starter.h"
 #include "steps.h"
@@ -26,6 +27,7 @@
 #include "ttt2ui/widgets.h"
 #include "ttt2ui/window.h"
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <deque>
@@ -36,6 +38,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace launcher::app {
@@ -283,6 +286,19 @@ private:
     // ---- Settings (settings_screen.cpp)
     static constexpr double kCaptureSeconds = 10; // choosing a key stops after this long without one
     std::vector<std::string> settings_sections() const;
+    void gamepad_rows(const std::string& up);
+    void gamepad_description();
+    bool gamepad_input(const ttt2::ui::RawEvent& raw);
+    bool gamepad_activate(const std::string& id);
+    bool gamepad_change(const std::string& id, int delta);
+    void gamepad_clear(const std::string& id);
+    void gamepad_save(int binding, const std::string& source, bool reset = false, int threshold_delta = 0);
+    std::uint32_t gamepad_selection_ = 0;
+    int gamepad_capture_ = -1;
+    double gamepad_capture_until_ = 0;
+    std::unordered_map<std::uint32_t, std::array<bool, 6>> gamepad_neutral_;
+    std::optional<cafe::host::padmap::Watcher> gamepad_file_;
+    cafe::host::padmap::Config gamepad_profiles_{cafe::host::padmap::default_profile(), {}, {}};
     void settings_switch(int delta, const std::string& to = {});
     void settings(const ui::Box& crimson, const ui::Box& blue);
     void settings_keys_crimson(const m::SettingsView& view, const std::string& up);

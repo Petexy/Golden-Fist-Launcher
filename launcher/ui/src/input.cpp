@@ -288,6 +288,7 @@ void InputRouter::feed(const RawEvent& e) {
         return;
     case RawEvent::MouseDown:
         mouse_.pos = e.pos;
+        mouse_.inside = true;
         mouse_.touch = e.touch;
         last_device_ = Device::Mouse;
         if (e.touch && e.code == 1) finger_ = {true, false, 0};
@@ -301,6 +302,8 @@ void InputRouter::feed(const RawEvent& e) {
         if (e.code == 1) {
             mouse_.down = true;
             mouse_.pressed = true;
+        } else if (e.code == 3) {
+            mouse_.secondary = true;
         }
         return;
     case RawEvent::MouseUp:
@@ -361,7 +364,7 @@ std::vector<CaptureEvent> InputRouter::take_capture() { return std::exchange(cap
 
 MouseState InputRouter::take_mouse() {
     MouseState m = mouse_;
-    mouse_.moved = mouse_.pressed = mouse_.released = false;
+    mouse_.moved = mouse_.pressed = mouse_.released = mouse_.secondary = false;
     mouse_.wheel = 0;
     if (!mouse_.down) mouse_.drag = false;  // (a drag lasts until the frame its finger is lifted in)
     if (m.moved) mouse_travel_ = {};

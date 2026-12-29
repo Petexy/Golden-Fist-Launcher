@@ -312,6 +312,7 @@ void App::picker_toggle_hidden() {
 }
 
 bool App::shortcut(const ui::RawEvent& raw) {
+    if (gamepad_input(raw)) return true;
     // Ctrl+H in the browser: hidden folders shown or not (as GTK's file chooser and file managers).
     if (picker_ && !view_.dialog && raw.kind == ui::RawEvent::KeyDown && raw.ctrl && !raw.alt && !raw.gui &&
         !raw.os_repeat && raw.code == SDL_SCANCODE_H && !router_.capturing()) {

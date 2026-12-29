@@ -15,6 +15,7 @@
 #include "gpu/overlay.h"
 #include "host/display_settings.h"
 #include "host/keymap.h"
+#include "host/padmap.h"
 #include "host/touch_pad_look.h"
 #include "host/valve_hid.h"
 #include "host/valve_hid_gamepad.h"
@@ -97,21 +98,6 @@ void reload_keymap() {
 }
 
 // Gamepads by button position: the Wii U's A is on the right, B at the bottom.
-struct PadButton {
-    SDL_GamepadButton button;
-    uint32_t vpad;
-};
-constexpr PadButton kPadButtons[] = {
-    {SDL_GAMEPAD_BUTTON_EAST, os::vpad::kA},           {SDL_GAMEPAD_BUTTON_SOUTH, os::vpad::kB},
-    {SDL_GAMEPAD_BUTTON_NORTH, os::vpad::kX},          {SDL_GAMEPAD_BUTTON_WEST, os::vpad::kY},
-    {SDL_GAMEPAD_BUTTON_DPAD_UP, os::vpad::kUp},       {SDL_GAMEPAD_BUTTON_DPAD_DOWN, os::vpad::kDown},
-    {SDL_GAMEPAD_BUTTON_DPAD_LEFT, os::vpad::kLeft},   {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, os::vpad::kRight},
-    {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, os::vpad::kL},  {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, os::vpad::kR},
-    {SDL_GAMEPAD_BUTTON_START, os::vpad::kPlus},       {SDL_GAMEPAD_BUTTON_BACK, os::vpad::kMinus},
-    {SDL_GAMEPAD_BUTTON_GUIDE, os::vpad::kHome},       {SDL_GAMEPAD_BUTTON_LEFT_STICK, os::vpad::kStickL},
-    {SDL_GAMEPAD_BUTTON_RIGHT_STICK, os::vpad::kStickR},
-};
-
 // ------------------------------------------------------------ controller kind
 
 std::atomic<Controller> g_controller{Controller::kOther};
@@ -284,9 +270,26 @@ void note_controller(const SDL_Event& event) {
     }
 }
 
-float axis(SDL_Gamepad* pad, SDL_GamepadAxis a) {
-    const float v = SDL_GetGamepadAxis(pad, a) / 32767.0f;
-    return std::fabs(v) < 0.15f ? 0.0f : std::clamp(v, -1.0f, 1.0f);
+float pad_axis(SDL_Gamepad* pad, std::string_view name) {
+    const auto id = SDL_GetGamepadAxisFromString(std::string(name).c_str());
+    return id == SDL_GAMEPAD_AXIS_INVALID ? 0.f
+        : std::clamp(SDL_GetGamepadAxis(pad, id) / 32767.f, -1.f, 1.f);
+}
+
+os::GamepadState mapped_pad(SDL_Gamepad* pad, const padmap::Profile& profile) {
+    return padmap::sample(profile, [&](std::string_view input) -> float {
+        if (input.starts_with("button:")) {
+            const auto button = SDL_GetGamepadButtonFromString(std::string(input.substr(7)).c_str());
+            return button != SDL_GAMEPAD_BUTTON_INVALID && SDL_GetGamepadButton(pad, button);
+        }
+        if (input.starts_with("trigger:"))
+            return pad_axis(pad, input.substr(8)) > profile.trigger_threshold;
+        if (input.starts_with("axis:")) {
+            const float value = pad_axis(pad, input.substr(5, input.size() - 6));
+            return std::max(0.f, input.back() == '-' ? -value : value);
+        }
+        return 0.f;
+    }, [&](std::string_view axis) { return pad_axis(pad, axis); });
 }
 
 // ------------------------------------------------------------ players
@@ -795,6 +798,12 @@ os::GamepadState keyboard_state() {
 void update_input() {
     std::vector<DeviceState> devices;
     devices.push_back({kKeyboard, keyboard_state()});
+    static padmap::Watcher profiles(padmap::file_path());
+    static padmap::Config bindings{padmap::default_profile(), {}, {}};
+    if (auto loaded = profiles.reload()) {
+        bindings = std::move(*loaded);
+        for (const auto& warning : bindings.warnings) std::fprintf(stderr, "ttt2: %s\n", warning.c_str());
+    }
 
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
@@ -802,17 +811,10 @@ void update_input() {
         SDL_Gamepad* pad = SDL_GetGamepadFromID(ids[i]);
         if (pad == nullptr) pad = SDL_OpenGamepad(ids[i]);
         if (pad == nullptr) continue;
-        os::GamepadState state{};
-        for (const PadButton& b : kPadButtons) {
-            if (SDL_GetGamepadButton(pad, b.button)) state.buttons |= b.vpad;
-        }
-        if (axis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 0.5f) state.buttons |= os::vpad::kZL;
-        if (axis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 0.5f) state.buttons |= os::vpad::kZR;
-        state.left_x = axis(pad, SDL_GAMEPAD_AXIS_LEFTX);
-        state.left_y = -axis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-        state.right_x = axis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
-        state.right_y = -axis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
-        devices.push_back({ids[i], state});
+        char guid[33]{};
+        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), guid, sizeof guid);
+        const auto custom = bindings.profiles.find(guid);
+        devices.push_back({ids[i], mapped_pad(pad, custom == bindings.profiles.end() ? bindings.defaults : custom->second)});
     }
     SDL_free(ids);
     // Valve controllers in the Steam Deck's format SDL leaves out (a

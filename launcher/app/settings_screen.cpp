@@ -61,6 +61,7 @@ std::string section_name(const std::string& s) {
     return s == "game"       ? tr("settings.game", "Game")
            : s == "display"  ? tr("settings.display", "Display")
            : s == "keyboard" ? tr("settings.keyboard", "Keyboard")
+           : s == "gamepad" ? tr("settings.gamepad", "Gamepad")
            : s == "launcher" ? tr("settings.launcher", "Launcher")
                              : tr("settings.folders", "Folders");
 }
@@ -180,7 +181,10 @@ std::vector<std::string> App::settings_sections() const {
     const m::SettingsView& s = *view_.settings;
     if (!s.game.empty()) out.push_back("game");
     if (!s.display.empty()) out.push_back("display");
-    if (!s.groups.empty()) out.push_back("keyboard");
+    if (!s.groups.empty()) {
+        out.push_back("keyboard");
+        out.push_back("gamepad");
+    }
     out.push_back("launcher");
     if (s.folders_shown) out.push_back("folders");
     return out;
@@ -199,6 +203,7 @@ void App::settings_switch(int delta, const std::string& to) {
         i = (i + delta + static_cast<int>(secs.size())) % static_cast<int>(secs.size());
     }
     if (model_->keys().picking() >= 0) model_->cancel_key();
+    gamepad_capture_ = -1;
     settings_section_ = secs[static_cast<size_t>(i)];
     cue(ttt2::app::Cue::SectionSwitch);
     // (Its first row, as when Settings opens.)
@@ -233,7 +238,7 @@ void App::settings(const Box& crimson, const Box& blue) {
     for (const m::FolderRow& f : sv.folders) screen_actions_[f.browse.id] = f.browse;
     {
         auto g = ui.open("st/crimson", crimson);
-        // (Too narrow for every section on one line even shrunk - Windows' five at a large Text size: on two
+        // (Too narrow for every section on one line even shrunk - with a large Text size: on two
         // lines. The room: from the half's left to the seam at the row's foot, its scroll bar's room taken off.)
         Box secs_box = fit(Box{.margin = {0, 0, 0, 14}}, SeamFit::CrimsonRect);
         if (crimson.seam && tabs.size() > 1) {
@@ -289,6 +294,8 @@ void App::settings(const Box& crimson, const Box& blue) {
             }
         } else if (settings_section_ == "keyboard") {
             settings_keys_crimson(sv, up);
+        } else if (settings_section_ == "gamepad") {
+            gamepad_rows(up);
         } else if (settings_section_ == "folders") {
             auto rows = ui.open("st/rows", Box{.gap = 8});
             bool first = true;
@@ -394,6 +401,7 @@ void App::settings_keys_crimson(const m::SettingsView& sv, const std::string& up
 void App::settings_blue(const Box& blue, const m::SettingsView& sv) {
     Ui& ui = *ui_;
     auto g = ui.open("st/blue", blue);
+    if (settings_section_ == "gamepad") return gamepad_description();
     const std::string& fo = ui.focused();
     std::string key = settings_key_;
     if (drilled() && drill_->opener.starts_with("fold:")) key = drill_->opener;
@@ -737,6 +745,7 @@ void App::folder_view(const m::SettingsView& sv, const std::string& key) {
 
 // A Change (Left / Right, or a click on an arrow) on a Settings row.
 void App::settings_change(const std::string& id, int delta) {
+    if (settings_section_ == "gamepad" && gamepad_change(id, delta)) return;
     const m::Action* a = action(id);
     if (!a) return;
     if (!a->enabled) {
@@ -778,6 +787,7 @@ void App::settings_choose(int index) {
 
 // Accept on a Settings item.
 bool App::settings_activate(const std::string& id, ttt2::ui::Device device) {
+    if (settings_section_ == "gamepad" && gamepad_activate(id)) return true;
     if (id.starts_with("sv/chips/")) {
         settings_choose(std::atoi(id.c_str() + 9));
         return true;

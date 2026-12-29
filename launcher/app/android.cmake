@@ -11,10 +11,13 @@ add_library(ttt2launcher SHARED
     home.cpp
     fighters.cpp
     settings_screen.cpp
+    gamepad_settings.cpp
+    ../../runtime/src/host/padmap.cpp
     picker.cpp
     tests_hooks.cpp
     backend_sdl.cpp
     backend_android.cpp)
+target_include_directories(ttt2launcher PRIVATE ../../runtime/src ../../runtime/include)
 find_package(Threads REQUIRED)
 target_link_libraries(ttt2launcher PRIVATE ttt2_launcher_app_parts ttt2_launcher_ui launcher_backend launcher_model
     ttt2_launcher_core_linux ttt2_launcher_game_art ttt2_fighters Threads::Threads android log)

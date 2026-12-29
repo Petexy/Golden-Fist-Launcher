@@ -167,6 +167,7 @@ enum class EventKind : std::uint8_t {
     Bump,         // a move with nowhere to go
     ClickOutside, // a click outside the open modal (id = the modal)
     FocusMoved,   // (id = the new focus)
+    SecondaryClick, // right click on a reachable item
     Unlock,       // a left click on a locked box (Box::locked): delta 1, id = the item clicked; else 0, the box
 };
 const char* event_name(EventKind k);

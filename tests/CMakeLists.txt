@@ -584,3 +584,12 @@ target_include_directories(win_shot_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src
 target_compile_features(win_shot_test PRIVATE cxx_std_20)
 target_compile_options(win_shot_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME win_shot_test COMMAND win_shot_test)
+
+if(TARGET SDL3::SDL3)
+
+add_executable(padmap_test padmap_test.cpp ${CMAKE_SOURCE_DIR}/runtime/src/host/padmap.cpp)
+target_include_directories(padmap_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src ${CMAKE_SOURCE_DIR}/runtime/include)
+target_compile_features(padmap_test PRIVATE cxx_std_20)
+target_link_libraries(padmap_test PRIVATE SDL3::SDL3)
+add_test(NAME padmap_test COMMAND padmap_test)
+endif()
