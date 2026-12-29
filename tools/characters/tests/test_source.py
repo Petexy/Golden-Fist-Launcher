@@ -352,6 +352,7 @@ class RunOwnVoice(unittest.TestCase):
             stack.enter_context(mock.patch.object(importer.voice, 'build', side_effect=lambda *a: (
                 order.append('banks'), (dict(banks), [], {}, (), (), {}))[1]))
             values = stack.enter_context(mock.patch.object(importer.voice, 'voice_values', return_value='values'))
+            select = stack.enter_context(mock.patch.object(importer.voice, 'select_voice', return_value='on select'))
             convert = stack.enter_context(mock.patch.object(
                 importer, '_converted_tekken8_moveset', return_value=(b'moves', b'motions', b'<jun/> body', {},
                                                                       b'her command list')))
@@ -365,6 +366,8 @@ class RunOwnVoice(unittest.TestCase):
         self.assertEqual(values.call_args, mock.call(clips, 'vlist'))
         clips.move_voices.assert_called_once_with('values')
         self.assertIs(convert.call_args[0][-1], clips.move_voices.return_value)
+        self.assertEqual(select.call_args, mock.call(clips, 'vlist', ()))       # (the line of her select animation)
+        self.assertEqual(convert.call_args[1]['select_voice'], 'on select')
 
 
 def small_model(parts):

@@ -116,6 +116,14 @@ class Bank:
         self.source.append(self.source[share] if share is not None else ('appended', len(self.tones) - 1))
         return len(self.tones) - 1
 
+    def mix(self, i):
+        """Tone i's own (volume, pitch) (set_mix)."""
+        t = self.tones[i]
+        o = self._fields(t)
+        if o is None:
+            raise ValueError('tone %d has no audio' % i)
+        return struct.unpack_from('<f', t, o + 16)[0], struct.unpack_from('<f', t, o + 24)[0]
+
     def set_mix(self, i, volume, pitch):
         """Tone i's own volume (dB, the title's mix adds to it) and pitch (cents), the values after its PACK place."""
         t = self.tones[i]

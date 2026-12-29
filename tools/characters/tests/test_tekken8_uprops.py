@@ -157,6 +157,15 @@ class Props(unittest.TestCase):
         with self.assertRaises(NotImplementedError):
             uprops.read(k, k.exports[0], self.schema)
 
+    def test_frame_range(self):
+        # a sequence's range: from tick 400 on (inclusive), up to tick 78800 (exclusive); the plain struct's shape
+        k = package(struct.pack('<BiBi', 1, 400, 0, 78800) + b'rest')
+        at = k.exports[0].offset
+        value, end = uprops.read_struct(k, self.schema, 'MovieSceneFrameRange', at)
+        self.assertEqual(value, {'LowerBound': {'Type': 1, 'Value': {'Value': 400}},
+                                 'UpperBound': {'Type': 0, 'Value': {'Value': 78800}}})
+        self.assertEqual(end - at, 10)
+
     def test_zero_struct_and_errors(self):
         data = header([(8, True), (10, True), (11, True)]) + b'\0' * 4
         k = package(data)
