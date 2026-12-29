@@ -1083,6 +1083,8 @@ void Renderer::swap() {
     look_vertices_.clear();
     ++frame_number_;
     ++frames_;
+    models_before_background_swap();
+    backdrop_begin(0);
     const double t = now_seconds();
     if (t - window_start_ >= 10.0) {
         save_pipeline_cache();

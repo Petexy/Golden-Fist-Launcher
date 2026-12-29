@@ -551,6 +551,7 @@ void Renderer::begin_replay(uint32_t n) {
     replay_started_ = started;
     end_rendering();
     replaying_ = true;
+    backdrop_begin(n == 0 ? Backdrop::kPictures : n);
     light_pass();
     if (n == 0) { // the view window's
         if (notes_scene()) upscale_begin(0, frame_number_ - 1, false);
@@ -940,6 +941,7 @@ bool Renderer::extra_frames_unlogged() {
 void Renderer::end_replay() {
     end_rendering();
     replaying_ = false;
+    backdrop_begin(0);
     light_pass(); // (the title's next frame: not lit by this picture's light)
     if (notes_scene()) upscale_begin(0, frame_number_, true); // (the next frame)
     if (view_replay_) {

@@ -316,6 +316,42 @@ private:
     std::unordered_map<VkPipelineLayout, VkDescriptorSetLayout> set_layouts_;
     DescriptorPools present_descriptors_; // the presentation thread's (present_cmd_)
 
+    // ------------- a menu's background behind the 3D scene (backdrop.cpp)
+    struct Backdrop {
+        static constexpr uint32_t kPictures = 4; // a title frame's, extra ones included (shown_per_frame)
+        enum Step { kNotYet, kPicture, kPieces, kOver }; // of the background's draws
+        Target pictures[kPictures]; // the backdrops: a title frame's own, and each of its extra ones'
+        uint32_t picture = 0;       // the one being drawn
+        Step step = kNotYet;
+        bool wanted = false; // (gpu::models_before_background, for the title's frame)
+        bool scene = false;  // this picture has such a scene
+        bool filled = false; // ... which began with a backdrop
+        uint32_t texture = 0; // the particles'
+        // How the scene's values are shown (the last pass of its post
+        // processing): times `factor`, plus a colour. The last frame's.
+        float factor = 2, added[3] = {};
+        uint64_t used_frame = 0;
+        // How this picture's scene was filled (backdrop_keep looks for it).
+        const Target* from = nullptr;
+        const Target* into = nullptr;
+        struct {
+            float back[4];             // what is taken away, one over the factor
+            float size[2], jitter[2];  // the scene's part in use and where the upscaler moved it, in its pixels
+        } fill{};
+        VkFormat formats[2] = {}; // the scene's and the TV image's: the pipelines are for them
+        VkPipeline pipelines[2] = {}; // fill the scene; keep the background as drawn
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+    } backdrop_;
+    void backdrop_begin(uint32_t picture);
+    VkPipeline backdrop_pipeline(uint32_t which, VkFormat format);
+    void backdrop_pass(uint32_t which, const Target& into, VkExtent2D size, const float rect[4]);
+    void backdrop_keep(Target& tv);
+    void backdrop_scene(Target& scene, uint32_t width);
+    void backdrop_shown(const Registers& regs, const latte::abi::DrawConstants& dc);
+    const Target* backdrop_draw(const Registers& regs, const Target& tv);
+    void backdrop_show(const Target& own, Target& tv);
+
     // ------------------------------------------------- targets (targets.cpp)
     Target* color_target(uint32_t base_reg, uint32_t size_reg, uint32_t info_reg);
     Target* color_target(const gx2::ColorBuffer& buffer);
