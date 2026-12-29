@@ -55,7 +55,8 @@ constexpr VkBufferUsageFlags kGuestUsage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK
 // change the settings while it runs. So a computer's device has what any of
 // them can need, as far as the graphics card has it: ray queries, FSR's
 // optional features. A phone's has what was chosen when the game started: its
-// drivers are the least known, and FSR is not offered there.
+// drivers are the least known, and FSR is not offered there. (GSR 2 needs one
+// feature more than the game: below, always on.)
 #if defined(__ANDROID__)
 constexpr bool kForAllSettings = false;
 #else
@@ -640,6 +641,8 @@ void Context::init(const std::vector<const char*>& instance_extensions) {
 #endif
     bool coopmat_conversions = false;
     std::string upscaler_features, upscaler_missing;
+    // (The motion vectors are written as RG16F: upscale_motion.cpp. A phone's GSR 2 takes them.)
+    if (!kForAllSettings) ef.shaderStorageImageExtendedFormats = af.shaderStorageImageExtendedFormats;
     if (kForAllSettings && !forced("nofsr")) {
         VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
         VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};

@@ -62,6 +62,10 @@ void test_own_values() {
     Settings s = start;
     graphics::choose(Row::kUpscaler, choices, graphics::value_of(Row::kUpscaler, choices, start), s);
     check(s.upscaler == Upscaler::kBilinear, "the file's own upscaler is offered");
+    start.upscaler = Upscaler::kGsr2;
+    const graphics::Choices with(start);
+    check(graphics::values(Row::kUpscaler, with)[graphics::value_of(Row::kUpscaler, with, start)] == "SNAPDRAGON GSR 2", "GSR 2 by its name");
+    start.upscaler = Upscaler::kBilinear;
     start.sharpness = 90; // (set by the launcher since)
     check(names[graphics::value_of(Row::kSharpness, choices, start)] == "100%", "a sharpness not in the list shows as the nearest");
 }
@@ -100,6 +104,8 @@ void test_locks() {
     check(locked(Row::kUpscaleTo) && locked(Row::kSharpness) && !locked(Row::kUpscaler), "upscaling off");
     s.upscaler = Upscaler::kGsr1;
     check(!locked(Row::kUpscaleTo) && locked(Row::kSharpness), "sharpening is FSR's");
+    s.upscaler = Upscaler::kGsr2;
+    check(!locked(Row::kUpscaleTo) && locked(Row::kSharpness), "GSR 2 has none");
     s.upscaler = Upscaler::kFsr4;
     check(!locked(Row::kSharpness), "FSR sharpens");
     const std::string about = line(Row::kUpscaler);

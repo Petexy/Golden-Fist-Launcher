@@ -113,7 +113,7 @@ Renderer::Renderer() {
     }
     if (upscaling_) {
         std::fprintf(stderr, "ttt2: GPU: upscaling to %ux%u (scale %g)%s\n", picture_w_, picture_h_,
-                     static_cast<double>(output_scale_), split_ ? "" : host::display::is_fsr(host::display::active().upscaler) ? ": the same size (the upscaler's own anti-aliasing)" : ": the same size");
+                     static_cast<double>(output_scale_), split_ ? "" : host::display::follows_frames(host::display::active().upscaler) ? ": the same size (the upscaler's own anti-aliasing)" : ": the same size");
     }
     compiler_ = shaderc_compiler_initialize();
     load_pipeline_cache();
@@ -173,6 +173,7 @@ VkCommandBuffer Renderer::cmd() {
                 ts[1] >= ts[0]) {
                 const double seconds = (ts[1] - ts[0]) * ctx_.properties.limits.timestampPeriod * 1e-9;
                 busy_seconds_ += seconds;
+                busy_ever_ += seconds;
                 (slot.replay ? gpu_replay_window_ : gpu_work_window_) += seconds;
                 if (!slot.replay) nr_guard_busy_ += seconds;
             }

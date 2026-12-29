@@ -229,7 +229,7 @@ lib/libzarchive.a
 lib/libamd_addrlib.a
   AMD's address library (Advanced Micro Devices; decaf-emu/addrlib). License: MIT (text below).
 lib/libttt2_gsr_shaders.a
-  Snapdragon Game Super Resolution 1's shader (Qualcomm Innovation Center). License: BSD 3-Clause (text below).
+  Snapdragon Game Super Resolution's shaders (Qualcomm Innovation Center). License: BSD 3-Clause (text below).
 lib/libshaderc_combined.a
   The Android NDK $ndk_version's shaderc $shaderc_version (Apache License 2.0) with SPIRV-Tools
   $spirv_tools_version (Apache License 2.0), SPIRV-Headers (Khronos, MIT-style) and glslang $glslang_version (BSD

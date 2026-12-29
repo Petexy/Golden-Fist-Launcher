@@ -1106,8 +1106,8 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
         v.display.push_back(resolution);
         // Upscaling (display.ini's upscaler): the game draws at Resolution and AMD's FSR makes the picture at Upscale
         // to's size. FSR 4 where Caps::fsr4 offers it (else the game uses FSR 3: it says why in its log). Handhelds
-        // and phones: Snapdragon GSR 1 (Caps::gsr1), with words of its own.
-        const bool gsr = facts.caps.gsr1;
+        // and phones: Snapdragon GSR 1 and 2 (Caps::gsr), with words of its own.
+        const bool gsr = facts.caps.gsr;
         SettingRow upscaler = setting("upscaler", ActionKind::kChoice, tr("settings.upscaler", "Upscaling"),
                                       gsr ? tr("settings.upscaler_about_gsr1",
                                                "The game draws at Resolution's size, and the upscaler makes the picture "
@@ -1135,15 +1135,17 @@ SettingsView settings_view(const Facts& facts, const SettingsInput& in) {
                                     "6000 too) and AMD's own files, which Set Up Game and Update download; on other "
                                     "cards the game uses FSR 3.")
                            : gsr && !facts.caps.fsr3
-                               ? tr("settings.upscaler_gsr1_only",
-                                    "Snapdragon GSR 1 (Qualcomm's Game Super Resolution) works on any phone's graphics "
-                                    "chip, not only on Snapdragon's.")
+                               ? tr("settings.upscaler_gsr_only",
+                                    "Snapdragon GSR 2 makes smooth edges from several frames: the better picture. GSR "
+                                    "1 takes less time, but sharpens the jagged edges of a small Resolution too. Both "
+                                    "(Qualcomm's Game Super Resolution) work on any phone's graphics chip, not only on "
+                                    "Snapdragon's.")
                            : gsr
-                               ? tr("settings.upscaler_gsr1_fsr3",
-                                    "Snapdragon GSR 1 (Qualcomm's Game Super Resolution) is quick and works on any "
-                                    "graphics chip. FSR 3 makes smoother edges but takes far longer: on a handheld, "
-                                    "drawing at the full size can be faster. FSR 4 is offered on Windows and x86-64 "
-                                    "Linux.")
+                               ? tr("settings.upscaler_gsr_fsr3",
+                                    "Snapdragon GSR 2 makes smooth edges from several frames. GSR 1 takes less time, "
+                                    "but sharpens the jagged edges of a small Resolution too. FSR 3 takes far longer "
+                                    "than both: on a handheld, drawing at the full size can be faster. FSR 4 is "
+                                    "offered on Windows and x86-64 Linux.")
                                : tr("settings.upscaler_fsr3_only",
                                     "FSR 3 works on any graphics card. FSR 4 (AMD Radeon RX 9000, 7000 and 6000) is "
                                     "offered on Windows and x86-64 Linux: here the game uses FSR 3."));
