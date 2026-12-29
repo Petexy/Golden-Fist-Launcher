@@ -24,7 +24,9 @@
 // Which draws are the background's: the movie's first, a picture as large
 // as the screen, and the particles over it, which add their light and come
 // from one texture. What comes next, the first art or the dark band, is
-// blended over; no art's own light is in that texture.
+// blended over; no art's own light is in that texture. What the title draws
+// before the background, and so hides under it (a ghost battle's panel about
+// the ranks, there before its time), goes into the backdrop with it.
 //
 // Extra frames (interpolate.cpp) draw the background again, a part of a
 // frame earlier: each has a backdrop of its own, so that every picture shows
@@ -309,12 +311,8 @@ const Target* Renderer::backdrop_draw(const Registers& regs, const Target& tv) {
     const uint32_t at = kResourceBase + resource::kPsTexture * resource::kWords * 4;
     const uint32_t texture = regs[at + 8];
     if (b.step == Backdrop::kNotYet) {
-        const uint32_t width = ((regs[at] >> 19) & 0x1FFF) + 1, height = (regs[at + 4] & 0x1FFF) + 1;
-        if (width != 1280 || height != 720) { // (no background: nothing to put behind)
-            b.step = Backdrop::kOver;
-            return nullptr;
-        }
-        b.step = Backdrop::kPicture;
+        b.step = Backdrop::kBefore;
+        b.before = 0;
         b.used_frame = frame_number_;
         if (b.filled) backdrop_keep(const_cast<Target&>(tv)); // (before this picture's is drawn: it reads the last)
         if (own.image.image == VK_NULL_HANDLE || own.image.width != tv.image.width || own.image.height != tv.image.height ||
@@ -340,6 +338,15 @@ const Target* Renderer::backdrop_draw(const Registers& regs, const Target& tv) {
         own.clear_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
         own.clear_color = {{0, 0, 0, 1}};
         own.written_frame = replaying_ ? frame_number_ - 1 : frame_number_;
+    }
+    if (b.step == Backdrop::kBefore) {
+        const uint32_t width = ((regs[at] >> 19) & 0x1FFF) + 1, height = (regs[at + 4] & 0x1FFF) + 1;
+        if (width == 1280 && height == 720) {
+            b.step = Backdrop::kPicture;
+        } else if (++b.before > Backdrop::kMostBefore) { // (no background: nothing to put behind)
+            b.step = Backdrop::kOver;
+            return nullptr;
+        }
     } else {
         const bool adds = ((regs[reg::CB_COLOR_CONTROL] >> 8) & 1) && ((regs[reg::CB_BLEND0_CONTROL] >> 8) & 0x1F) == 1; // (over ONE of what is there)
         if (!adds || (b.step == Backdrop::kPieces && texture != b.texture)) {

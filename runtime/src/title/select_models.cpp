@@ -47,6 +47,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 PPC_FUNC(sub_0715F33C_orig);
@@ -312,7 +313,7 @@ bool busy() {
 struct Bone {
     float at[3], axis[3];
 };
-constexpr uint32_t kChest = 3, kHead = 5;
+constexpr uint32_t kChest = 3, kHead = 5, kShoulders[2] = {7, 11};
 Bone bone(PPCContext& ctx, uint32_t player, uint32_t which) {
     const uint32_t skeleton = call(ctx, 0x04E1A4C8, {player}), world = skeleton ? ld(skeleton + 32) + 144 * which + 64 : 0;
     Bone b{};
@@ -324,10 +325,14 @@ float wrapped(float angle) { return std::remainder(angle, 6.2831853f); }
 
 // What a move looks like from the camera, by a few of its frames: the way
 // the chest points on average (0: to the camera, + to the right), and how
-// high the head gets; and where the chest is at the first (from the player).
+// high the head gets; where the chest is at the first (from the player); and
+// how far apart the shoulders are.
 struct Seen {
-    float chest = 0, head = 0, off[2] = {};
+    float chest = 0, head = 0, off[2] = {}, shoulders = 0;
 };
+// Those whose hair, wings or spikes are broader than their shoulders, by id: Ogre, True Ogre, Azazel.
+constexpr std::pair<uint32_t, float> kBroader[] = {{54, 720.0f}, {41, 1150.0f}, {86, 1750.0f}};
+
 Seen seen(PPCContext& ctx, uint32_t slot, uint32_t player, uint32_t from, uint32_t to) {
     Seen r;
     float x = 0, z = 0;
@@ -340,6 +345,8 @@ Seen seen(PPCContext& ctx, uint32_t slot, uint32_t player, uint32_t from, uint32
         const float length = std::max(0.001f, std::hypot(chest.axis[0], chest.axis[2]));
         x -= chest.axis[0] / length, z -= chest.axis[2] / length;
         r.head = std::max(r.head, bone(ctx, player, kHead).at[1]);
+        const Bone left = bone(ctx, player, kShoulders[0]), right = bone(ctx, player, kShoulders[1]);
+        r.shoulders = std::max(r.shoulders, std::hypot(left.at[0] - right.at[0], left.at[1] - right.at[1], left.at[2] - right.at[2]));
         if (i == 0) r.off[0] = chest.at[0] - ldf(player + kX), r.off[1] = chest.at[2] - ldf(player + kZ);
     }
     st(player + kTime, time), st(player + kTime + 4, time2);
@@ -401,10 +408,15 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
     s.turn[1] = wrapped(middle * std::clamp(middle * stance.chest, 0.6f, 1.22f) - stance.chest);
     s.turned = s.turn[s.clip ? 0 : 1];
     std::copy(shows.off, shows.off + 2, s.off);
-    // A tall one stands further back, and lower, a short one higher: his
+    // A tall or broad one stands further back, else he hides his partner; his
+    // head is as high in the picture as others'. A short one stands higher: his
     // legs are behind the screen's lower half.
     const float top = std::max(stance.head, shows.head) + 150, tall = top - 1810;
-    if (tall > 0) s.back = 0.0023f * tall * 1000, s.up = -std::max(0.0f, tall - 0.1f * s.back);
+    float broad = stance.shoulders;
+    for (const auto& [id, width] : kBroader)
+        if (id == ld(player + kId)) broad = width;
+    s.back = std::max({0.0f, 2.3f * tall, 2.6f * (broad - 560)});
+    if (s.back > 0) s.up = 0.1f * s.back - std::max(0.0f, tall);
     else s.up = std::max(0.0f, 1500 - top) * 0.8f;
     if (trace())
         std::fprintf(stderr, "ttt2: select models: slot %u, fighter %u: shows himself with %.*s (%u of %u); chest %.0f, stance %.0f; head %.0f, %.0f; back %.0f up %.0f; off %.0f %.0f\n",

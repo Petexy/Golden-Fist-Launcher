@@ -319,10 +319,12 @@ private:
     // ------------- a menu's background behind the 3D scene (backdrop.cpp)
     struct Backdrop {
         static constexpr uint32_t kPictures = 4; // a title frame's, extra ones included (shown_per_frame)
-        enum Step { kNotYet, kPicture, kPieces, kOver }; // of the background's draws
+        enum Step { kNotYet, kBefore, kPicture, kPieces, kOver }; // of the background's draws
         Target pictures[kPictures]; // the backdrops: a title frame's own, and each of its extra ones'
         uint32_t picture = 0;       // the one being drawn
         Step step = kNotYet;
+        static constexpr uint32_t kMostBefore = 32; // draws before the background, else there is none
+        uint32_t before = 0;
         bool wanted = false; // (gpu::models_before_background, for the title's frame)
         bool scene = false;  // this picture has such a scene
         bool filled = false; // ... which began with a backdrop
