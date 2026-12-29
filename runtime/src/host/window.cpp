@@ -30,6 +30,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -432,6 +434,7 @@ std::mutex g_picture_mutex;
 touch::Rect g_picture{};                // where the last image's 16:9 box was shown (note_picture)
 touch::Rect g_whole{};                  // and all of it
 int32_t g_extent_w = 0, g_extent_h = 0; // in a swapchain of this size; 0: none shown yet
+std::atomic<uint32_t> g_image_h{0};     // the images' own height (note_image_height)
 
 // ------------------------------------------------------------ the on-screen gamepad
 
@@ -603,21 +606,48 @@ void layout_pad(bool paint) {
         static_cast<double>(safe.w), static_cast<double>(safe.h), paint ? ", for PAINT: no d-pad, L lower" : "");
 }
 
+// The pad's pictures for the size the game's picture has now (drawn at its
+// own pixels: sharp), made on a thread of their own (a tenth of a second and
+// more, in which this one would read no input). Null until the first are
+// made; the last ones until those for a new size are.
+std::shared_ptr<const touch_pad::Look> pad_look(float area_height) {
+    static std::shared_ptr<const touch_pad::Look> look;
+    static std::future<std::shared_ptr<const touch_pad::Look>> making;
+    static float made_for = 0.0f; // picture pixels a window pixel
+    if (making.valid() && making.wait_for(std::chrono::seconds(0)) == std::future_status::ready) look = making.get();
+    const uint32_t image_h = g_image_h;
+    if (making.valid() || image_h == 0 || area_height <= 0.0f) return look;
+    const float scale = static_cast<float>(image_h) / area_height;
+    if (std::fabs(scale - made_for) <= 0.002f * scale) return look;
+    made_for = scale;
+    making = std::async(std::launch::async, [mm = g_pad.layout().mm, scale] {
+        const auto start = std::chrono::steady_clock::now();
+        auto made = std::make_shared<const touch_pad::Look>(mm, scale);
+        const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+        std::fprintf(stderr, "ttt2: on-screen gamepad: its pictures at %.1f pixels a millimetre: %ux%u in %.0f ms\n",
+                     static_cast<double>(mm * scale), made->atlas()->width, made->atlas()->height, took.count());
+        return std::shared_ptr<const touch_pad::Look>(std::move(made));
+    });
+    return look;
+}
+
 // The pad's picture, given to the renderer when it changes.
 void draw_pad() {
     const bool shown = pad_shown();
     uint32_t lit = 0;
     for (int i = 0; i < touch_pad::kControls; ++i) lit |= g_pad.lit(static_cast<touch_pad::Id>(i)) ? 1u << i : 0u;
     const touch_pad::Layout& l = g_pad.layout();
+    const std::shared_ptr<const touch_pad::Look> look = shown ? pad_look(l.area.h) : nullptr;
     struct Drawn {
         bool shown;
+        const touch_pad::Look* look;
         uint32_t lit, dpad;
         float x, y, w, h;
         bool paint;
         bool operator==(const Drawn&) const = default;
     };
-    const Drawn now{shown,    lit,      g_pad.dpad(), l.area.x,
-                    l.area.y, l.area.w, l.area.h,     !l.controls[touch_pad::kDpad].enabled};
+    const Drawn now{shown,    look.get(), lit,      g_pad.dpad(), l.area.x,
+                    l.area.y, l.area.w,   l.area.h, !l.controls[touch_pad::kDpad].enabled};
     static std::optional<Drawn> drawn;
     if (drawn == now) return;
     if (!drawn || drawn->shown != shown) {
@@ -626,16 +656,11 @@ void draw_pad() {
 #endif
     }
     drawn = now;
-    if (!shown) {
-        gpu::overlay::show_pad({});
+    if (look == nullptr) { // (hidden, or not made yet)
+        gpu::overlay::show_pad(nullptr, {});
         return;
     }
-    static const bool atlas_set = [] {
-        gpu::overlay::set_pad_atlas(touch_pad::atlas());
-        return true;
-    }();
-    (void)atlas_set;
-    gpu::overlay::show_pad(touch_pad::quads(g_pad, l.area));
+    gpu::overlay::show_pad(look->atlas(), look->quads(g_pad, l.area));
 }
 
 // The mouse over the window, from its events: where (window pixels) and
@@ -1071,6 +1096,8 @@ void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h, c
     g_extent_w = extent_w;
     g_extent_h = extent_h;
 }
+
+void note_image_height(uint32_t height) { g_image_h = height; }
 
 bool run_event_loop(const std::function<bool()>& finished) {
     using namespace std::chrono_literals;

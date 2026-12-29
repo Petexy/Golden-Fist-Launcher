@@ -445,6 +445,7 @@ uint32_t Renderer::copy_scan_to_present_image(uint64_t& ready, const Image* inst
     vkCmdCopyImage(cmd(), scan.image, VK_IMAGE_LAYOUT_GENERAL, present_images_[i].image, VK_IMAGE_LAYOUT_GENERAL, 1,
                    &region);
     barrier(); // (an extra frame drawn next may begin by clearing the TV image)
+    host::note_image_height(present_images_[i].height);
     draw_overlay(present_images_[i]);
     if (overlay_capture_ >= 0) { // the TV capture again, as shown
         char name[64];
