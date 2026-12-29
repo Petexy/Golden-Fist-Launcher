@@ -44,9 +44,10 @@ LOCK_LENGTH, LOCK_WEIGHT, LOCK_ANGLE = 90.0, 30.0, 75.0
 MOP_COUNT, MOP_ENTRIES, MOP_ENTRY, MOP_COLLIDER = 0x20, 0x30, 0x60, 0x50
 
 
-def find(k, part, root):
+def find(k, part, root, renamed=False):
     """The merged bone indices of a chain: part `part`'s bone `root` and, link by link, its child named like it
-    (Hair_L_OPT001 -> Hair_L_OPT002 .. Hair_L_OPT007end). k: model.load_tekken7_model's result."""
+    (Hair_L_OPT001 -> Hair_L_OPT002 .. Hair_L_OPT007end); renamed: or else its child that is an OPT bone (Kunimitsu's
+    old tail: Hair_L_.._OPT001 -> Hai_.._OPT002 -> Hair_.._OPT003). k: model.load_tekken7_model's result."""
     sk = k['parts'][part]
     names, parents = list(sk['names']), list(sk['parents'])
     if root not in names:
@@ -55,6 +56,8 @@ def find(k, part, root):
     chain = [names.index(root)]
     while True:
         kids = [j for j, p in enumerate(parents) if p == chain[-1] and names[j].startswith(prefix)]
+        if not kids and renamed:
+            kids = [j for j, p in enumerate(parents) if p == chain[-1] and re.search(r'OPT\d+', names[j])]
         if not kids:
             break
         chain.append(kids[0])
@@ -76,7 +79,7 @@ def locks(k, named=()):
         for name, parent in zip(sk['names'], sk['parents']):
             if not re.search(r'OPT\d+', name) or parent >= 0 and 'OPT' in sk['names'][parent]:
                 continue
-            bones = find(k, part, name)
+            bones = find(k, part, name, renamed=True)
             at = np.array([world[b][:3, 3] for b in bones])
             length = float(np.linalg.norm(np.diff(at, axis=0), axis=1).sum())
             if taken & set(bones) or length < LOCK_LENGTH or (
@@ -108,20 +111,27 @@ def turn(a, b):
     return np.eye(3) + x + x @ x / (1 + c)
 
 
+def align(k, chains):
+    """Lays the X axes of the chains' bones ([merged bone indices]) along their links where they are not (Kunimitsu's
+    old pony tail has them the other way round): TTT2 swings a bone about its other two. The vertices stay."""
+    world = k['bones']['world']
+    for bones in chains:
+        for i, b in enumerate(bones):
+            a = min(i, len(bones) - 2)           # (the last bone: as the link that ends at it)
+            if a < 0:
+                continue
+            x, link = _unit(world[b][:3, 0]), _unit(world[bones[a + 1]][:3, 3] - world[bones[a]][:3, 3])
+            if x @ link < 0.9:
+                world[b][:3, :3] = turn(x, link) @ world[b][:3, :3]
+
+
 def drape(k, chains):
     """Poses chains hanging. chains: [(merged bone indices, link directions)]: link i (bone i -> bone i + 1) turns
     toward direction i (the last direction serves the links after it); the last bone keeps the last link's turn.
-    directions None: the chain hangs as it is modelled (the vertices stay), only its bones' X axes are laid along the
-    links where they are not (Kunimitsu's old pony tail has them the other way round).
+    directions None: the chain hangs as it is modelled.
     Changes k's bind matrices and its (shared) vertex streams in place."""
     world = k['bones']['world']
     before = world.copy()
-    for bones, _ in (c for c in chains if c[1] is None):
-        for i, b in enumerate(bones):
-            a = min(i, len(bones) - 2)           # (the last bone: as the link that ends at it)
-            x, link = _unit(before[b][:3, 0]), _unit(before[bones[a + 1]][:3, 3] - before[bones[a]][:3, 3])
-            if x @ link < 0.9:
-                world[b][:3, :3] = turn(x, link) @ before[b][:3, :3]
     chains = [c for c in chains if c[1] is not None]
     for bones, directions in chains:
         at = before[bones[0]][:3, 3].copy()

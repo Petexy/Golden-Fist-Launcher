@@ -593,7 +593,7 @@ class Chains(unittest.TestCase):
 
     def test_locks(self):
         """The hair's own chains that hang and hold vertices, but the named ones; they keep their shape, and their bones'
-        X axes come to lie along the links."""
+        X axes come to lie along the links (align)."""
         def chain(name, at, step, n=3):
             return [('%s_OPT%03d' % (name, i + 1), np.add(at, np.multiply(step, i))) for i in range(n)]
         groups = [chain('Tail', (0, 1700, -80), (0, -100, -20)), chain('Named', (50, 1700, 0), (0, -100, 0)),
@@ -616,7 +616,11 @@ class Chains(unittest.TestCase):
         self.assertEqual(chains.locks(k, [[4, 5, 6]]), [('har', [1, 2, 3])])
         self.assertEqual(chains.locks(k), [('har', [1, 2, 3]), ('har', [4, 5, 6])])
         self.assertEqual(chains.locks(dict(k, parts={'bdu': part})), [])        # (cloth is convert/cloth.py's)
+        other = dict(part, names=[x.replace('Tail_OPT003', 'Tai_OPT003') for x in names])       # (a bone named otherwise)
+        self.assertEqual(chains.locks(dict(k, parts={'har': other}))[0], ('har', [1, 2, 3]))
+        self.assertEqual(chains.find(dict(k, parts={'har': other}), 'har', 'Tail_OPT001'), [1, 2])
         before = k['bones']['world'].copy()
+        chains.align(k, [[1, 2, 3]])
         self.assertEqual(chains.drape(k, [([1, 2, 3], None)]), 0)
         self.assertTrue(np.array_equal(k['bones']['world'][:, :3, 3], before[:, :3, 3]) and not prims[0]['pos'].any())
         for b in (1, 2, 3):

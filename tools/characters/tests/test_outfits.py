@@ -72,6 +72,10 @@ class OutfitTests(unittest.TestCase):
             variant = outfits.definition(None, base, '/Game/ShortHair')
         self.assertEqual((variant.CHAINS, variant.HIDE, variant.COVERED), ([], [], []))
         self.assertEqual(len(base.CHAINS), 1)
+        base.PRESET_CHAINS = [('har', 'short_hair', None), ('har', 'long_hair', None)]      # (hair only presets have)
+        with patch.object(outfits.model, 'costume_items', return_value=[item('/Game/Meshes/Hair/short')]), \
+             patch.object(outfits.model, 'load'), patch.object(outfits.model.t7mesh, 'SkeletalMesh', return_value=mesh):
+            self.assertEqual(outfits.definition(None, base, '/Game/ShortHair').CHAINS, [('har', 'short_hair', None)])
 
     def test_nine_kazumi_aliases_do_not_overlap_fahkumram(self):
         self.assertEqual(len(outfits.codes(kazumi)), 9)

@@ -112,8 +112,11 @@ MOVESET = {
 # and her mask has a second copy for the moves she holds it in (on a hand attachment bone): both left out.
 MATERIALS['MI_CH_knm_bdu_1p_MufflerBack'] = None
 HIDE = [('gla', 'ATH_L_hand_mask_knm')]
-# the hair of her fox outfit (a preset's) is part of its head (the other hair's locks need no word here: convert/chains.py `locks`)
-CHAINS = [('hed', 'Head_knm_hed_firefox_OPT0%s' % n, None) for n in ('01', '12', '15')]
+# her preset outfits' own hair (the other locks need no word here: convert/chains.py `locks`): the ropes of the fox
+# outfit's helmet, and the old outfit's two tails, modelled flying out behind her
+PRESET_CHAINS = [('hed', 'Head_knm_hed_firefox_OPT0%s' % n, None) for n in ('01', '12', '15')] + [
+    ('har', 'Hair_%s_knm_har_1p_old_OPT0%s' % (side, n), [(x, -0.6, -0.8), (x / 2, -1, -0.35), (x / 4, -1, -0.15)])
+    for side, n, x in (('L', '01', 0.2), ('R', '06', -0.2))]
 # her fringe is modelled through the mask (its hair item has no variant for it: the one her other fox mask names has
 # no scalp); Tekken 7 shows the mask over it: the hair in front of the mask's face is left out
 COVERED = [('har', 'MI_CH_knm_gla_1p_Mask')]

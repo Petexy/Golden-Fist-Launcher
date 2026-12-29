@@ -1222,11 +1222,12 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                                                                                    now.split('/')[-1]))
         k = load_tekken7_model(paks, worn, list(t7['merge_order']) + [tag for tag, _ in extra])
         log('  Tekken 7 model: %d bones, %d sections' % (len(k['bones']['names']), len(k['prims'])))
-        chains = [(part, hanging.find(k, part, root), directions)
-                  for part, root, directions in getattr(d, 'CHAINS', []) if part in k['parts']]
+        chains = [(part, hanging.find(k, part, root, renamed=True), directions)
+                  for part, root, directions in getattr(d, 'CHAINS', [])]
         chains += [(part, bones, None) for part, bones in hanging.locks(k, [bones for _, bones, _ in chains])]
         if chains:                               # hair and tails Tekken 7 simulates: posed hanging (chains.py)
-            moved = hanging.drape(k, [(bones, directions) for _, bones, directions in chains])
+            hanging.align(k, [bones for _, bones, _ in chains])
+            hung = hanging.drape(k, [(bones, directions) for _, bones, directions in chains])
         # cloth Tekken 7 simulates: chains of bones like Lars's coat tails (cloth.py); a definition's CLOTH = False:
         # none
         cloths = cloth.find(paks, k, worn, log) if getattr(d, 'CLOTH', True) else []
@@ -1255,17 +1256,6 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     skel = skeleton.build(k['bones'], donor)
     weight_maps = {tag: skeleton.weight_map(k['bones'], skel['names'], lambda i, tag=tag: tag)[0]
                    for tag, _ in worn}
-    if chains:                                   # ... and swinging extra bones
-        parents = [int(weight_maps[part][k['bones']['parents'][bones[0]]]) for part, bones, _ in chains]
-        skel, made = hanging.append_bones(skel, k, [bones for _, bones, _ in chains], parents)
-        if hanging.OPT_FIRST + sum(map(len, made)) > cloth.OPT_FIRST:
-            raise ValueError('more hanging chain bones than OPT %d..%d hold' % (hanging.OPT_FIRST, cloth.OPT_FIRST))
-        for (_, bones, _), new in zip(chains, made):
-            for wm in weight_maps.values():
-                wm[bones] = new
-        log('  hanging chains: %s (%d bones, OPT %d..; %d vertices moved)' % (
-            ', '.join(k['bones']['names'][bones[0]].split('@')[0] for _, bones, _ in chains),
-            sum(map(len, made)), hanging.OPT_FIRST, moved))
     cloth_springs = None
     if chains:                                   # (what they keep out of: the body without them, in its clothes)
         s0 = k['prims'][0]
@@ -1274,7 +1264,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         hair = [b for _, bones, _ in chains for b in bones]
         body[(np.isin(s0['joints'], hair) & (s0['weights'] > 0)).any(1)] = False
         cloth_springs = dict(entries=[], capsules=[], pairs=[], links=[], body=cloth.capsules(skel, s0['pos'][body]))
-    if cloth_chains:                             # ... and the cloth's
+    if cloth_chains:                             # ... and the cloth's extra bones
         parents = [int(weight_maps[c['part']][c['parent']]) for c in cloth_chains]
         if (getattr(d, 'TEKKEN8', None) or {}).get('long_cloth'):
             parents = cloth.long_cloth_parents(cloth_chains, parents, skel['names'], d.TEKKEN8['long_cloth'])
@@ -1306,6 +1296,18 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             ', '.join('%s %s' % (skel['names'][b][4:], '/'.join('%.0f' % x for x in size))
                       for b, _, size in cloth_springs['capsules']),
             len(cloth_springs['pairs']), len(cloth_springs['links'])))
+    if chains:                                   # ... and the hair's and tails', after the cloth's (a garment of the
+                                                 # body lists the extra bones before its own: wardrobe.piece_bones)
+        parents = [int(weight_maps[part][k['bones']['parents'][bones[0]]]) for part, bones, _ in chains]
+        skel, made = hanging.append_bones(skel, k, [bones for _, bones, _ in chains], parents)
+        if hanging.OPT_FIRST + sum(map(len, made)) > cloth.OPT_FIRST:
+            raise ValueError('more hanging chain bones than OPT %d..%d hold' % (hanging.OPT_FIRST, cloth.OPT_FIRST))
+        for (_, bones, _), new in zip(chains, made):
+            for wm in weight_maps.values():
+                wm[bones] = new
+        log('  hanging chains: %s (%d bones, OPT %d..; %d vertices moved)' % (
+            ', '.join(k['bones']['names'][bones[0]].split('@')[0] for _, bones, _ in chains),
+            sum(map(len, made)), hanging.OPT_FIRST, hung))
     hidden = None
     if getattr(d, 'HIDE', None):                 # chains left out: the triangles skinned to them
         bones = [b for part, root in d.HIDE for b in hanging.find(k, part, root)]
