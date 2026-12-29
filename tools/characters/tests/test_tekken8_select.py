@@ -92,7 +92,9 @@ class LinearKeys(unittest.TestCase):
 
 # ------------------------------------------------------------------------------------------------ the clip
 def skeleton(names):
-    return {'names': list(names)}
+    pose = np.zeros((len(names), 10))
+    pose[:, 3] = 1.0
+    return {'names': list(names), 'parents': [-1] + [0] * (len(names) - 1), 'pose': pose}
 
 
 def tracks(joints, names, size=1.0):
@@ -146,6 +148,81 @@ class ClipTest(unittest.TestCase):
         self.assertEqual(select8.aside(at(x), at(x + 40.0)), 0.0)       # a step to the side is his own
         self.assertAlmostEqual(select8.aside(at(x), at(1200.0 + x)), 1200.0)
         self.assertAlmostEqual(select8.aside(at(x), at(2000.0 - x[:40])), 2000.0)
+
+
+LIMBS = (('Shoulder', 'Spine2'), ('UpperArm', 'Shoulder'), ('LowerArm', 'UpperArm'), ('Hand', 'LowerArm'),
+         ('UpperLeg', 'Top'), ('LowerLeg', 'UpperLeg'), ('Foot', 'LowerLeg'))
+M, HALF = np.diag([-1.0, 1.0, 1.0]), np.diag([-1.0, 1.0, -1.0])
+
+
+class SidesTest(unittest.TestCase):
+    """The right side's clip, made from the left one's when it is that mirrored but for a limb."""
+    PARENTS = {'Root': None, 'Top': 'Root', 'Spine2': 'Top'}
+    for _side in 'LR':
+        for _name, _up in LIMBS:
+            PARENTS['%s_%s' % (_side, _name)] = _up if _up in PARENTS else '%s_%s' % (_side, _up)
+
+    def setUp(self):
+        """A skeleton whose right side is its left one, mirrored, each joint's frame turned half round (as Unreal's)."""
+        names = list(self.PARENTS)
+        r = np.random.default_rng(1)
+        pose, world = np.zeros((len(names), 10)), {}
+        for i, n in enumerate(names):
+            up = world.get(self.PARENTS[n], np.eye(3))
+            q = r.normal(size=4) / 3
+            if n[:2] == 'R_':
+                q = RT._quat(up.T @ M @ world['L_' + n[2:]] @ M @ HALF)
+            q /= np.linalg.norm(q)
+            pose[i, :4] = q * (1, -1, 1, -1)
+            world[n] = up @ animation.quaternion_to_matrix(q) if n != 'Root' else np.eye(3)
+        self.skeleton = {'names': names, 'parents': [names.index(p) if p else -1 for p in self.PARENTS.values()],
+                         'pose': pose}
+        self.clip = self.made(3)
+
+    def made(self, seed, frames=9):
+        """A clip of any turns and places at all."""
+        r = np.random.default_rng(seed)
+        return select8.Clip(ue5anim.Clip(frames, {
+            i: (10 * r.normal(size=(frames, 3)), r.normal(size=(frames, 4)), None)
+            for i in range(1, len(self.PARENTS))}), self.skeleton)
+
+    def world(self, clip):
+        out = {}
+        for name in list(self.PARENTS)[1:]:
+            R, p = out.get(self.PARENTS[name], (np.eye(3)[None], np.zeros((1, 3))))
+            j = clip.joints()[name]
+            out[name] = (R @ select8.rotations(j), p + np.einsum('fij,fj->fi', R, j.translation))
+        return out
+
+    def test_mirrored(self):
+        """Every joint is where its counterpart was, on the other side, turned as that was."""
+        a, b = self.world(self.clip), self.world(self.clip.mirrored(self.skeleton))
+        for name in a:
+            k = {'L_': 'R_', 'R_': 'L_'}.get(name[:2], name[:2]) + name[2:]
+            np.testing.assert_allclose(b[name][1], a[k][1] * (-1, 1, 1), atol=1e-9)
+            if k != name:
+                np.testing.assert_allclose(b[name][0], M @ a[k][0] @ M @ HALF, atol=1e-9)
+        again = self.clip.mirrored(self.skeleton).mirrored(self.skeleton).joints()
+        for name, j in self.clip.joints().items():
+            self.assertLess(RT.angle(select8.rotations(j), select8.rotations(again[name])).max(), 1e-3)
+
+    def test_right_side(self):
+        """The second clip as it is, a mirror image or a pose of its own; not one with an arm that is neither."""
+        lines = []
+        mirror = self.clip.mirrored(self.skeleton)
+        self.assertIs(select8.right_side(self.clip, mirror, self.skeleton, lines.append), mirror)
+        own = self.made(8)
+        self.assertIs(select8.right_side(self.clip, own, self.skeleton, lines.append), own)
+        self.assertEqual(lines, [])
+        broken = self.clip.mirrored(self.skeleton)
+        for name in ('L_UpperArm', 'L_LowerArm', 'L_Hand'):
+            broken.joints()[name].rotation[:] = (0, 0, 0, 1)            # (as a track without keys)
+        out = select8.right_side(self.clip, broken, self.skeleton, lines.append)
+        for name, j in mirror.joints().items():
+            np.testing.assert_allclose(out.joints()[name].rotation, j.rotation)
+        self.assertIn('L_Hand, L_LowerArm, L_UpperArm', lines[0])
+        short = self.made(3, frames=8)
+        self.assertIs(select8.right_side(self.clip, short, self.skeleton, lines.append), short)
 
 
 class FloorTest(unittest.TestCase):

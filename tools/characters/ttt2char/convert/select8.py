@@ -18,6 +18,11 @@ No other move leads to them, and nothing else of the moveset changes (every inde
 * PLACE. He looks along +z, towards the camera (the eyes of 39 fighters who hold their pose: 5 degrees off it, to the
   middle of the picture), and the origin is his place. Some fighters' second clip stands beside the first by the width
   of the artists' scene (Victor's by 120 cm): taken out (aside()).
+* THE RIGHT SIDE. Tekken 8's sequence for it plays the first clip, and the second one in the slot for the face alone, so
+  a body gone wrong in the second is seen by nobody there: Miary Zo's is the first one mirrored to a hundredth of a
+  degree, but for the arms, one of which stands stiffly up all through (its elbow has no keys), far from the lemur she
+  holds in both. A second clip that is the first one mirrored but for some joints gives way to the first one, mirrored
+  (right_side()). Victor's and Clive's are poses of their own for that side, the weapon in the same hand, and stay.
 * HANDS. The fingers' tracks are the ones Tekken 8's hand clips have (anim.HandFrames), so each hand is a hand animation
   of the same length, started with the move.
 * VOICE. What he says is the voice step's: Converter.select_voice, (a property value, the frame it is said at) or None.
@@ -25,10 +30,12 @@ No other move leads to them, and nothing else of the moveset changes (every inde
 Written for this project from the files themselves (no third-party code).
 """
 import collections
+import copy
 
 import numpy as np
 
-from ..ttt2 import motion
+from ..ttt2 import animation, motion
+from ..ttt2.animation import _qmul as turned           # (p, q): the turn q in a frame turned by p
 from . import retarget, tagsystem
 
 # (the move, the ending of its clip): the game finds them by these names
@@ -46,6 +53,9 @@ BESIDE = 500.0                              # mm: from here on the second clip s
 STEP = 20                                   # frames to both sides over which the lowest sole is the floor
 NO_FLOOR = 100.0                            # mm: a sole that stays higher stands on none (a jump, a seat)
 HEEL = 40.0                                 # mm the heel is behind the ankle
+OVER = np.array([1.0, -1.0, -1.0, 1.0])     # a turn (x, y, z, w) with left and right changed over
+BACK = np.array([-1.0, -1.0, -1.0, 1.0])    # ... and turned back
+MIRRORED = 5.0                              # degrees: a joint further off the first clip's, mirrored, is not that
 Move = collections.namedtuple('Move', 'name frames body hands')     # (body, hands {'L' / 'R'}: the animations' bytes)
 
 
@@ -82,6 +92,21 @@ class Clip:
         from ..tekken8 import anim
         return self._joints[anim.TOP].translation * anim.CM
 
+    def mirrored(self, skeleton):
+        """The same clip for the other side: each joint does what its counterpart does here (sides())."""
+        from ..tekken8 import panm
+        out, turns = copy.copy(self), sides(skeleton)
+        out._joints = {}
+        for name, (other, up, turn) in turns.items():
+            j = self._joints.get(other)
+            if j is None:
+                continue
+            q = turned(turned(up * BACK, j.rotation * OVER), turn)      # (never by a matrix: one of 180 degrees, a
+                                                                        # thigh's, does not say which way round)
+            v = np.concatenate([j.scale, q, (j.translation * (-1, 1, 1)) @ animation.quaternion_to_matrix(up)], 1)
+            out._joints[name] = panm.Joint(v, 0, panm.RAW)
+        return out
+
     def hand(self, sk, side):
         """The joints of one hand ('L' / 'R') of the fighter's skeleton sk, as a hand clip has them (None: none)."""
         wrist = sk.index['%s_Hand' % side]
@@ -101,6 +126,49 @@ class Hand:
 
     def joints(self):
         return self._joints
+
+
+def rotations(joint):
+    """(F, 3, 3) of a panm.Joint."""
+    q = np.asarray(joint.rotation, np.float64)
+    return animation.quaternion_to_matrix(q / np.linalg.norm(q, axis=-1, keepdims=True))
+
+
+def sides(skeleton):
+    """{joint: (its counterpart on the other side, or itself in the middle; the turn of the joint it hangs from; its
+    own)} of Unreal's skeleton (ue5anim.read_skeleton). The turn (x, y, z, w): its frame is its counterpart's, mirrored,
+    and turned by it, as the reference pose has them, which is the same on both sides."""
+    names, parents = skeleton['names'], skeleton['parents']
+    number = {n: i for i, n in enumerate(names)}
+    other = [number.get('_'.join({'L': 'R', 'R': 'L'}.get(x, x) for x in n.split('_'))) for n in names]
+    world = np.zeros((len(names), 4)) + (0.0, 0.0, 0.0, 1.0)
+    for i, n in enumerate(names):                   # (parents first; Root turns Unreal's up: no joint of a PANM clip)
+        if n != ROOT and parents[i] >= 0:
+            q = np.asarray(skeleton['pose'][i][:4], np.float64) * (1, -1, 1, -1)
+            world[i] = turned(world[parents[i]], q / np.linalg.norm(q))
+    turns = [None if k is None else turned(world[k] * OVER * BACK, world[i]) for i, k in enumerate(other)]
+    out = {}
+    for i, n in enumerate(names):
+        k, up = other[i], parents[i]
+        if n != ROOT and k is not None and up >= 0 and other[up] == parents[k]:
+            out[n] = (names[k], turns[up], turns[i])
+    return out
+
+
+def right_side(first, second, skeleton, log=print):
+    """The right side's clip: the second one, or the first one mirrored when the second is that but for some joints of
+    the body (Miary Zo's arms)."""
+    from ..tekken8 import anim
+    if first.frames != second.frames:
+        return second
+    mirrored = first.mirrored(skeleton)
+    a, b = mirrored.joints(), second.joints()
+    body = [j for j in sorted(set(anim.DRIVERS.values())) if j in a and j in b]
+    off = [j for j in body if retarget.angle(rotations(a[j]), rotations(b[j])).max() > MIRRORED]
+    if not off or 2 * len(off) >= len(body):
+        return second
+    log('select animation: the right side\'s is the left one mirrored but for %s: mirrored as a whole' % ', '.join(off))
+    return mirrored
 
 
 def aside(first, second):
@@ -162,6 +230,7 @@ def moves(store, code, converter, target, log=print):
         clips[1] = Clip(read[1], skeleton, beside)
         log('select animation: the right side\'s stands %.0f cm beside its place in Tekken 8: moved there'
             % (beside / 10))
+    clips[1] = right_side(*clips, skeleton, log=log)
     target = retarget.ttt2_skeleton(target)
     out = []
     for (name, _), clip in zip(SIDES, clips):
