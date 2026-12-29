@@ -445,7 +445,7 @@ void one(TlFrame f, ivec2 pixel) {
     }
     float burst = tl_bright(a.burst) * max(0.0, dot(facing, a.burst_way));
     others += burst;
-    bool person = (tl_thing(f, g, 1u).w & 12u) != 0u; // (the stage's: far off, one ray each; so has its ground)
+    bool person = (tl_thing(f, g, 1u).w & 12u) != 0u || (f.size.w & 16u) != 0u; // (the stage's: far off, one ray each; so has its ground; and kLightFew)
     bool thin = (tl_thing(f, g, 1u).w & 16u) != 0u;
     uint rays = min(f.size.z, person ? 1u : 4u);
     if (rays != 0u) {
@@ -3473,6 +3473,7 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             t.air = t.air_still = words(at + offsetof(Tables, air));
             t.more_tables = words(at + offsetof(Tables, rim));
             if (light_making_->studio.select) { // (each side has its own)
+                t.size[3] |= kLightFew;
                 t.air_seen = words(at + offsetof(Tables, seen));
                 t.grid_at[0] = -studio::Light::kBetween;
                 t.grid_step[0] = 2 * studio::Light::kBetween;

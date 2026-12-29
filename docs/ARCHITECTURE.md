@@ -1092,6 +1092,10 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   was long used again, so armour and leather had other colours each time. At
   each swap of this screen the slot gets a small cube made from the same lamps
   (`gx2::set_pixel_cube`); a fight's stage puts its own there again.
+  Four fighters at once fill far more of the picture than two in a fight do,
+  so High takes one ray of each kind for a pixel there and none for the
+  edges' light (`kLightFew`): 15 ms a picture in place of 20 with four
+  Tekken 8 fighters at 2560x1440 on a Radeon RX 9000 card.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into

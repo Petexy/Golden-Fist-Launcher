@@ -152,5 +152,6 @@ constexpr uint32_t kLightContact = 1; // rays for the shade where things meet
 constexpr uint32_t kLightOthers = 2;  // and to the lamps besides the first
 constexpr uint32_t kLightBacks = 8;   // what is seen from behind (the inside of a frill, a lock's other side) has the light of the side one sees
 constexpr uint32_t kLightLeads = 4;   // the strongest lamp is a fighter's key light, not always the first
+constexpr uint32_t kLightFew = 16;    // four fighters that fill the picture (the select screen): one ray of each kind a pixel, none for the edges' light
 
 } // namespace cafe::latte

@@ -900,6 +900,10 @@ void tl_graze(TlFrame f, vec3 p, vec3 n, vec3 way, float fold) {
         return;
     }
     // Two rays to places all over the wall, and those of the three pixels beside this one.
+    if ((f.size.w & 16u) != 0u) { // (kLightFew: faint there, and the folds' shade is on it already)
+        tl_grazed = c;
+        return;
+    }
     if (tl_top(c) > 0.004) {
         uvec2 pixel = uvec2(gl_FragCoord.xy) & 1u;
         for (uint k = 0u; k < 2u; ++k) {
