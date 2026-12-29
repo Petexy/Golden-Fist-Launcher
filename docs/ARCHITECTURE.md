@@ -2151,7 +2151,7 @@ the blocks built and, every 300 frames, the blocks drawn.
 A fighter picked on the character select screen stands there as a model, in
 place of the big picture (`title/select_models.cpp`): he comes out of a white
 flash while his picture fades, shows himself with his taunt, looking at the
-camera, and then stands in his stance, looking at the other team. The VS
+camera, and then goes into his stance, looking at the other team. The VS
 screen before the fight changes to the four of them as well. The title loads a
 fighter's files from the pick on (`sub_0715F33C` asks the loader for the
 picked records' slots every frame), so the model is there about a second
@@ -2178,10 +2178,32 @@ model stands there.
   (`gpu::kUnseenSelect`; see `title/unseen.cpp` above) and which is not shown.
   They are made on the light's own workers, and his art stays until they are
   there (`gpu::select_ready`), 5 s at most. The VS screen does the same.
-- **How he shows himself**: his taunt, by name (`kTaunts`; most of the title's
-  fighters have none), else his short pose of the team intro (`<xx>_sls` on
-  the left, `<xx>_srs` on the right). The screen waits for the last one to
-  finish before it goes on; a button skips that, as always.
+- **How he shows himself** (`show_moves`): a fighter from Tekken 8 with his
+  animation of that game's select screen (`T8_select_l`, `T8_select_r`, which
+  the importer adds to his moves; none in packs made before 0.12.0). Else his
+  taunt, by name (`kTaunts`; most of the title's fighters have none). Else his
+  part of the team intro, `<xx>_slm` on the left and `<xx>_srm` on the right,
+  who has a gesture (the partner's, `_sls` and `_srs`, mostly stands still;
+  of an added fighter those are taken first). `gesture` looks through a move by
+  how fast head, hands and feet go, and it is shown from just before the
+  gesture until half a second after it. Kazuya and a few others have a pose
+  alone: he is shown in his stance and goes into the pose. A move starts later
+  than its first frame by the player's +256 (4096 a frame), from which the title
+  makes the frame number (+212) and the time (+248) anew every frame. The screen
+  waits for the last one to finish, 8 s at most; a button skips that, as always.
+- **Into his stance** (`blended_pose`): with the title's own blend between two
+  moves (`sub_06899470`, state at the player's +2992), which goes from the pose
+  the last move ended in. In a fight it takes 4 to 16 frames (`sub_06897260`;
+  +516 is a length asked for), here 36 with a soft start and end (its count of
+  what is left, +3064, is written before each frame). What a move has done to
+  his place, height and turn ends with it at once: that is measured by his chest
+  in the first frame, given back, and taken away over the same 36 frames. His
+  body's turn and where he looks go with it. A pose with the chest or an arm
+  turned nearly the other way round than in the stance isn't used if there is
+  another (`opposite`): any blend goes through half a turn in a few frames.
+- **His stance** is a move of one to twenty seconds that a fight starts again
+  where it reads the pad (`sub_04154294`). Nothing does here, and it stood
+  still on its last frame: the port starts it again at its end.
 - **His voice** (`title/select_voice.cpp`): what the taunt says in a fight, once
   the announcer has called the name (the calls are played with a handle, which
   tells when they are over). The sound bank of his voice is asked for as the
