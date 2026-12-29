@@ -2297,7 +2297,7 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
     // Whether a part of a fighter is one to see through (ray_see_through) is known once it was drawn. This is that time:
     // so it has the right form in the first picture already.
     const bool part = plain != nullptr && light_making_ != nullptr && rays_ != nullptr && d.source == Draw::kIndexBuffer && colors[0] != nullptr && depth != nullptr && colors[0]->height == 720 &&
-                      vertex_light(plain->info.glsl).skinned;
+                      plain->of_fighters();
     const bool blends = (regs[reg::CB_COLOR_CONTROL] >> 8) & 1;
     if (part && !blends) ray_drawn(d, false);
     // (A stage with two places, whole and broken: a part may have another form in each.)
@@ -2777,7 +2777,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
     if (noting_ != 0 && !replaying_ && !so_compute && !ps->rays && pipe != nullptr && used[0] != nullptr && used[1] != nullptr &&
         (pipe->noted != noting_ || used[0]->noted != noting_ || used[1]->noted != noting_)) {
-        note_use(ps, used, pipe, lit_skinned || (!stream_out && vertex_light(vs->info.glsl).skinned), stream_out);
+        note_use(ps, used, pipe, lit_skinned || (!stream_out && vs->of_fighters()), stream_out);
     }
     if (pipe != nullptr && pipe->job) {
         if (may_skip) {

@@ -222,6 +222,13 @@ struct ShaderModule {
     latte::LitBy lit_by = latte::LitBy::kNothing;
     bool reads_light = false; // (its text does: some only lost the old light)
     uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for (a title's; 0: another form)
+    mutable int8_t fighters = -1; // a vertex shader: whether fighters are drawn with it (-1: its text was not asked yet)
+
+    // Its text says it, and reading that takes some 40 us: once, not at every draw.
+    bool of_fighters() const {
+        if (fighters < 0) fighters = latte::vertex_light(info.glsl).skinned;
+        return fighters != 0;
+    }
 };
 
 struct Pipeline {
