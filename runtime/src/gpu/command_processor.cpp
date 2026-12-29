@@ -348,6 +348,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         g_unseen = arg(0);
         if (g_unseen == 0) g_unseen_through = arg(1);
         break;
+    case pm4::kHleSelectScreen: select_screen() = arg(0) != 0; break;
     case pm4::kContextControl:
         g_load_control = arg(0);
         g_shadow_enable = arg(1);
@@ -775,6 +776,10 @@ std::atomic<bool> g_heads_wanted{false};
 }
 void want_fighter_heads(bool on) { g_heads_wanted.store(on, std::memory_order_relaxed); }
 bool fighter_heads_wanted() { return g_heads_wanted.load(std::memory_order_relaxed); }
+bool& select_screen() {
+    static bool on = false;
+    return on;
+}
 FighterHeads& fighter_heads() {
     static FighterHeads heads;
     return heads;

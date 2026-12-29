@@ -115,6 +115,10 @@ struct FighterHeads {
 };
 FighterHeads& fighter_heads(); // the command processor's thread
 
+// Whether the picture being drawn is the select screen's while it has fighters as models (title/select_light.cpp): a scene
+// that is neither a fight nor an intro. The command processor's thread; it changes with a picture's end.
+bool& select_screen();
+
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).
 uint64_t clock();
