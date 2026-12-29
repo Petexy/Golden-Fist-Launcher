@@ -66,6 +66,7 @@ constexpr uint32_t kRenderCamera = 17;      // the fight's camera, in the manage
 // A player's fields.
 constexpr uint32_t kX = 0, kZ = 8, kFaces = 12, kId = 84, kRecord = 88, kMoveset = 136, kOpponent = 152, kYaw = 190, kMoveFrame = 212, kTime = 248, kMove = 280,
                    kBends = 916, kFlags = 928, kMoreFlags = 932, kShown = 996, kRaised = 1776, kColour = 7840;
+constexpr uint32_t kHeadTurn = 13248; // a model's: how far Mokujin's head is turned round (sub_069DCD44); made of what was there, not always a number
 constexpr uint32_t kStance = 0x8001; // a move by its alias
 // A camera's.
 constexpr uint32_t kEye = 0x10, kTarget = 0x20, kUp = 0x30, kNear = 0x40, kFar = 0x44, kFov = 0x48, kAspect = 0x50;
@@ -368,7 +369,10 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player) {
     // in his two models and in where he looks; Mokujin and Combot without
     // the weapons of everybody's moves.
     if (const uint32_t both = ld(ld(0x107B34B8) + 260 + 4 * slot))
-        for (uint32_t model : {ld(both + 88), ld(both + 92)}) call(ctx, ld(ld(model + 12948) + 28), {model});
+        for (uint32_t model : {ld(both + 88), ld(both + 92)}) {
+            call(ctx, ld(ld(model + 12948) + 28), {model});
+            stf(model + kHeadTurn, 0);
+        }
     call(ctx, 0x03BF7DC4, {player});
     if (const uint32_t id = ld(player + kId); id == kMokujin || id == kCombot) call(ctx, 0x065DACBC, {ld(kModels), slot});
     s.yaw = static_cast<int16_t>(ppc::ld16(guest_base(), player + kYaw));
