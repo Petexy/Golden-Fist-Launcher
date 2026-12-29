@@ -3426,12 +3426,18 @@ writes each bone's local transform from the animation's raw channels
 back below the floor.
 
 **Its hair and tails (Lucky Chloe).** Tekken 7 simulates chains of bones
-that its meshes model straight out from the body (her twin tails stand 1.3
-m out sideways in the bind pose). The importer poses each chain hanging
+that some meshes model straight out from the body (her twin tails stand 1.3
+m out sideways in the bind pose). The importer poses each such chain hanging
 (links turned to directions the fighter's definition gives, the vertices
-with them) and makes its bones extra bones 300 on, each with a copy of
-Lili's hair entry (flag 0: it swings) and Lili's collider round the neck in
-the spring file; TTT2 then swings them as it swings Lili's hair.
+with them) and makes its bones extra bones 300 on. The hair's other locks
+hang as they are modelled (Kunimitsu's pony tail, Katarina's hair, Kazumi's
+side locks) and are found by themselves (`chains.py`, `locks`). In the spring
+file each bone gets the entry TTT2's own longest hair, the twin tails of
+Nina's CUSTOMIZE hair, has as far along it; a lock under half a metre gets
+only the entries nearer the head, so that a fringe sways and keeps its
+shape. The hair keeps out of the fighter's own body, as the cloth does. (Packs
+made before had the entry of Lili's body file. That one is on bones that do
+not move, and it held the hair stiff.)
 
 **Its weapons (Negan's bat).** Tekken 7 draws a weapon as part of the
 costume, skinned to an attachment bone under a hand (or the hips, the back),

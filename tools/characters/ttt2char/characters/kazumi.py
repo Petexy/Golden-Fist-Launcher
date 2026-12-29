@@ -8,7 +8,7 @@ SHORT_NAME = 'KAZUMI'          # her name on the 2D screens (TTT2 shows short na
 TEKKEN7_ID = 26               # her id in Tekken 7's roster (TKMovesets2 writes it into the .tkmvst header)
 TEKKEN7_CODE = 'kzm'          # her code in Tekken 7's files (AkBankVoiceKZM.bnk, Item/Meshes/kzm/)
 CODE = 'kzm'                  # her three-letter code in the pack (not a code TTT2 already has)
-REVISION = 1                  # her tiger in f,F+2's throw (1)
+REVISION = 2                  # her tiger in f,F+2's throw (1); her hair swings (2)
 SEX = 'female'
 
 PRESETS = (

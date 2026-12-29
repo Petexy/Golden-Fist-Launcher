@@ -1176,7 +1176,8 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
     legs there), weapons: its weapons (None: the definition's WEAPONS; a Tekken 8 fighter's with its root points:
     summons8.weapons). -> (nud bytes, nut bytes, bon bytes, colours, cloth): colours = None without 2P colour layers
     (colours.py), else {palette number: (player 1's rgb, player 2's rgb)} (shared.py puts them in the colour grid);
-    cloth = None, else the cloth's spring entries (cloth.springs). cache (convert's: a Tekken 8 fighter's loaded
+    cloth = None, else the cloth's spring entries (cloth.springs), with the capsules hanging chains keep out of
+    ('body': the importer's spring_file). cache (convert's: a Tekken 8 fighter's loaded
     model): a Tekken 8 model more than LAYER_SLACK off the budget returns its measures instead (fill None: the first
     try), or is decimated to fill it by them (fill: those measures), returning its own when it ends over the budget
     (unless fill['last']). stance8: a Tekken 8 fighter's stance (tekken8/cloth.py stance), when its definition's
@@ -1222,7 +1223,8 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
         k = load_tekken7_model(paks, worn, list(t7['merge_order']) + [tag for tag, _ in extra])
         log('  Tekken 7 model: %d bones, %d sections' % (len(k['bones']['names']), len(k['prims'])))
         chains = [(part, hanging.find(k, part, root), directions)
-                  for part, root, directions in getattr(d, 'CHAINS', [])]
+                  for part, root, directions in getattr(d, 'CHAINS', []) if part in k['parts']]
+        chains += [(part, bones, None) for part, bones in hanging.locks(k, [bones for _, bones, _ in chains])]
         if chains:                               # hair and tails Tekken 7 simulates: posed hanging (chains.py)
             moved = hanging.drape(k, [(bones, directions) for _, bones, directions in chains])
         # cloth Tekken 7 simulates: chains of bones like Lars's coat tails (cloth.py); a definition's CLOTH = False:
@@ -1262,8 +1264,16 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
             for wm in weight_maps.values():
                 wm[bones] = new
         log('  hanging chains: %s (%d bones, OPT %d..; %d vertices moved)' % (
-            ', '.join(root for _, root, _ in d.CHAINS), sum(map(len, made)), hanging.OPT_FIRST, moved))
+            ', '.join(k['bones']['names'][bones[0]].split('@')[0] for _, bones, _ in chains),
+            sum(map(len, made)), hanging.OPT_FIRST, moved))
     cloth_springs = None
+    if chains:                                   # (what they keep out of: the body without them, in its clothes)
+        s0 = k['prims'][0]
+        body = np.zeros(len(s0['pos']), bool)
+        body[np.concatenate([p['tris'].reshape(-1) for p in k['prims']])] = True
+        hair = [b for _, bones, _ in chains for b in bones]
+        body[(np.isin(s0['joints'], hair) & (s0['weights'] > 0)).any(1)] = False
+        cloth_springs = dict(entries=[], capsules=[], pairs=[], links=[], body=cloth.capsules(skel, s0['pos'][body]))
     if cloth_chains:                             # ... and the cloth's
         parents = [int(weight_maps[c['part']][c['parent']]) for c in cloth_chains]
         if (getattr(d, 'TEKKEN8', None) or {}).get('long_cloth'):
@@ -1290,7 +1300,7 @@ def _convert(source, archives, d, slot=0, log=print, standing=None, weapons=None
                 wm[c['bones']] = new
         if (getattr(d, 'TEKKEN8', None) or {}).get('long_cloth'):
             cloth.long_cloth(cloth_chains, d.TEKKEN8['long_cloth'])
-        cloth_springs = cloth.springs(skel, made, cloth_chains, body)
+        cloth_springs = dict(cloth_springs or {}, **cloth.springs(skel, made, cloth_chains, body))
         log('  cloth: %d chains, %d bones (OPT %d..), %d capsules (%s), %d pairs, %d links between chains' % (
             len(made), sum(map(len, made)), cloth.OPT_FIRST, len(cloth_springs['capsules']),
             ', '.join('%s %s' % (skel['names'][b][4:], '/'.join('%.0f' % x for x in size))

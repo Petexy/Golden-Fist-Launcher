@@ -548,7 +548,7 @@ class Chains(unittest.TestCase):
                 out += struct.pack('>I', n) + bytes([fill]) * (chains.MOP_ENTRY - 4)
             out += struct.pack('>I', len(colliders)) + bytes(12)
             return out + b''.join(struct.pack('>II', 1, c) + bytes(chains.MOP_COLLIDER - 8) for c in colliders)
-        out = chains.spring_file(mop([0], [], 1), mop([150, 160], [73], 2), [300, 301])
+        out = chains.spring_file(mop([0], [], 1), mop([150, 160], [73], 2), [300, 301], template=160)
         n, = struct.unpack_from('>I', out, chains.MOP_COUNT)
         entries = [out[0x30 + 0x60 * i:0x30 + 0x60 * (i + 1)] for i in range(n)]
         self.assertEqual([struct.unpack_from('>I', e)[0] for e in entries], [0, 300, 301])
@@ -557,6 +557,71 @@ class Chains(unittest.TestCase):
         self.assertEqual(struct.unpack_from('>I4xII', out, at)[0], 1)
         self.assertEqual(struct.unpack_from('>II', out, at + 16), (1, 73))
         self.assertEqual(len(out), at + 16 + chains.MOP_COLLIDER)
+
+    def test_hanging_chains_swing_like_the_games_longest_hair(self):
+        """Each bone takes the template tail's entry as far along it, with its own length, and touches what its chain can
+        reach and it does not rest in."""
+        def entry(number, flags, first):
+            return struct.pack('>I11fI', number, first, 20, 80 - first, 300, .5, -.5, .5, -.5, 1, 1, .5, flags).ljust(
+                chains.MOP_ENTRY, b'\0')
+        tail = [entry(chains.SPRING_FIRST + i, 0x60 if i < 8 else 0, 40 - i) for i in range(chains.SPRING_LINKS)]
+        template = (struct.pack('>f', 5.0) + bytes(28) + struct.pack('>I', len(tail)) + bytes(12) + b''.join(tail)
+                    + bytes(16))
+        # a head at 1600, a chain of five down its side from there (100 mm each), another bone, a chain of two
+        names = ['cha:ATAMA_jnt'] + ['cha:OPT30%d_a' % i for i in range(5)] + ['cha:OPT800_blade', 'cha:OPT305_b',
+                                                                                'cha:OPT306_b']
+        skel = dict(names=names, parent=[-1, 0, 1, 2, 3, 4, 0, 0, 7], opt=[0, 300, 301, 302, 303, 304, 800, 305, 306],
+                    t=np.array([(0, 1600, 0), (200, 0, 0)] + [(0, -100, 0)] * 4 + [(0, 0, 0), (-200, 0, 0), (0, -50, 0)], float),
+                    r=np.zeros((9, 3)), s=np.ones((9, 3)))
+        self.assertEqual(chains.of_skeleton(skel), [[1, 2, 3, 4, 5], [7, 8]])
+        size = np.array([60.0, 60.0, 60.0])
+        far, round_a_bone = (0, np.array([200.0, -900.0, 0.0]), size), (0, np.array([200.0, -300.0, 0.0]), size)
+        made = chains.swinging(skel, template, [far, round_a_bone])
+        self.assertEqual([e[:3] for e in made['entries']],
+                         [(300, 0, 100.0), (301, 1, 100.0), (302, 2, 100.0), (303, 3, 100.0), (304, 4, 100.0),
+                          (305, 0, 50.0), (306, 1, 50.0)])
+        # (400 mm of the 500 a whole tail's entries take: up to its sixth bone; 50 mm: hardly past the first)
+        self.assertEqual([e[3]['parameters'][0] for e in made['entries']], [40, 38, 37, 35, 34, 40, 39])
+        with mock.patch.object(chains, 'SHORT', 400.0):
+            whole = chains.swinging(skel, template, [])['entries']
+        self.assertEqual([e[3]['parameters'][0] for e in whole], [40, 38, 36, 34, 32, 40, 39])
+        self.assertEqual([e[3]['flags'] for e in whole], [0x60, 0x60, 0x60, 0x60, 0, 0x60, 0x60])
+        self.assertEqual(made['pairs'], [(304, 1)])      # (303 rests in it, 302 and the short chain do not reach it)
+        self.assertEqual((len(made['capsules']), made['links']), (2, []))
+        with self.assertRaises(ValueError):
+            chains.swinging(skel, template[:chains.MOP_COUNT] + bytes(16), [])
+
+    def test_locks(self):
+        """The hair's own chains that hang and hold vertices, but the named ones; they keep their shape, and their bones'
+        X axes come to lie along the links."""
+        def chain(name, at, step, n=3):
+            return [('%s_OPT%03d' % (name, i + 1), np.add(at, np.multiply(step, i))) for i in range(n)]
+        groups = [chain('Tail', (0, 1700, -80), (0, -100, -20)), chain('Named', (50, 1700, 0), (0, -100, 0)),
+                  chain('Up', (0, 1700, 0), (0, 60, 0)), chain('Short', (80, 1700, 0), (0, -30, 0)),
+                  chain('Bare', (-80, 1700, 0), (0, -100, 0))]
+        names, parents, world = ['Head'], [-1], [np.eye(4)]
+        for group in groups:
+            for i, (name, at) in enumerate(group):
+                parents.append(0 if i == 0 else len(names) - 1)
+                names.append(name)
+                world.append(np.eye(4))
+                world[-1][:3, 3] = at
+        count = 40 * (len(names) - 1)
+        joints = np.repeat(np.arange(1, len(names)), 40)[:, None]
+        weights = np.where(np.char.startswith(np.array(names)[joints], 'Bare'), 0.0, 1.0)
+        prims = [dict(pos=np.zeros((count, 3)), nrm=np.ones((count, 3)), tan=np.ones((count, 4)), joints=joints,
+                      weights=weights, tris=np.arange(count)[:count // 3 * 3].reshape(-1, 3))]
+        part = dict(names=names, parents=parents, remap=np.arange(len(names)))
+        k = dict(bones=dict(names=names, parents=parents, world=np.array(world)), prims=prims, parts={'har': part})
+        self.assertEqual(chains.locks(k, [[4, 5, 6]]), [('har', [1, 2, 3])])
+        self.assertEqual(chains.locks(k), [('har', [1, 2, 3]), ('har', [4, 5, 6])])
+        self.assertEqual(chains.locks(dict(k, parts={'bdu': part})), [])        # (cloth is convert/cloth.py's)
+        before = k['bones']['world'].copy()
+        self.assertEqual(chains.drape(k, [([1, 2, 3], None)]), 0)
+        self.assertTrue(np.array_equal(k['bones']['world'][:, :3, 3], before[:, :3, 3]) and not prims[0]['pos'].any())
+        for b in (1, 2, 3):
+            self.assertTrue(np.allclose(k['bones']['world'][b][:3, 0], chains._unit([0, -100, -20])))
+        self.assertTrue(np.array_equal(k['bones']['world'][4:], before[4:]))
 
 
 class Skin(unittest.TestCase):

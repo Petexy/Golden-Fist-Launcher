@@ -9,7 +9,8 @@ SHORT_NAME = 'MASTER RAVEN'
 TEKKEN7_ID = 29
 TEKKEN7_CODE = 'frv'
 CODE = 'frv'
-REVISION = 2                  # her moves' sound effects (Tekken 7's bank 15); her Tag Assault strings shown (2)
+REVISION = 3                  # her moves' sound effects (Tekken 7's bank 15); her Tag Assault strings shown (2);
+                              # her hair swings (3)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.

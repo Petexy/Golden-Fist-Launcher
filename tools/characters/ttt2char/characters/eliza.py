@@ -11,10 +11,10 @@ TEKKEN7_ID = 36               # her id in Tekken 7's roster (TKMovesets2 writes 
 TEKKEN7_CODE = 'elz'          # her code in Tekken 7's files (AkBankVoiceELZ.bnk, Item/Meshes/elz/)
 CODE = 'elz'                  # her three-letter code in the pack (not a code TTT2 already has)
 SEX = 'female'
-REVISION = 4                  # her gauge (1: packs made before have her EX moves free); its full sound (2); her own
+REVISION = 5                  # her gauge (1: packs made before have her EX moves free); its full sound (2); her own
                               # crouching 2 and back-turned kicks (3); her jump attacks' and qcb+4 dive kick's quick
                               # landing after a hit or a block, her dive kicks' arc; her own Tekken 7 side-hit
-                              # launch (4)
+                              # launch (4); her hair swings (5)
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.
 PRESETS = (

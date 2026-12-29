@@ -28,7 +28,7 @@ from .tekken7.autodump import FILES, unread
 from .tekken7.pak import EncryptedError, Paks, pak_names
 from .ttt2 import bone, motbin, title_folder
 from .convert import gauge8, summonfade
-from .ttt2.archive import Archives, key_of
+from .ttt2.archive import Archives, key_of, member_key
 from .ttt2.rpx import Rpx
 
 HEIHACHI = 8          # Tekken 7's roster id of Heihachi Mishima, the fighter both games share (for the id maps)
@@ -305,7 +305,8 @@ def _shared(source_of, archives, rpx, out, log, step, leaving=(), progress=None)
 
 def spring_file(archives, d, bon, cloth_springs):
     """The spring entries (.mop) of a body's extra bones (bon: its .bon), on the donor's: the tiger's, the hanging
-    chains', the cloth's (cloth_springs: model.convert's) and the weapons' still ones. -> bytes, or None without any."""
+    chains', the cloth's (cloth_springs: model.convert's, with the hanging chains' capsules) and the weapons' still
+    ones. -> bytes, or None without any."""
     skel = bone.read(bon)
     donor_mop = archives.read_name(d.DONOR + '.mop') if archives.has(key_of(d.DONOR + '.mop')) else None
     mop = None
@@ -313,11 +314,12 @@ def spring_file(archives, d, bon, cloth_springs):
         mop = tiger.spring_file(archives.read_name(d.DONOR + '.mop'),
                                 archives.read_name(tiger.SPRING_TEMPLATE[0] + '.mop'),
                                 sum(1 for n in skel['opt'] if tiger.OPT_FIRST <= n < weapons.OPT_FIRST))
-    swinging = [n for n in skel['opt'] if chains.OPT_FIRST <= n < cloth.OPT_FIRST]
-    if swinging:
-        template = archives.read_name(chains.SPRING_TEMPLATE[0] + '.mop')
-        mop = chains.spring_file(mop or donor_mop or chains.empty_spring_file(template), template, swinging)
-    if cloth_springs:                             # cloth: Lars's coat tails' entries, leg capsules, pairs and links
+    if chains.of_skeleton(skel):                  # hair and tails: the entries of the game's own long hair
+        template = cloth.template(archives)
+        swing = chains.swinging(skel, archives.read(member_key(*chains.SPRING_TEMPLATE)),
+                                (cloth_springs or {}).get('body', ()))
+        mop = cloth.spring_file(mop or donor_mop or chains.empty_spring_file(template), template, swing)
+    if (cloth_springs or {}).get('entries'):      # cloth: Lars's coat tails' entries, leg capsules, pairs and links
         template = cloth.template(archives)
         mop = cloth.spring_file(mop or donor_mop or chains.empty_spring_file(template), template, cloth_springs)
     still = [n for n in skel['opt'] if n >= weapons.OPT_FIRST]
