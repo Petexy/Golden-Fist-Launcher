@@ -63,12 +63,13 @@ constexpr uint32_t kSystem = 0x1084FEBC;    // +16 the random numbers' state, +7
 constexpr uint32_t kSituation = 0x108A3C00; // the situation's kind
 constexpr uint32_t kCustomize = 27;
 constexpr uint32_t kNoRecord = 139;
+constexpr uint32_t kModeManager = 0x06ECB1B0, kTeamBattle = 14; // (the function that gives it: +444 the mode)
 constexpr uint32_t kNoScene = 59, kScene = 4; // what the title draws of a picture: all but the 3D scene; that
 constexpr uint32_t kSolo = 2; // a side's play style: 1 a tag team, 2 one fighter, 3 Pair Play
 constexpr uint32_t kRenderCamera = 17;      // the fight's camera, in the manager's list (+324)
 
 // A player's fields.
-constexpr uint32_t kX = 0, kZ = 8, kFaces = 12, kId = 84, kRecord = 88, kMoveset = 136, kOpponent = 152, kYaw = 190, kMoveFrame = 212, kTime = 248, kMove = 280,
+constexpr uint32_t kX = 0, kZ = 8, kFaces = 12, kFloor = 72, kId = 84, kRecord = 88, kMoveset = 136, kOpponent = 152, kYaw = 190, kMoveFrame = 212, kTime = 248, kMove = 280,
                    kBends = 916, kFlags = 928, kMoreFlags = 932, kShown = 996, kRaised = 1776, kColour = 7840;
 constexpr uint32_t kHeadTurn = 13248; // a model's: how far Mokujin's head is turned round (sub_069DCD44); made of what was there, not always a number
 constexpr uint32_t kStance = 0x8001; // a move by its alias
@@ -188,11 +189,10 @@ uint32_t picked(PPCContext& ctx, uint32_t screen, uint32_t slot) {
     return ld(cursor + 372 + 4 * (slot >> 1));
 }
 
-// Not online, and not where a team has more fighters than places here
-// (Team Battle).
-bool suits(uint32_t screen) {
-    const uint32_t logic = ld(screen + 108);
-    if (!logic || (ld(screen + 116) & 0x1000)) return false;
+// Not online, and not in Team Battle, whose teams stand there as small faces.
+bool suits(PPCContext& ctx, uint32_t screen) {
+    const uint32_t logic = ld(screen + 108), mode = call(ctx, kModeManager, {});
+    if (!logic || (ld(screen + 116) & 0x1000) || (mode && ld(mode + 444) == kTeamBattle)) return false;
     for (uint32_t side : {48u, 56u})
         if (const uint32_t cursor = ld(logic + side); cursor && ld(cursor + 360) > 2) return false;
     return true;
@@ -377,6 +377,7 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
     call(ctx, 0x041CFB0C, {player, call(ctx, 0x05C5EF74, {slot ^ 1u}), kCustomize, 0});
     Slot& s = g_slots[slot];
     s.placed = true;
+    stf(player + kFloor, 0); // (the last fight's stage had its own height)
     // As a fight begins: nothing left of the one who had this place before,
     // in his two models and in where he looks; Mokujin and Combot without
     // the weapons of everybody's moves.
@@ -615,7 +616,7 @@ void versus_over() {
 void versus_frame(PPCContext& ctx, uint32_t movie) {
     static uint32_t last = 0;
     static int state = -1;
-    const uint32_t mode = call(ctx, 0x06ECB1B0, {}), kind = mode ? ld(mode + 444) : 2;
+    const uint32_t mode = call(ctx, kModeManager, {}), kind = mode ? ld(mode + 444) : 2;
     if (kind == 2 || kind == 16 || kind == 17 || kind == 18 || kind == 24) return; // (the title's demonstration; online)
     if (movie != last) last = movie, state = -1, reset();
     const uint32_t root = root_of(ctx, movie);
@@ -687,7 +688,7 @@ PPC_FUNC(sub_06F4A6A8) { // the screen's movie starts
 PPC_FUNC(sub_0715F33C) { // each frame while picking and on the way out: the picked slots' files
     const uint32_t screen = ctx.r[3];
     // (The loader takes more than two fighters only when told: before, the seconds would wait for the fight.)
-    const bool here = on() && suits(screen);
+    const bool here = on() && suits(ctx, screen);
     if (const uint32_t files = here ? loader() : 0; files && ld8(files + 320) && !ld8(files + 329)) call(ctx, 0x044C2898, {ld(kLoaderHolder)});
     if (here && !cast().fours.empty()) {
         run_cast(ctx, screen);
