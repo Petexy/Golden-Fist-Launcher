@@ -1585,6 +1585,12 @@ struct Renderer::LightMaking {
     RayLight*& stage(RayLight*& shown) { return studio.on ? studio.stage : shown; }
 };
 
+// A graphics chip beside the processor: a stage's light takes it many seconds. (TTT2_RT_LIGHT_SLOW=1: as if it were one.)
+static bool slow_chip(const Context& ctx) {
+    static const bool asked = std::getenv("TTT2_RT_LIGHT_SLOW") != nullptr;
+    return asked || ctx.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+}
+
 void Renderer::light_make() {
     light_making_ = new LightMaking;
     // (A reader of the title's files stays for good: one for every maker there is going to be, told whose turn it is.)
@@ -1611,7 +1617,7 @@ void Renderer::light_make() {
             }
         });
     });
-    light_wait().serve();
+    light_wait().serve(true, slow_chip(ctx_) ? LightWait::kLongestSlow : LightWait::kLongest);
     light_making_->thread = std::thread([this, &making = *light_making_] {
         struct Ended {
             std::atomic<bool>& ended;
@@ -1728,9 +1734,10 @@ void Renderer::light_make_one(const stage::Hand& hand) {
     // A graphics chip beside the processor, a phone's or a small computer's, is far slower at this than the card it was
     // made on (an Adreno 750: 96 s for a stage that takes that card 1 to 2): points further apart, fewer rays, longer
     // pieces, and the same stage is there in 10 s.
-    if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr && ctx_.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+    if (std::getenv("TTT2_RT_LIGHT_QUICK") == nullptr && slow_chip(ctx_)) {
         settings.coarser = 2.5f;
         settings.rays = 0.4f;
+        settings.usual_points = 900'000; // (10 s of an Adreno 750; the largest stages have two million of corners alone, 24 s)
         settings.piece_ms = 12;
         settings.pause = 0.1f;
         points(hand);

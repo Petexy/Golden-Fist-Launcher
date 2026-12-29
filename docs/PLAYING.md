@@ -183,8 +183,9 @@ that lands on it steers wherever it slides, and lifting it is neutral. On
 the right the Wii U GamePad's face buttons in their places: 1 (left
 punch) left, 2 (right punch) top, 3 (left kick) bottom, 4 (right kick)
 right, so the bottom one confirms in menus. A touch between two
-neighbours presses both (1+2, 2+4, 3+4, 1+3), and one between 2 and R
-gives 2+Tag (R is Tag in the game's own Controller Setup). L and R sit
+neighbours, on the short bar that joins them, presses both (1+2, 2+4,
+3+4, 1+3), and one between 2 and R gives 2+Tag (R is Tag in the game's
+own Controller Setup). What you hold lights up. L and R sit
 above, − and + at the bottom in the middle. In PAINT the d-pad steps
 aside and L moves down beside −, off the paint tools (pick a tool by
 touching it); a finger that lands on no button paints as before.
@@ -303,7 +304,7 @@ can be edited by hand too:
 ```ini
 fullscreen = no             # yes or no
 resolution = auto           # auto, 640x360, 854x480, 960x540, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880
-upscaler = off              # off, gsr1 (Snapdragon GSR 1), bilinear (a smooth stretch), fsr3 or fsr4 (AMD FSR: computers)
+upscaler = off              # off, gsr1 or gsr2 (Snapdragon GSR 1 and 2), bilinear (a smooth stretch), fsr3 or fsr4 (AMD FSR: computers)
 upscale_to = auto           # the size it makes: auto (the display's), 1280x720 ... 5120x2880
 sharpness = 50              # 0 to 100: how much FSR sharpens its picture, in percent (FSR only)
 frame_rate = 60             # 60, 120, 180 or 240 frames per second (phones: 60 or 120)

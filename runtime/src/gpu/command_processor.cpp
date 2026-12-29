@@ -205,6 +205,8 @@ struct Retirement {
 };
 std::mutex g_retire_mutex;
 uint64_t g_untimed = 0; // leave_untimed(): ticks so far (the command processor's thread)
+bool g_frames_untimed = false; // leave_frames_untimed()
+constexpr uint64_t kOfTheFrame = ~uint64_t{0}; // (a clock sample's data then)
 std::condition_variable g_retire_cv;
 std::deque<Retirement> g_retire_queue;
 
@@ -221,6 +223,7 @@ void retirement_main() {
     host::keep_to_fast_cores(); // (the title waits for what it says)
 #endif
     track_thread_cpu("gpu retire");
+    uint64_t last_sample = 0, frame_began = 0; // of the GPU's clock
     for (;;) {
         Retirement r;
         {
@@ -237,13 +240,15 @@ void retirement_main() {
         case Retirement::kWrite64: wr64(r.address, r.data); break;
         case Retirement::kWriteClock: {
             // (Without the work left untimed before it; never back.)
-            static uint64_t last = 0;
             const uint64_t now = clock();
-            if (r.data != 0) last = std::max(last, now - std::min(now, r.data));
-            wr64(r.address, r.data != 0 ? last : now);
+            last_sample = std::max(last_sample, r.data == kOfTheFrame ? frame_began : now - std::min(now, r.data));
+            wr64(r.address, last_sample);
             break;
         }
-        case Retirement::kFrame: frame_ready(); break;
+        case Retirement::kFrame:
+            frame_ready();
+            frame_began = clock();
+            break;
         }
     }
 }
@@ -434,7 +439,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         switch (arg(2) >> 29) {
         case 1: retire_later({Retirement::kWrite32, g_backend->flush(), target, arg(3)}); break;
         case 2: retire_later({Retirement::kWrite64, g_backend->flush(), target, (uint64_t{arg(4)} << 32) | arg(3)}); break;
-        case 3: retire_later({Retirement::kWriteClock, g_backend->flush(), target, g_untimed}); break;
+        case 3: retire_later({Retirement::kWriteClock, g_backend->flush(), target, g_frames_untimed ? kOfTheFrame : g_untimed}); break;
         default: break;
         }
         break;
@@ -745,6 +750,7 @@ bool wait_timestamp(uint64_t timestamp, uint64_t timeout_ns) {
 
 uint64_t clock() { return cafe_ppc_timebase(); }
 
+void leave_frames_untimed(bool on) { g_frames_untimed = on; }
 void leave_untimed(double seconds) { g_untimed += static_cast<uint64_t>(static_cast<int64_t>(seconds * 62156250.0)); }
 
 namespace {

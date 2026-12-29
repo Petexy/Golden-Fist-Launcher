@@ -2,6 +2,7 @@
 // were written for, each way of building it compiles for Vulkan, in half floats (the game's) or in full ones as
 // asked, and the two numbers half floats cannot hold are held in their range.
 #include "gpu/vulkan/gsr1.h"
+#include "gpu/vulkan/gsr2.h"
 
 #include <cstdio>
 #include <string>
@@ -66,6 +67,18 @@ int main() {
             check(f.gathers == 4, name + ": 4 gathers, has " + std::to_string(f.gathers));
             check(f.blocks == 1 && f.bindings.size() == 2, name + ": a uniform block and a picture");
             check((f.relaxed_sums > 0) == half, name + ": " + std::to_string(f.relaxed_sums) + " sums in half precision");
+        }
+    }
+    // GSR 2's two passes (gsr2.h), each way.
+    for (int i = 0; i < 4; ++i) {
+        const gsr2::Options options{(i & 1) != 0, (i & 2) != 0};
+        for (const gsr2::Pass pass : {gsr2::Pass::kConvert, gsr2::Pass::kUpscale}) {
+            const std::string name = "GSR 2, " + std::to_string(i) + (pass == gsr2::Pass::kConvert ? ", first pass" : ", second pass");
+            std::string why;
+            const std::string source = gsr2::fragment_source(pass, options, why);
+            check(has(source, "Qualcomm Innovation Center") && has(source, "BSD-3-Clause"), name + ": its notice is kept: " + why);
+            const std::vector<uint32_t> code = gsr2::fragment_code(pass, options, why);
+            check(!code.empty() && code[0] == 0x07230203, name + ": compiles: " + why);
         }
     }
     if (failures == 0) std::printf("gsr1_shader_test: passed\n");

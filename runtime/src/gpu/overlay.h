@@ -75,9 +75,10 @@ void show_pointer(std::vector<Quad> quads, double seconds);
 // The on-screen gamepad's layer (host/touch_pad.h): quads of their own
 // atlas over the WHOLE picture (its 1280 x 720 stretched over the picture
 // as shown, whatever its shape: not the 16:9 box of a wider one), drawn
-// under every other layer. Shown until shown again; none hides it.
-void set_pad_atlas(std::shared_ptr<const Atlas> atlas);
-void show_pad(std::vector<Quad> quads);
+// under every other layer. Shown until shown again; none hides it. The
+// atlas with them: a new one (the picture's size changed) is never drawn
+// with the old one's quads.
+void show_pad(std::shared_ptr<const Atlas> atlas, std::vector<Quad> quads);
 
 // The settings panel of neural rendering's test build (gpu/nr_panel.h):
 // over everything else, until shown again; none hides it.

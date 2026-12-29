@@ -46,6 +46,7 @@ struct TracerSettings {
     static constexpr float kBesidePlay = 2; // ms
     float pause = 0;    // and so much of it left to the game after each (0.5: half as long again)
     float rays = 1;     // of the usual number: less on a slow device, or for a test's sake
+    uint32_t usual_points = UINT32_MAX; // for a slow device: with more than these (a stage of very many small triangles) that many fewer rays, down to a quarter
     float coarser = 1;  // so much further apart lie the points (the caller has put it into `points`)
     bool say_times = false;
     uint32_t refuse = 0; // the so many-th memory it asks for is not given (a test)

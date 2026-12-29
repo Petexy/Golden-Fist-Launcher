@@ -96,14 +96,15 @@ constexpr std::string_view kResolutionValues = "auto, 640x360, 854x480, 960x540,
                                                "3840x2160 or 5120x2880";
 constexpr std::string_view kUpscaleTargetValues = "auto, 1280x720, 1920x1080, 2560x1440, 3840x2160 or 5120x2880";
 
-constexpr std::string_view kUpscalerValues = "off, bilinear, gsr1, fsr3 or fsr4";
+constexpr std::string_view kUpscalerValues = "off, bilinear, gsr1, gsr2, fsr3 or fsr4";
 
-constexpr std::array<std::pair<Upscaler, std::string_view>, 5> kUpscalerNames{{
+constexpr std::array<std::pair<Upscaler, std::string_view>, 6> kUpscalerNames{{
     {Upscaler::kOff, "off"},
     {Upscaler::kFsr3, "fsr3"},
     {Upscaler::kFsr4, "fsr4"},
     {Upscaler::kBilinear, "bilinear"},
     {Upscaler::kGsr1, "gsr1"},
+    {Upscaler::kGsr2, "gsr2"},
 }};
 
 constexpr std::array<std::pair<Picture, std::string_view>, 2> kPictureNames{{

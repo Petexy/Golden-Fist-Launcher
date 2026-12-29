@@ -90,7 +90,7 @@ its last lines are shown on Home, below the game's name: attach that file to a r
   [Playing](PLAYING.md#on-screen-gamepad)).
 - **Display**: whether the game starts fullscreen, the resolution it draws at (on a computer from 640 × 360 up to 5120
   × 2880), whether an upscaler makes the picture larger (Upscaling: Off, FSR 3 or FSR 4; on ARM64 Linux Off,
-  Snapdragon GSR 1 or FSR 3; on a phone Off or Snapdragon GSR 1) and to what size (Upscale to) and how sharp
+  Snapdragon GSR 1, GSR 2 or FSR 3; on a phone Off, Snapdragon GSR 1 or GSR 2) and to what size (Upscale to) and how sharp
   (Sharpening), whether rays light the fights (Ray tracing: Off, Low or High; off), Neural Rendering (DLSS 5; off; for RDNA 4 cards, the AMD Radeon RX 9000 series), whether its picture
   fills a screen that is not 16:9 (Picture), how many frames a second it shows (Frame rate) and how the extra ones are made (Extra frames), how much detail the fighters you added are drawn with
   (Added fighters' detail: Full or Reduced), whether Arctic Dream has its deep snow (Deep snow), whether the fighters you pick
@@ -104,14 +104,15 @@ its last lines are shown on Home, below the game's name: attach that file to a r
   also the window's. Upscale to offers Automatic (the display's size) and only the sizes at least as large as
   Resolution; while Upscaling is Off it is greyed and says so. Raising Resolution past it moves it up in the same
   change, with a note. With upscaling on, Resolution's Automatic draws at half of the target (960 × 540 for 1920 ×
-  1080). Sharpening is FSR's own: Off, 25 %, 50 % (the default), 75 % or 100 %; with Snapdragon GSR 1 it is greyed and
+  1080). Sharpening is FSR's own: Off, 25 %, 50 % (the default), 75 % or 100 %; with Snapdragon GSR it is greyed and
   says so. The higher frame rates work with it: each drawn extra frame is upscaled too, so at 120 fps upscaling costs
   the graphics card twice as much. FSR 3 works on any graphics card. FSR 4 is offered on x86-64 computers; it needs an
   AMD Radeon RX 9000 or 7000 (RX 6000 too) and AMD's own files, [which Set Up Game and Update download on
   Windows](#amds-fsr-4-files) and [Get FSR 4 gets on Linux](#fsr-4-on-linux-get-fsr-4); on any other card, or without
-  them, the game uses FSR 3 and its log says why. Snapdragon GSR 1 (Qualcomm's) is offered on ARM64 Linux and on
-  phones; it works on any graphics chip and costs little: it sharpens the edges of one picture, where FSR gathers
-  detail over several and takes far longer. On a phone, Automatic is the screen's size, 1920 × 1080 at most.
+  them, the game uses FSR 3 and its log says why. Snapdragon GSR 1 and GSR 2 (Qualcomm's) are offered on ARM64 Linux and
+  on phones and work on any graphics chip. GSR 2 gathers detail over several pictures, as FSR does, for far less time:
+  smooth edges, and the one to choose for a small Resolution. GSR 1 costs the least, but it has only one picture and
+  sharpens the steps in its edges too. On a phone, Automatic is the screen's size, 1920 × 1080 at most.
 - **Frame rate**: 60 (the default on a computer), 120, 180 or 240 fps; on a phone 60 or 120. The game itself always
   runs at 60; above that it shows extra frames between its own. 120 needs a display of 100 Hz or more, 180 one of 150 Hz
   and 240 one of 200 Hz: on a slower one the game shows the highest of the lower rates that fits, and the row says what

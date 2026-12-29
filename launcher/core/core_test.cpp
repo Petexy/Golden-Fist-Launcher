@@ -1334,7 +1334,8 @@ void test_display(const fs::path& root) {
     using display::Upscaler;
     check(upscaler_label(Upscaler::kOff) == "Off" && upscaler_label(Upscaler::kFsr3) == "FSR 3" &&
               upscaler_label(Upscaler::kFsr4) == "FSR 4" &&
-              upscaler_label(Upscaler::kGsr1) == "Snapdragon GSR 1" && upscaler_label(Upscaler::kBilinear) == "Bilinear" &&
+              upscaler_label(Upscaler::kGsr1) == "Snapdragon GSR 1" &&
+              upscaler_label(Upscaler::kGsr2) == "Snapdragon GSR 2" && upscaler_label(Upscaler::kBilinear) == "Bilinear" &&
               upscaler_choices({false, true, false}, Upscaler::kOff) ==
                   std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3} &&
               upscaler_choices({false, true, true}, Upscaler::kOff) ==
@@ -1342,13 +1343,13 @@ void test_display(const fs::path& root) {
               upscaler_choices({false, true, false}, Upscaler::kFsr4) ==
                   std::vector<Upscaler>{Upscaler::kOff, Upscaler::kFsr3, Upscaler::kFsr4} &&
               upscaler_choices({true, true, false}, Upscaler::kOff) ==
-                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1, Upscaler::kFsr3} &&
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1, Upscaler::kGsr2, Upscaler::kFsr3} &&
               upscaler_choices({true, false, false}, Upscaler::kGsr1) ==
-                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1} &&
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1, Upscaler::kGsr2} &&
               upscaler_choices({false, true, true}, Upscaler::kGsr1) ==
                   std::vector<Upscaler>{Upscaler::kOff, Upscaler::kGsr1, Upscaler::kFsr3, Upscaler::kFsr4} &&
               upscaler_choices({true, false, false}, Upscaler::kBilinear) ==
-                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kBilinear, Upscaler::kGsr1},
+                  std::vector<Upscaler>{Upscaler::kOff, Upscaler::kBilinear, Upscaler::kGsr1, Upscaler::kGsr2},
           "display: the upscalers offered");
 #if defined(__ANDROID__) // (a phone: nothing larger than its Resolution has)
     check(upscale_target_choices(Resolution::kAuto, Resolution::kAuto) ==

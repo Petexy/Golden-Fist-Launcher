@@ -131,7 +131,8 @@ std::string upscaler_label(display::Upscaler upscaler) {
     case display::Upscaler::kFsr3: return "FSR 3"; // (AMD's names: the same in every language)
     case display::Upscaler::kFsr4: return "FSR 4";
     case display::Upscaler::kBilinear: return i18n::tr("settings.upscaler_bilinear", "Bilinear");
-    case display::Upscaler::kGsr1: return "Snapdragon GSR 1"; // (Qualcomm's name)
+    case display::Upscaler::kGsr1: return "Snapdragon GSR 1"; // (Qualcomm's names)
+    case display::Upscaler::kGsr2: return "Snapdragon GSR 2";
     }
     return {};
 }
@@ -140,7 +141,8 @@ std::vector<display::Upscaler> upscaler_choices(UpscalersOffered offered, displa
     using display::Upscaler;
     const std::pair<Upscaler, bool> all[] = {{Upscaler::kOff, true},
                                              {Upscaler::kBilinear, false},
-                                             {Upscaler::kGsr1, offered.gsr1},
+                                             {Upscaler::kGsr1, offered.gsr},
+                                             {Upscaler::kGsr2, offered.gsr},
                                              {Upscaler::kFsr3, offered.fsr3},
                                              {Upscaler::kFsr4, offered.fsr4}};
     std::vector<Upscaler> choices;

@@ -1247,6 +1247,8 @@ public: // (upscale.cpp's helpers use them)
         float jitter[2] = {};
         uint32_t jitter_phases = 1;
         bool reset = true, restart = true;
+        bool extra = false;        // an extra frame's picture
+        bool camera_still = false; // a title frame's: the camera and the stage as in the last
         float frame_ms = 0;
         // The scene's camera: its near and far (world units, cm; far
         // infinite: 0), vertical field of view (radians); 0 unknown.
@@ -1367,6 +1369,11 @@ private:
     // `colour`'s image drawn over the whole picture in the TV image.
     void upscale_spatial_start();
     void upscale_spatial(const Image& colour, VkRect2D part, Target& tv, VkExtent2D output);
+    // GSR 2 (upscale_gsr2.cpp), in FSR's place in upscale_dispatch(). False: it cannot be made here.
+    bool upscale_gsr2_start();
+    bool upscale_gsr2(const UpscaleFrame& frame);
+    void upscale_gsr2_stop(); // (its images; nothing on the GPU)
+    double upscale_gsr2_ms(); // a picture's GPU time since the last time asked
     void upscale_swap();   // at the swap: the frame counted, the next frame's jitter
     // A pass over a title frame's draws begins: the frame itself (phase 0),
     // or its extra frame `phase` (from begin_replay); not `active`, one the
@@ -1383,6 +1390,12 @@ private:
         struct Spatial;
         Spatial* spatial = nullptr;
         Spatial* spatials[2] = {}; // the stretch and GSR 1, each made at its first use
+        // GSR 2: its pipelines (made at its first use), history, GPU time. Null: not the one chosen.
+        struct Gsr2;
+        Gsr2 *gsr2 = nullptr, *gsr2_made = nullptr;
+        // With any of these: whether the title is kept from narrowing its scene, and the GPU's time a title frame, evened out.
+        bool wide = false;
+        double busy = 0, busy_before = 0; // seconds; busy_ever_ at the last frame
         bool jitter_on = false;    // this frame's scene jittered: FSR runs (or TTT2_UPSCALE_JITTER_TEST=1)
         bool jitter_test = false;  // TTT2_UPSCALE_JITTER_TEST=1: jittered with no upscaler to run
         bool dynamic = false;      // it takes a new render size without losing its history
@@ -1909,7 +1922,7 @@ private:
     // The same shaders without what other draws left in the registers (plain_key(), draw.cpp), and the slots each program samples.
     std::unordered_map<uint64_t, const ShaderModule*> plain_shaders_;
     std::unordered_map<uint64_t, uint32_t> program_textures_;
-    void note_use(const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool skinned, bool stream_out);
+    void note_use(const ShaderModule* vs, const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool lit_skinned, bool stream_out);
     // More new pipelines at once for the lit scene than may be left to the workers (its first picture, of a stage no
     // record knew): all those threads make them together, not this one one after the other. The draws that need them are
     // left out, and the picture is not shown.
@@ -2052,6 +2065,7 @@ private:
     // Statistics, printed every ten seconds.
     uint64_t frames_ = 0, draws_ = 0, skipped_draws_ = 0, waits_ = 0;
     double wait_seconds_ = 0, busy_seconds_ = 0;
+    double busy_ever_ = 0; // (never starts again, as busy_seconds_ does every ten seconds)
     VkQueryPool busy_pool_ = VK_NULL_HANDLE; // two timestamps per slot
     double window_start_ = 0;
 #if defined(__ANDROID__)

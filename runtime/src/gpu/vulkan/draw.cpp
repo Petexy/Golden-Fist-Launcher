@@ -1426,11 +1426,12 @@ void Renderer::ahead_adopt(Ahead& a) {
 // What a draw needed is noted for the stage, from its load screen on (the
 // intros and the bars too), a fighter's for the fighters of the match (which
 // of them it is, nobody says here).
-void Renderer::note_use(const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool skinned, bool stream_out) {
+void Renderer::note_use(const ShaderModule* vs, const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool lit_skinned, bool stream_out) {
     RecordWriter& w = record_writer();
     if (w.kept == nullptr || select_screen()) return; // (whom one picks there are not the last match's fighters)
     const LightWait::Asked asked = light_wait().asked();
     if (asked.hand == nullptr || asked.turn != ahead_turn_) return;
+    const bool skinned = lit_skinned || (!stream_out && vs->of_fighters());
     // (And what every match has, whoever fights where: the set the intros stand in, and how fighters are skinned.)
     std::array<uint64_t, 5> lists{};
     if (stream_out) lists[4] = stage_list(0);
@@ -2777,7 +2778,7 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
     if (noting_ != 0 && !replaying_ && !so_compute && !ps->rays && pipe != nullptr && used[0] != nullptr && used[1] != nullptr &&
         (pipe->noted != noting_ || used[0]->noted != noting_ || used[1]->noted != noting_)) {
-        note_use(ps, used, pipe, lit_skinned || (!stream_out && vs->of_fighters()), stream_out);
+        note_use(vs, ps, used, pipe, lit_skinned, stream_out);
     }
     if (pipe != nullptr && pipe->job) {
         if (may_skip) {

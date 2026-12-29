@@ -120,6 +120,9 @@ float picture_aspect();
 // extent_h pixels (letterboxed, host/touch_screen.h): `rect` its 16:9 box
 // (the GamePad's touch screen), `whole` all of it (the on-screen gamepad's).
 void note_picture(const touch::Rect& rect, int32_t extent_w, int32_t extent_h, const touch::Rect& whole);
+// The height in pixels of the images shown, before the swapchain or the
+// system stretches them: the on-screen gamepad is drawn into them.
+void note_image_height(uint32_t height);
 // The desktop resolution of the primary display, in pixels.
 void display_size(uint32_t& width, uint32_t& height);
 // The primary display's refresh rate, in Hz.

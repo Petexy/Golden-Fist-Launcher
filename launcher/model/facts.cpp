@@ -60,7 +60,7 @@ Caps Caps::linux_caps(Processor processor) {
     // (AMD's FSR 4 DLLs are x86-64 Windows code: ffx-vk-linux runs them in an x86-64 Linux program only.)
     c.fsr4 = c.fsr4_get = processor == Processor::x86_64;
     c.dlss5 = c.ray_tracing = processor == Processor::x86_64;
-    c.gsr1 = processor == Processor::aarch64;
+    c.gsr = processor == Processor::aarch64;
     c.close_policy = ClosePolicy::kAskStopAndQuit;
     c.platform_name = "Linux";
     return c;
@@ -94,7 +94,7 @@ Caps Caps::phone_caps() {
     c.game_outside = false; // (only the app starts the game)
     c.file_first = true;    // (no Tekken 7/8 on a phone: a file of fighters made on a PC)
     c.fsr3 = c.fsr4 = c.fsr4_get = false; // (a phone's game has no FSR)
-    c.gsr1 = true;
+    c.gsr = true;
     c.dlss5 = false;
     c.ray_tracing = true;
     c.cancellable = {TaskKind::kInstall, TaskKind::kUpdate, TaskKind::kFileImport, TaskKind::kImport, TaskKind::kRemove};

@@ -398,7 +398,7 @@ void test_parse_good() {
     check(display::name_of(display::Upscaler::kOff) == "off" && display::name_of(display::Upscaler::kFsr3) == "fsr3" &&
               display::name_of(display::Upscaler::kFsr4) == "fsr4" &&
               display::name_of(display::Upscaler::kBilinear) == "bilinear" &&
-              display::name_of(display::Upscaler::kGsr1) == "gsr1",
+              display::name_of(display::Upscaler::kGsr1) == "gsr1" && display::name_of(display::Upscaler::kGsr2) == "gsr2",
           "upscaler names");
 
     for (const char* empty : {"", "\n\n", "# nothing\n   \n\t# else\n"}) {
@@ -480,7 +480,7 @@ void test_bad() {
     }
     for (const auto& [line, value] :
          std::vector<std::pair<size_t, std::string>>{{17, "fsr"}, {18, "dlss"}, {19, "yes"}}) {
-        check(has_warning(parsed, line, "upscaler: \"" + value + "\" is not off, bilinear, gsr1, fsr3 or fsr4"),
+        check(has_warning(parsed, line, "upscaler: \"" + value + "\" is not off, bilinear, gsr1, gsr2, fsr3 or fsr4"),
               "upscaler \"" + value + "\"");
     }
     for (const auto& [line, value] : std::vector<std::pair<size_t, std::string>>{
@@ -1122,7 +1122,7 @@ void test_resolve_upscaler() {
           "Android: no FSR: " + text_of(phone) + ", " + joined(log));
 #endif
     // Everywhere: the upscalers of one picture, with the same sizes.
-    for (const Upscaler u : {Upscaler::kBilinear, Upscaler::kGsr1}) {
+    for (const Upscaler u : {Upscaler::kBilinear, Upscaler::kGsr1, Upscaler::kGsr2}) {
         const std::string name(display::name_of(u));
         display::Active one = resolved(settings(Resolution::k540, u, Resolution::k1080), nullptr, nullptr, nullptr);
         check(!display::is_fsr(u) && one.upscaler == u && one.scale == 0.75f && one.output_scale == 1.5f && log.empty(),
@@ -1173,7 +1173,7 @@ void test_resolve_upscaler() {
         a = resolved(plain, nullptr, bad, nullptr);
         check(a.upscaler == Upscaler::kOff && a.output_scale == a.scale &&
                   log == std::vector<std::string>{std::string("display: TTT2_UPSCALER=") + bad +
-                                                  " is not off, bilinear, gsr1, fsr3 or fsr4, ignored"},
+                                                  " is not off, bilinear, gsr1, gsr2, fsr3 or fsr4, ignored"},
               std::string("TTT2_UPSCALER=") + bad + ": " + text_of(a) + ", " + joined(log));
     }
 

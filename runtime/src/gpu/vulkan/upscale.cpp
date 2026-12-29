@@ -72,7 +72,10 @@
 // resource in the general layout (FFX's UNORDERED_ACCESS). A dispatch that
 // fails: our bilinear stretch, the next frame without history.
 //
-// Without FSR (upscaler gsr1 or bilinear: upscale_spatial) one picture is
+// Snapdragon GSR 2 (upscaler gsr2: upscale_gsr2.cpp) takes FSR's place with
+// all that FSR is given; where it cannot be made: GSR 1.
+//
+// Without them (upscaler gsr1 or bilinear: upscale_spatial) one picture is
 // all it takes: Snapdragon GSR 1 (gsr1.h) or a plain bilinear stretch, one
 // triangle drawn into the TV image in the slot. No jitter, no motion vectors,
 // no history, no image between (a phone's GPU would store and load it), and
@@ -93,6 +96,7 @@
 //                               depth, 3 the picture alone (stretched by us, bilinear), as the output
 //   TTT2_UPSCALE_FALLBACK=game  where the upscaler does not run, the game's own stretch (nearest) instead of ours
 //   TTT2_UPSCALE_SHARPNESS=0..1 FSR's sharpening (RCAS; 0 none), over display.ini's sharpness
+//   TTT2_GSR2=...               GSR 2's (upscale_gsr2.cpp)
 //   TTT2_GSR=full,plain,fail    GSR 1 in full floats; without the edges' direction; as if it could not be made
 
 #include "gpu/vulkan/renderer.h"
@@ -320,7 +324,11 @@ bool Renderer::upscale_create(Upscale::Ffx& x, VkExtent2D render, VkExtent2D out
 
 void Renderer::upscale_start() {
     if (!upscaler_) return;
-    if (upscaling_ && !host::display::is_fsr(host::display::active().upscaler)) {
+    upscale_.busy = 0;
+    upscale_.busy_before = busy_ever_;
+    const host::display::Upscaler chosen = host::display::active().upscaler;
+    const bool gsr2 = upscaling_ && chosen == host::display::Upscaler::kGsr2 && upscale_gsr2_start();
+    if (upscaling_ && !gsr2 && !host::display::is_fsr(chosen)) {
         upscale_spatial_start();
         if (!framegen_wanted_) return; // (generated frames take the vectors made below, whatever upscales)
     }
@@ -392,6 +400,12 @@ void Renderer::upscale_start() {
     if (!upscaling_ || u.spatial != nullptr) {
         u.dynamic = true;
         gpu::set_upscaling(true); // (the fighters' velocity pass kept)
+        return;
+    }
+    if (gsr2) {
+        u.jitter_on = u.next_jitter_on = true;
+        u.dynamic = true;
+        gpu::set_upscaling(true);
         return;
     }
 
@@ -483,8 +497,10 @@ void Renderer::upscale_start() {
 
 void Renderer::upscale_spatial_start() {
     Upscale& u = upscale_;
+    // (GSR 1 for GSR 2 too, where that cannot be made.)
+    const bool gsr = host::display::active().upscaler != host::display::Upscaler::kBilinear;
     // (Made once for each of the two: they know no size.)
-    Upscale::Spatial*& kept = u.spatials[host::display::active().upscaler == host::display::Upscaler::kGsr1 ? 1 : 0];
+    Upscale::Spatial*& kept = u.spatials[gsr ? 1 : 0];
     if (kept != nullptr) {
         u.spatial = kept;
         std::fprintf(stderr, "ttt2: upscale: %s, %ux%u -> %ux%u\n", kept->gsr ? "Snapdragon GSR 1" : "a bilinear stretch",
@@ -584,7 +600,7 @@ void Renderer::upscale_spatial_start() {
         return r;
     };
     gsr1::Options options;
-    if (host::display::active().upscaler == host::display::Upscaler::kGsr1) {
+    if (gsr) {
         const char* v = std::getenv("TTT2_GSR");
         const std::string test = v != nullptr ? v : "";
         options.half = test.find("full") == std::string::npos;
@@ -713,6 +729,9 @@ void Renderer::upscale_end() {
     upscale_stop();
     Upscale& u = upscale_;
     u.spatial = nullptr;
+    if (u.gsr2 != nullptr) upscale_gsr2_stop();
+    u.wide = false;
+    gpu::leave_frames_untimed(false);
     u.history = {};
     u.output_frame = UINT64_MAX;
     u.ran = u.ran_cut = false;
@@ -739,7 +758,7 @@ void Renderer::upscale_end() {
 host::display::Upscaler Renderer::upscale_kind() const {
     using host::display::Upscaler;
     if (upscale_.ffx != nullptr) return upscale_.ffx->version_id != 0 ? Upscaler::kFsr4 : Upscaler::kFsr3;
-    return upscale_.spatial != nullptr ? host::display::active().upscaler : Upscaler::kOff;
+    return upscale_.spatial != nullptr || upscale_.gsr2 != nullptr ? host::display::active().upscaler : Upscaler::kOff;
 }
 
 void Renderer::upscale_scene_draw(const Target* color, const Target* depth) {
@@ -856,6 +875,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
         f.jitter[1] = u.jitter[1];
     }
     f.jitter_phases = u.jitter_phases;
+    f.extra = extra;
     f.frame_ms = static_cast<float>(frame_seconds_ * 1000.0);
     if (extra || h.extra) f.frame_ms /= static_cast<float>(frames_per_frame_); // (as many pictures in it)
     const auto same = [](VkExtent2D a, VkExtent2D b) { return a.width == b.width && a.height == b.height; };
@@ -876,7 +896,7 @@ bool Renderer::upscale_slot(const Registers& regs, const Draw& d, const ShaderMo
         }
         u.output = create_image(VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_ASPECT_COLOR_BIT, f.output_size.width,
                                 f.output_size.height, 1, 1,
-                                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
+                                VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                 VK_IMAGE_VIEW_TYPE_2D);
     }
@@ -945,6 +965,7 @@ float* Renderer::upscale_sharpness() {
 bool Renderer::upscale_dispatch(const UpscaleFrame& f) {
     Upscale& u = upscale_;
     if (u.debug != 0) return upscale_show(f, u.debug);
+    if (u.gsr2 != nullptr) return upscale_gsr2(f);
     Upscale::Ffx* x = u.ffx;
     if (x == nullptr || x->context == nullptr || f.motion == nullptr || f.depth == nullptr) return false;
     const auto fail = [&](const char* what, const std::string& why) {
@@ -1087,13 +1108,24 @@ void Renderer::upscale_swap() {
             u.last_missed = u.missed != nullptr ? u.missed : "no draw into the TV image sampled a picture after it";
         }
     }
+    // One picture is all GSR 1 and the stretch have, GSR 2 few, and the title takes columns
+    // from it (640 of 1280 are left at the least) where its clock samples say
+    // the GPU is slow: a phone's, whose clock is low while it has little to
+    // do, always. So only where the GPU really has no time left.
+    if (u.spatial != nullptr || u.gsr2 != nullptr) {
+        constexpr double kFull = 0.014, kFree = 0.011, kOver = 30; // seconds of a title frame's 16.7 ms; frames
+        u.busy += (busy_ever_ - u.busy_before - u.busy) / kOver;
+        u.busy_before = busy_ever_;
+        u.wide = u.busy < (u.wide ? kFull : kFree);
+        gpu::leave_frames_untimed(u.wide);
+    }
     if (u.jittered) ++u.jittered_frames;
     u.shown_jittered = u.jittered;
     u.shown_index = u.jitter_index == 0 ? 0 : u.jitter_index - 1;
-    // The next frame's jitter: while FSR runs, but not after a frame whose
+    // The next frame's jitter: while FSR or GSR 2 runs, but not after a frame whose
     // scene it did not take (the stretch in its place would show the scene
     // shaking); or as a test.
-    u.next_jitter_on = u.jitter_test || (u.ffx != nullptr && u.ffx->context != nullptr &&
+    u.next_jitter_on = u.jitter_test || ((u.gsr2 != nullptr || (u.ffx != nullptr && u.ffx->context != nullptr)) &&
                                          (!scene || (u.output_frame == u.frame && u.ran)));
     if (u.next_jitter_on) {
         const uint32_t render_w = u.scene_width != 0 ? u.scene_width : render_w_;
@@ -1136,7 +1168,8 @@ void Renderer::upscale_statistics() {
     Upscale& u = upscale_;
     Upscale::Ffx* x = u.ffx;
     Upscale::Spatial* s = u.spatial;
-    const double ms = x != nullptr && x->timed != 0   ? x->gpu_ms / static_cast<double>(x->timed)
+    const double ms = u.gsr2 != nullptr               ? upscale_gsr2_ms()
+                      : x != nullptr && x->timed != 0 ? x->gpu_ms / static_cast<double>(x->timed)
                       : s != nullptr && s->timed != 0 ? s->gpu_ms / static_cast<double>(s->timed)
                                                       : 0.0;
     char extra[128] = "";
@@ -1147,7 +1180,7 @@ void Renderer::upscale_statistics() {
     std::fprintf(stderr, "ttt2: upscale: %llu frames, %.3f ms each on the GPU, %llu fallbacks, the scene %u to %u wide "
                          "for 720 rows%s%s\n",
                  static_cast<unsigned long long>(u.window_frames), ms, static_cast<unsigned long long>(u.window_fallbacks),
-                 u.window_narrow, u.window_wide, extra, s != nullptr || (x != nullptr && x->context != nullptr) ? "" : " (no upscaler running)");
+                 u.window_narrow, u.window_wide, extra, s != nullptr || u.gsr2 != nullptr || (x != nullptr && x->context != nullptr) ? "" : " (no upscaler running)");
     u.window_narrow = u.window_wide = 0;
     u.window_frames = u.window_fallbacks = u.window_extra = u.window_repeated = 0;
     if (x != nullptr) x->gpu_ms = 0, x->timed = 0;

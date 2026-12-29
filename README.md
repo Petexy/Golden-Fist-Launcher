@@ -80,7 +80,7 @@ its graphics on Vulkan, at up to 240 frames per second and 5K ([how it works](do
   middle.
 - **Upscaling**, an option, off by default: the fight is drawn at a lower resolution and the picture made at your
   screen's size, with AMD's FSR 3 (any graphics card) or FSR 4 (Radeon RX 6000 to 9000) on computers and with Snapdragon
-  GSR 1 on phones and ARM64 handhelds ([more](docs/LAUNCHER.md#settings)).
+  GSR 1 and 2 on phones and ARM64 handhelds ([more](docs/LAUNCHER.md#settings)).
 - **Ray tracing** for graphics cards that have it, an option, off by default: rays from each stage's own lamps, fires and
   sky light the fights. Made and tested on a Radeon RX 9060 XT on Linux, experimental on Windows
   ([more](docs/LAUNCHER.md#ray-tracing)). Fast phones whose driver offers ray queries (for example Adreno 740, 750 and the
@@ -257,7 +257,7 @@ Fetched by `tools/setup_deps.py`, under their own licenses:
 [ZArchive](https://github.com/Exzap/ZArchive) (MIT-0) and AMD's address
 library ([decaf-emu/addrlib](https://github.com/decaf-emu/addrlib), MIT,
 built into the `ttt2` program). The game's upscalers, AMD's FSR 3 (MIT) and
-Qualcomm's Snapdragon GSR 1 (BSD 3-Clause), are in `runtime/third_party`. The port also links SDL3 (zlib), shaderc
+Qualcomm's Snapdragon GSR 1 and 2 (BSD 3-Clause), are in `runtime/third_party`. The port also links SDL3 (zlib), shaderc
 (Apache-2.0), the Vulkan loader (Apache-2.0; on Windows and Android volk, MIT,
 in its place), OpenSSL (Apache-2.0), zstd (BSD) and zlib.
 

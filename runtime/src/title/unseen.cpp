@@ -294,7 +294,7 @@ bool holds(double now) {
     const uint32_t match = g_match;
     if (g_wanted.exchange(match) != match) g_since = now;
     if (g_done == match && !gpu::light_wait().making()) return false;
-    if (now - g_since <= gpu::LightWait::kLongest) return true;
+    if (now - g_since <= gpu::light_wait().longest()) return true;
     std::fprintf(stderr, "ttt2: unseen: not all of the coming match is ready after %.0f s: the load screen ends without it\n", (now - g_since) / 1000);
     g_gave_up = true;
     g_wanted = 0;

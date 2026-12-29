@@ -86,6 +86,9 @@ float picture_aspect();
 // recorded before the samples that follow. For neural rendering, whose time
 // does not get shorter with a narrower scene. The command processor's thread.
 void leave_untimed(double seconds);
+// Or all of it, from here on until it is put off again: a frame's samples are
+// all of one moment, and the title draws its scene as wide as it ever does.
+void leave_frames_untimed(bool on);
 
 // An upscaler makes the TV picture (FSR runs, or one of its debugging views
 // stands in): the title then keeps the pass that says how the fighters move
