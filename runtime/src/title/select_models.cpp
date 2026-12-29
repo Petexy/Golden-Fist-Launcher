@@ -51,6 +51,7 @@
 
 PPC_FUNC(sub_0715F33C_orig);
 PPC_FUNC(sub_044BE1EC_orig); // (hooked in roster.cpp)
+PPC_FUNC(sub_085195C0_orig);
 
 namespace cafe::title::select_models {
 namespace {
@@ -61,6 +62,7 @@ constexpr uint32_t kSystem = 0x1084FEBC;    // +16 the random numbers' state, +7
 constexpr uint32_t kSituation = 0x108A3C00; // the situation's kind
 constexpr uint32_t kCustomize = 27;
 constexpr uint32_t kNoRecord = 139;
+constexpr uint32_t kNoScene = 59, kScene = 4; // what the title draws of a picture: all but the 3D scene; that
 constexpr uint32_t kSolo = 2; // a side's play style: 1 a tag team, 2 one fighter, 3 Pair Play
 constexpr uint32_t kRenderCamera = 17;      // the fight's camera, in the manager's list (+324)
 
@@ -72,8 +74,8 @@ constexpr uint32_t kStance = 0x8001; // a move by its alias
 // A camera's.
 constexpr uint32_t kEye = 0x10, kTarget = 0x20, kUp = 0x30, kNear = 0x40, kFar = 0x44, kFov = 0x48, kAspect = 0x50;
 
-// The movie's clips by name (the title's strings): the four arts by slot.
-constexpr uint32_t kArts[4] = {0x105311BC, 0x105311D0, 0x10531128, 0x1053113C};
+// The movies' clips by name (the title's strings): the four arts by slot.
+constexpr uint32_t kArts[4] = {0x105311BC, 0x105311D0, 0x10531128, 0x1053113C}, kVersusArts[4] = {0x1052DD58, 0x1052DD6C, 0x1052DD30, 0x1052DD44};
 
 struct Slot {
     uint32_t record = kNoRecord;
@@ -87,17 +89,18 @@ struct Slot {
     float turned = 0;         // ... and now
     float back = 0, up = 0;   // how much further back and up he stands than his place (mm), for his size
     float off[2] = {};        // where his chest is from his place (x, z), followed slowly
-    uint32_t name = 0;        // the clip of his name, and where it was across
-    float name_at = 0;
+    uint32_t name = 0;        // the clip of his name, where the movie has it across, and where it was put
+    float name_at = 0, name_put = 0;
 };
 
 // Where the first and the second of a team stand: how far from the middle
-// (of the distance to the camera) and how far behind the front (mm), and
-// how far the name goes from the art's place (of 1280).
+// (of the distance to the camera) and how far behind the front (mm). And
+// how far each name goes outwards from where it is over the art (of 1280).
 struct Place {
-    float across, z, name;
+    float across, z;
 };
-constexpr Place kPlaces[2] = {{0.086f, 0, 60}, {0.188f, -700, 0}};
+constexpr Place kPlaces[2] = {{0.086f, 0}, {0.188f, -700}};
+constexpr float kNames[2] = {60, 0}, kVersusNames[2] = {20, 10};
 constexpr float kEyeAt[3] = {0, 1290, 5200}, kLooksAt[3] = {0, 1165, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
 constexpr int kHidden = 20;  // frames a fighter moves unseen first: his hair and clothes come to rest
 constexpr float kFlash = 12; // frames a fighter comes out of the white
@@ -360,7 +363,7 @@ void keep_facing(PPCContext& ctx, uint32_t player, uint32_t (&kept)[13], bool re
     }
 }
 
-void place(PPCContext& ctx, uint32_t slot, uint32_t player) {
+void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) {
     st(kSituation, kCustomize);
     st(player + kRecord, g_slots[slot].record);
     call(ctx, 0x041CF4B4, {player, 1, 0, 1});
@@ -382,7 +385,7 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player) {
     keep_facing(ctx, player, s.facing, true);
     const Seen stance = seen(ctx, slot, player, 1, 30);
     Seen shows = stance;
-    s.clip = show_move(player, slot & 1);
+    s.clip = shows_himself ? show_move(player, slot & 1) : 0;
     if (s.clip) {
         start_move(ctx, player, (s.clip - ld(ld(player + kMoveset) + 416)) / 112);
         run(ctx, player);
@@ -392,10 +395,11 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player) {
         shows = seen(ctx, slot, player, s.from, length);
     }
     const float middle = slot & 1 ? -1.0f : 1.0f; // (the way to the picture's middle)
-    s.turn[0] = s.turned = wrapped(middle * 0.3f - shows.chest);
+    s.turn[0] = wrapped(middle * 0.3f - shows.chest);
     // In the stance his chest stays open to the camera (at most 70 degrees
     // off it), however he stands to the opponent.
     s.turn[1] = wrapped(middle * std::clamp(middle * stance.chest, 0.6f, 1.22f) - stance.chest);
+    s.turned = s.turn[s.clip ? 0 : 1];
     std::copy(shows.off, shows.off + 2, s.off);
     // A tall one stands further back, and lower, a short one higher: his
     // legs are behind the screen's lower half.
@@ -422,24 +426,50 @@ void camera(PPCContext& ctx) {
     call(ctx, 0x060AEC38, {manager, kRenderCamera});
 }
 
+uint32_t root_of(PPCContext& ctx, uint32_t movie) { return call(ctx, 0x08C6E260, {ld(ld(movie + 84) + 4)}); }
+void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&names)[4], const float (&aside)[2]);
+
+// The title draws a picture with the 3D scene in it (`layers`: what else).
+// What it does to a scene's whole picture (sunbeams, glare, its brightness)
+// is the stage's, and the coming one is there before the VS screen: they are
+// taken out for this picture, by the title's own reset, and put back.
+void draw(PPCContext& ctx, uint32_t device, uint32_t layers) {
+    constexpr uint32_t kSettings = 0x107C70A0, kWords = 1370;
+    static std::array<uint32_t, kWords> before, plain;
+    const uint32_t settings = ld(kSettings);
+    if (settings) {
+        for (uint32_t i = 0; i < kWords; ++i) before[i] = ld(settings + 4 * i);
+        call(ctx, 0x04E92274, {settings});
+        for (uint32_t i = 0; i < kWords; ++i) plain[i] = ld(settings + 4 * i);
+    }
+    cafe::gpu::put_models_before_background(); // (the movie's background goes behind it: gpu/vulkan/backdrop.cpp)
+    ctx.r[3] = device;
+    ctx.r[4] = layers | kScene;
+    sub_085195C0_orig(ctx, guest_base());
+    for (uint32_t i = 0; settings && i < kWords; ++i)
+        if (before[i] != plain[i] && ld(settings + 4 * i) == plain[i]) st(settings + 4 * i, before[i]);
+}
+
 void reset() { // (another visit to the screen)
     g_scene = false;
     g_runs = 0;
     for (Slot& s : g_slots) s = {};
 }
 
-void frame(PPCContext& ctx, uint32_t screen) {
+// A frame with the fighters of `records`, by slot; on the select screen each
+// shows himself first, on the VS screen (`versus`) they are ready to fight.
+void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
     const uint32_t models = ld(kModels), system = ld(kSystem);
     if (!models || !loader() || !system) return;
     const uint32_t random[2] = {ld(system + 16), ld(system + 20)};
     for (uint32_t slot = 0; slot < 4; ++slot) {
-        const uint32_t record = picked(ctx, screen, slot), player = call(ctx, 0x05C5EF74, {slot});
+        const uint32_t record = records[slot], player = call(ctx, 0x05C5EF74, {slot});
         Slot& s = g_slots[slot];
         if (record != s.record) s = {record};
         if (!s.placed) {
             st(player + kShown, 0); // (a dummy, or a fighter on the way)
             if (record == kNoRecord || !loaded(ctx, slot, record)) continue;
-            place(ctx, slot, player);
+            place(ctx, slot, player, !versus);
         }
         const float side = slot & 1 ? 1.0f : -1.0f;
         const Place& where = kPlaces[slot >> 1];
@@ -485,6 +515,12 @@ void frame(PPCContext& ctx, uint32_t screen) {
     }
 }
 
+void select_frame(PPCContext& ctx, uint32_t screen) {
+    uint32_t records[4];
+    for (uint32_t slot = 0; slot < 4; ++slot) records[slot] = picked(ctx, screen, slot);
+    frame(ctx, records, false);
+}
+
 // A frame with a test's fighters: the title asks for their files with
 // their records in the place of the picked ones.
 void run_cast(PPCContext& ctx, uint32_t screen) {
@@ -500,7 +536,7 @@ void run_cast(PPCContext& ctx, uint32_t screen) {
     sub_0715F33C_orig(own, guest_base());
     g_asks = false;
     for (uint32_t slot = 0; slot < 4; ++slot) st(at[slot], kept[slot]);
-    frame(ctx, screen);
+    select_frame(ctx, screen);
     c.rest = busy() ? 0 : c.rest + 1;
     if (c.rest > 60 && c.at + 1 < c.fours.size()) ++c.at, c.rest = 0;
 }
@@ -513,11 +549,15 @@ bool scene_on() { return g_scene; }
 // (depth 0), flashes over it (1, 2) and the fighter's name (3 or 4). Of a
 // fighter who stands there the art goes, and the name goes over his head.
 void arts_placed(PPCContext& ctx) {
-    if (!g_scene || !g_movie) return;
-    const uint32_t root = call(ctx, 0x08C6E260, {ld(ld(g_movie + 84) + 4)});
+    if (g_scene && g_movie) take_arts(ctx, g_movie, kArts, kNames);
+}
+
+namespace {
+void take_arts(PPCContext& ctx, uint32_t movie, const uint32_t (&names)[4], const float (&aside)[2]) {
+    const uint32_t root = root_of(ctx, movie);
     for (uint32_t slot = 0; root && slot < 4; ++slot) {
         Slot& s = g_slots[slot];
-        const uint32_t clip = s.placed ? call(ctx, 0x08C5A6F0, {root, kArts[slot]}) : 0, list = clip ? ld(clip + 216 + 40) : 0;
+        const uint32_t clip = s.placed ? call(ctx, 0x08C5A6F0, {root, names[slot]}) : 0, list = clip ? ld(clip + 216 + 40) : 0;
         if (!list) continue;
         const float t = std::min(1.0f, static_cast<float>(std::max(0, s.frames - kHidden)) / kArtFades), left = 1 - t;
         const uint32_t first = ld(list + 4), count = (ld(list + 8) - first) / 4;
@@ -527,13 +567,78 @@ void arts_placed(PPCContext& ctx) {
             if (depth < 3) {
                 ppc::st16(guest_base(), part + 94, static_cast<uint16_t>(256 * left)); // (its opacity)
             } else {
-                if (s.name != part) s.name = part, s.name_at = ldf(part + 56);
-                stf(part + 56, s.name_at + kPlaces[slot >> 1].name * (slot & 1 ? 1 : -1) * t * (2 - t));
+                const float at = ldf(part + 56);
+                if (s.name != part || at != s.name_put) s.name = part, s.name_at = at; // (else it is where it was put)
+                s.name_put = s.name_at + aside[slot >> 1] * (slot & 1 ? 1 : -1) * t * (2 - t);
+                stf(part + 56, s.name_put);
             }
             guest_base()[part + 205] = 1; // (changed)
         }
     }
 }
+
+// ---- the VS screen
+
+// The match's load screen (GameMode's states "makuai") shows who fights: a
+// movie of its own (tkLumen::Makuai) with the same four arts, for 240 frames
+// at least. As soon as all of them are loaded they stand there; is one late,
+// the arts stay. The title has set the fight up by then: the players get back
+// what they had when the picture is over, and the fight is what it was.
+constexpr uint32_t kPlayerSize = 10592;
+struct Kept { // a player as the title had him
+    uint32_t player = 0;
+    std::array<uint8_t, kPlayerSize> bytes;
+} g_kept[4];
+uint32_t g_situation = 0; // .. and the situation, meanwhile
+
+void versus_over() {
+    if (g_kept[0].player != 0 && ld(kSituation) == kCustomize) { // (else the title has set the fight up since)
+        for (const Kept& k : g_kept) std::memcpy(guest_base() + k.player, k.bytes.data(), kPlayerSize);
+        st(kSituation, g_situation);
+    }
+    for (Kept& k : g_kept) k.player = 0;
+    reset();
+}
+
+void versus_frame(PPCContext& ctx, uint32_t movie) {
+    static uint32_t last = 0;
+    static int state = -1;
+    const uint32_t mode = call(ctx, 0x06ECB1B0, {}), kind = mode ? ld(mode + 444) : 2;
+    if (kind == 2 || kind == 16 || kind == 17 || kind == 18 || kind == 24) return; // (the title's demonstration; online)
+    if (movie != last) last = movie, state = -1, reset();
+    const uint32_t root = root_of(ctx, movie);
+    uint32_t records[4];
+    bool ready = root != 0;
+    int now = static_cast<int>(ld(movie + 20)) << 8 | static_cast<int>(ld(kSituation)) << 16;
+    for (uint32_t slot = 0; root && slot < 4; ++slot) {
+        const uint32_t clip = call(ctx, 0x08C5A6F0, {root, kVersusArts[slot]});
+        records[slot] = clip && ld8(clip + 202) ? ld(mode + 428 + 4 * slot) : kNoRecord; // (not to be seen: nobody there)
+        if (records[slot] == kNoRecord) continue;
+        const bool here = loaded(ctx, slot, records[slot]);
+        now |= 1 << slot | (here ? 16 << slot : 0);
+        ready = ready && here;
+    }
+    if (trace() && now != state)
+        std::fprintf(stderr, "ttt2: select models: VS screen %u: state %d, there %X, loaded %X, situation %d; records %u %u %u %u\n", ld(movie + 16), now >> 8 & 255, now & 15, now >> 4 & 15, now >> 16, records[0],
+                     records[1], records[2], records[3]);
+    ready = ready && now == state; // (all four arts are there for a moment, a solo fighter's too)
+    state = now;
+    if (!ready || ld(movie + 20) != 3) return;
+    if (g_kept[0].player == 0 || ld(kSituation) != kCustomize) { // (the first time; or the title has set the fight up since)
+        for (uint32_t slot = 0; slot < 4; ++slot) {
+            Kept& k = g_kept[slot];
+            k.player = call(ctx, 0x05C5EF74, {slot});
+            std::memcpy(k.bytes.data(), guest_base() + k.player, kPlayerSize);
+            g_slots[slot].placed = false;
+        }
+        g_situation = ld(kSituation);
+    }
+    frame(ctx, records, true);
+    if (!g_scene) return;
+    g_runs = 3; // (the title may draw more than once until the next)
+    take_arts(ctx, movie, kVersusArts, kVersusNames);
+}
+} // namespace
 
 bool lends_moves(PPCContext& ctx) {
     if (!g_asks || ctx.r[4] >= 4) return false;
@@ -579,7 +684,7 @@ PPC_FUNC(sub_0715F33C) { // each frame while picking and on the way out: the pic
     g_asks = here;
     sub_0715F33C_orig(ctx, base);
     g_asks = false;
-    if (here) frame(ctx, screen);
+    if (here) select_frame(ctx, screen);
 }
 
 // Both teams are there: the title waits 90 frames or for a button, then
@@ -593,7 +698,6 @@ PPC_FUNC(sub_07162A98) {
     sub_07162A98_orig(ctx, base);
 }
 
-PPC_FUNC(sub_085195C0);
 PPC_FUNC(sub_0715ECB8_orig);
 PPC_FUNC(sub_0715ECB8) { // its draw: with the 3D scene
     if (scene_on() && --g_runs < 0) reset(); // (its frames are over)
@@ -602,10 +706,7 @@ PPC_FUNC(sub_0715ECB8) { // its draw: with the 3D scene
         sub_0715ECB8_orig(ctx, base);
         return;
     }
-    cafe::gpu::put_models_before_background(); // (the movie's background goes behind it: gpu/vulkan/backdrop.cpp)
-    ctx.r[3] = ld(ld(ctx.r[3] + 4) + 104);
-    ctx.r[4] = cast().fours.empty() ? ~0u : ~0x38u; // (a test's: without the 2D layer)
-    sub_085195C0(ctx, base);
+    draw(ctx, ld(ld(ctx.r[3] + 4) + 104), cast().fours.empty() ? ~0u : ~0x38u); // (a test's: without the 2D layer)
 }
 
 PPC_FUNC(sub_03C7A600_orig);
@@ -615,4 +716,28 @@ PPC_FUNC(sub_03C7A600) { // where a part of a fighter is (r4 out: x, y, z): the 
         return;
     }
     for (uint32_t i = 0; i < 3; ++i) stf(ctx.r[4] + 4 * i, g_target[i]);
+}
+
+PPC_FUNC(sub_06F27EB4_orig);
+PPC_FUNC(sub_06F27EB4) { // the VS screen's movie, each frame
+    const uint32_t movie = ctx.r[3];
+    sub_06F27EB4_orig(ctx, base);
+    if (on()) versus_frame(ctx, movie);
+}
+
+PPC_FUNC(sub_052FBDC4_orig);
+PPC_FUNC(sub_052FBDC4) { // the fight's counters draw (sprite::battle::MainTcb; Practice's DAMAGE is always there): not before the fight
+    if (!g_kept[0].player) sub_052FBDC4_orig(ctx, base);
+}
+
+PPC_FUNC(sub_085195C0) { // the title draws (r4: which layers; 4 the 3D scene): the match without that one while it loads
+    if (ctx.r[4] == kNoScene && scene_on()) {
+        if (--g_runs < 0) versus_over(); // (its frames are over)
+        else {
+            cafe::title::select_light::screen_drawn();
+            draw(ctx, ctx.r[3], ctx.r[4]);
+            return;
+        }
+    }
+    sub_085195C0_orig(ctx, base);
 }
