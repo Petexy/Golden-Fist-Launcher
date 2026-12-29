@@ -2338,7 +2338,7 @@ PPC_FUNC(sub_044BE1EC) {
     const int k = slot_of_record(ctx.r[5]);
     if (k < 0) {
         g_outfit_bodies.remember(ctx.r[4], 0, 0);
-        sub_044BE1EC_orig(ctx, base);
+        if (!select_models::lends_moves(ctx)) sub_044BE1EC_orig(ctx, base);
         return;
     }
     const uint32_t loader = ctx.r[3], slot = ctx.r[4], record = ctx.r[5], paul_code = load(kCodes);

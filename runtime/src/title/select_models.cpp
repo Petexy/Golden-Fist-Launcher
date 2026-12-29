@@ -50,6 +50,7 @@
 #include <vector>
 
 PPC_FUNC(sub_0715F33C_orig);
+PPC_FUNC(sub_044BE1EC_orig); // (hooked in roster.cpp)
 
 namespace cafe::title::select_models {
 namespace {
@@ -63,8 +64,8 @@ constexpr uint32_t kNoRecord = 139;
 constexpr uint32_t kRenderCamera = 17;      // the fight's camera, in the manager's list (+324)
 
 // A player's fields.
-constexpr uint32_t kX = 0, kZ = 8, kId = 84, kRecord = 88, kMoveset = 136, kOpponent = 152, kMoveFrame = 212, kMove = 280,
-                   kFlags = 928, kMoreFlags = 932, kShown = 996, kColour = 7840;
+constexpr uint32_t kX = 0, kZ = 8, kFaces = 12, kId = 84, kRecord = 88, kMoveset = 136, kOpponent = 152, kYaw = 190, kMoveFrame = 212, kTime = 248, kMove = 280,
+                   kBends = 916, kFlags = 928, kMoreFlags = 932, kShown = 996, kRaised = 1776, kColour = 7840;
 constexpr uint32_t kStance = 0x8001; // a move by its alias
 // A camera's.
 constexpr uint32_t kEye = 0x10, kTarget = 0x20, kUp = 0x30, kNear = 0x40, kFar = 0x44, kFov = 0x48, kAspect = 0x50;
@@ -77,16 +78,26 @@ struct Slot {
     bool placed = false;
     int frames = 0;           // since then
     uint32_t clip = 0;        // the move he shows himself with, while it runs (guest)
+    uint32_t facing[13] = {}; // the way he faces (keep_facing)
+    int yaw = 0;              // his body's own turn as the title places him (to the opponent)
+    uint32_t from = 1;        // ... and the frame of it he starts with
+    float turn[2] = {};       // how far his body is turned (radians): in that move, in his stance
+    float turned = 0;         // ... and now
+    float back = 0, up = 0;   // how much further back and up he stands than his place (mm), for his size
+    float off[2] = {};        // where his chest is from his place (x, z), followed slowly
     uint32_t name = 0;        // the clip of his name, and where it was across
     float name_at = 0;
 };
 
-// Where the first and the second of a team stand (mm from the middle and
-// from the front), and how far his name goes from the art's place (of 1280).
+// Where the first and the second of a team stand: how far from the middle
+// (of the distance to the camera) and how far behind the front (mm), and
+// how far the name goes from the art's place (of 1280).
 struct Place {
-    float x, z, name;
+    float across, z, name;
 };
-constexpr Place kPlaces[2] = {{420, 0, 60}, {1060, -700, 0}};
+constexpr Place kPlaces[2] = {{0.086f, 0, 60}, {0.188f, -700, 0}};
+constexpr float kEyeAt[3] = {0, 1290, 5200}, kLooksAt[3] = {0, 1165, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
+constexpr int kHidden = 12;  // frames a fighter moves unseen first: his hair and clothes come to rest
 constexpr float kFlash = 12; // frames a fighter comes out of the white
 constexpr float kArtFades = 12; // ... and his art fades
 
@@ -194,6 +205,7 @@ std::string_view name_of(uint32_t move) {
 }
 
 constexpr uint32_t kAdded = 64; // the added fighters' ids: from here on
+constexpr uint32_t kMokujin = 18, kCombot = 49; // these fight with others' moves
 
 // The taunts by name, of those who have one, by the first letters of the
 // intro poses (see show_move), which are a fighter's own; an added fighter has his donor's
@@ -204,7 +216,7 @@ struct Taunt {
     const char* name;
 };
 constexpr Taunt kTaunts[] = {
-    {"re", "Re_sFUN00"},   {"ym", "Ym_sFUN10_"},  {"hw", "Hw_sFUN00_"},     {"fu", "Fu_sFUN00_"},  {"jz", "Jz_sFUN00_"},
+    {"re", "Re_sFUN00"},   {"hw", "Hw_sFUN00_"},     {"fu", "Fu_sFUN00_"},  {"jz", "Jz_sFUN00_"},
     {"jl", "Jl_sFUN00_"},  {"km", "Km_sFUN00_"},  {"bx", "Bx_sFUN00_"},     {"he", "He_sFUN00_"},  {"bo", "Uk_SUPER_1"},
     {"ta", "Ta_ap"},       {"pn", "Km_sFUN00_"},  {"j8", "J8_Fun00"},       {"og", "Og_sFUN01_"},  {"fl", "Fl_dragon05"},
     {"mh", "Mh_sFUN00_"},  {"mc", "Mc_sFUN00_"},  {"bv", "Bv_kyoro"},       {"sb", "Sb_SUPER_1"},  {"", "Cat_sFUN00_"},
@@ -223,9 +235,12 @@ uint32_t show_move(uint32_t player, bool right) {
             if (wanted(name_of(moves + 112 * i))) return moves + 112 * i;
         return 0u;
     };
-    // (mk_sls: in every moveset)
-    const uint32_t pose = find([&](std::string_view name) { return name.size() == 6 && name.ends_with(right ? "_srs" : "_sls") && !name.starts_with("mk"); });
-    const std::string_view fighter = !pose || ld(player + kId) >= kAdded ? std::string_view() : name_of(pose).substr(0, 2);
+    const uint32_t id = ld(player + kId);
+    const bool lent = id == kMokujin || id == kCombot; // (Mokujin's own poses are in every moveset)
+    const uint32_t pose = find([&](std::string_view name) {
+        return name.size() == 6 && name.ends_with(right ? "_srs" : "_sls") && name.starts_with("mk") == lent;
+    });
+    const std::string_view fighter = !pose || id >= kAdded ? std::string_view() : name_of(pose).substr(0, 2);
     for (const Taunt& taunt : kTaunts)
         if (fighter == taunt.fighter)
             if (const uint32_t move = find([&](std::string_view name) { return name == taunt.name; })) return move;
@@ -252,7 +267,19 @@ void run_properties(PPCContext& ctx, uint32_t player) {
 
 // ---- where he looks
 
+bool g_asks = false; // the select screen asks for files
+uint32_t g_lent[4] = {kNoRecord, kNoRecord, kNoRecord, kNoRecord}; // whom moves were lent to
 const float* g_target = nullptr; // while his pose is made: what his head and eyes turn to, else his opponent
+
+// His pose as the move has it. The title then bends neck, arms and legs to
+// where a fight has them (sub_064AD114), from a state in the model that no
+// fight has begun here: heads tipped back. Bit 0x1000 is its own switch.
+void plain_pose(PPCContext& ctx, uint32_t slot, uint32_t player) {
+    const uint32_t bends = ld(player + kBends);
+    st(player + kBends, bends | 0x1000);
+    call(ctx, 0x065D9FC0, {ld(kModels), slot, 255});
+    st(player + kBends, bends);
+}
 
 // His pose, his head and eyes turned to `target`. The title turns them to
 // the opponent, in moves that allow it.
@@ -261,7 +288,7 @@ void pose(PPCContext& ctx, uint32_t slot, uint32_t player, const float target[3]
     if (move) st(move + 92, allows | 0x20);
     st(player + kFlags, flags | 0x20000000), st(player + kMoreFlags, more | 0x200);
     g_target = target;
-    call(ctx, 0x065D9FC0, {ld(kModels), slot, 255});
+    plain_pose(ctx, slot, player);
     g_target = nullptr;
     if (move) st(move + 92, allows);
     st(player + kFlags, flags), st(player + kMoreFlags, more);
@@ -272,6 +299,64 @@ bool busy() {
     return std::any_of(std::begin(g_slots), std::end(g_slots), [](const Slot& s) { return s.record != kNoRecord && (!s.placed || s.clip); });
 }
 
+// ---- how he stands there
+
+// One of his bones in the world: its place, and the way its second axis
+// points (of the chest: his back).
+struct Bone {
+    float at[3], axis[3];
+};
+constexpr uint32_t kChest = 3, kHead = 5;
+Bone bone(PPCContext& ctx, uint32_t player, uint32_t which) {
+    const uint32_t skeleton = call(ctx, 0x04E1A4C8, {player}), world = skeleton ? ld(skeleton + 32) + 144 * which + 64 : 0;
+    Bone b{};
+    for (uint32_t i = 0; world && i < 3; ++i) b.at[i] = ldf(world + 48 + 4 * i), b.axis[i] = ldf(world + 16 + 4 * i);
+    return b;
+}
+
+float wrapped(float angle) { return std::remainder(angle, 6.2831853f); }
+
+// What a move looks like from the camera, by a few of its frames: the way
+// the chest points on average (0: to the camera, + to the right), and how
+// high the head gets; and where the chest is at the first (from the player).
+struct Seen {
+    float chest = 0, head = 0, off[2] = {};
+};
+Seen seen(PPCContext& ctx, uint32_t slot, uint32_t player, uint32_t from, uint32_t to) {
+    Seen r;
+    float x = 0, z = 0;
+    const uint32_t time = ld(player + kTime), time2 = ld(player + kTime + 4);
+    for (uint32_t i = 0; i < 5; ++i) {
+        const float frame = static_cast<float>(from) + static_cast<float>(to - from) * static_cast<float>(i) / 5;
+        stf(player + kTime, frame), stf(player + kTime + 4, frame);
+        plain_pose(ctx, slot, player);
+        const Bone chest = bone(ctx, player, kChest);
+        const float length = std::max(0.001f, std::hypot(chest.axis[0], chest.axis[2]));
+        x -= chest.axis[0] / length, z -= chest.axis[2] / length;
+        r.head = std::max(r.head, bone(ctx, player, kHead).at[1]);
+        if (i == 0) r.off[0] = chest.at[0] - ldf(player + kX), r.off[1] = chest.at[2] - ldf(player + kZ);
+    }
+    st(player + kTime, time), st(player + kTime + 4, time2);
+    r.chest = std::atan2(x, z);
+    return r;
+}
+
+void run(PPCContext& ctx, uint32_t player) { // his move, a frame on
+    if (ld(player + kMove)) call(ctx, 0x0414FA10, {player, ld(player + kOpponent), 0});
+}
+
+// The way he faces (`kept`: his angle and the matrix's three rows). The
+// title turns everybody to his opponent, who comes, goes and changes here:
+// it stays as it was when he was looked at (seen).
+void keep_facing(PPCContext& ctx, uint32_t player, uint32_t (&kept)[13], bool remember) {
+    const uint32_t matrix = call(ctx, 0x04E18390, {player});
+    for (uint32_t i = 0; i < 13; ++i) {
+        const uint32_t at = i == 12 ? player + kFaces : matrix + 4 * i;
+        if (remember) kept[i] = ld(at);
+        else st(at, kept[i]);
+    }
+}
+
 void place(PPCContext& ctx, uint32_t slot, uint32_t player) {
     st(kSituation, kCustomize);
     st(player + kRecord, g_slots[slot].record);
@@ -279,13 +364,45 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player) {
     call(ctx, 0x041CFB0C, {player, call(ctx, 0x05C5EF74, {slot ^ 1u}), kCustomize, 0});
     Slot& s = g_slots[slot];
     s.placed = true;
+    // As a fight begins: nothing left of the one who had this place before,
+    // in his two models and in where he looks; Mokujin and Combot without
+    // the weapons of everybody's moves.
+    if (const uint32_t both = ld(ld(0x107B34B8) + 260 + 4 * slot))
+        for (uint32_t model : {ld(both + 88), ld(both + 92)}) call(ctx, ld(ld(model + 12948) + 28), {model});
+    call(ctx, 0x03BF7DC4, {player});
+    if (const uint32_t id = ld(player + kId); id == kMokujin || id == kCombot) call(ctx, 0x065DACBC, {ld(kModels), slot});
+    s.yaw = static_cast<int16_t>(ppc::ld16(guest_base(), player + kYaw));
+    run(ctx, player);
+    keep_facing(ctx, player, s.facing, true);
+    const Seen stance = seen(ctx, slot, player, 1, 30);
+    Seen shows = stance;
     s.clip = show_move(player, slot & 1);
-    if (s.clip) start_move(ctx, player, (s.clip - ld(ld(player + kMoveset) + 416)) / 112);
-    if (trace()) std::fprintf(stderr, "ttt2: select models: slot %u, fighter %u: shows himself with %.*s\n", slot, ld(player + kId),
-                              s.clip ? static_cast<int>(name_of(s.clip).size()) : 4, s.clip ? name_of(s.clip).data() : "none");
+    if (s.clip) {
+        start_move(ctx, player, (s.clip - ld(ld(player + kMoveset) + 416)) / 112);
+        run(ctx, player);
+        keep_facing(ctx, player, s.facing, false);
+        const uint32_t length = ld(s.clip + 60);
+        s.from = length > 300 ? length - 240 : 1; // (of a long one, a walk to the place, the end)
+        shows = seen(ctx, slot, player, s.from, length);
+    }
+    const float middle = slot & 1 ? -1.0f : 1.0f; // (the way to the picture's middle)
+    s.turn[0] = s.turned = wrapped(middle * 0.3f - shows.chest);
+    // In the stance his chest stays open to the camera (at most 70 degrees
+    // off it), however he stands to the opponent.
+    s.turn[1] = wrapped(middle * std::clamp(middle * stance.chest, 0.6f, 1.22f) - stance.chest);
+    std::copy(shows.off, shows.off + 2, s.off);
+    // A tall one stands further back, and lower, a short one higher: his
+    // legs are behind the screen's lower half.
+    const float top = std::max(stance.head, shows.head) + 150, tall = top - 1810;
+    if (tall > 0) s.back = 0.0023f * tall * 1000, s.up = -std::max(0.0f, tall - 0.1f * s.back);
+    else s.up = std::max(0.0f, 1500 - top) * 0.8f;
+    if (trace())
+        std::fprintf(stderr, "ttt2: select models: slot %u, fighter %u: shows himself with %.*s (%u of %u); chest %.0f, stance %.0f; head %.0f, %.0f; back %.0f up %.0f; off %.0f %.0f\n",
+                     slot, ld(player + kId), s.clip ? static_cast<int>(name_of(s.clip).size()) : 4, s.clip ? name_of(s.clip).data() : "none",
+                     s.from, s.clip ? ld(s.clip + 60) : 0, static_cast<double>(shows.chest) * 57.3, static_cast<double>(stance.chest) * 57.3,
+                     static_cast<double>(shows.head), static_cast<double>(stance.head), static_cast<double>(s.back), static_cast<double>(s.up),
+                     static_cast<double>(s.off[0]), static_cast<double>(s.off[1]));
 }
-
-constexpr float kEyeAt[3] = {0, 1290, 5200}, kLooksAt[3] = {0, 1165, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
 
 void camera(PPCContext& ctx) {
     const uint32_t manager = ld(ld(kSystem) + 732), at = manager ? ld(manager + 324 + 4 * kRenderCamera) : 0;
@@ -320,22 +437,33 @@ void frame(PPCContext& ctx, uint32_t screen) {
         }
         const float side = slot & 1 ? 1.0f : -1.0f;
         const Place& where = kPlaces[slot >> 1];
-        stf(player + kX, side * where.x);
-        stf(player + kZ, where.z);
+        if (s.clip && s.frames < kHidden) st(player + kMoveFrame, s.from);
+        run(ctx, player);
+        keep_facing(ctx, player, s.facing, false);
+        const float distance = kEyeAt[2] - where.z + s.back;
+        stf(player + kX, side * where.across * distance - s.off[0]);
+        stf(player + kRaised, s.up); // (added to his hips' height)
+        stf(player + kZ, kEyeAt[2] - distance - s.off[1]);
         const uint32_t at = call(ctx, 0x04E18390, {player});
         stf(at + 48, ldf(player + kX)), stf(at + 56, ldf(player + kZ));
-        call(ctx, 0x0414FA10, {player, ld(player + kOpponent), 0});
+        s.turned += (s.turn[s.clip ? 0 : 1] - s.turned) * (s.clip ? 1.0f : 0.12f);
+        ppc::st16(guest_base(), player + kYaw, static_cast<uint16_t>(s.yaw + static_cast<int>(s.turned * 10430.378f)));
         run_properties(ctx, player);
-        if (s.clip && s.frames > 1 && (ld(player + kMove) != s.clip || ld(player + kMoveFrame) + 1 >= ld(s.clip + 60))) { // (it is over)
+        if (s.clip && s.frames > kHidden && (ld(player + kMove) != s.clip || ld(player + kMoveFrame) + 1 >= ld(s.clip + 60))) { // (it is over)
             if (trace()) std::fprintf(stderr, "ttt2: select models: slot %u: %d frames of %u, move %08X\n", slot, s.frames, ld(s.clip + 60), ld(player + kMove));
             s.clip = 0;
             start_move(ctx, player, kStance);
         }
-        st(player + kShown, s.frames >= 2); // (his first pose is none)
-        const float gain = 1 + 14 * std::pow(std::max(0.0f, 1 - static_cast<float>(s.frames) / kFlash), 2.0f);
+        st(player + kShown, s.frames >= kHidden);
+        const float gain = 1 + 14 * std::pow(std::max(0.0f, 1 - static_cast<float>(std::max(0, s.frames - kHidden)) / kFlash), 2.0f);
         for (uint32_t i = 0; i < 3; ++i) stf(player + kColour + 4 * i, gain);
         const float away[3] = {-side * 3000, 1500, 300};
         pose(ctx, slot, player, s.clip ? kEyeAt : away);
+        const Bone chest = bone(ctx, player, kChest); // (for the next frame)
+        for (uint32_t i : {0u, 1u}) {
+            const float off = chest.at[2 * i] - ldf(player + 8 * i), far = off - s.off[i];
+            s.off[i] += std::fabs(far) > 600 ? far : far * 0.08f;
+        }
         call(ctx, 0x0348FEF0, {player});
         for (uint32_t face : {7940u, 7944u, 7948u})
             if (const uint32_t at_face = ld(player + face)) call(ctx, ld(ld(at_face + 36) + 28), {at_face});
@@ -361,7 +489,9 @@ void run_cast(PPCContext& ctx, uint32_t screen) {
         kept[slot] = ld(at[slot]), st(at[slot], c.fours[c.at][slot]);
     }
     PPCContext own = ctx;
+    g_asks = true;
     sub_0715F33C_orig(own, guest_base());
+    g_asks = false;
     for (uint32_t slot = 0; slot < 4; ++slot) st(at[slot], kept[slot]);
     frame(ctx, screen);
     c.rest = busy() ? 0 : c.rest + 1;
@@ -382,7 +512,7 @@ void arts_placed(PPCContext& ctx) {
         Slot& s = g_slots[slot];
         const uint32_t clip = s.placed ? call(ctx, 0x08C5A6F0, {root, kArts[slot]}) : 0, list = clip ? ld(clip + 216 + 40) : 0;
         if (!list) continue;
-        const float t = std::min(1.0f, static_cast<float>(s.frames) / kArtFades), left = 1 - t;
+        const float t = std::min(1.0f, static_cast<float>(std::max(0, s.frames - kHidden)) / kArtFades), left = 1 - t;
         const uint32_t first = ld(list + 4), count = (ld(list + 8) - first) / 4;
         for (uint32_t depth = 0; depth < std::min(count, 8u); ++depth) {
             const uint32_t part = ld(first + 4 * depth);
@@ -396,6 +526,27 @@ void arts_placed(PPCContext& ctx) {
             guest_base()[part + 205] = 1; // (changed)
         }
     }
+}
+
+bool lends_moves(PPCContext& ctx) {
+    if (!g_asks || ctx.r[4] >= 4) return false;
+    const uint32_t slot = ctx.r[4], record = ctx.r[5], entry = ctx.r[3] + 28 + 56 * slot; // (+8 the record asked for, +16 the moves to lend)
+    const uint32_t id = call(ctx, 0x033D50A8, {record});
+    if (id != kMokujin && id != kCombot) {
+        g_lent[slot] = kNoRecord;
+        return false;
+    }
+    if (g_lent[slot] != record || ld(entry + 8) != record) {
+        g_lent[slot] = record;
+        ctx.r[6] = 1;
+        sub_044BE1EC_orig(ctx, guest_base());
+        // Whose moves Mokujin gets the title asks the mode of the fight, and
+        // there is none here: the answer was no moveset's number at times.
+        // Paul's: the fight draws its own.
+        if (id == kMokujin) st(entry + 16, 0);
+    }
+    ctx.r[3] = 0;
+    return true;
 }
 
 } // namespace cafe::title::select_models
@@ -418,7 +569,9 @@ PPC_FUNC(sub_0715F33C) { // each frame while picking and on the way out: the pic
         run_cast(ctx, screen);
         return;
     }
+    g_asks = here;
     sub_0715F33C_orig(ctx, base);
+    g_asks = false;
     if (here) frame(ctx, screen);
 }
 

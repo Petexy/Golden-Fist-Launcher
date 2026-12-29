@@ -16,4 +16,11 @@ bool scene_on();
 // those of the fighters who stand there as models are taken away.
 void arts_placed(PPCContext& ctx);
 
+// The title asks for a slot's files (sub_044BE1EC: loader r3, slot r4, record
+// r5, r6 whether for a fight). Mokujin and Combot have no moves of their own:
+// a fight gets them another fighter's when it asks. For the select screen
+// they are asked for here, once for each time they are picked. True: that is
+// done, nothing left to ask (r3: 0).
+bool lends_moves(PPCContext& ctx);
+
 } // namespace cafe::title::select_models
