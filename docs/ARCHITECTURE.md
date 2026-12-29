@@ -2171,7 +2171,18 @@ model stands there.
   runs as a battle's does, for this fighter alone: the move (`sub_0414FA10`),
   the pose (`sub_065D9FC0`, with the look of head and eyes), the model's place
   (`sub_0348FEF0`). A model is skinned and drawn while the player's +996 is 1.
-  He stays unseen for his first 20 frames: hair and clothes come to rest.
+  He stays unseen for his first 20 frames.
+- **His hair and clothes** hang on chains of bones that the title swings after
+  each frame, in the task that also loads the models (`sub_03905B54`, from
+  `tk::Characters`), and only while a byte says that the fight goes on: +560 of
+  what `0x107AB0CC` points to. The fight's frame alone writes it
+  (`sub_039C8FCC`; the main menu and CUSTOMIZE run that too). With it off the
+  pose puts all those bones where they were modelled, and a fight left by the
+  pause menu leaves it off: Lili's hair stood out behind her like a board on
+  the next visit. The port sets it in each of its frames. A fighter who is
+  placed asks for the chains to come to rest there (`sub_05E4AC4C`: 20 steps
+  at once, `sub_05E4AD34`, with the floor at 0, `sub_05E4AE24`), as the title's
+  own set-up does.
 - **His shaders**, with ray traced light: the first time somebody is shown the
   driver takes half a second to two for them. In his third unseen frame he is
   drawn as he will stand there, in a picture whose whole scene is "unseen"

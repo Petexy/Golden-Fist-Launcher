@@ -67,6 +67,7 @@ constexpr uint32_t kModels = 0x107A71E8;    // -> the fighters' models (tk::Char
 constexpr uint32_t kLoaderHolder = 0x108CBDD0; // -> +48 the loader of the slots' files
 constexpr uint32_t kSystem = 0x1084FEBC;    // +16 the random numbers' state, +732 the camera manager
 constexpr uint32_t kSituation = 0x108A3C00; // the situation's kind
+constexpr uint32_t kSprings = 0x107AB0CC;  // -> +560 whether hair and clothes swing (a byte: a fight's frame says so each time)
 constexpr uint32_t kCustomize = 27;
 constexpr uint32_t kNoRecord = 139;
 constexpr uint32_t kModeManager = 0x06ECB1B0, kTeamBattle = 14; // (the function that gives it: +444 the mode)
@@ -76,7 +77,7 @@ constexpr uint32_t kRenderCamera = 17;      // the fight's camera, in the manage
 
 // A player's fields. (kProgress: the frame of his move, 4096 to one; the title makes kMoveFrame and kTime from it.)
 constexpr uint32_t kX = 0, kZ = 8, kFaces = 12, kFloor = 72, kId = 84, kRecord = 88, kMoveset = 136, kOpponent = 152, kYaw = 190, kMoveFrame = 212, kTime = 248, kProgress = 256, kMove = 280, kBlendsOver = 516,
-                   kBends = 916, kFlags = 928, kMoreFlags = 932, kShown = 996, kRaised = 1776, kBlend = 2992, kColour = 7840;
+                   kBends = 916, kFlags = 928, kMoreFlags = 932, kShown = 996, kRaised = 1776, kBlend = 2992, kColour = 7840, kHisSprings = 7932;
 constexpr uint32_t kHeadTurn = 13248; // a model's: how far Mokujin's head is turned round (sub_069DCD44); made of what was there, not always a number
 constexpr uint32_t kStance = 0x8001; // a move by its alias
 // A camera's.
@@ -563,6 +564,14 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
             stf(model + kHeadTurn, 0);
         }
     call(ctx, 0x03BF7DC4, {player});
+    // His hair and clothes begin at rest where he stands now, over a floor at
+    // 0 (the fight's own set-up does this: 20 steps in one, in CUSTOMIZE too).
+    const uint32_t springs = ld(player + kHisSprings);
+    call(ctx, 0x05E4AD34, {springs, 20});
+    call(ctx, 0x05E4AC4C, {springs});
+    PPCContext floor = ctx;
+    floor.f[1] = {0, 0};
+    call(floor, 0x05E4AE24, {springs});
     if (const uint32_t id = ld(player + kId); id == kMokujin || id == kCombot) call(ctx, 0x065DACBC, {ld(kModels), slot});
     s.yaw = static_cast<int16_t>(ppc::ld16(guest_base(), player + kYaw));
     run(ctx, player);
@@ -679,6 +688,10 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
     if (!versus) select_voice::frame(ctx, records, kNoRecord);
     static uint32_t tries = 0;
     g_trying = 0;
+    // Hair, coat tails and skirts swing (sub_03905B54, after this frame) while
+    // the fight's frame says that the fight goes on: a fight left by the pause
+    // menu leaves a no, and they stood out stiff as they were modelled.
+    guest_base()[ld(kSprings) + 560] = 1;
     for (uint32_t slot = 0; slot < 4; ++slot) {
         const uint32_t record = records[slot], player = call(ctx, 0x05C5EF74, {slot});
         Slot& s = g_slots[slot];
