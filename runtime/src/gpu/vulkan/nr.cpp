@@ -135,7 +135,7 @@ bool tests_files(Plugin& p) {
 }
 
 // The player's folder, checked, with the marker file written. False: no network this time (logged).
-bool players_files(Plugin& p) {
+bool players_files(Plugin& p, dlss5::Backend backend) {
     const std::filesystem::path folder = dlss5::directory();
     if (dlss5::stopped(folder)) {
         off("the last start with Neural Rendering did not end well, so it stays off: the launcher's Settings turn it on again (or "
@@ -143,7 +143,7 @@ bool players_files(Plugin& p) {
         return false;
     }
     const double begin = now_ms();
-    const dlss5::Folder f = dlss5::check(folder, TTT2_NR_ABI_VERSION, true);
+    const dlss5::Folder f = dlss5::check(folder, TTT2_NR_ABI_VERSION, true, backend);
     if (f.state != dlss5::Folder::State::kReady) {
         off(f.why);
         return false;
@@ -177,6 +177,7 @@ dlss5::Card card_of(VkPhysicalDevice physical) {
     card.driver = driver.driverInfo;
     card.kind = driver.driverID == VK_DRIVER_ID_MESA_RADV         ? dlss5::Card::Driver::kMesa
                 : driver.driverID == VK_DRIVER_ID_AMD_PROPRIETARY ? dlss5::Card::Driver::kAmd
+                : driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY ? dlss5::Card::Driver::kNvidia
                                                                   : dlss5::Card::Driver::kOther;
     // Tests: another card (vendor:device, hexadecimal), another version of its driver.
     if (unsigned vendor = 0, device = 0; std::sscanf(env("TTT2_DLSS5_TEST_GPU").c_str(), "%x:%x", &vendor, &device) == 2) {
@@ -189,7 +190,12 @@ dlss5::Card card_of(VkPhysicalDevice physical) {
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> list(n);
     vkEnumerateDeviceExtensionProperties(physical, nullptr, &n, list.data());
-    for (const char* needed : {"VK_KHR_cooperative_matrix", "VK_EXT_shader_float8", "VK_KHR_workgroup_memory_explicit_layout"}) {
+    using Names = std::vector<const char*>;
+    const Names needs = dlss5::backend_of(card) == dlss5::Backend::kNvidia
+                            ? Names{"VK_KHR_cooperative_matrix", "VK_EXT_shader_float8", "VK_NV_cooperative_matrix2",
+                                    "VK_NV_cuda_kernel_launch"}
+                            : Names{"VK_KHR_cooperative_matrix", "VK_EXT_shader_float8", "VK_KHR_workgroup_memory_explicit_layout"};
+    for (const char* needed : needs) {
         if (std::none_of(list.begin(), list.end(), [&](const VkExtensionProperties& e) { return std::strcmp(e.extensionName, needed) == 0; })) {
             card.missing += (card.missing.empty() ? "" : ", ") + std::string(needed);
         }
@@ -232,11 +238,12 @@ bool patch_device(VkInstance instance, VkPhysicalDevice physical, VkDeviceCreate
         return p.patched;
     }
     // The card first: nothing of the network's is asked of a driver whose card cannot run it.
-    if (const dlss5::Verdict v = dlss5::judge(card_of(physical)); !v.ok) {
+    const dlss5::Card card = card_of(physical);
+    if (const dlss5::Verdict v = dlss5::judge(card); !v.ok) {
         off(v.text);
         return false;
     }
-    if (!(p.folder ? players_files(p) : tests_files(p))) return false;
+    if (!(p.folder ? players_files(p, dlss5::backend_of(card)) : tests_files(p))) return false;
     const auto other = [&](const char* name) {
         std::string path = dlss5::utf8(dlss5::path_variable(name));
         if (!path.empty() && !readable(path)) {
@@ -866,7 +873,11 @@ int check_command() {
     ctx.offscreen = ctx.only_choose = true; // (no window; the card the game would take, no device)
     ctx.init({});
     const Card card = nr::card_of(ctx.physical);
-    const Verdict verdict = judge(card);
+    Verdict verdict = judge(card);
+    // The launcher's Get Neural Rendering builds plugins/nr alone: it must not offer that on NVIDIA.
+    if (verdict.ok && backend_of(card) == Backend::kNvidia) {
+        verdict = {false, "vendor", {}, card.name + ": the NVIDIA backend is set up by hand (plugins/nr-nvidia/README.md)"};
+    }
     const std::filesystem::path place = directory();
     const Folder f = check(place, TTT2_NR_ABI_VERSION, true);
     using State = Folder::State;

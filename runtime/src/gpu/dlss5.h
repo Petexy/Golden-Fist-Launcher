@@ -32,10 +32,14 @@ namespace cafe::gpu::dlss5 {
 struct Card {
     uint32_t vendor = 0, device = 0; // PCI's
     std::string name;
-    enum class Driver : uint8_t { kOther, kMesa, kAmd } kind = Driver::kOther; // (kAmd: AMD Software's own, Windows)
+    enum class Driver : uint8_t { kOther, kMesa, kAmd, kNvidia } kind = Driver::kOther; // (kAmd: AMD Software's own, Windows; kNvidia: NVIDIA's own)
     std::string driver;  // its version as it calls itself: "Mesa 26.3.1", "26.12.1 (LLPC)"
     std::string missing; // a Vulkan extension the network needs that the driver lacks, asked only of a card that passes()
 };
+
+// Which plugin a card takes: plugins/nr (RDNA 4) or plugins/nr-nvidia (Ada and newer, Linux only).
+enum class Backend : uint8_t { kAmd, kNvidia };
+Backend backend_of(const Card& card);
 
 struct Verdict {
     bool ok = false;
@@ -44,7 +48,7 @@ struct Verdict {
     std::string text;        // for the log
 };
 
-// Whether the vendor and the architecture are right (RDNA 4), by PCI's
+// Whether the vendor and the architecture are right (RDNA 4; Ada or newer), by PCI's
 // numbers and the card's name alone: before anything is asked of the driver.
 Verdict passes(const Card& card);
 // The whole answer.
@@ -58,6 +62,8 @@ inline constexpr const char* kManifest = "dlss5.json";
 inline constexpr const char* kMarker = "starting.txt";
 inline constexpr const char* kLargeModel = "model/CC_SILVER_AARDWOLD.bin"; // the look's
 inline constexpr const char* kSmallModel = "model/CC_SMALL_FP8.bin";       // the speed guard's; may be missing
+inline constexpr const char* kNvidiaModel = "model/manifest.json";          // tools/extract_weights.py's pair
+inline constexpr const char* kNvidiaWeights = "model/model/stage0.bin";
 #ifdef _WIN32
 inline constexpr const char* kSystem = "windows-x86_64";
 #else
@@ -78,7 +84,7 @@ struct Folder {
 };
 // The manifest read; with `files`, every file's size and SHA-256 compared
 // (some 0.2 s), else only whether each is there with its size.
-Folder check(const std::filesystem::path& directory, uint32_t interface_version, bool files);
+Folder check(const std::filesystem::path& directory, uint32_t interface_version, bool files, Backend backend = Backend::kAmd);
 
 // A path in UTF-8, for the log and the plugin (path::string() throws on
 // Windows for letters outside the PC's code page), and back.

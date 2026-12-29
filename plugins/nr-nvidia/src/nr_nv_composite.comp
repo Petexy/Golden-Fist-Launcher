@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// OpenDLSS-NR f32 [fullH][fullW][4] head -> display-encoded RGBA8 output + RGBA16F history.
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D colourIn;
+layout(set = 0, binding = 1) uniform sampler2D historyPrev;
+layout(set = 0, binding = 2) uniform sampler2D motionTex;
+layout(std430, set = 0, binding = 3) readonly buffer Head { float head[]; };
+layout(set = 0, binding = 4, rgba8) writeonly uniform image2D outputImage;
+layout(set = 0, binding = 5, rgba16f) writeonly uniform image2D historyNext;
+
+layout(push_constant) uniform Push {
+    uint fullWidth, fullHeight, validWidth, validHeight;
+    float intensity, style, localTone;
+    uint historyValid, hasMotion;
+} pc;
+
+// nrHsl/nrHue/nrRgb/nrStyle: from OpenDLSS-NR demo/shaders/nr_composite.comp (MIT). Style 1 and 2 are the network's
+// conditioning plus this operator; style 0 skips it.
+vec3 nrHsl(vec3 rgb) {
+  float high = max(max(rgb.r, rgb.g), rgb.b);
+  float low = min(min(rgb.r, rgb.g), rgb.b);
+  float sum = high + low;
+  float light = sum * 0.5;
+  float hue = 0.0, saturation = 0.0;
+  if (high > low) {
+    float delta = high - low;
+    saturation = light > 0.5 ? delta / ((2.0 - high) - low) : delta / sum;
+    if (high == rgb.r) hue = fma(rgb.g - rgb.b, 1.0 / delta, rgb.g < rgb.b ? 6.0 : 0.0) / 6.0;
+    else if (high == rgb.g) hue = fma(rgb.b - rgb.r, 1.0 / delta, 2.0) / 6.0;
+    else hue = fma(rgb.r - rgb.g, 1.0 / delta, 4.0) / 6.0;
+  }
+  return vec3(hue, saturation, light);
+}
+
+float nrHue(float p, float q, float hue) {
+  float h = hue;
+  if (h < 0.0) h += 1.0;
+  if (h > 1.0) h -= 1.0;
+  if (h < uintBitsToFloat(0x3e2aaaabu)) return fma(h, (q - p) * 6.0, p);
+  if (h < 0.5) return q;
+  if (h < uintBitsToFloat(0x3f2aaaabu)) return fma((uintBitsToFloat(0x3f2aaaabu) - h) * (q - p), 6.0, p);
+  return p;
+}
+
+vec3 nrRgb(vec3 hsl) {
+  if (hsl.y <= 0.0) return vec3(hsl.z);
+  float q = hsl.z < 0.5 ? hsl.z * (hsl.y + 1.0) : fma(-hsl.z, hsl.y, hsl.z + hsl.y);
+  float p = (hsl.z + hsl.z) - q;
+  return vec3(nrHue(p, q, hsl.x + uintBitsToFloat(0x3eaaaaabu)), nrHue(p, q, hsl.x), nrHue(p, q, hsl.x - uintBitsToFloat(0x3eaaaaabu)));
+}
+
+vec3 nrStyle(vec3 neural, float style, float tone) {
+    float t = clamp(tone, 0.0, 1.0);
+    float exposure = style == 1.0 ? -0.1 * t : 0.0;
+    float contrast = style == 1.0 ? -0.25 * t : 0.0;
+    float saturation = style == 1.0 ? -0.1 * t : -0.15 * t;
+    vec3 e = clamp(clamp(neural, 0.0, 1.0) * exp2(exposure), 0.0, 1.0);
+    vec3 color = clamp(fma(vec3(contrast), e * e * (3.0 - 2.0 * e) - e, e), 0.0, 1.0);
+    vec3 hsl = nrHsl(color);
+    return clamp(nrRgb(vec3(hsl.x, clamp(hsl.y * (saturation + 1.0), 0.0, 1.0), hsl.z)), 0.0, 1.0);
+}
+
+void main() {
+    uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= pc.validWidth || id.y >= pc.validHeight) return;
+
+    vec4 raw = texelFetch(colourIn, ivec2(id), 0);
+    vec3 proxy = clamp(raw.rgb, 0.0, 1.0);
+    uint idx = (id.y * pc.fullWidth + id.x) * 4u;
+    vec3 h = vec3(head[idx], head[idx + 1u], head[idx + 2u]);
+    vec3 neural = clamp(fma(h, vec3(0.03125), fma(proxy, vec3(0.125), vec3(-0.0625))) * 8.0 + 0.5, 0.0, 1.0);
+
+    if (pc.historyValid != 0u && pc.hasMotion != 0u) {
+        vec2 mv = texelFetch(motionTex, ivec2(id), 0).xy;
+        vec2 prevUv = (vec2(id) + 0.5 + mv) / vec2(pc.validWidth, pc.validHeight);
+        if (all(greaterThanEqual(prevUv, vec2(0.0))) && all(lessThanEqual(prevUv, vec2(1.0)))) {
+            float weight = clamp(1.0 / (1.0 + exp2(head[idx + 3u] * uintBitsToFloat(0xbfb8aa3bu))), 0.0, 1.0);
+            vec3 hist = textureLod(historyPrev, prevUv, 0.0).rgb;
+            neural = fma(vec3(weight), hist - neural, neural);
+        }
+    }
+
+    imageStore(historyNext, ivec2(id), vec4(neural, 1.0));
+    vec3 styled = pc.style == 0.0 ? neural : nrStyle(neural, pc.style, pc.localTone); // history stays unstyled
+    vec3 outRgb = clamp(fma(vec3(pc.intensity), styled - proxy, proxy), 0.0, 1.0);
+    imageStore(outputImage, ivec2(id), vec4(outRgb, raw.a));
+}

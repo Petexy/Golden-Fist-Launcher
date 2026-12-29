@@ -213,8 +213,24 @@ bool version_of(std::string_view text, int (&version)[3]) {
     return true;
 }
 
+Backend backend_of(const Card& card) { return card.vendor == 0x10de ? Backend::kNvidia : Backend::kAmd; }
+
 Verdict passes(const Card& card) {
     const std::string name = card.name.empty() ? "this graphics card" : card.name;
+#ifndef _WIN32
+    if (backend_of(card) == Backend::kNvidia) {
+        // By name: Turing's "Quadro RTX 4000" must not count, so GeForce 40 to 60, "... Ada Generation" and "RTX PRO" only.
+        bool ada = card.name.find(" Ada ") != std::string::npos || card.name.find("RTX PRO ") != std::string::npos;
+        constexpr std::string_view kGeForce = "GeForce RTX ";
+        if (const size_t at = card.name.find(kGeForce); at != std::string::npos && at + kGeForce.size() + 4 <= card.name.size()) {
+            const std::string_view model = std::string_view(card.name).substr(at + kGeForce.size(), 4);
+            ada = ada || (model[0] >= '4' && model[0] <= '6' &&
+                          std::all_of(model.begin(), model.end(), [](char d) { return d >= '0' && d <= '9'; }));
+        }
+        if (!ada) return {false, "architecture", {}, name + " is of an older generation: GeForce RTX 40 or newer is needed"};
+        return {true, "ok", {}, name};
+    }
+#endif
     if (card.vendor != 0x1002) return {false, "vendor", {}, name + " is not an AMD card: RDNA 4 (AMD Radeon RX 9000 series) is needed"};
     // Navi 48 (RX 9070 family, Radeon AI PRO R9700) and Navi 44 (RX 9060 XT); newer ones by what Mesa or AMD call them.
     bool rdna4 = card.device == 0x7550 || card.device == 0x7551 || card.device == 0x7590 ||
@@ -230,6 +246,12 @@ Verdict passes(const Card& card) {
 Verdict judge(const Card& card) {
     Verdict v = passes(card);
     if (!v.ok) return v;
+    if (backend_of(card) == Backend::kNvidia) {
+        // NVIDIA's own driver (not NVK). No version floor: the extensions asked of it decide.
+        if (card.kind != Card::Driver::kNvidia) return {false, "feature", {}, "NVIDIA's own graphics driver is needed"};
+        if (!card.missing.empty()) return {false, "feature", {}, "the graphics driver (" + card.driver + ") lacks " + card.missing};
+        return v;
+    }
     // AMD: VK_EXT_shader_float8 came with 25.10.2; Mesa: the network runs from 26.2 on.
     const int amd[3] = {25, 10, 2}, mesa[3] = {26, 2, 0};
     const int(&least)[3] = card.kind == Card::Driver::kAmd ? amd : mesa;
@@ -284,7 +306,7 @@ fs::path cache_directory() {
     return {};
 }
 
-Folder check(const fs::path& directory, uint32_t interface_version, bool files) {
+Folder check(const fs::path& directory, uint32_t interface_version, bool files, Backend backend) {
     Folder f;
     const auto is = [&](Folder::State state, const std::string& why) {
         f.state = state;
@@ -324,7 +346,11 @@ Folder check(const fs::path& directory, uint32_t interface_version, bool files) 
     const auto listed = [&](std::string_view name) {
         return std::any_of(list->items.begin(), list->items.end(), [&](const Json& i) { return i.word("path") == name; });
     };
-    for (const std::string& needed : {plugin, std::string("root/dlssnr-amd/shaders/shader-constants.txt"), std::string(kLargeModel)}) {
+    const bool nvidia = backend == Backend::kNvidia;
+    const std::vector<std::string> required =
+        nvidia ? std::vector<std::string>{plugin, "root/shaders/fused_block32.spv", kNvidiaModel, kNvidiaWeights}
+               : std::vector<std::string>{plugin, "root/dlssnr-amd/shaders/shader-constants.txt", kLargeModel};
+    for (const std::string& needed : required) {
         if (!listed(needed)) return is(State::kBroken, std::string(kManifest) + " does not list " + needed + kAgain);
     }
     for (const Json& file : list->items) {
@@ -340,8 +366,8 @@ Folder check(const fs::path& directory, uint32_t interface_version, bool files) 
     f.state = State::kReady;
     f.plugin = directory / from_utf8(plugin);
     f.root = directory / "root";
-    f.large_model = directory / kLargeModel;
-    if (listed(kSmallModel)) f.small_model = directory / kSmallModel;
+    f.large_model = directory / (nvidia ? kNvidiaModel : kLargeModel);
+    if (!nvidia && listed(kSmallModel)) f.small_model = directory / kSmallModel;
     return f;
 }
 

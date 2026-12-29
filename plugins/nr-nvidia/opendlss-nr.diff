@@ -1,0 +1,33 @@
+diff --git a/src/kernels.h b/src/kernels.h
+index 472bd36..4bf4e9d 100644
+--- a/src/kernels.h
++++ b/src/kernels.h
+@@ -182,10 +182,11 @@ class Kernels {
+   ChainTimeouts chainTimeouts() const;
+   void resetChainTimeouts();
+   struct Chain {
+-    VkDeviceAddress waitRows = 0; uint32_t waitExpected = 0, waitShiftY = 0;   // window-row counters (attention output)
+-    VkDeviceAddress waitBands = 0; uint32_t waitMul = 1, waitGroupRows = 64;   // row-band counters (FFN / projection output), signals per row group, the producer's rows per workgroup
+-    VkDeviceAddress signal = 0;                                                // counters to increment
+-    bool chained = false;                                                      // no barrier after this launch
++    VkDeviceAddress waitRows; uint32_t waitExpected, waitShiftY;   // window-row counters (attention output)
++    VkDeviceAddress waitBands; uint32_t waitMul, waitGroupRows;   // row-band counters (FFN / projection output), signals per row group, the producer's rows per workgroup
++    VkDeviceAddress signal;                                                // counters to increment
++    bool chained;                                                      // no barrier after this launch
++    Chain() : waitRows(0), waitExpected(0), waitShiftY(0), waitBands(0), waitMul(1), waitGroupRows(64), signal(0), chained(false) {}
+   };
+   struct ExpertFfnArgs {
+     const Activation* input = nullptr;     // block state, E4 [rows][channels]; also the skip
+diff --git a/src/vk_context.h b/src/vk_context.h
+index 13a19e9..ad6def0 100644
+--- a/src/vk_context.h
++++ b/src/vk_context.h
+@@ -158,7 +158,7 @@ class Context {
+   VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
+   VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
+   VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
+-  std::array<VkDescriptorPool, 2> descriptorPools_{};
++  std::array<VkDescriptorPool, 16> descriptorPools_{};
+   size_t descriptorPoolIndex_ = 0;
+   VkPhysicalDeviceMemoryProperties memoryProperties_{};
+   float timestampPeriod_ = 1.0f;
