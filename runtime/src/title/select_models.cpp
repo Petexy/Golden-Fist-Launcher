@@ -29,6 +29,7 @@
 #include "title/select_models.h"
 
 #include "title/select_light.h"
+#include "title/select_voice.h"
 
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
@@ -401,6 +402,7 @@ void place(PPCContext& ctx, uint32_t slot, uint32_t player, bool shows_himself) 
         const uint32_t length = ld(s.clip + 60);
         s.from = length > 300 ? length - 240 : 1; // (of a long one, a walk to the place, the end)
         shows = seen(ctx, slot, player, s.from, length);
+        if (!name_of(s.clip).ends_with(slot & 1 ? "_srs" : "_sls")) select_voice::taunt(slot, s.clip, static_cast<int>(s.from) - kHidden); // (the poses are silent)
     }
     const float middle = slot & 1 ? -1.0f : 1.0f; // (the way to the picture's middle)
     s.turn[0] = wrapped(middle * 0.3f - shows.chest);
@@ -475,6 +477,7 @@ void frame(PPCContext& ctx, const uint32_t (&records)[4], bool versus) {
     const uint32_t models = ld(kModels), system = ld(kSystem);
     if (!models || !loader() || !system) return;
     const uint32_t random[2] = {ld(system + 16), ld(system + 20)};
+    if (!versus) select_voice::frame(ctx, records, kNoRecord);
     for (uint32_t slot = 0; slot < 4; ++slot) {
         const uint32_t record = records[slot], player = call(ctx, 0x05C5EF74, {slot});
         Slot& s = g_slots[slot];

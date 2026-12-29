@@ -119,6 +119,7 @@ add_library(cafe_runtime OBJECT
     src/title/roster.cpp
     src/title/select_light.cpp
     src/title/select_models.cpp
+    src/title/select_voice.cpp
     src/title/graphics_menu.cpp
     src/title/solo_ghost.cpp
     src/title/transformation.cpp
