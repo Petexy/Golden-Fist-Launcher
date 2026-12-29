@@ -3089,10 +3089,11 @@ n the (count - 1 - n)-th of category 6, and both games number shouts alike
 (short, medium, long, then the others), so the importer fills the donor's
 tones by its voice list: shout n gets the Tekken 7 fighter's shout n, and
 shouts past the donor's count are tones appended to the bank
-(`character.ini` `voice_extra`), which the port adds to the fighter's voice
-list (answering `sub_0796F4C0` and lending the list and its counts to
-`sub_0796F218`). The added fighter's bank keeps the donor's layout, so the
-port gives it the donor's voice list with its ids pointing at copies of the
+(`character.ini` `voice_extra`; the last one of a Tekken 8 fighter is the line
+of Tekken 8's select animation, `convert/voice.py` `append_select`), which the
+port adds to the fighter's voice list (answering `sub_0796F4C0` and lending the
+list and its counts to `sub_0796F218`). The added fighter's bank keeps the
+donor's layout, so the port gives it the donor's voice list with its ids pointing at copies of the
 donor's sound table entries (an extended table, new ids above the ones
 `sub_079E5CD0` remaps) whose bank is the id bound to it and whose win quotes
 come after its shouts. Win quotes are played by tone of the se_Dwi bank

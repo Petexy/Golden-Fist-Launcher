@@ -500,6 +500,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
             effects.clips if effects else (), saved8 is not None)
     except KeyError as error:
         raise InputError('%s has no %s voice files (%s): is it the Wii U game\'s folder?' % (game, d.DONOR, error))
+    said_on_select = voice.select_voice(clips, vlist, voice_extra)
     merged, chr_tones = voice.merge(banks.pop('se_Chr_%s.nus3bank' % d.CODE), banks.pop('se_Dwi_%s.nus3bank' % d.CODE))
     # (the kinds of lines it has none of: those tones are silent, and its poses leave the donor's out)
     unsaid = voice.unsaid(clips)
@@ -547,7 +548,8 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                                                             clips.move_voices(voice.voice_values(
                                                                                 clips, vlist)), slot=slot,
                                                                             named=named8, effects=effects,
-                                                                            unsaid=unsaid, shown=shown)
+                                                                            unsaid=unsaid, shown=shown,
+                                                                            select_voice=said_on_select)
     else:
         moves, motions, xml, effect_files, mvl = _converted_moveset(source.paks, archives, d, slot, place, own_moveset,
                                                                     heihachi, donor_xml, effect_files, wins, vlist,
@@ -712,7 +714,7 @@ def _name_moves8(archives, d, k, log):
 
 def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, effect_files, wins, vlist, voice_extra,
                                bon, log, step, voices8=None, slot=None, named=None, effects=None,
-                               unsaid=frozenset(), shown=None):
+                               unsaid=frozenset(), shown=None, select_voice=None):
     """The fighter's own Tekken 8 moveset converted (saved: tekken8_moveset's), with its command list -> (moveset
     bytes, motion pack bytes, item database, effect files, command list or None). Its moves are named from TTT2's
     movesets, the id maps come from those and the other Tekken 8 fighters saved with it (their moves named alike),
@@ -720,7 +722,8 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
     shared clip was made from one. Tekken 8's effects are not converted: the donor's stay (as with a stand-in).
     voices8: the TTT2 voice of each of its moves' Tekken 8 voices (tekken8/voice.py's move_voices on the banks the
     voice step built). named: TTT2's movesets, once its moves are named (_name_moves8). effects: its sound effects
-    (tekken8/sounds.py)."""
+    (tekken8/sounds.py). select_voice: the line of its select animation, (value, frame) of the property 0x82f9 that says
+    it, or None (convert/voice.py select_voice)."""
     from .tekken8 import anim, anmbin, motbin as motbin8, movelist as movelist8, movenames, panm, voice as voice8
     from .convert import disks8, effects8, trails8
     k, files, references = saved
@@ -791,6 +794,7 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
         c.unsaid = frozenset(unsaid)    # (its poses leave the donor's lines of these kinds out; its intros say its own)
         c.subtitles = shown             # (... and show its own subtitles)
         c.voices8 = voices8 or {}           # her moves' Tekken 8 voices -> the TTT2 voices of the same lines
+        c.select_voice = select_voice       # the line of her select animation
         c.effects = effects                 # her moves' sound effects (tekken8/sounds.py)
         if snakes:                          # (their clips in part 3 of the motion pack, started as a tiger's)
             c.part3, c.opt_anims = snakes.part3(plan, bone.read(bon))

@@ -1489,6 +1489,7 @@ class Converter:
         self.voice = True               # the fighter has its own voice banks (convert/voice.py)
         self.shouts = OWN_VOICE[2] + 1  # its shouts' count (the importer sets it from voice.build)
         self.voices8 = {}               # Tekken 8: {(bank, n): [TTT2 voices]} of its moves' voices (the importer's)
+        self.select_voice = None        # Tekken 8: (value, frame) of the select animation's line (convert/voice.py)
         self.voice_turns = collections.Counter()      # (a kind's voices are taken in turn)
         self.tag_states = None          # TTT2's movement (tag-out) states by move name (tagsystem.TagStates)
         self._reachable = self.donor_states = None

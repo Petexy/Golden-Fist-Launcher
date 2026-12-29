@@ -314,6 +314,12 @@ def _nanite_override(r):
     return {'OverrideMaterialRef': ref, 'bEnableOverride': on, 'OverrideMaterial': r.reference()}
 
 
+def _frame_range(r):
+    """FMovieSceneFrameRange (a sequence's or a section's range in ticks): two bounds {u8 type (0 exclusive, 1
+    inclusive, 2 open), i32 frame}, as the plain FFrameNumberRange of a track's evaluation field reads."""
+    return {k: {'Type': r.one('B', 1), 'Value': {'Value': r.i32()}} for k in ('LowerBound', 'UpperBound')}
+
+
 def _rich_curve_key(r):
     v = r.take('<3B6f', 27)
     return dict(zip(('InterpMode', 'TangentMode', 'TangentWeightMode', 'Time', 'Value', 'ArriveTangent',
@@ -336,7 +342,7 @@ NATIVE = {   # structs with a serialiser of their own (TStructOpsTypeTraits With
     'LinearColor': _fields('<4f', RGBA), 'Color': _fields('<4B', BGRA),
     'Guid': _fields('<4I', ('A', 'B', 'C', 'D')),
     'DateTime': _fields('<q', ('Ticks',)), 'Timespan': _fields('<q', ('Ticks',)),
-    'FrameNumber': _fields('<i', ('Value',)),
+    'FrameNumber': _fields('<i', ('Value',)), 'MovieSceneFrameRange': _frame_range,
     'SoftObjectPath': lambda r: r.soft_path(), 'SoftClassPath': lambda r: r.soft_path(),
     'TopLevelAssetPath': lambda r: (lambda pk, an: None if pk == 'None' else pk + ('.' + an if an != 'None' else ''))(
         r.fname(), r.fname()),

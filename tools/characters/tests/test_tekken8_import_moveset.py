@@ -360,7 +360,7 @@ class ConvertStep(unittest.TestCase):
             out = importer._converted_tekken8_moveset(
                 mock.Mock(store='store'), archives, d, {'row': 70}, (k, files, [('aml', 'aml.motbin', 'aml.f')]),
                 b'<jun/>', {'alo/x': b'fx'}, {'Play_zbr_win_01': 2, 'other': 3}, 'vlist', ('extra',), b'bon',
-                lines.append, lambda s: None, {(16, 13342): [0x02000028]})
+                lines.append, lambda s: None, {(16, 13342): [0x02000028]}, select_voice=(0x02000029, 25))
         self.assertEqual(out, (b'moves', b'motions', b'<jun/> body', {'alo/x': b'fx'}, None))
         name_moves.assert_called_once()
         self.assertIs(name_moves.call_args[0][0], k)
@@ -385,6 +385,7 @@ class ConvertStep(unittest.TestCase):
         self.assertEqual(c.animations.originals, {1: 0x8001})
         self.assertEqual(options.call_args[0][3], {'zbr_w01': 2, 'other': 3})    # the win quotes by her moves
         self.assertEqual(c.voices8, {(16, 13342): [0x02000028]})     # (her moves' voices, set before the run)
+        self.assertEqual(c.select_voice, (0x02000029, 25))
         c.run.assert_called_once()
         self.assertEqual(Bank.return_value.close.call_count, 2)
         self.assertTrue(any('could not be converted (bad list)' in line for line in lines))
