@@ -43,7 +43,18 @@ void test_cards() {
     check(reason(0x1002, 0x7550, "", D::kOther, "", "VK_EXT_shader_float8") == "feature", "an unknown driver without it");
     check(reason(0x1002, 0x7480, "AMD Radeon RX 7600", D::kAmd, "26.12.1") == "architecture", "RDNA 3");
     check(reason(0x1002, 0x4e44, "ATI Radeon 9700", D::kOther, "") == "architecture", "another 9700");
-    check(reason(0x10de, 0x2c05, "NVIDIA GeForce RTX 5070 Ti", D::kOther, "") == "vendor", "NVIDIA");
+#ifdef _WIN32
+    check(reason(0x10de, 0x2882, "NVIDIA GeForce RTX 4060", D::kNvidia, "620.85.02") == "vendor", "NVIDIA on Windows");
+#else
+    check(reason(0x10de, 0x2882, "NVIDIA GeForce RTX 4060", D::kNvidia, "620.85.02") == "ok", "RTX 4060");
+    check(reason(0x10de, 0x2c05, "NVIDIA GeForce RTX 5070 Ti", D::kNvidia, "620.85.02") == "ok", "RTX 5070 Ti");
+    check(reason(0x10de, 0x26b1, "NVIDIA RTX 6000 Ada Generation", D::kNvidia, "620.85.02") == "ok", "Ada workstation");
+    check(reason(0x10de, 0x2484, "NVIDIA GeForce RTX 3070", D::kNvidia, "620.85.02") == "architecture", "Ampere");
+    check(reason(0x10de, 0x1eb1, "Quadro RTX 4000", D::kNvidia, "620.85.02") == "architecture", "Turing");
+    check(reason(0x10de, 0x2882, "NVIDIA GeForce RTX 4060", D::kMesa, "Mesa 26.3.0") == "feature", "NVK");
+    check(reason(0x10de, 0x2882, "NVIDIA GeForce RTX 4060", D::kNvidia, "1", "VK_NV_cooperative_matrix2") == "feature",
+          "an NVIDIA extension missing");
+#endif
     check(reason(0x8086, 0xe20b, "Intel Arc B580", D::kMesa, "Mesa 26.3.0") == "vendor", "Intel");
     int v[3];
     check(dlss5::version_of("Mesa 26.3.1-arch1.1", v) && v[0] == 26 && v[1] == 3 && v[2] == 1, "a version in Mesa's text");
@@ -101,7 +112,17 @@ void test_folder() {
     check(manifest(all, "\"format\": 2, \"interface\": 5, \"system\": \"" + std::string(dlss5::kSystem) + "\"").state == State::kBroken,
           "another format");
     check(manifest(all, "\"format\": 1, \"interface\": 5, \"system\": \"beos\"").state == State::kBroken, "another system");
+    write(g_folder / "root/shaders/fused_block32.spv", "spv");
+    write(g_folder / dlss5::kNvidiaModel, "{}");
+    write(g_folder / dlss5::kNvidiaWeights, "weights");
+    const std::string nvidia = entry("plug.so", "plugin") + "," + entry("root/shaders/fused_block32.spv", "spv") + "," +
+                               entry(dlss5::kNvidiaModel, "{}") + "," + entry(dlss5::kNvidiaWeights, "weights");
+    check(manifest(nvidia).state == State::kBroken, "NVIDIA's files are not AMD's");
+    const dlss5::Folder green = dlss5::check(g_folder, 5, true, dlss5::Backend::kNvidia);
+    check(green.state == State::kReady && green.large_model == g_folder / dlss5::kNvidiaModel && green.small_model.empty(),
+          "an NVIDIA folder: " + green.why);
     manifest(all);
+    check(dlss5::check(g_folder, 5, true, dlss5::Backend::kNvidia).state == State::kBroken, "AMD's files are not NVIDIA's");
     write(g_folder / model, "Model");
     check(dlss5::check(g_folder, 5, true).state == State::kBroken, "a file changed, its size the same");
     write(g_folder / model, "models");
