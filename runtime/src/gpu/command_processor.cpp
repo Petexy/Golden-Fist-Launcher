@@ -342,7 +342,7 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
         case pm4::kDrawIndexAuto: g_backend->draw_unseen(*g_regs, {Draw::kAuto, arg(0), 0, (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], (arg(1) & (1u << 6)) != 0}, fight); return;
         case pm4::kDrawIndex2: g_backend->draw_unseen(*g_regs, {Draw::kIndexBuffer, arg(3), arg(1), (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], false}, fight); return;
         case pm4::kDrawIndexImmd: g_backend->draw_unseen(*g_regs, {Draw::kImmediate, arg(0), payload + 8, (*g_regs)[reg::VGT_DMA_NUM_INSTANCES], false}, fight); return;
-        case pm4::kHleSwapBuffers: g_unseen = 0; break; // (never: its end was lost)
+        case pm4::kHleSwapBuffers: g_unseen = 0; break; // (the select screen's; else never: its end was lost)
         default: break;
         }
     }
@@ -352,7 +352,9 @@ void execute_packet(uint32_t opcode, uint32_t payload, uint32_t count, uint32_t 
     case pm4::kHleUnseen:
         g_unseen = arg(0);
         if (g_unseen == 0) g_unseen_through = arg(1);
+        if (g_unseen == kUnseenSelect) g_backend->select_try(arg(1));
         break;
+    case pm4::kHleSelectScreen: select_screen() = arg(0) != 0; break;
     case pm4::kContextControl:
         g_load_control = arg(0);
         g_shadow_enable = arg(1);
@@ -708,6 +710,10 @@ uint64_t last_submitted_timestamp() {
 }
 
 uint32_t unseen_through() { return g_unseen_through; }
+std::atomic<uint32_t>& select_ready() {
+    static std::atomic<uint32_t> through{0};
+    return through;
+}
 
 uint64_t retired_timestamp() {
     os::KernelLock lock(os::kernel_mutex());
@@ -781,6 +787,10 @@ std::atomic<bool> g_heads_wanted{false};
 }
 void want_fighter_heads(bool on) { g_heads_wanted.store(on, std::memory_order_relaxed); }
 bool fighter_heads_wanted() { return g_heads_wanted.load(std::memory_order_relaxed); }
+bool& select_screen() {
+    static bool on = false;
+    return on;
+}
 FighterHeads& fighter_heads() {
     static FighterHeads heads;
     return heads;
@@ -788,6 +798,16 @@ FighterHeads& fighter_heads() {
 
 void set_upscaling(bool on) { g_upscaling.store(on, std::memory_order_relaxed); }
 bool upscaling() { return g_upscaling.load(std::memory_order_relaxed); }
+
+namespace {
+std::atomic<uint32_t> g_models_before_background{0}; // the frames it is still good for
+}
+void put_models_before_background() { g_models_before_background.store(4, std::memory_order_relaxed); }
+bool models_before_background() { return g_models_before_background.load(std::memory_order_relaxed) != 0; }
+void models_before_background_swap() {
+    uint32_t left = g_models_before_background.load(std::memory_order_relaxed);
+    while (left != 0 && !g_models_before_background.compare_exchange_weak(left, left - 1, std::memory_order_relaxed)) {}
+}
 
 void cpu_wrote(uint32_t address, uint32_t size) {
     if (size == 0) return;

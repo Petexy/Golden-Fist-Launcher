@@ -82,8 +82,8 @@ ALIGN = [('heihachi', 13), ('self', 13), ('heihachi', 14), ('self', DONOR_ROW), 
 # Keep both BT 1 stance-side variants: their generic names hide Kunimitsu's
 # own ktkb_s4_blp animation and BT 1,2 / BT 1,3 follow-ups; likewise her own
 # BT 4 and crouching 2, d/f+3 and d/f+4 (4); her f+1+4 throw at her own
-# frames (5); her own Tekken 7 side-hit launch (6).
-REVISION = 6
+# frames (5); her own Tekken 7 side-hit launch (6); her hair swings (7).
+REVISION = 7
 
 MOVESET = {
     'own_moves': r'^Co_(?:R_(?:rp00L|lp00R|rk00R)|syarp00|syalkF|syarkF)$',
@@ -112,6 +112,11 @@ MOVESET = {
 # and her mask has a second copy for the moves she holds it in (on a hand attachment bone): both left out.
 MATERIALS['MI_CH_knm_bdu_1p_MufflerBack'] = None
 HIDE = [('gla', 'ATH_L_hand_mask_knm')]
+# her preset outfits' own hair (the other locks need no word here: convert/chains.py `locks`): the ropes of the fox
+# outfit's helmet, and the old outfit's two tails, modelled flying out behind her
+PRESET_CHAINS = [('hed', 'Head_knm_hed_firefox_OPT0%s' % n, None) for n in ('01', '12', '15')] + [
+    ('har', 'Hair_%s_knm_har_1p_old_OPT0%s' % (side, n), [(x, -0.6, -0.8), (x / 2, -1, -0.35), (x / 4, -1, -0.15)])
+    for side, n, x in (('L', '01', 0.2), ('R', '06', -0.2))]
 # her fringe is modelled through the mask (its hair item has no variant for it: the one her other fox mask names has
 # no scalp); Tekken 7 shows the mask over it: the hair in front of the mask's face is left out
 COVERED = [('har', 'MI_CH_knm_gla_1p_Mask')]

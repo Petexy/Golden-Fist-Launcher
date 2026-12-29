@@ -230,7 +230,7 @@ void display(const fs::path& scratch) {
     CHECK_EQ(display_summary(d.settings()),
              std::string("display.ini: fullscreen no, resolution 5120x2880, frame rate 60, input delay no, "
                          "shaders in the background no, shaders prepared yes, picture fill, fighters' detail full, "
-                         "deep snow yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn, "
+                         "deep snow yes, 3D fighters on select yes, upscaler fsr3, upscale to auto, sharpness 75, extra frames drawn, "
                          "Neural Rendering off, ray tracing off"));
     CHECK(d.set("extra-frames", 1) && !d.set("extra-frames", 2));
     CHECK(d.settings().extra_frames == display::ExtraFrames::kFsr);
@@ -1214,20 +1214,21 @@ void game_settings(const fs::path& golden, const fs::path& scratch) {
         // Input delay, now in Game: still display.ini's.
         h.model.activate("input-delay", h.now);
         CHECK(read(scratch / "m/display.ini").find("input_delay = yes") != std::string::npos);
-        // Display's Deep snow: on on a computer, written as no and yes again.
-        {
-            const auto snow_row = [&] {
+        // Display's Deep snow and 3D Fighters on Select: on on a computer, written as no and yes again.
+        for (const auto& [id, name] : {std::pair<std::string, std::string>{"deep-snow", "deep_snow"},
+                                       std::pair<std::string, std::string>{"select-models", "select_models"}}) {
+            const auto switch_row = [&, id = id] {
                 const SettingsView sv = *h.model.view().settings;
                 const auto r = std::find_if(sv.display.begin(), sv.display.end(),
-                                            [](const SettingRow& row) { return row.control.id == "deep-snow"; });
+                                            [&](const SettingRow& row) { return row.control.id == id; });
                 return r == sv.display.end() ? std::optional<SettingRow>() : std::optional<SettingRow>(*r);
             };
-            CHECK(snow_row() && snow_row()->control.checked);
-            h.model.activate("deep-snow", h.now);
-            CHECK(read(scratch / "m/display.ini").find("\ndeep_snow = no  # ") != std::string::npos);
-            CHECK(snow_row() && !snow_row()->control.checked);
-            h.model.activate("deep-snow", h.now);
-            CHECK(read(scratch / "m/display.ini").find("\ndeep_snow = yes  # ") != std::string::npos);
+            CHECK(switch_row() && switch_row()->control.checked);
+            h.model.activate(id, h.now);
+            CHECK(read(scratch / "m/display.ini").find("\n" + name + " = no  # ") != std::string::npos);
+            CHECK(switch_row() && !switch_row()->control.checked);
+            h.model.activate(id, h.now);
+            CHECK(read(scratch / "m/display.ini").find("\n" + name + " = yes  # ") != std::string::npos);
         }
         // The name's keys do nothing while no name is typed.
         h.model.activate("name:done", h.now);

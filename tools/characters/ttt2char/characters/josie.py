@@ -9,7 +9,8 @@ SHORT_NAME = 'JOSIE'
 TEKKEN7_ID = 24
 TEKKEN7_CODE = 'mut'
 CODE = 'mut'
-REVISION = 2                  # her f,F+3+4 throw at her own frames (1); her own Tekken 7 side-hit launch (2)
+REVISION = 3                  # her f,F+3+4 throw at her own frames (1); her own Tekken 7 side-hit launch (2);
+                              # her hair swings (3)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.

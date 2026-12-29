@@ -26,4 +26,14 @@ void set_heads_hook(HeadsHook hook);
 // 0: it is seen again (gpu::unseen_through() says `token` once that is read).
 void send_unseen(uint32_t as, uint32_t token);
 
+// Asked at each swap: whether the next picture is the select screen's, with its fighters as models. What it says goes to the
+// renderer with the frame's commands (gpu::select_screen()). (Set by title/select_light.cpp; null: never.)
+using SelectHook = bool (*)();
+void set_select_hook(SelectHook hook);
+
+// A cube map of the port's own in a pixel shader's texture slot, until something else is put there: six faces of kCubeSize x
+// kCubeSize, RGBA8, one after another, row by row, at a guest address on a 4 KiB border. By the thread that draws.
+constexpr uint32_t kCubeSize = 64; // (as wide as a picture in plain rows has to be)
+void set_pixel_cube(uint32_t slot, uint32_t image);
+
 } // namespace cafe::gx2

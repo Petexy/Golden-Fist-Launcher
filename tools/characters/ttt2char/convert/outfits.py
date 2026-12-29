@@ -85,7 +85,7 @@ def definition(paks, base, costume):
     copied = {key: value for key, value in vars(base).items() if key.isupper()}
     copied.update(TEKKEN7={'costume': costume, 'parts': parts, 'merge_order': order},
                   MESHES=meshes, DEPENDENCY_ITEMS=True, PRESET_ITEMS=items)
-    if any(getattr(base, key, ()) for key in ('CHAINS', 'HIDE', 'COVERED')):
+    if any(getattr(base, key, ()) for key in ('CHAINS', 'PRESET_CHAINS', 'HIDE', 'COVERED')):
         # Alternate hairstyles/masks need only the rules whose bones and
         # materials are actually present. Never mutate the base definition.
         skeletons, materials = {}, set()
@@ -95,8 +95,8 @@ def definition(paks, base, costume):
             materials.update(short_ref(m['material']).split('.')[-1]
                              for m in mesh.materials if short_ref(m['material']))
         for key in ('CHAINS', 'HIDE'):
-            copied[key] = [rule for rule in getattr(base, key, ())
-                           if rule[0] in skeletons and rule[1] in skeletons[rule[0]]]
+            rules = list(getattr(base, key, ())) + list(getattr(base, 'PRESET_' + key, ()))    # (PRESET_CHAINS)
+            copied[key] = [rule for rule in rules if rule[0] in skeletons and rule[1] in skeletons[rule[0]]]
         copied['COVERED'] = [rule for rule in getattr(base, 'COVERED', ())
                              if rule[0] in skeletons and rule[1] in materials]
     return types.SimpleNamespace(**copied)

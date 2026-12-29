@@ -1030,7 +1030,10 @@ void Renderer::swap() {
 #if defined(__ANDROID__)
     hint_frame();
 #endif
-    picture_held_ = finish_together();
+    const bool tried = std::exchange(select_try_, false);
+    picture_held_ = finish_together() || tried;
+    std::erase_if(select_jobs_, [](const JobPool::Ref& job) { return JobPool::done(job); });
+    if (select_jobs_.empty()) gpu::select_ready() = select_token_;
     copy_write_backs(); // the frame's, before its replays render into the same targets
     check_picture();
     neural_apply();
@@ -1084,6 +1087,8 @@ void Renderer::swap() {
     look_vertices_.clear();
     ++frame_number_;
     ++frames_;
+    models_before_background_swap();
+    backdrop_begin(0);
     const double t = now_seconds();
     if (t - window_start_ >= 10.0) {
         save_pipeline_cache();

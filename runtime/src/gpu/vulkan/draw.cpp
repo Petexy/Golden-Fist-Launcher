@@ -1428,11 +1428,10 @@ void Renderer::ahead_adopt(Ahead& a) {
 // of them it is, nobody says here).
 void Renderer::note_use(const ShaderModule* vs, const ShaderModule* ps, const std::array<KnownShader*, 3>& known, const Pipeline* pipe, bool lit_skinned, bool stream_out) {
     RecordWriter& w = record_writer();
-    if (w.kept == nullptr) return;
+    if (w.kept == nullptr || select_screen()) return; // (whom one picks there are not the last match's fighters)
     const LightWait::Asked asked = light_wait().asked();
     if (asked.hand == nullptr || asked.turn != ahead_turn_) return;
-    // (Only here: the vertex shader's text is read for it.)
-    const bool skinned = lit_skinned || (!stream_out && vertex_light(vs->info.glsl).skinned);
+    const bool skinned = lit_skinned || (!stream_out && vs->of_fighters());
     // (And what every match has, whoever fights where: the set the intros stand in, and how fighters are skinned.)
     std::array<uint64_t, 5> lists{};
     if (stream_out) lists[4] = stage_list(0);
@@ -2299,7 +2298,7 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
     // Whether a part of a fighter is one to see through (ray_see_through) is known once it was drawn. This is that time:
     // so it has the right form in the first picture already.
     const bool part = plain != nullptr && light_making_ != nullptr && rays_ != nullptr && d.source == Draw::kIndexBuffer && colors[0] != nullptr && depth != nullptr && colors[0]->height == 720 &&
-                      vertex_light(plain->info.glsl).skinned;
+                      plain->of_fighters();
     const bool blends = (regs[reg::CB_COLOR_CONTROL] >> 8) & 1;
     if (part && !blends) ray_drawn(d, false);
     // (A stage with two places, whole and broken: a part may have another form in each.)
@@ -2327,7 +2326,7 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
             const ShaderModule* const ps = shader(Stage::kPixel, regs[reg::SQ_PGM_START_PS] << 8, regs[reg::SQ_PGM_START_PS + 4] << 3, 0, 0, env, false, how);
             if (v == nullptr || ps == nullptr) return nullptr;
             const Pipeline* const pipe = pipeline(regs, v, ps, formats, color_count, depth ? depth->image.format : VK_FORMAT_UNDEFINED, topology_class, faded);
-            if (pipe != nullptr && pipe->job) unseen_jobs_.push_back(pipe->job), pipe->unseen = true;
+            if (pipe != nullptr && pipe->job) (select_try_ ? select_jobs_ : unseen_jobs_).push_back(pipe->job), pipe->unseen = true;
             return pipe;
         };
         const Pipeline* const pipe = ready(vs, ps_env, lit ? &light : nullptr, false);
@@ -2351,11 +2350,12 @@ void Renderer::draw_unseen(const Registers& regs, const Draw& d, bool fight) {
             }
         }
     }
+    compile_inline_ = inline_before;
+    together_ = together_before;
+    if (select_try_) return; // (the match's are counted)
     if (unseen_draws_++ == 0) unseen_since_ = unseen_there_ = begun;
     unseen_last_ = frame_number_;
     unseen_new_ += static_cast<uint32_t>(pipelines_.size() - before);
-    compile_inline_ = inline_before;
-    together_ = together_before;
     unseen_ms_ += now_ms() - begun;
 }
 
@@ -2427,6 +2427,10 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
     }
     const bool rasterizer_discard = (r(reg::PA_CL_CLIP_CNTL) >> 22) & 1;
     const bool stream_out = r(reg::VGT_STRMOUT_EN) & 1;
+    // The background of a 2D layer with models before it (backdrop.cpp).
+    if (backdrop_.scene && color_count == 1 && depth != nullptr && !stream_out && colors[0]->address == tv_address_) {
+        if (const Target* own = backdrop_draw(regs, *colors[0])) colors[0] = own;
+    }
     if (color_count == 0 && depth == nullptr && !stream_out) {
         // Nothing to write (every target masked off): no effect, nothing lost.
         return;
@@ -2840,6 +2844,9 @@ void Renderer::draw(const Registers& regs, const Draw& d) {
         dc.ps_buf[i] = buffer(resource::kPsBuffer + i, 1, ps->info.buffer_mask);
         dc.vb[i] = buffer(resource::kVsAttrib + i, -1, 0);
         if (dc.vb[i].size != 0) vb_address[i] = r(kResourceBase + (resource::kVsAttrib + i) * resource::kWords * 4);
+    }
+    if (backdrop_.scene && !replaying_ && color_count == 1 && depth == nullptr && colors[0]->height == 720 && colors[0]->address != tv_address_) {
+        backdrop_shown(regs, dc);
     }
     if (colors[0] != nullptr && blurs_a_jump(regs, *colors[0])) return;
     keep_still(regs, d, dc, vb_address);

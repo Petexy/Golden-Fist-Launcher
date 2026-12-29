@@ -63,6 +63,7 @@ add_library(cafe_runtime OBJECT
     src/gpu/vulkan/nr.cpp
     src/gpu/vulkan/nr_heads.cpp
     src/gpu/vulkan/nr_scenery.cpp
+    src/gpu/vulkan/backdrop.cpp
     src/gpu/vulkan/bench.cpp
     src/gpu/vulkan/overlay.cpp
     src/gpu/vulkan/present.cpp
@@ -117,6 +118,9 @@ add_library(cafe_runtime OBJECT
     src/title/unseen.cpp
     src/title/presentation.cpp
     src/title/roster.cpp
+    src/title/select_light.cpp
+    src/title/select_models.cpp
+    src/title/select_voice.cpp
     src/title/graphics_menu.cpp
     src/title/solo_ghost.cpp
     src/title/transformation.cpp

@@ -2,14 +2,23 @@
 
 Tekken 7 simulates some chains of a costume's bones (Lucky Chloe's twin tails and her tail) and models them straight
 out from the body: in the bind pose her twin tails stand 1.3 m out sideways and her tail points up behind her, and
-only its physics lets them fall. TTT2 swings a fighter's extra bones that have an entry in its spring file (Lili's
-hair: chains of `cha:OPT<n>_..` bones off the head, along their local X axes, every entry the same with flag 0, and
-one collider round the neck). So, for each chain a definition names (CHAINS):
-* the chain is posed hanging: each link turned toward the definition's direction for it, the vertices with it
+only its physics lets them fall. TTT2 swings a fighter's extra bones (chains of `cha:OPT<n>_..` bones along their local
+X axes) by the entries of its spring file. So, for each chain a definition names (CHAINS), and for the other locks of its
+hair, which hang as they are modelled (`locks`: Kunimitsu's pony tail, Katarina's and Lidia's hair, Kazumi's side
+locks):
+* a chain with directions is posed hanging: each link turned toward the definition's direction for it, the vertices with it
   (linear blend skinning), so the bind pose is the rest pose the springs swing around;
 * its bones join the skeleton as `cha:OPT<n>_<name>` (n from OPT_FIRST; the first one's parent: the TTT2 bone its
   Tekken 7 parent's skin weights go to) and take the chain's skin weights;
-* the spring file gets an entry per bone, a copy of Lili's hair entry, and Lili's colliders.
+* the spring file gets an entry per bone, the one of the bone as far along the longest hair TTT2 has, the twin tails of
+  Nina's CUSTOMIZE hair (SPRING_TEMPLATE; `swinging`; a lock shorter than SHORT only the ones nearer the head: it moves
+  less), and the fighter's own body as what the hair keeps out of.
+
+An entry is: how much of its swing a bone loses (40 % at the root, 10 at the tip), how strongly it falls (20 .. 40), how
+strongly it goes back to its rest (80 .. 30), its length, and how far it turns from there. Every hair, coat and ribbon
+that moves in TTT2 has the limits (flag 0x60) or, at a long tail's end, none (flag 0) and a small third number. Packs made
+before had the entry of Lili's body file (flag 0, 10 50 100): that one is on bones that do not move (Nina's and Christie's
+have it too), it takes a bone back to its rest all the way in every frame, and the hair was held stiff on the head.
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -22,16 +31,23 @@ from ..ttt2 import bone
 
 OPT_FIRST = 300                     # the first chain bone's number (cha:OPT300_..)
 NAME_LENGTH = 31                    # a .bon name's longest
-SPRING_TEMPLATE = ('lil', 160)      # the entry the chain bones copy: Lili's first hair bone (flag 0: swings)
+SPRING_TEMPLATE = (0xA4787314, 6)   # the spring file (pack, member) whose entries the chain bones copy ..
+SPRING_FIRST, SPRING_LINKS = 100, 9 # .. its left tail's: OPT 100..108, from the head to the tip
+
+SHORT = 500.0                       # a lock this long (mm) or longer takes the whole tail's entries
+# locks: at least so long (mm), with so many vertices' worth of skin weights, at most so far off straight down (degrees:
+# no ornaments standing up)
+LOCK_LENGTH, LOCK_WEIGHT, LOCK_ANGLE = 90.0, 30.0, 75.0
 
 # The spring file (big-endian): f32 5.0 and 28 zero bytes, u32 count and 12 zero bytes, count x 0x60-byte entries
 # (u32 OPT number first), then u32 count and 12 zero bytes, count x 0x50-byte colliders (u32 1, u32 bone index, ..)
 MOP_COUNT, MOP_ENTRIES, MOP_ENTRY, MOP_COLLIDER = 0x20, 0x30, 0x60, 0x50
 
 
-def find(k, part, root):
+def find(k, part, root, renamed=False):
     """The merged bone indices of a chain: part `part`'s bone `root` and, link by link, its child named like it
-    (Hair_L_OPT001 -> Hair_L_OPT002 .. Hair_L_OPT007end). k: model.load_tekken7_model's result."""
+    (Hair_L_OPT001 -> Hair_L_OPT002 .. Hair_L_OPT007end); renamed: or else its child that is an OPT bone (Kunimitsu's
+    old tail: Hair_L_.._OPT001 -> Hai_.._OPT002 -> Hair_.._OPT003). k: model.load_tekken7_model's result."""
     sk = k['parts'][part]
     names, parents = list(sk['names']), list(sk['parents'])
     if root not in names:
@@ -40,10 +56,40 @@ def find(k, part, root):
     chain = [names.index(root)]
     while True:
         kids = [j for j, p in enumerate(parents) if p == chain[-1] and names[j].startswith(prefix)]
+        if not kids and renamed:
+            kids = [j for j, p in enumerate(parents) if p == chain[-1] and re.search(r'OPT\d+', names[j])]
         if not kids:
             break
         chain.append(kids[0])
     return [int(sk['remap'][j]) for j in chain]
+
+
+def locks(k, named=()):
+    """The hair's own chains besides those a definition names (`named`: [merged bone indices]): of the parts har, har5
+    .. every chain of OPT bones that begins at another bone, is a lock (LOCK_*) and holds vertices. -> [(part, merged
+    bone indices)]."""
+    world, s = k['bones']['world'], k['prims'][0]
+    drawn = np.zeros(len(s['pos']), bool)
+    drawn[np.concatenate([p['tris'].reshape(-1) for p in k['prims']])] = True
+    joints, weights = s['joints'][drawn], s['weights'][drawn]
+    taken, out = {b for bones in named for b in bones}, []
+    for part, sk in k['parts'].items():
+        if not part.startswith('har'):
+            continue
+        for name, parent in zip(sk['names'], sk['parents']):
+            if not re.search(r'OPT\d+', name) or parent >= 0 and 'OPT' in sk['names'][parent]:
+                continue
+            bones = find(k, part, name, renamed=True)
+            at = np.array([world[b][:3, 3] for b in bones])
+            length = float(np.linalg.norm(np.diff(at, axis=0), axis=1).sum())
+            if taken & set(bones) or length < LOCK_LENGTH or (
+                    np.isin(joints, bones) * weights).sum() < LOCK_WEIGHT:
+                continue
+            if _unit(at[-1] - at[0]) @ [0, -1, 0] < np.cos(np.radians(LOCK_ANGLE)):
+                continue
+            taken |= set(bones)
+            out.append((part, bones))
+    return out
 
 
 def _unit(v):
@@ -65,12 +111,28 @@ def turn(a, b):
     return np.eye(3) + x + x @ x / (1 + c)
 
 
+def align(k, chains):
+    """Lays the X axes of the chains' bones ([merged bone indices]) along their links where they are not (Kunimitsu's
+    old pony tail has them the other way round): TTT2 swings a bone about its other two. The vertices stay."""
+    world = k['bones']['world']
+    for bones in chains:
+        for i, b in enumerate(bones):
+            a = min(i, len(bones) - 2)           # (the last bone: as the link that ends at it)
+            if a < 0:
+                continue
+            x, link = _unit(world[b][:3, 0]), _unit(world[bones[a + 1]][:3, 3] - world[bones[a]][:3, 3])
+            if x @ link < 0.9:
+                world[b][:3, :3] = turn(x, link) @ world[b][:3, :3]
+
+
 def drape(k, chains):
     """Poses chains hanging. chains: [(merged bone indices, link directions)]: link i (bone i -> bone i + 1) turns
     toward direction i (the last direction serves the links after it); the last bone keeps the last link's turn.
+    directions None: the chain hangs as it is modelled.
     Changes k's bind matrices and its (shared) vertex streams in place."""
     world = k['bones']['world']
     before = world.copy()
+    chains = [c for c in chains if c[1] is not None]
     for bones, directions in chains:
         at = before[bones[0]][:3, 3].copy()
         R = np.eye(3)
@@ -145,9 +207,60 @@ def empty_spring_file(template_mop):
     return template_mop[:MOP_COUNT] + struct.pack('>I', 0) + bytes(12) + struct.pack('>I', 0) + bytes(12)
 
 
-def spring_file(mop, template_mop, numbers, template=SPRING_TEMPLATE[1], links=True):
-    """A spring file with an entry per chain bone (OPT number in `numbers`), copied from the template's entry for
-    number `template`, after `mop`'s entries, and (links) the template's colliders after `mop`'s."""
+def of_skeleton(skel, first=OPT_FIRST, end=OPT_FIRST + 100):
+    """The hanging chains of a skeleton: [[bone index]], each from its root on (bones numbered OPT first..end - 1)."""
+    out = []
+    for i, name in enumerate(skel['names']):
+        m = re.match(r'(?:cha:)?OPT(\d+)', name)
+        if not m or not first <= int(m.group(1)) < end:
+            continue
+        if out and out[-1][-1] == skel['parent'][i]:
+            out[-1].append(i)
+        else:
+            out.append([i])
+    return out
+
+
+def swinging(skel, template_mop, capsules):
+    """What makes the chains of `skel` swing, in convert/cloth.py's springs() form (its spring_file writes it):
+    {'entries', 'capsules', 'pairs', 'links'}. Each bone takes the entry of the template's tail as far along it (in a
+    chain shorter than SHORT: as far as its length reaches), with its own length. capsules: the body's
+    (cloth.capsules); a bone touches those its chain can reach, except one it is in at rest (it would be pushed out of
+    its rest at once)."""
+    world = bone.world_matrices(skel)
+    tail = {}
+    for i in range(struct.unpack_from('>I', template_mop, MOP_COUNT)[0]):
+        e = template_mop[MOP_ENTRIES + MOP_ENTRY * i:MOP_ENTRIES + MOP_ENTRY * (i + 1)]
+        number, = struct.unpack_from('>I', e)
+        tail[number - SPRING_FIRST] = dict(flags=struct.unpack_from('>I', e, 0x30)[0],
+                                           parameters=struct.unpack_from('>3f', e, 4),
+                                           limits=struct.unpack_from('>4f', e, 20),
+                                           last=struct.unpack_from('>f', e, 44)[0])
+    if not all(i in tail for i in range(SPRING_LINKS)):
+        raise ValueError('the template spring file has no tail of %d bones' % SPRING_LINKS)
+    entries, pairs = [], []
+    for bones in of_skeleton(skel):
+        at = [world[b][:3, 3] for b in bones]
+        lengths = [float(np.linalg.norm(b - a)) for a, b in zip(at, at[1:])] or [0.0]
+        lengths.append(lengths[-1])
+        most = (SPRING_LINKS - 1) * min(1.0, sum(lengths[:-1]) / SHORT)
+        for i, b in enumerate(bones):
+            number = int(re.search(r'OPT(\d+)', skel['names'][b]).group(1))
+            like = tail[int(round(i * most / max(len(bones) - 1, 1)))]
+            entries.append((number, i, lengths[i], like))
+            for c, (joint, offset, size) in enumerate(capsules if i else ()):
+                m = world[joint]
+                rot = m[:3, :3] / np.linalg.norm(m[:3, :3], axis=0)
+                centre = m[:3, 3] + rot @ np.asarray(offset, np.float64)
+                near = float(np.linalg.norm(centre - at[0])) - float(np.max(size)) < sum(lengths[:i])
+                if near and np.linalg.norm(((at[i] - m[:3, 3]) @ rot - offset) / size) > 1.0:
+                    pairs.append((number, c))
+    return dict(entries=entries, capsules=list(capsules), pairs=pairs, links=[])
+
+
+def spring_file(mop, template_mop, numbers, template, links=True):
+    """A spring file with an entry per bone (OPT number in `numbers`), copied from the template's entry for number
+    `template`, after `mop`'s entries, and (links) the template's colliders after `mop`'s."""
     def entries(m):
         n, = struct.unpack_from('>I', m, MOP_COUNT)
         return [m[MOP_ENTRIES + MOP_ENTRY * i:MOP_ENTRIES + MOP_ENTRY * (i + 1)] for i in range(n)]

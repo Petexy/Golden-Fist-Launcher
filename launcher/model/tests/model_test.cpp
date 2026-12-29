@@ -344,6 +344,23 @@ void intended(Dump& golden, const Dump& model, const std::string& display_ini) {
         settings.insert(settings.begin() + static_cast<long>(i) + 1, snow.begin(), snow.end());
         break;
     }
+    // I25 Display's 3D Fighters on Select (display.ini's select_models) after Deep snow. (No case's display.ini has
+    // one: on, the default.)
+    for (size_t i = 0; i < settings.size(); ++i) {
+        const Element& e = settings[i];
+        if (e.kind != "switch" || !e.text.count("id") || e.text.at("id") != "deep-snow") continue;
+        const bool selectable = e.flags.count("s") && e.flags.at("s");
+        const Section models = {
+            {"label", {{"t", "3D Fighters on Select"}}, {}},
+            {"label",
+             {{"t", "The fighters you pick stand on the select and VS screens as 3D models, with their taunt. Off: their "
+                    "pictures only, as on the Wii U."},
+              {"tone", "dim"}},
+             {}},
+            {"switch", {{"id", "select-models"}}, {{"on", true}, {"s", selectable}}}};
+        settings.insert(settings.begin() + static_cast<long>(i) + 1, models.begin(), models.end());
+        break;
+    }
     // I19 Display's Upscaling (display.ini's upscaler: Off, FSR 3; FSR 4 where Caps::fsr4 offers it: Windows, and the
     // cases' x86-64 Linux, whose note says what Get FSR 4 does) and Upscale to (upscale_to: Automatic or a target at
     // least Resolution's size, greyed while upscaling is off) after Resolution. (No case's display.ini has either: Off
@@ -769,6 +786,11 @@ const TkDifference kTkDifferences[] = {
      "Deep snow|Arctic Dream's snow lies deep, and the fighters' steps and falls push through it\\. Off: the stage's "
      "flat snow, as on the Wii U\\.",
      "I18"},
+    // I25 Display's 3D Fighters on Select.
+    {false, "settings",
+     "3D Fighters on Select|The fighters you pick stand on the select and VS screens as 3D models, with their taunt\\. Off: "
+     "their pictures only, as on the Wii U\\.",
+     "I25"},
     // I19 Display's Upscaling and Upscale to (Windows: FSR 4 offered; not where these tests run on ARM64).
     {false, "settings",
      "Upscaling|Upscale to|AMD FidelityFX Super Resolution \\(FSR\\): the game draws at Resolution's size and FSR "

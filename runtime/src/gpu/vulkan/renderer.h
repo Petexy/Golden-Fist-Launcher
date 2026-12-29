@@ -222,6 +222,13 @@ struct ShaderModule {
     latte::LitBy lit_by = latte::LitBy::kNothing;
     bool reads_light = false; // (its text does: some only lost the old light)
     uint64_t record_key = 0; // its key in the shaders' record (draw.cpp): the shader's it was made for (a title's; 0: another form)
+    mutable int8_t fighters = -1; // a vertex shader: whether fighters are drawn with it (-1: its text was not asked yet)
+
+    // Its text says it, and reading that takes some 40 us: once, not at every draw.
+    bool of_fighters() const {
+        if (fighters < 0) fighters = latte::vertex_light(info.glsl).skinned;
+        return fighters != 0;
+    }
 };
 
 struct Pipeline {
@@ -242,6 +249,7 @@ public:
     const char* name() const override { return "Vulkan"; }
     void draw(const Registers& regs, const Draw& draw) override;
     void draw_unseen(const Registers& regs, const Draw& draw, bool fight) override;
+    void select_try(uint32_t token) override { select_try_ = true, select_token_ = token; }
     void clear_color(const Registers& regs, const gx2::ColorBuffer& buffer, const float rgba[4]) override;
     void clear_depth_stencil(const Registers& regs, const gx2::DepthBuffer& buffer, uint32_t flags, float depth,
                              uint32_t stencil) override;
@@ -315,6 +323,44 @@ private:
     std::mutex set_layouts_mutex_;
     std::unordered_map<VkPipelineLayout, VkDescriptorSetLayout> set_layouts_;
     DescriptorPools present_descriptors_; // the presentation thread's (present_cmd_)
+
+    // ------------- a menu's background behind the 3D scene (backdrop.cpp)
+    struct Backdrop {
+        static constexpr uint32_t kPictures = 4; // a title frame's, extra ones included (shown_per_frame)
+        enum Step { kNotYet, kBefore, kPicture, kPieces, kOver }; // of the background's draws
+        Target pictures[kPictures]; // the backdrops: a title frame's own, and each of its extra ones'
+        uint32_t picture = 0;       // the one being drawn
+        Step step = kNotYet;
+        static constexpr uint32_t kMostBefore = 32; // draws before the background, else there is none
+        uint32_t before = 0;
+        bool wanted = false; // (gpu::models_before_background, for the title's frame)
+        bool scene = false;  // this picture has such a scene
+        bool filled = false; // ... which began with a backdrop
+        uint32_t texture = 0; // the particles'
+        // How the scene's values are shown (the last pass of its post
+        // processing): times `factor`, plus a colour. The last frame's.
+        float factor = 2, added[3] = {};
+        uint64_t used_frame = 0;
+        // How this picture's scene was filled (backdrop_keep looks for it).
+        const Target* from = nullptr;
+        const Target* into = nullptr;
+        struct {
+            float back[4];             // what is taken away, one over the factor
+            float size[2], jitter[2];  // the scene's part in use and where the upscaler moved it, in its pixels
+        } fill{};
+        VkFormat formats[2] = {}; // the scene's and the TV image's: the pipelines are for them
+        VkPipeline pipelines[2] = {}; // fill the scene; keep the background as drawn
+        VkPipelineLayout layout = VK_NULL_HANDLE;
+        VkSampler sampler = VK_NULL_HANDLE;
+    } backdrop_;
+    void backdrop_begin(uint32_t picture);
+    VkPipeline backdrop_pipeline(uint32_t which, VkFormat format);
+    void backdrop_pass(uint32_t which, const Target& into, VkExtent2D size, const float rect[4]);
+    void backdrop_keep(Target& tv);
+    void backdrop_scene(Target& scene, uint32_t width);
+    void backdrop_shown(const Registers& regs, const latte::abi::DrawConstants& dc);
+    const Target* backdrop_draw(const Registers& regs, const Target& tv);
+    void backdrop_show(const Target& own, Target& tv);
 
     // ------------------------------------------------- targets (targets.cpp)
     Target* color_target(uint32_t base_reg, uint32_t size_reg, uint32_t info_reg);
@@ -1854,6 +1900,9 @@ private:
     bool unseen_settled();
     void ahead_begin();
     std::vector<JobPool::Ref> unseen_jobs_; // what draw_unseen() began
+    std::vector<JobPool::Ref> select_jobs_; // .. for the select screen's fighters
+    bool select_try_ = false;               // this picture's are those: it is not shown
+    uint32_t select_token_ = 0;
     std::unordered_map<uint64_t, bool> unseen_panes_; // by the pixel shader's key: one of a fighter's, and not hair
     std::unordered_set<const Pipeline*> unseen_fades_; // whose faded forms were begun too
     uint32_t unseen_draws_ = 0, unseen_new_ = 0; // (since the last time some were left: for the log)

@@ -461,7 +461,7 @@ grep -q '^language' "$h/.config/ttt2/game.ini" 2>/dev/null && fail "touch-unlock
 # scrolled them away and put a row under the finger); keys come back to where they were.
 # (The rows down to Prepare shaders: three more on x86-64, Ray tracing, DLSS 5 and Get Neural
 # Rendering, once the game was asked about them.)
-downs="press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down"
+downs="press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down;press:Down"
 [ "$(uname -m)" = x86_64 ] && downs+=";press:Down;press:Down;press:Down"
 for how in touch keys; do
     h=$(home "reopen-$how")

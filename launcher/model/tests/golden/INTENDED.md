@@ -148,6 +148,9 @@ they differ in just that.
   Rendering, "Ray tracing" with Off (display.ini's `ray_tracing`), Low and High
   (`ray-tracing`), with where it was tested. Greyed until the installed game
   has said that this PC's card can (no case's game answers).
+- **I25 Display's 3D Fighters on Select** (the fighters picked on the select
+  screen stand there as models): after Deep snow, "3D Fighters on Select", a
+  switch, on (display.ini's `select_models`) (`select-models`).
 
 Not seen in the goldens but also changed on purpose: every item that cannot
 be used now keeps a reason (`describe.why`) instead of only being
@@ -201,6 +204,7 @@ The rules in `kTkDifferences` (model_test.cpp) name these:
   Sharpening; Performance's text says "at 60 fps".
 - **I23** as above: Display's Neural Rendering (DLSS 5), with "Experimental on Windows".
 - **I24** as above: Display's Ray tracing, marked Experimental.
+- **I25** as above: Display's 3D Fighters on Select.
 - **W8 Linux's sentence with Windows' action**: "Set up the game first: the
   characters are made from it and from your Tekken 7, Tekken 8 or Tekken 3
   disc image." (Tk: "Set up the game first: characters are made from it.").

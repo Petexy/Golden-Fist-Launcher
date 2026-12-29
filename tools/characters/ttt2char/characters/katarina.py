@@ -9,7 +9,7 @@ SHORT_NAME = 'KATARINA'
 TEKKEN7_ID = 21
 TEKKEN7_CODE = 'ltn'
 CODE = 'ltn'
-REVISION = 1                  # her own crouching 2 (1)
+REVISION = 2                  # her own crouching 2 (1); her hair swings (2)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.

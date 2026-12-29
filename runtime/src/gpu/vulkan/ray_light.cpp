@@ -445,7 +445,7 @@ void one(TlFrame f, ivec2 pixel) {
     }
     float burst = tl_bright(a.burst) * max(0.0, dot(facing, a.burst_way));
     others += burst;
-    bool person = (tl_thing(f, g, 1u).w & 12u) != 0u; // (the stage's: far off, one ray each; so has its ground)
+    bool person = (tl_thing(f, g, 1u).w & 12u) != 0u || (f.size.w & 16u) != 0u; // (the stage's: far off, one ray each; so has its ground; and kLightFew)
     bool thin = (tl_thing(f, g, 1u).w & 16u) != 0u;
     uint rays = min(f.size.z, person ? 1u : 4u);
     if (rays != 0u) {
@@ -1568,6 +1568,7 @@ struct Renderer::LightMaking {
         RayLight* light = nullptr; // (in light_ while one is on)
         RayLight* stage = nullptr; // (then: what was there)
         bool on = false;
+        bool select = false; // (then: not for an intro but for the select screen's fighters)
         studio::Light wall;
         // The wall as one of the title's pictures draws it, a half after the other; and its sheet of moments.
         uint64_t drawn = 0; // which picture
@@ -1815,6 +1816,9 @@ void Renderer::light_make_one(const stage::Hand& hand) {
 
 // (A draw into the title's shadow map: a scene with fighters is on.)
 void Renderer::light_scene() {
+    // (The select screen's: no fight's scene. Took it for one, the making of the coming fight's shaders would end here, and
+    // the stage's light, which comes while one picks, would be late for the fight.)
+    if (select_screen()) return;
     LightMaking& m = *light_making_;
     const PictureTime now = picture_time();
     if (!now.within(m.scene_last, LightMaking::kGap)) {
@@ -1873,7 +1877,10 @@ void Renderer::light_made() {
         return;
     }
     if (light != nullptr) {
-        if (studio) return; // (its second place: once the intro is over)
+        if (studio) { // (its second place; both get their pictures as the stage is shown: light_hand_on. The load screen waits for it, and its fighters stand in the studio)
+            if (light->places[1] == nullptr) light->places[1] = light_making_->made_broken.exchange(nullptr);
+            return;
+        }
         // (Its second place. Something may have broken before it was there: the title shows it in its own light
         // then, and goes on so until the scene ends or its camera jumps, so that nobody sees the light change.)
         LightMaking& making = *light_making_;
@@ -1936,7 +1943,10 @@ void Renderer::light_studio() {
     auto& s = making.studio;
     if (s.light == nullptr) s.light = s.made.exchange(nullptr);
     if (s.light == nullptr) return;
-    const bool drawn = s.drawn == frame_number_ && s.halves == 2, on = rays_ != nullptr && !replaying_ && (drawn || entry_stage_runs());
+    const bool drawn = s.drawn == frame_number_ && s.halves == 2, intro = drawn || entry_stage_runs(), select = !intro && select_screen();
+    const bool on = rays_ != nullptr && !replaying_ && (intro || select);
+    const bool selected = std::exchange(s.select, select);
+    if (selected != select) s.wall.stand(select), s.wall.forget();
     if (on != s.on) {
         if (on) {
             s.stage = light_;
@@ -1949,7 +1959,7 @@ void Renderer::light_studio() {
             making.scene_first = frame_number_; // (what comes next is another scene)
         }
         s.on = on;
-        if (std::getenv("TTT2_RT_STATS") != nullptr) std::fprintf(stderr, "ttt2: GPU: traced light: a fighter's intro %s after picture %llu\n", on ? "begins" : "is over", static_cast<unsigned long long>(frame_number_));
+        if (std::getenv("TTT2_RT_STATS") != nullptr) std::fprintf(stderr, "ttt2: GPU: traced light: %s %s after picture %llu\n", select || selected ? "the select screen" : "a fighter's intro", on ? "begins" : "is over", static_cast<unsigned long long>(frame_number_));
     }
     if (!on) return;
     s.wall.step();
@@ -3472,6 +3482,15 @@ bool Renderer::light_give(const Registers& regs, const Draw& d, const ShaderModu
             t.triangles = words(at + offsetof(Tables, triangles));
             t.air = t.air_still = words(at + offsetof(Tables, air));
             t.more_tables = words(at + offsetof(Tables, rim));
+            if (light_making_->studio.select) { // (each side has its own)
+                t.size[3] |= kLightFew;
+                t.air_seen = words(at + offsetof(Tables, seen));
+                t.grid_at[0] = -studio::Light::kBetween;
+                t.grid_step[0] = 2 * studio::Light::kBetween;
+                t.grid_at[2] = studio::Light::kBehind - x.stage[14]; // (in the room, whose place that is)
+                t.grid_step[2] = -studio::Light::kBehind;
+                t.look[0] = studio::Light::kPale;
+            }
         }
         x.prepared_place = x.here;
         for (int i = 0; i < 3; ++i) {

@@ -8,7 +8,9 @@ import shutil
 import struct
 import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -17,9 +19,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 
 import test_tekken8_synth as synth                    # noqa: E402
 from test_tekken8_convert import Source8              # noqa: E402
+from test_tekken8_import_moveset import nus3          # noqa: E402
 from ttt2char import InputError                       # noqa: E402
 from ttt2char.convert import idmaps as M, namecall, voice as convert_voice     # noqa: E402
 from ttt2char.tekken8 import cityhash, store, voice, wwise, zen     # noqa: E402
+from ttt2char.ttt2 import dsp, nus3bank               # noqa: E402
 
 NULL = synth.NULL
 ACTOR_MIXER = 0x090251B4                    # a parent outside the bank (its id appears in the sounds' bodies)
@@ -194,6 +198,10 @@ class Clips(unittest.TestCase):
             line = np.concatenate([np.full(4800, 700), np.zeros(int(pause * 48000)), cls.WORD, np.zeros(9600)])
             files['Polaris/Content/WwiseAudio/Event/%s.bnk' % name] = simple_bank(name, [media])
             files['Polaris/Content/WwiseAudio/Media/%d.wem' % media] = wem(line[None], 48000)
+        # the select animation's line: said 0.5 s into its medium (frame 30 of the animation), with a second behind it
+        files['Polaris/Content/WwiseAudio/Event/Play_VO_tst_cha_select02.bnk'] = simple_bank(
+            'Play_VO_tst_cha_select02', [130])
+        files['Polaris/Content/WwiseAudio/Media/130.wem'] = wem(np.pad(tone(950, 9600), ((0, 0), (24000, 48000))))
         synth.write_pak(os.path.join(paks, 'pakchunk0-Windows.pak'), files)
         cls.store = store.Store(game)
         cls.clips = voice.Clips(cls.store, 'tst')
@@ -266,6 +274,33 @@ class Clips(unittest.TestCase):
             self.assertIn(line, [n for n, _ in clips.skipped])
         self.assertNotIn(('name', None), voice.Clips(self.store, 'tstx').kinds)
 
+    def test_select_line(self):
+        # the line of the select animation: whole frames of the silence before it cut off (0.05 s of it stay), the
+        # frame it starts at moved on by them (27 frames of 800 samples: on the 28th), 0.25 s kept behind it
+        name, rate, a = self.clips.select.clip
+        self.assertEqual((name, rate, a.shape), ('Play_VO_tst_cha_select02', 48000, (1, 2400 + 9600 + 12000)))
+        self.assertEqual(self.clips.select.frame, 1 + 27)
+        self.assertEqual((int(a[0, 2399]), int(a[0, 2400]), int(a[0, 11999]), int(a[0, 12000])), (0, 950, 950, 0))
+        self.assertNotIn(name, [c[0] for clips in self.clips.kinds.values() for c in clips])     # (no kind's)
+        # (this installation has no sequence that plays it: from the start, and noted)
+        self.assertIn(voice.SELECT_SEQUENCE % 'tst', [n for n, _ in self.clips.skipped])
+        with mock.patch.object(voice, 'select_start', return_value=0.5):
+            self.assertEqual(voice.Clips(self.store, 'tst').select.frame, 1 + 30 + 27)
+        with mock.patch.object(voice, 'select_start', return_value=None):           # (nothing plays it)
+            self.assertIsNone(voice.Clips(self.store, 'tst').select)
+        self.assertIsNone(voice.Clips(self.store, 'tstx').select)                   # (no such event)
+
+    def test_from_frame(self):
+        a = np.zeros((1, 6000), np.int16)
+        a[0, 2000:3000] = 500                                           # at 6 kHz: from 1/3 s (frame 20) to 1/2 s
+        out, frames = voice.from_frame(a, 6000, (0.1, 0.05))
+        self.assertEqual((frames, out.shape), (14, (1, 1600 + 300)))
+        self.assertEqual((int(out[0, 599]), int(out[0, 600])), (0, 500))
+        out, frames = voice.from_frame(a[:, 1900:], 6000, (0.1, 0.05))  # (less silence than the margin: all stays)
+        self.assertEqual((frames, out.shape), (0, (1, 1100 + 300)))
+        quiet = np.zeros((1, 100), np.int16)
+        self.assertEqual((voice.from_frame(quiet, 6000)[1], voice.from_frame(quiet, 6000)[0].shape), (0, (1, 100)))
+
     def test_no_voice(self):
         with self.assertRaises(InputError):
             voice.Clips(self.store, 'abc')
@@ -324,6 +359,115 @@ class Clips(unittest.TestCase):
         self.assertEqual(voices[(17, 3)], [0x03000002, 0x03000001])                    # the short damage voices
         self.assertEqual(voices[(17, 8)], [0x02000007])
         self.assertNotIn((17, 5), voices)                                              # (KO screams: no number)
+
+
+class SelectStart(unittest.TestCase):
+    """When the decision's sequence of the select screen says the line: its Wwise section's place in the sequence."""
+
+    @staticmethod
+    def section(event, tick):
+        return 'MovieSceneAkAudioEventSection', {'Event': '/Game/Sound/X/%s.%s' % (event, event), 'SectionRange': {
+            'LowerBound': {'Type': 1, 'Value': {'Value': tick}}}}
+
+    def start(self, *exports, skipped=None):
+        scene = 'MovieScene', {'TickResolution': {'Numerator': 24000}, 'PlaybackRange': {
+            'LowerBound': {'Type': 1, 'Value': {'Value': 400}}}}
+        exports = [types.SimpleNamespace(class_name=n, props=p) for n, p in exports + (scene, ('Other', None))]
+        files = mock.Mock()
+        files.find.return_value = ['x/tst_chs_00_AnimDecision.uasset']
+        files.package.return_value = types.SimpleNamespace(exports=exports)
+        with mock.patch.object(voice.uprops, 'read', side_effect=lambda pkg, e: (e.props, 0)):
+            out = voice.select_start(files, 'tst', 'Play_VO_tst_cha_select02', skipped)
+        files.find.assert_called_once_with(voice.SELECT_SEQUENCE % 'tst')
+        return out
+
+    def test_place(self):
+        effects = self.section('Play_SE_tst_cha_select02', 400)
+        self.assertEqual(self.start(effects, self.section('Play_VO_TST_cha_select02', 12400)), 0.5)
+        self.assertEqual(self.start(effects, self.section('Play_VO_tst_cha_select02', 400)), 0.0)
+        self.assertIsNone(self.start(effects))                          # (it plays no such line)
+
+    def test_not_read(self):
+        skipped = []
+        self.assertEqual(self.start(('MovieSceneAkAudioEventSection', {'Event': 'Play_VO_tst_cha_select02'}),
+                                    skipped=skipped), 0.0)
+        self.assertEqual([n for n, _ in skipped], ['x/tst_chs_00_AnimDecision.uasset'])
+
+
+class SelectTone(unittest.TestCase):
+    """The select animation's line in the fighter's bank (convert/voice.build): one more shout, the last tone of all."""
+
+    RATE = 48000
+
+    def clips(self, select=None):
+        c = voice.Clips.__new__(voice.Clips)
+        c.kinds = {('atk', 's'): [('S1', 32000, tone(4000, 3200)), ('S2', 32000, tone(4100, 3200))],
+                   voice.LINE: [('L1', 32000, tone(8000, 4800))], ('win', None): [('W', 32000, tone(700, 320))],
+                   ('intro', None): [('I', 32000, tone(600, 320))]}
+        c.select = select
+        return c
+
+    def line(self, level):
+        a = np.round(level * np.sin(2 * np.pi * 300 * np.arange(9600) / self.RATE)).astype(np.int16)
+        return voice.SelectLine(('Play_VO_tst_cha_select02', self.RATE, a[None]), 28)
+
+    def build(self, clips):
+        idsp = dsp.idsp([np.full(3200, 1000, np.int16)], 32000)
+        chr_bank = nus3bank.Bank(nus3([('x_atck_s01', idsp, None), ('x_org_05', idsp, None), ('itm_x_00', idsp, None)]))
+        chr_bank.set_mix(1, 4.0, 20.0)
+        donor = {'se_Chr': chr_bank.write(), 'se_Dwi': nus3([('w_t2_1p', idsp, None)]),
+                 'rm_Dst': nus3([('s_t2_1p', idsp, None)])}
+        out, lines, _, extra, effects, _ = convert_voice.build(
+            clips, donor, 'abc', [(0x21, 0), (0x20, 1)], 3, [('E', 32000, tone(500, 1600))], True)
+        return nus3bank.Bank(out['se_Chr_abc.nus3bank']), extra, effects, lines
+
+    def test_appended_last(self):
+        plain, extra, effects, _ = self.build(self.clips())
+        b, extra2, effects2, lines = self.build(self.clips(self.line(4000)))
+        self.assertEqual((extra, effects), ([3], [4]))
+        self.assertEqual((extra2, effects2), ([3, 5], [4]))             # behind the effects: no tone moves
+        self.assertEqual(len(b.tones), len(plain.tones) + 1)
+        for i in range(len(plain.tones)):
+            self.assertEqual((b.name(i), b.format(i), b.audio[i], b.mix(i)),
+                             (plain.name(i), plain.format(i), plain.audio[i], plain.mix(i)))
+        self.assertIn('the line of its select animation appended', lines[-1])
+        # its own rate and samples (as far as the codec keeps them), a copy of the donor's last shout
+        self.assertEqual((b.name(5), b.format(5)), ('x_org_CS', (self.RATE, 1, 9600)))
+        rate, channels = dsp.read_idsp(b.audio[5])
+        said = self.line(4000).clip[2][0].astype(float)
+        self.assertEqual(rate, self.RATE)
+        self.assertLess(np.abs(channels[0][:9600] - said).max(), 60)
+        # the move's shouts: the donor's two, the line of his moves, this one; at its frame
+        vlist = [(0x21, 0), (0x20, 1)]
+        self.assertEqual(convert_voice.select_voice(self.clips(self.line(4000)), vlist, extra2), (0x02000003, 28))
+        self.assertIsNone(convert_voice.select_voice(self.clips(), vlist, extra))
+        self.assertIsNone(convert_voice.select_voice(object(), vlist, extra))       # (another game's fighter)
+
+    def test_as_loud_as_his_lines(self):
+        # his moves' line: a level of 8000; a sine of peak 4000 lies 9 dB below: its tone's volume makes up for it
+        b, extra, _, _ = self.build(self.clips(self.line(4000)))
+        volume, pitch = b.mix(extra[-1])
+        self.assertAlmostEqual(volume, 4.0 + 20 * np.log10(8000 / (4000 / 2 ** 0.5)), 1)
+        self.assertEqual(pitch, 20.0)
+        b, extra, _, _ = self.build(self.clips(self.line(8000)))
+        self.assertAlmostEqual(b.mix(extra[-1])[0], 4.0 + 20 * np.log10(2 ** 0.5), 1)
+        b, extra, _, _ = self.build(self.clips(self.line(100)))         # (no tone gets louder than that)
+        self.assertAlmostEqual(b.mix(extra[-1])[0], convert_voice.LOUDEST, 3)
+        clips = self.clips(self.line(4000))                             # a quiet voice: loud enough to be heard there
+        clips.kinds[voice.LINE] = [('L1', 32000, tone(1000, 4800))]
+        b, extra, _, _ = self.build(clips)
+        own = 20 * np.log10(4000 / 2 ** 0.5 / 32768)
+        self.assertAlmostEqual(b.mix(extra[-1])[0], 4.0 + convert_voice.HEARD - own, 1)
+        clips.kinds = {k: v for k, v in clips.kinds.items() if k != voice.LINE}      # no such lines: his shouts
+        b, extra, _, _ = self.build(clips)
+        shouts = 20 * np.log10(4050 / 32768)
+        self.assertAlmostEqual(b.mix(extra[-1])[0], 4.0 + max(convert_voice.HEARD, shouts) - own, 1)
+
+    def test_loudness(self):
+        quiet, loud = np.zeros((1, 4800), np.int16), tone(3277, 4800)
+        self.assertAlmostEqual(convert_voice.loudness(loud, 48000), -20.0, 1)
+        self.assertAlmostEqual(convert_voice.loudness(np.concatenate([quiet, loud, quiet], 1), 48000), -20.0, 1)
+        self.assertIsNone(convert_voice.loudness(quiet, 48000))
 
 
 if __name__ == '__main__':

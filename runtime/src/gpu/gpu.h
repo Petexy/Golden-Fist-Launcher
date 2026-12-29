@@ -8,6 +8,7 @@
 // Addresses in command buffers are guest (effective) addresses: the title
 // never translates them itself, so the runtime has no physical address map.
 
+#include <atomic>
 #include <cstdint>
 
 namespace cafe::gpu {
@@ -57,6 +58,11 @@ uint32_t cpu_read_targets();
 
 // The last token that came with the end of unseen draws (gx2::send_unseen).
 uint32_t unseen_through();
+// A picture of the select screen whose scene is unseen as a whole, and which is not shown: a fighter as he will stand there,
+// so that his shaders are made while his art is still up (title/select_models.cpp). The last token of these whose shaders
+// are all there.
+constexpr uint32_t kUnseenSelect = 3; // (kHleUnseen's first word; 1 and 2: title/unseen.cpp)
+std::atomic<uint32_t>& select_ready();
 
 // The Wii U GamePad's own picture (its touch-screen panels in a fight, at
 // the select screens and in CUSTOMIZE's menus) is not drawn: nothing shows
@@ -90,6 +96,15 @@ void leave_frames_untimed(bool on);
 void set_upscaling(bool on);
 bool upscaling();
 
+// The title draws its 3D scene on a screen whose 2D layer begins with a
+// background over the whole picture (the character select's, with the
+// models of title/select_models.cpp): that background goes behind the scene
+// (gpu/vulkan/backdrop.cpp). Said for each such frame as the title draws it,
+// a frame or two before the renderer does, and good for as many; any thread.
+void put_models_before_background();
+bool models_before_background();
+void models_before_background_swap(); // the renderer's, at each swap
+
 // The fighters' heads of the frame being drawn, for neural rendering's run of
 // their own (gpu/vulkan/nr_heads.h): the sphere the title tests hits on a
 // head against (title/fighter_heads.cpp), in the world its cameras view.
@@ -108,6 +123,10 @@ struct FighterHeads {
     uint64_t count = 0; // how many times they came
 };
 FighterHeads& fighter_heads(); // the command processor's thread
+
+// Whether the picture being drawn is the select screen's while it has fighters as models (title/select_light.cpp): a scene
+// that is neither a fight nor an intro. The command processor's thread; it changes with a picture's end.
+bool& select_screen();
 
 // The clock the command processor samples for GPU timestamps, in CPU timer
 // ticks (so GX2GPUTimeToCPUTime is the identity).

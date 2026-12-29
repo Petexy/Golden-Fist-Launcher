@@ -249,6 +249,7 @@ enum Opcode : uint32_t {
     kHleConvertDepth = 0x08,
     kHleFighterHeads = 0x09, // gpu.h: FighterHeads
     kHleUnseen = 0x0A,       // what follows is not to be drawn, only got ready (gx2::send_unseen)
+    kHleSelectScreen = 0x0C, // the pictures after this one are the select screen's with its fighters (1), or no longer (0)
 
     kNop = 0x10,
     kSetPredication = 0x20,

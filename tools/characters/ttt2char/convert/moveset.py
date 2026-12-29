@@ -36,7 +36,7 @@ from ..ttt2 import animation, motbin, motion
 from . import arcs
 from . import gauge as G
 from . import idmaps as M
-from . import missiles8, tagsystem, tagcombo, specialcancels, move_overrides, retarget, transformation
+from . import missiles8, select8, tagsystem, tagcombo, specialcancels, move_overrides, retarget, transformation
 
 T7_END, TT_END = M.END_REQ['t7'], M.END_REQ['ttt2']
 SEQ0 = 0x800D                       # a cancel direction from here on names an input sequence
@@ -1376,6 +1376,7 @@ class Converter:
     _fit = None                         # FIT's ranges: {'req' / 'prop': {TTT2 id: (lowest, highest)}}, when needed
     hands_reference = None              # the definition's HANDS row: (its motbin, its motion pack), by the importer
     hands8 = None                       # tekken8.anim.HandClips of a Tekken 8 fighter, by the importer
+    select_moves = ()                   # a Tekken 8 fighter's moves of the select screen (select8.moves), likewise
     _hands = None                       # hand_map's map
     _throw_victims = None               # throw_victims' set
     _standing8 = None                   # standing8's set
@@ -1489,6 +1490,7 @@ class Converter:
         self.voice = True               # the fighter has its own voice banks (convert/voice.py)
         self.shouts = OWN_VOICE[2] + 1  # its shouts' count (the importer sets it from voice.build)
         self.voices8 = {}               # Tekken 8: {(bank, n): [TTT2 voices]} of its moves' voices (the importer's)
+        self.select_voice = None        # Tekken 8: (value, frame) of the select animation's line (convert/voice.py)
         self.voice_turns = collections.Counter()      # (a kind's voices are taken in turn)
         self.tag_states = None          # TTT2's movement (tag-out) states by move name (tagsystem.TagStates)
         self._reachable = self.donor_states = None
@@ -4660,6 +4662,7 @@ class Converter:
             self.guard_copies_final8()      # (... and the guard copies of the donor's moves, as those are now)
         self.own_subtitles()                # (the donor's poses, as every copy of them is now)
         transformation.apply(self)          # (last: TTT2's own moves, nothing to convert in them)
+        select8.append(self)                # (behind them: the fighter's animation on the select screen)
         # every move belongs to the new motion row
         for n, row in enumerate(self.T['moves']):
             combined = (self.newid << 16) + n - (self.newid - 1)

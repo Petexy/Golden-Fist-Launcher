@@ -137,8 +137,72 @@ void Light::place(float out[3]) const {
     for (int c = 0; c < 3; ++c) out[c] = seen_ ? eye[c] + (own[c] - eye[c]) / scale : usual[c];
 }
 
+// The select screen: a key lamp over the middle that both teams share, so that each fighter has his light from where the other
+// team stands; on their outer sides, low behind them, a lamp in the team's colour; and the dark room behind them glows
+// faintly in the same two colours, which edges and metal catch.
+void Light::stand_tables(const float at[3], Tables& out) const {
+    for (uint32_t i = 0; i < kLamps; ++i) {
+        RoomLight::Lamp& l = out.lamps[i];
+        l.way[1] = -1, l.cones = 1, l.radius = 1;
+        if (i >= kStandLamps) continue;
+        const StandLamp& s = kStand[i];
+        const auto squares = [&](float x, float y, float z) {
+            const float d[3] = {x - s.place[0], y - s.place[1], z - s.place[2]};
+            return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        };
+        const float far = std::sqrt(squares(s.at[0], s.at[1], s.at[2]));
+        // (A giant stands metres behind the others: what a lamp loses on the way there its shares give back.)
+        const float ways[2] = {squares(0, kChest, kBehind), squares(0, kChest, 0)}, most = std::max(ways[0], ways[1]);
+        for (int c = 0; c < 3; ++c) {
+            l.place[c] = s.place[c] - at[c];
+            l.way[c] = (s.at[c] - s.place[c]) / far;
+            l.colour[0][c] = s.tint[c] * s.gives * kPi * most / 1e6f;
+        }
+        l.radius = s.radius;
+        l.cone[0][0] = 0.8f, l.cone[0][1] = 0.4f;
+        const auto part = [](float f) { return static_cast<uint32_t>(std::clamp(f, 0.0f, 1.0f) * 255 + 0.5f); };
+        for (int z = 0; z < 2; ++z) out.seen[i][z] = (part(s.left * ways[z] / most) | part(s.right * ways[z] / most) << 8) * 0x10001u;
+    }
+    // (The key's bulbs: a soft box that looks where it looks.)
+    const RoomLight::Lamp& key = out.lamps[kStandKey];
+    const float over[3] = {0, -key.way[2], key.way[1]};
+    constexpr uint32_t kOrder[kBulbs] = {0, 1, 10, 11, 2, 3, 8, 9, 5, 4, 15, 14, 7, 6, 13, 12};
+    for (uint32_t i = 0; i < kBulbs; ++i) {
+        const float right = 220 * (static_cast<float>(kOrder[i] % 4) - 1.5f), up = 220 * (static_cast<float>(kOrder[i] / 4) - 1.5f);
+        for (int c = 0; c < 3; ++c) out.bulbs[i][c] = key.place[c] + up * over[c] + (c == 0 ? right : 0);
+        out.bulbs[i][3] = 115;
+    }
+
+    constexpr float kRed[3] = {0.08f, 0.009f, 0.013f}, kBlue[3] = {0.009f, 0.022f, 0.095f};
+    constexpr float kLeft = -4000, kBottom = -100, kZ = -6000;
+    const auto glow = [&](uint32_t x, uint32_t y, float* c) {
+        const float side = 2 * (static_cast<float>(x) + 0.5f) / kAcross - 1, s = std::min(std::fabs(side) / 0.4f, 1.0f);
+        const float part = s * s * (3 - 2 * s) * (1 - 0.6f * static_cast<float>(y) / kUp);
+        for (int i = 0; i < 3; ++i) c[i] = (side < 0 ? kRed : kBlue)[i] * part;
+    };
+    const RoomLight blank = room();
+    std::copy(blank.triangles.begin(), blank.triangles.end(), out.triangles);
+    for (uint32_t i = 0; i < kTriangles; ++i) {
+        float c[3];
+        glow(i / 2 % kAcross, i / 2 / kAcross, c);
+        for (float& n : c) n = std::pow(n, 1 / 2.2f);
+        out.triangles[i].colour = packed(c);
+    }
+    const float first[2][4] = {{kLeft, kBottom, kZ, kSize}, {strength_.rim, strength_.slant, strength_.rough, kSize / 2}};
+    std::memcpy(out.rim, first, sizeof(first));
+    for (uint32_t i = 0; i < kAcross * kUp; ++i) glow(i % kAcross, i / kAcross, out.rim[2 + i]);
+
+    // From all around: a little, in each side's colour.
+    for (uint32_t p = 0; p < 8; ++p) {
+        constexpr float kAround[2][3] = {{0.050f, 0.034f, 0.040f}, {0.032f, 0.036f, 0.054f}};
+        for (int c = 0; c < 3; ++c) out.air[p * 36 + static_cast<uint32_t>(c)] = kAround[p & 1][c] / 0.282095f;
+        out.air[p * 36 + 3] = 1;
+    }
+}
+
 void Light::tables(const float at[3], Tables& out) const {
     out = {};
+    if (stand_) return stand_tables(at, out);
     const float scale = seen_ ? (wall_.right - wall_.left) / kSize : 1;
     float all[3] = {};
     for (const auto& row : wall_.light) {

@@ -1,6 +1,7 @@
 """Tekken 8's UE5 animation assets besides the fighters' own clips (those are PANM: panm.py): a USkeleton's bones
 and reference pose, and an AnimSequence compressed with the per-track codec (AnimCompress_PerTrackCompression_2), as
-Miary Zo's snakes' 16 clips are (convert/snakes8.py).
+Miary Zo's snakes' 16 clips are (convert/snakes8.py), or with the linear key remover (AnimCompress_RemoveLinearKeys_0),
+as most of Azucena's clips of the character select screen are (convert/select8.py).
 
 USkeleton (its export's class data after the properties): u32 GUID flag (a 16-byte GUID follows when 1), TArray of
 {FName, i32 parent} (the bones, parents first), TArray of 10 f64 a bone (the reference pose: rotation x, y, z, w,
@@ -11,8 +12,9 @@ bool32 compressed (1), i32 raw size, TArray<i32> track -> skeleton bone, TArray 
 stream bytes, u32 0, the stream, FString codec (an AnimCompress_PerTrackCompression_<n> object's name), FString
 curve codec path, i32
 curve bytes and them, then i32 frames (the sampled frames: length x 60 + 1), 4 x u8 (2 = per-track keys, then 3
-bytes), i32 data bytes, i32 count of the translation / rotation offsets (2 a track), i32 count of the scale offsets,
-i32 scale strip (1: scale offsets present), i32 1.
+bytes; 1 = keys with a frame table, then the formats of the translations, rotations and scales), i32 data bytes, i32
+count of the translation / rotation offsets (2 a track; 4 with the linear key remover), i32 count of the scale offsets,
+i32 scale strip (1: scale offsets present; 2: a key count beside each), i32 1.
 The stream: i32 offsets into the data (translation, rotation of each track), i32 scale offsets (one a track), then
 the data; an offset -1: no data (a translation of 0, the identity rotation, or the reference pose's scale).
 A track's data: u32 header (keys = low 24 bits; bits 24..27 flags: 0..2 which of x, y, z are stored (the others
@@ -22,9 +24,16 @@ the next 11, z the low 10, a field of n bits q reading (q - c) / c, c = 2^(n-1) 
 that), its keys, padding (0x55) to 4 bytes, then a timed track's frame table (a u8 a key when the clip has fewer
 than 256 frames, else u16) and padding to 4 again. Fixed48: a rotation component (q - 32767) / 32767 (w >= 0 made from x, y, z), a vector's
 q - 255 (scale 256 = 1; checked against the same bones' Float96 tracks in other clips). Keys between frames are
-interpolated linearly (rotations normalised).
+interpolated linearly (rotations normalised, over the shorter way).
 Checked on the 16 clips: every one of their 2228 tracks ends exactly where the next one starts; frame tables start
 at 0, end at the last frame and increase; untimed multi-key tracks have one key a frame.
+
+The linear key remover's stream (it leaves out the keys the interpolation gives by itself): i32 (offset, keys) of the
+translation and of the rotation of each track, i32 (offset, keys) of each track's scale, then the data. A track has no
+header: 3 f32 a key (format 0 = a vector, 1 = Float96NoW a rotation; no other format occurs), then, with more than one
+key, its frame table and padding as above.
+Checked on Azucena's six clips (4806 parts of tracks): each ends exactly where the next one starts, the last one at the
+data's end; frame tables start at 0, end at the last frame and increase; the poses go on into the next clip's.
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -36,6 +45,9 @@ from .mesh import Reader
 
 FLOAT96, FIXED48, INTERVAL32 = 1, 2, 3
 CODEC = 'AnimCompress_PerTrackCompression'   # (its objects' names: _1, _2)
+LINEAR_KEYS = 'AnimCompress_RemoveLinearKeys'
+LINEAR_FORMATS = (1, 0, 1, 0)       # ... and the four bytes behind its clips' frames: each key with its frame, and
+                                    # translations, rotations and scales of 3 f32 a key
 FIXED48_ROTATION = 32767.0
 FIXED48_VECTOR = 255.0
 CURVE_NAME = 8                      # bytes of a curve's name in an AnimSequence's list (an FName)
@@ -82,17 +94,21 @@ def layout(b, end):
     stream = p + 12
     p = stream + stream_bytes
     codec, p = _fstring(b, p)
-    if not codec.startswith(CODEC):
-        raise ValueError('codec %s (only %s is read)' % (codec, CODEC))
+    if not codec.startswith((CODEC, LINEAR_KEYS)):
+        raise ValueError('codec %s (only %s and %s are read)' % (codec, CODEC, LINEAR_KEYS))
+    linear = codec.startswith(LINEAR_KEYS)
     _, p = _fstring(b, p)
     curve_bytes, = struct.unpack_from('<i', b, p)
     p += 4 + curve_bytes
     frames, = struct.unpack_from('<i', b, p)
+    formats = tuple(b[p + 4:p + 8])
     data_bytes, ntrack, nscale, strip, _ = struct.unpack_from('<5i', b, p + 8)
-    if 4 * ntrack + 4 * nscale + data_bytes != stream_bytes or ntrack != 2 * len(track_map):
+    if 4 * ntrack + 4 * nscale + data_bytes != stream_bytes or ntrack != (4 if linear else 2) * len(track_map):
         raise ValueError('an animation stream of an unknown layout')
+    if linear and (formats != LINEAR_FORMATS or nscale and (strip != 2 or nscale != 2 * len(track_map))):
+        raise ValueError('linear keys in an unknown format (%s)' % (formats,))
     return dict(track_map=track_map, stream=stream, frames=frames, data_bytes=data_bytes, ntrack=ntrack,
-                nscale=nscale, strip=strip)
+                nscale=nscale, strip=strip, linear=linear)
 
 
 def _interval(raw):
@@ -133,16 +149,27 @@ def read_track(d, off, frames, rotation):
     p = (p + 3) & ~3
     at = None
     if flags & 8:
-        if frames < 256:
-            at = np.frombuffer(d, np.uint8, keys, p).astype(np.float64)
-            p += keys
-        else:
-            at = np.frombuffer(d, '<u2', keys, p).astype(np.float64)
-            p += 2 * keys
-        p = (p + 3) & ~3
+        at, p = _frame_table(d, p, keys, frames)
+    return _between(vals, at, frames, rotation), p
+
+
+def _frame_table(d, p, keys, frames):
+    """The frames of a track's keys, from p on -> (them, the offset after the padding)."""
+    kind = np.dtype(np.uint8 if frames < 256 else '<u2')
+    at = np.frombuffer(d, kind, keys, p).astype(np.float64)
+    return at, (p + keys * kind.itemsize + 3) & ~3
+
+
+def _between(vals, at, frames, rotation):
+    """A track's values on every frame: its keys' (vals (keys, 3); a rotation's w >= 0 made from them) at the frames
+    `at` (None: one a frame, or evenly over the clip)."""
+    keys = len(vals)
     if rotation:
         w = np.sqrt(np.clip(1.0 - (vals ** 2).sum(1), 0.0, 1.0))
         vals = np.concatenate([vals, w[:, None]], 1)
+        # (w >= 0 puts a turn near 180 degrees now on one side, now on the other: between two such keys the shorter way)
+        flips = np.where((vals[1:] * vals[:-1]).sum(1) < 0, -1.0, 1.0)
+        vals[1:] *= np.cumprod(flips)[:, None]
     if keys == 1:
         out = np.repeat(vals, frames, 0)
     elif at is None and keys == frames:
@@ -152,7 +179,17 @@ def read_track(d, off, frames, rotation):
         out = np.stack([np.interp(np.arange(frames), t, vals[:, c]) for c in range(vals.shape[1])], 1)
     if rotation:
         out = out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12)
-    return out, p
+    return out
+
+
+def read_keys(d, off, keys, frames, rotation):
+    """One part of a track the linear key remover wrote (`keys` keys at data offset off) -> ((frames, 3 or 4) values,
+    the offset after it)."""
+    vals = np.frombuffer(d, '<f4', 3 * keys, off).reshape(keys, 3).astype(np.float64)
+    p, at = off + 12 * keys, None
+    if keys > 1:
+        at, p = _frame_table(d, p, keys, frames)
+    return _between(vals, at, frames, rotation), p
 
 
 def decode(b, end):
@@ -165,6 +202,14 @@ def decode(b, end):
     d = bytes(b[first:first + L['data_bytes']])
     frames = L['frames']
     tracks = {}
+    if L['linear']:
+        for t, bone in enumerate(L['track_map']):
+            (to, tn), (ro, rn) = offs[4 * t:4 * t + 2], offs[4 * t + 2:4 * t + 4]
+            so, sn = soffs[2 * t:2 * t + 2] if soffs else (-1, 0)
+            tracks[bone] = (read_keys(d, to, tn, frames, False)[0] if to >= 0 else None,
+                            read_keys(d, ro, rn, frames, True)[0] if ro >= 0 else None,
+                            read_keys(d, so, sn, frames, False)[0] if so >= 0 else None)
+        return Clip(frames, tracks)
     for t, bone in enumerate(L['track_map']):
         to, ro = offs[2 * t], offs[2 * t + 1]
         so = soffs[t] if L['strip'] == 1 and t < len(soffs) else -1

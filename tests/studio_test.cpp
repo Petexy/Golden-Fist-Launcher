@@ -2,8 +2,10 @@
 
 #include "gpu/studio.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 using namespace cafe::gpu;
@@ -147,9 +149,52 @@ void lights() {
     assert(t.rim[1][0] == 0 && t.lamps[2].colour[0][0] == 0 && t.lamps[0].colour[0][0] > 0);
 }
 
+// The select screen's fighters: a key light over the middle, each side its own colour, mirrored; and the wall is not there.
+void stand() {
+    studio::Light light;
+    static studio::Light::Tables t, before;
+    tables(light, before);
+    light.stand(true);
+    light.see(wall(-6000)); // (an intro's, a moment ago)
+    light.forget();
+    tables(light, t);
+    float at[3];
+    light.place(at);
+    assert(at[0] == 0 && at[1] == 900 && at[2] == -6000);
+    const auto& key = t.lamps[studio::kStandKey];
+    assert(key.place[0] == 0 && key.place[1] + at[1] > 2500 && key.way[1] < 0 && key.way[2] < 0 && key.colour[0][0] > 0);
+    float middle[3] = {};
+    for (const auto& b : t.bulbs) {
+        for (int c = 0; c < 3; ++c) middle[c] += b[c] / studio::kBulbs;
+    }
+    for (int c = 0; c < 3; ++c) assert(std::fabs(middle[c] - key.place[c]) < 1);
+    const auto &red = t.lamps[studio::kStandRed], &blue = t.lamps[studio::kStandBlue];
+    assert(red.place[0] == -blue.place[0] && red.place[2] == blue.place[2] && red.way[0] == -blue.way[0]);
+    assert(red.colour[0][0] > 2 * red.colour[0][2] && blue.colour[0][2] > 2 * blue.colour[0][0]);
+    // (Each edge on its own side alone; and as much light on the largest fighter, far behind, as on the ones in front.)
+    assert((t.seen[studio::kStandRed][1] & 0xFF00FF00) == 0 && (t.seen[studio::kStandBlue][1] & 0x00FF00FF) == 0);
+    for (int i = 0; i < studio::kStandLamps; ++i) {
+        const auto& l = t.lamps[i];
+        float gets[2];
+        for (int z = 0; z < 2; ++z) {
+            const float d[3] = {l.place[0], l.place[1] + at[1] - studio::Light::kChest, l.place[2] + at[2] - (z ? 0 : studio::Light::kBehind)};
+            const uint32_t share = std::max(t.seen[i][z] & 0xFF, t.seen[i][z] >> 8 & 0xFF);
+            gets[z] = l.colour[0][1] * static_cast<float>(share) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        }
+        assert(std::fabs(gets[0] / gets[1] - 1) < 0.03f);
+    }
+    for (const auto& l : t.lamps) assert(std::isfinite(l.colour[0][0]) && std::isfinite(l.place[0]) && l.radius > 0 && l.cones == 1);
+    assert(t.rim[2][0] > 2 * t.rim[2][2] && t.rim[2 + studio::kAcross - 1][2] > 2 * t.rim[2 + studio::kAcross - 1][0]);
+    light.stand(false);
+    light.forget();
+    tables(light, t);
+    assert(std::memcmp(&t, &before, sizeof(t)) == 0); // (the intros' as it was)
+}
+
 } // namespace
 
 int main() {
+    stand();
     halves();
     pictures();
     lights();

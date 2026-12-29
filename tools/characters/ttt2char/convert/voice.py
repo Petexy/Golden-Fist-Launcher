@@ -18,6 +18,10 @@ and KO screams (0x80) its clips of those kinds. Shouts past the donor's count be
 port adds to the fighter's voice list (character.ini `voice_extra`). voice_values gives each clip's number in these
 banks (Tekken 8's moves name the line they say instead, tekken8/voice.py: the converter plays it by that number).
 
+A Tekken 8 fighter's line of its select animation (tekken8/voice.py SelectLine) is one more shout, the last: a tone of
+its own behind all the others of se_Chr (append_select), so that it changes none of them; select_voice gives the
+property value that says it, and when.
+
 A donor's tone of a kind the fighter has no clip of (Tekken 8's Azazel has no intro line or win quote)
 keeps none of the donor's voice: it plays silence as long as the donor's line (SILENCE), never the donor speaking for
 the fighter.
@@ -51,6 +55,10 @@ def project_id(which, slot):
 RATES = (48000, 32000, 24000)
 EFFECT_RATE = 32000             # the sound effects' (append_effects)
 EFFECT_VOLUME = 7.6             # a Tekken 8 effect tone's own volume (append_effects): what comes out of the mix, -6 dB
+# The line of the select animation (append_select): the level (loudness) at which a shout's tone is still heard over
+# the select screen's music (-22 dB in the mix), and the volume above which a tone gets no louder (measured in the mixed
+# output: 14 came out 3.8 dB above 10.5, 16 no louder than 14)
+HEARD, LOUDEST = -14.0, 14.0
 # The title's tables (code/Tekken.rpx): fighters' codes, voice lists and the sound table
 CODES = 0x107C57F4              # 63 x char*: each fighter's code, by select id
 VOICE_LISTS = 0x107D44EC        # 63 x {entries*, count, fighter}; an entry 16 B {0, sound id, 0x4000 | k, u16 mask, 0}
@@ -188,7 +196,8 @@ def build(clips, donor_banks, code, vlist, slot, effects=(), plain_effects=False
     (its voice list's extra entries: shouts number len(donor's shouts) on), the effects' tones appended to se_Chr
     after them (append_effects; plain_effects: its argument), the streamed lines {'rm_Dst': {tone: clip}, 'rm_Dwi':
     {tone: clip}}: the clip each tone the donor's poses stream plays (SILENCE's for a silent one; their subtitles,
-    convert/subtitles.py)).
+    convert/subtitles.py)). The line of its select animation, if it has one (clips.select), is se_Chr's last tone and
+    the last of the shouts' appended (append_select).
     se_Chr follows the voice list; the other banks take clips in turn from one round of each kind (rm_Dwi gets a win
     quote se_Dwi has not)."""
     out, report, wins, extra, streams = {}, [], {}, [], {}
@@ -223,7 +232,62 @@ def build(clips, donor_banks, code, vlist, slot, effects=(), plain_effects=False
         out['se_Chr_%s.nus3bank' % code] = bank.write()
         report.append('se_Chr_%s: %d sound effects appended (%d Hz), %d KB' % (
             code, len(effects), EFFECT_RATE, len(out['se_Chr_%s.nus3bank' % code]) // 1024))
+    select = getattr(clips, 'select', None)
+    if select is not None:
+        name = 'se_Chr_%s.nus3bank' % code
+        bank = Bank(out[name])
+        tone = append_select(bank, clips, vlist)
+        out[name] = bank.write()
+        extra = extra + [tone]
+        rate, _, samples = bank.format(tone)
+        report.append('se_Chr_%s: the line of its select animation appended (%s: %.1f s, %d Hz, volume %.1f)'
+                      % (code, select.clip[0], samples / rate, rate, bank.mix(tone)[0]))
     return out, report, wins, extra, effect_tones, streams
+
+
+def loudness(audio, rate):
+    """A clip's level (dB, 0 = full scale): the RMS of its 50 ms pieces but those 15 dB below their mean, its pauses.
+    None for silence."""
+    size = max(1, int(rate * 0.05))
+    mono = np.asarray(audio, np.float64).mean(0) / 32768
+    n = max(1, len(mono) // size)
+    power = np.array([np.mean(piece ** 2) for piece in np.array_split(mono[:n * size], n)])
+    if not power.max() > 0:
+        return None
+    return float(10 * np.log10(power[power > power.mean() * 10 ** -1.5].mean()))
+
+
+def append_select(bank, clips, vlist):
+    """Appends the line of the fighter's select animation (clips.select) to its se_Chr bank, a copy of the donor's last
+    shout (as the other shouts past the donor's) -> its tone. It keeps its game's samples and rate; the tone's own
+    volume makes it as loud as the lines his moves say (their median; without any, as his shouts), a quiet voice's
+    (Miary Zo's) as loud as is heard there (HEARD): Tekken 8 records these lines low and turns them up by 3 to 12 dB as
+    it plays them, more than their peaks leave room for in the samples."""
+    t = next((tone for mask, tone in reversed(vlist) if mask & KIAI and bank.has_audio(tone)), None)
+    if t is None:
+        t = next(i for i in range(len(bank.tones)) if bank.name(i) and bank.has_audio(i))
+    _, rate, audio = clips.select.clip
+    _, channels, _ = bank.format(t)
+    i = bank.append(bank.renamed(t, bank.name(t)[:-2] + 'CS'), audio=bank.audio[t])
+    bank.replace(i, *_audio(bank.audio[t], clips.select.clip, channels, rate))
+    others = [loudness(a, r) for _, r, a in clips.kinds.get(('line', None)) or clips.kiai()]
+    others = [level for level in others if level is not None]
+    own = loudness(audio, rate)
+    volume, pitch = bank.mix(t)
+    if others and own is not None:
+        bank.set_mix(i, min(LOUDEST, volume + max(HEARD, float(np.median(others))) - own), pitch)
+    return i
+
+
+def select_voice(clips, vlist, voice_extra):
+    """(value, frame): the property 0x82f9 with which a move says the line of the fighter's select animation, its value
+    and its frame in the move that plays that animation (its first is 1); None for a fighter without one (no row then).
+    voice_extra: build()'s shouts appended, the line the last of them."""
+    select = getattr(clips, 'select', None)
+    if select is None:
+        return None
+    shouts = sum(1 for mask, _ in vlist if mask & KIAI)
+    return SHOUT_VOICE << 24 | shouts + len(voice_extra) - 1, select.frame
 
 
 def _effect_suffix(j):

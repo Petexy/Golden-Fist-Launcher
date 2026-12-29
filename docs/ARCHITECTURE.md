@@ -1094,6 +1094,30 @@ for tests: `TTT2_RT_LIGHT_ROOM`; it is never part of the repository).
   is made in code before the first stage's; while an intro is on (the title's
   entry stage runs, or the wall was drawn in the last frame) it takes the place
   of the stage's, which stands ready behind it.
+- **The select screen's fighters** (`title/select_models.cpp`) stand in the
+  same black room with other lamps (`studio::kStand`): one over the middle,
+  a little in front, that both teams share, so each fighter has his light from
+  where the other team is; low behind each team's outer side one in its
+  colour, which the other team does not get (the shares of the air's lamps,
+  `Tables::seen`); a faint one from the camera. That the next picture is the
+  select screen's comes with the frame's commands (`kHleSelectScreen`, sent
+  before the swap), from the screen's first picture on, so the lamps are
+  there before the first model. Its scene counts as no fight's: it neither
+  ends the making of the coming fight's shaders nor makes the stage's light
+  late. Without ray tracing the title lights them by three lights without a
+  place, taken from the same table: `title/select_light.cpp` lends its light
+  manager a set for each fighter while it writes that fighter's numbers
+  (`sub_065A537C`) and for the shadows' direction (`sub_0517D234`), and puts
+  back what was there at once.
+  What shiny parts mirror (pixel texture slot 7) is a stage's cube map in a
+  fight; here no stage sets one and the slot kept a menu's picture whose memory
+  was long used again, so armour and leather had other colours each time. At
+  each swap of this screen the slot gets a small cube made from the same lamps
+  (`gx2::set_pixel_cube`); a fight's stage puts its own there again.
+  Four fighters at once fill far more of the picture than two in a fight do,
+  so High takes one ray of each kind for a pixel there and none for the
+  edges' light (`kLightFew`): 15 ms a picture in place of 20 with four
+  Tekken 8 fighters at 2560x1440 on a Radeon RX 9000 card.
 - **The room turns** under the fight (the title circles its camera so): its
   place comes from the world matrix of any mesh known by its number of indices
   and first vertex (`RoomLight::marks`). The title draws some of the stage into
@@ -2161,9 +2185,119 @@ Low and Medium graphics) or `TTT2_DEEP_SNOW=0` leaves the snow off
 (`TTT2_DEEP_SNOW=1` turns it on over the file); `TTT2_TRACE_SNOW=1` logs
 the blocks built and, every 300 frames, the blocks drawn.
 
+## Fighters as models on the select screen
+
+A fighter picked on the character select screen stands there as a model, in
+place of the big picture (`title/select_models.cpp`): he comes out of a white
+flash while his picture fades, shows himself with his taunt, looking at the
+camera, and then goes into his stance, looking at the other team. The VS
+screen before the fight changes to the four of them as well. The title loads a
+fighter's files from the pick on (`sub_0715F33C` asks the loader for the
+picked records' slots every frame), so the model is there about a second
+later and nothing more is loaded for it. What the title does not do on this
+screen is draw a scene: its draw (`sub_0715ECB8`) passes the flags 59, where
+every other mode with fighters passes -1. The port passes -1 too while a
+model stands there.
+
+- **Slots**: bit 0 is the player, bit 1 the member (0 player 1's first, 1
+  player 2's first, 2 player 1's second, 3 player 2's second). A slot nobody
+  is picked for holds the title's dummy. Mokujin and Combot, who fight with
+  others' moves, are lent some here (`lends_moves`).
+- **A picked fighter** is put into the situation CUSTOMIZE shows fighters in
+  (kind 27), alone: the title's set-up for all four (`sub_039C2DB0`) wants all
+  four there. `sub_041CF4B4` resets the player and reads the record,
+  `sub_041CFB0C` places the fighter and starts the first move. Then each frame
+  runs as a battle's does, for this fighter alone: the move (`sub_0414FA10`),
+  the pose (`sub_065D9FC0`, with the look of head and eyes), the model's place
+  (`sub_0348FEF0`). A model is skinned and drawn while the player's +996 is 1.
+  He stays unseen for his first 20 frames.
+- **His hair and clothes** hang on chains of bones that the title swings after
+  each frame, in the task that also loads the models (`sub_03905B54`, from
+  `tk::Characters`), and only while a byte says that the fight goes on: +560 of
+  what `0x107AB0CC` points to. The fight's frame alone writes it
+  (`sub_039C8FCC`; the main menu and CUSTOMIZE run that too). With it off the
+  pose puts all those bones where they were modelled, and a fight left by the
+  pause menu leaves it off: Lili's hair stood out behind her like a board on
+  the next visit. The port sets it in each of its frames. A fighter who is
+  placed asks for the chains to come to rest there (`sub_05E4AC4C`: 20 steps
+  at once, `sub_05E4AD34`, with the floor at 0, `sub_05E4AE24`), as the title's
+  own set-up does.
+- **His shaders**, with ray traced light: the first time somebody is shown the
+  driver takes half a second to two for them. In his third unseen frame he is
+  drawn as he will stand there, in a picture whose whole scene is "unseen"
+  (`gpu::kUnseenSelect`; see `title/unseen.cpp` above) and which is not shown.
+  They are made on the light's own workers, and his art stays until they are
+  there (`gpu::select_ready`), 5 s at most. The VS screen does the same.
+- **How he shows himself** (`show_moves`): a fighter from Tekken 8 with his
+  animation of that game's select screen (`T8_select_l`, `T8_select_r`, which
+  the importer adds to his moves; none in packs made before 0.12.0). Else his
+  taunt, by name (`kTaunts`; most of the title's fighters have none). Else his
+  part of the team intro, `<xx>_slm` on the left and `<xx>_srm` on the right,
+  who has a gesture (the partner's, `_sls` and `_srs`, mostly stands still;
+  of an added fighter those are taken first). `gesture` looks through a move by
+  how fast head, hands and feet go, and it is shown from just before the
+  gesture until half a second after it. Kazuya and a few others have a pose
+  alone: he is shown in his stance and goes into the pose. A move starts later
+  than its first frame by the player's +256 (4096 a frame), from which the title
+  makes the frame number (+212) and the time (+248) anew every frame. The screen
+  waits for the last one to finish, 8 s at most; a button skips that, as always.
+- **Into his stance** (`blended_pose`): with the title's own blend between two
+  moves (`sub_06899470`, state at the player's +2992), which goes from the pose
+  the last move ended in. In a fight it takes 4 to 16 frames (`sub_06897260`;
+  +516 is a length asked for), here 36 with a soft start and end (its count of
+  what is left, +3064, is written before each frame). What a move has done to
+  his place, height and turn ends with it at once: that is measured by his chest
+  in the first frame, given back, and taken away over the same 36 frames. His
+  body's turn and where he looks go with it. A pose with the chest or an arm
+  turned nearly the other way round than in the stance isn't used if there is
+  another (`opposite`): any blend goes through half a turn in a few frames.
+- **His stance** is a move of one to twenty seconds that a fight starts again
+  where it reads the pad (`sub_04154294`). Nothing does here, and it stood
+  still on its last frame: the port starts it again at its end.
+- **His voice** (`title/select_voice.cpp`): what the taunt says in a fight, once
+  the announcer has called the name (the calls are played with a handle, which
+  tells when they are over). The sound bank of his voice is asked for as the
+  match does it, into the list the match uses for his slot, and given back when
+  the screen gives back its own sounds. The poses are silent.
+- **Where he stands**: the first of a team in front, the second behind and
+  further out (`kPlaces`). A tall or broad one stands further back, a short one
+  higher (`place`: measured in his pose; wings and spikes by `kBroader`).
+- **The camera**: the scene is drawn with the camera manager's current one, one
+  of its list; `sub_060AEC38` makes one current and makes its matrices.
+- **The background** is the screen's own, a picture over the whole screen that
+  would hide them: the renderer puts it behind the scene
+  (`gpu/vulkan/backdrop.cpp`), with whatever the title draws before it (a ghost
+  battle's rank panel, on the VS screen).
+- **The picture's effects** (sunbeams, glare, brightness) are the stage's, and
+  the coming one is loaded behind the VS screen: the title's own reset
+  (`sub_04E92274`) takes them out for this picture, and they are put back.
+- **The random numbers** the fighters' moves draw (+540, a move's variant) come
+  from the title's: they are put back after each frame here, so that what
+  comes after, the random stage for one, is what it is without the models.
+- **The VS screen** (`sub_06F27EB4`, its movie's frame) lasts as long as
+  without them. As soon as all four are loaded they stand there in their
+  stance; is one late, the pictures stay. The title has set the fight up by
+  then: the players' records are kept and put back when the screen is over, so
+  the fight begins as without the models.
+  Two things of the coming fight are made ready behind it, and both had to
+  learn of the models: a fighter who stood on the select screen still has the
+  vertices of there, so the unseen drawing gives every fighter its stand-in
+  (`unseen.cpp`), or the fight would make all his shaders once more in its
+  first pictures; and the stage's second place, the one behind a break, is
+  taken over while the models' lamps are on (`light_made`), or the load screen
+  would wait 10 s for it in vain and the fight be without the traced light.
+- **Where it stays as it was**: online, in Team Battle's select screen (its
+  teams stand there as small faces) and in the title's demonstration.
+
+display.ini's `select_models = no` (3D Fighters on Select in the launcher's
+Settings > Display and in DISPLAY SETTINGS) or `TTT2_SELECT_MODELS=0` leaves
+the select screen as the Wii U game has it (`TTT2_SELECT_MODELS=1` turns the
+models on over the file). A change in the game's Options counts from the next
+select screen on.
+
 ## Graphics settings in the game's Options
 
-The main menu's OPTIONS has a row GRAPHICS, and DISPLAY SETTINGS three rows
+The main menu's OPTIONS has a row GRAPHICS, and DISPLAY SETTINGS four rows
 more: display.ini's settings, changed while the game runs. The parts:
 
 - **The menus' file** (`title/menudata.cpp`, `add_graphics_menu`; entry
@@ -2220,7 +2354,8 @@ more: display.ini's settings, changed while the game runs. The parts:
   card has them. A driver that refuses is asked again without FSR's, then
   without the rays, then without both.
 - **Added fighters' detail** (`fighter_detail_settings`, title/roster.h) and
-  deep snow count for what is loaded next.
+  deep snow count for what is loaded next, the fighters on the select screen
+  (`select_models`) from the next one on.
 - **FSR 4's files on Linux** (`host/get_fsr4.h`). Choosing FSR 4 without them
   starts `<launcher> --get-fsr4`: the launcher's program becomes the
   importer's `get_fsr4.py --progress` (see [FSR 4 on
@@ -3026,11 +3161,12 @@ n the (count - 1 - n)-th of category 6, and both games number shouts alike
 (short, medium, long, then the others), so the importer fills the donor's
 tones by its voice list: shout n gets the Tekken 7 fighter's shout n, and
 shouts past the donor's count are tones appended to the bank
-(`character.ini` `voice_extra`), which the port adds to the fighter's voice
-list (answering `sub_0796F4C0` and lending the list and its counts to
-`sub_0796F218`). The added fighter's bank keeps the donor's layout, so the
-port gives it the donor's voice list with its ids pointing at copies of the
-donor's sound table entries (an extended table, new ids above the ones
+(`character.ini` `voice_extra`; the last one of a Tekken 8 fighter is the line
+of Tekken 8's select animation, `convert/voice.py` `append_select`), which the
+port adds to the fighter's voice list (answering `sub_0796F4C0` and lending the
+list and its counts to `sub_0796F218`). The added fighter's bank keeps the
+donor's layout, so the port gives it the donor's voice list with its ids
+pointing at copies of the donor's sound table entries (an extended table, new ids above the ones
 `sub_079E5CD0` remaps) whose bank is the id bound to it and whose win quotes
 come after its shouts. Win quotes are played by tone of the se_Dwi bank
 (property 0x82f9, value 0x0E003000 | tone, `sub_07753DA0`: the port adds
@@ -3329,12 +3465,18 @@ writes each bone's local transform from the animation's raw channels
 back below the floor.
 
 **Its hair and tails (Lucky Chloe).** Tekken 7 simulates chains of bones
-that its meshes model straight out from the body (her twin tails stand 1.3
-m out sideways in the bind pose). The importer poses each chain hanging
+that some meshes model straight out from the body (her twin tails stand 1.3
+m out sideways in the bind pose). The importer poses each such chain hanging
 (links turned to directions the fighter's definition gives, the vertices
-with them) and makes its bones extra bones 300 on, each with a copy of
-Lili's hair entry (flag 0: it swings) and Lili's collider round the neck in
-the spring file; TTT2 then swings them as it swings Lili's hair.
+with them) and makes its bones extra bones 300 on. The hair's other locks
+hang as they are modelled (Kunimitsu's pony tail, Katarina's hair, Kazumi's
+side locks) and are found by themselves (`chains.py`, `locks`). In the spring
+file each bone gets the entry TTT2's own longest hair, the twin tails of
+Nina's CUSTOMIZE hair, has as far along it; a lock under half a metre gets
+only the entries nearer the head, so that a fringe sways and keeps its
+shape. The hair keeps out of the fighter's own body, as the cloth does. (Packs
+made before had the entry of Lili's body file. That one is on bones that do
+not move, and it held the hair stiff.)
 
 **Its weapons (Negan's bat).** Tekken 7 draws a weapon as part of the
 costume, skinned to an attachment bone under a hand (or the hips, the back),
@@ -3599,6 +3741,29 @@ to, or the fighter's legs at its edge; a pose that runs off is followed
 as far as it goes, a stride a frame). The command
 list is converted from Tekken 7's (both games keep an MVLT
 file of names, commands in nine languages and demos given as pad inputs).
+
+A Tekken 8 fighter's animation on Tekken 8's character select screen
+(`convert/select8.py`) becomes two moves at the end of his moveset, behind
+every other, so that no number changes: `T8_select_l` for the left side of
+the picture and `T8_select_r` for the right (Tekken 8's
+`<code>_cha_select02` and `.._select02_2p`). The port's select screen looks
+for them by name (`title/select_models.cpp`); no other move leads to them, and
+a pack without them shows what other fighters show. They are Unreal
+animations, not clips of the moveset's bank: `tekken8/ue5anim.py` reads
+them, and they go through the same conversion as his moves' clips, measured
+against the leg of the clip's own rig and with the soles brought to the
+floor. The fighter looks along his own forward, which is to point against the
+camera's view; the chest is turned off it on purpose, and he may walk. Where
+the right side's clip is the left one mirrored but for some joints, the left
+one is mirrored whole (Miary Zo: Tekken 8 plays only the face of the second,
+whose left arm stands stiffly up). Each move is as long as its clip, hits nothing and ends in the stance (from the
+clip's last pose, which Tekken 8 holds in a loop that is not imported).
+Its properties start Tekken 8's fingers (0x82db, 0x82dc) and say his line
+(0x82f9) at the frame Tekken 8 does: the line is a tone of its own behind the
+shouts in his bank, as loud as the lines of his moves (`convert/voice.py`
+`append_select`). It is done for every Tekken 8 fighter who has both clips
+(Azazel and Angel Jin have none), with no switch in a definition.
+
 The voice is decoded from Tekken 7's Wwise banks (IMA ADPCM), re-encoded as
 DSP ADPCM where the donor's banks use it, and laid out like the donor's
 banks. The pictures: every layout with per-fighter labels gets the
@@ -4441,7 +4606,8 @@ and `fighter_detail = full` or `reduced` (default full, on Android reduced:
 the added fighters' detail, under [Added fighters](#added-fighters)) and
 `deep_snow = yes` or `no` (default yes, on Android no: [Arctic Dream's deep
 snow](#arctic-dreams-deep-snow); the launcher's Android Graphics turn it on
-at High only), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
+at High only), `select_models = yes` or `no` (default yes: [fighters as models
+on the select screen](#fighters-as-models-on-the-select-screen)), `dlss5 = on` or `off` (default off: [DLSS 5](#dlss-5)) and `ray_tracing = off`, `low` or `high` (default
 off: [traced light](#traced-light-experimental-off)). `--dlss5-check` answers for both: `rays` is 1 where the card has all
 the light needs (`vk::ray_light_lacks`), else 0 with the first thing missing in `rays_lack`; the launcher greys its Ray
 tracing row with it (`Caps::ray_tracing`: Windows and Linux on x86-64, and Android; `ray_tracing_row` in
@@ -4682,6 +4848,9 @@ debugging:
 | `TTT2_TRACE_PRACTICE=1` | each position reset in Practice |
 | `TTT2_TRACE_TRANSFORMATION=1` | the cancel rows Jin, Devil Jin and Angel Jin take, and which of them the port makes a transformation |
 | `TTT2_DEEP_SNOW=0` or `1` | Arctic Dream without its deep snow, as the Wii U game has it, or with it (over display.ini's `deep_snow`); `TTT2_TRACE_SNOW=1` logs the snow's blocks |
+| `TTT2_SELECT_MODELS=0` or `1` | the select and VS screens without the picked fighters' models, as the Wii U game has it, or with them (over display.ini's `select_models`) |
+| `TTT2_SELECT_CAST=a,b,c,d;...` | these fighters (by record number, one of each slot) stand on the select screen four after four, as if picked, without the 2D layer |
+| `TTT2_TRACE_SELECT=1` | the select and VS screens' fighters: the move each shows himself with, where he stands, his voice, what the VS screen waits for |
 | `TTT2_TRACE_INPUT_DELAY=1` | each input delay the fighters' queues get (a mode's start, Practice's Input Delay) |
 | `TTT2_CONTROLLER=playstation/nintendo/xbox` | icons and menu buttons for this kind of controller |
 | `TTT2_DEVICES=keyboard,playstation,...` | the devices the controller pictures show, for the GamePad and Pro Controllers 1-4 (`keyboard`, `playstation`, `xbox`, `nintendo`) |

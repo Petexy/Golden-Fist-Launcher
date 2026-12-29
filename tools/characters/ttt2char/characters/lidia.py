@@ -9,7 +9,8 @@ SHORT_NAME = 'LIDIA'
 TEKKEN7_ID = 56
 TEKKEN7_CODE = 'nsd'
 CODE = 'nsd'
-REVISION = 1                  # her moves' sound effects (Tekken 7's bank 15), her own crouching d/f+3
+REVISION = 2                  # her moves' sound effects (Tekken 7's bank 15), her own crouching d/f+3 (1); her hair
+                              # swings (2)
 SEX = 'female'
 
 # Ordered built-in Tekken 7 preset sets for the native costume chooser.

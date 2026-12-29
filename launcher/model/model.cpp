@@ -2088,12 +2088,13 @@ std::vector<Effect> LauncherModel::activate(const std::string& id, double now) {
     } else if (id.starts_with("name:") || id.starts_with("name-key:")) {
         name_key(id, now);
     } else if (id == "fullscreen" || id == "input-delay" || id == "async-shaders" ||
-             id == "precompile-shaders" || id == "deep-snow") {
+             id == "precompile-shaders" || id == "deep-snow" || id == "select-models") {
         const display::Settings& s = display_.settings();
         const bool on = id == "fullscreen"      ? s.fullscreen
                         : id == "input-delay"   ? s.input_delay
                         : id == "async-shaders" ? s.async_shaders
                         : id == "deep-snow"     ? s.deep_snow
+                        : id == "select-models" ? s.select_models
                                                 : s.precompile_shaders;
         if (!display_.set(id, !on)) said_ = display_.error();
     } else if (id == "tag-transforms") {

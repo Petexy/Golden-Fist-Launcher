@@ -147,6 +147,9 @@ class ImporterEffect(unittest.TestCase):
         kaz = b'ALO.AL_EFFECT\0tfm_kaz00.nut\0'               # (an effect file names its textures at its end)
         copied = ({'alo/eff_koyuu00.alo': b'jun', 'alo/eff_koyuu00_kaz.alo': kaz, 'alo/texture/tfm_kaz00.nut': b't'},
                   {moveset.ELECTRIC_EFFECT: [('eff_koyuu00_kaz', None)]}, ['eff_koyuu00'])
+        patch = mock.patch.object(importer.select8, 'moves', return_value=[])      # (not on the select screen)
+        patch.start()
+        self.addCleanup(patch.stop)
         with mock.patch('ttt2char.tekken8.movenames.ttt2_movesets', return_value=['row'] * 66), \
                 mock.patch('ttt2char.tekken8.movenames.name_moves'), \
                 mock.patch('ttt2char.tekken8.movenames.name_known'), \

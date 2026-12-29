@@ -76,10 +76,14 @@
 //                                (title/snow_field.cpp); no: the stage's
 //                                flat snow, as the Wii U game has it; yes
 //                                (Android: no)
+//   select_models = yes | no     the fighters picked on the select screen
+//                                stand there as 3D models
+//                                (title/select_models.cpp); no: their
+//                                pictures only, as on the Wii U; yes
 //
 // The environment's TTT2_FULLSCREEN, TTT2_SCALE, TTT2_UPSCALER,
 // TTT2_UPSCALE_TO, TTT2_UPSCALE_SHARPNESS, TTT2_FPS, TTT2_EXTRA_FRAMES, TTT2_INPUT_DELAY, TTT2_ASYNC_SHADERS,
-// TTT2_PICTURE, TTT2_FIGHTER_DETAIL, TTT2_DEEP_SNOW, TTT2_DLSS5 (1 or 0) and
+// TTT2_PICTURE, TTT2_FIGHTER_DETAIL, TTT2_DEEP_SNOW, TTT2_SELECT_MODELS, TTT2_DLSS5 (1 or 0) and
 // TTT2_RT_LIGHT (0 off, 1 low, 2 high) still win.
 // No SDL here: the launcher builds this file too, so that what it writes
 // is what the game reads.
@@ -184,6 +188,7 @@ struct Settings {
     Picture picture = Picture::kFill;
     FighterDetail fighter_detail = kDefaultFighterDetail;
     bool deep_snow = kDefaultDeepSnow;
+    bool select_models = true;
     Upscaler upscaler = Upscaler::kOff;
     Resolution upscale_to = Resolution::kAuto; // one of kUpscaleTargets
     ExtraFrames extra_frames = ExtraFrames::kDrawn;

@@ -20,15 +20,15 @@ import types
 from . import InputError, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
 from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, namecall, outfits, particles, prefabs8, snakes8, sounds, subtitles, summons8, tagsystem, \
-    tiger, voice, wardrobe, weapons
+    movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, snakes8, sounds, subtitles, summons8, \
+    tagsystem, tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
 from .tekken7.pak import EncryptedError, Paks, pak_names
 from .ttt2 import bone, motbin, title_folder
 from .convert import gauge8, summonfade
-from .ttt2.archive import Archives, key_of
+from .ttt2.archive import Archives, key_of, member_key
 from .ttt2.rpx import Rpx
 
 HEIHACHI = 8          # Tekken 7's roster id of Heihachi Mishima, the fighter both games share (for the id maps)
@@ -305,7 +305,8 @@ def _shared(source_of, archives, rpx, out, log, step, leaving=(), progress=None)
 
 def spring_file(archives, d, bon, cloth_springs):
     """The spring entries (.mop) of a body's extra bones (bon: its .bon), on the donor's: the tiger's, the hanging
-    chains', the cloth's (cloth_springs: model.convert's) and the weapons' still ones. -> bytes, or None without any."""
+    chains', the cloth's (cloth_springs: model.convert's, with the hanging chains' capsules) and the weapons' still
+    ones. -> bytes, or None without any."""
     skel = bone.read(bon)
     donor_mop = archives.read_name(d.DONOR + '.mop') if archives.has(key_of(d.DONOR + '.mop')) else None
     mop = None
@@ -313,11 +314,12 @@ def spring_file(archives, d, bon, cloth_springs):
         mop = tiger.spring_file(archives.read_name(d.DONOR + '.mop'),
                                 archives.read_name(tiger.SPRING_TEMPLATE[0] + '.mop'),
                                 sum(1 for n in skel['opt'] if tiger.OPT_FIRST <= n < weapons.OPT_FIRST))
-    swinging = [n for n in skel['opt'] if chains.OPT_FIRST <= n < cloth.OPT_FIRST]
-    if swinging:
-        template = archives.read_name(chains.SPRING_TEMPLATE[0] + '.mop')
-        mop = chains.spring_file(mop or donor_mop or chains.empty_spring_file(template), template, swinging)
-    if cloth_springs:                             # cloth: Lars's coat tails' entries, leg capsules, pairs and links
+    if chains.of_skeleton(skel):                  # hair and tails: the entries of the game's own long hair
+        template = cloth.template(archives)
+        swing = chains.swinging(skel, archives.read(member_key(*chains.SPRING_TEMPLATE)),
+                                (cloth_springs or {}).get('body', ()))
+        mop = cloth.spring_file(mop or donor_mop or chains.empty_spring_file(template), template, swing)
+    if (cloth_springs or {}).get('entries'):      # cloth: Lars's coat tails' entries, leg capsules, pairs and links
         template = cloth.template(archives)
         mop = cloth.spring_file(mop or donor_mop or chains.empty_spring_file(template), template, cloth_springs)
     still = [n for n in skel['opt'] if n >= weapons.OPT_FIRST]
@@ -500,6 +502,7 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
             effects.clips if effects else (), saved8 is not None)
     except KeyError as error:
         raise InputError('%s has no %s voice files (%s): is it the Wii U game\'s folder?' % (game, d.DONOR, error))
+    said_on_select = voice.select_voice(clips, vlist, voice_extra)
     merged, chr_tones = voice.merge(banks.pop('se_Chr_%s.nus3bank' % d.CODE), banks.pop('se_Dwi_%s.nus3bank' % d.CODE))
     # (the kinds of lines it has none of: those tones are silent, and its poses leave the donor's out)
     unsaid = voice.unsaid(clips)
@@ -547,7 +550,8 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                                                             clips.move_voices(voice.voice_values(
                                                                                 clips, vlist)), slot=slot,
                                                                             named=named8, effects=effects,
-                                                                            unsaid=unsaid, shown=shown)
+                                                                            unsaid=unsaid, shown=shown,
+                                                                            select_voice=said_on_select)
     else:
         moves, motions, xml, effect_files, mvl = _converted_moveset(source.paks, archives, d, slot, place, own_moveset,
                                                                     heihachi, donor_xml, effect_files, wins, vlist,
@@ -712,7 +716,7 @@ def _name_moves8(archives, d, k, log):
 
 def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, effect_files, wins, vlist, voice_extra,
                                bon, log, step, voices8=None, slot=None, named=None, effects=None,
-                               unsaid=frozenset(), shown=None):
+                               unsaid=frozenset(), shown=None, select_voice=None):
     """The fighter's own Tekken 8 moveset converted (saved: tekken8_moveset's), with its command list -> (moveset
     bytes, motion pack bytes, item database, effect files, command list or None). Its moves are named from TTT2's
     movesets, the id maps come from those and the other Tekken 8 fighters saved with it (their moves named alike),
@@ -720,7 +724,8 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
     shared clip was made from one. Tekken 8's effects are not converted: the donor's stay (as with a stand-in).
     voices8: the TTT2 voice of each of its moves' Tekken 8 voices (tekken8/voice.py's move_voices on the banks the
     voice step built). named: TTT2's movesets, once its moves are named (_name_moves8). effects: its sound effects
-    (tekken8/sounds.py)."""
+    (tekken8/sounds.py). select_voice: the line of its select animation, (value, frame) of the property 0x82f9 that says
+    it, or None (convert/voice.py select_voice)."""
     from .tekken8 import anim, anmbin, motbin as motbin8, movelist as movelist8, movenames, panm, voice as voice8
     from .convert import disks8, effects8, trails8
     k, files, references = saved
@@ -791,7 +796,9 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
         c.unsaid = frozenset(unsaid)    # (its poses leave the donor's lines of these kinds out; its intros say its own)
         c.subtitles = shown             # (... and show its own subtitles)
         c.voices8 = voices8 or {}           # her moves' Tekken 8 voices -> the TTT2 voices of the same lines
+        c.select_voice = select_voice       # the line of her select animation
         c.effects = effects                 # her moves' sound effects (tekken8/sounds.py)
+        c.select_moves = _select_moves(source, d, converter, bon, sub)
         if snakes:                          # (their clips in part 3 of the motion pack, started as a tiger's)
             c.part3, c.opt_anims = snakes.part3(plan, bone.read(bon))
         if prefab_plan:                     # (likewise)
@@ -890,6 +897,16 @@ def _converted_tekken8_moveset(source, archives, d, place, saved, donor_xml, eff
     if mvl is None:
         sub('no command list of %s\'s own: Practice shows %s\'s' % (d.NAME, d.DONOR))
     return moves, motions, xml, effect_files, mvl
+
+
+def _select_moves(source, d, converter, bon, log):
+    """The fighter's animation on Tekken 8's select screen as moves (convert/select8.py), none if it has none or it can
+    not be read: the select screen then shows what it shows for the others."""
+    try:
+        return select8.moves(source.store, d.TEKKEN8_CODE, converter, bone.read(bon), log=log)
+    except (ValueError, KeyError, IndexError, NotImplementedError, struct.error) as error:
+        log('WARNING: the animation of the select screen could not be converted (%s)' % error)
+        return []
 
 
 def _command_ref(c):

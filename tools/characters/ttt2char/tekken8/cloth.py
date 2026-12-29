@@ -59,8 +59,8 @@ beads showing. Cloth hung from a leg grows no capsule (rig 'leg_moves'). Its sta
 (from the .tkmvst). What of
 the hair swings (HAIR_PARTS; Reina's and Azucena's hair moves 3 cm at most and stays skinned; Miary Zo's front braids,
 with their gold ornaments, and her back hair swing) has HAIR_SPRING entries and touches no capsule (convert/cloth.py
-'hair'): Lars's coat's entries hardly let it swing sideways, Lili's hair entry (Tekken 7's hanging hair, chains.py)
-holds it rigid on the head.
+'hair'): Lars's coat's entries hardly let it swing sideways, the entry of Lili's body file (once Tekken 7's hanging
+hair's, chains.py) holds it rigid on the head.
 
 Written for this project from the files themselves (no third-party code).
 """
@@ -117,8 +117,8 @@ HAIR_SPRING = dict(flags=0x60, parameters=(50.0, 70.0, 50.0), limits=(0.3, -0.3,
                                 # any chain, mm, braids / 45 cm strands / back pieces / back base): Lars's coat's
                                 # entries 28 / 91 / 54 / 77, these 68 / 240 / 132 / 235, settled 0.5 s later to Lars's
                                 # rest band; damped 20: the strands kept swinging 100-150 mm (no decay in 2.5 s); 20 and
-                                # pull back 20 with 0.6 rad: idle swings of 230 mm. Lili's hair entry (flag 0, 10 50 100,
-                                # no limits: Tekken 7's hanging hair) held them rigid on the head, 0.0 mm off
+                                # pull back 20 with 0.6 rad: idle swings of 230 mm. Lili's body file's entry (flag 0, 10 50
+                                # 100, no limits) held them rigid on the head, 0.0 mm off
 ARMS = (('L_Arm', 'L_ForeArm'), ('L_ForeArm', 'L_Hand'), ('R_Arm', 'R_ForeArm'), ('R_ForeArm', 'R_Hand'))
 KIND_SIMULATED, KIND_DRIVEN = 0, 1
 MAX_LISTS = 1 << 16

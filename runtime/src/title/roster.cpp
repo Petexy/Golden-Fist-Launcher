@@ -36,6 +36,7 @@
 #include "title/archive.h"
 #include "title/command_list.h"
 #include "title/select_grid.h"
+#include "title/select_models.h"
 
 #include <zlib.h>
 
@@ -2337,7 +2338,7 @@ PPC_FUNC(sub_044BE1EC) {
     const int k = slot_of_record(ctx.r[5]);
     if (k < 0) {
         g_outfit_bodies.remember(ctx.r[4], 0, 0);
-        sub_044BE1EC_orig(ctx, base);
+        if (!select_models::lends_moves(ctx)) sub_044BE1EC_orig(ctx, base);
         return;
     }
     const uint32_t loader = ctx.r[3], slot = ctx.r[4], record = ctx.r[5], paul_code = load(kCodes);
@@ -3862,9 +3863,16 @@ ART_SCOPE(sub_06F33D8C)
 ART_SCOPE(sub_06F3B734)
 ART_SCOPE(sub_06F4391C)
 ART_SCOPE(sub_06F4C07C)
-ART_SCOPE(sub_06F4C480)
 ART_SCOPE(sub_074AB214)
 #undef ART_SCOPE
+// (then the arts of the fighters shown as models are hidden: title/select_models.cpp)
+PPC_FUNC(sub_06F4C480_orig);
+PPC_FUNC(sub_06F4C480) {
+    const int shown = g_shown;
+    sub_06F4C480_orig(ctx, base);
+    show_added(shown);
+    cafe::title::select_models::arts_placed(ctx);
+}
 
 // The fights' HUD draws a fighter's name and faces from its texture
 // container (7c476bde, resource 176) by numbers from a table by UI position

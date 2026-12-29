@@ -17,6 +17,7 @@
 // when that is full: only so many parts a picture, and none when little is left.)
 
 #include "title/unseen.h"
+#include "title/select_models.h"
 
 #include "gpu/gpu.h"
 #include "gpu/light_wait.h"
@@ -227,11 +228,12 @@ void picture(PPCContext& ctx, uint8_t* base, uint32_t scene, uint32_t most) {
             const uint32_t of[3] = {actor, ld(part + 20), ld(part + 32)};
             // A fighter who is not seen is not skinned either: the title would draw it from its file's vertices, with other
             // fetch programs. Any buffer the GPU skins into stands for its own: nothing reads it.
+            // (One who stood on the select screen still has what it was skinned with there, and that is not the fight's way.)
             const uint32_t skin = ld(actor + 116), manager = ld(skin + 68);
             t_skin = 0;
             const uint32_t model = ld(of[1] + 20), weights = ld(model + 40);
             t_ways = fighter;
-            if ((fighter || weights != 0) && ld(skin + 12) == 0 && manager != 0) {
+            if ((fighter || (weights != 0 && ld(skin + 12) == 0)) && manager != 0) {
                 uint32_t& vertices = skinned[manager];
                 if (vertices == 0) {
                     vertices = call_guest(ctx, slot(commands, 76), {commands, 16});
@@ -298,6 +300,14 @@ bool holds(double now) {
     g_wanted = 0;
     return false;
 }
+// (All of the scene is unseen then, the title's own render too: nothing says it is over but the picture's end.)
+void select_try(PPCContext& ctx, uint8_t* base, uint32_t scene, uint32_t token) {
+    const uint32_t commands = ld(scene + 16);
+    if (commands == 0 || ld(scene + 124) != 0 || ld(commands + 28) != 0) return;
+    const PPCContext before = ctx;
+    mark(ctx, base, commands, gpu::kUnseenSelect, token);
+    ctx = before;
+}
 void next_match() {
     ++g_match;
     g_gave_up = false;
@@ -338,6 +348,7 @@ namespace un = cafe::title::unseen;
 
 PPC_FUNC(sub_089B5CB8) {
     un::scene(ctx, base, ctx.r[3]);
+    if (const uint32_t token = cafe::title::select_models::trying()) un::select_try(ctx, base, ctx.r[3], token);
     sub_089B5CB8_orig(ctx, base);
 }
 PPC_FUNC(sub_08998844) { // is the actor visible?
