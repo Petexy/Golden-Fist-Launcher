@@ -61,6 +61,7 @@ constexpr uint32_t kSystem = 0x1084FEBC;    // +16 the random numbers' state, +7
 constexpr uint32_t kSituation = 0x108A3C00; // the situation's kind
 constexpr uint32_t kCustomize = 27;
 constexpr uint32_t kNoRecord = 139;
+constexpr uint32_t kSolo = 2; // a side's play style: 1 a tag team, 2 one fighter, 3 Pair Play
 constexpr uint32_t kRenderCamera = 17;      // the fight's camera, in the manager's list (+324)
 
 // A player's fields.
@@ -98,7 +99,7 @@ struct Place {
 };
 constexpr Place kPlaces[2] = {{0.086f, 0, 60}, {0.188f, -700, 0}};
 constexpr float kEyeAt[3] = {0, 1290, 5200}, kLooksAt[3] = {0, 1165, 0}, kLens = 28.8f; // (the lens: degrees across the picture)
-constexpr int kHidden = 12;  // frames a fighter moves unseen first: his hair and clothes come to rest
+constexpr int kHidden = 20;  // frames a fighter moves unseen first: his hair and clothes come to rest
 constexpr float kFlash = 12; // frames a fighter comes out of the white
 constexpr float kArtFades = 12; // ... and his art fades
 
@@ -175,10 +176,11 @@ Cast& cast() {
 
 // The record picked for a slot (kNoRecord: none yet, or the second of a
 // solo team, whose record repeats the first's).
-uint32_t picked(uint32_t screen, uint32_t slot) {
+uint32_t picked(PPCContext& ctx, uint32_t screen, uint32_t slot) {
     if (const Cast& c = cast(); !c.fours.empty()) return c.fours[c.at][slot];
     const uint32_t logic = ld(screen + 108), cursor = logic ? ld(logic + (slot & 1 ? 56 : 48)) : 0;
     if (!cursor || (slot >> 1) >= ld(cursor + 360)) return kNoRecord;
+    if (slot >> 1 && call(ctx, ld(ld(cursor) + 116), {cursor}) == kSolo) return kNoRecord;
     return ld(cursor + 372 + 4 * (slot >> 1));
 }
 
@@ -431,7 +433,7 @@ void frame(PPCContext& ctx, uint32_t screen) {
     if (!models || !loader() || !system) return;
     const uint32_t random[2] = {ld(system + 16), ld(system + 20)};
     for (uint32_t slot = 0; slot < 4; ++slot) {
-        const uint32_t record = picked(screen, slot), player = call(ctx, 0x05C5EF74, {slot});
+        const uint32_t record = picked(ctx, screen, slot), player = call(ctx, 0x05C5EF74, {slot});
         Slot& s = g_slots[slot];
         if (record != s.record) s = {record};
         if (!s.placed) {
@@ -458,7 +460,8 @@ void frame(PPCContext& ctx, uint32_t screen) {
             s.clip = 0;
             start_move(ctx, player, kStance);
         }
-        st(player + kShown, s.frames >= kHidden);
+        st(player + kShown, 1); // (from the start, at first quite transparent: only of one who is shown the hair and clothes move)
+        stf(player + kColour + 12, s.frames < kHidden ? 0.0f : 1.0f);
         const float gain = 1 + 14 * std::pow(std::max(0.0f, 1 - static_cast<float>(std::max(0, s.frames - kHidden)) / kFlash), 2.0f);
         for (uint32_t i = 0; i < 3; ++i) stf(player + kColour + 4 * i, gain);
         const float away[3] = {-side * 3000, 1500, 300};
