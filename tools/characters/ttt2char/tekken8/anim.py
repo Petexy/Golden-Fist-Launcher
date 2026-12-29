@@ -232,7 +232,8 @@ class Converter:
     def pose(self, anim):
         """The clip's source pose: (world rotations {joint: (F, 3, 3)}, root (F, 3) mm, displacement (F, 3) mm,
         yaw (F,), the leg (mm) its root is measured against, joints {name: panm.Joint}). The joints keep the
-        fighter's own lengths (the clip's other translations are its authoring rig's); only the root moves."""
+        fighter's own lengths (the clip's other translations are its authoring rig's); only the root moves. A clip
+        whose root is its rig's too says so by the leg of it (.leg: convert/select8.py)."""
         J, WR, Wp = self.fk(anim)
         sub, F = self.sub, anim.frames
         world = {n: WR[:, sub.index[n]] for n in set(DRIVERS.values())}
@@ -243,7 +244,7 @@ class Converter:
             yaw = np.arctan2(m[:, 0, 2], m[:, 2, 2])
         else:
             yaw = np.zeros(F)
-        return world, root, D, yaw, LEGACY_LEG if anim.legacy else self.own_leg, J
+        return world, root, D, yaw, LEGACY_LEG if anim.legacy else getattr(anim, 'leg', None) or self.own_leg, J
 
     def channels(self, anim, roots=None, snakes=None, ground=False, shift=None, twist=None, skip=0, lift=None):
         """(TTT2 body channel values (F, 23, 3), info {'frames', 'leg', 'root_scale', 'pairs'}) of a panm.Animation;

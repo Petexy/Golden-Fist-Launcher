@@ -3111,11 +3111,12 @@ n the (count - 1 - n)-th of category 6, and both games number shouts alike
 (short, medium, long, then the others), so the importer fills the donor's
 tones by its voice list: shout n gets the Tekken 7 fighter's shout n, and
 shouts past the donor's count are tones appended to the bank
-(`character.ini` `voice_extra`), which the port adds to the fighter's voice
-list (answering `sub_0796F4C0` and lending the list and its counts to
-`sub_0796F218`). The added fighter's bank keeps the donor's layout, so the
-port gives it the donor's voice list with its ids pointing at copies of the
-donor's sound table entries (an extended table, new ids above the ones
+(`character.ini` `voice_extra`; the last one of a Tekken 8 fighter is the line
+of Tekken 8's select animation, `convert/voice.py` `append_select`), which the
+port adds to the fighter's voice list (answering `sub_0796F4C0` and lending the
+list and its counts to `sub_0796F218`). The added fighter's bank keeps the
+donor's layout, so the port gives it the donor's voice list with its ids
+pointing at copies of the donor's sound table entries (an extended table, new ids above the ones
 `sub_079E5CD0` remaps) whose bank is the id bound to it and whose win quotes
 come after its shouts. Win quotes are played by tone of the se_Dwi bank
 (property 0x82f9, value 0x0E003000 | tone, `sub_07753DA0`: the port adds
@@ -3684,6 +3685,29 @@ to, or the fighter's legs at its edge; a pose that runs off is followed
 as far as it goes, a stride a frame). The command
 list is converted from Tekken 7's (both games keep an MVLT
 file of names, commands in nine languages and demos given as pad inputs).
+
+A Tekken 8 fighter's animation on Tekken 8's character select screen
+(`convert/select8.py`) becomes two moves at the end of his moveset, behind
+every other, so that no number changes: `T8_select_l` for the left side of
+the picture and `T8_select_r` for the right (Tekken 8's
+`<code>_cha_select02` and `.._select02_2p`). The port's select screen looks
+for them by name (`title/select_models.cpp`); no other move leads to them, and
+a pack without them shows what other fighters show. They are Unreal
+animations, not clips of the moveset's bank: `tekken8/ue5anim.py` reads
+them, and they go through the same conversion as his moves' clips, measured
+against the leg of the clip's own rig and with the soles brought to the
+floor. The fighter looks along his own forward, which is to point against the
+camera's view; the chest is turned off it on purpose, and he may walk. Where
+the right side's clip is the left one mirrored but for some joints, the left
+one is mirrored whole (Miary Zo: Tekken 8 plays only the face of the second,
+whose left arm stands stiffly up). Each move is as long as its clip, hits nothing and ends in the stance (from the
+clip's last pose, which Tekken 8 holds in a loop that is not imported).
+Its properties start Tekken 8's fingers (0x82db, 0x82dc) and say his line
+(0x82f9) at the frame Tekken 8 does: the line is a tone of its own behind the
+shouts in his bank, as loud as the lines of his moves (`convert/voice.py`
+`append_select`). It is done for every Tekken 8 fighter who has both clips
+(Azazel and Angel Jin have none), with no switch in a definition.
+
 The voice is decoded from Tekken 7's Wwise banks (IMA ADPCM), re-encoded as
 DSP ADPCM where the donor's banks use it, and laid out like the donor's
 banks. The pictures: every layout with per-fighter labels gets the

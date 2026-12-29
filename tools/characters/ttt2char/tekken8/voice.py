@@ -32,6 +32,14 @@ escapes. Her moves also say lines of other kinds (Attack_Line_*, Charge, Laugh, 
 ones the moves of a moveset play clips of their own ('line'), shouts after hers; move_voices gives the converter the
 TTT2 voice of each.
 
+A fighter picked on Tekken 8's character select screen says a line too, Play_VO_<code>_cha_select02 (one medium, mono,
+in the language of the others). It is no sound of the animation asset (<code>_cha_select02 has no notifies): the
+sequence of the decision, <code>_chs_00_AnimDecision (the left side; _01_ the right one, alike), plays the animation and
+has a Wwise track with a section for the line and one for the sound effects (Play_SE_<code>_cha_select02), all of them
+from its first tick on. The line's delay is silence at the start of its medium (Reina's 0.46 s, Clive's 2.07 s): cut
+off, and the frame moved on by as much (SelectLine; the title's sound memory is small, and on its select screen a voice
+waits for the announcer).
+
 Written for this project from the files themselves (no third-party code).
 """
 import collections
@@ -74,6 +82,15 @@ LINE = ('line', None)               # the kind of the other lines moves say (add
 UNSAID = ('RageArt',)               # line kinds only Rage Arts say (not converted: the definitions' drop_moves)
 LIST_END = 1100                     # a begin or end property list's last row
 ROUND_START = 0                     # the alias slot of the round-start move
+# The line of the select animation (see above): its event, the sequence that plays it (the * a folder: the DLC
+# fighters' are in polaris01/ and on), the silence kept around it (seconds) and the animation's frames a second
+SELECT_EVENT = 'Play_VO_%s_cha_select02'
+SELECT_SEQUENCE = 'Polaris/Content/cinematics/chara_select/*/%s_chs_00_AnimDecision.uasset'
+SELECT_MARGINS = (0.05, 0.25)
+SELECT_RATE = 60
+
+# clip: (event name, rate, int16 [1, samples]); frame: the animation's frame it starts at (its first is 1)
+SelectLine = collections.namedtuple('SelectLine', 'clip frame')
 
 
 class Clips:
@@ -136,6 +153,18 @@ class Clips:
         self.sound_ids = borrowed_ids(code, self.sound_ids,
                                       [(other, sound_data(store, other, self.skipped)) for other in voices_from],
                                       self.events.name)
+        self.select = self.select_line()                           # (no kind: only the select animation says it)
+
+    def select_line(self):
+        """The SelectLine of the fighter's select animation in Tekken 8, or None when he has none."""
+        name = self.events.name(SELECT_EVENT % self.code)
+        start = select_start(self.events.store, self.code, name, self.skipped) if name else None
+        clip = self.clip(name) if start is not None else None
+        if clip is None:
+            return None
+        _, rate, audio = clip
+        audio, frames = from_frame(audio, rate)
+        return SelectLine((name, rate, audio), 1 + int(round(start * SELECT_RATE)) + frames)
 
     def clip(self, name, kind=None):
         """Event `name`'s clip (name, rate, int16 [channels, samples]): its mono medium (a voice line played with
@@ -252,6 +281,41 @@ def trim(audio, rate, margins=LINE_MARGINS):
     start = max(0, loud[0] - int(round(margins[0] * rate)))
     end = min(audio.shape[1], loud[-1] + 1 + int(round(margins[1] * rate)))
     return audio[:, start:end]
+
+
+def from_frame(audio, rate, margins=SELECT_MARGINS):
+    """(audio, frames): a clip without the silence before and after its sound beyond the margins, as trim, but whole
+    frames of the animation cut off before it: so many that what is left starts on a frame."""
+    loud = np.nonzero(np.abs(audio.astype(np.int32)).max(0) > SILENT)[0]
+    frames = max(0, int((loud[0] / rate - margins[0]) * SELECT_RATE + 1e-6)) if len(loud) else 0
+    start = int(round(frames * rate / SELECT_RATE))
+    return trim(audio[:, start:], rate, (audio.shape[1] / rate, margins[1])), frames
+
+
+def select_start(store, code, event, skipped=None):
+    """The time (s) in the fighter's select animation at which Tekken 8 starts `event`: where the section of the
+    decision's sequence that plays it begins (the animation begins with the sequence). None when the sequence does not
+    play it; 0 (noted in `skipped`) when it cannot be read: all the known ones play it from the start."""
+    path = next(iter(store.find(SELECT_SEQUENCE % code)), SELECT_SEQUENCE % code)
+    try:
+        pkg = store.package(path)
+        scene, starts = None, []
+        for export in pkg.exports:
+            if export.class_name == 'MovieScene':
+                scene = uprops.read(pkg, export)[0]
+            elif export.class_name == 'MovieSceneAkAudioEventSection':
+                props = uprops.read(pkg, export)[0]
+                if (props.get('Event') or '').rsplit('.', 1)[-1].lower() == event.lower():
+                    starts.append(props['SectionRange']['LowerBound']['Value']['Value'])
+        if not starts:
+            return None
+        rate = scene['TickResolution']
+        first = scene['PlaybackRange']['LowerBound']['Value']['Value']
+        return max(0, min(starts) - first) * rate.get('Denominator', 1) / rate['Numerator']
+    except (KeyError, TypeError, ValueError, NotImplementedError, OSError, struct.error, zen.ParseError) as error:
+        if skipped is not None:
+            skipped.append((path, str(error) or 'not read'))
+        return 0.0
 
 
 def borrowed_ids(code, ids, others, has_event):
