@@ -230,6 +230,10 @@ void default_heap_free(PPCContext& ctx, uint32_t block) {
     call_guest(ctx, *guest<be<uint32_t>>(g_free_slot), {block});
 }
 
+uint32_t default_heap_room(uint32_t alignment) {
+    return MEMGetAllocatableSizeForExpHeapEx(g_base_heaps[1], static_cast<int32_t>(alignment));
+}
+
 // Base heaps as the OS creates them before the title starts: MEM1 and the
 // foreground bucket as frame heaps, the rest of MEM2 as the default
 // expanded heap.

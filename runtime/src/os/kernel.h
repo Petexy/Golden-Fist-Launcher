@@ -116,6 +116,8 @@ void ticks_to_calendar_time(int64_t ticks, uint32_t calendar);
 // MEMFreeToDefaultHeap pointers the title may have replaced.
 uint32_t default_heap_alloc(PPCContext& ctx, uint32_t size, uint32_t alignment);
 void default_heap_free(PPCContext& ctx, uint32_t block);
+// The largest block the OS's default heap (what is left of MEM2) has for that alignment now.
+uint32_t default_heap_room(uint32_t alignment);
 
 // Starts the game's main thread running `entry` and waits for the process to
 // exit; returns the exit code.

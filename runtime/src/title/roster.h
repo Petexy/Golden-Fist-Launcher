@@ -41,6 +41,9 @@ void prepare_subtitles();
 // the title's thread that runs the menu: in the main menu no fight is loading.
 void fighter_detail_settings();
 
+// Whether this run has added fighters at all (known before the title's first instruction).
+bool any_added();
+
 // The added fighter (its number: its pack's slot) a fighter (a player
 // struct) is, or -1.
 int added_slot(uint32_t player);

@@ -1713,6 +1713,8 @@ constexpr uint32_t kPlayerSelectId = 84, kPlayerAnimator = 7944;
 } // namespace
 
 // The added fighter (its slot) a fighter is, or -1.
+bool any_added() { return g_active; }
+
 int added_slot(uint32_t player) { return player ? slot_of_id(load(player + kPlayerSelectId)) : -1; }
 
 std::string_view added_code(uint32_t player) {

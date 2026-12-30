@@ -571,6 +571,13 @@ target_compile_features(effect_room_test PRIVATE cxx_std_20)
 target_compile_options(effect_room_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME effect_room_test COMMAND effect_room_test)
 
+# Graphics memory for added fighters (title/graphics_room.h); what the title was measured to take.
+add_executable(graphics_room_test graphics_room_test.cpp)
+target_include_directories(graphics_room_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(graphics_room_test PRIVATE cxx_std_20)
+target_compile_options(graphics_room_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME graphics_room_test COMMAND graphics_room_test)
+
 # The developer's customization record (title/test_record.h); made-up items and colours.
 add_executable(test_record_test test_record_test.cpp)
 target_include_directories(test_record_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
