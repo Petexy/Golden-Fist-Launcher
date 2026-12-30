@@ -2279,6 +2279,16 @@ model stands there.
   stance; is one late, the pictures stay. The title has set the fight up by
   then: the players' records are kept and put back when the screen is over, so
   the fight begins as without the models.
+  The screen can be over before anyone stands there: the pictures come 128
+  frames after its movie starts, + ends it at once, and the title counts its
+  240 frames from the first even while the movie waits for its pictures (they
+  were once 2.7 s late from a busy disk). The players are therefore lent only
+  when somebody is there, and the end is counted from the first draw after its
+  last frame, at the latest with the fight's first draw
+  (`title/versus_picture.h`, versus_picture_test). While they are lent the
+  fight's counters (`sub_052FBDC4`: life bars, names, timer, DAMAGE) are not
+  drawn; before this they were lent from the movie's start and in such a fight
+  never given back, so it had none of them to its end.
   Two things of the coming fight are made ready behind it, and both had to
   learn of the models: a fighter who stood on the select screen still has the
   vertices of there, so the unseen drawing gives every fighter its stand-in

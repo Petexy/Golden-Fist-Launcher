@@ -529,6 +529,13 @@ target_compile_features(select_grid_test PRIVATE cxx_std_20)
 target_compile_options(select_grid_test PRIVATE -UNDEBUG -Wall -Wextra)
 add_test(NAME select_grid_test COMMAND select_grid_test)
 
+# When the VS screen's models have the players, and that the fight gets them back.
+add_executable(versus_picture_test versus_picture_test.cpp)
+target_include_directories(versus_picture_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)
+target_compile_features(versus_picture_test PRIVATE cxx_std_20)
+target_compile_options(versus_picture_test PRIVATE -UNDEBUG -Wall -Wextra)
+add_test(NAME versus_picture_test COMMAND versus_picture_test)
+
 # An added fighter's play record (title/record_store.h): the port's own file per fighter code; made-up rows.
 add_executable(record_store_test record_store_test.cpp)
 target_include_directories(record_store_test PRIVATE ${CMAKE_SOURCE_DIR}/runtime/src)

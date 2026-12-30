@@ -34,6 +34,7 @@
 
 #include "title/select_light.h"
 #include "title/select_voice.h"
+#include "title/versus_picture.h"
 
 #include "cafe/export.h"
 #include "cafe/ppc_ops.h"
@@ -862,20 +863,17 @@ void versus_frame(PPCContext& ctx, uint32_t movie) {
     if (movie != last) last = movie, state = -1, reset();
     const uint32_t root = root_of(ctx, movie);
     uint32_t records[4];
-    bool ready = root != 0;
     int now = static_cast<int>(ld(movie + 20)) << 8 | static_cast<int>(ld(kSituation)) << 16;
     for (uint32_t slot = 0; root && slot < 4; ++slot) {
         const uint32_t clip = call(ctx, 0x08C5A6F0, {root, kVersusArts[slot]});
         records[slot] = clip && ld8(clip + 202) ? ld(mode + 428 + 4 * slot) : kNoRecord; // (not to be seen: nobody there)
         if (records[slot] == kNoRecord) continue;
-        const bool here = loaded(ctx, slot, records[slot]);
-        now |= 1 << slot | (here ? 16 << slot : 0);
-        ready = ready && here;
+        now |= 1 << slot | (loaded(ctx, slot, records[slot]) ? 16 << slot : 0);
     }
     if (trace() && now != state)
         std::fprintf(stderr, "ttt2: select models: VS screen %u: state %d, there %X, loaded %X, situation %d; records %u %u %u %u\n", ld(movie + 16), now >> 8 & 255, now & 15, now >> 4 & 15, now >> 16, records[0],
                      records[1], records[2], records[3]);
-    ready = ready && now == state; // (all four arts are there for a moment, a solo fighter's too)
+    const bool ready = versus_stands(now == state, now & 15, now >> 4 & 15); // (all four arts are there for a moment, a solo fighter's too)
     state = now;
     if (!ready || ld(movie + 20) != 3) return;
     if (g_kept[0].player == 0 || ld(kSituation) != kCustomize) { // (the first time; or the title has set the fight up since)
@@ -888,8 +886,8 @@ void versus_frame(PPCContext& ctx, uint32_t movie) {
         g_situation = ld(kSituation);
     }
     frame(ctx, records, true);
-    if (!g_scene) return;
     g_runs = 3; // (the title may draw more than once until the next)
+    if (!g_scene) return;
     take_arts(ctx, movie, kVersusArts, kVersusNames);
 }
 } // namespace
@@ -985,9 +983,10 @@ PPC_FUNC(sub_052FBDC4) { // the fight's counters draw (sprite::battle::MainTcb; 
 }
 
 PPC_FUNC(sub_085195C0) { // the title draws (r4: which layers; 4 the 3D scene): the match without that one while it loads
-    if (ctx.r[4] == kNoScene && scene_on()) {
-        if (--g_runs < 0) versus_over(); // (its frames are over)
-        else {
+    const bool fight = ctx.r[4] != kNoScene, lent = g_kept[0].player != 0;
+    if (lent || (scene_on() && !fight)) {
+        if (cafe::title::versus_ends(g_runs, fight)) versus_over(); // (its frames are over, whether they stood there or not)
+        else if (scene_on()) {
             cafe::title::select_light::screen_drawn();
             draw(ctx, ctx.r[3], ctx.r[4]);
             return;
