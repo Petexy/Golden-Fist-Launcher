@@ -77,6 +77,10 @@ ART = {
     'costume': _UI + '/CS_CH_SLOT/CS_CH_SLOT_NSA_01',
 }
 
+# His intro on player 1's side: he holds his bat out to the partner's side, so he stands this much farther from the partner
+# (convert/shots.py).
+INTROS = {'srm': {'out': 350.0}}
+
 VOICE_PREFIX = 'na'
 # his Tekken 7 intros last 7 to 12 s and his words come at their end, after TTT2's 6 s: he never said them. The quiet
 # seconds before them are left out (convert/voice.shorten; from, to)

@@ -20,8 +20,8 @@ import types
 from . import InputError, improved, pack, shared, source as sources
 from .characters import CHARACTERS, GAMES, definition, game_of
 from .convert import art, chains, cloth, effects as fx, face, farlines, gauge, idmaps, itemdb, model, move_overrides, movelist, \
-    movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, snakes8, sounds, subtitles, summons8, \
-    tagsystem, talk, tiger, voice, wardrobe, weapons
+    movelist_rows, moveset, namecall, outfits, particles, prefabs8, select8, shots, snakes8, sounds, subtitles, \
+    summons8, tagsystem, talk, tiger, voice, wardrobe, weapons
 from .tekken7 import tkmvst
 from .tekken8 import movelist as movelist8, sounds as sounds8
 from .tekken7.autodump import FILES, unread
@@ -561,6 +561,13 @@ def _run(name, tekken7, movesets, game, out, log, make_shared, files, tekken8, m
                                                                     heihachi, donor_xml, effect_files, wins, vlist,
                                                                     voice_extra, opt_anims, part3, bon, log, step,
                                                                     effects, unsaid=unsaid, shown=shown)
+
+    if not stand_in(d) and getattr(d, 'CAMERA', None) is None:      # (its face in the close-up of the title's intros;
+                                                                    # with CAMERA the port makes the shots. Before
+                                                                    # _talking: a line's face lasts as long as its pose)
+        moves, motions, _ = shots.filmed(moves, motions, bon, (
+            archives.entry('data006', d.DONOR_ROW), archives.entry('data005', d.DONOR_ROW),
+            archives.read_name(d.DONOR + '.bon')), log=lambda s: log('         ' + s), intros=getattr(d, 'INTROS', None))
 
     moves, motions, changed, lids = face.retarget(moves, motions, bone.read(bon),
                                                   bone.read(archives.read_name(d.DONOR + '.bon')),
