@@ -31,7 +31,19 @@ DONOR = 'lar'                 # Lars Alexandersson: a slim male skeleton
 DONOR_ROW = 38
 
 _ITEM = '/Game/Character/Item'
+# His forearms, hands, thighs and shins are dyed another red (0.205 0.017 0) than his chest and arms (0.665 0.069
+# 0.053); in his own Tekken 7 picture they are nearly one red (shin 115 24 1, thigh 114 24 3, belly 125 21 12), here,
+# three times as dark in the numbers, they were brown boots and gloves: this one comes out at 149 to the chest's 178
+_RED = {'r': 0.46, 'g': 0.047, 'b': 0.03, 'a': 1.0}
+# His hoses' olive (0.18 0.152 0.121) comes out khaki (98 84 66) where the picture has a dark grey (75 78 66 along
+# them); his visor's pink (0.675 0.365 0.313: 155 103 89) is a dark brown glass in his portraits (90 45 38), over which
+# his six lamps glow
+_HOSE, _VISOR = {'r': 0.11, 'g': 0.112, 'b': 0.098, 'a': 1.0}, {'r': 0.2, 'g': 0.085, 'b': 0.066, 'a': 1.0}
 TEKKEN7 = {
+    'colours': {'MI_CH_crz_bdl_1p_02': {'Color02': _RED}, 'MI_CH_crz_bdl_1p_03': {'Color01': _RED},
+                'MI_CH_crz_bdu_1p_05': {'Color02': _RED}, 'MI_CH_crz_bdu_1p_06': {'Color01': _RED},
+                'MI_CH_crz_bdu_1p_02': {'Color01': _HOSE},
+                'MI_CH_crz_hed_1p_01': {'Color03': _VISOR}, 'MI_CH_crz_face': {'Color03': _VISOR}},
     'costume': _ITEM + '/Sets/CRZ/CS_CRZ_DefaultCos1P',
     'costume_2p': _ITEM + '/Sets/CRZ/CS_CRZ_DefaultCos2P',
     'parts': [
@@ -51,6 +63,11 @@ MESHES = {
 }
 
 MATERIALS = {}
+
+# his reds are deeper in his own Tekken 7 pictures (104 13 0 to 139 28 16) than his materials' numbers and the lamps
+# that suit the other sixteen make them (170 47 42; his forearms, 124 40 0, came out brown): over his pictures' reds
+# 1.4 fits best, over all seventeen's 1.1, hardly better than 1
+DEEP = 1.4
 
 # the material templates: Jun's (they are only shaders; the textures are his)
 TEMPLATES = {
@@ -95,6 +112,9 @@ MOVESET = {
 
 # Tekken 7 simulates the five tubes on his back as chains its mesh models 2.6 m straight out behind him (its physics
 # arcs them over his shoulders): left out (the triangles skinned to them, convert/model.py HIDE).
-SKIN_HUE = 'own'              # his red skin keeps its hue (skin.py)
 HIDE = [('bdu', 'HLP_L_CollarBone__offset_OPT001'), ('bdu', 'HLP_R_CollarBone__offset_OPT001'),
         ('bdu', 'Spine2__offset_OPT001'), ('bdu', 'Spine2__offset_OPT009'), ('bdu', 'Spine2__offset_OPT017')]
+
+# His armour: the plates' material -> the materials of his suit under them, which moves with them (convert/plates.py)
+PLATES = {'MI_CH_crz_bdu_1p_01': ('MI_CH_crz_bdu_1p_05', 'MI_CH_crz_bdu_1p_04'),
+          'MI_CH_crz_bdl_1p_01': ('MI_CH_crz_bdl_1p_02',)}

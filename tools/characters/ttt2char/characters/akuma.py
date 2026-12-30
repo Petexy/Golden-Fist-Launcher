@@ -55,6 +55,10 @@ MESHES = {
 
 MATERIALS = {}
 
+# his body's texture is white where his arms join it, seen as a greenish patch at the edge of his torn sleeves, and a
+# blue green vein runs down his arm: in Tekken 7's own picture both are of his skin's colour (convert/skin.py even)
+SKIN_EVEN = ('MI_CH_mrx_skin_body', 'MI_CH_mrx_skin_arm')
+
 # the material templates: Jun's (they are only shaders; the textures are his)
 TEMPLATES = {
     'skin': ('jun.nud', 'ude_A_O_OBJ', 0),

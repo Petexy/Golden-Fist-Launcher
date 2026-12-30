@@ -14,6 +14,9 @@ from ..ttt2.archive import key_of
 
 MAX_PRESETS = 14  # native builder caps total rows at fourteen, including customization rows
 TEXTURE_STRIDE = 16
+# the bytes of an outfit's textures a fight loads, at most (the base body's: model.TEXTURE_BUDGET): a little less, for
+# up to fourteen of them lie on the disk (Kazumi with her nine 178 MB, Katarina with her ten 172)
+TEXTURE_BUDGET = 8 << 20
 # Pack metadata persists these codes: never derive them from roster ordering.
 PREFIXES = {
     'kzm': 'kz', 'dnc': 'ob', 'elz': 'oc', 'ita': 'od', 'mrx': 'oe',
@@ -180,7 +183,8 @@ def build(paks, archives, rpx, base, slot, xml, springs, body, standing=None, lo
             else:
                 d = definition(paks, base, costume)
                 mesh, textures, skeleton, _, cloth_springs = model.convert(paks, archives, d, slot, log=log,
-                                                                           standing=standing)
+                                                                           standing=standing,
+                                                                           texture_bytes=TEXTURE_BUDGET)
                 mop = springs(skeleton, cloth_springs)
             d.ART = dict(base.ART, costume=base.ART['costume'].rsplit('_', 1)[0] + '_' +
                          preview_suffixes.get(preset, getattr(base, 'PRESET_PREVIEWS', {}).get(preset, preset.upper())))

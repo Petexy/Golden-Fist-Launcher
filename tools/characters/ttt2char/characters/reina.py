@@ -41,6 +41,13 @@ REVISION = 10
 TEKKEN8 = {
     'costume': '1p',
     'costume_2p': '2p',
+    # her shoulder came through the white stripe of her jacket: the skin it hides lies 4 mm deeper (convert/covered.py;
+    # her top does not: its strap's edges came up there instead, two dark lines)
+    'covered': {'parts': ('bdf',), 'stay': tuple('MI_CH_zbr_' + m for m in (
+        'bdu_1p_outerwear', 'bdu_1p_sleeve', 'bdu_1p_innerwear_gloves', 'bdl_1p_pants_boots'))},
+    # her coat's nylon (body and sleeves): a stronger, narrower highlight than its roughness (0.7, a wool's) gives:
+    # Tekken 8's is anisotropic, white streaks down its folds over black and purple; TTT2 drew a wide grey haze
+    'shine': {'MI_CH_zbr_bdu_1p_' + m: (None, 1.6, 1.0, None, 1.6, 0.85) for m in ('outerwear', 'sleeve')},
 }
 
 # part -> (TTT2 mesh name, the bone the mesh is bound to as a whole, draw order)
@@ -54,7 +61,6 @@ MESHES = {
 # Only exceptions: tekken8/bake.classify picks the kind from the material's base material and name.
 MATERIALS = {
     'MI_CH_zbr_add_tealine': None,                # the wet line along the lower eyelids (an additive layer)
-    'MI_CH_zbr_eye_ao': None,                     # the eyes' ambient occlusion shell (a blurred dark layer)
     'MI_Cal_Mesh': None,                          # an invisible mesh the game measures the body with
 }
 

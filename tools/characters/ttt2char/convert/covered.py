@@ -10,11 +10,14 @@ front sample's plane, so a sloped surface does not hide itself and a plate a mil
 mark() gives the decimation those hidden in the bind pose, and either with the limbs bent as well or painted black, to take
 first, trim() takes the rest of them from its result, and mark's map of the texels that show lets paint() take the black
 out of those that do not, for what the kept triangles hold of them. Pieces that move apart from what they cover (a mantle)
-are named `moving`: they neither go nor hide anything.
+are named `moving`: they neither go nor hide anything. Under a jacket that swings nothing may go: with `stay` naming
+the costume's outer materials, which hide but stay as they are, the other materials' hidden vertices only sink by UNDER
+(Reina's shoulder lay 2 mm under her jacket and came through its white stripe).
 
 Written for this project (no third-party code).
 """
 import math
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -31,6 +34,7 @@ UNDER = 4.0             # mm: how far the other vertices nothing shows at bind g
                         # both are decimated, each its own way (Clive's corset: a dark slash); seen in a bend, 4 mm do not show
 SHOWN_SIZE = 1024       # a material's map of the texels shown has this many cells a side
 FILL_STEPS = 512
+THREADS = 4             # the directions are looked along on this many threads
 _BARY = np.array([(i, j, 6 - i - j) for i in range(7) for j in range(7 - i)], np.float64) / 6.0
 
 
@@ -73,7 +77,9 @@ def _seen(corners, sides):
     face /= np.maximum(np.linalg.norm(face, axis=1, keepdims=True), 1e-12)
     points, owner, weights = _samples(corners)
     seen, faced = np.zeros(len(points), bool), np.zeros(len(points), bool)
-    for d in _views():
+
+    def view(d):
+        """The samples that show from direction d."""
         up = np.array([0.0, 0.0, 1.0]) if abs(d[1]) > 0.9 else np.array([0.0, 1.0, 0.0])
         x = np.cross(up, d)
         x /= np.linalg.norm(x)
@@ -81,7 +87,7 @@ def _seen(corners, sides):
         c = face @ d
         at = np.nonzero((c > FACING)[owner])[0]
         if not len(at):
-            continue
+            return at, at
         p, o = points[at], owner[at]
         u, v, z = p @ x, p @ y, p @ d
         cu, cv = np.floor(u / CELL).astype(np.int64), np.floor(v / CELL).astype(np.int64)
@@ -96,8 +102,11 @@ def _seen(corners, sides):
         slope_u, slope_v = n @ x / (n @ d), n @ y / (n @ d)
         plane = z[f] - slope_u * (u - u[f]) - slope_v * (v - v[f])
         shows = at[z >= plane - ABOVE]
-        seen[shows] = True
-        faced[shows[c[owner[shows]] >= FACED]] = True
+        return shows, shows[c[owner[shows]] >= FACED]
+    with ThreadPoolExecutor(THREADS, thread_name_prefix='covered') as pool:     # (numpy lets go of the interpreter)
+        for shows, facing in pool.map(view, _views()):
+            seen[shows] = True
+            faced[facing] = True
     return owner, weights, seen, faced
 
 
@@ -109,13 +118,70 @@ def hidden(corners, sides):
     return ~shows
 
 
-def paint(rgb, shown):
+def faced_share(corners, sides):
+    """How much of each triangle (as _seen) shows from a direction it faces by FACED at least -> (t,) in 0..1."""
+    owner, _, _, faced = _seen(corners, sides)
+    return np.bincount(owner[faced], minlength=len(corners)) / np.maximum(np.bincount(owner, minlength=len(corners)), 1)
+
+
+def under(corners, over):
+    """The triangles (corners (t, 3, 3) in mm) that the surfaces `over` (the same, their corners' order giving their
+    drawn side) hide from every one of _views() -> bool (t,): hair under a scarf or a hat. Hair hides no hair here: its
+    strands are cut out of its cards."""
+    points, owner, _ = _samples(corners)
+    seen = np.zeros(len(points), bool)
+    lids, lid, _ = _samples(over)
+    face = _faces(over)
+    face /= np.maximum(np.linalg.norm(face, axis=1, keepdims=True), 1e-12)
+    for d in _views():
+        x = np.cross(np.array([0.0, 0.0, 1.0]) if abs(d[1]) > 0.9 else np.array([0.0, 1.0, 0.0]), d)
+        x /= np.linalg.norm(x)
+        y = np.cross(d, x)
+        q = lids[(face @ d > FACING)[lid]]
+        cells = [np.floor(np.stack([a @ x, a @ y], 1) / CELL).astype(np.int64) for a in (points, q)]
+        low = np.minimum(cells[0].min(0), cells[1].min(0) if len(q) else cells[0].min(0))
+        size = np.maximum(cells[0].max(0), cells[1].max(0) if len(q) else cells[0].max(0)) - low + 1
+        at, lid_at = ((c - low) @ np.array([size[1], 1]) for c in cells)
+        top = np.full(int(size.prod()), -np.inf)
+        np.maximum.at(top, lid_at, q @ d)
+        seen |= points @ d >= top[at] - ABOVE
+    shows = np.zeros(len(corners), bool)
+    shows[owner[seen]] = True
+    return ~shows
+
+
+def hair_under(k, log=print):
+    """Takes what no eye sees of a loaded Tekken 7 fighter's hair (parts 'har') under the headwear ('hed') out of it:
+    Shaheen's lies 1 to 5 mm under his scarf, and decimated, each its own way, it came through at the temples as black
+    holes (290 of his 972 triangles; 90 under Master Raven's band, none under ears and ribbons). k is changed."""
+    pos, nrm = k['prims'][0]['pos'], k['prims'][0]['nrm']
+    over = [p['tris'] for p in k['prims'] if p['part'] == 'hed']
+    if not over:
+        return
+    over = np.concatenate(over)
+    back = (_faces(pos[over]) * nrm[over].sum(1)).sum(1) < 0     # (their corners the way their normals look)
+    over = np.where(back[:, None], over[:, ::-1], over)
+    gone = 0
+    for p in k['prims']:
+        if p['part'] == 'har' and len(p['tris']):
+            keep = ~under(pos[p['tris']], pos[over])
+            if keep.any():
+                gone += int((~keep).sum())
+                p['tris'] = p['tris'][keep]
+    if gone:
+        log('  hair: %d triangles under the headwear left out' % gone)
+
+
+def paint(rgb, shown, by=None):
     """A material's colours (H, W, 3, linear) with the dark texels no eye sees (shown: mark's map of it) taken from the nearest
-    texels not dark: what a kept triangle still holds of them (under a stud the decimation lost) stays no black spot."""
+    texels not dark: what a kept triangle still holds of them (under a stud the decimation lost) stays no black spot.
+    by: the colours that say which are dark, rgb if None. Player 2's go by player 1's, so both take each texel from the
+    same places: filled each its own way (what is black trousers for the one is white for the other), one's corset met
+    the other's belt there, pairs no two colours of a tint give (colours.tint): green patches on Clive's plum belt."""
     h, w = rgb.shape[:2]
     gh, gw = shown.shape
     mask = shown[np.arange(h) * gh // h][:, np.arange(w) * gw // w]
-    ok = np.power(np.clip(rgb, 0, 1), 1.0 / 2.2) @ np.array((0.3, 0.6, 0.1), rgb.dtype) >= PAINT
+    ok = np.power(np.clip(rgb if by is None else by, 0, 1), 1.0 / 2.2) @ np.array((0.3, 0.6, 0.1), rgb.dtype) >= PAINT
     fill = rgb.copy()
     ys, xs = np.nonzero(~ok)
     todo = ~ok & ~mask
@@ -135,6 +201,16 @@ def paint(rgb, shown):
     return np.where(todo[..., None], fill, rgb)
 
 
+def seen(places, shown, shape):
+    """The texels (y, x) of a texture of `shape` and their shares (sizes.places) an eye sees (shown: mark's map of
+    it), all of them if it sees none. For player 2's tint (colours.tint): Clive's gauntlets are 41 % surfaces under
+    their own plates, and one of its two colours went to those, player 1's painted over and player 2's black; his
+    plates were teal and his gloves pink."""
+    y, x, share = places
+    some = shown[y * shown.shape[0] // shape[0], x * shown.shape[1] // shape[1]]
+    return (y[some], x[some], share[some]) if share[some].sum() > 0 else places
+
+
 def dark_share(tris, uv, luma):
     """How much of each triangle (t, 3) the map luma (H, W) paints black (under DARK), by its UVs uv (n, 2) -> (t,)."""
     h, w = luma.shape
@@ -148,12 +224,13 @@ def mark(k, spec, poses, luma, log=print):
     """Model dict k (model.load_tekken7_model's shape) with its vertices for the taking as 'free' (bool per vertex: only on
     triangles of its parts spec['parts'] that hidden() finds in the bind pose and either in each of `poses`
     (skeleton.bend_poses: what a limb hides only until it moves stays) or black in their map (luma(material) -> (H, W) sRGB
-    brightness: what the costume's author left for no eye)), but for the materials spec['moving'] (spec: the definition's) ->
+    brightness: what the costume's author left for no eye)), but for the materials spec['moving'] (spec: the
+    definition's); none with spec['stay'] (the module's words) ->
     (a new model dict, {material: its texels the bind pose shows (n, n) bool}: paint's). No triangle goes yet: cut out now,
     each stair of the cut's edge would stay through the decimation (a corner of an open boundary does not move), and a 80k
     body stops at 26k. decimate.decimate takes free vertices first and at no bound; trim() takes what is left of them."""
     from . import decimate
-    moving = set(spec.get('moving', ()))
+    moving, stay = set(spec.get('moving', ())), set(spec.get('stay', ()))
     prims = [p for p in k['prims'] if p['part'] in spec['parts'] and p['material'] not in moving]
     if not prims:
         return k, {}
@@ -164,6 +241,16 @@ def mark(k, spec, poses, luma, log=print):
     owner, weights, seen, faced = _seen(pos[tris], sides)
     shows = np.zeros(len(tris), bool)
     shows[owner[seen]] = True
+    if stay:                                     # (nothing goes, nothing is painted: the rest sinks)
+        under = np.zeros(len(pos), bool)
+        under[np.unique(tris[~shows])] = True
+        under[tris[shows].reshape(-1)] = False
+        for p in k['prims']:
+            if p['material'] in stay or not any(p is q for q in prims):
+                under[p['tris'].reshape(-1)] = False
+        log('  covered surfaces: %d vertices of %s that show from no direction %.0f mm further in' % (
+            int(under.sum()), ', '.join(sorted(spec['parts'])), UNDER))
+        return dict(k, free=np.zeros(len(pos), bool), under=under), {}
     out = ~shows
     bent = out.copy()
     used = np.unique(tris)

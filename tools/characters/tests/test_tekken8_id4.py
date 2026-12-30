@@ -155,7 +155,7 @@ class Id4BakeTest(unittest.TestCase):
         plain = bake.specular(eff, tex)
         eff, tex = id4(metal=255, tse=(255, 0, 0), crystal=True)
         crystal = bake.specular(eff, tex)               # (rougher half: glossier; half the metal)
-        self.assertGreater(int(crystal[0, 0, 3]), int(plain[0, 0, 3]))
+        self.assertLess(int(crystal[0, 0, 3]), int(plain[0, 0, 3]))        # (A: how wide the highlight is)
         self.assertGreater(int(crystal[0, 0, 0]), int(plain[0, 0, 0]))
         eff, tex = id4(metal=255, material='M_CH_ITM_id_RGBA')
         eff['textures'] = {'RMA_A': 'rma'}

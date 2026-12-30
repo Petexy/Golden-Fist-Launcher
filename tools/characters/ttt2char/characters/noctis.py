@@ -53,9 +53,10 @@ MATERIALS = {}
 # his outfit and hair are nearly black (their colours 0.02..0.06 of the textures'), which Tekken 7 lifts with its rim
 # lights and TTT2 draws black (model.py): brighter, to look as in Tekken 7 next to his skin (measured on a Tekken 7
 # screenshot: jacket 0.42, shirt 0.23, trousers 0.59, boots and gloves 0.40, hair 0.25 at the roots, 0.52 at the tips
-# of his arm's brightness); his outfit's colours are blue-grey whatever the textures' mauve (GREY); his weapons (cloth
-# materials too) keep their colours
-GAIN = {'MI_CH_mrz_bdf_1p_cloth': 4.0, 'MI_CH_mrz_bdf_1p_bootsgloves': 1.6, 'hair': 4.0}
+# of his arm's brightness; his shirt is 51 59 68 in his Tekken 7 picture, 93 97 109 at its lightest: at x3 45 to 60 in
+# the game; x4 was made for a colour layer that drew it black); his outfit's colours are blue-grey whatever the
+# textures' mauve (GREY); his weapons (cloth materials too) keep their colours
+GAIN = {'MI_CH_mrz_bdf_1p_cloth': 3.0, 'MI_CH_mrz_bdf_1p_bootsgloves': 1.6}
 GREY = ['MI_CH_mrz_bdf_1p_cloth', 'MI_CH_mrz_bdf_1p_bootsgloves']
 
 # the material templates: Jun's (they are only shaders; the textures are his)
@@ -140,8 +141,24 @@ WEAPONS = [
 # another added fighter (a fight with two of him 4.9 ms a frame on an RX 9060 XT, with two Kazumis 2.8) and slowed
 # the game on smaller GPUs. So his body is decimated to DECIMATE['body'] vertices (decimate.py, as Tekken 8's models
 # are: the face and hair give up less, model.PART_WEIGHTS) and each weapon to DECIMATE['weapons'] of its vertices or
-# as far as its hard edges let it (about half): 48,600 with his 2P colour layers (3.3 ms a frame for two of him)
-DECIMATE = {'body': 28000, 'weapons': 0.3}
+# as far as its hard edges let it (about half): 48,600 with his 2P colour layers (3.3 ms a frame for two of him).
+# Since his jacket is the mesh Tekken 7 draws, not its simulation's sheet (46,000 vertices with shirt and arms for
+# 37,000: zips, pockets, seams), the body keeps 34,000 for 28,000: 52,000 with the 2P layers.
+DECIMATE = {'body': 34000, 'weapons': 0.3}
+# His shirt lies 1.6 to 3 mm under his jacket at the waist and Tekken 7's cloth keeps out of it; here the jacket swings
+# on its chains, and in his entrance, the sword arm raised, a corner of the shirt stood 4 to 19 mm through its front
+CLOTH_BACK = 15.0
+# His jacket at the legs (cloth.springs). In a high kick the leg he stands on goes back past the plane of his hips, and
+# came up to 36 mm through the tail between two of its chains, or through its side when it is the right one: the links
+# below the top one stopped 0.25 rad further out than that. With 0.8, over thicker seats and thighs, the jacket goes
+# over it: of 790 and 929 of its vertices in the leg over those two kicks none and 126 are left (the thighs 20 mm
+# thicker left a notch at the hem; 13 chains in place of 8 were as deep in it). And the chest's ellipsoid, grown 2.27
+# times to touch the links under it, was 282 mm tall, below his waist: it threw the fronts up as he leant, and they
+# stood out sideways like wings. Grown 1.9 times they hang. All but the chest are for cloth close on the legs. His
+# hooded coat stands 125 mm off them, its chains 170 mm apart where it goes over the knee, and straight between two of
+# them it let a patch of 6 x 4 cm of the thigh through in his stance, a fist of the other one in a left kick: 'wide',
+# the thighs 1.3 times as thick as the nearest link there in place of 1.12, neither
+CLOTH_LEGS = {'outward': 0.8, 'seats': 40.0, 'thighs': 60.0, 'chest': 1.9, 'wide': 1.3}
 VERTEX_BUDGET = 56000
 # Warp-Strike and its kin throw the sword (its animation flies it up to 4.8 m) and warp to it when it hits: the move
 # a hit leads to holds it where it hit until the warp takes it back (moveset.WEAPON_HOLD_PROP; Tekken 7 dismisses it

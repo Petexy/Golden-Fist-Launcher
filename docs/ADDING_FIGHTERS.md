@@ -196,8 +196,7 @@ a tailspin Tekken Tag Tournament 2 has too is its own, which its bound
 system and balance are made for, not Tekken 7's longer one),
 the weapons they take in hand only for some moves (Kunimitsu II's blades,
 Master Raven's drawn sword, Leroy's folding staff, Negan's knife), the weapons
-of Noctis's Rage Art, Katarina's and Leroy's sunglasses, and Gigas's back
-tubes.
+of Noctis's Rage Art and Gigas's back tubes.
 
 Akuma, Eliza and Geese, Tekken 7's fighters from 2D games, bring Tekken 7's gauge with its HUD: EX moves and supers
 spend it, Geese's fills three stocks and has his MAX mode, and Practice's FULL GAUGE keeps it full

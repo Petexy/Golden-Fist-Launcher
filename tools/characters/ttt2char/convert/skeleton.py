@@ -11,9 +11,12 @@ and which TTT2 bone each Tekken 7 bone's skin weights go to.
   positions made for the donor's face: convert/face.py moves the fighter's by the same offsets (without that, every
   face animation pulled the joints back to the donor's places: the lips pushed into the face). A source without a
   face joint by that name (Tekken 8's face rig: '<role>@<its name>') keeps the donor's offset to the head, moved along
-  with the face's eyes when that offset misses them by more than EYE_MISS: Tekken 8's women on Jun miss theirs by 3 to
-  4 mm, Victor on Lars by 21 (his face sits higher over his head joint), and lid joints that far under the eye turned
-  his lids forward, off the eye, and swung his eyeballs out of their sockets.
+  with the face's eyes when that offset misses them by more than EYE_MISS: Victor's on Lars by 21 (his face sits higher
+  over his head joint).
+* The eye and eyelid joints always stand at the eyeball's centre (the source's eye joint), the lids' as the donor's do
+  (TTT2's upper lid turns about that very point, the lower one 0.3 mm under it): off it, an eyeball swings out of its
+  socket as it glances, and a lid turns forward off the eye or sinks into it (Tekken 8's women on Jun missed by 3 to
+  4 mm: Reina's lids, turned 36 degrees, let the eyeball through; Leroy's own eyelid joints by 3).
 * Scale = the Tekken 7 BASE joint's height / 1150 (TTT2 puts HARA_ROT1 at 1150 x scale); body bone scales follow it,
   hand and face scales stay the donor's.
 * Since build keeps the donor's rest rotations, the model must be bound in the donor's pose (TTT2 skeletons and
@@ -184,6 +187,14 @@ def build(t7bones, donor):
             middle = (miss['L'] + miss['R']) / 2
             for nm in FACE:
                 newP[idx[nm]] = newP[idx[nm]] + miss.get(nm[0], middle)
+    # ... and the eyes' and their lids' at the eyeballs' centres, whoever's the rest are
+    for s in 'LR':
+        i = idx['%s_Eye_Joint' % s]
+        if eyes[s] is not None:
+            newP[i] = eyes[s].copy()
+        for lid in ('UwaMabuta', 'SitaMabuta'):
+            j = idx['%s_%s_Joint' % (s, lid)]
+            newP[j] = newP[i] + (P[j] - P[i])
     # 3. limb helpers along their segment, 4. the rest with their parent (in index order: parents first)
     seg = [(idx[a], idx[b]) for a, b in SEGMENTS]
     for i in range(n):

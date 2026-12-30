@@ -115,9 +115,9 @@ def palettes(archives, fighters):
         with open(path) as f:
             mine = {int(nn): v for nn, v in json.load(f).items()}
         entries = [{}, {}]
-        for nn, (rgb1, rgb2) in sorted(mine.items()):      # (an added layer's colours may be over 1: colours.fit_add)
-            entries[0][nn] = grid.place(rgb1, bright=True)
-            entries[1][nn] = grid.place(rgb2, bright=True)
+        for nn, (rgb1, rgb2, *offset) in sorted(mine.items()):    # (no offset: an added layer's, or an older pack's)
+            entries[0][nn] = grid.place(rgb1, True, *offset)
+            entries[1][nn] = grid.place(rgb2, True, *offset)
         for which in (0, 1):
             texts[which] = colours.palette_xml(texts[which], pack.place(slot)['id'], entries[which])
         placed = True

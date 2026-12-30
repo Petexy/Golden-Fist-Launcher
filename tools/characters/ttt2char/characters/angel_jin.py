@@ -191,7 +191,9 @@ TEKKEN8 = {
                        'Fresnel Color': {'r': 0.85, 'g': 0.9, 'b': 1.0, 'a': 1.0},
                        'SSS_InSideColor': {'r': 0.85, 'g': 0.9, 'b': 1.0, 'a': 1.0}}
                    for m in ('MI_CH_xxa_exp', 'MI_CH_xxa_neck_feather')},
-    'layers': (),
+    # his lashes are faint brown hairs in the light of his markings in Tekken 8's own pictures (every other fighter's
+    # are dark there): as dark as the others' (lashes.STRONG 1.6) they were a black fringe over his glowing eyes
+    'lash_strength': 0.5,
     # his wings' and neck feathers' 2P layers, added to them (convert/colours.py fit_add: player 1's adds nothing,
     # player 2's the blue and green that turn their gold silver-white, texel by texel), by these gains (R, G, B): TTT2
     # lights it as a cloth facing up (model.ADD_NORMAL), and on the Practice stage it adds more than in step with its
@@ -211,11 +213,13 @@ TEKKEN8 = {
     # (0.7, 1.95, 0.83) (coverts ivory, primaries white on the Practice stage) his wings were cyan there, green and
     # blue clipped on three pixels in four; these draw them a warm white on the Practice stage, cool on Moai
     'layer_add': {'MI_CH_xxa_exp': (0.7, 1.27, 0.62), 'MI_CH_xxa_neck_feather': (0.7, 1.4, 1.0)},
-    # his wings' layer at 1.55 over the top of their texture (his coverts and small feathers, his long feathers' tips),
-    # 0.9 over its bottom half (his long feathers down to their quills): his primaries' blue clipped on a quarter of
+    # his wings' layer at 1.4 over the top of their texture (his coverts and small feathers, his long feathers' tips),
+    # 1.15 over its bottom third (his long feathers down to their quills): his primaries' blue clipped on a quarter of
     # them at 1.55 all over (each long feather runs from its tip high in the texture to its quill at its bottom: by
     # the model's height, the texels the feathers share mixed his coverts' height in, nothing changed)
-    'layer_rows': {'MI_CH_xxa_exp': ((0.45, 1.55), (0.55, 0.9))},
+    # (at 1.55 and 0.9, one into the other within a tenth of the texture, his coverts were white and his long feathers
+    # yellow on the select screen, a step across each wing)
+    'layer_rows': {'MI_CH_xxa_exp': ((0.35, 1.4), (0.65, 1.15))},
     # his wings' and neck feathers' colours filled in under their alpha (dark texels round the feathers: bake.fill_under)
     'fill_under': ('MI_CH_xxa_exp', 'MI_CH_xxa_neck_feather'),
     # his wings and neck feathers glow (pale gold, near white at the feather tips): their emission baked into their
@@ -225,14 +229,17 @@ TEKKEN8 = {
     # hue turned them green-olive; a little warmer, 'other': TTT2's skin shader's sky took them to a cyan-blue), with
     # the gold lines on his temples and chin (its decal) painted in a pale gold-white (its own colour, DecalColor x 30,
     # is white through Tekken 8's tone curve, and the stage's green light took white to lime; (1, 0.72, 0.25) read
-    # lemon yellow, (1, 0.85, 0.55) and (1, 0.9, 0.7) yellow-gold), the scales a little warm and less green ('other':
-    # (1.05, 1, 0.88) left the cheek guard cyan-green on the Practice stage); his face and neck at gains of their own:
+    # lemon yellow, (1, 0.85, 0.55) and (1, 0.9, 0.7) yellow-gold), the scales warm and darker ('other': his ear and
+    # jaw are steel in his own picture, grey (72 73 59 and 112 120 123 beside a cheek of 150), and TTT2's skin shader
+    # draws grey blue: at (1.08, 0.96, 0.92) they were 129 146 156 beside a cheek of 161 125 109, a hard line between
+    # them); his face and neck at gains of their own:
     # TTT2's skin shader draws a skin far more saturated than its texture (sRGB ~200 172 155 came out orange, ~171 98
     # 61, against Tekken 8's ashen ~175 141 136); at (1.08, 1.45, 1.7) his face read yellow-green on the Tulip stage
-    # (~206 214 163) and white at the intro's close-up
-    'skin_mask': {'MI_CH_xxa_face_skin': {'mask': ('tx03_MTM', 0), 'gain': (1.0, 1.15, 1.6),
-                                          'decal': (1.0, 0.93, 0.8), 'other': (1.08, 0.96, 0.92)},
-                  'MI_CH_xxa_body_skin': {'decal': False, 'gain': (0.95, 1.2, 1.65)}},
+    # (~206 214 163) and white at the intro's close-up; at (1.0, 1.15, 1.6) and (0.95, 1.2, 1.65) he was a cold lilac
+    # (175 149 158 on the select screen, where his own picture's cheek is a beige 186 146 128 in the shade)
+    'skin_mask': {'MI_CH_xxa_face_skin': {'mask': ('tx03_MTM', 0), 'gain': (1.0, 1.1, 1.25),
+                                          'decal': (1.0, 0.93, 0.8), 'other': (0.84, 0.53, 0.38)},
+                  'MI_CH_xxa_body_skin': {'decal': False, 'gain': (0.95, 1.14, 1.3)}},
     # his armour (id4: tekken8/bake.py bake_id4's look): its crystals' gold glow kept gold and laid over the crystal
     # (Tekken 8's tone curve takes it to white, and added to the crystal's own colour it went paler: his chest's
     # emblem, horns and crest read cream and khaki), its metal a dark steel, cool (Tekken 8's near-black and slate,
@@ -305,8 +312,10 @@ SKIN_GAIN = (1.26, 1.28, 1.63)
 # pale yellow (sRGB 255 255 183 on screen, nine texels in ten), at this one their feathers' shading shows, a little
 # warmer than the texture's (dimmed, Tekken 8's gold read olive). Each stage scales an unlit colour by its own factor
 # (against the Practice stage: Tulip x1.75, Moai x0.93, Fallen Garden x0.65; Clive's glow material the same as this
-# one): his wings clip on the brightest stages and dim on the darkest at any gain
-GAIN = {'MI_CH_xxa_exp': (0.72, 0.66, 0.68), 'MI_CH_xxa_neck_feather': (0.78, 0.72, 0.74)}
+# one): his wings clip on the brightest stages and dim on the darkest at any gain.
+# His brows keep their own bright gold (Tekken 8's pictures: as bright as the gold on his helmet): lashes.py stores
+# brows at 0.6 of Tekken 8's, as TTT2's are, which is right for hair; 0.6 ^ -2.2
+GAIN = {'MI_CH_xxa_exp': (0.72, 0.66, 0.68), 'MI_CH_xxa_neck_feather': (0.78, 0.72, 0.74), 'MI_CH_xxa_eyebrow': 3.1}
 
 # part -> (TTT2 mesh name, the bone the mesh is bound to as a whole, draw order): his body holds his head and face
 MESHES = {
@@ -453,7 +462,6 @@ MATERIALS = {
     'MI_CH_xxa_exp': ('glow_cut', False, True),
     'MI_CH_xxa_neck_feather': ('glow_cut', False, True),   # (his nape's feathers, the same: lit they were olive strands)
     'MI_CH_ant_add_tealine': None,                # the wet line along the lower eyelids (an additive layer)
-    'MI_CH_ant_eye_ao': None,                     # the eyes' ambient occlusion shell (a blurred dark layer)
     'MI_Cal_Mesh': None,                          # an invisible mesh the game measures the body with
 }
 

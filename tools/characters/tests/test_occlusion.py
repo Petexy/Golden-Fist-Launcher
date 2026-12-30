@@ -100,5 +100,60 @@ class MarkApply(unittest.TestCase):
         self.assertEqual(occlusion.mark(_model(), spec, log=lambda *a: None), {})
 
 
+class UnderHair(unittest.TestCase):
+    def test_only_what_the_hair_hides_takes_its_colour(self):
+        """A face's plane 400 mm wide under a hair plane over its left half, 12 mm or a parting's 5 mm above it: the skin
+        well under it is painted, the open half and a layer lying on the skin (1 mm) leave it."""
+        n = 21
+        x, z = np.meshgrid(np.linspace(-200, 200, n), np.linspace(-200, 200, n))
+        flat = np.stack([x.ravel(), np.zeros(n * n), z.ravel()], 1)
+        quads = np.arange(n * n).reshape(n, n)
+        a, b, c, e = quads[:-1, :-1].ravel(), quads[1:, :-1].ravel(), quads[:-1, 1:].ravel(), quads[1:, 1:].ravel()
+        tris = np.concatenate([np.stack([a, b, c], 1), np.stack([b, e, c], 1)])
+        for height, painted in ((12.0, True), (5.0, True), (1.0, False)):
+            pos = np.concatenate([flat, flat + (0, height, 0)]).astype(np.float32)
+            s = dict(pos=pos, nrm=np.tile(np.float32([0, 1, 0]), (len(pos), 1)),
+                     uv=np.tile(np.stack([x.ravel() / 400 + 0.5, z.ravel() / 400 + 0.5], 1), (2, 1)).astype(np.float32))
+            left = tris[(flat[tris][:, :, 0] <= 0).all(1)] + n * n
+            k = dict(prims=[dict(s, part='fac', material='MI_CH_xyz_skin_face', tris=tris),
+                            dict(s, part='har', material='MI_CH_xyz_har_1p', tris=left)])
+            entry = occlusion.under_hair(k, log=lambda line: None)['MI_CH_xyz_skin_face']
+            out = occlusion.hide(np.full((64, 64, 3), 0.5, np.float32), entry, (0.02, 0.01, 0.9))
+            self.assertTrue((out[8:56, 48:60] == 0.5).all())
+            np.testing.assert_allclose(out[32, 16], (0.02, 0.01, 0.5) if painted else (0.5, 0.5, 0.5), atol=0.01)
+            strands = np.zeros((64, 64), bool)               # (its cards drawn at one texel in eight: the skin shows)
+            strands[:, ::8] = True
+            entry = occlusion.under_hair(k, lambda line: None, lambda name: strands)['MI_CH_xyz_skin_face']
+            out = occlusion.hide(np.full((64, 64, 3), 0.5, np.float32), entry, (0.02, 0.01, 0.9))
+            self.assertTrue((out == 0.5).all())
+
+    def test_a_lock_that_swings_covers_nothing(self):
+        """A plane of skin under one of hair on a chain of two links, 100 or 150 mm long."""
+        x, z = np.meshgrid(np.linspace(-100, 100, 11), np.linspace(-100, 100, 11))
+        flat = np.stack([x.ravel(), np.zeros(121), z.ravel()], 1)
+        quads = np.arange(121).reshape(11, 11)
+        a, b, c, e = (quads[i, j].ravel() for i in (slice(None, -1), slice(1, None))
+                      for j in (slice(None, -1), slice(1, None)))
+        tris = np.concatenate([np.stack([a, c, b], 1), np.stack([c, e, b], 1)])
+        pos = np.concatenate([flat, flat + (0, 10, 0)]).astype(np.float32)
+        s = dict(pos=pos, nrm=np.tile(np.float32([0, 1, 0]), (242, 1)), uv=np.zeros((242, 2), np.float32),
+                 joints=np.repeat([[0], [2]], 121, axis=0), weights=np.ones((242, 1)))
+        k = dict(prims=[dict(s, part='fac', material='skin', tris=tris), dict(s, part='har', material='hair',
+                                                                               tris=tris + 121)])
+        for link, painted in ((50, True), (75, False)):
+            world = np.tile(np.eye(4), (4, 1, 1))
+            world[:, 1, 3] = 1700, 1650, 1650 - link, 1650 - 2 * link
+            bones = dict(names=['Head', 'OPT1', 'OPT2', 'OPT3'], parents=[-1, 0, 1, 2], world=world)
+            swings = occlusion.far_swinging(bones, [False, True, True, True])
+            self.assertEqual(swings, [] if painted else [1, 2, 3])
+            got = occlusion.under_hair(k, lambda line: None, swings=swings)
+            self.assertEqual(bool(got) and got['skin']['scale'][60] == 0, painted)
+
+    def test_no_hair(self):
+        s = dict(pos=np.eye(3, dtype=np.float32), nrm=np.eye(3, dtype=np.float32), uv=np.zeros((3, 2), np.float32))
+        k = dict(prims=[dict(s, part='fac', material='MI_CH_xyz_skin_face', tris=np.array([[0, 1, 2]]))])
+        self.assertEqual(occlusion.under_hair(k), {})
+
+
 if __name__ == '__main__':
     unittest.main()

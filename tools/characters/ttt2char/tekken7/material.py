@@ -23,10 +23,42 @@ def _ref_class(ref):
     return ref.split("'")[0] if ref and "'" in ref else None
 
 
+
+def category(path):
+    """The category folder of an item's file, in lower case ('lower', 'hair'): .../Item/Customize/DNC/LOWER/CCI_... (its
+    colours) and .../Item/Meshes/dnc/Lower/dnc_bdl_1p/... (its mesh and materials); '' of any other file."""
+    p = path.split('/')
+    for folder in ('Customize', 'Meshes'):
+        if folder in p[:-2]:
+            return p[p.index(folder) + 2].lower() if len(p) > p.index(folder) + 3 else ''
+    return ''
+
+
+def tell_apart(prims, paths, *colours):
+    """Materials are known by their names, and a costume can have two of one name: Lucky Chloe's jacket and her skirt
+    each have an MI_CH_dnc_bdl_1p_02 of their own (the skirt was drawn in the jacket's texture), Akuma's trousers and his
+    hair tie an MI_CH_mrx_bdl_1p_zubon. prims: the model's, each with its material's path ('ref'); paths: {name: path}
+    of the first of each name. A prim of another asset of that name gets the name NAME@category, `paths` its path, and
+    each of `colours` (costume_colours', None: none) the colours its own item gives it, by its path."""
+    twice = {}
+    for prim in prims:
+        name, ref = prim['material'], prim.get('ref')
+        if ref and name in paths and paths[name] != ref:
+            prim['material'] = '%s@%s' % (name, category(ref))
+            paths[prim['material']] = ref
+            twice[name] = paths[name], ref
+    for name, refs in twice.items():
+        for own in colours:
+            for ref in refs if own is not None else ():
+                own[ref] = own.get((category(ref), name), {})
+    return sorted(twice)
+
+
 class Materials:
     def __init__(self, paks):
         self.paks = paks
         self._defaults = {}
+        self.windows = {}               # a material's path -> the part of its pictures its model shows (sizes.windows)
 
     def _instance(self, path):
         pk = load(self.paks, path)
@@ -62,12 +94,14 @@ class Materials:
 
     def base_defaults(self, base_path):
         """Parameter defaults stored on a base Material's parameter expressions, and the textures its graph samples
-        that are not parameters ('fixed': Noctis's hair-tips gradient)."""
+        that are not parameters ('fixed': Noctis's hair-tips gradient), and how it is blended ('blend')."""
         if base_path not in self._defaults:
-            out = {'vectors': {}, 'scalars': {}, 'textures': {}, 'fixed': []}
+            out = {'vectors': {}, 'scalars': {}, 'textures': {}, 'fixed': [], 'blend': 'BLEND_Opaque'}
             for ex, p in export_properties(load(self.paks, base_path.split('.')[0])):
                 if p and ex.class_name == 'MaterialExpressionTextureSample' and short_ref(p.get('Texture')):
                     out['fixed'].append(short_ref(p['Texture']))
+                if p and ex.class_name == 'Material':
+                    out['blend'] = p.get('BlendMode', 'BLEND_Opaque')
                 if not p or 'ParameterName' not in p:
                     continue
                 nm, cls = p['ParameterName'], ex.class_name
@@ -82,24 +116,32 @@ class Materials:
 
     def effective(self, path, colours=None):
         """Parameters in effect for a material instance: base defaults < instance chain < costume colours.
-        -> {'name', 'base' (base material name), 'vectors', 'scalars', 'textures', 'overrides'}"""
+        -> {'name', 'base' (base material name), 'vectors', 'scalars', 'textures', 'overrides', 'blend' (the base's
+        blend mode or the instances' over it)}"""
         r = self._resolve(path)
         dfl = self.base_defaults(r['base']) if r['base_class'] == 'Material' else \
             {'vectors': {}, 'scalars': {}, 'textures': {}, 'fixed': []}
         name = path.split('.')[-1]
-        eff = {'name': name, 'base': r['base'].split('.')[-1], 'overrides': r['overrides'], 'fixed': list(dfl['fixed'])}
+        eff = {'name': name, 'base': r['base'].split('.')[-1], 'overrides': r['overrides'], 'fixed': list(dfl['fixed']),
+               'blend': dfl.get('blend')}
+        if r['overrides'].get('bOverride_BlendMode'):
+            eff['blend'] = r['overrides'].get('BlendMode', 'BLEND_Opaque')
         for k in ('vectors', 'scalars', 'textures'):
             eff[k] = dict(dfl[k])
             eff[k].update(r[k])
-        if colours and name in colours:
-            eff['vectors'].update(colours[name])
+        if colours:                                 # (by its path: one of two materials of a name, tell_apart)
+            eff['vectors'].update(colours.get(path, colours.get(name, {})))
         if eff['textures'].get('Normal_Map'):       # (M_CH_Prop's name for it: the weapon items, Negan's knife)
             eff['textures'].setdefault('Normal', eff['textures']['Normal_Map'])
+        if path in self.windows:                    # (model.Textures reads them so)
+            window = '@%d,%d,%d,%d' % self.windows[path]
+            eff['textures'] = {k: t and t + window for k, t in eff['textures'].items()}
         return eff
 
     def costume_colours(self, set_path):
         """{material instance name: {'Color01': colour, ...}} of a costume set's CCIs (the last naming a material
-        wins), then of the CCIs they depend on (for materials none of the set's names)."""
+        wins), then of the CCIs they depend on (for materials none of the set's names); each also under (its item's
+        category, 'lower', 'hair', ...; the name): tell_apart."""
         cs = export_properties(load(self.paks, set_path))[0][1] or {}
         out, dependencies = {}, []
         for ref in cs.get('CustomCharacterItems', []):
@@ -107,7 +149,8 @@ class Materials:
                 continue
             cci = export_properties(load(self.paks, short_ref(ref).split('.')[0]))[0][1] or {}
             for ic in cci.get('ItemColors', []):
-                out[ic['LocationName']] = {'Color%02d' % (i + 1): c for i, c in enumerate(ic.get('InstanceColors', []))}
+                own = {'Color%02d' % (i + 1): c for i, c in enumerate(ic.get('InstanceColors', []))}
+                out[ic['LocationName']] = out[(category(short_ref(ref)), ic['LocationName'])] = own
             dependencies += [short_ref(r).split('.')[0] for r in cci.get('DependencyItems') or [] if short_ref(r)]
         for path in dict.fromkeys(dependencies):
             cci = export_properties(load(self.paks, path))[0][1] or {}

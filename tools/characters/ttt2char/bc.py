@@ -12,7 +12,11 @@ padded up to a multiple of 4 and cropped afterwards).
     BC5 (16 B): two BC4 blocks (red, green); blue is rebuilt as the Z of a unit normal.
 
 Encoding writes BC1 (opaque, four-colour mode) or BC3: the endpoints come from the principal axis of each block's
-colours, then two least-squares passes refine them.
+colours, then two least-squares passes refine them. Rounded to 5, 6 and 5 bits, the ends of a nearly even block are off
+by up to 4 of 255 in red and blue and 2 in green, each block's its own way: skin and plain cloth come out mottled in
+blocks of two hues, the more so as TTT2's skin shader raises the colour to the power 2.6 (green and pink on Miary Zo's
+chest and thighs). encode's `fine` looks for the ends round them between which the block's own colour lies, which two
+ends a step apart hold to a third of a step.
 """
 import numpy as np
 
@@ -152,7 +156,8 @@ def decode(pixel_format, data, w, h):
 
 
 # ------------------------------------------------------------------------------------------------ encoding
-def _blockify(img):
+def blockify(img):
+    """An image (H, W, C) as its 4 x 4 blocks (n, 16, C), its sides padded to whole blocks."""
     h, w = img.shape[:2]
     ph, pw = (h + 3) // 4 * 4, (w + 3) // 4 * 4
     if (ph, pw) != (h, w):
@@ -218,7 +223,52 @@ def _fit_colour(px):
     return c0s.astype(np.uint16), c1s.astype(np.uint16), idx.astype(np.uint32)
 
 
-def _pack_colour(c0, c1, idx):
+FLAT = 48                       # _finer: the blocks whose channels all reach over less than this (of 255) ..
+MEAN = 4.0                      # .. how much their mean's error counts beside a texel's (of 16): a block is seen
+TRIES = (2, 12)                 # .. how often the ends are changed: rounds, and changes tried in each
+
+
+def _finer(px, c0, c1, idx):
+    """_fit_colour's result (changed in place) with better ends for the nearly even blocks of px."""
+    some = np.nonzero((px.max(1) - px.min(1)).max(1) < FLAT)[0]
+    px, rng = px[some], np.random.default_rng(0)
+    fields = np.array([31, 63, 31])
+
+    def tried(ends):
+        a, b = (_from565((e[:, 0] << 11) | (e[:, 1] << 5) | e[:, 2]) for e in ends)
+        line = b - a
+        at = np.einsum('nki,ni->nk', px - a[:, None], line) / np.maximum((line * line).sum(-1), 1e-6)[:, None]
+        place = np.clip(np.rint(3 * at), 0, 3).astype(np.uint32)
+        off = px - a[:, None] - (place / np.float32(3))[..., None] * line[:, None]
+        return (off * off).sum((1, 2)) + MEAN * 16 * (off.mean(1) ** 2).sum(1), place
+    best = [np.stack([(c >> 11) & 31, (c >> 5) & 63, c & 31], -1).astype(np.int64) for c in (c0[some], c1[some])]
+    error, place = tried(best)
+    for _ in range(TRIES[0]):
+        base = [e.copy() for e in best]
+        for _ in range(TRIES[1]):
+            move = np.where(rng.random((len(px), 6)) < 0.45, 0, rng.integers(0, 2, (len(px), 6)) * 2 - 1)
+            ends = [np.clip(base[k] + move[:, 3 * k:3 * k + 3], 0, fields) for k in (0, 1)]
+            new, at = tried(ends)
+            better = new < error
+            error[better], place[better] = new[better], at[better]
+            for k in (0, 1):
+                best[k][better] = ends[k][better]
+    c0[some], c1[some], idx[some] = placed(*best, place)
+    return c0, c1, idx
+
+
+def placed(first, last, place):
+    """pack_colour's (c0, c1, idx) of blocks with the ends first and last ((n, 3) in 5, 6 and 5 bits) and their texels'
+    places (n, 16) between them: 0 first, 1, 2, 3 last."""
+    a, b = ((e[:, 0] << 11) | (e[:, 1] << 5) | e[:, 2] for e in (first, last))
+    place = np.where((a < b)[:, None], 3 - place.astype(np.int64), place)       # (four colours: the greater end first)
+    place = np.where((a == b)[:, None], 0, place)
+    return (np.maximum(a, b).astype(np.uint16), np.minimum(a, b).astype(np.uint16),
+            np.array([0, 2, 3, 1], np.uint32)[place])
+
+
+def pack_colour(c0, c1, idx):
+    """The 8 bytes of BC1 colour blocks: the ends (n,) uint16 and the texels' numbers (n, 16) uint32."""
     bits = np.zeros(len(c0), np.uint32)
     for i in range(16):
         bits |= idx[:, i] << (2 * i)
@@ -229,7 +279,7 @@ def _pack_colour(c0, c1, idx):
     return out
 
 
-def _alpha_block(al):
+def alpha_block(al):
     """al: (n, 16) float -> (n, 8) BC4 blocks with the eight-step ramp (a0 > a1) where the block varies."""
     a0 = np.clip(np.rint(al.max(1)), 0, 255).astype(np.int32)
     a1 = np.clip(np.rint(al.min(1)), 0, 255).astype(np.int32)
@@ -246,25 +296,27 @@ def _alpha_block(al):
     return out
 
 
-def encode(img, fmt=0, distinct=False):
+def encode(img, fmt=0, distinct=False, fine=False):
     """img: (H, W, 3 or 4) uint8 -> bytes. fmt 0 = BC1 (DXT1), 2 = BC3 (DXT5): the NUT format numbers. distinct:
     each different 4x4 block fitted once, its encoding copied to the blocks like it (the same bytes: a block's fit
-    depends on its own texels only), for pictures with many empty or flat blocks."""
+    depends on its own texels only), for pictures
+    with many empty or flat blocks. fine: nearly even blocks nearer to their own colour (_finer)."""
     img = np.asarray(img)
     if img.shape[2] == 3:
         img = np.concatenate([img, np.full(img.shape[:2] + (1,), 255, np.uint8)], 2)
     if fmt not in (0, 2):
         raise ValueError('cannot encode texture format %d' % fmt)
-    blk = np.ascontiguousarray(_blockify(img))
+    blk = np.ascontiguousarray(blockify(img))
     if distinct:
         rows = blk.reshape(len(blk), -1)
         _, first, inverse = np.unique(rows.view(np.dtype((np.void, rows.shape[1]))).reshape(-1), return_index=True,
                                       return_inverse=True)
         blk = blk[first]
     blk = blk.astype(np.float32)
-    out = _pack_colour(*_fit_colour(blk[:, :, :3]))
+    fit = _fit_colour(blk[:, :, :3])
+    out = pack_colour(*(_finer(blk[:, :, :3], *fit) if fine else fit))
     if fmt == 2:
-        out = np.concatenate([_alpha_block(blk[:, :, 3]), out], 1)
+        out = np.concatenate([alpha_block(blk[:, :, 3]), out], 1)
     if distinct:
         out = out[inverse.reshape(-1)]
     return out.tobytes()

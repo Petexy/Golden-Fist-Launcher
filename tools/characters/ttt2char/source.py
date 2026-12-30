@@ -9,9 +9,6 @@ convert/voice.py's Clips):
     bake_albedo(eff, textures, grey)      a material's linear albedo and alpha, from the game's shader formulas
     classify(name, base, alpha)           the TTT2 template kind of a material (or None: left out)
     material_paths(parts)                 {material name: its object path} of the parts' meshes
-    FACE_WORDS                            what a face skin material's name holds (its colour picks the skin gain)
-    skin_faces(sex)                       [(TTT2 code, face material path)] of fighters both games have (skin.py)
-    NO_COLOURS                            the costume colours of a reference face (none: the material's own)
     picture(path)                         a UI picture as (H, W, 4) uint8 (convert/art.py)
     clips(d)                              the fighter's voice clips by kind (convert/voice.Clips' interface)
     subtitles(d, names, log)              what its subtitles say for its clips of those names: {name: {language:
@@ -54,8 +51,6 @@ class Tekken7Source:
 
     game = 'tekken7'
     NAME = GAMES['tekken7']
-    FACE_WORDS = ('skin_face',)                  # MI_CH_kzm_skin_face
-    NO_COLOURS = {}
 
     def __init__(self, paks):
         self.paks = paks
@@ -101,10 +96,6 @@ class Tekken7Source:
                     ref = short_ref(x['material'])
                     out.setdefault(ref.split('.')[-1], ref)
         return out
-
-    def skin_faces(self, sex):
-        from .convert import skin
-        return skin.tekken7_faces(self.paks, sex)
 
     def picture(self, path):
         from .tekken7.texture import Texture2D
@@ -175,9 +166,6 @@ class Tekken8Source:
 
     game = 'tekken8'
     NAME = GAMES['tekken8']
-    FACE_WORDS = ('face_skin',)                  # MI_CH_zbr_face_skin
-    NO_COLOURS = None
-    SKIN_NEAR_HUE = True                         # (skin.gain: reference faces nearest in brightness and hue)
 
     def __init__(self, store):
         self.store = store
@@ -234,14 +222,6 @@ class Tekken8Source:
                 if x.get('material'):
                     out.setdefault(material_name(x['material']), x['material'])
         return out
-
-    def skin_faces(self, sex):
-        """The Tekken 8 face materials of fighters TTT2 has too, of that sex (skin.WOMEN: TTT2's women)."""
-        from .convert import skin
-        from .tekken8 import skin as skin8
-        women = sex == 'female'
-        return [(code, path) for code, path in skin8.reference_faces()
-                if (code in skin.WOMEN) == women and self.store.exists(path)]
 
     def picture(self, path):
         from .tekken8 import texture

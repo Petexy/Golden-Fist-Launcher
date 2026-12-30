@@ -1,6 +1,6 @@
-"""Tekken 8 materials, costumes and bakes (tekken8/material.py, costume.py, bake.py, skin.py) on made-up properties
+"""Tekken 8 materials, costumes and bakes (tekken8/material.py, costume.py, bake.py) on made-up properties
 and textures: parameters in effect along an instance chain, costume colour slots, the costume colour formula, the
-hair, skin, eye bakes, the template a material becomes, the costume's parts and the reference faces.
+hair, skin, eye bakes, the template a material becomes and the costume's parts.
 
 Property values are what uprops.read gives (Unreal's vocabulary: colours {'R', 'G', 'B', 'A'}); a made-up store
 hands them out by package.
@@ -18,8 +18,8 @@ import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
 from ttt2char import InputError                                # noqa: E402
-from ttt2char.convert import skin as convert_skin              # noqa: E402
-from ttt2char.tekken8 import bake, costume, material, skin, uprops   # noqa: E402
+from ttt2char.convert import fabric                            # noqa: E402
+from ttt2char.tekken8 import bake, costume, material, uprops   # noqa: E402
 
 GREY = 128                          # an sRGB grey texel
 LIN = float(material.SRGB_TO_LINEAR[GREY])
@@ -196,9 +196,6 @@ class Materials(unittest.TestCase):
         self.assertEqual(sheer['overrides']['ShadingModel'], 2)
         self.assertEqual(sheer['vectors'][bake.SHEER_COLOUR], col(0.5, 0.2, 0.1))
         self.assertNotIn('AlphaThreshold', sheer['scalars'])              # opaque
-        self.assertNotIn(material.SCALP, material.unpainted(colours))
-        self.assertIn(material.SHEER, material.unpainted(colours))
-        self.assertEqual(material.unpainted(None), {})
 
     def test_scalp_on_the_face_part_only(self):
         """With the face part's materials named (costume.py), a skin with IsFace that is not among them (Azucena's
@@ -464,6 +461,33 @@ class Bakes(unittest.TestCase):
         dark = np.array([0.3, 0.15, 0.1]) * LIN
         np.testing.assert_allclose(rgb[0, 0], dark + bake.SHEER * (np.array([0.5, 0.2, 0.15]) - dark), rtol=1e-4)
 
+    def test_film_darks(self):
+        """A dark cloth's texel is darker, one gain on its three channels; a light one, a satin's, another's stay."""
+        rgb = bake.srgb_to_linear(np.array([[[45, 45, 45], [60, 40, 40], [130, 90, 90]]], np.float32) / 255)
+        eff = costume_eff()
+        out = bake.film_darks(rgb, eff)
+        self.assertAlmostEqual(float(bake.linear_to_srgb(out[0, 0, 0])) * 255, 32, 0)
+        np.testing.assert_allclose(out[0, 1] / rgb[0, 1], [out[0, 1, 0] / rgb[0, 1, 0]] * 3, rtol=1e-4)
+        self.assertLess(float(out[0, 1, 0]), 0.7 * float(rgb[0, 1, 0]))
+        np.testing.assert_allclose(out[0, 2], rgb[0, 2], rtol=1e-6)
+        self.assertIs(bake.film_darks(rgb, dict(eff, switches={'Use 3D Iridescent': True})), rgb)
+        self.assertIs(bake.film_darks(rgb, dict(eff, base='M_CH_skin_V3')), rgb)
+
+    def test_feathers(self):
+        """Feathers let their own colour through by their blend, a stocking (dark at its edges) the leg's as before."""
+        tex = Textures({'A': flat(2, 2, GREY, GREY, GREY), 'ID': id_map([(255, 0, 0, 0)] * 2)})
+        own, inside = np.array([0.8, 0.05, 0.04]) * LIN, np.array([0.5, 0.45, 0.4])
+        eff = costume_eff(colours={'ID01_Color': col(0.8, 0.05, 0.04), 'SSS_InSideColor': col(*inside)},
+                          overrides={'ShadingModel': uprops.Enum(2, 'MSM_Subsurface')})
+        for blend, share in ((None, 1.0), (0.8, 0.2), (1.0, 0.0)):
+            if blend is not None:
+                eff['scalars']['BaseColor SSSColor Blend'] = blend
+            np.testing.assert_allclose(bake.bake_albedo(eff, tex)[0][0, 0], own + bake.SHEER * share * (inside - own),
+                                       rtol=1e-4)
+        eff['switches'] = {'Use Fresnel': True}
+        eff['vectors']['Fresnel Color'] = col(0.016, 0.016, 0.016)
+        np.testing.assert_allclose(bake.bake_albedo(eff, tex)[0][0, 0], own + bake.SHEER * (inside - own), rtol=1e-4)
+
     def test_skin(self):
         tex = Textures({'C': flat(2, 2, GREY, GREY, GREY), 'SCM': flat(2, 2, 0, 0, 0, 0),
                         'HAIR': flat(2, 2, 0, 0, 0, 0)})
@@ -478,7 +502,7 @@ class Bakes(unittest.TestCase):
         self.assertIsNone(alpha)
         np.testing.assert_allclose(rgb[0, 1], [LIN, LIN / 2, LIN / 2], rtol=1e-5)   # colour x TintColor
         np.testing.assert_allclose(rgb[0, 0], [0.1, 0.05, 0.0], atol=1e-6)
-        np.testing.assert_allclose(rgb[1, 1], [0.01, 0.01, 0.01], atol=1e-6)
+        self.assertAlmostEqual(float(rgb[1, 1, 0]), 0.0035, 4)          # the hair's: dark by the film's curve
         body = dict(eff, switches={'IsFace': False})                     # (a body skin naming a face's mask)
         np.testing.assert_allclose(bake.bake_albedo(body, tex)[0][0, 0], [LIN, LIN / 2, LIN / 2], rtol=1e-5)
         self.assertEqual(bake.classify(eff['name'], eff, None), ('skin', True, False))
@@ -562,27 +586,21 @@ class Bakes(unittest.TestCase):
         self.assertEqual(bake.satin_cloth(eff, tex, (1, 4))[0].tolist(), [True, False, False, False])
         del eff['textures']['ID_Map']
         self.assertIsNone(bake.satin_cloth(eff, tex, (1, 4)))
-        grey = np.array([0.35, 0.35, 0.35])
-        dark = np.array([0.15, 0.15, 0.15])
-        self.assertGreater(bake.satin_colour(grey)[0], 1.4 * grey[0])
-        self.assertGreater(bake.satin_colour(dark)[0] / dark[0], bake.satin_colour(grey)[0] / grey[0])   # 2P: more
-        np.testing.assert_allclose(bake.srgb_to_linear(bake.layer_colour(grey)),
-                                   bake.LAYER_GAIN * bake.srgb_to_linear(grey), rtol=1e-5)
-        np.testing.assert_allclose(bake.layer_colour(np.ones(3)), np.ones(3))           # (never past 1)
+        grey = np.full((1, 4, 3), 0.1, np.float32)
+        self.assertIs(bake.satin_look(grey, eff, tex), grey)
         rma = np.zeros((1, 4, 4), np.uint8)
         rma[0, :, 1] = (0, 0, 255, 255)                                                 # metallic: the last two
-        tex = Textures({'RMA': (rma, False)})
-        eff = costume_eff()
-        eff['textures']['RMA_A'] = 'RMA'
-        lift = bake.satin_lift(eff, tex, (1, 4))
-        matte, metal = np.array([[True, True, False, False]]), np.array([[False, False, True, True]])
-        np.testing.assert_allclose(lift(0, grey, matte), bake.satin_colour(grey))
-        np.testing.assert_allclose(lift(1, grey, matte), bake.layer_colour(grey))
-        np.testing.assert_allclose(lift(1, grey, metal), grey * bake.SATIN_METAL_COLOUR)  # his tie: dark, as in Tekken 8
+        tex = Textures({'RMA': (rma, False), 'ID': tex.images['ID']})
+        eff['textures'].update(ID_Map='ID', RMA_A='RMA')
+        got = bake.satin_look(grey, eff, tex)[0]
+        np.testing.assert_allclose(got[0], 0.1 * bake.SATIN_GAIN + bake.SATIN_ADD, rtol=1e-5)
+        np.testing.assert_allclose(got[1], 0.1 * bake.SATIN_OTHER_GAIN, rtol=1e-5)
+        np.testing.assert_allclose(got[3], 0.1 * bake.SATIN_METAL_GAIN, rtol=1e-5)       # his tie: dark, as in Tekken 8
+        self.assertLessEqual(float(bake.satin_look(np.ones((1, 4, 3), np.float32), eff, tex).max()), 1)
 
     def test_specular(self):
-        """The cloth shine (TTT2's third texture): R = (1 - roughness + SATIN AnisoPower) lerp(1, AO, 0.5),
-        G = REFLECTION metallic (1 - roughness), A = gloss from roughness; AnisoPower per ID as the colours layer."""
+        """The cloth shine (TTT2's third texture): fabric.shine of the roughness, the metal, half the occlusion and the
+        satin, AnisoPower per ID as the colours layer."""
         rma = np.zeros((1, 4, 4), np.uint8)
         rma[0, :, 0] = (178, 178, 255, 51)                               # roughness 0.7, 0.7, 1, 0.2
         rma[0, :, 1] = (0, 0, 0, 255)                                    # metallic
@@ -591,28 +609,54 @@ class Bakes(unittest.TestCase):
                         'ID': id_map([(255, 0, 0, 0), (0, 0, 0, 0), (255, 255, 0, 0), (0, 0, 0, 0)])})
         eff = costume_eff(scalars={'ID01_AnisoPower': 0.7, 'ID05_AnisoPower': 0.0})
         eff['textures']['RMA_A'] = 'RMA'
-        sp = bake.specular(eff, tex).astype(np.float64) / 255
-        self.assertEqual(sp.shape, (1, 4, 4))
-        r = 1 - 178 / 255.0
-        np.testing.assert_allclose(sp[0, :, 0], [r + bake.SATIN * 0.7, r, bake.SATIN * 0.0 * 0.5, 0.8], atol=1 / 255)
-        self.assertGreater(sp[0, 0, 0], 2 * sp[0, 1, 0])                 # the satin ID shines; the same roughness
+        sp = bake.specular(eff, tex)
+        unit = rma.astype(np.float32) / 255
+        np.testing.assert_array_equal(sp, fabric.shine(unit[..., 0], unit[..., 1], 0.5 + 0.5 * unit[..., 2],
+                                                       np.array([[0.7, 0.0, 0.0, 0.0]], np.float32)))
+        self.assertGreater(sp[0, 0, 0], 1.5 * sp[0, 1, 0])               # the satin ID shines; the same roughness
         self.assertEqual(sp[0, 2, 0], 0)                                 # (G lies on top of R: ID05, no satin)
-        np.testing.assert_allclose(sp[0, :, 1], [0, 0, 0, bake.REFLECTION * 0.8], atol=1 / 255)
-        np.testing.assert_allclose(sp[0, :, 3], bake.GLOSS_TOP - bake.GLOSS_SLOPE * rma[0, :, 0] / 255.0, atol=1 / 255)
+        self.assertEqual(sp[0, :3, 1].max(), 0)                          # (a mirror on metal alone)
         del eff['textures']['ID_Map']                                    # no ID map: roughness alone
-        np.testing.assert_allclose(bake.specular(eff, tex)[0, 0, 0] / 255, r, atol=1 / 255)
+        self.assertEqual(int(bake.specular(eff, tex)[0, 0, 0]), int(sp[0, 1, 0]))
         del eff['textures']['RMA_A']
         self.assertIsNone(bake.specular(eff, tex))
+
+    def test_sheer_and_satin(self):
+        """Sheer: subsurface cloth with a dark Fresnel colour (stockings; not feathers or hide). Satin: AnisoPower."""
+        eff = dict(costume_eff(), switches={'Use Fresnel': True}, overrides={'ShadingModel': bake.SHADING_SUBSURFACE})
+        self.assertFalse(bake.is_sheer(eff))                             # (no Fresnel colour)
+        eff['vectors']['Fresnel Color'] = col(0.016, 0.01, 0.013)
+        self.assertTrue(bake.is_sheer(eff))
+        self.assertFalse(bake.is_sheer(dict(eff, overrides={})))
+        self.assertFalse(bake.is_sheer(dict(eff, switches={})))
+        eff['vectors']['Fresnel Color'] = col(0.95, 0.43, 0.33)
+        self.assertFalse(bake.is_sheer(eff))
+        tex = Textures({'ID': id_map([(255, 0, 0, 0), (255, 0, 0, 0), (0, 0, 0, 0)])})
+        self.assertTrue(bake.is_satin(costume_eff(scalars={'ID01_AnisoPower': 0.7}), tex))
+        self.assertFalse(bake.is_satin(costume_eff(scalars={'ID01_AnisoPower': 0.1}), tex))
+        del eff['textures']['ID_Map']
+        self.assertFalse(bake.is_satin(eff, tex))
 
     def test_eye(self):
         tex = Textures({'S': flat(16, 16, 255, 255, 255), 'I': flat(16, 16, 0, 0, 255)})
         eff = {'name': 'MI_CH_zbr_eye_L', 'base': 'M_CH_Eyes', 'textures': {'Sclera': 'S', 'IrisColor': 'I'},
-               'vectors': {'ScleraTint': col(0.9, 0.9, 0.9)}, 'scalars': {'UV_Scale': 2.0}, 'overrides': {}}
+               'vectors': {'ScleraTint': col(0.9, 0.9, 0.9)}, 'scalars': {}, 'overrides': {}}
         rgb, alpha = bake.bake_albedo(eff, tex)
-        self.assertEqual(rgb.shape, (16, 16, 3))
-        np.testing.assert_allclose(rgb[8, 8], [0, 0, 1], atol=1e-3)      # the iris in the middle
+        n = bake.EYE_SIZE
+        self.assertEqual(rgb.shape, (n, n, 3))
+        np.testing.assert_allclose(rgb[n // 2, n // 2], [0, 0, 1], atol=1e-3)      # the iris in the middle
         np.testing.assert_allclose(rgb[0, 0], [0.9, 0.9, 0.9], atol=1e-3)
         self.assertEqual(bake.classify(eff['name'], eff, None), ('eye', False, False))
+
+    def test_glowing_eye(self):
+        """An iris that glows is brighter, by IRIS_GLOW at most."""
+        eff = {'name': 'MI_CH_zbr_eye_L', 'base': 'M_CH_Eyes', 'textures': {'Sclera': 'S', 'IrisColor': 'I'},
+               'vectors': {}, 'scalars': {'IrisBrightness': 0.4}, 'overrides': {}}
+        tex = Textures({'S': flat(16, 16, 255, 255, 255), 'I': flat(16, 16, 255, 0, 0)})
+        for glow, red in ((0.0, 0.4), (0.5, 0.6), (3.0, 1.6), (1300.0, 1.6)):
+            eff['scalars']['IrisEmissive'] = glow
+            rgb = bake.bake_albedo(eff, tex)[0]
+            np.testing.assert_allclose(rgb[bake.EYE_SIZE // 2, bake.EYE_SIZE // 2], [red, 0, 0], atol=1e-3)
 
     def test_other_bases(self):
         tex = Textures({'M': flat(2, 2, GREY, 0, 0)})
@@ -625,56 +669,11 @@ class Bakes(unittest.TestCase):
         self.assertEqual(bake.bake_albedo(eff, tex), (None, None))
 
     def test_classify_left_out(self):
-        for name, base in (('MI_Cal_Mesh', 'M_CalculationMesh'), ('MI_CH_zbr_eye_ao', 'M_Eye_Blur_AO'),
-                           ('MI_CH_zbr_add_tealine', 'M_Add_Tear'),
+        for name, base in (('MI_Cal_Mesh', 'M_CalculationMesh'), ('MI_CH_zbr_add_tealine', 'M_Add_Tear'),
                            ('M_CH_sim_mesh_material', 'M_CH_sim_mesh_material'), ('MI_CH_x_tear', 'M_Whatever')):
             self.assertIsNone(bake.classify(name, base, None), name)
         self.assertEqual(bake.classify('MI_CH_x_pants', 'M_CH_ITM_id_RGBA', None), ('cloth', True, False))
         self.assertEqual(bake.classify('MI_CH_x_teeth', 'M_Ch_Skin_Simple', None), ('mouth', False, False))
-
-
-# ---------------------------------------------------------------------------------------------------- faces
-class SkinGain(unittest.TestCase):
-    def test_near_in_hue(self):
-        """A source with SKIN_NEAR_HUE takes the fighters nearest in brightness and hue; others in brightness alone."""
-        class Source:
-            NO_COLOURS = {}
-
-            def skin_faces(self, sex):
-                return [('a', 'a'), ('b', 'b'), ('c', 'c'), ('d', 'd')]
-        class Near(Source):
-            SKIN_NEAR_HUE = True
-        class Mats:
-            def effective(self, path, none):
-                return path
-        baked = {'a': [.2, .1, .05], 'b': [.2, .1, .05], 'c': [.4, .2, .2], 'd': [.4, .2, .2]}
-        theirs = {'a': [.4, .2, .1], 'b': [.4, .2, .1], 'c': [.8, .4, .8], 'd': [.8, .4, .8]}
-        own = np.array([.2, .1, .1])
-        with mock.patch.object(convert_skin, 'NEAREST', 2), mock.patch.object(convert_skin, 'FEWEST', 2), \
-                mock.patch.object(convert_skin, 'ttt2_face', lambda archives, code: np.array(theirs[code])):
-            bake_face = lambda eff: (np.array(baked[eff]).reshape(1, 1, 3), None)
-            near, _ = convert_skin.gain(Near(), None, 'male', Mats(), bake_face, own)
-            plain, _ = convert_skin.gain(Source(), None, 'male', Mats(), bake_face, own)
-        np.testing.assert_allclose(near, [2, 2, 4])                        # c and d: its hue
-        np.testing.assert_allclose(plain, [2, 2, 2])                       # a and b: its brightness
-
-
-class Faces(unittest.TestCase):
-    def test_reference_faces(self):
-        women = skin.reference_faces('female')
-        men = skin.reference_faces('male')
-        self.assertEqual(len(women) + len(men), len(skin.reference_faces()))
-        self.assertTrue(all(code in convert_skin.WOMEN for code, _ in women))
-        self.assertFalse(any(code in convert_skin.WOMEN for code, _ in men))
-        self.assertIn(('jun', '/Game/Character/Item/model/unique/aml/face/aml_fac/materials/MI_CH_aml_face_skin.'
-                              'MI_CH_aml_face_skin'), women)
-        codes = [code for code, _ in skin.reference_faces()]
-        self.assertEqual(len(codes), len(set(codes)))                   # one face per TTT2 fighter
-
-        class Have:
-            def exists(self, path):
-                return '/aml/' in path
-        self.assertEqual([c for c, _ in skin.reference_faces(store=Have())], ['jun'])
 
 
 if __name__ == '__main__':

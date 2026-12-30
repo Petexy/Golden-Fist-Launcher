@@ -10,7 +10,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..'))
 
-from ttt2char.convert import prefabs8, remesh8  # noqa: E402
+from ttt2char.convert import fabric, prefabs8, remesh8  # noqa: E402
 
 
 def _sheet(side_cm, cells, z=0.0, uv0=(0.0, 0.0), uv_size=0.5, notch=False):
@@ -106,7 +106,7 @@ class Remesh8Test(unittest.TestCase):
         rough, metal, ao = prefabs8._rma(eff, Textures(), 4)
         assert np.allclose(rough, 0.5) and np.allclose(metal, 0.5) and np.allclose(ao, 1.0)
         got = prefabs8.shine(types.SimpleNamespace(PREFABS={'models': []}), eff, Textures())
-        assert got[0, 0, 1] == int(255 * 0.6 * 0.5 * 0.5 + 0.5)    # reflection: REFLECTION x metal x (1 - rough)
+        assert np.array_equal(got[0, 0], fabric.shine(rough, metal)[0, 0])
 
     def test_mirror_gives_each_grid_a_back_face_of_its_own_instead_of_drawing_it_from_both_sides(self):
         remesh8._cover.clear()

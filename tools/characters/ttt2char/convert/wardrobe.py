@@ -88,6 +88,7 @@ LOWER_ROOT = 'KOSHI_jnt'            # the joint the lower body hangs from (a pie
 PIECE_SIDE = 0.75                   # the share of a piece's weights on one half of the body that makes it that half's
 PIECE_WELD = 1                      # decimals of a mm within which two vertices of a piece are one point (split_piece)
 PIECE_COVER = 0.98                  # the share of a polygon's vertices lying on another's that makes it drawn over it
+PIECE_SCRAP = 0.01                  # the share of a cloth's surface under which a half's scraps of it go with the rest
 WAIST_SECTORS = 24                  # directions round the hips in which the lower body's cloth's top is taken (_waistline)
 HUMAN_REACH = 200.0                 # mm a joint may lie from the source's for the source's clothes to be fitted
                                     # (the human-sized fighters' joints: up to about 130; the giants': 250 and more)
@@ -230,7 +231,7 @@ def source_packs(archives, db_info, base_nut):
     if model_pack is not None and pairs:
         def is_textures(index, data):
             ids = {t['gidx'] for t in nutfile.read(data)['textures']}
-            drawn = _texture_ids(nudfile.read(archives.read(member_key(model_pack, pairs[index]))))
+            drawn = texture_ids(nudfile.read(archives.read(member_key(model_pack, pairs[index]))))
             return len(ids & drawn) * 2 > len(drawn)
         # (other fighters' texture packs hold files under the same numbers, with a texture or two in common:
         # the pack is the one whose files hold most of what their models draw, for several of them)
@@ -254,7 +255,7 @@ def source_packs(archives, db_info, base_nut):
     return model_pack, texture_pack, bone_pack, own_bone_pack, springs_of
 
 
-def _texture_ids(model):
+def texture_ids(model):
     return {t['id'] for m in model['meshes'] for p in m['polys'] for mat in p['materials'] for t in mat['textures']}
 
 
@@ -923,8 +924,8 @@ def plain_skin(face, textures):
 
 def skin_polygon(face, pieces=()):
     """The polygon to take a fighter's skin tone from: its face's skin (the face mesh's polygon with the most
-    vertices), unless that one is not drawn as skin (Kunimitsu II's face is drawn with the cloth material, which
-    shows a texture about twice as bright: its texture is not her tone); then the largest skin polygon of its own
+    vertices), unless that one is not drawn as skin (a face drawn with the cloth material, which shows a texture
+    about twice as bright: its texture is not the fighter's tone); then the largest skin polygon of its own
     outfit (`pieces`: meshes; bare arms, a neckline), None if it has none."""
     poly = max(face['polys'], key=lambda p: len(p['verts']))
     if poly['materials'] and poly['materials'][0]['flags'] in FACE_SKIN_FLAGS:
@@ -1032,6 +1033,23 @@ def garment_textures(part_nut, source_nut, copies, ids, colour_ids, gain):
         else:
             out.append(_skin_copy(t, new, gain if t['gidx'] in colour_ids else None))
     return out
+
+
+def shine(model, ids, gain):
+    """The model's skin materials that draw a toned texture (`ids`: renumber's, before it) with the shine's colour
+    (NU_vReg_00) of the new tone: over TTT2's fighters it falls with the 2.3rd power of the red stored in the skin
+    (skinmaps.shine_colour), which is about one over the linear red gain. The donor's own left Leroy's and Master
+    Raven's bare arms dull beside their faces (0.25 against 0.43)."""
+    done = set()
+    for mesh in model['meshes']:
+        for poly in mesh['polys']:
+            for mat in poly['materials']:
+                toned_skin = mat['flags'] == SKIN_FLAGS and mat['textures'] and mat['textures'][0]['id'] in ids
+                if toned_skin and id(mat) not in done:
+                    done.add(id(mat))
+                    mat['props'] = [(n, [x / float(gain[0]) for x in v[:3]] + list(v[3:]) if n == 'NU_vReg_00' else v)
+                                    for n, v in mat['props']]
+    return model
 
 
 def renumber(model, ids):
@@ -1339,6 +1357,9 @@ def split_piece(mesh, bon):
     Where the piece has cloth of the lower body, the skin of the hips is the lower piece's only up to where that
     cloth ends (_waistline): the hips' weights reach the navel, and a bare belly left with the trousers shows
     through the hem of any other top worn over them. What is above the waistband is the top's.
+    A cloth nearly all of which (all but PIECE_SCRAP of its surface) is one half's is whole that half's: each half's
+    file holds the textures it draws, and a jacket's, the largest a fighter has, were loaded twice for a scrap at the
+    hips (Reina's: 60 cm2 of 17,000; Victor's 8 of 22,000).
     A polygon drawn over another's triangles (PIECE_COVER of its vertices lie on the other's: a 2P colour layer
     over its cloth) goes, triangle by triangle, where what it is drawn over went."""
     from . import strips
@@ -1384,6 +1405,22 @@ def split_piece(mesh, bon):
         for key, side in zip(map(tuple, np.round(pos, PIECE_WELD).tolist()), low.tolist()):
             where.setdefault(key, side)
         plans.append([tris, lower, where])
+    cloths = {}                     # a cloth's first texture -> [its surface in the upper half, in the lower]
+    names = []
+    for poly, (tris, lower, _), (_, _, _, skin) in zip(mesh['polys'], plans, found):
+        a, b, c = (poly['verts']['pos'][tris[:, i]].astype(np.float64) for i in range(3))
+        area = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+        textures = poly['materials'][0]['textures'] if poly['materials'] else ()
+        name = textures[0]['id'] if textures and not skin else None
+        names.append(name)
+        if name is not None:
+            of = cloths.setdefault(name, [0.0, 0.0])
+            of[0], of[1] = of[0] + float(area[~lower].sum()), of[1] + float(area[lower].sum())
+    for plan, name in zip(plans, names):
+        up, down = cloths.get(name, (0.0, 0.0))
+        if name is not None and 0.0 < min(up, down) < PIECE_SCRAP * (up + down):
+            plan[1] = np.full(len(plan[0]), down > up)
+            plan[2] = dict.fromkeys(plan[2], down > up)
     # what is drawn over another polygon goes with it
     def lying(a, b):
         return sum(1 for key in plans[a][2] if key in plans[b][2]) / max(len(plans[a][2]), 1)
@@ -1642,7 +1679,7 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     used = set()
     colour_ids = set()
     for model in [dict(meshes=cuts)] + list(garments.values()):
-        used |= _texture_ids(model) & base_ids
+        used |= texture_ids(model) & base_ids
         colour_ids |= {mat['textures'][0]['id'] for m in model['meshes'] for p in m['polys'] for mat in p['materials']
                        if mat['flags'] == SKIN_FLAGS and mat['textures']}
     own_nut = nutfile.read(files['.nut'])
@@ -1667,8 +1704,8 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
 
     out = {}
     # the body: the fighter's own pieces leave it, the cuts join it
-    cut_model = renumber(fit(dict(meshes=copy.deepcopy(cuts), sphere=source['sphere']), shifts, neck, thick.of()),
-                         ids)
+    cut_model = renumber(shine(fit(dict(meshes=copy.deepcopy(cuts), sphere=source['sphere']), shifts, neck, thick.of()),
+                               ids, gain), ids)
     # a body made two pieces at a bare waist: the source's body and garments take that waist's shape (either
     # piece is worn with garments fitted to the source's hips)
     waist = None
@@ -1687,8 +1724,8 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
     out['.nud'] = nudfile.write(body)
     groups = {}
     number = own_first
-    kept = _texture_ids(body)
-    drawn = {pos: _texture_ids(dict(meshes=pieces[pos])) for _, pos in OWN_PIECES}
+    kept = texture_ids(body)
+    drawn = {pos: texture_ids(dict(meshes=pieces[pos])) for _, pos in OWN_PIECES}
     gone = set()
     for _, pos in OWN_PIECES:
         meshes = pieces[pos]
@@ -1725,7 +1762,7 @@ def build(archives, code, source_code, files, own_first=OWN_FIRST, labels=None, 
         model = fit(model, s, neck, thick.of(part))
         if waist is not None:
             waist.fit(model, source_bon if part is None else part)
-        out['parts/model/%d.nud' % index] = nudfile.write(renumber(model, ids))
+        out['parts/model/%d.nud' % index] = nudfile.write(renumber(shine(model, ids, gain), ids))
     for inst in wanted:
         for g in itemdb.groups(inst):
             a = _attrs(g)

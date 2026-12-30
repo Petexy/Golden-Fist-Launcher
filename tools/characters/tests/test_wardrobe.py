@@ -200,6 +200,19 @@ class Fitting(unittest.TestCase):
         np.testing.assert_allclose(gain, [wardrobe._linear(144) / wardrobe._linear(128)] * 3, rtol=1e-6)
         np.testing.assert_allclose(wardrobe.skin_gain(source_face, painted, images, [cloth]), 1.0)
 
+    def test_a_toned_skin_shines_by_its_new_tone(self):
+        arms, cloth, own = (cap(n, 40, 1300, 0) for n in ('ude_A_O_OBJ', 'fuku_O_OBJ', 'abc_bdu'))
+        skin = wardrobe.SKIN_FLAGS
+        for mesh, flags, texture in ((arms, skin, 7), (cloth, 0x24400099, 7), (own, skin, 8)):
+            mat = mesh['polys'][0]['materials'][0]
+            mat.update(flags=flags, props=[('NU_vReg_00', [0.25, 0.44, 0.5, 2.0]), ('NU_vReg_06', [1.0] * 4)])
+            mat['textures'][0]['id'] = texture
+        arms['polys'].append(dict(arms['polys'][0]))            # (two polygons of one material: once)
+        wardrobe.shine(dict(meshes=[arms, cloth, own]), {7: 107}, np.array([0.5, 0.6, 0.4]))
+        number = [dict(m['polys'][0]['materials'][0]['props'])['NU_vReg_00'] for m in (arms, cloth, own)]
+        np.testing.assert_allclose(number[0], [0.5, 0.88, 1.0, 2.0])
+        self.assertEqual(number[1:], [[0.25, 0.44, 0.5, 2.0]] * 2)
+
     def test_a_brightening_gain_eases_toward_white_instead_of_cutting_off(self):
         x = np.array([[0.1, 0.5, 0.9]] * 3).T                   # three levels, the same in each channel
         gain = np.array([0.5, 1.0, 1.8])
@@ -596,6 +609,18 @@ class Pieces(unittest.TestCase):
         found = wardrobe.own_pieces(body, 'abc', bon, split=True)
         self.assertEqual(sorted(found), sorted([wardrobe.UPPER, wardrobe.LOWER]))
         self.assertEqual(wardrobe.outfit_meshes(body, 'abc', bon), [coat])
+
+    def test_a_scrap_goes_with_the_rest_of_its_cloth(self):
+        """A jacket is not loaded with the lower half too for a pull cord at the hips; a real share of it is."""
+        bon = skeleton(self.BODY)
+        points = [(0, 1300, 0), (400, 1300, 0), (0, 900, 0), (400, 900, 0)]
+        for wide, lower_too in ((20, False), (60, True)):           # (200 and 1800 of 160,000 mm2)
+            cord = [(500, 900, 0), (500 + wide, 900, 0), (500, 900 - wide, 0)]
+            body = mesh('abc_bdf_1p', points + cord, [(0, 1, 2), (1, 3, 2), (4, 5, 6)], [1] * 4 + [3] * 3,
+                        flags=0x24600099)
+            upper, lower = wardrobe.split_piece(body, bon)
+            self.assertEqual(self.triangles(upper), 2 if lower_too else 3)
+            self.assertEqual(lower is not None, lower_too)
 
     def test_which_items_are_fitted(self):
         def inst(attrs, kind='clothes'):

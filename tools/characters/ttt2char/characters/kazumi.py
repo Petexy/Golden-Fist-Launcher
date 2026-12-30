@@ -82,18 +82,18 @@ MATERIALS = {
     'MI_CH_kzm_eye_shadow': ('overlay', False, True),
     'MI_CH_kzm_skin_face': ('skin', True, False),
     'MI_CH_kzm_eyebrow': ('overlay', False, True),
-    'MI_CH_kzm_lip': ('overlay', False, True),
+    'MI_CH_kzm_lip': None,                        # its gloss alone (additive in Tekken 7)
     'MI_CH_kzm_Eye_ADD': None,                    # an additive reflection pass
     'MI_CH_kzm_hair2': None,                      # the second (blended) pass over the same hair triangles
     'MI_CH_kzm_hair_base1_22': ('hair', False, True),
     'MI_CH_kzm_hed_1P': ('cloth', True, False),
-    'MI_CH_kzm_bdu_1p_02': ('cloth', True, False),
+    'MI_CH_kzm_bdu_1p_02': ('cloth', True, True),
     'MI_CH_kzm_bdu_1p_01': ('cloth', True, False),
     'MI_CH_kzm_skin_body': ('skin', True, False),
     'MI_CH_kzm_skin_neck': ('skin', True, False),
     'MI_CH_kzm_skin_arm': ('skin', True, False),
     'MI_CH_kzm_skin_hand': ('skin', True, False),
-    'MI_CH_kzm_bdl_1p_03': ('cloth', True, False),
+    'MI_CH_kzm_bdl_1p_03': ('cloth', True, True),       # (the belt's medal and the bows at her wrists)
     'MI_CH_kzm_bdl_1p_02': ('cloth', True, False),
     'MI_CH_kzm_bdl_1p_pants': ('cloth', True, False),
     'MI_CH_kzm_skin_leg': ('skin', True, False),

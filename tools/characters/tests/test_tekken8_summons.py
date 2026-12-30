@@ -784,7 +784,7 @@ class PartVerticesTest(unittest.TestCase):
         src.load_model.return_value = TS.small_model([('bdf', 'b'), ('wpn0', 'w')])
         calls = []
 
-        def reduce(k, target, weights, log, poses=None, classes=None):
+        def reduce(k, target, weights, log, poses=None, classes=None, known=None):
             calls.append((target, dict(weights)))
             if len(calls) < 3:                  # (the part's triangle loses a corner each pass: 2, then 1 left)
                 left = [[3, 4, 4]] if len(calls) == 1 else [[3, 3, 3]]

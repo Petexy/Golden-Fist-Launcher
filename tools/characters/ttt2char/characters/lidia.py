@@ -28,7 +28,12 @@ DONOR = 'jun'                 # Jun Kazama: the 139-bone female skeleton
 DONOR_ROW = 42
 
 _ITEM = '/Game/Character/Item'
+# Her irises are drawn 84 77 87 round a pupil of 34 35 44 (sRGB): under TTT2's lamps one pale wash with the white. They
+# are blue round a black pupil in her pictures (110 150 210 where a lamp meets them): this makes them 52 71 105 and the
+# pupil 19 32 50
+_IRIS = {'r': 0.15, 'g': 0.325, 'b': 0.95, 'a': 1.0}
 TEKKEN7 = {
+    'colours': {'MI_CH_nsd_Eyes': {'Color02': _IRIS}},
     'costume': _ITEM + '/Sets/NSD/CS_NSD_DefaultCos1P',
     'costume_2p': _ITEM + '/Sets/NSD/CS_NSD_DefaultCos2P',
     'parts': [
@@ -85,3 +90,7 @@ MOVESET = {
     'direct': [(r'^(ju|mk)_s', 'anim', ['nd_s%02d' % k for k in range(3)]),     # the donor's intros -> her
                (r'^ju_w', 'anim', ['nd_w%02d' % k for k in range(3)])],         # win poses
 }
+# the coat of her preset 'vip' hangs 144 mm off her legs, wide of them (cloth.close; her jacket, 81 mm, is close and
+# takes nothing of this): her left thigh, skirt and all, stood through its side in a patch of 3 x 13 cm. With the thighs
+# 1.3 times as thick as its nearest link in place of 1.12 it does not (in seven moves 378 cm2, now 267; like Noctis's)
+CLOTH_LEGS = {'wide': 1.3}

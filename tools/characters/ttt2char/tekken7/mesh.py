@@ -10,8 +10,8 @@ After the tagged properties and the object GUID flag:
         FStripDataFlags
         TArray sections: FStripDataFlags, i16 material, i32 first index, i32 triangle count, u8 sorting, bool32
             disabled, i16 cloth section, u8 cloth LOD, bool32 recompute tangent, u32 first vertex, TArray<u16> bone
-            map, i32 vertex count, i32 max influences, TArray cloth mapping (64 bytes each), TArray<FVector> physics
-            vertices, TArray<FVector> physics normals, i16 cloth asset, i16 cloth submesh
+            map, i32 vertex count, i32 max influences, TArray cloth mapping (MAPPING, 64 bytes each), TArray<FVector>
+            physics vertices, TArray<FVector> physics normals, i16 cloth asset, i16 cloth submesh
         indices: u8 size (2 or 4) + bulk array
         TArray<i16> active bones, i32 size, i32 vertex count, TArray<i16> required bones, TArray<i32> import vertex
         map, i32 max import vertex, i32 UV set count
@@ -48,9 +48,16 @@ def _indices(r):
     raise ParseError('index size %d' % size)
 
 
+# where a vertex of a cloth copy sits on the simulated mesh (apex.py): its place over a triangle (the shares of its
+# three corners, then cm along their normals: 0.00 cm from its position in the vertex buffer), the same for its normal's
+# and its tangent's tip, the triangle (its fourth number 0xffff: not simulated, skinned)
+MAPPING = np.dtype([('at', '<f4', (4,)), ('normal', '<f4', (4,)), ('tangent', '<f4', (4,)), ('triangle', '<u2', (4,)),
+                    ('pad', '<u4', (2,))])
+
+
 class Section:
     __slots__ = ('material_index', 'base_index', 'num_triangles', 'base_vertex', 'num_vertices', 'bone_map',
-                 'disabled', 'cloth_mapping', 'cloth_section', 'cloth_asset')
+                 'disabled', 'cloth_mapping', 'cloth_section', 'cloth_asset', 'mapping')
 
 
 def _section(r):
@@ -69,7 +76,7 @@ def _section(r):
     s.num_vertices = r.i32()
     r.i32()
     s.cloth_mapping = r.i32()
-    r.skip(64 * s.cloth_mapping)
+    s.mapping = r.np_array(MAPPING, s.cloth_mapping)
     r.skip(12 * r.i32())
     r.skip(12 * r.i32())
     s.cloth_asset = r.i16()         # a cloth section: its ClothingAssets entry (apex.py)
@@ -135,6 +142,23 @@ class SkeletalMesh:
         self.skeleton = read_ref_skeleton(r)
         has_colors = bool(self.props.get('bHasVertexColors', False))
         self.lods = r.tarray(lambda: _lod(r, has_colors))
+
+    def drawn(self, lod_index=0):
+        """The numbers of a LOD's sections to draw for what Tekken 7 shows. Cloth it simulates is there twice: a
+        disabled section and the copy the simulation moves (`cloth_section`), which is what is seen. For most cloth
+        both are one mesh (35 of the 47 of the 17 fighters' default costumes: 0.00 cm apart, the same skin weights,
+        their uvs whole tiles apart), and the disabled one stands for it. Where the triangle counts differ, the
+        disabled one is the simulation's own coarse sheet (Noctis's jacket 1,120 triangles for 11,005 with its pockets
+        and seams, its zip and buttons 32 for 6,435; Lidia's tied jacket, Fahkumram's arm wraps, Leroy's coat, Negan's
+        scarf, Kunimitsu's ribbons): then the copy."""
+        sections = self.lods[lod_index].sections
+        out = []
+        for i, s in enumerate(sections):
+            if s.cloth_mapping:                  # (a copy: in its disabled section's place, or not at all)
+                continue
+            copy = s.cloth_section if s.disabled and 0 <= s.cloth_section < len(sections) else i
+            out.append(copy if sections[copy].num_triangles != s.num_triangles else i)
+        return out
 
     def geometry(self, lod_index=0):
         """Vertex streams of a LOD (float32): positions, normals, tangents (xyz + sign), uvs (n, sets, 2), weights

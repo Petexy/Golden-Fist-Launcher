@@ -41,6 +41,13 @@ REVISION = 6
 TEKKEN8 = {
     'costume': '1p',
     'costume_2p': '2p',
+    # her brown feathers (ID02), which bake at 174 103 62 and looked tan beside her skin: coral, between her costume
+    # picture's (209 126 84) and her portrait's (225 95 85)
+    'id_look': {'MI_CH_cat_exp_1p_feathers': {2: (0.64, 0.12, 0.045)}},
+    # .. cut where Tekken 8 cuts them (alpha 0.33; the template's 0.59 left them an eighth narrower and frayed)
+    'own_cut': ('MI_CH_cat_exp_1p_feathers',),
+    # her trousers gleam in long streaks up her thighs there; the shine of cloth of their roughness (0.6) left them matt
+    'shine': {'MI_CH_cat_bdl_1p_leggings': (None, 2.9, 0.0, None, 2.9, 0.9)},
 }
 
 # part -> (TTT2 mesh name, the bone the mesh is bound to as a whole, draw order); ex0 is the feathers and beads in her
@@ -56,7 +63,6 @@ MESHES = {
 # Only exceptions: tekken8/bake.classify picks the kind from the material's base material and name.
 MATERIALS = {
     'MI_CH_cat_add_tealine': None,                # the wet line along the lower eyelids (an additive layer)
-    'MI_CH_cat_eye_ao': None,                     # the eyes' ambient occlusion shell (a blurred dark layer)
     'MI_Cal_Mesh': None,                          # an invisible mesh the game measures the body with
 }
 

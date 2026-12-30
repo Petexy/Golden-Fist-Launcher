@@ -46,7 +46,15 @@ MESHES = {
     'har': ('nsa_har', 'ATAMA_jnt_assist', 4),
 }
 
-MATERIALS = {}
+# (his eyebrows and his beard are thin strands Tekken 7 blends over the face: cut out as TTT2's hair is they were white
+# and black specks, some lit red or blue by the lamp behind him. Leroy's materials of these names are his full white
+# beard, grey when blended: cut out)
+MATERIALS = dict.fromkeys(('MI_CH_nsa_fah_eyebrow', 'MI_CH_nsa_fah_1p_1', 'MI_CH_nsa_fah_1p_2',
+                           'MI_CH_nsa_fah_1p_2_Base'), ('overlay', False, True))
+
+# his trousers' dye is a mauve grey (0.217 0.193 0.23), player 2's a neutral one (0.222 0.245 0.238), and in his own
+# Tekken 7 pictures they are brown (81 65 57) and olive (110 105 88): the lamps he alone is shown in are warm
+GAIN = {'MI_CH_nsa_bdl_1p_pants': (1.56, 1.32, 0.87)}
 
 # the material templates: Jun's (they are only shaders; the textures are his)
 TEMPLATES = {
@@ -101,3 +109,8 @@ HIT_LOCATIONS = {0x6b: 0x0d, 0x6e: 0x0d, 0x72: 40}
 # out (Tekken 7's 0x82c4 1 .. 0x82c5 1: d, d/f, f + 1, a throw and two tag moves; convert/moveset.SUMMON_PROPS)
 WEAPONS.append({'mesh': WEAPONS[0]['mesh'], 'bone': 'ATH_L_weapon002', 'parent': 'TE_L_jnt', 'pair': None,
                 'summon': 1})
+# his shirt (preset 's9', his only cloth) ends 0.27 of the thigh down, like Reina's jacket, but hangs loose, 39 mm off
+# his jeans: as a short jacket (cloth.short) it was kept out only of what it rests on, and they came through its front
+# at his right hip, 15 x 8 cm in his stance. As a coat, resting 15 mm further off the thighs, a spot of 3 x 5 cm is left
+# (what comes through in seven moves: 930 cm2, now 226)
+CLOTH_LEGS = {'short': 0.0, 'settle': 15.0}

@@ -33,23 +33,10 @@ STAND_IN = ('hei', 13)        # Heihachi Mishima
 TEKKEN8 = {
     'costume': '1p',
     'costume_2p': '2p',
-    # his 2P colours: the mantle alone. On his dark armour, trousers and corset (a quarter of the texels change, sRGB
-    # 40-60 -> 90-110) a layer draws them far brighter than the bake, with hard black holes where it stops
-    'layers': ('MI_CH_okm_bdf_1p_d',),
-    # the layer darkens: 2 s^2.2 A^2.2 in the game where colours.fit takes 2 s A. A dark colour drawn so goes black, his mantle's
-    # folds with it (the palette's gain, measured in the game against Tekken 8's frames)
-    'layer_lift': {'MI_CH_okm_bdf_1p_d': 4.66},
-    'layer_holes': ('MI_CH_okm_bdf_1p_d',),       # (his mantle's torn hem: MATERIALS)
-    # his mantle's pale wear specks went to the ochre group (2P: pale yellow flecks over the red): each texel its own blend of
-    # the two (convert/layerfit.py); the layer's values into its holes before sizing (dark rims round them otherwise); and where
-    # the layer is out (the hem's dirt, specks both players share) the base drawn as bright as the layer draws: the lift over
-    # the layer's own darkening (4.66 / 2^1.2), else those texels show as black patches
-    'layer_blend': ('MI_CH_okm_bdf_1p_d',),
-    'layer_bleed': ('MI_CH_okm_bdf_1p_d',),
-    'base_lift': {'MI_CH_okm_bdf_1p_d': 2.03},
-    # his mantle's sheen: TTT2 draws little of its folds' highlights at the shine Tekken 8's roughness gives (brightest 1%
-    # 58 against Tekken 8's 119 on the same stage): its shine's strength x2.5
-    'shine_gain': {'MI_CH_okm_bdf_1p_d': 2.5},
+    # his gauntlets' four player 2 colours are more than a tint has (convert/colours.py): the smallest, a shoulder
+    # plate's white (2 % of them), stays player 1's grey, and the plates' blue, the gloves' beige and the sleeves'
+    # plum come out within 5 of 255
+    'colours_2p': {'MI_CH_okm_bdf_1p_b': {'ID03_Color': {'r': 0.1946, 'g': 0.1812, 'b': 0.1812, 'a': 1.0}}},
     'hair_thick': {'MI_CH_okm_har_1p': 3},        # (tekken8/bake.py thick_hair: his hair's clumps under an alpha test)
     # the shell under his armour's plates: black in its texture, seen from nowhere, and flecks through them once decimated
     # (convert/covered.py); his mantle moves, so it neither goes nor hides what is under it
@@ -73,13 +60,19 @@ TEKKEN8 = {
     'part_classes': {'big': 0.1, 'reach': 10.0, 'small': 0.2, 'lying': 3.0},
     'part_weights': {'har': 0.3},
     # his armour's metal: TTT2's reflections on a bright stage go far brighter than Tekken 8's on these plates
-    'shine': {m: (None, 0.7, 0.4, None) for m in ('MI_CH_okm_bdf_1p_a', 'MI_CH_okm_bdf_1p_b', 'MI_CH_okm_bdf_1p_c')},
+    # (the last: his leather's highlight, a grey haze all over his mantle, which is black in his pictures)
+    'shine': {'MI_CH_okm_bdf_1p_' + m: (None, 0.5, 0.4, None, 0.4, 0.88) for m in 'abcd'},
     # (metal's colour, strength, reflection, other greys' colour) of his swords (tekken8/bake.py dark_metal)
     'dark_metal': {'MI_CH_okm_exp_1p': (0.08, 0.3, 0.2, 0.3)},
-    # his corset's red leather (ID02) and the shirt's edges in its V (ID04): the bake gives them a dull brown and near black
-    # (sRGB 68 40 40, 46 44 43) where Tekken 8 shows red and white: their texels' linear means (and the shirt's folds half as
-    # deep: convert/idlook.py)
-    'id_look': {'MI_CH_okm_bdf_1p_a': {2: (0.12, 0.016, 0.016), 4: (0.45, 0.43, 0.41, 0.5)}},
+    # his corset's red leather (ID02) and the shirt's edges in its V (ID04): the bake gives them a dull brown and near
+    # black (sRGB 68 40 40, 46 44 43) where Tekken 8 shows red and white: their texels' linear means (and the shirt's
+    # folds half as deep: convert/idlook.py); his gauntlets' leather (b, 4) the corset's red in shadow, not the rose
+    # TTT2's light made of its brown; his mantle (d) and trousers (c, 7) black leather, 15 to 20 of 255 in his pictures
+    # with their folds at 60: at the film's darks alone (32 and 27) TTT2 still lit them to 65 and 75
+    'id_look': {'MI_CH_okm_bdf_1p_a': {2: (0.12, 0.016, 0.016), 4: (0.45, 0.43, 0.41, 0.5)},
+                'MI_CH_okm_bdf_1p_b': {4: (0.07, 0.012, 0.012)},
+                'MI_CH_okm_bdf_1p_c': {7: (0.0095, 0.0085, 0.0083)},
+                'MI_CH_okm_bdf_1p_d': {1: (0.0085, 0.008, 0.0082, 1.3), 2: (0.0085, 0.008, 0.0082, 1.3)}},
     # (a 1 pressed early, which a later move tests: d/b+1+2,1's third hit, d+4,1,1's damage, both its hits: lasting 3
     # moves; summons8.vars_as_slots. Its variable: 4, whose id only a test of three extra properties maps to, at frame
     # 170 of his Rage Art, which TTT2's extra properties have no conditions for anyway: moveset.flag8_slots)
@@ -92,8 +85,9 @@ TEKKEN8 = {
 # Noctises are 20 MB of the port's 84 MiB, roster.cpp kSkinningRoom)
 VERTEX_BUDGET = 69000
 # his hair's colours x this (model's GAIN, linear): baked as TTT2's black hairs are (sRGB ~55) it still reads brown with pale
-# tips under TTT2's hair shader beside Tekken 8's black
-GAIN = {'MI_CH_okm_har_1p': 0.5}
+# tips under TTT2's hair shader beside Tekken 8's black; his mantle's, which bakes at 50 45 45 (sRGB) and is 72 70 69 in
+# his Tekken 8 picture (46 in its folds, 94 at their tops; at x4.66 and 2.5 times the shine 110 to 190 in the game)
+GAIN = {'MI_CH_okm_har_1p': 0.5, 'MI_CH_okm_bdf_1p_d': 2.6}
 # (his cloth, weapons and creatures: Miary Zo's bound, which ran a mirror match)
 SKELETON_BONES = 307
 
@@ -455,7 +449,6 @@ DONOR_EFFECTS = False
 # Only exceptions: tekken8/bake.classify picks the kind from the material's base material and name.
 MATERIALS = {
     'MI_CH_okm_add_tealine': None,                # the wet line along the lower eyelids (an additive layer)
-    'MI_CH_okm_eye_ao': None,                     # the eyes' ambient occlusion shell (a blurred dark layer)
     'MI_Cal_Mesh': None,                          # an invisible mesh the game measures the body with
     # his stubble: strand cards with a base material of its own, blended (alpha-tested, as hair, each strand solid and dark)
     'MI_CH_okm_fah_1p': ('overlay', False, True),

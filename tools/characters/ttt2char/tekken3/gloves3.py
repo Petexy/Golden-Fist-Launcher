@@ -522,6 +522,6 @@ def material(part, template, ids, bank, name):
             continue
         rgba, fmt = part.textures[k]
         mean = np.asarray(rgba, np.float64).reshape(-1, 4).mean(0).round().astype(int)
-        kind = 'nrm' if cmodel.normal_slot({'mean': mean, 'fmt': fmt}, strict=False) else NAME
+        kind = 'nrm' if cmodel.normal_slot({'mean': mean, 'fmt': fmt}) else NAME
         t['id'] = bank.add((kind, name, k), rgba, fmt)
     return mat

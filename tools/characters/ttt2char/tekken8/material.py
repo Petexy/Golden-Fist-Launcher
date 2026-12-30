@@ -299,13 +299,6 @@ class Materials:
         return out
 
 
-def unpainted(colours):
-    """Costume colours without the hair's scalp painting: what a face's own colour is measured with for the skin
-    gain (skin.gain bakes the reference faces with none, and TTT2's faces have no hair painted on them; the painted
-    scalp darkens Reina's face by a third)."""
-    return {k: v for k, v in (colours or {}).items() if k != SCALP}
-
-
 def customize_colours(props, materials=None):
     """A CustomizeItem's properties -> {material name: {'IDnn_Color': {r, g, b, a}, 'IDnn_DontColorOP': 0/1}} (a
     hair material's IDs 1/2 as RootColor/TipColor when `materials` can tell its base)."""

@@ -44,6 +44,28 @@ TEKKEN8 = {
     'part_classes': {'reach': 3.0, 'tubes': 2.0},
     'face_classes': {'skin_reach': 0.4},
     'part_vertices': {'wpn2': 300},
+    # her irises' colour x these: their texture is a crimson (sRGB 153 28 65 half way out) that her own pictures show
+    # red, as little blue as green (200 80 70 in her bust, 190 25 20 in her full figure), by lights and a tone curve
+    # nothing in the material says; TTT2 drew the texture's own magenta
+    'iris': {'MI_CH_wkz_eye_L': (1.1, 1.3, 0.3), 'MI_CH_wkz_eye_R': (1.1, 1.3, 0.3)},
+    # her yellows, metals and her waist cloth's lining as her own pictures show them (convert/idlook.py): her belts,
+    # her top's band and her bow bake as an orange (sRGB 187 142 18, 143 80 24, 178 133 1) and are lemon to golden
+    # yellow there (254 246 81, 254 246 81, 250 230 90). The lace at her hip (cloth 1; 182 106 18) is yellow in her
+    # painted portrait alone: the costume picture, which Tekken 8's own lights made, has it a deep golden orange (231
+    # 145 2 to 255 204 36), so it keeps that hue, brighter than it bakes. The buckle at her neck
+    # and the hearts and clips (10; 3) bake pale grey and are black chrome, the two cords and small chains (11) pale
+    # gold and are a dull dark bronze (Tekken 8's metals show the dark room they stand in); the lining (4), a grey blur
+    # of the cloth's print, shines violet and teal
+    'id_look': {
+        'MI_CH_wkz_bdf_1p_cloth': {1: (0.66, 0.255, 0.012), 3: (0.054, 0.054, 0.061, 1.5), 4: (0.262, 0.107, 0.468)},
+        'MI_CH_wkz_bdf_1p_belt': {1: (0.68, 0.47, 0.045), 2: (0.66, 0.43, 0.03)},
+        'MI_CH_wkz_bdf_1p_chest': {1: (0.46, 0.28, 0.03), 5: (0.45, 0.305, 0.025), 10: (0.054, 0.054, 0.061, 1.5),
+                                   11: (0.122, 0.084, 0.034)},
+        'MI_CH_wkz_hed_1p_ribbon': {1: (0.7, 0.5, 0.09), 5: (0.42, 0.23, 0.025)},
+        'MI_CH_wkz_har_1p_parts': {1: (0.1, 0.085, 0.07)},         # the tubes on her braids: dark metal
+    },
+    # (that buckle is one flat plate: at the full strength the lamp's highlight turned all of it white)
+    'shine': {'MI_CH_wkz_bdf_1p_chest': (None, 0.45, 0.6, None)},
 }
 # the vertices of her model the game skins (model.VERTEX_BUDGET), her summons' meshes among them (Noctis's 56000)
 VERTEX_BUDGET = 56000
@@ -126,7 +148,6 @@ MESHES = {
 # Only exceptions: tekken8/bake.classify picks the kind from the material's base material and name.
 MATERIALS = {
     'MI_CH_wkz_add_tealine': None,                # the wet line along the lower eyelids (an additive layer)
-    'MI_CH_wkz_eye_ao': None,                     # the eyes' ambient occlusion shell (a blurred dark layer)
     'MI_Cal_Mesh': None,                          # an invisible mesh the game measures the body with
 }
 

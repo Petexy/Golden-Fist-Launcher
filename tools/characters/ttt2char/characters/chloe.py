@@ -57,6 +57,10 @@ CHAINS = [
                                       (0, -1, -0.2)]),
 ]
 
+# her twin tails' lower halves begin at half the upper halves' girth, inside their open ends: a shelf across each tail
+# (convert/chains.py, fuller: material, where the lower half begins, the upper one ends, the lower one is as wide; mm)
+FULLER = [('MI_CH_dnc_hair_base1', 500.0, 590.0, 740.0)]
+
 MESHES = {
     'bdl': ('dnc_bdl_1p', 'KOSHI_jnt', 0),
     'tail': ('dnc_opl_tail', 'KOSHI_jnt', 1),
@@ -74,7 +78,7 @@ MATERIALS = {
     'MI_CH_dnc_eye_shadow': ('overlay', False, True),
     'MI_CH_dnc_skin_face': ('skin', True, False),
     'MI_CH_dnc_eyebrow': ('overlay', False, True),
-    'MI_CH_dnc_lip': ('overlay', False, True),
+    'MI_CH_dnc_lip': None,                        # its gloss alone (additive in Tekken 7)
     'MI_CH_tear': None,                           # a wet layer over the eyes
     'MI_CH_dnc_Eye_ADD': None,                    # an additive reflection pass
     'MI_CH_dnc_hair_base1': ('hair', False, True),
@@ -83,7 +87,7 @@ MATERIALS = {
     'MI_CH_dnc_hair_mae2': None,                  # its second pass
     'MI_CH_dnc_hed_1p': ('cloth', True, False),
     'MI_CH_dnc_bdu_1p_01': ('cloth', True, False),
-    'MI_CH_dnc_bdu_1p_03': ('cloth', True, False),
+    'MI_CH_dnc_bdu_1p_03': ('cloth', True, True),
     'MI_CH_dnc_skin_arm': ('skin', True, False),
     'MI_CH_dnc_skin_neck': ('skin', True, False),
     'MI_CH_dnc_skin_body': ('skin', True, False),
@@ -106,6 +110,12 @@ TEMPLATES = {
 }
 # where the templates' own textures are (their average colours fill the slots Tekken 7 has nothing for)
 TEMPLATE_TEXTURES = ['jun.nut', 0x24F8AE59, 0x277C7A37, 0xAD9B60F0, 0x900FD8C4]
+
+# ------------------------------------------------------------------------------------------------ cloth
+# the skirt of her outfit 'punks' ends at 0.38 of the thigh, where cloth is taken for a short one whose lower links the
+# thighs leave alone (convert/cloth.py): the straps on her thigh came through its front in a strip of 4 x 12 cm when she
+# lifts a knee, and in a high kick the whole leg did. It is kept out of her legs like a long skirt
+CLOTH_LEGS = {'short': 0.0}
 
 # ------------------------------------------------------------------------------------------------ pictures
 # her Tekken 7 UI pictures (convert/art.py): a bust and her whole body, each with where her face is in it (the eyes'

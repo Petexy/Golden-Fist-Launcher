@@ -553,6 +553,23 @@ class Classes(unittest.TestCase):
         self.assertEqual(decimate._quotas(np.array([100, 100]), np.array([1.0, 1.0]), 120,
                                           np.zeros(2, bool)).tolist(), [60, 60])
 
+    def test_a_material_of_few_triangles_stays_whole(self):
+        """A row of studs (30 triangles 2 mm over the cloth) with 'few': all of it; one of more triangles gives, and
+        hair's cards do."""
+        m = self.body()
+        x = np.linspace(310, 390, 16)
+        studs = np.array([(a, b, 2.0) for a in x for b in (40.0, 60.0)])
+        n = len(m['prims'][0]['pos'])
+        tris = np.array([(2 * i, 2 * i + 1, 2 * i + 2) for i in range(15)] +
+                        [(2 * i + 1, 2 * i + 3, 2 * i + 2) for i in range(15)])
+        for name, few, whole in (('studs', 100, True), ('studs', 29, False), ('hair_studs', 100, False)):
+            prims = [(p['part'], p['material'], p['tris']) for p in m['prims']]
+            both = model_of(np.concatenate([m['prims'][0]['pos'], studs]),
+                            prims + [('bdf', 'MI_CH_xyz_' + name, tris + n)])
+            out = decimate.decimate(both, 160, {'bdf': 1.0, 'fac': 1.0}, log=quiet,
+                                    classes={'bdf': {'big': 0.25, 'few': few}})
+            self.assertEqual(self.kept(out, 'MI_CH_xyz_' + name) == len(studs), whole, (name, few))
+
     def test_skin_keeps_its_floor_while_others_give(self):
         m = self.body()
         weights = {'bdf': 1.0, 'fac': 1.0}
@@ -738,7 +755,7 @@ class Lying(unittest.TestCase):
         self.assertLessEqual(decimate.count(out), 150)
         self.assertTrue(any('lying on others kept on them; going on without' in line for line in lines))
 
-    def _under(self, new_y, source_y=-5.0, cloth_y=-3.0, most=None):
+    def _under(self, new_y, source_y=-5.0, cloth_y=-3.0, over='strap'):
         """A skin triangle at new_y (it was at source_y) over a small strap at cloth_y (normals +y): _skin_under's
         inputs -> (the skin's y, the strap's y, what it returned)."""
         size = 200.0
@@ -750,7 +767,7 @@ class Lying(unittest.TestCase):
         tris = np.array([[0, 2, 1]]), np.array([[3, 5, 4]])
         pid = np.arange(6)
         prims = [dict(part='bdf', material='MI_CH_xyz_body_skin', tris=tris[0]),
-                 dict(part='bdf', material='MI_CH_xyz_strap', tris=tris[1])]
+                 dict(part='bdf', material='MI_CH_xyz_' + over, tris=tris[1])]
         streams = dict(pos=np.array(skin_new + cloth, np.float64), nrm=nrm.copy())
         lines = []
         moved = decimate._skin_under(streams, prims, np.arange(6), pid, prims, pos, nrm, {'bdf': {'lying': 1.0}}, set(),
@@ -765,6 +782,29 @@ class Lying(unittest.TestCase):
         self.assertLessEqual(skin.max(), decimate.UNDER_MOST)
         # under the strap at its middle by UNDER_CLEAR, as near as the corners' least move gets it
         self.assertGreaterEqual(-skin.mean(), 3.0)
+
+    def test_a_seam_with_another_material_stays_closed(self):
+        """The strap begins at the skin triangle's corner (one point): the corner stays, what lies near it asks for
+        nothing; the skin rising through the strap farther off is still taken back."""
+        nrm = np.tile([0.0, 1.0, 0.0], (6, 1))
+        for taken in (False, True):
+            old = [[0.0, 0.0, 0.0], [200.0, 0.0, 0.0], [0.0, 0.0, 200.0]]
+            new = [[0.0, 0.0, 0.0], [200.0, 4.0, 0.0], [0.0, 4.0, 200.0]]
+            strap = [[0.0, 0.0, 0.0], [20.0, 0.5, 0.0], [0.0, 0.5, 20.0]] if not taken else \
+                [[0.0, 0.0, 0.0], [120.0, 0.5, 60.0], [60.0, 0.5, 120.0]]
+            prims = [dict(part='bdf', material='MI_CH_xyz_body_skin', tris=np.array([[0, 2, 1]])),
+                     dict(part='bdf', material='MI_CH_xyz_strap', tris=np.array([[3, 5, 4]]))]
+            streams = dict(pos=np.array(new + strap, np.float64), nrm=nrm.copy())
+            decimate._skin_under(streams, prims, np.arange(6), np.array([0, 1, 2, 0, 3, 4]), prims,
+                                 np.array(old + strap, np.float64), nrm, {'bdf': {'lying': 1.0}}, set(), str)
+            y = streams['pos'][:3, 1]
+            self.assertEqual(y[0], 0.0)
+            self.assertEqual(bool((y[1:] < 4.0).any()), taken)
+
+    def test_the_lids_stay_under_the_eyes_shadow(self):
+        skin, _, moved = self._under(0.0, over='eye_ao')
+        self.assertEqual(moved, 0)
+        self.assertEqual(skin.tolist(), [0.0, 0.0, 0.0])
 
     def test_skin_below_the_strap_stays(self):
         skin, _, moved = self._under(-6.0)                           # (3 under it already)

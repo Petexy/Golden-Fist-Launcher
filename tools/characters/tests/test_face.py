@@ -1,5 +1,6 @@
-"""Unit tests of ttt2char.convert.face (face animations moved with an added fighter's face joints, its eyelids turned as
-its own game turns them) and skin.gained, on made-up data (no game files needed).
+"""Unit tests of ttt2char.convert.face (face animations moved with an added fighter's face joints, its eyelids and lower
+lip as its own face makes of the donor's) and lids (how its lids hang and close), on made-up data (no game files
+needed).
 
     python3 -m pytest -q tools/characters/tests/test_face.py
 """
@@ -7,12 +8,13 @@ import os
 import struct
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-from ttt2char.convert import face, skeleton, skin   # noqa: E402
+from ttt2char.convert import face, lids, skeleton   # noqa: E402
 from ttt2char.movesets import TABLE_ORDER            # noqa: E402
 from ttt2char.ttt2 import animation as A, bone, motbin, motion   # noqa: E402
 
@@ -79,24 +81,18 @@ class Retarget(unittest.TestCase):
         np.testing.assert_allclose(moves[0], (1, 2, 3))
         self.assertEqual(face.offsets(made_skeleton((0, 0, 0)), made_skeleton((0, 0, 0))), {})
 
-    def test_moved_and_turned(self):
-        moveset, pack, vals = made_files()
-        lids = dict.fromkeys(face.LIDS[:2], 30.0)          # the donor's upper lids turn 57.3 degrees: x0.52
-        new_moveset, new_pack, changed, scales = face.retarget(moveset, pack, made_skeleton((5, -2, 1)),
-                                                               made_skeleton((0, 0, 0)), lids)
-        self.assertEqual(changed, 4)                       # two animations in each MOTA (shared ones once)
-        s = 30.0 / np.degrees(1.0)
-        self.assertEqual(sorted(scales), sorted(face.LIDS[:2]))
-        self.assertAlmostEqual(scales['L_UwaMabuta_Joint'], s, 3)
+    def test_moved(self):
+        moveset, pack, _ = made_files()
+        new_moveset, new_pack, changed, share = face.retarget(moveset, pack, made_skeleton((5, -2, 1)),
+                                                              made_skeleton((0, 0, 0)))
+        self.assertEqual((changed, share), (4, None))      # two animations in each MOTA (shared ones once)
         before, after = face_animations(moveset, pack), face_animations(new_moveset, new_pack)
         for (offs0, old), (offs1, new) in zip(before, after):
             self.assertEqual([offs0.index(o) for o in offs0], [offs1.index(o) for o in offs1])   # sharing kept
             for a, b in zip(old, new):
                 np.testing.assert_allclose(b[:, 0], a[:, 0] + (5, -2, 1), atol=1e-3)   # translations moved
-                np.testing.assert_allclose(b[:, UWA, 2], a[:, UWA, 2] * s, atol=2e-3)   # the upper lids turned
-                np.testing.assert_array_equal(b[:, EYE], a[:, EYE])                     # the rest as it was
-                lower = 2 * skeleton.FACE.index('L_SitaMabuta_Joint') + 1
-                np.testing.assert_array_equal(b[:, lower], a[:, lower])
+                for c in (UWA, EYE):
+                    np.testing.assert_array_equal(b[:, c], a[:, c])                     # the turns as they were
         # the MOTA after the face MOTA moved along
         slot6 = struct.unpack_from('>I', new_moveset, 0x1D8 + 24)[0]
         self.assertEqual(new_moveset[motbin.BASE + slot6:motbin.BASE + slot6 + 4], b'MOTA')
@@ -104,141 +100,185 @@ class Retarget(unittest.TestCase):
 
     def test_nothing_to_do(self):
         moveset, pack, _ = made_files()
-        out = face.retarget(moveset, pack, made_skeleton((0, 0, 0)), made_skeleton((0, 0, 0)), None)
-        self.assertEqual(out, (moveset, pack, 0, {}))
+        out = face.retarget(moveset, pack, made_skeleton((0, 0, 0)), made_skeleton((0, 0, 0)))
+        self.assertEqual(out, (moveset, pack, 0, None))
 
-
-class Lids(unittest.TestCase):
-    def test_scales(self):
-        donor = {'L_UwaMabuta_Joint': 60.0, 'R_UwaMabuta_Joint': 62.0, 'L_SitaMabuta_Joint': 20.0,
-                 'R_SitaMabuta_Joint': 20.0}
-        mine = {'L_UwaMabuta_Joint': 29.0, 'R_UwaMabuta_Joint': 31.0, 'L_SitaMabuta_Joint': 30.0,
-                'R_SitaMabuta_Joint': 2.0}
-        scales = face.lid_scales(mine, donor)
-        self.assertEqual(scales['L_UwaMabuta_Joint'], scales['R_UwaMabuta_Joint'])   # both eyes alike
-        self.assertAlmostEqual(scales['L_UwaMabuta_Joint'], 0.5)
-        self.assertNotIn('L_SitaMabuta_Joint', scales)    # never turned further than the donor's
-        self.assertAlmostEqual(face.lid_scales(dict(mine, R_UwaMabuta_Joint=1.0, L_UwaMabuta_Joint=1.0), donor)[
-            'R_UwaMabuta_Joint'], face.LID_SCALES[0])
-        self.assertEqual(face.lid_scales({}, donor), {})
-
-    def test_tekken7_lids(self):
-        frames = 200
-        v = np.zeros((frames, face.TEKKEN7_CHANNELS, 3))
-        v[:, 1::2] = (0.0, 0.0, 0.4)                       # every joint's usual pose: 0.4 rad about z
-        turn = np.zeros(frames)
-        turn[90:110] = np.sin(np.linspace(0, np.pi, 20)) * 0.5            # one blink, 0.5 rad about x
-        for c in face.TEKKEN7_LIDS.values():
-            R = np.array([A.local_rotation(np.array([0.0, 0.0, 0.4])) @ A.local_rotation(np.array([0, np.pi / 2, a]))
-                          for a in turn])
-            v[:, c] = A.axis_angles(R)
-        lids = face.tekken7_lids([v, np.zeros((5, 70, 3))])      # (a 70-channel animation is no Tekken 7 face's)
-        self.assertEqual(sorted(lids), sorted(face.LIDS))
-        for name in face.LIDS:
-            self.assertAlmostEqual(lids[name], np.degrees(turn.max()), 1)
-        self.assertEqual(face.tekken7_lids([]), {})
+    def test_lips_go_with_the_own_jaw(self):
+        """A jaw joint elsewhere to the lips: the lower lip takes its share of the turn about its own."""
+        moveset, pack, _ = made_files()
+        donor, mine = made_skeleton((0, 0, 0)), made_skeleton((0, 0, 0))
+        k = 1 + skeleton.FACE.index('Jaw_Joint')
+        mine['t'][k] += (0, -17, -12)
+        _, old = face_animations(moveset, pack)[0]
+        _, new = face_animations(*face.retarget(moveset, pack, mine, donor)[:2])[0]
+        jaw = 2 * skeleton.FACE.index('Jaw_Joint') + 1
+        for a, b in zip(old, new):
+            turn = A.local_rotation(a[:, jaw]) - np.eye(3)
+            np.testing.assert_array_equal(b[:, jaw], a[:, jaw])
+            for name, share in (('M_LipD_Joint', 0.9), ('L_LipE_Joint', 0.6), ('M_LipU_Joint', 0.0)):
+                c = 2 * skeleton.FACE.index(name)
+                np.testing.assert_allclose(b[:, c] - a[:, c], share * (turn @ np.array([0, 17.0, 12.0])), atol=2e-3)
 
 
 PIVOTS = {'L': (30.0, 40.0, 80.0), 'R': (-30.0, 40.0, 80.0)}
-RADIUS = 16.0
+BALL, SKIN = 16.0, 17.0
 
 
 def lid_skeleton():
-    """made_skeleton's, both eyes' lid joints at the eye centres PIVOTS."""
+    """made_skeleton's, both eyes' joints at the eyeballs' centres PIVOTS."""
     s = made_skeleton((0, 0, 0))
-    for name in face.LIDS:
-        s['t'][s['names'].index(name)] = PIVOTS[name[0]]
+    for side, at in PIVOTS.items():
+        for name in ('Eye', 'UwaMabuta', 'SitaMabuta'):
+            s['t'][s['names'].index('%s_%s_Joint' % (side, name))] = at
     return s
 
 
-def lid_model(skel, upper, lower, weights=(1.0, 1.0), wtype='>f4'):
-    """A nud.read()-like model: each eye's upper / lower lid margin a row of points across the eye (x within 12 mm of
-    its centre) on a sphere of RADIUS about it, `upper` / `lower` degrees above its front, weighted weights[0] /
-    weights[1] to the lid joint (the rest to the head, bone 0)."""
-    rows = []
-    for side, pv in PIVOTS.items():
-        for name, deg, w in ((side + '_UwaMabuta_Joint', upper, weights[0]), (side + '_SitaMabuta_Joint', lower,
-                                                                                weights[1])):
-            for x in np.linspace(-12, 12, 13):
-                a = np.radians(deg)
-                rows.append((np.add(pv, (x, RADIUS * np.sin(a), RADIUS * np.cos(a))), skel['names'].index(name), w))
-    v = np.zeros(len(rows), [('pos', '>f4', 3), ('bones', 'u1', 4), ('w', wtype, 4)])
-    for k, (p, j, w) in enumerate(rows):
-        v[k]['pos'] = p
-        v[k]['bones'] = (j, 0, 0, 0)
-        v[k]['w'] = (round(w * 255), 255 - round(w * 255), 0, 0) if wtype == 'u1' else (w, 1 - w, 0, 0)
-    return {'meshes': [{'name': 'face', 'polys': [{'verts': v}]}]}
+def grid_poly(points, bones, weights, flags, **material):
+    """A nud.read()-like polygon of a grid of points (rows, columns, 3), hung on (joint, share (rows, columns)) and the
+    head."""
+    rows, cols = points.shape[:2]
+    v = np.zeros(rows * cols, [('pos', '<f4', 3), ('bones', 'u1', 4), ('w', '<f4', 4)])
+    v['pos'] = points.reshape(-1, 3)
+    v['bones'][:, 0] = bones
+    v['w'][:, 0] = np.asarray(weights).reshape(-1)
+    v['w'][:, 1] = 1 - v['w'][:, 0]
+    strips = []
+    for r in range(rows - 1):
+        strips += [i for c in range(cols) for i in (r * cols + c, (r + 1) * cols + c)] + [0xFFFF]
+    return dict(verts=v, indices=np.array(strips[:-1], np.uint16),
+                materials=[dict(dict(flags=flags, src=0, dst=0, alpha_test=0), **material)])
 
 
-def closed_share(up_deg, w, turn):
-    """Degrees a margin point `up_deg` above the front closes when its joint turns `turn` degrees (linear blend w)."""
-    a, b = np.radians(up_deg), np.radians(up_deg - turn)
-    return up_deg - np.degrees(np.arctan2((1 - w) * np.sin(a) + w * np.sin(b), (1 - w) * np.cos(a) + w * np.cos(b)))
+def on_ball(centre, x, y, radius):
+    z = np.sqrt(np.maximum(radius ** 2 - x ** 2 - y ** 2, 0))
+    return np.stack([centre[0] + x, centre[1] + y, centre[2] + z], -1)
 
 
-class MeshLids(unittest.TestCase):
-    """Tekken 8's lids: the donor's turns scaled so that each lid closes the same share of the fighter's eye opening
-    (TTT2 weights a lid half to its joint, Tekken 8 fully)."""
+def lid_model(skel, margin, falloff, opening=6.0, brow=False):
+    """A nud.read()-like face: at each of PIVOTS an eyeball and the skin 1 mm before it (more away from the lids), open
+    between lids whose margins are `opening` mm from its middle (none at 12 mm to each side), the lids' skin `margin`
+    weighted to their joints at the margins and nothing `falloff` mm from them; a row of lashes on each upper one, a
+    brow 10 mm over it."""
+    polys = []
+    x = np.linspace(-15, 15, 31)
+    for side, at in PIVOTS.items():
+        g = np.linspace(-13, 13, 27)
+        polys.append(grid_poly(on_ball(at, *np.meshgrid(g, g), BALL), 0, np.zeros((27, 27)), lids.EYE_FLAGS))
+        edge = np.maximum(opening * (1 - (x / 12) ** 2), 0)
+        up = np.concatenate([[0, 0.5], np.arange(1, 15)])
+        for name, sign in (('UwaMabuta', 1), ('SitaMabuta', -1)):
+            y = sign * (edge[None] + up[:, None])
+            xs = np.broadcast_to(x, y.shape)
+            w = np.broadcast_to(margin * np.clip(1 - up / falloff, 0, 1)[:, None], y.shape)
+            joint = skel['names'].index('%s_%s_Joint' % (side, name))
+            polys.append(grid_poly(on_ball(at, xs, y, SKIN + 0.3 * up[:, None]), joint, w, 1))
+        upper = skel['names'].index('%s_UwaMabuta_Joint' % side)
+        for c in range(4, 27, 2):                      # (a lash: a card 2 mm wide, its root on the margin)
+            root = on_ball(at, x[c:c + 3], edge[c:c + 3], SKIN)
+            polys.append(grid_poly(np.stack([root, root + (0, 3, 5)]), upper, np.full((2, 3), margin), 2, src=1, dst=1))
+        far = on_ball(at, x[5:26], edge[5:26] * 0 + 10 + opening, SKIN + 4)
+        polys.append(grid_poly(np.stack([far, far + (0, 3, 0)]), upper, np.full((2, 21), 0.1), 2, src=1, dst=1))
+    return {'meshes': [{'name': 'face', 'polys': polys}]}
 
-    def anims(self):
-        _, pack, vals = made_files()
+
+class Lids(unittest.TestCase):
+    """The upper lids hung so that one turn closes the whole eye, and turned by the donor's share of a closing turn."""
+    X = np.array([1.0, 0, 0])
+
+    def closed(self, model, skel, degrees):
+        return [e.share({'upper': (at['upper'], self.X, degrees, np.zeros(3))}) for e, _, at in lids.eyes(model, skel)]
+
+    def poses(self):
+        skel = made_skeleton((0, 0, 0))
+        _, pack, _ = made_files()
         at, size = motion.pack_items(pack)[face.PACK_ITEM]
         endian, _, anims = face._animations(pack, at, at + size)
-        for v in vals:                      # (the upper lids close with negative turns about +x, as Jun's)
-            for name in face.LIDS[:2]:
-                c = 2 * skeleton.FACE.index(name) + 1
-                v[:, c, 2] = -np.abs(v[:, c, 2])
-        return [(endian, A.encode_compressed(DESCRIPTORS, v)) for v in vals], vals
+        return face.lid_poses([(endian, a) for a in anims], skel)
 
-    def test_axes(self):
-        anims, vals = self.anims()
-        axes, turns = face.lid_axes(anims)
-        self.assertEqual(sorted(axes), sorted(face.LIDS))
-        np.testing.assert_allclose(axes['L_UwaMabuta_Joint'], (1, 0, 0), atol=1e-6)    # (turned by -z: closes down)
-        np.testing.assert_allclose(axes['L_SitaMabuta_Joint'], (-1, 0, 0), atol=1e-6)
-        self.assertAlmostEqual(turns['L_UwaMabuta_Joint'], np.degrees(1.0), 1)
-        self.assertAlmostEqual(turns['L_SitaMabuta_Joint'], np.degrees(0.3), 1)
-        self.assertEqual(face.lid_axes([]), ({}, {}))
-
-    def test_motion(self):
-        anims, _ = self.anims()
-        axes, turns = face.lid_axes(anims)
+    def test_a_steep_lid(self):
+        """Tekken 8's lid: fully bound at its margin, nothing 2 mm over it."""
         skel = lid_skeleton()
-        opening, rates = face.lid_motion(lid_model(skel, 10, -25, (0.5, 0.7)), skel, axes, turns)
-        self.assertAlmostEqual(opening, 35.0, 3)
-        self.assertAlmostEqual(rates['UwaMabuta_Joint'], 0.5, 3)          # half weighted: half the turn
-        t = turns['L_SitaMabuta_Joint']
-        self.assertAlmostEqual(rates['SitaMabuta_Joint'], -closed_share(-25, 0.7, -t) / t, 3)
-        self.assertEqual(face.lid_motion({'meshes': []}, skel, axes, turns), (None, {}))
+        model = lid_model(skel, 1.0, 2.0)
+        margins = lids.hang(model, skel)
+        self.assertEqual(sorted(margins), ['L', 'R'])
+        m = margins['L']
+        self.assertAlmostEqual(float(m.weight(np.array([30.0]))[0]), 1.0, 1)
+        self.assertLess(float(m.weight(np.array([40.0]))[0]), 0.65)     # (the eye is less open towards its corners)
+        self.assertEqual(float(m.weight(np.array([50.0]))[0]), 0.0)
+        for share in self.closed(model, skel, m.degrees):
+            self.assertLess(share, 0.02)
+        for share in self.closed(model, skel, m.degrees / 2):
+            self.assertTrue(0.2 < share < 0.75, share)
+        skin = model['meshes'][0]['polys'][1]['verts'].reshape(16, 31)
+        np.testing.assert_allclose(skin['w'].sum(-1), 1, atol=1e-6)
+        middle = skin['w'][:, 15, 0]
+        self.assertGreater(middle[2], 0.95)                             # (LINE: the painted line stays one)
+        self.assertTrue((np.diff(middle) <= 1e-6).all() and middle[-1] == 0)
+        self.assertLess(skin['w'][0, 5, 0], 0.7)                        # (on the lid alone: the head takes the rest)
 
-    def test_scales(self):
-        anims, _ = self.anims()
+    def test_a_half_bound_lid(self):
+        """TTT2's and Tekken 7's: half bound, it never closed."""
         skel = lid_skeleton()
-        donor = lid_model(skel, 10, -25, (0.5, 0.7), wtype='u1')        # (u8 weights: 255ths)
-        mine = lid_model(skel, 6, -30, (1.0, 1.0))
-        scales = face.lid_turns_on_meshes(mine, skel, donor, skel, anims)
-        self.assertEqual(sorted(scales), sorted(face.LIDS))
-        self.assertAlmostEqual(scales['L_UwaMabuta_Joint'], scales['R_UwaMabuta_Joint'])
-        # each lid closes the same share of its eye's opening (36 degrees, the donor's 35) as the donor's
-        _, turns = face.lid_axes(anims)
-        for name, (up, w) in (('L_UwaMabuta_Joint', (10, round(0.5 * 255) / 255)),
-                              ('L_SitaMabuta_Joint', (-25, round(0.7 * 255) / 255))):
-            t = turns[name] * (1 if 'Uwa' in name else -1)
-            donor_share = abs(closed_share(up, w, t)) / 35.0
-            self.assertAlmostEqual(abs(t) * scales[name] / 36.0, donor_share, 2)
-        self.assertEqual(face.lid_turns_on_meshes(donor, skel, donor, skel, anims), {})   # the donor's own lids
-        self.assertEqual(face.lid_turns_on_meshes(mine, skel, donor, skel, []), {})
+        model = lid_model(skel, 0.53, 8.0)
+        for share in self.closed(model, skel, 60):
+            self.assertGreater(share, 0.02)
+        m = lids.hang(model, skel)['R']
+        for share in self.closed(model, skel, m.degrees):
+            self.assertLess(share, 0.02)
 
-    def test_retarget_with_meshes(self):
-        moveset, pack, vals = made_files()
+    def test_lashes_follow_their_root(self):
         skel = lid_skeleton()
-        mine, donor = lid_model(skel, 6, -30), lid_model(skel, 10, -25, (0.5, 0.7))
-        _, _, changed, scales = face.retarget(moveset, pack, skel, skel, None, (mine, donor))
-        self.assertTrue(changed)
-        self.assertEqual(sorted(scales), sorted(face.LIDS))
-        self.assertLess(scales['L_UwaMabuta_Joint'], 0.6)
-        _, _, _, kept = face.retarget(moveset, pack, skel, skel, dict.fromkeys(face.LIDS, 30.0), (mine, donor))
-        self.assertNotEqual(kept, scales)                  # (a Tekken 7 fighter's own turns win)
+        model = lid_model(skel, 1.0, 2.0)
+        m = lids.hang(model, skel)['L']
+        lash = [p['verts'] for p in model['meshes'][0]['polys'][3:15]]
+        for v in lash:
+            self.assertLess(float(np.ptp(v['w'][:, 0])), 1e-6)          # (one weight for the whole card)
+        root = lash[5]['pos'][:3].mean(0)
+        self.assertAlmostEqual(float(lash[5]['w'][0, 0]), float(m.weight(root[:1])[0]), 1)
+        brow = model['meshes'][0]['polys'][15]['verts']
+        self.assertLess(float(brow['w'][:, 0].max()), 0.01)             # (as the skin under it)
+
+    def test_measure_and_follow(self):
+        skel = lid_skeleton()
+        donor, mine = lid_model(skel, 0.6, 8.0, opening=4.0), lid_model(skel, 1.0, 2.0)
+        lids.hang(mine, skel)
+        poses = {n: (self.X, np.zeros(3)) if 'Uwa' in n else (np.zeros(3), np.zeros(3)) for n in face.LIDS}
+        share = lids.measure(mine, skel, donor, skel, poses)
+        self.assertAlmostEqual(share['lower'], 0.6, 2)                  # (its lower lids hang fully on their joints)
+        for k in self.closed(mine, skel, share['own']):
+            self.assertLess(k, 0.03)
+        v = lids.follow([-10.0, 0.0, share['donor'] / 2, share['donor'], 90.0], share)
+        np.testing.assert_allclose(A.local_rotation(v)[2], lids.turned(self.X, share['own'] / 2), atol=1e-9)
+        self.assertAlmostEqual(float(-v[4, 2]), np.radians(share['own'] * lids.SQUEEZE))    # (a squeezed eye's)
+        self.assertLess(-v[0, 2], 0)                                    # (a wide open one's)
+        self.assertIsNone(lids.measure({'meshes': []}, skel, donor, skel, poses))
+        self.assertEqual(lids.hang({'meshes': []}, skel), {})
+
+    def test_poses(self):
+        poses = self.poses()
+        self.assertEqual(sorted(poses), sorted(face.LIDS))
+        np.testing.assert_allclose(poses['L_UwaMabuta_Joint'][0], (-1, 0, 0), atol=1e-3)
+        np.testing.assert_allclose(poses['L_SitaMabuta_Joint'][0], (-0.3, 0, 0), atol=0.02)
+        self.assertEqual(face.lid_poses([], made_skeleton((0, 0, 0))), {})
+
+    def test_retarget(self):
+        """The upper lids turned about +x by the measured share, in place; the lower ones less."""
+        moveset, pack, _ = made_files()
+        skel = lid_skeleton()
+        donor, mine = lid_model(skel, 0.6, 8.0, opening=4.0), lid_model(skel, 1.0, 2.0)
+        lids.hang(mine, skel)
+        made = {'own': 30.0, 'donor': 45.0, 'lower': 0.6}
+        with mock.patch.object(lids, 'measure', return_value=made):
+            new_moveset, new_pack, changed, share = face.retarget(moveset, pack, skel, skel, (mine, donor))
+        self.assertEqual((changed, share), (4, made))
+        low, eye = (2 * skeleton.FACE.index(n) for n in ('L_SitaMabuta_Joint', 'L_Eye_Joint'))
+        for (_, old), (_, new) in zip(face_animations(moveset, pack), face_animations(new_moveset, new_pack)):
+            for a, b in zip(old, new):
+                turn = np.minimum(np.degrees(a[:, UWA, 2]) / 45, lids.SQUEEZE) * 30
+                np.testing.assert_allclose(np.degrees(-b[:, UWA, 2]), turn, atol=0.1)
+                np.testing.assert_allclose(b[:, UWA - 1] - PIVOTS['L'], b[:, eye] - PIVOTS['L'], atol=2e-3)
+                np.testing.assert_allclose(b[:, low + 1, 2], a[:, low + 1, 2] * 0.6, atol=2e-3)
+                np.testing.assert_array_equal(b[:, EYE], a[:, EYE])
 
 
 class FaceAtTheEyes(unittest.TestCase):
@@ -270,8 +310,10 @@ class FaceAtTheEyes(unittest.TestCase):
         return at
 
     def test_near_its_eyes_stays(self):
+        """... but the eye and lid joints, which stand at the eyeball's centre."""
         at = self.placed((33, 1712, 88), (-33, 1712, 88))        # (the donor's offset: 1680 + 30, 90)
-        np.testing.assert_allclose(at['L_Eye_Joint'], (30, 1710, 90))
+        np.testing.assert_allclose(at['L_Eye_Joint'], (33, 1712, 88))
+        np.testing.assert_allclose(at['L_SitaMabuta_Joint'], (33, 1711, 88))
         np.testing.assert_allclose(at['Jaw_Joint'], (0, 1650, 40))
 
     def test_far_from_its_eyes_moves_along(self):
@@ -298,19 +340,6 @@ class SameJoints(unittest.TestCase):
         np.testing.assert_array_equal(out['t'][0], (7, 7, 7))
         same = bone.write(ref)
         self.assertIs(face.same_joints(same, same), same)
-
-
-class SkinGain(unittest.TestCase):
-    def test_other_colours_keep_their_hue(self):
-        g = np.array([1.5, 2.0, 2.5])
-        tex = np.zeros((4, 4, 3), np.float32)
-        tex[:] = (0.45, 0.21, 0.14)                        # orange skin
-        tex[0, 0] = (0.11, 0.06, 0.10)                     # mauve
-        out = skin.gained(tex, g)
-        np.testing.assert_allclose(out[1, 1], tex[1, 1] * g, rtol=1e-5)
-        k = out[0, 0] / tex[0, 0]
-        self.assertLess(float(k.max() - k.min()), 0.1 * (g.max() - g.min()))    # (nearly) one gain for all three
-        self.assertTrue(1.5 < k[0] < 2.5)
 
 
 if __name__ == '__main__':
